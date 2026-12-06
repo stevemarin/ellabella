@@ -1,0 +1,67 @@
+; 11 — The level checker: what it catches before anything runs, and what it can't.
+;
+; msp.py checks every file before running it. (check "src") runs the same
+; checker on a string, so this file can show its verdicts without failing.
+; The checker is gradual: it reports only what is DEFINITELY wrong.
+
+(def (verdict label src)
+  (let errs (check src)
+    (do (print "--" label)
+        (if (null? errs) (print "   ok: no errors")
+            (map (fn (m) (print "   " m)) errs)))))
+
+(print "=== caught statically")
+
+(verdict "09a: future variable used now"
+  "(def bad `(fn (x) ~(+ x 1)))")
+
+(verdict "09b: run of open code"
+  "(def bad `(fn (x) ~(do (run `(+ x 1)) `0)))")
+
+(verdict "09h: level confusion"
+  "(def c1 `(+ 1 2))  (def bad (run (run ``~~c1)))")
+
+(verdict "07: the bug I actually wrote (bracket outside the binder it means)"
+  "(def (helper acc) `(* ~acc x))
+   (def gen `(fn (x) ~(helper `1)))")
+
+(verdict "forgot a ~: a code value persisted into code and multiplied"
+  "(def bad (let c `(+ 1 2) `(* c c)))")
+
+(verdict "05: generated code calls an undefined function"
+  "(def (square c) `(* ~c ~c))  (def bad (square `(expensive 10)))")
+
+(print "")
+(print "=== correct programs pass")
+
+(verdict "01: spower"
+  "(def (spower n x)
+     (cond ((= n 0) `1)
+           ((= (mod n 2) 0) `(let y ~(spower (/ n 2) x) (* y y)))
+           (else `(* ~x ~(spower (- n 1) x)))))
+   (def p13 (run `(fn (x) ~(spower 13 `x))))")
+
+(verdict "cross-stage persistence: a stage-0 number used inside code"
+  "(def ok (let n 5 `(+ n 1)))")
+
+(print "")
+(print "=== NOT caught (gradual: unknowns pass)")
+
+(verdict "open code laundered through a function parameter (params are ?)"
+  "(def bad `(fn (x) ~(do (run ((fn (c) c) `x)) `0)))")
+
+(verdict "open on only one branch: maybe wrong, not definitely, so it passes"
+  "(def (f flag) `(fn (x) ~(do (run (if flag `1 `x)) `0)))")
+
+(verdict "05b: misplaced reset hoists a let past its binder (scope extrusion via shift)"
+  "(def (let! c) (shift k `(let t ~c ~(k `t))))
+   (def (square c) (let t (let! c) `(* ~t ~t)))
+   (def bad (reset `(fn (x) ~(square `(+ x 1)))))")
+
+(print "")
+(print "...and that last one really is broken when run:")
+(def (let! c) (shift k `(let t ~c ~(k `t))))
+(def (square c) (let t (let! c) `(* ~t ~t)))
+(def bad (reset `(fn (x) ~(square `(+ x 1)))))
+(print "  " bad)
+(print "  " (cdr (try (fn () ((run bad) 2)))))

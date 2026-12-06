@@ -1,12 +1,16 @@
 ; 09 — Probing the edges. Each `try` shows something that goes wrong.
+;
+; The level checker now rejects (a), (b) and (h) before anything runs (see 11).
+; They are wrapped in (unchecked ...) here so you can still watch them fail
+; at run time, which is all the untyped language could do before.
 
 (def (report label r) (print label "=>" (if (car r) (cdr r) (string-append "ERROR " (cdr r)))))
 
 ;; (a) Stage errors are caught dynamically (MetaOCaml catches them statically).
-(report "use a future variable now" (try (fn () `(fn (x) ~(+ x 1)))))
+(report "use a future variable now" (try (fn () (unchecked `(fn (x) ~(+ x 1))))))
 
 ;; (b) Running OPEN code: x is free in the code being run.
-(report "run open code" (try (fn () `(fn (x) ~(do (run `(+ x 1)) `0)))))
+(report "run open code" (try (fn () (unchecked `(fn (x) ~(do (run `(+ x 1)) `0))))))
 ;; A type system (environment classifiers, MetaOCaml's "closed" check) exists
 ;; precisely to rule this out statically.
 
@@ -45,7 +49,7 @@
 ;;     mean "c1 two stages later": the inner ~ splices c1's *contents* at
 ;;     level 1, so the outer run evaluates (+ 1 2) where code was expected.
 (def c1 `(+ 1 2))
-(report "``~~c1 (level confusion)" (try (fn () (run (run ``~~c1)))))
+(report "``~~c1 (level confusion)" (try (fn () (run (run (unchecked ``~~c1))))))
 (report "``~~`c1 (correct)" (try (fn () (run (run ``~~`c1)))))
 ;;     Code values CAN be persisted across stages and spliced later:
 (report "persisted code value" (try (fn () (run `(+ 10 ~(run `c1))))))

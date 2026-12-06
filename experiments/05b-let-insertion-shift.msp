@@ -6,6 +6,11 @@
 ; let! inserts a binding at the nearest enclosing reset and returns the
 ; *variable*. Callers just use the result; nobody has to pass continuations.
 
+
+;; (The level checker caught that the generated code calls an undefined
+;;  `expensive`, so here it is.)
+(def (expensive n) (* n n))
+
 (def (let! c) (shift k `(let t ~c ~(k `t))))
 
 ;; ---- square: compare with 05's (square2 c k)

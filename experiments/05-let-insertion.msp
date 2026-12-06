@@ -1,6 +1,11 @@
 ; 05 — Code duplication, and why naive staging changes semantics/cost.
 
 ;; Splicing the same code value twice duplicates the computation:
+
+;; (The level checker caught that the generated code calls an undefined
+;;  `expensive`, so here it is.)
+(def (expensive n) (* n n))
+
 (def (square c) `(* ~c ~c))
 (print (square `(expensive 10)))      ; (expensive 10) evaluated twice!
 ;; With effects it's worse: (square `(print "hi")) prints twice.

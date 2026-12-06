@@ -22,29 +22,39 @@ direct style, to measure what plain MSP was missing there. Each `reset` runs its
 body on its own thread, and `shift` suspends that thread, so a continuation can
 be resumed only once. That is enough for let-insertion.
 
+Every file also goes through a **static level checker** before it runs (11). The
+language stays dynamically typed: the checker is _gradual_. It infers simple
+types (`num`, `bool`, `str`, `sym`, `code(t)`), treats everything else as
+unknown, and reports only what is definitely wrong. Two ways around it:
+
+- `(unchecked e)` exempts one expression;
+- `--unchecked` turns the checker off for the whole run.
+
 ```bash
 python3 msp.py experiments/02-interpreter-to-compiler.msp
 for f in experiments/*.msp; do echo "== $f"; python3 msp.py "$f"; done
+python3 msp.py --unchecked some-file.msp     # skip the level checker
 ```
 
 "Steps" are evaluator steps counted by the host, a rough cost measure.
 
 ## Results
 
-| #   | experiment                                 | works?         | result                                                                                      |
-| --- | ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------- |
-| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps                                                                              |
-| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749                                                |
-| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not      |
-| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards      |
-| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                           |
-| 05b | the same, with `shift/reset`               | yes            | direct style: one `let!` call, no CPS. A misplaced `reset` produces ill-scoped code         |
-| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps                                                                         |
-| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                          |
-| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                          |
-| 08b | autodiff with sharing, `shift/reset`       | yes            | user's `f` unchanged. The CPS version forces `f` into CPS too; both generate identical code |
-| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                            |
-| 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                      |
+| #   | experiment                                 | works?         | result                                                                                                                    |
+| --- | ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps                                                                                                            |
+| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749                                                                              |
+| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                    |
+| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                    |
+| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                         |
+| 05b | the same, with `shift/reset`               | yes            | direct style: one `let!` call, no CPS. A misplaced `reset` produces ill-scoped code                                       |
+| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps                                                                                                       |
+| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                        |
+| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                        |
+| 08b | autodiff with sharing, `shift/reset`       | yes            | user's `f` unchanged. The CPS version forces `f` into CPS too; both generate identical code                               |
+| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                          |
+| 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                                                    |
+| 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter, and 05b's misplaced `reset` |
 
 ### What plain MSP can do
 
@@ -120,6 +130,25 @@ decision is also what gives hygiene and well-scoped output.
    typing rules these out statically. Once you add mutable state, _scope
    extrusion_ (code escaping its binder through a reference) becomes possible,
    and preventing it in a typed system is still an open research problem.
+
+   **The gradual level checker (11) gets most of the way there with little
+   machinery.** It tracks each variable's binding level. Code types carry the
+   set of enclosing-bracket variables the code is _known_ to mention. That set
+   is a cheap stand-in for environment classifiers: `run` on code that mentions
+   one is open code.
+   - **What it catches:** all of 09a, 09b and 09h, the 07 bug (as "unbound
+     variable x" in the helper), and arithmetic on a code value (a missing `~`).
+   - **A real bug it found:** 05 and 05b generated calls to an undefined
+     `expensive`. Nothing ever ran that code, so the run-time checks never
+     noticed.
+   - **No false positives** on any experiment.
+   - **What it misses** comes from gradual typing: function parameters are
+     unknown, so open code passed through a function isn't caught, and neither
+     is code that is open on only one branch.
+   - **It also misses scope extrusion via `shift` (05b).** The checker doesn't
+     know where `let!` will move a binding. Catching that needs classifiers that
+     are _ordered_ by scope (refined environment classifiers).
+
 6. **Binding times are the programmer's job.** Nothing works out what is static.
    If you unroll over something that isn't really static, the generator loops
    forever. An offline partial evaluator would do this automatically, but would
@@ -142,10 +171,11 @@ but brings back the scoping hazards that opaque code otherwise rules out.
 
 ## Possible next steps
 
-- Add a type system with levels and environment classifiers, to make 09a, b and
-  h static errors. Then see whether it can also reject the misplaced `reset` in
-  05b; this is the problem studied in Kameyama, Kiselyov and Shan's work on
-  let-insertion.
+- Grow the level checker into a real type system. Infer function types instead
+  of treating parameters as unknown, which would close the "through a function
+  parameter" gap. Then add refined environment classifiers so the misplaced
+  `reset` in 05b is rejected (Kameyama, Kiselyov and Shan's work on
+  let-insertion).
 - Add mutable refs and show scope extrusion.
 - Add a single code-inspection primitive (e.g. `code-const?`) and see which
   limits it removes and which guarantees it breaks.
