@@ -1,0 +1,43 @@
+; 07 — Genuinely multi-stage (3 stages), not just 2.
+;
+; Evaluate a polynomial  c0 + c1 x + ... + cd x^d.
+;   stage 1 knows: the degree d         -> emits a generator specialised to d
+;   stage 2 knows: the coefficients     -> emits code with zero terms removed
+;   stage 3 knows: x                    -> computes the value
+;
+; Level-2 code is written with nested brackets ``…; ~~ jumps two stages back.
+
+;; Stage-2 helper, written as ordinary code at stage 2 (it runs while the
+;; coefficient generator runs): Horner step that drops zero coefficients.
+(def (horner-step c acc x)        ; c: number (stage-2 value), acc,x: code
+  (if (= c 0) `(* ~acc ~x) `(+ ~(lift c) (* ~acc ~x))))
+
+;; Stage 1: unroll over the degree. cs is *code* (stage 2) for the coefficient
+;; list; for each index we emit stage-2 code that picks the coefficient and
+;; builds stage-3 code.
+;;
+;; Gotcha found while writing this: a bracket may only mention variables that
+;; LEXICALLY enclose it. `loop` is defined outside the `(fn (x) ...)` bracket,
+;; so writing `x inside loop silently refers to a *global* x (hygiene!). The fix
+;; is to pass the code for x into loop explicitly (xc below).
+(def (gen d)
+  `(fn (cs)
+     ~(let loop (fn (loop i acc xc)     ; acc: stage-2 code producing stage-3 code
+                  (if (< i 0) acc
+                      (loop loop (- i 1)
+                            `(horner-step (nth cs ~(lift i)) ~acc ~xc) xc)))
+        `(let lead (nth cs ~(lift d))
+           (let body (fn (xc) ~(loop loop (- d 1) `(lift lead) `xc))
+             `(fn (x) ~(body `x)))))))
+
+(def gen3-code (gen 3))
+(print "stage 1 output (a generator specialised to degree 3):")
+(print gen3-code)
+
+(def gen3 (run gen3-code))
+(def poly-code (gen3 '(5 0 0 2)))          ; 2x^3 + 5
+(print "stage 2 output (code specialised to coefficients 5,0,0,2):")
+(print poly-code)
+
+(def poly (run poly-code))
+(print "stage 3: p(3) =" (poly 3))          ; 2*27+5 = 59

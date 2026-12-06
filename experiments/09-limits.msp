@@ -1,0 +1,51 @@
+; 09 — Probing the edges. Each `try` shows something that goes wrong.
+
+(def (report label r) (print label "=>" (if (car r) (cdr r) (string-append "ERROR " (cdr r)))))
+
+;; (a) Stage errors are caught dynamically (MetaOCaml catches them statically).
+(report "use a future variable now" (try (fn () `(fn (x) ~(+ x 1)))))
+
+;; (b) Running OPEN code: x is free in the code being run.
+(report "run open code" (try (fn () `(fn (x) ~(do (run `(+ x 1)) `0)))))
+;; A type system (environment classifiers, MetaOCaml's "closed" check) exists
+;; precisely to rule this out statically.
+
+;; (c) Scope extrusion needs effects. Our only effect is print, so it can't
+;;     happen here — add mutable refs and `(set! r `x)` inside a binder would
+;;     smuggle x out of scope. Typed MSP + effects is a research problem.
+
+;; (d) Code is opaque: no equality, no inspection.
+(report "are `1 and `1 equal?" (try (fn () (eq? `1 `1))))
+;; -> #f. You cannot tell two code values apart, ask if one is a constant,
+;;    count its size, find its free variables, or rewrite it.
+
+;; (e) Binding shape is fixed by bracket syntax: you cannot write a bracket
+;;     that binds a *computed* number of variables, or a variable whose *name*
+;;     is data. (See slam/sapp in 02: n-ary => curried.)
+
+;; (f) Generating a dynamic number of MUTUALLY recursive definitions:
+;;     letrec binds one name; a bracket can't bind n. Workaround: one letrec
+;;     over a dispatcher function taking a static tag — this works:
+(def (gen-even-odd)
+  `(letrec dispatch
+     (fn (tag) (fn (n)
+       (if (= tag 0)
+           (if (= n 0) #t ((dispatch 1) (- n 1)))     ; even?
+           (if (= n 0) #f ((dispatch 0) (- n 1))))))  ; odd?
+     (dispatch 0)))
+(report "even? 10 via dispatcher" (try (fn () ((run (gen-even-odd)) 10))))
+
+;; (g) Non-termination of the generator: specialising on something that is
+;;     not actually static (e.g. unrolling a loop whose bound is dynamic) has
+;;     no fallback — the generator just loops. Binding-time decisions are the
+;;     programmer's job; there is no partial-evaluator-style automatic
+;;     generalisation. (Not run — it would hang.)
+
+;; (h) Levels are easy to get wrong in an untyped setting. ``~~c1 does NOT
+;;     mean "c1 two stages later": the inner ~ splices c1's *contents* at
+;;     level 1, so the outer run evaluates (+ 1 2) where code was expected.
+(def c1 `(+ 1 2))
+(report "``~~c1 (level confusion)" (try (fn () (run (run ``~~c1)))))
+(report "``~~`c1 (correct)" (try (fn () (run (run ``~~`c1)))))
+;;     Code values CAN be persisted across stages and spliced later:
+(report "persisted code value" (try (fn () (run `(+ 10 ~(run `c1))))))

@@ -1,0 +1,40 @@
+; 03 — Is staging a macro system? Partly.
+;
+; A "macro" here is just a function from code to code, called inside a splice.
+; It runs at generation time, its arguments are unevaluated (they are code),
+; and hygiene is automatic. But: the call site must be inside a bracket, and the
+; macro can never look *into* its arguments.
+
+;; unless / swap-free control flow: trivially expressible
+(def (unless c body) `(if ~c nil ~body))
+
+;; A loop that is fully unrolled at generation time
+(def (unroll lo hi body)          ; body : code(int) -> code
+  (if (>= lo hi) `nil
+      `(do ~(body (lift lo)) ~(unroll (+ lo 1) hi body))))
+
+(def c `(fn (v) ~(unroll 0 4 (fn (i) `(print "elem" ~i "=" (nth v ~i))))))
+(print c)
+((run c) '(10 20 30 40))
+
+;; Hygiene for free: the macro's temporary `t` cannot capture the user's `t`.
+(def (my-or a b) `(let t ~a (if t t ~b)))
+(def hyg `(let t 5 ~(my-or `#f `t)))
+(print hyg)
+(print "hygienic my-or =>" (run hyg))          ; 5, not #f
+
+;; Deliberate capture (anaphoric macros) is *impossible*: a bracket can only
+;; mention names that are in scope where the bracket is written, so `it`
+;; would have to be bound by the macro and passed to the body as a function:
+(def (aif c then) `(let it ~c (if it ~(then `it) nil)))   ; body takes `it` explicitly
+(print `(fn (xs) ~(aif `(assoc 'b xs) (fn (it) `(cdr ~it)))))
+(print ((run `(fn (xs) ~(aif `(assoc 'b xs) (fn (it) `(cdr ~it))))) '((a . 1) (b . 2))))
+
+;; Things a macro system can do that this cannot:
+;;  * (swap! a b) on arbitrary *places*: needs to know whether the arg is a
+;;    variable, a (car x), an (nth v i)... code is opaque, so impossible.
+;;  * define new binding forms that bind user-chosen names, e.g. (my-let x 3 body):
+;;    the body is already built code; x is already resolved (or unbound) in it.
+;;  * a macro that counts/rewrites its argument (e.g. constant-fold it, or derive it).
+;; All of these need code *inspection*. The design choice "code is opaque" is
+;; exactly what buys you hygiene + well-scopedness guarantees.

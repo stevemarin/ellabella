@@ -1,0 +1,78 @@
+; 02 — First Futamura projection by hand: stage an interpreter, get a compiler.
+;
+; Object language: first-order recursive functions over ints.
+;   prog ::= ((name (param ...) body) ...)
+;   e    ::= int | var | (op e e) | (if e e e) | (call name e ...)
+
+(def prog
+  '((fib  (n)     (if (< n 2) n (+ (call fib (- n 1)) (call fib (- n 2)))))
+    (fact (n acc) (if (= n 0) acc (call fact (- n 1) (* n acc))))
+    (main (n)     (+ (call fib n) (call fact 5 1)))))
+
+(def (prim op a b)
+  (cond ((eq? op '+) (+ a b)) ((eq? op '-) (- a b)) ((eq? op '*) (* a b))
+        ((eq? op '<) (< a b)) ((eq? op '=) (= a b)) (else (error "bad op" op))))
+
+(def (bind ps vs env)
+  (if (null? ps) env (cons (cons (car ps) (car vs)) (bind (cdr ps) (cdr vs) env))))
+
+;; ---------- plain interpreter
+(def (interp e env prog)
+  (cond ((num? e) e)
+        ((sym? e) (lookup e env))
+        ((eq? (car e) 'if)
+         (if (interp (cadr e) env prog) (interp (caddr e) env prog) (interp (cadddr e) env prog)))
+        ((eq? (car e) 'call)
+         (let f (lookup (cadr e) prog)
+           (interp (cadr f) (bind (car f) (map (fn (a) (interp a env prog)) (cddr e)) nil) prog)))
+        (else (prim (car e) (interp (cadr e) env prog) (interp (caddr e) env prog)))))
+
+(def (run-interp prog n) (interp '(call main n) (list (cons 'n n)) prog))
+
+;; ---------- staged interpreter = compiler
+;; Same structure. Differences: env maps names to CODE, results are CODE.
+(def (sprim op a b)
+  (cond ((eq? op '+) `(+ ~a ~b)) ((eq? op '-) `(- ~a ~b)) ((eq? op '*) `(* ~a ~b))
+        ((eq? op '<) `(< ~a ~b)) ((eq? op '=) `(= ~a ~b)) (else (error "bad op" op))))
+
+;; A bracket fixes the *shape* of the code it builds: `(fn (x) ...)` always has
+;; exactly one parameter. To generate an n-ary function for a statically known n
+;; we must recurse in the generator and emit a curried function.
+(def (slam params env k)
+  (if (null? params) (k env)
+      `(fn (x) ~(slam (cdr params) (cons (cons (car params) `x) env) k))))
+(def (sapp f args) (if (null? args) f (sapp `(~f ~(car args)) (cdr args))))
+
+(def (comp e env fenv)
+  (cond ((num? e) (lift e))
+        ((sym? e) (lookup e env))
+        ((eq? (car e) 'if)
+         `(if ~(comp (cadr e) env fenv) ~(comp (caddr e) env fenv) ~(comp (cadddr e) env fenv)))
+        ((eq? (car e) 'call)
+         (sapp (lookup (cadr e) fenv) (map (fn (a) (comp a env fenv)) (cddr e))))
+        (else (sprim (car e) (comp (cadr e) env fenv) (comp (caddr e) env fenv)))))
+
+;; Each object function becomes a letrec; later functions see earlier ones.
+;; (Single-binding letrec + fixed bracket shapes => no mutual recursion without
+;; an encoding; see notes.)
+(def (comp-prog fs fenv)
+  (if (null? fs)
+      (lookup 'main fenv)
+      (let f (car fs)
+        `(letrec g ~(slam (cadr f) nil
+                         (fn (env) (comp (caddr f) env (cons (cons (car f) `g) fenv))))
+           ~(comp-prog (cdr fs) (cons (cons (car f) `g) fenv))))))
+
+(def compiled-code (comp-prog prog nil))
+(print "compiled object program:")
+(print compiled-code)
+(def compiled (run compiled-code))
+
+;; ---------- the same program written directly in the host language, for reference
+(def (hfib n) (if (< n 2) n (+ (hfib (- n 1)) (hfib (- n 2)))))
+(def (hfact n acc) (if (= n 0) acc (hfact (- n 1) (* n acc))))
+(def (hmain n) (+ (hfib n) (hfact 5 1)))
+
+(bench "interpreted   main 15" (fn () (run-interp prog 15)))
+(bench "compiled      main 15" (fn () (compiled 15)))
+(bench "hand-written  main 15" (fn () (hmain 15)))

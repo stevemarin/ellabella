@@ -1,0 +1,125 @@
+# How far does "just multi-stage programming" go?
+
+`msp.py` is a ~450-line interpreter for a small untyped Lisp-like language. Its
+**only** metaprogramming feature is MetaML-style staging:
+
+| form       | meaning                                                              |
+| ---------- | -------------------------------------------------------------------- |
+| `` `e ``   | bracket: code for `e`, one stage later                               |
+| `~e`       | escape: inside a bracket, run `e` now and splice the code it returns |
+| `(run c)`  | execute a code value                                                 |
+| `(lift v)` | code for a literal value                                             |
+
+Code values are **opaque**: you can build, splice, run and print them. You
+cannot inspect, compare, traverse or rewrite them. Binders inside brackets are
+renamed automatically (hygiene). A present-stage variable used inside a bracket
+is persisted into the code (cross-stage persistence). The language has no
+macros, no reflection, no `eval` of data and no types.
+
+```bash
+python3 msp.py experiments/02-interpreter-to-compiler.msp
+for f in experiments/*.msp; do echo "== $f"; python3 msp.py "$f"; done
+```
+
+"Steps" are evaluator steps counted by the host, a rough cost measure.
+
+## Results
+
+| #   | experiment                                 | works?         | result                                                                                 |
+| --- | ------------------------------------------ | -------------- | -------------------------------------------------------------------------------------- |
+| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps                                                                         |
+| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749                                           |
+| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not |
+| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards |
+| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                      |
+| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps                                                                    |
+| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                     |
+| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                     |
+| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                       |
+| 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                 |
+
+### What plain MSP can do
+
+- **Partial evaluation and specialization.** This is what staging is for:
+  `power`, regex matching, dot products with known vectors.
+- **Turning interpreters into compilers.** Stage an interpreter and you get a
+  compiler (the first Futamura projection). In 02 the compiled program costs
+  within 0.05% of the hand-written program. For building DSLs this is the most
+  important result.
+- **Removing abstraction overhead.** Code written once against an interface (a
+  dictionary such as `+ * 0`) can be instantiated with staged operations, and
+  the dictionary disappears from the generated code (04, 08). This is how
+  generics and type classes compile to fast code without a dedicated compiler
+  feature.
+- **Hygienic macros**, as long as the macro only _places_ its arguments and
+  never _examines_ them. Hygiene comes for free (03).
+- **Code transformation through non-standard interpretation.** Differentiation
+  usually means rewriting syntax. Here it works by running the program on staged
+  dual numbers (08). A lot of "inspect and rewrite code" work can be turned into
+  "run the program on a different domain."
+- **Any number of stages.** Code that generates code that generates code (07).
+- **Generic programming from a schema** (10), but only when the schema is data.
+
+### What it can't do, and why
+
+Almost every limit comes from one design decision: **code is opaque**. That
+decision is also what gives hygiene and well-scoped output.
+
+1. **No inspecting code.** You can't optimize after generation, pattern-match on
+   an argument, test whether two pieces of code are equal (09d), find free
+   variables, or count code size. You can't write macros that look at their
+   arguments, such as `swap!` on arbitrary places, symbolic derivatives, or
+   constant folding of an argument. **Workaround:** keep static information next
+   to the code (partially static values, 04 and 08). This works well, but every
+   operation has to be written twice, once for each binding time.
+2. **The shape of a binder is fixed by the bracket's syntax.** `` `(fn (x) …) ``
+   always has exactly one parameter. You can't bind a computed number of
+   variables, or a variable whose name is data. n-ary functions become curried
+   ones (02 `slam`/`sapp`). Mutually recursive definitions, generated in a
+   number known only at generation time, need a dispatcher encoding (09f).
+3. **Brackets are lexically scoped.** A bracket can mention only variables that
+   lexically enclose it. In 07 a helper outside the `(fn (x) …)` wrote `` `x ``,
+   which silently became a reference to a _global_ `x`. Generators have to pass
+   the code for each variable around explicitly. This is correct behavior, but
+   easy to trip over.
+4. **Duplicated computation.** Splicing a code value twice computes it twice
+   (05). Let-insertion fixes it, but because a bracket builds one expression,
+   the generator has to be written in continuation-passing style. Real systems
+   add delimited control (shift/reset) to the generator so it can stay in direct
+   style. That is a feature _beyond_ plain MSP.
+5. **Untyped staging has sharp edges.** Using a later-stage variable too early
+   (09a), running open code (09b) and confusing levels (` `~~c `` in 09h) are
+   all caught only at run time, or show up as wrong behavior. MetaOCaml-style
+   typing rules these out statically. Once you add mutable state, _scope
+   extrusion_ (code escaping its binder through a reference) becomes possible,
+   and preventing it in a typed system is still an open research problem.
+6. **Binding times are the programmer's job.** Nothing works out what is static.
+   If you unroll over something that isn't really static, the generator loops
+   forever. An offline partial evaluator would do this automatically, but would
+   give up control and predictability.
+7. **No reflection on the program itself.** "Deriving" needs the type or schema
+   as a separate piece of data (10), because nothing in the language reads its
+   own definitions.
+
+### Summary
+
+Plain MSP covers most of what people use metaprogramming _for_ in performance
+work: specialization, compiling DSLs, removing abstraction overhead, and code
+generation that follows the shape of known data. It's weak where the input to
+the metaprogram is _syntax_ rather than _values_: syntax-inspecting macros,
+optimizing already-built code, and reflection. You can often get around that by
+turning the task into non-standard interpretation over values (partially static
+data, dual numbers, schemas as data), at the cost of boilerplate and CPS.
+
+## Possible next steps
+
+- Add `shift/reset` to the generator and redo 05/08 in direct style. This
+  measures how much of the CPS cost is down to plain MSP rather than staging
+  itself.
+- Add a type system with levels and environment classifiers, to make 09a, b and
+  h static errors.
+- Add mutable refs and show scope extrusion.
+- Add a single code-inspection primitive (e.g. `code-const?`) and see which
+  limits it removes and which guarantees it breaks.
+- Compile `run` to Python closures or bytecode, so speedups are real wall-clock
+  numbers rather than step counts.

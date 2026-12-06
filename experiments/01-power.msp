@@ -1,0 +1,21 @@
+; 01 — The canonical example: specialise x^n on a statically known n.
+
+(def (power n x)
+  (cond ((= n 0) 1)
+        ((= (mod n 2) 0) (let y (power (/ n 2) x) (* y y)))
+        (else (* x (power (- n 1) x)))))
+
+; Same algorithm, but x is a *code* value. n is known now; x is known later.
+(def (spower n x)
+  (cond ((= n 0) `1)
+        ((= (mod n 2) 0) `(let y ~(spower (/ n 2) x) (* y y)))
+        (else `(* ~x ~(spower (- n 1) x)))))
+
+(def power13-code `(fn (x) ~(spower 13 `x)))
+(print "generated:") (print power13-code)
+
+(def power13 (run power13-code))
+
+(bench "unstaged (power 13 2)" (fn () (power 13 2)))
+(bench "staged   (power13 2) " (fn () (power13 2)))
+(bench "cost of generating+running once" (fn () ((run `(fn (x) ~(spower 13 `x))) 2)))

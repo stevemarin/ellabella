@@ -1,0 +1,45 @@
+; 04 — Code is opaque, so you cannot optimise generated code after the fact.
+;      You can only avoid generating bad code in the first place, by keeping
+;      static information alongside the code: "partially static" values.
+
+;; Naive staged dot product of a static vector with a dynamic one.
+(def (sdot u v i)        ; u: static list, v: code of a list
+  (if (null? u) `0
+      `(+ (* ~(lift (car u)) (nth ~v ~(lift i))) ~(sdot (cdr u) v (+ i 1)))))
+(print "naive:" `(fn (v) ~(sdot '(1 0 0 2) `v 0)))
+;; => multiplications by 0 and 1, additions of 0. And we can't write
+;;    (simplify code) because there is no way to look inside a code value.
+
+;; Fix: a richer abstract domain. A value is either static (known number) or
+;; dynamic (code). Operations simplify when they can.
+(def (sta n) (cons 'S n))
+(def (dyn c) (cons 'D c))
+(def (static? x) (eq? (car x) 'S))
+(def (reify x) (if (static? x) (lift (cdr x)) (cdr x)))
+
+(def (ps+ a b)
+  (cond ((and (static? a) (static? b)) (sta (+ (cdr a) (cdr b))))
+        ((and (static? a) (= (cdr a) 0)) b)
+        ((and (static? b) (= (cdr b) 0)) a)
+        (else (dyn `(+ ~(reify a) ~(reify b))))))
+(def (ps* a b)
+  (cond ((and (static? a) (static? b)) (sta (* (cdr a) (cdr b))))
+        ((or (and (static? a) (= (cdr a) 0)) (and (static? b) (= (cdr b) 0))) (sta 0))
+        ((and (static? a) (= (cdr a) 1)) b)
+        ((and (static? b) (= (cdr b) 1)) a)
+        (else (dyn `(* ~(reify a) ~(reify b))))))
+
+;; The dot product is now written ONCE, against an abstract "number" interface…
+(def (dot num+ num* zero u v)
+  (if (null? u) zero (num+ (num* (car u) (car v)) (dot num+ num* zero (cdr u) (cdr v)))))
+
+;; …and instantiated: (1) plain numbers, (2) partially-static values.
+(print "plain:" (dot + * 0 '(1 0 0 2) '(5 6 7 8)))
+
+(def (dyn-elems v n) (map (fn (i) (dyn `(nth ~v ~(lift i)))) (range 0 n)))
+(def u '(1 0 0 2))
+(def code `(fn (v) ~(reify (dot ps+ ps* (sta 0) (map sta u) (dyn-elems `v 4)))))
+(print "partially static:" code)
+(print "=>" ((run code) '(5 6 7 8)))
+;; Note the "type class" dictionary (num+, num*, zero) has vanished from the
+;; generated code entirely: staging erased the abstraction overhead.

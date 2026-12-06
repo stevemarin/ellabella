@@ -1,0 +1,37 @@
+; 08 — Differentiation without looking at code.
+;
+; Symbolic differentiation is the textbook "macro that rewrites its argument",
+; which opaque code forbids. But if the function is written against an
+; abstract number interface, we can instantiate that interface with
+; *staged dual numbers* and the generator produces the derivative code.
+; (Non-standard interpretation replaces code inspection.)
+
+;; A dual number is (primal . tangent); each component is partially static
+;; (reusing the S/D trick from 04) so the generated code is clean.
+(def (sta n) (cons 'S n)) (def (dyn c) (cons 'D c))
+(def (static? x) (eq? (car x) 'S))
+(def (reify x) (if (static? x) (lift (cdr x)) (cdr x)))
+(def (ps+ a b) (cond ((and (static? a) (static? b)) (sta (+ (cdr a) (cdr b))))
+                     ((and (static? a) (= (cdr a) 0)) b) ((and (static? b) (= (cdr b) 0)) a)
+                     (else (dyn `(+ ~(reify a) ~(reify b))))))
+(def (ps* a b) (cond ((and (static? a) (static? b)) (sta (* (cdr a) (cdr b))))
+                     ((or (and (static? a) (= (cdr a) 0)) (and (static? b) (= (cdr b) 0))) (sta 0))
+                     ((and (static? a) (= (cdr a) 1)) b) ((and (static? b) (= (cdr b) 1)) a)
+                     (else (dyn `(* ~(reify a) ~(reify b))))))
+
+(def (d+ a b) (cons (ps+ (car a) (car b)) (ps+ (cdr a) (cdr b))))
+(def (d* a b) (cons (ps* (car a) (car b))
+                    (ps+ (ps* (car a) (cdr b)) (ps* (cdr a) (car b)))))
+(def (dconst n) (cons (sta n) (sta 0)))
+
+;; The user's function, written once, generically over (add mul const):
+(def (f add mul k x)        ; f(x) = 3x^3 + 2x + 7
+  (add (mul (k 3) (mul x (mul x x))) (add (mul (k 2) x) (k 7))))
+
+(print "f(2) plainly:" (f + * (fn (n) n) 2))
+
+;; Instantiate with staged duals; x is (dyn `x . static 1)
+(def df-code `(fn (x) ~(reify (cdr (f d+ d* dconst (cons (dyn `x) (sta 1)))))))
+(print "generated f':" df-code)
+(print "f'(2) =" ((run df-code) 2))         ; 9x^2+2 = 38
+;; (No CSE: x*x appears more than once. Adding let-insertion (05) fixes that.)

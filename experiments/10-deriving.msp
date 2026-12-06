@@ -1,0 +1,28 @@
+; 10 — "deriving" (generic programming) via staging.
+; Macros like Rust's #[derive] or Haskell's deriving read the TYPE DEFINITION.
+; Plain MSP has nothing to read: the schema must be supplied as ordinary data.
+; Given that, generating specialised validators / printers is easy.
+
+;; schema ::= int | str | (list schema) | (record (field schema) ...)
+(def person '(record (name str) (age int) (tags (list str))))
+
+(def (gen-valid s v)                ; s static schema, v: code of a value
+  (cond ((eq? s 'int) `(num? ~v))
+        ((eq? s 'str) `(str? ~v))
+        ((eq? (car s) 'list)
+         `(letrec ok (fn (xs) (or (null? xs) (and ~(gen-valid (cadr s) `(car xs)) (ok (cdr xs)))))
+            (ok ~v)))
+        ((eq? (car s) 'record)       ; records are lists in field order
+         (gen-fields (cdr s) v))))
+(def (gen-fields fs v)
+  (if (null? fs) `(null? ~v)
+      `(and (pair? ~v) ~(gen-valid (cadr (car fs)) `(car ~v)) ~(gen-fields (cdr fs) `(cdr ~v)))))
+
+(def valid-person-code `(fn (p) ~(gen-valid person `p)))
+(print valid-person-code)
+(def valid-person (run valid-person-code))
+(print (valid-person (list "ann" 41 (list "x" "y"))))
+(print (valid-person (list "bob" "41" nil)))
+;; Note the splice of `(car ~v)` into deeper positions duplicates the access
+;; path (car (cdr (cdr p)))... — harmless here, but the let-insertion issue
+;; from 05 again.

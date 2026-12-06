@@ -1,0 +1,27 @@
+; 05 — Code duplication, and why naive staging changes semantics/cost.
+
+;; Splicing the same code value twice duplicates the computation:
+(def (square c) `(* ~c ~c))
+(print (square `(expensive 10)))      ; (expensive 10) evaluated twice!
+;; With effects it's worse: (square `(print "hi")) prints twice.
+
+;; The fix is "let-insertion": bind the code to a variable first. Because a
+;; bracket can only produce an *expression*, the generator must be written in
+;; continuation-passing style so the let can wrap the *rest* of the generated
+;; code:
+(def (let! c k) `(let t ~c ~(k `t)))
+(def (square2 c k) (let! c (fn (t) (k `(* ~t ~t)))))
+(print (square2 `(expensive 10) (fn (r) `(+ ~r 1))))
+
+;; Example: staged Fibonacci-ish recurrence that would explode without sharing.
+;; f(0)=a, f(1)=b, f(n)=f(n-1)+f(n-2), all static n, dynamic a and b.
+(def (sfib-naive n a b) (if (= n 0) a (sfib-naive (- n 1) b `(+ ~a ~b))))
+(print "naive n=6:" `(fn (a b) ~(sfib-naive 6 `a `b)))
+
+(def (sfib n a b k)
+  (if (= n 0) (k a) (let! `(+ ~a ~b) (fn (t) (sfib (- n 1) b t k)))))
+(print "CPS + let-insertion n=6:" `(fn (a b) ~(sfib 6 `a `b (fn (r) r))))
+
+;; Cost: everything that might insert a let must be in CPS (or use a monad).
+;; Real systems add effects (delimited control: shift/reset) to the generator
+;; to do this in direct style. That's an *extra* feature beyond plain MSP.
