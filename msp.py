@@ -22,11 +22,12 @@ let / letrec / if / cond / and / or / do, top-level def. Pure except `print`.
 
 import sys
 import threading
+from typing import ClassVar
 
 
 # ----------------------------------------------------------------- data
 class Sym:
-    _table: "dict[str, Sym]" = {}
+    _table: ClassVar[dict[str, Sym]] = {}
     name: str
 
     def __new__(cls, name):
@@ -92,7 +93,23 @@ class LangError(Exception):
 
 S = Sym
 FN, LET, LETREC, IF, QUOTE, CODE, ESC, RUN, DEF, DO, COND, AND, OR, ELSE = map(
-    S, ["fn", "let", "letrec", "if", "quote", "code", "esc", "run", "def", "do", "cond", "and", "or", "else"]
+    S,
+    [
+        "fn",
+        "let",
+        "letrec",
+        "if",
+        "quote",
+        "code",
+        "esc",
+        "run",
+        "def",
+        "do",
+        "cond",
+        "and",
+        "or",
+        "else",
+    ],
 )
 
 
