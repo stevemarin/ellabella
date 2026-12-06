@@ -20,6 +20,7 @@ Base language: ints, bools, strings, symbols ('x), cons lists, first-class fns,
 let / letrec / if / cond / and / or / do, top-level def. Pure except `print`.
 """
 
+import queue
 import sys
 import threading
 from typing import ClassVar
@@ -83,6 +84,35 @@ class Gen:
         self.sym = sym
 
 
+class Fiber:
+    """A suspended computation running on its own thread, delimited by a reset."""
+
+    def __init__(self, interp, thunk):
+        self.interp = interp
+        self.inbox = queue.Queue()  # driver -> fiber
+        self.outbox = queue.Queue()  # fiber -> driver
+
+        def body():
+            interp.fibers[threading.get_ident()] = self
+            self.inbox.get()
+            try:
+                self.outbox.put(("done", thunk()))
+            except BaseException as ex:
+                self.outbox.put(("err", ex))
+            finally:
+                interp.fibers.pop(threading.get_ident(), None)
+
+        threading.Thread(target=body, daemon=True).start()
+
+    def resume(self, value):
+        self.inbox.put(value)
+        return self.outbox.get()
+
+    def suspend(self, payload):
+        self.outbox.put(("shift", payload))
+        return self.inbox.get()
+
+
 class StageError(Exception):
     pass
 
@@ -111,6 +141,7 @@ FN, LET, LETREC, IF, QUOTE, CODE, ESC, RUN, DEF, DO, COND, AND, OR, ELSE = map(
         "else",
     ],
 )
+SHIFT, RESET = S("shift"), S("reset")
 
 
 def from_list(xs, tail=None):
@@ -292,6 +323,7 @@ class Interp:
     def __init__(self):
         self.glob = {}
         self.steps = 0
+        self.fibers = {}
         self.gensym_n = 0
         self.out = sys.stdout
         install_prims(self)
@@ -345,6 +377,15 @@ class Interp:
             return Code(self.build(e[1], env, 1))
         if h is ESC:
             raise StageError("escape (~) outside of any bracket")
+        if h is RESET:
+            return self.reset(lambda: self.ev(e[1], env))
+        if h is SHIFT:
+            fiber = self.fibers.get(threading.get_ident())
+            if fiber is None:
+                raise LangError("shift outside of any reset")
+            # Suspend this fiber; hand (k-name, body, env) to whoever is driving it.
+            msg = fiber.suspend((e[1], e[2], env))
+            return msg
         if h is RUN:
             c = self.ev(e[1], env)
             if not isinstance(c, Code):
@@ -376,6 +417,36 @@ class Interp:
         f = self.ev(h, env)
         args = [self.ev(x, env) for x in e[1:]]
         return self.apply(f, args)
+
+    # -------- delimited control: one-shot shift/reset
+    #
+    # (reset e) runs e on its own thread (a "fiber"). (shift k body) suspends the
+    # current fiber and runs body -- itself under a fresh reset, as shift
+    # semantics require -- with k bound to a function that resumes the fiber.
+    # k may be called at most once (one-shot), which is all let-insertion needs.
+
+    def reset(self, thunk):
+        return self.drive(Fiber(self, thunk), None)
+
+    def drive(self, fiber, value):
+        tag, x = fiber.resume(value)
+        if tag == "done":
+            return x
+        if tag == "err":
+            raise x
+        kname, body, env = x  # tag == "shift"
+
+        used = [False]
+
+        def k(v):
+            if used[0]:
+                raise LangError("continuation already resumed (continuations are one-shot)")
+            used[0] = True
+            return self.drive(fiber, v)
+
+        env2 = dict(env)
+        env2[kname] = k
+        return self.reset(lambda: self.ev(body, env2))
 
     def apply(self, f, args):
         if isinstance(f, Closure):
@@ -422,6 +493,11 @@ class Interp:
             env2 = dict(env)
             env2[e[1]] = Gen(q)
             return [LETREC, q, self.build(e[2], env2, n), self.build(e[3], env2, n)]
+        if h is SHIFT:
+            q = self.fresh(e[1])
+            env2 = dict(env)
+            env2[e[1]] = Gen(q)
+            return [SHIFT, q, self.build(e[2], env2, n)]
         if h is QUOTE:
             return e
         if h is CODE:
@@ -602,6 +678,7 @@ PRELUDE = r"""
 
 def main(argv):
     I = Interp()
+    threading.stack_size(1 << 26)  # fibers (shift/reset) get smaller stacks
     I.run_src(PRELUDE)
     for path in argv[1:]:
         with open(path) as f:

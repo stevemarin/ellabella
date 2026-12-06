@@ -16,6 +16,12 @@ renamed automatically (hygiene). A present-stage variable used inside a bracket
 is persisted into the code (cross-stage persistence). The language has no
 macros, no reflection, no `eval` of data and no types.
 
+One extension sits on top, used only by the `b` experiments: **`(reset e)` /
+`(shift k e)`**, one-shot delimited control. It lets 05 and 08 be redone in
+direct style, to measure what plain MSP was missing there. Each `reset` runs its
+body on its own thread, and `shift` suspends that thread, so a continuation can
+be resumed only once. That is enough for let-insertion.
+
 ```bash
 python3 msp.py experiments/02-interpreter-to-compiler.msp
 for f in experiments/*.msp; do echo "== $f"; python3 msp.py "$f"; done
@@ -25,18 +31,20 @@ for f in experiments/*.msp; do echo "== $f"; python3 msp.py "$f"; done
 
 ## Results
 
-| #   | experiment                                 | works?         | result                                                                                 |
-| --- | ------------------------------------------ | -------------- | -------------------------------------------------------------------------------------- |
-| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps                                                                         |
-| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749                                           |
-| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not |
-| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards |
-| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                      |
-| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps                                                                    |
-| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                     |
-| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                     |
-| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                       |
-| 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                 |
+| #   | experiment                                 | works?         | result                                                                                      |
+| --- | ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------- |
+| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps                                                                              |
+| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749                                                |
+| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not      |
+| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards      |
+| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                           |
+| 05b | the same, with `shift/reset`               | yes            | direct style: one `let!` call, no CPS. A misplaced `reset` produces ill-scoped code         |
+| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps                                                                         |
+| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                          |
+| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                          |
+| 08b | autodiff with sharing, `shift/reset`       | yes            | user's `f` unchanged. The CPS version forces `f` into CPS too; both generate identical code |
+| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                            |
+| 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                      |
 
 ### What plain MSP can do
 
@@ -84,9 +92,28 @@ decision is also what gives hygiene and well-scoped output.
    easy to trip over.
 4. **Duplicated computation.** Splicing a code value twice computes it twice
    (05). Let-insertion fixes it, but because a bracket builds one expression,
-   the generator has to be written in continuation-passing style. Real systems
-   add delimited control (shift/reset) to the generator so it can stay in direct
-   style. That is a feature _beyond_ plain MSP.
+   the generator has to be written in continuation-passing style. **Adding
+   `shift/reset` removes the CPS completely** (05b, 08b):
+   - `sfib` becomes the naive version plus one `let!` call.
+   - In 08b, the user's function `f` stays untouched. Without `shift/reset`, CPS
+     spreads past the library into the user's code (compare `f` with `f-cps`).
+
+   The CPS cost was therefore entirely due to missing control operators, not to
+   staging itself. What it costs instead:
+   - **Scope extrusion comes back.** `let!` hoists a binding up to the nearest
+     `reset`. If that `reset` sits outside a `fn` whose parameter the expression
+     uses, the generated code is ill-scoped (05b "reset outside fn"). It is only
+     caught when the code runs, if at all. Opaque code guaranteed well-scoped
+     output; `shift` breaks that guarantee. Placing the `reset` is now a
+     correctness decision.
+   - **The same mechanism is also an optimization.** If the expression _doesn't_
+     use the parameter, hoisting it past the `fn` is loop-invariant code motion,
+     for free (05b, last example).
+   - **Dead bindings.** Let-insertion binds every operation eagerly. In 08b the
+     derivative-only code still computes the unused value of `f` (`t_10`,
+     `t_11`). Removing dead bindings needs either inspecting code, which isn't
+     possible, or tracking usage in the generator.
+
 5. **Untyped staging has sharp edges.** Using a later-stage variable too early
    (09a), running open code (09b) and confusing levels (` `~~c `` in 09h) are
    all caught only at run time, or show up as wrong behavior. MetaOCaml-style
@@ -109,15 +136,16 @@ generation that follows the shape of known data. It's weak where the input to
 the metaprogram is _syntax_ rather than _values_: syntax-inspecting macros,
 optimizing already-built code, and reflection. You can often get around that by
 turning the task into non-standard interpretation over values (partially static
-data, dual numbers, schemas as data), at the cost of boilerplate and CPS.
+data, dual numbers, schemas as data), at the cost of boilerplate. Avoiding
+duplicated work used to cost CPS as well. Delimited control removes that cost,
+but brings back the scoping hazards that opaque code otherwise rules out.
 
 ## Possible next steps
 
-- Add `shift/reset` to the generator and redo 05/08 in direct style. This
-  measures how much of the CPS cost is down to plain MSP rather than staging
-  itself.
 - Add a type system with levels and environment classifiers, to make 09a, b and
-  h static errors.
+  h static errors. Then see whether it can also reject the misplaced `reset` in
+  05b; this is the problem studied in Kameyama, Kiselyov and Shan's work on
+  let-insertion.
 - Add mutable refs and show scope extrusion.
 - Add a single code-inspection primitive (e.g. `code-const?`) and see which
   limits it removes and which guarantees it breaks.
