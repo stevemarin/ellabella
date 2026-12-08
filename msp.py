@@ -99,7 +99,7 @@ class VB:
     fv: generated variables the right-hand side depends on (including the
     variables of the bindings it depends on), which decides where it may land."""
 
-    __slots__ = ("kind", "var", "ast", "fv", "locus")
+    __slots__ = ("ast", "fv", "kind", "locus", "var")
 
     def __init__(self, kind, var, ast, fv, locus):
         self.kind, self.var, self.ast, self.fv, self.locus = kind, var, ast, fv, locus
@@ -116,7 +116,7 @@ class Locus:
 class Acc:
     """Accumulates the free variables and virtual bindings of code being built."""
 
-    __slots__ = ("fv", "vb", "seen")
+    __slots__ = ("fv", "seen", "vb")
 
     def __init__(self):
         self.fv, self.vb, self.seen = set(), [], set()
@@ -1417,7 +1417,7 @@ def install_prims(I):
             raise LangError("with-locus-rec: body must return code, got " + show(c))
         i = 0
         while i < len(l.table):  # generating one function may request more
-            key, var, gen, _, _ = l.table[i]
+            key, _var, gen, _, _ = l.table[i]
             rhs = I.apply(gen, [key])
             if not isinstance(rhs, Code):
                 raise LangError("genletrec generator must return code, got " + show(rhs))
