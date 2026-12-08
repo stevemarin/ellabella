@@ -16,7 +16,8 @@ Binders inside brackets are renamed automatically (hygiene). A present-stage
 variable used inside a bracket is "cross-stage persisted": numbers/bools become
 literals, anything else (closures, lists) is embedded by reference as (% value).
 
-Extensions, each measured separately (see README): one-shot shift/reset,
+Extensions, each measured separately (see README): shift/reset (multi-shot
+by replay),
 effect-free let(rec)-insertion (genlet / with-locus / mkgenlet / with-locus-rec),
 computed binders (gen-fn / gen-app), and one exception to opacity: code may
 reveal that it is a constant (code-const? / code-value).
@@ -149,6 +150,15 @@ class Acc:
         return Code(ast, fv, self.vb)
 
 
+def ast_key(a):
+    """A hashable structural key for an AST (type-tagged, so 1 != #t)."""
+    if isinstance(a, list):
+        return tuple(ast_key(x) for x in a)
+    if isinstance(a, Const):
+        return ("%", id(a.v))
+    return (type(a).__name__, a)
+
+
 def place(vbs, ast, must):
     """Turn the virtual bindings that must land here into real lets around ast.
     must(r, placed) says whether binding r has to land here, given the set of
@@ -219,11 +229,23 @@ class Scope:
 
 
 class Fiber(Scope):
-    """A suspended computation running on its own thread, delimited by a reset."""
+    """A suspended computation running on its own thread, delimited by a reset.
 
-    def __init__(self, interp, thunk):
+    A thread can be resumed only once, so continuations are made multi-shot by
+    REPLAY: to resume shift number i a second time, the reset's body is run
+    again on a new fiber, and shifts 0..i-1 return the answers they got the
+    first time (`replay`) without suspending. This relies on generation being
+    deterministic, which it is apart from fresh names and print: replays make
+    new fresh names (so each copy of the continuation has its own binders), and
+    print is silent until the replay reaches shift i."""
+
+    def __init__(self, interp, thunk, replay=()):
         super().__init__()
         self.interp = interp
+        self.thunk = thunk
+        self.replay = list(replay)  # answers to feed the first shifts
+        self.answers = []  # answers to the shifts so far
+        self.quiet = bool(self.replay)  # silencing print until replay is done
         self.inbox = queue.Queue()  # driver -> fiber
         self.outbox = queue.Queue()  # fiber -> driver
 
@@ -476,6 +498,9 @@ class Interp:
         self.muted_by = {}  # generated variable -> the shift that muted it
         self.gensym_n = 0
         self.out = sys.stdout
+        self.genlet_memo = {}  # (code, locus) -> its virtual binding
+        self.replays = 0  # multi-shot resumptions, each one a replay
+        self.quiet = 0  # > 0 while a replay is re-running already-done work
         self.compile_mode = False  # --compile: run (and closed fns) via Python
         self.fn_cache = {}  # id(fn form) -> (form, python fn or None, free names)
         Closure.interp = self
@@ -618,6 +643,14 @@ class Interp:
             fiber = self.fibers.get(threading.get_ident())
             if fiber is None:
                 raise LangError("shift outside of any reset")
+            i = len(fiber.answers)
+            if i < len(fiber.replay):  # replaying: answer as the first time
+                v = fiber.replay[i]
+                fiber.answers.append(v)
+                if i + 1 == len(fiber.replay):
+                    fiber.quiet = False
+                    self.quiet -= 1
+                return v
             # Suspend this fiber; hand (k-name, body, env) to whoever is driving it.
             msg = fiber.suspend((e[1], e[2], env, flat(e)))
             return msg
@@ -699,6 +732,14 @@ class Interp:
         fiber.base = here.snapshot()
         fiber.base_depth = here.depth() + 1
         tag, x = fiber.resume(value)
+        if tag != "shift" and fiber.quiet:
+            fiber.quiet = False
+            self.quiet -= 1
+            if tag == "done":
+                raise LangError(
+                    "replay diverged: the reset's body finished before reaching "
+                    "the shift being resumed (is generation deterministic?)"
+                )
         if tag == "done":
             return x
         if tag == "err":
@@ -706,15 +747,17 @@ class Interp:
         kname, body, env, src = x  # tag == "shift"
         self.mute(fiber, src, here.depth())
 
+        prefix = list(fiber.answers)  # the answers that led to this shift
         used = [False]
 
         def k(v):
-            if used[0]:
-                raise LangError(
-                    "continuation already resumed (continuations are one-shot)"
-                )
-            used[0] = True
-            return self.drive(fiber, v)
+            if not used[0]:  # first time: resume the suspended thread
+                used[0] = True
+                fiber.answers.append(v)
+                return self.drive(fiber, v)
+            self.replays += 1
+            self.quiet += 1
+            return self.drive(Fiber(self, fiber.thunk, [*prefix, v]), None)
 
         env2 = dict(env)
         env2[kname] = k
@@ -926,6 +969,7 @@ class Interp:
         result = None
         for form in forms:
             self.unmute()  # nothing captured by a shift survives a top-level form
+            self.genlet_memo.clear()  # share bindings within one form only
             if isinstance(form, list) and form and form[0] is DEF:
                 if isinstance(form[1], list):  # (def (f x y) body)
                     name, params = form[1][0], form[1][1:]
@@ -1305,12 +1349,21 @@ def install_prims(I):
             raise LangError("genlet: the locus must come from with-locus")
         if not isinstance(c.ast, list) or not c.ast or c.ast[0] is QUOTE:
             return c
-        t = I.fresh(S("t"), "genlet " + clip(show(c), 60))
-        deps = set(c.fv) | {r.var for r in c.vb}
+        # Identical code for the same locus shares one binding (common
+        # subexpression elimination). Generated variables are fresh, so equal
+        # ASTs mean the same binders, hence the same value: genlet already
+        # assumes the expression is pure when it moves it.
+        key = (ast_key(c.ast), id(locus))
+        vb = I.genlet_memo.get(key)
+        if vb is None or vb.locus is not locus:
+            t = I.fresh(S("t"), "genlet " + clip(show(c), 60))
+            deps = set(c.fv) | {r.var for r in c.vb}
+            vb = VB("let", t, c.ast, frozenset(deps), locus)
+            I.genlet_memo[key] = vb
         acc = Acc()
         acc.add_vb(c.vb)
-        acc.add_vb([VB("let", t, c.ast, frozenset(deps), locus)])
-        return acc.code(t)
+        acc.add_vb([vb])
+        return acc.code(vb.var)
 
     @p("with-locus")
     def _with_locus(f):
@@ -1408,6 +1461,8 @@ def install_prims(I):
 
     @p("print")
     def _print(*xs):
+        if I.quiet:
+            return
         for x in xs:
             if isinstance(x, Code):
                 I.check_scope(x, "print")
@@ -1515,6 +1570,11 @@ def install_prims(I):
         """(check "source") -> list of level-check errors (nil if it passes)"""
         gtypes = dict(getattr(I, "gtypes", {})) or {name: UNK for name in g}
         return from_list(Checker(gtypes).check_forms(parse(tokenize(src))))
+
+    @p("replay-count")
+    def _replay_count():
+        """(replay-count) -> multi-shot resumptions so far (each is a replay)"""
+        return I.replays
 
     @p("compiling?")
     def _compilingp():

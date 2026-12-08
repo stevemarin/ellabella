@@ -1,6 +1,6 @@
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~1800-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~1900-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -16,11 +16,14 @@ renamed automatically (hygiene). A present-stage variable used inside a bracket
 is persisted into the code (cross-stage persistence). The language has no
 macros, no reflection, no `eval` of data and no types.
 
-One extension sits on top, used only by the `b` experiments: **`(reset e)` /
-`(shift k e)`**, one-shot delimited control. It lets 05 and 08 be redone in
-direct style, to measure what plain MSP was missing there. Each `reset` runs its
-body on its own thread, and `shift` suspends that thread, so a continuation can
-be resumed only once. That is enough for let-insertion.
+One extension sits on top, used by the `b` experiments and 16: **`(reset e)` /
+`(shift k e)`**, delimited control. It lets 05 and 08 be redone in direct style,
+to measure what plain MSP was missing there. Each `reset` runs its body on its
+own thread, and `shift` suspends that thread. A thread can be resumed only once,
+which is enough for let-insertion. Calling `k` again _replays_: the `reset`'s
+body runs again from the start, and the earlier shifts get the answers they got
+the first time. That makes continuations multi-shot, which if-insertion needs
+(16).
 
 A second way to do let-insertion needs no control effects at all (13):
 **`genlet` / `genletrec`**, after Kiselyov and Yallop. A code value can carry
@@ -95,6 +98,7 @@ experiment prints the same results in both modes.
 | 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b without `shift`: no `reset` to misplace, no dead bindings. Ackermann and n mutually recursive functions       |
 | 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                |
 | 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400          |
+| 16  | if-insertion ("the trick"), multi-shot `k` | yes            | direct style via replay; a DFA compiles to one function per state. Replay costs 1.3× (depth 1) to 2.6× (depth 5) over CPS |
 
 ### What plain MSP can do
 
@@ -214,6 +218,12 @@ decision is also what gives hygiene and well-scoped output.
      it does. 08b's derivative goes from 11 `let`s to 5, and `sfib` loses its
      unused last sum. This needed no code inspection, only usage tracked on the
      code values.
+   - **Shared bindings.** Two `genlet`s of identical code (for the same locus,
+     in one top-level form) share one binding: ``(+ ~(genlet `(car xs)) ~(genlet `(car xs)))``
+     binds `(car xs)` once. Generated variables are fresh, so identical code
+     means identical binders and the same value. That is common-subexpression
+     elimination done by the system, while users still can't compare code. Like
+     the rest of `genlet`, it assumes the expression is pure.
    - **No hoisting past a test.** "As far out as possible" would put
      `(car xs)` above the `(null? xs)` test that guards it, and the generated
      code would fail on `nil`. So an `if` (and each arm of `cond`, `and`, `or`)
@@ -287,9 +297,13 @@ decision is also what gives hygiene and well-scoped output.
      `reset` returns, because until then `k` might still have put `x` back. It
      shows the whole ill-scoped result instead, and names the `shift` that
      carried `x` out.
-   - **One-shot continuations avoid a hole.** With multi-shot continuations a
-     binder can be re-entered inside itself, generating shadowed code that none
-     of the dynamic checks catch (the paper's §4.5). Our `shift` is one-shot.
+   - **Multi-shot by replay avoids a hole.** With multi-shot continuations a
+     binder can be re-entered inside itself, generating `(fn (x) (fn (x) …))`
+     with the same name twice, which none of the dynamic checks catch (the
+     paper's §4.5). That happens when the continuation is copied after its
+     binder's fresh name was chosen. Replay re-runs the binder too, so each copy
+     gets its own name: `(reset `(fn (x) ~(shift k (k (k `1)))))` gives
+     `(fn (x_45) (fn (x_44) 1))` (16).
 
 6. **Binding times are the programmer's job.** Nothing works out what is static.
    If you unroll over something that isn't really static, the generator loops
@@ -316,7 +330,8 @@ with no effects at all, can't extrude, doesn't speculate past a test, drops dead
 bindings, and generates mutually recursive groups of computed size. Two narrow
 holes in opacity (14), computed binders and visible constants, remove the
 curried-function and tagging workarounds without giving up hygiene or scope
-safety.
+safety. If-insertion needs the continuation once per branch, and replay gives
+that on a one-shot substrate (16), at a cost that grows with nesting depth.
 
 ## Possible next steps
 
@@ -328,6 +343,8 @@ safety.
 - Go one step past constants: reveal whether code is a variable, and test two
   variables for equality. That would allow algebraic simplification such as
   `x - x = 0`, at the cost of exposing sharing.
+- Real multi-shot continuations (copying the stack, or a CPS interpreter
+  for generators) instead of replay, to remove its depth-dependent cost.
 - Compile generators too, so the cost of generation can be measured on the
   same footing. That needs brackets in the Python back end: code values built
   by compiled code.

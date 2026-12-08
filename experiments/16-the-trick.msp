@@ -1,0 +1,89 @@
+; 16 — If-insertion ("the trick") with multi-shot continuations.
+;
+; Let-insertion uses its continuation once. If-insertion uses it once per
+; branch: when a dynamic value d is known to be one of a few static values,
+; generate (if (eq? d v1) <rest with v1> (if (eq? d v2) <rest with v2> ...))
+; and specialise the rest of the generator to each vi. Partial evaluators
+; call this "the trick". In direct style it needs `k` more than once.
+;
+; Our shift runs on threads, and a thread can only be resumed once. So the
+; first call to k resumes the thread, and each later call REPLAYS: the reset's
+; body runs again from the start, and the shifts before this one get the
+; answers they got the first time. Generation is deterministic except for
+; fresh names and print, so a replay builds the same code with new names, and
+; print stays silent until the replay catches up.
+
+(def (cases d vals k)               ; the case analysis, with k explicit
+  (if (null? (cdr vals)) (k (car vals))   ; closed domain: the last needs no test
+      `(if (eq? ~d ~(lift (car vals))) ~(k (car vals)) ~(cases d (cdr vals) k))))
+(def (trick d vals) (shift k (cases d vals k)))   ; ...and in direct style
+
+(def (spower n x) (if (= n 0) `1 `(* ~x ~(spower (- n 1) x))))
+
+(print "=== the trick, buried in an expression")
+;; The exponent is dynamic but known to be 0..3. The context (* 2 []) is part
+;; of the continuation, so it is copied into every branch.
+(def pw `(fn (x n) ~(reset `(* 2 ~(spower (trick `n '(0 1 2 3)) `x)))))
+(print pw)
+(print "  x=3, n=2 =>" ((run pw) 3 2))
+
+(print "")
+(print "=== a DFA, compiled to one function per state")
+;; Strings over {a, b} that end in "ab". The input is dynamic, but each
+;; character is a or b, so the trick turns it into a static symbol and the
+;; next state is computed at generation time. genletrec (13) makes one
+;; function per reachable state; genlet (13) binds (car cs) once per state,
+;; just inside its binder, because the test of every branch uses it.
+(def dfa '((s0 (a . s1) (b . s0))
+           (s1 (a . s1) (b . s2))
+           (s2 (a . s1) (b . s0))))
+(def accepting '(s2))
+(def (next q c) (lookup c (lookup q dfa)))
+(def (member? x xs) (and (pair? xs) (or (eq? x (car xs)) (member? x (cdr xs)))))
+
+(def (compile-dfa start)
+  (with-locus-rec (fn (l)
+    (let g (mkgenlet l)
+      (letrec state (fn (q)
+          `(fn (cs) (if (null? cs) ~(lift (member? q accepting))
+                        ~(reset (let c (trick (genlet `(car cs)) '(a b))
+                                  `(~(g state (next q c)) (cdr cs)))))))
+        (g state 's0))))))
+(def dfa-code (compile-dfa 's0))
+(print dfa-code)
+(def m (run dfa-code))
+(print "  aab =>" (m '(a a b)) "  aba =>" (m '(a b a)) "  bbab =>" (m '(b b a b)))
+;; No interpreter of the transition table survives: each state is a function,
+;; each transition a direct call. Without multi-shot k, the generator has to
+;; be written in CPS around each character test.
+
+(print "")
+(print "=== what replay costs")
+;; d nested tricks over 3 values each. Direct style vs the same generator in
+;; CPS, which plain MSP can write without shift (it needs k only explicitly).
+(def (nest-shift xs vals)
+  (if (null? xs) `0 (let i (trick (car xs) vals) `(+ ~(lift i) ~(nest-shift (cdr xs) vals)))))
+(def (nest-cps xs vals)
+  (if (null? xs) `0 (cases (car xs) vals (fn (i) `(+ ~(lift i) ~(nest-cps (cdr xs) vals))))))
+(def (measure d)
+  (let r0 (replay-count)
+    (let a (steps (fn () (gen-fn d (fn (xs) (nest-cps xs '(0 1 2))))))
+      (let b (steps (fn () (gen-fn d (fn (xs) (reset (nest-shift xs '(0 1 2)))))))
+        (print "  d =" d "  CPS:" (cdr a) "steps   shift:" (cdr b) "steps,"
+               (- (replay-count) r0) "replays")))))
+(print "d = 2, direct style:" (gen-fn 2 (fn (xs) (reset (nest-shift xs '(0 1 2))))))
+(measure 1) (measure 2) (measure 3) (measure 4) (measure 5)
+;; Both generate the same code (up to variable names). Each replay re-runs
+;; the generator up to the trick it resumes, so direct style costs a factor
+;; that grows with nesting depth: 1.3x at depth 1, 2.6x at depth 5. Real
+;; multi-shot continuations (copying the stack) would avoid that.
+
+(print "")
+(print "=== scope: copies get fresh binders; a misplaced reset is still caught")
+;; The POPL 2026 paper (section 4.5) notes that re-entering a continuation
+;; inside itself can generate (fn (x) (fn (x) ...)): the same binder name
+;; twice, which none of the dynamic checks catch. With replay, the second
+;; copy builds its binder again, so it gets a fresh name:
+(print "k inside k:" (reset `(fn (x) ~(shift k (k (k `1))))))
+;; A reset outside the binder puts the tests (on a) outside the fn:
+(print (cdr (try (fn () (reset `(fn (a) ~(lift (trick `a '(0 1)))))))))
