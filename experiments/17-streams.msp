@@ -1,0 +1,240 @@
+; 17 — A staged stream library, in the style of strymonas.
+;
+; Kiselyov, Biboudis, Palladinos & Smaragdakis, "Stream Fusion, to
+; Completeness" (POPL 2017): a stream pipeline written with map, filter,
+; take, flat-map and zip-with should compile to a loop with no intermediate
+; lists, closures or tuples, including the hard case: zip of nested streams.
+;
+; strymonas generates imperative loops over mutable variables. This language
+; has neither loops nor mutation, so here a stream's state is passed as the
+; parameters of tail-recursive functions:
+;
+;   * A stream is (init . step). The state is static data whose leaves are
+;     code: (list 'inner o x i) is "in the inner loop", with three dynamic
+;     components. step is a generator: given a state and three continuations
+;     (skip st), (yield x st), (done), it generates the code for one step.
+;   * The consumer makes ONE FUNCTION PER STATE SHAPE (the state with its
+;     code leaves blanked out), with genletrec (13), memoised on the shape.
+;     Its parameters are the code leaves, however many there are: gen-fn (14).
+;     So the modes of flat-map and zip-with are static: they choose which
+;     function runs, and are never tested at run time.
+;   * map and zip-with bind each new element with genlet (13): computed once
+;     even if used twice downstream, and not at all if nothing uses it.
+;
+; The library is direct style for its users; inside, steps take explicit
+; continuations, as in strymonas.
+
+;; ---- states: static data with code at the leaves
+(def (shape st)
+  (cond ((code? st) '%code) ((pair? st) (cons (shape (car st)) (shape (cdr st)))) (else st)))
+(def (leaves st)
+  (cond ((code? st) (list st)) ((pair? st) (append (leaves (car st)) (leaves (cdr st)))) (else nil)))
+(def (n-leaves sh)
+  (cond ((eq? sh '%code) 1) ((pair? sh) (+ (n-leaves (car sh)) (n-leaves (cdr sh)))) (else 0)))
+(def (rebuild sh cs)            ; -> (state . unused codes)
+  (cond ((eq? sh '%code) cs)
+        ((pair? sh) (let a (rebuild (car sh) cs)
+                      (let b (rebuild (cdr sh) (cdr a))
+                        (cons (cons (car a) (car b)) (cdr b)))))
+        (else (cons sh cs))))
+
+;; ---- a stream: (init . step); (step st skip yield done) -> code
+(def (stream init step) (cons init step))
+(def (s-init s) (car s))
+(def (s-step s) (cdr s))
+
+(def (s-range a b)
+  (stream a (fn (i skip yield done) `(if (>= ~i ~b) ~(done) ~(yield i `(+ ~i 1))))))
+(def (s-of-list l)
+  (stream l (fn (l skip yield done) `(if (null? ~l) ~(done) ~(yield (genlet `(car ~l)) `(cdr ~l))))))
+(def (s-map f s)
+  (stream (s-init s) (fn (st skip yield done)
+    ((s-step s) st skip (fn (x st2) (yield (genlet (f x)) st2)) done))))
+(def (s-filter p s)
+  (stream (s-init s) (fn (st skip yield done)
+    ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(skip st2))) done))))
+(def (s-take n s)
+  (stream (cons n (s-init s)) (fn (st skip yield done)
+    `(if (<= ~(car st) 0) ~(done)
+         ~((s-step s) (cdr st)
+             (fn (st2) (skip (cons (car st) st2)))
+             (fn (x st2) (yield x (cons `(- ~(car st) 1) st2)))
+             done)))))
+(def (s-take-while p s)
+  (stream (s-init s) (fn (st skip yield done)
+    ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(done))) done))))
+(def (s-flat-map f s)            ; f: code -> stream
+  (stream (list 'outer (s-init s)) (fn (st skip yield done)
+    (if (eq? (car st) 'outer)
+        ((s-step s) (cadr st)
+           (fn (o) (skip (list 'outer o)))
+           (fn (x o) (skip (list 'inner o x (s-init (f x)))))
+           done)
+        (let o (cadr st) (let x (caddr st)
+          ((s-step (f x)) (cadddr st)
+             (fn (i) (skip (list 'inner o x i)))
+             (fn (y i) (yield y (list 'inner o x i)))
+             (fn () (skip (list 'outer o))))))))))
+(def (s-zip-with f s1 s2)
+  (stream (list 'left (s-init s1) (s-init s2)) (fn (st skip yield done)
+    (let right (fn (a b x)        ; have x from s1; pull from s2
+                 ((s-step s2) b
+                    (fn (b2) (skip (list 'right a b2 x)))
+                    (fn (y b2) (yield (genlet (f x y)) (list 'left a b2)))
+                    done))
+      (if (eq? (car st) 'left)
+          ((s-step s1) (cadr st)
+             (fn (a2) (skip (list 'left a2 (caddr st))))
+             (fn (x a2) (right a2 (caddr st) x))
+             done)
+          (right (cadr st) (caddr st) (cadddr st)))))))
+
+;; ---- the consumer: one generated function per state shape
+(def (s-fold f z s)
+  (with-locus-rec (fn (l)
+    (let g (mkgenlet l)
+      (letrec ((loop (fn (sh)
+                 (gen-fn (n-leaves sh) (fn (vs)
+                   (let st (car (rebuild sh vs))
+                     ((s-step s) (cdr st)
+                        (fn (st2) (jump (cons (car st) st2)))
+                        (fn (x st2) (jump (cons (f (car st) x) st2)))
+                        (fn () (car st))))))))
+               (jump (fn (st) (gen-app (g loop (shape st)) (leaves st)))))
+        (jump (cons z (s-init s))))))))
+(def (s-sum s) (s-fold (fn (a x) `(+ ~a ~x)) `0 s))
+(def (s-count s) (s-fold (fn (a x) `(+ ~a 1)) `0 s))
+
+(def (s-from a)                 ; a, a+1, ... forever
+  (stream a (fn (i skip yield done) (yield i `(+ ~i 1)))))
+
+(print "=== fusion")
+(def sq-evens `(fn (n) ~(s-sum (s-map (fn (x) `(* ~x ~x))
+                                       (s-filter (fn (x) `(= (mod ~x 2) 0)) (s-range `0 `n))))))
+(print "sum of squares of evens below n:" sq-evens)
+;; One function, two parameters (accumulator, i). No lists, no closures.
+
+(def (expensive x) (* x x))
+(print "")
+(print "count (take 3 (map expensive xs)):"
+  `(fn (xs) ~(s-count (s-take `3 (s-map (fn (x) `(expensive ~x)) (s-of-list `xs))))))
+;; count never looks at the elements, so (expensive x) and even (car xs) are
+;; gone: genlet only emits bindings that something uses.
+
+(print "")
+(print "take from an infinite stream:"
+  `(fn (n) ~(s-sum (s-take `n (s-filter (fn (x) `(= (mod ~x 3) 0)) (s-from `1))))))
+
+(print "")
+(print "=== nesting: one function per loop")
+(def tri-sum `(fn (n) ~(s-sum (s-flat-map (fn (x) (s-map (fn (y) `(* ~x ~y)) (s-range `0 x)))
+                                          (s-range `0 `n)))))
+(print tri-sum)
+;; The outer and inner loops are separate functions; the inner one carries the
+;; outer state (and x) along, and hands back to the outer one when it is done.
+
+(print "")
+(print "=== the hard case: zip of two nested streams")
+(def zz `(fn (n m) ~(s-sum (s-zip-with (fn (a b) `(* ~a ~b))
+                                       (s-flat-map (fn (x) (s-range `0 x)) (s-range `0 `n))
+                                       (s-flat-map (fn (y) (s-range y `m)) (s-range `0 `m))))))
+(print zz)
+;; Six functions: the reachable combinations of left/right (does zip hold an
+;; element of the first stream?) and outer/inner for each flat-map. Every
+;; transition is a direct call; no mode is tested at run time.
+
+(print "")
+(print "=== against an unstaged stream library")
+;; The same design, run directly: states are lists, steps are closures.
+(def (u-range a b) (cons a (fn (i skip yield done) (if (>= i b) (done) (yield i (+ i 1))))))
+(def (u-map f s)
+  (cons (car s) (fn (st skip yield done) ((cdr s) st skip (fn (x st2) (yield (f x) st2)) done))))
+(def (u-filter p s)
+  (cons (car s) (fn (st skip yield done)
+    ((cdr s) st skip (fn (x st2) (if (p x) (yield x st2) (skip st2))) done))))
+(def (u-flat-map f s)
+  (cons (list 'outer (car s)) (fn (st skip yield done)
+    (if (eq? (car st) 'outer)
+        ((cdr s) (cadr st) (fn (o) (skip (list 'outer o)))
+                 (fn (x o) (skip (list 'inner o x (car (f x))))) done)
+        (let o (cadr st) (let x (caddr st)
+          ((cdr (f x)) (cadddr st) (fn (i) (skip (list 'inner o x i)))
+                       (fn (y i) (yield y (list 'inner o x i))) (fn () (skip (list 'outer o))))))))))
+(def (u-zip-with f s1 s2)
+  (cons (list 'left (car s1) (car s2)) (fn (st skip yield done)
+    (let right (fn (a b x) ((cdr s2) b (fn (b2) (skip (list 'right a b2 x)))
+                                       (fn (y b2) (yield (f x y) (list 'left a b2))) done))
+      (if (eq? (car st) 'left)
+          ((cdr s1) (cadr st) (fn (a2) (skip (list 'left a2 (caddr st))))
+                    (fn (x a2) (right a2 (caddr st) x)) done)
+          (right (cadr st) (caddr st) (cadddr st)))))))
+(def (u-fold f z s)
+  (letrec loop (fn (acc st) ((cdr s) st (fn (st2) (loop acc st2))
+                                       (fn (x st2) (loop (f acc x) st2)) (fn () acc)))
+    (loop z (car s))))
+(def (u-sum s) (u-fold + 0 s))
+
+(def (u-sq-evens n) (u-sum (u-map (fn (x) (* x x)) (u-filter (fn (x) (= (mod x 2) 0)) (u-range 0 n)))))
+(def (u-tri-sum n) (u-sum (u-flat-map (fn (x) (u-map (fn (y) (* x y)) (u-range 0 x))) (u-range 0 n))))
+(def (u-zz n m) (u-sum (u-zip-with * (u-flat-map (fn (x) (u-range 0 x)) (u-range 0 n))
+                                     (u-flat-map (fn (y) (u-range y m)) (u-range 0 m)))))
+
+;; Plain lists: every stage builds an intermediate list.
+(def (l-filter p xs) (cond ((null? xs) nil) ((p (car xs)) (cons (car xs) (l-filter p (cdr xs))))
+                           (else (l-filter p (cdr xs)))))
+(def (l-flat-map f xs) (if (null? xs) nil (append (f (car xs)) (l-flat-map f (cdr xs)))))
+(def (l-zip-with f xs ys) (if (or (null? xs) (null? ys)) nil
+                              (cons (f (car xs) (car ys)) (l-zip-with f (cdr xs) (cdr ys)))))
+(def (l-sum xs) (foldl + 0 xs))
+(def (l-sq-evens n) (l-sum (map (fn (x) (* x x)) (l-filter (fn (x) (= (mod x 2) 0)) (range 0 n)))))
+(def (l-tri-sum n) (l-sum (l-flat-map (fn (x) (map (fn (y) (* x y)) (range 0 x))) (range 0 n))))
+(def (l-zz n m) (l-sum (l-zip-with * (l-flat-map (fn (x) (range 0 x)) (range 0 n))
+                                     (l-flat-map (fn (y) (range y m)) (range 0 m)))))
+
+;; By hand, for the two that are easy to write by hand.
+(def (h-sq-evens n)
+  (letrec loop (fn (acc i) (if (>= i n) acc (loop (if (= (mod i 2) 0) (+ acc (* i i)) acc) (+ i 1))))
+    (loop 0 0)))
+(def (h-tri-sum n)
+  (letrec outer (fn (acc x)
+      (if (>= x n) acc
+          (letrec inner (fn (acc y) (if (>= y x) acc (inner (+ acc (* x y)) (+ y 1))))
+            (outer (inner acc 0) (+ x 1)))))
+    (outer 0 0)))
+
+(def f-sq-evens (run sq-evens)) (def f-tri-sum (run tri-sum)) (def f-zz (run zz))
+(def (agree? name fs args)
+  (let rs (map (fn (f) (apply-list f args)) fs)
+    (print name args "=>" rs (if (all-equal? rs) "agree" "DISAGREE"))))
+(def (apply-list f args) (cond ((null? (cdr args)) (f (car args))) (else (f (car args) (cadr args)))))
+(def (all-equal? xs) (or (null? (cdr xs)) (and (= (car xs) (cadr xs)) (all-equal? (cdr xs)))))
+(agree? "sq-evens" (list f-sq-evens u-sq-evens l-sq-evens h-sq-evens) '(37))
+(agree? "tri-sum " (list f-tri-sum u-tri-sum l-tri-sum h-tri-sum) '(13))
+(agree? "zz      " (list f-zz u-zz l-zz) '(9 9))
+(agree? "zz      " (list f-zz u-zz l-zz) '(12 5))
+
+(print "")
+(print "--- sum of squares of evens below 1000")
+(bench "lists        " (fn () (l-sq-evens 1000)))
+(bench "streams      " (fn () (u-sq-evens 1000)))
+(bench "staged       " (fn () (f-sq-evens 1000)))
+(bench "hand-written " (fn () (h-sq-evens 1000)))
+(print "--- sum of x*y for y < x < 60 (1770 pairs)")
+(bench "lists        " (fn () (l-tri-sum 60)))
+(bench "streams      " (fn () (u-tri-sum 60)))
+(bench "staged       " (fn () (f-tri-sum 60)))
+(bench "hand-written " (fn () (h-tri-sum 60)))
+(print "--- zip of two nested streams, n = m = 60")
+(bench "lists        " (fn () (l-zz 60 60)))
+(bench "streams      " (fn () (u-zz 60 60)))
+(bench "staged       " (fn () (f-zz 60 60)))
+;; Steps (interpreted): staged is within 4% of hand-written on the flat
+;; pipeline and 21% on the nested one, and 2.5-7x fewer than the unstaged
+;; library, which pays for a closure per step and a list per state.
+;; Under --compile the flat pipeline is still close to hand-written, but the
+;; nested one is about 3.4x slower. That is not staging: the hand-written
+;; version is two nested loops, while fusion makes one state machine of tail
+;; calls, and Python has no tail calls, so its stack grows by a frame per
+;; element. The same state machine written by hand is just as slow. strymonas
+;; emits while loops over mutable variables; a language with neither relies on
+;; its back end compiling tail calls into jumps.

@@ -79,26 +79,27 @@ experiment prints the same results in both modes.
 
 ## Results
 
-| #   | experiment                                 | works?         | result                                                                                                                    |
-| --- | ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps. Compiled: 0.43 → 0.11 µs                                                                                  |
-| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs; hand-written: 47 µs                               |
-| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                    |
-| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                    |
-| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                         |
-| 05b | the same, with `shift/reset`               | yes            | direct style: one `let!` call, no CPS. A misplaced `reset` would produce ill-scoped code; the scope check (12) stops it   |
-| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps. Compiled: 32 → 11 µs                                                                                 |
-| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                        |
-| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                        |
-| 08b | autodiff with sharing, `shift/reset`       | yes            | user's `f` unchanged. The CPS version forces `f` into CPS too; both generate identical code                               |
-| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                          |
-| 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                                                    |
-| 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter, and 05b's misplaced `reset` |
-| 12  | dynamic scope-extrusion checks             | yes            | eager vs Cause-for-Concern on the POPL 2026 listings: matches the paper's Table 4. C4C accepts Listing 10, eager doesn't  |
-| 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b without `shift`: no `reset` to misplace, no dead bindings. Ackermann and n mutually recursive functions       |
-| 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                |
-| 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400          |
-| 16  | if-insertion ("the trick"), multi-shot `k` | yes            | direct style via replay; a DFA compiles to one function per state. Replay costs 1.3× (depth 1) to 2.6× (depth 5) over CPS |
+| #   | experiment                                 | works?         | result                                                                                                                          |
+| --- | ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps. Compiled: 0.43 → 0.11 µs                                                                                        |
+| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs; hand-written: 47 µs                                     |
+| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                          |
+| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                          |
+| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                               |
+| 05b | the same, with `shift/reset`               | yes            | direct style: one `let!` call, no CPS. A misplaced `reset` would produce ill-scoped code; the scope check (12) stops it         |
+| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps. Compiled: 32 → 11 µs                                                                                       |
+| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                              |
+| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                              |
+| 08b | autodiff with sharing, `shift/reset`       | yes            | user's `f` unchanged. The CPS version forces `f` into CPS too; both generate identical code                                     |
+| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                                |
+| 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                                                          |
+| 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter, and 05b's misplaced `reset`       |
+| 12  | dynamic scope-extrusion checks             | yes            | eager vs Cause-for-Concern on the POPL 2026 listings: matches the paper's Table 4. C4C accepts Listing 10, eager doesn't        |
+| 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b without `shift`: no `reset` to misplace, no dead bindings. Ackermann and n mutually recursive functions             |
+| 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                      |
+| 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400                |
+| 16  | if-insertion ("the trick"), multi-shot `k` | yes            | direct style via replay; a DFA compiles to one function per state. Replay costs 1.3× (depth 1) to 2.6× (depth 5) over CPS       |
+| 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged |
 
 ### What plain MSP can do
 
@@ -108,6 +109,21 @@ experiment prints the same results in both modes.
   compiler (the first Futamura projection). In 02 the compiled program costs
   within 0.05% of the hand-written program. For building DSLs this is the most
   important result.
+- **A real library: stream fusion** (17). `map`, `filter`, `take`,
+  `take-while`, `flat-map` and `zip-with` over ranges, lists and infinite
+  streams compile to tail-recursive functions with no intermediate lists,
+  closures or tuples. That includes `zip` of two nested streams, the case
+  strymonas was built to solve. Without loops or mutation, a stream's state is
+  static data with code at the leaves. The consumer makes one function per
+  state _shape_ with `genletrec`, with as many parameters as the state has code
+  leaves (`gen-fn`), so the modes of `flat-map` and `zip` choose a function
+  instead of being tested at run time. `genlet` binds each element once and
+  drops unused ones, so `count` of `(map expensive xs)` never calls
+  `expensive`. Everything from 13 and 14 was needed, and nothing else was.
+  The one thing it exposed is outside staging: fused code is a state machine
+  of tail calls, and the Python back end has no tail calls, so under
+  `--compile` the nested pipeline runs 3.4× slower than hand-written nested
+  loops. A hand-written state machine is just as slow.
 - **Real speedups, not just fewer steps** (15). With `--compile`, staging
   speeds up 01 3.8×, 02 227× and 06 3×, against 5.3×, 35× and 2.9× by step
   count. Steps weigh every evaluation the same. Compiled, the overhead staging
@@ -343,6 +359,8 @@ that on a one-shot substrate (16), at a cost that grows with nesting depth.
 - Go one step past constants: reveal whether code is a variable, and test two
   variables for equality. That would allow algebraic simplification such as
   `x - x = 0`, at the cost of exposing sharing.
+- Compile tail calls within a `letrec` group into a loop in the Python back
+  end, so fused stream code (17) stops paying a stack frame per element.
 - Real multi-shot continuations (copying the stack, or a CPS interpreter
   for generators) instead of replay, to remove its depth-dependent cost.
 - Compile generators too, so the cost of generation can be measured on the
