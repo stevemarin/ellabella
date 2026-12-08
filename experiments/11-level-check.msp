@@ -59,9 +59,7 @@
    (def bad (reset `(fn (x) ~(square `(+ x 1)))))")
 
 (print "")
-(print "...and that last one really is broken when run:")
+(print "...but the dynamic scope check (12) stops that last one while generating:")
 (def (let! c) (shift k `(let t ~c ~(k `t))))
 (def (square c) (let t (let! c) `(* ~t ~t)))
-(def bad (reset `(fn (x) ~(square `(+ x 1)))))
-(print "  " bad)
-(print "  " (cdr (try (fn () ((run bad) 2)))))
+(print "  " (cdr (try (fn () (reset `(fn (x) ~(square `(+ x 1))))))))

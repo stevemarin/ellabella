@@ -58,12 +58,16 @@ class Closure:
 
 
 class Code:
-    """An opaque code value. .ast is private to the implementation."""
+    """An opaque code value. .ast is private to the implementation.
 
-    __slots__ = ("ast",)
+    .fv is the set of generated variables (fresh names made by `build`) that
+    occur free in the code, kept up to date as code is combined, so the scope
+    check never has to traverse an AST."""
 
-    def __init__(self, ast):
-        self.ast = ast
+    __slots__ = ("ast", "fv")
+
+    def __init__(self, ast, fv=frozenset()):
+        self.ast, self.fv = ast, frozenset(fv)
 
 
 class Const:
@@ -84,10 +88,32 @@ class Gen:
         self.sym = sym
 
 
-class Fiber:
+class Scope:
+    """The future-stage binders whose bodies are being built right now.
+
+    A generated variable is *in scope* only while the `build` of its binder's
+    body is on the current stack. With delimited control that stack is split
+    across fibers, so this is deep binding: a fiber's scope is whatever was in
+    scope where it was last resumed (`base`) plus the binders it has entered
+    itself since (`local`). A shift handler runs in the context of its reset,
+    so binders inside the captured continuation are NOT in scope there."""
+
+    def __init__(self):
+        self.base = frozenset()
+        self.local = []
+
+    def __contains__(self, v):
+        return v in self.base or v in self.local
+
+    def snapshot(self):
+        return self.base.union(self.local)
+
+
+class Fiber(Scope):
     """A suspended computation running on its own thread, delimited by a reset."""
 
     def __init__(self, interp, thunk):
+        super().__init__()
         self.interp = interp
         self.inbox = queue.Queue()  # driver -> fiber
         self.outbox = queue.Queue()  # fiber -> driver
@@ -325,14 +351,47 @@ class Interp:
         self.glob = {}
         self.steps = 0
         self.fibers = {}
+        self.main_scope = Scope()
+        self.binder_of = {}  # generated variable -> source of the binder form
         self.gensym_n = 0
         self.out = sys.stdout
         install_prims(self)
 
-    def fresh(self, s):
+    def fresh(self, s, binder=None):
         self.gensym_n += 1
         base = s.name.rstrip("0123456789_") or "v"
-        return S(f"{base}_{self.gensym_n}")
+        q = S(f"{base}_{self.gensym_n}")
+        if binder is not None:
+            self.binder_of[q] = binder
+        return q
+
+    # -------- scope-extrusion check (dynamic, as in BER MetaOCaml)
+    def scope(self):
+        return self.fibers.get(threading.get_ident(), self.main_scope)
+
+    def check_scope(self, c, where):
+        """Every generated variable free in code c must be in scope here."""
+        if not c.fv:
+            return
+        sc = self.scope()
+        for v in sorted(c.fv, key=lambda v: v.name):
+            if v not in sc:
+                raise StageError(
+                    f"scope extrusion at {where}: the code\n"
+                    f"    {clip(show(c))}\n"
+                    f"  mentions {v.name}, bound by\n"
+                    f"    {clip(self.binder_of.get(v, '?'))}\n"
+                    f"  but that binder's body is no longer being built here"
+                )
+
+    def check_closed(self, c):
+        if c.fv:
+            v = min(c.fv, key=lambda v: v.name)
+            raise StageError(
+                f"run of open code: {v.name} is free in\n"
+                f"    {clip(show(c))}\n"
+                f"  (bound by {clip(self.binder_of.get(v, '?'))})"
+            )
 
     # -------- stage 0 evaluation
     def ev(self, e, env):
@@ -375,7 +434,10 @@ class Interp:
         if h is QUOTE:
             return datum(e[1])
         if h is CODE:
-            return Code(self.build(e[1], env, 1))
+            fv = set()
+            c = Code(self.build(e[1], env, 1, fv), fv)
+            self.check_scope(c, "bracket " + clip(flat(e), 50))
+            return c
         if h is ESC:
             raise StageError("escape (~) outside of any bracket")
         if h is UNCHECKED:
@@ -393,6 +455,7 @@ class Interp:
             c = self.ev(e[1], env)
             if not isinstance(c, Code):
                 raise LangError("run: not a code value: " + show(c))
+            self.check_closed(c)
             return self.ev(c.ast, {})
         if h is DO:
             v = None
@@ -432,6 +495,8 @@ class Interp:
         return self.drive(Fiber(self, thunk), None)
 
     def drive(self, fiber, value):
+        # Deep binding: the resumed fiber runs on top of the resumer's scope.
+        fiber.base = self.scope().snapshot()
         tag, x = fiber.resume(value)
         if tag == "done":
             return x
@@ -468,63 +533,86 @@ class Interp:
         raise LangError("not a function: " + show(f))
 
     # -------- building code at stage n >= 1
-    def build(self, e, env, n):
+    #
+    # fv collects the generated variables free in the result. Each binder
+    # enters the current Scope while its body is built, and leaves it after.
+    def bind_body(self, qs, e, env, n, fv):
+        sc = self.scope()
+        sc.local.extend(qs)
+        inner = set()
+        try:
+            r = self.build(e, env, n, inner)
+        finally:
+            # A shift in the body suspends and later resumes this same thread,
+            # so sc is still our fiber's scope: pop exactly what we pushed.
+            del sc.local[len(sc.local) - len(qs) :]
+        fv |= inner.difference(qs)
+        return r
+
+    def build(self, e, env, n, fv):
         self.steps += 1
         if isinstance(e, Sym):
             if e in env:
                 v = env[e]
                 if isinstance(v, Gen):
+                    fv.add(v.sym)
                     return v.sym
                 return lift_value(v)  # cross-stage persistence
             return e  # global / primitive: resolved when run
         if not isinstance(e, list) or not e:
             return e
         h = e[0]
+        if h in (FN, LET, LETREC, SHIFT):
+            src = clip(flat(e), 60)
         if h is FN:
             env2 = dict(env)
             ps = []
             for p in e[1]:
-                q = self.fresh(p)
+                q = self.fresh(p, src)
                 env2[p] = Gen(q)
                 ps.append(q)
-            return [FN, ps, self.build(e[2], env2, n)]
+            return [FN, ps, self.bind_body(ps, e[2], env2, n, fv)]
         if h is LET:
-            q = self.fresh(e[1])
+            q = self.fresh(e[1], src)
             env2 = dict(env)
             env2[e[1]] = Gen(q)
-            return [LET, q, self.build(e[2], env, n), self.build(e[3], env2, n)]
+            rhs = self.build(e[2], env, n, fv)
+            return [LET, q, rhs, self.bind_body([q], e[3], env2, n, fv)]
         if h is LETREC:
-            q = self.fresh(e[1])
+            q = self.fresh(e[1], src)
             env2 = dict(env)
             env2[e[1]] = Gen(q)
-            return [LETREC, q, self.build(e[2], env2, n), self.build(e[3], env2, n)]
+            rhs = self.bind_body([q], e[2], env2, n, fv)
+            return [LETREC, q, rhs, self.bind_body([q], e[3], env2, n, fv)]
         if h is UNCHECKED:
-            return self.build(e[1], env, n)
+            return self.build(e[1], env, n, fv)
         if h is SHIFT:
-            q = self.fresh(e[1])
+            q = self.fresh(e[1], src)
             env2 = dict(env)
             env2[e[1]] = Gen(q)
-            return [SHIFT, q, self.build(e[2], env2, n)]
+            return [SHIFT, q, self.bind_body([q], e[2], env2, n, fv)]
         if h is QUOTE:
             return e
         if h is CODE:
-            return [CODE, self.build(e[1], env, n + 1)]
+            return [CODE, self.build(e[1], env, n + 1, fv)]
         if h is ESC:
             if n == 1:
                 c = self.ev(e[1], env)
                 if not isinstance(c, Code):
                     raise LangError("~ expects a code value, got " + show(c))
+                self.check_scope(c, "splice " + clip(flat(e), 50))
+                fv |= c.fv
                 return c.ast
-            return [ESC, self.build(e[1], env, n - 1)]
+            return [ESC, self.build(e[1], env, n - 1, fv)]
         if h is COND:
             return [COND] + [
                 [
-                    ELSE if c[0] is ELSE else self.build(c[0], env, n),
-                    self.build(c[1], env, n),
+                    ELSE if c[0] is ELSE else self.build(c[0], env, n, fv),
+                    self.build(c[1], env, n, fv),
                 ]
                 for c in e[1:]
             ]
-        return [self.build(x, env, n) for x in e]
+        return [self.build(x, env, n, fv) for x in e]
 
     # -------- top level
     def run_src(self, src):
@@ -555,6 +643,11 @@ class Interp:
 
 def truthy(v):
     return v is not False and v is not None
+
+
+def clip(s, n=200):
+    s = " ".join(s.split())
+    return s if len(s) <= n else s[: n - 1] + "…"
 
 
 def lift_value(v):
@@ -629,10 +722,17 @@ def install_prims(I):
     g[S("string-length")] = len
     g[S("string-ref")] = lambda s, i: s[i]
     g[S("string-append")] = lambda *xs: "".join(xs)
-    g[S("show")] = show
+    @p("show")
+    def _show(v):
+        if isinstance(v, Code):
+            I.check_scope(v, "show")
+        return show(v)
 
     @p("print")
     def _print(*xs):
+        for x in xs:
+            if isinstance(x, Code):
+                I.check_scope(x, "print")
         print(*[x if isinstance(x, str) else show(x) for x in xs], file=I.out)
 
     @p("error")
@@ -700,7 +800,7 @@ BASE = (NUM, BOOL, STR, SYMT)
 
 
 class CodeT:
-    __slots__ = ("t", "F")
+    __slots__ = ("F", "t")
 
     def __init__(self, t, F=frozenset()):
         self.t, self.F = t, frozenset(F)

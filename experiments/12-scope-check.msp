@@ -1,0 +1,66 @@
+; 12 — The dynamic scope-extrusion check (BER MetaOCaml-style, eager).
+;
+; Every generated variable is "in scope" only while the body of its binder is
+; being built. Every code value carries the set of generated variables free in
+; it. Whenever code is used (spliced with ~, built by a bracket, run, printed),
+; each of its free variables must be in scope at that moment. Otherwise the
+; generator stops with an error that names the variable and its binder.
+;
+; With shift/reset, "in scope" is about the CURRENT stack: a shift handler runs
+; at its reset, outside the binders inside the captured continuation.
+
+(def (show-result label thunk)
+  (let r (try thunk)
+    (if (car r) (print label "=> ok:" (cdr r))
+        (print label "=>" (cdr r)))))
+
+(def (let! c) (shift k `(let t ~c ~(k `t))))
+(def (square c) (let t (let! c) `(* ~t ~t)))
+
+(print "=== caught")
+
+;; 1. 05b's misplaced reset: let! hoists `(+ x 1) above (fn (x) ...).
+(show-result "misplaced reset"
+  (fn () (reset `(fn (x) ~(square `(+ x 1))))))
+
+;; 2. The handler throws the continuation away and returns open code instead.
+(show-result "discarded continuation"
+  (fn () (reset `(fn (x) ~(shift k `(+ x 1))))))
+
+;; 3. A closure smuggles x out of its binder; the bracket runs later.
+(show-result "closure leak"
+  (fn () (let f (reset `(fn (x) ~(shift k (fn () `(+ x 1)))))
+           (f))))
+
+;; 4. Running code whose variables are still being bound (09b). This one is
+;;    open code rather than extrusion: run needs code with NO free variables.
+;;    (The static checker catches this one too, hence `unchecked`.)
+(show-result "run of open code"
+  (fn () (unchecked `(fn (x) ~(do (run `(+ x 1)) `0)))))
+
+(print "")
+(print "=== passes")
+
+(show-result "reset inside the binder"
+  (fn () `(fn (x) ~(reset (square `(+ x 1))))))
+
+;; Hoisting code that doesn't mention x past (fn (x) ...) is fine: that's
+;; loop-invariant code motion, and the check doesn't object.
+(show-result "invariant code motion"
+  (fn () (reset `(fn (x) (+ x ~(square `(* 6 7)))))))
+
+;; Open code is fine to pass around and splice while its binder is live.
+(show-result "open code inside its binder"
+  (fn () `(fn (x) ~(let c `(+ x 1) `(* ~c ~c)))))
+
+(print "")
+(print "=== false positive (the eager check's known weakness)")
+
+;; The handler builds `(+ x 0) OUTSIDE x's binder, but hands it straight back
+;; to the continuation, which puts it back INSIDE (fn (x) ...). The final code
+;; `(fn (x) (+ x 0)) is well scoped, yet the eager check rejects it at the
+;; bracket. This is Listing 10 of Lee et al., "Handling Scope Checks" (POPL
+;; 2026), and footnote 10 of Kiselyov's BER MetaOCaml paper. The paper's
+;; Cause-for-Concern check accepts it.
+(show-result "code returned to its scope via k"
+  (fn () (reset `(fn (x) ~(shift k (k `(+ x 0)))))))

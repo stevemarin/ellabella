@@ -1,6 +1,6 @@
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~450-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~1000-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -30,6 +30,13 @@ unknown, and reports only what is definitely wrong. Two ways around it:
 - `(unchecked e)` exempts one expression;
 - `--unchecked` turns the checker off for the whole run.
 
+Generation is also guarded by a **dynamic scope-extrusion check** (12), the one
+BER MetaOCaml uses. A generated variable is in scope only while the body of its
+binder is being built. Every code value carries its free generated variables.
+Whenever code is spliced, bracketed, run or printed, every one of those
+variables must be in scope at that moment, or the generator stops with an error
+naming the variable and its binder.
+
 ```bash
 python3 msp.py experiments/02-interpreter-to-compiler.msp
 for f in experiments/*.msp; do echo "== $f"; python3 msp.py "$f"; done
@@ -47,7 +54,7 @@ python3 msp.py --unchecked some-file.msp     # skip the level checker
 | 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                    |
 | 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                    |
 | 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                         |
-| 05b | the same, with `shift/reset`               | yes            | direct style: one `let!` call, no CPS. A misplaced `reset` produces ill-scoped code                                       |
+| 05b | the same, with `shift/reset`               | yes            | direct style: one `let!` call, no CPS. A misplaced `reset` would produce ill-scoped code; the scope check (12) stops it   |
 | 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps                                                                                                       |
 | 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                        |
 | 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                        |
@@ -55,6 +62,7 @@ python3 msp.py --unchecked some-file.msp     # skip the level checker
 | 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                          |
 | 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                                                    |
 | 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter, and 05b's misplaced `reset` |
+| 12  | dynamic scope-extrusion check              | yes            | stops extrusion via `shift`, closures and `run` of open code while generating. One known false positive (Listing 10)      |
 
 ### What plain MSP can do
 
@@ -112,10 +120,12 @@ decision is also what gives hygiene and well-scoped output.
    staging itself. What it costs instead:
    - **Scope extrusion comes back.** `let!` hoists a binding up to the nearest
      `reset`. If that `reset` sits outside a `fn` whose parameter the expression
-     uses, the generated code is ill-scoped (05b "reset outside fn"). It is only
-     caught when the code runs, if at all. Opaque code guaranteed well-scoped
-     output; `shift` breaks that guarantee. Placing the `reset` is now a
-     correctness decision.
+     uses, the generated code is ill-scoped (05b "reset outside fn"). Opaque
+     code guaranteed well-scoped output; `shift` breaks that guarantee. Placing
+     the `reset` is now a correctness decision. The dynamic scope check (12)
+     restores the guarantee for _finished_ code: the generator stops at the
+     `~c` inside `let!` that splices `(+ x 1)` outside x's binder, instead of
+     producing code that fails when run.
    - **The same mechanism is also an optimization.** If the expression _doesn't_
      use the parameter, hoisting it past the `fn` is loop-invariant code motion,
      for free (05b, last example).
@@ -125,7 +135,7 @@ decision is also what gives hygiene and well-scoped output.
      possible, or tracking usage in the generator.
 
 5. **Untyped staging has sharp edges.** Using a later-stage variable too early
-   (09a), running open code (09b) and confusing levels (` `~~c `` in 09h) are
+   (09a), running open code (09b) and confusing levels (<code>``~~c</code> in 09h) are
    all caught only at run time, or show up as wrong behavior. MetaOCaml-style
    typing rules these out statically. Once you add mutable state, _scope
    extrusion_ (code escaping its binder through a reference) becomes possible,
@@ -146,8 +156,35 @@ decision is also what gives hygiene and well-scoped output.
      unknown, so open code passed through a function isn't caught, and neither
      is code that is open on only one branch.
    - **It also misses scope extrusion via `shift` (05b).** The checker doesn't
-     know where `let!` will move a binding. Catching that needs classifiers that
-     are _ordered_ by scope (refined environment classifiers).
+     know where `let!` will move a binding. Catching that statically needs
+     classifiers that are _ordered_ by scope (refined environment classifiers),
+     and those reject most useful let-insertion (see below).
+
+   **The dynamic scope check (12) covers what the static checker can't.** It
+   follows BER MetaOCaml (Kiselyov, FLOPS 2014), which dropped environment
+   classifiers for this check:
+   - **Scope is dynamic, not lexical.** A variable is in scope while its
+     binder's body is being built, on the current stack. With `shift/reset` that
+     means _deep_ binding: a fiber's scope is the scope where it was last
+     resumed plus the binders it entered itself. A `shift` handler runs at its
+     `reset`, outside any binder in the captured continuation. A simpler "alive
+     until the body returns" flag would miss 05b, because the `fn` body is only
+     suspended while the handler runs.
+   - **Each code value carries its free variables**, so a check costs time in
+     the number of free variables, not the size of the code. No measurable
+     overhead on any experiment.
+   - **What it catches:** the misplaced `reset`, a handler that discards `k` and
+     returns open code, a closure that smuggles a bracket out of its binder, and
+     `run` of open code. Each error names the variable, its binder in the
+     generator source, and the splice or bracket where it escaped.
+   - **What it gets wrong:** it is _eager_, so it rejects code that leaves its
+     binder's scope and then comes back. In 12 the handler builds `(+ x 0)`
+     outside `x`'s binder and hands it straight to `k`, which puts it back
+     inside. The result is well scoped, but the check has already fired.
+     This is Listing 10 of Lee, Xie, Kiselyov and Yallop, "Handling Scope
+     Checks" (POPL 2026). Their _Cause-for-Concern_ check fixes it: `shift`
+     mutes the binders in the continuation it captures, since resuming it may
+     bring them back into scope.
 
 6. **Binding times are the programmer's job.** Nothing works out what is static.
    If you unroll over something that isn't really static, the generator loops
@@ -167,15 +204,20 @@ optimizing already-built code, and reflection. You can often get around that by
 turning the task into non-standard interpretation over values (partially static
 data, dual numbers, schemas as data), at the cost of boilerplate. Avoiding
 duplicated work used to cost CPS as well. Delimited control removes that cost,
-but brings back the scoping hazards that opaque code otherwise rules out.
+but brings back the scoping hazards that opaque code otherwise rules out. A
+cheap dynamic check catches those while the code is being generated (12).
 
 ## Possible next steps
 
+- Replace the eager scope check with Cause-for-Concern (Lee et al., POPL 2026),
+  so 12's false positive is accepted.
+- Let-insertion without control effects: Kiselyov and Yallop's `genlet` /
+  `genletrec` (PEPM 2022). `genletrec` would generate a statically unknown
+  number of mutually recursive functions without 09f's dispatcher.
 - Grow the level checker into a real type system. Infer function types instead
   of treating parameters as unknown, which would close the "through a function
-  parameter" gap. Then add refined environment classifiers so the misplaced
-  `reset` in 05b is rejected (Kameyama, Kiselyov and Shan's work on
-  let-insertion).
+  parameter" gap. Refined environment classifiers would reject the misplaced
+  `reset` statically, but reject almost every other use of let-insertion too.
 - Add mutable refs and show scope extrusion.
 - Add a single code-inspection primitive (e.g. `code-const?`) and see which
   limits it removes and which guarantees it breaks.

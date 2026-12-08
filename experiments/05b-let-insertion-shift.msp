@@ -32,12 +32,13 @@
 (print "reset inside fn:" good)
 (print "  =>" ((run good) 2))
 
-;; Put it *outside* and the let is hoisted past the binder of x. The generated
-;; code is ill-scoped: x escapes its scope ("scope extrusion").
-(def bad (reset `(fn (x) ~(square `(+ x 1)))))
-(print "reset outside fn:" bad)
-(let r (try (fn () ((run bad) 2)))
-  (print "  =>" (if (car r) (cdr r) (cdr r))))
+;; Put it *outside* and the let is hoisted past the binder of x: x escapes its
+;; scope ("scope extrusion"). Without a check this silently produced
+;;   `(let t_21 (+ x_20 1) (fn (x_20) (* t_21 t_21)))
+;; which failed only when run. The dynamic scope check (12) now stops the
+;; generator at the moment let! splices `(+ x 1) outside x's binder:
+(let r (try (fn () (reset `(fn (x) ~(square `(+ x 1))))))
+  (print "reset outside fn:" (cdr r)))
 
 ;; Hoisting past a binder isn't always wrong, though: if the expression does
 ;; NOT mention x, hoisting it is loop-invariant code motion, for free.
