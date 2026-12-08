@@ -56,6 +56,15 @@
 ;; still floats:
 (print "in both branches:"
   `(fn (xs) ~(let t (genlet `(expensive 10)) `(if (null? xs) ~t (+ ~t 1)))))
+;; The branch doesn't decide on its own: when the if is built, a later use
+;; may not exist yet. Here the (if ...) is complete, a value of its own,
+;; before the code after it is. The binding waits as a candidate for the
+;; branch and lands where it would otherwise have landed once a second use
+;; appears, so it is computed once:
+(print "in a branch and after:"
+  `(fn (x) ~(let t (genlet `(expensive x))
+              (let c `(if (< x 0) 0 ~t)
+                `(+ ~c ~t)))))
 ;; An explicit locus is a request to hoist, and is obeyed (speculation on
 ;; demand):
 (print "explicit locus:"

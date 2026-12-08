@@ -87,10 +87,11 @@ class Code:
     Variables bound by them do not count as free in .fv; the free variables of
     their right-hand sides do."""
 
-    __slots__ = ("ast", "fv", "vb")
+    __slots__ = ("ast", "cand", "fv", "vb")
 
-    def __init__(self, ast, fv=frozenset(), vb=()):
+    def __init__(self, ast, fv=frozenset(), vb=(), cand=None):
         self.ast, self.fv, self.vb = ast, frozenset(fv), tuple(vb)
+        self.cand = cand or {}  # id(VB) -> slot keys: see Interp.guarded
 
 
 class VB:
@@ -114,31 +115,44 @@ class Locus:
 
 
 class Acc:
-    """Accumulates the free variables and virtual bindings of code being built."""
+    """Accumulates the free variables and virtual bindings of code being built.
+    cand maps a binding whose uses so far are all inside conditional
+    branches to the set of their slots (see Interp.guarded)."""
 
-    __slots__ = ("fv", "seen", "vb")
+    __slots__ = ("cand", "fv", "seen", "vb")
 
     def __init__(self):
-        self.fv, self.vb, self.seen = set(), [], set()
+        self.fv, self.vb, self.seen, self.cand = set(), [], set(), {}
 
-    def add_vb(self, vbs):
+    def add_vb(self, vbs, cand=None):
         # Ordered union: each list is already in dependency order, and a binding
         # that is new here comes after the ones (old or new) it depends on.
+        # A binding seen again collects the slots of both uses; one use
+        # outside any slot means it runs whenever this code does, so it is
+        # no longer a candidate.
         for r in vbs:
+            k = cand.get(id(r)) if cand else None
             if id(r) not in self.seen:
                 self.seen.add(id(r))
                 self.vb.append(r)
+                if k is not None:
+                    self.cand[id(r)] = k
+            elif k is None:
+                self.cand.pop(id(r), None)
+            elif id(r) in self.cand:
+                self.cand[id(r)] = self.cand[id(r)] | k
 
     def add_code(self, c):
         self.fv |= c.fv
-        self.add_vb(c.vb)
+        self.add_vb(c.vb, c.cand)
 
     def settle(self, ast, must):
         """Place the bindings that must land here around ast (see place),
         keep the rest, and update the free variables to match."""
-        ast, here, self.vb = place(self.vb, ast, must)
+        ast, here, self.vb = place(self.vb, ast, must, self.cand)
         for b in here:
             self.fv |= b.fv
+            self.cand.pop(id(b), None)
         self.fv -= {b.var for b in here}
         return ast
 
@@ -147,22 +161,60 @@ class Acc:
         for r in self.vb:
             fv |= r.fv
         fv -= {r.var for r in self.vb}
-        return Code(ast, fv, self.vb)
+        ids = {id(r) for r in self.vb}
+        return Code(ast, fv, self.vb, {k: v for k, v in self.cand.items() if k in ids})
 
 
 def ast_key(a):
     """A hashable structural key for an AST (type-tagged, so 1 != #t)."""
     if isinstance(a, list):
         return tuple(ast_key(x) for x in a)
+    if isinstance(a, Slot):
+        return ("slot", id(a.key), ast_key(a.ast))
     if isinstance(a, Const):
         return ("%", id(a.v))
     return (type(a).__name__, a)
 
 
-def place(vbs, ast, must):
+class Slot:
+    """An AST node marking a conditional branch (see Interp.guarded): bindings
+    used only in that branch are placed here when they land. Removed by
+    closed_ast. key identifies the branch: if its code is spliced twice, both
+    copies share the key and get the same bindings."""
+
+    __slots__ = ("ast", "key")
+
+    def __init__(self, key, ast):
+        self.key, self.ast = key, ast
+
+
+def wrap_lets(rs, ast):
+    for r in reversed(rs):
+        ast = r.ast if ast is r.var else [LET, r.var, r.ast, ast]
+    return ast
+
+
+def fill_slot(ast, key, rs, found):
+    """ast with every slot `key` wrapped in rs's lets; found[0] counts them."""
+    if isinstance(ast, Slot):
+        inner = fill_slot(ast.ast, key, rs, found)
+        if ast.key is key:
+            found[0] += 1
+            return Slot(key, wrap_lets(rs, inner))
+        return ast if inner is ast.ast else Slot(ast.key, inner)
+    if isinstance(ast, list):
+        new = [fill_slot(x, key, rs, found) for x in ast]
+        return ast if all(a is b for a, b in zip(new, ast)) else new
+    return ast
+
+
+def place(vbs, ast, must, cand=None):
     """Turn the virtual bindings that must land here into real lets around ast.
     must(r, placed) says whether binding r has to land here, given the set of
-    variables bound here so far. Returns (new ast, placed bindings, the rest)."""
+    variables bound here so far. A binding that is a candidate for branch
+    slots (cand) goes into each of those slots instead, unless something
+    landing outside them depends on it. Returns (new ast, placed bindings,
+    the rest)."""
     placed_vars, here, rest = set(), [], []
     for r in vbs:
         if r.kind == "let" and must(r, placed_vars):
@@ -170,15 +222,62 @@ def place(vbs, ast, must):
             placed_vars.add(r.var)
         else:
             rest.append(r)
-    for r in reversed(here):
-        ast = r.ast if ast is r.var else [LET, r.var, r.ast, ast]
-    return ast, here, rest
+    dest = {}
+    if cand:
+        needs = {}  # var -> destinations of bindings that use it
+        for r in rest:
+            for v in r.fv:
+                needs.setdefault(v, set()).add(None)
+        for r in reversed(here):
+            d = cand.get(id(r))
+            for nd in needs.get(r.var, ()):
+                d = None if nd is None or d is None else d | nd
+            dest[id(r)] = d
+            for v in r.fv:
+                needs.setdefault(v, set()).add(d)
+    top, slots = [], {}
+    for r in here:
+        d = dest.get(id(r))
+        if d is None:
+            top.append(r)
+        else:
+            for key in d:
+                slots.setdefault(key, []).append(r)
+    for key, rs in slots.items():
+        found = [0]
+        ast = fill_slot(ast, key, rs, found)
+        if not found[0]:  # the branch is not in this code: land here instead
+            ast = wrap_lets(rs, ast)
+    return wrap_lets(top, ast), here, rest
+
+
+def strip_slots(a):
+    """Remove the Slot nodes. A branch that got no bindings and holds the rest
+    of a cond, and or or (see build_cond) is merged back into its parent."""
+    if isinstance(a, Slot):
+        return strip_slots(a.ast)
+    if not isinstance(a, list):
+        return a
+    out = [strip_slots(x) for x in a]
+    if out and out[0] is COND and len(out) > 1:
+        last = a[-1]
+        if (
+            isinstance(last, list) and len(last) == 2 and last[0] is ELSE
+            and isinstance(last[1], Slot) and isinstance(last[1].ast, list)
+            and last[1].ast[:1] == [COND]
+        ):
+            out = out[:-1] + out[-1][1][1:]
+    elif out and out[0] in (AND, OR) and len(a) == 3:
+        last = a[2]
+        if isinstance(last, Slot) and isinstance(last.ast, list) and last.ast[:1] == [a[0]]:
+            out = out[:2] + out[2][1:]
+    return out
 
 
 def closed_ast(c):
     """The code with every remaining let binding placed at the top (the global
     locus): what is printed, and what is run."""
-    return place(c.vb, c.ast, lambda r, placed: True)[0]
+    return strip_slots(place(c.vb, c.ast, lambda r, placed: True, c.cand)[0])
 
 
 class Const:
@@ -801,35 +900,42 @@ class Interp:
             bound = set(qs)
             r = inner.settle(r, lambda b, placed: bool(b.fv & (bound | placed)))
         acc.fv |= inner.fv.difference(qs)
-        acc.add_vb(inner.vb)
+        acc.add_vb(inner.vb, inner.cand)
         return r
 
     def guarded(self, acc, builders):
         """Build the parts of a form that run only conditionally (the branches
-        of an if, the rest of a cond, and or or), each into its own Acc. A
-        genlet binding with no explicit locus that is used in exactly one of
-        them, and not already outside them, lands inside that part: hoisting
-        it would compute it before the test that guards it. Returns the
-        parts' ASTs; a part whose AST changed had bindings placed around it."""
+        of an if, the rest of a cond, and or or), each into its own Acc.
+
+        A genlet binding with no explicit locus that a part uses becomes a
+        *candidate* for a Slot around that part, and so do bindings that
+        depend on one. It is not placed yet: a use built later (after the if,
+        or in an enclosing test) may still turn up. When it lands (place):
+        - if some use is outside every slot, it runs whenever the code does,
+          so it lands where it would have without branches (once);
+        - otherwise it goes into each slot that uses it, so it is never
+          computed before the test that guards it.
+        A binding that every part uses directly, such as both branches of an
+        if, runs on every path, so it is not a candidate either."""
         parts = []
         for b in builders:
             a = Acc()
             parts.append((a, b(a)))
-        uses = {}
-        for a, _ in parts:
-            for r in a.vb:
-                uses[id(r)] = uses.get(id(r), 0) + 1
-
-        def local(r, placed):
-            if r.fv & placed:
-                return True
-            return r.locus is None and uses[id(r)] == 1 and id(r) not in acc.seen
-
+        direct = [{id(r) for r in a.vb if id(r) not in a.cand} for a, _ in parts]
+        everywhere = set.intersection(*direct) if len(parts) > 1 else set()
         out = []
         for a, ast in parts:
-            out.append(a.settle(ast, local) if a.vb else ast)
+            key, mine = None, set()
+            for r in a.vb:
+                if r.kind != "let" or id(r) in a.cand or id(r) in everywhere:
+                    continue
+                if r.locus is None or r.fv & mine:
+                    key = key or object()
+                    a.cand[id(r)] = frozenset([key])
+                    mine.add(r.var)
             acc.fv |= a.fv
-            acc.add_vb(a.vb)
+            acc.add_vb(a.vb, a.cand)
+            out.append(Slot(key, ast) if key else ast)
         return out
 
     def build_cond(self, clauses, env, n, acc):
@@ -1462,6 +1568,11 @@ def install_prims(I):
             raise LangError("genlet: the locus must come from with-locus")
         if not isinstance(c.ast, list) or not c.ast or c.ast[0] is QUOTE:
             return c
+        if c.cand:  # branch-local bindings of c stay inside its branches
+            a = Acc()
+            a.add_code(c)
+            ast = a.settle(c.ast, lambda r, placed: id(r) in a.cand or bool(r.fv & placed))
+            c = a.code(ast)
         # Identical code for the same locus shares one binding (common
         # subexpression elimination). Generated variables are fresh, so equal
         # ASTs mean the same binders, hence the same value: genlet already
@@ -1487,14 +1598,14 @@ def install_prims(I):
         if not isinstance(c, Code):
             raise LangError("with-locus: body must return code, got " + show(c))
         ast, here, rest = place(
-            c.vb, c.ast, lambda r, placed: r.locus is l or bool(r.fv & placed)
+            c.vb, c.ast, lambda r, placed: r.locus is l or bool(r.fv & placed), c.cand
         )
         acc = Acc()
         acc.fv |= c.fv
         for r in here:
             acc.fv |= r.fv
         acc.fv -= {r.var for r in here}
-        acc.add_vb(rest)
+        acc.add_vb(rest, c.cand)
         return acc.code(ast)
 
     @p("mkgenlet")
@@ -1552,7 +1663,7 @@ def install_prims(I):
                 )
         out = Acc()
         out.fv |= acc.fv
-        out.add_vb(rest)
+        out.add_vb(rest, acc.cand)
         if not l.table:
             return out.code(c.ast)
         return out.code([LETREC, [[e[1], e[3].ast] for e in l.table], c.ast])

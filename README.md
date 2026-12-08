@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~2000-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~2100-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -83,28 +83,28 @@ same results in both modes.
 
 ## Results
 
-| #   | experiment                                 | works?         | result                                                                                                                          |
-| --- | ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps. Compiled: 0.43 → 0.11 µs                                                                                        |
-| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs; hand-written: 47 µs                                     |
-| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                          |
-| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                          |
-| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                               |
-| 05b | the same, with `shift/reset`               | yes            | direct style: one `let!` call, no CPS. A misplaced `reset` would produce ill-scoped code; the scope check (12) stops it         |
-| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps. Compiled: 32 → 11 µs                                                                                       |
-| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                              |
-| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                              |
-| 08b | autodiff with sharing, `shift/reset`       | yes            | user's `f` unchanged. The CPS version forces `f` into CPS too; both generate identical code                                     |
-| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                                |
-| 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                                                          |
-| 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter, and 05b's misplaced `reset`       |
-| 12  | dynamic scope-extrusion checks             | yes            | eager vs Cause-for-Concern on the POPL 2026 listings: matches the paper's Table 4. C4C accepts Listing 10, eager doesn't        |
-| 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b without `shift`: no `reset` to misplace, no dead bindings. Ackermann and n mutually recursive functions             |
-| 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                      |
-| 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400                |
-| 16  | if-insertion ("the trick"), multi-shot `k` | yes            | direct style via replay; a DFA compiles to one function per state. Replay costs 1.3× (depth 1) to 2.6× (depth 5) over CPS       |
-| 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged |
-| 18  | staged query compiler + optimiser          | yes, for data  | filter pushdown and index joins on data predicates; generator predicates only get pushdown (by probing). 75× over interpreting  |
+| #   | experiment                                 | works?         | result                                                                                                                                  |
+| --- | ------------------------------------------ | -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps. Compiled: 0.43 → 0.11 µs                                                                                                |
+| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs; hand-written: 47 µs                                             |
+| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                                  |
+| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                                  |
+| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                                       |
+| 05b | the same, with `shift/reset`               | yes            | direct style: one `let!` call, no CPS. A misplaced `reset` would produce ill-scoped code; the scope check (12) stops it                 |
+| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps. Compiled: 32 → 11 µs                                                                                               |
+| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                                      |
+| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                                      |
+| 08b | autodiff with sharing, `shift/reset`       | yes            | user's `f` unchanged. The CPS version forces `f` into CPS too; both generate identical code                                             |
+| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                                        |
+| 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                                                                  |
+| 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter, and 05b's misplaced `reset`               |
+| 12  | dynamic scope-extrusion checks             | yes            | eager vs Cause-for-Concern on the POPL 2026 listings: matches the paper's Table 4. C4C accepts Listing 10, eager doesn't                |
+| 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b without `shift`: no `reset` to misplace, no dead bindings. Ackermann and n mutually recursive functions                     |
+| 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                              |
+| 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400                        |
+| 16  | if-insertion ("the trick"), multi-shot `k` | yes            | direct style via replay; a DFA compiles to one function per state. Replay costs 1.3× (depth 1) to 2.6× (depth 5) over CPS               |
+| 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged         |
+| 18  | staged query compiler + optimiser          | yes            | pushdown and index joins for data or tagless-final predicates; bracket generators only get pushdown (by probing). 75× over interpreting |
 
 ### What plain MSP can do
 
@@ -188,8 +188,24 @@ decision is also what gives hygiene and well-scoped output.
    whether it asks for another, shows which columns it uses. That is enough
    to push separate filters down. But no experiment can show what it does
    with them, so a conjunction can't be split and the index join is out of
-   reach. Optimisers therefore need a deep embedding (predicates as data),
-   staged by an interpreter, which is what Rompf and Amin do too.
+   reach.
+
+   **What is opaque is the brackets, not the generator.** Write the
+   predicate once over an interface instead, `(fn (col k eq gt both) …)`,
+   in tagless-final style (18). Then it can be run with operations that
+   build code, operations that build data for the optimiser, or operations
+   that just compute. Reified as data, it gets the full optimisation,
+   including the index join, and its compiled query is exactly the data
+   version (194 µs against 196). It is still an ordinary function, so it
+   can use helpers and loops at stage 0, which a quoted predicate can't.
+   No language change is needed. The cost is giving up brackets inside the
+   predicate, an extra parameter, and an interface fixed in advance: adding
+   an operation means adding a case to every interpretation. So the line
+   isn't "code vs data". It is between generators written against fixed
+   builders (brackets), which can only build code, and generators written
+   against abstract builders, which can be read by running them on data.
+   Anything that inspects code someone else wrote with brackets, such as a
+   macro, is still out of reach.
 
    **Revealing constants (14) removes the bookkeeping, not the idea.**
    `code-const?` and `code-value` answer one question about code: is it a
@@ -276,11 +292,19 @@ decision is also what gives hygiene and well-scoped output.
      binding that only it uses, unless the binding names an explicit locus
      further out. A binding used in the test or in both branches runs on every
      path anyway, so it still floats. Bindings are data on the branch's code, so
-     this needs one extra placement rule, not control-flow analysis. One
-     leftover: a binding used in a branch and again _after_ the `if` is computed
-     twice, because the branch has already placed it by the time the later use
-     is built. `shift/reset` has the same hoisting problem with a `reset`
-     outside an `if`, and nothing fixes it there.
+     this needs one extra placement rule, not control-flow analysis.
+   - **Branches don't decide alone.** When an `if` is built, a later use of
+     the same binding (after the `if`, or in an enclosing test) may not exist
+     yet. So a branch only marks its bindings as _candidates_ for a slot
+     around it, and they are placed when they land. A binding that by then
+     has a use outside every branch is computed once, where it would have
+     landed anyway. One used only in branches goes into each of them, so it
+     is never computed before its test. In 18 this removes a second read of
+     `total` per match. Duplicating across branches is the safe choice:
+     sharing would mean hoisting above a test that may guard the expression,
+     as in `(if (and (pair? x) (> (car x) 0)) (car x) 0)`. `shift/reset` has
+     the hoisting problem with a `reset` outside an `if`, and nothing fixes
+     it there.
 
 5. **Untyped staging has sharp edges.** Using a later-stage variable too early
    (09a), running open code (09b) and confusing levels (<code>``~~c</code> in
@@ -378,9 +402,11 @@ holes in opacity (14), computed binders and visible constants, remove the
 curried-function and tagging workarounds without giving up hygiene or scope
 safety. Two case studies hold this up: a strymonas-style stream library (17)
 fuses completely, including `zip` of nested streams, and a query compiler (18)
-optimises plans freely, but only predicates given as data, since generators can
-be run but not read. If-insertion needs the continuation once per branch, and replay gives
-that on a one-shot substrate (16), at a cost that grows with nesting depth.
+optimises plans freely. Its predicates can be optimised when given as data, or
+written once in tagless-final style and reified as data, but not when written
+with brackets, since those can be run but not read. If-insertion needs the
+continuation once per branch, and replay gives that on a one-shot substrate
+(16), at a cost that grows with nesting depth.
 
 ## Possible next steps
 
