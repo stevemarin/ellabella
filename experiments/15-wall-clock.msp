@@ -1,0 +1,50 @@
+; 15 — Wall-clock time, and what step counts hide. Run with --compile:
+;
+;   python3 msp.py --compile experiments/15-wall-clock.msp
+;
+; With --compile, `run` turns generated code into Python source and execs it,
+; and so do top-level definitions without brackets. So the unstaged program
+; and the generated one are both Python, and the comparison measures staging.
+; Without the flag everything is interpreted, and the same file still runs.
+
+(print "mode:" (if (compiling?) "compiled (--compile)" "interpreted"))
+
+(print "")
+(print "=== the price of compiling generated code")
+
+(def (power n x)
+  (cond ((= n 0) 1)
+        ((= (mod n 2) 0) (let y (power (/ n 2) x) (* y y)))
+        (else (* x (power (- n 1) x)))))
+(def (spower n x)
+  (cond ((= n 0) `1)
+        ((= (mod n 2) 0) `(let y ~(spower (/ n 2) x) (* y y)))
+        (else `(* ~x ~(spower (- n 1) x)))))
+(def code `(fn (x) ~(spower 13 `x)))
+(def power13 (run code))
+
+(print "generate (spower 13):  " (time-per-call (fn () `(fn (x) ~(spower 13 `x)))))
+(print "run the code:          " (time-per-call (fn () (run code))))
+(print "(power 13 2) unstaged: " (time-per-call (fn () (power 13 2))))
+(print "(power13 2) generated: " (time-per-call (fn () (power13 2))))
+;; Interpreted, `run` is nearly free and the generated code pays for itself
+;; (generation included) after about 4 calls. Compiled, `run` calls Python's
+;; compiler, which costs about half as much again as generating, and each call
+;; saves only about 0.3 µs: break-even moves to about 400 calls. (Generators
+;; contain brackets, so they are interpreted in both modes; compiling them too
+;; would cut the generation cost but not the cost of `run`.) Staging pays when
+;; the result is used many times, and the faster the base language, the more
+;; that is true.
+
+(print "")
+(print "=== generated code can beat the hand-written program")
+
+(def (hfib n) (if (< n 2) n (+ (hfib (- n 1)) (hfib (- n 2)))))
+(def gfib (run `(letrec fib (fn (n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2))))) fib)))
+(print "top-level (def (hfib n) ...) 15:" (time-per-call (fn () (hfib 15))))
+(print "generated (letrec fib ...)   15:" (time-per-call (fn () (gfib 15))))
+;; The same function. A top-level definition can be redefined, so every
+;; recursive call looks hfib up in the global table. Generated code is closed:
+;; its recursive calls go to a local name. This is why 02's compiled program
+;; beats its hand-written one once both are compiled, while step counts show
+;; them level.

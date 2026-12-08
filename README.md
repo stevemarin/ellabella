@@ -1,6 +1,6 @@
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~1500-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~1800-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -61,21 +61,30 @@ of scope only while a captured continuation could still bring it back.
 python3 msp.py experiments/02-interpreter-to-compiler.msp
 for f in experiments/*.msp; do echo "== $f"; python3 msp.py "$f"; done
 python3 msp.py --unchecked some-file.msp     # skip the level checker
+python3 msp.py --compile some-file.msp       # compile to Python; benchmarks report time
 ```
 
-"Steps" are evaluator steps counted by the host, a rough cost measure.
+"Steps" are evaluator steps counted by the host, a rough cost measure. With
+**`--compile`**, `run` instead turns generated code into Python source and
+execs it. So do top-level definitions and closed lambdas that contain no
+brackets, so the unstaged program and the generated one are both Python, and
+the comparison measures staging rather than "compiled vs interpreted".
+Generators and anything else the compiler doesn't handle (`shift/reset`, nested
+`run`) stay interpreted, and compiled and interpreted functions call each other
+freely. `bench` then reports wall-clock time per call instead of steps. Every
+experiment prints the same results in both modes.
 
 ## Results
 
 | #   | experiment                                 | works?         | result                                                                                                                    |
 | --- | ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps                                                                                                            |
-| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749                                                                              |
+| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps. Compiled: 0.43 → 0.11 µs                                                                                  |
+| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs; hand-written: 47 µs                               |
 | 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                    |
 | 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                    |
 | 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                         |
 | 05b | the same, with `shift/reset`               | yes            | direct style: one `let!` call, no CPS. A misplaced `reset` would produce ill-scoped code; the scope check (12) stops it   |
-| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps                                                                                                       |
+| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps. Compiled: 32 → 11 µs                                                                                 |
 | 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                        |
 | 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                        |
 | 08b | autodiff with sharing, `shift/reset`       | yes            | user's `f` unchanged. The CPS version forces `f` into CPS too; both generate identical code                               |
@@ -85,6 +94,7 @@ python3 msp.py --unchecked some-file.msp     # skip the level checker
 | 12  | dynamic scope-extrusion checks             | yes            | eager vs Cause-for-Concern on the POPL 2026 listings: matches the paper's Table 4. C4C accepts Listing 10, eager doesn't  |
 | 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b without `shift`: no `reset` to misplace, no dead bindings. Ackermann and n mutually recursive functions       |
 | 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                |
+| 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400          |
 
 ### What plain MSP can do
 
@@ -94,6 +104,17 @@ python3 msp.py --unchecked some-file.msp     # skip the level checker
   compiler (the first Futamura projection). In 02 the compiled program costs
   within 0.05% of the hand-written program. For building DSLs this is the most
   important result.
+- **Real speedups, not just fewer steps** (15). With `--compile`, staging
+  speeds up 01 3.8×, 02 227× and 06 3×, against 5.3×, 35× and 2.9× by step
+  count. Steps weigh every evaluation the same. Compiled, the overhead staging
+  removes (environment lookups, dispatch on syntax, calls through the global
+  table) is expensive, and the arithmetic it leaves behind is nearly free, so
+  02 gains far more. In 02 the generated program even beats the hand-written
+  one, 35 µs against 47 µs: generated code is closed, so its recursive calls go
+  to local names, while a top-level definition is looked up in the global table
+  on every call. The cost runs the other way too. `run` now calls Python's
+  compiler (about 40 µs for `power13`), and each call saves only 0.3 µs, so
+  generated `power13` pays for itself after about 400 calls instead of 4.
 - **Removing abstraction overhead.** Code written once against an interface (a
   dictionary such as `+ * 0`) can be instantiated with staged operations, and
   the dictionary disappears from the generated code (04, 08). This is how
@@ -307,5 +328,6 @@ safety.
 - Go one step past constants: reveal whether code is a variable, and test two
   variables for equality. That would allow algebraic simplification such as
   `x - x = 0`, at the cost of exposing sharing.
-- Compile `run` to Python closures or bytecode, so speedups are real wall-clock
-  numbers rather than step counts.
+- Compile generators too, so the cost of generation can be measured on the
+  same footing. That needs brackets in the Python back end: code values built
+  by compiled code.

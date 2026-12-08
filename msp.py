@@ -21,13 +21,18 @@ effect-free let(rec)-insertion (genlet / with-locus / mkgenlet / with-locus-rec)
 computed binders (gen-fn / gen-app), and one exception to opacity: code may
 reveal that it is a constant (code-const? / code-value).
 
+With --compile, `run` compiles generated code to Python (as do bracket-free
+top-level definitions), so benchmarks measure wall-clock time.
+
 Base language: ints, bools, strings, symbols ('x), cons lists, first-class fns,
 let / letrec / if / cond / and / or / do, top-level def. Pure except `print`.
 """
 
 import queue
+import re
 import sys
 import threading
+import time
 from typing import ClassVar
 
 
@@ -58,8 +63,13 @@ class Pair:
 class Closure:
     __slots__ = ("body", "env", "name", "params")
 
+    interp = None  # set by Interp: lets compiled code call interpreted closures
+
     def __init__(self, params, body, env, name=None):
         self.params, self.body, self.env, self.name = params, body, env, name
+
+    def __call__(self, *args):
+        return Closure.interp.apply(self, list(args))
 
 
 class Code:
@@ -392,6 +402,8 @@ def show(v):
         return "(" + " ".join(items) + ")"
     if isinstance(v, Closure):
         return f"#<fn {v.name}>" if v.name else "#<fn>"
+    if hasattr(v, "msp_name"):  # compiled with --compile
+        return f"#<fn {v.msp_name}>" if v.msp_name else "#<fn>"
     if callable(v):
         return "#<prim>"
     if isinstance(v, Code):
@@ -464,6 +476,9 @@ class Interp:
         self.muted_by = {}  # generated variable -> the shift that muted it
         self.gensym_n = 0
         self.out = sys.stdout
+        self.compile_mode = False  # --compile: run (and closed fns) via Python
+        self.fn_cache = {}  # id(fn form) -> (form, python fn or None, free names)
+        Closure.interp = self
         install_prims(self)
 
     def fresh(self, s, binder=None):
@@ -558,6 +573,10 @@ class Interp:
             c = self.ev(e[1], env)
             return self.ev(e[2] if c is not False and c is not None else e[3], env)
         if h is FN:
+            if self.compile_mode:
+                f = self.compiled_fn(e, env)
+                if f is not None:
+                    return f
             return Closure(e[1], e[2], env)
         if h is LET:
             env2 = dict(env)
@@ -565,6 +584,8 @@ class Interp:
             return self.ev(e[3], env2)
         if h is LETREC and isinstance(e[1], list):  # (letrec ((f e) ...) body)
             env2 = dict(env)
+            if self.compile_mode:  # the rhs closures are not closed: keep them
+                env2.update((name, None) for name, _ in e[1])
             for name, rhs in e[1]:
                 v = self.ev(rhs, env2)  # closures capture env2 (mutated here)
                 if isinstance(v, Closure):
@@ -573,6 +594,8 @@ class Interp:
             return self.ev(e[2], env2)
         if h is LETREC:
             env2 = dict(env)
+            if self.compile_mode:
+                env2[e[1]] = None
             v = self.ev(e[2], env2)  # closure captures env2 (mutated below)
             if isinstance(v, Closure):
                 v.name = v.name or e[1].name
@@ -609,7 +632,12 @@ class Interp:
                         f"run: {r.var.name} was made by genletrec but its "
                         f"with-locus-rec has not placed it"
                     )
-            return self.ev(closed_ast(c), {})
+            ast = closed_ast(c)
+            if self.compile_mode:
+                thunk = compile_expr(self, ast)
+                if thunk is not None:
+                    return thunk()
+            return self.ev(ast, {})
         if h is DO:
             v = None
             for x in e[1:]:
@@ -636,6 +664,18 @@ class Interp:
         f = self.ev(h, env)
         args = [self.ev(x, env) for x in e[1:]]
         return self.apply(f, args)
+
+    def compiled_fn(self, e, env, name=None):
+        """The compiled Python function for the fn form e, if it has one and
+        none of its free names is a local variable here."""
+        hit = self.fn_cache.get(id(e))
+        if hit is None:
+            f, free = compile_fn(self, e[1], e[2], name)
+            hit = self.fn_cache[id(e)] = (e, f, free)
+        _, f, free = hit
+        if f is None or any(v in env for v in free):
+            return None
+        return f
 
     # -------- delimited control: one-shot shift/reset
     #
@@ -889,17 +929,19 @@ class Interp:
             if isinstance(form, list) and form and form[0] is DEF:
                 if isinstance(form[1], list):  # (def (f x y) body)
                     name, params = form[1][0], form[1][1:]
-                    v = Closure(
-                        params,
-                        form[2] if len(form) == 3 else [DO] + form[2:],
-                        {},
-                        name.name,
-                    )
+                    body = form[2] if len(form) == 3 else [DO] + form[2:]
+                    v = None
+                    if self.compile_mode:
+                        v = self.compiled_fn([FN, params, body], {}, name.name)
+                    if v is None:
+                        v = Closure(params, body, {}, name.name)
                 else:
                     name = form[1]
                     v = self.ev(form[2], {})
                     if isinstance(v, Closure) and not v.name:
                         v.name = name.name
+                    elif getattr(v, "msp_name", None) == "":
+                        v.msp_name = name.name
                 self.glob[name] = v
             else:
                 result = self.ev(form, {})
@@ -936,6 +978,255 @@ def lift_value(v):
         # A code value persisted into a later stage stays a code value there.
         return Const(v)
     return Const(v)
+
+
+# ----------------------------------------------------------------- compiling to Python
+#
+# With --compile, `run` turns the generated code into Python source and execs
+# it, instead of interpreting it. So do top-level definitions and closed
+# lambdas that contain no brackets: that way an unstaged program and the code
+# a generator makes for it are both Python, and wall-clock comparisons between
+# them measure staging, not "compiled vs interpreted". Anything the compiler
+# does not handle (brackets, shift/reset, run) stays interpreted. Compiled and
+# interpreted functions call each other freely: interpreted closures are
+# Python callables too.
+
+
+class Unsupported(Exception):
+    pass
+
+
+_INLINE = {  # primitive -> Python operator, when the primitive is unchanged
+    "+": "+", "-": "-", "*": "*", "mod": "%",
+    "=": "==", "<": "<", ">": ">", "<=": "<=", ">=": ">=",
+}
+_BOOL = {"=", "<", ">", "<=", ">="}
+_ATOM = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*|-?[0-9.]+|True|False|None)$")
+_and_or_n = [0]
+
+
+class PyGen:
+    """Compiles closed ASTs (as made by `build`, or stage-0 source without
+    brackets) to Python source. Every binder gets a fresh Python name, and each
+    name is assigned once per call, so Python's by-reference closures behave
+    like the interpreter's by-value environments."""
+
+    def __init__(self, interp):
+        self.I = interp
+        self.out = []
+        self.consts = {}  # python name -> value
+        self.const_ids = {}
+        self.n = 0
+        self.globals_used = set()
+
+    def tmp(self, base):
+        self.n += 1
+        return f"{base}_{self.n}"
+
+    def var(self, sym):
+        """A fresh Python name for a binder, readable in tracebacks."""
+        return self.tmp(re.sub(r"\W|^(?=\d)", "_", sym.name.rstrip("0123456789_")) or "v")
+
+    def const(self, v):
+        key = id(v)
+        if key not in self.const_ids:
+            name = f"K{len(self.consts)}"
+            self.consts[name] = v
+            self.const_ids[key] = name
+        return self.const_ids[key]
+
+    def emit(self, ind, s):
+        self.out.append("    " * ind + s)
+
+    def sub(self, f):
+        saved, self.out = self.out, []
+        try:
+            r = f()
+        finally:
+            buf, self.out = self.out, saved
+        return r, buf
+
+    def prim_ok(self, h):
+        return h in self.I.orig and self.I.glob.get(h) is self.I.orig[h]
+
+    def seq(self, es, env, ind):
+        """Compile es in order. If a later one needs statements, earlier
+        results are saved in temporaries first, to keep evaluation order."""
+        parts = [self.sub(lambda e=e: self.expr(e, env, ind)[0]) for e in es]
+        res = []
+        for i, (x, buf) in enumerate(parts):
+            self.out.extend(buf)
+            if not _ATOM.match(x) and any(b for _, b in parts[i + 1 :]):
+                t = self.tmp("t")
+                self.emit(ind, f"{t} = {x}")
+                x = t
+            res.append(x)
+        return res
+
+    def test(self, e, env, ind):
+        x, isbool = self.expr(e, env, ind)
+        if isbool:
+            return x
+        if not isinstance(e, (list, Sym, Const)):  # a literal: decide now
+            return "False" if e is False or e is None else "True"
+        if not _ATOM.match(x):
+            t = self.tmp("t")
+            self.emit(ind, f"{t} = {x}")
+            x = t
+        return f"({x} is not False and {x} is not None)"
+
+    def fndef(self, name, params, body, env, ind):
+        env2 = dict(env)
+        ps = []
+        for p in params:
+            env2[p] = self.var(p)
+            ps.append(env2[p])
+        self.emit(ind, f"def {name}({', '.join(ps)}):")
+        x = self.expr(body, env2, ind + 1)[0]
+        self.emit(ind + 1, f"return {x}")
+
+    def expr(self, e, env, ind):
+        """-> (python expression, whether it is certainly a bool)"""
+        if isinstance(e, Sym):
+            if e in env:
+                return env[e], False
+            self.globals_used.add(e)
+            if self.prim_ok(e):
+                return self.const(self.I.glob[e]), False
+            return f"_g[{self.const(e)}]", False
+        if isinstance(e, Const):
+            return self.const(e.v), False
+        if e is None or isinstance(e, (bool, int, float, str)):
+            return repr(e), isinstance(e, bool)
+        if not isinstance(e, list) or not e:
+            raise Unsupported(repr(e))
+        h = e[0]
+        if h is QUOTE:
+            return self.const(datum(e[1])), False
+        if h is FN:
+            name = self.tmp("f")
+            self.fndef(name, e[1], e[2], env, ind)
+            return name, False
+        if h is LET:
+            py = self.var(e[1])
+            if isinstance(e[2], list) and e[2] and e[2][0] is FN:
+                self.fndef(py, e[2][1], e[2][2], env, ind)
+            else:
+                self.emit(ind, f"{py} = {self.expr(e[2], env, ind)[0]}")
+            return self.expr(e[3], {**env, e[1]: py}, ind)
+        if h is LETREC:
+            bs, body = (e[1], e[2]) if isinstance(e[1], list) else ([[e[1], e[2]]], e[3])
+            env2 = dict(env)
+            for name, _ in bs:
+                env2[name] = self.var(name)
+            for name, rhs in bs:
+                if isinstance(rhs, list) and rhs and rhs[0] is FN:
+                    self.fndef(env2[name], rhs[1], rhs[2], env2, ind)
+                else:
+                    self.emit(ind, f"{env2[name]} = {self.expr(rhs, env2, ind)[0]}")
+            return self.expr(body, env2, ind)
+        if h is IF:
+            cond = self.test(e[1], env, ind)
+            (b, bb), (c, cb) = [
+                self.sub(lambda x=x: self.expr(x, env, ind + 1))
+                for x in (e[2], e[3] if len(e) > 3 else None)
+            ]
+            if not bb and not cb:
+                return f"({b[0]} if {cond} else {c[0]})", b[1] and c[1]
+            r = self.tmp("r")
+            self.emit(ind, f"if {cond}:")
+            self.out.extend(bb)
+            self.emit(ind + 1, f"{r} = {b[0]}")
+            self.emit(ind, "else:")
+            self.out.extend(cb)
+            self.emit(ind + 1, f"{r} = {c[0]}")
+            return r, b[1] and c[1]
+        if h is COND:
+            return self.expr(self.cond_to_if(e[1:]), env, ind)
+        if h is AND or h is OR:
+            return self.expr(self.andor_to_if(h, e[1:]), env, ind)
+        if h is DO:
+            if len(e) == 1:
+                return "None", False
+            for x in e[1:-1]:
+                s = self.expr(x, env, ind)[0]
+                if not _ATOM.match(s):
+                    self.emit(ind, s)
+            return self.expr(e[-1], env, ind)
+        if h is UNCHECKED:
+            return self.expr(e[1], env, ind)
+        if h in (CODE, ESC, RUN, SHIFT, RESET, DEF, ELSE):
+            raise Unsupported(h.name)
+        if isinstance(h, Sym) and h not in env and h.name in _INLINE and self.prim_ok(h):
+            xs = self.seq(e[1:], env, ind)
+            op = _INLINE[h.name]
+            if len(xs) == 2:
+                return f"({xs[0]} {op} {xs[1]})", h.name in _BOOL
+            if len(xs) == 1 and h.name == "-":
+                return f"(-{xs[0]})", False
+        if h is S("null?") and h not in env and len(e) == 2 and self.prim_ok(h):
+            return f"({self.seq(e[1:], env, ind)[0]} is None)", True
+        xs = self.seq(e, env, ind)
+        return f"{xs[0]}({', '.join(xs[1:])})", False
+
+    def cond_to_if(self, clauses):
+        if not clauses:
+            return None
+        test, body = clauses[0]
+        if test is ELSE:
+            return body
+        return [IF, test, body, self.cond_to_if(clauses[1:])]
+
+    def andor_to_if(self, h, args):
+        if not args:
+            return h is AND
+        _and_or_n[0] += 1
+        t = S(f"%{h.name}{_and_or_n[0]}")
+        rest = self.andor_to_if(h, args[1:]) if len(args) > 1 else None
+        if h is AND:
+            return [LET, t, args[0], [IF, t, rest if len(args) > 1 else t, False]]
+        return [LET, t, args[0], [IF, t, t, rest if len(args) > 1 else False]]
+
+    def finish(self, entry):
+        ns = dict(self.consts)
+        ns["_g"] = self.I.glob
+        exec(compile("\n".join(self.out), "<msp>", "exec"), ns)  # noqa: S102
+        return ns[entry]
+
+
+def compile_expr(interp, ast):
+    """A Python thunk computing the closed expression ast, or None."""
+    gen = PyGen(interp)
+    try:
+        gen.emit(0, "def _main():")
+        x = gen.expr(ast, {}, 1)[0]
+        gen.emit(1, f"return {x}")
+        return gen.finish("_main")
+    except (Unsupported, SyntaxError, RecursionError, MemoryError):
+        return None
+
+
+def compile_fn(interp, params, body, name=None):
+    """A Python function for (fn params body) with no free local variables,
+    and the set of free names it treats as globals; or (None, None)."""
+    gen = PyGen(interp)
+    try:
+        gen.fndef("_fn", params, body, {}, 0)
+        f = gen.finish("_fn")
+    except (Unsupported, SyntaxError, RecursionError, MemoryError):
+        return None, None
+    f.msp_name = name or ""
+    if name:
+        f.__name__ = f.__qualname__ = name
+    return f, gen.globals_used
+
+
+def host_error(ex):
+    """A Python exception escaping compiled code (or a primitive), as a
+    language error."""
+    if isinstance(ex, KeyError) and ex.args and isinstance(ex.args[0], Sym):
+        return LangError(f"unbound variable {ex.args[0].name}")
+    return LangError(f"{type(ex).__name__}: {ex}")
 
 
 # ----------------------------------------------------------------- primitives
@@ -1216,6 +1507,8 @@ def install_prims(I):
             return Pair(True, I.apply(thunk, []))
         except (LangError, StageError) as ex:
             return Pair(False, f"{type(ex).__name__}: {ex}")
+        except Exception as ex:  # noqa: BLE001  (from compiled code or a primitive)
+            return Pair(False, f"LangError: {host_error(ex)}")
 
     @p("check")
     def _check(src):
@@ -1223,12 +1516,41 @@ def install_prims(I):
         gtypes = dict(getattr(I, "gtypes", {})) or {name: UNK for name in g}
         return from_list(Checker(gtypes).check_forms(parse(tokenize(src))))
 
+    @p("compiling?")
+    def _compilingp():
+        """(compiling?) -> was msp started with --compile?"""
+        return I.compile_mode
+
+    @p("time-per-call")
+    def _time_per_call(thunk):
+        """(time-per-call thunk) -> wall-clock time of one call, as a string.
+        Calls thunk in batches until a batch takes 0.1s; best of 3."""
+        n = 1
+        while True:
+            t0 = time.perf_counter()
+            for _ in range(n):
+                I.apply(thunk, [])
+            dt = time.perf_counter() - t0
+            if dt >= 0.1:
+                break
+            n *= 2 if dt > 0.01 else 10
+        best = dt
+        for _ in range(2):
+            t0 = time.perf_counter()
+            for _ in range(n):
+                I.apply(thunk, [])
+            best = min(best, time.perf_counter() - t0)
+        us = best / n * 1e6
+        return f"{us:.3g} µs" if us < 1000 else f"{us / 1000:.3g} ms"
+
     @p("steps")
     def _steps(thunk):
         """(steps thunk) -> (result . number-of-evaluator-steps)"""
         before = I.steps
         r = I.apply(thunk, [])
         return Pair(r, I.steps - before)
+
+    I.orig = dict(g)  # the primitives as installed, for the compiler to inline
 
 
 # ----------------------------------------------------------------- main
@@ -1486,17 +1808,21 @@ PRELUDE = r"""
 (def (append xs ys) (if (null? xs) ys (cons (car xs) (append (cdr xs) ys))))
 (def (bench label thunk)
   (let r (steps thunk)
-    (do (print label "=>" (car r) "  steps:" (cdr r)) (car r))))
+    (do (if (compiling?)
+            (print label "=>" (car r) "  time:" (time-per-call thunk))
+            (print label "=>" (car r) "  steps:" (cdr r)))
+        (car r))))
 """
 
 
 def main(argv):
     I = Interp()
     threading.stack_size(1 << 26)  # fibers (shift/reset) get smaller stacks
+    I.compile_mode = "--compile" in argv
     I.run_src(PRELUDE)
     I.gtypes = {name: UNK for name in I.glob}
     checking = "--unchecked" not in argv
-    for path in [a for a in argv[1:] if a != "--unchecked"]:
+    for path in [a for a in argv[1:] if not a.startswith("--")]:
         with open(path) as f:
             src = f.read()
         forms = parse(tokenize(src))
@@ -1511,6 +1837,11 @@ def main(argv):
             I.run_forms(forms)
         except (LangError, StageError) as ex:
             print(f"!! {type(ex).__name__}: {ex}")
+            sys.exit(1)
+        except Exception as ex:
+            if not I.compile_mode:
+                raise
+            print(f"!! LangError: {host_error(ex)}")
             sys.exit(1)
 
 
