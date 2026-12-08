@@ -26,16 +26,17 @@
 ;;   (= cust cid)  (> total 100)  (and p q)  (= city 'oslo)
 ;; OR a generator, (fn (row) code), where row maps column names to code.
 
+;; (let (((op . args) p)) ...) and (case op ...) are the sugar from msp.py:
+;; list patterns and dispatch, expanded to core forms when read.
 (def (schema p)
-  (let op (car p)
-    (cond ((eq? op 'scan) (caddr p)) ((eq? op 'filter) (schema (caddr p)))
-          ((eq? op 'project) (cadr p))
-          (else (append (schema (left p)) (schema (right p)))))))
-(def (left p) (if (eq? (car p) 'join) (caddr p) (cadddr p)))
-(def (right p) (if (eq? (car p) 'join) (cadddr p) (car (cddddr p))))
+  (case (car p)
+    ((scan) (caddr p)) ((filter) (schema (caddr p))) ((project) (cadr p))
+    (else (append (schema (left p)) (schema (right p))))))
+(def (left p) (case (car p) ((join) (caddr p)) (else (cadddr p))))
+(def (right p) (case (car p) ((join) (cadddr p)) (else (nth p 4))))
 (def (with-children p l r)
-  (if (eq? (car p) 'join) (list 'join (cadr p) l r) (list 'ijoin (cadr p) (caddr p) l r)))
-(def (cddddr x) (cdr (cdr (cdr (cdr x)))))
+  (let (((op a . _) p))
+    (case op ((join) (list op a l r)) (else (list op a (caddr p) l r)))))
 (def (get row c) (lookup c row))
 (def (index-of x xs) (if (eq? x (car xs)) 0 (+ 1 (index-of x (cdr xs)))))
 (def (member? x xs) (and (pair? xs) (or (eq? x (car xs)) (member? x (cdr xs)))))
@@ -63,24 +64,26 @@
      (loop ~rows-code ~acc)))
 
 (def (exec p tables acc k)
-  (let op (car p)
-    (cond
-      ((eq? op 'scan) (scan-loop (lookup (cadr p) tables) (caddr p) acc k))
-      ((eq? op 'filter)
-       (exec (caddr p) tables acc (fn (row a) `(if ~(pred-code (cadr p) row) ~(k row a) ~a))))
-      ((eq? op 'project)
-       (exec (caddr p) tables acc (fn (row a) (k (map (fn (c) (cons c (get row c))) (cadr p)) a))))
-      ((eq? op 'join)
-       (exec (caddr p) tables acc (fn (l a)
-         (exec (cadddr p) tables a (fn (r a2)
-           (let lr (append l r) `(if ~(pred-code (cadr p) lr) ~(k lr a2) ~a2)))))))
-      ((eq? op 'ijoin)              ; (ijoin lcol rcol left right): index right on rcol
-       (let right (car (cddddr p))
-         (let base (base-scan right)
-           `(let idx (build-index ~(lookup (cadr base) tables) ~(lift (index-of (caddr p) (caddr base))))
-              ~(exec (cadddr p) tables acc (fn (l a)
-                 (exec right (cons (cons (cadr base) `(lookup-all ~(get l (cadr p)) idx)) tables) a
-                   (fn (r a2) (k (append l r) a2))))))))))))
+  (let (((op . args) p))
+    (case op
+      ((scan) (let (((table cols) args)) (scan-loop (lookup table tables) cols acc k)))
+      ((filter)
+       (let (((pred sub) args))
+         (exec sub tables acc (fn (row a) `(if ~(pred-code pred row) ~(k row a) ~a)))))
+      ((project)
+       (let (((cols sub) args))
+         (exec sub tables acc (fn (row a) (k (map (fn (c) (cons c (get row c))) cols) a)))))
+      ((join)
+       (let (((pred l r) args))
+         (exec l tables acc (fn (lrow a)
+           (exec r tables a (fn (rrow a2)
+             (let ((lr (append lrow rrow))) `(if ~(pred-code pred lr) ~(k lr a2) ~a2))))))))
+      ((ijoin)                      ; (ijoin lcol rcol left right): index right on rcol
+       (let (((lcol rcol l r) args) ((_ table cols) (base-scan r)))
+         `(let idx (build-index ~(lookup table tables) ~(lift (index-of rcol cols)))
+            ~(exec l tables acc (fn (lrow a)
+               (exec r (cons (cons table `(lookup-all ~(get lrow lcol) idx)) tables) a
+                 (fn (rrow a2) (k (append lrow rrow) a2)))))))))))
 (def (base-scan p) (if (eq? (car p) 'scan) p (base-scan (caddr p))))
 
 ;; run-time helpers for ijoin: an association list from key to rows
@@ -118,21 +121,19 @@
               (else (list 'filter pred p)))))
       (list 'filter pred p)))
 (def (optimise p)
-  (let op (car p)
-    (cond ((eq? op 'filter)
-           (foldl (fn (q c) (push-filter c q)) (optimise (caddr p)) (conjuncts (cadr p))))
-          ((eq? op 'project) (list 'project (cadr p) (optimise (caddr p))))
-          ((eq? op 'join) (choose-join (list 'join (cadr p) (optimise (caddr p)) (optimise (cadddr p)))))
-          (else p))))
+  (case (car p)
+    ((filter) (foldl (fn (q c) (push-filter c q)) (optimise (caddr p)) (conjuncts (cadr p))))
+    ((project) (list 'project (cadr p) (optimise (caddr p))))
+    ((join) (choose-join (list 'join (cadr p) (optimise (caddr p)) (optimise (cadddr p)))))
+    (else p)))
 (def (choose-join p)             ; an equality between a left and a right column: index join
-  (let pred (cadr p) (let l (caddr p) (let r (cadddr p)
+  (let (((_ pred l r) p))
     (if (and (pair? pred) (eq? (car pred) '=) (sym? (cadr pred)) (sym? (caddr pred)))
-        (cond ((and (member? (cadr pred) (schema l)) (member? (caddr pred) (schema r)))
-               (list 'ijoin (cadr pred) (caddr pred) l r))
-              ((and (member? (caddr pred) (schema l)) (member? (cadr pred) (schema r)))
-               (list 'ijoin (caddr pred) (cadr pred) l r))
-              (else p))
-        p)))))
+        (let (((_ a b) pred))
+          (cond ((and (member? a (schema l)) (member? b (schema r))) (list 'ijoin a b l r))
+                ((and (member? b (schema l)) (member? a (schema r))) (list 'ijoin b a l r))
+                (else p)))
+        p)))
 
 ;; ---------- an unstaged interpreter of the same plans (data predicates only)
 (def (eval-expr e row)
@@ -142,20 +143,21 @@
                 (f (eval-expr (cadr e) row) (eval-expr (caddr e) row))))))
 (def (zip-row cols row) (if (null? cols) nil (cons (cons (car cols) (car row)) (zip-row (cdr cols) (cdr row)))))
 (def (run-plan p tables acc k)
-  (let op (car p)
-    (cond
-      ((eq? op 'scan) (foldl (fn (a row) (k (zip-row (caddr p) row) a)) acc (lookup (cadr p) tables)))
-      ((eq? op 'filter) (run-plan (caddr p) tables acc (fn (row a) (if (eval-expr (cadr p) row) (k row a) a))))
-      ((eq? op 'project) (run-plan (caddr p) tables acc (fn (row a) (k (map (fn (c) (cons c (get row c))) (cadr p)) a))))
-      ((eq? op 'join)
-       (run-plan (left p) tables acc (fn (l a) (run-plan (right p) tables a (fn (r a2)
-         (let lr (append l r) (if (eval-expr (cadr p) lr) (k lr a2) a2)))))))
-      ((eq? op 'ijoin)
-       (let base (base-scan (right p))
-         (let idx (build-index (lookup (cadr base) tables) (index-of (caddr p) (caddr base)))
-           (run-plan (left p) tables acc (fn (l a)
-             (run-plan (right p) (cons (cons (cadr base) (lookup-all (get l (cadr p)) idx)) tables) a
-               (fn (r a2) (k (append l r) a2)))))))))))
+  (let (((op . args) p))
+    (case op
+      ((scan) (let (((table cols) args)) (foldl (fn (a row) (k (zip-row cols row) a)) acc (lookup table tables))))
+      ((filter) (let (((pred sub) args)) (run-plan sub tables acc (fn (row a) (if (eval-expr pred row) (k row a) a)))))
+      ((project) (let (((cols sub) args)) (run-plan sub tables acc (fn (row a) (k (map (fn (c) (cons c (get row c))) cols) a)))))
+      ((join)
+       (let (((pred l r) args))
+         (run-plan l tables acc (fn (lrow a) (run-plan r tables a (fn (rrow a2)
+           (let ((lr (append lrow rrow))) (if (eval-expr pred lr) (k lr a2) a2))))))))
+      ((ijoin)
+       (let (((lcol rcol l r) args) ((_ table cols) (base-scan r))
+             (idx (build-index (lookup table tables) (index-of rcol cols))))
+         (run-plan l tables acc (fn (lrow a)
+           (run-plan r (cons (cons table (lookup-all (get lrow lcol) idx)) tables) a
+             (fn (rrow a2) (k (append lrow rrow) a2))))))))))
 (def (interpret p)
   (run-plan p (list (cons 'orders orders) (cons 'customers customers)) nil
             (fn (row a) (cons (map cdr row) a))))
@@ -233,7 +235,7 @@
 ;; that just compute. The language is unchanged: these are plain functions.
 ;;   a predicate: (fn (col k eq gt both) ...), e.g.
 ;;   (fn (col k eq gt both) (eq (col 'cust) (col 'cid)))
-(def (use ops pred) (pred (nth ops 0) (nth ops 1) (nth ops 2) (nth ops 3) (nth ops 4)))
+(def (use ops pred) (apply pred ops))
 (def (quoted v) (if (sym? v) (list 'quote v) v))
 (def as-data                     ; -> the data predicates the optimiser reads
   (list (fn (c) c) quoted
@@ -266,10 +268,11 @@
     (list 'filter pred
       (list 'join join '(scan orders (oid cust total)) '(scan customers (cid name city))))))
 (def (reify-plan p)              ; every predicate in the plan, as data
-  (cond ((eq? (car p) 'filter) (list 'filter (use as-data (cadr p)) (reify-plan (caddr p))))
-        ((eq? (car p) 'join) (list 'join (use as-data (cadr p)) (reify-plan (caddr p)) (reify-plan (cadddr p))))
-        ((eq? (car p) 'project) (list 'project (cadr p) (reify-plan (caddr p))))
-        (else p)))
+  (case (car p)
+    ((filter) (let (((_ pred sub) p)) (list 'filter (use as-data pred) (reify-plan sub))))
+    ((join) (let (((_ pred l r) p)) (list 'join (use as-data pred) (reify-plan l) (reify-plan r))))
+    ((project) (let (((_ cols sub) p)) (list 'project cols (reify-plan sub))))
+    (else p)))
 (def q-tf (plan-tf big-oslo-orders same-customer))
 (print "optimised:" (optimise (reify-plan q-tf)))
 ;; The same plan as the data query, index join included: the optimiser saw

@@ -1,0 +1,262 @@
+; 19 — A staged interpreter for a subset of this language, at a larger scale.
+;
+; 02 staged an interpreter for a toy language. Here the object language is a
+; real subset of msp itself: numbers, booleans, quoted data, variables, if,
+; and, let, n-ary fn with closures, top-level (mutually) recursive defs, and
+; primitives. Programs are data. Three ways to run one:
+;
+;   interp   an ordinary interpreter (a meta-circular evaluator)
+;   comp     the same interpreter, staged: a compiler (Futamura 1, as in 02)
+;   native   the same program written directly in msp, by hand
+;
+; With --compile all three end up as Python, so the comparison is fair:
+;
+;   python3 msp.py --compile experiments/19-self-interpreter.msp
+
+(print "mode:" (if (compiling?) "compiled (--compile)" "interpreted"))
+
+;; ---------- the object program, as data
+(def prog '(
+  (def (map f xs) (if (null? xs) '() (cons (f (car xs)) (map f (cdr xs)))))
+  (def (filter p xs)
+    (if (null? xs) '()
+        (if (p (car xs)) (cons (car xs) (filter p (cdr xs))) (filter p (cdr xs)))))
+  (def (append xs ys) (if (null? xs) ys (cons (car xs) (append (cdr xs) ys))))
+  (def (length xs) (if (null? xs) 0 (+ 1 (length (cdr xs)))))
+  (def (abs x) (if (< x 0) (- 0 x) x))
+
+  (def (fib n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2)))))
+
+  (def (qsort xs)
+    (if (null? xs) '()
+        (let p (car xs)
+          (append (qsort (filter (fn (x) (< x p)) (cdr xs)))
+                  (cons p (qsort (filter (fn (x) (not (< x p))) (cdr xs))))))))
+  (def (pseudo n seed)               ; n pseudo-random numbers below 1000
+    (if (= n 0) '() (cons (mod seed 1000) (pseudo (- n 1) (mod (+ (* seed 75) 74) 65537)))))
+  (def (sort-test n) (let xs (pseudo n 1) (length (qsort xs))))
+
+  (def (safe? q d qs)
+    (if (null? qs) #t
+        (and (not (= q (car qs))) (and (not (= (abs (- q (car qs))) d)) (safe? q (+ d 1) (cdr qs))))))
+  (def (queens k n qs)               ; how many ways to finish the board
+    (if (= k 0) 1 (try-col n k n qs)))
+  (def (try-col c k n qs)
+    (if (= c 0) 0
+        (+ (if (safe? c 1 qs) (queens (- k 1) n (cons c qs)) 0) (try-col (- c 1) k n qs))))
+  (def (queens-test n) (queens n n '()))
+
+  ;; an interpreter inside the interpreted language: a tower of two
+  (def (assq k al) (if (eq? k (car (car al))) (cdr (car al)) (assq k (cdr al))))
+  (def (calc e env)
+    (if (num? e) e
+        (if (sym? e) (assq e env)
+            (let op (car e)
+              (let a (calc (car (cdr e)) env)
+                (let b (calc (car (cdr (cdr e))) env)
+                  (if (eq? op '+) (+ a b) (if (eq? op '-) (- a b) (* a b)))))))))
+  (def (calc-test n)
+    (length (map (fn (x) (calc '(+ (* x x) (- (* 3 x) (+ y 1))) (list (cons 'x x) (cons 'y 7))))
+                 (pseudo n 3))))
+))
+
+;; ---------- primitives: name, host function, code for it, foldable?
+(def prims
+  (list (list '+ + `+ #t) (list '- - `- #t) (list '* * `* #t) (list 'mod mod `mod #t)
+        (list '< < `< #t) (list '= = `= #t) (list 'not not `not #t)
+        (list 'eq? eq? `eq? #t) (list 'num? num? `num? #t) (list 'sym? sym? `sym? #t)
+        (list 'null? null? `null? #t) (list 'pair? pair? `pair? #t)
+        (list 'car car `car #f) (list 'cdr cdr `cdr #f) (list 'cons cons `cons #f)
+        (list 'list list `list #f)))
+(def (prim? f env) (and (sym? f) (assoc f prims) (not (assoc f env))))
+(def (defs-of prog) (map (fn (d) (let (((_ (name . params) body) d)) (list name params body))) prog))
+(def (bind ps vs env) (if (null? ps) env (cons (cons (car ps) (car vs)) (bind (cdr ps) (cdr vs) env))))
+(def (self-evaluating? e) (or (num? e) (or (str? e) (or (eq? e #t) (eq? e #f)))))
+
+;; ---------- the interpreter. Object functions are host functions of one
+;; argument, the list of actual arguments. fenv maps a top-level name to one.
+(def (ev e env fenv)
+  (cond
+    ((self-evaluating? e) e)
+    ((sym? e) (let ((p (assoc e env))) (if p (cdr p) (fenv e))))
+    (else
+     (case (car e)
+       ((quote) (cadr e))
+       ((if) (let (((_ c a b) e)) (if (ev c env fenv) (ev a env fenv) (ev b env fenv))))
+       ((and) (let (((_ a b) e)) (if (ev a env fenv) (ev b env fenv) #f)))
+       ((let) (let (((_ x rhs body) e)) (ev body (cons (cons x (ev rhs env fenv)) env) fenv)))
+       ((fn) (let (((_ ps body) e)) (fn (args) (ev body (bind ps args env) fenv))))
+       (else
+        (let (((f . args) e) (vs (map (fn (a) (ev a env fenv)) args)))
+          (if (prim? f env)
+              (apply (cadr (assoc f prims)) vs)
+              ((ev f env fenv) vs))))))))
+
+(def (interp-prog prog)              ; name -> object function
+  (let ((defs (defs-of prog)))
+    (letrec fenv (fn (name)
+        (let (((params body) (lookup name defs)))
+          (fn (args) (ev body (bind params args nil) fenv))))
+      fenv)))
+
+;; ---------- the same interpreter, staged. env maps names to CODE; fns gives
+;; code for a top-level function (genletrec, 13). Compared with ev: brackets
+;; around what happens at run time, gen-fn/gen-app for n-ary functions (14),
+;; gen-let so a let keeps its source name, and two optimisations that ask
+;; whether code is a constant (14): primitives on constants are folded, and
+;; an if on a constant test keeps one branch.
+(def (cv e env fns)
+  (cond
+    ((self-evaluating? e) (lift e))
+    ((sym? e) (let ((p (assoc e env))) (if p (cdr p) (fns e))))
+    (else
+     (case (car e)
+       ((quote) (lift (cadr e)))
+       ((if) (let (((_ c a b) e)) (s-if (cv c env fns) (fn () (cv a env fns)) (fn () (cv b env fns)))))
+       ((and) (let (((_ a b) e)) (s-if (cv a env fns) (fn () (cv b env fns)) (fn () `#f))))
+       ((let) (let (((_ x rhs body) e) (r (cv rhs env fns)))
+                (if (code-const? r)
+                    (cv body (cons (cons x r) env) fns)
+                    (gen-let x r (fn (v) (cv body (cons (cons x v) env) fns))))))
+       ((fn) (let (((_ ps body) e)) (gen-fn ps (fn (xs) (cv body (bind ps xs env) fns)))))
+       (else
+        (let (((f . args) e) (cs (map (fn (a) (cv a env fns)) args)))
+          (if (prim? f env)
+              (let (((_ host code foldable) (assoc f prims)))
+                (if (and foldable (all-const? cs))
+                    (lift (apply host (map code-value cs)))
+                    (gen-app code cs)))
+              (gen-app (cv f env fns) cs))))))))
+(def (s-if c then else)
+  (if (code-const? c) (if (code-value c) (then) (else)) `(if ~c ~(then) ~(else))))
+(def (all-const? cs) (or (null? cs) (and (code-const? (car cs)) (all-const? (cdr cs)))))
+
+(def (comp-prog prog entries)        ; code for a list of the entry functions
+  (let ((defs (defs-of prog)))
+    (with-locus-rec (fn (l)
+      (let ((g (mkgenlet l)))
+        (letrec fns (fn (name)
+            (g (fn (name)
+                 (let (((params body) (lookup name defs)))
+                   (gen-fn params (fn (xs) (cv body (bind params xs nil) fns)))))
+               name))
+          (gen-app `list (map fns entries))))))))
+
+;; ---------- the same program, written by hand ("native")
+(def (n-filter p xs)
+  (if (null? xs) nil (if (p (car xs)) (cons (car xs) (n-filter p (cdr xs))) (n-filter p (cdr xs)))))
+(def (n-fib n) (if (< n 2) n (+ (n-fib (- n 1)) (n-fib (- n 2)))))
+(def (n-qsort xs)
+  (if (null? xs) nil
+      (let p (car xs)
+        (append (n-qsort (n-filter (fn (x) (< x p)) (cdr xs)))
+                (cons p (n-qsort (n-filter (fn (x) (not (< x p))) (cdr xs))))))))
+(def (n-pseudo n seed)
+  (if (= n 0) nil (cons (mod seed 1000) (n-pseudo (- n 1) (mod (+ (* seed 75) 74) 65537)))))
+(def (n-sort-test n) (length (n-qsort (n-pseudo n 1))))
+(def (n-abs x) (if (< x 0) (- 0 x) x))
+(def (n-safe? q d qs)
+  (if (null? qs) #t
+      (and (not (= q (car qs))) (and (not (= (n-abs (- q (car qs))) d)) (n-safe? q (+ d 1) (cdr qs))))))
+(def (n-queens k n qs) (if (= k 0) 1 (n-try-col n k n qs)))
+(def (n-try-col c k n qs)
+  (if (= c 0) 0
+      (+ (if (n-safe? c 1 qs) (n-queens (- k 1) n (cons c qs)) 0) (n-try-col (- c 1) k n qs))))
+(def (n-queens-test n) (n-queens n n nil))
+(def (n-assq k al) (if (eq? k (car (car al))) (cdr (car al)) (n-assq k (cdr al))))
+(def (n-calc e env)
+  (if (num? e) e
+      (if (sym? e) (n-assq e env)
+          (let op (car e)
+            (let a (n-calc (car (cdr e)) env)
+              (let b (n-calc (car (cdr (cdr e))) env)
+                (if (eq? op '+) (+ a b) (if (eq? op '-) (- a b) (* a b)))))))))
+(def (n-calc-test n)
+  (length (map (fn (x) (n-calc '(+ (* x x) (- (* 3 x) (+ y 1))) (list (cons 'x x) (cons 'y 7))))
+               (n-pseudo n 3))))
+
+;; ---------- what the compiler makes
+(def entries '(fib sort-test queens-test calc-test))
+(print "=== generated code: fib, and qsort with the functions it calls")
+(def (pick names)                    ; the definitions of these functions
+  (filter-list (fn (d) (assoc (car (cadr d)) (map (fn (n) (cons n #t)) names))) prog))
+(def (filter-list p xs)
+  (cond ((null? xs) nil) ((p (car xs)) (cons (car xs) (filter-list p (cdr xs)))) (else (filter-list p (cdr xs)))))
+(print (comp-prog (pick '(fib)) '(fib)))
+(print (comp-prog (pick '(filter append qsort)) '(qsort)))
+;; Each object function is one n-ary function in one letrec, named after the
+;; source; known calls are direct calls; object closures are host closures.
+;; Only functions reachable from the entries are generated. Every name
+;; survives: gen-fn and gen-let take the source names as hints. A bracket
+;; would not do for let: `(let v ...) fixes the name v when it is written,
+;; so every object let would print as (let v_5 ...).
+
+(def code (comp-prog prog entries))
+(def compiled (bind entries (run code) nil))
+(def interpreted (interp-prog prog))
+(def (c name) (lookup name compiled))
+(def (i name) (interpreted name))
+
+(print "")
+(print "=== all three agree")
+(print "fib 15:" (n-fib 15) ((i 'fib) (list 15)) ((c 'fib) 15))
+(print "sort 50:" (n-sort-test 50) ((i 'sort-test) (list 50)) ((c 'sort-test) 50))
+(print "queens 6:" (n-queens-test 6) ((i 'queens-test) (list 6)) ((c 'queens-test) 6))
+(print "calc 40:" (n-calc-test 40) ((i 'calc-test) (list 40)) ((c 'calc-test) 40))
+
+(print "")
+(print "=== constant folding and static ifs")
+(print (comp-prog '((def (f x) (if (< 2 1) (car x) (let k (* 6 7) (+ k (+ 1 2)))))) '(f)))
+;; (* 6 7) is folded, so k is a constant and no let is generated; the if on
+;; (< 2 1) keeps one branch.
+
+(print "")
+(print "=== cost")
+(bench "fib 12      interpreted" (fn () ((i 'fib) (list 12))))
+(bench "            compiled   " (fn () ((c 'fib) 12)))
+(bench "            native     " (fn () (n-fib 12)))
+(bench "sort 40     interpreted" (fn () ((i 'sort-test) (list 40))))
+(bench "            compiled   " (fn () ((c 'sort-test) 40)))
+(bench "            native     " (fn () (n-sort-test 40)))
+(bench "queens 5    interpreted" (fn () ((i 'queens-test) (list 5))))
+(bench "            compiled   " (fn () ((c 'queens-test) 5)))
+(bench "            native     " (fn () (n-queens-test 5)))
+(bench "calc 40     interpreted" (fn () ((i 'calc-test) (list 40))))
+(bench "            compiled   " (fn () ((c 'calc-test) 40)))
+(bench "            native     " (fn () (n-calc-test 40)))
+;; Compiled is within 1% of native in steps: interpretation is gone, down
+;; to the closures. Under --compile it is 0-22% FASTER than native, for the
+;; reason found in 15: the generated letrec is closed, so its calls are
+;; local, while a top-level def is looked up on every call. The interpreter
+;; is 400-750x slower than either, so the compiler pays for itself (5 ms to
+;; generate, 1 ms to run) on the first call of any of these tests.
+
+(print "")
+(print "=== scale: k renamed copies of the program, compiled together")
+(def names (map car (defs-of prog)))
+(def (rename x k)                    ; every top-level name f becomes f/k
+  (cond ((and (sym? x) (assoc x (map (fn (n) (cons n #t)) names)))
+         (string->symbol (string-append (show x) "/" (show k))))
+        ((pair? x) (if (eq? (car x) 'quote) x (cons (rename (car x) k) (rename (cdr x) k))))
+        (else x)))
+(def (copies k) (if (= k 0) nil (append (rename prog k) (copies (- k 1)))))
+(def (entries-of k) (if (= k 0) nil (append (rename names k) (entries-of (- k 1)))))
+(def (scale k)
+  (let ((p (copies k)) (es (entries-of k)) (cd (comp-prog p es)))
+    (do (print "k =" k " " (length p) "functions")
+        (bench "  generate" (fn () (do (comp-prog p es) k)))
+        (bench "  run     " (fn () (do (run cd) k))))))
+(scale 1) (scale 2) (scale 4) (scale 8) (scale 16)
+;; Both generation and `run` grow about linearly: 16 times the program
+;; costs about 19 times as much to generate (5 ms -> 96 ms with --compile)
+;; and 17 times as much to run (1 ms -> 19 ms). What little is superlinear
+;; is this generator's own (lookup name defs), an association list, not the
+;; staging machinery: genletrec's table, genlet placement and the scope
+;; checks stay proportional to the code built.
+;;
+;; The two interpreters are line for line the same: cv is ev with brackets
+;; where ev acts, gen-fn/gen-app where ev builds and applies functions, and
+;; two optimisations that ask whether code is a constant. The list patterns
+;; and case (sugar, expanded when read) keep both close to how they would be
+;; written in any Lisp; before them, every (let (((_ c a b) e)) ...) was
+;; three nested lets over cadr, caddr and cadddr.

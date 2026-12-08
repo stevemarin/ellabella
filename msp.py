@@ -17,9 +17,8 @@ variable used inside a bracket is "cross-stage persisted": numbers/bools become
 literals, anything else (closures, lists) is embedded by reference as (% value).
 
 Extensions, each measured separately (see README): shift/reset (multi-shot
-by replay),
-effect-free let(rec)-insertion (genlet / with-locus / mkgenlet / with-locus-rec),
-computed binders (gen-fn / gen-app), and one exception to opacity: code may
+by replay), effect-free let(rec)-insertion (genlet / with-locus / mkgenlet / with-locus-rec),
+computed binders (gen-fn / gen-let / gen-app), and one exception to opacity: code may
 reveal that it is a constant (code-const? / code-value).
 
 With --compile, `run` compiles generated code to Python (as do bracket-free
@@ -27,6 +26,7 @@ top-level definitions), so benchmarks measure wall-clock time.
 
 Base language: ints, bools, strings, symbols ('x), cons lists, first-class fns,
 let / letrec / if / cond / and / or / do, top-level def. Pure except `print`.
+Sugar, expanded when read: (let ((pattern e) ...) body ...) and case.
 """
 
 import queue
@@ -488,8 +488,95 @@ def parse(toks):
 
     out = []
     while pos < len(toks):
-        out.append(read())
+        out.append(desugar(read()))
     return out
+
+
+# ----------------------------------------------------------------- sugar
+# A few derived forms, expanded right after reading, so the checker, the
+# interpreter, the stage-1 builder and the compiler only ever see core forms.
+# They work at every stage, inside brackets too. This is the language
+# designer's privilege: the language itself has no way to add syntax.
+#
+#   (let ((p1 e1) (p2 e2) ...) body ...)   sequential bindings; each p is a
+#        name, _ (ignore), or a list pattern (a (b c) . rest), nested
+#   (case e ((k ...) body ...) ... (else body ...))   dispatch on eq? keys
+CASE, UNDERSCORE, DOT = S("case"), S("_"), S(".")
+
+
+def hidden(name):
+    """An uninterned symbol: no source text can refer to it."""
+    s = object.__new__(Sym)
+    s.name = name
+    return s
+
+
+def body_of(forms):
+    return forms[0] if len(forms) == 1 else [DO, *forms]
+
+
+def desugar(e):
+    if not isinstance(e, list) or not e or e[0] is QUOTE:
+        return e
+    h = e[0]
+    if h is LET and len(e) >= 3 and isinstance(e[1], list):
+        body = desugar(body_of(e[2:]))
+        for b in reversed(e[1]):
+            if not (isinstance(b, list) and len(b) == 2):
+                raise LangError(f"let: a binding must be (pattern expr), got {flat(b)}")
+            body = bind_pattern(b[0], desugar(b[1]), body)
+        return body
+    if h is CASE and len(e) >= 2:
+        key = desugar(e[1])
+        t = key if isinstance(key, Sym) else hidden("key")
+        clauses = []
+        for c in e[2:]:
+            if not (isinstance(c, list) and len(c) >= 2):
+                raise LangError(f"case: bad clause {flat(c)}")
+            if c[0] is ELSE:
+                test = ELSE
+            elif isinstance(c[0], list) and c[0]:
+                tests = [[S("eq?"), t, [QUOTE, k] if isinstance(k, (Sym, list)) else k] for k in c[0]]
+                test = tests[0] if len(tests) == 1 else [OR, *tests]
+            else:
+                raise LangError(f"case: keys must be a list, got {flat(c[0])}")
+            clauses.append([test, desugar(body_of(c[1:]))])
+        return [COND, *clauses] if t is key else [LET, t, key, [COND, *clauses]]
+    return [desugar(x) for x in e]
+
+
+def bind_pattern(p, ex, body):
+    """(let p ex body) for a pattern p, as core lets. ex is evaluated once."""
+    if p is UNDERSCORE:
+        return [LET, hidden("_"), ex, body]
+    if isinstance(p, Sym):
+        return [LET, p, ex, body]
+    if isinstance(p, list):
+        items, tail = p, None
+        if len(p) >= 3 and p[-2] is DOT:
+            items, tail = p[:-2], p[-1]
+        if isinstance(ex, Sym):  # already a variable: no need to copy it
+            return bind_items(items, tail, ex, body)
+        src = hidden("xs")
+        return [LET, src, ex, bind_items(items, tail, src, body)]
+    raise LangError(f"let: bad pattern {flat(p)}")
+
+
+def bind_items(items, tail, src, body):
+    """Bind items (and tail) from the list in variable src."""
+    if not items:
+        return body if tail is None else bind_pattern(tail, src, body)
+    rest = [S("cdr"), src]
+    if len(items) == 1:
+        inner = body if tail is None else bind_pattern(tail, rest, body)
+    elif len(items) == 2 and tail is None:  # the rest is used once
+        inner = bind_pattern(items[1], [S("car"), rest], body)
+    else:
+        r = hidden("xs")
+        inner = [LET, r, rest, bind_items(items[1:], tail, r, body)]
+    if items[0] is UNDERSCORE:
+        return inner
+    return bind_pattern(items[0], [S("car"), src], inner)
 
 
 def datum(x):
@@ -1531,6 +1618,7 @@ def install_prims(I):
         or (type(a) == type(b) and not isinstance(a, (Pair, Closure, Code)) and a == b)
     )
     g[S("cons")] = Pair
+    g[S("apply")] = lambda f, args: I.apply(f, to_list(args))
 
     def car(x):
         if not isinstance(x, Pair):
@@ -1554,6 +1642,8 @@ def install_prims(I):
     g[S("string-ref")] = lambda s, i: s[i]
     g[S("string-append")] = lambda *xs: "".join(xs)
     g[S("substring")] = lambda s, a, b: s[a:b]
+    g[S("string->symbol")] = S
+    g[S("symbol->string")] = lambda x: x.name
     # ---- let(rec)-insertion without effects (Kiselyov & Yallop; MetaOCaml N111)
     @p("genlet")
     def _genlet(c, locus=None):
@@ -1622,7 +1712,7 @@ def install_prims(I):
             for entry in locus.table:
                 if equal(entry[0], key):
                     return Code(entry[1], (), [entry[4]])
-            name = "f" if not isinstance(key, (int, Sym)) else f"f{show(key)}"
+            name = key.name if isinstance(key, Sym) else f"f{show(key)}" if isinstance(key, int) else "f"
             var = I.fresh(S(name), "genletrec for key " + show(key))
             vb = VB("rec", var, None, frozenset(), locus)
             locus.table.append([key, var, gen, None, vb])
@@ -1702,25 +1792,17 @@ def install_prims(I):
 
     # ---- computed binders: a parameter list whose length (and name hints)
     # are stage-0 data, and a call with a computed number of arguments.
-    @p("gen-fn")
-    def _gen_fn(spec, f):
-        """(gen-fn n f) or (gen-fn '(a b ...) f) -> code for (fn (q1 ... qn) body)
-        where body = (f (list `q1 ... `qn)). The qi are fresh, as for any
-        binder: names given as data are only hints for the printed code."""
-        if isinstance(spec, int) and not isinstance(spec, bool):
-            names = [S("x")] * spec
-        else:
-            names = [S(x) if isinstance(x, str) else x for x in to_list(spec)]
-            if not all(isinstance(x, Sym) for x in names):
-                raise LangError("gen-fn: expected a count or a list of names")
-        src = "gen-fn " + clip(show(spec), 40)
+    def computed_binders(names, src, f):
+        """Bind fresh variables named after names (hints only), pass their
+        code to f, and settle the bindings that need them around its body.
+        Returns the variables, an Acc for the result, and the body's AST."""
         qs = [I.fresh(x, src) for x in names]
         sc = I.scope()
         sc.local.extend(qs)
         try:
             c = I.apply(f, [from_list([Code(q, {q}) for q in qs])])
             if not isinstance(c, Code):
-                raise LangError("gen-fn: body must return code, got " + show(c))
+                raise LangError(src.split()[0] + ": body must return code, got " + show(c))
             I.check_scope(c, src)
         finally:
             del sc.local[len(sc.local) - len(qs) :]
@@ -1730,7 +1812,38 @@ def install_prims(I):
         bound = set(qs)
         ast = acc.settle(c.ast, lambda b, placed: bool(b.fv & (bound | placed)))
         acc.fv -= bound
+        return qs, acc, ast
+
+    def hint(x, who):
+        if isinstance(x, str):
+            return S(x)
+        if not isinstance(x, Sym):
+            raise LangError(who + ": expected a name, got " + show(x))
+        return x
+
+    @p("gen-fn")
+    def _gen_fn(spec, f):
+        """(gen-fn n f) or (gen-fn '(a b ...) f) -> code for (fn (q1 ... qn) body)
+        where body = (f (list `q1 ... `qn)). The qi are fresh, as for any
+        binder: names given as data are only hints for the printed code."""
+        if isinstance(spec, int) and not isinstance(spec, bool):
+            names = [S("x")] * spec
+        else:
+            names = [hint(x, "gen-fn") for x in to_list(spec)]
+        qs, acc, ast = computed_binders(names, "gen-fn " + clip(show(spec), 40), f)
         return acc.code([FN, qs, ast])
+
+    @p("gen-let")
+    def _gen_let(name, rhs, f):
+        """(gen-let 'name `rhs f) -> code for (let q rhs body), body = (f `q).
+        `(let x ...) fixes the binder's name when the bracket is written;
+        here the name is data, and like gen-fn's only a hint: q is fresh."""
+        if not isinstance(rhs, Code):
+            raise LangError("gen-let expects code for the bound expression, got " + show(rhs))
+        x = hint(name, "gen-let")
+        (q,), acc, ast = computed_binders([x], "gen-let " + x.name, lambda xs: I.apply(f, [car(xs)]))
+        acc.add_code(rhs)
+        return acc.code([LET, q, rhs.ast, ast])
 
     @p("gen-app")
     def _gen_app(f, args):

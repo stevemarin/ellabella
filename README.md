@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~2100-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~2200-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -17,6 +17,15 @@ cannot inspect, compare, traverse or rewrite them. Binders inside brackets are
 renamed automatically (hygiene). A present-stage variable used inside a bracket
 is persisted into the code (cross-stage persistence). The language has no
 macros, no reflection, no `eval` of data and no types.
+
+A little sugar is built in, expanded when a file is read, so it works at every
+stage, inside brackets too. It exists because users can't add their own (limit
+8):
+
+- `(let ((p e) ...) body ...)` binds sequentially. Each `p` is a name, `_`, or a
+  list pattern such as `(op (a b) . rest)`.
+- `(case e ((k ...) body ...) ... (else body ...))` dispatches on `eq?` keys.
+- `apply`, `string->symbol` and `symbol->string` are primitives.
 
 One extension sits on top, used by the `b` experiments and 16: **`(reset e)` /
 `(shift k e)`**, delimited control. It lets 05 and 08 be redone in direct style,
@@ -40,6 +49,8 @@ Two small holes in opacity are measured in 14:
 
 - **`(gen-fn n f)` / `(gen-app f cs)`** build a function with a computed number
   of parameters, and a call with a computed number of arguments.
+  `(gen-let 'x e f)` binds one variable whose name hint is data, so a compiler
+  can keep its source program's names (19).
 - **`(code-const? c)` / `(code-value c)`** let a generator ask whether code is a
   constant, and which one. A constant mentions no variables, so hygiene and
   scoping are unaffected.
@@ -105,6 +116,7 @@ same results in both modes.
 | 16  | if-insertion ("the trick"), multi-shot `k` | yes            | direct style via replay; a DFA compiles to one function per state. Replay costs 1.3× (depth 1) to 2.6× (depth 5) over CPS               |
 | 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged         |
 | 18  | staged query compiler + optimiser          | yes            | pushdown and index joins for data or tagless-final predicates; bracket generators only get pushdown (by probing). 75× over interpreting |
+| 19  | staged interpreter for a subset of msp     | yes            | 16 functions: within 1% of hand-written in steps, 0–22% faster with `--compile`, 400–750× over the meta-interpreter. Scales linearly    |
 
 ### What plain MSP can do
 
@@ -140,6 +152,19 @@ same results in both modes.
   interpreting under `--compile`, and optimising as well gives 75×. `genlet`
   only reads the columns a query uses, which is projection pushdown for free.
   Predicates show where the limit really is (see limit 1).
+- **A compiler for the language itself, at scale** (19). An interpreter for a
+  real subset of msp (closures, n-ary and mutually recursive functions, `let`,
+  quoted data), staged, compiles a 16-function program: list functions, `fib`,
+  quicksort with closures, n-queens, and an interpreter for arithmetic running
+  inside the object language. The compiler is the interpreter with brackets
+  added, plus constant folding and static `if`s via `code-const?`. Compiled
+  code is within 1% of the hand-written program in steps, and 0–22% faster
+  under `--compile` (closed `letrec`, as in 15). The meta-interpreter is
+  400–750× slower, so generating (5 ms) and running (1 ms) the compiler's
+  output pays off on the first call. At 16 copies of the program (256
+  functions), generating costs 19× as much and `run` 17×. The staging
+  machinery (genletrec, placement, scope checks) grows linearly. The only
+  superlinear part is the generator's own association list.
 - **Real speedups, not just fewer steps** (15). With `--compile`, staging speeds
   up 01 3.8×, 02 227× and 06 3×, against 5.3×, 35× and 2.9× by step count. Steps
   weigh every evaluation the same. Compiled, the overhead staging removes
@@ -381,7 +406,18 @@ decision is also what gives hygiene and well-scoped output.
    give up control and predictability.
 7. **No reflection on the program itself.** "Deriving" needs the type or schema
    as a separate piece of data (10), because nothing in the language reads its
-   own definitions.
+   own definitions. 19 needs its object program twice, once as data to compile
+   and once written by hand to compare with, for the same reason.
+8. **The language can't extend its own syntax.** Staging makes programs at run
+   time. It can't define new forms. Every convenience a Lisp would add with a
+   macro had to be written out by hand: `cddddr`, a five-argument `use` built
+   from `nth`, `(cond ((eq? op 'scan) ...))` chains, and three nested `let`s
+   over `cadr`/`caddr`/`cadddr` to take apart one node. A staged interpreter
+   (19) is made of little else, so the language designer added list patterns,
+   `case` and `apply` (sugar, expanded when read). With them, 18's engine
+   generates exactly the same code with less text, and 19's interpreter and
+   compiler read like any Lisp's. A user could not have done this. Staging
+   makes programs fast; it can't make the language pleasanter to write.
 
 ### Summary
 
@@ -404,9 +440,13 @@ safety. Two case studies hold this up: a strymonas-style stream library (17)
 fuses completely, including `zip` of nested streams, and a query compiler (18)
 optimises plans freely. Its predicates can be optimised when given as data, or
 written once in tagless-final style and reified as data, but not when written
-with brackets, since those can be run but not read. If-insertion needs the
-continuation once per branch, and replay gives that on a one-shot substrate
-(16), at a cost that grows with nesting depth.
+with brackets, since those can be run but not read. A staged interpreter for a
+subset of the language itself (19) compiles a 16-function program to code as
+fast as hand-written, and scales linearly to 256 functions. If-insertion needs
+the continuation once per branch, and replay gives that on a one-shot substrate
+(16), at a cost that grows with nesting depth. The cost of having only staging
+that the case studies felt most is not expressiveness but syntax: nothing lets a
+user add a form, so the language's own conveniences had to be built in.
 
 ## Possible next steps
 
@@ -422,4 +462,5 @@ continuation once per branch, and replay gives that on a one-shot substrate
   generators) instead of replay, to remove its depth-dependent cost.
 - Compile generators too, so the cost of generation can be measured on the same
   footing. That needs brackets in the Python back end: code values built by
-  compiled code.
+  compiled code. In 19, generating is still 5 ms for 16 functions, against
+  1 ms for Python to compile the result.

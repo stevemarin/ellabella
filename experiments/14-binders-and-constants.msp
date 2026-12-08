@@ -2,6 +2,7 @@
 ;
 ;   (gen-fn n f)           code for (fn (q1 ... qn) body), body = (f (list `q1 ... `qn)).
 ;   (gen-fn '(a b ...) f)  the same, with name hints taken from data.
+;   (gen-let 'x `e f)      code for (let q e body), body = (f `q), named after x.
 ;   (gen-app `f cs)        code for (f c1 ... cn), for a list cs of code values.
 ;   (code-const? c)        is c a literal or a lifted constant?
 ;   (code-value c)         ...and if so, which value?
