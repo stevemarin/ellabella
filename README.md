@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~2200-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~2900-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -89,7 +89,15 @@ else the compiler doesn't handle (`shift/reset`, nested `run`) stay interpreted,
 and compiled and interpreted functions call each other freely. A `letrec` group
 whose functions tail-call each other (and make no closures) becomes one loop,
 since Python has no tail calls. `bench` then reports wall-clock time per call
-instead of steps. Every experiment prints the
+instead of steps.
+
+**`(offshore 'name code)`** translates generated code to C instead (20), as BER
+MetaOCaml's offshoring does: a first-order subset (integers, booleans,
+characters, strings, `let`, `if`, and `letrec` functions called directly), with
+types inferred by unification. Tail-calling `letrec` groups become labels and
+`goto`s; other groups become static C functions. `c-load` compiles the result
+with `cc -O2` and calls it from msp; `c-time` times a C expression in a C loop.
+Every experiment prints the
 same results in both modes.
 
 ## Results
@@ -117,6 +125,7 @@ same results in both modes.
 | 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged         |
 | 18  | staged query compiler + optimiser          | yes            | pushdown and index joins for data or tagless-final predicates; bracket generators only get pushdown (by probing). 75× over interpreting |
 | 19  | staged interpreter for a subset of msp     | yes            | 16 functions: within 1% of hand-written in steps, 0–22% faster with `--compile`, 400–750× over the meta-interpreter. Scales linearly    |
+| 20  | the generators of 01, 06, 17 emitting C    | yes            | generators unchanged. Regex 6× faster than Kernighan–Pike's C; fused streams as fast as hand-written loops; `power` no better than `cc` |
 
 ### What plain MSP can do
 
@@ -165,6 +174,17 @@ same results in both modes.
   functions), generating costs 19× as much and `run` 17×. The staging
   machinery (genletrec, placement, scope checks) grows linearly. The only
   superlinear part is the generator's own association list.
+- **Generating another language** (20). The generators of 01, 06 and 17 emit C
+  without any change: `offshore` translates the code they build, inferring its
+  types. Every result agrees with msp and with hand-written C. The regex
+  matcher is about 6× faster than Kernighan and Pike's C matcher (15 ns
+  against 92 ns), even when the pattern is a constant in the C source, because
+  `cc` doesn't unfold a recursive interpreter into the pattern's loops. The
+  fused stream pipelines run as fast as loops written by hand. For `power`,
+  `cc` specialises the loop itself once 13 is in the source, so staging only
+  helps when `n` is known at run time. So the same generators can drive a
+  language with a weak metaprogramming story, and staging pays exactly where
+  the target's own optimiser stops.
 - **Real speedups, not just fewer steps** (15). With `--compile`, staging speeds
   up 01 3.8×, 02 227× and 06 3×, against 5.3×, 35× and 2.9× by step count. Steps
   weigh every evaluation the same. Compiled, the overhead staging removes
@@ -460,6 +480,9 @@ user add a form, so the language's own conveniences had to be built in.
   `x - x = 0`, at the cost of exposing sharing.
 - Real multi-shot continuations (copying the stack, or a CPS interpreter for
   generators) instead of replay, to remove its depth-dependent cost.
+- Grow offshoring (20) into a front end for C: structs and arrays, `#line`
+  directives pointing back at the generator, writing `.c`/`.h` files for a
+  build, and a header importer so generators can read existing C types.
 - Compile generators too, so the cost of generation can be measured on the same
   footing. That needs brackets in the Python back end: code values built by
   compiled code. In 19, generating is still 5 ms for 16 functions, against

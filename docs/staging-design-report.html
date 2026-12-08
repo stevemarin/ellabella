@@ -1,0 +1,986 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ellabella2: staging as the only metaprogramming. Design, theory and a path to a language</title>
+<style>
+:root {
+  --bg: #0f1115; --panel: #161a21; --panel2: #1c212a; --line: #2a313d;
+  --text: #d7dce4; --muted: #8b95a5; --head: #f1f4f8;
+  --accent: #7cc4ff; --accent2: #b39cff; --ok: #7fd49b; --warn: #f2c46d; --bad: #ff8a80;
+  --code: #e6c07b; --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.62 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+.layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); max-width: 1320px; margin: 0 auto; }
+nav.toc { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 28px 18px 40px 22px;
+  border-right: 1px solid var(--line); font-size: 13.5px; }
+nav.toc .brand { font-weight: 700; color: var(--head); font-size: 15px; margin-bottom: 14px; }
+nav.toc ol { list-style: none; padding: 0; margin: 0; }
+nav.toc li { margin: 3px 0; }
+nav.toc ol ol { padding-left: 14px; margin: 2px 0 8px; }
+nav.toc a { color: var(--muted); text-decoration: none; }
+nav.toc a:hover { color: var(--accent); }
+main { padding: 36px 56px 120px; max-width: 980px; }
+h1 { color: var(--head); font-size: 30px; line-height: 1.25; margin: 0 0 10px; }
+h2 { color: var(--head); font-size: 23px; margin: 64px 0 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+h3 { color: var(--head); font-size: 18px; margin: 34px 0 10px; }
+h4 { color: var(--accent2); font-size: 15px; margin: 22px 0 6px; text-transform: uppercase; letter-spacing: .04em; }
+p, li { color: var(--text); }
+a { color: var(--accent); }
+a:hover { color: #a9d8ff; }
+.sub { color: var(--muted); font-size: 15px; margin-bottom: 24px; }
+code, pre { font-family: var(--mono); font-size: 13.5px; }
+code { color: var(--code); background: #1d2129; padding: 1px 5px; border-radius: 4px; }
+pre { background: #12151b; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px;
+  overflow-x: auto; line-height: 1.5; color: #d6dde8; }
+pre code { background: none; padding: 0; color: inherit; }
+pre .c { color: #6f7b8c; }
+pre .k { color: var(--accent2); }
+pre .o { color: var(--ok); }
+table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 14.5px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+th { color: var(--head); background: var(--panel); font-weight: 600; }
+tr:hover td { background: #141821; }
+.callout { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  border-radius: 8px; padding: 12px 16px; margin: 18px 0; }
+.callout.warn { border-left-color: var(--warn); }
+.callout.ok { border-left-color: var(--ok); }
+.callout.idea { border-left-color: var(--accent2); }
+.callout p:first-child { margin-top: 0; } .callout p:last-child { margin-bottom: 0; }
+.paper { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; margin: 14px 0; }
+.paper .t { font-weight: 650; color: var(--head); }
+.paper .meta { color: var(--muted); font-size: 13.5px; margin: 2px 0 8px; }
+.paper blockquote { margin: 10px 0; padding: 6px 14px; border-left: 3px solid var(--accent2); color: #c8cfdb;
+  background: var(--panel2); border-radius: 0 6px 6px 0; font-style: italic; }
+.paper .rel { font-size: 14.5px; }
+.paper .rel b { color: var(--ok); font-weight: 600; }
+.tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+  padding: 1px 7px; border-radius: 999px; margin-left: 6px; vertical-align: 2px; }
+.tag.shared { background: #2b2346; color: #cbb8ff; border: 1px solid #4b3d7a; }
+.tag.read { background: #1b3326; color: #9fe0b4; border: 1px solid #2f5a40; }
+.tag.abs { background: #33291a; color: #f2c46d; border: 1px solid #5a4728; }
+.cite { font-size: 12.5px; vertical-align: 1px; text-decoration: none; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 1000px) { .layout { grid-template-columns: 1fr; } nav.toc { display: none; } main { padding: 24px 20px 80px; } .grid2 { grid-template-columns: 1fr; } }
+.legend { font-size: 13.5px; color: var(--muted); }
+ol.refs { padding-left: 0; list-style: none; font-size: 14px; counter-reset: none; }
+ol.refs li { margin: 9px 0; padding-left: 46px; position: relative; color: #c6ccd6; }
+ol.refs li .n { position: absolute; left: 0; width: 40px; color: var(--muted); font-family: var(--mono); font-size: 12.5px; }
+ol.refs li:target { background: #1a2130; border-radius: 6px; }
+.small { font-size: 13.5px; color: var(--muted); }
+.phase { border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin: 12px 0; background: var(--panel); }
+.phase .h { color: var(--head); font-weight: 650; }
+.phase .h span { color: var(--accent2); font-family: var(--mono); font-size: 13px; margin-right: 8px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc">
+  <div class="brand">ellabella2</div>
+  <ol>
+    <li><a href="#intro">Overview</a></li>
+    <li><a href="#s1">1. The ideas behind the design</a>
+      <ol>
+        <li><a href="#s1-thesis">The thesis</a></li>
+        <li><a href="#s1-core">The core</a></li>
+        <li><a href="#s1-code">The code value is the design</a></li>
+        <li><a href="#s1-ext">Extensions, each measured</a></li>
+        <li><a href="#s1-results">What it showed</a></li>
+        <li><a href="#s1-limits">Where it falls short</a></li>
+      </ol></li>
+    <li><a href="#s2">2. Papers and related work</a>
+      <ol>
+        <li><a href="#s2-found">Foundations</a></li>
+        <li><a href="#s2-let">Let-insertion</a></li>
+        <li><a href="#s2-scope">Scope extrusion and effects</a></li>
+        <li><a href="#s2-gradual">Gradual staging</a></li>
+        <li><a href="#s2-macro">Macros as staging</a></li>
+        <li><a href="#s2-inspect">Inspecting code</a></li>
+        <li><a href="#s2-systems">Systems and applications</a></li>
+      </ol></li>
+    <li><a href="#s3">3. The tricky parts, and the theory</a>
+      <ol>
+        <li><a href="#s3-fv">Free variables as a contextual type</a></li>
+        <li><a href="#s3-genlet">genlet placement</a></li>
+        <li><a href="#s3-branch">Branch-aware placement</a></li>
+        <li><a href="#s3-scope">Two scope guarantees</a></li>
+        <li><a href="#s3-replay">Multi-shot by replay</a></li>
+        <li><a href="#s3-holes">Holes in opacity</a></li>
+        <li><a href="#s3-tf">Interpret twice, don't inspect</a></li>
+        <li><a href="#s3-letsplice">genlet vs. let-splice</a></li>
+        <li><a href="#s3-gradual">The gradual level checker</a></li>
+      </ol></li>
+    <li><a href="#s4">4. Where research is heading</a></li>
+    <li><a href="#s5">5. Designing a general-purpose language</a>
+      <ol>
+        <li><a href="#s5-principles">Principles</a></li>
+        <li><a href="#s5-types">The type system</a></li>
+        <li><a href="#s5-splices">Compile-time splices</a></li>
+        <li><a href="#s5-inspect">Inspection</a></li>
+        <li><a href="#s5-effects">Effects</a></li>
+        <li><a href="#s5-runtime">run, and the back end</a></li>
+        <li><a href="#s5-rest">The ordinary language</a></li>
+      </ol></li>
+    <li><a href="#s6">6. Using what exists</a></li>
+    <li><a href="#refs">References</a></li>
+  </ol>
+</nav>
+
+<main>
+<h1 id="intro">ellabella2: staging as the only metaprogramming</h1>
+<div class="sub">Design, theory and a path to a general-purpose language · prepared 8 December 2026 from the
+<code>msp.py</code> implementation, experiments 01–19, the seven papers you shared, and further reading.</div>
+
+<p>ellabella2 started with one question: <em>how far does a language get if multi-stage programming (MSP) is its
+only metaprogramming feature?</em> There are no macros, no reflection, no <code>eval</code> of data, and code values
+are opaque. Nineteen experiments later the answer is "further than expected". Staging covers almost
+everything metaprogramming is used for in performance work. Most of its gaps are about <em>syntax</em>, not
+expressiveness. The machinery that made this work, code values that carry their free variables and their
+pending bindings, turns out to be a run-time version of the <em>contextual types</em> that current research
+is converging on.</p>
+
+<p>This document covers the design (§1), the papers behind it (§2), the parts that are new or subtle and how
+they relate to the theory (§3), where the field is going (§4), and a proposal for growing ellabella2
+into a general-purpose language (§5–6).</p>
+
+<div class="callout">
+<p class="legend"><b>Reading key.</b> Citations are numbered, like <a class="cite" href="#r-ky22">[KY22]</a>, and link to the reference
+list, which gives a DOI or a URL for each. Paper tags:
+<span class="tag shared">shared</span> is a paper you provided, which I read in full;
+<span class="tag read">read</span> is a paper I read in full for this document;
+<span class="tag abs">abstract</span> is one I know from its abstract, a summary or other sources, not the full text.
+Quotations appear only for papers I read in full.</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s1">1. The ideas behind the design</h2>
+
+<h3 id="s1-thesis">1.1 The thesis</h3>
+<p>Most languages give metaprogramming several unrelated mechanisms: macros, reflection, templates, code
+generation, partial evaluation. MetaML-style staging <a class="cite" href="#r-ts97">[TS97]</a> is the most
+<em>disciplined</em> of these. Generated code is hygienic and well scoped by construction, and in a typed
+setting it is well typed too. The usual criticism is that it is <em>too</em> disciplined, because you can
+build code but never read it. ellabella2 tests that criticism directly. It takes the disciplined mechanism
+alone, applies it to the jobs the other mechanisms usually do, and records exactly where it breaks.</p>
+
+<h3 id="s1-core">1.2 The core</h3>
+<table>
+<tr><th>Form</th><th>Meaning</th></tr>
+<tr><td><code>`e</code></td><td>bracket: code for <code>e</code>, one stage later</td></tr>
+<tr><td><code>~e</code></td><td>escape: inside a bracket, run <code>e</code> now and splice in the code it returns</td></tr>
+<tr><td><code>(run c)</code></td><td>execute a code value</td></tr>
+<tr><td><code>(lift v)</code></td><td>code for a literal value</td></tr>
+</table>
+<p>The host is a small untyped Lisp, about 2,200 lines of Python. Code values are <strong>opaque</strong>: you
+can build, splice, run and print them, but not inspect, compare or traverse them. Binders inside brackets
+are renamed automatically (hygiene). A present-stage value used inside a bracket is persisted into the code
+(cross-stage persistence, CSP). A <code>--compile</code> mode turns both generated code and ordinary
+bracket-free definitions into Python, so performance comparisons measure what staging gains, not the
+gap between an interpreter and a compiler.</p>
+
+<h3 id="s1-code">1.3 The code value is the design</h3>
+<p>The most important design decision is not a form but a data structure. Every code value is a record:</p>
+<pre><code>Code(ast,    <span class="c">; the syntax tree, with generated (renamed) variables</span>
+     fv,     <span class="c">; the generated variables it mentions that no enclosing part of it binds</span>
+     vb,     <span class="c">; virtual bindings: genlet definitions it needs, not yet placed</span>
+     cand)   <span class="c">; which of those are candidates for a particular conditional branch</span></code></pre>
+<p>Almost everything distinctive in ellabella2 follows from these four fields:</p>
+<ul>
+<li><code>fv</code> is what the <strong>dynamic scope-extrusion check</strong> examines (experiment 12). §3.1 argues that
+it is also a run-time <em>contextual type</em>.</li>
+<li><code>vb</code> implements <strong>let-insertion with no effects</strong> (<code>genlet</code>, experiment 13), following
+Kiselyov and Yallop <a class="cite" href="#r-ky22">[KY22]</a>. A binding travels with the code that uses it and lands when
+the code is combined.</li>
+<li><code>cand</code> implements <strong>branch-aware placement</strong>, which I believe is new: a binding used
+only under a guard is never hoisted above the guard, and is still computed only once (§3.3).</li>
+</ul>
+
+<h3 id="s1-ext">1.4 Extensions, each measured separately</h3>
+<table>
+<tr><th>Extension</th><th>Purpose</th><th>Exp.</th><th>Finding</th></tr>
+<tr><td><code>shift</code>/<code>reset</code>, multi-shot by replay</td><td>let-insertion in direct style; if-insertion ("the trick")</td><td>05b, 08b, 16</td>
+<td>Removes the need for CPS, but brings scope extrusion back. Replay costs 1.3× (depth 1) to 2.6× (depth 5) over CPS.</td></tr>
+<tr><td>Static level checker (gradual)</td><td>catch stage errors before running</td><td>11</td>
+<td>Catches most errors. Misses anything that goes through a function parameter, and misplaced <code>reset</code>s.</td></tr>
+<tr><td>Dynamic scope check: eager, or Cause-for-Concern (C4C)</td><td>stop ill-scoped generated code</td><td>12</td>
+<td>Reproduces Table 4 of <a class="cite" href="#r-lee26">[LXKY26]</a>: C4C accepts Listing 10, eager rejects it.</td></tr>
+<tr><td><code>genlet</code>, <code>genletrec</code>, <code>with-locus</code></td><td>let(rec)-insertion with no effects</td><td>13</td>
+<td>05b and 08b without <code>shift</code>: nothing to misplace, no dead bindings, mutually recursive groups of computed size.</td></tr>
+<tr><td><code>gen-fn</code>, <code>gen-let</code>, <code>gen-app</code></td><td>binders whose arity and name hints are data</td><td>14, 19</td>
+<td>Real n-ary, mutually recursive generated functions. Source names survive.</td></tr>
+<tr><td><code>code-const?</code>, <code>code-value</code></td><td>one hole in opacity: "is this a constant?"</td><td>14</td>
+<td>Constant folding without static/dynamic tagging. Extensionality is lost (<code>`3</code> and <code>`(+ 1 2)</code> can be told apart).</td></tr>
+<tr><td>Sugar applied when a file is read (<code>let</code> patterns, <code>case</code>)</td><td>ergonomics</td><td>18, 19</td>
+<td>Necessary because users can't extend the syntax (limit 8). To be replaced by compile-time splices (§5.3).</td></tr>
+</table>
+
+<h3 id="s1-results">1.5 What it showed</h3>
+<table>
+<tr><th>Experiment</th><th>Result</th></tr>
+<tr><td>02 staged interpreter → compiler (Futamura 1 <a class="cite" href="#r-fut">[Fut71]</a>)</td><td>878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs, against 47 µs hand-written.</td></tr>
+<tr><td>17 stream library in the style of strymonas <a class="cite" href="#r-strym">[KBPS17]</a></td><td>Complete fusion, including <code>zip</code> of two nested streams. Within 4–21% of hand-written in steps.</td></tr>
+<tr><td>18 query compiler and optimiser</td><td>Pushdown and index joins; 75× faster than interpreting. Predicates written once in tagless-final style <a class="cite" href="#r-ckc09">[CKS09]</a> can be both optimised and compiled.</td></tr>
+<tr><td>19 staged interpreter for a subset of ellabella itself</td><td>16 functions. Within 1% of hand-written in steps; 0–22% <em>faster</em> with <code>--compile</code>; 400–750× faster than the meta-interpreter; generation scales linearly to 256 functions.</td></tr>
+</table>
+
+<h3 id="s1-limits">1.6 Where it falls short</h3>
+<p>Almost every limit follows from opacity. That is the price of hygiene and well-scoped output:</p>
+<ol>
+<li><b>No inspecting code.</b> You can't optimise code after it is built, test two pieces of code for equality, or write macros that read their arguments.</li>
+<li><b>A binder's shape is fixed by the bracket's syntax.</b> <code>gen-fn</code> and <code>gen-let</code> work around this.</li>
+<li><b>Brackets are lexically scoped.</b> Generators must pass code for variables explicitly.</li>
+<li><b>Splicing code twice computes it twice.</b> <code>genlet</code> fixes this.</li>
+<li><b>Untyped staging has sharp edges.</b> Without types, stage mistakes show up only when the program runs. This is why the checkers exist.</li>
+<li><b>Binding times are the programmer's job.</b> Nothing works out what is static.</li>
+<li><b>No reflection on the program itself.</b> Experiment 19 needs its object program twice, once as data and once by hand.</li>
+<li><b>The language can't extend its own syntax.</b> This was the cost the case studies felt most.</li>
+</ol>
+<div class="callout idea"><p><b>The summary in one sentence.</b> Plain MSP is strong where the input to a metaprogram is
+<em>values</em>: specialisation, DSL compilers, removing abstraction overhead. It is weak where the input is
+<em>syntax</em>: macros that read their arguments, rewriting code that has already been built, and reflection.
+The rest of this document is about closing the syntax gap without giving up the guarantees.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="s2">2. Papers and related work</h2>
+<p>Each group starts with what the papers establish. Each entry ends with <b>for ellabella2</b>, which says
+why it matters here.</p>
+
+<h3 id="s2-found">2.1 Foundations: types for brackets</h3>
+
+<div class="paper">
+<div class="t">A temporal-logic approach to binding-time analysis <span class="tag abs">abstract</span></div>
+<div class="meta">Davies, LICS 1996 <a class="cite" href="#r-dav96">[Dav96]</a></div>
+<p>Introduces λ○, in which <code>○A</code> is "an <code>A</code> at the next stage", based on linear-time temporal logic. Code
+may be <em>open</em> and use variables of the enclosing future stage. This is the logical reading of
+brackets and escapes as MetaML, MetaOCaml and ellabella have them.</p>
+<p class="rel"><b>For ellabella2:</b> it is the base calculus of nearly everything below, including the staged gradual
+calculus <a class="cite" href="#r-yk25">[YK25]</a> and splice variables <a class="cite" href="#r-cx25">[CX25]</a>.</p>
+</div>
+
+<div class="paper">
+<div class="t">A modal analysis of staged computation <span class="tag abs">abstract</span></div>
+<div class="meta">Davies &amp; Pfenning, POPL 1996; JACM 48(3), 2001 <a class="cite" href="#r-dp01">[DP01]</a></div>
+<p>λ□, based on the modal logic S4: <code>□A</code> is <em>closed</em> code, which can always be run. Open code
+(λ○) and closed code (λ□) are the two poles that later systems try to reconcile, because <code>run</code> needs closed
+code while generators want open code.</p>
+<p class="rel"><b>For ellabella2:</b> <code>run</code> requires its argument to have no free variables
+(<code>closed_ast</code>). That is the λ□ requirement, checked at run time.</p>
+</div>
+
+<div class="paper">
+<div class="t">Multi-stage programming with explicit annotations · Environment classifiers · ML-like inference for classifiers <span class="tag abs">abstract</span></div>
+<div class="meta">Taha &amp; Sheard, PEPM 1997 <a class="cite" href="#r-ts97">[TS97]</a> · Taha &amp; Nielsen, POPL 2003 <a class="cite" href="#r-tn03">[TN03]</a> · Calcagno, Moggi &amp; Taha, ESOP 2004 <a class="cite" href="#r-cmt04">[CMT04]</a></div>
+<p>MetaML introduced the bracket/escape/run/lift design and cross-stage persistence. Environment classifiers
+label code with a name for the environment it lives in, <code>⟨A⟩<sup>α</sup></code>. A <code>run</code> that
+generalises over α is then safe for open code. Calcagno et al. made classifiers inferable in ML style.</p>
+<p class="rel"><b>For ellabella2:</b> the semantics is closest to MetaML. Classifiers are the coarse, inferable
+approximation of the precise context tracking discussed in §3.1.</p>
+</div>
+
+<div class="paper">
+<div class="t">A polymorphic modal type system for Lisp-like multi-staged languages <span class="tag read">read</span></div>
+<div class="meta">Kim, Yi &amp; Calcagno, POPL 2006, pp. 257–268 <a class="cite" href="#r-kyc06">[KYC06]</a></div>
+<blockquote>"This article presents a polymorphic type system and its principal type inference algorithm that
+conservatively extend ML by all of Lisp's multi-staged programming constructs."</blockquote>
+<p>Code types carry their type environment as a <em>record type with a row variable</em>, after Rémy. For example
+<code>□(Γ ▷ A)</code> with <code>Γ = {x : int}ρ</code>.
+<em>"Let-polymorphism is orthogonally combined with a record polymorphism to allow a single open code template in
+multiple environments."</em> The system supports open code, unrestricted references holding open code, Lisp-style
+unhygienic capture <em>and</em> gensym, and lifting. The restriction: the environment in a code type is
+monomorphic, a rank-1 restriction needed for principal types.</p>
+<p class="rel"><b>For ellabella2:</b> <strong>this is the closest existing type system to ellabella's design.</strong> It
+types an impure Lisp-like staged language, and it shows that contexts can be inferred as row variables. That
+makes it the practical route to the contextual types of §5.2.</p>
+</div>
+
+<div class="paper">
+<div class="t">Staged computation with staged lexical scope <span class="tag shared">shared</span></div>
+<div class="meta">Rhiger, ESOP 2012, LNCS 7211, pp. 559–578 <a class="cite" href="#r-rhi12">[Rhi12]</a></div>
+<blockquote>"the code type [γ]t precisely characterizes the contexts that code values can be inserted into."</blockquote>
+<blockquote>"λ[ ] is the first type system for multi-stage programming that makes an explicit eval function and mutable state coexist with hygienic evaluation under future binders."</blockquote>
+<p>λ[ ] ("lambda open box") has a <em>single</em> code type <code>[γ]t</code>, indexed by the type environment the
+code needs. Its judgments carry a linearly ordered sequence of environments, one per stage. Closed code is
+<code>[·]t</code>, so <code>eval</code> is safe. Mutable cells may hold open code, and the types still prevent
+variables escaping their binders. A subtyping extension over contexts is at least as expressive as λ○ and λ□.
+Rhiger argues that staging is orthogonal to polymorphism, nameless representations, explicit substitutions
+and delimited continuations.</p>
+<p class="rel"><b>For ellabella2:</b> <code>[γ]t</code> is what <code>Code.fv</code> approximates at run time. Subtyping over
+contexts (code that needs fewer variables can go anywhere code needing more can) is exactly how ellabella
+combines code: the result's <code>fv</code> is the union of its parts' <code>fv</code>.</p>
+</div>
+
+<div class="paper">
+<div class="t">Contextual modal type theory <span class="tag abs">abstract</span></div>
+<div class="meta">Nanevski, Pfenning &amp; Pientka, ACM TOCL 9(3), 2008 <a class="cite" href="#r-npp08">[NPP08]</a></div>
+<p>Generalises <code>□A</code> to <code>[Ψ ⊢ A]</code>: code that is valid wherever the variables in <code>Ψ</code>
+are bound. <code>[· ⊢ A]</code> is closed. Using such code requires a substitution for <code>Ψ</code>. This is the
+basis of Beluga, Mœbius, Squid's calculus, and (in part) splice variables.</p>
+</div>
+
+<h3 id="s2-let">2.2 Let-insertion</h3>
+
+<div class="paper">
+<div class="t">Improving binding times without explicit CPS-conversion · Continuation-based partial evaluation <span class="tag abs">abstract</span></div>
+<div class="meta">Bondorf, LFP 1992 <a class="cite" href="#r-bon92">[Bon92]</a> · Lawall &amp; Danvy, LFP 1994 <a class="cite" href="#r-ld94">[LD94]</a></div>
+<p>The origin of let-insertion by control: a specialiser that grabs its continuation in order to wrap a
+<code>let</code> around the rest of the code it generates. Lawall and Danvy did this with <code>shift</code>/<code>reset</code> <a class="cite" href="#r-df90">[DF90]</a>.</p>
+<p class="rel"><b>For ellabella2:</b> experiments 05b and 08b repeat this with <code>shift</code>/<code>reset</code>, and 16 repeats
+"the trick" <a class="cite" href="#r-dmp96">[DMP96]</a> with multi-shot continuations.</p>
+</div>
+
+<div class="paper">
+<div class="t">Shifting the stage: staging with delimited control <span class="tag abs">abstract</span></div>
+<div class="meta">Kameyama, Kiselyov &amp; Shan, PEPM 2009; JFP 21, 2011 <a class="cite" href="#r-kks09">[KKS09]</a></div>
+<p>A type system for staging with delimited control. Effects may not cross a binder whose variable could
+escape, which prevents scope extrusion statically at the cost of restricting where <code>shift</code> may go.</p>
+<p class="rel"><b>For ellabella2:</b> it explains why a misplaced <code>reset</code> in 05b produces ill-scoped code, and why
+the static level checker (11) can't see it.</p>
+</div>
+
+<div class="paper">
+<div class="t">Let (rec) insertion without effects, lights or magic <span class="tag shared">shared</span></div>
+<div class="meta">Kiselyov &amp; Yallop, arXiv 2201.00495 (2022), submitted to LMCS <a class="cite" href="#r-ky22">[KY22]</a>; building on Yallop &amp; Kiselyov, PEPM 2019 <a class="cite" href="#r-yk19">[YK19]</a></div>
+<blockquote>"let-insertion is non-compositional: it scrambles the nesting of generated binding forms, opening the
+possibility of generating code with unbound or mistakenly bound variables"</blockquote>
+<blockquote>"We give the first denotational semantics of let(rec)-insertion, which does not rely on any effects at all."</blockquote>
+<p>Code is denoted together with the bindings it still needs. A <code>genlet</code> binding floats up
+until it reaches its locus or the binder of a variable it mentions, whichever is narrower.
+<code>genletrec</code>/<code>mkgenlet</code> memoise generated functions by key, which produces mutually recursive
+groups of a size known only during generation. The conclusion: <em>"The next step is to develop a type system that prevents scope extrusion."</em></p>
+<p class="rel"><b>For ellabella2:</b> this paper is the basis of experiment 13. ellabella implements its semantics
+directly as the <code>vb</code> field, and adds branch-aware placement (§3.3).</p>
+</div>
+
+<div class="paper">
+<div class="t">When do staging annotations preserve semantics? Mechanizing typed semantics-preserving MSP with let-insertion <span class="tag abs">abstract</span></div>
+<div class="meta">Tan &amp; Wei, OOPSLA 2026; arXiv 2606.30854 <a class="cite" href="#r-tw26">[TW26]</a></div>
+<p>Two typed two-stage calculi, one with mutable references at the second stage. Automatic let-insertion is
+modelled as a control effect in a type-and-effect system. They prove that if a well-typed program produces a
+code value, that code is <em>contextually equivalent to the stage-erasure of the original program</em>. This
+answers a question posed by Inoue and Taha.</p>
+<p class="rel"><b>For ellabella2:</b> this is the property branch-aware placement protects. Hoisting
+<code>(car xs)</code> above <code>(null? xs)</code> would break equivalence with the unstaged program (§3.3).</p>
+</div>
+
+<h3 id="s2-scope">2.3 Scope extrusion and effects</h3>
+
+<div class="paper">
+<div class="t">The design and implementation of BER MetaOCaml <span class="tag shared">shared</span></div>
+<div class="meta">Kiselyov, FLOPS 2014, LNCS 8475, pp. 86–102 <a class="cite" href="#r-ber14">[Kis14]</a></div>
+<blockquote>"BER MetaOCaml adds a scope extrusion check superseding environment classifiers … The guarantee that the
+generated code always compiles becomes unconditional, no matter what effects were used in generating the code."</blockquote>
+<p>Replaces static classifiers with a dynamic check. Each future-stage variable records the binder that is
+generating it, and any code built after that binder has finished is checked. This is the "eager" check.</p>
+<p class="rel"><b>For ellabella2:</b> <code>(scope-check 'eager)</code> implements it.</p>
+</div>
+
+<div class="paper">
+<div class="t">MetaOCaml theory and implementation <span class="tag shared">shared</span></div>
+<div class="meta">Kiselyov, arXiv 2309.08207 (2023) <a class="cite" href="#r-mo23">[Kis23]</a></div>
+<blockquote>"The characteristic and surprising feature of the translation is using what feels like only two stages to support multiple."</blockquote>
+<p>How BER MetaOCaml N114 translates brackets into code-building combinators during type checking. It is
+written as pseudo-code that was then transcribed directly into the compiler.</p>
+<p class="rel"><b>For ellabella2:</b> it is the reference for "compile the generators" (§5.6). A Python back end has to
+translate brackets into calls that build code, and this paper shows a two-level translation handles any number of levels.</p>
+</div>
+
+<div class="paper">
+<div class="t">Refined environment classifiers: type- and scope-safe code generation with mutable cells <span class="tag abs">abstract</span></div>
+<div class="meta">Kiselyov, Kameyama &amp; Sudo, APLAS 2016, pp. 271–291 <a class="cite" href="#r-kks16">[KKS16]</a></div>
+<p>Static prevention of scope extrusion with effects. Classifiers are ordered by binder nesting, and code may
+only flow to positions where all its classifiers are still live.</p>
+<p class="rel"><b>For ellabella2:</b> the README's assessment, confirmed by [LXKY26], is that this rejects almost every use
+of let-insertion. It shows how much a fully static approach costs.</p>
+</div>
+
+<div class="paper">
+<div class="t">Handling scope checks: a comparative framework for dynamic scope extrusion checks <span class="tag shared">shared</span></div>
+<div class="meta">Lee, Xie, Kiselyov &amp; Yallop, PACMPL 10 (POPL 2026), Article 39 <a class="cite" href="#r-lee26">[LXKY26]</a></div>
+<blockquote>"Static type systems exist in theory, but struggle with a range of implementation and usability problems
+in practice. In contrast, dynamic checks exist in practice (e.g. in MetaOCaml), but are understudied in theory."</blockquote>
+<p>The first formal study of dynamic checks: a calculus λ⟨⟨op⟩⟩ with effect handlers, models of lazy and
+eager checking, and a new <em>Cause-for-Concern</em> (C4C) check. C4C tolerates out-of-scope code while a
+captured continuation could still restore its scope. It is proved correct and is at least as permissive as
+the eager check. The paper also models refined environment classifiers and compares how much each approach
+accepts. C4C is implemented in MacoCaml.</p>
+<p class="rel"><b>For ellabella2:</b> C4C is ellabella's default check. Experiment 12 reproduces the paper's Table 4.</p>
+</div>
+
+<div class="paper">
+<div class="t">Mint: Java multi-stage programming using weak separability <span class="tag shared">shared</span></div>
+<div class="meta">Westbrook, Ricken, Inoue, Yao, Abdelatif &amp; Taha, PLDI 2010 <a class="cite" href="#r-mint10">[WRI+10]</a></div>
+<blockquote>"Weak separability ensures that any effects that can be observed outside escaped expressions will not involve code objects."</blockquote>
+<p>A simple static discipline for imperative staging. A type is <em>code-free</em> if no code value is
+reachable from it. Inside an escape, the only effects that can be observed outside it are on code-free
+values: no storing code in fields that outlive the escape, no throwing exceptions that carry code, no
+cross-stage persistence of values that contain code. Methods called from escapes must be marked <code>separable</code>.</p>
+<p class="rel"><b>For ellabella2:</b> when refs arrive, this is a cheap static complement to the dynamic check, and it is
+easy to explain to users (§5.5).</p>
+</div>
+
+<div class="paper">
+<div class="t">Safe pattern generation for multi-stage programming <span class="tag abs">abstract</span></div>
+<div class="meta">Range &amp; Yallop, University of Cambridge <a class="cite" href="#r-ry">[RY]</a></div>
+<p>A typed embedded DSL in MetaOCaml for generating patterns whose shape is known only when the generator
+runs. It prevents scope extrusion by tracking free variables <em>and virtual bindings</em> in quotations, and
+raises run-time errors when extrusion is detected.</p>
+<p class="rel"><b>For ellabella2:</b> evidence that <code>fv</code> + <code>vb</code> tracking at run time is a workable
+foundation for extending generation to binding forms such as patterns.</p>
+</div>
+
+<h3 id="s2-gradual">2.4 Gradual staging</h3>
+
+<div class="paper">
+<div class="t">Staged gradual typing <span class="tag shared">shared</span></div>
+<div class="meta">Yaguchi &amp; Kameyama, GPCE 2025 <a class="cite" href="#r-yk25">[YK25]</a></div>
+<blockquote>"Staging dynamically typed programming languages safely is a challenge, as the programming-language
+support for staged computation typically relies on static type systems."</blockquote>
+<p>λ<sup>G</sup>○ combines Siek and Taha's gradual typing with a let-polymorphic λ○. The type <code>?</code>
+(Any) is available at <em>every</em> stage. The semantics is given by translation into a cast calculus, so
+checks the static types skip happen when the program runs, including checks on generated open code. The
+motivation includes staging TypeScript, and "lightweight stage polymorphism".</p>
+<p class="rel"><b>For ellabella2:</b> the level checker (11) is already gradual. It infers simple types, treats the rest as
+unknown, and reports only what is definitely wrong. This paper is the formal version of that idea, and the most
+direct route from today's untyped ellabella to a typed one (§5.2).</p>
+</div>
+
+<h3 id="s2-macro">2.5 Macros as staging: compile-time splices</h3>
+
+<div class="paper">
+<div class="t">Template meta-programming for Haskell <span class="tag abs">abstract</span></div>
+<div class="meta">Sheard &amp; Peyton Jones, Haskell Workshop 2002 <a class="cite" href="#r-sp02">[SP02]</a></div>
+<p>A top-level splice <code>$(…)</code> runs a generator at compile time. Template Haskell's untyped quotes can be
+inspected. Typed Template Haskell's typed quotes are opaque, in the MetaML style.</p>
+</div>
+
+<div class="paper">
+<div class="t">A practical unification of multi-stage programming and macros · MSP with generative and analytical macros <span class="tag abs">abstract</span></div>
+<div class="meta">Stucki, Biboudis &amp; Odersky, GPCE 2018 <a class="cite" href="#r-sbo18">[SBO18]</a> · Stucki, Brachthäuser &amp; Odersky, GPCE 2021 <a class="cite" href="#r-sbo21">[SBO21]</a> · Scala 3 docs <a class="cite" href="#r-scala">[Scala]</a></div>
+<p>Scala 3's design. A single quote/splice system covers <em>both</em> compile-time macros and run-time staging. A macro
+is a top-level splice over quoted arguments. The 2021 paper adds <em>analytical</em> macros: quoted patterns
+match on the code of a macro's arguments. A higher-order pattern variable <code>$y(a, b)</code> matches code
+whose free variables are among <code>a</code> and <code>b</code>, which is how patterns get under lambdas. Case
+studies include strymonas.</p>
+<p class="rel"><b>For ellabella2:</b> the production precedent for your decision that the language should be extended
+only by compile-time splices, and for letting splices read their source arguments (§5.3–5.4).</p>
+</div>
+
+<div class="paper">
+<div class="t">Staging with class: a specification for Typed Template Haskell <span class="tag abs">abstract</span></div>
+<div class="meta">Xie, Pickering, Löh, Wu, Yallop &amp; Wang, POPL 2022 <a class="cite" href="#r-xie22">[XPL+22]</a></div>
+<p>Level checking, top-level splices and their interaction with type classes. It introduces staged
+type-class constraints, and a source calculus that elaborates to a core calculus with <em>splice environments</em>.
+That core calculus inspired let-splice bindings <a class="cite" href="#r-cx25">[CX25]</a>.</p>
+</div>
+
+<div class="paper">
+<div class="t">MacoCaml: staging composable and compilable macros <span class="tag abs">abstract</span></div>
+<div class="meta">Xie, White, Nicole &amp; Yallop, ICFP 2023, PACMPL 7, Article 209 <a class="cite" href="#r-maco23">[XWNY23]</a></div>
+<p>Compile-time staging for OCaml: macros built from quotation-based staging, with <em>phase separation</em> so that
+macros compose across modules and compile separately. The authors prove soundness and phase distinction, and
+ported two substantial libraries. It is the host of the C4C implementation.</p>
+<p class="rel"><b>For ellabella2:</b> the blueprint for compile-time splices <em>with a module system</em>.</p>
+</div>
+
+<div class="paper">
+<div class="t">Composable and compilable macros: you want it when? <span class="tag abs">abstract</span></div>
+<div class="meta">Flatt, ICFP 2002 <a class="cite" href="#r-fla02">[Fla02]</a></div>
+<p>Racket's phase separation: each module is instantiated separately for each phase, so compile-time state
+never leaks into run time and separate compilation stays deterministic. It is untyped, and it is the
+classic treatment of the problem.</p>
+</div>
+
+<div class="paper">
+<div class="t">Staged compilation with two-level type theory <span class="tag abs">abstract</span></div>
+<div class="meta">Kovács, ICFP 2022; arXiv 2209.09729 <a class="cite" href="#r-kov22">[Kov22]</a></div>
+<p>Compile-time staging as a two-level type theory with dependent types. The type system guarantees that all
+compile-time code is gone after splicing, and the meta level can compute types and arities.</p>
+<p class="rel"><b>For ellabella2:</b> the principled home for <code>gen-fn</code>/<code>gen-app</code>, binders whose arity is a
+compile-time value, which ML-style types can't express precisely.</p>
+</div>
+
+<h3 id="s2-inspect">2.6 Inspecting code safely</h3>
+
+<div class="paper">
+<div class="t">Unifying analytic and statically-typed quasiquotes (Squid) · Quoted staged rewriting <span class="tag abs">abstract</span></div>
+<div class="meta">Parreaux, Voizard, Shaikhha &amp; Koch, PACMPL 2 (POPL 2018) <a class="cite" href="#r-squid">[PVSK18]</a> · Parreaux, Shaikhha &amp; Koch <a class="cite" href="#r-qsr">[PSK17]</a></div>
+<p>Argues that Lisp-style quasiquotes (which can take code apart) and MetaML-style ones (typed and opaque) should
+be one feature. Squid's quasiquotes are type- and scope-safe and support pattern matching and rewriting.
+They are formalised as λ{} with a type-safety proof, and implemented as a Scala macro library. The rewriting
+paper lets library authors write domain-specific optimisations as rewrite rules over quoted code.</p>
+<p class="rel"><b>For ellabella2:</b> the model for algebraic simplification and library-defined optimisations once code
+can be inspected.</p>
+</div>
+
+<div class="paper">
+<div class="t">Mœbius: metaprogramming using contextual types. The stage where System F can pattern match on itself <span class="tag abs">abstract</span></div>
+<div class="meta">Jang, Gélineau, Monnier &amp; Pientka, POPL 2022 <a class="cite" href="#r-moe22">[JGMP22]</a></div>
+<p>System F extended with contextual modal types: <code>box(x. x + 2) : ⌈x:nat ⊢ nat⌉</code>. It generates
+polymorphic code and <em>pattern-matches</em> on it. Matching can refine type variables, so the system
+generates and tracks typing constraints. Hu and Pientka later noted that it proves preservation but not
+progress, and does not check whether patterns on code cover every case.</p>
+</div>
+
+<div class="paper">
+<div class="t">Multi-stage programming with splice variables <span class="tag read">read</span></div>
+<div class="meta">Chiang &amp; Xie, PACMPL 9 (ICFP 2025), Article 249 <a class="cite" href="#r-cx25">[CX25]</a></div>
+<blockquote>"In this paper we introduce let-splice bindings, a language construct that explicitly binds splice
+expressions to splice variables. … this type system associates types with a typing context to capture these variable dependencies."</blockquote>
+<blockquote>"Here, crucially, x is not matched by name. Rather, the pattern matches any code expression with the
+function form … pattern matching is binding-aware, and operates on the expression's binding structure."</blockquote>
+<p>λ○▷ replaces splices with <code>let$ s = e in …</code>, which fixes the evaluation order of splices and lets
+their results be <em>shared</em>. A splice variable may carry <em>dependencies</em>:
+<code>let$ power5 : (x : int¹ ⊢ int¹) = power &lt;x&gt; 5</code>, used as <code>&lt;power5 with x = 2&gt;</code>
+by delayed substitution. Code types (○) and the dependency modality (Δ ▷) are separate, which allows
+dependencies that ignore lexical scope, as unhygienic functions need. λ○▷<sub>pat</sub> adds
+pattern matching and rewriting <em>using the same mechanism</em>. Matching <code>(fun x → y)</code> binds
+<code>y : (x : int¹ ⊢ int¹)</code>, with no η-expansion of the kind Scala 3's patterns need. Both calculi are
+mechanised in Agda. Stated future work: type polymorphism, and confluence.</p>
+<p class="rel"><b>For ellabella2:</b> the most directly relevant recent paper. Its dependency-annotated splice variable is a
+static version of a <code>Code</code> with <code>fv = {x}</code>, and its binding-aware patterns are what <code>match-code</code>
+should do (§3.8, §5.4). It is <em>not</em> <code>genlet</code> with types; §3.8 explains the difference.</p>
+</div>
+
+<div class="paper">
+<div class="t">Contextual modal type theory with polymorphic contexts <span class="tag abs">abstract</span></div>
+<div class="meta">Murase, Nishiwaki &amp; Igarashi, ESOP 2023 <a class="cite" href="#r-mur23">[MNI23]</a></div>
+<p>λ∀[]: CMTT plus quantification over contexts, <code>∀γ. [γ ⊢ A] → …</code>, described as an internal form of
+contextual weakening. It includes a type-preserving embedding of a two-level fragment of λ○. Murase also
+worked on Scala 3's HOAS patterns for polymorphic functions, a GSoC 2023 project <a class="cite" href="#r-scala">[Scala]</a>.</p>
+<p class="rel"><b>For ellabella2:</b> context polymorphism is what lets a helper like <code>square</code> work under whatever
+binders its caller has. Kim et al.'s row variables are the inferable version of the same idea.</p>
+</div>
+
+<div class="paper">
+<div class="t">Layered modal type theories · A dependent type theory for meta-programming with intensional analysis <span class="tag abs">abstract</span></div>
+<div class="meta">Hu &amp; Pientka, ESOP 2024 <a class="cite" href="#r-lmtt">[HP24]</a> · POPL 2025 (DeLaM) <a class="cite" href="#r-delam">[HP25]</a></div>
+<p>Splits a modal type theory into layers that share one syntax. Layer <em>i</em>+1 may pattern-match on code
+from layer <em>i</em>, with a clean semantics and a proof that pattern matching is complete. DeLaM extends this
+to dependent types, where code can be both composed and executed.</p>
+</div>
+
+<h3 id="s2-systems">2.7 Systems and applications</h3>
+<div class="grid2">
+<div class="paper"><div class="t">Finally tagless, partially evaluated <span class="tag abs">abstract</span></div>
+<div class="meta">Carette, Kiselyov &amp; Shan, JFP 2009 <a class="cite" href="#r-ckc09">[CKS09]</a></div>
+<p>A term written once over an abstract interface can be interpreted as values, as code, or as data. Experiment 18
+uses this to optimise predicates without inspecting code (§3.7).</p></div>
+<div class="paper"><div class="t">Stream fusion, to completeness <span class="tag abs">abstract</span></div>
+<div class="meta">Kiselyov, Biboudis, Palladinos &amp; Smaragdakis, POPL 2017 <a class="cite" href="#r-strym">[KBPS17]</a></div>
+<p>strymonas, a staged stream library with complete fusion, including <code>zip</code> of nested streams. Experiment 17 reproduces the approach.</p></div>
+<div class="paper"><div class="t">Collapsing towers of interpreters <span class="tag abs">abstract</span></div>
+<div class="meta">Amin &amp; Rompf, POPL 2018 <a class="cite" href="#r-amin18">[AR18]</a></div>
+<p>Pink: a meta-circular Lisp evaluator that is <em>stage-polymorphic</em>, acting as an interpreter or a compiler
+depending on a parameter, so towers of interpreters collapse into one compiler. This is the natural sequel
+to experiment 19 and the three-stage tower.</p></div>
+<div class="paper"><div class="t">Lightweight modular staging <span class="tag abs">abstract</span></div>
+<div class="meta">Rompf &amp; Odersky, GPCE 2010 <a class="cite" href="#r-lms10">[RO10]</a></div>
+<p>Staging driven by types instead of syntax: <code>Rep[T]</code> marks future-stage values. This is the other
+main school of MSP, and the basis of many high-performance DSL compilers.</p></div>
+<div class="paper"><div class="t">Terra: a multi-stage language for high-performance computing <span class="tag abs">abstract</span></div>
+<div class="meta">DeVito, Hegarty, Aiken, Hanrahan &amp; Vitek, PLDI 2013 <a class="cite" href="#r-dha13">[DHA+13]</a></div>
+<p>Lua stages a low-level language. A BLAS autotuner comes within 20% of ATLAS, and a stencil DSL runs 2.3× faster than C.
+It shows a general-purpose language built around staging working in practice.</p></div>
+<div class="paper"><div class="t">BuildIt: a type-based multi-stage programming framework for C++ <span class="tag abs">abstract</span></div>
+<div class="meta">Brahmakshatriya &amp; Amarasinghe, CGO 2021 <a class="cite" href="#r-buildit">[BA21]</a></div>
+<p>Staging as a library, with no compiler changes. It explores every control-flow path by <em>re-executing</em> the
+program. This is the same idea as ellabella's replay for multi-shot continuations (§3.5), reached independently.</p></div>
+<div class="paper"><div class="t">Zig <code>comptime</code> <span class="tag abs">docs</span></div>
+<div class="meta">Zig language reference <a class="cite" href="#r-zig">[Zig]</a></div>
+<p>Compile-time evaluation as the only generic-programming mechanism: types are compile-time values, and
+generics are functions from types to types. An example of a widely used language whose single extension
+mechanism is a compile-time stage.</p></div>
+<div class="paper"><div class="t">Partial evaluation; Futamura projections <span class="tag abs">abstract</span></div>
+<div class="meta">Futamura 1971 <a class="cite" href="#r-fut">[Fut71]</a> · Jones, Gomard &amp; Sestoft 1993 <a class="cite" href="#r-jgs93">[JGS93]</a></div>
+<p>Specialising an interpreter to a program gives a compiler (experiments 02 and 19). The book covers binding-time
+analysis, the automatic version of what ellabella leaves to the programmer (limit 6).</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s3">3. The tricky parts, and how they relate to the theory</h2>
+
+<h3 id="s3-fv">3.1 <code>Code.fv</code> is a contextual type, checked at run time</h3>
+<p>The type-theory papers in §2.1 and §2.6 converge on one idea: give open code a type that names the variables
+it needs. Rhiger writes <code>[γ]t</code>, CMTT writes <code>[Ψ ⊢ A]</code>, Mœbius writes <code>⌈x:nat ⊢ nat⌉</code>,
+Kim et al. write <code>□(Γ ▷ A)</code> with Γ a row, and Chiang and Xie write <code>(x : int¹ ⊢ int¹)</code>.
+ellabella's <code>Code</code> record carries exactly the <em>variable</em> half of that type as data:</p>
+<table>
+<tr><th>ellabella (dynamic)</th><th>Contextual typing (static)</th></tr>
+<tr><td><code>`x</code> inside <code>(fn (x) ~…)</code> has <code>fv = {x}</code></td><td><code>[x:int ⊢ int]</code></td></tr>
+<tr><td>combining code takes the union of <code>fv</code>s</td><td>weakening, or Rhiger's subtyping over contexts</td></tr>
+<tr><td>a binder removes its variable from <code>fv</code></td><td>closing a context entry</td></tr>
+<tr><td><code>run</code> requires <code>fv = ∅</code></td><td><code>run : [· ⊢ τ] → τ</code> (λ□ / CMTT)</td></tr>
+<tr><td>the scope check fails if <code>fv</code> mentions a binder that has finished</td><td>the type has a context that isn't available at that point, which is a type error</td></tr>
+<tr><td>a generic helper like <code>square</code> works under any binders</td><td>context polymorphism <code>∀γ. [γ⊢int] → [γ⊢int]</code> [MNI23], or row variables [KYC06]</td></tr>
+</table>
+<div class="callout idea"><p><b>The point.</b> Moving to static contextual types doesn't change the model, only when the
+check happens: before the program runs instead of while it runs. Every invariant the type system would enforce is
+one the implementation already maintains. That is a strong reason to choose contextual types over classifiers:
+classifiers <em>approximate</em> contexts, while ellabella already computes them exactly.</p></div>
+
+<h3 id="s3-genlet">3.2 Where <code>genlet</code> bindings land</h3>
+<p>Kiselyov and Yallop's rule <a class="cite" href="#r-ky22">[KY22]</a>: a virtual binding lands at the <em>narrowest</em> of its
+explicit locus (or the top of the final code if it has none) and the binder of any variable it mentions.
+It therefore can't be hoisted past a variable it needs. ellabella output from experiment 13:</p>
+<pre><code><span class="c">;; the locus is outside (fn (x) …), but the binding needs x, so it lands just inside the fn</span>
+(with-locus (fn (l) `(fn (x) ~(let t (genlet `(+ x 1) l) `(* ~t ~t)))))
+<span class="o">⇒ `(fn (x_18) (let t_19 (+ x_18 1) (* t_19 t_19)))</span>
+
+<span class="c">;; no variables needed: it floats all the way out (loop-invariant code motion for free)</span>
+`(fn (x) (+ x ~(square `(expensive 10))))
+<span class="o">⇒ `(let t_21 (expensive 10) (fn (x_20) (+ x_20 (* t_21 t_21))))</span></code></pre>
+<p>In terms of the theory, the landing point is the smallest scope in which the binding's context is
+available. In a statically typed system, every placement this rule makes is therefore well typed by
+construction. That is why <code>genlet</code> can't cause scope extrusion, while <code>shift</code> can. What remains
+open is the theory of the <em>choice</em> of placement, which is semantic, not a matter of typing.</p>
+
+<h3 id="s3-branch">3.3 Branch-aware placement: never above a guard, never computed twice</h3>
+<p>"Float as far as scope allows" has a semantic problem. It moves computations above the tests that guard
+them. Hoisting <code>(car xs)</code> above <code>(null? xs)</code> makes correct code fail. In general it makes
+the generated program differ from the unstaged one, which is exactly the property Tan and Wei prove for
+well-typed let-insertion <a class="cite" href="#r-tw26">[TW26]</a>. As far as I can tell from [KY22], an unlocated
+<code>genlet</code> floats as far as scope allows, so it can move above a guard. An explicit locus is how a
+user asks for that.</p>
+<p>ellabella's rule. The parts of a conditional (if branches, the rest of a <code>cond</code>, the operands of
+<code>and</code>/<code>or</code>) are built separately. A binding used in only one part becomes a
+<em>candidate</em> for a <code>Slot</code> around that part, recorded in <code>cand</code>. Placement is deferred,
+because when the <code>if</code> is built, a later use of the same binding may not exist yet:</p>
+<ul>
+<li>If some use turns out to be outside every slot, the binding runs on every path anyway. It lands where it
+would have landed without branches, and is <b>computed once</b>.</li>
+<li>Otherwise it is copied into each slot that uses it, and <b>never computed before its guard</b>.</li>
+<li>A binding used directly in <em>every</em> part, such as both branches of an <code>if</code>, is not a candidate.</li>
+</ul>
+<pre><code>`(fn (xs) (if (null? xs) 0 ~(genlet `(car xs))))
+<span class="o">⇒ `(fn (xs_22) (if (null? xs_22) 0 (car xs_22)))</span>              <span class="c">; stays in its branch</span>
+
+`(fn (x) ~(let t (genlet `(expensive x))
+            (let c `(if (&lt; x 0) 0 ~t)       <span class="c">; the if is complete before…</span>
+              `(+ ~c ~t))))                   <span class="c">; …this second use exists</span>
+<span class="o">⇒ `(fn (x_26) (let t_27 (expensive x_26) (+ (if (&lt; x_26 0) 0 t_27) t_27)))</span></code></pre>
+<div class="callout"><p><b>How this relates to the theory.</b> Candidates are a lazily computed <em>dominance</em> analysis:
+a binding may move to the nearest point that dominates all its uses and doesn't cross a guard. Each code
+value carries the information needed to decide that, even though the final structure of the code is still
+unknown. In the papers I've read, I haven't seen this combination of effect-free let-insertion with no
+speculation and no duplicated work. It could be worth writing up. It also makes a precise target for a
+semantics-preservation theorem in the style of [TW26]: <code>genlet</code> without a locus preserves the semantics
+of the unstaged program even with partial operations.</p></div>
+
+<h3 id="s3-scope">3.4 Two scope guarantees that complement each other</h3>
+<p>ellabella has both a construction that <em>can't</em> extrude scope (<code>genlet</code>) and a check that
+<em>catches</em> extrusion (C4C) when effects are used (<code>shift</code>/<code>reset</code>). This follows the
+landscape described in [LXKY26]. Static systems for effects are either restrictive (refined classifiers
+<a class="cite" href="#r-kks16">[KKS16]</a>) or limited in which effects they allow (weak separability <a class="cite" href="#r-mint10">[WRI+10]</a>, the
+answer-type rules of [KKS09]). Dynamic checks accept more programs, but report errors only while generating.
+C4C is the most permissive correct one: it waits as long as a captured continuation could still restore
+the scope. A general-purpose language with references and handlers needs both: static guarantees by
+construction where possible, and C4C as the backstop.</p>
+
+<h3 id="s3-replay">3.5 Multi-shot continuations by replay</h3>
+<p>Each <code>reset</code> runs on its own thread, and <code>shift</code> suspends it, so continuations are
+one-shot. Calling <code>k</code> a second time <em>replays</em>: the body runs again from the start, and earlier
+<code>shift</code>s get the same answers they got the first time. This is enough for if-insertion
+(experiment 16), at a cost that grows with nesting depth (1.3× to 2.6× over CPS). BuildIt <a class="cite" href="#r-buildit">[BA21]</a>
+reached the same idea independently from the other direction: it stages C++ by re-executing the program to
+explore every path. Replay is correct only if the generator is deterministic and its effects are
+idempotent. BuildIt's later work on "re-execution based multi-staging" names the same hazard, which it calls
+side-effect leaks. Now that <code>genlet</code> exists, replay is needed only for if-insertion.</p>
+
+<h3 id="s3-holes">3.6 Holes in opacity, and what each one costs</h3>
+<table>
+<tr><th>Hole</th><th>What it reveals</th><th>What it costs</th><th>Static type</th></tr>
+<tr><td><code>code-const?</code> / <code>code-value</code></td><td>that code is a literal, and which one</td><td>extensionality: <code>`3</code> and <code>`(+ 1 2)</code> become distinguishable</td><td><code>[Ψ⊢τ] → option τ</code>, which is easy</td></tr>
+<tr><td><code>gen-fn</code> / <code>gen-app</code></td><td>nothing; they <em>build</em> binders whose arity is data</td><td>nothing in hygiene; the arity can depend on a value</td><td>needs dependent types [Kov22], or a less precise type</td></tr>
+<tr><td><code>gen-let</code></td><td>nothing; the name hint is cosmetic</td><td>nothing</td><td><code>sym → [Ψ⊢σ] → ([Ψ,x:σ⊢σ] → [Ψ,x:σ⊢τ]) → [Ψ⊢τ]</code></td></tr>
+<tr><td>(proposed) variable identity</td><td>whether two pieces of code are the same variable</td><td>sharing becomes visible, including <code>genlet</code>'s CSE</td><td>easy</td></tr>
+<tr><td>(proposed) <code>match-code</code></td><td>structure, with binding-aware patterns</td><td>code must stay a syntax tree; generators can observe optimisations</td><td>contextual types [CX25, JGMP22]</td></tr>
+</table>
+<p>The insight behind "inspectable once finished" (from our discussion): <strong>a pending <code>genlet</code> binding
+looks to a matcher like a variable</strong>. Matching sees <code>t_3</code>, not <code>(expensive 10)</code>.
+Where that binding later lands can't change what the generator observes. Placement and branch candidates stay
+hidden, and the only new thing a generator can see is sharing.</p>
+
+<h3 id="s3-tf">3.7 Interpret twice instead of inspecting</h3>
+<p>Experiment 18 needed an optimiser that reads predicates. With brackets that is impossible: a bracket can be
+run but not read. Writing the predicate <em>once</em> over an abstract set of operations
+<code>(fn (col k eq gt both) …)</code> and interpreting it in three ways (as data for the optimiser, as a code
+generator, and as a value) gives what inspection would have given, without making code transparent. This is
+Carette, Kiselyov and Shan's tagless-final style <a class="cite" href="#r-ckc09">[CKS09]</a> used as a design pattern.
+Amin and Rompf's stage polymorphism <a class="cite" href="#r-amin18">[AR18]</a> is the same idea applied to whole interpreters. In a general-purpose
+language this pattern stays the <em>preferred</em> route, with inspection as the fallback for code you didn't write.</p>
+
+<h3 id="s3-letsplice">3.8 <code>genlet</code> vs. let-splice: a correction</h3>
+<div class="callout warn"><p>In our discussion I guessed that Chiang and Xie's let-splice bindings might be
+"<code>genlet</code> with types". Having read the paper, that is only half right.</p></div>
+<table>
+<tr><th></th><th><code>genlet</code> (KY22, ellabella)</th><th><code>let$</code> (CX25)</th></tr>
+<tr><td>What it shares</td><td>a computation in the <em>generated</em> program (a <code>let</code> in the output)</td><td>a computation in the <em>generator</em> (a splice evaluated once)</td></tr>
+<tr><td>Where it ends up</td><td>moves, landing at the narrowest locus or binder</td><td>stays where it is written; uses get it by delayed substitution</td></tr>
+<tr><td>Dependencies</td><td>tracked at run time (<code>fv</code> on the virtual binding)</td><td>tracked statically: <code>(x : int¹ ⊢ int¹)</code></td></tr>
+<tr><td>What they share</td><td colspan="2">Both say that <b>a piece of code together with the variables it depends on</b> can be named and
+passed around before those variables are bound. CX25 types that idea, and ellabella runs it. A typed
+<code>genlet</code> could reuse CX25's dependency modality for the type of the variable a virtual binding
+introduces. The placement rule would remain a semantic layer on top.</td></tr>
+</table>
+<p>CX25's pattern matching is the immediately useful part: matching <code>(fn (x) y)</code> binds <code>y</code> as
+code that depends on <code>x</code>, not as a function, so no η-expansion is needed. In ellabella that is <code>y</code> with
+<code>fv ∋ x</code>, where <code>x</code> is a fresh variable. That is all <code>match-code</code> needs to do.</p>
+
+<h3 id="s3-gradual">3.9 The gradual level checker</h3>
+<p>Experiment 11's checker infers <code>num</code>, <code>bool</code>, <code>str</code>, <code>sym</code> and <code>code(t)</code>,
+treats everything else as unknown, and reports only definite errors. It misses errors that go through function
+parameters, because parameters are unknown. Yaguchi and Kameyama <a class="cite" href="#r-yk25">[YK25]</a> give the principled version:
+a let-polymorphic λ○ with <code>?</code> at every stage, plus a cast calculus that checks the unknown parts
+while the program runs. Generated open code gets checked too. With that, the type system can be added
+gradually, one annotation at a time, while every existing experiment keeps running.</p>
+
+<!-- ============================================================ -->
+<h2 id="s4">4. Where the research is heading</h2>
+<ol>
+<li><b>Contextual types are becoming the standard type for open code.</b> CMTT [NPP08], Rhiger's <code>[γ]t</code>
+[Rhi12], Mœbius [JGMP22], polymorphic contexts [MNI23], layered modal type theory [HP24, HP25] and splice variables
+[CX25] all describe code by the variables it may mention. The remaining differences are temporal (λ○-based,
+where code may use the surrounding future context) versus S4-based, and whether the dependency modality is
+separate from the code type. CX25 separates them; Mœbius combines them.</li>
+<li><b>Inspection is becoming part of typed staging.</b> Squid [PVSK18], Scala 3's analytical macros [SBO21], Mœbius,
+λ○▷<sub>pat</sub> [CX25] and LMTT all allow typed, scope-safe pattern matching on code. Open problems: coverage
+checking for code patterns (missing in Mœbius), polymorphism (CX25's future work), and confluence of
+intensional analysis (CX25, after Kavvos).</li>
+<li><b>Macros are being rebuilt as compile-time staging, with phases.</b> Scala 3 [SBO18], Typed Template Haskell
+[XPL+22], MacoCaml [XWNY23] and two-level type theory [Kov22] treat macros as quotation-based staging at
+compile time, with phase separation for modules [Fla02]. This matches your decision for ellabella exactly.</li>
+<li><b>Scope safety with effects: dynamic checks now have a theory.</b> [LXKY26] gives a formal framework for
+dynamic checks that covers effect handlers, and a new best check (C4C). The trend is pragmatic: use static
+guarantees where they are cheap, and a proven dynamic check where they are not. KY22's stated next step, a
+type system that rules out extrusion under let-insertion, is still open.</li>
+<li><b>Semantic guarantees beyond typing.</b> Tan and Wei [TW26] prove that staging with let-insertion preserves the
+unstaged program's meaning, with mechanised proofs. KY22 gives a denotational semantics. Expect "the generated
+code means the same as the program you annotated" to become a standard theorem.</li>
+<li><b>Gradual and dynamic staging.</b> [YK25] starts the theory of staging in dynamically typed and gradually typed
+languages, aiming at TypeScript. ellabella is the case it targets.</li>
+<li><b>Mechanisation.</b> CX25 is fully mechanised in Agda, and TW26 is mechanised. Calculi now arrive with proofs
+that can be checked by machine.</li>
+<li><b>Practice: staging as infrastructure.</b> Staged libraries (strymonas), towers of interpreters
+[AR18], re-execution staging (BuildIt [BA21]), staging as part of a language's design (Terra, Zig
+<code>comptime</code>). The direction is staging as the default way to write generic and high-performance code,
+not an exotic add-on.</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="s5">5. Designing a general-purpose language from this start</h2>
+
+<h3 id="s5-principles">5.1 Principles</h3>
+<ol>
+<li><b>One metaprogramming mechanism.</b> Staging at every level: stage −1 (compile-time splices, which are the
+language's only way of extending itself), stage 0 (programs), and stage 1 and above (run-time generation). No
+separate macro system and no reflection API.</li>
+<li><b>Generated code is opaque while it is built, and readable once you ask for it.</b> Inspection is typed and
+binding-aware, and it never exposes <code>genlet</code> placement.</li>
+<li><b>Scope safety by construction first, by checking second.</b> <code>genlet</code> and contextual types
+first, then C4C for effects that types can't cover.</li>
+<li><b>Gradual all the way.</b> Every feature works without annotations, and types make it more precise.</li>
+<li><b>The unstaged meaning is the spec.</b> Staging annotations, and <code>genlet</code> without a locus, must
+preserve the semantics of the program with the annotations erased ([TW26]).</li>
+</ol>
+
+<h3 id="s5-types">5.2 The type system</h3>
+<p>The recommendation is a <b>Hindley–Milner core with contextual code types whose contexts are rows</b>, made
+gradual. Concretely:</p>
+<ul>
+<li><b>Code type</b> <code>code[Ψ ⊢ τ]</code>, where <code>Ψ</code> is a row of future-stage variables with a possible row
+variable: Kim, Yi and Calcagno's representation [KYC06], read as CMTT [NPP08]. Inference works by row unification.
+Context polymorphism [MNI23] comes for free through row generalisation.</li>
+<li><b>Primitives, typed:</b>
+<pre><code>run        : code[· ⊢ τ] → τ
+lift       : τ → code[ρ ⊢ τ]                     <span class="c">; τ must be liftable</span>
+genlet     : code[Ψ ⊢ τ] → code[Ψ ⊢ τ]           <span class="c">; placement is semantic, not typed</span>
+gen-let    : sym → code[Ψ ⊢ σ] → (code[Ψ,x:σ ⊢ σ] → code[Ψ,x:σ ⊢ τ]) → code[Ψ ⊢ τ]
+code-const?: code[Ψ ⊢ τ] → option τ
+gen-fn     : <span class="k">dependent</span> on the arity; ML fallback: code[Ψ ⊢ dyn-fn]</code></pre></li>
+<li><b>Gradual layer</b> after [YK25]: <code>?</code> at every stage, with casts placed when code is spliced or
+run. Today's checker is the special case where nearly everything is <code>?</code>.</li>
+<li><b>Scope extrusion:</b> contextual types rule out extrusion for pure generators. With references and handlers,
+keep C4C as the dynamic backstop (as MetaOCaml and MacoCaml do), and optionally offer Mint-style
+<code>separable</code> annotations for code that wants a static guarantee.</li>
+<li><b>Not yet:</b> dependent types. Keep <code>gen-fn</code>'s arity loosely typed until a two-level design [Kov22] is
+worth the cost.</li>
+</ul>
+
+<h3 id="s5-splices">5.3 Compile-time splices as the extension mechanism</h3>
+<ul>
+<li>A top-level <code>~e</code> runs <code>e</code> at compile time. It must produce <code>code[· ⊢ τ]</code>, or a
+declaration, which then becomes part of the program. This is Typed Template Haskell's rule [XPL+22].</li>
+<li><b>Phases per module</b> [Fla02, XWNY23]: a module imported for use in a splice is instantiated in a separate
+compile-time instance, so state never leaks between phases. Separate compilation stays deterministic.</li>
+<li><b>Splice arguments are source syntax</b> and can be inspected (§5.4). This is the safe case: no pending
+bindings, no generated names, no placement in progress.</li>
+<li>The read-time sugar (<code>let</code> patterns, <code>case</code>) becomes a <em>library</em> of splices. That is
+the acceptance test: limit 8 is gone when <code>case</code> can be written in ellabella itself.</li>
+<li>The <code>prims</code> table in experiment 19 repeats <code>'- - `-</code> three times. A splice that
+derives all three from one name is the first small test.</li>
+</ul>
+
+<h3 id="s5-inspect">5.4 Inspection: <code>match-code</code></h3>
+<pre><code>(match-code c
+  (`(- ~a ~b)       (if (same-var? a b) `0 c))     <span class="c">; x - x = 0</span>
+  (`(fn (x) ~body)  …)                               <span class="c">; body : code[Ψ, x:τ ⊢ σ], x fresh</span>
+  (`~(e x y)        …)                               <span class="c">; e may mention only x and y: a subset test on fv</span>
+  (else c))</code></pre>
+<ul>
+<li><b>Binding-aware binders</b> as in CX25: matching a binder opens it with a fresh variable and gives the body as
+code that depends on it. No η-expansion, no captured names, and hygiene is preserved.</li>
+<li><b>Restricted patterns</b> like <code>~(e x y)</code> check <code>c.fv ⊆ {x, y}</code>. That is cheap, since <code>fv</code>
+is already tracked.</li>
+<li><b>Pending <code>genlet</code> bindings look like variables</b> (§3.6). They can be matched as opaque leaves and
+compared for identity, but never seen through.</li>
+<li><b>Typing:</b> start by allowing only patterns whose types are known, so a match on an application gives
+an existential type for the argument. Add constraint refinement as in Mœbius later, if ever.</li>
+<li><b>Order of introduction:</b> first on splice arguments (compile time), then on generated code (run time).</li>
+</ul>
+
+<h3 id="s5-effects">5.5 Effects</h3>
+<ul>
+<li><b>References</b> are required, and they bring scope extrusion back. Experiment 20 should <em>show</em> it
+happening, then show C4C catching it.</li>
+<li><b>Exceptions and handlers:</b> [LXKY26] gives exactly the theory needed for checks in the presence of handlers.
+If ellabella adopts effect handlers as its general control mechanism, <code>shift</code>/<code>reset</code>
+becomes a library over them.</li>
+<li><b>Multi-shot continuations:</b> keep replay as a reference implementation. A real implementation needs
+copyable stacks or a CPS back end for generators.</li>
+</ul>
+
+<h3 id="s5-runtime">5.6 What <code>run</code> means, and the back end</h3>
+<p>Decide early between:</p>
+<ul>
+<li><b><code>run</code> as a JIT:</b> the compiler is part of the runtime. Cross-stage persistence of closures is free.
+This is today's model, and Terra's.</li>
+<li><b>Offline generation:</b> generators write out source code. CSP is limited to serialisable values and globals.
+This is MetaOCaml's offshoring, and it is needed for ahead-of-time and embedded targets.</li>
+</ul>
+<p>Both are probably needed, and the type system can tell them apart, for example with a
+<code>persistable</code> constraint on CSP. The back end also has to <b>compile the generators</b>, so that
+code values are built by compiled code. [Kis23] shows how to translate brackets into code-building calls
+during type checking with only two levels. Compiled generators are also what removes the remaining cost in
+experiment 19 (5 ms to generate against 1 ms for Python to compile the result).</p>
+
+<h3 id="s5-rest">5.7 The ordinary language</h3>
+<ul>
+<li><b>Data:</b> records, variants, exhaustive pattern matching, vectors, hash tables, strings. These must be designed
+<em>together with</em> the type system.</li>
+<li><b>Modules</b> with phases. <code>genletrec</code> currently assumes the whole program is in one place.</li>
+<li><b>Errors with provenance:</b> source positions, plus <em>which generator line produced this generated line</em>.
+Every generated variable already records its binder for the scope check, so this is a natural extension.</li>
+<li><b>Standard library, I/O, a foreign-function interface, a REPL, a formatter, an LSP server, and a written semantics</b>,
+especially for <code>genlet</code> placement.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="s6">6. Making the most of what exists</h2>
+
+<h4>Assets worth keeping</h4>
+<ul>
+<li><b>The <code>Code</code> record</b> (<code>fv</code>, <code>vb</code>, <code>cand</code>). It is the run-time version of the type system you
+want (§3.1), and the source of evidence for scope errors and error provenance.</li>
+<li><b>Branch-aware <code>genlet</code> placement.</b> It is probably new (§3.3) and should be preserved exactly. It may also be worth a
+short paper with a [TW26]-style preservation theorem.</li>
+<li><b>Experiments 01–19</b> as a regression suite and a benchmark suite. Each one comes with numbers.</li>
+<li><b>C4C and the eager check</b>, both implemented and reproducing [LXKY26]'s results.</li>
+<li><b>The <code>--compile</code> back end</b>, with mixed interpreted/compiled calls and loop compilation, as the base for compiling generators.</li>
+<li><b>Experiment 19</b>, the self-interpreter. It is the starting point for a self-hosted compiler and the three-stage tower.</li>
+</ul>
+
+<h4>Things to retire</h4>
+<ul>
+<li>Read-time sugar, replaced by splices (§5.3).</li>
+<li><code>shift</code>/<code>reset</code> as a primitive, replaced by handlers or a library. Keep its experiments as historical results.</li>
+<li>The ad hoc gradual checker, replaced by the [YK25]-style type system once that exists.</li>
+</ul>
+
+<h4>Roadmap</h4>
+<div class="phase"><div class="h"><span>P0</span>Golden tests</div>
+Snapshot every experiment's output in both modes, masking timings. Everything after this changes semantics, so changes must be visible.</div>
+<div class="phase"><div class="h"><span>P1</span>Dynamic <code>match-code</code> (experiment 20)</div>
+Binding-aware patterns, context-subset patterns, pending bindings shown as variables, <code>same-var?</code>. Demonstrate an algebraic simplifier and Squid-style rewrite rules. No type theory needed yet; <code>fv</code>/<code>vb</code> already provide what this needs.</div>
+<div class="phase"><div class="h"><span>P2</span>Compile-time splices (experiment 21)</div>
+Top-level <code>~</code>, phase separation, inspectable source arguments. Re-implement <code>let</code> patterns and <code>case</code> as splices and delete the read-time sugar. Limit 8 is then retired.</div>
+<div class="phase"><div class="h"><span>P3</span>References and scope extrusion (experiment 22)</div>
+Show extrusion, show C4C catching it, and try Mint-style <code>separable</code> annotations.</div>
+<div class="phase"><div class="h"><span>P4</span>Gradual contextual types</div>
+Grow the level checker into HM with <code>code[Ψ ⊢ τ]</code> as rows, plus <code>?</code> at every stage [KYC06, YK25]. Type <code>genlet</code>, <code>run</code>, <code>match-code</code>, and splices. Measure how many experiments type-check without annotations.</div>
+<div class="phase"><div class="h"><span>P5</span>Data types and modules</div>
+Records, variants, matching, modules with phases. Designed together with P4.</div>
+<div class="phase"><div class="h"><span>P6</span>Compile the generators</div>
+Brackets in the Python back end, following [Kis23]. Then decide on JIT versus offline <code>run</code>, and possibly a second back end.</div>
+<div class="phase"><div class="h"><span>P7</span>The tower</div>
+Brackets in experiment 19's object language. ellabella compiles staged ellabella, following [AR18], and the program no longer has to appear twice (limit 7).</div>
+
+<div class="callout ok"><p><b>Why this order.</b> Each step tests a design question cheaply, at run time, before
+committing to a static version. This is how the project has worked so far: the scope check, <code>genlet</code>
+and branch placement were all built and measured dynamically first. The static type system (P4) comes after
+inspection, splices and effects exist, so it is designed against the real language instead of being
+redesigned later.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="refs">References</h2>
+<p class="small">Links go to the DOI or the authors' copy where I verified them. Where I couldn't verify a link, the
+entry links to a Google Scholar search for the exact title. Entries marked <span class="tag shared">shared</span> are the papers you provided.</p>
+<ol class="refs">
+<li id="r-amin18"><span class="n">AR18</span>Nada Amin and Tiark Rompf. <i>Collapsing Towers of Interpreters.</i> PACMPL 2 (POPL 2018). <a href="https://doi.org/10.1145/3158140">doi:10.1145/3158140</a> · <a href="https://www.cs.purdue.edu/~rompf/papers/amin-popl18.pdf">PDF</a></li>
+<li id="r-buildit"><span class="n">BA21</span>Ajay Brahmakshatriya and Saman Amarasinghe. <i>BuildIt: A Type-Based Multi-stage Programming Framework for Code Generation in C++.</i> CGO 2021. <a href="https://commit.csail.mit.edu/papers/2021/ajay-cgo21-buildit.pdf">PDF</a></li>
+<li id="r-bon92"><span class="n">Bon92</span>Anders Bondorf. <i>Improving binding times without explicit CPS-conversion.</i> LFP 1992, pp. 1–10. <a href="https://scholar.google.com/scholar?q=%22Improving+binding+times+without+explicit+CPS-conversion%22">Scholar</a></li>
+<li id="r-ckc09"><span class="n">CKS09</span>Jacques Carette, Oleg Kiselyov and Chung-chieh Shan. <i>Finally tagless, partially evaluated: Tagless staged interpreters for simpler typed languages.</i> JFP 19(5), 2009. <a href="https://scholar.google.com/scholar?q=%22Finally+tagless%2C+partially+evaluated%22">Scholar</a></li>
+<li id="r-cmt04"><span class="n">CMT04</span>Cristiano Calcagno, Eugenio Moggi and Walid Taha. <i>ML-like inference for classifiers.</i> ESOP 2004, LNCS 2986, pp. 79–93. <a href="https://scholar.google.com/scholar?q=%22ML-like+inference+for+classifiers%22">Scholar</a></li>
+<li id="r-cx25"><span class="n">CX25</span>Tsung-Ju Chiang and Ningning Xie. <i>Multi-stage Programming with Splice Variables.</i> PACMPL 9 (ICFP 2025), Article 249. <a href="https://doi.org/10.1145/3747518">doi:10.1145/3747518</a> · <a href="https://xnning.github.io/papers/icfp25splice.pdf">PDF</a></li>
+<li id="r-dav96"><span class="n">Dav96</span>Rowan Davies. <i>A temporal-logic approach to binding-time analysis.</i> LICS 1996, pp. 184–195. <a href="https://scholar.google.com/scholar?q=%22A+temporal-logic+approach+to+binding-time+analysis%22">Scholar</a></li>
+<li id="r-df90"><span class="n">DF90</span>Olivier Danvy and Andrzej Filinski. <i>Abstracting Control.</i> LFP 1990. <a href="https://scholar.google.com/scholar?q=%22Abstracting+control%22+Danvy+Filinski">Scholar</a></li>
+<li id="r-dha13"><span class="n">DHA+13</span>Zachary DeVito, James Hegarty, Alex Aiken, Pat Hanrahan and Jan Vitek. <i>Terra: a multi-stage language for high-performance computing.</i> PLDI 2013, pp. 105–116. <a href="https://terralang.org/publications.html">terralang.org</a></li>
+<li id="r-dmp96"><span class="n">DMP96</span>Olivier Danvy, Karoline Malmkjær and Jens Palsberg. <i>Eta-expansion does The Trick.</i> TOPLAS 18(6), 1996, pp. 730–751. <a href="https://scholar.google.com/scholar?q=%22Eta-expansion+does+The+Trick%22">Scholar</a></li>
+<li id="r-dp01"><span class="n">DP01</span>Rowan Davies and Frank Pfenning. <i>A modal analysis of staged computation.</i> JACM 48(3), 2001, pp. 555–604 (POPL 1996, pp. 258–270). <a href="https://scholar.google.com/scholar?q=%22A+modal+analysis+of+staged+computation%22">Scholar</a></li>
+<li id="r-fla02"><span class="n">Fla02</span>Matthew Flatt. <i>Composable and compilable macros: you want it when?</i> ICFP 2002. <a href="https://scholar.google.com/scholar?q=%22Composable+and+compilable+macros%22+%22you+want+it+when%22">Scholar</a></li>
+<li id="r-fut"><span class="n">Fut71</span>Yoshihiko Futamura. <i>Partial evaluation of computation process: an approach to a compiler-compiler.</i> 1971; reprinted in Higher-Order and Symbolic Computation 12(4), 1999. <a href="https://scholar.google.com/scholar?q=%22Partial+evaluation+of+computation+process%22+Futamura">Scholar</a></li>
+<li id="r-lmtt"><span class="n">HP24</span>Jason Z. S. Hu and Brigitte Pientka. <i>Layered Modal Type Theories.</i> ESOP 2024. <a href="https://link.springer.com/10.1007/978-3-031-57262-3_3">doi:10.1007/978-3-031-57262-3_3</a> · <a href="https://arxiv.org/abs/2305.06548">arXiv:2305.06548</a></li>
+<li id="r-delam"><span class="n">HP25</span>Jason Z. S. Hu and Brigitte Pientka. <i>A Dependent Type Theory for Meta-programming with Intensional Analysis.</i> PACMPL 9 (POPL 2025). <a href="https://arxiv.org/abs/2404.17065">arXiv:2404.17065</a></li>
+<li id="r-jgs93"><span class="n">JGS93</span>Neil D. Jones, Carsten K. Gomard and Peter Sestoft. <i>Partial Evaluation and Automatic Program Generation.</i> Prentice Hall, 1993. <a href="https://scholar.google.com/scholar?q=%22Partial+Evaluation+and+Automatic+Program+Generation%22">Scholar</a></li>
+<li id="r-moe22"><span class="n">JGMP22</span>Junyoung Jang, Samuel Gélineau, Stefan Monnier and Brigitte Pientka. <i>Mœbius: Metaprogramming using Contextual Types. The Stage Where System F Can Pattern Match on Itself.</i> PACMPL 6 (POPL 2022). <a href="https://doi.org/10.1145/3498700">doi:10.1145/3498700</a> · <a href="https://arxiv.org/abs/2111.08099">arXiv:2111.08099</a></li>
+<li id="r-strym"><span class="n">KBPS17</span>Oleg Kiselyov, Aggelos Biboudis, Nick Palladinos and Yannis Smaragdakis. <i>Stream Fusion, to Completeness.</i> POPL 2017, pp. 285–299. <a href="https://doi.org/10.1145/3093333.3009880">doi:10.1145/3093333.3009880</a> · <a href="https://arxiv.org/abs/1612.06668">arXiv:1612.06668</a></li>
+<li id="r-ber14"><span class="n">Kis14</span><span class="tag shared">shared</span> Oleg Kiselyov. <i>The Design and Implementation of BER MetaOCaml: System Description.</i> FLOPS 2014, LNCS 8475, pp. 86–102. <a href="https://doi.org/10.1007/978-3-319-07151-0_6">doi:10.1007/978-3-319-07151-0_6</a></li>
+<li id="r-mo23"><span class="n">Kis23</span><span class="tag shared">shared</span> Oleg Kiselyov. <i>MetaOCaml Theory and Implementation.</i> 2023. <a href="https://arxiv.org/abs/2309.08207">arXiv:2309.08207</a></li>
+<li id="r-kks09"><span class="n">KKS09</span>Yukiyoshi Kameyama, Oleg Kiselyov and Chung-chieh Shan. <i>Shifting the stage: staging with delimited control.</i> PEPM 2009, pp. 111–120; JFP 21, 2011, pp. 617–662. <a href="https://scholar.google.com/scholar?q=%22Shifting+the+stage%22+staging+with+delimited+control">Scholar</a></li>
+<li id="r-kks16"><span class="n">KKS16</span>Oleg Kiselyov, Yukiyoshi Kameyama and Yuto Sudo. <i>Refined Environment Classifiers: Type- and Scope-Safe Code Generation with Mutable Cells.</i> APLAS 2016, pp. 271–291. <a href="https://scholar.google.com/scholar?q=%22Refined+Environment+Classifiers%22">Scholar</a></li>
+<li id="r-kov22"><span class="n">Kov22</span>András Kovács. <i>Staged Compilation with Two-Level Type Theory.</i> PACMPL 6 (ICFP 2022), pp. 540–569. <a href="https://arxiv.org/abs/2209.09729">arXiv:2209.09729</a></li>
+<li id="r-ky22"><span class="n">KY22</span><span class="tag shared">shared</span> Oleg Kiselyov and Jeremy Yallop. <i>Let (Rec) Insertion Without Effects, Lights or Magic.</i> 2022, preprint for Logical Methods in Computer Science. <a href="https://arxiv.org/abs/2201.00495">arXiv:2201.00495</a></li>
+<li id="r-kyc06"><span class="n">KYC06</span>Ik-Soon Kim, Kwangkeun Yi and Cristiano Calcagno. <i>A Polymorphic Modal Type System for Lisp-Like Multi-Staged Languages.</i> POPL 2006, pp. 257–268. <a href="https://ropas.snu.ac.kr/~kwang/paper/06-popl-kiyicr.pdf">PDF</a></li>
+<li id="r-ld94"><span class="n">LD94</span>Julia L. Lawall and Olivier Danvy. <i>Continuation-based partial evaluation.</i> LFP 1994, pp. 227–238. <a href="https://doi.org/10.1145/182590.182483">doi:10.1145/182590.182483</a></li>
+<li id="r-lee26"><span class="n">LXKY26</span><span class="tag shared">shared</span> Michael Lee, Ningning Xie, Oleg Kiselyov and Jeremy Yallop. <i>Handling Scope Checks: A Comparative Framework for Dynamic Scope Extrusion Checks.</i> PACMPL 10 (POPL 2026), Article 39. <a href="https://doi.org/10.1145/3776681">doi:10.1145/3776681</a> · <a href="https://arxiv.org/abs/2601.18793">arXiv:2601.18793</a></li>
+<li id="r-mur23"><span class="n">MNI23</span>Yuito Murase, Yuichi Nishiwaki and Atsushi Igarashi. <i>Contextual Modal Type Theory with Polymorphic Contexts.</i> ESOP 2023. <a href="https://doi.org/10.1007/978-3-031-30044-8_11">doi:10.1007/978-3-031-30044-8_11</a> · <a href="https://io.kuis.kyoto-u.ac.jp/~murase/files/ESOP2023-lamfb.pdf">PDF</a> · <a href="https://arxiv.org/abs/1801.09225">arXiv:1801.09225</a></li>
+<li id="r-npp08"><span class="n">NPP08</span>Aleksandar Nanevski, Frank Pfenning and Brigitte Pientka. <i>Contextual Modal Type Theory.</i> ACM TOCL 9(3), Article 23, 2008. <a href="https://doi.org/10.1145/1352582.1352591">doi:10.1145/1352582.1352591</a></li>
+<li id="r-qsr"><span class="n">PSK17</span>Lionel Parreaux, Amir Shaikhha and Christoph E. Koch. <i>Quoted Staged Rewriting: A Practical Approach to Library-Defined Optimizations.</i> 2017. <a href="https://infoscience.epfl.ch/server/api/core/bitstreams/ece9121e-e93f-419d-9f3b-48729bea2ffe/content">PDF</a></li>
+<li id="r-squid"><span class="n">PVSK18</span>Lionel Parreaux, Antoine Voizard, Amir Shaikhha and Christoph E. Koch. <i>Unifying Analytic and Statically-Typed Quasiquotes.</i> PACMPL 2 (POPL 2018). <a href="https://doi.org/10.1145/3158101">doi:10.1145/3158101</a> · <a href="https://github.com/epfldata/squid">Squid</a></li>
+<li id="r-rhi12"><span class="n">Rhi12</span><span class="tag shared">shared</span> Morten Rhiger. <i>Staged Computation with Staged Lexical Scope.</i> ESOP 2012, LNCS 7211, pp. 559–578. <a href="https://doi.org/10.1007/978-3-642-28869-2_28">doi:10.1007/978-3-642-28869-2_28</a></li>
+<li id="r-lms10"><span class="n">RO10</span>Tiark Rompf and Martin Odersky. <i>Lightweight modular staging: a pragmatic approach to runtime code generation and compiled DSLs.</i> GPCE 2010. <a href="https://scholar.google.com/scholar?q=%22Lightweight+modular+staging%22+pragmatic+approach">Scholar</a></li>
+<li id="r-ry"><span class="n">RY</span>Ethan Range and Jeremy Yallop. <i>Safe Pattern Generation for Multi-Stage Programming.</i> <a href="https://www.cl.cam.ac.uk/~jdy22/papers/safe-pattern-generation-for-multi-stage-programming.pdf">PDF</a> · <a href="https://gh.r-mj.com/ethanrange/safe-pattern-generation">code</a> (venue not verified)</li>
+<li id="r-sbo18"><span class="n">SBO18</span>Nicolas Stucki, Aggelos Biboudis and Martin Odersky. <i>A Practical Unification of Multi-stage Programming and Macros.</i> GPCE 2018. <a href="https://doi.org/10.1145/3278122.3278139">doi:10.1145/3278122.3278139</a></li>
+<li id="r-sbo21"><span class="n">SBO21</span>Nicolas Stucki, Jonathan Immanuel Brachthäuser and Martin Odersky. <i>Multi-stage Programming with Generative and Analytical Macros.</i> GPCE 2021, pp. 110–122. <a href="https://doi.org/10.1145/3486609.3487203">doi:10.1145/3486609.3487203</a> · <a href="https://pl.cs.uni-tuebingen.de/publications/stucki21multistage.pdf">PDF</a></li>
+<li id="r-scala"><span class="n">Scala</span>Scala 3 reference: <a href="https://nightly.scala-lang.org/docs/reference/metaprogramming/macros-spec.html">Macros spec</a> · <a href="https://scala-lang.org/api/docs/metaprogramming/macros.html">Macros</a> · <a href="https://dotty.epfl.ch/docs/reference/experimental/quoted-patterns-with-polymorphic-functions.html">Quoted patterns with polymorphic functions</a> · <a href="https://summerofcode.withgoogle.com/programs/2023/projects/HrgsKlyn">GSoC 2023 project</a></li>
+<li id="r-sp02"><span class="n">SP02</span>Tim Sheard and Simon Peyton Jones. <i>Template meta-programming for Haskell.</i> Haskell Workshop 2002, pp. 1–16. <a href="https://scholar.google.com/scholar?q=%22Template+meta-programming+for+Haskell%22">Scholar</a></li>
+<li id="r-tn03"><span class="n">TN03</span>Walid Taha and Michael Florentin Nielsen. <i>Environment classifiers.</i> POPL 2003, pp. 26–37. <a href="https://scholar.google.com/scholar?q=%22Environment+classifiers%22+Taha+Nielsen">Scholar</a></li>
+<li id="r-ts97"><span class="n">TS97</span>Walid Taha and Tim Sheard. <i>Multi-stage programming with explicit annotations.</i> PEPM 1997, pp. 203–217. <a href="https://scholar.google.com/scholar?q=%22Multi-stage+programming+with+explicit+annotations%22">Scholar</a></li>
+<li id="r-tw26"><span class="n">TW26</span>Jun Tan and Guannan Wei. <i>When Do Staging Annotations Preserve Semantics? Mechanizing Typed Semantics-Preserving Multi-Stage Programming with Let-Insertion.</i> OOPSLA 2026. <a href="https://arxiv.org/abs/2606.30854">arXiv:2606.30854</a></li>
+<li id="r-mint10"><span class="n">WRI+10</span><span class="tag shared">shared</span> Edwin Westbrook, Mathias Ricken, Jun Inoue, Yilong Yao, Tamer Abdelatif and Walid Taha. <i>Mint: Java Multi-stage Programming Using Weak Separability.</i> PLDI 2010. <a href="https://doi.org/10.1145/1806596.1806642">doi:10.1145/1806596.1806642</a></li>
+<li id="r-xie22"><span class="n">XPL+22</span>Ningning Xie, Matthew Pickering, Andres Löh, Nicolas Wu, Jeremy Yallop and Meng Wang. <i>Staging with Class: A Specification for Typed Template Haskell.</i> PACMPL 6 (POPL 2022), Article 61. <a href="https://doi.org/10.1145/3498723">doi:10.1145/3498723</a> · <a href="https://www.cl.cam.ac.uk/~jdy22/papers/staging-with-class.pdf">PDF</a></li>
+<li id="r-maco23"><span class="n">XWNY23</span>Ningning Xie, Leo White, Olivier Nicole and Jeremy Yallop. <i>MacoCaml: Staging Composable and Compilable Macros.</i> PACMPL 7 (ICFP 2023), Article 209. <a href="https://doi.org/10.1145/3607851">doi:10.1145/3607851</a> · <a href="https://www.cl.cam.ac.uk/~jdy22/papers/macocaml-staging-composable-and-compilable-macros.pdf">PDF</a></li>
+<li id="r-yk19"><span class="n">YK19</span>Jeremy Yallop and Oleg Kiselyov. <i>Generating mutually recursive definitions.</i> PEPM 2019, pp. 75–81. <a href="https://www.cl.cam.ac.uk/~jdy22/papers/generating-mutually-recursive-definitions.pdf">PDF</a></li>
+<li id="r-yk25"><span class="n">YK25</span><span class="tag shared">shared</span> Hiroto Yaguchi and Yukiyoshi Kameyama. <i>Staged Gradual Typing.</i> GPCE 2025. <a href="https://doi.org/10.1145/3742876.3742880">doi:10.1145/3742876.3742880</a></li>
+<li id="r-zig"><span class="n">Zig</span>Zig Language Reference, <code>comptime</code>. <a href="https://ziglang.org/documentation/master/">ziglang.org</a></li>
+</ol>
+<p class="small">Seven papers were provided by you and read in full: [Rhi12], [WRI+10], [KY22], [YK25], [LXKY26], [Kis14], [Kis23]. [CX25] and [KYC06] were also
+read in full for this document. The remaining entries are summarised from their abstracts, the authors' pages, or citations in the papers above.</p>
+</main>
+</div>
+</body>
+</html>

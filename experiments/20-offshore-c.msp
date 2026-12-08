@@ -1,0 +1,213 @@
+; 20 — Offshoring: the generators of 01, 06 and 17, unchanged, emitting C.
+;
+;   (offshore 'name code)    C source for code, a (fn (x ...) body), as the
+;                            C function name. Types are inferred.
+;   (c-load src 'name)       compile with cc -O2 and call it from here
+;   (c-time src setup call)  run the C expression call in a C loop:
+;                            (result . time per call)
+;   (read-file path)         the text of a file next to this one
+;
+; The generators are not touched. offshore translates the code they make,
+; as BER MetaOCaml's "offshoring" does. Only a first-order subset translates:
+; integers (C long), booleans, characters and strings, let, if, and letrec
+; groups of functions that are called directly. Types are inferred by
+; unification, so the generated code needs no annotations. A letrec group
+; whose functions only tail-call each other (06's search and star loops,
+; 17's state functions) becomes one block of labels and gotos; any other
+; group becomes static C functions.
+;
+; The hand-written C is in 20-offshore-c.c. Inputs are volatile, so cc can't
+; specialise any of the code on them.
+
+(def hand (read-file "20-offshore-c.c"))
+(def (time-c label src setup call)
+  (let r (c-time src setup call)
+    (print label "=>" (car r) "  time:" (cdr r))))
+(def (all-same? xs) (or (null? (cdr xs)) (and (eq? (car xs) (cadr xs)) (all-same? (cdr xs)))))
+(def (agree name fs args)
+  (let rs (map (fn (f) (apply f args)) fs)
+    (print " " name args "=>" rs (if (all-same? rs) "agree" "DISAGREE"))))
+
+;; ------------------------------------------------------------ 01: power
+(def (spower n x)                    ; 01, unchanged
+  (cond ((= n 0) `1)
+        ((= (mod n 2) 0) `(let y ~(spower (/ n 2) x) (* y y)))
+        (else `(* ~x ~(spower (- n 1) x)))))
+
+(print "=== power (01)")
+(def power13-code `(fn (x) ~(spower 13 `x)))
+(def power13 (offshore 'power13 power13-code))
+(print power13)
+(def c-power13 (c-load power13 'power13))
+(def h-power (c-load hand 'power_hand '(long long) 'long))
+(map (fn (x) (agree "x^13" (list c-power13 (run power13-code) (fn (x) (h-power 13 x))) (list x)))
+     '(2 3 -5))
+(def power-src (string-append power13 hand))
+(time-c "generated C, power13(x)          " power-src "static volatile long x = 3;" "power13(x)")
+(time-c "hand C, n at run time            " power-src "static volatile long x = 3, n = 13;" "power_hand(n, x)")
+(time-c "hand C, 13 written in the source " power-src "static volatile long x = 3;" "power_hand(13, x)")
+;; When 13 is in the C source, cc specialises power_hand itself: it unrolls
+;; the loop, which is what the generator did. Staging only helps here when
+;; n is known while the program runs but not when it is compiled.
+
+;; ------------------------------------------------------------ 06: regex
+(def (schar c t i)                   ; 06, unchanged
+  (if (eq? c ".") `#t `(eq? ~(lift c) (string-ref ~t ~i))))
+(def (shere re p t i)
+  (cond ((= p (string-length re)) `#t)
+        ((and (< (+ p 1) (string-length re)) (eq? (string-ref re (+ p 1)) "*"))
+         `(letrec star (fn (j) (or ~(shere re (+ p 2) t `j)
+                                   (and (< j (string-length ~t)) ~(schar (string-ref re p) t `j)
+                                        (star (+ j 1)))))
+            (star ~i)))
+        ((and (eq? (string-ref re p) "$") (= (+ p 1) (string-length re)))
+         `(= ~i (string-length ~t)))
+        (else `(and (< ~i (string-length ~t)) ~(schar (string-ref re p) t i)
+                    ~(shere re (+ p 1) t `(+ ~i 1))))))
+(def (smatch re)
+  `(fn (t)
+     ~(if (and (> (string-length re) 0) (eq? (string-ref re 0) "^"))
+          (shere re 1 `t `0)
+          `(letrec search (fn (i) (or ~(shere re 0 `t `i)
+                                      (and (< i (string-length t)) (search (+ i 1)))))
+             (search 0)))))
+
+(print "")
+(print "=== regex (06): the pattern ab*c.d")
+(def match-abcd (offshore 'match_abcd (smatch "ab*c.d")))
+(print match-abcd)
+;; search and star are loops: labels, and gotos that assign the parameters.
+;; star sits inside search's (or ...), not in tail position, so it is a
+;; loop that delivers its result to a variable (t2_) and jumps out.
+(def c-match (c-load match-abcd 'match_abcd))
+(def h-match (c-load hand 'match_hand '(cstr cstr) 'int))
+(def m-match (run (smatch "ab*c.d")))
+(map (fn (s) (agree "ab*c.d" (list c-match m-match (fn (s) (= 1 (h-match "ab*c.d" s)))) (list s)))
+     (list "abcxd" "zzabbbbcqd" "abc" "" "xxabd" "acxd"))
+(def anchored (offshore 'match_anch (smatch "^ab*c.d$")))
+(def c-anch (c-load anchored 'match_anch))
+(map (fn (s) (agree "^ab*c.d$" (list c-anch (run (smatch "^ab*c.d$")) (fn (s) (= 1 (h-match "^ab*c.d$" s))))
+                    (list s)))
+     (list "acxd" "abbbbcxd" "abbbbc" "xabcqd"))
+
+(def text "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzabbbbbbbbbbbbbbbbbbbcqd")   ; 06's
+(def text-decl (string-append "static const char *volatile text = \"" text "\";"))
+(def regex-src (string-append match-abcd hand))
+(time-c "generated C                     " regex-src text-decl
+        (string-append "match_abcd((msp_str){text, " (show (string-length text)) "})"))
+(time-c "hand C, pattern at run time     " regex-src
+        (string-append text-decl " static const char *volatile re = \"ab*c.d\";") "match_hand(re, text)")
+(time-c "hand C, pattern in the source   " regex-src text-decl "match_hand(\"ab*c.d\", text)")
+
+;; ------------------------------------------------------------ 17: streams
+;; 17's library, unchanged (the parts these pipelines use)
+(def (shape st)
+  (cond ((code? st) '%code) ((pair? st) (cons (shape (car st)) (shape (cdr st)))) (else st)))
+(def (leaves st)
+  (cond ((code? st) (list st)) ((pair? st) (append (leaves (car st)) (leaves (cdr st)))) (else nil)))
+(def (n-leaves sh)
+  (cond ((eq? sh '%code) 1) ((pair? sh) (+ (n-leaves (car sh)) (n-leaves (cdr sh)))) (else 0)))
+(def (rebuild sh cs)
+  (cond ((eq? sh '%code) cs)
+        ((pair? sh) (let a (rebuild (car sh) cs)
+                      (let b (rebuild (cdr sh) (cdr a))
+                        (cons (cons (car a) (car b)) (cdr b)))))
+        (else (cons sh cs))))
+(def (stream init step) (cons init step))
+(def (s-init s) (car s))
+(def (s-step s) (cdr s))
+(def (s-range a b)
+  (stream a (fn (i skip yield done) `(if (>= ~i ~b) ~(done) ~(yield i `(+ ~i 1))))))
+(def (s-map f s)
+  (stream (s-init s) (fn (st skip yield done)
+    ((s-step s) st skip (fn (x st2) (yield (genlet (f x)) st2)) done))))
+(def (s-filter p s)
+  (stream (s-init s) (fn (st skip yield done)
+    ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(skip st2))) done))))
+(def (s-flat-map f s)
+  (stream (list 'outer (s-init s)) (fn (st skip yield done)
+    (if (eq? (car st) 'outer)
+        ((s-step s) (cadr st)
+           (fn (o) (skip (list 'outer o)))
+           (fn (x o) (skip (list 'inner o x (s-init (f x)))))
+           done)
+        (let o (cadr st) (let x (caddr st)
+          ((s-step (f x)) (cadddr st)
+             (fn (i) (skip (list 'inner o x i)))
+             (fn (y i) (yield y (list 'inner o x i)))
+             (fn () (skip (list 'outer o))))))))))
+(def (s-zip-with f s1 s2)
+  (stream (list 'left (s-init s1) (s-init s2)) (fn (st skip yield done)
+    (let right (fn (a b x)
+                 ((s-step s2) b
+                    (fn (b2) (skip (list 'right a b2 x)))
+                    (fn (y b2) (yield (genlet (f x y)) (list 'left a b2)))
+                    done))
+      (if (eq? (car st) 'left)
+          ((s-step s1) (cadr st)
+             (fn (a2) (skip (list 'left a2 (caddr st))))
+             (fn (x a2) (right a2 (caddr st) x))
+             done)
+          (right (cadr st) (caddr st) (cadddr st)))))))
+(def (s-fold f z s)
+  (with-locus-rec (fn (l)
+    (let g (mkgenlet l)
+      (letrec ((loop (fn (sh)
+                 (gen-fn (n-leaves sh) (fn (vs)
+                   (let st (car (rebuild sh vs))
+                     ((s-step s) (cdr st)
+                        (fn (st2) (jump (cons (car st) st2)))
+                        (fn (x st2) (jump (cons (f (car st) x) st2)))
+                        (fn () (car st))))))))
+               (jump (fn (st) (gen-app (g loop (shape st)) (leaves st)))))
+        (jump (cons z (s-init s))))))))
+(def (s-sum s) (s-fold (fn (a x) `(+ ~a ~x)) `0 s))
+
+(print "")
+(print "=== streams (17)")
+(def sq-evens `(fn (n) ~(s-sum (s-map (fn (x) `(* ~x ~x))
+                                       (s-filter (fn (x) `(= (mod ~x 2) 0)) (s-range `0 `n))))))
+(def tri-sum `(fn (n) ~(s-sum (s-flat-map (fn (x) (s-map (fn (y) `(* ~x ~y)) (s-range `0 x)))
+                                          (s-range `0 `n)))))
+(def zz `(fn (n m) ~(s-sum (s-zip-with (fn (a b) `(* ~a ~b))
+                                       (s-flat-map (fn (x) (s-range `0 x)) (s-range `0 `n))
+                                       (s-flat-map (fn (y) (s-range y `m)) (s-range `0 `m))))))
+(def c-sq (offshore 'sq_evens sq-evens))
+(def c-tri (offshore 'tri_sum tri-sum))
+(def c-zz (offshore 'zz zz))
+(print c-tri)
+;; Two loops, one label each; the inner one carries the outer state along.
+;; zz has six labels, one per state shape, as in 17.
+
+(agree "sq-evens" (list (c-load c-sq 'sq_evens) (run sq-evens)
+                        (c-load hand 'sq_evens_hand '(long) 'long)) '(1000))
+(agree "tri-sum " (list (c-load c-tri 'tri_sum) (run tri-sum)
+                        (c-load hand 'tri_sum_hand '(long) 'long)) '(60))
+(map (fn (nm) (agree "zz      " (list (c-load c-zz 'zz) (run zz)
+                                      (c-load hand 'zz_hand '(long long) 'long)) nm))
+     '((60 60) (9 9) (12 5) (0 7)))
+
+(def streams-src (string-append c-sq c-tri c-zz hand))
+(print "--- sum of squares of evens below 1000")
+(time-c "generated C " streams-src "static volatile long n = 1000;" "sq_evens(n)")
+(time-c "hand C      " streams-src "static volatile long n = 1000;" "sq_evens_hand(n)")
+(print "--- sum of x*y for y < x < 60")
+(time-c "generated C " streams-src "static volatile long n = 60;" "tri_sum(n)")
+(time-c "hand C      " streams-src "static volatile long n = 60;" "tri_sum_hand(n)")
+(print "--- zip of two nested streams, n = m = 60")
+(time-c "generated C " streams-src "static volatile long n = 60, m = 60;" "zz(n, m)")
+(time-c "hand C      " streams-src "static volatile long n = 60, m = 60;" "zz_hand(n, m)")
+;; The fused pipelines run as fast as the loops written by hand: the
+;; generated C is the same loops, with the state functions as labels. (The
+;; generated zz is ~3x faster than zz_hand with gcc -O2, but the two are
+;; even with clang -O2: that gap is gcc and this zz_hand, not staging.)
+;; msp's mod rounds down, and the generated code keeps that meaning
+;; (msp_mod); here that costs nothing measurable.
+;;
+;; What this shows: the generators needed no change to target C. Staging
+;; pays where the C compiler can't do the same job: the regex matcher is
+;; ~6x faster than Kernighan and Pike's even when the pattern is a
+;; constant in the C source, because cc won't unfold a recursive
+;; interpreter into the pattern's loops. For power, cc specialises the
+;; loop by itself once 13 is in the source; staging helps only when n is
+;; known at run time.
