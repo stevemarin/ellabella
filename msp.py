@@ -16,6 +16,9 @@ Binders inside brackets are renamed automatically (hygiene). A present-stage
 variable used inside a bracket is "cross-stage persisted": numbers/bools become
 literals, anything else (closures, lists) is embedded by reference as (% value).
 
+Extensions, each measured separately (see README): one-shot shift/reset, and
+effect-free let(rec)-insertion (genlet / with-locus / mkgenlet / with-locus-rec).
+
 Base language: ints, bools, strings, symbols ('x), cons lists, first-class fns,
 let / letrec / if / cond / and / or / do, top-level def. Pure except `print`.
 """
@@ -62,12 +65,89 @@ class Code:
 
     .fv is the set of generated variables (fresh names made by `build`) that
     occur free in the code, kept up to date as code is combined, so the scope
-    check never has to traverse an AST."""
+    check never has to traverse an AST.
 
-    __slots__ = ("ast", "fv")
+    .vb are the code's *virtual bindings* (Kiselyov & Yallop, "let (rec)
+    insertion without effects, lights or magic"): bindings made by genlet or
+    genletrec that the code needs but that have not been placed yet. They are
+    in dependency order, and float up as code is combined until they land.
+    Variables bound by them do not count as free in .fv; the free variables of
+    their right-hand sides do."""
 
-    def __init__(self, ast, fv=frozenset()):
-        self.ast, self.fv = ast, frozenset(fv)
+    __slots__ = ("ast", "fv", "vb")
+
+    def __init__(self, ast, fv=frozenset(), vb=()):
+        self.ast, self.fv, self.vb = ast, frozenset(fv), tuple(vb)
+
+
+class VB:
+    """A virtual binding. kind "let" (genlet): var = ast, waiting to be placed.
+    kind "rec" (genletrec): var will be bound by the letrec its locus makes.
+    fv: generated variables the right-hand side depends on (including the
+    variables of the bindings it depends on), which decides where it may land."""
+
+    __slots__ = ("kind", "var", "ast", "fv", "locus")
+
+    def __init__(self, kind, var, ast, fv, locus):
+        self.kind, self.var, self.ast, self.fv, self.locus = kind, var, ast, fv, locus
+
+
+class Locus:
+    """A place marked by with-locus / with-locus-rec where bindings may land."""
+
+    def __init__(self, rec):
+        self.rec = rec
+        self.table = []  # with-locus-rec: [key, var, generator, rhs code, VB]
+
+
+class Acc:
+    """Accumulates the free variables and virtual bindings of code being built."""
+
+    __slots__ = ("fv", "vb", "seen")
+
+    def __init__(self):
+        self.fv, self.vb, self.seen = set(), [], set()
+
+    def add_vb(self, vbs):
+        # Ordered union: each list is already in dependency order, and a binding
+        # that is new here comes after the ones (old or new) it depends on.
+        for r in vbs:
+            if id(r) not in self.seen:
+                self.seen.add(id(r))
+                self.vb.append(r)
+
+    def add_code(self, c):
+        self.fv |= c.fv
+        self.add_vb(c.vb)
+
+    def code(self, ast):
+        fv = set(self.fv)
+        for r in self.vb:
+            fv |= r.fv
+        fv -= {r.var for r in self.vb}
+        return Code(ast, fv, self.vb)
+
+
+def place(vbs, ast, must):
+    """Turn the virtual bindings that must land here into real lets around ast.
+    must(r, placed) says whether binding r has to land here, given the set of
+    variables bound here so far. Returns (new ast, placed bindings, the rest)."""
+    placed_vars, here, rest = set(), [], []
+    for r in vbs:
+        if r.kind == "let" and must(r, placed_vars):
+            here.append(r)
+            placed_vars.add(r.var)
+        else:
+            rest.append(r)
+    for r in reversed(here):
+        ast = [LET, r.var, r.ast, ast]
+    return ast, here, rest
+
+
+def closed_ast(c):
+    """The code with every remaining let binding placed at the top (the global
+    locus): what is printed, and what is run."""
+    return place(c.vb, c.ast, lambda r, placed: True)[0]
 
 
 class Const:
@@ -304,7 +384,7 @@ def show(v):
     if callable(v):
         return "#<prim>"
     if isinstance(v, Code):
-        return pretty(v.ast, prefix="`")
+        return pretty(closed_ast(v), prefix="`")
     return str(v)
 
 
@@ -331,6 +411,11 @@ def pretty(a, indent=0, prefix="", width=78):
     if a[0] is ESC:
         return pretty(a[1], indent, prefix + "~", width)
     pad = " " * (indent + len(prefix) + 2)
+    if a[0] is LETREC and len(a) == 3 and isinstance(a[1], list):
+        ind = indent + len(prefix) + len("(letrec (")
+        bs = [pretty(b, ind, "", width) for b in a[1]]
+        head = prefix + "(letrec (" + ("\n" + " " * ind).join(bs) + ")"
+        return head + "\n" + pad + pretty(a[2], indent + len(prefix) + 2, "", width) + ")"
     head = prefix + "(" + flat(a[0])
     rest = a[1:]
     # keep binder lists / short args on the head line
@@ -467,6 +552,14 @@ class Interp:
             env2 = dict(env)
             env2[e[1]] = self.ev(e[2], env)
             return self.ev(e[3], env2)
+        if h is LETREC and isinstance(e[1], list):  # (letrec ((f e) ...) body)
+            env2 = dict(env)
+            for name, rhs in e[1]:
+                v = self.ev(rhs, env2)  # closures capture env2 (mutated here)
+                if isinstance(v, Closure):
+                    v.name = v.name or name.name
+                env2[name] = v
+            return self.ev(e[2], env2)
         if h is LETREC:
             env2 = dict(env)
             v = self.ev(e[2], env2)  # closure captures env2 (mutated below)
@@ -477,8 +570,8 @@ class Interp:
         if h is QUOTE:
             return datum(e[1])
         if h is CODE:
-            fv = set()
-            c = Code(self.build(e[1], env, 1, fv), fv)
+            acc = Acc()
+            c = acc.code(self.build(e[1], env, 1, acc))
             self.check_scope(c, "bracket " + clip(flat(e), 50))
             return c
         if h is ESC:
@@ -499,7 +592,13 @@ class Interp:
             if not isinstance(c, Code):
                 raise LangError("run: not a code value: " + show(c))
             self.check_closed(c)
-            return self.ev(c.ast, {})
+            for r in c.vb:
+                if r.kind == "rec":
+                    raise StageError(
+                        f"run: {r.var.name} was made by genletrec but its "
+                        f"with-locus-rec has not placed it"
+                    )
+            return self.ev(closed_ast(c), {})
         if h is DO:
             v = None
             for x in e[1:]:
@@ -586,12 +685,13 @@ class Interp:
 
     # -------- building code at stage n >= 1
     #
-    # fv collects the generated variables free in the result. Each binder
-    # enters the current Scope while its body is built, and leaves it after.
-    def bind_body(self, qs, e, env, n, fv):
+    # acc collects the generated variables free in the result and its virtual
+    # bindings. Each binder enters the current Scope while its body is built,
+    # and leaves it after.
+    def bind_body(self, qs, e, env, n, acc):
         sc = self.scope()
         sc.local.extend(qs)
-        inner = set()
+        inner = Acc()
         try:
             r = self.build(e, env, n, inner)
         finally:
@@ -599,16 +699,30 @@ class Interp:
             # so sc is still our fiber's scope: pop exactly what we pushed.
             del sc.local[len(sc.local) - len(qs) :]
         self.maybe_unmute(sc.depth())
-        fv |= inner.difference(qs)
+        vbs = inner.vb
+        if n == 1 and vbs:
+            # A virtual binding that mentions one of these binders cannot float
+            # past them: it lands here, just inside the binder. (MetaOCaml's
+            # rule: the explicit locus or the binder dominating all the free
+            # variables, whichever is narrower -- so genlet never extrudes.)
+            bound = set(qs)
+            r, here, vbs = place(
+                vbs, r, lambda b, placed: bool(b.fv & (bound | placed))
+            )
+            for b in here:
+                inner.fv |= b.fv
+            inner.fv -= {b.var for b in here}
+        acc.fv |= inner.fv.difference(qs)
+        acc.add_vb(vbs)
         return r
 
-    def build(self, e, env, n, fv):
+    def build(self, e, env, n, acc):
         self.steps += 1
         if isinstance(e, Sym):
             if e in env:
                 v = env[e]
                 if isinstance(v, Gen):
-                    fv.add(v.sym)
+                    acc.fv.add(v.sym)
                     return v.sym
                 return lift_value(v)  # cross-stage persistence
             return e  # global / primitive: resolved when run
@@ -624,48 +738,57 @@ class Interp:
                 q = self.fresh(p, src)
                 env2[p] = Gen(q)
                 ps.append(q)
-            return [FN, ps, self.bind_body(ps, e[2], env2, n, fv)]
+            return [FN, ps, self.bind_body(ps, e[2], env2, n, acc)]
         if h is LET:
             q = self.fresh(e[1], src)
             env2 = dict(env)
             env2[e[1]] = Gen(q)
-            rhs = self.build(e[2], env, n, fv)
-            return [LET, q, rhs, self.bind_body([q], e[3], env2, n, fv)]
+            rhs = self.build(e[2], env, n, acc)
+            return [LET, q, rhs, self.bind_body([q], e[3], env2, n, acc)]
+        if h is LETREC and isinstance(e[1], list):
+            env2 = dict(env)
+            qs = []
+            for name, _ in e[1]:
+                q = self.fresh(name, src)
+                env2[name] = Gen(q)
+                qs.append(q)
+            bs = [[q, self.bind_body(qs, rhs, env2, n, acc)] for q, (_, rhs) in zip(qs, e[1])]
+            return [LETREC, bs, self.bind_body(qs, e[2], env2, n, acc)]
         if h is LETREC:
             q = self.fresh(e[1], src)
             env2 = dict(env)
             env2[e[1]] = Gen(q)
-            rhs = self.bind_body([q], e[2], env2, n, fv)
-            return [LETREC, q, rhs, self.bind_body([q], e[3], env2, n, fv)]
+            rhs = self.bind_body([q], e[2], env2, n, acc)
+            return [LETREC, q, rhs, self.bind_body([q], e[3], env2, n, acc)]
         if h is UNCHECKED:
-            return self.build(e[1], env, n, fv)
+            return self.build(e[1], env, n, acc)
         if h is SHIFT:
             q = self.fresh(e[1], src)
             env2 = dict(env)
             env2[e[1]] = Gen(q)
-            return [SHIFT, q, self.bind_body([q], e[2], env2, n, fv)]
+            return [SHIFT, q, self.bind_body([q], e[2], env2, n, acc)]
         if h is QUOTE:
             return e
         if h is CODE:
-            return [CODE, self.build(e[1], env, n + 1, fv)]
+            return [CODE, self.build(e[1], env, n + 1, acc)]
         if h is ESC:
             if n == 1:
                 c = self.ev(e[1], env)
                 if not isinstance(c, Code):
                     raise LangError("~ expects a code value, got " + show(c))
                 self.check_scope(c, "splice " + clip(flat(e), 50))
-                fv |= c.fv
+                acc.add_code(c)
                 return c.ast
-            return [ESC, self.build(e[1], env, n - 1, fv)]
+            return [ESC, self.build(e[1], env, n - 1, acc)]
         if h is COND:
             return [COND] + [
                 [
-                    ELSE if c[0] is ELSE else self.build(c[0], env, n, fv),
-                    self.build(c[1], env, n, fv),
+                    ELSE if c[0] is ELSE else self.build(c[0], env, n, acc),
+                    self.build(c[1], env, n, acc),
                 ]
                 for c in e[1:]
             ]
-        return [self.build(x, env, n, fv) for x in e]
+        return [self.build(x, env, n, acc) for x in e]
 
     # -------- top level
     def run_src(self, src):
@@ -700,6 +823,15 @@ def truthy(v):
 
 
 INF = float("inf")
+
+
+def equal(a, b):
+    """Structural equality on stage-0 data (memo keys)."""
+    if isinstance(a, Pair) and isinstance(b, Pair):
+        return equal(a.car, b.car) and equal(a.cdr, b.cdr)
+    if isinstance(a, (Closure, Code)) or callable(a):
+        return a is b
+    return type(a) == type(b) and a == b
 
 
 def clip(s, n=200):
@@ -780,6 +912,106 @@ def install_prims(I):
     g[S("string-ref")] = lambda s, i: s[i]
     g[S("string-append")] = lambda *xs: "".join(xs)
     g[S("substring")] = lambda s, a, b: s[a:b]
+    # ---- let(rec)-insertion without effects (Kiselyov & Yallop; MetaOCaml N111)
+    @p("genlet")
+    def _genlet(c, locus=None):
+        """(genlet c [locus]) -> code for a fresh variable t, carrying the
+        virtual binding t = c. It lands at the narrowest of: the locus (the
+        top of the final code if none is given) and the binder of any variable
+        c mentions. Code that is just a variable or a constant is returned as
+        it is: binding it would gain nothing."""
+        if not isinstance(c, Code):
+            raise LangError("genlet expects code, got " + show(c))
+        if locus is not None and (not isinstance(locus, Locus) or locus.rec):
+            raise LangError("genlet: the locus must come from with-locus")
+        if not isinstance(c.ast, list) or not c.ast or c.ast[0] is QUOTE:
+            return c
+        t = I.fresh(S("t"), "genlet " + clip(show(c), 60))
+        deps = set(c.fv) | {r.var for r in c.vb}
+        acc = Acc()
+        acc.add_vb(c.vb)
+        acc.add_vb([VB("let", t, c.ast, frozenset(deps), locus)])
+        return acc.code(t)
+
+    @p("with-locus")
+    def _with_locus(f):
+        """(with-locus (fn (l) ...)) -> the code f returns, with the bindings
+        genlet made for locus l (and any that depend on them) placed on top."""
+        l = Locus(rec=False)
+        c = I.apply(f, [l])
+        if not isinstance(c, Code):
+            raise LangError("with-locus: body must return code, got " + show(c))
+        ast, here, rest = place(
+            c.vb, c.ast, lambda r, placed: r.locus is l or bool(r.fv & placed)
+        )
+        acc = Acc()
+        acc.fv |= c.fv
+        for r in here:
+            acc.fv |= r.fv
+        acc.fv -= {r.var for r in here}
+        acc.add_vb(rest)
+        return acc.code(ast)
+
+    @p("mkgenlet")
+    def _mkgenlet(locus):
+        """(mkgenlet l) -> g. (g gen key) is code for the function that
+        (gen key) generates, bound in the letrec made by l's with-locus-rec.
+        The same key (compared structurally) gives the same function, so
+        recursive and mutually recursive calls tie the knot instead of
+        generating forever."""
+        if not isinstance(locus, Locus) or not locus.rec:
+            raise LangError("mkgenlet: the locus must come from with-locus-rec")
+
+        def g(gen, key):
+            for entry in locus.table:
+                if equal(entry[0], key):
+                    return Code(entry[1], (), [entry[4]])
+            name = "f" if not isinstance(key, (int, Sym)) else f"f{show(key)}"
+            var = I.fresh(S(name), "genletrec for key " + show(key))
+            vb = VB("rec", var, None, frozenset(), locus)
+            locus.table.append([key, var, gen, None, vb])
+            return Code(var, (), [vb])
+
+        return g
+
+    @p("with-locus-rec")
+    def _with_locus_rec(f):
+        """(with-locus-rec (fn (l) ...)) -> the code f returns, inside one
+        letrec binding every function requested through (mkgenlet l). The
+        generators run here, each once, until no new keys appear."""
+        l = Locus(rec=True)
+        c = I.apply(f, [l])
+        if not isinstance(c, Code):
+            raise LangError("with-locus-rec: body must return code, got " + show(c))
+        i = 0
+        while i < len(l.table):  # generating one function may request more
+            key, var, gen, _, _ = l.table[i]
+            rhs = I.apply(gen, [key])
+            if not isinstance(rhs, Code):
+                raise LangError("genletrec generator must return code, got " + show(rhs))
+            l.table[i][3] = rhs
+            i += 1
+        mine = {id(e[4]) for e in l.table}
+        names = {e[1] for e in l.table}
+        acc = Acc()
+        acc.add_code(c)
+        for e in l.table:
+            acc.add_code(e[3])
+        rest = [r for r in acc.vb if id(r) not in mine]
+        for r in rest:
+            if r.fv & names:
+                raise StageError(
+                    f"a genlet binding ({r.var.name}) depends on a function "
+                    f"made by genletrec and cannot float above its letrec; "
+                    f"put a with-locus inside the function"
+                )
+        out = Acc()
+        out.fv |= acc.fv
+        out.add_vb(rest)
+        if not l.table:
+            return out.code(c.ast)
+        return out.code([LETREC, [[e[1], e[3].ast] for e in l.table], c.ast])
+
     @p("scope-check")
     def _scope_check(mode):
         """(scope-check 'eager | 'c4c | 'off) -> the previous mode"""
@@ -983,6 +1215,16 @@ class Checker:
             env2, i = self.bind(env, e[1], n, t1)
             t2, M2 = self.chk(e[3], env2, n)
             return t2, M1 | (M2 - {i})
+        if h is LETREC and isinstance(e[1], list):
+            env2, ids = env, set()
+            for name, _ in e[1]:
+                env2, i = self.bind(env2, name, n)
+                ids.add(i)
+            M = set()
+            for _, rhs in e[1]:
+                M |= self.chk(rhs, env2, n)[1]
+            t2, M2 = self.chk(e[2], env2, n)
+            return t2, frozenset((M | M2) - ids)
         if h is LETREC:
             env2, i = self.bind(env, e[1], n)
             _, M1 = self.chk(e[2], env2, n)

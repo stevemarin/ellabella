@@ -1,0 +1,112 @@
+; 13 — let(rec)-insertion without effects: genlet and genletrec.
+;
+; Kiselyov & Yallop, "Let (rec) insertion without effects, lights or magic"
+; (2022), with the interface of MetaOCaml N111:
+;
+;   (genlet c [l])         code for a fresh variable t, carrying a *virtual*
+;                          binding t = c. Virtual bindings travel with the code
+;                          that uses them and merge as code is combined.
+;   (with-locus (fn (l) e)) a place where bindings made with (genlet c l) land.
+;   (with-locus-rec (fn (l) e))  a place for one letrec of generated functions.
+;   (mkgenlet l) -> g      (g gen key): code for the function (gen key)
+;                          generates, bound in l's letrec; memoised on key.
+;
+; A virtual binding lands at the NARROWEST of: its locus (the top of the final
+; code if it has none) and the binder of any variable it mentions. So it can
+; never be hoisted past a variable it needs: no scope extrusion, ever.
+; No shift/reset, no CPS, no threads: just a little data on each code value.
+
+(def (expensive n) (* n n))
+
+(print "=== 05 / 05b again, with genlet")
+
+(def (square c) (let t (genlet c) `(* ~t ~t)))
+(print "square:" `(+ ~(square `(expensive 10)) 1))
+;; Same caller as 05b, and no reset to place.
+
+(def (sfib n a b) (if (= n 0) a (sfib (- n 1) b (genlet `(+ ~a ~b)))))
+(print "sfib 6:" `(fn (a b) ~(sfib 6 `a `b)))
+(print "  value at a=1,b=1:" ((run `(fn (a b) ~(sfib 6 `a `b))) 1 1))
+;; The bindings depend on a and b, so they land just inside (fn (a b) ...).
+;; 05b's version also bound one more sum that nothing used (t_9 there).
+;; Here a binding only exists if some code that uses it survives.
+
+(print "")
+(print "=== where bindings land")
+
+;; A locus OUTSIDE the binder the expression needs: with shift this was scope
+;; extrusion (05b, 12). genlet lands at the binder instead.
+(print "locus outside (fn (x) ...):"
+  (with-locus (fn (l) `(fn (x) ~(let t (genlet `(+ x 1) l) `(* ~t ~t))))))
+
+;; An expression that needs no binder floats all the way out: loop-invariant
+;; code motion, for free (as in 05b).
+(print "invariant:" `(fn (x) (+ x ~(square `(expensive 10)))))
+
+;; ...but "all the way out" ignores control flow. Here (car xs) is hoisted
+;; above the test that guards it:
+(def guarded `(fn (xs) (if (null? xs) 0 ~(genlet `(car xs)))))
+(print "hoisted past an if:" guarded)
+(print "  on nil =>" (cdr (try (fn () ((run guarded) nil)))))
+;; A with-locus inside the branch keeps it there:
+(def guarded2 `(fn (xs) (if (null? xs) 0 ~(with-locus (fn (l) (genlet `(car xs) l))))))
+(print "locus in the branch:" guarded2)
+(print "  on nil =>" ((run guarded2) nil) "  on (5) =>" ((run guarded2) '(5)))
+
+(print "")
+(print "=== 08b again: autodiff with sharing, no reset")
+
+(def (sta n) (cons 'S n)) (def (dyn c) (cons 'D c))
+(def (static? x) (eq? (car x) 'S))
+(def (reify x) (if (static? x) (lift (cdr x)) (cdr x)))
+(def (ps+ a b) (cond ((and (static? a) (static? b)) (sta (+ (cdr a) (cdr b))))
+                     ((and (static? a) (= (cdr a) 0)) b) ((and (static? b) (= (cdr b) 0)) a)
+                     (else (dyn (genlet `(+ ~(reify a) ~(reify b)))))))
+(def (ps* a b) (cond ((and (static? a) (static? b)) (sta (* (cdr a) (cdr b))))
+                     ((or (and (static? a) (= (cdr a) 0)) (and (static? b) (= (cdr b) 0))) (sta 0))
+                     ((and (static? a) (= (cdr a) 1)) b) ((and (static? b) (= (cdr b) 1)) a)
+                     (else (dyn (genlet `(* ~(reify a) ~(reify b)))))))
+(def (d+ a b) (cons (ps+ (car a) (car b)) (ps+ (cdr a) (cdr b))))
+(def (d* a b) (cons (ps* (car a) (car b))
+                    (ps+ (ps* (car a) (cdr b)) (ps* (cdr a) (car b)))))
+(def (dconst n) (cons (sta n) (sta 0)))
+(def (f add mul k x)        ; f(x) = 3x^3 + 2x + 7, unchanged from 08 and 08b
+  (add (mul (k 3) (mul x (mul x x))) (add (mul (k 2) x) (k 7))))
+
+(def df-code `(fn (x) ~(reify (cdr (f d+ d* dconst (cons (dyn `x) (sta 1)))))))
+(print "generated f':" df-code)
+(print "f'(2) =" ((run df-code) 2))
+;; 08b's version also computed the primal 3x^3+2x+7 (t_10, t_11 there),
+;; which the derivative never uses. Those bindings are gone: dead-binding
+;; elimination falls out of attaching bindings to the code that uses them.
+
+(print "")
+(print "=== genletrec: a computed number of mutually recursive functions")
+
+;; Neil Jones's challenge: Ackermann specialised to m. The generator has the
+;; same shape as ack itself, with g in front of every recursive call. Without
+;; the memoisation in g, generating ack 2 would never terminate.
+(def (sack m)
+  (with-locus-rec (fn (l)
+    (let g (mkgenlet l)
+      (letrec loop (fn (m)
+          (if (= m 0) `(fn (n) (+ n 1))
+              `(fn (n) (if (= n 0) (~(g loop (- m 1)) 1)
+                           (~(g loop (- m 1)) (~(g loop m) (- n 1)))))))
+        (g loop m))))))
+(print "ack specialised to m=2:" (sack 2))
+(print "  ack(2,3) =" ((run (sack 2)) 3))
+
+;; 09f needed a dispatcher because letrec binds one name. Now: n mutually
+;; recursive functions for any n known at generation time. (f_k m) holds iff
+;; m+k is a multiple of n; n=2 is even?/odd?.
+(def (gen-mod n)
+  (with-locus-rec (fn (l)
+    (let g (mkgenlet l)
+      (letrec f (fn (k)
+          `(fn (m) (if (= m 0) ~(lift (= k 0)) (~(g f (mod (+ k 1) n)) (- m 1)))))
+        (g f 0))))))
+(print "n=2 (even?/odd?):" (gen-mod 2))
+(print "  even? 10 =>" ((run (gen-mod 2)) 10) "  even? 7 =>" ((run (gen-mod 2)) 7))
+(print "n=3:" (gen-mod 3))
+(print "  multiple of 3? 9 =>" ((run (gen-mod 3)) 9) "  10 =>" ((run (gen-mod 3)) 10))

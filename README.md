@@ -1,6 +1,6 @@
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~1000-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~1300-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -21,6 +21,13 @@ One extension sits on top, used only by the `b` experiments: **`(reset e)` /
 direct style, to measure what plain MSP was missing there. Each `reset` runs its
 body on its own thread, and `shift` suspends that thread, so a continuation can
 be resumed only once. That is enough for let-insertion.
+
+A second way to do let-insertion needs no control effects at all (13):
+**`genlet` / `genletrec`**, after Kiselyov and Yallop. A code value can carry
+_virtual bindings_, which float up as code is combined. Each lands at the
+narrowest of an explicit `with-locus` and the binder of a variable it mentions,
+so it can never escape its scope. `genletrec` generates a group of mutually
+recursive functions whose size is only known at generation time.
 
 Every file also goes through a **static level checker** before it runs (11). The
 language stays dynamically typed: the checker is _gradual_. It infers simple
@@ -66,6 +73,7 @@ python3 msp.py --unchecked some-file.msp     # skip the level checker
 | 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                                                    |
 | 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter, and 05b's misplaced `reset` |
 | 12  | dynamic scope-extrusion checks             | yes            | eager vs Cause-for-Concern on the POPL 2026 listings: matches the paper's Table 4. C4C accepts Listing 10, eager doesn't  |
+| 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b without `shift`: no `reset` to misplace, no dead bindings. Ackermann and n mutually recursive functions       |
 
 ### What plain MSP can do
 
@@ -106,6 +114,12 @@ decision is also what gives hygiene and well-scoped output.
    variables, or a variable whose name is data. n-ary functions become curried
    ones (02 `slam`/`sapp`). Mutually recursive definitions, generated in a
    number known only at generation time, need a dispatcher encoding (09f).
+   **`genletrec` lifts the second half of this** (13): the system, not the
+   bracket, builds the `letrec`, so its size can be computed. Ackermann
+   specialised to `m` and "m is a multiple of n" each become `n` real mutually
+   recursive functions. Memoising on a key makes recursive requests reuse a
+   function instead of generating forever. Computed parameter lists are still
+   out of reach.
 3. **Brackets are lexically scoped.** A bracket can mention only variables that
    lexically enclose it. In 07 a helper outside the `(fn (x) …)` wrote `` `x ``,
    which silently became a reference to a _global_ `x`. Generators have to pass
@@ -137,6 +151,25 @@ decision is also what gives hygiene and well-scoped output.
      derivative-only code still computes the unused value of `f` (`t_10`,
      `t_11`). Removing dead bindings needs either inspecting code, which isn't
      possible, or tracking usage in the generator.
+
+   **`genlet` (13) gets the benefits without the costs.** A binding is data
+   attached to the code that uses it, so:
+   - **No CPS and no control effects.** `square` and `sfib` read as they did
+     with `shift`, and 08b's user function `f` is unchanged. There is no
+     `reset`.
+   - **No scope extrusion.** A binding lands just inside the binder of any
+     variable it mentions, even if its locus is further out. This is
+     MetaOCaml's rule, and it makes 05b's misplaced `reset` impossible.
+     Expressions that need no binder still float out (code motion).
+   - **No dead bindings.** A binding only reaches the output if code that uses
+     it does. 08b's derivative goes from 11 `let`s to 6, and `sfib` loses its
+     unused last sum. This needed no code inspection, only usage tracked on the
+     code values.
+   - **One hazard: control flow is invisible.** "As far out as possible" can
+     hoist `(car xs)` above the `(null? xs)` test that guards it, and the
+     generated code then fails on `nil`. A `with-locus` inside the branch keeps
+     the binding there. `shift/reset` has the same problem with a `reset`
+     outside an `if`.
 
 5. **Untyped staging has sharp edges.** Using a later-stage variable too early
    (09a), running open code (09b) and confusing levels (<code>``~~c</code> in 09h) are
@@ -221,13 +254,13 @@ turning the task into non-standard interpretation over values (partially static
 data, dual numbers, schemas as data), at the cost of boilerplate. Avoiding
 duplicated work used to cost CPS as well. Delimited control removes that cost,
 but brings back the scoping hazards that opaque code otherwise rules out. A
-cheap dynamic check catches those while the code is being generated (12).
+cheap dynamic check catches those while the code is being generated (12). Better
+still, letting code values carry their pending bindings (13) does let-insertion
+with no effects at all, can't extrude, drops dead bindings, and generates
+mutually recursive groups of computed size.
 
 ## Possible next steps
 
-- Let-insertion without control effects: Kiselyov and Yallop's `genlet` /
-  `genletrec` (PEPM 2022). `genletrec` would generate a statically unknown
-  number of mutually recursive functions without 09f's dispatcher.
 - Grow the level checker into a real type system. Infer function types instead
   of treating parameters as unknown, which would close the "through a function
   parameter" gap. Refined environment classifiers would reject the misplaced
