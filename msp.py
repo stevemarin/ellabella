@@ -16,8 +16,10 @@ Binders inside brackets are renamed automatically (hygiene). A present-stage
 variable used inside a bracket is "cross-stage persisted": numbers/bools become
 literals, anything else (closures, lists) is embedded by reference as (% value).
 
-Extensions, each measured separately (see README): one-shot shift/reset, and
-effect-free let(rec)-insertion (genlet / with-locus / mkgenlet / with-locus-rec).
+Extensions, each measured separately (see README): one-shot shift/reset,
+effect-free let(rec)-insertion (genlet / with-locus / mkgenlet / with-locus-rec),
+computed binders (gen-fn / gen-app), and one exception to opacity: code may
+reveal that it is a constant (code-const? / code-value).
 
 Base language: ints, bools, strings, symbols ('x), cons lists, first-class fns,
 let / letrec / if / cond / and / or / do, top-level def. Pure except `print`.
@@ -120,6 +122,15 @@ class Acc:
         self.fv |= c.fv
         self.add_vb(c.vb)
 
+    def settle(self, ast, must):
+        """Place the bindings that must land here around ast (see place),
+        keep the rest, and update the free variables to match."""
+        ast, here, self.vb = place(self.vb, ast, must)
+        for b in here:
+            self.fv |= b.fv
+        self.fv -= {b.var for b in here}
+        return ast
+
     def code(self, ast):
         fv = set(self.fv)
         for r in self.vb:
@@ -140,7 +151,7 @@ def place(vbs, ast, must):
         else:
             rest.append(r)
     for r in reversed(here):
-        ast = [LET, r.var, r.ast, ast]
+        ast = r.ast if ast is r.var else [LET, r.var, r.ast, ast]
     return ast, here, rest
 
 
@@ -699,22 +710,90 @@ class Interp:
             # so sc is still our fiber's scope: pop exactly what we pushed.
             del sc.local[len(sc.local) - len(qs) :]
         self.maybe_unmute(sc.depth())
-        vbs = inner.vb
-        if n == 1 and vbs:
+        if n == 1 and inner.vb:
             # A virtual binding that mentions one of these binders cannot float
             # past them: it lands here, just inside the binder. (MetaOCaml's
             # rule: the explicit locus or the binder dominating all the free
             # variables, whichever is narrower -- so genlet never extrudes.)
             bound = set(qs)
-            r, here, vbs = place(
-                vbs, r, lambda b, placed: bool(b.fv & (bound | placed))
-            )
-            for b in here:
-                inner.fv |= b.fv
-            inner.fv -= {b.var for b in here}
+            r = inner.settle(r, lambda b, placed: bool(b.fv & (bound | placed)))
         acc.fv |= inner.fv.difference(qs)
-        acc.add_vb(vbs)
+        acc.add_vb(inner.vb)
         return r
+
+    def guarded(self, acc, builders):
+        """Build the parts of a form that run only conditionally (the branches
+        of an if, the rest of a cond, and or or), each into its own Acc. A
+        genlet binding with no explicit locus that is used in exactly one of
+        them, and not already outside them, lands inside that part: hoisting
+        it would compute it before the test that guards it. Returns the
+        parts' ASTs; a part whose AST changed had bindings placed around it."""
+        parts = []
+        for b in builders:
+            a = Acc()
+            parts.append((a, b(a)))
+        uses = {}
+        for a, _ in parts:
+            for r in a.vb:
+                uses[id(r)] = uses.get(id(r), 0) + 1
+
+        def local(r, placed):
+            if r.fv & placed:
+                return True
+            return r.locus is None and uses[id(r)] == 1 and id(r) not in acc.seen
+
+        out = []
+        for a, ast in parts:
+            out.append(a.settle(ast, local) if a.vb else ast)
+            acc.fv |= a.fv
+            acc.add_vb(a.vb)
+        return out
+
+    def build_cond(self, clauses, env, n, acc):
+        """The clauses of a cond at stage 1, with branch-local bindings placed:
+        each clause's body is guarded by its test, and the clauses after it by
+        the test failing. Bindings local to those later clauses go around a
+        nested cond in an else clause."""
+        test, body = clauses[0]
+        if test is ELSE:
+            return [[ELSE, self.build(body, env, n, acc)]]
+        t = self.build(test, env, n, acc)
+        rest = clauses[1:]
+        if not rest:
+            (b,) = self.guarded(acc, [lambda a: self.build(body, env, n, a)])
+            return [[t, b]]
+        if len(rest) == 1 and rest[0][0] is ELSE:
+            b, r = self.guarded(
+                acc,
+                [lambda a, x=x: self.build(x, env, n, a) for x in (body, rest[0][1])],
+            )
+            return [[t, b], [ELSE, r]]
+        rest_ast = [None]
+
+        def build_rest(a):
+            rest_ast[0] = [COND] + self.build_cond(rest, env, n, a)
+            return rest_ast[0]
+
+        b, r = self.guarded(acc, [lambda a: self.build(body, env, n, a), build_rest])
+        return [[t, b]] + (r[1:] if r is rest_ast[0] else [[ELSE, r]])
+
+    def build_andor(self, h, args, env, n, acc):
+        """(and a b ...) / (or a b ...) at stage 1: everything after a runs only
+        depending on a's value, so it is guarded like an if branch."""
+        first = self.build(args[0], env, n, acc)
+        if len(args) == 1:
+            return [h, first]
+        if len(args) == 2:
+            (r,) = self.guarded(acc, [lambda a: self.build(args[1], env, n, a)])
+            return [h, first, r]
+        rest_ast = [None]
+
+        def build_rest(a):
+            rest_ast[0] = self.build_andor(h, args[1:], env, n, a)
+            return rest_ast[0]
+
+        (r,) = self.guarded(acc, [build_rest])
+        return [h, first] + (r[1:] if r is rest_ast[0] else [r])
 
     def build(self, e, env, n, acc):
         self.steps += 1
@@ -780,6 +859,15 @@ class Interp:
                 acc.add_code(c)
                 return c.ast
             return [ESC, self.build(e[1], env, n - 1, acc)]
+        if n == 1 and h is IF:
+            t = self.build(e[1], env, n, acc)
+            return [IF, t] + self.guarded(
+                acc, [lambda a, x=x: self.build(x, env, n, a) for x in e[2:]]
+            )
+        if n == 1 and h is COND and len(e) > 1:
+            return [COND] + self.build_cond(e[1:], env, n, acc)
+        if n == 1 and h in (AND, OR) and len(e) > 1:
+            return self.build_andor(h, e[1:], env, n, acc)
         if h is COND:
             return [COND] + [
                 [
@@ -1041,6 +1129,79 @@ def install_prims(I):
     @p("lift")
     def _lift(v):
         return Code(lift_value(v))
+
+    # ---- computed binders: a parameter list whose length (and name hints)
+    # are stage-0 data, and a call with a computed number of arguments.
+    @p("gen-fn")
+    def _gen_fn(spec, f):
+        """(gen-fn n f) or (gen-fn '(a b ...) f) -> code for (fn (q1 ... qn) body)
+        where body = (f (list `q1 ... `qn)). The qi are fresh, as for any
+        binder: names given as data are only hints for the printed code."""
+        if isinstance(spec, int) and not isinstance(spec, bool):
+            names = [S("x")] * spec
+        else:
+            names = [S(x) if isinstance(x, str) else x for x in to_list(spec)]
+            if not all(isinstance(x, Sym) for x in names):
+                raise LangError("gen-fn: expected a count or a list of names")
+        src = "gen-fn " + clip(show(spec), 40)
+        qs = [I.fresh(x, src) for x in names]
+        sc = I.scope()
+        sc.local.extend(qs)
+        try:
+            c = I.apply(f, [from_list([Code(q, {q}) for q in qs])])
+            if not isinstance(c, Code):
+                raise LangError("gen-fn: body must return code, got " + show(c))
+            I.check_scope(c, src)
+        finally:
+            del sc.local[len(sc.local) - len(qs) :]
+        I.maybe_unmute(sc.depth())
+        acc = Acc()
+        acc.add_code(c)
+        bound = set(qs)
+        ast = acc.settle(c.ast, lambda b, placed: bool(b.fv & (bound | placed)))
+        acc.fv -= bound
+        return acc.code([FN, qs, ast])
+
+    @p("gen-app")
+    def _gen_app(f, args):
+        """(gen-app `f (list `a `b ...)) -> code for (f a b ...)"""
+        cs = [f] + to_list(args)
+        acc = Acc()
+        for c in cs:
+            if not isinstance(c, Code):
+                raise LangError("gen-app expects code, got " + show(c))
+            acc.add_code(c)
+        return acc.code([c.ast for c in cs])
+
+    # ---- the one thing code may reveal: that it is a constant, and which.
+    # A constant mentions no variables, so hygiene and scoping are untouched.
+    # What is lost: `3 and `(+ 1 2) can now be told apart.
+    def const_of(c):
+        a = c.ast
+        if a is None or isinstance(a, (bool, int, float, str)):
+            return True, a
+        if isinstance(a, list) and len(a) == 2 and a[0] is QUOTE:
+            return True, datum(a[1])
+        if isinstance(a, Const):
+            return True, a.v
+        return False, None
+
+    @p("code-const?")
+    def _code_constp(c):
+        """(code-const? c) -> is c a literal or lifted constant?"""
+        if not isinstance(c, Code):
+            raise LangError("code-const? expects code, got " + show(c))
+        return const_of(c)[0]
+
+    @p("code-value")
+    def _code_value(c):
+        """(code-value c) -> the value of constant code c"""
+        if not isinstance(c, Code):
+            raise LangError("code-value expects code, got " + show(c))
+        ok, v = const_of(c)
+        if not ok:
+            raise LangError("code-value: not a constant: " + clip(show(c), 60))
+        return v
 
     @p(
         "code?"

@@ -1,0 +1,122 @@
+; 14 — Two small holes in opacity, and what they buy.
+;
+;   (gen-fn n f)           code for (fn (q1 ... qn) body), body = (f (list `q1 ... `qn)).
+;   (gen-fn '(a b ...) f)  the same, with name hints taken from data.
+;   (gen-app `f cs)        code for (f c1 ... cn), for a list cs of code values.
+;   (code-const? c)        is c a literal or a lifted constant?
+;   (code-value c)         ...and if so, which value?
+;
+; gen-fn is an ordinary binder: its variables are fresh, in scope only while f
+; runs, checked like any other (12), and genlet bindings that need them land
+; just inside it (13). Constants mention no variables, so letting code reveal
+; them leaves hygiene and scoping alone. The price is extensionality: `3 and
+; `(+ 1 2) can now be told apart.
+
+(print "=== 02 again: an n-ary, mutually recursive compiler")
+
+;; Object language as in 02, now with mutual recursion and 2-argument functions.
+(def prog
+  '((main (n)     (+ (call fact n 1) (call even n)))
+    (fact (n acc) (if (= n 0) acc (call fact (- n 1) (* n acc))))
+    (even (n)     (if (= n 0) 1 (call odd (- n 1))))
+    (odd  (n)     (if (= n 0) 0 (call even (- n 1))))))
+
+(def (sprim op a b)
+  (cond ((eq? op '+) `(+ ~a ~b)) ((eq? op '-) `(- ~a ~b)) ((eq? op '*) `(* ~a ~b))
+        ((eq? op '<) `(< ~a ~b)) ((eq? op '=) `(= ~a ~b)) (else (error "bad op" op))))
+(def (bind ps vs env)
+  (if (null? ps) env (cons (cons (car ps) (car vs)) (bind (cdr ps) (cdr vs) env))))
+
+;; fns: object function name -> code for the generated function.
+(def (comp e env fns)
+  (cond ((num? e) (lift e))
+        ((sym? e) (lookup e env))
+        ((eq? (car e) 'if)
+         `(if ~(comp (cadr e) env fns) ~(comp (caddr e) env fns) ~(comp (cadddr e) env fns)))
+        ((eq? (car e) 'call)
+         (gen-app (fns (cadr e)) (map (fn (a) (comp a env fns)) (cddr e))))
+        (else (sprim (car e) (comp (cadr e) env fns) (comp (caddr e) env fns)))))
+
+;; One letrec for the whole program (genletrec, 13), one real n-ary function
+;; per object function (gen-fn). The parameter names come from the program.
+(def (comp-prog prog)
+  (with-locus-rec (fn (l)
+    (let g (mkgenlet l)
+      (letrec fns (fn (name)
+          (g (fn (name)
+               (let f (lookup name prog)
+                 (gen-fn (car f) (fn (xs) (comp (cadr f) (bind (car f) xs nil) fns)))))
+             name))
+        (fns 'main))))))
+
+(def compiled-code (comp-prog prog))
+(print compiled-code)
+(print "main 10 =" ((run compiled-code) 10) "  main 7 =" ((run compiled-code) 7))
+;; 02 needed slam/sapp (curried functions, one application per argument) and
+;; could not compile mutual recursion at all.
+
+(print "")
+(print "=== 10 again: a constructor whose parameters are the schema's fields")
+
+(def person '(record (name str) (age int)))
+(def (gen-valid s v)
+  (cond ((eq? s 'int) `(num? ~v))
+        ((eq? s 'str) `(str? ~v))
+        ((eq? (car s) 'record) (gen-fields (cdr s) v))))
+(def (gen-fields fs v)
+  (if (null? fs) `(null? ~v)
+      `(and (pair? ~v) ~(gen-valid (cadr (car fs)) `(car ~v)) ~(gen-fields (cdr fs) `(cdr ~v)))))
+
+(def (gen-make s)
+  (gen-fn (map car (cdr s))
+    (fn (xs) `(let r ~(gen-app `list xs) (if ~(gen-valid s `r) r (error "bad record" r))))))
+(def make-person-code (gen-make person))
+(print make-person-code)
+(def make-person (run make-person-code))
+(print "ok:" (make-person "ann" 41) "  bad:" (cdr (try (fn () (make-person 41 "ann")))))
+
+(print "")
+(print "=== 04 again: partially static values without the tagging")
+
+;; 04 wrapped every value as (S . n) or (D . code) and converted with reify.
+;; Now a value is just code, and the smart constructors ask whether it is a
+;; constant. `lift` plays the role of sta, and there is nothing to reify.
+(def (k? c n) (and (code-const? c) (= (code-value c) n)))
+(def (both-const? a b) (and (code-const? a) (code-const? b)))
+
+(def (c+ a b)
+  (cond ((both-const? a b) (lift (+ (code-value a) (code-value b))))
+        ((k? a 0) b) ((k? b 0) a)
+        (else `(+ ~a ~b))))
+(def (c* a b)
+  (cond ((both-const? a b) (lift (* (code-value a) (code-value b))))
+        ((or (k? a 0) (k? b 0)) `0)
+        ((k? a 1) b) ((k? b 1) a)
+        (else `(* ~a ~b))))
+
+(def (dot num+ num* zero u v)     ; unchanged from 04
+  (if (null? u) zero (num+ (num* (car u) (car v)) (dot num+ num* zero (cdr u) (cdr v)))))
+(def (elems v n) (map (fn (i) `(nth ~v ~(lift i))) (range 0 n)))
+(def code `(fn (v) ~(dot c+ c* `0 (map lift '(1 0 0 2)) (elems `v 4))))
+(print "dot:" code)
+(print "=>" ((run code) '(5 6 7 8)))
+;; Same output as 04's partially static version.
+
+(print "")
+(print "=== 08b/13 again: autodiff with sharing and no tagging")
+
+(def (g+ a b) (let c (c+ a b) (if (code-const? c) c (genlet c))))
+(def (g* a b) (let c (c* a b) (if (code-const? c) c (genlet c))))
+(def (d+ a b) (cons (g+ (car a) (car b)) (g+ (cdr a) (cdr b))))
+(def (d* a b) (cons (g* (car a) (car b))
+                    (g+ (g* (car a) (cdr b)) (g* (cdr a) (car b)))))
+(def (dconst n) (cons (lift n) `0))
+(def (f add mul k x)              ; unchanged from 08
+  (add (mul (k 3) (mul x (mul x x))) (add (mul (k 2) x) (k 7))))
+
+(def df-code `(fn (x) ~(cdr (f d+ d* dconst (cons `x `1)))))
+(print "generated f':" df-code)
+(print "f'(2) =" ((run df-code) 2))
+;; Same code as 13. The library lost sta, dyn, static? and reify; what is left
+;; is the algebra itself. Binding times are still the programmer's job: the
+;; constructors still have a static case and a dynamic case.

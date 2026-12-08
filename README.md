@@ -1,6 +1,6 @@
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~1300-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~1500-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -26,8 +26,18 @@ A second way to do let-insertion needs no control effects at all (13):
 **`genlet` / `genletrec`**, after Kiselyov and Yallop. A code value can carry
 _virtual bindings_, which float up as code is combined. Each lands at the
 narrowest of an explicit `with-locus` and the binder of a variable it mentions,
-so it can never escape its scope. `genletrec` generates a group of mutually
+so it can never escape its scope. A binding with no locus also stays inside a
+conditional branch if that is the only place it is used, so it is never computed
+before the test that guards it. `genletrec` generates a group of mutually
 recursive functions whose size is only known at generation time.
+
+Two small holes in opacity are measured in 14:
+
+- **`(gen-fn n f)` / `(gen-app f cs)`** build a function with a computed
+  number of parameters, and a call with a computed number of arguments.
+- **`(code-const? c)` / `(code-value c)`** let a generator ask whether code is
+  a constant, and which one. A constant mentions no variables, so hygiene and
+  scoping are unaffected.
 
 Every file also goes through a **static level checker** before it runs (11). The
 language stays dynamically typed: the checker is _gradual_. It infers simple
@@ -38,13 +48,13 @@ unknown, and reports only what is definitely wrong. Two ways around it:
 - `--unchecked` turns the checker off for the whole run.
 
 Generation is also guarded by a **dynamic scope-extrusion check** (12). A
-generated variable is in scope only while the body of its binder is being
-built. Every code value carries its free generated variables. Whenever code is
-spliced, bracketed, run or printed, every one of those variables must be in
-scope at that moment, or the generator stops with an error naming the variable
-and its binder. The default is the _Cause-for-Concern_ variant, which tolerates
-code that is out of scope only while a captured continuation could still bring
-it back. `(scope-check 'eager)` switches to BER MetaOCaml's stricter check, and
+generated variable is in scope only while the body of its binder is being built.
+Every code value carries its free generated variables. Whenever code is spliced,
+bracketed, run or printed, every one of those variables must be in scope at that
+moment, or the generator stops with an error naming the variable and its binder.
+The default is the _Cause-for-Concern_ variant, which tolerates code that is out
+of scope only while a captured continuation could still bring it back.
+`(scope-check 'eager)` switches to BER MetaOCaml's stricter check, and
 `(scope-check 'off)` turns checking off.
 
 ```bash
@@ -74,6 +84,7 @@ python3 msp.py --unchecked some-file.msp     # skip the level checker
 | 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter, and 05b's misplaced `reset` |
 | 12  | dynamic scope-extrusion checks             | yes            | eager vs Cause-for-Concern on the POPL 2026 listings: matches the paper's Table 4. C4C accepts Listing 10, eager doesn't  |
 | 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b without `shift`: no `reset` to misplace, no dead bindings. Ackermann and n mutually recursive functions       |
+| 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                |
 
 ### What plain MSP can do
 
@@ -109,6 +120,17 @@ decision is also what gives hygiene and well-scoped output.
    constant folding of an argument. **Workaround:** keep static information next
    to the code (partially static values, 04 and 08). This works well, but every
    operation has to be written twice, once for each binding time.
+
+   **Revealing constants (14) removes the bookkeeping, not the idea.**
+   `code-const?` and `code-value` answer one question about code: is it a
+   literal or a lifted constant, and which. Then a value can just be code: the
+   `(S . n)` / `(D . code)` tags, `sta`, `dyn`, `static?` and `reify` all go,
+   and 04's dot product and 08b's derivative generate the same code as before.
+   Constants mention no variables, so hygiene and scope checks are untouched.
+   What is lost is extensionality: `` `3 `` and `` `(+ 1 2) `` are now
+   distinguishable. Each operation still needs a static and a dynamic case,
+   and nothing else about code can be seen.
+
 2. **The shape of a binder is fixed by the bracket's syntax.** `` `(fn (x) …) ``
    always has exactly one parameter. You can't bind a computed number of
    variables, or a variable whose name is data. n-ary functions become curried
@@ -118,8 +140,14 @@ decision is also what gives hygiene and well-scoped output.
    bracket, builds the `letrec`, so its size can be computed. Ackermann
    specialised to `m` and "m is a multiple of n" each become `n` real mutually
    recursive functions. Memoising on a key makes recursive requests reuse a
-   function instead of generating forever. Computed parameter lists are still
-   out of reach.
+   function instead of generating forever. **`gen-fn` and `gen-app` lift the
+   first half** (14): `(gen-fn n f)` binds `n` fresh variables and passes their
+   code to `f` as a list, and `(gen-app f cs)` builds a call with a computed
+   number of arguments. With both, 02's compiler emits one `letrec` of real
+   n-ary, mutually recursive functions, with no currying and no dispatcher.
+   Parameter names can come from data (10's schema fields), but only as hints:
+   the variables are still fresh. `gen-fn` is an ordinary binder for the scope
+   check and for `genlet`.
 3. **Brackets are lexically scoped.** A bracket can mention only variables that
    lexically enclose it. In 07 a helper outside the `(fn (x) …)` wrote `` `x ``,
    which silently became a reference to a _global_ `x`. Generators have to pass
@@ -141,9 +169,9 @@ decision is also what gives hygiene and well-scoped output.
      code guaranteed well-scoped output; `shift` breaks that guarantee. Placing
      the `reset` is now a correctness decision. The dynamic scope check (12)
      restores the guarantee for _finished_ code: the generator stops when the
-     misplaced `reset` returns its ill-scoped result, and names the `shift`
-     that carried `x` out of its binder. Without the check, that code would
-     only fail when run.
+     misplaced `reset` returns its ill-scoped result, and names the `shift` that
+     carried `x` out of its binder. Without the check, that code would only fail
+     when run.
    - **The same mechanism is also an optimization.** If the expression _doesn't_
      use the parameter, hoisting it past the `fn` is loop-invariant code motion,
      for free (05b, last example).
@@ -158,25 +186,32 @@ decision is also what gives hygiene and well-scoped output.
      with `shift`, and 08b's user function `f` is unchanged. There is no
      `reset`.
    - **No scope extrusion.** A binding lands just inside the binder of any
-     variable it mentions, even if its locus is further out. This is
-     MetaOCaml's rule, and it makes 05b's misplaced `reset` impossible.
-     Expressions that need no binder still float out (code motion).
+     variable it mentions, even if its locus is further out. This is MetaOCaml's
+     rule, and it makes 05b's misplaced `reset` impossible. Expressions that
+     need no binder still float out (code motion).
    - **No dead bindings.** A binding only reaches the output if code that uses
-     it does. 08b's derivative goes from 11 `let`s to 6, and `sfib` loses its
+     it does. 08b's derivative goes from 11 `let`s to 5, and `sfib` loses its
      unused last sum. This needed no code inspection, only usage tracked on the
      code values.
-   - **One hazard: control flow is invisible.** "As far out as possible" can
-     hoist `(car xs)` above the `(null? xs)` test that guards it, and the
-     generated code then fails on `nil`. A `with-locus` inside the branch keeps
-     the binding there. `shift/reset` has the same problem with a `reset`
-     outside an `if`.
+   - **No hoisting past a test.** "As far out as possible" would put
+     `(car xs)` above the `(null? xs)` test that guards it, and the generated
+     code would fail on `nil`. So an `if` (and each arm of `cond`, `and`, `or`)
+     keeps a binding that only it uses, unless the binding names an explicit
+     locus further out. A binding used in the test or in both branches runs on
+     every path anyway, so it still floats. Bindings are data on the branch's
+     code, so this needs one extra placement rule, not control-flow analysis.
+     One leftover: a binding used in a branch and again _after_ the `if` is
+     computed twice, because the branch has already placed it by the time the
+     later use is built. `shift/reset` has the same hoisting problem with a
+     `reset` outside an `if`, and nothing fixes it there.
 
 5. **Untyped staging has sharp edges.** Using a later-stage variable too early
-   (09a), running open code (09b) and confusing levels (<code>``~~c</code> in 09h) are
-   all caught only at run time, or show up as wrong behavior. MetaOCaml-style
-   typing rules these out statically. Once you add mutable state, _scope
-   extrusion_ (code escaping its binder through a reference) becomes possible,
-   and preventing it in a typed system is still an open research problem.
+   (09a), running open code (09b) and confusing levels (<code>``~~c</code> in
+   09h) are all caught only at run time, or show up as wrong behavior.
+   MetaOCaml-style typing rules these out statically. Once you add mutable
+   state, _scope extrusion_ (code escaping its binder through a reference)
+   becomes possible, and preventing it in a typed system is still an open
+   research problem.
 
    **The gradual level checker (11) gets most of the way there with little
    machinery.** It tracks each variable's binding level. Code types carry the
@@ -217,15 +252,15 @@ decision is also what gives hygiene and well-scoped output.
      generator source.
    - **Eager vs Cause-for-Concern.** BER's check is _eager_: code that leaves
      its binder's scope is an error at once, even if a continuation would have
-     put it back. In the paper's Listing 10 the handler builds `(+ x 0)`
-     outside `x`'s binder and hands it straight to `k`. The result is well
-     scoped, but the eager check has already fired. Cause-for-Concern fixes
-     this: `shift` _mutes_ the binders inside the continuation it captures.
-     They are unmuted once control is back at the `reset`, where no captured
-     continuation can restore them, and the `reset`'s result is checked then.
-     On the paper's Listings 7–11 our two modes reproduce its expressiveness
-     table exactly. Eager rejects 10 and 11; C4C rejects only 11, which builds
-     open code and then throws it away.
+     put it back. In the paper's Listing 10 the handler builds `(+ x 0)` outside
+     `x`'s binder and hands it straight to `k`. The result is well scoped, but
+     the eager check has already fired. Cause-for-Concern fixes this: `shift`
+     _mutes_ the binders inside the continuation it captures. They are unmuted
+     once control is back at the `reset`, where no captured continuation can
+     restore them, and the `reset`'s result is checked then. On the paper's
+     Listings 7–11 our two modes reproduce its expressiveness table exactly.
+     Eager rejects 10 and 11; C4C rejects only 11, which builds open code and
+     then throws it away.
    - **The cost of C4C is a later error.** Eager stops at the `~c` inside `let!`
      that splices `(+ x 1)` outside its binder. C4C can only report when the
      `reset` returns, because until then `k` might still have put `x` back. It
@@ -256,8 +291,11 @@ duplicated work used to cost CPS as well. Delimited control removes that cost,
 but brings back the scoping hazards that opaque code otherwise rules out. A
 cheap dynamic check catches those while the code is being generated (12). Better
 still, letting code values carry their pending bindings (13) does let-insertion
-with no effects at all, can't extrude, drops dead bindings, and generates
-mutually recursive groups of computed size.
+with no effects at all, can't extrude, doesn't speculate past a test, drops dead
+bindings, and generates mutually recursive groups of computed size. Two narrow
+holes in opacity (14), computed binders and visible constants, remove the
+curried-function and tagging workarounds without giving up hygiene or scope
+safety.
 
 ## Possible next steps
 
@@ -266,7 +304,8 @@ mutually recursive groups of computed size.
   parameter" gap. Refined environment classifiers would reject the misplaced
   `reset` statically, but reject almost every other use of let-insertion too.
 - Add mutable refs and show scope extrusion.
-- Add a single code-inspection primitive (e.g. `code-const?`) and see which
-  limits it removes and which guarantees it breaks.
+- Go one step past constants: reveal whether code is a variable, and test two
+  variables for equality. That would allow algebraic simplification such as
+  `x - x = 0`, at the cost of exposing sharing.
 - Compile `run` to Python closures or bytecode, so speedups are real wall-clock
   numbers rather than step counts.

@@ -13,7 +13,9 @@
 ;
 ; A virtual binding lands at the NARROWEST of: its locus (the top of the final
 ; code if it has none) and the binder of any variable it mentions. So it can
-; never be hoisted past a variable it needs: no scope extrusion, ever.
+; never be hoisted past a variable it needs: no scope extrusion, ever. One
+; more rule: with no explicit locus, it is not hoisted out of a conditional
+; branch that is the only place it is used.
 ; No shift/reset, no CPS, no threads: just a little data on each code value.
 
 (def (expensive n) (* n n))
@@ -43,15 +45,21 @@
 ;; code motion, for free (as in 05b).
 (print "invariant:" `(fn (x) (+ x ~(square `(expensive 10)))))
 
-;; ...but "all the way out" ignores control flow. Here (car xs) is hoisted
-;; above the test that guards it:
+;; ...but not past a test. Floating "all the way out" would put (car xs)
+;; above the (null? xs) that guards it, and the code would fail on nil. So a
+;; binding with no locus that is used in only one branch of an if (or one arm
+;; of a cond, and, or) stays in that branch:
 (def guarded `(fn (xs) (if (null? xs) 0 ~(genlet `(car xs)))))
-(print "hoisted past an if:" guarded)
-(print "  on nil =>" (cdr (try (fn () ((run guarded) nil)))))
-;; A with-locus inside the branch keeps it there:
-(def guarded2 `(fn (xs) (if (null? xs) 0 ~(with-locus (fn (l) (genlet `(car xs) l))))))
-(print "locus in the branch:" guarded2)
-(print "  on nil =>" ((run guarded2) nil) "  on (5) =>" ((run guarded2) '(5)))
+(print "stays in its branch:" guarded)
+(print "  on nil =>" ((run guarded) nil) "  on (5) =>" ((run guarded) '(5)))
+;; Used in the test, or in both branches, it runs on every path anyway, so it
+;; still floats:
+(print "in both branches:"
+  `(fn (xs) ~(let t (genlet `(expensive 10)) `(if (null? xs) ~t (+ ~t 1)))))
+;; An explicit locus is a request to hoist, and is obeyed (speculation on
+;; demand):
+(print "explicit locus:"
+  (with-locus (fn (l) `(fn (xs) (if (null? xs) 0 ~(genlet `(expensive 10) l))))))
 
 (print "")
 (print "=== 08b again: autodiff with sharing, no reset")
