@@ -1,3 +1,5 @@
+<!-- markdownlint-disable-file MD033 -->
+
 # How far does "just multi-stage programming" go?
 
 `msp.py` is a ~1900-line interpreter for a small untyped Lisp-like language. Its
@@ -36,10 +38,10 @@ recursive functions whose size is only known at generation time.
 
 Two small holes in opacity are measured in 14:
 
-- **`(gen-fn n f)` / `(gen-app f cs)`** build a function with a computed
-  number of parameters, and a call with a computed number of arguments.
-- **`(code-const? c)` / `(code-value c)`** let a generator ask whether code is
-  a constant, and which one. A constant mentions no variables, so hygiene and
+- **`(gen-fn n f)` / `(gen-app f cs)`** build a function with a computed number
+  of parameters, and a call with a computed number of arguments.
+- **`(code-const? c)` / `(code-value c)`** let a generator ask whether code is a
+  constant, and which one. A constant mentions no variables, so hygiene and
   scoping are unaffected.
 
 Every file also goes through a **static level checker** before it runs (11). The
@@ -68,14 +70,14 @@ python3 msp.py --compile some-file.msp       # compile to Python; benchmarks rep
 ```
 
 "Steps" are evaluator steps counted by the host, a rough cost measure. With
-**`--compile`**, `run` instead turns generated code into Python source and
-execs it. So do top-level definitions and closed lambdas that contain no
-brackets, so the unstaged program and the generated one are both Python, and
-the comparison measures staging rather than "compiled vs interpreted".
-Generators and anything else the compiler doesn't handle (`shift/reset`, nested
-`run`) stay interpreted, and compiled and interpreted functions call each other
-freely. `bench` then reports wall-clock time per call instead of steps. Every
-experiment prints the same results in both modes.
+**`--compile`**, `run` instead turns generated code into Python source and execs
+it. So do top-level definitions and closed lambdas that contain no brackets, so
+the unstaged program and the generated one are both Python, and the comparison
+measures staging rather than "compiled vs interpreted". Generators and anything
+else the compiler doesn't handle (`shift/reset`, nested `run`) stay interpreted,
+and compiled and interpreted functions call each other freely. `bench` then
+reports wall-clock time per call instead of steps. Every experiment prints the
+same results in both modes.
 
 ## Results
 
@@ -109,32 +111,31 @@ experiment prints the same results in both modes.
   compiler (the first Futamura projection). In 02 the compiled program costs
   within 0.05% of the hand-written program. For building DSLs this is the most
   important result.
-- **A real library: stream fusion** (17). `map`, `filter`, `take`,
-  `take-while`, `flat-map` and `zip-with` over ranges, lists and infinite
-  streams compile to tail-recursive functions with no intermediate lists,
-  closures or tuples. That includes `zip` of two nested streams, the case
-  strymonas was built to solve. Without loops or mutation, a stream's state is
-  static data with code at the leaves. The consumer makes one function per
-  state _shape_ with `genletrec`, with as many parameters as the state has code
-  leaves (`gen-fn`), so the modes of `flat-map` and `zip` choose a function
-  instead of being tested at run time. `genlet` binds each element once and
-  drops unused ones, so `count` of `(map expensive xs)` never calls
-  `expensive`. Everything from 13 and 14 was needed, and nothing else was.
-  The one thing it exposed is outside staging: fused code is a state machine
-  of tail calls, and the Python back end has no tail calls, so under
-  `--compile` the nested pipeline runs 3.4× slower than hand-written nested
-  loops. A hand-written state machine is just as slow.
-- **Real speedups, not just fewer steps** (15). With `--compile`, staging
-  speeds up 01 3.8×, 02 227× and 06 3×, against 5.3×, 35× and 2.9× by step
-  count. Steps weigh every evaluation the same. Compiled, the overhead staging
-  removes (environment lookups, dispatch on syntax, calls through the global
-  table) is expensive, and the arithmetic it leaves behind is nearly free, so
-  02 gains far more. In 02 the generated program even beats the hand-written
-  one, 35 µs against 47 µs: generated code is closed, so its recursive calls go
-  to local names, while a top-level definition is looked up in the global table
-  on every call. The cost runs the other way too. `run` now calls Python's
-  compiler (about 40 µs for `power13`), and each call saves only 0.3 µs, so
-  generated `power13` pays for itself after about 400 calls instead of 4.
+- **A real library: stream fusion** (17). `map`, `filter`, `take`, `take-while`,
+  `flat-map` and `zip-with` over ranges, lists and infinite streams compile to
+  tail-recursive functions with no intermediate lists, closures or tuples. That
+  includes `zip` of two nested streams, the case strymonas was built to solve.
+  Without loops or mutation, a stream's state is static data with code at the
+  leaves. The consumer makes one function per state _shape_ with `genletrec`,
+  with as many parameters as the state has code leaves (`gen-fn`), so the modes
+  of `flat-map` and `zip` choose a function instead of being tested at run time.
+  `genlet` binds each element once and drops unused ones, so `count` of
+  `(map expensive xs)` never calls `expensive`. Everything from 13 and 14 was
+  needed, and nothing else was. The one thing it exposed is outside staging:
+  fused code is a state machine of tail calls, and the Python back end has no
+  tail calls, so under `--compile` the nested pipeline runs 3.4× slower than
+  hand-written nested loops. A hand-written state machine is just as slow.
+- **Real speedups, not just fewer steps** (15). With `--compile`, staging speeds
+  up 01 3.8×, 02 227× and 06 3×, against 5.3×, 35× and 2.9× by step count. Steps
+  weigh every evaluation the same. Compiled, the overhead staging removes
+  (environment lookups, dispatch on syntax, calls through the global table) is
+  expensive, and the arithmetic it leaves behind is nearly free, so 02 gains far
+  more. In 02 the generated program even beats the hand-written one, 35 µs
+  against 47 µs: generated code is closed, so its recursive calls go to local
+  names, while a top-level definition is looked up in the global table on every
+  call. The cost runs the other way too. `run` now calls Python's compiler
+  (about 40 µs for `power13`), and each call saves only 0.3 µs, so generated
+  `power13` pays for itself after about 400 calls instead of 4.
 - **Removing abstraction overhead.** Code written once against an interface (a
   dictionary such as `+ * 0`) can be instantiated with staged operations, and
   the dictionary disappears from the generated code (04, 08). This is how
@@ -169,8 +170,8 @@ decision is also what gives hygiene and well-scoped output.
    and 04's dot product and 08b's derivative generate the same code as before.
    Constants mention no variables, so hygiene and scope checks are untouched.
    What is lost is extensionality: `` `3 `` and `` `(+ 1 2) `` are now
-   distinguishable. Each operation still needs a static and a dynamic case,
-   and nothing else about code can be seen.
+   distinguishable. Each operation still needs a static and a dynamic case, and
+   nothing else about code can be seen.
 
 2. **The shape of a binder is fixed by the bracket's syntax.** `` `(fn (x) …) ``
    always has exactly one parameter. You can't bind a computed number of
@@ -235,22 +236,23 @@ decision is also what gives hygiene and well-scoped output.
      unused last sum. This needed no code inspection, only usage tracked on the
      code values.
    - **Shared bindings.** Two `genlet`s of identical code (for the same locus,
-     in one top-level form) share one binding: ``(+ ~(genlet `(car xs)) ~(genlet `(car xs)))``
-     binds `(car xs)` once. Generated variables are fresh, so identical code
-     means identical binders and the same value. That is common-subexpression
-     elimination done by the system, while users still can't compare code. Like
-     the rest of `genlet`, it assumes the expression is pure.
-   - **No hoisting past a test.** "As far out as possible" would put
-     `(car xs)` above the `(null? xs)` test that guards it, and the generated
-     code would fail on `nil`. So an `if` (and each arm of `cond`, `and`, `or`)
-     keeps a binding that only it uses, unless the binding names an explicit
-     locus further out. A binding used in the test or in both branches runs on
-     every path anyway, so it still floats. Bindings are data on the branch's
-     code, so this needs one extra placement rule, not control-flow analysis.
-     One leftover: a binding used in a branch and again _after_ the `if` is
-     computed twice, because the branch has already placed it by the time the
-     later use is built. `shift/reset` has the same hoisting problem with a
-     `reset` outside an `if`, and nothing fixes it there.
+     in one top-level form) share one binding:
+     ``(+ ~(genlet `(car xs)) ~(genlet `(car xs)))`` binds `(car xs)` once.
+     Generated variables are fresh, so identical code means identical binders
+     and the same value. That is common-subexpression elimination done by the
+     system, while users still can't compare code. Like the rest of `genlet`, it
+     assumes the expression is pure.
+   - **No hoisting past a test.** "As far out as possible" would put `(car xs)`
+     above the `(null? xs)` test that guards it, and the generated code would
+     fail on `nil`. So an `if` (and each arm of `cond`, `and`, `or`) keeps a
+     binding that only it uses, unless the binding names an explicit locus
+     further out. A binding used in the test or in both branches runs on every
+     path anyway, so it still floats. Bindings are data on the branch's code, so
+     this needs one extra placement rule, not control-flow analysis. One
+     leftover: a binding used in a branch and again _after_ the `if` is computed
+     twice, because the branch has already placed it by the time the later use
+     is built. `shift/reset` has the same hoisting problem with a `reset`
+     outside an `if`, and nothing fixes it there.
 
 5. **Untyped staging has sharp edges.** Using a later-stage variable too early
    (09a), running open code (09b) and confusing levels (<code>``~~c</code> in
@@ -318,7 +320,7 @@ decision is also what gives hygiene and well-scoped output.
      with the same name twice, which none of the dynamic checks catch (the
      paper's §4.5). That happens when the continuation is copied after its
      binder's fresh name was chosen. Replay re-runs the binder too, so each copy
-     gets its own name: `(reset `(fn (x) ~(shift k (k (k `1)))))` gives
+     gets its own name: ``(reset `(fn (x) ~(shift k (k (k `1)))))`` gives
      `(fn (x_45) (fn (x_44) 1))` (16).
 
 6. **Binding times are the programmer's job.** Nothing works out what is static.
@@ -359,10 +361,10 @@ that on a one-shot substrate (16), at a cost that grows with nesting depth.
 - Go one step past constants: reveal whether code is a variable, and test two
   variables for equality. That would allow algebraic simplification such as
   `x - x = 0`, at the cost of exposing sharing.
-- Compile tail calls within a `letrec` group into a loop in the Python back
-  end, so fused stream code (17) stops paying a stack frame per element.
-- Real multi-shot continuations (copying the stack, or a CPS interpreter
-  for generators) instead of replay, to remove its depth-dependent cost.
-- Compile generators too, so the cost of generation can be measured on the
-  same footing. That needs brackets in the Python back end: code values built
-  by compiled code.
+- Compile tail calls within a `letrec` group into a loop in the Python back end,
+  so fused stream code (17) stops paying a stack frame per element.
+- Real multi-shot continuations (copying the stack, or a CPS interpreter for
+  generators) instead of replay, to remove its depth-dependent cost.
+- Compile generators too, so the cost of generation can be measured on the same
+  footing. That needs brackets in the Python back end: code values built by
+  compiled code.

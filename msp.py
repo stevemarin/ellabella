@@ -1673,7 +1673,7 @@ PRIM_RET |= {
 }
 NUMERIC_ARGS = {S(x) for x in _ARITH | _CMP}
 
-E0 = frozenset()
+E0 = frozenset()  # type: ignore
 
 
 class Checker:
