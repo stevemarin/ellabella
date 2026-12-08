@@ -1,66 +1,100 @@
-; 12 — The dynamic scope-extrusion check (BER MetaOCaml-style, eager).
+; 12 — Dynamic scope-extrusion checks: eager (BER MetaOCaml) vs Cause-for-Concern.
 ;
 ; Every generated variable is "in scope" only while the body of its binder is
 ; being built. Every code value carries the set of generated variables free in
 ; it. Whenever code is used (spliced with ~, built by a bracket, run, printed),
-; each of its free variables must be in scope at that moment. Otherwise the
-; generator stops with an error that names the variable and its binder.
+; each of its free variables must be in scope at that moment, or the generator
+; stops with an error naming the variable and its binder. With shift/reset,
+; "in scope" means on the CURRENT stack: a shift handler runs at its reset,
+; outside the binders inside the continuation it captured.
 ;
-; With shift/reset, "in scope" is about the CURRENT stack: a shift handler runs
-; at its reset, outside the binders inside the captured continuation.
+;   eager  checks exactly that (Kiselyov, FLOPS 2014; BER MetaOCaml).
+;   c4c    Cause-for-Concern (Lee, Xie, Kiselyov & Yallop, POPL 2026), the
+;          default. A shift MUTES the binders inside the continuation it
+;          captures: resuming that continuation could put code that mentions
+;          them back in scope, so they don't count as errors yet. Once control
+;          is back at the reset, nothing can resume it any more, so they are
+;          unmuted and the result of the reset is checked strictly.
+;
+; (scope-check 'eager | 'c4c | 'off) switches modes and returns the old one.
 
-(def (show-result label thunk)
+(def (outcome thunk)
   (let r (try thunk)
-    (if (car r) (print label "=> ok:" (cdr r))
-        (print label "=>" (cdr r)))))
+    (if (car r) (string-append "ok   " (show (cdr r)))
+        (string-append "ERR  " (first-line (cdr r))))))
+
+;; first line of an error message
+(def (first-line s) (first-line-from s 0))
+(def (first-line-from s i)
+  (cond ((= i (string-length s)) s)
+        ((eq? (string-ref s i) "\n") (substring s 0 i))
+        (else (first-line-from s (+ i 1)))))
+
+(def (compare label thunk)
+  (do (print "--" label)
+      (scope-check 'eager)
+      (print "   eager:" (outcome thunk))
+      (scope-check 'c4c)
+      (print "   c4c:  " (outcome thunk))))
 
 (def (let! c) (shift k `(let t ~c ~(k `t))))
 (def (square c) (let t (let! c) `(* ~t ~t)))
 
-(print "=== caught")
+(print "=== the paper's listings")
+;; The paper's op(<<x>>) is (let c `x (shift k ...)) here: the code for x is
+;; built inside its binder, then handed to the shift handler.
 
-;; 1. 05b's misplaced reset: let! hoists `(+ x 1) above (fn (x) ...).
-(show-result "misplaced reset"
-  (fn () (reset `(fn (x) ~(square `(+ x 1))))))
+;; Listing 7: the handler returns open code out of the reset; it is spliced.
+(compare "L7  handler returns `x, spliced later       (both reject)"
+  (fn () (let z (reset `(fn (x) ~(let c `x (shift k c)))) `(+ ~z 1))))
 
-;; 2. The handler throws the continuation away and returns open code instead.
-(show-result "discarded continuation"
-  (fn () (reset `(fn (x) ~(shift k `(+ x 1))))))
+;; Listing 8: the extruded code is thrown away.
+(compare "L8  extruded code discarded                 (both accept)"
+  (fn () (reset `(fn (x) ~(let c `x (shift k (let w c `0)))))))
 
-;; 3. A closure smuggles x out of its binder; the bracket runs later.
-(show-result "closure leak"
-  (fn () (let f (reset `(fn (x) ~(shift k (fn () `(+ x 1)))))
-           (f))))
+;; Listing 9: the extruded code goes straight back through k.
+(compare "L9  `x passed straight back to k            (both accept)"
+  (fn () (reset `(fn (x) ~(let c `x (shift k (k c)))))))
 
-;; 4. Running code whose variables are still being bound (09b). This one is
-;;    open code rather than extrusion: run needs code with NO free variables.
-;;    (The static checker catches this one too, hence `unchecked`.)
-(show-result "run of open code"
-  (fn () (unchecked `(fn (x) ~(do (run `(+ x 1)) `0)))))
+;; Listing 10: built on OUTSIDE x's binder, then passed back through k.
+;; The result is well scoped. Eager fires at the bracket; c4c sees that k
+;; (still unused) could bring x back, so it waits, and k does.
+(compare "L10 `(+ ~c 0) built outside, passed to k    (eager: false positive)"
+  (fn () (reset `(fn (x) ~(let c `x (shift k (k `(+ ~c 0))))))))
+
+;; Listing 11: the open code ends up inside (fn (x) ...) and the whole thing
+;; is thrown away. Safe, but by the time it's checked the reset has returned.
+(compare "L11 open code built, then thrown away       (c4c: false positive)"
+  (fn () (do `(fn (x) ~(reset `(fn (y) ~(let c `y (shift k c))))) `1)))
 
 (print "")
-(print "=== passes")
+(print "=== our own cases")
 
-(show-result "reset inside the binder"
+(compare "misplaced reset (05b)"
+  (fn () (reset `(fn (x) ~(square `(+ x 1))))))
+(compare "handler drops k, returns open code"
+  (fn () (reset `(fn (x) ~(shift k `(+ x 1))))))
+(compare "closure smuggles a bracket out of its binder"
+  (fn () (let f (reset `(fn (x) ~(shift k (fn () `(+ x 1))))) (f))))
+(compare "run of open code (also caught statically, hence unchecked)"
+  (fn () (unchecked `(fn (x) ~(do (run `(+ x 1)) `0)))))
+(compare "reset inside the binder"
   (fn () `(fn (x) ~(reset (square `(+ x 1))))))
-
-;; Hoisting code that doesn't mention x past (fn (x) ...) is fine: that's
-;; loop-invariant code motion, and the check doesn't object.
-(show-result "invariant code motion"
+(compare "invariant code motion past (fn (x) ...)"
   (fn () (reset `(fn (x) (+ x ~(square `(* 6 7)))))))
 
-;; Open code is fine to pass around and splice while its binder is live.
-(show-result "open code inside its binder"
-  (fn () `(fn (x) ~(let c `(+ x 1) `(* ~c ~c)))))
+(print "")
+(print "=== the error messages for the misplaced reset")
+(scope-check 'eager)
+(print "eager:" (cdr (try (fn () (reset `(fn (x) ~(square `(+ x 1))))))))
+(scope-check 'c4c)
+(print "c4c:" (cdr (try (fn () (reset `(fn (x) ~(square `(+ x 1))))))))
+;; Eager points at the exact splice (~c inside let!). c4c has to wait until
+;; the reset returns -- before that, k might still have put x back in scope --
+;; so it reports later, but shows the ill-scoped result and names the shift.
 
 (print "")
-(print "=== false positive (the eager check's known weakness)")
-
-;; The handler builds `(+ x 0) OUTSIDE x's binder, but hands it straight back
-;; to the continuation, which puts it back INSIDE (fn (x) ...). The final code
-;; `(fn (x) (+ x 0)) is well scoped, yet the eager check rejects it at the
-;; bracket. This is Listing 10 of Lee et al., "Handling Scope Checks" (POPL
-;; 2026), and footnote 10 of Kiselyov's BER MetaOCaml paper. The paper's
-;; Cause-for-Concern check accepts it.
-(show-result "code returned to its scope via k"
-  (fn () (reset `(fn (x) ~(shift k (k `(+ x 0)))))))
+(print "=== and with no check at all")
+(scope-check 'off)
+(print "off:" (reset `(fn (x) ~(square `(+ x 1)))))
+(scope-check 'c4c)

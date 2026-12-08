@@ -96,14 +96,22 @@ class Scope:
     across fibers, so this is deep binding: a fiber's scope is whatever was in
     scope where it was last resumed (`base`) plus the binders it has entered
     itself since (`local`). A shift handler runs in the context of its reset,
-    so binders inside the captured continuation are NOT in scope there."""
+    so binders inside the captured continuation are NOT in scope there.
+
+    depth() is the length of the logical stack, counting binder frames and one
+    frame per reset/resume. Cause-for-Concern uses it to decide when muted
+    variables can be unmuted."""
 
     def __init__(self):
         self.base = frozenset()
+        self.base_depth = 0
         self.local = []
 
     def __contains__(self, v):
         return v in self.base or v in self.local
+
+    def depth(self):
+        return self.base_depth + len(self.local)
 
     def snapshot(self):
         return self.base.union(self.local)
@@ -353,6 +361,11 @@ class Interp:
         self.fibers = {}
         self.main_scope = Scope()
         self.binder_of = {}  # generated variable -> source of the binder form
+        # Scope check: "c4c" (default), "eager" (BER MetaOCaml) or "off".
+        self.scope_mode = "c4c"
+        self.muted = set()  # C4C: variables allowed to be out of scope for now
+        self.unmute_at = INF  # C4C: unmute once the stack is this short again
+        self.muted_by = {}  # generated variable -> the shift that muted it
         self.gensym_n = 0
         self.out = sys.stdout
         install_prims(self)
@@ -370,19 +383,49 @@ class Interp:
         return self.fibers.get(threading.get_ident(), self.main_scope)
 
     def check_scope(self, c, where):
-        """Every generated variable free in code c must be in scope here."""
-        if not c.fv:
+        """Every generated variable free in code c must be in scope here, or
+        (Cause-for-Concern) muted: out of scope only because a continuation
+        that would bring it back into scope has been captured by a shift."""
+        if not c.fv or self.scope_mode == "off":
             return
         sc = self.scope()
         for v in sorted(c.fv, key=lambda v: v.name):
-            if v not in sc:
+            if v not in sc and v not in self.muted:
+                how = ""
+                if v in self.muted_by:
+                    how = (
+                        f"\n  It was carried out of its binder by\n"
+                        f"    {clip(self.muted_by[v])}\n"
+                        f"  and no continuation can bring it back into scope"
+                    )
                 raise StageError(
                     f"scope extrusion at {where}: the code\n"
                     f"    {clip(show(c))}\n"
                     f"  mentions {v.name}, bound by\n"
                     f"    {clip(self.binder_of.get(v, '?'))}\n"
-                    f"  but that binder's body is no longer being built here"
+                    f"  but that binder's body is no longer being built here" + how
                 )
+
+    # Cause-for-Concern (Lee, Xie, Kiselyov & Yallop, POPL 2026). A shift mutes
+    # the binders inside the continuation it captures, because resuming that
+    # continuation may put code mentioning them back in scope. Once the stack
+    # is no longer than it was at the reset, no captured continuation can do
+    # that any more, so everything is unmuted and checked strictly again.
+    def mute(self, fiber, shift_src, reset_depth):
+        if self.scope_mode != "c4c" or not fiber.local:
+            return
+        for v in fiber.local:
+            self.muted.add(v)
+            self.muted_by.setdefault(v, shift_src)
+        self.unmute_at = min(self.unmute_at, reset_depth)
+
+    def maybe_unmute(self, depth):
+        if self.muted and depth <= self.unmute_at:
+            self.unmute()
+
+    def unmute(self):
+        self.muted = set()
+        self.unmute_at = INF
 
     def check_closed(self, c):
         if c.fv:
@@ -449,7 +492,7 @@ class Interp:
             if fiber is None:
                 raise LangError("shift outside of any reset")
             # Suspend this fiber; hand (k-name, body, env) to whoever is driving it.
-            msg = fiber.suspend((e[1], e[2], env))
+            msg = fiber.suspend((e[1], e[2], env, flat(e)))
             return msg
         if h is RUN:
             c = self.ev(e[1], env)
@@ -492,17 +535,26 @@ class Interp:
     # k may be called at most once (one-shot), which is all let-insertion needs.
 
     def reset(self, thunk):
-        return self.drive(Fiber(self, thunk), None)
+        here = self.scope()
+        r = self.drive(Fiber(self, thunk), None)
+        if self.scope_mode == "c4c":
+            self.maybe_unmute(here.depth())
+            if isinstance(r, Code):
+                self.check_scope(r, "the result of a reset")
+        return r
 
     def drive(self, fiber, value):
         # Deep binding: the resumed fiber runs on top of the resumer's scope.
-        fiber.base = self.scope().snapshot()
+        here = self.scope()
+        fiber.base = here.snapshot()
+        fiber.base_depth = here.depth() + 1
         tag, x = fiber.resume(value)
         if tag == "done":
             return x
         if tag == "err":
             raise x
-        kname, body, env = x  # tag == "shift"
+        kname, body, env, src = x  # tag == "shift"
+        self.mute(fiber, src, here.depth())
 
         used = [False]
 
@@ -546,6 +598,7 @@ class Interp:
             # A shift in the body suspends and later resumes this same thread,
             # so sc is still our fiber's scope: pop exactly what we pushed.
             del sc.local[len(sc.local) - len(qs) :]
+        self.maybe_unmute(sc.depth())
         fv |= inner.difference(qs)
         return r
 
@@ -621,6 +674,7 @@ class Interp:
     def run_forms(self, forms):
         result = None
         for form in forms:
+            self.unmute()  # nothing captured by a shift survives a top-level form
             if isinstance(form, list) and form and form[0] is DEF:
                 if isinstance(form[1], list):  # (def (f x y) body)
                     name, params = form[1][0], form[1][1:]
@@ -643,6 +697,9 @@ class Interp:
 
 def truthy(v):
     return v is not False and v is not None
+
+
+INF = float("inf")
 
 
 def clip(s, n=200):
@@ -722,6 +779,16 @@ def install_prims(I):
     g[S("string-length")] = len
     g[S("string-ref")] = lambda s, i: s[i]
     g[S("string-append")] = lambda *xs: "".join(xs)
+    g[S("substring")] = lambda s, a, b: s[a:b]
+    @p("scope-check")
+    def _scope_check(mode):
+        """(scope-check 'eager | 'c4c | 'off) -> the previous mode"""
+        if not isinstance(mode, Sym) or mode.name not in ("eager", "c4c", "off"):
+            raise LangError("scope-check: expected 'eager, 'c4c or 'off")
+        old, I.scope_mode = I.scope_mode, mode.name
+        I.unmute()
+        return S(old)
+
     @p("show")
     def _show(v):
         if isinstance(v, Code):

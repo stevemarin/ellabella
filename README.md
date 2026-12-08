@@ -30,12 +30,15 @@ unknown, and reports only what is definitely wrong. Two ways around it:
 - `(unchecked e)` exempts one expression;
 - `--unchecked` turns the checker off for the whole run.
 
-Generation is also guarded by a **dynamic scope-extrusion check** (12), the one
-BER MetaOCaml uses. A generated variable is in scope only while the body of its
-binder is being built. Every code value carries its free generated variables.
-Whenever code is spliced, bracketed, run or printed, every one of those
-variables must be in scope at that moment, or the generator stops with an error
-naming the variable and its binder.
+Generation is also guarded by a **dynamic scope-extrusion check** (12). A
+generated variable is in scope only while the body of its binder is being
+built. Every code value carries its free generated variables. Whenever code is
+spliced, bracketed, run or printed, every one of those variables must be in
+scope at that moment, or the generator stops with an error naming the variable
+and its binder. The default is the _Cause-for-Concern_ variant, which tolerates
+code that is out of scope only while a captured continuation could still bring
+it back. `(scope-check 'eager)` switches to BER MetaOCaml's stricter check, and
+`(scope-check 'off)` turns checking off.
 
 ```bash
 python3 msp.py experiments/02-interpreter-to-compiler.msp
@@ -62,7 +65,7 @@ python3 msp.py --unchecked some-file.msp     # skip the level checker
 | 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                          |
 | 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                                                    |
 | 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter, and 05b's misplaced `reset` |
-| 12  | dynamic scope-extrusion check              | yes            | stops extrusion via `shift`, closures and `run` of open code while generating. One known false positive (Listing 10)      |
+| 12  | dynamic scope-extrusion checks             | yes            | eager vs Cause-for-Concern on the POPL 2026 listings: matches the paper's Table 4. C4C accepts Listing 10, eager doesn't  |
 
 ### What plain MSP can do
 
@@ -123,9 +126,10 @@ decision is also what gives hygiene and well-scoped output.
      uses, the generated code is ill-scoped (05b "reset outside fn"). Opaque
      code guaranteed well-scoped output; `shift` breaks that guarantee. Placing
      the `reset` is now a correctness decision. The dynamic scope check (12)
-     restores the guarantee for _finished_ code: the generator stops at the
-     `~c` inside `let!` that splices `(+ x 1)` outside x's binder, instead of
-     producing code that fails when run.
+     restores the guarantee for _finished_ code: the generator stops when the
+     misplaced `reset` returns its ill-scoped result, and names the `shift`
+     that carried `x` out of its binder. Without the check, that code would
+     only fail when run.
    - **The same mechanism is also an optimization.** If the expression _doesn't_
      use the parameter, hoisting it past the `fn` is loop-invariant code motion,
      for free (05b, last example).
@@ -162,7 +166,8 @@ decision is also what gives hygiene and well-scoped output.
 
    **The dynamic scope check (12) covers what the static checker can't.** It
    follows BER MetaOCaml (Kiselyov, FLOPS 2014), which dropped environment
-   classifiers for this check:
+   classifiers for a check like this, refined by Lee, Xie, Kiselyov and Yallop,
+   "Handling Scope Checks" (POPL 2026):
    - **Scope is dynamic, not lexical.** A variable is in scope while its
      binder's body is being built, on the current stack. With `shift/reset` that
      means _deep_ binding: a fiber's scope is the scope where it was last
@@ -175,16 +180,27 @@ decision is also what gives hygiene and well-scoped output.
      overhead on any experiment.
    - **What it catches:** the misplaced `reset`, a handler that discards `k` and
      returns open code, a closure that smuggles a bracket out of its binder, and
-     `run` of open code. Each error names the variable, its binder in the
-     generator source, and the splice or bracket where it escaped.
-   - **What it gets wrong:** it is _eager_, so it rejects code that leaves its
-     binder's scope and then comes back. In 12 the handler builds `(+ x 0)`
-     outside `x`'s binder and hands it straight to `k`, which puts it back
-     inside. The result is well scoped, but the check has already fired.
-     This is Listing 10 of Lee, Xie, Kiselyov and Yallop, "Handling Scope
-     Checks" (POPL 2026). Their _Cause-for-Concern_ check fixes it: `shift`
-     mutes the binders in the continuation it captures, since resuming it may
-     bring them back into scope.
+     `run` of open code. Each error names the variable and its binder in the
+     generator source.
+   - **Eager vs Cause-for-Concern.** BER's check is _eager_: code that leaves
+     its binder's scope is an error at once, even if a continuation would have
+     put it back. In the paper's Listing 10 the handler builds `(+ x 0)`
+     outside `x`'s binder and hands it straight to `k`. The result is well
+     scoped, but the eager check has already fired. Cause-for-Concern fixes
+     this: `shift` _mutes_ the binders inside the continuation it captures.
+     They are unmuted once control is back at the `reset`, where no captured
+     continuation can restore them, and the `reset`'s result is checked then.
+     On the paper's Listings 7–11 our two modes reproduce its expressiveness
+     table exactly. Eager rejects 10 and 11; C4C rejects only 11, which builds
+     open code and then throws it away.
+   - **The cost of C4C is a later error.** Eager stops at the `~c` inside `let!`
+     that splices `(+ x 1)` outside its binder. C4C can only report when the
+     `reset` returns, because until then `k` might still have put `x` back. It
+     shows the whole ill-scoped result instead, and names the `shift` that
+     carried `x` out.
+   - **One-shot continuations avoid a hole.** With multi-shot continuations a
+     binder can be re-entered inside itself, generating shadowed code that none
+     of the dynamic checks catch (the paper's §4.5). Our `shift` is one-shot.
 
 6. **Binding times are the programmer's job.** Nothing works out what is static.
    If you unroll over something that isn't really static, the generator loops
@@ -209,8 +225,6 @@ cheap dynamic check catches those while the code is being generated (12).
 
 ## Possible next steps
 
-- Replace the eager scope check with Cause-for-Concern (Lee et al., POPL 2026),
-  so 12's false positive is accepted.
 - Let-insertion without control effects: Kiselyov and Yallop's `genlet` /
   `genletrec` (PEPM 2022). `genletrec` would generate a statically unknown
   number of mutually recursive functions without 09f's dispatcher.
