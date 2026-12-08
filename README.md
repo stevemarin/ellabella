@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~1900-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~2000-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -75,8 +75,10 @@ it. So do top-level definitions and closed lambdas that contain no brackets, so
 the unstaged program and the generated one are both Python, and the comparison
 measures staging rather than "compiled vs interpreted". Generators and anything
 else the compiler doesn't handle (`shift/reset`, nested `run`) stay interpreted,
-and compiled and interpreted functions call each other freely. `bench` then
-reports wall-clock time per call instead of steps. Every experiment prints the
+and compiled and interpreted functions call each other freely. A `letrec` group
+whose functions tail-call each other (and make no closures) becomes one loop,
+since Python has no tail calls. `bench` then reports wall-clock time per call
+instead of steps. Every experiment prints the
 same results in both modes.
 
 ## Results
@@ -102,6 +104,7 @@ same results in both modes.
 | 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400                |
 | 16  | if-insertion ("the trick"), multi-shot `k` | yes            | direct style via replay; a DFA compiles to one function per state. Replay costs 1.3× (depth 1) to 2.6× (depth 5) over CPS       |
 | 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged |
+| 18  | staged query compiler + optimiser          | yes, for data  | filter pushdown and index joins on data predicates; generator predicates only get pushdown (by probing). 75× over interpreting  |
 
 ### What plain MSP can do
 
@@ -122,9 +125,21 @@ same results in both modes.
   `genlet` binds each element once and drops unused ones, so `count` of
   `(map expensive xs)` never calls `expensive`. Everything from 13 and 14 was
   needed, and nothing else was. The one thing it exposed is outside staging:
-  fused code is a state machine of tail calls, and the Python back end has no
-  tail calls, so under `--compile` the nested pipeline runs 3.4× slower than
-  hand-written nested loops. A hand-written state machine is just as slow.
+  fused code is a state machine of tail calls, and Python has none, so at first
+  the nested pipeline ran 3.4× slower than hand-written nested loops under
+  `--compile` (a hand-written state machine was just as slow). The back end now
+  compiles a `letrec` group whose members tail-call each other into one loop.
+  Staged code then matches hand-written on the flat pipeline and is 1.4× slower
+  on the nested one, and a million-element stream runs without growing the
+  stack.
+- **A query compiler with an optimiser** (18). Staging an interpreter of
+  relational plans gives a query compiler, after Rompf and Amin's "SQL to C in
+  500 lines". The optimiser pushes filters below joins and turns equi-joins
+  into index joins, and it composes with staging, because it rewrites the plan
+  (data) before the plan is staged. Compiling alone is 17× faster than
+  interpreting under `--compile`, and optimising as well gives 75×. `genlet`
+  only reads the columns a query uses, which is projection pushdown for free.
+  Predicates show where the limit really is (see limit 1).
 - **Real speedups, not just fewer steps** (15). With `--compile`, staging speeds
   up 01 3.8×, 02 227× and 06 3×, against 5.3×, 35× and 2.9× by step count. Steps
   weigh every evaluation the same. Compiled, the overhead staging removes
@@ -162,6 +177,19 @@ decision is also what gives hygiene and well-scoped output.
    constant folding of an argument. **Workaround:** keep static information next
    to the code (partially static values, 04 and 08). This works well, but every
    operation has to be written twice, once for each binding time.
+
+   **The query compiler (18) shows where the line falls for an optimiser.**
+   Anything the optimiser analyses must be data, not code. Plans are data, so
+   rewriting them is easy. A predicate written as data (`(= cust cid)`) can be
+   split at `and`, pushed to one side of a join, and recognised as an
+   equality, which selects an index join. A predicate written as a generator,
+   ``(fn (r) `(= ~(get r 'cust) ~(get r 'cid)))``, is opaque. It can still be
+   _run_: calling it on a row that has only one side's columns, and seeing
+   whether it asks for another, shows which columns it uses. That is enough
+   to push separate filters down. But no experiment can show what it does
+   with them, so a conjunction can't be split and the index join is out of
+   reach. Optimisers therefore need a deep embedding (predicates as data),
+   staged by an interpreter, which is what Rompf and Amin do too.
 
    **Revealing constants (14) removes the bookkeeping, not the idea.**
    `code-const?` and `code-value` answer one question about code: is it a
@@ -348,7 +376,10 @@ with no effects at all, can't extrude, doesn't speculate past a test, drops dead
 bindings, and generates mutually recursive groups of computed size. Two narrow
 holes in opacity (14), computed binders and visible constants, remove the
 curried-function and tagging workarounds without giving up hygiene or scope
-safety. If-insertion needs the continuation once per branch, and replay gives
+safety. Two case studies hold this up: a strymonas-style stream library (17)
+fuses completely, including `zip` of nested streams, and a query compiler (18)
+optimises plans freely, but only predicates given as data, since generators can
+be run but not read. If-insertion needs the continuation once per branch, and replay gives
 that on a one-shot substrate (16), at a cost that grows with nesting depth.
 
 ## Possible next steps
@@ -361,8 +392,6 @@ that on a one-shot substrate (16), at a cost that grows with nesting depth.
 - Go one step past constants: reveal whether code is a variable, and test two
   variables for equality. That would allow algebraic simplification such as
   `x - x = 0`, at the cost of exposing sharing.
-- Compile tail calls within a `letrec` group into a loop in the Python back end,
-  so fused stream code (17) stops paying a stack frame per element.
 - Real multi-shot continuations (copying the stack, or a CPS interpreter for
   generators) instead of replay, to remove its depth-dependent cost.
 - Compile generators too, so the cost of generation can be measured on the same

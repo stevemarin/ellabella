@@ -231,10 +231,12 @@
 ;; Steps (interpreted): staged is within 4% of hand-written on the flat
 ;; pipeline and 21% on the nested one, and 2.5-7x fewer than the unstaged
 ;; library, which pays for a closure per step and a list per state.
-;; Under --compile the flat pipeline is still close to hand-written, but the
-;; nested one is about 3.4x slower. That is not staging: the hand-written
-;; version is two nested loops, while fusion makes one state machine of tail
-;; calls, and Python has no tail calls, so its stack grows by a frame per
-;; element. The same state machine written by hand is just as slow. strymonas
-;; emits while loops over mutable variables; a language with neither relies on
-;; its back end compiling tail calls into jumps.
+;; Under --compile, fused code is a state machine of tail calls, and Python
+;; has no tail calls. The back end therefore compiles a letrec group whose
+;; members tail-call each other into one loop (strymonas emits while loops
+;; directly; a language without loops relies on its back end for this).
+;; With that, staged matches hand-written on the flat pipeline and is about
+;; 1.4x slower on the nested one (four loop variables instead of two, and a
+;; dispatch per step). Before the loop compilation it was 3.4x slower, and a
+;; hand-written state machine was just as slow: the cost was the stack, not
+;; staging.

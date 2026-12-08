@@ -1163,6 +1163,9 @@ class PyGen:
             env2 = dict(env)
             for name, _ in bs:
                 env2[name] = self.var(name)
+            if loopable(bs):
+                self.loop_group(bs, env2, ind)
+                return self.expr(body, env2, ind)
             for name, rhs in bs:
                 if isinstance(rhs, list) and rhs and rhs[0] is FN:
                     self.fndef(env2[name], rhs[1], rhs[2], env2, ind)
@@ -1213,6 +1216,77 @@ class PyGen:
         xs = self.seq(e, env, ind)
         return f"{xs[0]}({', '.join(xs[1:])})", False
 
+    # -------- tail calls within a letrec group become a loop
+    #
+    # Python has no tail calls, so fused code (a state machine of tail calls,
+    # 17) would grow the stack by a frame per step. A letrec group whose
+    # functions create no closures is compiled to ONE Python function looping
+    # over `which function am I in`: a tail call to a member reassigns that
+    # member's parameters and continues. (With closures, reassigning would
+    # change variables they captured, so such groups are compiled as before.)
+    # Each member is still a Python function, entering the loop, for calls
+    # that are not tail calls and for use as a value.
+
+    def loop_group(self, bs, env, ind):
+        k = self.tmp("which")
+        grp = self.tmp("loop")
+        members = {}
+        for i, (name, rhs) in enumerate(bs):
+            members[name] = (i, env[name], [self.var(p) for p in rhs[1]])
+        allps = [p for _, _, ps in members.values() for p in ps]
+        self.emit(ind, f"def {grp}({', '.join([k] + [p + '=None' for p in allps])}):")
+        self.emit(ind + 1, "while True:")
+        for name, rhs in bs:
+            i, _, ps = members[name]
+            self.emit(ind + 2, f"{'if' if i == 0 else 'elif'} {k} == {i}:")
+            env_i = {**env, **dict(zip(rhs[1], ps))}
+            self.tail(rhs[2], env_i, ind + 3, members, k)
+        for name, (i, pyname, ps) in members.items():
+            kw = ", ".join(f"{p}={p}" for p in ps)
+            self.emit(ind, f"def {pyname}({', '.join(ps)}):")
+            self.emit(ind + 1, f"return {grp}({i}{', ' if kw else ''}{kw})")
+
+    def tail(self, e, env, ind, members, k):
+        """Compile e in tail position of a loop group member: every path ends
+        in `return` or, for a tail call to a member, in `continue`."""
+        if isinstance(e, list) and e:
+            h = e[0]
+            if h is IF:
+                cond = self.test(e[1], env, ind)
+                self.emit(ind, f"if {cond}:")
+                self.tail(e[2], env, ind + 1, members, k)
+                self.emit(ind, "else:")
+                self.tail(e[3] if len(e) > 3 else None, env, ind + 1, members, k)
+                return
+            if h is LET:
+                py = self.var(e[1])
+                self.emit(ind, f"{py} = {self.expr(e[2], env, ind)[0]}")
+                self.tail(e[3], {**env, e[1]: py}, ind, members, k)
+                return
+            if h is COND:
+                self.tail(self.cond_to_if(e[1:]), env, ind, members, k)
+                return
+            if h is AND or h is OR:
+                self.tail(self.andor_to_if(h, e[1:]), env, ind, members, k)
+                return
+            if h is DO and len(e) > 1:
+                for x in e[1:-1]:
+                    s = self.expr(x, env, ind)[0]
+                    if not _ATOM.match(s):
+                        self.emit(ind, s)
+                self.tail(e[-1], env, ind, members, k)
+                return
+            if h is UNCHECKED:
+                self.tail(e[1], env, ind, members, k)
+                return
+            m = members.get(h) if isinstance(h, Sym) else None
+            if m is not None and env.get(h) == m[1] and len(e) - 1 == len(m[2]):
+                xs = self.seq(e[1:], env, ind)
+                self.emit(ind, f"{', '.join([*m[2], k])} = {', '.join([*xs, str(m[0])])}")
+                self.emit(ind, "continue")
+                return
+        self.emit(ind, f"return {self.expr(e, env, ind)[0]}")
+
     def cond_to_if(self, clauses):
         if not clauses:
             return None
@@ -1236,6 +1310,45 @@ class PyGen:
         ns["_g"] = self.I.glob
         exec(compile("\n".join(self.out), "<msp>", "exec"), ns)  # noqa: S102
         return ns[entry]
+
+
+def makes_closures(e):
+    if not isinstance(e, list) or not e or e[0] is QUOTE:
+        return False
+    if e[0] is FN or e[0] is LETREC:
+        return True
+    return any(makes_closures(x) for x in e)
+
+
+def tail_calls(e, names):
+    """Does e call one of names in tail position?"""
+    if not isinstance(e, list) or not e:
+        return False
+    h = e[0]
+    if h is IF:
+        return any(tail_calls(x, names) for x in e[2:])
+    if h is LET:
+        return tail_calls(e[3], names)
+    if h is COND:
+        return any(tail_calls(c[1], names) for c in e[1:])
+    if h is AND or h is OR or h is DO:
+        return len(e) > 1 and tail_calls(e[-1], names)
+    if h is UNCHECKED:
+        return tail_calls(e[1], names)
+    return h in names
+
+
+def loopable(bs):
+    """Should this letrec group be compiled as one loop? Only if no member
+    makes closures and some member makes a tail call to a member: otherwise
+    the loop only adds a call per call. (See PyGen.loop_group.)"""
+    if not all(
+        isinstance(rhs, list) and rhs and rhs[0] is FN and not makes_closures(rhs[2])
+        for _, rhs in bs
+    ):
+        return False
+    names = {name for name, _ in bs}
+    return any(tail_calls(rhs[2], names) for _, rhs in bs)
 
 
 def compile_expr(interp, ast):

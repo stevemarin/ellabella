@@ -1,0 +1,239 @@
+; 18 — A staged query compiler with a rule-based optimiser.
+;
+; After Rompf & Amin, "A SQL to C compiler in 500 lines of code" (ICFP 2015):
+; stage an interpreter of relational plans and you get a query compiler
+; (Futamura again, as in 02). The question here is the README's weak spot:
+; an OPTIMISER has to look at its input. Which inputs can it look at?
+;
+;   * The plan is data, so rewriting it (pushing filters below joins,
+;     choosing an index join) is ordinary stage-0 list processing.
+;   * A predicate can be data too, an expression over column names, or a
+;     generator, (fn (row) code), written with brackets like everything else.
+;     The optimiser can analyse the first. The second is opaque code.
+
+;; ---------- data, built at stage 0 and passed to queries at run time
+(def (mk-customers i n) (if (= i n) nil
+  (cons (list i (string-append "c" (show i)) (nth '(oslo paris rome) (mod i 3))) (mk-customers (+ i 1) n))))
+(def (mk-orders i n nc) (if (= i n) nil
+  (cons (list i (mod (* i 7) nc) (mod (* i 37) 250)) (mk-orders (+ i 1) n nc))))
+(def customers (mk-customers 0 20))
+(def orders (mk-orders 0 200 20))
+
+;; ---------- plans are data
+;;   (scan table (col ...))  (filter pred plan)  (project (col ...) plan)
+;;   (join pred left right)  (ijoin lcol rcol left right)   [made by the optimiser]
+;; A predicate is EITHER data, an expression over column names:
+;;   (= cust cid)  (> total 100)  (and p q)  (= city 'oslo)
+;; OR a generator, (fn (row) code), where row maps column names to code.
+
+(def (schema p)
+  (let op (car p)
+    (cond ((eq? op 'scan) (caddr p)) ((eq? op 'filter) (schema (caddr p)))
+          ((eq? op 'project) (cadr p))
+          (else (append (schema (left p)) (schema (right p)))))))
+(def (left p) (if (eq? (car p) 'join) (caddr p) (cadddr p)))
+(def (right p) (if (eq? (car p) 'join) (cadddr p) (car (cddddr p))))
+(def (with-children p l r)
+  (if (eq? (car p) 'join) (list 'join (cadr p) l r) (list 'ijoin (cadr p) (caddr p) l r)))
+(def (cddddr x) (cdr (cdr (cdr (cdr x)))))
+(def (get row c) (lookup c row))
+(def (index-of x xs) (if (eq? x (car xs)) 0 (+ 1 (index-of x (cdr xs)))))
+(def (member? x xs) (and (pair? xs) (or (eq? x (car xs)) (member? x (cdr xs)))))
+(def (all? p xs) (or (null? xs) (and (p (car xs)) (all? p (cdr xs)))))
+
+;; ---------- the staged engine: push-based, one loop per scan
+;; (exec plan tables acc k): code computing the final accumulator, starting
+;; from code acc; k: (row, acc code) -> code for the new accumulator.
+(def (pred-code p row)
+  (if (pair? p) (expr-code p row) (p row)))
+(def (expr-code e row)
+  (cond ((sym? e) (get row e))
+        ((num? e) (lift e))
+        ((eq? (car e) 'quote) (lift (cadr e)))
+        ((eq? (car e) 'and) `(if ~(expr-code (cadr e) row) ~(expr-code (caddr e) row) #f))
+        (else (gen-app (lookup (car e) (list (cons '= `=) (cons '< `<) (cons '> `>) (cons '+ `+)))
+                       (map (fn (x) (expr-code x row)) (cdr e))))))
+
+(def (bind-row cols r)          ; each column: genlet'd, so unused ones vanish
+  (map (fn (c) (cons c (genlet `(nth ~r ~(lift (index-of c cols)))))) cols))
+
+(def (scan-loop rows-code cols acc k)
+  `(letrec loop (fn (rows acc)
+       (if (null? rows) acc (loop (cdr rows) ~(k (bind-row cols `(car rows)) `acc))))
+     (loop ~rows-code ~acc)))
+
+(def (exec p tables acc k)
+  (let op (car p)
+    (cond
+      ((eq? op 'scan) (scan-loop (lookup (cadr p) tables) (caddr p) acc k))
+      ((eq? op 'filter)
+       (exec (caddr p) tables acc (fn (row a) `(if ~(pred-code (cadr p) row) ~(k row a) ~a))))
+      ((eq? op 'project)
+       (exec (caddr p) tables acc (fn (row a) (k (map (fn (c) (cons c (get row c))) (cadr p)) a))))
+      ((eq? op 'join)
+       (exec (caddr p) tables acc (fn (l a)
+         (exec (cadddr p) tables a (fn (r a2)
+           (let lr (append l r) `(if ~(pred-code (cadr p) lr) ~(k lr a2) ~a2)))))))
+      ((eq? op 'ijoin)              ; (ijoin lcol rcol left right): index right on rcol
+       (let right (car (cddddr p))
+         (let base (base-scan right)
+           `(let idx (build-index ~(lookup (cadr base) tables) ~(lift (index-of (caddr p) (caddr base))))
+              ~(exec (cadddr p) tables acc (fn (l a)
+                 (exec right (cons (cons (cadr base) `(lookup-all ~(get l (cadr p)) idx)) tables) a
+                   (fn (r a2) (k (append l r) a2))))))))))))
+(def (base-scan p) (if (eq? (car p) 'scan) p (base-scan (caddr p))))
+
+;; run-time helpers for ijoin: an association list from key to rows
+(def (build-index rows i)
+  (foldl (fn (idx row) (let k (nth row i) (let p (assoc k idx)
+            (if p (cons (cons k (cons row (cdr p))) (remove-key k idx)) (cons (cons k (list row)) idx)))))
+         nil (reverse rows)))
+(def (remove-key k al) (cond ((null? al) nil) ((eq? (car (car al)) k) (cdr al)) (else (cons (car al) (remove-key k (cdr al))))))
+(def (lookup-all k idx) (let p (assoc k idx) (if p (cdr p) nil)))
+(def (reverse xs) (foldl (fn (acc x) (cons x acc)) nil xs))
+
+;; the whole query: (fn (orders customers) ...) -> list of result rows
+(def (compile-query p)
+  (gen-fn '(orders customers) (fn (ts)
+    (let tables (list (cons 'orders (car ts)) (cons 'customers (cadr ts)))
+      (exec p tables `nil (fn (row a) `(cons ~(gen-app `list (map cdr row)) ~a)))))))
+
+;; ---------- the optimiser: rewrites plans (data) before staging
+(def (cols-of e)                ; columns a data predicate mentions
+  (cond ((sym? e) (list e)) ((pair? e) (if (eq? (car e) 'quote) nil (foldl append nil (map cols-of (cdr e))))) (else nil)))
+(def (only-uses? pred cols)
+  (if (pair? pred)
+      (all? (fn (c) (member? c cols)) (cols-of pred))
+      ;; a generator is opaque: run it on a row that has ONLY these columns,
+      ;; and see whether it asks for any other (lookup fails).
+      (car (try (fn () (pred (map (fn (c) (cons c `0)) cols)))))))
+(def (conjuncts pred)            ; only data can be split
+  (if (and (pair? pred) (eq? (car pred) 'and)) (append (conjuncts (cadr pred)) (conjuncts (caddr pred))) (list pred)))
+
+(def (push-filter pred p)        ; put (filter pred _) as low in p as it can go
+  (if (or (eq? (car p) 'join) (eq? (car p) 'ijoin))
+      (let l (left p) (let r (right p)
+        (cond ((only-uses? pred (schema l)) (with-children p (push-filter pred l) r))
+              ((only-uses? pred (schema r)) (with-children p l (push-filter pred r)))
+              (else (list 'filter pred p)))))
+      (list 'filter pred p)))
+(def (optimise p)
+  (let op (car p)
+    (cond ((eq? op 'filter)
+           (foldl (fn (q c) (push-filter c q)) (optimise (caddr p)) (conjuncts (cadr p))))
+          ((eq? op 'project) (list 'project (cadr p) (optimise (caddr p))))
+          ((eq? op 'join) (choose-join (list 'join (cadr p) (optimise (caddr p)) (optimise (cadddr p)))))
+          (else p))))
+(def (choose-join p)             ; an equality between a left and a right column: index join
+  (let pred (cadr p) (let l (caddr p) (let r (cadddr p)
+    (if (and (pair? pred) (eq? (car pred) '=) (sym? (cadr pred)) (sym? (caddr pred)))
+        (cond ((and (member? (cadr pred) (schema l)) (member? (caddr pred) (schema r)))
+               (list 'ijoin (cadr pred) (caddr pred) l r))
+              ((and (member? (caddr pred) (schema l)) (member? (cadr pred) (schema r)))
+               (list 'ijoin (caddr pred) (cadr pred) l r))
+              (else p))
+        p)))))
+
+;; ---------- an unstaged interpreter of the same plans (data predicates only)
+(def (eval-expr e row)
+  (cond ((sym? e) (get row e)) ((num? e) e) ((eq? (car e) 'quote) (cadr e))
+        ((eq? (car e) 'and) (and (eval-expr (cadr e) row) (eval-expr (caddr e) row)))
+        (else (let f (lookup (car e) (list (cons '= =) (cons '< <) (cons '> >) (cons '+ +)))
+                (f (eval-expr (cadr e) row) (eval-expr (caddr e) row))))))
+(def (zip-row cols row) (if (null? cols) nil (cons (cons (car cols) (car row)) (zip-row (cdr cols) (cdr row)))))
+(def (run-plan p tables acc k)
+  (let op (car p)
+    (cond
+      ((eq? op 'scan) (foldl (fn (a row) (k (zip-row (caddr p) row) a)) acc (lookup (cadr p) tables)))
+      ((eq? op 'filter) (run-plan (caddr p) tables acc (fn (row a) (if (eval-expr (cadr p) row) (k row a) a))))
+      ((eq? op 'project) (run-plan (caddr p) tables acc (fn (row a) (k (map (fn (c) (cons c (get row c))) (cadr p)) a))))
+      ((eq? op 'join)
+       (run-plan (left p) tables acc (fn (l a) (run-plan (right p) tables a (fn (r a2)
+         (let lr (append l r) (if (eval-expr (cadr p) lr) (k lr a2) a2)))))))
+      ((eq? op 'ijoin)
+       (let base (base-scan (right p))
+         (let idx (build-index (lookup (cadr base) tables) (index-of (caddr p) (caddr base)))
+           (run-plan (left p) tables acc (fn (l a)
+             (run-plan (right p) (cons (cons (cadr base) (lookup-all (get l (cadr p)) idx)) tables) a
+               (fn (r a2) (k (append l r) a2)))))))))))
+(def (interpret p)
+  (run-plan p (list (cons 'orders orders) (cons 'customers customers)) nil
+            (fn (row a) (cons (map cdr row) a))))
+
+(def (same? a b)
+  (cond ((and (pair? a) (pair? b)) (and (same? (car a) (car b)) (same? (cdr a) (cdr b))))
+        (else (eq? a b))))
+
+(print "=== the query: names and totals of orders over 200 from customers in oslo")
+(def q '(project (name total)
+          (filter (and (= city 'oslo) (> total 200))
+            (join (= cust cid) (scan orders (oid cust total)) (scan customers (cid name city))))))
+(print "plan:     " q)
+(print "optimised:" (optimise q))
+;; The conjunction is split, each half goes to the side whose columns it
+;; uses, and the equality between a left and a right column becomes an
+;; index join: build an index on customers once, look up each order's cust.
+
+(def c-plain (compile-query q))
+(def c-opt (compile-query (optimise q)))
+(print "")
+(print "compiled, optimised:" c-opt)
+;; Only the columns the query uses are read: genlet (13) drops the rest,
+;; which is projection pushdown for free. cid is not read at all, because
+;; the index lookup replaced the comparison. One wart: total (t_23) is bound
+;; in the outer loop and bound AGAIN inside the inner loop. The inner (if ...)
+;; was built, and its bindings placed, before it was combined with the outer
+;; test that also uses total; to that inner bracket the binding looked like
+;; it was used in one branch only (13). Correct, but recomputed per match.
+
+(print "")
+(def expected (interpret q))
+(print "result:" expected)
+(print "all agree:"
+  (all? (fn (r) (same? r expected))
+        (list (interpret (optimise q)) ((run c-plain) orders customers) ((run c-opt) orders customers))))
+
+(print "")
+(print "=== the same query with predicates written as generators")
+(def q-gen
+  (list 'project '(name total)
+    (list 'filter (fn (r) `(and (eq? ~(get r 'city) 'oslo) (> ~(get r 'total) 200)))
+      (list 'join (fn (r) `(= ~(get r 'cust) ~(get r 'cid)))
+        '(scan orders (oid cust total)) '(scan customers (cid name city))))))
+(def (plan-shape p)              ; the plan, with generators shown as <code>
+  (cond ((pair? p) (cons (plan-shape (car p)) (plan-shape (cdr p))))
+        ((or (null? p) (sym? p) (num? p) (str? p)) p)
+        (else '<code>)))
+(print "optimised:" (plan-shape (optimise q-gen)))
+;; Nothing moved. The filter is one opaque (fn (r) `(and ...)): it can't be
+;; split, and as a whole it needs both sides. The join condition can't be
+;; seen to be an equality, so it stays a nested loop.
+
+(def q-gen2                      ; the same, as two filters
+  (list 'project '(name total)
+    (list 'filter (fn (r) `(eq? ~(get r 'city) 'oslo))
+      (list 'filter (fn (r) `(> ~(get r 'total) 200))
+        (list 'join (fn (r) `(= ~(get r 'cust) ~(get r 'cid)))
+          '(scan orders (oid cust total)) '(scan customers (cid name city)))))))
+(print "as two filters:" (plan-shape (optimise q-gen2)))
+;; Now each filter is pushed to its side. The optimiser can't read a
+;; generator, but it can RUN it: it calls the filter on a row that has only
+;; the left side's columns, and sees whether it asks for another one (the
+;; lookup fails). That is non-standard interpretation again (as in 04, 08):
+;; behaviour can be observed even though code can't. It finds WHICH columns
+;; a predicate uses, never WHAT it does with them, so the index join, which
+;; needs to know the condition is an equality, stays out of reach.
+(def c-gen2 (compile-query (optimise q-gen2)))
+(print "agrees:" (same? ((run c-gen2) orders customers) expected))
+
+(print "")
+(print "=== cost (200 orders x 20 customers)")
+(bench "interpreted plan            " (fn () (length (interpret q))))
+(bench "interpreted, optimised      " (fn () (length (interpret (optimise q)))))
+(def f-plain (run c-plain)) (def f-opt (run c-opt)) (def f-gen2 (run c-gen2))
+(bench "compiled                    " (fn () (length (f-plain orders customers))))
+(bench "compiled, optimised         " (fn () (length (f-opt orders customers))))
+(bench "compiled, generator filters " (fn () (length (f-gen2 orders customers))))
+;; Compiling and optimising multiply: each helps by itself and they compose,
+;; because the optimiser runs on data before staging. Generator predicates get
+;; the pushdown (via the probe) but not the index join.
