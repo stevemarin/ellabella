@@ -254,7 +254,7 @@ class Fiber(Scope):
             self.inbox.get()
             try:
                 self.outbox.put(("done", thunk()))
-            except BaseException as ex:
+            except BaseException as ex:  # noqa
                 self.outbox.put(("err", ex))
             finally:
                 interp.fibers.pop(threading.get_ident(), None)
