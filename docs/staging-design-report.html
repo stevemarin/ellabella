@@ -269,7 +269,7 @@ calculus <a class="cite" href="#r-yk25">[YK25]</a> and splice variables <a class
 (λ○) and closed code (λ□) are the two poles that later systems try to reconcile, because <code>run</code> needs closed
 code while generators want open code.</p>
 <p class="rel"><b>For ellabella2:</b> <code>run</code> requires its argument to have no free variables
-(<code>closed_ast</code>). That is the λ□ requirement, checked at run time.</p>
+(<code>closed_ast</code>). That is the λ□ requirement, checked during staging.</p>
 </div>
 
 <div class="paper">
@@ -319,7 +319,9 @@ combines code: the result's <code>fv</code> is the union of its parts' <code>fv<
 <div class="meta">Nanevski, Pfenning &amp; Pientka, ACM TOCL 9(3), 2008 <a class="cite" href="#r-npp08">[NPP08]</a></div>
 <p>Generalises <code>□A</code> to <code>[Ψ ⊢ A]</code>: code that is valid wherever the variables in <code>Ψ</code>
 are bound. <code>[· ⊢ A]</code> is closed. Using such code requires a substitution for <code>Ψ</code>. This is the
-basis of Beluga, Mœbius, Squid's calculus, and (in part) splice variables.</p>
+basis of Beluga, Mœbius, Squid's calculus, and (in part) splice variables. In all of these, <code>Ψ</code> is
+checked statically, when the generator is type-checked, and erased before it runs. Ellabella's <code>Code.fv</code>
+carries the same information, but as data checked dynamically during staging (see §3.1).</p>
 </div>
 
 <h3 id="s2-let">2.2 Let-insertion</h3>
@@ -604,7 +606,7 @@ analysis, the automatic version of what ellabella leaves to the programmer (limi
 <!-- ============================================================ -->
 <h2 id="s3">3. The tricky parts, and how they relate to the theory</h2>
 
-<h3 id="s3-fv">3.1 <code>Code.fv</code> is a contextual type, checked at run time</h3>
+<h3 id="s3-fv">3.1 <code>Code.fv</code> is a contextual type, checked during staging</h3>
 <p>The type-theory papers in §2.1 and §2.6 converge on one idea: give open code a type that names the variables
 it needs. Rhiger writes <code>[γ]t</code>, CMTT writes <code>[Ψ ⊢ A]</code>, Mœbius writes <code>⌈x:nat ⊢ nat⌉</code>,
 Kim et al. write <code>□(Γ ▷ A)</code> with Γ a row, and Chiang and Xie write <code>(x : int¹ ⊢ int¹)</code>.
