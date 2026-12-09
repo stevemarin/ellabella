@@ -755,6 +755,75 @@ power3 = let box u = power 3 in box(·. λx. u[x/x])     <span class="c">; : [·
 <span class="m">[x:int ⊢ int]</span> requires filling <span class="m">x</span> with something in scope, and outside the
 <code>fn</code> there is nothing.</p>
 
+<h3 id="s9-subst">What does u[x/x] actually do?</h3>
+<p><span class="m">u[x/x]</span> means: <em>paste in the code that u stands for, and wire its socket x to the x that is in
+scope here.</em> The two x's have the same name but are different variables, like calling <code>f(x)</code> when f's parameter
+is also called x. One is u's socket; the other belongs to the box being built. The substitution <span class="m">x/x</span>
+connects them.</p>
+<p><b>The rule that does the work.</b> When <span class="m">let box u = e₁ in e₂</span> runs, <span class="m">e₁</span>
+evaluates to some code <span class="m">box(Ψ. e)</span>. Every use <span class="m">u[σ]</span> inside <span class="m">e₂</span>
+is then replaced by <span class="m">e</span> with <span class="m">σ</span> applied:</p>
+<pre><code>u[σ]   ⟶   e[σ]        <span class="c">; paste u's code, filling its sockets as σ says</span></code></pre>
+
+<p><b>Step by step: power 2.</b> Using the definition above:</p>
+<pre><code>    power 1
+⟶  let box u = power 0 in box(x. x * u[x/x])
+<span class="c">        ; unfold the definition of power at n = 1</span>
+
+⟶  let box u = box(x. 1) in box(x. x * u[x/x])
+<span class="c">        ; power 0 evaluates to code with one socket x and body 1</span>
+
+⟶  box(x. x * 1[x/x])
+<span class="c">        ; let box: replace u[x/x] with u's code body, 1, with the substitution applied</span>
+
+⟶  box(x. x * 1)
+<span class="c">        ; 1 has no x in it, so the substitution changes nothing</span>
+
+    power 2
+⟶  let box u = power 1 in box(x. x * u[x/x])
+<span class="c">        ; unfold the definition of power at n = 2</span>
+
+⟶  let box u = box(x. x * 1) in box(x. x * u[x/x])
+<span class="c">        ; power 1 from above. u is now code whose socket x is used in its body</span>
+
+⟶  box(x. x * (x * 1)[x/x])
+<span class="c">        ; let box: paste u's body, x * 1, still tagged with the substitution</span>
+
+⟶  box(x. x * (x * 1))
+<span class="c">        ; apply x/x: the x inside u's code is now the x of this new box.
+        ; Both multiply the same variable, which is the point.</span></code></pre>
+
+<p><b>The same idea with different names.</b> The final step of power3 is clearer if the λ's variable gets a different
+name:</p>
+<pre><code>    let box u = power 2 in box(·. λz. u[z/x])
+⟶  box(·. λz. (x * (x * 1))[z/x])
+<span class="c">        ; paste u's code, x * (x * 1). Its socket is named x.</span>
+⟶  box(·. λz. z * (z * 1))
+<span class="c">        ; z/x: "fill socket x with z", so every x becomes z.
+        ; The box's own context is ·, so the result is closed: [· ⊢ int → int]</span></code></pre>
+<p>Here <span class="m">z/x</span> is visibly doing work. In <span class="m">u[x/x]</span> it does the same thing; it only looks
+like it does nothing because the two names happen to match.</p>
+
+<p><b>Why CMTT makes you write it.</b></p>
+<ul>
+<li><b>Names don't connect variables.</b> u's x is bound by u's own code. The rules never assume it is the same as some
+other x because the spelling matches. That would be variable capture, and renaming a binder would change the program's
+meaning. The substitution states the connection explicitly.</li>
+<li><b>It's what gets checked.</b> (MVar) requires <span class="m">Δ ; Γ ⊢ σ : Ψ</span>: every socket must be filled by a term
+that is in scope here. In <span class="m">u[z/x]</span>, z must be bound where the use appears. Leaving a socket empty, or filling
+it with something unbound, is a type error. That is how Bug 3 gets rejected (<a href="#walk-bug3">§15</a>).</li>
+</ul>
+
+<p><b>In ellabella.</b> Ellabella does the same wiring implicitly. In <code>`(fn (x) ~(spower 2 `x))</code>, the
+<code>fn</code> picks the fresh name <code>x₁</code>; the <code>`x</code> inside the splice builds code whose
+<code>fv</code> is <code>{x₁}</code>; when that code is pasted back under <code>(fn (x₁) …)</code>, the shared fresh name is
+what connects them. So ellabella's "substitution" is always the identity on fresh names, and the eager scope check verifies
+at splice time what (MVar)'s premise verifies at type-checking time: every name in <code>fv</code> is bound here. The difference
+shows up when you want to plug code into a <em>different</em> variable, like <span class="m">u[z/x]</span> or
+<span class="m">u[(y+1)/x]</span>. CMTT can say that directly. In ellabella you would have to wrap the code in a function and apply
+it, which leaves a redex in the generated code. Alternatively, <code>gen-let</code> could bind the variable, which works but less
+directly.</p>
+
 <div class="callout"><p><span class="lbl">Where it came from.</span> CMTT was not designed for staging. It came from
 <a class="t" href="#g-lf" data-tip="A minimal dependently typed language for describing other logics and languages; Twelf implements it.">logical frameworks</a>:
 a proof assistant has holes (metavariables) in unfinished proofs, and a hole can mention the local variables around it.
