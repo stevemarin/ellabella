@@ -5,7 +5,9 @@
 _9 December 2026. Builds on the README (experiments 01–20) and
 [staging-design-report.html](staging-design-report.html) (§5–6 and its P0–P7
 roadmap). Everything marked **proposed** is a design, not something that has
-been built._
+been built. Revised the same day, after the decisions in §7: the end state is a
+**self-hosted** ellabella, so `msp.py` is now the prototype and bootstrap
+compiler, not the product._
 
 ## 0. The argument in one paragraph
 
@@ -30,8 +32,19 @@ close the last expressiveness gap in experiment 18 and give every staged library
 free unstaged reference implementation to test against.
 
 Together, A–F remove most of the old roadmap's research items from the path to
-usability. Usability does not need `match-code` (P1), contextual types (P4) or
-compiled generators (P6). They stay research threads (§5).
+usability. Usability does not need `match-code` (P1) or contextual types (P4).
+They stay research threads (§5). Compiled generators (P6) come for free with
+self-hosting (Plan 5).
+
+**Because ellabella will host itself, invest in what survives the port:**
+
+- the `.eb` prelude and libraries
+- golden tests that compare program output, not interpreter internals
+- a written semantics, especially for `genlet` placement and the scope checks
+
+Investment in Python-only parts does not survive: `PyGen`, Python threads under
+`shift/reset`, and `exec` as `run`. Each feature below is specified as language
+semantics first, and the Python implementation is one way to meet it.
 
 ---
 
@@ -53,13 +66,29 @@ load(file)  =  run( `(module-body …) )        ; at stage −1, the file is cod
 - A top-level `~e` is then just the escape at level 1 of that bracket. It runs
   while the file loads, which is stage −1. Nothing new is needed: experiment 07
   already runs three levels, and here the loader is the extra level.
-- Module-level definitions become binders of one `letrec*`, the module scope,
-  rather than entries in a global table. Every name in a program is then
-  _lexically_ bound: by the module, by an import, or by a local binder. Idea D
-  depends on this.
+- **Module scope is specified as one `letrec*`** whose body interleaves
+  definitions and expressions, in file order. It is not a global table. Every
+  name in a program is then _lexically_ bound: by the module, by an import, or
+  by a local binder. Idea D depends on this. Natively, each top-level name
+  compiles to one static slot. In `msp.py` it can be implemented as a table of
+  cells that is frozen after loading, which keeps `--compile`'s one Python
+  function per `def`. That is an implementation detail, not semantics.
 - `(def~ (name . params) body)` defines a name at stage −1, a _splice
   binding_. A form `(name args…)` whose head is a splice binding is read as
-  `~(name <syntax closures of args…>)` (idea B).
+  `~(name <syntax closures of args…>)` (idea B). **Calls are written plainly**,
+  as `(case x …)`: there is no marker. An explicit `~(case x …)` would not
+  work anyway, because `~` evaluates its arguments at stage −1, where `x` has
+  no value.
+- **Splice names can't be rebound.** Binding a name as a variable where a splice
+  of that name is visible is a load-time error, for example "`for` is a splice
+  from `streams.eb`; rename your variable or rename the import". Core forms
+  already work this way: `build` tests `h is FN` before it looks at the
+  environment ([msp.py:1101](../msp.py#L1101)). So whether `(name …)` is a
+  splice call depends only on the module's definitions and imports, never on
+  local scope. The expander needs one module-level table, and editors,
+  highlighters and the self-hosted implementation can recognise splice calls
+  without resolving scopes. Two imports that export the same splice name must
+  be renamed on import.
 - Phases follow from the structure. Stage −1 definitions exist while the
   module is being built and are gone when it runs. An imported module is
   instantiated once for each phase it is used in, after Flatt's "you want it
@@ -183,12 +212,23 @@ where 07's bug came from: a helper's `` `x `` silently became a global `x`.
 natural, because all names are lexically bound:
 
 - A generated variable becomes part of `fv`, as today.
-- Anything else is persisted (CSP), and its value is fixed at build time.
+- Any other name is resolved to its **binding**, and that binding is persisted
+  into the code. A local's binding is its value, as in CSP today. A module-level
+  name's binding is its slot (cell), which is read when the code runs. Persisting
+  the slot rather than its current value lets a generator build code that calls
+  a function defined later in the file: the slot is filled by the time the code
+  runs.
 - An unbound name is an error **at generation time**, naming the bracket that
   mentioned it. 07's bug becomes an error message instead of wrong behavior.
+- There is no primitive that looks a binding up by name (no `global-ref
+  'name`, no `eval` of a symbol). Without one, a slot can only be reached by a
+  bracket that names it in source.
+
+What makes this a capability rule is resolving _which binding_ a name means at
+build time. Reading the binding's value early is not required.
 
 **The consequence is a security property:** everything a code value can do is
-its `fv` plus the values persisted into it. That is the object-capability rule,
+its `fv` plus the bindings persisted into it. That is the object-capability rule,
 "only connectivity begets connectivity" [Mil06], applied to generated code.
 Lexical scope has served as a capability system before: Rees's W7 is a Scheme
 security kernel built that way [Ree96]. Staging fits it unusually well, because
@@ -226,6 +266,14 @@ unification, with no annotations. Make that the language's architecture:
 - **Stage 1 (the target)** is first-order, monomorphic and closure-free, and its
   types are inferred. It needs no polymorphism, closures or GC: staging has
   already done the monomorphisation and defunctionalisation.
+
+**Two target tiers.** That first-order target is the **kernel tier**: no heap,
+no runtime library, memory-safe by F. It is the right target for kernels, but too
+small to host ellabella itself, which needs dynamic values, closures and a heap.
+Self-hosting (Plan 5) adds a **hosted tier**: the same C back end, plus heap
+values and a small runtime with memory management. Kernel code stays a subset
+that never touches the runtime, so `eb build` output for kernels still needs no
+runtime library.
 
 This is Kovács's closure-free two-level type theory [Kov24] (and in practice
 Terra [DHA+13]). The difference is that ellabella's meta level is dynamically
@@ -365,9 +413,21 @@ days each); treat it as ±50%.
 `reader`, `build`, `eval`, `pygen`, `cgen`, `check`), plus a ~600-line
 `prelude.eb`. The language gets `match`, records, modules and user-defined
 forms, and the experiments become a regression suite. **About 3–5 weeks.**
-**Risk:** module scope as one `letrec*` changes how top-level `def` works in
-`--compile` mode (today each definition compiles separately), so
-`compiled_fn` needs care.
+**Risk, settled:** `--compile` compiles each top-level `def` separately today.
+Implementing the `letrec*` module scope as frozen cells (§1.A) keeps that, so
+`compiled_fn` changes only in how it reads a top-level name.
+
+**Settle portability now** (each is cheap to decide today and expensive to
+change once the golden outputs and the self-hosted runtime depend on it):
+
+- **Integers.** Python gives bignums; C gives 64-bit `long`; the kernel tier
+  already uses `long`. Choose 64-bit integers that trap on overflow, or bignums
+  at stage 0 and 64-bit integers in kernels. The first is simpler to host.
+- **Strings.** Choose UTF-8 bytes or code points; `string-ref` costs differ.
+- **Ordering.** Fix the iteration order of hash tables (insertion order) so that
+  golden outputs don't depend on the host.
+- **Printing.** Fix how floats and generated names (`x_12`) print, since the
+  golden tests compare them.
 
 ### Plan 2: "eb/C: the preprocessor C should have had" (headline niche)
 
@@ -389,6 +449,11 @@ forms, and the experiments become a regression suite. **About 3–5 weeks.**
   structs, enums and prototypes into descriptors (C), so generators can derive
   serializers, printers and hash functions for **existing C types**
 - `extern` C functions arrive as capabilities (D), never ambiently
+
+Write as much of this as possible in eb rather than Python: `derive-*`, the
+header-descriptor reader, the C library and formatting. These carry over to the
+self-hosted version unchanged. `offshore` itself stays in the implementation,
+because only the implementation may read code values.
 
 What a user writes, ideally:
 
@@ -440,6 +505,11 @@ the user, with brackets, and lets it run at run time too. **Honest cost:**
 at about a microsecond, so this suits coarse-grained kernels over arrays, not
 tiny functions.
 
+**Self-hosting weakens this plan.** Once ellabella is native, eb/py becomes a C
+library with Python bindings instead of an in-process package. It can no longer
+persist arbitrary Python objects into generated code; only buffers and scalars
+cross. Do it only if an outside Python user is worth more than the time.
+
 ### Plan 4: "Safe code generation" (the security niche)
 
 **Ideas:** D, F, MVS in the target, injection-proof foreign targets.
@@ -465,15 +535,44 @@ needs a trusted wrapper. Cyclic data in the target needs arenas and indices.
 and for _generated_ code; for hand-written target code, the claim is "safe
 like Swift/Hylo, without lifetimes", not "as expressive as Rust".
 
-### Plan 5: "The tower" (long-term, research)
+### Plan 5: "Self-hosting" (the end state)
 
-Typed contextual code (P4, narrowed to report generator errors earlier),
-`match-code` (P1), compiled generators (P6), and a self-hosted compiler: experiment
-19's interpreter grown to the full language, staged, and offshored to C with a
-small runtime (GC, or Perceus reference counting [RXdML21]).
-ellabella then compiles itself to native code. **About 15–25k lines and 6–18
-months.** Start only after Plans 1, 2 and 4, when the language it would
-type-check has settled.
+ellabella compiles itself to native code, through C. This is the first
+Futamura projection applied to the language itself. Experiment 19 already did it
+for a 16-function subset, within 1% of hand-written code.
+
+| step | what                                                                                                                                                                                     | acceptance test                                                |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| S1   | **Hosted C tier and runtime.** Heap values (pairs, closures, vectors, records, strings, code values), primitives and I/O, written in C. Start with the Boehm collector; replace it later | experiment 19's compiled output runs as native C with a heap   |
+| S2   | **The full interpreter in eb.** Grow 19's interpreter to the whole language, including `build`, the `Code` record, `genlet` placement and both scope checks                              | runs every experiment, with the same golden output as `msp.py` |
+| S3   | **Stage it.** The staged interpreter is the compiler; `offshore` emits hosted-tier C                                                                                                     | the compiler, run by `msp.py`, compiles all experiments        |
+| S4   | **Bootstrap.** `msp.py` compiles the compiler to `eb1`; `eb1` compiles it again to `eb2`                                                                                                 | `eb1` and `eb2` produce byte-identical C: the fixed point      |
+| S5   | **`run` while a native program runs.** Interpret generated code at first; compile code that is used often with `cc` + `dlopen` behind a content-hash cache (what `c-load` does now)      | experiment 15's break-even measured natively                   |
+
+**What it decides early.** S2 is the hard step: the `Code` record, placement and
+C4C must be written in eb, so they need a written semantics before that point,
+which is one more reason to write it during Plans 1–2. Memory management is the
+main open choice:
+
+- **Boehm** is conservative and needs no cooperation from generated code.
+  It is the fastest way to bootstrap.
+- **A precise copying collector** needs generated code to record its roots (a
+  shadow stack). It is about 500 lines of C.
+- **Perceus reference counting** [RXdML21] gives deterministic memory and
+  in-place reuse, but recursive closures form cycles, so it needs
+  `letrec` closures to be handled specially.
+
+Boehm first, and revisit after S4.
+
+**After S4**, the old research items become ordinary work. Generators are
+compiled, because the compiler compiles everything (P6). Brackets in the
+object language give the tower [AR18] (P7). Typed contextual code (P4) and
+`match-code` (P1) can be built in eb.
+
+**Final shape:** a C runtime of ~2–3k lines and a compiler and standard library
+of ~10–15k lines of eb. `msp.py` is kept frozen as the bootstrap and as the
+reference implementation the golden tests were made with. **About 6–12 months
+after Plan 2.**
 
 ---
 
@@ -528,8 +627,8 @@ the extension story. Do it last, if at all.
 | P3 refs and extrusion       | **narrowed.** Refs in the target are second-class (F), so they can't extrude. Refs in generators stay covered by C4C                                                                         |
 | P4 gradual contextual types | **deferred.** Generated code is fully checked by inference (E); generator typing only reports errors earlier                                                                                 |
 | P5 data and modules         | **kept**, as C + modules (exp 23–24)                                                                                                                                                         |
-| P6 compile generators       | **dropped for now.** Generation is ~5 ms per 16 functions; `cc` dominates any eb/C build                                                                                                     |
-| P7 the tower                | **Plan 5**                                                                                                                                                                                   |
+| P6 compile generators       | **comes with self-hosting** (Plan 5). Until then generation is ~5 ms per 16 functions and `cc` dominates any eb/C build, so it isn't worth doing in Python                                   |
+| P7 the tower                | **after Plan 5's bootstrap**                                                                                                                                                                 |
 
 ## 6. Recommended order, as experiments
 
@@ -549,23 +648,38 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 30  | builders (G), optional                 | every experiment's generators checked automatically against their `eval`-builder erasure; 18's bracketed predicate gets the index join |
 
 Steps 21–25 are Plan 1 plus D, about 5–7 weeks. After 28 ellabella is a tool
-someone else could use for real work, about 4–6 months from now. Step 29 can
-move earlier, after 26, if a first outside user matters more than the C story.
+someone else could use for real work, about 4–6 months from now. Step 29 is
+optional (Plan 3 weakens once ellabella is native). Plan 5's steps S1–S5 follow
+28.
 
-## 7. Open questions to settle before exp 22
+**From now on, freeze the Python back end.** `PyGen` keeps working, so the
+`--compile` columns of the golden tests stay meaningful, but it gets no new
+features. New features go into the semantics, `prelude.eb` and the C back end.
 
-1. **Splice bindings vs. the memory decision.** B passes syntax closures to
-   splices. Results are still built only with brackets, but a splice _can look
-   at_ its arguments as data. That is the design report's "splice arguments
-   are inspectable source". Confirm it is inside "splices, not macros".
-2. **Implicit vs. explicit splice calls.** Should `(case …)` work as written
-   when `case` is a `def~`, or must it be `~(case …)`? Implicit calls read
-   better and keep `prelude.eb` invisible. Explicit ones keep every stage −1
-   point visible in the source.
-3. **Module scope and `--compile`.** One `letrec*` per module, or keep a global
-   table that is filled once per module, frozen, and resolved when code is
-   built? The second is easier for the Python back end, and gives the same
-   authority property as long as the table is frozen before `run`.
+## 7. Decisions (settled 9 December 2026)
+
+1. **Splices may read their arguments as source.** A splice receives syntax
+   closures and may inspect them as data, but its result is always built with
+   brackets and never re-read as code. Inspection happens only at stage −1, only
+   on source, and only to decide what to build. This is inside "splices, not
+   macros": a Lisp macro returns data that is expanded again, and a splice
+   returns an opaque, hygienic code value. (Recommended, and not contested.)
+2. **Splice calls are written plainly, and splice names can't be rebound**
+   (§1.A). `(case x …)`, not `~(case x …)`, which couldn't work anyway.
+   Rebinding a visible splice name as a variable is a load-time error, as
+   rebinding `fn` already is. Whether a form is a splice call therefore depends
+   only on module-level definitions and imports.
+3. **Module scope is specified as one `letrec*`.** `msp.py` may implement it as
+   frozen cells. Brackets resolve each name to its binding when the code is
+   built and persist the binding, not its value (§1.D). Earlier I preferred a
+   global table, for the Python back end's sake. That reason goes away once
+   ellabella is native, because both forms compile to the same static slots.
+4. **ellabella will host itself** (Plan 5). `msp.py` becomes the prototype, the
+   bootstrap compiler and the reference for golden tests. Its Python back end is
+   frozen.
+
+Still open: the portability choices in Plan 1 (integers, strings, ordering,
+printing), and memory management for the hosted tier (Plan 5; Boehm first).
 
 ---
 
