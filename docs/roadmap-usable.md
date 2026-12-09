@@ -18,14 +18,19 @@ separate systems. This document claims that **six small ideas** take that record
 the rest of the way to a usable language. Each one reuses machinery that
 already exists, and each is a few hundred lines:
 
-| #   | idea                                       | what the `Code` record does for it                                      | size (proposed)              |
-| --- | ------------------------------------------ | ----------------------------------------------------------------------- | ---------------------------- |
-| A   | **A file is a bracket**                    | loading = `build` + `run`; top-level `~` is an ordinary escape          | ~300 Python lines            |
-| B   | **Splice arguments are syntax closures**   | `(code-of s)` is `build` in the caller's scope: hygiene for free        | ~150                         |
-| C   | **Declarations are stage −1 data**         | records, generics and "deriving" read descriptors, not the program      | ~200 + library               |
-| D   | **Authority is the free variables**        | resolve globals when code is built; `fv` + persisted values = authority | ~150 + migrating experiments |
-| E   | **Dynamic generators, monomorphic target** | the target needs only first-order inference, which `offshore` has       | grows `CGen` ~3×             |
-| F   | **Proofs are stage-0 values**              | a generator that knows `i < len` emits the unchecked access             | ~200 + library               |
+| #   | idea                                        | what the `Code` record does for it                                      | size (proposed)              |
+| --- | ------------------------------------------- | ----------------------------------------------------------------------- | ---------------------------- |
+| A   | **A file is a bracket**                     | loading = `build` + `run`; top-level `~` is an ordinary escape          | ~300 Python lines            |
+| B   | **Splice arguments are syntax closures**    | `(code-of s)` is `build` in the caller's scope: hygiene for free        | ~150                         |
+| C   | **Declarations are stage −1 data**          | records, generics and "deriving" read descriptors, not the program      | ~200 + library               |
+| D   | **Authority is the free variables**         | resolve globals when code is built; `fv` + persisted values = authority | ~150 + migrating experiments |
+| E   | **Dynamic generators, monomorphic target**  | the target needs only first-order inference, which `offshore` has       | grows `CGen` ~3×             |
+| F   | **Proofs are stage-0 values**               | a generator that knows `i < len` emits the unchecked access             | ~200 + library               |
+| H   | **Generated code carries its memory facts** | closed code with unique binders is cheap to analyse precisely           | ~200, in `cgen`              |
+
+Experiment 21 added a seventh, **H: generated code carries its memory facts**
+(§1.H): staged code allocates only what the program needs, and what it
+allocates can be read off the code before it runs.
 
 There is also one optional research idea (G, _brackets over a builder_). It would
 close the last expressiveness gap in experiment 18 and give every staged library a
@@ -48,7 +53,7 @@ semantics first, and the Python implementation is one way to meet it.
 
 ---
 
-## 1. The six ideas
+## 1. The ideas
 
 ### A. A file is a bracket (stage −1 needs no new machinery)
 
@@ -271,7 +276,7 @@ unification, with no annotations. Make that the language's architecture:
 no runtime library, memory-safe by F. It is the right target for kernels, but too
 small to host ellabella itself, which needs dynamic values, closures and a heap.
 Self-hosting (Plan 5) adds a **hosted tier**: the same C back end, plus heap
-values and a small runtime with memory management. Kernel code stays a subset
+values and a small runtime. Both tiers use the arena model of §8. Kernel code stays a subset
 that never touches the runtime, so `eb build` output for kernels still needs no
 runtime library.
 
@@ -334,6 +339,46 @@ access. Fil-C shows what retrofitting safety onto full C costs (its pointers
 take twice the memory, and every pointer load gains an indirection) [FilC];
 ellabella avoids that by owning the target subset.
 
+### H. Generated code carries its memory facts
+
+Experiment 21 measured what staging does to run-time memory, with two
+prototype primitives: `(allocs thunk)` counts what one call allocates, and
+`(code-report code)` reads generated code (a privileged read, as `offshore`'s
+is). Three findings:
+
+- **Staging removes the interpreter's allocation and leaves only the
+  program's own.** 02's compiled program allocates nothing (5,963 pairs and
+  1,980 closures interpreted). 19's compiled programs allocate exactly what
+  the hand-written ones do. 18's query allocates its 15 output rows (71,469
+  pairs interpreted), plus the index the optimiser chose. Fused stream loops
+  allocate nothing at all.
+- **What remains can be read off the generated code.** It is closed, and
+  hygiene makes every binder unique, so a syntactic pass is precise. Of the 19
+  `fn`s in 19's output, 16 are known functions (static in C) and 3 are
+  predicates passed to a function that only calls them, so none needs the
+  heap. Every fused loop carries a fixed number of values (3 to 8 in 17's
+  `zz`), known before it runs.
+- **What is computed while generating is static data.** It is allocated zero
+  times when the code runs. (19's `calc` allocates less compiled than written
+  by hand, because msp rebuilds a quoted constant each time it is evaluated
+  and the generated code persisted it once.)
+
+So the C back end should carry these facts through:
+
+- compile closures that provably don't escape without heap allocation;
+- report, for each exported function, its allocation sites, the state its
+  loops carry and its constants (`eb build --memory`), as ella's
+  `--placement` did, but read off the code instead of inferred;
+- let libraries emit allocations of a known size from formulas they already
+  hold: the query optimiser knows the index has one entry per customer;
+- put persisted constants in read-only static data.
+
+**Limits:** data-dependent quantities (how many rows match, how deep a
+recursion goes) are known only at run time; the generator can give formulas
+and bounds, not numbers. Prior work agrees from the other side: PyPy removes
+allocations by partially evaluating traces at run time [BCF+11]; LegoBase
+sizes its generated data structures from estimates of the query [KKRC14].
+
 ### G (optional). Brackets over a builder
 
 Experiment 18's line was: generators written against fixed builders (brackets)
@@ -367,16 +412,17 @@ builder. It is optional for usability, which is why it is listed separately.
 
 ## 2. Novelty, honestly
 
-| idea                                     | novelty                                     | closest prior art                                        | what is new here                                                                                           |
-| ---------------------------------------- | ------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| A file is a bracket                      | medium                                      | Racket phases [Fla02], MacoCaml [XWNY23]                 | phases and macro scope come from the existing multi-level `build`, with no separate expander               |
-| Syntax closures for splices              | low–medium                                  | [BR88], [HW08], Scala 3 inline [SBO18]                   | binding signatures enforced by `fv` and the dynamic scope check rather than a type system                  |
-| Declarations as data                     | low                                         | Zig, Staged SOP [PLW20]                                  | the combination with staging-based deriving and a C importer                                               |
-| Authority = free variables               | **high** (I found no prior statement of it) | ocaps [Mil06], W7 [Ree96], LACUNA [Lac26]                | hygiene + build-time resolution as the capability rule for _generated_ code; deterministic stage −1        |
-| Dynamic meta, monomorphic target         | low                                         | Terra, [Kov24]                                           | scope-safe let-insertion with branch-aware placement inside such a system                                  |
-| Proofs as stage-0 values                 | **medium–high**                             | DML bounds-check removal [XP98], AnyDSL filters [LBH+18] | unforgeable stage-0 tokens as the proof format; no dependent types and no range analysis                   |
-| Brackets over a builder                  | medium                                      | LMS / Scala-Virtualized, Squid, [NLSW16]                 | quotation syntax over tagless builders; the `eval` builder as an automatic oracle for differential testing |
-| Branch-aware `genlet` placement (exists) | high (per the report)                       | [KY22]                                                   | already built; worth a short paper                                                                         |
+| idea                                     | novelty                                     | closest prior art                                        | what is new here                                                                                                    |
+| ---------------------------------------- | ------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| A file is a bracket                      | medium                                      | Racket phases [Fla02], MacoCaml [XWNY23]                 | phases and macro scope come from the existing multi-level `build`, with no separate expander                        |
+| Syntax closures for splices              | low–medium                                  | [BR88], [HW08], Scala 3 inline [SBO18]                   | binding signatures enforced by `fv` and the dynamic scope check rather than a type system                           |
+| Declarations as data                     | low                                         | Zig, Staged SOP [PLW20]                                  | the combination with staging-based deriving and a C importer                                                        |
+| Authority = free variables               | **high** (I found no prior statement of it) | ocaps [Mil06], W7 [Ree96], LACUNA [Lac26]                | hygiene + build-time resolution as the capability rule for _generated_ code; deterministic stage −1                 |
+| Dynamic meta, monomorphic target         | low                                         | Terra, [Kov24]                                           | scope-safe let-insertion with branch-aware placement inside such a system                                           |
+| Proofs as stage-0 values                 | **medium–high**                             | DML bounds-check removal [XP98], AnyDSL filters [LBH+18] | unforgeable stage-0 tokens as the proof format; no dependent types and no range analysis                            |
+| Memory facts from generated code         | medium                                      | PyPy allocation removal [BCF+11], LegoBase [KKRC14]      | read off closed, hygienic generated code before it runs, instead of inferred from the source or found while it runs |
+| Brackets over a builder                  | medium                                      | LMS / Scala-Virtualized, Squid, [NLSW16]                 | quotation syntax over tagless builders; the `eval` builder as an automatic oracle for differential testing          |
+| Branch-aware `genlet` placement (exists) | high (per the report)                       | [KY22]                                                   | already built; worth a short paper                                                                                  |
 
 The field is moving toward this project's territory. Stageleft brings typed
 staging to standard Rust because Rust's macros are "unsafe, untyped" [Stageleft],
@@ -400,14 +446,15 @@ days each); treat it as ±50%.
 
 **Ideas:** A, B, C, golden tests (P0), provenance (from E).
 
-| step                                                                 | size                      | experiment |
-| -------------------------------------------------------------------- | ------------------------- | ---------- |
-| golden outputs for 01–20 in both modes (timings masked)              | ~80 py                    | 21         |
-| reader positions + provenance in errors                              | ~150 py                   | 21         |
-| file-as-bracket loader, module scope, `def~`, top-level `~`          | ~300 py                   | 22         |
-| syntax closures; delete read-time sugar; `prelude.eb`                | ~150 py, −100 py, ~300 eb | 22         |
-| vectors, hash tables, records, `record`/`variant`/`match`/`derive-*` | ~200 py, ~300 eb          | 23         |
-| modules and imports, instantiated per phase                          | ~200 py                   | 24         |
+| step                                                                     | size                      | experiment |
+| ------------------------------------------------------------------------ | ------------------------- | ---------- |
+| golden outputs for 01–21 in both modes (timings masked)                  | ~80 py                    | 22         |
+| strings as bytes, `#\a` as an integer, `i64` range checks (§8)           | ~80 py                    | 22         |
+| reader positions + provenance in errors                                  | ~150 py                   | 22         |
+| file-as-bracket loader, module scope, `def~`, top-level `~`              | ~300 py                   | 23         |
+| syntax closures; delete read-time sugar; `prelude.eb`                    | ~150 py, −100 py, ~300 eb | 23         |
+| vectors, persistent maps, records, `record`/`variant`/`match`/`derive-*` | ~200 py, ~300 eb          | 24         |
+| modules and imports, instantiated per phase                              | ~200 py                   | 25         |
 
 **Result:** `msp.py` grows from ~2.9k to ~3.8k lines (or splits into
 `reader`, `build`, `eval`, `pygen`, `cgen`, `check`), plus a ~600-line
@@ -417,17 +464,11 @@ forms, and the experiments become a regression suite. **About 3–5 weeks.**
 Implementing the `letrec*` module scope as frozen cells (§1.A) keeps that, so
 `compiled_fn` changes only in how it reads a top-level name.
 
-**Settle portability now** (each is cheap to decide today and expensive to
-change once the golden outputs and the self-hosted runtime depend on it):
-
-- **Integers.** Python gives bignums; C gives 64-bit `long`; the kernel tier
-  already uses `long`. Choose 64-bit integers that trap on overflow, or bignums
-  at stage 0 and 64-bit integers in kernels. The first is simpler to host.
-- **Strings.** Choose UTF-8 bytes or code points; `string-ref` costs differ.
-- **Ordering.** Fix the iteration order of hash tables (insertion order) so that
-  golden outputs don't depend on the host.
-- **Printing.** Fix how floats and generated names (`x_12`) print, since the
-  golden tests compare them.
+**Portability, settled** (§8): integers are `i64` and trap on overflow;
+bytes are integers (`#\a` is 97); strings are immutable UTF-8 bytes; stage 0
+uses persistent maps, not mutable hash tables. Two smaller choices remain,
+since the golden tests compare printed output: the iteration order of maps,
+and how floats and generated names (`x_12`) print.
 
 ### Plan 2: "eb/C: the preprocessor C should have had" (headline niche)
 
@@ -449,6 +490,8 @@ change once the golden outputs and the self-hosted runtime depend on it):
   structs, enums and prototypes into descriptors (C), so generators can derive
   serializers, printers and hash functions for **existing C types**
 - `extern` C functions arrive as capabilities (D), never ambiently
+- memory facts (H): no heap for closures that don't escape, a memory report
+  for each exported function, constants in static data
 
 Write as much of this as possible in eb rather than Python: `derive-*`, the
 header-descriptor reader, the C library and formatting. These carry over to the
@@ -541,28 +584,20 @@ ellabella compiles itself to native code, through C. This is the first
 Futamura projection applied to the language itself. Experiment 19 already did it
 for a 16-function subset, within 1% of hand-written code.
 
-| step | what                                                                                                                                                                                     | acceptance test                                                |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| S1   | **Hosted C tier and runtime.** Heap values (pairs, closures, vectors, records, strings, code values), primitives and I/O, written in C. Start with the Boehm collector; replace it later | experiment 19's compiled output runs as native C with a heap   |
-| S2   | **The full interpreter in eb.** Grow 19's interpreter to the whole language, including `build`, the `Code` record, `genlet` placement and both scope checks                              | runs every experiment, with the same golden output as `msp.py` |
-| S3   | **Stage it.** The staged interpreter is the compiler; `offshore` emits hosted-tier C                                                                                                     | the compiler, run by `msp.py`, compiles all experiments        |
-| S4   | **Bootstrap.** `msp.py` compiles the compiler to `eb1`; `eb1` compiles it again to `eb2`                                                                                                 | `eb1` and `eb2` produce byte-identical C: the fixed point      |
-| S5   | **`run` while a native program runs.** Interpret generated code at first; compile code that is used often with `cc` + `dlopen` behind a content-hash cache (what `c-load` does now)      | experiment 15's break-even measured natively                   |
+| step | what                                                                                                                                                                                | acceptance test                                                |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| S1   | **Hosted C tier and runtime.** Heap values (pairs, closures, vectors, records, strings, code values), the arena runtime of §8, primitives and I/O, written in C                     | experiment 19's compiled output runs as native C with a heap   |
+| S2   | **The full interpreter in eb.** Grow 19's interpreter to the whole language, including `build`, the `Code` record, `genlet` placement and both scope checks                         | runs every experiment, with the same golden output as `msp.py` |
+| S3   | **Stage it.** The staged interpreter is the compiler; `offshore` emits hosted-tier C                                                                                                | the compiler, run by `msp.py`, compiles all experiments        |
+| S4   | **Bootstrap.** `msp.py` compiles the compiler to `eb1`; `eb1` compiles it again to `eb2`                                                                                            | `eb1` and `eb2` produce byte-identical C: the fixed point      |
+| S5   | **`run` while a native program runs.** Interpret generated code at first; compile code that is used often with `cc` + `dlopen` behind a content-hash cache (what `c-load` does now) | experiment 15's break-even measured natively                   |
 
 **What it decides early.** S2 is the hard step: the `Code` record, placement and
 C4C must be written in eb, so they need a written semantics before that point,
-which is one more reason to write it during Plans 1–2. Memory management is the
-main open choice:
-
-- **Boehm** is conservative and needs no cooperation from generated code.
-  It is the fastest way to bootstrap.
-- **A precise copying collector** needs generated code to record its roots (a
-  shadow stack). It is about 500 lines of C.
-- **Perceus reference counting** [RXdML21] gives deterministic memory and
-  in-place reuse, but recursive closures form cycles, so it needs
-  `letrec` closures to be handled specially.
-
-Boehm first, and revisit after S4.
+which is one more reason to write it during Plans 1–2. Memory management is
+decided (§8): arenas with copy-out, about 400 lines of C, no tracing collector.
+The compiler compiles each top-level form in its own arena, so its memory is
+bounded by the largest form.
 
 **After S4**, the old research items become ordinary work. Generators are
 compiled, because the compiler compiles everything (P6). Brackets in the
@@ -621,12 +656,12 @@ the extension story. Do it last, if at all.
 
 | old item                    | status here                                                                                                                                                                                  |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| P0 golden tests             | **kept**, first (exp 21)                                                                                                                                                                     |
+| P0 golden tests             | **kept**, first (exp 22)                                                                                                                                                                     |
 | P1 `match-code`             | **deferred.** B gives inspection of _source_ at stage −1, and G gives inspection of generators. What remains is inspecting code someone else built at run time, which no planned niche needs |
 | P2 compile-time splices     | **kept**, as A + B                                                                                                                                                                           |
 | P3 refs and extrusion       | **narrowed.** Refs in the target are second-class (F), so they can't extrude. Refs in generators stay covered by C4C                                                                         |
 | P4 gradual contextual types | **deferred.** Generated code is fully checked by inference (E); generator typing only reports errors earlier                                                                                 |
-| P5 data and modules         | **kept**, as C + modules (exp 23–24)                                                                                                                                                         |
+| P5 data and modules         | **kept**, as C + modules (exp 24–25)                                                                                                                                                         |
 | P6 compile generators       | **comes with self-hosting** (Plan 5). Until then generation is ~5 ms per 16 functions and `cc` dominates any eb/C build, so it isn't worth doing in Python                                   |
 | P7 the tower                | **after Plan 5's bootstrap**                                                                                                                                                                 |
 
@@ -634,23 +669,25 @@ the extension story. Do it last, if at all.
 
 Each step has one measurable acceptance test, in the style of 01–20.
 
-| exp | step                                   | acceptance test                                                                                                                        |
-| --- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| 21  | golden outputs; source positions       | all 20 experiments pass in both modes; an error in generated code names its generator line                                             |
-| 22  | file as a bracket; syntax closures     | `desugar` deleted; 18 and 19 generate byte-identical code from `prelude.eb`                                                            |
-| 23  | records, variants, `match`, `derive-*` | experiment 10 rewritten with no separate schema data; `point` derives eq/show/validate                                                 |
-| 24  | modules with phases                    | the stream library (17) is an importable module, used at stage −1 and at stage 0 in the same program                                   |
-| 25  | lexical authority (D)                  | 07's bug becomes a generation-time error; no experiment does I/O without a capability                                                  |
-| 26  | eb/C: structs, slices, loops, `inout`  | 17's pipelines over C arrays; a C struct round-trips through generated code                                                            |
-| 27  | proofs as values (F)                   | zero checks inside fused loops; one check per access in a hand-written loop; time both                                                 |
-| 28  | `import-c`, `#line`, `emit`            | derive a printer for a struct from a real system header; `gdb` steps through the `.eb` source                                          |
-| 29  | eb/py                                  | the regex matcher and query compiler called from Python on numpy data                                                                  |
-| 30  | builders (G), optional                 | every experiment's generators checked automatically against their `eval`-builder erasure; 18's bracketed predicate gets the index join |
+| exp | step                                      | acceptance test                                                                                                                        |
+| --- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 21  | run-time memory, seen from staging (done) | staged code allocates only what the program needs; `code-report` reads the rest off the generated code (§8)                            |
+| 22  | golden outputs; source positions          | all 21 experiments pass in both modes; an error in generated code names its generator line                                             |
+| 23  | file as a bracket; syntax closures        | `desugar` deleted; 18 and 19 generate byte-identical code from `prelude.eb`                                                            |
+| 24  | records, variants, `match`, `derive-*`    | experiment 10 rewritten with no separate schema data; `point` derives eq/show/validate                                                 |
+| 25  | modules with phases                       | the stream library (17) is an importable module, used at stage −1 and at stage 0 in the same program                                   |
+| 26  | lexical authority (D)                     | 07's bug becomes a generation-time error; no experiment does I/O without a capability                                                  |
+| 27  | eb/C: structs, slices, loops, `inout`     | 17's pipelines over C arrays; a C struct round-trips through generated code; a memory report (H) for each exported function            |
+| 28  | proofs as values (F)                      | zero checks inside fused loops; one check per access in a hand-written loop; time both                                                 |
+| 29  | `import-c`, `#line`, `emit`               | derive a printer for a struct from a real system header; `gdb` steps through the `.eb` source                                          |
+| 30  | eb/py                                     | the regex matcher and query compiler called from Python on numpy data                                                                  |
+| 31  | builders (G), optional                    | every experiment's generators checked automatically against their `eval`-builder erasure; 18's bracketed predicate gets the index join |
 
-Steps 21–25 are Plan 1 plus D, about 5–7 weeks. After 28 ellabella is a tool
-someone else could use for real work, about 4–6 months from now. Step 29 is
+Step 21 is done: it measured what staging says about run-time memory (§8).
+Steps 22–26 are Plan 1 plus D, about 5–7 weeks. After 29 ellabella is a tool
+someone else could use for real work, about 4–6 months from now. Step 30 is
 optional (Plan 3 weakens once ellabella is native). Plan 5's steps S1–S5 follow
-28.
+29.
 
 **From now on, freeze the Python back end.** `PyGen` keeps working, so the
 `--compile` columns of the golden tests stay meaningful, but it gets no new
@@ -678,8 +715,128 @@ features. New features go into the semantics, `prelude.eb` and the C back end.
    bootstrap compiler and the reference for golden tests. Its Python back end is
    frozen.
 
-Still open: the portability choices in Plan 1 (integers, strings, ordering,
-printing), and memory management for the hosted tier (Plan 5; Boehm first).
+5. **Memory** (§8). Stage 0 is immutable, in a stack of arenas, and leaving
+   an arena copies its result out. Kernels are mutable, in the same arenas,
+   and nothing escapes them. No tracing GC and no Boehm.
+6. **Virtual memory** is used only inside the runtime: one reserved range for
+   the arenas and one for copying. It is never part of the semantics.
+7. **Integers** are `i64` and trap on overflow, in both tiers, with explicit
+   wrapping operators (`+%`, `*%`) and sized types in kernels.
+8. **Bytes and strings.** A byte is an integer (`#\a` is 97), and strings
+   are immutable UTF-8 bytes, in both tiers.
+9. **Maps.** Stage 0 uses persistent hash maps, not mutable tables.
+
+Still open: the iteration order of maps, and how floats and generated names
+print (Plan 1).
+
+## 8. Memory model (decided 9 December 2026)
+
+> **Stage 0 (and −1): immutable values in a stack of arenas; leaving an arena
+> copies its result out.**
+> **Stage 1 (kernels): mutable values in the same stack of arenas; nothing
+> leaves, because references are second-class.**
+
+It is one mechanism, a bump allocator that resets. The tiers differ only in
+how a value leaves an arena: by copying at stage 0, and not at all at stage 1.
+That is the stage split itself, a functional meta level and a first-order
+imperative object level [Kov24], applied to memory.
+
+### Why this is enough
+
+- **Stage 0 has no mutation.** None of experiments 01–21 uses `set!`, vectors
+  or mutable tables; nearly every `eq?` compares symbols or bytes. Mutation
+  exists only inside the implementation (the `genlet` memo table, which is
+  already cleared after each top-level form).
+- **In an immutable heap, pointers only point from newer objects to older
+  ones.** An object can only refer to what existed when it was built. Erlang's
+  per-process collector rests on the same property [ErlGC]. So everything in
+  an arena opened after a mark is reachable only from that arena's result,
+  and freeing the arena needs nothing but copying the result out: no write
+  barrier, no remembered set, no stack maps, no full collections.
+- **Staged code allocates only what the program needs** (21, §1.H), and the
+  generator's own memory is a phase with an end: of everything 19's compiler
+  allocates, only the code it returns survives `run` (266 code values made, 1
+  kept). Staging boundaries are natural arena boundaries.
+
+### The runtime (about 400 lines of C)
+
+- **One reserved address range,** bump-allocated. Address order is age, so
+  "is this object in the arena being freed?" is one comparison, `p >= mark`.
+- **`(with-arena body)`** records `mark`, runs `body`, and copies its result out
+  with a Cheney copy that stops at any pointer below `mark`: only the new part
+  of the result is copied. The copy goes to a scratch range with final
+  addresses already computed, then moves down to `mark` in one block. Sharing
+  is preserved and no reference to the old copies survives, so `eq?` stays
+  identity.
+- **Large objects** (over about 64 KiB) live outside the arena, as in Erlang;
+  leaving an arena moves them to the parent's list. **Resources** (files,
+  `dlopen` handles) carry a finalizer that moves the same way, as in ella.
+- **Boundaries:** loading a module, compiling each top-level form (in the
+  self-hosted compiler), `run`, library loop forms, and explicit `with-arena`.
+  None is needed for correctness: a program without boundaries never frees,
+  which is what DMD does on purpose (a bump allocator nearly doubled its
+  speed), though its users report running out of memory [Bri]. So the
+  compiler puts a boundary around each form.
+- **Later, optionally:** collection at returns and tail calls, with the
+  result or the arguments as the only roots. Immutability makes it sound
+  without a barrier, so it is purely a performance setting.
+- **Long-running state:** a loop that carries a large persistent map copies
+  only the changed part each iteration, but replaced versions pile up in the
+  loop's arena. A `loop-carry` form compacts every k iterations: ella's "two
+  arenas that take turns" (its §16), without the analysis.
+- `with-arena` is dynamically scoped, so no function signature mentions an
+  arena. That avoids what put Go's arena proposal on hold: arenas had to be
+  passed through every API [GoArena].
+
+### Kernels
+
+No heap by default: fused loops, regex and `power` allocate nothing, and
+results go into buffers the caller provides. A library can open a
+`with-arena` block; its memory is reached only through second-class slices, so
+nothing escapes and nothing is copied. Output that uses arenas gets the ~50
+lines of arena code emitted as `static` functions, so eb/C still needs no
+runtime library. What a kernel allocates is in its memory report (§1.H).
+
+### Values
+
+|          | stage 0 (and −1)                                                                       | kernels                                                                                                        |
+| -------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| integers | `i64`, trap on overflow; unboxed when they fit in 63 bits, boxed otherwise (invisible) | `i8` to `u64`, inferred, `i64` by default; trap on overflow (`__builtin_*_overflow`); proofs (F) remove checks |
+| wrapping | explicit operators `+%`, `*%`                                                          | the same                                                                                                       |
+| bytes    | integers; `#\a` is 97; `string-ref` returns one                                        | `u8`                                                                                                           |
+| strings  | immutable UTF-8 bytes; Unicode is a library (`utf8-each`)                              | a read-only `(ptr, len)` slice, not NUL-terminated                                                             |
+| floats   | `f64`, boxed                                                                           | `f32`, `f64`                                                                                                   |
+| maps     | persistent hash maps (HAMTs)                                                           | caller-provided or arena memory                                                                                |
+
+Go's strings work the same way: immutable bytes, indexing yields bytes. The
+byte-as-integer rule removes `offshore`'s guess between `char` and `str`.
+
+### Virtual memory
+
+Two reservations in total: the arena range and the scratch range. Targets
+without virtual memory (wasm, eBPF, embedded) use fixed buffers; the semantics
+never depends on it. One range per object is out: Linux's default
+`vm.max_map_count` is still 65,530, though Fedora 39+ and Arch raise it
+[MaxMap].
+
+### Considered and dropped
+
+- **Boehm**, then a custom collector: one runtime from the start instead.
+- **Collecting at every return** with thresholds, a tenure watermark, a
+  remembered set and full collections: immutability removes the need.
+- **Reference counting** (Perceus [RXdML21]): `letrec` closures form cycles.
+- **Pools with generational references** (Vale): they detect a use after free
+  but don't decide when to free; dropped until a program needs them.
+- **ella's placement inference** (most of its `lower.py`): needed there
+  because its data was mutable with value semantics. Here immutability makes
+  copying invisible, and in kernels the generator does the placement.
+
+### In the prototype now
+
+Strings become Python `bytes`, `#\x` reads as an integer, integer operations
+check the `i64` range, and experiments 06 and 20 compare with `#\*` instead
+of `"*"`. `with-arena` is a no-op in Python apart from statistics: copying out
+is unobservable, so the prototype's behaviour is the specification.
 
 ---
 
@@ -688,16 +845,22 @@ printing), and memory management for the hosted tier (Plan 5; Boehm first).
 New in this document (the design report's list covers the rest: [Fla02],
 [KY22], [Kov22], [SBO18], [TW26], [XWNY23], [PVSK18], [DHA+13] and others).
 
+- **[BCF+11]** Carl Friedrich Bolz, Antonio Cuni, Maciej Fijałkowski, Michael Leuschel, Samuele Pedroni and Armin Rigo. Allocation Removal by Partial Evaluation in a Tracing JIT. PEPM 2011. doi:10.1145/1929501.1929508
 - **[BR88]** Alan Bawden and Jonathan Rees. Syntactic closures. LFP 1988.
 - **[Bor23]** Fernando Borretti. Introducing Austral; How capabilities work in Austral. <https://borretti.me/article/introducing-austral>, <https://austral.github.io/tutorial/capability-based-security>
+- **[Bri]** Walter Bright. Increasing Compiler Speed by Over 75%. <https://digitalmars.com/articles/b87.html>; users on memory: <https://digitalmars.com/d/archives/digitalmars/D/DMD_memory_management_265888.html>
+- **[ErlGC]** Erlang garbage collector documentation. <https://www.erlang.org/doc/apps/erts/garbagecollection>
 - **[FAA+23]** Matthew Flatt et al. Rhombus: A New Spin on Macros without All the Parentheses. OOPSLA 2023. doi:10.1145/3622818
 - **[FilC]** Fil-C. <https://fil-c.org/>; LWN coverage, Oct 2025: <https://lwn.net/Articles/1042938/>
+- **[GoArena]** Go proposal: memory regions (arenas on indefinite hold). <https://go.googlesource.com/proposal/+/HEAD/design/70257-memory-regions.md>
 - **[HORM08]** Christian Hofer, Klaus Ostermann, Tillmann Rendel and Adriaan Moors. Polymorphic embedding of DSLs. GPCE 2008.
 - **[HW08]** David Herman and Mitchell Wand. A Theory of Hygienic Macros. ESOP 2008.
+- **[KKRC14]** Yannis Klonatos, Christoph Koch, Tiark Rompf and Hassan Chafi. Building Efficient Query Engines in a High-Level Language (LegoBase). VLDB 2014. doi:10.14778/2732951.2732959
 - **[Kov24]** András Kovács. Closure-Free Functional Programming in a Two-Level Type Theory. PACMPL 8 (ICFP 2024), 659–692. <https://andraskovacs.github.io/pdfs/2ltt_icfp24.pdf>
 - **[Lac26]** LACUNA: Safe Agents as Recursive Program Holes. arXiv:2605.28617 (2026). I read excerpts only.
 - **[LBH+18]** Roland Leißa et al. AnyDSL: A Partial Evaluation Framework for Programming High-Performance Libraries. OOPSLA 2018. <https://anydsl.github.io>
 - **[LKXY26]** Li, Kramarz, Xie and Yallop. Mechanised Semantics of Multi-stage Programming. PACMPL 10 (OOPSLA1 2026). doi:10.1145/3798260
+- **[MaxMap]** Fedora change: increase vm.max_map_count. <https://fedoraproject.org/wiki/Changes/IncreaseVmMaxMapCount>
 - **[Mil06]** Mark S. Miller. Robust Composition. PhD thesis, Johns Hopkins, 2006; see also <https://en.wikipedia.org/wiki/Object-capability_model>
 - **[NLSW16]** Shayan Najd, Sam Lindley, Josef Svenningsson and Philip Wadler. Everything old is new again: quoted domain-specific languages. PEPM 2016.
 - **[OEW+16]** Leo Osvald, Grégory Essertel, Xilun Wu, Lilliam I. González Alayón and Tiark Rompf. Gentrification Gone too Far? Affordable 2nd-Class Values for Fun and (Co-)Effect. OOPSLA 2016. <https://www.cs.purdue.edu/homes/rompf/papers/osvald-oopsla16.pdf>

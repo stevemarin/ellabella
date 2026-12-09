@@ -1,0 +1,141 @@
+; 21 — What does staging tell us about run-time memory?
+;
+; Two questions. Does generated code allocate less than the program it came
+; from? And can we know, before it runs, what it will allocate?
+;
+;   (allocs thunk)     (result pairs closures code-values) for one call.
+;                      Pairs and closures are the object program's heap;
+;                      msp's own environments are Python dicts, not counted.
+;   (code-report c)    what generated code allocates, read off its syntax
+;                      (a privileged read, as offshore's is):
+;                        functions  letrec-bound fns: known, lambda-lifted
+;                                   in C, never allocated
+;                        local      fns passed to a known function that only
+;                                   calls them: they never escape, no heap
+;                        escaping   any other fn (the entry fn not counted)
+;                        sites      calls of allocating primitives
+;                        constants  compound constants: static data, made at
+;                                   generation time, never allocated when run
+;                        state      parameter counts of the letrec functions:
+;                                   for a fused loop, the values it carries
+;   (load path)        run another experiment silently, to reuse it
+;
+; The interpreter makes a closure each time it evaluates a letrec, so a fused
+; loop shows a closure or two per call here. In C those are static functions
+; (code-report counts them as "functions"); they are an artifact of msp.
+;
+; With --compile, closures made by compiled code are Python functions and
+; can't be counted, so only pairs are shown. Two pair counts change too: the
+; Python back end hoists quoted constants, so hand-written calc (section 4)
+; allocates 240 pairs, not 840, and 02's interpreter 5960, not 5963.
+
+(def (row label thunk)
+  (let r (allocs thunk)
+    (if (compiling?)
+        (print " " label "  pairs:" (nth r 1))
+        (print " " label "  pairs:" (nth r 1) " closures:" (nth r 2)))))
+(def (report label c) (print " " label (code-report c)))
+
+;; ------------------------------------------------------------ 1. 02
+(load "02-interpreter-to-compiler.msp")
+(print "=== 02: interpreter -> compiler, main 15")
+(row "interpreted " (fn () (run-interp prog 15)))
+(row "compiled    " (fn () (compiled 15)))
+(row "hand-written" (fn () (hmain 15)))
+(report "generated:" compiled-code)
+;; The interpreter's environments (association lists) and its closures are
+;; all gone. What is left: 02 curries its functions (14 fixed that with
+;; gen-fn), and each partial application is a closure.
+
+;; ------------------------------------------------------------ 2. 17
+(load "17-streams.msp")
+(print "")
+(print "=== 17: stream pipelines (n = 200; zz: n = 30, m = 20)")
+(row "sq-evens  lists           " (fn () (l-sq-evens 200)))
+(row "          unstaged streams" (fn () (u-sq-evens 200)))
+(row "          fused           " (fn () (f-sq-evens 200)))
+(row "          hand-written    " (fn () (h-sq-evens 200)))
+(row "tri-sum   lists           " (fn () (l-tri-sum 200)))
+(row "          unstaged streams" (fn () (u-tri-sum 200)))
+(row "          fused           " (fn () (f-tri-sum 200)))
+(row "          hand-written    " (fn () (h-tri-sum 200)))
+(row "zz        lists           " (fn () (l-zz 30 20)))
+(row "          unstaged streams" (fn () (u-zz 30 20)))
+(row "          fused           " (fn () (f-zz 30 20)))
+(report "sq-evens:" sq-evens)
+(report "tri-sum: " tri-sum)
+(report "zz:      " zz)
+;; Fused code has no allocation sites at all, and every fn in it is a known
+;; function. The state of each loop is a fixed number of scalars, known
+;; before the code runs: zz's loops carry 3 to 8 values each. So its memory
+;; is O(1), and the generator knew it.
+
+;; ------------------------------------------------------------ 3. 18
+(load "18-query-compiler.msp")
+(print "")
+(print "=== 18: the query (200 orders x 20 customers, 15 result rows)")
+(row "interpreted         " (fn () (interpret q)))
+(row "interpreted, optim. " (fn () (interpret (optimise q))))
+(row "compiled            " (fn () (f-plain orders customers)))
+(row "compiled, optimised " (fn () (f-opt orders customers)))
+(row "compiled, tagless   " (fn () (f-tf orders customers)))
+(report "compiled:          " c-plain)
+(report "compiled, optim.:  " c-opt)
+;; Compiled without optimising, the query allocates exactly its output: 15
+;; rows of (name total), 3 pairs each. Optimised, it also builds the index
+;; for the index join (build-index), about 80 pairs for 20 customers. The
+;; optimiser knew that size when it chose the join: the index has one entry
+;; per customer.
+
+;; ------------------------------------------------------------ 4. 19
+(load "19-self-interpreter.msp")
+(print "")
+(print "=== 19: a subset of msp, interpreted vs compiled vs written by hand")
+(row "fib 12     interpreted" (fn () ((i 'fib) (list 12))))
+(row "           compiled   " (fn () ((c 'fib) 12)))
+(row "           native     " (fn () (n-fib 12)))
+(row "sort 40    interpreted" (fn () ((i 'sort-test) (list 40))))
+(row "           compiled   " (fn () ((c 'sort-test) 40)))
+(row "           native     " (fn () (n-sort-test 40)))
+(row "queens 5   interpreted" (fn () ((i 'queens-test) (list 5))))
+(row "           compiled   " (fn () ((c 'queens-test) 5)))
+(row "           native     " (fn () (n-queens-test 5)))
+(row "calc 40    interpreted" (fn () ((i 'calc-test) (list 40))))
+(row "           compiled   " (fn () ((c 'calc-test) 40)))
+(row "           native     " (fn () (n-calc-test 40)))
+(report "generated:" code)
+;; Compiled code allocates what the program itself allocates, the same as
+;; the hand-written version: quicksort's conses and filter's closures.
+;; Of the 19 fns in the generated code, 16 are known functions and the other
+;; 3 are the predicates quicksort passes to filter, which only calls them:
+;; none needs the heap.
+;;
+;; calc allocates LESS compiled than written by hand (240 pairs against
+;; 840). Each call evaluates the quoted expression '(+ (* x x) ...), and msp
+;; turns a quote into fresh pairs every time it is evaluated: 15 pairs per
+;; call. The compiler persisted that constant once, when it generated the
+;; code (constants: 1). A native implementation hoists constants anyway (the
+;; --compile back end does, and there hand-written calc allocates 240 too);
+;; staging makes it the general rule: what is computed at generation time is
+;; static data in the output, allocated zero times.
+
+;; ------------------------------------------------------------ 5. generation
+(def (gen label thunk)
+  (let r (allocs thunk)
+    (print " " label "  made: pairs" (nth r 1)
+           (if (compiling?) "" (string-append " closures " (show (nth r 2))))
+           " code values" (nth r 3)
+           "  kept: 1 code value of" (lookup 'nodes (code-report (car r))) "nodes")))
+(print "")
+(print "=== generation is a phase: what the generator makes vs what it keeps")
+(gen "19, 16 functions" (fn () (comp-prog prog entries)))
+(load "17-streams.msp")
+(gen "17 zz           "
+     (fn () `(fn (n m) ~(s-sum (s-zip-with (fn (a b) `(* ~a ~b))
+                                           (s-flat-map (fn (x) (s-range `0 x)) (s-range `0 `n))
+                                           (s-flat-map (fn (y) (s-range y `m)) (s-range `0 `m)))))))
+;; Everything the generator made, except the one code value it returns, is
+;; garbage as soon as run or offshore has consumed it. So the staging
+;; boundary is a natural place to free memory: an arena for generation, from
+;; which only the generated code (and the values persisted into it) is
+;; copied out.

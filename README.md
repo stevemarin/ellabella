@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~2900-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~3100-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -97,8 +97,18 @@ characters, strings, `let`, `if`, and `letrec` functions called directly), with
 types inferred by unification. Tail-calling `letrec` groups become labels and
 `goto`s; other groups become static C functions. `c-load` compiles the result
 with `cc -O2` and calls it from msp; `c-time` times a C expression in a C loop.
-Every experiment prints the
-same results in both modes.
+
+Three tools measure memory (21). `(allocs thunk)` counts the pairs, closures
+and code values one call allocates. `(code-report code)` reads generated code
+the way `offshore` does and reports what it will allocate: its known
+functions, closures that never escape, allocation sites, constants and the
+state each loop carries. `(load "file")` runs another experiment silently, so
+21 can reuse 02, 17, 18 and 19; the level checker reads the loaded file's
+definitions.
+
+Every experiment prints the same results in both modes, except where 15 and
+21 say otherwise: compiled code's closures are Python functions, which
+`allocs` can't count.
 
 ## Results
 
@@ -126,6 +136,7 @@ same results in both modes.
 | 18  | staged query compiler + optimiser          | yes            | pushdown and index joins for data or tagless-final predicates; bracket generators only get pushdown (by probing). 75× over interpreting |
 | 19  | staged interpreter for a subset of msp     | yes            | 16 functions: within 1% of hand-written in steps, 0–22% faster with `--compile`, 400–750× over the meta-interpreter. Scales linearly    |
 | 20  | the generators of 01, 06, 17 emitting C    | yes            | generators unchanged. Regex 6× faster than Kernighan–Pike's C; fused streams as fast as hand-written loops; `power` no better than `cc` |
+| 21  | what staging says about run-time memory    | yes            | compiled code allocates only what the program needs (02: 5,963 pairs → 0; 18: 71,469 → 45, the output). Fused loops allocate nothing    |
 
 ### What plain MSP can do
 
@@ -185,6 +196,20 @@ same results in both modes.
   helps when `n` is known at run time. So the same generators can drive a
   language with a weak metaprogramming story, and staging pays exactly where
   the target's own optimiser stops.
+- **Knowing run-time memory before running** (21). Staging removes the
+  interpreter's allocation and leaves only the program's own: 02's compiled
+  program allocates nothing (5,963 pairs interpreted), 19's compiled programs
+  allocate exactly what the hand-written ones do, and 18's query allocates
+  its 15 output rows (71,469 pairs interpreted). Fused stream loops have no
+  allocation sites at all, and each carries a fixed number of values, known
+  before it runs. Because generated code is closed and every binder is
+  unique, a syntactic pass over it is precise: of the 19 `fn`s in 19's output,
+  16 are known functions and 3 are predicates passed to a function that only
+  calls them, so none needs the heap. Anything computed while generating is
+  static data in the output, allocated zero times. Generation itself is a
+  phase with an end: of everything a generator allocates, only the code it
+  returns survives `run` (19: 266 code values made, 1 kept), so the staging
+  boundary is a natural place to free memory.
 - **Real speedups, not just fewer steps** (15). With `--compile`, staging speeds
   up 01 3.8×, 02 227× and 06 3×, against 5.3×, 35× and 2.9× by step count. Steps
   weigh every evaluation the same. Compiled, the overhead staging removes

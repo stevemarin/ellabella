@@ -2625,7 +2625,158 @@ def install_prims(I):
         r = I.apply(thunk, [])
         return Pair(r, I.steps - before)
 
+    @p("allocs")
+    def _allocs(thunk):
+        """(allocs thunk) -> (result pairs closures code-values): what one call
+        allocates. Pairs and closures are the object program's heap; msp's own
+        environments are Python dicts and don't count. Closures made by code
+        compiled with --compile are Python functions and don't count either."""
+        made = {Pair: 0, Closure: 0, Code: 0}
+        inits = {cls: cls.__init__ for cls in made}
+
+        def counting(cls):
+            orig = inits[cls]
+
+            def init(self, *a, **k):
+                made[cls] += 1
+                orig(self, *a, **k)
+
+            return init
+
+        for cls in made:
+            cls.__init__ = counting(cls)
+        try:
+            r = I.apply(thunk, [])
+        finally:
+            for cls, init in inits.items():
+                cls.__init__ = init
+        return from_list([r, made[Pair], made[Closure], made[Code]])
+
+    @p("code-report")
+    def _code_report(c):
+        """(code-report c) -> what generated code will allocate, read off its
+        syntax (a privileged read, like offshore's). See code_report."""
+        if not isinstance(c, Code):
+            raise LangError("code-report expects code, got " + show(c))
+        return code_report(closed_ast(c))
+
+    @p("load")
+    def _load(path):
+        """(load path) -> run another file in this interpreter, printing
+        nothing, so its definitions can be reused. Relative to the file being
+        run. Not checked: the file is checked when it is run on its own. A
+        stand-in until modules exist."""
+        with open(os.path.join(I.file_dir, path)) as f:
+            forms = parse(tokenize(f.read()))
+        quiet, I.quiet = I.quiet, True
+        try:
+            I.run_forms(forms)
+        finally:
+            I.quiet = quiet
+        return True
+
     I.orig = dict(g)  # the primitives as installed, for the compiler to inline
+
+
+# Allocating primitives, for code_report. (append and range are prelude
+# functions, but generated code calls them like primitives.)
+_ALLOC_PRIMS = {"cons", "list", "append", "range", "map", "string-append"}
+
+
+def code_report(ast):
+    """What generated code allocates, read off its syntax. Generated code is
+    closed and hygiene makes every binder unique, so a syntactic pass is
+    precise enough to say:
+      functions:  fns bound by letrec: known functions, lambda-lifted (static)
+                  in C, so they are never allocated
+      local:      fns passed to a known function whose parameter is only ever
+                  called (or passed on in the same position): they never
+                  escape, so they need no heap
+      escaping:   every other fn (not counting the entry point, the outer fn)
+      sites:      calls of allocating primitives
+      constants:  compound constants (quoted or persisted): static data,
+                  built at generation time and never allocated when run
+      state:      the parameter counts of the letrec functions: for a fused
+                  loop, the number of values it carries
+      nodes:      the size of the code"""
+    fns = {}
+
+    def collect(a):
+        if isinstance(a, list) and a:
+            if a[0] is LETREC and isinstance(a[1], list):
+                for name, rhs in a[1]:
+                    if isinstance(rhs, list) and rhs and rhs[0] is FN:
+                        fns[name] = rhs
+            elif a[0] is LETREC and isinstance(a[2], list) and a[2] and a[2][0] is FN:
+                fns[a[1]] = a[2]
+            for x in a:
+                collect(x)
+
+    collect(ast)
+
+    def only_called(p, body, f, i):
+        ok = True
+
+        def walk(a, pos):
+            nonlocal ok
+            if a is p:
+                ok = ok and pos in ("head", "same")
+            elif isinstance(a, list) and a and a[0] is not QUOTE:
+                for j, x in enumerate(a):
+                    walk(x, "head" if j == 0 else "same" if a[0] is f and j - 1 == i else "arg")
+
+        walk(body, "arg")
+        return ok
+
+    r = {"functions": 0, "local": 0, "escaping": 0, "constants": 0}
+    sites = {}
+    nodes = 0
+
+    def walk(a, ctx):
+        nonlocal nodes
+        nodes += 1
+        if isinstance(a, Const):
+            r["constants"] += isinstance(a.v, Pair)
+            return
+        if not (isinstance(a, list) and a):
+            return
+        h = a[0]
+        if h is QUOTE:
+            r["constants"] += isinstance(a[1], list) and bool(a[1])
+            return
+        if h is FN:
+            if ctx == "letrec":
+                r["functions"] += 1
+            elif isinstance(ctx, tuple):
+                f, i = ctx
+                ps, body = fns[f][1], fns[f][2]
+                r["local" if i < len(ps) and only_called(ps[i], body, f, i) else "escaping"] += 1
+            elif ctx != "entry":
+                r["escaping"] += 1
+            walk(a[2], None)
+            return
+        if h is LETREC:
+            if isinstance(a[1], list):
+                for _, rhs in a[1]:
+                    walk(rhs, "letrec")
+                walk(a[2], None)
+            else:
+                walk(a[2], "letrec")
+                walk(a[3], None)
+            return
+        if isinstance(h, Sym) and h.name in _ALLOC_PRIMS:
+            sites[h.name] = sites.get(h.name, 0) + 1
+        known = isinstance(h, Sym) and h in fns
+        for j, x in enumerate(a):
+            walk(x, (h, j - 1) if known and j > 0 else None)
+
+    walk(ast, "entry")
+    state = [len(f[1]) for f in fns.values()]
+    return from_list(
+        [Pair(S(k), v) for k, v in r.items()]
+        + [Pair(S("sites"), from_list([Pair(S(k), v) for k, v in sorted(sites.items())]))]
+        + [Pair(S("state"), from_list(state)), Pair(S("nodes"), nodes)]
+    )
 
 
 # ----------------------------------------------------------------- main
@@ -2692,8 +2843,9 @@ E0 = frozenset()  # type: ignore
 
 
 class Checker:
-    def __init__(self, gtypes):
+    def __init__(self, gtypes, file_dir="."):
         self.g = gtypes  # global name -> type
+        self.file_dir = file_dir  # for (load "file"): see loaded_defs
         self.errors = []
         self.ctx = ""
         self.n_ids = 0
@@ -2717,6 +2869,7 @@ class Checker:
             if isinstance(f, list) and f and f[0] is DEF:
                 name = f[1][0] if isinstance(f[1], list) else f[1]
                 self.g.setdefault(name, UNK)
+            self.loaded_defs(f)
         for i, f in enumerate(forms):
             if isinstance(f, list) and f and f[0] is DEF:
                 if isinstance(f[1], list):
@@ -2730,6 +2883,22 @@ class Checker:
                 self.ctx = f"top-level form {i + 1}"
                 self.chk(f, {}, 0)
         return self.errors
+
+    def loaded_defs(self, f, seen=None):
+        """A top-level (load "file") defines that file's names: register them
+        as unknown. The file itself is checked when it is run on its own."""
+        if not (isinstance(f, list) and len(f) == 2 and f[0] is S("load") and isinstance(f[1], str)):
+            return
+        path = os.path.join(self.file_dir, f[1])
+        seen = seen if seen is not None else set()
+        if path in seen or not os.path.exists(path):
+            return
+        seen.add(path)
+        with open(path) as fh:
+            for g in parse(tokenize(fh.read())):
+                if isinstance(g, list) and g and g[0] is DEF:
+                    self.g.setdefault(g[1][0] if isinstance(g[1], list) else g[1], UNK)
+                self.loaded_defs(g, seen)
 
     def chk(self, e, env, n):
         """-> (type, M): M = ids of bracket-bound variables e mentions free."""
@@ -2903,7 +3072,7 @@ def main(argv):
         I.file_dir = os.path.dirname(os.path.abspath(path))
         forms = parse(tokenize(src))
         if checking:
-            errors = Checker(I.gtypes).check_forms(forms)
+            errors = Checker(I.gtypes, I.file_dir).check_forms(forms)
             if errors:
                 print(f"!! level check failed for {path}:")
                 for msg in errors:
