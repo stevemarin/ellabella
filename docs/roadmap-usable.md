@@ -1,0 +1,602 @@
+<!-- markdownlint-disable-file MD013 MD033 -->
+
+# ellabella2: the shortest road to a usable language
+
+_9 December 2026. Builds on the README (experiments 01–20) and
+[staging-design-report.html](staging-design-report.html) (§5–6 and its P0–P7
+roadmap). Everything marked **proposed** is a design, not something that has
+been built._
+
+## 0. The argument in one paragraph
+
+The project's real discovery is not any single feature. It is that one data
+structure, a code value that knows its free variables (`fv`) and carries its
+pending bindings (`vb`, `cand`), does the work that other languages split across
+separate systems. This document claims that **six small ideas** take that record
+the rest of the way to a usable language. Each one reuses machinery that
+already exists, and each is a few hundred lines:
+
+| #   | idea                                       | what the `Code` record does for it                                      | size (proposed)              |
+| --- | ------------------------------------------ | ----------------------------------------------------------------------- | ---------------------------- |
+| A   | **A file is a bracket**                    | loading = `build` + `run`; top-level `~` is an ordinary escape          | ~300 Python lines            |
+| B   | **Splice arguments are syntax closures**   | `(code-of s)` is `build` in the caller's scope: hygiene for free        | ~150                         |
+| C   | **Declarations are stage −1 data**         | records, generics and "deriving" read descriptors, not the program      | ~200 + library               |
+| D   | **Authority is the free variables**        | resolve globals when code is built; `fv` + persisted values = authority | ~150 + migrating experiments |
+| E   | **Dynamic generators, monomorphic target** | the target needs only first-order inference, which `offshore` has       | grows `CGen` ~3×             |
+| F   | **Proofs are stage-0 values**              | a generator that knows `i < len` emits the unchecked access             | ~200 + library               |
+
+There is also one optional research idea (G, _brackets over a builder_). It would
+close the last expressiveness gap in experiment 18 and give every staged library a
+free unstaged reference implementation to test against.
+
+Together, A–F remove most of the old roadmap's research items from the path to
+usability. Usability does not need `match-code` (P1), contextual types (P4) or
+compiled generators (P6). They stay research threads (§5).
+
+---
+
+## 1. The six ideas
+
+### A. A file is a bracket (stage −1 needs no new machinery)
+
+**Today.** Each top-level form is evaluated with an empty environment, and
+globals live in a table (`Interp.glob`). Compile-time splices are a decided
+direction ([memory: syntax extension via splices]), but they have no
+mechanism yet.
+
+**Proposed.** Load a module by _building_ it, then running the result:
+
+```text
+load(file)  =  run( `(module-body …) )        ; at stage −1, the file is code
+```
+
+- A top-level `~e` is then just the escape at level 1 of that bracket. It runs
+  while the file loads, which is stage −1. Nothing new is needed: experiment 07
+  already runs three levels, and here the loader is the extra level.
+- Module-level definitions become binders of one `letrec*`, the module scope,
+  rather than entries in a global table. Every name in a program is then
+  _lexically_ bound: by the module, by an import, or by a local binder. Idea D
+  depends on this.
+- `(def~ (name . params) body)` defines a name at stage −1, a _splice
+  binding_. A form `(name args…)` whose head is a splice binding is read as
+  `~(name <syntax closures of args…>)` (idea B).
+- Phases follow from the structure. Stage −1 definitions exist while the
+  module is being built and are gone when it runs. An imported module is
+  instantiated once for each phase it is used in, after Flatt's "you want it
+  when?" [Fla02]. Instantiating it per phase is just loading it again, so state
+  never leaks between phases.
+
+**Why this is the smart version.** There is no separate expander, phase
+machinery or macro environment. The renaming, scope checks and `genlet`
+placement that `build` already does now apply to _the program itself_. All
+renamed names keep their hints, so error messages can show the source names.
+
+**Cost.** About 300 lines: the loader, module scope, `def~` and phase
+instantiation. Stage-0 code gets one extra `build` pass when it loads, which is
+linear in its size (experiment 19 measured that `build` scales linearly).
+
+### B. Splice arguments are syntax closures
+
+A splice binding receives each argument as a **syntax closure** [BR88]: the
+source datum together with the static scope it appeared in. It gets a handful of
+operations (all **proposed**):
+
+| operation           | result                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------- |
+| `(syntax->datum s)` | the source as plain data: look at it freely (keys, patterns, field names)                   |
+| `(syntax-parts s)`  | a list form's elements, as syntax closures in the same scope                                |
+| `(code-of s)`       | `build` the syntax in _its own_ scope: an opaque, hygienic code value                       |
+| `(code-of s binds)` | the same, with extra binders: `binds` maps source names to code that the expansion supplies |
+
+`code-of` is `Interp.build(datum, scope ∪ binds, 1, acc)`, and `build` already
+takes an environment of `Gen` entries. So a "macro" can **look at** its argument
+as data, but its **result** is always built with brackets. That matches the
+decision recorded in memory: there is no second system and no re-reading of data
+as code. Splices stay the only extension mechanism, and the syntax closure is
+just the argument a splice receives. It is also stage-−1 inspection on _source_,
+the safe case the design report already wanted (§5.3–5.4).
+
+Binders are where macros usually go wrong. Here hygiene comes from the
+`binds` argument, which is Herman and Wand's _binding signatures_ [HW08] in
+their simplest form. The expansion says exactly which source names it binds, and
+everything else in the body resolves in the caller's scope:
+
+```scheme
+;; prelude.eb: list patterns, which are read-time sugar in msp.py today
+(def~ (destructure p v k)                    ; p: a pattern as data; v: code
+  (cond ((symbol? p) (gen-let p v (fn (x) (k (list (cons p x))))))
+        ((pair? p)   (destructure (car p) `(car ~v)
+                       (fn (b1) (destructure (cdr p) `(cdr ~v)
+                         (fn (b2) (k (append b1 b2)))))))
+        (else (k nil))))
+(def~ (let1 pat rhs body)                   ; (let1 (a . rest) xs (+ a 1))
+  `(let v ~(code-of rhs)
+     ~(destructure (syntax->datum pat) `v
+        (fn (binds) (code-of body binds)))))  ; body sees a, rest; never v
+
+;; case: the keys are data, the bodies are code in the caller's scope
+(def~ (case-arms k cs)
+  (if (null? cs) `(error "no case matched")
+      (let (((keys . body) (syntax-parts (car cs))))
+        (if (eq? (syntax->datum keys) 'else)
+            (code-of-body body)
+            `(if (member ~k ~(lift (syntax->datum keys)))
+                 ~(code-of-body body)
+                 ~(case-arms k (cdr cs)))))))
+(def~ (case e . clauses) `(let k ~(code-of e) ~(case-arms `k clauses)))
+```
+
+**Acceptance test** (the one the design report set): `desugar`,
+`bind_pattern` and `bind_items` are deleted from `msp.py`. `let` patterns and
+`case` are rebuilt in `prelude.eb`, and experiments 18 and 19 generate
+byte-identical code. That retires limit 8.
+
+**What it unlocks right away:** `cddddr`-style helpers, `when`/`unless`,
+`for`, `match` over records (C), `assert` that prints its source, and a
+`printf` that checks its format string while the file loads.
+
+**Cost.** About 150 lines. Prior art: syntactic closures [BR88], binding
+signatures [HW08], Scala 3's inline + splice [SBO18] (whose arguments are
+quoted code), and Lean 4's hygiene [UdM20].
+
+### C. Declarations are stage −1 data (Zig's insight, for free)
+
+Limit 7 ("no reflection on the program itself") and experiment 10 ("deriving
+needs the schema as data") are the same problem. Idea C solves it by making
+every user-visible declaration go **through a stage −1 function that keeps a
+descriptor**:
+
+```scheme
+(record point (x f64) (y f64))     ; a splice: emits the constructor, accessors
+                                   ; and predicate, and binds `point` at
+                                   ; stage −1 to its descriptor (plain data)
+~(derive-eq point)                 ; reads the descriptor; emits point-eq?
+~(derive-show point)
+(def~ (vec-of t)                   ; generic types are stage −1 functions
+  (record-type (symbol-append 'vec- (type-name t))   ; returning descriptors
+               (list (list 'data (array-of t)) (list 'len 'i64))))
+(def~ vec-point (vec-of point))
+```
+
+This is Zig's "types are compile-time values" [Zig], without a type system:
+reflection is just reading data that stage −1 already holds. Experiment 10's
+validators and the Staged SOP / staged generic programming results [PLW20,
+Yal17] carry over directly. The descriptor is what drives `derive-*`, and the
+deriving code is a staged generic function.
+
+The same descriptors are what the C back end (E) uses for structs, and what a C
+header importer produces (§3, plan 2). So there is one representation for "a
+type" across stage −1, stage 0 and C.
+
+**Cost.** About 200 lines of primitives (vectors, hash tables, tagged records)
+plus `record`, `variant` and `match` in the prelude (about 300 lines of eb).
+
+### D. Authority is the free variables
+
+**Today.** In a bracket, a name not bound in the bracket's scope is left as a
+bare symbol and looked up in the global table **when the code runs**
+([msp.py:1096](../msp.py#L1096)). Generated code can therefore reach _any_
+global, chosen by name at run time. That is ambient authority. It is also
+where 07's bug came from: a helper's `` `x `` silently became a global `x`.
+
+**Proposed.** Resolve every name when the code is **built**, as A already makes
+natural, because all names are lexically bound:
+
+- A generated variable becomes part of `fv`, as today.
+- Anything else is persisted (CSP), and its value is fixed at build time.
+- An unbound name is an error **at generation time**, naming the bracket that
+  mentioned it. 07's bug becomes an error message instead of wrong behavior.
+
+**The consequence is a security property:** everything a code value can do is
+its `fv` plus the values persisted into it. That is the object-capability rule,
+"only connectivity begets connectivity" [Mil06], applied to generated code.
+Lexical scope has served as a capability system before: Rees's W7 is a Scheme
+security kernel built that way [Ree96]. Staging fits it unusually well, because
+hygiene already guarantees that generated code can't capture names it wasn't
+given. Then add two rules:
+
+1. **No ambient effects.** The prelude exports only pure primitives. File, net,
+   clock, process and FFI primitives reach the program only through `main`'s
+   argument, a root capability, as in Austral [Bor23], but without linear types.
+2. **Stage −1 is deterministic.** Load-time code receives no capabilities. Its
+   only input is `(read-file "x")` restricted to the package directory, like
+   Zig's `@embedFile`. Builds are reproducible, and a dependency can't run
+   anything at build time.
+
+Rule 2 addresses a live problem. Rust's `build.rs` and procedural macros run
+arbitrary code with full access to the machine. Sandboxing them has been a Rust
+project goal since 2024 and has not shipped, and there have been real incidents
+of crates downloading malware during builds [RustSandbox, Socket25].
+ellabella can rule this out by construction, because its compile-time code is
+_the same language_ with nothing ambient in scope.
+
+**Cost.** About 150 lines, plus moving `print`, `read-file` and `c-load` behind
+a capability in every experiment (mechanical). `offshore` has to map persisted
+primitives back to C operations, which is a lookup by name.
+
+### E. Dynamic generators, monomorphic target
+
+Experiments 17 and 20 show this already. A higher-order, dynamically typed stream
+library generates first-order code, and `offshore` infers its C types by plain
+unification, with no annotations. Make that the language's architecture:
+
+- **Stage 0 (the generator)** is dynamic, higher-order and garbage-collected. It
+  holds all abstraction: generics, higher-order functions, iterators, type
+  classes as dictionaries (04), and interpreters (02, 18, 19).
+- **Stage 1 (the target)** is first-order, monomorphic and closure-free, and its
+  types are inferred. It needs no polymorphism, closures or GC: staging has
+  already done the monomorphisation and defunctionalisation.
+
+This is Kovács's closure-free two-level type theory [Kov24] (and in practice
+Terra [DHA+13]). The difference is that ellabella's meta level is dynamically
+typed, and ellabella guarantees well-scoped generated code with `genlet`
+placement. The full type system the design report proposes (P4) is then needed
+**only to report generator errors earlier**. Generated code is checked fully,
+because inferring types for first-order code is easy and already implemented.
+
+To make errors usable, add **provenance**:
+
+- The reader records source positions.
+- `build` attaches the position of the bracket form that produced each node.
+- C output carries `#line` directives that point at the generator.
+
+A C type error, a run-time trap or a `gdb` breakpoint then lands on the `.eb`
+line that generated the code. (Each generated variable already records its
+binder for the scope check.) This is about 150 lines, and it is what makes
+generated code debuggable rather than a black box.
+
+### F. Proofs are stage-0 values (safety checks discharged by generators)
+
+The target is **memory-safe by construction**:
+
+- Arrays and slices carry their length, and every access is bounds-checked.
+- There are no raw pointers and no `free`.
+- References are **second-class** (`inout` parameters only), so they can't be
+  stored, returned or captured [OEW+16, RSZ+22].
+
+With mutable value semantics there is no aliasing, no use-after-free and no
+cycles, and none of that needs a borrow checker. Hylo and the Swift-derived MVS
+work show it scales to real programs [RSZ+22].
+
+The checks cost time. The trick is that **a generator often knows the proof**,
+so let it say so with a value:
+
+```scheme
+;; library (trusted). An index token can only be made by the library's private
+;; constructor, so user code can't forge one.
+(def (each-index a f)                       ; a: code for a slice
+  (gen-for `0 `(len ~a) (fn (i) (f (index-token i a)))))
+(def (at a i)                               ; the safe accessor everyone uses
+  (if (index-for? i a)                      ; a proof, checked while generating
+      `(unchecked-ref ~a ~(token-code i))   ; emitted without a check
+      `(checked-ref ~a ~i)))                ; anything else keeps the check
+```
+
+The "proof" is an ordinary stage-0 value created by the library's control flow.
+It is unforgeable because the constructor is not exported. This is the
+object-capability discipline again, now applied at stage 0. Dependent types
+remove bounds checks by proving them [XP98]; here the generator, which wrote the
+loop, simply knows. `code-const?` (14) discharges the constant cases (`(at a 3)`
+on a slice of known length 8).
+
+**Measurable claim for an experiment:** fused stream pipelines over arrays
+(17 and 20) should run with **zero** remaining checks inside their loops, and a
+hand-written indexing loop in user code should keep exactly one check per
+access. Fil-C shows what retrofitting safety onto full C costs (its pointers
+take twice the memory, and every pointer load gains an indirection) [FilC];
+ellabella avoids that by owning the target subset.
+
+### G (optional). Brackets over a builder
+
+Experiment 18's line was: generators written against fixed builders (brackets)
+can only build code, while generators written against abstract builders can be
+read by running them on data. **Proposed:** make brackets the abstract builder.
+Read `` `e `` as calls to the _current_ builder, with binders in higher-order
+abstract syntax (`(lam hint (fn (x) body))`). The default builder makes today's
+opaque `Code`. Others are opt-in:
+
+| builder       | what `(with-builder B (gen …))` returns                                           |
+| ------------- | --------------------------------------------------------------------------------- |
+| `code`        | today's opaque code: the default, and the only one `run` and `offshore` accept    |
+| `datum`       | an AST as data: experiment 18's bracketed predicates get the index join after all |
+| `eval`        | the value of the **unstaged program**, by erasing the annotations                 |
+| `size`/`cost` | static estimates, to decide whether to unroll                                     |
+
+The `eval` builder is the larger win. **Every generator gets its unstaged
+reference semantics for free**, so differential testing (`(gen x)` run as staged
+code versus erased) can be automatic across all experiments. This is the
+property Tan and Wei prove for typed staging with let-insertion [TW26]. Here it
+becomes a test that runs on every commit.
+
+Opacity is kept where it matters: _code values_ stay opaque. What becomes
+readable is a _generator_ that you run yourself with a builder you chose. This
+is Scala-Virtualized / polymorphic embedding [RAM+13, HORM08] for a
+quotation-based language, related to quoted DSLs [NLSW16] and Squid [PVSK18].
+It costs about 300 lines, refactoring `build` into a dispatch on the current
+builder. It is optional for usability, which is why it is listed separately.
+
+---
+
+## 2. Novelty, honestly
+
+| idea                                     | novelty                                     | closest prior art                                        | what is new here                                                                                           |
+| ---------------------------------------- | ------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| A file is a bracket                      | medium                                      | Racket phases [Fla02], MacoCaml [XWNY23]                 | phases and macro scope come from the existing multi-level `build`, with no separate expander               |
+| Syntax closures for splices              | low–medium                                  | [BR88], [HW08], Scala 3 inline [SBO18]                   | binding signatures enforced by `fv` and the dynamic scope check rather than a type system                  |
+| Declarations as data                     | low                                         | Zig, Staged SOP [PLW20]                                  | the combination with staging-based deriving and a C importer                                               |
+| Authority = free variables               | **high** (I found no prior statement of it) | ocaps [Mil06], W7 [Ree96], LACUNA [Lac26]                | hygiene + build-time resolution as the capability rule for _generated_ code; deterministic stage −1        |
+| Dynamic meta, monomorphic target         | low                                         | Terra, [Kov24]                                           | scope-safe let-insertion with branch-aware placement inside such a system                                  |
+| Proofs as stage-0 values                 | **medium–high**                             | DML bounds-check removal [XP98], AnyDSL filters [LBH+18] | unforgeable stage-0 tokens as the proof format; no dependent types and no range analysis                   |
+| Brackets over a builder                  | medium                                      | LMS / Scala-Virtualized, Squid, [NLSW16]                 | quotation syntax over tagless builders; the `eval` builder as an automatic oracle for differential testing |
+| Branch-aware `genlet` placement (exists) | high (per the report)                       | [KY22]                                                   | already built; worth a short paper                                                                         |
+
+The field is moving toward this project's territory. Stageleft brings typed
+staging to standard Rust because Rust's macros are "unsafe, untyped" [Stageleft],
+and staging semantics are now being mechanised [LKXY26, TW26]. A dynamically
+typed staged language that a person can actually use is still missing.
+
+The two ideas worth writing up are D and F, together with the existing branch
+placement. They form a coherent story: **"scope safety is capability safety,
+and generators carry their own proofs."**
+
+---
+
+## 3. Five plans
+
+Each plan is a set of the ideas above. Plan 1 is a prerequisite for the others.
+Sizes are added lines. Effort assumes one person working steadily with an AI
+assistant at this project's demonstrated pace (experiments 11–20 took a few
+days each); treat it as ±50%.
+
+### Plan 1: "Self-extending core" (prerequisite)
+
+**Ideas:** A, B, C, golden tests (P0), provenance (from E).
+
+| step                                                                 | size                      | experiment |
+| -------------------------------------------------------------------- | ------------------------- | ---------- |
+| golden outputs for 01–20 in both modes (timings masked)              | ~80 py                    | 21         |
+| reader positions + provenance in errors                              | ~150 py                   | 21         |
+| file-as-bracket loader, module scope, `def~`, top-level `~`          | ~300 py                   | 22         |
+| syntax closures; delete read-time sugar; `prelude.eb`                | ~150 py, −100 py, ~300 eb | 22         |
+| vectors, hash tables, records, `record`/`variant`/`match`/`derive-*` | ~200 py, ~300 eb          | 23         |
+| modules and imports, instantiated per phase                          | ~200 py                   | 24         |
+
+**Result:** `msp.py` grows from ~2.9k to ~3.8k lines (or splits into
+`reader`, `build`, `eval`, `pygen`, `cgen`, `check`), plus a ~600-line
+`prelude.eb`. The language gets `match`, records, modules and user-defined
+forms, and the experiments become a regression suite. **About 3–5 weeks.**
+**Risk:** module scope as one `letrec*` changes how top-level `def` works in
+`--compile` mode (today each definition compiles separately), so
+`compiled_fn` needs care.
+
+### Plan 2: "eb/C: the preprocessor C should have had" (headline niche)
+
+**Ideas:** E, F, C over C types, D's deterministic build, provenance as `#line`.
+
+**What exists:** `offshore` (570 lines) handles ints, bools, chars, strings,
+`let`, `if` and `letrec`, plus tail calls as `goto`.
+
+**What to add:**
+
+- structs from descriptors (C), arrays and slices with lengths, mutable locals
+  and `while`, `inout` parameters (second-class references only)
+- checked and unchecked accesses with proof tokens (F)
+- `(emit "out.c" "out.h" exports…)`, `#line` directives, `static` for
+  everything not exported
+- tree shaking from `fv`: a C function is emitted only if exported code reaches
+  it through persisted values, which the code values already record
+- a header importer: run `clang -Xclang -ast-dump=json` and read the
+  structs, enums and prototypes into descriptors (C), so generators can derive
+  serializers, printers and hash functions for **existing C types**
+- `extern` C functions arrive as capabilities (D), never ambiently
+
+What a user writes, ideally:
+
+```scheme
+(import-c "packet.h")                          ; struct pkt → descriptor `pkt`
+~(derive-print pkt)                            ; → void pkt_print(const struct pkt*)
+(def~ match-http (compile-regex "^GET /[a-z]*")) ; 06's generator at build time
+(export (http-get? (s str)) ~(match-http `s))  ; 6× Kernighan–Pike, per exp 20
+(export (sum (xs (slice i64)))                 ; fused, zero bounds checks (F)
+  ~(sfold (smap square (of-slice `xs)) `0 (fn (a b) `(+ ~a ~b))))
+```
+
+**Final shape:** Python, ~8–10k lines total (a ~2k-line `cgen`); a standard
+library of ~2–3k lines of eb (containers, strings, formatting, regex, streams,
+derive); `eb build` writes `.c`/`.h` files that need no runtime library.
+**Performance**, using numbers already measured: generated C runs like
+hand-written C (17, 20). It beats hand-written C where `cc` doesn't specialise
+across an interpreter (regex: 6×). Build time is dominated by `cc`; generation
+for 256 functions is ~0.1 s even in the Python tree-walker (19 × 5 ms).
+**About 2–4 months.** **Novelty:** medium as a system, high in F and D.
+**Competition:** Terra (Lua + LLVM, needs LLVM installed), Zig (a whole new
+language, not "your C plus generators"), Cakelisp (Lisp-to-C, compile-time code
+is unsandboxed C++), Nim. The pitch against them: _keep your C and your build,
+and get generators that are hygienic, scope-safe, deterministic and
+debuggable at the generator's line._
+
+### Plan 3: "eb/py: the specializer you call from Python" (fastest to useful)
+
+**Ideas:** Plan 2's C subset (arrays, structs), E, G's `eval` builder for
+testing, and a cache.
+
+```python
+import ellabella as eb
+k = eb.load("kernels.eb")            # generates, compiles with cc, caches by content hash
+k.match_http(b"GET /index")          # C speed, called through cffi or ctypes
+q = k.compile_query(plan)            # generation at run time, as in 18; result cached
+q(customers_np, orders_np)           # numpy buffers arrive as (pointer, length) slices
+```
+
+**Final shape:** a pip package, ~1.5k lines beyond Plan 1 and the array part of
+Plan 2. **About 3–6 weeks.** **Novelty:** low, but useful early.
+**Positioning:** Numba and Cython speed up _code you wrote_. eb/py speeds up
+_programs that only exist at run time_: regexes, queries, parsers, schemas,
+rule sets and protocol decoders, which come in as data and leave as C. SPy's
+"redshifting" [SPy] is the closest relative, since it partially evaluates
+compile-time ("blue") Python away before emitting C. eb gives that phase to
+the user, with brackets, and lets it run at run time too. **Honest cost:**
+`cc` takes about 100 ms or more per new kernel, and each call crosses the FFI
+at about a microsecond, so this suits coarse-grained kernels over arrays, not
+tiny functions.
+
+### Plan 4: "Safe code generation" (the security niche)
+
+**Ideas:** D, F, MVS in the target, injection-proof foreign targets.
+
+- D (lexical authority, root capability, deterministic stage −1), measured over
+  all experiments.
+- **`run` of untrusted code is safe.** A code value can only do what its `fv`
+  and persisted values allow, so `run` on code that came from a plugin, a
+  config file or an LLM is bounded by the capabilities handed to it. The
+  scope check already ensures it is well-formed.
+- **Injection-proof foreign code.** Add backends that emit SQL, HTML and shell
+  in the way `offshore` emits C. A persisted string can only become a _bound
+  parameter_ or an escaped literal, never syntax, because `~` accepts only
+  code. With staging, SQL injection is a type error you cannot write.
+  Experiment 18's query compiler can emit SQL as a third target.
+- Second-class references and value semantics (F) for the C target.
+
+**Final shape:** ~1–2k lines on top of Plan 1. **About 1–2 months.**
+**Novelty:** high as a framing; the pieces are known. **Honest limits:**
+data-race freedom isn't addressed, since there is no concurrency yet. FFI
+needs a trusted wrapper. Cyclic data in the target needs arenas and indices.
+"More secure than Rust" is true for the _build_ (no unsandboxed build code)
+and for _generated_ code; for hand-written target code, the claim is "safe
+like Swift/Hylo, without lifetimes", not "as expressive as Rust".
+
+### Plan 5: "The tower" (long-term, research)
+
+Typed contextual code (P4, narrowed to report generator errors earlier),
+`match-code` (P1), compiled generators (P6), and a self-hosted compiler: experiment
+19's interpreter grown to the full language, staged, and offshored to C with a
+small runtime (GC, or Perceus reference counting [RXdML21]).
+ellabella then compiles itself to native code. **About 15–25k lines and 6–18
+months.** Start only after Plans 1, 2 and 4, when the language it would
+type-check has settled.
+
+---
+
+## 4. Niches: where ellabella could be the obvious choice
+
+Ranked by how directly the existing results support each one.
+
+1. **C's missing preprocessor (Plan 2).** Code generation for C today means
+   `#define`, X-macros, Python scripts that print C, or switching to a new
+   language. eb sits in between: an ordinary C build, with generators that are
+   hygienic, scope-safe, deterministic, tied to source lines, and able to read
+   your headers. Evidence: experiment 20 (generators unchanged, 6× faster than
+   K&P regex, fused loops as fast as hand-written ones).
+2. **Interpreter → compiler, for people building DSLs.** Rule engines, query
+   engines, packet filters, protocol decoders, regex, validators. 02, 18 and 19
+   show that a staged interpreter is a compiler as good as hand-written code. A
+   sharp sub-niche is **eBPF**: its verifier demands bounded loops and explicit
+   bounds checks, which is exactly what generators that carry their own proofs
+   (F) can supply.
+3. **Safe code generation, at build time and at run time (Plan 4).** No
+   build-time malware path (contrast Rust's `build.rs` and proc macros), `run`
+   bounded by capabilities, and no injection into SQL, HTML or shell. As more
+   code is written by LLMs, a language where generated code is _structurally_
+   unable to exceed the authority it was handed has a story nobody else has.
+   LACUNA (2026) argues for lexically scoped authority for agent-written code
+   [Lac26]; eb gets it from hygiene.
+4. **The specializer for Python (Plan 3).** Smaller than Mojo or SPy, and
+   aimed at a different job: Python data → generated C kernels, at import or at
+   run time.
+5. **Teaching and research: multi-stage programming you can see.** The
+   experiments, the primer and the design report already make a course.
+   Branch-aware placement, C4C and replay are each worth a paper or a lecture.
+
+What ellabella should **not** aim at: competing with Rust on shared-memory
+concurrency, a Python-compatible surface, or its own optimising native back
+end. C, and `cc`, is the back end.
+
+A later, optional bet: **surface syntax.** S-expressions limit adoption. Because
+every extension is a splice over syntax closures (B), a Rhombus-style
+indentation reader [FAA+23] could replace the reader later without touching
+the extension story. Do it last, if at all.
+
+---
+
+## 5. What this plan drops or defers from the old roadmap
+
+| old item                    | status here                                                                                                                                                                                  |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P0 golden tests             | **kept**, first (exp 21)                                                                                                                                                                     |
+| P1 `match-code`             | **deferred.** B gives inspection of _source_ at stage −1, and G gives inspection of generators. What remains is inspecting code someone else built at run time, which no planned niche needs |
+| P2 compile-time splices     | **kept**, as A + B                                                                                                                                                                           |
+| P3 refs and extrusion       | **narrowed.** Refs in the target are second-class (F), so they can't extrude. Refs in generators stay covered by C4C                                                                         |
+| P4 gradual contextual types | **deferred.** Generated code is fully checked by inference (E); generator typing only reports errors earlier                                                                                 |
+| P5 data and modules         | **kept**, as C + modules (exp 23–24)                                                                                                                                                         |
+| P6 compile generators       | **dropped for now.** Generation is ~5 ms per 16 functions; `cc` dominates any eb/C build                                                                                                     |
+| P7 the tower                | **Plan 5**                                                                                                                                                                                   |
+
+## 6. Recommended order, as experiments
+
+Each step has one measurable acceptance test, in the style of 01–20.
+
+| exp | step                                   | acceptance test                                                                                                                        |
+| --- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 21  | golden outputs; source positions       | all 20 experiments pass in both modes; an error in generated code names its generator line                                             |
+| 22  | file as a bracket; syntax closures     | `desugar` deleted; 18 and 19 generate byte-identical code from `prelude.eb`                                                            |
+| 23  | records, variants, `match`, `derive-*` | experiment 10 rewritten with no separate schema data; `point` derives eq/show/validate                                                 |
+| 24  | modules with phases                    | the stream library (17) is an importable module, used at stage −1 and at stage 0 in the same program                                   |
+| 25  | lexical authority (D)                  | 07's bug becomes a generation-time error; no experiment does I/O without a capability                                                  |
+| 26  | eb/C: structs, slices, loops, `inout`  | 17's pipelines over C arrays; a C struct round-trips through generated code                                                            |
+| 27  | proofs as values (F)                   | zero checks inside fused loops; one check per access in a hand-written loop; time both                                                 |
+| 28  | `import-c`, `#line`, `emit`            | derive a printer for a struct from a real system header; `gdb` steps through the `.eb` source                                          |
+| 29  | eb/py                                  | the regex matcher and query compiler called from Python on numpy data                                                                  |
+| 30  | builders (G), optional                 | every experiment's generators checked automatically against their `eval`-builder erasure; 18's bracketed predicate gets the index join |
+
+Steps 21–25 are Plan 1 plus D, about 5–7 weeks. After 28 ellabella is a tool
+someone else could use for real work, about 4–6 months from now. Step 29 can
+move earlier, after 26, if a first outside user matters more than the C story.
+
+## 7. Open questions to settle before exp 22
+
+1. **Splice bindings vs. the memory decision.** B passes syntax closures to
+   splices. Results are still built only with brackets, but a splice _can look
+   at_ its arguments as data. That is the design report's "splice arguments
+   are inspectable source". Confirm it is inside "splices, not macros".
+2. **Implicit vs. explicit splice calls.** Should `(case …)` work as written
+   when `case` is a `def~`, or must it be `~(case …)`? Implicit calls read
+   better and keep `prelude.eb` invisible. Explicit ones keep every stage −1
+   point visible in the source.
+3. **Module scope and `--compile`.** One `letrec*` per module, or keep a global
+   table that is filled once per module, frozen, and resolved when code is
+   built? The second is easier for the Python back end, and gives the same
+   authority property as long as the table is frozen before `run`.
+
+---
+
+## References
+
+New in this document (the design report's list covers the rest: [Fla02],
+[KY22], [Kov22], [SBO18], [TW26], [XWNY23], [PVSK18], [DHA+13] and others).
+
+- **[BR88]** Alan Bawden and Jonathan Rees. Syntactic closures. LFP 1988.
+- **[Bor23]** Fernando Borretti. Introducing Austral; How capabilities work in Austral. <https://borretti.me/article/introducing-austral>, <https://austral.github.io/tutorial/capability-based-security>
+- **[FAA+23]** Matthew Flatt et al. Rhombus: A New Spin on Macros without All the Parentheses. OOPSLA 2023. doi:10.1145/3622818
+- **[FilC]** Fil-C. <https://fil-c.org/>; LWN coverage, Oct 2025: <https://lwn.net/Articles/1042938/>
+- **[HORM08]** Christian Hofer, Klaus Ostermann, Tillmann Rendel and Adriaan Moors. Polymorphic embedding of DSLs. GPCE 2008.
+- **[HW08]** David Herman and Mitchell Wand. A Theory of Hygienic Macros. ESOP 2008.
+- **[Kov24]** András Kovács. Closure-Free Functional Programming in a Two-Level Type Theory. PACMPL 8 (ICFP 2024), 659–692. <https://andraskovacs.github.io/pdfs/2ltt_icfp24.pdf>
+- **[Lac26]** LACUNA: Safe Agents as Recursive Program Holes. arXiv:2605.28617 (2026). I read excerpts only.
+- **[LBH+18]** Roland Leißa et al. AnyDSL: A Partial Evaluation Framework for Programming High-Performance Libraries. OOPSLA 2018. <https://anydsl.github.io>
+- **[LKXY26]** Li, Kramarz, Xie and Yallop. Mechanised Semantics of Multi-stage Programming. PACMPL 10 (OOPSLA1 2026). doi:10.1145/3798260
+- **[Mil06]** Mark S. Miller. Robust Composition. PhD thesis, Johns Hopkins, 2006; see also <https://en.wikipedia.org/wiki/Object-capability_model>
+- **[NLSW16]** Shayan Najd, Sam Lindley, Josef Svenningsson and Philip Wadler. Everything old is new again: quoted domain-specific languages. PEPM 2016.
+- **[OEW+16]** Leo Osvald, Grégory Essertel, Xilun Wu, Lilliam I. González Alayón and Tiark Rompf. Gentrification Gone too Far? Affordable 2nd-Class Values for Fun and (Co-)Effect. OOPSLA 2016. <https://www.cs.purdue.edu/homes/rompf/papers/osvald-oopsla16.pdf>
+- **[PLW20]** Matthew Pickering, Andres Löh and Nicolas Wu. Staged Sums of Products. Haskell Symposium 2020. doi:10.1145/3406088.3409021
+- **[RAM+13]** Tiark Rompf, Nada Amin, Adriaan Moors, Philipp Haller and Martin Odersky. Scala-Virtualized: linguistic reuse for deep embeddings. HOSC 2013.
+- **[Ree96]** Jonathan Rees. A Security Kernel Based on the Lambda-Calculus. MIT AI Memo 1564, 1996.
+- **[RSZ+22]** Dimitri Racordon, Denys Shabalin, Daniel Zheng, Dave Abrahams and Brennan Saeta. Implementation Strategies for Mutable Value Semantics. JOT 2022.
+- **[RustSandbox]** Rust project goal "Explore sandboxed build scripts" (2024H2): <https://rust-lang.github.io/rust-project-goals/2024h2/sandboxed-build-script.html>; discussion: <https://internals.rust-lang.org/t/sandbox-build-rs-and-proc-macros/16345>
+- **[RXdML21]** Alex Reinking, Ningning Xie, Leonardo de Moura and Daan Leijen. Perceus: Garbage Free Reference Counting with Reuse. PLDI 2021.
+- **[Socket25]** Socket. Popular Rust crates compromised in build-time supply chain attack. <https://www.socket.dev/blog/popular-rust-crates-compromised>
+- **[SPy]** Antonio Cuni. SPy (Static Python), redshifting. <https://antocuni.eu/2026/03/25/inside-spy-part-2-language-semantics>
+- **[Stageleft]** Shadaj Laddad et al. Stageleft: Multi-stage Programming in Standard Rust. GPCE 2026. doi:10.1145/3814885.3816414
+- **[UdM20]** Sebastian Ullrich and Leonardo de Moura. Beyond Notations: Hygienic Macro Expansion for Theorem Proving Languages. IJCAR 2020.
+- **[XP98]** Hongwei Xi and Frank Pfenning. Eliminating Array Bound Checking Through Dependent Types. PLDI 1998.
+- **[Yal17]** Jeremy Yallop. Staged Generic Programming. ICFP 2017.
+- **[Zig]** Zig language reference, comptime: <https://ziglang.org/documentation/master>
