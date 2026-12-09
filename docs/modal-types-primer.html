@@ -531,6 +531,39 @@ with <span class="m">Γ</span> emptied but <span class="m">Δ</span> kept: close
 <span class="m">u :: A</span>, because it is closed.</p>
 </div>
 
+<h3 id="s6-where">Where do variables inside a box come from?</h3>
+<p>(□I) types the box with <span class="m">·</span>, the empty context, so how can the boxed term use any variables? The
+answer: only <span class="m">Γ</span> is emptied, and only at the moment the box starts. A variable can still be visible
+inside the box in two ways.</p>
+<ol>
+<li><b>From Δ.</b> The <span class="m">·</span> replaces <span class="m">Γ</span> only; <span class="m">Δ</span> passes into
+the premise unchanged, so valid variables (<span class="m">u :: A</span>) are still in scope. That is deliberate: Δ holds the
+contents of closed code, which is safe in any world. It is how splicing works:
+<code>`(* ~a ~b)</code> becomes <span class="m">let box u = a in let box w = b in box (u * w)</span>, and inside that box
+<span class="m">u</span> and <span class="m">w</span> come from Δ.</li>
+<li><b>Bound inside the box.</b> <span class="m">Γ</span> starts empty but grows as the rules go up into the body. A
+<span class="m">λ</span> inside the box adds its parameter through (Lam), so <span class="m">box (λx. x + 1)</span> is fine.</li>
+</ol>
+<p>Both at once. Take <span class="m">Δ = u :: int</span>, and type <span class="m">box (λx. x + u)</span> from a place where
+<span class="m">y : int</span> is local. Each line follows from the ones above it:</p>
+<pre><code>1.  u::int ; x:int ⊢ x : int               <span class="c">; (Var): x is in Γ, put there by line 4's λ</span>
+2.  u::int ; x:int ⊢ u : int               <span class="c">; (VVar): u is in Δ, and Δ was never emptied</span>
+3.  u::int ; x:int ⊢ x + u : int           <span class="c">; (Plus) from 1 and 2</span>
+4.  u::int ; ·     ⊢ λx. x + u : int→int   <span class="c">; (Lam) from 3: x is bound here, so drop it from Γ</span>
+5.  u::int ; y:int ⊢ box (λx. x + u) : □(int→int)
+                                           <span class="c">; (□I) from 4: the premise has Γ = ·, so y is thrown away</span></code></pre>
+<p>Read bottom-up, the way a type checker works: at line 5, Γ contains <span class="m">y</span>. (□I) throws
+<span class="m">y</span> away, which gives the empty Γ at line 4. (Lam) then adds <span class="m">x</span>, and Δ supplies
+<span class="m">u</span> throughout.</p>
+<p><b>What the empty Γ does rule out</b> is variables bound <em>outside</em> the box, at the generator's stage, like
+<span class="m">y</span>. For example <span class="m">λx. box x</span> can't be typed: <span class="m">x</span> is bound by a λ outside
+the box, so it is in Γ when the box starts, and (□I) throws it away. In ellabella terms, that is the inner <code>`x</code> in
+<code>`(fn (x) ~(… `x …))</code>. The <code>fn</code> binds <code>x</code> in the generated code, but <code>`x</code> is a
+separate box started inside the generator, and (□I) has thrown <code>x</code> away by then. This is the problem
+<a href="#s6-power">below</a>. λ○ (<a href="#s7">§7</a>) fixes it by never emptying the context, and tagging each variable
+with its level instead. CMTT (<a href="#s9">§9</a>) fixes it by replacing <span class="m">·</span> with an explicit
+<span class="m">Ψ</span>, so the box declares which outside variables it is allowed to see.</p>
+
 <div class="callout"><p><span class="lbl">Why this fixes substitution.</span> Only closed code is ever substituted for a valid variable
 (by □E), and closed code is safe inside any box. Only local values are substituted for true variables, and the box never
 sees those. Each kind of substitution keeps types, so the safety proof goes through.</p></div>
