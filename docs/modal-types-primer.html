@@ -1,0 +1,1325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A primer on modal and contextual types, for ellabella2</title>
+<style>
+:root {
+  --bg: #0f1115; --panel: #161a21; --panel2: #1c212a; --line: #2a313d;
+  --text: #d7dce4; --muted: #8b95a5; --head: #f1f4f8;
+  --accent: #7cc4ff; --accent2: #b39cff; --ok: #7fd49b; --warn: #f2c46d; --bad: #ff8a80;
+  --code: #e6c07b; --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --math: "STIX Two Math", "Cambria Math", "Latin Modern Math", "DejaVu Serif", Georgia, serif;
+  --lv0: #1d2a3a; --lv1: #2e2546; --lv2: #3a2a1e;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.62 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+.layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); max-width: 1320px; margin: 0 auto; }
+nav.toc { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 28px 18px 40px 22px;
+  border-right: 1px solid var(--line); font-size: 13.5px; }
+nav.toc .brand { font-weight: 700; color: var(--head); font-size: 15px; margin-bottom: 14px; }
+nav.toc ol { list-style: none; padding: 0; margin: 0; }
+nav.toc li { margin: 3px 0; }
+nav.toc ol ol { padding-left: 14px; margin: 2px 0 8px; }
+nav.toc a { color: var(--muted); text-decoration: none; }
+nav.toc a:hover { color: var(--accent); }
+main { padding: 36px 56px 120px; max-width: 980px; }
+h1 { color: var(--head); font-size: 30px; line-height: 1.25; margin: 0 0 10px; }
+h2 { color: var(--head); font-size: 23px; margin: 64px 0 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+h3 { color: var(--head); font-size: 18px; margin: 34px 0 10px; }
+h4 { color: var(--accent2); font-size: 15px; margin: 22px 0 6px; text-transform: uppercase; letter-spacing: .04em; }
+p, li { color: var(--text); }
+a { color: var(--accent); }
+a:hover { color: #a9d8ff; }
+.sub { color: var(--muted); font-size: 15px; margin-bottom: 24px; }
+code, pre { font-family: var(--mono); font-size: 13.5px; }
+code { color: var(--code); background: #1d2129; padding: 1px 5px; border-radius: 4px; }
+pre { background: #12151b; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px;
+  overflow-x: auto; line-height: 1.5; color: #d6dde8; }
+pre code { background: none; padding: 0; color: inherit; }
+pre .c { color: #6f7b8c; }
+pre .k { color: var(--accent2); }
+pre .o { color: var(--ok); }
+pre .e { color: var(--bad); }
+table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 14.5px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+th { color: var(--head); background: var(--panel); font-weight: 600; }
+tr:hover td { background: #141821; }
+.callout { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  border-radius: 8px; padding: 12px 16px; margin: 18px 0; }
+.callout.warn { border-left-color: var(--warn); }
+.callout.ok { border-left-color: var(--ok); }
+.callout.idea { border-left-color: var(--accent2); }
+.callout p:first-child { margin-top: 0; } .callout p:last-child { margin-bottom: 0; }
+.callout .lbl { font-weight: 700; color: var(--head); }
+.cite { font-size: 12.5px; vertical-align: 1px; text-decoration: none; }
+.small { font-size: 13.5px; color: var(--muted); }
+hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
+@media (max-width: 1000px) { .layout { grid-template-columns: 1fr; } nav.toc { display: none; } main { padding: 24px 20px 80px; } }
+
+/* hover terms */
+.t, abbr[data-tip] { text-decoration: underline dotted #6f7b8c; text-underline-offset: 3px; cursor: help; }
+.sym { cursor: help; border-radius: 3px; }
+.sym:hover, .sym:focus { background: #2b2346; outline: none; }
+a.t { color: inherit; }
+a.t:hover { color: var(--accent); }
+abbr { font-variant: none; }
+#tip { position: fixed; z-index: 1000; max-width: 360px; background: #232a36; color: #e8edf4;
+  border: 1px solid #3a4456; border-radius: 7px; padding: 8px 11px; font: 13.5px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif;
+  box-shadow: 0 6px 24px rgba(0,0,0,.45); pointer-events: none; display: none; }
+#tip .more { color: var(--muted); font-size: 12px; margin-top: 4px; }
+
+/* inference rules */
+.rules { display: flex; flex-wrap: wrap; gap: 10px 34px; align-items: flex-end; justify-content: center;
+  background: #12151b; border: 1px solid var(--line); border-radius: 10px; padding: 18px 14px 14px; margin: 16px 0 6px; }
+.rule { display: inline-flex; align-items: flex-end; gap: 8px; font-family: var(--math); font-size: 17px; color: #e9edf3; }
+.frac { display: inline-flex; flex-direction: column; align-items: center; }
+.frac > .prem { display: flex; gap: 30px; align-items: flex-end; justify-content: center; padding: 0 8px 3px; min-height: 1.4em; }
+.frac > .concl { align-self: stretch; text-align: center; border-top: 1.5px solid #c9d1dc; padding: 3px 8px 0; white-space: nowrap; line-height: 26px; }
+.frac > .prem > span { white-space: nowrap; }
+.rule .nm { font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--accent2); white-space: nowrap; margin-bottom: 21px; }
+.rule .side { font-family: var(--mono); font-size: 12px; color: var(--warn); }
+.rules.tree .rule { font-size: 15px; }
+.rules.tree .frac > .prem { gap: 22px; }
+.read { background: var(--panel); border: 1px solid var(--line); border-radius: 0 0 10px 10px; border-top: 0;
+  margin: -8px 0 18px; padding: 12px 16px 6px; font-size: 14.5px; }
+.read dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 6px 0 8px; }
+.read dt { font-family: var(--math); color: #e9edf3; font-size: 16px; }
+.read dd { margin: 0; color: var(--text); }
+.read p { margin: 6px 0; }
+.m { font-family: var(--math); font-size: 1.06em; color: #e9edf3; white-space: nowrap; }
+
+/* figures */
+figure { margin: 22px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 14px 10px; }
+figure svg { width: 100%; height: auto; display: block; }
+figcaption { color: var(--muted); font-size: 13.5px; margin-top: 8px; }
+figcaption b { color: var(--head); }
+
+/* level ribbon */
+.ribbon { font-family: var(--mono); font-size: 15px; padding: 14px; background: #12151b; border-radius: 8px; line-height: 2.2; }
+.ribbon span { padding: 3px 1px; border-radius: 3px; }
+.ribbon .l0 { background: var(--lv0); } .ribbon .l1 { background: var(--lv1); } .ribbon .l2 { background: var(--lv2); }
+.ribbon .op { color: var(--warn); font-weight: 700; }
+.key span { display: inline-block; padding: 1px 8px; border-radius: 4px; margin-right: 8px; font-size: 13px; }
+
+/* diff boxes */
+.diff { display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; background: var(--panel); border: 1px solid var(--line);
+  border-left: 3px solid var(--accent2); border-radius: 8px; padding: 12px 16px; margin: 16px 0; font-size: 14.5px; }
+.diff .k { color: var(--accent2); font-weight: 650; }
+
+/* timeline */
+.tl { border-left: 2px solid var(--line); margin: 18px 0 18px 70px; padding-left: 0; list-style: none; }
+.tl li { position: relative; padding: 6px 0 6px 22px; }
+.tl li::before { content: ""; position: absolute; left: -6px; top: 15px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent2); }
+.tl li.st::before { background: var(--ok); }
+.tl li.lg::before { background: var(--warn); }
+.tl .y { position: absolute; left: -72px; top: 6px; width: 60px; text-align: right; font-family: var(--mono); font-size: 13px; color: var(--muted); }
+
+/* self-check */
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 10px 0; }
+details summary { cursor: pointer; color: var(--head); }
+details[open] summary { margin-bottom: 8px; }
+
+/* glossary + refs */
+dl.gloss dt { color: var(--head); font-weight: 650; margin-top: 14px; }
+dl.gloss dd { margin: 2px 0 0 0; color: var(--text); }
+dl.gloss dt:target, dl.gloss dt:target + dd { background: #1a2130; }
+ol.refs { padding-left: 0; list-style: none; font-size: 14px; }
+ol.refs li { margin: 9px 0; padding-left: 58px; position: relative; color: #c6ccd6; }
+ol.refs li .n { position: absolute; left: 0; width: 52px; color: var(--muted); font-family: var(--mono); font-size: 12.5px; }
+ol.refs li:target { background: #1a2130; border-radius: 6px; }
+</style>
+</head>
+<body>
+<div id="tip"></div>
+<div class="layout">
+<nav class="toc">
+  <div class="brand">Modal &amp; contextual types</div>
+  <ol>
+    <li><a href="#start">0. Start here</a></li>
+    <li><a href="#s1">1. The problem types should solve</a></li>
+    <li><a href="#s2">2. Reading the notation</a></li>
+    <li><a href="#s3">3. Base case: simple types</a></li>
+    <li><a href="#s4">4. Types are logic</a></li>
+    <li><a href="#s5">5. Modal logic in brief</a></li>
+    <li><a href="#s6">6. λ□: the modal base case</a></li>
+    <li><a href="#s7">7. Change A: levels (λ○)</a></li>
+    <li><a href="#s8">8. Change B: classifiers</a></li>
+    <li><a href="#s9">9. Change C: contexts (CMTT)</a></li>
+    <li><a href="#s10">10. Change D: locks (Fitch-style)</a></li>
+    <li><a href="#s11">11. Later refinements</a></li>
+    <li><a href="#s12">12. The wider family</a></li>
+    <li><a href="#s13">13. History</a></li>
+    <li><a href="#s14">14. Where ellabella fits</a></li>
+    <li><a href="#s-walk">15. Bugs 2 and 3, step by step</a></li>
+    <li><a href="#s15">16. Check yourself</a></li>
+    <li><a href="#s16">17. What to read next</a></li>
+    <li><a href="#gloss">Glossary</a></li>
+    <li><a href="#symbols">Symbol key</a></li>
+    <li><a href="#refs">References</a></li>
+  </ol>
+</nav>
+
+<main>
+<h1 id="start">A primer on modal and contextual types, for ellabella2</h1>
+<div class="sub">What "contextual types" and "modal type theory" mean, built up one step at a time from the simplest typed
+language, with ellabella examples throughout. Companion to the <a href="staging-design-report.html">design report</a>.</div>
+
+<h3>How this page works</h3>
+<ul>
+  <li><span class="t" data-tip="Like this. Hover (or focus) any dotted-underlined word for a one-sentence definition.">Dotted-underlined</span> words show a
+  one-sentence definition when you hover them. If the word is also a link, clicking it jumps to a longer explanation, in the
+  <a href="#gloss">glossary</a> or in a section.</li>
+  <li>Acronyms such as <abbr data-tip="Contextual Modal Type Theory">CMTT</abbr> show their expansion on hover.</li>
+  <li>Inside every <a href="#s2">inference rule</a> (the fraction-shaped things), each Greek letter and symbol shows its meaning
+  on hover. Under every group of rules, a <em>reading</em> box spells out every symbol and says what the rule means in words.</li>
+  <li>The page builds <strong>one base case</strong> slowly: <a href="#s3">simple types</a>, then <a href="#s6">λ□</a>.
+  Every later system is presented as <strong>a change to that base</strong>, with a box saying what changed, why, and what it costs.</li>
+  <li>The same small program, <code>power</code> (from experiment 01), is written in every system, so you can compare them directly.</li>
+</ul>
+
+<div class="callout idea"><p><span class="lbl">Three reading paths.</span>
+<b>Quick (20 min):</b> §1, §6, §9, §14, §15.
+<b>Solid (1 hr):</b> §1–§9, §14 and §15.
+<b>Everything:</b> top to bottom, then try <a href="#s15">§16</a>.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="s1">1. The problem types should solve</h2>
+
+<p>Ellabella is a <a class="t" href="#g-msp" data-tip="Programs that write programs, where the written program is a typed or checked value of the language itself, and can be run.">multi-stage</a>
+language. One program, the <a class="t" href="#g-generator" data-tip="The part of a staged program that runs first and builds code.">generator</a>,
+runs and builds <a class="t" href="#g-code" data-tip="A value that represents a piece of program text, not yet run.">code values</a>;
+later that code is run. So there are <strong>three moments</strong> at which something could be checked:</p>
+
+<figure>
+<svg viewBox="0 0 900 200" role="img" aria-label="Three moments: checking the generator, running the generator, running the generated code">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a5"/></marker></defs>
+  <g font-family="sans-serif">
+    <rect x="15" y="30" width="260" height="140" rx="10" fill="#1c212a" stroke="#7fd49b"/>
+    <text x="145" y="58" text-anchor="middle" fill="#f1f4f8" font-size="16" font-weight="700">① Generator is checked</text>
+    <text x="145" y="80" text-anchor="middle" fill="#8b95a5" font-size="13">"compile time" of the generator</text>
+    <text x="145" y="112" text-anchor="middle" fill="#7fd49b" font-size="13.5">static type systems check here</text>
+    <text x="145" y="134" text-anchor="middle" fill="#d7dce4" font-size="13">λ□, λ○, CMTT, Mœbius, Squid</text>
+    <text x="145" y="154" text-anchor="middle" fill="#d7dce4" font-size="13">ellabella's level checker (exp. 11)</text>
+
+    <rect x="320" y="30" width="260" height="140" rx="10" fill="#1c212a" stroke="#f2c46d"/>
+    <text x="450" y="58" text-anchor="middle" fill="#f1f4f8" font-size="16" font-weight="700">② Generator runs</text>
+    <text x="450" y="80" text-anchor="middle" fill="#8b95a5" font-size="13">"staging time"</text>
+    <text x="450" y="112" text-anchor="middle" fill="#f2c46d" font-size="13.5">code is built, spliced, run</text>
+    <text x="450" y="134" text-anchor="middle" fill="#d7dce4" font-size="13">ellabella's Code.fv checks,</text>
+    <text x="450" y="154" text-anchor="middle" fill="#d7dce4" font-size="13">MetaOCaml's scope check</text>
+
+    <rect x="625" y="30" width="260" height="140" rx="10" fill="#1c212a" stroke="#7cc4ff"/>
+    <text x="755" y="58" text-anchor="middle" fill="#f1f4f8" font-size="16" font-weight="700">③ Generated code runs</text>
+    <text x="755" y="80" text-anchor="middle" fill="#8b95a5" font-size="13">"run time" of the output</text>
+    <text x="755" y="112" text-anchor="middle" fill="#7cc4ff" font-size="13.5">code is closed by now</text>
+    <text x="755" y="134" text-anchor="middle" fill="#d7dce4" font-size="13">nothing about scope</text>
+    <text x="755" y="154" text-anchor="middle" fill="#d7dce4" font-size="13">is left to check</text>
+
+    <line x1="278" y1="100" x2="316" y2="100" stroke="#8b95a5" stroke-width="2" marker-end="url(#ar)"/>
+    <line x1="583" y1="100" x2="621" y2="100" stroke="#8b95a5" stroke-width="2" marker-end="url(#ar)"/>
+    <text x="450" y="192" text-anchor="middle" fill="#8b95a5" font-size="12.5">everything in this primer is about moving checks from ② into ①</text>
+  </g>
+</svg>
+<figcaption><b>Figure 1. The three moments.</b> A static type system answers questions at ①, before the generator ever runs.
+Ellabella today answers most of them at ②, while the generator runs.</figcaption>
+</figure>
+
+<p>Here are three bugs that ellabella can already express. Each is the kind of thing a type system for staging is designed to rule out.</p>
+
+<pre><code><span class="c">; Bug 1: using a future variable now. x only exists in the generated code,</span>
+<span class="c">; but (+ x 1) runs during generation, when x has no value.</span>
+(def bad1 `(fn (x) ~(+ x 1)))
+
+<span class="c">; Bug 2: running open code. `(+ x 1) mentions x, which is bound by a</span>
+<span class="c">; fn that has not been generated yet, so there is nothing to run.</span>
+(def bad2 `(fn (x) ~(do (run `(+ x 1)) `0)))
+
+<span class="c">; Bug 3: scope extrusion. Code mentioning x escapes its binder via a</span>
+<span class="c">; control effect and is spliced where x is not bound.</span>
+(def bad3 (let z (reset `(fn (x) ~(let c `x (shift k c)))) `(+ ~z 1)))</code></pre>
+
+<p>Bug 1 is a <a class="t" href="#g-level" data-tip="How many quotes deep a piece of code is: 0 for the generator, 1 inside one backquote, and so on.">level</a> error.
+Bugs 2 and 3 are about <a class="t" href="#g-free" data-tip="A variable used in a term but not bound (declared) inside that term.">free variables</a>:
+code that mentions a variable but has been moved somewhere that variable is not bound. That second kind is where
+<strong>modal</strong> and <strong>contextual</strong> types come in.</p>
+
+<div class="callout"><p>Ellabella catches Bug 1 and Bug 2 at ① with its level checker (experiment 11), and all three at ②
+using <code>Code.fv</code>, the set of free variables every code value carries (experiment 12). The type systems in this
+primer catch Bugs 2 and 3 at ①, by putting that free-variable set <em>into the type</em>.
+<a href="#s-walk">§15</a> traces both bugs step by step, at ② and at ①.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="s2">2. Reading the notation: judgements and inference rules</h2>
+
+<p>Type theory papers describe a type system with <a class="t" href="#g-rule" data-tip="A 'fraction': if everything above the line holds, then the thing below the line holds.">inference rules</a>.
+They look like fractions, and you read them as "if the top, then the bottom". Every line of a rule is a
+<a class="t" href="#g-judgement" data-tip="A statement the type system can prove or fail to prove, such as 'e has type A'.">judgement</a>.</p>
+
+<h3>A judgement</h3>
+<p>The most common judgement is <span class="m">Γ ⊢ e : A</span>, read
+"<em>in context Γ, term e has type A</em>". Its parts:</p>
+<table>
+<tr><th style="width:120px">Part</th><th>Name</th><th>Meaning</th></tr>
+<tr><td class="m">Γ</td><td>context (Greek capital gamma)</td><td>A list of the variables in scope and their types, such as <span class="m">x : int, f : int → int</span>. It is the type checker's knowledge of "what is bound around here".</td></tr>
+<tr><td class="m">⊢</td><td><a class="t" href="#g-turnstile" data-tip="The symbol ⊢. Read it as 'proves' or 'entails': what is on the left lets us show what is on the right.">turnstile</a></td><td>Separates assumptions (left) from what is claimed (right). Read "entails" or "lets us show".</td></tr>
+<tr><td class="m">e</td><td>term</td><td>A piece of program.</td></tr>
+<tr><td class="m">:</td><td>"has type"</td><td></td></tr>
+<tr><td class="m">A</td><td>type</td><td>Such as <span class="m">int</span> or <span class="m">int → int</span>. Letters <span class="m">A, B, C</span> stand for any type.</td></tr>
+</table>
+
+<h3>A rule</h3>
+<figure>
+<svg viewBox="0 0 860 230" role="img" aria-label="Anatomy of an inference rule">
+  <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b39cff"/></marker></defs>
+  <g font-family="'STIX Two Math','Cambria Math',Georgia,serif" font-size="22" fill="#e9edf3">
+    <text x="70" y="70">Γ ⊢ e₁ : A → B</text>
+    <text x="290" y="70">Γ ⊢ e₂ : A</text>
+    <line x1="55" y1="88" x2="440" y2="88" stroke="#c9d1dc" stroke-width="2"/>
+    <text x="175" y="122">Γ ⊢ e₁ e₂ : B</text>
+    <text x="452" y="95" font-family="monospace" font-size="15" fill="#b39cff">(App)</text>
+  </g>
+  <g font-family="sans-serif" font-size="14" fill="#d7dce4">
+    <text x="575" y="40">premises: what must already</text>
+    <text x="575" y="58">be shown (each is a judgement)</text>
+    <line x1="570" y1="48" x2="445" y2="62" stroke="#b39cff" marker-end="url(#ar2)"/>
+    <text x="575" y="100">the line: "therefore"</text>
+    <line x1="570" y1="95" x2="510" y2="92" stroke="#b39cff" marker-end="url(#ar2)"/>
+    <text x="575" y="134">conclusion: what this rule</text>
+    <text x="575" y="152">lets you show</text>
+    <line x1="570" y1="140" x2="345" y2="118" stroke="#b39cff" marker-end="url(#ar2)"/>
+    <text x="70" y="180" fill="#8b95a5">In words: "if, in context Γ, e₁ is a function from A to B, and e₂ is an A,</text>
+    <text x="70" y="200" fill="#8b95a5">then applying e₁ to e₂ gives a B." The name (App) is just a label.</text>
+  </g>
+</svg>
+<figcaption><b>Figure 2. Anatomy of an inference rule.</b> Premises above the line, the conclusion below, the rule's name beside it.
+Several premises side by side all have to hold.</figcaption>
+</figure>
+
+<p>Some more vocabulary:</p>
+<ul>
+  <li>A rule with <strong>no premises</strong> (nothing above the line) is an <a class="t" href="#g-axiom" data-tip="A rule with no premises: its conclusion holds outright.">axiom</a>: it always applies.</li>
+  <li>A <a class="t" href="#g-side" data-tip="An extra condition written beside a rule, which is not itself a typing judgement, e.g. 'x is not in Γ'.">side condition</a> is an extra requirement written beside the rule, such as "<span class="m">α ∉ Γ</span>".</li>
+  <li>Stacking rules on top of each other, so that each premise is the conclusion of another rule, makes a
+  <a class="t" href="#g-derivation" data-tip="A tree of rule uses that proves one judgement. It is the type checker's 'proof' that a program is well-typed.">derivation</a>:
+  the type checker's proof that the whole program is well-typed. <a href="#s3-deriv">§3</a> shows one.</li>
+  <li>Type checking is <em>reading the rules backwards</em>: to show the conclusion, find a rule whose bottom matches, then
+  show its premises.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="s3">3. Base case: the simply typed λ-calculus</h2>
+
+<p>Everything in this primer is a change to one starting point, the
+<a class="t" href="#g-stlc" data-tip="The smallest typed functional language: variables, functions and function application, with types like int → int.">simply typed λ-calculus</a>
+(<abbr data-tip="Simply Typed Lambda Calculus">STLC</abbr>). Its terms are just variables, functions and applications,
+plus integers so we have something to compute:</p>
+
+<pre><code>terms   e ::= x | λx. e | e₁ e₂ | n | e₁ + e₂       <span class="c">; λx. e  is ellabella's (fn (x) e)</span>
+types   A ::= int | A → B</code></pre>
+
+<div class="rules">
+  <span class="rule"><span class="frac"><span class="prem"><span>x : A ∈ Γ</span></span><span class="concl">Γ ⊢ x : A</span></span><span class="nm">(Var)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ, x : A ⊢ e : B</span></span><span class="concl">Γ ⊢ λx. e : A → B</span></span><span class="nm">(Lam)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ ⊢ e₁ : A → B</span><span>Γ ⊢ e₂ : A</span></span><span class="concl">Γ ⊢ e₁ e₂ : B</span></span><span class="nm">(App)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span></span></span><span class="concl">Γ ⊢ n : int</span></span><span class="nm">(Int)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ ⊢ e₁ : int</span><span>Γ ⊢ e₂ : int</span></span><span class="concl">Γ ⊢ e₁ + e₂ : int</span></span><span class="nm">(Plus)</span></span>
+</div>
+<div class="read">
+<dl>
+  <dt>Γ</dt><dd>the context: variables in scope with their types.</dd>
+  <dt>Γ, x : A</dt><dd>Γ extended with one more variable <span class="m">x</span> of type <span class="m">A</span>.</dd>
+  <dt>x : A ∈ Γ</dt><dd>"x is listed in Γ with type A" (∈ means "is in").</dd>
+  <dt>e, e₁, e₂</dt><dd>any terms. <span class="m">n</span> is any integer literal.</dd>
+  <dt>A, B</dt><dd>any types. <span class="m">A → B</span> is the type of functions from A to B.</dd>
+  <dt>λx. e</dt><dd>a function with parameter <span class="m">x</span> and body <span class="m">e</span>.</dd>
+</dl>
+<p><b>(Var)</b> You may use a variable at the type the context gives it. <b>(Lam)</b> To type a function, assume its parameter
+and type the body; the function maps the parameter's type to the body's type. <b>(App)</b> Applying a function of type A → B to an
+A gives a B. <b>(Int)</b> is an axiom: a literal is always an int. <b>(Plus)</b> adds two ints.</p>
+</div>
+
+<h3 id="s3-deriv">A derivation</h3>
+<p>Here is the type checker's proof that <span class="m">(λx. x + 1) 2</span> has type <span class="m">int</span>, starting
+from the empty context <span class="m">·</span>. Read it bottom-up: the goal is at the bottom, and each line above is a
+premise needed for the line below.</p>
+<div class="rules tree">
+<span class="rule"><span class="frac"><span class="prem">
+  <span class="rule"><span class="frac"><span class="prem">
+    <span class="rule"><span class="frac"><span class="prem">
+      <span class="rule"><span class="frac"><span class="prem"><span>x : int ∈ x : int</span></span><span class="concl">x : int ⊢ x : int</span></span><span class="nm">Var</span></span>
+      <span class="rule"><span class="frac"><span class="prem"><span></span></span><span class="concl">x : int ⊢ 1 : int</span></span><span class="nm">Int</span></span>
+    </span><span class="concl">x : int ⊢ x + 1 : int</span></span><span class="nm">Plus</span></span>
+  </span><span class="concl">· ⊢ λx. x + 1 : int → int</span></span><span class="nm">Lam</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span></span></span><span class="concl">· ⊢ 2 : int</span></span><span class="nm">Int</span></span>
+</span><span class="concl">· ⊢ (λx. x + 1) 2 : int</span></span><span class="nm">App</span></span>
+</div>
+<div class="read"><dl><dt>·</dt><dd>the empty context: nothing is in scope.</dd></dl>
+<p>(App) at the bottom splits the goal in two. The left half needs (Lam), which <em>adds</em> <span class="m">x : int</span> to
+the context; above that, (Plus) splits again, and (Var) finds <span class="m">x</span> in the context.</p></div>
+
+<h3>What "well-typed" buys you</h3>
+<p>The point of a type system is a <a class="t" href="#g-safety" data-tip="A theorem: well-typed programs don't go wrong, i.e. never reach a stuck or meaningless state.">type safety</a>
+theorem, usually proved as two halves, <em>progress</em> (a well-typed program is finished or can take a step) and
+<em>preservation</em> (taking a step keeps the type). The key tool in the proof is the
+<a class="t" href="#g-subst" data-tip="Replacing a variable by a term everywhere it occurs, written e[e'/x]: 'e with e' for x'.">substitution</a>
+property: if <span class="m">Γ, x : A ⊢ e : B</span> and <span class="m">Γ ⊢ e′ : A</span>, then <span class="m">Γ ⊢ e[e′/x] : B</span>.
+Running a function call is substitution, so if substitution preserves types, running does too.
+<strong>Remember this property</strong>: the trouble with modal types in <a href="#s6-intro">§6</a> is exactly that a naive rule breaks it.</p>
+
+<!-- ============================================================ -->
+<h2 id="s4">4. Types are logic</h2>
+
+<p>The <a class="t" href="#g-ch" data-tip="The observation that types correspond to logical propositions, and programs of a type correspond to proofs of that proposition.">Curry–Howard correspondence</a>
+says that the rules of §3 are also the rules of a logic: read a type as a proposition and a program as a proof of it.</p>
+<table>
+<tr><th>Programming</th><th>Logic</th><th>Example</th></tr>
+<tr><td>type <span class="m">A</span></td><td>proposition <span class="m">A</span></td><td></td></tr>
+<tr><td>program of type <span class="m">A</span></td><td>proof of <span class="m">A</span></td><td></td></tr>
+<tr><td>function type <span class="m">A → B</span></td><td>implication "A implies B"</td><td>a function turns any proof of A into a proof of B</td></tr>
+<tr><td>pair type <span class="m">A × B</span></td><td>"A and B"</td><td>a pair holds a proof of each</td></tr>
+<tr><td>context <span class="m">Γ</span></td><td>assumptions</td><td></td></tr>
+<tr><td>(App)</td><td><i>modus ponens</i></td><td>from "A implies B" and "A", conclude "B"</td></tr>
+<tr><td>running a program</td><td>simplifying a proof</td><td></td></tr>
+</table>
+<p>This matters because logicians had already studied <em>many</em> logics with extra operators. Each one hands programming
+a ready-made type system, with rules that are known to hang together. Modal type theory is what you get from
+<em>modal</em> logic. The logic here is
+<a class="t" href="#g-intuit" data-tip="Logic in which a proof of 'A or B' must say which one, and 'not not A' doesn't give A. It matches computation: a proof is a program.">intuitionistic</a>,
+which is the flavour that matches programs.</p>
+
+<!-- ============================================================ -->
+<h2 id="s5">5. Modal logic in brief</h2>
+
+<p>A <a class="t" href="#g-modality" data-tip="An operator that qualifies a proposition: necessarily A, possibly A, A at the next moment, A is known, and so on.">modality</a>
+is an operator that qualifies a statement. The two classic ones are:</p>
+<ul>
+  <li><span class="m">□A</span>, "necessarily A" (pronounced <em>box A</em>);</li>
+  <li><span class="m">◇A</span>, "possibly A" (pronounced <em>diamond A</em>).</li>
+</ul>
+
+<h3>Worlds</h3>
+<p><a class="t" href="#g-kripke" data-tip="Meaning given by a graph of 'possible worlds': □A is true at a world if A is true at every world reachable from it.">Kripke semantics</a>
+explains them with a graph. Its nodes are <a class="t" href="#g-world" data-tip="One node of a Kripke model: a situation in which each basic proposition is true or false.">possible worlds</a>,
+and its arrows are an <a class="t" href="#g-access" data-tip="The arrows between worlds: which worlds are 'possible' from which.">accessibility relation</a>.</p>
+
+<figure>
+<svg viewBox="0 0 860 260" role="img" aria-label="A Kripke model with four worlds">
+  <defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a5"/></marker></defs>
+  <g font-family="sans-serif">
+    <line x1="152" y1="120" x2="345" y2="70" stroke="#8b95a5" stroke-width="2" marker-end="url(#ar3)"/>
+    <line x1="152" y1="140" x2="345" y2="190" stroke="#8b95a5" stroke-width="2" marker-end="url(#ar3)"/>
+    <line x1="415" y1="60" x2="605" y2="60" stroke="#8b95a5" stroke-width="2" marker-end="url(#ar3)"/>
+    <circle cx="115" cy="130" r="38" fill="#1c212a" stroke="#b39cff" stroke-width="2"/>
+    <text x="115" y="136" text-anchor="middle" fill="#f1f4f8" font-size="18">w</text>
+    <circle cx="380" cy="60" r="35" fill="#1c212a" stroke="#7fd49b" stroke-width="2"/>
+    <text x="380" y="66" text-anchor="middle" fill="#f1f4f8" font-size="18">v₁</text>
+    <circle cx="380" cy="200" r="35" fill="#1c212a" stroke="#7fd49b" stroke-width="2"/>
+    <text x="380" y="206" text-anchor="middle" fill="#f1f4f8" font-size="18">v₂</text>
+    <circle cx="645" cy="60" r="35" fill="#1c212a" stroke="#7cc4ff" stroke-width="2"/>
+    <text x="645" y="66" text-anchor="middle" fill="#f1f4f8" font-size="18">u</text>
+    <text x="380" y="112" text-anchor="middle" fill="#7fd49b" font-size="14">A true, B true</text>
+    <text x="380" y="252" text-anchor="middle" fill="#7fd49b" font-size="14">A true, B false</text>
+    <text x="645" y="112" text-anchor="middle" fill="#7cc4ff" font-size="14">(no successors)</text>
+    <text x="115" y="192" text-anchor="middle" fill="#b39cff" font-size="14">□A true here:</text>
+    <text x="115" y="210" text-anchor="middle" fill="#8b95a5" font-size="13">A holds at every v reachable</text>
+    <text x="115" y="230" text-anchor="middle" fill="#b39cff" font-size="14">◇B true here:</text>
+    <text x="115" y="248" text-anchor="middle" fill="#8b95a5" font-size="13">B holds at some v reachable</text>
+    <text x="755" y="170" text-anchor="middle" fill="#d7dce4" font-size="13">staging reading:</text>
+    <text x="755" y="190" text-anchor="middle" fill="#8b95a5" font-size="13">world = a stage / an</text>
+    <text x="755" y="208" text-anchor="middle" fill="#8b95a5" font-size="13">environment code may</text>
+    <text x="755" y="226" text-anchor="middle" fill="#8b95a5" font-size="13">later be run in</text>
+  </g>
+</svg>
+<figcaption><b>Figure 3. A Kripke model.</b> From world <i>w</i> you can reach <i>v₁</i> and <i>v₂</i>. A holds in both, so
+<span class="m">□A</span> holds at <i>w</i>. B holds in one, so <span class="m">◇B</span> holds at <i>w</i>.</figcaption>
+</figure>
+
+<p>For staging, read a world as "a place where code might end up being run". Then <span class="m">□A</span> means
+"<strong>an A that works wherever it ends up</strong>". Something that works everywhere can't depend on local variables
+of here, so <span class="m">□A</span> is <strong>closed code</strong> for an A. That one sentence is the whole idea of
+§6.</p>
+
+<h3>Axioms: what you are allowed to do with □</h3>
+<p>Different modal logics allow different reasoning with □, and each logical axiom becomes an operation on code.</p>
+<table>
+<tr><th>Name</th><th>Axiom</th><th>Holds when arrows are…</th><th>As an operation on code</th></tr>
+<tr><td><b>K</b></td><td class="m">□(A → B) → □A → □B</td><td>(any graph)</td><td>combine code: code for a function plus code for an argument gives code for the call. <b>Splicing.</b></td></tr>
+<tr><td><b>T</b></td><td class="m">□A → A</td><td><a class="t" href="#g-frame" data-tip="Every world can reach itself.">reflexive</a></td><td>use the code here and now. <b>run.</b></td></tr>
+<tr><td><b>4</b></td><td class="m">□A → □□A</td><td><a class="t" href="#g-frame" data-tip="If w reaches v and v reaches u, then w reaches u.">transitive</a></td><td>code that builds code. <b>Multi-stage</b> (more than two stages).</td></tr>
+</table>
+<p>The logic with all three is called <b>S4</b> (a historical name from C. I. Lewis's numbering). Its □ is a
+<a class="t" href="#g-comonad" data-tip="A structure with 'extract' (□A → A) and 'duplicate' (□A → □□A): the mirror image of a monad.">comonad</a>.
+Staging with closed code is S4. Ellabella's <code>run</code> is axiom T.</p>
+
+<p>There is also a rule, <a class="t" href="#g-necess" data-tip="If A is provable from no assumptions, then □A is provable.">necessitation</a>:
+if you can prove A <em>with no assumptions</em>, you may conclude □A. As code: if a term uses no local variables, you may
+quote it as closed code. The words "with no assumptions" are the source of all the difficulty in the next section.</p>
+
+<!-- ============================================================ -->
+<h2 id="s6">6. λ□: the modal base case</h2>
+
+<p id="s6-intro"><b>The naive rule breaks substitution.</b> A first try at typing quotation would be: "<em>if e has type A in the
+empty context, then <code>box e</code> has type □A in any context</em>". Now take
+<span class="m">λy. box y</span>. The body <span class="m">box y</span> can't be typed by the naive rule, which is right:
+<span class="m">y</span> is local. But a term like <span class="m">let x = box 3 in box (… x …)</span> needs to use the
+<em>closed</em> code <span class="m">x</span> inside another box, and the naive rule throws <span class="m">x</span> away too. If
+you patch that by allowing boxed variables inside, then substituting a term for one of them can put a non-closed term
+inside a box, and the substitution property from §3 fails. (Prawitz noticed this problem in 1965; it took until the
+1990s for clean fixes.)</p>
+
+<p>The clean fix, from <a href="#r-pd01" class="cite">[PD01]</a> and used by Davies &amp; Pfenning's
+<a href="#r-dp01" class="cite">[DP01]</a> staging calculus <span class="m">λ□</span>, is to keep <strong>two contexts</strong>:
+a <a class="t" href="#g-dual" data-tip="Typing with two contexts, Δ (valid things, usable everywhere) and Γ (local things, usable only here).">dual-context</a> system.</p>
+
+<figure>
+<svg viewBox="0 0 860 250" role="img" aria-label="Dual contexts: inside box only Delta is visible">
+  <defs><marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7fd49b"/></marker>
+  <marker id="ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#ff8a80"/></marker></defs>
+  <g font-family="sans-serif">
+    <rect x="15" y="15" width="830" height="220" rx="12" fill="#161a21" stroke="#2a313d"/>
+    <text x="35" y="42" fill="#8b95a5" font-size="14">the generator, typed with Δ ; Γ</text>
+    <rect x="45" y="65" width="200" height="46" rx="8" fill="#2b2346" stroke="#b39cff"/>
+    <text x="145" y="86" text-anchor="middle" fill="#cbb8ff" font-size="15">Δ:  u :: int</text>
+    <text x="145" y="103" text-anchor="middle" fill="#8b95a5" font-size="12">valid: closed code, unpacked</text>
+    <rect x="45" y="150" width="200" height="46" rx="8" fill="#1d2a3a" stroke="#7cc4ff"/>
+    <text x="145" y="171" text-anchor="middle" fill="#a9d8ff" font-size="15">Γ:  y : int</text>
+    <text x="145" y="188" text-anchor="middle" fill="#8b95a5" font-size="12">true: a local value, here only</text>
+    <rect x="460" y="55" width="360" height="160" rx="10" fill="#12151b" stroke="#f2c46d" stroke-dasharray="6 4"/>
+    <text x="480" y="80" fill="#f2c46d" font-size="15" font-family="monospace">box ( … )</text>
+    <text x="480" y="102" fill="#8b95a5" font-size="13">typed with Δ ; ·  (Γ is emptied)</text>
+    <text x="510" y="145" fill="#7fd49b" font-size="15">✓ may use u</text>
+    <text x="510" y="190" fill="#ff8a80" font-size="15">✗ may not use y</text>
+    <line x1="248" y1="88" x2="500" y2="140" stroke="#7fd49b" stroke-width="2" marker-end="url(#ar4)"/>
+    <line x1="248" y1="173" x2="500" y2="185" stroke="#ff8a80" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ar5)"/>
+  </g>
+</svg>
+<figcaption><b>Figure 4. Two contexts.</b> <span class="m">Δ</span> holds things known to be closed code, so they may go inside a
+box. <span class="m">Γ</span> holds ordinary local variables, which a box can't see.</figcaption>
+</figure>
+
+<p>The judgement becomes <span class="m">Δ ; Γ ⊢ e : A</span>. Variables in <span class="m">Δ</span> are written
+<span class="m">u :: A</span> (double colon) and are called <a class="t" href="#g-valid" data-tip="An assumption that holds in every world. In staging: a variable standing for closed code, which may be used inside any quote.">valid</a>.
+Variables in <span class="m">Γ</span> are written <span class="m">x : A</span> as before and are called
+<a class="t" href="#g-valid" data-tip="An assumption that holds in this world only. In staging: an ordinary local variable.">true</a>.
+The language adds two term forms: <span class="m">box e</span> (quote) and <span class="m">let box u = e₁ in e₂</span>
+(unpack a code value so its contents can be spliced).</p>
+
+<div class="rules">
+  <span class="rule"><span class="frac"><span class="prem"><span>x : A ∈ Γ</span></span><span class="concl">Δ ; Γ ⊢ x : A</span></span><span class="nm">(Var)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>u :: A ∈ Δ</span></span><span class="concl">Δ ; Γ ⊢ u : A</span></span><span class="nm">(VVar)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Δ ; · ⊢ e : A</span></span><span class="concl">Δ ; Γ ⊢ box e : □A</span></span><span class="nm">(□I)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Δ ; Γ ⊢ e₁ : □A</span><span>Δ, u :: A ; Γ ⊢ e₂ : C</span></span><span class="concl">Δ ; Γ ⊢ let box u = e₁ in e₂ : C</span></span><span class="nm">(□E)</span></span>
+</div>
+<div class="read">
+<dl>
+  <dt>Δ</dt><dd>the <em>valid</em> context: variables standing for the contents of closed code. Usable anywhere, including inside <span class="m">box</span>.</dd>
+  <dt>Γ</dt><dd>the <em>true</em> context: ordinary local variables. Usable only outside boxes.</dd>
+  <dt>u :: A</dt><dd>"u is a valid variable of type A". <span class="m">u</span> is used for valid variables, <span class="m">x, y</span> for true ones.</dd>
+  <dt>·</dt><dd>the empty context. In (□I) it replaces Γ: the box can't see local variables.</dd>
+  <dt>□A</dt><dd>"closed code that computes an A". Ellabella's <code>Code</code> value with <code>fv = ∅</code>.</dd>
+  <dt>box e</dt><dd>quote: the code for <span class="m">e</span>. Ellabella's <code>`e</code>.</dd>
+  <dt>let box u = e₁ in e₂</dt><dd>evaluate <span class="m">e₁</span> to a code value, and let <span class="m">u</span> stand for <em>its contents</em> inside <span class="m">e₂</span>, including inside boxes in <span class="m">e₂</span>.</dd>
+  <dt>C</dt><dd>any type: the type of the whole <span class="m">let</span>.</dd>
+</dl>
+<p><b>(Var)</b> as before. <b>(VVar)</b> A valid variable can be used too. <b>(□I)</b> To quote <span class="m">e</span>, type it
+with <span class="m">Γ</span> emptied but <span class="m">Δ</span> kept: closed code may mention other closed code, never locals.
+<b>(□E)</b> Unpacking code of type <span class="m">□A</span> adds its contents to <span class="m">Δ</span> as a valid
+<span class="m">u :: A</span>, because it is closed.</p>
+</div>
+
+<div class="callout"><p><span class="lbl">Why this fixes substitution.</span> Only closed code is ever substituted for a valid variable
+(by □E), and closed code is safe inside any box. Only local values are substituted for true variables, and the box never
+sees those. Each kind of substitution keeps types, so the safety proof goes through.</p></div>
+
+<h3>How ellabella's operators translate</h3>
+<table>
+<tr><th>ellabella</th><th>λ□</th><th>Note</th></tr>
+<tr><td><code>`e</code> (no splices)</td><td class="m">box e</td><td>e must be closed.</td></tr>
+<tr><td><code>`(* ~a ~b)</code></td><td class="m">let box u = a in let box w = b in box (u * w)</td><td>A splice is an unpack outside the quote, then a use of the valid variable inside.</td></tr>
+<tr><td><code>(run c)</code></td><td class="m">let box u = c in u</td><td>run isn't even a primitive: it is definable. This is axiom T.</td></tr>
+</table>
+
+<h3 id="s6-power">power in λ□, and the problem</h3>
+<p>This works: <span class="m">power n : □int → □int</span>, given code for x, builds code for <span class="m">xⁿ</span>.</p>
+<pre><code>power 0 b = box 1
+power n b = let box u = b in let box w = power (n−1) b in box (u * w)
+
+power 2 (box 5)   ⟶   box (5 * (5 * 1))</code></pre>
+<p>But we want <code>`(fn (x) ~(spower n `x))</code>: <strong>code for a function</strong>, built by passing code for its
+parameter <code>`x</code>. In λ□ that's <span class="m">box (λx. … power n (box x) …)</span>, and
+<span class="m">box x</span> is illegal: <span class="m">x</span> is a true variable (bound by λ) and (□I) empties Γ.
+λ□ only lets you build closed code, and <code>`x</code> is <a class="t" href="#g-open" data-tip="Code that mentions variables bound outside it, e.g. `x inside `(fn (x) …).">open code</a>.
+The workaround is to build closed <em>functions</em> and compose them:</p>
+<pre><code>power′ : int → □(int → int)
+power′ 0 = box (λx. 1)
+power′ n = let box f = power′ (n−1) in box (λx. x * f x)
+
+power′ 2   ⟶   box (λx. x * ((λx. x * ((λx. 1) x)) x))   <span class="c">; leftover calls</span></code></pre>
+<p>The output is correct but full of <a class="t" href="#g-redex" data-tip="An unevaluated function call, (λx. e) v, left in generated code. Staging exists to remove these.">administrative redexes</a>:
+function calls that staging was supposed to remove. <strong>That is λ□'s flaw: it is safe but can't express code under a
+binder.</strong> Every system below is a different fix.</p>
+
+<!-- ============================================================ -->
+<h2 id="s7">7. Change A: levels instead of boxes (λ○)</h2>
+
+<div class="diff">
+<span class="k">Changes</span><span>Replace the two contexts with <strong>levels</strong>: every variable remembers which stage it belongs to. Use the "next" modality <span class="m">○A</span> instead of <span class="m">□A</span>.</span>
+<span class="k">Purpose</span><span>Allow <a class="t" href="#g-open" data-tip="Code that mentions variables bound outside it.">open code</a>, so <code>`(fn (x) ~(f `x))</code> is fine.</span>
+<span class="k">Cost</span><span>No safe <code>run</code>. Code of type ○A might be open, so running it can fail.</span>
+<span class="k">Source</span><span>Davies <a href="#r-dav96" class="cite">[Dav96]</a>, from <a class="t" href="#g-ltl" data-tip="A modal logic of time where ○A means 'A holds at the next moment'.">linear-time temporal logic</a>. This is the core of MetaML <a href="#r-ts97" class="cite">[TS97]</a>, and of ellabella's level checker.</span>
+</div>
+
+<p>Here a world is a <em>moment in time</em>, and ○A is "an A at the next moment", i.e. code for the next stage. The judgement
+carries a level <span class="m">n</span>, and each variable records the level where it was bound.</p>
+
+<div class="ribbon">
+<span class="l0">(def g </span><span class="op">`</span><span class="l1">(fn (x) </span><span class="op">~</span><span class="l0">(spower 3 </span><span class="op">`</span><span class="l1">x</span><span class="l0">)</span><span class="l1">)</span><span class="l0">)</span>
+</div>
+<p class="key small"><span style="background:var(--lv0)">level 0: runs now (generator)</span><span style="background:var(--lv1)">level 1: generated code</span>
+<code>`</code> goes up one level, <code>~</code> comes down one. <code>x</code> is bound at level 1 and used at level 1, so it's fine,
+even though the <code>`x</code> passes through level-0 code as a value.</p>
+
+<div class="rules">
+  <span class="rule"><span class="frac"><span class="prem"><span>x : Aⁿ ∈ Γ</span></span><span class="concl">Γ ⊢ⁿ x : A</span></span><span class="nm">(Var)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ, x : Aⁿ ⊢ⁿ e : B</span></span><span class="concl">Γ ⊢ⁿ λx. e : A → B</span></span><span class="nm">(Lam)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ ⊢ⁿ⁺¹ e : A</span></span><span class="concl">Γ ⊢ⁿ `e : ○A</span></span><span class="nm">(Next)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ ⊢ⁿ e : ○A</span></span><span class="concl">Γ ⊢ⁿ⁺¹ ~e : A</span></span><span class="nm">(Prev)</span></span>
+</div>
+<div class="read">
+<dl>
+  <dt>n</dt><dd>a level: 0 for the generator, 1 inside one quote, and so on.</dd>
+  <dt>Γ ⊢ⁿ e : A</dt><dd>"at level n, in context Γ, e has type A".</dd>
+  <dt>x : Aⁿ</dt><dd>"x has type A and was bound at level n". The superscript is the level, not a power.</dd>
+  <dt>○A</dt><dd>"code for the next stage that will compute an A" (possibly open). Ellabella's <code>Code</code> value.</dd>
+  <dt>`e, ~e</dt><dd>quote and splice, as in ellabella.</dd>
+</dl>
+<p><b>(Var)</b> A variable may be used only <em>at the level where it was bound</em>. This rejects Bug 1, where <code>x</code> is
+bound at level 1 but used at level 0. <b>(Lam)</b> records the current level on the parameter. <b>(Next)</b> To quote, type
+the body one level up. <b>(Prev)</b> To splice, type the spliced expression one level down: it must be code.
+Nothing empties Γ, so <code>`x</code> under <code>(fn (x) …)</code> is fine.</p>
+</div>
+
+<p>power is now direct, and the output has no leftover calls:</p>
+<pre><code>(def (spower n x) (if (= n 0) `1 `(* ~x ~(spower (- n 1) x))))   <span class="c">; spower : int → ○int → ○int</span>
+`(fn (x) ~(spower 2 `x))   ⟶   `(fn (x) (* x (* x 1)))</code></pre>
+
+<p><b>The cost.</b> Add <code>run : ○A → A</code> and Bug 2 type-checks: inside <code>(fn (x) …)</code>,
+<code>`(+ x 1)</code> has type <span class="m">○int</span>, so <code>(run `(+ x 1))</code> would be an int at level 0, but
+<code>x</code> has no value yet. ○A says nothing about <em>which</em> variables the code needs. Ellabella makes up for that
+at ② with <code>Code.fv</code>.</p>
+
+<!-- ============================================================ -->
+<h2 id="s8">8. Change B: name the environment (classifiers)</h2>
+
+<div class="diff">
+<span class="k">Changes</span><span>Tag each code type with a type variable <span class="m">α</span>, an <a class="t" href="#g-classifier" data-tip="A type variable α naming 'the environment this code lives in', written ⟨A⟩^α.">environment classifier</a>: <span class="m">⟨A⟩<sup>α</sup></span>.</span>
+<span class="k">Purpose</span><span>Keep λ○'s open code but make <code>run</code> safe: run only code that works for <em>every</em> α.</span>
+<span class="k">Cost</span><span>Coarse: α says "some environment", not which variables. Effects such as mutable state need a refined version <a href="#r-kks16" class="cite">[KKS16]</a>.</span>
+<span class="k">Source</span><span>Taha &amp; Nielsen <a href="#r-tn03" class="cite">[TN03]</a>, inference in <a href="#r-cmt04" class="cite">[CMT04]</a>. The basis of MetaOCaml's typing.</span>
+</div>
+
+<p>Variables bound inside a quote tagged α get recorded as belonging to α. If a code value's type mentions α and
+something in the context also mentions α, the code might depend on that thing. If <em>nothing</em> in the context
+mentions α, the code can't depend on anything local, so it must be closed.
+<a class="t" href="#g-poly" data-tip="Making a type work for any choice of a type variable: ∀α. T.">Generalising</a> over α captures exactly
+that (simplified rules):</p>
+
+<div class="rules">
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ ⊢ e : B</span><span class="side">α ∉ FV(Γ)</span></span><span class="concl">Γ ⊢ e : ∀α. B</span></span><span class="nm">(Gen)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ ⊢ e : ∀α. ⟨A⟩<sup>α</sup></span></span><span class="concl">Γ ⊢ run e : A</span></span><span class="nm">(Run)</span></span>
+</div>
+<div class="read">
+<dl>
+  <dt>⟨A⟩<sup>α</sup></dt><dd>code computing an A, living in the environment named α.</dd>
+  <dt>α</dt><dd>a classifier: a type variable that names an environment, i.e. a set of code-level variables.</dd>
+  <dt>FV(Γ)</dt><dd>the type variables mentioned anywhere in Γ. <span class="m">α ∉ FV(Γ)</span> is a side condition: no local thing involves α.</dd>
+  <dt>∀α. B</dt><dd>"B, for every choice of α".</dd>
+</dl>
+<p><b>(Gen)</b> If nothing in scope mentions α, the term works for any α. <b>(Run)</b> Only code that works in every
+environment, i.e. closed code, may be run. Bug 2 fails: <code>`(+ x 1)</code> has type <span class="m">⟨int⟩<sup>α</sup></span>
+where the enclosing <code>fn</code> put <span class="m">x : int<sup>α</sup></span> in Γ, so α can't be generalised.</p>
+</div>
+
+<p>The link to §5: a classifier is a name for a <em>world</em>. <span class="m">∀α. ⟨A⟩<sup>α</sup></span> is
+"works in every world", which is □A again. Classifiers sit between λ○ and λ□.</p>
+
+<!-- ============================================================ -->
+<h2 id="s9">9. Change C: say exactly which variables (CMTT)</h2>
+
+<div class="diff">
+<span class="k">Changes</span><span>Start again from λ□ (§6). Each valid variable, and each code type, carries its own <strong>context Ψ</strong>: <span class="m">[Ψ ⊢ A]</span> is code that may use exactly the variables in Ψ.</span>
+<span class="k">Purpose</span><span>Open code with a precise, checked list of what it needs. Closed code is the special case <span class="m">Ψ = ·</span>, so <code>run</code> stays safe.</span>
+<span class="k">Cost</span><span>Every use of open code must say what fills each of its variables (an explicit substitution). Helper functions need to be generic over Ψ (see §11).</span>
+<span class="k">Source</span><span>Nanevski, Pfenning &amp; Pientka <a href="#r-npp08" class="cite">[NPP08]</a>: <abbr data-tip="Contextual Modal Type Theory">CMTT</abbr>.</span>
+</div>
+
+<p>A <a class="t" href="#g-contextual" data-tip="A type [Ψ ⊢ A]: code of type A that may mention exactly the variables listed in Ψ.">contextual type</a>
+<span class="m">[Ψ ⊢ A]</span> reads "an A that is valid wherever the variables in Ψ are bound". Picture it as code with
+<em>sockets</em>, one per variable in Ψ:</p>
+
+<figure>
+<svg viewBox="0 0 860 240" role="img" aria-label="Contextual code with a socket and a substitution plugging it">
+  <defs><marker id="ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#f2c46d"/></marker></defs>
+  <g font-family="sans-serif">
+    <rect x="40" y="70" width="270" height="90" rx="10" fill="#2b2346" stroke="#b39cff" stroke-width="2"/>
+    <text x="190" y="122" text-anchor="middle" fill="#f1f4f8" font-size="17" font-family="monospace">x * (x * 1)</text>
+    <rect x="28" y="100" width="24" height="30" rx="4" fill="#12151b" stroke="#f2c46d" stroke-width="2"/>
+    <text x="40" y="120" text-anchor="middle" fill="#f2c46d" font-size="14">x</text>
+    <text x="175" y="188" text-anchor="middle" fill="#cbb8ff" font-size="15">u :: int[x : int]</text>
+    <text x="175" y="208" text-anchor="middle" fill="#8b95a5" font-size="13">code with one socket, x : int</text>
+    <text x="175" y="226" text-anchor="middle" fill="#8b95a5" font-size="13">its type: [x : int ⊢ int]</text>
+
+    <rect x="480" y="60" width="350" height="110" rx="10" fill="#1d2a3a" stroke="#7cc4ff" stroke-width="2"/>
+    <text x="655" y="45" text-anchor="middle" fill="#a9d8ff" font-size="15">a host term with its own x</text>
+    <text x="655" y="105" text-anchor="middle" fill="#f1f4f8" font-size="17" font-family="monospace">λx′. … u[x′/x] …</text>
+    <text x="655" y="140" text-anchor="middle" fill="#8b95a5" font-size="13">σ = x′/x : "fill socket x with x′"</text>
+    <path d="M 560 92 C 480 20, 60 20, 40 98" fill="none" stroke="#f2c46d" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ar6)"/>
+    <text x="300" y="20" fill="#f2c46d" font-size="13">the substitution plugs the socket</text>
+    <text x="655" y="200" text-anchor="middle" fill="#7fd49b" font-size="13.5">result: λx′. x′ * (x′ * 1)</text>
+  </g>
+</svg>
+<figcaption><b>Figure 5. Code with sockets.</b> A valid variable <span class="m">u</span> stands for open code whose sockets are listed
+in its type. To use it you must plug every socket, with a <a class="t" href="#g-subst" data-tip="Replacing variables by terms; here, a list saying which term fills each socket.">substitution</a> <span class="m">σ</span>.
+Nothing can be plugged that isn't in scope where <span class="m">u[σ]</span> appears.</figcaption>
+</figure>
+
+<div class="rules">
+  <span class="rule"><span class="frac"><span class="prem"><span>Δ ; Ψ ⊢ e : A</span></span><span class="concl">Δ ; Γ ⊢ box(Ψ. e) : [Ψ ⊢ A]</span></span><span class="nm">(□I)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Δ ; Γ ⊢ e₁ : [Ψ ⊢ A]</span><span>Δ, u :: A[Ψ] ; Γ ⊢ e₂ : C</span></span><span class="concl">Δ ; Γ ⊢ let box u = e₁ in e₂ : C</span></span><span class="nm">(□E)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>u :: A[Ψ] ∈ Δ</span><span>Δ ; Γ ⊢ σ : Ψ</span></span><span class="concl">Δ ; Γ ⊢ u[σ] : A</span></span><span class="nm">(MVar)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Δ ; Γ ⊢ eᵢ : Aᵢ  (each i)</span></span><span class="concl">Δ ; Γ ⊢ (e₁/x₁, …, eₖ/xₖ) : (x₁:A₁, …, xₖ:Aₖ)</span></span><span class="nm">(Subst)</span></span>
+</div>
+<div class="read">
+<dl>
+  <dt>Ψ</dt><dd>(Greek psi) the context the code is open in: its sockets. In (□I) it <em>replaces</em> Γ, just as <span class="m">·</span> did in λ□.</dd>
+  <dt>[Ψ ⊢ A]</dt><dd>code computing an A, which may use exactly the variables in Ψ. <span class="m">[· ⊢ A]</span> is λ□'s <span class="m">□A</span>.</dd>
+  <dt>box(Ψ. e)</dt><dd>quote <span class="m">e</span>, declaring its sockets <span class="m">Ψ</span>.</dd>
+  <dt>u :: A[Ψ]</dt><dd>a <a class="t" href="#g-metavar" data-tip="A variable standing for a piece of code with holes; using it requires filling those holes.">metavariable</a>: <span class="m">u</span> stands for the contents of code of type <span class="m">[Ψ ⊢ A]</span>.</dd>
+  <dt>σ</dt><dd>(sigma) a substitution: one term for each variable of Ψ.</dd>
+  <dt>u[σ]</dt><dd>use <span class="m">u</span> with its sockets filled by <span class="m">σ</span>. Ellabella's splice <code>~c</code>, with the filling made explicit.</dd>
+  <dt>Δ ; Γ ⊢ σ : Ψ</dt><dd>"σ is a good filling for Ψ here": each term in σ has the type its socket needs, using what is in scope.</dd>
+  <dt>e / x</dt><dd>"e for x": one entry of a substitution.</dd>
+</dl>
+<p><b>(□I)</b> Quote e, with only its declared sockets in scope. <b>(□E)</b> Unpack code; its contents become a metavariable that
+remembers its sockets. <b>(MVar)</b> Use a metavariable only by filling all its sockets with terms that are well-typed
+here. <b>(Subst)</b> A filling is good if each entry has the right type.</p>
+</div>
+
+<h3>power in CMTT</h3>
+<pre><code>power : int → [x:int ⊢ int]
+power 0 = box(x. 1)
+power n = let box u = power (n−1) in box(x. x * u[x/x])
+
+power3 = let box u = power 3 in box(·. λx. u[x/x])     <span class="c">; : [· ⊢ int → int], closed</span>
+       ⟶ box(·. λx. x * (x * (x * 1)))                <span class="c">; no leftover calls</span></code></pre>
+<p>It has λ○'s clean output, because code can be open in <span class="m">x</span>, and λ□'s safe run, because only
+<span class="m">[· ⊢ A]</span> can be run. Bug 2 is a type error: <code>`(+ x 1)</code> has type
+<span class="m">[x:int ⊢ int]</span>, not <span class="m">[· ⊢ int]</span>. Bug 3 is a type error too: splicing code of type
+<span class="m">[x:int ⊢ int]</span> requires filling <span class="m">x</span> with something in scope, and outside the
+<code>fn</code> there is nothing.</p>
+
+<div class="callout"><p><span class="lbl">Where it came from.</span> CMTT was not designed for staging. It came from
+<a class="t" href="#g-lf" data-tip="A minimal dependently typed language for describing other logics and languages; Twelf implements it.">logical frameworks</a>:
+a proof assistant has holes (metavariables) in unfinished proofs, and a hole can mention the local variables around it.
+CMTT is the logic of such holes. <span class="m">[Ψ ⊢ A]</span> is "a hole of type A that may mention Ψ", and filling it
+requires the substitution. Staging turned out to be the same problem.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="s10">10. Change D: locks in one context (Fitch-style)</h2>
+
+<div class="diff">
+<span class="k">Changes</span><span>Back to one context Γ, but quotes leave a <a class="t" href="#g-lock" data-tip="A marker 🔒 in the context recording 'a box was entered here'; variables to its left can't be seen past it.">lock</a> <span class="m">🔒</span> in it, marking a world boundary.</span>
+<span class="k">Purpose</span><span>Make box/unbox look like quote/splice syntax. The dual-context <span class="m">let box</span> becomes a plain <span class="m">unbox</span> written where it is used. Choosing what may cross a lock gives K, T, S4 and others uniformly.</span>
+<span class="k">Cost</span><span>The substitution property needs care with locks. On its own it is λ□-like (closed code); it tracks no variable sets.</span>
+<span class="k">Source</span><span>Borghuis, Martini &amp; Masini in the 1990s; the modern form is Clouston <a href="#r-clo18" class="cite">[Clo18]</a>. Named after Fitch's nested-box proofs.</span>
+</div>
+
+<figure>
+<svg viewBox="0 0 860 200" role="img" aria-label="A Fitch-style context with locks">
+  <g font-family="sans-serif">
+    <rect x="30" y="40" width="130" height="44" rx="7" fill="#1d2a3a" stroke="#7cc4ff"/><text x="95" y="68" text-anchor="middle" fill="#f1f4f8" font-size="15">f : int→int</text>
+    <rect x="170" y="40" width="100" height="44" rx="7" fill="#1d2a3a" stroke="#7cc4ff"/><text x="220" y="68" text-anchor="middle" fill="#f1f4f8" font-size="15">n : int</text>
+    <text x="300" y="72" text-anchor="middle" font-size="26">🔒</text>
+    <rect x="330" y="40" width="100" height="44" rx="7" fill="#2e2546" stroke="#b39cff"/><text x="380" y="68" text-anchor="middle" fill="#f1f4f8" font-size="15">x : int</text>
+    <text x="460" y="72" text-anchor="middle" font-size="26">🔒</text>
+    <rect x="490" y="40" width="100" height="44" rx="7" fill="#3a2a1e" stroke="#f2c46d"/><text x="540" y="68" text-anchor="middle" fill="#f1f4f8" font-size="15">y : int</text>
+    <text x="640" y="68" fill="#d7dce4" font-size="15">← you are here</text>
+    <text x="540" y="115" text-anchor="middle" fill="#7fd49b" font-size="14">y ✓</text>
+    <text x="380" y="115" text-anchor="middle" fill="#ff8a80" font-size="14">x ✗ (a lock between)</text>
+    <text x="160" y="115" text-anchor="middle" fill="#ff8a80" font-size="14">f, n ✗</text>
+    <text x="30" y="155" fill="#8b95a5" font-size="13.5">Each 🔒 is one quote you are inside. A variable is visible only if no lock lies between it and "here".</text>
+    <text x="30" y="177" fill="#8b95a5" font-size="13.5">unbox e (a splice) is typed in the part of the context to the left of the last lock: [f, n, 🔒, x] for K.</text>
+  </g>
+</svg>
+<figcaption><b>Figure 6. A context with locks.</b> The colours match the level ribbon in §7: each lock starts a new stage.</figcaption>
+</figure>
+
+<div class="rules">
+  <span class="rule"><span class="frac"><span class="prem"><span>🔒 ∉ Γ′</span></span><span class="concl">Γ, x : A, Γ′ ⊢ x : A</span></span><span class="nm">(Var)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ, 🔒 ⊢ e : A</span></span><span class="concl">Γ ⊢ box e : □A</span></span><span class="nm">(□I)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ ⊢ e : □A</span><span class="side">🔒 ∉ Γ′</span></span><span class="concl">Γ, 🔒, Γ′ ⊢ unbox e : A</span></span><span class="nm">(□E, for K)</span></span>
+</div>
+<div class="read">
+<dl>
+  <dt>🔒</dt><dd>a lock: "a quote was entered here".</dd>
+  <dt>Γ, Γ′</dt><dd>parts of one context. <span class="m">Γ, 🔒, Γ′</span> is a context with a lock between the two parts.</dd>
+  <dt>🔒 ∉ Γ′</dt><dd>"there is no lock in Γ′".</dd>
+  <dt>□A</dt><dd>code for an A, as in λ□.</dd>
+  <dt>unbox e</dt><dd>splice: <span class="m">e</span> is code, and its contents go here.</dd>
+</dl>
+<p><b>(Var)</b> A variable is usable only if no lock separates it from where it is used. <b>(□I)</b> To quote, type the body with
+a lock added. <b>(□E)</b> To splice, type <span class="m">e</span> using only what is left of the last lock. A splice runs in
+the outer stage, so it can't see variables bound inside the quote (Γ′). Other logics change only this rule's side
+condition. For T, the lock may be missing altogether, so <span class="m">unbox</span> works outside any quote: that is
+<code>run</code>. For S4, Γ′ may also contain locks, so a splice can reach back across several stages.</p>
+</div>
+
+<p>The mapping is direct: <span class="m">box</span> is <code>`</code> and <span class="m">unbox</span> is <code>~</code>.
+λ○'s levels count locks. This is why most modern staged calculi, including MTT (§12), are written Fitch-style.</p>
+
+<!-- ============================================================ -->
+<h2 id="s11">11. Later refinements</h2>
+
+<p>Since 2006, work has combined these changes. The main problem it solves: a helper such as <code>square</code> should work on
+code open in <em>any</em> context, so its type needs a variable standing for "whatever Ψ the caller has".</p>
+<pre><code>(def (square c) `(* ~c ~c))     <span class="c">; square : ∀Ψ. [Ψ ⊢ int] → [Ψ ⊢ int]</span></code></pre>
+
+<table>
+<tr><th>System</th><th>What it changes</th><th>Why</th></tr>
+<tr><td>Kim, Yi &amp; Calcagno 2006 <a href="#r-kyc06" class="cite">[KYC06]</a></td><td>Code types carry the environment as a <a class="t" href="#g-row" data-tip="A type listing named fields, possibly ending in a variable ρ meaning 'and whatever else'.">row type</a>, <span class="m">□(Γ ▷ A)</span>, with row variables for "and anything else".</td><td>Lisp-like staging with ML-style type inference: no annotations needed.</td></tr>
+<tr><td>Rhiger 2012 <a href="#r-rhi12" class="cite">[Rhi12]</a></td><td><span class="m">[γ]t</span>: the code type records the lexical scope it was built in.</td><td>Staged lexical scope with a simpler account than classifiers.</td></tr>
+<tr><td>Squid 2018 <a href="#r-squid" class="cite">[PVSK18]</a></td><td><code>Code[T, C]</code> in Scala. C is a requirement such as <code>{val x: Int}</code>; subtyping handles "needs fewer variables".</td><td>Contextual types in a mainstream language, with pattern matching on code.</td></tr>
+<tr><td>Beluga, Cocon <a href="#r-pd10" class="cite">[PD10]</a> <a href="#r-cocon" class="cite">[PAF+19]</a></td><td>Contexts become first-class, with <em>context variables</em> and schemas; Cocon adds full dependent types.</td><td>Programming and proving with syntax that has binders.</td></tr>
+<tr><td>Mœbius 2022 <a href="#r-moe22" class="cite">[JGMP22]</a></td><td>CMTT plus System F polymorphism, polymorphism over contexts, and pattern matching on code.</td><td>Inspect and rewrite generated code safely.</td></tr>
+<tr><td>Murase, Nishiwaki &amp; Igarashi 2023 <a href="#r-mur23" class="cite">[MNI23]</a></td><td>CMTT with polymorphic contexts, kept lighter than Mœbius.</td><td>Generic helpers like <code>square</code>.</td></tr>
+<tr><td>Hu &amp; Pientka 2024–25 <a href="#r-lmtt" class="cite">[HP24]</a> <a href="#r-delam" class="cite">[HP25]</a></td><td>Layered modal type theory: layers of code, inspectable, with dependent types.</td><td>Metaprogramming inside a proof assistant.</td></tr>
+<tr><td>Chiang &amp; Xie 2025 <a href="#r-cx25" class="cite">[CX25]</a></td><td>λ○-style open code, plus <em>splice variables</em> whose dependencies are tracked with a contextual modality <span class="m">Δ ▷ A</span>.</td><td>Let-insertion and code movement without scope extrusion.</td></tr>
+</table>
+
+<figure>
+<svg viewBox="0 0 920 420" role="img" aria-label="Family tree of the systems">
+  <defs><marker id="ar7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b95a5"/></marker>
+  <marker id="ar8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7fd49b"/></marker></defs>
+  <g stroke="#8b95a5" stroke-width="1.6" fill="none" marker-end="url(#ar7)">
+    <line x1="130" y1="51" x2="130" y2="102"/>
+    <line x1="450" y1="51" x2="450" y2="102"/>
+    <line x1="770" y1="51" x2="770" y2="192" stroke-dasharray="5 4"/>
+    <line x1="130" y1="141" x2="130" y2="192"/>
+    <line x1="450" y1="141" x2="450" y2="192"/>
+    <path d="M 220 135 C 420 165, 600 160, 680 200"/>
+    <line x1="130" y1="231" x2="130" y2="282"/>
+    <line x1="450" y1="231" x2="450" y2="282"/>
+    <line x1="770" y1="231" x2="770" y2="282"/>
+    <path d="M 540 130 C 620 170, 620 320, 660 368"/>
+    <path d="M 700 231 C 660 280, 660 330, 685 368"/>
+    <path d="M 400 141 C 320 200, 300 330, 340 368" stroke="#7fd49b" marker-end="url(#ar8)"/>
+    <path d="M 690 231 C 600 280, 520 330, 455 368" stroke="#7fd49b" stroke-dasharray="5 4" marker-end="url(#ar8)"/>
+  </g>
+  <g font-family="sans-serif" font-size="13" text-anchor="middle">
+    <g fill="#33291a" stroke="#f2c46d">
+      <rect x="40" y="15" width="180" height="36" rx="7"/><rect x="360" y="15" width="180" height="36" rx="7"/><rect x="680" y="15" width="180" height="36" rx="7"/>
+    </g>
+    <text x="130" y="38" fill="#f2c46d">S4 modal logic</text>
+    <text x="450" y="38" fill="#f2c46d">temporal logic (LTL)</text>
+    <text x="770" y="38" fill="#f2c46d">logical frameworks (LF)</text>
+    <g fill="#1c212a" stroke="#b39cff">
+      <rect x="40" y="105" width="180" height="36" rx="7"/><rect x="360" y="105" width="180" height="36" rx="7"/>
+      <rect x="40" y="195" width="180" height="36" rx="7"/><rect x="360" y="195" width="180" height="36" rx="7"/><rect x="680" y="195" width="180" height="36" rx="7"/>
+      <rect x="40" y="285" width="180" height="36" rx="7"/><rect x="360" y="285" width="180" height="36" rx="7"/><rect x="680" y="285" width="180" height="36" rx="7"/>
+      <rect x="600" y="370" width="180" height="36" rx="7"/>
+    </g>
+    <text x="130" y="128" fill="#f1f4f8">λ□  (§6, 1996)</text>
+    <text x="450" y="128" fill="#f1f4f8">λ○  (§7, 1996)</text>
+    <text x="130" y="218" fill="#f1f4f8">Fitch-style (§10)</text>
+    <text x="450" y="218" fill="#f1f4f8">MetaML, classifiers (§8)</text>
+    <text x="770" y="218" fill="#f1f4f8">CMTT  (§9, 2008)</text>
+    <text x="130" y="308" fill="#f1f4f8">MTT  (§12, 2020)</text>
+    <text x="450" y="308" fill="#f1f4f8">refined classifiers, rows</text>
+    <text x="770" y="308" fill="#f1f4f8">Beluga · Mœbius · Squid</text>
+    <text x="690" y="393" fill="#f1f4f8">splice variables (2025)</text>
+    <rect x="250" y="370" width="220" height="36" rx="7" fill="#1b3326" stroke="#7fd49b"/>
+    <text x="360" y="393" fill="#9fe0b4">ellabella: λ○ + dynamic Ψ</text>
+  </g>
+</svg>
+<figcaption><b>Figure 7. Family tree.</b> Yellow: logics. Purple: type systems. Green: ellabella, which takes λ○'s levels statically
+(solid) and CMTT's Ψ as runtime data (dashed). Arrows mean "builds on"; the dashed grey arrow is "motivated by". Nanevski's
+ν□ (2002) sits on the λ□ → CMTT arrow.</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="s12">12. The wider family</h2>
+
+<p>Staging is one use of modal types. The same pattern, "a type qualified by <em>where</em>, <em>when</em> or <em>how</em> its value
+may be used", shows up all over programming languages:</p>
+<table>
+<tr><th>Modality</th><th>Reads as</th><th>Used for</th></tr>
+<tr><td class="m">□A (S4)</td><td>valid everywhere</td><td>closed code (λ□); data safe to send anywhere</td></tr>
+<tr><td class="m">○A (temporal)</td><td>available next stage</td><td>open code (λ○, MetaML); reactive programming</td></tr>
+<tr><td class="m">[Ψ ⊢ A]</td><td>valid wherever Ψ is bound</td><td>contextual types (CMTT)</td></tr>
+<tr><td class="m">▷A ("later")</td><td>available one step later</td><td><a class="t" href="#g-guarded" data-tip="Recursion where each self-reference must be under a 'later' ▷, which guarantees every step produces output.">guarded recursion</a>: infinite streams that are guaranteed to be productive <a href="#r-nak00" class="cite">[Nak00]</a></td></tr>
+<tr><td class="m">T A (lax)</td><td>A, after some effects</td><td><a class="t" href="#g-monad" data-tip="A type T A of 'computations producing A', with return : A → T A and bind for sequencing.">monads</a>: Moggi's computational types <a href="#r-mog91" class="cite">[Mog91]</a> are lax logic's modality <a href="#r-bbd98" class="cite">[BBdP98]</a></td></tr>
+<tr><td class="m">A @ w</td><td>A, at location w</td><td>distributed programming (ML5) <a href="#r-ml5" class="cite">[MCH07]</a></td></tr>
+<tr><td class="m">□ᵣ A</td><td>A, used according to r</td><td><a class="t" href="#g-graded" data-tip="A modality indexed by a resource r: how many times, how privately, etc. a value is used.">graded modalities</a> and <a class="t" href="#g-coeffect" data-tip="What a term requires from its context (resources, capabilities), dual to the effects it has.">coeffects</a> <a href="#r-pom14" class="cite">[POM14]</a> <a href="#r-ole19" class="cite">[OLE19]</a></td></tr>
+<tr><td class="m">T<sub>ℓ</sub> A</td><td>A, visible at level ℓ</td><td>information-flow security <a href="#r-abhr99" class="cite">[ABHR99]</a></td></tr>
+<tr><td class="m">!A</td><td>A, usable any number of times</td><td>linear logic's exponential</td></tr>
+</table>
+
+<h3>Frameworks for many modalities at once</h3>
+<p><b><abbr data-tip="Multimodal (dependent) Type Theory">MTT</abbr></b> <a href="#r-mtt" class="cite">[GKNB20]</a>: you describe your
+<a class="t" href="#g-mode" data-tip="One 'kind of world' in a multimodal system, e.g. compile time or run time.">modes</a> (say, compile time and
+run time) and the modalities between them, and MTT gives you a full dependent type theory, Fitch-style, with its metatheory
+proved once for all such choices. Staging, guarded recursion and parametricity are all instances.</p>
+<p><b><abbr data-tip="Two-Level Type Theory">2LTT</abbr></b> <a href="#r-2ltt" class="cite">[ACKS23]</a> and Kovács's staged
+compilation <a href="#r-kov22" class="cite">[Kov22]</a>: a meta level and an object level, with <span class="m">⇑A</span>
+("code of object type A") and quote/splice between them. Its object code is typed in the object level's own contexts,
+which handles open code in a way close to CMTT's.</p>
+
+<!-- ============================================================ -->
+<h2 id="s13">13. History</h2>
+<p class="small">Yellow: logic. Purple: type theory. Green: staging systems.</p>
+<ul class="tl">
+<li class="lg"><span class="y">1918</span>C. I. Lewis, <i>A Survey of Symbolic Logic</i>: strict implication, the start of modern modal logic. Systems S1–S5 follow in 1932.</li>
+<li class="lg"><span class="y">1933</span>Gödel reads □ as "provable", and shows intuitionistic logic embeds in S4.</li>
+<li class="lg"><span class="y">1959–63</span>Kripke: possible-worlds semantics (§5) <a href="#r-kri63" class="cite">[Kri63]</a>.</li>
+<li class="lg"><span class="y">1965</span>Prawitz, <i>Natural Deduction</i>: proof rules for S4, and the substitution problem with □ (§6).</li>
+<li><span class="y">1969/80</span>Howard's formulae-as-types note circulates (published 1980) <a href="#r-how80" class="cite">[How80]</a>: Curry–Howard (§4).</li>
+<li><span class="y">1991</span>Moggi: monads for effects <a href="#r-mog91" class="cite">[Mog91]</a>, later seen as lax-logic modalities.</li>
+<li><span class="y">1993</span>LF, the Edinburgh Logical Framework <a href="#r-hhp93" class="cite">[HHP93]</a>.</li>
+<li><span class="y">1995</span>Pfenning &amp; Wong: a modal λ-calculus for S4 <a href="#r-pw95" class="cite">[PW95]</a>.</li>
+<li class="st"><span class="y">1996</span>Davies &amp; Pfenning: λ□ is staged computation with closed code <a href="#r-dp01" class="cite">[DP01]</a>. Davies: λ○ for open code <a href="#r-dav96" class="cite">[Dav96]</a>.</li>
+<li class="st"><span class="y">1997</span>Taha &amp; Sheard: MetaML <a href="#r-ts97" class="cite">[TS97]</a>.</li>
+<li><span class="y">2000–01</span>Nakano's "later" modality <a href="#r-nak00" class="cite">[Nak00]</a>; Bierman &amp; de Paiva on intuitionistic S4 <a href="#r-bdp00" class="cite">[BdP00]</a>; Pfenning &amp; Davies's judgmental reconstruction, the dual-context system <a href="#r-pd01" class="cite">[PD01]</a>.</li>
+<li class="st"><span class="y">2002</span>Nanevski: names and necessity (ν□) <a href="#r-nan02" class="cite">[Nan02]</a>.</li>
+<li class="st"><span class="y">2003</span>Taha &amp; Nielsen: environment classifiers <a href="#r-tn03" class="cite">[TN03]</a>.</li>
+<li class="st"><span class="y">2006</span>Kim, Yi &amp; Calcagno: row-typed environments <a href="#r-kyc06" class="cite">[KYC06]</a>.</li>
+<li><span class="y">2008</span>Nanevski, Pfenning &amp; Pientka: <b>CMTT</b> <a href="#r-npp08" class="cite">[NPP08]</a>. Pientka's HOAS foundation for Beluga <a href="#r-pie08" class="cite">[Pie08]</a>.</li>
+<li><span class="y">2010</span>Beluga <a href="#r-pd10" class="cite">[PD10]</a>.</li>
+<li class="st"><span class="y">2012</span>Rhiger: staged lexical scope <a href="#r-rhi12" class="cite">[Rhi12]</a>.</li>
+<li class="st"><span class="y">2014–16</span>Coeffects <a href="#r-pom14" class="cite">[POM14]</a>; refined classifiers for code with mutable state <a href="#r-kks16" class="cite">[KKS16]</a>.</li>
+<li><span class="y">2018</span>Clouston: Fitch-style modal calculi <a href="#r-clo18" class="cite">[Clo18]</a>. Squid <a href="#r-squid" class="cite">[PVSK18]</a>.</li>
+<li><span class="y">2019</span>Cocon: contextual types in dependent type theory <a href="#r-cocon" class="cite">[PAF+19]</a>.</li>
+<li><span class="y">2020</span>Multimodal type theory <a href="#r-mtt" class="cite">[GKNB20]</a>.</li>
+<li class="st"><span class="y">2022</span>Mœbius <a href="#r-moe22" class="cite">[JGMP22]</a>; Kovács's staged compilation with 2LTT <a href="#r-kov22" class="cite">[Kov22]</a>.</li>
+<li class="st"><span class="y">2023–25</span>Polymorphic contexts <a href="#r-mur23" class="cite">[MNI23]</a>; layered modal type theory <a href="#r-lmtt" class="cite">[HP24]</a>; splice variables <a href="#r-cx25" class="cite">[CX25]</a>.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="s14">14. Where ellabella fits</h2>
+
+<table>
+<tr><th>ellabella</th><th>Theory</th></tr>
+<tr><td><code>`e</code>, <code>~e</code></td><td>box/unbox (Fitch-style), next/prev (λ○)</td></tr>
+<tr><td>level checker (experiment 11)</td><td>λ○'s level rules, checked at ①</td></tr>
+<tr><td><code>Code</code> value</td><td>an inhabitant of <span class="m">[Ψ ⊢ A]</span></td></tr>
+<tr><td><code>Code.fv</code></td><td><span class="m">Ψ</span>, held as data instead of in the type</td></tr>
+<tr><td>eager scope check, C4C (experiment 12)</td><td>(MVar)'s requirement that every socket be filled by something in scope, checked at ②</td></tr>
+<tr><td><code>run</code> requires <code>fv = ∅</code></td><td>(Run) only on <span class="m">[· ⊢ A]</span>; axiom T</td></tr>
+<tr><td>nested quotes, experiment 07</td><td>axiom 4: code that builds code</td></tr>
+</table>
+
+<p>So ellabella is <strong>λ○ checked statically, plus CMTT checked dynamically</strong>. Making the CMTT half static could look
+like this sketch. It uses subset (<span class="m">⊆</span>) instead of explicit substitutions, as Squid and KYC06 do:</p>
+
+<div class="rules">
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ ; Ψ ⊢₁ e : A</span></span><span class="concl">Γ ; Ψ ⊢₀ `e : Code[Ψ ⊢ A]</span></span><span class="nm">(Quote)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ ; Ψ ⊢₀ e : Code[Ψ′ ⊢ A]</span><span class="side">Ψ′ ⊆ Ψ</span></span><span class="concl">Γ ; Ψ ⊢₁ ~e : A</span></span><span class="nm">(Splice)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ ; Ψ, x : A ⊢₁ e : B</span></span><span class="concl">Γ ; Ψ ⊢₁ (fn (x) e) : A → B</span></span><span class="nm">(Fn₁)</span></span>
+  <span class="rule"><span class="frac"><span class="prem"><span>Γ ; Ψ ⊢₀ e : Code[· ⊢ A]</span></span><span class="concl">Γ ; Ψ ⊢₀ (run e) : A</span></span><span class="nm">(Run)</span></span>
+</div>
+<div class="read">
+<dl>
+  <dt>Γ</dt><dd>the generator's (level 0) variables.</dd>
+  <dt>Ψ</dt><dd>the generated code's (level 1) variables in scope at this point: everything bound by enclosing quoted <code>fn</code>s.</dd>
+  <dt>⊢₀, ⊢₁</dt><dd>typing at level 0 (generator) or level 1 (inside a quote).</dd>
+  <dt>Code[Ψ ⊢ A]</dt><dd>a code value computing an A whose <code>fv</code> is within Ψ.</dd>
+  <dt>Ψ′ ⊆ Ψ</dt><dd>side condition: every variable the spliced code needs is in scope here. This is the static form of the eager scope check.</dd>
+  <dt>Code[· ⊢ A]</dt><dd>closed code: <code>fv = ∅</code>.</dd>
+</dl>
+<p><b>(Quote)</b> A quote's type records the level-1 variables in scope where it was written. <b>(Splice)</b> Splicing is allowed
+only where everything the code needs is bound: this rejects Bug 3. <b>(Fn₁)</b> A quoted <code>fn</code> adds its parameter to
+Ψ. <b>(Run)</b> Only closed code runs: this rejects Bug 2.</p>
+</div>
+
+<div class="callout warn"><p><span class="lbl">The two hard parts, and where the literature has answers.</span></p>
+<ol>
+<li><b>Generic helpers.</b> <code>square</code> and <code>spower</code> work for any Ψ, so they need context polymorphism:
+<span class="m">∀Ψ. Code[Ψ ⊢ int] → Code[Ψ ⊢ int]</span>. See KYC06's row variables, MNI23 and Mœbius.</li>
+<li><b>Effects.</b> With <code>shift</code>/<code>reset</code>, <code>genlet</code> or mutable cells, a code value can travel to
+a place with a smaller Ψ than where it was made. The type must then be checked where it is <em>used</em>, which (Splice)
+already does, but genlet's let-insertion <em>grows</em> Ψ at a distance. Refined classifiers <a href="#r-kks16" class="cite">[KKS16]</a>
+and splice variables <a href="#r-cx25" class="cite">[CX25]</a> are the two studied answers.</li>
+</ol></div>
+
+<!-- ============================================================ -->
+<h2 id="s-walk">15. Bugs 2 and 3, step by step</h2>
+
+<p>This section traces the two free-variable bugs from <a href="#s1">§1</a> one step at a time, like working through an equation. Every
+line follows from the one before by one rule, and the comment under it names the rule. Each bug is traced twice:</p>
+<ul>
+  <li><b>A. Evaluation</b>: what ellabella does while the generator runs (moment ②), ending where msp.py raises the error.
+  The error messages are msp.py's real output.</li>
+  <li><b>B. Typing</b>: what a CMTT-style checker would do before anything runs (moment ①), using the sketched rules of
+  <a href="#s14">§14</a>, ending where the type check fails.</li>
+</ul>
+<table>
+<tr><th style="width:180px">Notation</th><th>Meaning</th></tr>
+<tr><td class="m">⟨e⟩{…}</td><td>a code value with text <span class="m">e</span> and <code>fv</code> (free variables) <span class="m">{…}</span></td></tr>
+<tr><td class="m">x₂, x₅</td><td>the fresh names msp.py actually chose for <code>x</code> when these ran</td></tr>
+<tr><td class="m">⟶</td><td>one evaluation step</td></tr>
+<tr><td class="m">Γ ; Ψ ⊢₀ e : T</td><td>at level 0 (the generator), <span class="m">e</span> has type <span class="m">T</span>; <span class="m">Γ</span> holds the generator's variables, <span class="m">Ψ</span> the generated code's variables in scope. <span class="m">⊢₁</span> is the same inside a quote.</td></tr>
+</table>
+
+<div class="callout"><p><span class="lbl">The one fact to keep in mind.</span> Evaluating <code>`(fn (x) ~body)</code> does not create a
+function. It builds <em>code for</em> a function: it picks a fresh name for the parameter, then runs <code>body</code>
+immediately, at generation time, to produce the function's body. The parameter has no value until the finished function is
+called, at moment ③.</p></div>
+
+<h3 id="walk-bug2">Bug 2: running open code</h3>
+<pre><code>(def bad2 `(fn (x) ~(do (run `(+ x 1)) `0)))</code></pre>
+
+<h4>A. Evaluation</h4>
+<pre><code>    `(fn (x) ~(do (run `(+ x 1)) `0))
+
+⟶  `(fn (x₂) ~(do (run `(+ x₂ 1)) `0))
+<span class="c">        ; quoting a fn: choose a fresh name x₂ for the parameter and rename
+        ; x to x₂ in the body. No function exists yet; we are writing one.</span>
+
+⟶  `(fn (x₂) ~(do (run ⟨(+ x₂ 1)⟩{x₂}) `0))
+<span class="c">        ; the splice body runs now (stage 0). Its first part, the quote
+        ; `(+ x₂ 1), evaluates to a code value. x₂ is not bound inside that
+        ; code, so fv = {x₂}. This is legal open code.</span>
+
+    run requires fv = ∅
+<span class="c">        ; next comes run. Its rule: compile and execute the code now, which
+        ; is only possible if it needs nothing from outside (fv = ∅).</span>
+
+    fv = {x₂} ≠ ∅
+<span class="c">        ; compare: the code needs x₂. x₂ only gets a value when the finished
+        ; function is called (moment ③), and it isn't finished.</span>
+
+<span class="e">✗   StageError: run of open code: x₂ is free in `(+ x₂ 1)</span>
+<span class="c">        ; the check fires. Without it, the next step would be
+        ; (+ x₂ 1) ⟶ (+ ?? 1): there is no value to look up.</span></code></pre>
+
+<h4>B. Typing</h4>
+<pre><code>1.  Γ ; x:int ⊢₁ x : int
+<span class="c">        ; (Var₁): x is in Ψ, because the quoted (fn (x) …) put it there via (Fn₁)</span>
+
+2.  Γ ; x:int ⊢₁ (+ x 1) : int
+<span class="c">        ; (Plus) from 1, using 1 : int</span>
+
+3.  Γ ; x:int ⊢₀ `(+ x 1) : Code[x:int ⊢ int]
+<span class="c">        ; (Quote) from 2: the type records the Ψ it was written in, {x:int}</span>
+
+4.  Γ ; x:int ⊢₀ (run `(+ x 1)) : int   requires   `(+ x 1) : Code[· ⊢ int]
+<span class="c">        ; (Run) accepts only closed code: an empty context in the type</span>
+
+5.  Code[x:int ⊢ int]  ≠  Code[· ⊢ int]
+<span class="c">        ; compare line 3 with line 4's requirement: the contexts differ,
+        ; {x:int} versus empty</span>
+
+<span class="e">✗   type error at the run, before the generator runs at all</span></code></pre>
+
+<h3 id="walk-bug3">Bug 3: scope extrusion</h3>
+<pre><code>(def bad3 (let z (reset `(fn (x) ~(let c `x (shift k c)))) `(+ ~z 1)))</code></pre>
+<p>The two control operators: <a class="t" href="#g-shift" data-tip="reset marks a boundary; (shift k body) packages the rest of the work up to that boundary as a function k, abandons it, and makes body the result of the reset.">reset and shift</a>.
+<code>reset</code> marks a boundary. <code>(shift k body)</code> packages "everything left to do up to the <code>reset</code>" as a
+function <code>k</code>, <strong>abandons</strong> that work, and makes <code>body</code>'s value the result of the whole
+<code>reset</code>. If <code>body</code> calls <code>k</code>, the abandoned work is resumed.</p>
+
+<h4>A. Evaluation</h4>
+<pre><code>    (let z (reset `(fn (x) ~(let c `x (shift k c)))) `(+ ~z 1))
+
+⟶  (let z (reset `(fn (x₅) ~(let c `x₅ (shift k c)))) `(+ ~z 1))
+<span class="c">        ; quoting a fn: fresh parameter name x₅. We are now inside the
+        ; binder of x₅, building its body.</span>
+
+⟶  (let z (reset `(fn (x₅) ~(let c ⟨x₅⟩{x₅} (shift k c)))) `(+ ~z 1))
+<span class="c">        ; the splice runs: `x₅ evaluates to a code value with fv = {x₅}.
+        ; Fine so far: we are still inside x₅'s binder.</span>
+
+⟶  (let z (reset `(fn (x₅) ~(shift k ⟨x₅⟩{x₅}))) `(+ ~z 1))
+<span class="c">        ; let: replace c with its value</span>
+
+⟶  (let z (reset ((fn (k) ⟨x₅⟩{x₅}) K)) `(+ ~z 1))
+        where K = (fn (v) `(fn (x₅) ~v))
+<span class="c">        ; shift: cut out everything between the shift and the reset and
+        ; turn it into a function K. K means "put v in the body and finish
+        ; the fn (x₅) …". The reset now holds the shift's body instead.</span>
+
+⟶  (let z (reset ⟨x₅⟩{x₅}) `(+ ~z 1))
+<span class="c">        ; apply: the body never mentions k, so K is thrown away.
+        ; K was the only thing that would have built the binder (fn (x₅) …),
+        ; so that binder will now never be generated.</span>
+
+⟶  (let z ⟨x₅⟩{x₅} `(+ ~z 1))
+<span class="c">        ; reset of a value: the result is that value
+        ; ← C4C mode raises its error here: fv = {x₅}, and no pending
+        ;   continuation can ever put this back inside x₅'s binder</span>
+
+⟶  `(+ ~⟨x₅⟩{x₅} 1)
+<span class="c">        ; let: replace z with its value</span>
+
+    splice requires  fv ⊆ binders in scope here:   {x₅} ⊆ ∅ ?
+<span class="c">        ; the splice rule: the pasted code may only mention variables bound
+        ; around this point. Here no generated fn surrounds the splice,
+        ; so nothing is bound.</span>
+
+<span class="e">✗   StageError (eager mode): scope extrusion at splice ~z</span>
+<span class="c">        ; {x₅} ⊄ ∅. With the checks off, the next step would be
+        ; ⟶ ⟨(+ x₅ 1)⟩{x₅}: code that looks fine but refers to a binder
+        ; that doesn't exist. It fails only later, when run.</span></code></pre>
+
+<p>Compare the version that works, <code>(shift k (k c))</code>, from the same point:</p>
+<pre><code>    (reset ((fn (k) (k ⟨x₅⟩{x₅})) K))
+⟶  (reset (K ⟨x₅⟩{x₅}))                 <span class="c">; apply: this time the body calls k</span>
+⟶  (reset `(fn (x₅) ~⟨x₅⟩{x₅}))          <span class="c">; apply K: the code goes back into the body</span>
+⟶  (reset ⟨(fn (x₅) x₅)⟩{})             <span class="c">; the splice pastes it in; fn binds x₅, so fv = {x₅} − {x₅} = ∅</span>
+⟶  ⟨(fn (x₅) x₅)⟩{}                     <span class="c">; reset of a value. Closed, well scoped.</span> <span class="o">✓</span></code></pre>
+
+<h4>B. Typing</h4>
+<pre><code>1.  Γ ; x:int ⊢₀ `x : Code[x:int ⊢ int]
+<span class="c">        ; (Quote) inside the quoted fn, where Ψ = {x:int}</span>
+
+2.  Γ, c:Code[x:int ⊢ int] ; x:int ⊢₀ (shift k c) : …
+<span class="c">        ; let binds c with the type from line 1. The shift body is c, so
+        ; the reset will return c's type.</span>
+
+3.  Γ ; · ⊢₀ (reset …) : Code[x:int ⊢ int]
+<span class="c">        ; (Reset): the reset's type is the shift body's type. Outside the
+        ; quoted fn, Ψ is back to empty, but the type still mentions x.
+        ; ← a stricter checker rejects here: the type names x outside x's
+        ;   scope. This is C4C's moment.</span>
+
+4.  Γ, z:Code[x:int ⊢ int] ; · ⊢₀ `(+ ~z 1) : …
+<span class="c">        ; let binds z with the type from line 3</span>
+
+5.  Γ, z:… ; · ⊢₁ ~z : int   requires   {x:int} ⊆ ·
+<span class="c">        ; (Splice): the spliced code's context must fit inside the current Ψ</span>
+
+<span class="e">✗   {x:int} ⊄ ∅: type error at the splice ~z, before anything runs</span>
+<span class="c">        ; this is eager mode's moment</span></code></pre>
+<p>In the version that works, the code goes back through <code>k</code> and gets spliced inside the <code>fn</code>, where
+<span class="m">Ψ = {x:int}</span>. Step 5 there becomes <span class="m">{x:int} ⊆ {x:int}</span>, which holds.</p>
+
+<h3>Side by side</h3>
+<table>
+<tr><th></th><th>Bug 2</th><th>Bug 3</th></tr>
+<tr><td>Is x in scope where the code is used?</td><td>yes</td><td><b>no</b>: its binder was abandoned</td></tr>
+<tr><td>Does x have a value then?</td><td><b>no</b>: the function doesn't exist yet</td><td>never</td></tr>
+<tr><td>What goes wrong</td><td>right place, wrong time</td><td>wrong place</td></tr>
+<tr><td>Needs effects?</td><td>no</td><td>yes (<code>shift</code>, mutable state, …)</td></tr>
+<tr><td>Failing check</td><td><code>run</code>: <span class="m">fv = ∅</span> / <span class="m">Code[· ⊢ A]</span></td><td>splice: <span class="m">fv ⊆ binders</span> / <span class="m">Ψ′ ⊆ Ψ</span></td></tr>
+</table>
+<div class="callout ok"><p><span class="lbl">What to take away.</span> In each bug, chain A and chain B fail at the <strong>same step</strong>.
+Bug 2 fails at <code>run</code>, comparing <code>fv</code> or <span class="m">Ψ</span> with ∅. Bug 3 fails at the splice, comparing
+<code>fv</code> or <span class="m">Ψ′</span> with what's bound there, or one step earlier at the <code>reset</code>, in
+<abbr data-tip="Cause-for-Concern: a scope-check mode that delays the error until no continuation could bring the code back into scope">C4C</abbr>
+mode or under the stricter checker. The difference is only when the check happens: chain A checks a set computed while the
+generator runs, and chain B checks the same set as written in the types, before it runs.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="s15">16. Check yourself</h2>
+<details><summary>Why can't λ□ type <code>`(fn (x) ~(spower 2 `x))</code>?</summary>
+<p>The inner <code>`x</code> is <span class="m">box x</span>, and (□I) types a box with Γ emptied. <span class="m">x</span> is a
+λ-bound, true variable in Γ, so it isn't visible.</p></details>
+<details><summary>λ○ accepts <code>`(fn (x) ~(spower 2 `x))</code>. What does it lose in exchange?</summary>
+<p>A safe <code>run</code>: ○A doesn't say whether the code is closed, so <code>(run `(+ x 1))</code> under the <code>fn</code> would
+type-check and then fail.</p></details>
+<details><summary>What is <span class="m">[· ⊢ A]</span> in CMTT, and what is it in ellabella?</summary>
+<p>Closed code, λ□'s □A. In ellabella, a <code>Code</code> value with <code>fv = ∅</code>, the only kind <code>run</code> accepts.</p></details>
+<details><summary>In <span class="m">u[x′/x]</span>, which x is which?</summary>
+<p><span class="m">x</span> is the socket of the code that <span class="m">u</span> stands for. <span class="m">x′</span> is a variable in scope
+where <span class="m">u</span> is used. The substitution plugs <span class="m">x′</span> into socket <span class="m">x</span>.</p></details>
+<details><summary>Which modal axiom is <code>run</code>, and which is code that generates code?</summary>
+<p>run is T (<span class="m">□A → A</span>). Code that builds code is 4 (<span class="m">□A → □□A</span>).</p></details>
+<details><summary>Ellabella's eager scope check and CMTT's (MVar) rule check the same thing. What, and when?</summary>
+<p>That every variable a spliced piece of code needs is bound where it is spliced. CMTT checks it at ①, when the generator is
+type-checked. Ellabella checks it at ②, when the splice happens.</p></details>
+<details><summary>Why does a classifier type <span class="m">∀α. ⟨A⟩<sup>α</sup></span> mean "closed"?</summary>
+<p>Variables bound in quoted code are recorded with α in the context. If α can be generalised, nothing in scope mentions it,
+so the code can't depend on any of those variables.</p></details>
+
+<!-- ============================================================ -->
+<h2 id="s16">17. What to read next</h2>
+<ol>
+<li>Pfenning &amp; Davies, "A judgmental reconstruction of modal logic" <a href="#r-pd01" class="cite">[PD01]</a>: §6 of this page, properly. Readable, and the source of the dual-context style.</li>
+<li>Davies &amp; Pfenning <a href="#r-dp01" class="cite">[DP01]</a> and Davies <a href="#r-dav96" class="cite">[Dav96]</a>: the two staging calculi, with power as the running example.</li>
+<li>Nanevski, Pfenning &amp; Pientka <a href="#r-npp08" class="cite">[NPP08]</a>, §1–3: CMTT. Skip the later proofs on first reading.</li>
+<li>Mœbius <a href="#r-moe22" class="cite">[JGMP22]</a>, §2: the gentlest worked examples of contextual types used for metaprogramming.</li>
+<li>Chiang &amp; Xie <a href="#r-cx25" class="cite">[CX25]</a>: closest to ellabella's genlet problem.</li>
+<li>Clouston <a href="#r-clo18" class="cite">[Clo18]</a>, then Gratzer et al. <a href="#r-mtt" class="cite">[GKNB20]</a>: the Fitch-style view (§10) and how it generalises to many modalities (§12).</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="gloss">Glossary</h2>
+<dl class="gloss">
+<dt id="g-access">Accessibility relation</dt><dd>The arrows in a Kripke model: which worlds are reachable from which. Conditions on it (reflexive, transitive, …) correspond to axioms (T, 4, …). See <a href="#s5">§5</a>.</dd>
+<dt id="g-redex">Administrative redex</dt><dd>A function call <span class="m">(λx. e) v</span> left in generated code because of how the generator was written, not because the algorithm needs it. Staging exists to remove them; λ□ forces them (<a href="#s6-power">§6</a>).</dd>
+<dt id="g-axiom">Axiom</dt><dd>A rule with no premises. In logic, also a formula taken as given, such as K, T and 4.</dd>
+<dt id="g-classifier">Environment classifier</dt><dd>A type variable α attached to a code type, <span class="m">⟨A⟩<sup>α</sup></span>, naming the (unknown) environment the code belongs to. Code whose type can be generalised over α is closed. See <a href="#s8">§8</a>.</dd>
+<dt id="g-code">Code value</dt><dd>A value representing program text. In ellabella it is <code>Code(ast, fv, vb, cand)</code>, made by <code>`</code>.</dd>
+<dt id="g-coeffect">Coeffect</dt><dd>What a term needs from its context, such as resources, capabilities or variables, as opposed to an effect, which is what it does to its environment.</dd>
+<dt id="g-comonad">Comonad</dt><dd>A type former with operations <em>extract</em> (<span class="m">□A → A</span>) and <em>duplicate</em> (<span class="m">□A → □□A</span>) obeying some laws: the mirror image of a monad. S4's □ is one.</dd>
+<dt id="g-contextual">Contextual type</dt><dd><span class="m">[Ψ ⊢ A]</span>: code of type A that may mention exactly the variables in Ψ. Using it requires a substitution for Ψ. See <a href="#s9">§9</a>.</dd>
+<dt id="g-ch">Curry–Howard correspondence</dt><dd>Types correspond to propositions and programs to proofs; type checking a program is checking a proof. It means every logic suggests a type system. See <a href="#s4">§4</a>.</dd>
+<dt id="g-derivation">Derivation</dt><dd>A tree of rule uses ending in one judgement. A program is well-typed if a derivation exists for it. See <a href="#s3-deriv">§3</a>.</dd>
+<dt id="g-dual">Dual-context system</dt><dd>A judgement <span class="m">Δ ; Γ ⊢ e : A</span> with two contexts: Δ for valid assumptions, usable everywhere, and Γ for true ones, usable only locally. See <a href="#s6">§6</a>.</dd>
+<dt id="g-free">Free variable</dt><dd>A variable used in a term but not bound inside it. In <span class="m">x + 1</span>, x is free; in <span class="m">λx. x + 1</span> it is bound. Ellabella's <code>Code.fv</code> is the set of free variables of a code value.</dd>
+<dt id="g-generator">Generator</dt><dd>The stage-0 part of a staged program, which runs and builds code.</dd>
+<dt id="g-graded">Graded modality</dt><dd>A family of modalities indexed by a value r from some algebra, e.g. <span class="m">□₂A</span> "A, used exactly twice". Used for resource tracking and privacy.</dd>
+<dt id="g-guarded">Guarded recursion</dt><dd>Recursion in which each recursive use must sit under the "later" modality ▷, which guarantees that a stream or process produces each element in finite time.</dd>
+<dt id="g-intuit">Intuitionistic logic</dt><dd>Logic without the law of excluded middle: proving "A or B" means proving one of them. Its proofs are programs, which is why type theory uses it.</dd>
+<dt id="g-judgement">Judgement</dt><dd>A statement the type system can establish, such as <span class="m">Γ ⊢ e : A</span>. Rules are made of judgements. See <a href="#s2">§2</a>.</dd>
+<dt id="g-kripke">Kripke semantics</dt><dd>A way of giving modal logic meaning using a graph of worlds. □A holds at a world if A holds at every world it can reach; ◇A if at some world. See <a href="#s5">§5</a>.</dd>
+<dt id="g-level">Level</dt><dd>How many quotes (minus splices) surround a piece of code. Level 0 is the generator. A variable may be used only at the level where it was bound. See <a href="#s7">§7</a>.</dd>
+<dt id="g-ltl">Linear-time temporal logic (LTL)</dt><dd>A modal logic whose worlds are moments in a single line of time. ○A means "A at the next moment". It gives λ○.</dd>
+<dt id="g-lock">Lock</dt><dd>In Fitch-style systems, a marker 🔒 in the context recording that a box (quote) was entered. Variables to its left are hidden from terms to its right. See <a href="#s10">§10</a>.</dd>
+<dt id="g-lf">Logical framework (LF)</dt><dd>A small dependently typed language for describing other languages and logics, including their binders, using HOAS (higher-order abstract syntax: object-language binders represented by the framework's own functions). Twelf, Beluga and Abella build on it.</dd>
+<dt id="g-metavar">Metavariable</dt><dd>A variable standing for a piece of code with holes, written <span class="m">u :: A[Ψ]</span>. Using it requires filling the holes: <span class="m">u[σ]</span>. In proof assistants, an unfinished part of a proof.</dd>
+<dt id="g-modality">Modality</dt><dd>An operator that qualifies a proposition or type: necessarily, possibly, next, later, at location w, with resource r. See <a href="#s5">§5</a> and <a href="#s12">§12</a>.</dd>
+<dt id="g-mode">Mode</dt><dd>In multimodal type theory, one kind of world or stage, such as compile time. Modalities are maps between modes.</dd>
+<dt id="g-monad">Monad</dt><dd>A type former T with <span class="m">return : A → T A</span> and a sequencing operation, used to type effectful computations. Logically, the modality of lax logic.</dd>
+<dt id="g-msp">Multi-stage programming (MSP)</dt><dd>Writing programs that build code as values of the same language, with quote, splice and run, often across several stages.</dd>
+<dt id="g-necess">Necessitation</dt><dd>The modal rule "if A is provable from no assumptions, then □A is provable". As code: a term with no local free variables may be quoted as closed code.</dd>
+<dt id="g-open">Open code</dt><dd>Code with free variables, such as <code>`x</code> inside <code>`(fn (x) …)</code>. It is meaningful only once placed under a binder for those variables.</dd>
+<dt id="g-poly">Polymorphism, generalisation</dt><dd>Giving a term a type of the form <span class="m">∀α. T</span>, which works for every choice of α. Generalising is allowed only if nothing in the context fixes α.</dd>
+<dt id="g-frame">Reflexive, transitive</dt><dd>Properties of the accessibility relation. Reflexive: every world reaches itself (gives axiom T). Transitive: reaching in two steps implies reaching in one (gives axiom 4).</dd>
+<dt id="g-row">Row type</dt><dd>A type listing named entries, such as <span class="m">{x : int, y : bool | ρ}</span>, where the row variable ρ stands for "possibly more". It lets a function accept environments with at least certain variables.</dd>
+<dt id="g-rule">Inference rule</dt><dd>"If all the premises (above the line) hold, the conclusion (below) holds." See <a href="#s2">§2</a>.</dd>
+<dt id="g-scope">Scope extrusion</dt><dd>Code mentioning a variable ends up outside that variable's binder, usually through an effect (mutable state, <code>shift</code>). Bug 3 in <a href="#s1">§1</a>; ellabella experiment 12.</dd>
+<dt id="g-shift">shift / reset</dt><dd>Delimited control operators. <code>reset</code> marks a boundary; <code>(shift k body)</code> captures the rest of the computation up to that boundary as a function <code>k</code>, abandons it, and makes <code>body</code> the result of the <code>reset</code>. Calling <code>k</code> resumes the abandoned work. Ellabella uses them for let-insertion, and they are what makes scope extrusion possible (<a href="#walk-bug3">§15</a>).</dd>
+<dt id="g-side">Side condition</dt><dd>An extra requirement attached to a rule that isn't a judgement, such as <span class="m">α ∉ FV(Γ)</span> or <span class="m">Ψ′ ⊆ Ψ</span>.</dd>
+<dt id="g-stlc">Simply typed λ-calculus (STLC)</dt><dd>The minimal typed functional language: variables, λ-functions, application, and base types. The base case of this primer. See <a href="#s3">§3</a>.</dd>
+<dt id="g-subst">Substitution</dt><dd>Replacing variables by terms, written <span class="m">e[e′/x]</span>. In CMTT a substitution <span class="m">σ</span> is a list of such replacements, one per socket. The <em>substitution property</em> says substitution preserves types; type safety depends on it.</dd>
+<dt id="g-turnstile">Turnstile (⊢)</dt><dd>Separates assumptions (left) from the conclusion (right) in a judgement. Read "entails".</dd>
+<dt id="g-safety">Type safety</dt><dd>The theorem that well-typed programs never get stuck: they either finish or can take another step (progress), and each step keeps the type (preservation).</dd>
+<dt id="g-valid">Valid vs. true</dt><dd>In a dual-context system, a <em>valid</em> assumption <span class="m">u :: A</span> holds in every world, so it may be used inside boxes; a <em>true</em> assumption <span class="m">x : A</span> holds only in the current world. For staging: closed code versus local values.</dd>
+<dt id="g-world">Possible world</dt><dd>A node in a Kripke model. For staging, think of a world as an environment in which code might be run.</dd>
+</dl>
+
+<h2 id="symbols">Symbol key</h2>
+<table>
+<tr><th style="width:150px">Symbol</th><th>Meaning on this page</th></tr>
+<tr><td class="m">Γ</td><td>gamma: the ordinary context of local (true) variables</td></tr>
+<tr><td class="m">Δ</td><td>delta: the context of valid variables / metavariables (closed or contextual code contents)</td></tr>
+<tr><td class="m">Ψ</td><td>psi: the context a piece of code is open in (its sockets)</td></tr>
+<tr><td class="m">σ</td><td>sigma: a substitution filling Ψ</td></tr>
+<tr><td class="m">·</td><td>the empty context</td></tr>
+<tr><td class="m">⊢, ⊢ⁿ, ⊢₀</td><td>turnstile; with a level n or 0 attached in level-indexed systems</td></tr>
+<tr><td class="m">x : A, u :: A, u :: A[Ψ]</td><td>true variable; valid variable; metavariable with sockets Ψ</td></tr>
+<tr><td class="m">□A</td><td>box A: closed code / necessarily A</td></tr>
+<tr><td class="m">◇A</td><td>diamond A: possibly A</td></tr>
+<tr><td class="m">○A</td><td>next A: code for the next stage (possibly open)</td></tr>
+<tr><td class="m">[Ψ ⊢ A]</td><td>contextual type: code open in exactly Ψ</td></tr>
+<tr><td class="m">⟨A⟩<sup>α</sup></td><td>code in the environment named by classifier α</td></tr>
+<tr><td class="m">🔒</td><td>lock: a stage boundary in a Fitch-style context</td></tr>
+<tr><td class="m">∀α</td><td>for all α</td></tr>
+<tr><td class="m">∈, ∉, ⊆</td><td>is in; is not in; is a subset of</td></tr>
+<tr><td class="m">e[e′/x], u[σ]</td><td>e with e′ for x; u with its sockets filled by σ</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="refs">References</h2>
+<p class="small">DOIs or author copies where known; otherwise a Google Scholar search for the exact title. Several entries are shared
+with the <a href="staging-design-report.html#refs">design report</a>.</p>
+<ol class="refs">
+<li id="r-abhr99"><span class="n">ABHR99</span>Martín Abadi, Anindya Banerjee, Nevin Heintze and Jon G. Riecke. <i>A Core Calculus of Dependency.</i> POPL 1999. <a href="https://scholar.google.com/scholar?q=%22A+core+calculus+of+dependency%22">Scholar</a></li>
+<li id="r-2ltt"><span class="n">ACKS23</span>Danil Annenkov, Paolo Capriotti, Nicolai Kraus and Christian Sattler. <i>Two-Level Type Theory and Applications.</i> MSCS 33, 2023. <a href="https://arxiv.org/abs/1705.03307">arXiv:1705.03307</a></li>
+<li id="r-bbd98"><span class="n">BBdP98</span>P. N. Benton, G. M. Bierman and V. C. V. de Paiva. <i>Computational Types from a Logical Perspective.</i> JFP 8(2), 1998. <a href="https://scholar.google.com/scholar?q=%22Computational+types+from+a+logical+perspective%22">Scholar</a></li>
+<li id="r-bdp00"><span class="n">BdP00</span>G. M. Bierman and V. C. V. de Paiva. <i>On an Intuitionistic Modal Logic.</i> Studia Logica 65, 2000. <a href="https://scholar.google.com/scholar?q=%22On+an+intuitionistic+modal+logic%22+Bierman">Scholar</a></li>
+<li id="r-clo18"><span class="n">Clo18</span>Ranald Clouston. <i>Fitch-Style Modal Lambda Calculi.</i> FoSSaCS 2018. <a href="https://arxiv.org/abs/1710.08326">arXiv:1710.08326</a></li>
+<li id="r-cmt04"><span class="n">CMT04</span>Cristiano Calcagno, Eugenio Moggi and Walid Taha. <i>ML-like inference for classifiers.</i> ESOP 2004. <a href="https://scholar.google.com/scholar?q=%22ML-like+inference+for+classifiers%22">Scholar</a></li>
+<li id="r-cx25"><span class="n">CX25</span>Tsung-Ju Chiang and Ningning Xie. <i>Multi-stage Programming with Splice Variables.</i> PACMPL 9 (ICFP 2025). <a href="https://doi.org/10.1145/3747518">doi:10.1145/3747518</a></li>
+<li id="r-dav96"><span class="n">Dav96</span>Rowan Davies. <i>A temporal-logic approach to binding-time analysis.</i> LICS 1996. <a href="https://scholar.google.com/scholar?q=%22A+temporal-logic+approach+to+binding-time+analysis%22">Scholar</a></li>
+<li id="r-dp01"><span class="n">DP01</span>Rowan Davies and Frank Pfenning. <i>A modal analysis of staged computation.</i> JACM 48(3), 2001 (POPL 1996). <a href="https://scholar.google.com/scholar?q=%22A+modal+analysis+of+staged+computation%22">Scholar</a></li>
+<li id="r-mtt"><span class="n">GKNB20</span>Daniel Gratzer, G. A. Kavvos, Andreas Nuyts and Lars Birkedal. <i>Multimodal Dependent Type Theory.</i> LICS 2020; LMCS 17(3), 2021. <a href="https://scholar.google.com/scholar?q=%22Multimodal+dependent+type+theory%22">Scholar</a></li>
+<li id="r-hhp93"><span class="n">HHP93</span>Robert Harper, Furio Honsell and Gordon Plotkin. <i>A Framework for Defining Logics.</i> JACM 40(1), 1993. <a href="https://scholar.google.com/scholar?q=%22A+framework+for+defining+logics%22">Scholar</a></li>
+<li id="r-how80"><span class="n">How80</span>W. A. Howard. <i>The formulae-as-types notion of construction.</i> In <i>To H. B. Curry</i>, Academic Press, 1980 (written 1969). <a href="https://scholar.google.com/scholar?q=%22formulae-as-types+notion+of+construction%22">Scholar</a></li>
+<li id="r-lmtt"><span class="n">HP24</span>Jason Z. S. Hu and Brigitte Pientka. <i>Layered Modal Type Theories.</i> ESOP 2024. <a href="https://arxiv.org/abs/2305.06548">arXiv:2305.06548</a></li>
+<li id="r-delam"><span class="n">HP25</span>Jason Z. S. Hu and Brigitte Pientka. <i>A Dependent Type Theory for Meta-programming with Intensional Analysis.</i> POPL 2025. <a href="https://arxiv.org/abs/2404.17065">arXiv:2404.17065</a></li>
+<li id="r-moe22"><span class="n">JGMP22</span>Junyoung Jang, Samuel Gélineau, Stefan Monnier and Brigitte Pientka. <i>Mœbius: Metaprogramming using Contextual Types.</i> POPL 2022. <a href="https://doi.org/10.1145/3498700">doi:10.1145/3498700</a> · <a href="https://arxiv.org/abs/2111.08099">arXiv:2111.08099</a></li>
+<li id="r-kks16"><span class="n">KKS16</span>Oleg Kiselyov, Yukiyoshi Kameyama and Yuto Sudo. <i>Refined Environment Classifiers.</i> APLAS 2016. <a href="https://scholar.google.com/scholar?q=%22Refined+Environment+Classifiers%22">Scholar</a></li>
+<li id="r-kov22"><span class="n">Kov22</span>András Kovács. <i>Staged Compilation with Two-Level Type Theory.</i> ICFP 2022. <a href="https://arxiv.org/abs/2209.09729">arXiv:2209.09729</a></li>
+<li id="r-kri63"><span class="n">Kri63</span>Saul Kripke. <i>Semantical Analysis of Modal Logic I.</i> Zeitschrift für mathematische Logik 9, 1963. <a href="https://scholar.google.com/scholar?q=%22Semantical+analysis+of+modal+logic%22+Kripke">Scholar</a></li>
+<li id="r-kyc06"><span class="n">KYC06</span>Ik-Soon Kim, Kwangkeun Yi and Cristiano Calcagno. <i>A Polymorphic Modal Type System for Lisp-Like Multi-Staged Languages.</i> POPL 2006. <a href="https://ropas.snu.ac.kr/~kwang/paper/06-popl-kiyicr.pdf">PDF</a></li>
+<li id="r-ml5"><span class="n">MCH07</span>Tom Murphy VII, Karl Crary and Robert Harper. <i>Type-Safe Distributed Programming with ML5.</i> TGC 2007. <a href="https://scholar.google.com/scholar?q=%22Type-safe+distributed+programming+with+ML5%22">Scholar</a></li>
+<li id="r-mur23"><span class="n">MNI23</span>Yuito Murase, Yuichi Nishiwaki and Atsushi Igarashi. <i>Contextual Modal Type Theory with Polymorphic Contexts.</i> ESOP 2023. <a href="https://doi.org/10.1007/978-3-031-30044-8_11">doi:10.1007/978-3-031-30044-8_11</a></li>
+<li id="r-mog91"><span class="n">Mog91</span>Eugenio Moggi. <i>Notions of Computation and Monads.</i> Information and Computation 93(1), 1991. <a href="https://scholar.google.com/scholar?q=%22Notions+of+computation+and+monads%22">Scholar</a></li>
+<li id="r-nak00"><span class="n">Nak00</span>Hiroshi Nakano. <i>A Modality for Recursion.</i> LICS 2000. <a href="https://scholar.google.com/scholar?q=%22A+modality+for+recursion%22+Nakano">Scholar</a></li>
+<li id="r-nan02"><span class="n">Nan02</span>Aleksandar Nanevski. <i>Meta-programming with Names and Necessity.</i> ICFP 2002. <a href="https://scholar.google.com/scholar?q=%22Meta-programming+with+names+and+necessity%22">Scholar</a></li>
+<li id="r-npp08"><span class="n">NPP08</span>Aleksandar Nanevski, Frank Pfenning and Brigitte Pientka. <i>Contextual Modal Type Theory.</i> ACM TOCL 9(3), 2008. <a href="https://doi.org/10.1145/1352582.1352591">doi:10.1145/1352582.1352591</a></li>
+<li id="r-ole19"><span class="n">OLE19</span>Dominic Orchard, Vilem-Benjamin Liepelt and Harley Eades III. <i>Quantitative Program Reasoning with Graded Modal Types.</i> ICFP 2019. <a href="https://scholar.google.com/scholar?q=%22Quantitative+program+reasoning+with+graded+modal+types%22">Scholar</a></li>
+<li id="r-cocon"><span class="n">PAF+19</span>Brigitte Pientka, Andreas Abel, Francisco Ferreira, David Thibodeau and Rébecca Zucchini. <i>A Type Theory for Defining Logics and Proofs.</i> LICS 2019. <a href="https://scholar.google.com/scholar?q=%22A+type+theory+for+defining+logics+and+proofs%22">Scholar</a></li>
+<li id="r-pd01"><span class="n">PD01</span>Frank Pfenning and Rowan Davies. <i>A Judgmental Reconstruction of Modal Logic.</i> MSCS 11(4), 2001. <a href="https://scholar.google.com/scholar?q=%22A+judgmental+reconstruction+of+modal+logic%22">Scholar</a></li>
+<li id="r-pd10"><span class="n">PD10</span>Brigitte Pientka and Joshua Dunfield. <i>Beluga: A Framework for Programming and Reasoning with Deductive Systems.</i> IJCAR 2010. <a href="https://scholar.google.com/scholar?q=%22Beluga%3A+a+framework+for+programming+and+reasoning+with+deductive+systems%22">Scholar</a></li>
+<li id="r-pie08"><span class="n">Pie08</span>Brigitte Pientka. <i>A Type-Theoretic Foundation for Programming with Higher-Order Abstract Syntax and First-Class Substitutions.</i> POPL 2008. <a href="https://scholar.google.com/scholar?q=Pientka+%22type-theoretic+foundation+for+programming+with+higher-order+abstract+syntax%22">Scholar</a></li>
+<li id="r-pom14"><span class="n">POM14</span>Tomas Petricek, Dominic Orchard and Alan Mycroft. <i>Coeffects: A Calculus of Context-Dependent Computation.</i> ICFP 2014. <a href="https://scholar.google.com/scholar?q=%22Coeffects%3A+a+calculus+of+context-dependent+computation%22">Scholar</a></li>
+<li id="r-pw95"><span class="n">PW95</span>Frank Pfenning and Hao-Chi Wong. <i>On a Modal λ-Calculus for S4.</i> MFPS 1995. <a href="https://scholar.google.com/scholar?q=%22On+a+modal+lambda+calculus+for+S4%22">Scholar</a></li>
+<li id="r-squid"><span class="n">PVSK18</span>Lionel Parreaux, Antoine Voizard, Amir Shaikhha and Christoph E. Koch. <i>Unifying Analytic and Statically-Typed Quasiquotes.</i> POPL 2018. <a href="https://doi.org/10.1145/3158101">doi:10.1145/3158101</a></li>
+<li id="r-rhi12"><span class="n">Rhi12</span>Morten Rhiger. <i>Staged Computation with Staged Lexical Scope.</i> ESOP 2012. <a href="https://doi.org/10.1007/978-3-642-28869-2_28">doi:10.1007/978-3-642-28869-2_28</a></li>
+<li id="r-tn03"><span class="n">TN03</span>Walid Taha and Michael Florentin Nielsen. <i>Environment Classifiers.</i> POPL 2003. <a href="https://scholar.google.com/scholar?q=%22Environment+classifiers%22+Taha+Nielsen">Scholar</a></li>
+<li id="r-ts97"><span class="n">TS97</span>Walid Taha and Tim Sheard. <i>Multi-stage programming with explicit annotations.</i> PEPM 1997. <a href="https://scholar.google.com/scholar?q=%22Multi-stage+programming+with+explicit+annotations%22">Scholar</a></li>
+</ol>
+<p class="small">Dates and venues are given as best known; entries linked only to Scholar were not checked against the publisher.
+The rules in §8 and §14 are simplified for exposition and are marked as such; the others follow the cited papers' presentations
+with notation made uniform.</p>
+</main>
+</div>
+
+<script>
+// Tooltips for [data-tip] elements, and automatic tooltips for symbols inside inference rules.
+(function () {
+  var SYM = {
+    "Γ": "Γ (gamma): the context — local variables in scope, with their types",
+    "Δ": "Δ (delta): valid variables / metavariables — contents of code, usable inside quotes",
+    "Ψ": "Ψ (psi): the context a piece of code is open in — its sockets",
+    "σ": "σ (sigma): a substitution — one term for each variable of Ψ",
+    "⊢": "turnstile: 'in this context, we can show…'",
+    "□": "box: closed code / 'necessarily'",
+    "○": "next: code for the next stage (possibly open)",
+    "🔒": "lock: a quote was entered here; variables to the left are hidden",
+    "∈": "is in", "∉": "is not in", "⊆": "is a subset of",
+    "∀": "for all", "→": "function type: from the left type to the right",
+    "·": "the empty context"
+  };
+  var re = /(🔒|[ΓΔΨσ⊢□○∈∉⊆∀→·])/u;
+  document.querySelectorAll(".rule .prem > span, .rule .concl").forEach(function (el) {
+    var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    var nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach(function (n) {
+      if (n.parentNode.closest(".sym") || !re.test(n.nodeValue)) return;
+      var parts = n.nodeValue.split(/(🔒|[ΓΔΨσ⊢□○∈∉⊆∀→·])/u), frag = document.createDocumentFragment();
+      parts.forEach(function (p) {
+        if (SYM[p]) { var s = document.createElement("span"); s.className = "sym"; s.textContent = p; s.setAttribute("data-tip", SYM[p]); frag.appendChild(s); }
+        else if (p) frag.appendChild(document.createTextNode(p));
+      });
+      n.parentNode.replaceChild(frag, n);
+    });
+  });
+  var tip = document.getElementById("tip");
+  function show(el) {
+    var txt = el.getAttribute("data-tip"); if (!txt) return;
+    tip.textContent = txt;
+    if (el.tagName === "A" && el.getAttribute("href")) { var m = document.createElement("div"); m.className = "more"; m.textContent = "click for more"; tip.appendChild(m); }
+    tip.style.display = "block";
+    var r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    var left = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
+    var top = r.bottom + 8; if (top + h > window.innerHeight - 8) top = r.top - h - 8;
+    tip.style.left = left + "px"; tip.style.top = top + "px";
+  }
+  function hide() { tip.style.display = "none"; }
+  document.addEventListener("mouseover", function (e) { var el = e.target.closest("[data-tip]"); if (el) show(el); });
+  document.addEventListener("mouseout", function (e) { var el = e.target.closest("[data-tip]"); if (el && !el.contains(e.relatedTarget)) hide(); });
+  document.addEventListener("focusin", function (e) { var el = e.target.closest("[data-tip]"); if (el) show(el); });
+  document.addEventListener("focusout", hide);
+  window.addEventListener("scroll", hide, { passive: true });
+  document.querySelectorAll("abbr[data-tip], span.t, .sym").forEach(function (el) { el.tabIndex = 0; });
+})();
+</script>
+</body>
+</html>
