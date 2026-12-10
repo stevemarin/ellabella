@@ -61,12 +61,12 @@
 (def~ count-holes
   (fn (s i)
     (cond ((= i (string-length s)) 0)
-          ((eq? (string-ref s i) "%") (+ 1 (count-holes s (+ i 1))))
+          ((eq? (string-ref s i) #\%) (+ 1 (count-holes s (+ i 1))))
           (else (count-holes s (+ i 1))))))
 (def~ split-holes          ; the pieces of s between the %s
   (fn (s start i)
     (cond ((= i (string-length s)) (list (substring s start i)))
-          ((eq? (string-ref s i) "%")
+          ((eq? (string-ref s i) #\%)
            (cons (substring s start i) (split-holes s (+ i 1) (+ i 1))))
           (else (split-holes s start (+ i 1))))))
 (def~ interleave

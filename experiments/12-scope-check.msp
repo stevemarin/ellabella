@@ -26,7 +26,7 @@
 (def (first-line s) (first-line-from s 0))
 (def (first-line-from s i)
   (cond ((= i (string-length s)) s)
-        ((eq? (string-ref s i) "\n") (substring s 0 i))
+        ((eq? (string-ref s i) #\newline) (substring s 0 i))
         (else (first-line-from s (+ i 1)))))
 
 (def (compare label thunk)

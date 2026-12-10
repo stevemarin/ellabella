@@ -85,3 +85,223 @@
   (if (sym? (syntax->datum key))
       (case-clauses (code-of key) clauses)
       (gen-let 'key (code-of key) (fn (t) (case-clauses t clauses)))))
+
+;; ================================================================ records (24)
+;;
+;;   (record point (x num) (y num))
+;;       defines make-point, point?, point-x, point-y, and binds point at
+;;       stage -1 to its descriptor, (record point ((x num) (y num)) ()).
+;;   (variant shape (circle (r num)) (rect (w num) (h num)))
+;;       one record type per case (make-circle, circle-r, ...), shape?, and
+;;       shape's descriptor, (variant shape (circle rect)).
+;;   (match e ((circle r) body ...) ((rect w _) body ...) (else body ...))
+;;       dispatches on the record type and binds fields by position. Without
+;;       an else, a match over a variant must handle every case, checked
+;;       while the file is built.
+;;   ~(derive-eq point)  ~(derive-show point)  ~(derive-validate point)
+;;       define point-eq?, point-show and point-valid? by reading the
+;;       descriptor. Field types: num str sym bool any (list t) (vector t)
+;;       and declared record or variant names.
+;;
+;; A descriptor is plain data, read at stage -1 with (declared 'name). That
+;; is the whole of reflection: no program text is inspected, only what the
+;; declaration recorded.
+
+(def~ desc-kind car)
+(def~ desc-name cadr)
+(def~ desc-fields caddr)           ; record: ((field type) ...)
+(def~ desc-cases caddr)            ; variant: (case-name ...)
+(def~ desc-variant (fn (d) (car (cdr (cddr d)))))
+(def~ name-of (fn (a b) (symbol-append a "-" b)))
+
+(def~ concat (fn (xss) (foldr append nil xss)))   ; a list of lists, joined
+(def~ map-index                    ; (f x i) for each x, i counting from 0
+  (fn (f xs i) (if (null? xs) nil (cons (f (car xs) i) (map-index f (cdr xs) (+ i 1))))))
+
+(def~ record-defs
+  (fn (d)
+    (let* ((n (desc-name d)) (fs (desc-fields d)))
+      (gen-do
+        (append
+          (list (gen-def~ n (lift d))
+                (gen-def (symbol-append "make-" n)
+                  (gen-fn (map car fs)
+                    (fn (xs) (gen-app `make-record (cons (lift n) xs)))))
+                (gen-def (symbol-append n "?") `(fn (v) (record-of? v ~(lift n)))))
+          (map-index (fn (f i) (gen-def (name-of n (car f))
+                                 `(fn (r) (record-get r ~(lift n) ~(lift i)))))
+                     fs 0))))))
+
+(def~ (record name . fields)
+  (record-defs (list 'record (syntax->datum name) (map syntax->datum fields) nil)))
+
+(def~ (variant name . cases)
+  (let* ((n (syntax->datum name))
+         (cs (map syntax->datum cases))
+         (names (map car cs)))
+    (gen-do
+      (cons (gen-def~ n (lift (list 'variant n names)))
+        (cons (gen-def (symbol-append n "?") `(fn (v) (record-in? v ~(lift names))))
+          (map (fn (c) (record-defs (list 'record (car c) (cdr c) n))) cs))))))
+
+;; ------------------------------------------------------------------ match
+(def~ match-clause                 ; -> (test . body) for gen-cond
+  (fn (t c)
+    (let* (((pat . body) (syntax-parts c)) (p (syntax->datum pat)))
+      (if (eq? p 'else)
+          (cons 'else (code-of-body body))
+          (let* ((d (declared (car p))) (n (desc-name d)) (fs (desc-fields d)))
+            (if (not (= (length (cdr p)) (length fs)))
+                (error "match:" p "binds" (length (cdr p)) "fields, but" n "has" (length fs))
+                (cons `(record-of? ~t ~(lift n))
+                      (match-bind t n (cdr p) 0 nil body))))))))
+
+(def~ match-bind                   ; bind the pattern's fields, then the body
+  (fn (t n vars i binds body)
+    (cond ((null? vars) (code-of-body body binds))
+          ((eq? (car vars) '_) (match-bind t n (cdr vars) (+ i 1) binds body))
+          (else (gen-let (car vars) `(record-get ~t ~(lift n) ~(lift i))
+                  (fn (v) (match-bind t n (cdr vars) (+ i 1)
+                                      (cons (cons (car vars) v) binds) body)))))))
+
+(def~ match-missing                ; the cases of a variant no clause handles
+  (fn (pats)
+    (let* ((tags (map car pats)) (v (desc-variant (declared (car tags)))))
+      (if (null? v) nil
+          (foldr (fn (c rest) (if (memq c tags) rest (cons c rest))) nil
+                 (desc-cases (declared v)))))))
+(def~ memq (fn (x xs) (and (pair? xs) (or (eq? x (car xs)) (memq x (cdr xs))))))
+
+(def~ match-clauses
+  (fn (t clauses)
+    (let* ((pats (map (fn (c) (syntax->datum (car (syntax-parts c)))) clauses))
+           (has-else (memq 'else pats))
+           (cs (map (fn (c) (match-clause t c)) clauses)))
+      (if has-else
+          (gen-cond cs)
+          (let missing (match-missing pats)
+            (if (pair? missing)
+                (error "match: no clause for" missing)
+                (gen-cond (append cs (list (cons 'else `(error "match: no clause for" ~t)))))))))))
+
+(def~ (match key . clauses)
+  (if (sym? (syntax->datum key))
+      (match-clauses (code-of key) clauses)
+      (gen-let 'v (code-of key) (fn (t) (match-clauses t clauses)))))
+
+;; ------------------------------------------------------------------ derive
+;; Each derive reads a descriptor and returns the code of a definition; for a
+;; variant, one per case plus one that dispatches on the case. A field of a
+;; declared type calls that type's derived function, so derive the field
+;; types too.
+(def~ field-ref (fn (n i r) `(record-get ~r ~(lift n) ~(lift i))))
+
+(def~ list-all                     ; code: does (ok x) hold for each x of xs?
+  (fn (ok xs)
+    `(letrec all (fn (ys) (or (null? ys) (and ~(ok `(car ys)) (all (cdr ys)))))
+       (all ~xs))))
+
+(def~ derive-for                   ; record: fields -> code; variant: dispatch
+  (fn (d suffix params record-body variant-body)
+    (let n (desc-name d)
+      (if (eq? (desc-kind d) 'record)
+          (gen-def (symbol-append n suffix) (gen-fn params (fn (xs) (record-body d xs))))
+          (gen-do
+            (append
+              (map (fn (c) (derive-for (declared c) suffix params record-body variant-body))
+                   (desc-cases d))
+              (list (gen-def (symbol-append n suffix)
+                      (gen-fn params (fn (xs) (variant-body d xs)))))))))))
+
+(def~ dispatch                     ; (cond ((case? x) (case<suffix> xs...)) ... (else default))
+  (fn (d suffix xs default)
+    (gen-cond
+      (append
+        (map (fn (c) (cons `(record-of? ~(car xs) ~(lift c))
+                           (gen-app (gen-global (symbol-append c suffix)) xs)))
+             (desc-cases d))
+        (list (cons 'else default))))))
+
+;; eq: field by field
+(def~ eq-code
+  (fn (t a b)
+    (cond ((eq? t 'num) `(= ~a ~b))
+          ((memq t '(str sym bool)) `(eq? ~a ~b))
+          ((and (pair? t) (eq? (car t) 'list))
+           `(letrec same (fn (xs ys)
+                           (if (null? xs) (null? ys)
+                               (and (pair? ys) ~(eq-code (cadr t) `(car xs) `(car ys))
+                                    (same (cdr xs) (cdr ys)))))
+              (same ~a ~b)))
+          ((and (pair? t) (eq? (car t) 'vector))
+           `(and (= (vector-length ~a) (vector-length ~b))
+                 ~(eq-code (list 'list (cadr t)) `(vector->list ~a) `(vector->list ~b))))
+          ((sym? t) (gen-app (gen-global (symbol-append t "-eq?")) (list a b)))
+          (else (error "derive-eq: can't compare fields of type" t)))))
+
+(def~ derive-eq
+  (fn (d)
+    (derive-for d "-eq?" '(a b)
+      (fn (d xs)
+        (let* ((n (desc-name d)) ((a b) xs))
+          (gen-and (cons `(record-of? ~b ~(lift n))
+                         (map-index (fn (f i) (eq-code (cadr f) (field-ref n i a) (field-ref n i b)))
+                                    (desc-fields d) 0)))))
+      (fn (d xs) `(and (eq? (record-tag ~(car xs)) (record-tag ~(cadr xs)))
+                       ~(dispatch d "-eq?" xs `#f))))))
+
+;; show: (point x: 1 y: 2)
+(def~ show-code
+  (fn (t x)
+    (cond ((memq t '(num str sym bool any)) `(show ~x))
+          ((and (pair? t) (memq (car t) '(list vector)))
+           (let xs (if (eq? (car t) 'list) x `(vector->list ~x))
+             `(string-append ~(lift (if (eq? (car t) 'list) "(" "#("))
+                (letrec each (fn (ys sep)
+                               (if (null? ys) ""
+                                   (string-append sep ~(show-code (cadr t) `(car ys))
+                                                  (each (cdr ys) " "))))
+                  (each ~xs ""))
+                ")")))
+          ((sym? t) (gen-app (gen-global (symbol-append t "-show")) (list x)))
+          (else (error "derive-show: can't show fields of type" t)))))
+
+(def~ derive-show
+  (fn (d)
+    (derive-for d "-show" '(r)
+      (fn (d xs)
+        (let n (desc-name d)
+          (gen-app `string-append
+            (concat
+              (list (list (lift (string-append "(" (symbol->string n))))
+                    (concat
+                      (map-index (fn (f i) (list (lift (string-append " " (symbol->string (car f)) ": "))
+                                                 (show-code (cadr f) (field-ref n i (car xs)))))
+                                 (desc-fields d) 0))
+                    (list (lift ")")))))))
+      (fn (d xs) (dispatch d "-show" xs `(error "not a" ~(lift (desc-name d)) ~(car xs)))))))
+
+;; validate: is v a well-formed value of the type, all the way down?
+(def~ valid-code
+  (fn (t x)
+    (cond ((eq? t 'num) `(num? ~x))
+          ((eq? t 'str) `(str? ~x))
+          ((eq? t 'sym) `(sym? ~x))
+          ((eq? t 'bool) `(or (eq? ~x #t) (eq? ~x #f)))
+          ((eq? t 'any) `#t)
+          ((and (pair? t) (eq? (car t) 'list))
+           (list-all (fn (y) (valid-code (cadr t) y)) x))
+          ((and (pair? t) (eq? (car t) 'vector))
+           `(and (vector? ~x) ~(list-all (fn (y) (valid-code (cadr t) y)) `(vector->list ~x))))
+          ((sym? t) (gen-app (gen-global (symbol-append t "-valid?")) (list x)))
+          (else (error "derive-validate: unknown field type" t)))))
+
+(def~ derive-validate
+  (fn (d)
+    (derive-for d "-valid?" '(v)
+      (fn (d xs)
+        (let n (desc-name d)
+          (gen-and (cons `(record-of? ~(car xs) ~(lift n))
+                         (map-index (fn (f i) (valid-code (cadr f) (field-ref n i (car xs))))
+                                    (desc-fields d) 0)))))
+      (fn (d xs) (dispatch d "-valid?" xs `#f)))))

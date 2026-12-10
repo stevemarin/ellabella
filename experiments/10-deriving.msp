@@ -1,28 +1,41 @@
 ; 10 — "deriving" (generic programming) via staging.
+;
 ; Macros like Rust's #[derive] or Haskell's deriving read the TYPE DEFINITION.
-; Plain MSP has nothing to read: the schema must be supplied as ordinary data.
-; Given that, generating specialised validators / printers is easy.
+; Until experiment 24, msp had no type definitions to read: the schema had to
+; be written a second time, as ordinary data, beside the values it described.
+;
+; Now a declaration IS the data. (record person ...) is a splice: it defines
+; the constructor, accessors and predicate, and binds person at stage -1 to a
+; descriptor. derive-validate, derive-show and derive-eq (in prelude.eb) are
+; stage -1 functions that read the descriptor and return the definition of a
+; specialised function, which a top-level ~ puts in the file.
 
-;; schema ::= int | str | (list schema) | (record (field schema) ...)
-(def person '(record (name str) (age int) (tags (list str))))
+(record person (name str) (age num) (tags (list str)))
+~(derive-validate person)
+~(derive-show person)
+~(derive-eq person)
 
-(def (gen-valid s v)                ; s static schema, v: code of a value
-  (cond ((eq? s 'int) `(num? ~v))
-        ((eq? s 'str) `(str? ~v))
-        ((eq? (car s) 'list)
-         `(letrec ok (fn (xs) (or (null? xs) (and ~(gen-valid (cadr s) `(car xs)) (ok (cdr xs)))))
-            (ok ~v)))
-        ((eq? (car s) 'record)       ; records are lists in field order
-         (gen-fields (cdr s) v))))
-(def (gen-fields fs v)
-  (if (null? fs) `(null? ~v)
-      `(and (pair? ~v) ~(gen-valid (cadr (car fs)) `(car ~v)) ~(gen-fields (cdr fs) `(cdr ~v)))))
+;; The code derive-validate generated (shown from stage -1, where person is
+;; the descriptor; at stage 0 the name means nothing):
+~`(print ~(lift (show (derive-validate person))))
 
-(def valid-person-code `(fn (p) ~(gen-valid person `p)))
-(print valid-person-code)
-(def valid-person (run valid-person-code))
-(print (valid-person (list "ann" 41 (list "x" "y"))))
-(print (valid-person (list "bob" "41" nil)))
-;; Note the splice of `(car ~v)` into deeper positions duplicates the access
-;; path (car (cdr (cdr p)))... — harmless here, but the let-insertion issue
-;; from 05 again.
+(def ann (make-person "ann" 41 (list "x" "y")))
+(print (person-valid? ann))
+(print (person-valid? (make-person "bob" "41" nil)))   ; age is a string
+(print (person-show ann))
+(print (person-eq? ann (make-person "ann" 41 (list "x" "y")))
+       (person-eq? ann (make-person "ann" 41 (list "x"))))
+
+;; A field of a declared type calls that type's derived function, so
+;; derivations compose the way the types do:
+(record team (name str) (members (list person)))
+~(derive-validate team)
+~(derive-show team)
+~`(print ~(lift (show (derive-validate team))))
+(def t (make-team "core" (list ann (make-person "cy" 29 nil))))
+(print (team-valid? t) (team-valid? (make-team "bad" (list ann 7))))
+(print (team-show t))
+
+;; Before 24 the validator walked a list in field order, and duplicated each
+;; access path, (car (cdr (cdr p))). A record field is one indexed access,
+;; which checks the record's type as it reads it.

@@ -1,16 +1,27 @@
-`(fn (p_1)
-   (and
-     (pair? p_1)
-     (str? (car p_1))
+`(def person-valid?
+   (fn (v_1)
      (and
-       (pair? (cdr p_1))
-       (num? (car (cdr p_1)))
-       (and
-         (pair? (cdr (cdr p_1)))
-         (letrec ok_2
-           (fn (xs_3)
-             (or (null? xs_3) (and (str? (car xs_3)) (ok_2 (cdr xs_3)))))
-           (ok_2 (car (cdr (cdr p_1)))))
-         (null? (cdr (cdr (cdr p_1))))))))
+       (record-of? v_1 'person)
+       (str? (record-get v_1 'person 0))
+       (num? (record-get v_1 'person 1))
+       (letrec all_2
+         (fn (ys_3)
+           (or (null? ys_3) (and (str? (car ys_3)) (all_2 (cdr ys_3)))))
+         (all_2 (record-get v_1 'person 2))))))
 #t
 #f
+(person name: 'ann' age: 41 tags: ('x' 'y'))
+#t #f
+`(def team-valid?
+   (fn (v_1)
+     (and
+       (record-of? v_1 'team)
+       (str? (record-get v_1 'team 0))
+       (letrec all_2
+         (fn (ys_3)
+           (or
+             (null? ys_3)
+             (and (person-valid? (car ys_3)) (all_2 (cdr ys_3)))))
+         (all_2 (record-get v_1 'team 1))))))
+#t #f
+(team name: 'core' members: ((person name: 'ann' age: 41 tags: ('x' 'y')) (person name: 'cy' age: 29 tags: ())))

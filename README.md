@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~3700-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~4000-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -40,7 +40,23 @@ sugar in `msp.py`:
   a list pattern such as `(op (a b) . rest)`.
 - `(case e ((k ...) body ...) ... (else body ...))` dispatches on `eq?` keys.
 
-`apply`, `string->symbol` and `symbol->string` are primitives.
+It also declares data (24):
+
+- `(record point (x num) (y num))` defines `make-point`, `point?`, `point-x`
+  and `point-y`, and binds `point` at stage −1 to a _descriptor_, plain data.
+- `(variant expr (lit (n num)) (add (a expr) (b expr)) ...)` declares one record
+  type per case.
+- `(match e ((lit n) ...) ((add a b) ...) (else ...))` dispatches on the type and
+  binds fields. A `match` over a variant without `else` must cover every case;
+  that is checked while the file is built.
+- `~(derive-eq point)`, `~(derive-show point)` and `~(derive-validate point)`
+  read the descriptor and define `point-eq?`, `point-show` and `point-valid?`.
+
+`apply`, `string->symbol` and `symbol->string` are primitives, and so are
+immutable vectors (`vector`, `vector-ref`, `vector-set`) and persistent maps
+(`map-set`, `map-get`, `map-keys`, whose keys come in the same order on every
+run). Strings are UTF-8 bytes: `string-ref` returns a byte, an integer, and
+`#\a` reads as 97. Integers are `i64` and overflow is an error.
 
 Until 22b, one more extension sat on top: `shift`/`reset`, delimited control,
 on threads, made multi-shot by replay. It let 05, 08 and 16 be written in direct
@@ -137,6 +153,8 @@ trace.
 Every experiment prints the same results in both modes, except where 15, 21, 21b,
 21c and 21d say otherwise: compiled code's closures are Python functions, which
 `allocs` can't count and `regions`, `trace-regions` and `dump-trace` can't see.
+Compiled code also carries no source positions (22) and doesn't trap on integer
+overflow (24).
 
 ## Results
 
@@ -153,7 +171,7 @@ Every experiment prints the same results in both modes, except where 15, 21, 21b
 | 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                                       |
 | 08b | autodiff with sharing, in CPS              | yes            | was direct style with `shift`; now CPS (22b), same code, but the user's `f` must be rewritten in CPS. 13 keeps `f` unchanged             |
 | 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                                         |
-| 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                                                                   |
+| 10  | "deriving" validators from a declaration   | yes            | since 24, from `(record person ...)` itself, with no separate schema; derived validators compose through field types                     |
 | 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter                                             |
 | 12  | dynamic scope-extrusion check              | yes            | eager, as BER MetaOCaml. Without `shift` (22b), the extrusions left are a persisted closure and `run` of open code; both are caught      |
 | 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b in direct style with no control effects: no `reset` to misplace, no dead bindings. Ackermann, n mutually recursive functions |
@@ -172,6 +190,7 @@ Every experiment prints the same results in both modes, except where 15, 21, 21b
 | 22a | generated names by content                 | yes            | `genlet`'s memo and `genletrec`'s table deleted; the same code up to renaming everywhere; printing numbers names per code value          |
 | 22c | Core and its two consumers                 | yes            | [docs/core.md](docs/core.md), checked on every bracket; `offshore` compiles `set!`/`while` to C, `run` refuses them naming the bracket   |
 | 23  | a file is a bracket; syntax closures       | yes            | `def~` splices; `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate the same code in the same steps     |
+| 24  | records, variants, `match`, `derive-*`     | yes            | all in `prelude.eb`; `match` over a variant checked for missing cases at load; bytes as integers, `#\a`, `i64` overflow traps            |
 
 ### What plain MSP can do
 
@@ -485,10 +504,13 @@ decision is also what gives hygiene and well-scoped output.
    If you unroll over something that isn't really static, the generator loops
    forever. An offline partial evaluator would do this automatically, but would
    give up control and predictability.
-7. **No reflection on the program itself.** "Deriving" needs the type or schema
+7. **No reflection on the program itself.** "Deriving" needed the type or schema
    as a separate piece of data (10), because nothing in the language reads its
    own definitions. 19 needs its object program twice, once as data to compile
-   and once written by hand to compare with, for the same reason.
+   and once written by hand to compare with, for the same reason. **24 retires
+   the first half:** a declaration (`record`, `variant`) is a splice that keeps
+   a descriptor at stage −1, and `derive-*` read it, so 10 now derives from the
+   declaration itself. Function bodies are still not data, so 19 is unchanged.
 8. **The language can't extend its own syntax.** Staging makes programs at run
    time. It can't define new forms. Every convenience a Lisp would add with a
    macro had to be written out by hand: `cddddr`, a five-argument `use` built

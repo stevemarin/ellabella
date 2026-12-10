@@ -1,0 +1,107 @@
+; 24 — Records, variants, match and derive-*, as splices over descriptors.
+;
+;   (record point (x num) (y num))      make-point, point?, point-x, point-y
+;   (variant expr (lit (n num)) ...)    a record type per case, and expr?
+;   (match e ((lit n) ...) ... (else ...))   dispatch and bind fields
+;   ~(derive-eq t) ~(derive-show t) ~(derive-validate t)
+;
+; All of it is eb, in prelude.eb (about 250 lines). The declaration splices
+; return DEFINITIONS, which a top-level splice call or ~ may (22c's Core
+; allows (def x e) at the top of such code), and bind the type's name at
+; stage -1 to a descriptor: plain data that match and derive-* read with
+; (declared 'name). Python adds only the values: records, immutable vectors
+; and persistent maps.
+;
+; eq? stays on atoms: a record, vector or map is never eq? to anything, so
+; equality is whatever derive-eq says, field by field.
+
+;; ------------------------------------------------ records
+(record point (x num) (y num))
+~(derive-eq point)
+~(derive-show point)
+~(derive-validate point)
+
+(def p (make-point 3 4))
+(print p (point-x p) (point? p) (point? 7))
+(print (point-show p) (point-eq? p (make-point 3 4)) (eq? p (make-point 3 4)))
+(print (point-valid? p) (point-valid? (make-point 3 "4")))
+(print (cdr (try (fn () (point-x 7)))))
+
+;; ------------------------------------------------ variants and match
+;; The AST of a small language, as a variant. Its cases refer to the variant
+;; itself, so derive-* recurse through it.
+(variant expr
+  (lit (n num))
+  (var (name sym))
+  (add (a expr) (b expr))
+  (mul (a expr) (b expr)))
+~(derive-show expr)
+~(derive-eq expr)
+
+(def (lookup-var x env) (cdr (assoc x env)))
+(def (eval-expr e env)
+  (match e
+    ((lit n) n)
+    ((var x) (lookup-var x env))
+    ((add a b) (+ (eval-expr a env) (eval-expr b env)))
+    ((mul a b) (* (eval-expr a env) (eval-expr b env)))))
+
+;; The same match in a generator: a staged compiler for expr. xc is the code
+;; for the generated function's parameter.
+(def (compile-expr e xc)
+  (match e
+    ((lit n) (lift n))
+    ((var name) (if (eq? name 'x) xc (error "unknown variable" name)))
+    ((add a b) `(+ ~(compile-expr a xc) ~(compile-expr b xc)))
+    ((mul a b) `(* ~(compile-expr a xc) ~(compile-expr b xc)))))
+
+(def poly (make-add (make-mul (make-lit 3) (make-mul (make-var 'x) (make-var 'x)))
+                    (make-lit 7)))
+(print (expr-show poly))
+(print "interpreted at x=2:" (eval-expr poly (list (cons 'x 2))))
+(def poly-code `(fn (x) ~(compile-expr poly `x)))
+(print poly-code)
+(print "compiled at x=2:" ((run poly-code) 2))
+(print "expr-eq?:" (expr-eq? poly poly) (expr-eq? poly (make-lit 7)))
+
+;; match expands to a cond on the record's type, binding each field once.
+;; In a bracket it is generated code like any other:
+(print `(fn (e) (match e ((lit n) n) ((add a _) a) (else 0))))
+
+;; A match over a variant with no else must handle every case. That is
+;; checked while the file is built, before anything runs:
+(print (cdr (try (fn () (check "(def (f e) (match e ((lit n) n) ((add a b) 0)))")))))
+(print (cdr (try (fn () (check "(def (f e) (match e ((lit n m) n) (else 0)))")))))
+
+;; ------------------------------------------------ vectors and maps
+;; Immutable: vector-set and map-set return new values. A map's keys are
+;; atoms, listed in the order of their content hashes, the same on every
+;; run and in every implementation (roadmap decision 10).
+(def v (vector 1 2 3))
+(print v (vector-ref v 1) (vector-set v 1 20) v)
+(def (count-words ws m)
+  (if (null? ws) m (count-words (cdr ws) (map-set m (car ws) (+ 1 (map-get m (car ws) 0))))))
+(def counts (count-words '(the cat saw the dog and the cat ran) empty-map))
+(print counts)
+(print (map-keys counts) (map-get counts 'the) (map-has? counts 'cow))
+
+;; A record type with vector and list fields derives the same way:
+(record shape-set (name str) (points (vector point)))
+~(derive-show shape-set)
+~(derive-validate shape-set)
+(def tri (make-shape-set "tri" (vector (make-point 0 0) (make-point 4 0) (make-point 0 3))))
+(print (shape-set-show tri) (shape-set-valid? tri)
+       (shape-set-valid? (make-shape-set "bad" (vector (make-point 0 0) 5))))
+
+;; ------------------------------------------------ the value rules (§8)
+;; Strings are immutable UTF-8 bytes: lengths and indices count bytes, and a
+;; byte is an integer. #\a reads as 97, so (eq? (string-ref s 0) #\a) compares
+;; integers, and offshore no longer guesses whether a literal is a char.
+(print #\a #\space (string-ref "abc" 0) (eq? (string-ref "abc" 0) #\a))
+(print (string-length "héllo") (string-ref "héllo" 1) (string-ref "héllo" 2)
+       (string #\h #\i) (cdr (try (fn () (substring "héllo" 0 2)))))
+;; Integers are i64, and overflow traps instead of growing or wrapping.
+;; (Not under --compile: compiled Python arithmetic is unchecked, since the
+;; Python back end is frozen. The C back end will use __builtin_*_overflow.)
+(print (* 3037000499 3037000499))
+(print (cdr (try (fn () (* 3037000500 3037000500)))))

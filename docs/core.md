@@ -14,7 +14,7 @@ every program they are given. With `MSP_CHECK_CORE=1`, which
 ```
 e ::= x                         generated variable (made by a binder below)
     | g                         global or primitive name, resolved when run
-    | literal                   integer, float, boolean, string, nil
+    | literal                   integer (a byte is one), float, boolean, string, nil
     | (% v)                     a value persisted from generation time
     | (quote d)                 a datum
     | (fn (x ...) e)            the x distinct
@@ -33,8 +33,14 @@ e ::= x                         generated variable (made by a binder below)
 
 e' ::= the same forms, plus (esc e) where e is one level down;
        an esc at level 1 is not Core
+
+top ::= (def x e) | (def~ x e) | (do top ...) | e
+        what a top-level splice call or ~ may return (24)
 ```
 
+- **Definitions** (`top`) appear only at the top of code that a top-level
+  splice call or `~` returns, and define module-level (source) names. The
+  loader turns them into top-level forms; `run` and `offshore` refuse them.
 - **Binders** (`x` in `fn`, `let`, `letrec`, `set!`) are always generated
   variables, never source names. Hygiene is a property of the grammar: no Core
   program can capture a name.

@@ -717,35 +717,42 @@ write"). Do it last, if at all.
 
 Each step has one measurable acceptance test, in the style of 01–20.
 
-| exp | step                                       | acceptance test                                                                                                                        |
-| --- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| 21  | run-time memory, seen from staging (done)  | staged code allocates only what the program needs; `code-report` reads the rest off the generated code (§8)                            |
-| 21b | collecting at returns, simulated (done)    | peaks 7–12× lower for 0–4% copying with the doubling rule; no escapes (see [arenas-and-immutability.md](arenas-and-immutability.md))   |
-| 21c | collecting at tail calls, simulated (done) | 18: 18,742 → 527 objects; a stream loop 7,539 → 261 without `loop-carry`; an exact use-after-free check finds 0                        |
-| 21d | the arena runtime in C (done)              | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; 4–19 ns per object copied; a region costs a compiled call 0.3–0.5 ns      |
-| 22  | golden outputs; source positions (done)    | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it (interpreted only)   |
-| 22a | generated names by content (done)          | `genlet_memo` and `Locus.table` deleted; the same code up to renaming, except that 13 now shares one `(expensive 10)` across forms     |
-| 22b | no first-class continuations (done)        | `shift`/`reset`, fibers, replay and C4C deleted; 05b, 08b and 16 in explicit CPS generate the same code                                |
-| 22c | Core and its two consumers (done)          | [core.md](core.md), checked on every bracket of every experiment; `offshore` compiles `set!`/`while`, `run` refuses them               |
-| 23  | file as a bracket; syntax closures (done)  | `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate byte-identical code in the same number of steps   |
-| 24  | records, variants, `match`, `derive-*`     | experiment 10 rewritten with no separate schema data; `point` derives eq/show/validate                                                 |
-| 25  | modules with phases                        | the stream library (17) is an importable module, used at stage −1 and at stage 0 in the same program                                   |
-| 26  | lexical authority (D)                      | 07's bug becomes a generation-time error; no experiment does I/O without a capability                                                  |
-| 27  | eb/C: structs, slices, loops, `inout`      | 17's pipelines over C arrays; a C struct round-trips through generated code; a memory report (H) for each exported function            |
-| 28  | proofs as values (F)                       | zero checks inside fused loops; one check per access in a hand-written loop; time both                                                 |
-| 29  | `import-c`, `#line`, `emit`                | derive a printer for a struct from a real system header; `gdb` steps through the `.eb` source                                          |
-| 30  | eb/py                                      | the regex matcher and query compiler called from Python on numpy data                                                                  |
-| 31  | builders (G), optional                     | every experiment's generators checked automatically against their `eval`-builder erasure; 18's bracketed predicate gets the index join |
-| 32  | images and a generation cache              | a value copied out of an arena saved and loaded (`pickle` standing in for `mmap`); re-running 18 and 19 hits the cache for every form  |
-| 33  | parallel generation                        | 19's forms compiled in parallel, one arena per worker, with byte-identical output; how many forms are independent                      |
-| 34  | a long-running stage-0 program             | 19's compiler, using persistent maps, compiles a large module; peak memory under 21c's policy; cost of content hashing                 |
+| exp | step                                          | acceptance test                                                                                                                        |
+| --- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 21  | run-time memory, seen from staging (done)     | staged code allocates only what the program needs; `code-report` reads the rest off the generated code (§8)                            |
+| 21b | collecting at returns, simulated (done)       | peaks 7–12× lower for 0–4% copying with the doubling rule; no escapes (see [arenas-and-immutability.md](arenas-and-immutability.md))   |
+| 21c | collecting at tail calls, simulated (done)    | 18: 18,742 → 527 objects; a stream loop 7,539 → 261 without `loop-carry`; an exact use-after-free check finds 0                        |
+| 21d | the arena runtime in C (done)                 | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; 4–19 ns per object copied; a region costs a compiled call 0.3–0.5 ns      |
+| 22  | golden outputs; source positions (done)       | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it (interpreted only)   |
+| 22a | generated names by content (done)             | `genlet_memo` and `Locus.table` deleted; the same code up to renaming, except that 13 now shares one `(expensive 10)` across forms     |
+| 22b | no first-class continuations (done)           | `shift`/`reset`, fibers, replay and C4C deleted; 05b, 08b and 16 in explicit CPS generate the same code                                |
+| 22c | Core and its two consumers (done)             | [core.md](core.md), checked on every bracket of every experiment; `offshore` compiles `set!`/`while`, `run` refuses them               |
+| 23  | file as a bracket; syntax closures (done)     | `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate byte-identical code in the same number of steps   |
+| 24  | records, variants, `match`, `derive-*` (done) | 10 derives from `(record person ...)` with no separate schema; `point` derives eq/show/validate; bytes, `#\a`, `i64` traps             |
+| 25  | modules with phases                           | the stream library (17) is an importable module, used at stage −1 and at stage 0 in the same program                                   |
+| 26  | lexical authority (D)                         | 07's bug becomes a generation-time error; no experiment does I/O without a capability                                                  |
+| 27  | eb/C: structs, slices, loops, `inout`         | 17's pipelines over C arrays; a C struct round-trips through generated code; a memory report (H) for each exported function            |
+| 28  | proofs as values (F)                          | zero checks inside fused loops; one check per access in a hand-written loop; time both                                                 |
+| 29  | `import-c`, `#line`, `emit`                   | derive a printer for a struct from a real system header; `gdb` steps through the `.eb` source                                          |
+| 30  | eb/py                                         | the regex matcher and query compiler called from Python on numpy data                                                                  |
+| 31  | builders (G), optional                        | every experiment's generators checked automatically against their `eval`-builder erasure; 18's bracketed predicate gets the index join |
+| 32  | images and a generation cache                 | a value copied out of an arena saved and loaded (`pickle` standing in for `mmap`); re-running 18 and 19 hits the cache for every form  |
+| 33  | parallel generation                           | 19's forms compiled in parallel, one arena per worker, with byte-identical output; how many forms are independent                      |
+| 34  | a long-running stage-0 program                | 19's compiler, using persistent maps, compiles a large module; peak memory under 21c's policy; cost of content hashing                 |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–23 are done too. What they left for later:
+(§8). Steps 22–24 are done too. What they left for later:
 
-- **Plan 1's value rules** (strings as bytes, `#\a` as an integer, `i64` range
-  checks) are not done; they go with 24, which adds the other value types.
+- **Values, partly.** 24 added records, immutable vectors and persistent maps,
+  and the value rules: strings are UTF-8 bytes (`string-ref` returns an
+  integer, `#\a` is 97) and `i64` arithmetic traps on overflow. Still to do:
+  transients (§7.11), so a vector or map can be built in O(n) (`map-set` copies
+  the map in `msp.py`, where a HAMT would share it); wrapping operators
+  (`+%`, `*%`); floats printing as the shortest string that reads back. Compiled
+  Python code doesn't trap on overflow, since PyGen is frozen.
+- **Records stop at stage 0.** `offshore` doesn't accept them yet; structs from
+  descriptors are step 27. `derive-show` prints strings with Python's quotes.
 - **Module scope is still `Interp.glob`**, not a `letrec*` (§1.A): 23 builds
   each top-level form, but names defined by `def` are still looked up in a
   table when they run. That is the implementation the decision allows, but the
@@ -755,8 +762,11 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   definitions, so stage −1 and stage 0 are not yet separate instances (25).
 - **Compiled code (`--compile`) has no source positions**, so errors from it
   name no line.
-- **A top-level `~` returns an expression**, not definitions: generating a
-  `def` (`~(derive-eq point)`) needs 24's records.
+- **Definitions from stage −1.** Since 24, a top-level `~` or splice call may
+  return definitions (`(def x e)`, `(def~ x e)`, or a `do` of them), and Core
+  allows them at the top of such code. That is how `record` and `derive-*`
+  define functions. Stage-0 code can't see a stage −1 name (the level checker
+  reports it as unbound), but both still share `Interp.glob` (25).
 
 Steps 22–26 are Plan 1 plus D, about 5–7 weeks. After
 29 ellabella is a tool someone else could use for real work, about 4–6 months

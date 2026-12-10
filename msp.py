@@ -30,7 +30,10 @@ Base language: ints, bools, strings, symbols ('x), cons lists, first-class fns,
 let / letrec / if / cond / and / or / do, top-level def. Pure except `print`.
 A file is a bracket: each top-level form is built (stage -1) before it runs,
 and splices defined with def~ run then (experiment 23). let* with patterns and
-case are splices in prelude.eb. Kernels (offshore) also accept set! and while.
+case are splices in prelude.eb, and so are record, variant, match and derive-*
+over records (24). Strings are UTF-8 bytes; a byte is an integer (#\a is 97);
+integers are i64 and overflow is an error. Vectors and maps are immutable.
+Kernels (offshore) also accept set! and while.
 """
 
 import atexit
@@ -89,6 +92,36 @@ class Pair:
 
     def __init__(self, a, d):
         self.car, self.cdr = a, d
+
+
+class Record:
+    """A record value (24): a tag, the record type's name, and its fields in
+    declaration order. Made by the constructors `record` generates."""
+
+    __slots__ = ("tag", "vals")
+
+    def __init__(self, tag, vals):
+        self.tag, self.vals = tag, vals
+
+
+class Vector:
+    """An immutable vector (24). vector-set returns a new one."""
+
+    __slots__ = ("items",)
+
+    def __init__(self, items):
+        self.items = tuple(items)
+
+
+class PMap:
+    """A persistent map from atoms to values (24). map-set returns a new map
+    (a copy here; a HAMT natively). Keys are listed in the order of their
+    content hashes, which is the same on every run."""
+
+    __slots__ = ("d",)
+
+    def __init__(self, d):
+        self.d = d
 
 
 # Equal content names are already equal (GSym.__eq__). This weak cache also
@@ -396,9 +429,11 @@ def closed_ast(c):
 CORE_KEYWORDS = None  # filled in below, once the form symbols exist
 
 
-def check_core(a, kernel, level=1):
+def check_core(a, kernel, level=1, top=False):
     """Raise StageError unless a is Core at the given level. kernel: may it
-    use the forms only kernels accept (set!, while)?"""
+    use the forms only kernels accept (set!, while)? top: may it be
+    definitions, (def x e), (def~ x e) or a do of them, as code that becomes
+    top-level forms (a splice call or ~ at top level) may?"""
     if isinstance(a, Sym):
         if a in CORE_KEYWORDS:
             raise core_error(f"{a.name} is a keyword, not a variable", a)
@@ -468,7 +503,12 @@ def check_core(a, kernel, level=1):
     elif h is DO:
         if n < 2:
             raise core_error("(do) needs at least one expression", a)
-        sub(*a[1:])
+        for x in a[1:]:
+            check_core(x, kernel, level, top)
+    elif (h is DEF or h is DEF_SPLICE) and top:
+        if n != 3 or not isinstance(a[1], Sym) or isinstance(a[1], GSym):
+            raise core_error(f"expected ({h.name} name e)", a)
+        sub(a[2])
     elif h is SET or h is WHILE:
         if not kernel:
             raise core_error(
@@ -499,6 +539,22 @@ def check_core(a, kernel, level=1):
         raise core_error(f"{h.name} is not a Core form", a)
     else:
         sub(*a)  # application
+
+
+def defines(a):
+    """Is a a definition, or a do containing one?"""
+    return isinstance(a, list) and bool(a) and (
+        a[0] is DEF or a[0] is DEF_SPLICE or (a[0] is DO and any(defines(x) for x in a[1:])))
+
+
+def map_items(m):
+    """A persistent map's entries, in the order of their keys' content
+    hashes: the same on every run."""
+    return sorted(((k[1], v) for k, v in m.d.items()), key=lambda kv: digest(map_key_content(kv[0])))
+
+
+def map_key_content(k):
+    return (type(k).__name__, k.name if isinstance(k, Sym) else k)
 
 
 def core_error(msg, a, prefix="not Core: "):
@@ -638,6 +694,19 @@ def tokenize(src):
         elif c in "()`~'":
             add(c)
             i += 1
+        elif src.startswith("#\\", i):  # #\a is the byte 97; #\space, #\newline, #\tab
+            j = i + 3
+            while j < n and src[j].isalpha() and src[i + 2].isalpha():
+                j += 1
+            text = src[i + 2 : j]
+            named = {"space": " ", "newline": "\n", "tab": "\t", "nul": "\0"}
+            if len(text) > 1 and text not in named:
+                raise LangError(f"unknown character name #\\{text} (line {line})")
+            b = named.get(text, text).encode()
+            if len(b) != 1:
+                raise LangError(f"#\\{text} is not one byte (line {line}): use a string")
+            add(("byte", b[0]))
+            i = j
         elif c == '"':
             j = i + 1
             buf = []
@@ -684,7 +753,7 @@ def parse(toks, file="?"):
             return Form([ESC, read()], here)
         if t == "'":
             return Form([QUOTE, read()], here)
-        if isinstance(t, tuple):
+        if isinstance(t, tuple):  # a string, or a byte from #\a
             return t[1]
         if t == "#t":
             return True
@@ -778,6 +847,12 @@ def show(v):
         if v is not None:
             items += [".", show(v)]
         return "(" + " ".join(items) + ")"
+    if isinstance(v, Record):
+        return "#<" + " ".join([v.tag.name, *map(show, v.vals)]) + ">"
+    if isinstance(v, Vector):
+        return "#(" + " ".join(map(show, v.items)) + ")"
+    if isinstance(v, PMap):
+        return "#{" + ", ".join(f"{show(k)} {show(x)}" for k, x in map_items(v)) + "}"
     if isinstance(v, Closure):
         return f"#<fn {v.name}>" if v.name else "#<fn>"
     if hasattr(v, "msp_name"):  # compiled with --compile
@@ -820,7 +895,7 @@ def pretty(a, indent=0, prefix="", width=78):
     head = prefix + "(" + flat(a[0])
     rest = a[1:]
     # keep binder lists / short args on the head line
-    if a[0] in (FN, LET, LETREC) and rest:
+    if a[0] in (FN, LET, LETREC, DEF, DEF_SPLICE) and rest:
         head += " " + flat(rest[0])
         rest = rest[1:]
         if (
@@ -964,7 +1039,7 @@ class Interp:
             c = acc.code(self.build(e[1], env, 1, acc))
             self.check_scope(c, "bracket " + clip(flat(e), 50))
             if CHECK_CORE:
-                check_core(c.ast, kernel=True)
+                check_core(c.ast, kernel=True, top=True)
             return c
         if h is ESC:
             raise StageError("escape (~) outside of any bracket")
@@ -1305,11 +1380,12 @@ class Interp:
         return closed_ast(c)
 
     def expand(self, form):
-        """A top-level form as Core, or None if it only acts at stage -1:
-        (def~ ...) defines at stage -1, and ~e runs e now and puts the code it
-        returns in its place."""
+        """A top-level form as a list of Core forms (none if it only acts at
+        stage -1): (def~ ...) defines at stage -1, and ~e runs e now and puts
+        the code it returns in its place. That code, and the code a top-level
+        splice call returns, may be definitions (top_forms)."""
         if not (isinstance(form, list) and form):
-            return form
+            return [form]
         h = form[0]
         if h is DEF_SPLICE:
             if isinstance(form[1], list):  # (def~ (name . params) body ...): a splice
@@ -1323,31 +1399,47 @@ class Interp:
                 self.splices[name] = (f, fixed)
             else:  # (def~ name e): a stage -1 value, for splices to use
                 self.glob[form[1]] = self.ev(self.build_module(form[2]), {})
-            return None
+            return []
         if h is ESC:
             c = self.ev(self.build_module(form[1]), {})
             if not isinstance(c, Code):
                 raise LangError("a top-level ~ must return code, got " + show(c))
             self.check_closed(c)
-            return at(form, closed_ast(c)) if isinstance(closed_ast(c), list) else closed_ast(c)
+            ast = closed_ast(c)
+            return self.top_forms(at(form, ast) if isinstance(ast, list) else ast)
+        if h is DEF:
+            name = form[1][0] if isinstance(form[1], list) and form[1] else form[1]
+            if isinstance(name, Sym) and name in self.splices:
+                raise StageError(f"{show(name)} is a splice, so it can't be defined with def: rename it")
         if h is DEF and isinstance(form[1], list):  # (def (f x ...) body ...)
             fn = self.build_module(at(form, [FN, form[1][1:], body_of(form[2:])]))
-            return at(form, [DEF, [form[1][0], *fn[1]], fn[2]])
+            return [at(form, [DEF, [form[1][0], *fn[1]], fn[2]])]
         if h is DEF and len(form) == 3:
-            return at(form, [DEF, form[1], self.build_module(form[2])])
+            return [at(form, [DEF, form[1], self.build_module(form[2])])]
         if h is DEF:
-            return form  # malformed: the checker reports it
-        return self.build_module(form)
+            return [form]  # malformed: the checker reports it
+        if isinstance(h, Sym) and h in self.splices:  # may expand to definitions
+            return self.top_forms(self.build_module(form))
+        return [self.build_module(form)]
+
+    def top_forms(self, ast):
+        """Code that a top-level splice call or ~ returned, as top-level
+        forms: a do whose parts include definitions is split up, and a
+        (def~ name e) takes effect at once."""
+        if isinstance(ast, list) and ast and ast[0] is DEF_SPLICE:
+            self.glob[ast[1]] = self.ev(ast[2], {})
+            return []
+        if isinstance(ast, list) and ast and ast[0] is DO and any(defines(x) for x in ast[1:]):
+            return [f for x in ast[1:] for f in self.top_forms(x)]
+        return [ast]
 
     def expand_forms(self, forms):
         out = []
         for f in forms:
             try:
-                x = self.expand(f)
+                out.extend(self.expand(f))
             except (LangError, StageError) as ex:
                 raise locate(ex, f) from None
-            if x is not None:
-                out.append(x)
         return out
 
     # -------- top level
@@ -1417,6 +1509,9 @@ def equal(a, b):
 def clip(s, n=200):
     s = " ".join(s.split())
     return s if len(s) <= n else s[: n - 1] + "…"
+
+
+I64 = 1 << 63
 
 
 def lift_value(v):
@@ -1813,14 +1908,12 @@ class OffshoreError(LangError):
 
 
 class TVar:
-    """A type variable. lit is set for a string literal: it may become a
-    char (if it has one character) or a str, whichever its uses need."""
+    """A type variable."""
 
-    __slots__ = ("lit", "ref")
+    __slots__ = ("ref",)
 
-    def __init__(self, lit=None):
+    def __init__(self):
         self.ref = None
-        self.lit = lit
 
 
 class StrLit:
@@ -1831,7 +1924,7 @@ class StrLit:
 
     def __init__(self, s):
         self.s = s
-        self.t = TVar(s)
+        self.t = "str"  # a byte is an integer, so a literal is always a string
 
 
 def tfind(t):
@@ -1844,17 +1937,9 @@ def tunify(a, b, where):
     a, b = tfind(a), tfind(b)
     if a is b:
         return
-    if isinstance(a, TVar) and isinstance(b, TVar):
-        # keep the more constrained literal as the representative
-        if a.lit is not None and (b.lit is None or len(a.lit) > len(b.lit)):
-            a, b = b, a
-        a.ref = b
-        return
     if isinstance(b, TVar):
         a, b = b, a
     if isinstance(a, TVar):
-        if a.lit is not None and not (b == "str" or (b == "char" and len(a.lit) == 1)):
-            raise OffshoreError(f"{where}: the string {a.lit!r} is used as a {b}")
         a.ref = b
         return
     if a != b:
@@ -1865,7 +1950,7 @@ def tres(t):
     """The type t resolved to; what is still unknown defaults to long."""
     t = tfind(t)
     if isinstance(t, TVar):
-        return "str" if t.lit is not None else "long"
+        return "long"
     return t
 
 
@@ -1877,7 +1962,7 @@ _C_PRIMS = {  # name -> (argument types, or "n" for any number of longs; result)
     ">": (("long", "long"), "bool"), "<=": (("long", "long"), "bool"),
     ">=": (("long", "long"), "bool"), "eq?": (None, "bool"),
     "not": (("bool",), "bool"),
-    "string-ref": (("str", "long"), "char"), "string-length": (("str",), "long"),
+    "string-ref": (("str", "long"), "long"), "string-length": (("str",), "long"),
 }
 _C_INFIX = {"+": "+", "-": "-", "*": "*", "=": "==", "<": "<", ">": ">",
             "<=": "<=", ">=": ">=", "eq?": "=="}
@@ -2172,10 +2257,7 @@ class CGen:
             b = e.s.encode()
             if not all(32 <= c < 127 for c in b):
                 raise OffshoreError(f"only printable ASCII strings can be offshored: {e.s!r}")
-            esc = e.s.replace("\\", "\\\\")
-            if tres(e.t) == "char":
-                return "'" + esc.replace("'", "\\'") + "'"
-            esc = esc.replace('"', '\\"')
+            esc = e.s.replace("\\", "\\\\").replace('"', '\\"')
             return f'((msp_str){{"{esc}", {len(b)}}})'
         if isinstance(e, Sym):
             if e in self.funs:
@@ -2245,7 +2327,7 @@ class CGen:
         if name == "not":
             return stmts, f"(!{args[0]})"
         if name == "string-ref":
-            return stmts, f"{args[0]}.p[{args[1]}]"
+            return stmts, f"((unsigned char){args[0]}.p[{args[1]}])"
         if name == "string-length":
             return stmts, f"{args[0]}.n"
         if name == "eq?" and tres(self.ty[("eq?", id(e))]) == "str":
@@ -2409,14 +2491,21 @@ def install_prims(I):
     def num(op):
         return lambda *xs: op(xs)
 
-    g[S("+")] = lambda *xs: sum(xs)
-    g[S("-")] = lambda a, b=None: -a if b is None else a - b
+    # Integers are i64 and trap on overflow (24). Compiled code (--compile)
+    # doesn't check: PyGen is frozen.
+    def i64(r, op):
+        if type(r) is int and not -I64 <= r < I64:
+            raise LangError(f"integer overflow in {op}: {r} doesn't fit in 64 bits")
+        return r
+
+    g[S("+")] = lambda *xs: i64(sum(xs), "+")
+    g[S("-")] = lambda a, b=None: i64(-a if b is None else a - b, "-")
 
     def mul(*xs):
         r = 1
         for x in xs:
             r *= x
-        return r
+        return i64(r, "*")
 
     g[S("*")] = mul
     g[S("/")] = lambda a, b: (
@@ -2431,7 +2520,7 @@ def install_prims(I):
     g[S("not")] = lambda a: not truthy(a)
     g[S("eq?")] = lambda a, b: (
         a is b
-        or (type(a) == type(b) and not isinstance(a, (Pair, Closure, Code)) and a == b)
+        or (type(a) == type(b) and not isinstance(a, (Pair, Closure, Code, Record, Vector, PMap)) and a == b)
     )
     g[S("cons")] = Pair
     g[S("apply")] = lambda f, args: I.apply(f, to_list(args))
@@ -2454,10 +2543,44 @@ def install_prims(I):
     g[S("num?")] = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
     g[S("str?")] = lambda x: isinstance(x, str)
     g[S("list")] = lambda *xs: from_list(list(xs))
-    g[S("string-length")] = len
-    g[S("string-ref")] = lambda s, i: s[i]
+    # Strings are immutable UTF-8 bytes (24): lengths and indices count
+    # bytes, and string-ref returns one, an integer. (Python strings stand in;
+    # for ASCII, which isascii() tells in O(1), bytes and characters agree.)
+    def utf8(s):
+        if not isinstance(s, str):
+            raise LangError("not a string: " + show(s))
+        return s if s.isascii() else s.encode()
+
+    def _string_ref(s, i):
+        b = utf8(s)
+        if not (type(i) is int and 0 <= i < len(b)):
+            raise LangError(f"string-ref: index {show(i)} out of range for length {len(b)}")
+        return ord(b[i]) if type(b) is str else b[i]
+
+    def _substring(s, a, z):
+        b = utf8(s)
+        if not (type(a) is int and type(z) is int and 0 <= a <= z <= len(b)):
+            raise LangError(f"substring: {show(a)}..{show(z)} out of range for length {len(b)}")
+        if type(b) is str:
+            return b[a:z]
+        try:
+            return b[a:z].decode()
+        except UnicodeDecodeError:
+            raise LangError(f"substring: {a}..{z} splits a UTF-8 character") from None
+
+    def _bytes_string(*bs):
+        if not all(type(x) is int and 0 <= x < 256 for x in bs):
+            raise LangError("bytes->string: expected bytes (0..255), got " + " ".join(map(show, bs)))
+        try:
+            return bytes(bs).decode()
+        except UnicodeDecodeError:
+            raise LangError("bytes->string: not UTF-8: " + " ".join(map(show, bs))) from None
+
+    g[S("string-length")] = lambda s: len(utf8(s))
+    g[S("string-ref")] = _string_ref
     g[S("string-append")] = lambda *xs: "".join(xs)
-    g[S("substring")] = lambda s, a, b: s[a:b]
+    g[S("substring")] = _substring
+    g[S("string")] = _bytes_string  # (string #\a #\b) -> "ab"
     g[S("string->symbol")] = S
     g[S("symbol->string")] = lambda x: x.name
     # ---- let(rec)-insertion without effects (Kiselyov & Yallop; MetaOCaml N111)
@@ -2704,6 +2827,201 @@ def install_prims(I):
             acc.add_code(c.cdr)
             parts.append([test, c.cdr.ast])
         return acc.code([COND, *parts])
+
+    # ---- records, vectors and maps (24). record, variant, match and derive-*
+    # are splices in prelude.eb; these are what they generate calls to.
+    @p("make-record")
+    def _make_record(tag, *vals):
+        """(make-record 'tag v ...) -> a record"""
+        if not isinstance(tag, Sym):
+            raise LangError("make-record: the tag must be a symbol, got " + show(tag))
+        return Record(tag, vals)
+
+    @p("record?")
+    def _recordp(v):
+        return isinstance(v, Record)
+
+    @p("record-of?")
+    def _record_of(v, tag):
+        """(record-of? v 'tag) -> is v a record of type tag?"""
+        return isinstance(v, Record) and v.tag is tag
+
+    @p("record-tag")
+    def _record_tag(r):
+        if not isinstance(r, Record):
+            raise LangError("record-tag: not a record: " + show(r))
+        return r.tag
+
+    @p("record-get")
+    def _record_get(r, tag, i):
+        """(record-get r 'tag i) -> field i of r, which must be a tag"""
+        if not (isinstance(r, Record) and r.tag is tag):
+            raise LangError(f"expected a {tag.name}, got {show(r)}")
+        return r.vals[i]
+
+    @p("record-in?")
+    def _record_in(v, tags):
+        """(record-in? v '(tag ...)) -> is v a record of one of these types?"""
+        return isinstance(v, Record) and any(v.tag is t for t in to_list(tags))
+
+    @p("symbol-append")
+    def _symbol_append(*xs):
+        """(symbol-append 'a "-" 'b) -> a-b"""
+        return S("".join(x.name if isinstance(x, Sym) else x for x in xs))
+
+    @p("vector")
+    def _vector(*xs):
+        return Vector(xs)
+
+    @p("vector?")
+    def _vectorp(v):
+        return isinstance(v, Vector)
+
+    def vec(v, who):
+        if not isinstance(v, Vector):
+            raise LangError(f"{who}: not a vector: {show(v)}")
+        return v.items
+
+    @p("vector-length")
+    def _vector_length(v):
+        return len(vec(v, "vector-length"))
+
+    @p("vector-ref")
+    def _vector_ref(v, i):
+        items = vec(v, "vector-ref")
+        if not (isinstance(i, int) and 0 <= i < len(items)):
+            raise LangError(f"vector-ref: index {show(i)} out of range for length {len(items)}")
+        return items[i]
+
+    @p("vector-set")
+    def _vector_set(v, i, x):
+        """(vector-set v i x) -> a new vector, with x at i"""
+        items = list(vec(v, "vector-set"))
+        if not (isinstance(i, int) and 0 <= i < len(items)):
+            raise LangError(f"vector-set: index {show(i)} out of range for length {len(items)}")
+        items[i] = x
+        return Vector(items)
+
+    @p("vector->list")
+    def _vector_list(v):
+        return from_list(list(vec(v, "vector->list")))
+
+    @p("list->vector")
+    def _list_vector(xs):
+        return Vector(to_list(xs))
+
+    def map_key(k, who):
+        if not (k is None or isinstance(k, (bool, int, float, str, Sym))):
+            raise LangError(f"{who}: a key must be an atom (number, string, symbol), got {show(k)}")
+        return (type(k), k)
+
+    def pmap(m, who):
+        if not isinstance(m, PMap):
+            raise LangError(f"{who}: not a map: {show(m)}")
+        return m.d
+
+    g[S("empty-map")] = PMap({})
+
+    @p("map?")
+    def _mapp(v):
+        return isinstance(v, PMap)
+
+    @p("map-set")
+    def _map_set(m, k, v):
+        """(map-set m k v) -> a new map, with k bound to v"""
+        d = dict(pmap(m, "map-set"))
+        d[map_key(k, "map-set")] = v
+        return PMap(d)
+
+    @p("map-get")
+    def _map_get(m, k, default=None):
+        """(map-get m k [default]) -> k's value, or default (nil)"""
+        return pmap(m, "map-get").get(map_key(k, "map-get"), default)
+
+    @p("map-has?")
+    def _map_has(m, k):
+        return map_key(k, "map-has?") in pmap(m, "map-has?")
+
+    @p("map-remove")
+    def _map_remove(m, k):
+        d = dict(pmap(m, "map-remove"))
+        d.pop(map_key(k, "map-remove"), None)
+        return PMap(d)
+
+    @p("map-size")
+    def _map_size(m):
+        return len(pmap(m, "map-size"))
+
+    @p("map-keys")
+    def _map_keys(m):
+        """(map-keys m) -> the keys, in content-hash order"""
+        pmap(m, "map-keys")
+        return from_list([k for k, _ in map_items(m)])
+
+    # ---- generating definitions and n-ary forms (24)
+    def gen_seq(head, codes, who):
+        acc = Acc()
+        for c in codes:
+            if not isinstance(c, Code):
+                raise LangError(f"{who} expects code, got {show(c)}")
+            acc.add_code(c)
+        return acc.code([head, *[c.ast for c in codes]])
+
+    @p("gen-do")
+    def _gen_do(codes):
+        """(gen-do (list `a `b ...)) -> code for (do a b ...)"""
+        cs = to_list(codes)
+        if not cs:
+            raise LangError("gen-do: no code")
+        return cs[0] if len(cs) == 1 else gen_seq(DO, cs, "gen-do")
+
+    @p("gen-and")
+    def _gen_and(codes):
+        """(gen-and (list `a ...)) -> code for (and a ...)"""
+        cs = to_list(codes)
+        return cs[0] if len(cs) == 1 else gen_seq(AND, cs, "gen-and")
+
+    @p("gen-or")
+    def _gen_or(codes):
+        """(gen-or (list `a ...)) -> code for (or a ...)"""
+        cs = to_list(codes)
+        return cs[0] if len(cs) == 1 else gen_seq(OR, cs, "gen-or")
+
+    def gen_definition(head, name, c, who):
+        if not isinstance(name, Sym) or isinstance(name, GSym) or name in CORE_KEYWORDS:
+            raise LangError(f"{who}: the name must be a symbol, got {show(name)}")
+        if not isinstance(c, Code):
+            raise LangError(f"{who} expects code, got {show(c)}")
+        acc = Acc()
+        acc.add_code(c)
+        return acc.code([head, name, c.ast])
+
+    @p("gen-def")
+    def _gen_def(name, c):
+        """(gen-def 'name `e) -> code for (def name e): a definition, which a
+        top-level splice call or ~ may return"""
+        return gen_definition(DEF, name, c, "gen-def")
+
+    @p("gen-def~")
+    def _gen_def_splice(name, c):
+        """(gen-def~ 'name `e) -> code for (def~ name e): a stage -1 value"""
+        return gen_definition(DEF_SPLICE, name, c, "gen-def~")
+
+    @p("gen-global")
+    def _gen_global(name):
+        """(gen-global 'name) -> code for the top-level name, a name computed
+        from data (derive-eq calls point-eq? for a point field)"""
+        if not isinstance(name, Sym) or isinstance(name, GSym) or name in CORE_KEYWORDS:
+            raise LangError("gen-global: expected a name, got " + show(name))
+        return Code(name)
+
+    @p("declared")
+    def _declared(name):
+        """(declared 'name) -> name's stage -1 value: the descriptor that
+        record or variant bound it to"""
+        if name not in I.glob:
+            raise LangError(f"{show(name)} is not declared")
+        return I.glob[name]
 
     @p("gen-fn")
     def _gen_fn(spec, f):
@@ -3472,7 +3790,7 @@ PRIM_RET |= {
     S("string-length"): NUM,
     S("string-append"): STR,
     S("show"): STR,
-    S("string-ref"): STR,
+    S("string-ref"): NUM,
 }
 NUMERIC_ARGS = {S(x) for x in _ARITH | _CMP}
 
