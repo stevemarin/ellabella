@@ -19,7 +19,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from golden import EXP, GOLD, ROOT, mask
+from golden import ENV, EXP, GOLD, MSP, ROOT, mask
 
 STATS = re.compile(
     r"cache: (\d+) hits, (\d+) stored, (\d+) with effects, (\d+) not imageable"
@@ -36,8 +36,7 @@ TIMES = re.compile(r"the hits took (\d+) ms to generate, (\d+) ms to load")
 def run_once(name: str, mode: list[str], cache: str) -> Run:
     r = subprocess.run(
         [
-            sys.executable,
-            os.path.join(ROOT, "msp.py"),
+            *MSP,
             *mode,
             f"--cache={cache}",
             os.path.join(EXP, name + ".msp"),
@@ -47,6 +46,7 @@ def run_once(name: str, mode: list[str], cache: str) -> Run:
         cwd=ROOT,
         timeout=1800,
         check=False,
+        env=ENV,
     )
     lines = r.stderr.splitlines()
     m = next((STATS.search(x) for x in lines if STATS.search(x)), None)

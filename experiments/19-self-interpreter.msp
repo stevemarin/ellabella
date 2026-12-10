@@ -11,7 +11,7 @@
 ;
 ; With --compile all three end up as Python, so the comparison is fair:
 ;
-;   python3 msp.py --compile experiments/19-self-interpreter.msp
+;   uv run ellabella2 --compile experiments/19-self-interpreter.msp
 
 (print "mode:" (if (compiling?) "compiled (--compile)" "interpreted"))
 

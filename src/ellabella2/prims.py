@@ -1,0 +1,2003 @@
+"""The primitives.
+"""
+import atexit
+import contextlib
+import ctypes
+import gc
+import hashlib
+import json
+import os
+import pickle
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import warnings
+from collections.abc import Callable
+from typing import Any, NoReturn
+
+from .cgen import C_PRELUDE, C_TIMER, CGen, OffshoreError, c_name
+from .core import check_core, map_items
+from .fork import fork_dumps, fork_loads
+from .images import image_dumps, image_loads, image_scan
+from .interp import I64, Interp, clip, lift_value, truthy
+from .placement import VB, Acc, Locus, Slot, canonical, closed_ast, content_key, place
+from .printer import flat, show
+from .pygen import host_error
+from .reader import at, parse, tokenize
+from .syntax import (
+    CORE_KEYWORDS,
+    DEF_SPLICE,
+    EFFECTS,
+    WRITES_STATE,
+    GlobalRef,
+    Proof,
+    Syntax,
+    datum,
+    hidden,
+)
+from .values import (
+    AND,
+    COND,
+    DEF,
+    DO,
+    ELSE,
+    FN,
+    LET,
+    LETREC,
+    OR,
+    QUOTE,
+    SERIAL,
+    TRACKED,
+    Ast,
+    Closure,
+    Code,
+    Const,
+    GSym,
+    HNode,
+    LangError,
+    MapKey,
+    Pair,
+    PMap,
+    Prim,
+    Record,
+    S,
+    StageError,
+    Sym,
+    Value,
+    Vector,
+    from_list,
+    to_list,
+)
+lazy from .check import UNK, Checker
+lazy from .memory import (
+    code_report,
+    record_trace,
+    region_reach,
+    replay_trace,
+    tracked_children,
+)
+
+
+def install_prims(I: Interp) -> None:
+    g = I.glob
+
+    def p(name: str) -> Callable[[Prim], Prim]:
+        def deco(f: Prim) -> Prim:
+            g[S(name)] = f
+            return f
+
+        return deco
+
+    def num(op: Callable[[tuple[Value, ...]], Value]) -> Prim:
+        return lambda *xs: op(xs)
+
+    # Integers are i64 and trap on overflow (24). Compiled code (--compile)
+    # doesn't check: PyGen is frozen.
+    def i64(r: Value, op: str) -> Value:
+        if type(r) is int and not -I64 <= r < I64:
+            raise LangError(f"integer overflow in {op}: {r} doesn't fit in 64 bits")
+        return r
+
+    g[S("+")] = lambda *xs: i64(sum(xs), "+")
+    g[S("-")] = lambda a, b=None: i64(-a if b is None else a - b, "-")
+
+    def mul(*xs: Value) -> Value:
+        r = 1
+        for x in xs:
+            r *= x
+        return i64(r, "*")
+
+    g[S("*")] = mul
+    g[S("/")] = lambda a, b: (
+        a // b if isinstance(a, int) and isinstance(b, int) else a / b
+    )
+    g[S("mod")] = lambda a, b: a % b
+    g[S("=")] = lambda a, b: a == b
+    g[S("<")] = lambda a, b: a < b
+    g[S(">")] = lambda a, b: a > b
+    g[S("<=")] = lambda a, b: a <= b
+    g[S(">=")] = lambda a, b: a >= b
+    g[S("not")] = lambda a: not truthy(a)
+    g[S("eq?")] = lambda a, b: (
+        a is b
+        or (
+            type(a) == type(b)
+            and not isinstance(a, (Pair, Closure, Code, Record, Vector, PMap))
+            and a == b
+        )
+    )
+    g[S("cons")] = Pair
+
+    def equal(a: Value, b: Value) -> Value:
+        """Structural equality (decision 10): atoms as eq?, pairs, records,
+        vectors and maps by content. Never on functions or code."""
+        if isinstance(a, Pair) and isinstance(b, Pair):
+            while isinstance(a, Pair) and isinstance(b, Pair):
+                if not equal(a.car, b.car):
+                    return False
+                a, b = a.cdr, b.cdr
+            return equal(a, b)
+        if isinstance(a, Record) and isinstance(b, Record):
+            return (
+                a.tag is b.tag
+                and len(a.vals) == len(b.vals)
+                and all(map(equal, a.vals, b.vals))
+            )
+        if isinstance(a, Vector) and isinstance(b, Vector):
+            return len(a.items) == len(b.items) and all(map(equal, a.items, b.items))
+        if isinstance(a, PMap) and isinstance(b, PMap):
+            return a.size == b.size and all(
+                b.has(k) and equal(x, b.get(k)) for k, x in a.entries()
+            )
+        if isinstance(a, (Closure, Code)) or callable(a):
+            raise LangError("equal?: functions and code have no equality")
+        return g[S("eq?")](a, b)
+
+    g[S("equal?")] = equal
+    g[S("apply")] = lambda f, args: I.apply(f, to_list(args))
+
+    def car(x: Value) -> Value:
+        if not isinstance(x, Pair):
+            raise LangError("car of " + show(x))
+        return x.car
+
+    def cdr(x: Value) -> Value:
+        if not isinstance(x, Pair):
+            raise LangError("cdr of " + show(x))
+        return x.cdr
+
+    g[S("car")] = car
+    g[S("cdr")] = cdr
+    g[S("null?")] = lambda x: x is None
+    g[S("pair?")] = lambda x: isinstance(x, Pair)
+    g[S("sym?")] = lambda x: isinstance(x, Sym)
+    g[S("num?")] = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+    g[S("str?")] = lambda x: isinstance(x, str)
+    g[S("list")] = lambda *xs: from_list(list(xs))
+
+    # Strings are immutable UTF-8 bytes (24): lengths and indices count
+    # bytes, and string-ref returns one, an integer. (Python strings stand in;
+    # for ASCII, which isascii() tells in O(1), bytes and characters agree.)
+    def utf8(s: Value) -> str | bytes:
+        if not isinstance(s, str):
+            raise LangError("not a string: " + show(s))
+        return s if s.isascii() else s.encode()
+
+    def _string_ref(s: Value, i: Value) -> int:
+        b = utf8(s)
+        if not (type(i) is int and 0 <= i < len(b)):
+            raise LangError(
+                f"string-ref: index {show(i)} out of range for length {len(b)}"
+            )
+        return ord(b[i]) if isinstance(b, str) else b[i]
+
+    def _substring(s: Value, a: Value, z: Value) -> str:
+        b = utf8(s)
+        if not (type(a) is int and type(z) is int and 0 <= a <= z <= len(b)):
+            raise LangError(
+                f"substring: {show(a)}..{show(z)} out of range for length {len(b)}"
+            )
+        if isinstance(b, str):
+            return b[a:z]
+        try:
+            return b[a:z].decode()
+        except UnicodeDecodeError:
+            raise LangError(f"substring: {a}..{z} splits a UTF-8 character") from None
+
+    def _bytes_string(*bs: Value) -> str:
+        if not all(type(x) is int and 0 <= x < 256 for x in bs):
+            raise LangError(
+                "bytes->string: expected bytes (0..255), got " + " ".join(map(show, bs))
+            )
+        try:
+            return bytes(bs).decode()
+        except UnicodeDecodeError:
+            raise LangError(
+                "bytes->string: not UTF-8: " + " ".join(map(show, bs))
+            ) from None
+
+    g[S("string-length")] = lambda s: len(utf8(s))
+    g[S("string-ref")] = _string_ref
+    g[S("string-append")] = lambda *xs: "".join(xs)
+    g[S("substring")] = _substring
+    g[S("string")] = _bytes_string  # (string #\a #\b) -> "ab"
+    g[S("string->symbol")] = S
+    g[S("symbol->string")] = lambda x: x.name
+
+    # ---- let(rec)-insertion without effects (Kiselyov & Yallop; MetaOCaml N111)
+    @p("genlet")
+    def _genlet(c: Value, locus: Value = None) -> Code:
+        """(genlet c [locus]) -> code for a fresh variable t, carrying the
+        virtual binding t = c. It lands at the narrowest of: the locus (the
+        top of the final code if none is given) and the binder of any variable
+        c mentions. Code that is just a variable or a constant is returned as
+        it is: binding it would gain nothing."""
+        if not isinstance(c, Code):
+            raise LangError("genlet expects code, got " + show(c))
+        if locus is not None and (not isinstance(locus, Locus) or locus.rec):
+            raise LangError("genlet: the locus must come from with-locus")
+        if not isinstance(c.ast, list) or not c.ast or c.ast[0] is QUOTE:
+            return c
+        if c.cand:  # branch-local bindings of c stay inside its branches
+            a = Acc()
+            a.add_code(c)
+            ast = a.settle(
+                c.ast, lambda r, placed: r.var in a.cand or bool(r.fv & placed)
+            )
+            c = a.code(ast)
+        # Identical code for the same locus shares one binding (common
+        # subexpression elimination): its name comes from its content, so
+        # the same request gets the same name, and bindings with the same
+        # name are merged as code is combined. Generated variables are
+        # unique, so equal ASTs mean the same binders, hence the same value:
+        # genlet already assumes the expression is pure when it moves it.
+        key = ("let", content_key(c.ast), locus.n if locus else None)
+        t = I.content_name(S("t"), key, "genlet " + clip(show(c), 60))
+        deps = set(c.fv) | {r.var for r in c.vb}
+        vb = VB("let", t, c.ast, frozenset(deps), locus)
+        acc = Acc()
+        acc.add_vb(c.vb)
+        acc.add_vb([vb])
+        return acc.code(vb.var)
+
+    @p("with-locus")
+    def _with_locus(f: Value) -> Code:
+        """(with-locus (fn (l) ...)) -> the code f returns, with the bindings
+        genlet made for locus l (and any that depend on them) placed on top."""
+        l = Locus(rec=False)
+        c = I.apply(f, [l])
+        if not isinstance(c, Code):
+            raise LangError("with-locus: body must return code, got " + show(c))
+        ast, here, rest = place(
+            c.vb, c.ast, lambda r, placed: r.locus is l or bool(r.fv & placed), c.cand
+        )
+        acc = Acc()
+        acc.fv |= c.fv
+        for r in here:
+            acc.fv |= r.fv
+        acc.fv -= {r.var for r in here}
+        acc.add_vb(rest, c.cand)
+        return acc.code(ast)
+
+    @p("mkgenlet")
+    def _mkgenlet(locus: Value) -> Callable[[Value, Value], Code]:
+        """(mkgenlet l) -> g. (g gen key) is code for the function that
+        (gen key) generates, bound in the letrec made by l's with-locus-rec.
+        The same key (compared structurally) gives the same function, so
+        recursive and mutually recursive calls tie the knot instead of
+        generating forever."""
+        if not isinstance(locus, Locus) or not locus.rec:
+            raise LangError("mkgenlet: the locus must come from with-locus-rec")
+
+        def g(gen: Value, key: Value) -> Code:
+            # The request travels up inside the code, like a genlet binding;
+            # its name comes from the key, so asking again for the same key
+            # gives the same function.
+            name = (
+                key.name
+                if isinstance(key, Sym)
+                else f"f{show(key)}"
+                if isinstance(key, int)
+                else "f"
+            )
+            var = I.content_name(
+                S(name),
+                ("rec", content_key(key), locus.n),
+                "genletrec for key " + show(key),
+            )
+            vb = VB("rec", var, None, frozenset(), locus, gen, key)
+            return Code(var, (), [vb])
+
+        return g
+
+    @p("with-locus-rec")
+    def _with_locus_rec(f: Value) -> Code:
+        """(with-locus-rec (fn (l) ...)) -> the code f returns, inside one
+        letrec binding every function requested through (mkgenlet l). The
+        generators run here, each once, until no new keys appear."""
+        l = Locus(rec=True)
+        c = I.apply(f, [l])
+        if not isinstance(c, Code):
+            raise LangError("with-locus-rec: body must return code, got " + show(c))
+        acc = Acc()
+        acc.add_code(c)
+        fns: dict[
+            GSym, tuple[int, Code]
+        ] = {}  # var -> (when first requested, the code its generator made)
+        while True:  # generating one function may request more
+            first: dict[GSym, tuple[int, VB]] = {}
+            for r in acc.vb:
+                if r.kind == "rec" and r.locus is l and r.var not in fns:
+                    first[r.var] = min(first.get(r.var, (r.n,))[0], r.n), r
+            if not first:
+                break
+            for n, r in sorted(first.values(), key=lambda x: x[0]):
+                rhs = I.apply(r.gen, [r.key])
+                if not isinstance(rhs, Code):
+                    raise LangError(
+                        "genletrec generator must return code, got " + show(rhs)
+                    )
+                fns[r.var] = n, rhs
+                acc.add_code(rhs)
+        made = {v: rhs for v, (_, rhs) in sorted(fns.items(), key=lambda x: x[1][0])}
+        names = set(made)
+        rest = [r for r in acc.vb if r.var not in names]
+        for r in rest:
+            if r.fv & names:
+                raise StageError(
+                    f"a genlet binding ({r.var.name}) depends on a function "
+                    f"made by genletrec and cannot float above its letrec; "
+                    f"put a with-locus inside the function"
+                )
+        out = Acc()
+        out.fv |= acc.fv
+        out.add_vb(rest, acc.cand)
+        if not made:
+            return out.code(c.ast)
+        return out.code([LETREC, [[v, rhs.ast] for v, rhs in made.items()], c.ast])
+
+    @p("scope-check")
+    def _scope_check(mode: Value) -> Sym:
+        """(scope-check 'eager | 'off) -> the previous mode"""
+        if not isinstance(mode, Sym) or mode.name not in ("eager", "off"):
+            raise LangError("scope-check: expected 'eager or 'off")
+        old, I.scope_mode = I.scope_mode, mode.name
+        return S(old)
+
+    @p("show")
+    def _show(v: Value) -> str:
+        if isinstance(v, Code):
+            I.check_scope(v, "show")
+        return show(v)
+
+    @p("print")
+    def _print(*xs: Value) -> None:
+        if I.quiet:
+            return
+        for x in xs:
+            if isinstance(x, Code):
+                I.check_scope(x, "print")
+        print(*[x if isinstance(x, str) else show(x) for x in xs], file=I.out)
+
+    @p("error")
+    def _error(*xs: Value) -> NoReturn:
+        raise LangError(" ".join(x if isinstance(x, str) else show(x) for x in xs))
+
+    @p("lift")
+    def _lift(v: Value) -> Code:
+        return Code(lift_value(v))
+
+    # ---- computed binders: a parameter list whose length (and name hints)
+    # are stage-0 data, and a call with a computed number of arguments.
+    def computed_binders(
+        names: list[Sym], src: str, f: Value
+    ) -> tuple[list[GSym], Acc, Ast]:
+        """Bind fresh variables named after names (hints only), pass their
+        code to f, and settle the bindings that need them around its body.
+        Returns the variables, an Acc for the result, and the body's AST."""
+        qs = [I.fresh(x, src) for x in names]
+        sc = I.in_scope.local
+        sc.extend(qs)
+        try:
+            c = I.apply(f, [from_list([Code(q, {q}) for q in qs])])
+            if not isinstance(c, Code):
+                raise LangError(
+                    src.split()[0] + ": body must return code, got " + show(c)
+                )
+            I.check_scope(c, src)
+        finally:
+            del sc[len(sc) - len(qs) :]
+        acc = Acc()
+        acc.add_code(c)
+        bound = set(qs)
+        ast = acc.settle(c.ast, lambda b, placed: bool(b.fv & (bound | placed)))
+        acc.fv -= bound
+        return qs, acc, ast
+
+    def hint(x: Value, who: str) -> Sym:
+        if isinstance(x, str):
+            return S(x)
+        if not isinstance(x, Sym):
+            raise LangError(who + ": expected a name, got " + show(x))
+        return x
+
+    # ---- syntax closures: what a splice receives (23)
+    def syntax(s: Value, who: str) -> Syntax:
+        if not isinstance(s, Syntax):
+            raise LangError(
+                f"{who}: expected a splice argument (syntax), got {show(s)}"
+            )
+        return s
+
+    @p("syntax?")
+    def _syntaxp(s: Value) -> bool:
+        return isinstance(s, Syntax)
+
+    @p("syntax->datum")
+    def _syntax_datum(s: Value) -> Value:
+        """(syntax->datum s) -> the source of splice argument s, as data"""
+        return datum(syntax(s, "syntax->datum").datum)
+
+    @p("syntax-parts")
+    def _syntax_parts(s: Value) -> Value:
+        """(syntax-parts s) -> the elements of list form s, as syntax closures
+        in the same scope"""
+        s = syntax(s, "syntax-parts")
+        if not isinstance(s.datum, list):
+            raise LangError("syntax-parts: not a list form: " + flat(s.datum))
+        return from_list([Syntax(x, s.env, s.n, s.module) for x in s.datum])
+
+    @p("code-of")
+    def _code_of(s: Value, binds: Value = None) -> Code:
+        """(code-of s [binds]) -> code for splice argument s, built in its own
+        scope; binds, a list of (name . `var), adds the binders the expansion
+        supplies"""
+        return I.code_of(syntax(s, "code-of"), to_list(binds))
+
+    @p("code-of-body")
+    def _code_of_body(ss: Value, binds: Value = None) -> Code:
+        """(code-of-body (list s ...) [binds]) -> code for a body of forms,
+        (do s ...) if there is more than one; all from the same scope"""
+        ss = [syntax(x, "code-of-body") for x in to_list(ss)]
+        if not ss:
+            raise LangError("code-of-body: no forms")
+        if len(ss) == 1:
+            return I.code_of(ss[0], to_list(binds))
+        s0 = ss[0]
+        if any(x.env is not s0.env or x.n != s0.n for x in ss):
+            raise LangError("code-of-body: the forms come from different scopes")
+        body = at(s0.datum, [DO, *[x.datum for x in ss]])
+        return I.code_of(Syntax(body, s0.env, s0.n, s0.module), to_list(binds))
+
+    @p("gen-cond")
+    def _gen_cond(clauses: Value) -> Code:
+        """(gen-cond (list (cons `test `body) ... [(cons 'else `body)])) ->
+        code for (cond (test body) ...): a cond with a computed number of
+        clauses"""
+        acc, parts = Acc(), []
+        for c in to_list(clauses):
+            if not isinstance(c, Pair) or not isinstance(c.cdr, Code):
+                raise LangError(
+                    "gen-cond: a clause must be (test . code), got " + show(c)
+                )
+            if c.car is ELSE:
+                test = ELSE
+            elif isinstance(c.car, Code):
+                acc.add_code(c.car)
+                test = c.car.ast
+            else:
+                raise LangError(
+                    "gen-cond: a test must be code or 'else, got " + show(c.car)
+                )
+            acc.add_code(c.cdr)
+            parts.append([test, c.cdr.ast])
+        return acc.code([COND, *parts])
+
+    # ---- records, vectors and maps (24). record, variant, match and derive-*
+    # are splices in prelude.eb; these are what they generate calls to.
+    @p("make-record")
+    def _make_record(tag: Value, *vals: Value) -> Record:
+        """(make-record 'tag v ...) -> a record"""
+        if not isinstance(tag, Sym):
+            raise LangError("make-record: the tag must be a symbol, got " + show(tag))
+        return Record(tag, vals)
+
+    @p("record?")
+    def _recordp(v: Value) -> bool:
+        return isinstance(v, Record)
+
+    @p("record-of?")
+    def _record_of(v: Value, tag: Value) -> bool:
+        """(record-of? v 'tag) -> is v a record of type tag?"""
+        return isinstance(v, Record) and v.tag is tag
+
+    @p("record-tag")
+    def _record_tag(r: Value) -> Sym:
+        if not isinstance(r, Record):
+            raise LangError("record-tag: not a record: " + show(r))
+        return r.tag
+
+    @p("record-get")
+    def _record_get(r: Value, tag: Value, i: Value) -> Value:
+        """(record-get r 'tag i) -> field i of r, which must be a tag"""
+        if not (isinstance(r, Record) and r.tag is tag):
+            raise LangError(f"expected a {tag.name}, got {show(r)}")
+        return r.vals[i]
+
+    @p("record-in?")
+    def _record_in(v: Value, tags: Value) -> bool:
+        """(record-in? v '(tag ...)) -> is v a record of one of these types?"""
+        return isinstance(v, Record) and any(v.tag is t for t in to_list(tags))
+
+    @p("symbol-append")
+    def _symbol_append(*xs: Value) -> Sym:
+        """(symbol-append 'a "-" 'b) -> a-b"""
+        return S("".join(x.name if isinstance(x, Sym) else x for x in xs))
+
+    @p("vector")
+    def _vector(*xs: Value) -> Vector:
+        return Vector(xs)
+
+    @p("vector?")
+    def _vectorp(v: Value) -> bool:
+        return isinstance(v, Vector)
+
+    def vec(v: Value, who: str) -> tuple[Value, ...]:
+        if not isinstance(v, Vector):
+            raise LangError(f"{who}: not a vector: {show(v)}")
+        return v.items
+
+    @p("vector-length")
+    def _vector_length(v: Value) -> int:
+        return len(vec(v, "vector-length"))
+
+    @p("vector-ref")
+    def _vector_ref(v: Value, i: Value) -> Value:
+        items = vec(v, "vector-ref")
+        if not (isinstance(i, int) and 0 <= i < len(items)):
+            raise LangError(
+                f"vector-ref: index {show(i)} out of range for length {len(items)}"
+            )
+        return items[i]
+
+    @p("vector-set")
+    def _vector_set(v: Value, i: Value, x: Value) -> Vector:
+        """(vector-set v i x) -> a new vector, with x at i"""
+        items = list(vec(v, "vector-set"))
+        if not (isinstance(i, int) and 0 <= i < len(items)):
+            raise LangError(
+                f"vector-set: index {show(i)} out of range for length {len(items)}"
+            )
+        items[i] = x
+        return Vector(items)
+
+    @p("vector->list")
+    def _vector_list(v: Value) -> Value:
+        return from_list(list(vec(v, "vector->list")))
+
+    @p("list->vector")
+    def _list_vector(xs: Value) -> Vector:
+        return Vector(to_list(xs))
+
+    def map_key(k: Value, who: str) -> MapKey:
+        if not (k is None or isinstance(k, (bool, int, float, str, Sym))):
+            raise LangError(
+                f"{who}: a key must be an atom (number, string, symbol), got {show(k)}"
+            )
+        return (type(k), k)
+
+    def pmap(m: Value, who: str) -> PMap:
+        if not isinstance(m, PMap):
+            raise LangError(f"{who}: not a map: {show(m)}")
+        return m
+
+    g[S("empty-map")] = PMap(HNode(0, ()), 0)
+
+    @p("map?")
+    def _mapp(v: Value) -> bool:
+        return isinstance(v, PMap)
+
+    @p("map-set")
+    def _map_set(m: Value, k: Value, v: Value) -> PMap:
+        """(map-set m k v) -> a new map, with k bound to v"""
+        return pmap(m, "map-set").set(map_key(k, "map-set"), v)
+
+    @p("map-get")
+    def _map_get(m: Value, k: Value, default: Value = None) -> Value:
+        """(map-get m k [default]) -> k's value, or default (nil)"""
+        return pmap(m, "map-get").get(map_key(k, "map-get"), default)
+
+    @p("map-has?")
+    def _map_has(m: Value, k: Value) -> bool:
+        return pmap(m, "map-has?").has(map_key(k, "map-has?"))
+
+    @p("map-remove")
+    def _map_remove(m: Value, k: Value) -> PMap:
+        return pmap(m, "map-remove").remove(map_key(k, "map-remove"))
+
+    @p("map-size")
+    def _map_size(m: Value) -> int:
+        return pmap(m, "map-size").size
+
+    @p("map-keys")
+    def _map_keys(m: Value) -> Value:
+        """(map-keys m) -> the keys, in content-hash order"""
+        pmap(m, "map-keys")
+        return from_list([k for k, _ in map_items(m)])
+
+    # ---- generating definitions and n-ary forms (24)
+    def gen_seq(head: Sym, codes: list[Value], who: str) -> Code:
+        acc = Acc()
+        for c in codes:
+            if not isinstance(c, Code):
+                raise LangError(f"{who} expects code, got {show(c)}")
+            acc.add_code(c)
+        return acc.code([head, *[c.ast for c in codes]])
+
+    @p("gen-do")
+    def _gen_do(codes: Value) -> Value:
+        """(gen-do (list `a `b ...)) -> code for (do a b ...)"""
+        cs = to_list(codes)
+        if not cs:
+            raise LangError("gen-do: no code")
+        return cs[0] if len(cs) == 1 else gen_seq(DO, cs, "gen-do")
+
+    @p("gen-and")
+    def _gen_and(codes: Value) -> Value:
+        """(gen-and (list `a ...)) -> code for (and a ...)"""
+        cs = to_list(codes)
+        return cs[0] if len(cs) == 1 else gen_seq(AND, cs, "gen-and")
+
+    @p("gen-or")
+    def _gen_or(codes: Value) -> Value:
+        """(gen-or (list `a ...)) -> code for (or a ...)"""
+        cs = to_list(codes)
+        return cs[0] if len(cs) == 1 else gen_seq(OR, cs, "gen-or")
+
+    def gen_definition(head: Sym, name: Value, c: Value, who: str) -> Code:
+        if not isinstance(name, Sym) or isinstance(name, GSym) or name in CORE_KEYWORDS:
+            raise LangError(f"{who}: the name must be a symbol, got {show(name)}")
+        if not isinstance(c, Code):
+            raise LangError(f"{who} expects code, got {show(c)}")
+        acc = Acc()
+        acc.add_code(c)
+        return acc.code([head, name, c.ast])
+
+    @p("gen-def")
+    def _gen_def(name: Value, c: Value) -> Code:
+        """(gen-def 'name `e) -> code for (def name e): a definition, which a
+        top-level splice call or ~ may return"""
+        return gen_definition(DEF, name, c, "gen-def")
+
+    @p("gen-def~")
+    def _gen_def_splice(name: Value, c: Value) -> Code:
+        """(gen-def~ 'name `e) -> code for (def~ name e): a stage -1 value"""
+        return gen_definition(DEF_SPLICE, name, c, "gen-def~")
+
+    @p("gen-global")
+    def _gen_global(name: Value) -> Code:
+        """(gen-global 'name) -> code for a name computed from data (derive-eq
+        calls point-eq? for a point field): only a stage-0 definition of the
+        module that called the splice, never an import, a primitive or an
+        effect (26)"""
+        if not isinstance(name, Sym) or isinstance(name, GSym) or name in CORE_KEYWORDS:
+            raise LangError("gen-global: expected a name, got " + show(name))
+        own = I.ctx.own.get(name) if I.ctx is not None else None
+        if own is not None and own[0] == 0:
+            return Code(own[1])
+        return Code(GlobalRef(name))  # maybe defined by the same splice: see top_forms
+
+    @p("declared")
+    def _declared(name: Value) -> Value:
+        """(declared 'name) -> name's stage -1 value: the descriptor that
+        record or variant bound it to"""
+        q = I.ctx.scope[-1].get(name) if I.ctx is not None else None
+        if (
+            q not in I.glob
+        ):  # only stage -1 definitions: no lookup of a binding by name (26)
+            raise LangError(f"{show(name)} is not declared")
+        return I.glob[q]
+
+    @p("module-instances")
+    def _module_instances() -> Value:
+        """(module-instances) -> ((file phase) ...): the modules imported so
+        far, one instance per phase each is used at"""
+        return from_list(
+            [from_list([os.path.basename(p), ph]) for p, ph in sorted(I.instances)]
+        )
+
+    @p("gen-fn")
+    def _gen_fn(spec: Value, f: Value) -> Code:
+        """(gen-fn n f) or (gen-fn '(a b ...) f) -> code for (fn (q1 ... qn) body)
+        where body = (f (list `q1 ... `qn)). The qi are fresh, as for any
+        binder: names given as data are only hints for the printed code."""
+        if isinstance(spec, int) and not isinstance(spec, bool):
+            names = [S("x")] * spec
+        else:
+            names = [hint(x, "gen-fn") for x in to_list(spec)]
+        qs, acc, ast = computed_binders(names, "gen-fn " + clip(show(spec), 40), f)
+        return acc.code([FN, qs, ast])
+
+    @p("gen-let")
+    def _gen_let(name: Value, rhs: Value, f: Value) -> Code:
+        """(gen-let 'name `rhs f) -> code for (let q rhs body), body = (f `q).
+        `(let x ...) fixes the binder's name when the bracket is written;
+        here the name is data, and like gen-fn's only a hint: q is fresh."""
+        if not isinstance(rhs, Code):
+            raise LangError(
+                "gen-let expects code for the bound expression, got " + show(rhs)
+            )
+        x = hint(name, "gen-let")
+        (q,), acc, ast = computed_binders(
+            [x], "gen-let " + x.name, lambda xs: I.apply(f, [car(xs)])
+        )
+        acc.add_code(rhs)
+        return acc.code([LET, q, rhs.ast, ast])
+
+    @p("gen-app")
+    def _gen_app(f: Value, args: Value) -> Code:
+        """(gen-app `f (list `a `b ...)) -> code for (f a b ...)"""
+        cs = [f] + to_list(args)
+        acc = Acc()
+        for c in cs:
+            if not isinstance(c, Code):
+                raise LangError("gen-app expects code, got " + show(c))
+            acc.add_code(c)
+        return acc.code([c.ast for c in cs])
+
+    # ---- the one thing code may reveal: that it is a constant, and which.
+    # A constant mentions no variables, so hygiene and scoping are untouched.
+    # What is lost: `3 and `(+ 1 2) can now be told apart.
+    def const_of(c: Code) -> tuple[bool, Value]:
+        a = c.ast
+        if a is None or isinstance(a, (bool, int, float, str)):
+            return True, a
+        if isinstance(a, list) and len(a) == 2 and a[0] is QUOTE:
+            return True, datum(a[1])
+        if isinstance(a, Const):
+            return True, a.v
+        return False, None
+
+    @p("index-proof")
+    def _index_proof(i: Value, a: Value) -> Proof:
+        """(index-proof i a) -> a proof that code i is an index in bounds for
+        code a. Privileged: only the standard library, whose loop guarantees
+        it, may make one (28)."""
+        if not (isinstance(i, Code) and isinstance(a, Code)):
+            raise LangError("index-proof expects code for an index and a vector")
+        return Proof(i, a)
+
+    @p("proof?")
+    def _proofp(x: Value) -> bool:
+        return isinstance(x, Proof)
+
+    @p("proof-index")
+    def _proof_index(p: Value) -> Code:
+        """(proof-index p) -> the code for the index p is about"""
+        if not isinstance(p, Proof):
+            raise LangError("proof-index expects a proof, got " + show(p))
+        return p.i
+
+    @p("proof-for?")
+    def _proof_for(p: Value, a: Value) -> bool:
+        """(proof-for? p a) -> is p a proof about vector code a, the same
+        variable? (a proof about one vector says nothing about another)"""
+        return (
+            isinstance(p, Proof)
+            and isinstance(a, Code)
+            and isinstance(a.ast, GSym)
+            and p.a.ast is a.ast
+        )
+
+    @p("unchecked-ref")
+    def _unchecked_ref(v: Value, i: Value) -> Value:
+        """(unchecked-ref v i): vector-ref that C emits without a bounds
+        check. Privileged (28). Here, at stage 0, it is still checked."""
+        return g[S("vector-ref")](v, i)
+
+    @p("code-const?")
+    def _code_constp(c: Value) -> bool:
+        """(code-const? c) -> is c a literal or lifted constant?"""
+        if not isinstance(c, Code):
+            raise LangError("code-const? expects code, got " + show(c))
+        return const_of(c)[0]
+
+    @p("code-value")
+    def _code_value(c: Value) -> Value:
+        """(code-value c) -> the value of constant code c"""
+        if not isinstance(c, Code):
+            raise LangError("code-value expects code, got " + show(c))
+        ok, v = const_of(c)
+        if not ok:
+            raise LangError("code-value: not a constant: " + clip(show(c), 60))
+        return v
+
+    @p(
+        "code?"
+    )  # the ONLY question you may ask about code: is this a code value at all?
+    def _codep(v: Value) -> bool:
+        return isinstance(v, Code)
+
+    @p("try")
+    def _try(thunk: Value) -> Pair:
+        """(try thunk) -> (#t . result) or (#f . error-message)"""
+        try:
+            return Pair(True, I.apply(thunk, []))
+        except (LangError, StageError) as ex:
+            return Pair(False, f"{type(ex).__name__}: {ex}")
+        except Exception as ex:  # noqa: BLE001  (from compiled code or a primitive)
+            return Pair(False, f"LangError: {host_error(ex)}")
+
+    @p("check")
+    def _check(src: Value) -> Value:
+        """(check "source") -> list of level-check errors (nil if it passes)"""
+        gtypes = dict(getattr(I, "gtypes", {})) or {name: UNK for name in g}
+        ctx = I.ctx or I.program or I.program_ctx(os.path.join(I.file_dir, "check"))
+        ctx = ctx.child()  # sees the module's names and splices, defines nothing in it
+        return from_list(
+            Checker(gtypes).check_forms(
+                I.expand_forms(parse(tokenize(src), "check"), ctx)
+            )
+        )
+
+    @p("compiling?")
+    def _compilingp() -> bool:
+        """(compiling?) -> was msp started with --compile?"""
+        return I.compile_mode
+
+    @p("time-per-call")
+    def _time_per_call(thunk: Value) -> str:
+        """(time-per-call thunk) -> wall-clock time of one call, as a string.
+        Calls thunk in batches until a batch takes 0.1s; best of 3. How many
+        calls that is depends on the clock, so afterwards the counters for
+        generated names and serials stand where one call left them: what
+        follows doesn't depend on the clock (32)."""
+        n = 1
+        I.apply(thunk, [])
+        after = I.gensym_n, SERIAL.n
+        while True:
+            t0 = time.perf_counter()
+            for _ in range(n):
+                I.apply(thunk, [])
+            dt = time.perf_counter() - t0
+            if dt >= 0.1:
+                break
+            n *= 2 if dt > 0.01 else 10
+        best = dt
+        for _ in range(2):
+            t0 = time.perf_counter()
+            for _ in range(n):
+                I.apply(thunk, [])
+            best = min(best, time.perf_counter() - t0)
+        I.gensym_n, SERIAL.n = after
+        us = best / n * 1e6
+        return f"{us:.3g} µs" if us < 1000 else f"{us / 1000:.3g} ms"
+
+    # ---- offshoring: generated code as C (see CGen)
+    @p("offshore")
+    def _offshore(name: Value, c: Value) -> str:
+        """(offshore 'name code) -> C source for code, a (fn (x ...) body),
+        as a C function called name. Types are inferred. The source needs
+        c-prelude before it (c-load and c-time add it)."""
+        if not isinstance(c, Code):
+            raise LangError("offshore expects code, got " + show(c))
+        I.check_scope(c, "offshore")
+        if c.fv:
+            raise OffshoreError(
+                "offshore needs closed code; free: " + ", ".join(v.name for v in c.fv)
+            )
+        ast = closed_ast(c)
+        check_core(ast, kernel=True)
+        gen = CGen(I, name)
+        src, args, res = gen.function(canonical(ast)[0])
+        I.c_sigs[gen.name] = (args, res)
+        return src
+
+    def with_globals(ast: Ast, kname: Sym) -> Ast:
+        """ast, a (fn ...), with the module-level functions it reaches
+        bound around its body: a kernel's C carries its own copies, as static
+        functions named after the kernel (27)."""
+        found: dict[Sym, Ast] = {}
+
+        def walk(a: Ast) -> None:
+            if (
+                isinstance(a, Sym)
+                and a in I.fn_asts
+                and I.glob.get(a) is not I.orig.get(a)
+            ):
+                if a not in found:
+                    found[a] = None
+                    found[a] = I.fn_asts[a]
+                    walk(found[a])
+            elif isinstance(a, list) and a and a[0] is not QUOTE:
+                for x in a:
+                    walk(x)
+
+        walk(ast)
+        if not found:
+            return ast
+        names = {g: hidden(f"{c_name(kname)}__{c_name(g)}") for g in found}
+
+        def sub(a: Ast) -> Ast:
+            if isinstance(a, Sym):
+                return names.get(a, a)
+            if isinstance(a, list) and a and a[0] is not QUOTE:
+                return at(a, [sub(x) for x in a])
+            return a
+
+        return [
+            FN,
+            ast[1],
+            [LETREC, [[names[g], sub(f)] for g, f in found.items()], sub(ast[2])],
+        ]
+
+    @p("kernel")
+    def _kernel(name: Value, sig: Value, result: Value, c: Value) -> Record:
+        """(kernel 'name '(type ...) 'type code) -> a c-kernel record: (fn (x
+        ...) body) as an exported C function with these parameter and result
+        types (i64 bool str (slice t) (struct name fields), and (inout t) for
+        a parameter), its C source and header, and a memory report (27).
+        Everything inside is inferred."""
+        if not isinstance(c, Code):
+            raise LangError("kernel expects code, got " + show(c))
+        I.check_scope(c, "kernel")
+        if c.fv:
+            raise OffshoreError(
+                "kernel needs closed code; free: " + ", ".join(v.name for v in c.fv)
+            )
+        ast = closed_ast(c)
+        check_core(ast, kernel=True)
+        gen = CGen(I, name, lines=True)
+        src, _, _ = gen.function(canonical(with_globals(ast, name))[0], sig, result)
+        header = (
+            "\n\n".join([*(d for d in gen.decls.values() if d), gen.proto + ";"]) + "\n"
+        )
+        r = gen.rep
+        report = from_list(
+            [
+                Pair(S("heap"), 0),
+                Pair(
+                    S("loops"),
+                    from_list(
+                        [from_list([S(lbl), *map(S, ts)]) for lbl, ts in r["loops"]]
+                    ),
+                ),
+                Pair(S("while-loops"), r["while loops"]),
+                Pair(
+                    S("static-functions"),
+                    from_list([S(f) for f in r["static functions"]]),
+                ),
+                Pair(S("structs-built"), r["structs built"]),
+                Pair(S("bounds-checks"), r["bounds checks"]),
+                Pair(S("unchecked"), r["unchecked"]),
+                Pair(S("string-constants"), r["string constants"]),
+            ]
+        )
+        return Record(S("c-kernel"), (S(gen.name), src, header, sig, result, report))
+
+    class MspStr(ctypes.Structure):
+        _fields_ = [("p", ctypes.c_char_p), ("n", ctypes.c_long)]
+
+    ctypes_of = {
+        "long": ctypes.c_long,
+        "bool": ctypes.c_bool,
+        "char": ctypes.c_char,
+        "str": MspStr,
+        "int": ctypes.c_int,
+        "cstr": ctypes.c_char_p,
+    }  # the last two for hand-written C
+    g[S("c-prelude")] = C_PRELUDE
+
+    def c_build(src: str, shared: bool) -> str:
+        """Compile C source with cc -O2; cached by content. -> output path"""
+        if I.c_dir is None:
+            I.c_dir = tempfile.mkdtemp(prefix="msp-c-")
+            atexit.register(shutil.rmtree, I.c_dir, True)
+        src = C_PRELUDE + src
+        key = hashlib.sha1((src + str(shared)).encode()).hexdigest()[:16]
+        out = os.path.join(I.c_dir, key + (".so" if shared else ""))
+        if not os.path.exists(out):
+            path = os.path.join(I.c_dir, key + ".c")
+            with open(path, "w") as f:
+                f.write(src)
+            flags = ["-shared", "-fPIC"] if shared else []
+            r = subprocess.run(
+                [
+                    "cc",
+                    "-O2",
+                    "-std=c11",
+                    "-D_POSIX_C_SOURCE=199309L",
+                    "-Wall",
+                    *flags,
+                    "-o",
+                    out,
+                    path,
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if r.returncode != 0:
+                raise LangError("C compiler failed:\n" + r.stderr.strip())
+        return out
+
+    class KStr(ctypes.Structure):  # msp_str, read back by its length
+        _fields_ = [("p", ctypes.c_void_p), ("n", ctypes.c_long)]
+
+    ktypes: dict[str, Any] = {}
+
+    def kctype(t: Value) -> Any:
+        """The ctypes type for a kernel type given as data (27)."""
+        if t is S("i64"):
+            return ctypes.c_long
+        if t is S("bool"):
+            return ctypes.c_bool
+        if t is S("str"):
+            return KStr
+        if t is S("i32"):
+            return ctypes.c_int
+        if t is S("cstr"):
+            return ctypes.c_char_p
+        key = flat(t)
+        if key not in ktypes:
+            if t.car is S("slice"):
+                ktypes[key] = type(
+                    "Slice",
+                    (ctypes.Structure,),
+                    {
+                        "_fields_": [
+                            ("p", ctypes.POINTER(kctype(t.cdr.car))),
+                            ("n", ctypes.c_long),
+                        ]
+                    },
+                )
+            elif t.car is S("struct"):
+                fs = [
+                    (c_name(f.car), kctype(f.cdr.car)) for f in to_list(t.cdr.cdr.car)
+                ]
+                ktypes[key] = type(
+                    c_name(t.cdr.car), (ctypes.Structure,), {"_fields_": fs}
+                )
+            else:
+                raise LangError(f"c-load: not a kernel type: {show(t)}")
+        return ktypes[key]
+
+    def to_c(x: Value, t: Value, keep: list[Any]) -> Any:
+        if t is S("cstr"):
+            b = x.encode()
+            keep.append(b)
+            return b
+        if t is S("str"):
+            b = ctypes.create_string_buffer(
+                x.encode() if isinstance(x, str) else bytes(x)
+            )
+            keep.append(b)
+            return KStr(ctypes.cast(b, ctypes.c_void_p), len(b) - 1)
+        if isinstance(t, Pair) and t.car is S("slice"):
+            et = t.cdr.car
+            items = vec(x, "a slice argument")
+            arr = (kctype(et) * len(items))(*[to_c(v, et, keep) for v in items])
+            keep.append(arr)
+            return kctype(t)(ctypes.cast(arr, ctypes.POINTER(kctype(et))), len(items))
+        if isinstance(t, Pair) and t.car is S("struct"):
+            if not (isinstance(x, Record) and x.tag is t.cdr.car):
+                raise LangError(f"expected a {t.cdr.car.name} record, got {show(x)}")
+            fs = to_list(t.cdr.cdr.car)
+            return kctype(t)(*[to_c(v, f.cdr.car, keep) for v, f in zip(x.vals, fs)])
+        return x
+
+    def from_c(v: Any, t: Value) -> Value:
+        if t is S("cstr"):
+            return v.decode() if v is not None else None
+        if t is S("str"):
+            return ctypes.string_at(v.p, v.n).decode()
+        if isinstance(t, Pair) and t.car is S("slice"):
+            return Vector(from_c(v.p[i], t.cdr.car) for i in range(v.n))
+        if isinstance(t, Pair) and t.car is S("struct"):
+            fs = to_list(t.cdr.cdr.car)
+            return Record(
+                t.cdr.car,
+                tuple(from_c(getattr(v, c_name(f.car)), f.cdr.car) for f in fs),
+            )
+        return bool(v) if t is S("bool") else v
+
+    def structs_in(t: Value, out: dict[Sym, Value]) -> dict[Sym, Value]:
+        if isinstance(t, Pair) and t.car is S("struct"):
+            out[t.cdr.car] = t
+            for f in to_list(t.cdr.cdr.car):
+                structs_in(f.cdr.car, out)
+        elif isinstance(t, Pair):
+            structs_in(t.cdr.car, out)
+        return out
+
+    def load_kernel(k: Record) -> Prim:
+        """(c-load kernel) -> a function calling it in C. A struct goes in
+        as a record and comes back as one; an inout argument's new value is
+        returned after the result: (result new ...)."""
+        name, src, _, sig, res, _ = k.vals
+        sig = to_list(sig)
+        structs: dict[Sym, Value] = {}
+        for t in sig:
+            structs_in(t, structs)
+        path = c_build(src, True)
+        if path not in I.c_libs:
+            I.c_libs[path] = ctypes.CDLL(path)
+        f = getattr(I.c_libs[path], name.name)
+        inout = [isinstance(t, Pair) and t.car is S("inout") for t in sig]
+        base = [t.cdr.car if io else t for t, io in zip(sig, inout)]
+        f.argtypes = [
+            ctypes.POINTER(kctype(t)) if io else kctype(t) for t, io in zip(base, inout)
+        ]
+        f.restype = kctype(res)
+
+        def call(*xs: Value) -> Value:
+            if len(xs) != len(sig):
+                raise LangError(f"arity: {name.name} wants {len(sig)} got {len(xs)}")
+            keep: list[Any] = []
+            cs: list[Any] = []
+            cells: list[tuple[Any, Value]] = []
+            for x, t, io in zip(xs, base, inout):
+                c = to_c(x, t, keep)
+                if io:
+                    cells.append((c, t))
+                    c = ctypes.pointer(c)
+                cs.append(c)
+            r = from_c(f(*cs), res)
+            return from_list([r, *(from_c(c, t) for c, t in cells)]) if cells else r
+
+        return call
+
+    @p("c-load")
+    def _c_load(src: Value, name: Value = None, *sig: Value) -> Prim:
+        """(c-load src 'name) -> a function calling the C function name in
+        src, compiled with cc -O2. Its types come from offshore, or are given:
+        (c-load src 'name '(long str) 'bool). (c-load kernel) loads a kernel."""
+        if isinstance(src, Record) and src.tag is S("c-kernel"):
+            return load_kernel(src)
+        cname = c_name(name)
+        if sig:
+            args, res = [t.name for t in to_list(sig[0])], sig[1].name
+        elif cname in I.c_sigs:
+            args, res = I.c_sigs[cname]
+        else:
+            raise LangError(f"c-load: no types known for {cname}; give them")
+        path = c_build(src, True)
+        if path not in I.c_libs:
+            I.c_libs[path] = ctypes.CDLL(path)
+        f = getattr(I.c_libs[path], cname)
+        f.argtypes = [ctypes_of[t] for t in args]
+        f.restype = ctypes_of[res]
+
+        def call(*xs: Value) -> Value:
+            if len(xs) != len(args):
+                raise LangError(f"arity: {cname} wants {len(args)} got {len(xs)}")
+            cs = []
+            for x, t in zip(xs, args):
+                if t == "str":
+                    b = x.encode()
+                    cs.append(MspStr(b, len(b)))
+                elif t in ("char", "cstr"):
+                    cs.append(x.encode())
+                else:
+                    cs.append(x)
+            r = f(*cs)
+            return r.decode() if res == "char" else r
+
+        return call
+
+    @p("c-time")
+    def _c_time(src: Value, setup: Value, call: Value) -> Pair:
+        """(c-time src setup call) -> (result . time per call). Builds a
+        program from src, the declarations in setup (make inputs volatile, so
+        the C compiler can't specialise on them) and a main that runs the C
+        expression call in a loop until it takes 0.1s; best of 3."""
+        prog = (
+            src
+            + "\n#include <stdio.h>\n#include <time.h>\n"
+            + setup
+            + C_TIMER.replace("CALL", call)
+        )
+        r = subprocess.run(
+            [c_build(prog, False)], capture_output=True, text=True, check=True
+        )
+        result, secs = r.stdout.split()
+        ns = float(secs) * 1e9
+        t = (
+            f"{ns:.3g} ns"
+            if ns < 1000
+            else f"{ns / 1000:.3g} µs"
+            if ns < 1e6
+            else f"{ns / 1e6:.3g} ms"
+        )
+        return Pair(int(result), t)
+
+    @p("read-file")
+    def _read_file(path: Value) -> str:
+        """(read-file path) -> the file's text; relative to the file being run"""
+        with open(os.path.join(I.file_dir, path)) as f:
+            return f.read()
+
+    @p("steps")
+    def _steps(thunk: Value) -> Pair:
+        """(steps thunk) -> (result . number-of-evaluator-steps)"""
+        before = I.steps
+        r = I.apply(thunk, [])
+        return Pair(r, I.steps - before)
+
+    @p("allocs")
+    def _allocs(thunk: Value) -> Value:
+        """(allocs thunk) -> (result pairs closures code-values): what one call
+        allocates. Pairs and closures are the object program's heap; msp's own
+        environments are Python dicts and don't count. Closures made by code
+        compiled with --compile are Python functions and don't count either."""
+        made: dict[type[Pair | Closure | Code], int] = {Pair: 0, Closure: 0, Code: 0}
+        inits: dict[type[Pair | Closure | Code], Callable[..., None]] = {
+            cls: cls.__init__ for cls in made
+        }
+
+        def counting(cls: type[Pair | Closure | Code]) -> Callable[..., None]:
+            orig = inits[cls]
+
+            def init(self: object, *a: Any, **k: Any) -> None:
+                made[cls] += 1
+                orig(self, *a, **k)
+
+            return init
+
+        for cls in made:
+            cls.__init__ = counting(cls)  # type: ignore[method-assign]
+        try:
+            r = I.apply(thunk, [])
+        finally:
+            for cls, init in inits.items():
+                cls.__init__ = init  # type: ignore[method-assign]
+        return from_list([r, made[Pair], made[Closure], made[Code]])
+
+    @p("live-peak")
+    def _live_peak(thunk: Value) -> Value:
+        """(live-peak thunk) -> (result allocated peak): the most pairs,
+        closures and code values alive at once during one call, freed as
+        soon as nothing refers to them: what an ideal collector would hold.
+        Python's cycle collector is off meanwhile, so this is an upper bound."""
+        st = {"live": 0, "peak": 0, "made": 0}
+        saved = {cls: cls.__init__ for cls in TRACKED}
+
+        def counting(orig: Callable[..., None]) -> Callable[..., None]:
+            def init(self: object, *a: Any, **k: Any) -> None:
+                st["made"] += 1
+                st["live"] += 1
+                st["peak"] = max(st["peak"], st["live"])
+                orig(self, *a, **k)
+
+            return init
+
+        def dead(self: object) -> None:
+            st["live"] -= 1
+
+        gc.collect()
+        gc.disable()
+        for cls, init in saved.items():
+            cls.__init__ = counting(init)  # type: ignore[method-assign]
+            cls.__del__ = dead  # type: ignore[union-attr]
+        try:
+            r = I.apply(thunk, [])
+        finally:
+            for cls, init in saved.items():
+                cls.__init__ = init  # type: ignore[method-assign]
+                del cls.__del__  # type: ignore[union-attr]
+            gc.enable()
+        return from_list([r, st["made"], st["peak"]])
+
+    @p("heap-objects")
+    def _heap_objects(v: Value) -> int:
+        """(heap-objects v) -> how many objects of the stage-0 heap v reaches
+        (pairs, closures, code values, maps and their nodes, as 21's tools
+        count them): what copying v out of an arena would copy (34)."""
+        return len(region_reach(v, None))
+
+    @p("regions")
+    def _regions(thunk: Value, threshold: Value, doubling: Value) -> Value:
+        """(regions thunk threshold doubling) -> (result allocated peak
+        copied collections escapes): simulate collecting at returns. Each
+        closure call opens a region of the pairs, closures and code values it
+        allocates. On return, if the region holds more than `threshold`
+        objects (and, with `doubling`, at least twice what its callees
+        already copied into it), only what the result reaches inside the
+        region is kept and passed to the caller: a Cheney copy that stops at
+        older objects. Sound only because stage 0 never writes to an older
+        object; `escapes` counts dropped objects the result or the globals
+        still reach afterwards, which would refute that. threshold #f never
+        collects. Interpreted closures only: under --compile, compiled code
+        doesn't call through the interpreter."""
+        stack: list[list[object]] = [[]]
+        surv = [0]
+        st = {"made": 0, "total": 0, "peak": 0, "copied": 0, "colls": 0}
+        dropped: list[object] = []
+        saved = {cls: cls.__init__ for cls in TRACKED}
+
+        def counting(orig: Callable[..., None]) -> Callable[..., None]:
+            def init(self: object, *a: Any, **k: Any) -> None:
+                orig(self, *a, **k)
+                st["made"] += 1
+                st["total"] += 1
+                st["peak"] = max(st["peak"], st["total"])
+                stack[-1].append(self)
+
+            return init
+
+        apply = I.apply
+
+        def region_apply(f: Value, args: list[Value]) -> Value:
+            if not isinstance(f, Closure):
+                return apply(f, args)
+            stack.append([])
+            surv.append(0)
+            r = None
+            try:
+                r = apply(f, args)
+            finally:
+                reg, sv = stack.pop(), surv.pop()
+                if (
+                    threshold is not False
+                    and len(reg) > threshold
+                    and (doubling is False or len(reg) >= 2 * sv)
+                ):
+                    keep = region_reach(r, {id(o) for o in reg})
+                    kept = {id(o) for o in keep}
+                    dropped.extend(o for o in reg if id(o) not in kept)
+                    st["colls"] += 1
+                    st["copied"] += len(keep)
+                    st["total"] -= len(reg) - len(keep)
+                    stack[-1].extend(keep)
+                    surv[-1] += len(keep)
+                else:
+                    stack[-1].extend(reg)
+                    surv[-1] += sv
+            return r
+
+        for cls, init in saved.items():
+            cls.__init__ = counting(init)  # type: ignore[method-assign]
+        I.apply = region_apply  # type: ignore[method-assign]  # an instance attribute, over the method
+        try:
+            r = region_apply(thunk, [])
+        finally:
+            del I.apply
+            for cls, init in saved.items():
+                cls.__init__ = init  # type: ignore[method-assign]
+        gone = {id(o) for o in dropped}  # `dropped` keeps the ids unique
+        escapes = sum(id(o) in gone for o in region_reach([r, I.glob], None))
+        return from_list(
+            [r, st["made"], st["peak"], st["copied"], st["colls"], escapes]
+        )
+
+    @p("trace-regions")
+    def _trace_regions(thunk: Value, threshold: Value, tail: Value) -> Value:
+        """(trace-regions thunk threshold tail) -> (result allocated peak
+        copied return-collections tail-collections use-after-free). Records
+        one call's closure calls, allocations and returns, then replays the
+        trace collecting at returns (with the doubling rule) and, with
+        `tail`, at tail calls too: the region of a call that ends in a tail
+        call keeps only what the callee and its arguments reach, and the
+        callee goes on in it. tail 'tenure also tenures what survives a
+        collection at a tail call (34; see replay_trace). Replaying afterwards is exact because stage 0
+        is immutable: an object's references are fixed when it is made.
+        use-after-free counts objects made after an object they refer to was
+        dropped. Interpreted closures only, as for regions."""
+        events, tails, r = record_trace(I, thunk)
+        st = replay_trace(
+            events, tails, threshold, tail is not False, tail is S("tenure")
+        )
+        return from_list(
+            [
+                r,
+                st["made"],
+                st["peak"],
+                st["copied"],
+                st["colls"],
+                st["tcolls"],
+                st["uaf"],
+            ]
+        )
+
+    @p("dump-trace")
+    def _dump_trace(thunk: Value) -> Value:
+        """(dump-trace thunk) -> (path result allocated calls tail-calls):
+        record one call as trace-regions does and write the trace to a
+        temporary file, for a runtime written in C to replay. Objects are
+        numbered in allocation order. One line per event:
+          a ID FIELDS K C1..CK   an object with FIELDS words, the first K
+                                 pointing to objects C1..CK
+          e TAIL K R1..RK        a closure call; R: the closure and its args
+          r ID                   a return; ID -1 when the result is no object
+        Objects made before the call are static (never collected) and appear
+        as non-pointer words, like integers. So do references from an object
+        to a later one: the closures of a letrec, which a native runtime
+        allocates together."""
+        events, tails, r = record_trace(I, thunk)
+        num: dict[int, int] = {}
+        lines: list[str] = []
+        allocs, calls = 0, 0
+        for e in events:
+            if e[0] == "alloc":
+                o = e[1]
+                kids = [num[id(c)] for c in tracked_children(o) if id(c) in num]
+                extra = max(0, 2 - len(kids)) if isinstance(o, Pair) else 1
+                num[id(o)] = allocs
+                lines.append(
+                    f"a {allocs} {len(kids) + extra} {len(kids)} "
+                    + " ".join(map(str, kids))
+                )
+                allocs += 1
+            elif e[0] == "enter":
+                roots = [num[id(x)] for x in e[2] if id(x) in num]
+                lines.append(
+                    f"e {int(e[1] in tails)} {len(roots)} " + " ".join(map(str, roots))
+                )
+                calls += 1
+            else:
+                lines.append(f"r {num.get(id(e[2]), -1)}")
+        if I.c_dir is None:
+            I.c_dir = tempfile.mkdtemp(prefix="msp-c-")
+            atexit.register(shutil.rmtree, I.c_dir, True)
+        fd, path = tempfile.mkstemp(suffix=".trace", dir=I.c_dir)
+        with os.fdopen(fd, "w") as f:
+            f.write(f"trace {allocs} {len(lines)}\n" + "\n".join(lines) + "\n")
+        return from_list([path, r, allocs, calls, len(tails)])
+
+    @p("c-run")
+    def _c_run(path: Value, *args: Value) -> str:
+        """(c-run "file.c" arg ...) -> what the C program prints: compile a C
+        file (relative to the file being run) with cc -O2 and run it."""
+        with open(os.path.join(I.file_dir, path)) as f:
+            exe = c_build(f.read(), False)
+        r = subprocess.run(
+            [exe, *[a if isinstance(a, str) else show(a) for a in args]],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if r.returncode != 0:
+            raise LangError(f"{path} failed:\n{r.stderr.strip()}")
+        return r.stdout.rstrip("\n")
+
+    # ---- C files and C programs (29). A header's structs depend on the C
+    # dialect (glibc hides tm_gmtoff under -std=c11), so c-import reads
+    # headers with the same flags c-exe builds with.
+    c_std = "-std=gnu11"
+
+    def c_field(qt: str) -> Value:
+        """A C field type, as clang spells it, as data."""
+        qt = re.sub(r"\s+", " ", qt.strip())
+        m = re.fullmatch(r"(.*?) ?\[(\d+)\]", qt)
+        if m:
+            elt = (
+                S("char")
+                if m.group(1) in ("char", "const char")
+                else c_field(m.group(1))
+            )
+            return from_list([S("array"), elt, int(m.group(2))])
+        if qt in (
+            "int",
+            "signed int",
+            "short",
+            "unsigned short",
+            "signed char",
+            "unsigned char",
+            "char",
+        ):
+            return S("i32")
+        if qt in (
+            "long",
+            "long int",
+            "long long",
+            "signed long",
+            "ssize_t",
+            "int64_t",
+            "time_t",
+        ):
+            return S("i64")
+        if qt in ("_Bool", "bool"):
+            return S("bool")
+        if qt in ("const char *", "char *"):
+            return S("cstr")
+        if qt.startswith("struct "):
+            return from_list([S("struct-ref"), S(qt[7:])])
+        return from_list([S("c"), qt])
+
+    @p("c-import")
+    def _c_import(header: Value, *names: Value) -> Value:
+        """(c-import "time.h" 'tm ...) -> descriptors of the named structs, read
+        from a C header with clang's AST: (struct tm ((tm_sec i32) ...) "time.h").
+        Field types: i32 i64 bool cstr (array t n) (struct-ref name) (c "type")."""
+        try:
+            r = subprocess.run(
+                [
+                    "clang",
+                    "-x",
+                    "c",
+                    c_std,
+                    "-fsyntax-only",
+                    "-Xclang",
+                    "-ast-dump=json",
+                    "-",
+                ],
+                input=f"#include <{header}>\n",
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except FileNotFoundError:
+            raise LangError("c-import needs clang") from None
+        if r.returncode != 0:
+            raise LangError(
+                f"c-import: clang failed on {header}:\n{r.stderr.strip()[:300]}"
+            )
+        found = {}
+        for n in json.loads(r.stdout).get("inner", []):
+            if (
+                n.get("kind") == "RecordDecl"
+                and n.get("tagUsed") == "struct"
+                and n.get("completeDefinition")
+                and n.get("name") in {x.name for x in names}
+            ):
+                fs = [
+                    from_list(
+                        [
+                            S(f["name"]),
+                            c_field(
+                                f["type"].get(
+                                    "desugaredQualType", f["type"]["qualType"]
+                                )
+                            ),
+                        ]
+                    )
+                    for f in n.get("inner", [])
+                    if f["kind"] == "FieldDecl"
+                ]
+                found[n["name"]] = from_list(
+                    [S("struct"), S(n["name"]), from_list(fs), header]
+                )
+        missing = [x.name for x in names if x.name not in found]
+        if missing:
+            raise LangError(f"c-import: no struct {', '.join(missing)} in {header}")
+        return from_list([found[x.name] for x in names])
+
+    @p("c-emit")
+    def _c_emit(path: Value, kernels: Value) -> Value:
+        """(c-emit "dir/name" (list k ...)) -> (list "name.h" "name.c"): write the
+        kernels as a C header and source a C program can build with, relative
+        to the file being run. Each kernel's declarations are guarded, so two
+        kernels may share a struct."""
+        base = os.path.join(I.file_dir, path)
+        os.makedirs(os.path.dirname(base) or ".", exist_ok=True)
+        name = os.path.basename(base)
+        guard = "MSP_" + re.sub(r"\W", "_", name).upper() + "_H"
+        ks = [k for k in to_list(kernels)]
+        if not all(isinstance(k, Record) and k.tag is S("c-kernel") for k in ks):
+            raise LangError("c-emit expects a list of kernels")
+        h = "\n".join(
+            [
+                f"#ifndef {guard}",
+                f"#define {guard}",
+                C_PRELUDE,
+                *(k.vals[2] for k in ks),
+                f"#endif /* {guard} */",
+                "",
+            ]
+        )
+        c = "\n".join([f'#include "{name}.h"', "", *(k.vals[1] for k in ks)])
+        for ext, text in ((".h", h), (".c", c)):
+            with open(base + ext, "w") as f:
+                f.write(text)
+        return from_list([name + ".h", name + ".c"])
+
+    @p("c-exe")
+    def _c_exe(files: Value) -> str:
+        """(c-exe (list "a.c" ...)) -> an executable built from C files with
+        cc -g -O0, in the directory of the file being run, so that #line
+        paths resolve for a debugger. Cached in a temporary directory."""
+        if I.c_dir is None:
+            I.c_dir = tempfile.mkdtemp(prefix="msp-c-")
+            atexit.register(shutil.rmtree, I.c_dir, True)
+        paths = [os.path.join(I.file_dir, f) for f in to_list(files)]
+        h = hashlib.sha1()
+        for p in paths:
+            with open(p, "rb") as f:
+                h.update(f.read())
+        key = h.hexdigest()[:16]
+        exe = os.path.join(I.c_dir, key + ".exe")
+        if not os.path.exists(exe):
+            r = subprocess.run(
+                ["cc", "-g", "-O0", c_std, "-Wall", "-o", exe, *to_list(files)],
+                cwd=I.file_dir,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if r.returncode != 0:
+                raise LangError("C compiler failed:\n" + r.stderr.strip())
+        return exe
+
+    @p("c-exec")
+    def _c_exec(exe: Value) -> str:
+        """(c-exec exe) -> what it prints"""
+        r = subprocess.run([exe], capture_output=True, text=True, check=False)
+        if r.returncode != 0:
+            raise LangError(f"the program failed ({r.returncode}):\n{r.stderr.strip()}")
+        return r.stdout.rstrip("\n")
+
+    @p("c-debug")
+    def _c_debug(exe: Value, fn: Value, steps: Value) -> Value:
+        """(c-debug exe 'function n) -> ((file line text) ...): break at
+        function in gdb (or lldb), then step n lines with next. Each stop is
+        where the debugger says the program is, and the source line it shows."""
+        stops = []
+        if shutil.which("gdb"):
+            cmd = ["gdb", "-batch", "-nx", "-ex", f"break {c_name(fn)}", "-ex", "run"]
+            cmd += [x for _ in range(steps) for x in ("-ex", "next")]
+            r = subprocess.run(
+                [*cmd, exe],
+                capture_output=True,
+                text=True,
+                cwd=I.file_dir,
+                check=False,
+                timeout=120,
+            )
+            # gdb prints the stop as "LINE\tTEXT" after a "Breakpoint 1, f (...) at FILE:LINE" line
+            file = None
+            for line in r.stdout.splitlines():
+                m = re.search(r" at (\S+):(\d+)$", line)
+                if m:
+                    file = os.path.basename(m.group(1))
+                    continue
+                m = re.match(r"(\d+)\t(.*)$", line)
+                if m and file:
+                    stops.append(from_list([file, int(m.group(1)), m.group(2).strip()]))
+        elif shutil.which("lldb"):
+            cmd = ["lldb", "-b", "-o", f"b {c_name(fn)}", "-o", "run"]
+            cmd += [x for _ in range(steps) for x in ("-o", "next")]
+            r = subprocess.run(
+                [*cmd, exe],
+                capture_output=True,
+                text=True,
+                cwd=I.file_dir,
+                check=False,
+                timeout=120,
+            )
+            for line in r.stdout.splitlines():
+                m = re.search(r"frame #0: .* at (\S+?):(\d+)", line)
+                if m:
+                    stops.append(
+                        from_list([os.path.basename(m.group(1)), int(m.group(2)), ""])
+                    )
+        else:
+            raise LangError("c-debug needs gdb or lldb")
+        return from_list(stops)
+
+    @p("code-report")
+    def _code_report(c: Value) -> Value:
+        """(code-report c) -> what generated code will allocate, read off its
+        syntax (a privileged read, like offshore's). See code_report."""
+        if not isinstance(c, Code):
+            raise LangError("code-report expects code, got " + show(c))
+        return code_report(closed_ast(c))
+
+    @p("code-authority")
+    def _code_authority(c: Value) -> Value:
+        """(code-authority c) -> ((effects name ...) (names name ...) (persisted . n)):
+        everything code c can reach besides its own variables (26). Names are
+        module-level bindings and primitives, resolved when c was built;
+        effects are those of them in the root capability; persisted counts
+        the values carried in from the generator, closures included, which
+        bring what they themselves can reach."""
+        if not isinstance(c, Code):
+            raise LangError("code-authority expects code, got " + show(c))
+        names, persisted = set(), [0]
+
+        def walk(a: Ast) -> None:
+            if isinstance(a, GSym):
+                return
+            if isinstance(a, Sym):
+                if a not in CORE_KEYWORDS:
+                    names.add(a)
+            elif isinstance(a, Const):
+                persisted[0] += 1
+            elif isinstance(a, Slot):
+                walk(a.ast)
+            elif isinstance(a, list) and a and a[0] is not QUOTE:
+                for x in a:
+                    walk(x)
+
+        walk(closed_ast(c))
+        effects = sorted((n for n in names if n in EFFECTS), key=lambda n: n.name)
+        others = sorted((n for n in names if n not in EFFECTS), key=lambda n: n.name)
+        return from_list(
+            [
+                from_list([S("effects"), *effects]),
+                from_list([S("names"), *others]),
+                Pair(S("persisted"), persisted[0]),
+            ]
+        )
+
+    @p("%quiet")
+    def _quiet(on: Value) -> None:
+        """(%quiet #t) ... (%quiet #f): around a loaded file's forms, so they
+        print nothing (see expand's load)"""
+        I.quiet += 1 if on else -1
+
+    # ---- builders (31). Under (with-builder 'eval ...) brackets erase: the
+    # code primitives compute values instead (the unstaged program). Under
+    # 'datum they build s-expressions. Under the default, with --erase-check,
+    # what they make remembers how to erase it.
+    I.const_of, I.equal = const_of, equal
+
+    def builders(name: str, ev_fn: Prim, datum_fn: Prim | None = None) -> None:
+        code_fn = g[S(name)]
+
+        def f(*args: Value) -> Value:
+            b = I.builder
+            if (
+                b == "eval"
+            ):  # code made earlier, held in data (19's prims), is erased too
+                return ev_fn(*[I.erased_deep(a) for a in args])
+            if b == "datum":
+                if datum_fn is None:
+                    raise LangError(f"{name}: the datum builder has no meaning for it")
+                return datum_fn(*args)
+            c = code_fn(*args)
+            if I.erase_check is not None and isinstance(c, Code) and c.erase is None:
+                c.erase = (ev_fn, args)
+            return c
+
+        f.__doc__ = code_fn.__doc__
+        g[S(name)] = f
+
+    def first_true(clauses: Value) -> Value:
+        for c in to_list(clauses):
+            if c.car is ELSE or truthy(c.car):
+                return c.cdr
+        return None
+
+    def seq(vs: Value, op: str) -> Value:
+        v = op == "and"
+        for v in to_list(vs):
+            if (op == "and") != truthy(v):
+                return v
+        return v
+
+    def eval_fn(spec: Value, f: Value) -> Prim:
+        def fn(*xs: Value) -> Value:
+            return I.erased(I.apply(f, [from_list(list(xs))]))
+
+        fn.msp_name = "gen-fn"  # type: ignore[attr-defined]
+        return fn
+
+    def eval_g(gen: Value, key: Value) -> Value:
+        return I.erased(I.apply(gen, [key]))
+
+    builders("genlet", lambda v, locus=None: v, lambda d, locus=None: d)
+    builders("with-locus", lambda f: I.erased(I.apply(f, [Locus(rec=False)])))
+    builders("with-locus-rec", lambda f: I.erased(I.apply(f, [Locus(rec=True)])))
+    mk_code = g[S("mkgenlet")]
+
+    def mkgenlet(locus: Value) -> Prim:
+        if I.builder == "eval":
+            return eval_g
+        code_g = mk_code(locus)
+
+        def gl(gen: Value, key: Value) -> Value:
+            if I.builder == "eval":
+                return eval_g(gen, key)
+            c = code_g(gen, key)
+            if I.erase_check is not None:
+                c.erase = (eval_g, (gen, key))
+            return c
+
+        return gl
+
+    g[S("mkgenlet")] = mkgenlet
+    builders(
+        "lift",
+        lambda v: v,
+        lambda v: (
+            v
+            if v is None or isinstance(v, (bool, int, float, str))
+            else from_list([QUOTE, v])
+        ),
+    )
+    builders("gen-cond", first_true)
+    builders("gen-do", lambda vs: to_list(vs)[-1])
+    builders("gen-and", lambda vs: seq(vs, "and"))
+    builders("gen-or", lambda vs: seq(vs, "or"))
+    builders("gen-fn", eval_fn)
+    builders("gen-let", lambda name, rhs, f: I.erased(I.apply(f, [rhs])))
+    builders(
+        "gen-app",
+        lambda f, args: I.apply(f, to_list(args)),
+        lambda f, args: Pair(f, args),
+    )
+    builders("code-const?", lambda v: False, lambda v: False)
+    builders("code?", lambda v: False, lambda v: False)
+    # 28's proofs, erased: about the index and the vector themselves
+    builders("index-proof", lambda i, a: Proof(i, a))
+    builders("proof-for?", lambda p, a: isinstance(p, Proof) and p.a is a)
+
+    @p("with-builder")
+    def _with_builder(b: Value, thunk: Value) -> Value:
+        """(with-builder 'eval thunk) or (with-builder 'datum thunk) -> what
+        thunk returns when brackets build with that builder (31): 'eval erases
+        them, giving the unstaged program's value; 'datum builds data, an
+        s-expression. 'code is the default. Code values stay opaque: what a
+        builder reads is a generator you run yourself."""
+        if not (isinstance(b, Sym) and b.name in ("code", "eval", "datum")):
+            raise LangError(
+                "with-builder: expected 'code, 'eval or 'datum, got " + show(b)
+            )
+        saved, I.builder = I.builder, b.name
+        try:
+            v = I.apply(thunk, [])
+            return under_eval(I.erased(v)) if b.name == "eval" else v
+        finally:
+            I.builder = saved
+
+    def under_eval(v: Value) -> Value:
+        """An erased function, as a value outside with-builder: a call to it
+        still runs under the eval builder (its body may hold escapes)."""
+        if not callable(v):
+            return v
+
+        def fn(*xs: Value) -> Value:
+            saved, I.builder = I.builder, "eval"
+            try:
+                return under_eval(I.erased(I.apply(v, list(xs))))
+            finally:
+                I.builder = saved
+
+        fn.msp_name = getattr(v, "msp_name", "erased")  # type: ignore[attr-defined]
+        return fn
+
+    # ---- images (32)
+    @p("image-info")
+    def _image_info(v: Value) -> Value:
+        """(image-info v) -> what an image of v holds, as an association
+        list: objects copied, bytes, and the references that leave it
+        (symbols, module-level names, primitives) and generated names."""
+        sc = image_scan(I, v)
+        size = len(image_dumps(I, v))
+        return from_list(
+            [
+                Pair(S(k), x)
+                for k, x in (
+                    ("objects", sc["objects"]),
+                    ("bytes", size),
+                    ("symbols", len(sc["symbols"])),
+                    ("module-names", len(sc["names"])),
+                    ("primitives", len(sc["primitives"])),
+                    ("generated-names", len(sc["gens"])),
+                )
+            ]
+        )
+
+    @p("content-hash")
+    def _content_hash(v: Value) -> str:
+        """(content-hash v) -> a hash of v's content, as the generation cache
+        computes it: code by its Core, up to the names of its binders."""
+        flags: set[str] = set()
+        c = I.value_canon(v, set(), flags)
+        if flags:
+            raise LangError(f"content-hash: {show(v)} has no content to hash")
+        return hashlib.blake2b(repr(c).encode(), digest_size=6).hexdigest()
+
+    @p("image-save")
+    def _image_save(v: Value, path: Value) -> int:
+        """(image-save v "dir/name.img") -> the number of bytes written: v as
+        an image, relative to the file being run."""
+        data = image_dumps(I, v)
+        full = os.path.join(I.file_dir, path)
+        os.makedirs(os.path.dirname(full) or ".", exist_ok=True)
+        with open(full, "wb") as f:
+            f.write(data)
+        return len(data)
+
+    @p("image-load")
+    def _image_load(path: Value) -> Value:
+        """(image-load "dir/name.img") -> the value saved there. Its generated
+        names are made anew, so it can't capture a name of this process."""
+        with open(os.path.join(I.file_dir, path), "rb") as f:
+            return image_loads(I, f.read())
+
+    # ---- fork-join (33)
+    @p("par-map")
+    def _par_map(f: Value, xs: Value, workers: Value = None) -> Value:
+        """(par-map f xs [workers]) -> (map f xs), computed by worker
+        processes, each over a run of xs, joined in order. The result is the
+        same as map's, generated names included. A task has no effects."""
+        items = to_list(xs)
+        w = min(
+            len(items), int(workers) if workers is not None else os.cpu_count() or 1
+        )
+        if w <= 1:
+            return from_list([I.apply(f, [x]) for x in items])
+        size, extra = divmod(len(items), w)
+        chunks, at = [], 0
+        for i in range(w):
+            n = size + (i < extra)
+            chunks.append(items[at : at + n])
+            at += n
+        sys.stdout.flush()
+        sys.stderr.flush()
+        gbase, sbase = I.gensym_n, SERIAL.n
+        tmp = tempfile.mkdtemp(prefix="msp-par-")
+        jobs = []
+        try:
+            for i, chunk in enumerate(chunks):
+                path = os.path.join(tmp, f"{i}.img")
+                with (
+                    warnings.catch_warnings()
+                ):  # fork in a threaded process: the child runs only this thread
+                    warnings.simplefilter("ignore", DeprecationWarning)
+                    pid = os.fork()
+                if pid == 0:  # the worker: whatever happens, it ends here
+                    try:
+                        try:
+                            for e in EFFECTS | WRITES_STATE:
+                                if e in I.glob:
+                                    I.glob[e] = no_effect(e)
+                            data = fork_dumps(
+                                I,
+                                from_list([I.apply(f, [x]) for x in chunk]),
+                                gbase,
+                                sbase,
+                            )
+                        except BaseException as ex:  # noqa: BLE001 - reported at the join
+                            data = pickle.dumps(
+                                (
+                                    "error",
+                                    f"par-map: a task failed: {type(ex).__name__}: {ex}",
+                                )
+                            )
+                        with open(path, "wb") as fh:
+                            fh.write(data)
+                    finally:
+                        os._exit(0)
+                jobs.append((pid, path))
+            out, copied = [], 0
+            for pid, path in jobs:
+                os.waitpid(pid, 0)
+                with open(path, "rb") as fh:
+                    v, size = fork_loads(I, fh.read(), gbase, sbase)
+                copied += size
+                out.extend(to_list(v))
+            I.par_stats = {"workers": w, "bytes": copied}
+            return from_list(out)
+        finally:
+            for pid, _ in jobs:
+                with contextlib.suppress(ChildProcessError):
+                    os.waitpid(pid, os.WNOHANG)
+            shutil.rmtree(tmp, True)
+
+    def no_effect(e: Sym) -> Prim:
+        def f(*_: Value) -> NoReturn:
+            raise LangError(f"{e.name} is an effect, and a par-map task has none")
+
+        return f
+
+    @p("par-stats")
+    def _par_stats() -> Value:
+        """(par-stats) -> ((workers . n) (bytes . n)): the last par-map's
+        workers, and the bytes its joins copied into this process."""
+        st = getattr(I, "par_stats", None) or {"workers": 0, "bytes": 0}
+        return from_list([Pair(S(k), x) for k, x in st.items()])
+
+    @p("wall-time")
+    def _wall_time(thunk: Value) -> Pair:
+        """(wall-time thunk) -> (value . "time"): one call, timed."""
+        t0 = time.perf_counter()
+        v = I.apply(thunk, [])
+        dt = time.perf_counter() - t0
+        return Pair(v, f"{dt * 1000:.3g} ms" if dt < 1 else f"{dt:.3g} s")
+
+    I.orig = dict(g)  # the primitives as installed, for the compiler to inline

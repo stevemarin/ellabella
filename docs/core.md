@@ -5,7 +5,7 @@ reads: `run` (the interpreter, and PyGen under `--compile`), `offshore` (C
 kernels), `code-report`, content hashes and, later, images. A self-hosted msp
 must produce exactly this language. Experiment 22c wrote it down.
 
-`check_core` in `msp.py` checks this grammar. `run` and `offshore` call it on
+`check_core` in `src/ellabella2/core.py` checks this grammar. `run` and `offshore` call it on
 every program they are given. With `MSP_CHECK_CORE=1`, which
 `tests/golden.py` sets, the result of every bracket is checked too.
 
@@ -52,7 +52,7 @@ top ::= (def x e) | (def~ x e) | (do top ...) | e
   literal. Anything else (a list, a closure) is embedded by reference as
   `(% v)`. `offshore` accepts `(% v)` only for strings.
 - **Inside `build`**, before let-insertion has placed its bindings, a code
-  value may also hold slots (one per conditional branch, `Slot` in `msp.py`).
+  value may also hold slots (one per conditional branch, `Slot` in `src/ellabella2/placement.py`).
   They are not Core. `closed_ast` removes them before any consumer sees the
   code, and the checker looks through them.
 

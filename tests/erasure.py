@@ -15,11 +15,12 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from golden import ENV, EXP, MSP, ROOT
+
 # runs erased, not erasable, calls compared, mismatches, staging errors
 type Counts = tuple[int, int, int, int, int]
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EXP = os.path.join(ROOT, "experiments")
 SUMMARY = re.compile(
     r"erasure: (\d+) runs erased, (\d+) not erasable, (\d+) calls compared, (\d+) mismatches, (\d+) staging errors"
 )
@@ -31,8 +32,7 @@ EXPECTED = {"31-builders": 1}
 def run(name: str) -> tuple[str, Counts | None, list[str], bool]:
     r = subprocess.run(
         [
-            sys.executable,
-            os.path.join(ROOT, "msp.py"),
+            *MSP,
             "--erase-check",
             os.path.join(EXP, name + ".msp"),
         ],
@@ -41,6 +41,7 @@ def run(name: str) -> tuple[str, Counts | None, list[str], bool]:
         cwd=ROOT,
         timeout=3600,
         check=False,
+        env=ENV,
     )
     m = SUMMARY.search(r.stderr)
     details = [line.strip() for line in r.stderr.splitlines() if line.startswith("  ")]

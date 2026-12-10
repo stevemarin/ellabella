@@ -19,6 +19,9 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXP = os.path.join(ROOT, "experiments")
 GOLD = os.path.join(ROOT, "tests", "golden")
+# The interpreter: the package in src/, installed or not.
+MSP = [sys.executable, "-m", "ellabella2"]
+ENV = {**os.environ, "PYTHONPATH": os.path.join(ROOT, "src")}
 MODES = {"": [], "--compile": ["--compile"]}
 
 _UNIT = r"(?:ns|µs|us|ms|s)\b"
@@ -40,8 +43,7 @@ def mask(text: str) -> str:
 def run(name: str, mode: str) -> tuple[str, str, str]:
     r = subprocess.run(
         [
-            sys.executable,
-            os.path.join(ROOT, "msp.py"),
+            *MSP,
             *MODES[mode],
             os.path.join(EXP, name + ".msp"),
         ],
@@ -50,7 +52,7 @@ def run(name: str, mode: str) -> tuple[str, str, str]:
         cwd=ROOT,
         timeout=1800,
         check=False,
-        env={**os.environ, "MSP_CHECK_CORE": "1"},  # every bracket is Core
+        env={**ENV, "MSP_CHECK_CORE": "1"},  # every bracket is Core
     )
     return name, mode, mask(r.stdout + r.stderr)
 

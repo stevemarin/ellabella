@@ -1,6 +1,6 @@
 ; 15 — Wall-clock time, and what step counts hide. Run with --compile:
 ;
-;   python3 msp.py --compile experiments/15-wall-clock.msp
+;   uv run ellabella2 --compile experiments/15-wall-clock.msp
 ;
 ; With --compile, `run` turns generated code into Python source and execs it,
 ; and so do top-level definitions without brackets. So the unstaged program

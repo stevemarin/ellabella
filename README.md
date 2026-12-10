@@ -2,7 +2,8 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~6100-line interpreter for a small untyped Lisp-like language. Its
+`src/ellabella2` is a ~7000-line interpreter, a Python package (`msp.py` until
+experiment 34), for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -130,15 +131,21 @@ unstaged program disagree (31). `python3 tests/cache.py` checks the generation
 cache (32).
 
 ```bash
-python3 msp.py experiments/02-interpreter-to-compiler.msp
-for f in experiments/*.msp; do echo "== $f"; python3 msp.py "$f"; done
-python3 msp.py --unchecked some-file.msp     # skip the level checker
-python3 msp.py --compile some-file.msp       # compile to Python; benchmarks report time
-python3 tests/golden.py                      # every experiment, both modes, vs tests/golden/
-python3 tests/erasure.py                     # every experiment's staged code vs its erasure
-python3 tests/cache.py                       # every experiment twice with --cache: all hits, same output
-python3 msp.py --cache=/tmp/eb some-file.msp # take defs from the generation cache
+uv sync                                         # install the package (and mypy, ruff) into .venv
+uv run ellabella2 experiments/02-interpreter-to-compiler.msp
+for f in experiments/*.msp; do echo "== $f"; uv run ellabella2 "$f"; done
+uv run ellabella2 --unchecked some-file.msp     # skip the level checker
+uv run ellabella2 --compile some-file.msp       # compile to Python; benchmarks report time
+uv run ellabella2 --cache=/tmp/eb some-file.msp # take defs from the generation cache
+python3 tests/golden.py                         # every experiment, both modes, vs tests/golden/
+python3 tests/erasure.py                        # every experiment's staged code vs its erasure
+python3 tests/cache.py                          # every experiment twice with --cache: all hits, same output
+uv run mypy                                     # strict, over src/ and tests/
 ```
+
+`python -m ellabella2 ...` works too, wherever the package is installed. The
+standard library (`prelude.eb` and `lib/`) stays at the root of the checkout,
+and experiments import it by path.
 
 "Steps" are evaluator steps counted by the host, a rough cost measure. With
 **`--compile`**, `run` instead turns generated code into Python source and execs
@@ -195,7 +202,7 @@ leave it (symbols, module-level names, primitives) written as names;
 `image-load` reads it back. `pickle` stands in for a block mapped from a file.
 Resources, such as a compiled C function, are refused. With `--cache=DIR`, a
 `def` whose value is computed is taken from the cache when its key matches.
-The key hashes the definition, every definition it reaches, `msp.py` itself,
+The key hashes the definition, every definition it reaches, the implementation itself,
 and the counters for generated names. A `def` that reaches an effect runs
 every time. `python3 tests/cache.py` runs every experiment twice with an empty
 cache. The second run takes every `def` from the cache, and both runs print

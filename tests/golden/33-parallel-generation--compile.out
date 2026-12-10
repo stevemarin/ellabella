@@ -1,7 +1,7 @@
 === par-map is map
 same code: #t
 (`(fn (x_1) (* x_1 (* x_1 1))) `(fn (x_1) (* x_1 (* x_1 (* x_1 1)))))
-workers: ((workers . 2) (bytes . 635))
+workers: ((workers . 2) (bytes . 689))
 an effect in a task: (nil nil)
 
 === 19's forms: what generating one needs
@@ -16,7 +16,7 @@ the same as comp-prog's code: #f
 
 === scale: 19's program 16 times over, 256 functions
 map #time
-par-map 2 #time  same: #t  copied in: 170649 bytes
-par-map 4 #time  same: #t  copied in: 172259 bytes
-par-map 8 #time  same: #t  copied in: 173851 bytes
-par-map 16 #time  same: #t  copied in: 177035 bytes
+par-map 2 #time  same: #t  copied in: 171087 bytes
+par-map 4 #time  same: #t  copied in: 172799 bytes
+par-map 8 #time  same: #t  copied in: 174595 bytes
+par-map 16 #time  same: #t  copied in: 178187 bytes

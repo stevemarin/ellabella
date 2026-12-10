@@ -59,7 +59,7 @@
 (print "=== stage -1")
 (print "read while building:" digits)
 (report (fn () (check "~(do (print \"building\") `0)")))
-(report (fn () (check "~`(def p ~(lift (read-file \"../msp.py\")))")))
+(report (fn () (check "~`(def p ~(lift (read-file \"../README.md\")))")))
 
 ;; ---------------------------------------- no lookup by name
 ;; derive-* still compute names (point-eq?), but only of the calling

@@ -1,0 +1,48 @@
+# ellabella2
+
+A staged Lisp (MetaML-style brackets `` ` `` and escapes `~`, files as
+brackets, splices). The Python implementation is the prototype and future
+bootstrap compiler; the end state is a self-hosted ellabella
+(docs/roadmap-usable.md, Plan 5).
+
+## Layout
+
+- `src/ellabella2/`: the implementation (was `msp.py` until experiment 34).
+  Modules in layer order, lowest first:
+  `values` (data, errors, symbols) → `placement` (genlet placement, names by
+  content) → `core` (Core grammar) → `reader` → `syntax` (splices, module
+  scope, authority) → `printer` → `interp` (the evaluator, cache) → `images` →
+  `fork` → `pygen` (`--compile`) → `cgen` (offshore to C) → `prims` →
+  `memory` → `check` (level checker) → `cli`.
+  An import from a lower module is a plain `from .x import`; one from a higher
+  module is `lazy from .x import` (Python 3.15), which is how the cycles
+  between them are broken. Keep to that rule when adding imports.
+- `prelude.eb`, `lib/`: the standard library. It stays at the repo root
+  (`syntax.STDLIB`); experiments import it by relative path (`"../lib/streams.eb"`).
+- `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with
+  an acceptance test; README.md and docs/roadmap-usable.md §6 record results.
+- `tests/golden/`: expected output of every experiment in both modes.
+
+## Commands
+
+```bash
+uv run ellabella2 [--compile] [--cache=DIR] [--erase-check] file.msp
+python3 tests/golden.py [NN ...]      # both modes vs tests/golden/; --update rewrites
+python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders has 1 expected mismatch)
+python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
+uv run mypy                           # strict, src/ and tests/
+uv run ruff check src tests
+```
+
+Run all three harnesses and mypy before calling a change done.
+15-wall-clock's erasure counts vary from run to run (they follow the clock).
+
+## Conventions
+
+- The Python back end (`pygen`) is frozen: new features go into the
+  semantics, `prelude.eb`/`lib/` and the C back end.
+- Write as much as possible in eb rather than Python; it carries over to the
+  self-hosted version.
+- Image and fork byte counts in goldens (32, 33) include pickled module names,
+  so renaming or moving a class changes them.
+- Commit only when asked. Work happens on `extend-to-general-purpose`.

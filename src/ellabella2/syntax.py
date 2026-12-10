@@ -1,0 +1,188 @@
+"""Splices and module scope (23-26): syntax closures, global references,
+privileged names and effects.
+"""
+import os
+from typing import Any
+
+from .values import (
+    AND,
+    CODE,
+    COND,
+    DEF,
+    DO,
+    ELSE,
+    ESC,
+    FN,
+    IF,
+    LET,
+    LETREC,
+    OR,
+    QUOTE,
+    RUN,
+    SET,
+    UNCHECKED,
+    WHILE,
+    Ast,
+    Code,
+    GSym,
+    ModCtx,
+    S,
+    Sym,
+    Value,
+    from_list,
+)
+
+# A file is a bracket: each top-level form is built at level 1 (`expand`)
+# before it runs, which is stage -1. A form whose head names a splice binding,
+# made by (def~ (name . params) body), is a splice call: the splice runs while
+# the form is built and receives each argument as a syntax closure, the source
+# datum together with the scope it appeared in. What it returns is code, put
+# in place of the call. Let patterns and case are splices in prelude.eb.
+DEF_SPLICE, DOT = S("def~"), S(".")
+IMPORT, IMPORT_SPLICE, EXPORT = S("import"), S("import~"), S("export")
+READ_FILE, LOAD, QUIET = S("read-file"), S("load"), S("%quiet")
+# Privileged (28): what only the standard library (lib/ and the prelude) may
+# name, as only Rust's std may use unsafe. An index proof says an index is in
+# bounds; unchecked-ref trusts one.
+PRIVILEGED = frozenset(S(x) for x in ("unchecked-ref", "index-proof"))
+# The standard library (prelude.eb and lib/) is at the root of the checkout,
+# two levels above this package (src/ellabella2).
+STDLIB = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Effects (26): the root capability. (offshore, kernel, code-report and
+# code-authority read code, which only the implementation may do, but they
+# are pure: libraries that generate C use them, 27.) Only the program's stage-0 code (main's
+# scope) can name them; a library gets one only as an argument, and stage -1
+# gets none, except read-file restricted to the package. bench is a
+# Python-prelude function built from them.
+EFFECTS = frozenset(
+    S(x)
+    for x in (
+        "print",
+        "read-file",
+        "load",
+        "check",
+        "c-load",
+        "c-time",
+        "c-run",
+        "c-import",
+        "c-emit",
+        "c-exe",
+        "c-exec",
+        "c-debug",
+        "time-per-call",
+        "%quiet",
+        "compiling?",
+        "steps",
+        "allocs",
+        "live-peak",
+        "regions",
+        "trace-regions",
+        "dump-trace",
+        "module-instances",
+        "bench",
+        "image-save",
+        "image-load",
+        "par-stats",
+        "wall-time",
+    )
+)
+
+
+# Primitives that are not effects but leave something in the interpreter
+# that a later effect reads: offshore keeps the types it inferred for c-load.
+# The generation cache evaluates a def that reaches one every time (32).
+WRITES_STATE = frozenset([S("offshore")])
+
+
+class Proof:
+    """(index-proof i a): the claim that code i, an index, is in bounds for
+    code a, a vector (a slice in C). Made only by the standard library, by
+    the loop that guarantees it (28); at reads it to drop the check."""
+
+    __slots__ = ("a", "i")
+
+    def __init__(self, i: Code, a: Code) -> None:
+        self.i, self.a = i, a
+
+
+class GlobalRef:
+    """(gen-global 'name): a name a splice computed, resolved where the
+    splice's code becomes top-level forms, to a definition of the module
+    that called the splice (26)."""
+
+    def __init__(self, name: Sym) -> None:
+        self.name = name
+
+    def __repr__(self) -> str:
+        return self.name.name
+
+
+CORE_KEYWORDS = frozenset(
+    [
+        FN,
+        LET,
+        LETREC,
+        IF,
+        QUOTE,
+        CODE,
+        ESC,
+        RUN,
+        DEF,
+        DO,
+        COND,
+        AND,
+        OR,
+        ELSE,
+        UNCHECKED,
+        SET,
+        WHILE,
+        DEF_SPLICE,
+        IMPORT,
+        IMPORT_SPLICE,
+        EXPORT,
+    ]
+)
+
+
+class Syntax:
+    """A syntax closure: a splice argument (datum) with the environment and
+    level it appeared at. module: (ModCtx, stage) if it was part of a file
+    being expanded, else None."""
+
+    __slots__ = ("datum", "env", "module", "n")
+
+    def __init__(
+        self,
+        datum: Ast,
+        env: dict[Sym, Any],
+        n: int,
+        module: tuple[ModCtx | None, int] | None,
+    ) -> None:
+        self.datum, self.env, self.n, self.module = datum, env, n, module
+
+
+def base_name(s: Sym) -> str:
+    """The source name a generated name is made from: x for x, x_12 or x2."""
+    if isinstance(s, GSym) and s.base:
+        return s.base
+    return s.name.rstrip("0123456789_") or "v"
+
+
+def hidden(name: str) -> Sym:
+    """An uninterned symbol: no source text can refer to it."""
+    s = object.__new__(Sym)
+    s.name = name
+    return s
+
+
+def body_of(forms: list[Any]) -> Ast:
+    return forms[0] if len(forms) == 1 else [DO, *forms]
+
+
+def datum(x: Ast) -> Value:
+    """Turn a quoted s-expression into runtime data (symbols / cons lists)."""
+    if isinstance(x, list):
+        if len(x) >= 3 and x[-2] is S("."):
+            return from_list([datum(y) for y in x[:-2]], datum(x[-1]))
+        return from_list([datum(y) for y in x])
+    return x

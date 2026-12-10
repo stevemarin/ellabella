@@ -21,7 +21,7 @@
 ; computed is generation: a pure function of its definition and of every
 ; definition it reaches (stage 0 has no effects outside programs, 26, and no
 ; mutation, §7.11). Its key hashes all of those, by strongly connected
-; components, together with msp.py itself; its entry is an image of the
+; components, together with the implementation; its entry is an image of the
 ; value. A def that reaches an effect is evaluated every time, and so is one
 ; whose value is a resource. tests/cache.py runs experiments twice with an
 ; empty cache and compares both runs with the golden output.

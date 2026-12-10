@@ -19,7 +19,7 @@ read while building: 3 1 4 1 5 9 2 6
 
 StageError: print is an effect, and stage -1 code has none: a build must be deterministic (read-file reads only the package)
   at check:1
-LangError: read-file at stage -1: ../msp.py is outside the package
+LangError: read-file at stage -1: ../README.md is outside the package
   at check:1
 
 === names computed from data

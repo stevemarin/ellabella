@@ -1,6 +1,6 @@
 ; 11 — The level checker: what it catches before anything runs, and what it can't.
 ;
-; msp.py checks every file before running it. (check "src") runs the same
+; ellabella2 checks every file before running it. (check "src") runs the same
 ; checker on a string, so this file can show its verdicts without failing.
 ; The checker is gradual: it reports only what is DEFINITELY wrong.
 

@@ -3,7 +3,7 @@
 ; Core is what `build` makes from a bracket: about ten forms, every binder a
 ; generated variable, values from generation time persisted as constants. Its
 ; grammar is written down in docs/core.md, and every consumer of code checks
-; it first (check_core in msp.py). The golden tests (tests/golden.py) also
+; it first (check_core in core.py). The golden tests (tests/golden.py) also
 ; check the result of every bracket in every experiment against it.
 ;
 ; One bracket language has two consumers, and the consumer decides which

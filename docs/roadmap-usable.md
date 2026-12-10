@@ -6,7 +6,8 @@ _9 December 2026. Builds on the README (experiments 01–20) and
 [staging-design-report.html](staging-design-report.html) (§5–6 and its P0–P7
 roadmap). Everything marked **proposed** is a design, not something that has
 been built. Revised the same day, after the decisions in §7: the end state is a
-**self-hosted** ellabella, so `msp.py` is now the prototype and bootstrap
+**self-hosted** ellabella, so `msp.py` (since 10 December the package
+`src/ellabella2`) is now the prototype and bootstrap
 compiler, not the product._
 
 ## 0. The argument in one paragraph
@@ -111,7 +112,7 @@ load(file)  =  run( `(module-body …) )        ; at stage −1, the file is cod
   definitions and expressions, in file order. It is not a global table. Every
   name in a program is then _lexically_ bound: by the module, by an import, or
   by a local binder. Idea D depends on this. Natively, each top-level name
-  compiles to one static slot. In `msp.py` it can be implemented as a table of
+  compiles to one static slot. In the prototype it can be implemented as a table of
   cells that is frozen after loading, which keeps `--compile`'s one Python
   function per `def`. That is an implementation detail, not semantics.
 - `(def~ (name . params) body)` defines a name at stage −1, a _splice binding_.
@@ -124,7 +125,7 @@ load(file)  =  run( `(module-body …) )        ; at stage −1, the file is cod
   of that name is visible is a load-time error, for example "`for` is a splice
   from `streams.eb`; rename your variable or rename the import". Core forms
   already work this way: `build` tests `h is FN` before it looks at the
-  environment ([msp.py:1181](../msp.py#L1181)). So whether `(name …)` is a
+  environment (`Interp.build` in [interp.py](../src/ellabella2/interp.py)). So whether `(name …)` is a
   splice call depends only on the module's definitions and imports, never on
   local scope. The expander needs one module-level table, and editors,
   highlighters and the self-hosted implementation can recognise splice calls
@@ -651,9 +652,9 @@ projection applied to the language itself. Experiment 19 already did it for a
 | step | what                                                                                                                                                                                | acceptance test                                                |
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | S1   | **Hosted C tier and runtime.** Heap values (pairs, closures, vectors, records, strings, code values), the arena runtime of §8, primitives and I/O, written in C                     | experiment 19's compiled output runs as native C with a heap   |
-| S2   | **The full interpreter in eb.** Grow 19's interpreter to the whole language, including `build`, the `Code` record, `genlet` placement and both scope checks                         | runs every experiment, with the same golden output as `msp.py` |
-| S3   | **Stage it.** The staged interpreter is the compiler; `offshore` emits hosted-tier C                                                                                                | the compiler, run by `msp.py`, compiles all experiments        |
-| S4   | **Bootstrap.** `msp.py` compiles the compiler to `eb1`; `eb1` compiles it again to `eb2`                                                                                            | `eb1` and `eb2` produce byte-identical C: the fixed point      |
+| S2   | **The full interpreter in eb.** Grow 19's interpreter to the whole language, including `build`, the `Code` record, `genlet` placement and both scope checks                         | runs every experiment, with the same golden output as the prototype |
+| S3   | **Stage it.** The staged interpreter is the compiler; `offshore` emits hosted-tier C                                                                                                | the compiler, run by the prototype, compiles all experiments  |
+| S4   | **Bootstrap.** The prototype compiles the compiler to `eb1`; `eb1` compiles it again to `eb2`                                                                                            | `eb1` and `eb2` produce byte-identical C: the fixed point      |
 | S5   | **`run` while a native program runs.** Interpret generated code at first; compile code that is used often with `cc` + `dlopen` behind a content-hash cache (what `c-load` does now) | experiment 15's break-even measured natively                   |
 
 **What it decides early.** S2 is the hard step: the `Code` record, placement and
@@ -673,7 +674,7 @@ language give the tower [AR18] (P7). Typed contextual code (P4) and `match-code`
 (P1) can be built in eb.
 
 **Final shape:** a C runtime of ~2–3k lines and a compiler and standard library
-of ~10–15k lines of eb. `msp.py` is kept frozen as the bootstrap and as the
+of ~10–15k lines of eb. The prototype is kept frozen as the bootstrap and as the
 reference implementation the golden tests were made with. **About 6–12 months
 after Plan 2.**
 
@@ -836,7 +837,7 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   records and vectors not at all. Hashes of map keys are memoised in a table,
   standing in for the header word; content hashes of values aren't memoised.
   Hashing is about 4% of generation interpreted and 10–12% compiled, since
-  hashing is `msp.py`'s own Python either way. `--erase-check` compares only
+  hashing is the prototype's own Python either way. `--erase-check` compares only
   the outermost call of a compared function: calls made through a table
   during a comparison run once, since comparing each level doubled the work
   per level of recursion.
@@ -845,7 +846,7 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   that defines `concat` doesn't change the prelude's. An `import~` brings no
   splices, and a module has one splice table, not one per phase.
 - **Instances live in one process.** A stage −1 instance is gone, in principle,
-  when the file runs, but in `msp.py` its values stay in `Interp.glob`, and code
+  when the file runs, but in the prototype its values stay in `Interp.glob`, and code
   it generates may still refer to them. A kernel can't (27: it reaches only
   functions, compiled into its C), but code for `run` still can.
 - **`load` is an include.** Since 26, `(load "file")` at the top of a program
@@ -893,12 +894,12 @@ features. New features go into the semantics, `prelude.eb` and the C back end.
    Rebinding a visible splice name as a variable is a load-time error, as
    rebinding `fn` already is. Whether a form is a splice call therefore depends
    only on module-level definitions and imports.
-3. **Module scope is specified as one `letrec*`.** `msp.py` may implement it as
+3. **Module scope is specified as one `letrec*`.** The prototype may implement it as
    frozen cells. Brackets resolve each name to its binding when the code is
    built and persist the binding, not its value (§1.D). Earlier I preferred a
    global table, for the Python back end's sake. That reason goes away once
    ellabella is native, because both forms compile to the same static slots.
-4. **ellabella will host itself** (Plan 5). `msp.py` becomes the prototype, the
+4. **ellabella will host itself** (Plan 5). `msp.py` (now `src/ellabella2`) becomes the prototype, the
    bootstrap compiler and the reference for golden tests. Its Python back end is
    frozen.
 
@@ -1121,7 +1122,7 @@ remove every way to make that write:
 - **No lazy values.** Updating a thunk writes a newer value into an older
   object. Streams (17) are explicit closures already.
 - **No continuations** (§7.12), so no stack is ever captured or copied.
-- **The generator's own state.** In `msp.py`, `genlet`'s common-subexpression
+- **The generator's own state.** In the prototype, `genlet`'s common-subexpression
   memo and `genletrec`'s table of requested functions are written from deep
   inside generator calls into a table made earlier, which is exactly the
   forbidden write. A native version would leave them pointing at freed memory.

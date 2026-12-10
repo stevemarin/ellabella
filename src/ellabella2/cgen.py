@@ -1,0 +1,1054 @@
+"""Offshoring generated code to C.
+"""
+import os
+import re
+from typing import Any
+
+from .interp import Interp, clip
+from .printer import flat, show
+from .reader import SOURCES, Form, at
+from .syntax import hidden
+from .values import (
+    AND,
+    COND,
+    DO,
+    ELSE,
+    FN,
+    IF,
+    LET,
+    LETREC,
+    OR,
+    QUOTE,
+    SET,
+    WHILE,
+    Ast,
+    Const,
+    LangError,
+    Pair,
+    S,
+    Sym,
+    Value,
+    to_list,
+)
+
+type CType = (
+    str | TVar | tuple[Any, ...]
+)  # long, (slice t), (struct tag), ... (offshore)
+type CEnv = dict[Sym, CType]
+type Dest = tuple[Any, ...]  # ("ret",) or ("set", var, label): where a C value goes
+
+
+#
+# (offshore 'name code) translates a closed code value of the form
+# (fn (x ...) body) into a C function, for when generated code is to run
+# somewhere other than here: "offshoring", as BER MetaOCaml calls it. Only a
+# first-order subset translates: integers (C longs, no bignums), booleans,
+# characters and strings (ASCII), let, if/cond/and/or, the primitives in
+# _C_PRIMS, and letrec groups of functions that are called directly. Types
+# are inferred by unification, so generated code needs no annotations.
+#
+# A letrec group whose functions only tail-call each other becomes one block
+# of labels and gotos: a loop, as in the Python back end. Any other group is
+# lambda-lifted into static C functions. Hygiene makes every generated name
+# unique, so binders map to C names one to one.
+
+
+class OffshoreError(LangError):
+    pass
+
+
+class TVar:
+    """A type variable."""
+
+    __slots__ = ("ref",)
+
+    def __init__(self) -> None:
+        self.ref: CType | None = None
+
+
+class StrLit:
+    """A string literal in code being offshored: one object per occurrence,
+    so each can be typed on its own."""
+
+    __slots__ = ("s", "t")
+
+    def __init__(self, s: str) -> None:
+        self.s = s
+        self.t = "str"  # a byte is an integer, so a literal is always a string
+
+
+def tfind(t: CType) -> CType:
+    while isinstance(t, TVar) and t.ref is not None:
+        t = t.ref
+    return t
+
+
+def tunify(a: CType, b: CType, where: str) -> None:
+    a, b = tfind(a), tfind(b)
+    if a is b:
+        return
+    if isinstance(b, TVar):
+        a, b = b, a
+    if isinstance(a, TVar):
+        a.ref = b
+        return
+    if (
+        isinstance(a, tuple)
+        and isinstance(b, tuple)
+        and len(a) == len(b)
+        and a[0] == b[0]
+    ):
+        for x, y in zip(a[1:], b[1:]):  # (slice t), (struct name): 27
+            tunify(x, y, where)
+        return
+    if a != b:
+        raise OffshoreError(f"{where}: {ctshow(a)} where {ctshow(b)} is needed")
+
+
+def tres(t: CType) -> str | tuple[Any, ...]:
+    """The type t resolved to; what is still unknown defaults to long."""
+    t = tfind(t)
+    if isinstance(t, TVar):
+        return "long"
+    if isinstance(t, tuple) and t[0] == "slice":
+        return ("slice", tres(t[1]))
+    return t
+
+
+def ctshow(t: CType) -> str:
+    t = tfind(t)
+    if isinstance(t, TVar):
+        return "?"
+    if isinstance(t, tuple):
+        return f"(slice {ctshow(t[1])})" if t[0] == "slice" else t[1].name
+    return {"long": "i64"}.get(t, t)
+
+
+_C_TYPES = {"long": "long", "bool": "bool", "char": "char", "str": "msp_str"}
+_C_PRIMS: dict[
+    str, tuple[Any, str | None]
+] = {  # name -> (argument types, or "n" for any number of longs; result)
+    "+": ("n", "long"),
+    "-": ("n", "long"),
+    "*": ("n", "long"),
+    "/": (("long", "long"), "long"),
+    "mod": (("long", "long"), "long"),
+    "=": (("long", "long"), "bool"),
+    "<": (("long", "long"), "bool"),
+    ">": (("long", "long"), "bool"),
+    "<=": (("long", "long"), "bool"),
+    ">=": (("long", "long"), "bool"),
+    "eq?": (None, "bool"),
+    "not": (("bool",), "bool"),
+    "string-ref": (("str", "long"), "long"),
+    "string-length": (("str",), "long"),
+    # a vector parameter is a C slice (27): the same code runs at stage 0
+    "vector-ref": ("slice", None),
+    "vector-length": ("slice", "long"),
+    "unchecked-ref": ("slice", None),  # 28: only the standard library emits it
+}
+C_GET, C_MAKE = hidden("%get"), hidden("%make")  # record-get and make-record, tag known
+_C_INFIX = {
+    "+": "+",
+    "-": "-",
+    "*": "*",
+    "=": "==",
+    "<": "<",
+    ">": ">",
+    "<=": "<=",
+    ">=": ">=",
+    "eq?": "==",
+}
+_C_KEYWORDS = {
+    "auto",
+    "bool",
+    "break",
+    "case",
+    "char",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extern",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "register",
+    "restrict",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "struct",
+    "switch",
+    "typedef",
+    "union",
+    "unsigned",
+    "void",
+    "volatile",
+    "while",
+    "true",
+    "false",
+    "main",
+    "msp_str",
+}
+
+C_PRELUDE = """\
+#ifndef MSP_C_PRELUDE
+#define MSP_C_PRELUDE
+#include <stdbool.h>
+typedef struct { const char *p; long n; } msp_str;
+/* msp's / and mod round towards minus infinity; C's towards zero */
+static inline long msp_div(long a, long b) {
+  long q = a / b;
+  return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
+}
+static inline long msp_mod(long a, long b) {
+  long r = a % b;
+  return (r != 0 && (r < 0) != (b < 0)) ? r + b : r;
+}
+/* a slice index, checked: out of range traps (no proofs yet: 28) */
+static inline long msp_idx(long i, long n) {
+  if ((unsigned long)i >= (unsigned long)n) __builtin_trap();
+  return i;
+}
+#endif
+"""
+
+
+C_TIMER = """
+/* every name here starts with msp_, so the timed expression can use any other */
+static double msp_now(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+int main(void) {
+  volatile long msp_sink = 0;
+  long msp_n = 1;
+  double msp_dt, msp_best;
+  for (;;) {
+    double msp_t0 = msp_now();
+    for (long msp_k = 0; msp_k < msp_n; msp_k++) msp_sink += (long)(CALL);
+    msp_dt = msp_now() - msp_t0;
+    if (msp_dt >= 0.1) break;
+    msp_n *= msp_dt > 0.01 ? 2 : 10;
+  }
+  msp_best = msp_dt;
+  for (int msp_r = 0; msp_r < 2; msp_r++) {
+    double msp_t0 = msp_now();
+    for (long msp_k = 0; msp_k < msp_n; msp_k++) msp_sink += (long)(CALL);
+    msp_dt = msp_now() - msp_t0;
+    if (msp_dt < msp_best) msp_best = msp_dt;
+  }
+  printf("%ld %.9g\\n", (long)(CALL), msp_best / msp_n);
+  return 0;
+}
+"""
+
+
+def c_name(x: object) -> str:
+    s = re.sub(r"\W", "_", x.name if isinstance(x, Sym) else str(x))
+    if not s or s[0].isdigit() or s in _C_KEYWORDS:
+        s = "_" + s
+    return s
+
+
+def c_indent(lines: list[str]) -> list[str]:
+    return ["  " + s for s in lines]
+
+
+class CGen:
+    def __init__(self, interp: Interp, name: Sym, lines: bool = False) -> None:
+        self.I = interp
+        self.name = c_name(name)
+        self.lines = lines  # emit #line directives: C errors and debuggers land on the generator (29)
+        self.at_line: tuple[str, int] | None = None
+        self.headers: dict[
+            Sym, str
+        ] = {}  # tag -> the C header that declares an imported struct
+        self.ty: dict[Any, CType] = {}  # binder Sym, or id(list node) -> type
+        self.funs: dict[
+            Sym, tuple[list[TVar], TVar]
+        ] = {}  # letrec function Sym -> (parameter types, result type)
+        self.loops: dict[
+            Sym, tuple[str, list[Sym]]
+        ] = {}  # function of an enclosing loop group -> (label, params)
+        self.lifted: dict[
+            Sym, list[Sym]
+        ] = {}  # lifted function Sym -> extra (free) parameters
+        self.protos: list[str] = []
+        self.defs: list[str] = []
+        self.n = 0
+        self.owner: dict[
+            Sym, Sym | None
+        ] = {}  # variable -> the letrec function it is local to (None: the top)
+        self.cur: Sym | None = None  # the letrec function being inferred
+        # tag -> [(field, type)]: from the kernel's signature (27)
+        self.structs: dict[Sym, list[tuple[Sym, CType]] | None] = {}
+        self.inout: set[Sym] = (
+            set()
+        )  # parameters passed by pointer: set! writes through
+        self.decls: dict[
+            Any, str | None
+        ] = {}  # C declarations the source needs: key -> text, in order
+        self.rep: dict[str, Any] = {
+            "loops": [],
+            "while loops": 0,
+            "static functions": [],
+            "structs built": 0,
+            "bounds checks": 0,
+            "unchecked": 0,
+            "string constants": 0,
+        }
+        self.assigned: set[Sym] = set()  # variables some set! assigns
+
+    # ---- preparation: a fresh tree, cond as nested if, literals unwrapped
+    def prep(self, e: Ast) -> Ast:
+        r = self._prep(e)
+        return at(e, r) if isinstance(r, list) and not isinstance(r, Form) else r
+
+    def _prep(self, e: Ast) -> Ast:
+        if isinstance(e, Const):
+            if isinstance(e.v, (bool, int, str)):
+                return self.prep(e.v)
+            raise OffshoreError(
+                f"a value persisted from generation time can't be offshored: {clip(show(e.v), 60)}"
+            )
+        if isinstance(e, str):
+            return StrLit(e)
+        if not isinstance(e, list) or not e:
+            return e
+        if e[0] is COND:
+            out = None
+            for clause in reversed(e[1:]):
+                if clause[0] is ELSE:
+                    out = self.prep(clause[1])
+                elif out is None:
+                    raise OffshoreError("a cond without an else can't be offshored")
+                else:
+                    out = [IF, self.prep(clause[0]), self.prep(clause[1]), out]
+            if out is None:
+                raise OffshoreError("an empty cond can't be offshored")
+            return out
+        if e[0] is LETREC and not isinstance(e[1], list):
+            return [LETREC, [[e[1], self.prep(e[2])]], self.prep(e[3])]
+        if e[0] is LETREC:
+            return [LETREC, [[n, self.prep(r)] for n, r in e[1]], self.prep(e[2])]
+        if e[0] in (FN, LET):
+            return [e[0], e[1], *[self.prep(x) for x in e[2:]]]
+        if e[0] is QUOTE:
+            raise OffshoreError(f"quoted data can't be offshored: {clip(flat(e), 60)}")
+        h = e[0]
+        if (
+            self.orig_prim(h, "record-get")
+            and len(e) == 4
+            and isinstance(e[2], list)
+            and e[2][0] is QUOTE
+        ):
+            return [C_GET, self.prep(e[1]), e[2][1], e[3]]
+        if (
+            self.orig_prim(h, "make-record")
+            and len(e) >= 2
+            and isinstance(e[1], list)
+            and e[1][0] is QUOTE
+        ):
+            return [C_MAKE, e[1][1], *[self.prep(x) for x in e[2:]]]
+        if isinstance(h, list) and h and h[0] is LETREC:
+            # ((letrec bs f) a ...) -> (letrec bs (f a ...)): genletrec's shape.
+            # Hygiene: the arguments can't mention the group's names.
+            h = self.prep(h)
+            if isinstance(h[2], Sym) and h[2] in {n for n, _ in h[1]}:
+                return [LETREC, h[1], [h[2], *[self.prep(x) for x in e[1:]]]]
+        return [self.prep(x) for x in e]
+
+    def orig_prim(self, h: Ast, name: str) -> bool:
+        return h is S(name) and self.I.glob.get(h) is self.I.orig.get(h)
+
+    def fields(self, tag: Sym) -> list[tuple[Sym, CType]]:
+        if tag not in self.structs:
+            raise OffshoreError(
+                f"struct {tag.name} isn't in the kernel's signature, so its layout is unknown"
+            )
+        fs = self.structs[tag]
+        assert fs is not None  # None only while its own fields' types are read
+        return fs
+
+    def sig_type(self, t: Value, top: bool = False) -> CType:
+        """A type of the signature, as data: i64 bool str (slice t)
+        (struct name ((field t) ...)) and, for a parameter, (inout t)."""
+        if t in (S("i64"), S("bool"), S("str")):
+            name: str = t.name
+            return {"i64": "long"}.get(name, name)
+        if isinstance(t, Pair) and t.car is S("slice"):
+            return ("slice", self.sig_type(t.cdr.car))
+        if isinstance(t, Pair) and t.car is S("inout") and top:
+            return ("inout", self.sig_type(t.cdr.car))
+        if isinstance(t, Pair) and t.car is S("struct"):
+            tag = t.cdr.car
+            if tag not in self.structs:
+                self.structs[tag] = (
+                    None  # a struct may hold itself only through a slice
+                )
+                if isinstance(
+                    t.cdr.cdr.cdr, Pair
+                ):  # (struct name fields "header.h"): from c-import
+                    self.headers[tag] = t.cdr.cdr.cdr.car
+                self.structs[tag] = [
+                    (f.car, self.field_type(f.cdr.car, tag))
+                    for f in to_list(t.cdr.cdr.car)
+                ]
+            return ("struct", tag)
+        raise OffshoreError(f"not a kernel type: {show(t)}")
+
+    def field_type(self, t: Value, tag: Sym) -> CType:
+        if tag in self.headers:  # a C header's types: a C int reads as an i64
+            if t is S("i32"):
+                return "long"
+            if t is S("cstr") or not (
+                t in (S("i64"), S("bool"))
+                or isinstance(t, Pair)
+                and t.car is S("struct")
+            ):
+                return ("opaque", flat(t))  # kept, passed along, never computed with
+        return self.sig_type(t)
+
+    def is_prim(self, h: Ast, env: CEnv) -> bool:
+        return (
+            isinstance(h, Sym)
+            and h not in env
+            and h not in self.funs
+            and h.name in _C_PRIMS
+            and h in self.I.orig
+            and self.I.glob.get(h) is self.I.orig[h]
+        )
+
+    # ---- type inference
+    def infer(self, e: Ast, env: CEnv) -> CType:
+        t = self._infer(e, env)
+        if isinstance(e, list):
+            self.ty[id(e)] = t
+        return t
+
+    def _infer(self, e: Ast, env: CEnv) -> CType:
+        if isinstance(e, bool):
+            return "bool"
+        if isinstance(e, int):
+            if not -(2**63) <= e < 2**63:
+                raise OffshoreError(f"{e} doesn't fit in a C long")
+            return "long"
+        if isinstance(e, StrLit):
+            return e.t
+        if isinstance(e, Sym):
+            if e in env:
+                return env[e]
+            if e in self.funs:
+                raise OffshoreError(
+                    f"{e.name} is used as a value: only direct calls to letrec functions can be offshored"
+                )
+            raise OffshoreError(
+                f"{e.name} is not a variable of the generated code (global functions aren't offshored)"
+            )
+        if not isinstance(e, list) or not e:
+            raise OffshoreError(f"can't offshore {clip(flat(e), 60)}")
+        h = e[0]
+        if h is IF:
+            if len(e) != 4:
+                raise OffshoreError("an if without an else can't be offshored")
+            tunify(self.infer(e[1], env), "bool", "the test of an if")
+            t = self.infer(e[2], env)
+            tunify(t, self.infer(e[3], env), "the branches of an if")
+            return t
+        if h is AND or h is OR:
+            for x in e[1:]:
+                tunify(self.infer(x, env), "bool", f"an operand of {h.name}")
+            return "bool"
+        if h is LET:
+            t = self.infer(e[2], env)
+            self.ty[e[1]] = t
+            self.owner[e[1]] = self.cur
+            return self.infer(e[3], {**env, e[1]: t})
+        if h is SET:
+            x = e[1]
+            if x not in env:
+                raise OffshoreError(
+                    f"set! of {x.name}, which is not a variable of the kernel"
+                )
+            if self.owner.get(x, False) != self.cur:
+                raise OffshoreError(f"set! of {x.name} from inside another function")
+            self.assigned.add(x)
+            tunify(self.infer(e[2], env), env[x], f"the value assigned to {x.name}")
+            return env[x]
+        if h is WHILE:
+            tunify(self.infer(e[1], env), "bool", "the test of a while")
+            for x in e[2:]:
+                self.infer(x, env)
+            return "bool"
+        if h is DO:
+            for x in e[1:-1]:
+                self.infer(x, env)
+            return self.infer(e[-1], env)
+        if h is LETREC:
+            for name, rhs in e[1]:
+                if not (isinstance(rhs, list) and rhs[0] is FN):
+                    raise OffshoreError(
+                        f"letrec binds {name.name} to something other than a function"
+                    )
+                self.funs[name] = ([TVar() for _ in rhs[1]], TVar())
+            saved = self.cur
+            for name, rhs in e[1]:
+                pts, rt = self.funs[name]
+                env2 = dict(env)
+                self.cur = name
+                for p, t in zip(rhs[1], pts):
+                    self.ty[p] = env2[p] = t
+                    self.owner[p] = name
+                tunify(self.infer(rhs[2], env2), rt, f"the result of {name.name}")
+            self.cur = saved
+            return self.infer(e[2], env)
+        if h is FN:
+            raise OffshoreError(
+                "a function value (closure) can't be offshored, only letrec functions called directly"
+            )
+        if h is C_GET:
+            fs = self.fields(e[2])
+            tunify(
+                self.infer(e[1], env),
+                ("struct", e[2]),
+                f"the record of {e[2].name}-{fs[e[3]][0].name}",
+            )
+            return fs[e[3]][1]
+        if h is C_MAKE:
+            fs = self.fields(e[1])
+            if len(fs) != len(e) - 2:
+                raise OffshoreError(f"make-{e[1].name} takes {len(fs)} fields")
+            for (f, t), a in zip(fs, e[2:]):
+                tunify(self.infer(a, env), t, f"field {f.name} of {e[1].name}")
+            return ("struct", e[1])
+        if isinstance(h, Sym) and h in self.funs and h not in env:
+            pts, rt = self.funs[h]
+            if len(pts) != len(e) - 1:
+                raise OffshoreError(
+                    f"{h.name} takes {len(pts)} arguments, called with {len(e) - 1}"
+                )
+            for a, t in zip(e[1:], pts):
+                tunify(self.infer(a, env), t, f"an argument of {h.name}")
+            return rt
+        if self.is_prim(h, env):
+            args, res = _C_PRIMS[h.name]
+            ts = [self.infer(a, env) for a in e[1:]]
+            if args == "slice":  # vector-ref, vector-length
+                if len(ts) != (2 if res is None else 1):
+                    raise OffshoreError(f"{h.name}: wrong number of arguments")
+                elt = TVar()
+                tunify(ts[0], ("slice", elt), f"the vector of {h.name}")
+                if res is None:
+                    tunify(ts[1], "long", "an index")
+                    return elt
+                return res
+            assert res is not None  # None only for vector-ref: the element's type
+            if args == "n":
+                if not ts or (h.name == "-" and len(ts) > 2):
+                    raise OffshoreError(f"({h.name}) with {len(ts)} arguments")
+                args = ["long"] * len(ts)
+            elif args is None:  # eq?
+                if len(ts) != 2:
+                    raise OffshoreError("eq? takes two arguments")
+                tunify(ts[0], ts[1], "the arguments of eq?")
+                self.ty[("eq?", id(e))] = ts[0]
+                return res
+            if len(ts) != len(args):
+                raise OffshoreError(f"{h.name} takes {len(args)} arguments")
+            for t, want in zip(ts, args):
+                tunify(t, want, f"an argument of {h.name}")
+            return res
+        raise OffshoreError(
+            f"can't offshore a call to {clip(flat(h), 40)}: only C primitives and letrec functions"
+        )
+
+    def ctype(self, t: CType) -> str:
+        t = tres(t)
+        if isinstance(t, tuple) and t[0] == "opaque":
+            raise OffshoreError(
+                f"a field of C type {t[1]} can't be computed with in a kernel"
+            )
+        if isinstance(t, tuple) and t[0] == "struct" and t[1] in self.headers:
+            h = self.headers[t[1]]
+            self.decls.setdefault(("include", h), f"#include <{h}>")
+            return f"struct {c_name(t[1])}"
+        if isinstance(t, tuple) and t[0] == "struct":
+            tag = t[1]
+            if tag not in self.decls:
+                self.decls[tag] = None  # fields first: their declarations go before
+                fs = "".join(
+                    f" {self.ctype(ft)} {c_name(f)};" for f, ft in self.fields(tag)
+                )
+                g = f"MSP_STRUCT_{c_name(tag)}"
+                self.decls[tag] = (
+                    f"#ifndef {g}\n#define {g}\nstruct {c_name(tag)} {{{fs} }};\n#endif"
+                )
+            return f"struct {c_name(tag)}"
+        if isinstance(t, tuple):  # a slice: a pointer and a length, read-only
+            elt = self.ctype(t[1])
+            name = "msp_slice_" + re.sub(
+                r"\W", "", elt.replace("struct ", "").replace("msp_", "")
+            )
+            if name not in self.decls:
+                self.decls[name] = (
+                    f"#ifndef {name.upper()}\n#define {name.upper()}\n"
+                    f"typedef struct {{ const {elt} *p; long n; }} {name};\n#endif"
+                )
+            return name
+        return _C_TYPES[t]
+
+    def tmp(self, base: str = "t") -> str:
+        self.n += 1
+        return f"{base}{self.n}_"  # trailing _: never a generated name
+
+    # ---- which letrec groups are loops
+    def tail_only(self, names: set[Sym], e: Ast, tail: bool) -> bool:
+        """Is every mention of a function in names a call in tail position?"""
+        if isinstance(e, Sym):
+            return e not in names
+        if not isinstance(e, list) or not e:
+            return True
+        h = e[0]
+        if h is IF:
+            return self.tail_only(names, e[1], False) and all(
+                self.tail_only(names, x, tail) for x in e[2:]
+            )
+        if h in (AND, OR, DO):
+            return all(self.tail_only(names, x, False) for x in e[1:-1]) and (
+                len(e) == 1 or self.tail_only(names, e[-1], tail)
+            )
+        if h is LET:
+            return self.tail_only(names, e[2], False) and self.tail_only(
+                names, e[3], tail
+            )
+        if h is LETREC:
+            return all(
+                self.tail_only(names, r[2], False) for _, r in e[1]
+            ) and self.tail_only(names, e[2], tail)
+        if h is FN:
+            return self.tail_only(names, e[2], False)
+        if h in names:
+            return tail and all(self.tail_only(names, a, False) for a in e[1:])
+        return all(self.tail_only(names, a, False) for a in e)
+
+    def free_vars(self, e: Ast, bound: set[Sym]) -> set[Sym]:
+        if isinstance(e, Sym):
+            return set() if e in bound else {e}
+        if not isinstance(e, list) or not e:
+            return set()
+        h = e[0]
+        if h is LET:
+            return self.free_vars(e[2], bound) | self.free_vars(e[3], bound | {e[1]})
+        if h is FN:
+            return self.free_vars(e[2], bound | set(e[1]))
+        if h is LETREC:
+            b2 = bound | {n for n, _ in e[1]}
+            out = self.free_vars(e[2], b2)
+            for _, r in e[1]:
+                out |= self.free_vars(r, b2)
+            return out
+        out = set()
+        for x in e[1:] if h in (IF, AND, OR, DO, SET, WHILE) else e:
+            out |= self.free_vars(x, bound)
+        return out
+
+    # ---- emission
+    def atom(self, e: Ast) -> str:
+        if isinstance(e, bool):
+            return "true" if e else "false"
+        if isinstance(e, int):
+            return str(e) if e >= 0 else f"({e})"
+        if isinstance(e, StrLit):
+            b = e.s.encode()
+            if not all(32 <= c < 127 for c in b):
+                raise OffshoreError(
+                    f"only printable ASCII strings can be offshored: {e.s!r}"
+                )
+            self.rep["string constants"] += 1
+            esc = e.s.replace("\\", "\\\\").replace('"', '\\"')
+            return f'((msp_str){{"{esc}", {len(b)}}})'
+        if isinstance(e, Sym):
+            if e in self.funs:
+                raise OffshoreError(f"{e.name} is used as a value")
+            return f"(*{c_name(e)})" if e in self.inout else c_name(e)
+        raise OffshoreError(f"can't offshore {clip(flat(e), 60)}")
+
+    def mark(self, e: Ast) -> list[str]:
+        """A #line directive for e's position, if it moves (29)."""
+        if not (self.lines and isinstance(e, Form) and e.pos):
+            return []
+        f, line = e.pos[0], e.pos[1]
+        if (f, line) == self.at_line:
+            return []
+        self.at_line = (f, line)
+        path = SOURCES.get(f)
+        if path:
+            path = os.path.relpath(path, self.I.file_dir)
+        return [f'#line {line} "{path or f}"']
+
+    def resync(self, text: str) -> str:
+        """A #line names the next line only: C counts on from there. So
+        state the position again before each line of code that would
+        otherwise count as a later line of the source (29)."""
+        if not self.lines:
+            return text
+        out: list[str] = []
+        cur: tuple[int, str] | None = None
+        n: int | None = None
+        for line in text.split("\n"):
+            m = re.match(r'\s*#line (\d+) (".*")$', line)
+            if m:
+                cur, n = (int(m.group(1)), m.group(2)), int(m.group(1))
+                out.append(line)
+                continue
+            if cur and n != cur[0] and line.strip() not in ("{", "}", "} else {"):
+                out.append(
+                    " " * (len(line) - len(line.lstrip())) + f"#line {cur[0]} {cur[1]}"
+                )
+                n = cur[0]
+            out.append(line)
+            if n is not None:
+                n += 1
+        return "\n".join(out)
+
+    def deliver(self, c: str, dest: Dest) -> list[str]:
+        if dest[0] == "ret":
+            return [f"return {c};"]
+        return [f"{dest[1]} = {c};"] + ([f"goto {dest[2]};"] if dest[2] else [])
+
+    def expr(self, e: Ast) -> tuple[list[str], str]:
+        """-> (statements to run first, a C expression for e's value)"""
+        if isinstance(e, list) and e and e[0] in (LET, DO, SET, WHILE):
+            m = self.mark(e)
+            s, c = self._expr(e)
+            return m + s, c
+        return self._expr(e)
+
+    def _expr(self, e: Ast) -> tuple[list[str], str]:
+        if not isinstance(e, list):
+            return [], self.atom(e)
+        h = e[0]
+        if h in (IF, AND, OR):
+            if self.simple(e):
+                cs = [self.expr(x)[1] for x in e[1:]]
+                if h is IF:
+                    return [], f"({cs[0]} ? {cs[1]} : {cs[2]})"
+                unit = "true" if h is AND else "false"
+                cs = [c for c in cs if c != unit]
+                if not cs:
+                    return [], unit
+                return [], "(" + (" && " if h is AND else " || ").join(cs) + ")"
+            return self.via_tmp(e)
+        if h is LET:
+            s1, c1 = self.expr(e[2])
+            s2, c2 = self.expr(e[3])
+            return s1 + [f"{self.ctype(self.ty[e[1]])} {c_name(e[1])} = {c1};"] + s2, c2
+        if h is DO:
+            out = []
+            for x in e[1:-1]:
+                out += self.effect(x)
+            s, c = self.expr(e[-1])
+            return out + s, c
+        if h is SET:
+            s, c = self.expr(e[2])
+            x = self.atom(e[1])
+            return s + [f"{x} = {c};"], x
+        if h is C_GET:
+            s, c = self.expr(e[1])
+            return s, f"{c}.{c_name(self.fields(e[2])[e[3]][0])}"
+        if h is C_MAKE:
+            parts = [self.expr(a) for a in e[2:]]
+            self.rep["structs built"] += 1
+            return (
+                [x for p in parts for x in p[0]],
+                f"(({self.ctype(('struct', e[1]))}){{{', '.join(c for _, c in parts)}}})",
+            )
+        if h is WHILE:
+            self.rep["while loops"] += 1
+            s, c = self.expr(e[1])
+            body = []
+            for x in e[2:]:
+                body += self.effect(x)
+            if s:
+                return [
+                    "for (;;) {",
+                    *c_indent(s + [f"if (!{c}) break;"] + body),
+                    "}",
+                ], "false"
+            return [f"while ({c}) {{", *c_indent(body), "}"], "false"
+        if h is LETREC:
+            if self.loopable(e):
+                return self.via_tmp(e)
+            self.lift_group(e[1])
+            return self.expr(e[2])
+        if h in self.loops:
+            raise OffshoreError(
+                f"internal: call to loop function {h.name} not in tail position"
+            )
+        parts = [self.expr(a) for a in e[1:]]
+        stmts = [s for p in parts for s in p[0]]
+        args = [c for _, c in parts]
+        if h in self.lifted:
+            return (
+                stmts,
+                f"{c_name(h)}({', '.join(args + [c_name(v) for v in self.lifted[h]])})",
+            )
+        name = h.name
+        if name in ("/", "mod"):
+            return stmts, f"msp_{'div' if name == '/' else 'mod'}({args[0]}, {args[1]})"
+        if name == "-" and len(args) == 1:
+            return stmts, f"(-{args[0]})"
+        if name == "not":
+            return stmts, f"(!{args[0]})"
+        if name == "string-ref":
+            return stmts, f"((unsigned char){args[0]}.p[{args[1]}])"
+        if name == "string-length":
+            return stmts, f"{args[0]}.n"
+        if name == "unchecked-ref":
+            for x in e[
+                1:3
+            ]:  # the proof was about these variables: they must keep their values
+                if not isinstance(x, Sym) or x in self.assigned:
+                    raise OffshoreError(
+                        f"unchecked-ref through {clip(flat(x), 30)}, which isn't a variable "
+                        "or is assigned: its proof may no longer hold"
+                    )
+            self.rep["unchecked"] += 1
+            return stmts, f"{args[0]}.p[{args[1]}]"
+        if name == "vector-ref":
+            self.rep["bounds checks"] += 1
+            return stmts, f"{args[0]}.p[msp_idx({args[1]}, {args[0]}.n)]"
+        if name == "vector-length":
+            return stmts, f"{args[0]}.n"
+        if name == "eq?" and tres(self.ty[("eq?", id(e))]) == "str":
+            raise OffshoreError("eq? on strings can't be offshored")
+        if len(args) == 1:
+            return stmts, args[0]
+        return stmts, "(" + f" {_C_INFIX[name]} ".join(args) + ")"
+
+    def effect(self, e: Ast) -> list[str]:
+        """Statements that evaluate e for its effect only."""
+        s, c = self.expr(e)
+        if isinstance(e, list) and e[0] in (SET, WHILE):
+            return s  # the assignment or loop is the effect
+        return s + [f"(void){c};"]
+
+    def simple(self, e: Ast) -> bool:
+        """Can e be one C expression? (no binders, no loop jumps)"""
+        if not isinstance(e, list):
+            return True
+        if e[0] in (LET, LETREC, DO, FN, SET, WHILE) or e[0] in self.loops:
+            return False
+        return all(self.simple(x) for x in e[1:])
+
+    def via_tmp(self, e: Ast) -> tuple[list[str], str]:
+        t = self.tmp()
+        return [f"{self.ctype(self.ty[id(e)])} {t};"] + self.stmt(
+            e, ("set", t, None)
+        ), t
+
+    def stmt(self, e: Ast, dest: Dest) -> list[str]:
+        """Statements that compute e and deliver its value to dest: ("ret",)
+        returns it; ("set", var, label) assigns it, then jumps to label."""
+        m = self.mark(e)
+        return m + self._stmt(e, dest)
+
+    def _stmt(self, e: Ast, dest: Dest) -> list[str]:
+        if not isinstance(e, list):
+            return self.deliver(self.atom(e), dest)
+        h = e[0]
+        if h is IF:
+            s, c = self.expr(e[1])
+            return s + [
+                f"if ({c}) {{",
+                *c_indent(self.stmt(e[2], dest)),
+                "} else {",
+                *c_indent(self.stmt(e[3], dest)),
+                "}",
+            ]
+        if h is AND or h is OR:
+            if self.simple(e):
+                return self.deliver(self.expr(e)[1], dest)
+            if len(e) == 2:
+                return self.stmt(e[1], dest)
+            # (and a b ...) = (if a (and b ...) #f), and dually for or
+            s, c = self.expr(e[1])
+            test = c if h is AND else f"!{c}"
+            return s + [
+                f"if ({test}) {{",
+                *c_indent(self.stmt([h, *e[2:]], dest)),
+                "} else {",
+                *c_indent(self.deliver("false" if h is AND else "true", dest)),
+                "}",
+            ]
+        if h is LET:
+            s, c = self.expr(e[2])
+            return (
+                s
+                + [f"{self.ctype(self.ty[e[1]])} {c_name(e[1])} = {c};"]
+                + self.stmt(e[3], dest)
+            )
+        if h is DO:
+            out = []
+            for x in e[1:-1]:
+                out += self.effect(x)
+            return out + self.stmt(e[-1], dest)
+        if h is LETREC:
+            if self.loopable(e):
+                return self.loop_group(e, dest)
+            self.lift_group(e[1])
+            return self.stmt(e[2], dest)
+        if h in self.loops:
+            return self.tail_call(h, e[1:])
+        s, c = self.expr(e)
+        return s + self.deliver(c, dest)
+
+    def loopable(self, e: Ast) -> bool:
+        names = {n for n, _ in e[1]}
+        return all(
+            self.tail_only(names, r[2], True) for _, r in e[1]
+        ) and self.tail_only(names, e[2], True)
+
+    def loop_group(self, e: Ast, dest: Dest) -> list[str]:
+        end = []
+        if dest[0] == "set" and dest[2] is None:
+            label = self.tmp("done")
+            dest = ("set", dest[1], label)
+            end = [f"{label}:;"]
+        decls = []
+        for name, rhs in e[1]:
+            self.loops[name] = (c_name(name), rhs[1])
+            decls += [f"{self.ctype(self.ty[p])} {c_name(p)};" for p in rhs[1]]
+            self.rep["loops"].append(
+                (c_name(name), [ctshow(tres(self.ty[p])) for p in rhs[1]])
+            )
+        body = decls + self.stmt(e[2], dest)
+        for name, rhs in e[1]:
+            body += [f"{c_name(name)}: {{", *c_indent(self.stmt(rhs[2], dest)), "}"]
+        return ["{", *c_indent(body), "}"] + end
+
+    def tail_call(self, h: Sym, args: list[Any]) -> list[str]:
+        label, params = self.loops[h]
+        if len(params) != len(args):
+            raise OffshoreError(f"{h.name} takes {len(params)} arguments")
+        stmts, new = [], []
+        for p, a in zip(params, args):
+            s, c = self.expr(a)
+            stmts += s
+            if c != c_name(p):
+                new.append((p, c))
+        # A parameter needs a temporary only if a later new value reads it.
+        direct, late = [], []
+        for k, (p, c) in enumerate(new):
+            if any(re.search(rf"\b{c_name(p)}\b", c2) for _, c2 in new[k + 1 :]):
+                t = self.tmp()
+                stmts.append(f"{self.ctype(self.ty[p])} {t} = {c};")
+                late.append(f"{c_name(p)} = {t};")
+            else:
+                direct.append(f"{c_name(p)} = {c};")
+        jump = stmts + direct + late + [f"goto {label};"]
+        return jump if not stmts else ["{", *c_indent(jump), "}"]
+
+    def lift_group(self, bs: list[Any]) -> None:
+        names = {n for n, _ in bs}
+        free = set()
+        for _, rhs in bs:
+            free |= self.free_vars(rhs[2], set(rhs[1]) | names)
+        for v in free:
+            if v in self.inout:
+                raise OffshoreError(
+                    f"{v.name} is an inout parameter, used inside another function"
+                )
+            if v in self.loops:
+                raise OffshoreError(
+                    f"{v.name} is a loop, and is called from a function that isn't"
+                )
+            free = free | set(self.lifted.get(v, ()))  # calls pass their extras on
+        # variables only: primitives and functions aren't passed
+        extra = sorted(
+            (v for v in free if v in self.ty and v not in self.funs),
+            key=lambda v: v.name,
+        )
+        for n, _ in bs:
+            self.lifted[n] = extra
+        saved = self.loops
+        self.loops = {}
+        try:
+            for n, rhs in bs:
+                ps = list(rhs[1]) + extra
+                sig = (
+                    f"static {self.ctype(self.funs[n][1])} {c_name(n)}("
+                    + (
+                        ", ".join(f"{self.ctype(self.ty[p])} {c_name(p)}" for p in ps)
+                        or "void"
+                    )
+                    + ")"
+                )
+                self.protos.append(sig + ";")
+                self.rep["static functions"].append(c_name(n))
+                self.defs.append(
+                    "\n".join([sig + " {", *c_indent(self.stmt(rhs[2], ("ret",))), "}"])
+                )
+        finally:
+            self.loops = saved
+
+    def function(
+        self, ast: Ast, sig: Value = None, result: Value = None
+    ) -> tuple[str, list[CType], CType]:
+        """-> (C source, parameter types, result type). sig, if given, is the
+        list of parameter types as data, and result the result's (27);
+        otherwise they are inferred."""
+        types = (
+            [self.sig_type(t, top=True) for t in to_list(sig)]
+            if sig is not None
+            else None
+        )
+        rtype = self.sig_type(result) if result is not None else None
+        e = self.prep(ast)
+        if not (isinstance(e, list) and e and e[0] is FN):
+            raise OffshoreError(
+                "offshore expects code for a function, (fn (x ...) body)"
+            )
+        if types is not None and len(types) != len(e[1]):
+            raise OffshoreError(
+                f"the signature has {len(types)} types for {len(e[1])} parameters"
+            )
+        env = {}
+        for k, p in enumerate(e[1]):
+            t = types[k] if types else TVar()
+            if isinstance(t, tuple) and t[0] == "inout":
+                self.inout.add(p)
+                t = t[1]
+            env[p] = t
+            self.owner[p] = None  # the kernel's own: set! may assign them
+        self.ty.update(env)
+        rt = self.infer(e[2], env)
+        if rtype is not None:
+            tunify(rt, rtype, f"the result of {self.name}")
+        params = [
+            f"{self.ctype(env[p])} {'*' if p in self.inout else ''}{c_name(p)}"
+            for p in e[1]
+        ]
+        self.proto = f"{self.ctype(rt)} {self.name}({', '.join(params) or 'void'})"
+        body = self.stmt(e[2], ("ret",))
+        parts = [d for d in self.decls.values() if d]
+        if self.protos:
+            parts.append("\n".join(self.protos))
+        parts += [self.resync(d) for d in self.defs]
+        parts.append(self.resync("\n".join([self.proto + " {", *c_indent(body), "}"])))
+        ptypes: list[CType] = [
+            ("inout", tres(env[p])) if p in self.inout else tres(env[p]) for p in e[1]
+        ]
+        return "\n\n".join(parts) + "\n", ptypes, tres(rt)

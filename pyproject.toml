@@ -10,7 +10,7 @@ requires-python = ">=3.15"
 dependencies = []
 
 [project.scripts]
-ellabella2 = "ellabella2:main"
+ellabella2 = "ellabella2.cli:run"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
@@ -23,5 +23,5 @@ dev = [
 ]
 
 [tool.mypy]
-files = ["msp.py", "tests"]
+files = ["src", "tests"]
 strict = true

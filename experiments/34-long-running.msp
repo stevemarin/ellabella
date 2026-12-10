@@ -112,5 +112,5 @@
 ;; Hashing what was generated costs about 4% of generating it, whether all
 ;; at once or a form at a time (what the generation cache of 32 does), and
 ;; grows with it linearly. Compiled, 10-12%: generation gets 3 times faster,
-;; and hashing, msp.py's own Python, doesn't. Maps hash their keys once: a key's hash is kept
+;; and hashing, the prototype's own Python, doesn't. Maps hash their keys once: a key's hash is kept
 ;; with it, as a native runtime keeps it in the object's header (§7.10).
