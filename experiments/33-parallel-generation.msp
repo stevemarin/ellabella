@@ -1,0 +1,110 @@
+; 33 — Parallel generation.
+;
+; Stage 0 has no mutation and no effects outside programs, so two
+; generation tasks can't see each other's work: fork-join is disentangled by
+; construction, the property MPL needs to give each task its own heap
+; [WYFA20]. Here a worker is a forked process, with a heap of its own as a
+; worker has its own arena (§8):
+;
+;   (par-map f xs [workers])   (map f xs), by worker processes, each over a
+;                              run of xs, joined in order
+;   (par-stats)                the last par-map's workers, and the bytes its
+;                              joins copied in
+;   (wall-time thunk)          (value . "time") for one call
+;
+; A worker's result comes back as an image (32): the join copies it into the
+; parent. Its pointers into memory older than the fork stay pointers (the
+; child has the parent's address space). What the task made is numbered as
+; if the tasks had run one after another, so the result is the same as
+; map's, generated names included. A task has no effects: print in one is an
+; error, not output in a nondeterministic order.
+
+(load "19-self-interpreter.msp")
+
+(def (power n x) (if (= n 0) `1 `(* ~x ~(power (- n 1) x))))
+(def (gen-power n) (gen-fn '(x) (fn (xs) (power n (car xs)))))
+
+(print "=== par-map is map")
+(def ns '(1 2 3 4 5 6))
+(print "same code:" (equal? (show (map gen-power ns)) (show (par-map gen-power ns 3))))
+(print (par-map gen-power '(2 3) 2))
+(print "workers:" (par-stats))
+(print "an effect in a task:" (cdr (try (fn () (par-map (fn (x) (print x)) '(1 2) 2)))))
+
+;; ---------- which of 19's forms are independent
+(print "")
+(print "=== 19's forms: what generating one needs")
+;; 19's compiler asks for a function with genletrec (13), which gives back
+;; its NAME at once; the body is generated once per name, and its request
+;; travels up in the code (22a). So generating a body needs the names of the
+;; functions it calls, never their code: every form is independent.
+(def defs (defs-of prog))
+(def (mentions? n e)
+  (cond ((eq? e n) #t)
+        ((pair? e) (if (eq? (car e) 'quote) #f (or (mentions? n (car e)) (mentions? n (cdr e)))))
+        (else #f)))
+(def (callees name)
+  (let* (((params body) (lookup name defs)))
+    (filter-list (fn (n) (and (not (eq? n name)) (mentions? n body))) (map car defs))))
+(def (in? x xs) (and (pair? xs) (or (eq? x (car xs)) (in? x (cdr xs)))))
+(def (bigger a b) (if (> a b) a b))
+(def (depth name path)           ; the longest chain of calls from name
+  (if (in? name path) 0
+      (+ 1 (foldl bigger 0 (map (fn (c) (depth c (cons name path))) (callees name))))))
+(print "functions:" (length defs) "  independent tasks:" (length defs))
+(print "calls:" (map (fn (d) (cons (car d) (callees (car d)))) (filter-list (fn (d) (pair? (callees (car d)))) defs)))
+(print "longest chain of calls:" (foldl bigger 0 (map (fn (d) (depth (car d) nil)) defs)))
+;; If generating a function needed its callees' code (to inline them), the
+;; tasks would run in waves along the call graph: 5 of them, the longest
+;; chain (queens-test -> queens -> try-col -> safe? -> abs), recursion cut.
+
+;; ---------- 19's compiler, a body per task
+(print "")
+(print "=== 19's compiler, bodies generated in parallel")
+;; comp-prog with the bodies generated first, by mapper, and the genletrec
+;; requests answered from them. letrec is letrec*: get reads bodies, which
+;; is bound after it but before anything calls get (with-locus-rec does,
+;; once the code is built). get is made before the fork, so a worker's
+;; requests point at it, and the join keeps the pointer.
+(def (comp-par mapper prog entries)
+  (let* ((defs (defs-of prog)))
+    (with-locus-rec (fn (l)
+      (let* ((g (mkgenlet l)))
+        (letrec ((get (fn (name) (map-get bodies name)))
+                 (fns (fn (name) (g get name)))
+                 (body (fn (name)
+                   (let* (((params b) (lookup name defs)))
+                     (gen-fn params (fn (xs) (cv b (bind params xs nil) fns))))))
+                 (bodies (foldl (fn (m p) (map-set m (car p) (cdr p))) empty-map
+                                (mapper (fn (name) (cons name (body name))) (map car defs)))))
+          (gen-app `list (map fns entries))))))))
+(def (with-workers w) (fn (f xs) (par-map f xs w)))
+(def seq-code (comp-par map prog entries))
+(print "byte-identical to map, with 1 2 4 8 16 workers:"
+       (map (fn (w) (equal? (show seq-code) (show (comp-par (with-workers w) prog entries)))) '(1 2 4 8 16)))
+(def par-fns (bind entries (run (comp-par (with-workers 4) prog entries)) nil))
+(print "runs: fib 15" ((lookup 'fib par-fns) 15) " queens 6" ((lookup 'queens-test par-fns) 6)
+       " calc 40" ((lookup 'calc-test par-fns) 40))
+(print "the same as comp-prog's code:" (equal? (show seq-code) (show code)))
+;; Not quite: the letrec lists the functions in the order they were first
+;; requested, and comp-par requests them in the order of the program, after
+;; generating all of them. The functions are the same.
+
+(print "")
+(print "=== scale: 19's program 16 times over, 256 functions")
+(def big (copies 16))
+(def big-es (entries-of 16))
+(def t-seq (wall-time (fn () (comp-par map big big-es))))
+(print "map            " (cdr t-seq))
+(map (fn (w)
+       (let r (wall-time (fn () (comp-par (with-workers w) big big-es)))
+         (print "par-map" w (if (< w 10) "      " "     ") (cdr r)
+                " same:" (equal? (show (car r)) (show (car t-seq)))
+                " copied in:" (cdr (assoc 'bytes (par-stats))) "bytes")))
+     '(2 4 8 16))
+;; Interpreted, 8 workers generate the 256 functions 3.8x faster than map
+;; (351 -> 92 ms) and 16 workers 4.4x; compiled (--compile), 2.5x (84 -> 34
+;; ms). The bodies alone scale better (332 -> 79 ms with 8 workers); what
+;; doesn't is serial: forking, copying results in (about 670 bytes per
+;; function), and placing 256 bindings into one letrec, which only the
+;; parent can do. Results are byte-identical whatever the number of workers.

@@ -1,0 +1,22 @@
+=== par-map is map
+same code: #t
+(`(fn (x_1) (* x_1 (* x_1 1))) `(fn (x_1) (* x_1 (* x_1 (* x_1 1)))))
+workers: ((workers . 2) (bytes . 635))
+an effect in a task: (nil nil)
+
+=== 19's forms: what generating one needs
+functions: 16   independent tasks: 16
+calls: ((qsort filter append) (sort-test length qsort pseudo) (safe? abs) (queens try-col) (try-col safe? queens) (queens-test queens) (calc assq) (calc-test map length pseudo calc))
+longest chain of calls: 5
+
+=== 19's compiler, bodies generated in parallel
+byte-identical to map, with 1 2 4 8 16 workers: (#t #t #t #t #t)
+runs: fib 15 610  queens 6 4  calc 40 40
+the same as comp-prog's code: #f
+
+=== scale: 19's program 16 times over, 256 functions
+map #time
+par-map 2 #time  same: #t  copied in: 170649 bytes
+par-map 4 #time  same: #t  copied in: 172259 bytes
+par-map 8 #time  same: #t  copied in: 173851 bytes
+par-map 16 #time  same: #t  copied in: 177035 bytes

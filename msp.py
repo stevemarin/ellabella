@@ -37,6 +37,7 @@ Kernels (offshore) also accept set! and while.
 """
 
 import atexit
+import contextlib
 import copy
 import ctypes
 import gc
@@ -53,6 +54,7 @@ import sys
 import tempfile
 import threading
 import time
+import warnings
 import weakref
 from typing import ClassVar
 
@@ -916,7 +918,8 @@ EFFECTS = frozenset(S(x) for x in (
     "print", "read-file", "load", "check", "c-load", "c-time", "c-run",
     "c-import", "c-emit", "c-exe", "c-exec", "c-debug",
     "time-per-call", "%quiet", "compiling?", "steps", "allocs", "live-peak", "regions",
-    "trace-regions", "dump-trace", "module-instances", "bench", "image-save", "image-load"))
+    "trace-regions", "dump-trace", "module-instances", "bench", "image-save", "image-load",
+    "par-stats", "wall-time"))
 
 
 # Primitives that are not effects but leave something in the interpreter
@@ -2432,6 +2435,92 @@ def image_loads(I, data, cache=False):
             setattr(o, f, getattr(o, f) + soff)
         SERIAL.n += hi - lo + 1
     return v
+
+
+# ----------------------------------------------------------------- fork-join (33)
+# A worker is a forked process: its own heap, as a worker has its own arena.
+# Stage 0 has no mutation, so a task can't see another's work (the tasks are
+# disentangled by construction). What a worker returns is copied into the
+# parent as an image, at the join. Its pointers into memory older than the
+# fork (generated names numbered before it, and loci, closures and code
+# values made before it) stay pointers: the child has the parent's address
+# space, so an address names the same live object in both. What the task
+# made is copied and numbered as if the tasks had run one after another.
+
+
+class _ForkPickler(_ImagePickler):
+    def __init__(self, f, prims, gbase, sbase):
+        super().__init__(f, prims)
+        self.gbase, self.sbase = gbase, sbase
+
+    def persistent_id(self, x):
+        if isinstance(x, GSym) and isinstance(x.key, int) and x.key <= self.gbase:
+            return ("o", id(x))
+        f = _SERIAL_FIELD.get(type(x).__name__)
+        if f is not None and getattr(x, f) < self.sbase:
+            return ("o", id(x))
+        pid = super().persistent_id(x)
+        if pid is None and callable(x) and not isinstance(x, (Closure, type)):
+            raise NotImageable(f"not imageable: {show(x)} is a host function (compiled code), a resource")
+        return pid
+
+
+class _ForkUnpickler(_ImageUnpickler):
+    def __init__(self, f, I, gen_name):
+        super().__init__(f, I, gen_name)
+        self.old = set()
+
+    def persistent_load(self, pid):
+        if pid[0] == "o":  # older than the fork: alive in the parent, which waits for the join
+            self.old.add(pid[1])
+            return ctypes.cast(pid[1], ctypes.py_object).value
+        return super().persistent_load(pid)
+
+
+def fork_dumps(I, v, gbase, sbase):
+    """In a worker: its result, for the join."""
+    buf = _io.BytesIO()
+    _ForkPickler(buf, prim_names(I), gbase, sbase).dump(v)
+    return pickle.dumps(("ok", I.gensym_n - gbase, SERIAL.n - sbase, buf.getvalue()), protocol=5)
+
+
+def fork_loads(I, data, gbase, sbase):
+    """At the join: a worker's result, numbered as if its task ran now."""
+    tag, *rest = pickle.loads(data)
+    if tag != "ok":
+        raise LangError(rest[0])
+    gspan, sspan, payload = rest
+    goff, soff = I.gensym_n - gbase, SERIAL.n - sbase
+    made = {}
+
+    def gen_name(base, key, binder):
+        g = made.get(key)
+        if g is None:
+            g = made[key] = COUNTER_NAMES[key + goff] = GSym(base, key + goff, binder)
+        return g
+
+    u = _ForkUnpickler(_io.BytesIO(payload), I, gen_name)
+    v = u.load()
+    if soff:  # renumber what the task made; what is older is the parent's own
+        seen, todo = set(u.old), [v]
+        while todo:
+            x = todo.pop()
+            if x is None or isinstance(x, (bool, int, float, str, bytes, Sym)) or id(x) in seen:
+                continue
+            seen.add(id(x))
+            f = _SERIAL_FIELD.get(type(x).__name__)
+            if f is not None:
+                setattr(x, f, getattr(x, f) + soff)
+            if isinstance(x, (list, tuple, frozenset, set)):
+                todo.extend(x)
+            elif isinstance(x, dict):
+                todo.extend(x.keys())
+                todo.extend(x.values())
+            elif hasattr(x, "__slots__"):
+                todo.extend(getattr(x, s, None) for s in x.__slots__ if s != "erase")
+    I.gensym_n += gspan
+    SERIAL.n += sspan
+    return v, len(payload)
 
 
 # ----------------------------------------------------------------- compiling to Python
@@ -5152,6 +5241,82 @@ def install_prims(I):
         names are made anew, so it can't capture a name of this process."""
         with open(os.path.join(I.file_dir, path), "rb") as f:
             return image_loads(I, f.read())
+
+    # ---- fork-join (33)
+    @p("par-map")
+    def _par_map(f, xs, workers=None):
+        """(par-map f xs [workers]) -> (map f xs), computed by worker
+        processes, each over a run of xs, joined in order. The result is the
+        same as map's, generated names included. A task has no effects."""
+        items = to_list(xs)
+        w = min(len(items), int(workers) if workers is not None else os.cpu_count() or 1)
+        if w <= 1:
+            return from_list([I.apply(f, [x]) for x in items])
+        size, extra = divmod(len(items), w)
+        chunks, at = [], 0
+        for i in range(w):
+            n = size + (i < extra)
+            chunks.append(items[at:at + n])
+            at += n
+        sys.stdout.flush()
+        sys.stderr.flush()
+        gbase, sbase = I.gensym_n, SERIAL.n
+        tmp = tempfile.mkdtemp(prefix="msp-par-")
+        jobs = []
+        try:
+            for i, chunk in enumerate(chunks):
+                path = os.path.join(tmp, f"{i}.img")
+                with warnings.catch_warnings():  # fork in a threaded process: the child runs only this thread
+                    warnings.simplefilter("ignore", DeprecationWarning)
+                    pid = os.fork()
+                if pid == 0:  # the worker: whatever happens, it ends here
+                    try:
+                        try:
+                            for e in EFFECTS | WRITES_STATE:
+                                if e in I.glob:
+                                    I.glob[e] = no_effect(e)
+                            data = fork_dumps(I, from_list([I.apply(f, [x]) for x in chunk]), gbase, sbase)
+                        except BaseException as ex:  # noqa: BLE001 - reported at the join
+                            data = pickle.dumps(("error", f"par-map: a task failed: {type(ex).__name__}: {ex}"))
+                        with open(path, "wb") as fh:
+                            fh.write(data)
+                    finally:
+                        os._exit(0)
+                jobs.append((pid, path))
+            out, copied = [], 0
+            for pid, path in jobs:
+                os.waitpid(pid, 0)
+                with open(path, "rb") as fh:
+                    v, size = fork_loads(I, fh.read(), gbase, sbase)
+                copied += size
+                out.extend(to_list(v))
+            I.par_stats = {"workers": w, "bytes": copied}
+            return from_list(out)
+        finally:
+            for pid, _ in jobs:
+                with contextlib.suppress(ChildProcessError):
+                    os.waitpid(pid, os.WNOHANG)
+            shutil.rmtree(tmp, True)
+
+    def no_effect(e):
+        def f(*_):
+            raise LangError(f"{e.name} is an effect, and a par-map task has none")
+        return f
+
+    @p("par-stats")
+    def _par_stats():
+        """(par-stats) -> ((workers . n) (bytes . n)): the last par-map's
+        workers, and the bytes its joins copied into this process."""
+        st = getattr(I, "par_stats", None) or {"workers": 0, "bytes": 0}
+        return from_list([Pair(S(k), x) for k, x in st.items()])
+
+    @p("wall-time")
+    def _wall_time(thunk):
+        """(wall-time thunk) -> (value . "time"): one call, timed."""
+        t0 = time.perf_counter()
+        v = I.apply(thunk, [])
+        dt = time.perf_counter() - t0
+        return Pair(v, f"{dt * 1000:.3g} ms" if dt < 1 else f"{dt:.3g} s")
 
     I.orig = dict(g)  # the primitives as installed, for the compiler to inline
 
