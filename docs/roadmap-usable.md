@@ -637,7 +637,9 @@ which is one more reason to write it during Plans 1–2. S2 also needs the
 generator's own state to obey the stage-0 write rule; experiment 22a removes
 the two tables that don't (§8). Memory management is decided (§8): arenas with
 copy-out and collection at returns and tail calls, about 450 lines of C, no
-tracing collector. Experiment 21d checks the runtime's speed before S1. The compiler compiles each top-level form in its own
+tracing collector. Experiment 21d measured its core in C: allocation and
+copying cost a few nanoseconds per object, and a region per call under half a
+nanosecond. The compiler compiles each top-level form in its own
 arena, so its memory is bounded by the largest form.
 
 **After S4**, the old research items become ordinary work. Generators are
@@ -716,7 +718,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 21  | run-time memory, seen from staging (done)  | staged code allocates only what the program needs; `code-report` reads the rest off the generated code (§8)                            |
 | 21b | collecting at returns, simulated (done)    | peaks 7–12× lower for 0–4% copying with the doubling rule; no escapes (see [arenas-and-immutability.md](arenas-and-immutability.md))   |
 | 21c | collecting at tail calls, simulated (done) | 18: 18,742 → 527 objects; a stream loop 7,539 → 261 without `loop-carry`; an exact use-after-free check finds 0                        |
-| 21d | the arena runtime in C, on replayed traces | 21c's traces dumped and replayed with real bump allocation and Cheney copying; time per allocation and per copied object vs `malloc`   |
+| 21d | the arena runtime in C (done)              | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; 4–19 ns per object copied; a region costs a compiled call 0.3–0.5 ns      |
 | 22  | golden outputs; source positions           | all 21 experiments pass in both modes; an error in generated code names its generator line                                             |
 | 22a | generated names by content                 | `genlet_memo` and `Locus.table` deleted; 13, 18 and 19 generate the same code, up to canonical renaming                                |
 | 22b | no first-class continuations               | `shift`/`reset` deleted; 05b, 08b and 16 rewritten in explicit continuation-passing style, with the same output                        |
@@ -734,9 +736,9 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 33  | parallel generation                        | 19's forms compiled in parallel, one arena per worker, with byte-identical output; how many forms are independent                      |
 | 34  | a long-running stage-0 program             | 19's compiler, using persistent maps, compiles a large module; peak memory under 21c's policy; cost of content hashing                 |
 
-Steps 21, 21b and 21c are done: they measured what staging says about run-time
-memory and simulated collecting at returns and at tail calls (§8). 21d and
-22a–c are each a few days, and come first: 22a and 22b remove things, so the
+Steps 21–21d are done: they measured what staging says about run-time memory,
+simulated collecting at returns and at tail calls, and ran that policy in C
+(§8). 22a–c are each a few days, and come first: 22a and 22b remove things, so the
 rest is built on less. Steps 22–26 are Plan 1 plus D, about 5–7 weeks. After 29 ellabella is a tool someone else could use for real work,
 about 4–6 months from now. Step 30 is optional (Plan 3 weakens once ellabella is
 native). Plan 5's steps S1–S5 follow 29. Steps 32 and 33 test what immutability
@@ -889,6 +891,16 @@ object level [Kov24], applied to memory.
   18 falls to 527 objects, and a stream loop (17's unstaged `zz`) from 7,539 to 261. An exact check finds no use-after-free in any run. What remains in 19
   belongs to calls in the middle of non-tail recursion; freeing it would need
   stack maps, which it isn't worth. About 60 more lines of C.
+
+- **Measured in C** (21d). The runtime's core (bump allocation, regions, the
+  Cheney copy and the move back down, about 60 lines) replays 21c's traces with
+  real addresses. Bump allocation costs 3.5–3.8 ns per object where calls are
+  few, against 22–31 ns for `malloc` without ever freeing. Copying costs 4–19
+  ns per object copied, microseconds per run. A region costs a compiled call
+  one saved pointer and one comparison: 0.3–0.5 ns on `fib`, a function that
+  does nothing but call. Functions that allocate nothing, which `code-report`
+  already finds, can skip even that. No use-after-free with real addresses
+  either.
 
 - **Long-running state** needs nothing extra. A loop that carries a large
   persistent map is a tail call, so each step keeps only the current map, and

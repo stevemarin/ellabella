@@ -109,10 +109,14 @@ two: `(live-peak thunk)` is the most objects alive at once during a call, and
 region keeps only what its result reaches. 21c adds
 `(trace-regions thunk T tail)`, which records a call and replays it collecting
 at tail calls as well, and checks exactly that nothing dropped is used again.
+21d runs the policy for real: `(dump-trace thunk)` writes a recorded call to a
+file, and `(c-run "file.c" args…)` compiles a C program with `cc -O2` and
+returns what it prints. The program is the arena runtime's core, replaying the
+trace.
 
-Every experiment prints the same results in both modes, except where 15, 21, 21b
-and 21c say otherwise: compiled code's closures are Python functions, which
-`allocs` can't count and `regions` and `trace-regions` can't see.
+Every experiment prints the same results in both modes, except where 15, 21, 21b,
+21c and 21d say otherwise: compiled code's closures are Python functions, which
+`allocs` can't count and `regions`, `trace-regions` and `dump-trace` can't see.
 
 ## Results
 
@@ -143,6 +147,7 @@ and 21c say otherwise: compiled code's closures are Python functions, which
 | 21  | what staging says about run-time memory    | yes            | compiled code allocates only what the program needs (02: 5,963 pairs → 0; 18: 71,469 → 45, the output). Fused loops allocate nothing    |
 | 21b | collecting at returns (simulated)          | yes            | peaks 7–12× lower for 0–4% copying (19 sort: 17,233 → 2,273); the doubling rule is needed (17: copying 4,456% → 66%); no escapes        |
 | 21c | collecting at tail calls too (simulated)   | yes            | 18: peak 18,742 → 527; a stream loop 7,539 → 261 with no `loop-carry`; use-after-free 0 in every run                                    |
+| 21d | the arena runtime in C, on replayed traces | yes            | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; copying 4–19 ns per object copied; a region per call costs 0.3–0.5 ns      |
 
 ### What plain MSP can do
 

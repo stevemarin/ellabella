@@ -1,0 +1,72 @@
+; 21d — The arena runtime in C: is it fast?
+;
+; 21b and 21c simulated roadmap §8's memory policy in Python, counting
+; objects. This runs it for real: 21d-arena-runtime.c is the runtime's core
+; (bump allocation in one reserved range, a region per call, and a Cheney
+; copy at returns and tail calls that stops at the mark, then one memmove
+; back down) driving a replay of the same calls.
+;
+;   (dump-trace thunk)          (path result allocated calls tail-calls):
+;                               records one call as 21c does and writes the
+;                               trace to a temporary file
+;   (c-run "file.c" args ...)   compiles a C file with cc -O2, runs it, and
+;                               returns what it prints
+;
+; For each trace the C program replays four ways, best of 30:
+;   malloc, never free    each object from malloc; nothing freed
+;   arena, never collect  bump allocation; nothing freed
+;   arena, returns        collecting at returns (T = 256, doubling rule)
+;   arena, tail calls     at returns and at tail calls
+; and prints the time per object allocated, the peak memory, what the call
+; and return bookkeeping costs per call, and what copying costs per object
+; copied. Objects are a header word, the trace number (the replay needs it)
+; and their fields: a pair is 4 words. A closure has one field for each
+; object its environment holds, because msp's environments hold every
+; variable in scope; a native runtime's flat closures hold only the free
+; ones, so closures here are bigger than they would be.
+;
+; Timing leaves out the replay's own bookkeeping: after a collection it walks
+; the old region to learn where each object went, which a real runtime never
+; does. "per call" is an upper bound: it includes the replay's branching on
+; event kinds, which straight-line call and return code doesn't have. The
+; last section measures that cost in compiled code instead.
+
+(def (replay label thunk)
+  (if (compiling?)
+      (print "===" label ": dump-trace sees interpreted calls only")
+      (let d (dump-trace thunk)
+        (do (print "")
+            (print "===" label " objects" (nth d 2) " calls" (nth d 3)
+                   " tail calls" (nth d 4))
+            (print (c-run "21d-arena-runtime.c" (car d) 256 30))))))
+
+;; Each load is followed by its measurements: 19 redefines 02's prog.
+(load "02-interpreter-to-compiler.msp")
+(replay "02 interpreter, main 15" (fn () (run-interp prog 15)))
+(load "17-streams.msp")
+(replay "17 zz, unstaged streams, 30 x 20" (fn () (u-zz 30 20)))
+(replay "17 tri-sum with lists, n = 200" (fn () (l-tri-sum 200)))
+(load "18-query-compiler.msp")
+(replay "18 query, interpreted" (fn () (interpret q)))
+(load "19-self-interpreter.msp")
+(replay "19 sort 40, interpreted" (fn () ((i 'sort-test) (list 40))))
+(replay "19 queens 5, interpreted" (fn () ((i 'queens-test) (list 5))))
+;; Bump allocation costs 3.5-3.8 ns per object where calls are few (17's
+;; streams, 18), against 22-31 ns for malloc, which here never even frees.
+;; Where the trace has many calls per object (02, 19: up to 10) the per-object
+;; figures include stepping over those calls. Copying costs 4-19 ns per
+;; object copied (the samples are small), and only microseconds in total.
+;; use-after-free is 0 in every replay, with real addresses this time.
+;;
+;; What the replays charge most for is the call: 3.6-4.7 ns per call to keep
+;; a region, more than all the copying in call-heavy traces. Most of that is
+;; the replay deciding what each event is. Compiled, a region per call is
+;; one saved pointer and one comparison on return:
+(print "")
+(print "=== the cost of a region per call, compiled")
+(print (c-run "21d-arena-runtime.c" "calls"))
+;; About a third of a nanosecond, on a function that does nothing but call.
+;; So the runtime's costs are: a few ns per object allocated and per object
+;; copied, and well under a ns per call. A compiler that knows a function
+;; allocates nothing (code-report already finds such functions) can drop
+;; even that.

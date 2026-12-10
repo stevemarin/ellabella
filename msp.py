@@ -2789,6 +2789,66 @@ def install_prims(I):
             ]
         )
 
+    @p("dump-trace")
+    def _dump_trace(thunk):
+        """(dump-trace thunk) -> (path result allocated calls tail-calls):
+        record one call as trace-regions does and write the trace to a
+        temporary file, for a runtime written in C to replay. Objects are
+        numbered in allocation order. One line per event:
+          a ID FIELDS K C1..CK   an object with FIELDS words, the first K
+                                 pointing to objects C1..CK
+          e TAIL K R1..RK        a closure call; R: the closure and its args
+          r ID                   a return; ID -1 when the result is no object
+        Objects made before the call are static (never collected) and appear
+        as non-pointer words, like integers. So do references from an object
+        to a later one: the closures of a letrec, which a native runtime
+        allocates together."""
+        events, tails, r = record_trace(I, thunk)
+        num = {}
+        lines, allocs, calls = [], 0, 0
+        for e in events:
+            if e[0] == "alloc":
+                o = e[1]
+                kids = [num[id(c)] for c in tracked_children(o) if id(c) in num]
+                extra = max(0, 2 - len(kids)) if isinstance(o, Pair) else 1
+                num[id(o)] = allocs
+                lines.append(
+                    f"a {allocs} {len(kids) + extra} {len(kids)} "
+                    + " ".join(map(str, kids))
+                )
+                allocs += 1
+            elif e[0] == "enter":
+                roots = [num[id(x)] for x in e[2] if id(x) in num]
+                lines.append(
+                    f"e {int(e[1] in tails)} {len(roots)} " + " ".join(map(str, roots))
+                )
+                calls += 1
+            else:
+                lines.append(f"r {num.get(id(e[2]), -1)}")
+        if I.c_dir is None:
+            I.c_dir = tempfile.mkdtemp(prefix="msp-c-")
+            atexit.register(shutil.rmtree, I.c_dir, True)
+        fd, path = tempfile.mkstemp(suffix=".trace", dir=I.c_dir)
+        with os.fdopen(fd, "w") as f:
+            f.write(f"trace {allocs} {len(lines)}\n" + "\n".join(lines) + "\n")
+        return from_list([path, r, allocs, calls, len(tails)])
+
+    @p("c-run")
+    def _c_run(path, *args):
+        """(c-run "file.c" arg ...) -> what the C program prints: compile a C
+        file (relative to the file being run) with cc -O2 and run it."""
+        with open(os.path.join(I.file_dir, path)) as f:
+            exe = c_build(f.read(), False)
+        r = subprocess.run(
+            [exe, *[a if isinstance(a, str) else show(a) for a in args]],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if r.returncode != 0:
+            raise LangError(f"{path} failed:\n{r.stderr.strip()}")
+        return r.stdout.rstrip("\n")
+
     @p("code-report")
     def _code_report(c):
         """(code-report c) -> what generated code will allocate, read off its
