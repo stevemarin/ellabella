@@ -35,6 +35,7 @@ import atexit
 import ctypes
 import gc
 import hashlib
+import itertools
 import os
 import queue
 import re
@@ -2762,6 +2763,32 @@ def install_prims(I):
             [r, st["made"], st["peak"], st["copied"], st["colls"], escapes]
         )
 
+    @p("trace-regions")
+    def _trace_regions(thunk, threshold, tail):
+        """(trace-regions thunk threshold tail) -> (result allocated peak
+        copied return-collections tail-collections use-after-free). Records
+        one call's closure calls, allocations and returns, then replays the
+        trace collecting at returns (with the doubling rule) and, with
+        `tail`, at tail calls too: the region of a call that ends in a tail
+        call keeps only what the callee and its arguments reach, and the
+        callee goes on in it. Replaying afterwards is exact because stage 0
+        is immutable: an object's references are fixed when it is made.
+        use-after-free counts objects made after an object they refer to was
+        dropped. Interpreted closures only, as for regions."""
+        events, tails, r = record_trace(I, thunk)
+        st = replay_trace(events, tails, threshold, tail is not False)
+        return from_list(
+            [
+                r,
+                st["made"],
+                st["peak"],
+                st["copied"],
+                st["colls"],
+                st["tcolls"],
+                st["uaf"],
+            ]
+        )
+
     @p("code-report")
     def _code_report(c):
         """(code-report c) -> what generated code will allocate, read off its
@@ -2816,6 +2843,124 @@ def region_reach(root, inside):
         elif hasattr(x, "__slots__") and not isinstance(x, type):
             todo.extend(getattr(x, s) for s in x.__slots__ if hasattr(x, s))
     return out
+
+
+def tracked_children(o):
+    """The pairs, closures and code values o refers to directly (looking
+    through Python containers such as environments)."""
+    out, seen = [], set()
+    todo = [getattr(o, s) for s in o.__slots__ if hasattr(o, s)]
+    while todo:
+        x = todo.pop()
+        if isinstance(x, (Pair, Closure, Code)):
+            out.append(x)
+        elif id(x) in seen:
+            continue
+        else:
+            seen.add(id(x))
+            if isinstance(x, dict):
+                todo.extend(x.values())
+            elif isinstance(x, (list, tuple, set, frozenset)):
+                todo.extend(x)
+            elif hasattr(x, "__slots__") and not isinstance(x, type):
+                todo.extend(getattr(x, s) for s in x.__slots__ if hasattr(x, s))
+    return out
+
+
+def record_trace(I, thunk):
+    """Run thunk, recording ("alloc", obj), ("enter", n, roots) and
+    ("return", n, result) for every closure call n; roots are the closure
+    and its arguments. Returns (events, tail calls, result). A call is a
+    tail call when its caller returns the same value right after it, with
+    nothing allocated or called in between."""
+    events, saved, count = [], {c: c.__init__ for c in (Pair, Closure, Code)}, [0]
+
+    def recording(orig):
+        def init(self, *a, **k):
+            orig(self, *a, **k)
+            events.append(("alloc", self))
+
+        return init
+
+    apply = I.apply
+
+    def traced_apply(f, args):
+        if not isinstance(f, Closure):
+            return apply(f, args)
+        count[0] += 1
+        n = count[0]
+        events.append(("enter", n, [f, *args]))
+        r = apply(f, args)
+        events.append(("return", n, r))
+        return r
+
+    gc.disable()  # objects stay alive in `events`; ids stay unique
+    for cls, init in saved.items():
+        cls.__init__ = recording(init)
+    I.apply = traced_apply
+    try:
+        r = traced_apply(thunk, [])
+    finally:
+        del I.apply
+        for cls, init in saved.items():
+            cls.__init__ = init
+        gc.enable()
+    tails = {
+        a[1]
+        for a, b in itertools.pairwise(events)
+        if a[0] == "return" and b[0] == "return" and b[2] is a[2]
+    }
+    return events, tails, r
+
+
+def replay_trace(events, tails, threshold, use_tails):
+    """Replay a trace from record_trace with collection at returns (and at
+    tail calls), threshold and doubling rule as in regions."""
+    st = {"made": 0, "total": 0, "peak": 0, "copied": 0, "colls": 0, "tcolls": 0}
+    stack = [[[], 0]]  # per frame: [region, objects callees copied into it]
+    born, dropped = {}, {}
+
+    def collect(frame, roots, t):
+        region, survivors = frame
+        if not (len(region) > threshold and len(region) >= 2 * survivors):
+            return region, survivors, False
+        keep = region_reach(roots, {id(o) for o in region})
+        kept = {id(o) for o in keep}
+        for o in region:
+            if id(o) not in kept:
+                dropped[id(o)] = t
+        st["copied"] += len(keep)
+        st["total"] -= len(region) - len(keep)
+        return keep, len(keep), True
+
+    for t, e in enumerate(events):
+        if e[0] == "alloc":
+            stack[-1][0].append(e[1])
+            born[id(e[1])] = t
+            st["made"] += 1
+            st["total"] += 1
+            st["peak"] = max(st["peak"], st["total"])
+        elif e[0] == "enter":
+            if use_tails and e[1] in tails and len(stack) > 1:
+                region, survivors, did = collect(stack[-1], e[2], t)
+                st["tcolls"] += did
+                stack[-1] = [[], 0]  # the callee goes on in the caller's region
+                stack.append([region, survivors])
+            else:
+                stack.append([[], 0])
+        else:
+            region, survivors, did = collect(stack.pop(), e[2], t)
+            st["colls"] += did
+            stack[-1][0].extend(region)
+            stack[-1][1] += survivors
+    st["uaf"] = sum(
+        1
+        for e in events
+        if e[0] == "alloc"
+        for c in tracked_children(e[1])
+        if dropped.get(id(c), len(events)) < born[id(e[1])]
+    )
+    return st
 
 
 def code_report(ast):

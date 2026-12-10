@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~3200-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~3400-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -106,11 +106,13 @@ carries. `(load "file")` runs another experiment silently, so 21 can reuse 02,
 17, 18 and 19; the level checker reads the loaded file's definitions. 21b adds
 two: `(live-peak thunk)` is the most objects alive at once during a call, and
 `(regions thunk T doubling)` simulates collecting at returns, where each call's
-region keeps only what its result reaches.
+region keeps only what its result reaches. 21c adds
+`(trace-regions thunk T tail)`, which records a call and replays it collecting
+at tail calls as well, and checks exactly that nothing dropped is used again.
 
-Every experiment prints the same results in both modes, except where 15, 21 and
-21b say otherwise: compiled code's closures are Python functions, which `allocs`
-can't count and `regions` can't see.
+Every experiment prints the same results in both modes, except where 15, 21, 21b
+and 21c say otherwise: compiled code's closures are Python functions, which
+`allocs` can't count and `regions` and `trace-regions` can't see.
 
 ## Results
 
@@ -140,6 +142,7 @@ can't count and `regions` can't see.
 | 20  | the generators of 01, 06, 17 emitting C    | yes            | generators unchanged. Regex 6× faster than Kernighan–Pike's C; fused streams as fast as hand-written loops; `power` no better than `cc` |
 | 21  | what staging says about run-time memory    | yes            | compiled code allocates only what the program needs (02: 5,963 pairs → 0; 18: 71,469 → 45, the output). Fused loops allocate nothing    |
 | 21b | collecting at returns (simulated)          | yes            | peaks 7–12× lower for 0–4% copying (19 sort: 17,233 → 2,273); the doubling rule is needed (17: copying 4,456% → 66%); no escapes        |
+| 21c | collecting at tail calls too (simulated)   | yes            | 18: peak 18,742 → 527; a stream loop 7,539 → 261 with no `loop-carry`; use-after-free 0 in every run                                    |
 
 ### What plain MSP can do
 

@@ -1,0 +1,70 @@
+; 21c — Collecting at tail calls too
+;
+; 21b collected at returns. What it couldn't free belongs to calls that
+; haven't returned: a loop that allocates on every step and calls itself.
+; At a tail call the caller's frame is finished, so its region can be
+; collected there, with the callee and its arguments as the only roots; the
+; callee then goes on in that region. Still no barrier and no stack maps.
+;
+;   (trace-regions thunk T tail)   (result allocated peak copied
+;                                  return-collections tail-collections
+;                                  use-after-free). Records one call's
+;                                  calls, allocations and returns, then
+;                                  replays them collecting at returns (T and
+;                                  the doubling rule, as in 21b) and, with
+;                                  tail, at tail calls.
+;
+; Replaying afterwards is exact because stage 0 is immutable: what an
+; object refers to is fixed when it is made. That also gives an exact check:
+; use-after-free counts objects made after something they refer to was
+; dropped. It must be 0.
+;
+; A tail call is recognised from the trace: the caller returns the callee's
+; value right after it, with nothing allocated or called in between.
+; Interpreted calls only, so under --compile this prints a note for each.
+
+(def (pct a b) (/ (* 100 a) (if (= b 0) 1 b)))
+(def (policy label thunk tail)
+  (let r (trace-regions thunk 256 tail)
+    (print "   " label " peak" (nth r 2) " copied" (nth r 3)
+           (string-append "(" (show (pct (nth r 3) (nth r 1))) "%)")
+           " at returns" (nth r 4) " at tail calls" (nth r 5)
+           " use-after-free" (nth r 6))))
+(def (measure label thunk)
+  (if (compiling?)
+      (print "===" label ": trace-regions sees interpreted calls only")
+      (let ideal (live-peak thunk)
+        (do (print "")
+            (print "===" label " allocated" (nth ideal 1) " ideal peak" (nth ideal 2))
+            (policy "returns            " thunk #f)
+            (policy "returns, tail calls" thunk #t)))))
+
+;; Each load is followed by its measurements: 19 redefines 02's prog.
+(load "02-interpreter-to-compiler.msp")
+(measure "02 interpreter, main 15" (fn () (run-interp prog 15)))
+(load "17-streams.msp")
+(measure "17 zz, unstaged streams, 30 x 20" (fn () (u-zz 30 20)))
+;; The case roadmap §8 had a separate loop-carry form for: a loop whose
+;; state is replaced every step. Returns alone free nothing until the loop
+;; ends; collecting at each tail call keeps the loop at the threshold.
+;; That is below the "ideal": msp has no real tail calls (each is a Python
+;; call that keeps its caller's environment alive), so live-peak counts
+;; every finished step of the loop. A language with tail calls doesn't
+;; keep them, and use-after-free confirms that dropping them is safe.
+(measure "17 tri-sum with lists, n = 200" (fn () (l-tri-sum 200)))
+;; Not a loop: a recursive list builder. Tail calls change nothing, and
+;; the doubling rule still bounds copying (see 21b).
+(load "18-query-compiler.msp")
+(measure "18 query, interpreted" (fn () (interpret q)))
+;; The gap 21b left: 18742 objects against an ideal of 79, held by the
+;; interpreter's loop over the orders. Collected at tail calls it falls to a
+;; few hundred, the threshold's order.
+(load "19-self-interpreter.msp")
+(measure "19 sort 40, interpreted" (fn () ((i 'sort-test) (list 40))))
+(measure "19 queens 5, interpreted" (fn () ((i 'queens-test) (list 5))))
+;; What remains in 19 is held by calls in the middle of non-tail recursion
+;; (quicksort's append, queens' search). Freeing that would need stack maps
+;; at every call; the few thousand objects aren't worth it.
+;;
+;; use-after-free is 0 in every run: nothing a collection dropped, at a
+;; return or at a tail call, was used again.

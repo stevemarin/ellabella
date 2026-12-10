@@ -296,7 +296,10 @@ Everything in §2 follows from them.
 ## 5. Proposed changes to the roadmap
 
 Applied to the roadmap on 9 December 2026: §7 decisions 10–12, §8 and the
-experiment table in §6.
+experiment table in §6. A later review went further than S4: the roadmap
+drops first-class continuations altogether (its §7.12), so L4's multi-shot
+continuations are gone, and collection at tail calls (experiment 21c) replaces
+`loop-carry`.
 
 1. **§8, "Later, optionally" becomes part of the plan:** collection at returns
    and tail calls, using a threshold and the doubling rule. Add the table from

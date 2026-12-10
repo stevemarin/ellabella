@@ -14,7 +14,7 @@ compiler, not the product._
 The project's real discovery is not any single feature. It is that one data
 structure, a code value that knows its free variables (`fv`) and carries its
 pending bindings (`vb`, `cand`), does the work that other languages split across
-separate systems. This document claims that **six small ideas** take that record
+separate systems. This document claims that **seven small ideas** take that record
 the rest of the way to a usable language. Each one reuses machinery that already
 exists, and each is a few hundred lines:
 
@@ -28,9 +28,8 @@ exists, and each is a few hundred lines:
 | F   | **Proofs are stage-0 values**               | a generator that knows `i < len` emits the unchecked access             | ~200 + library               |
 | H   | **Generated code carries its memory facts** | closed code with unique binders is cheap to analyse precisely           | ~200, in `cgen`              |
 
-Experiment 21 added a seventh, **H: generated code carries its memory facts**
-(§1.H): staged code allocates only what the program needs, and what it allocates
-can be read off the code before it runs.
+H came from experiment 21: staged code allocates only what the program needs,
+and what it allocates can be read off the code before it runs.
 
 There is also one optional research idea (G, _brackets over a builder_). It
 would close the last expressiveness gap in experiment 18 and give every staged
@@ -54,6 +53,41 @@ semantics first, and the Python implementation is one way to meet it.
 ---
 
 ## 1. The ideas
+
+### What users write: syntax, Core and C
+
+msp has three representations, and every idea below works on one of them:
+
+| layer      | what it is                                                                                                                | who reads it                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| **syntax** | the reader's output: s-expressions with source positions, plus their scopes as syntax closures (B)                        | splices, through `syntax-parts` and `syntax->datum`                  |
+| **Core**   | what `build` produces: about ten core forms, binders renamed, generated variables, persisted values (slots and constants) | `run`, `offshore`, PyGen, `code-report`, content hashes, images (§8) |
+| **C**      | the kernel tier or the hosted tier (E)                                                                                    | `cc`                                                                 |
+
+**Core is the IR.** The s-expression is only the first layer of syntax. Core is
+what `run`, the C back end and the cache consume. It is what step S2 must
+reimplement in eb, and what content hashes and images are defined over. So it
+gets a written grammar first (experiment 22c), before the rest of the semantics.
+
+There are three kinds of user:
+
+- **Scripts** are plain stage-0 code: dynamic, immutable, no brackets.
+- **Library authors** write generators, with `def~`, `` ` `` and `~`.
+- **eb/C users**, the headline niche, mostly write stage-1 code by hand. The
+  body of `(export (sum (xs (slice i64))) …)` is an implicit bracket, and the
+  splices in it (`for`, `match`, a regex) look like ordinary calls (§7.2).
+
+**One bracket language, two consumers.** Code in a bracket can end up as a
+kernel (`offshore`), which is mutable and first-order, or as stage-0 code
+(`run`, the hosted tier), which is immutable. The consumer decides which forms
+are legal: `offshore` accepts `set!`, `while` and `inout`, and `run` refuses
+them with an error naming the bracket, in the place the scope check already
+reports from. A code value never records which tier it is for.
+
+**Surface syntax.** S-expressions stay. Rhombus needed a different intermediate
+form, "shrubbery" notation, to get infix syntax [FAA+23], so a later
+indentation reader would keep splices that use `syntax-parts` and break those
+that pattern-match on `syntax->datum`. Libraries should prefer `syntax-parts`.
 
 ### A. A file is a bracket (stage −1 needs no new machinery)
 
@@ -202,7 +236,7 @@ The same descriptors are what the C back end (E) uses for structs, and what a C
 header importer produces (§3, plan 2). So there is one representation for "a
 type" across stage −1, stage 0 and C.
 
-**Cost.** About 200 lines of primitives (vectors, hash tables, tagged records)
+**Cost.** About 200 lines of primitives (vectors, persistent maps, tagged records)
 plus `record`, `variant` and `match` in the prelude (about 300 lines of eb).
 
 ### D. Authority is the free variables
@@ -265,7 +299,7 @@ Experiments 17 and 20 show this already. A higher-order, dynamically typed
 stream library generates first-order code, and `offshore` infers its C types by
 plain unification, with no annotations. Make that the language's architecture:
 
-- **Stage 0 (the generator)** is dynamic, higher-order and garbage-collected. It
+- **Stage 0 (the generator)** is dynamic, higher-order, and managed by arenas (§8). It
   holds all abstraction: generics, higher-order functions, iterators, type
   classes as dictionaries (04), and interpreters (02, 18, 19).
 - **Stage 1 (the target)** is first-order, monomorphic and closure-free, and its
@@ -449,6 +483,9 @@ each); treat it as ±50%.
 | step                                                                     | size                      | experiment |
 | ------------------------------------------------------------------------ | ------------------------- | ---------- |
 | golden outputs for 01–21 in both modes (timings masked)                  | ~80 py                    | 22         |
+| content-addressed generated names; no `genlet`/`genletrec` tables        | ~100 py                   | 22a        |
+| no `shift`/`reset`: 05b, 08b, 16 in explicit continuation-passing style  | −150 py                   | 22b        |
+| the grammar of Core; one bracket, two consumers                          | ~50 py + a document       | 22c        |
 | strings as bytes, `#\a` as an integer, `i64` range checks (§8)           | ~80 py                    | 22         |
 | reader positions + provenance in errors                                  | ~150 py                   | 22         |
 | file-as-bracket loader, module scope, `def~`, top-level `~`              | ~300 py                   | 23         |
@@ -456,7 +493,7 @@ each); treat it as ±50%.
 | vectors, persistent maps, records, `record`/`variant`/`match`/`derive-*` | ~200 py, ~300 eb          | 24         |
 | modules and imports, instantiated per phase                              | ~200 py                   | 25         |
 
-**Result:** `msp.py` grows from ~2.9k to ~3.8k lines (or splits into `reader`,
+**Result:** `msp.py` grows from ~3.4k to ~4.2k lines (or splits into `reader`,
 `build`, `eval`, `pygen`, `cgen`, `check`), plus a ~600-line `prelude.eb`. The
 language gets `match`, records, modules and user-defined forms, and the
 experiments become a regression suite. **About 3–5 weeks.** **Risk, settled:**
@@ -467,9 +504,10 @@ changes only in how it reads a top-level name.
 **Portability, settled** (§8): integers are `i64` and trap on overflow; bytes
 are integers (`#\a` is 97); strings are immutable UTF-8 bytes; stage 0 uses
 persistent maps, not mutable hash tables, and they iterate in the order of their
-content hashes, the same on every run (§7.10). One smaller choice remains, since
-the golden tests compare printed output: how floats and generated names (`x_12`)
-print.
+content hashes, the same on every run (§7.10). Printing is settled too (§7.14),
+since the golden tests compare printed output: generated names are numbered in
+order of appearance, and floats print as the shortest string that reads back
+to the same value.
 
 ### Plan 2: "eb/C: the preprocessor C should have had" (headline niche)
 
@@ -595,9 +633,11 @@ projection applied to the language itself. Experiment 19 already did it for a
 
 **What it decides early.** S2 is the hard step: the `Code` record, placement and
 C4C must be written in eb, so they need a written semantics before that point,
-which is one more reason to write it during Plans 1–2. Memory management is
-decided (§8): arenas with copy-out and collection at returns, about 450 lines of
-C, no tracing collector. The compiler compiles each top-level form in its own
+which is one more reason to write it during Plans 1–2. S2 also needs the
+generator's own state to obey the stage-0 write rule; experiment 22a removes
+the two tables that don't (§8). Memory management is decided (§8): arenas with
+copy-out and collection at returns and tail calls, about 450 lines of C, no
+tracing collector. Experiment 21d checks the runtime's speed before S1. The compiler compiles each top-level form in its own
 arena, so its memory is bounded by the largest form.
 
 **After S4**, the old research items become ordinary work. Generators are
@@ -648,8 +688,9 @@ C, and `cc`, is the back end.
 
 A later, optional bet: **surface syntax.** S-expressions limit adoption. Because
 every extension is a splice over syntax closures (B), a Rhombus-style
-indentation reader [FAA+23] could replace the reader later without touching the
-extension story. Do it last, if at all.
+indentation reader [FAA+23] could replace the reader later, keeping every
+splice written with `syntax-parts` rather than `syntax->datum` (§1, "What users
+write"). Do it last, if at all.
 
 ---
 
@@ -670,31 +711,38 @@ extension story. Do it last, if at all.
 
 Each step has one measurable acceptance test, in the style of 01–20.
 
-| exp | step                                      | acceptance test                                                                                                                        |
-| --- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| 21  | run-time memory, seen from staging (done) | staged code allocates only what the program needs; `code-report` reads the rest off the generated code (§8)                            |
-| 21b | collecting at returns, simulated (done)   | peaks 7–12× lower for 0–4% copying with the doubling rule; no escapes (see [arenas-and-immutability.md](arenas-and-immutability.md))   |
-| 22  | golden outputs; source positions          | all 21 experiments pass in both modes; an error in generated code names its generator line                                             |
-| 23  | file as a bracket; syntax closures        | `desugar` deleted; 18 and 19 generate byte-identical code from `prelude.eb`                                                            |
-| 24  | records, variants, `match`, `derive-*`    | experiment 10 rewritten with no separate schema data; `point` derives eq/show/validate                                                 |
-| 25  | modules with phases                       | the stream library (17) is an importable module, used at stage −1 and at stage 0 in the same program                                   |
-| 26  | lexical authority (D)                     | 07's bug becomes a generation-time error; no experiment does I/O without a capability                                                  |
-| 27  | eb/C: structs, slices, loops, `inout`     | 17's pipelines over C arrays; a C struct round-trips through generated code; a memory report (H) for each exported function            |
-| 28  | proofs as values (F)                      | zero checks inside fused loops; one check per access in a hand-written loop; time both                                                 |
-| 29  | `import-c`, `#line`, `emit`               | derive a printer for a struct from a real system header; `gdb` steps through the `.eb` source                                          |
-| 30  | eb/py                                     | the regex matcher and query compiler called from Python on numpy data                                                                  |
-| 31  | builders (G), optional                    | every experiment's generators checked automatically against their `eval`-builder erasure; 18's bracketed predicate gets the index join |
-| 32  | images and a generation cache             | a value copied out of an arena saved and loaded (`pickle` standing in for `mmap`); re-running 18 and 19 hits the cache for every form  |
-| 33  | parallel generation                       | 19's forms compiled in parallel, one arena per worker, with byte-identical output; how many forms are independent                      |
+| exp | step                                       | acceptance test                                                                                                                        |
+| --- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 21  | run-time memory, seen from staging (done)  | staged code allocates only what the program needs; `code-report` reads the rest off the generated code (§8)                            |
+| 21b | collecting at returns, simulated (done)    | peaks 7–12× lower for 0–4% copying with the doubling rule; no escapes (see [arenas-and-immutability.md](arenas-and-immutability.md))   |
+| 21c | collecting at tail calls, simulated (done) | 18: 18,742 → 527 objects; a stream loop 7,539 → 261 without `loop-carry`; an exact use-after-free check finds 0                        |
+| 21d | the arena runtime in C, on replayed traces | 21c's traces dumped and replayed with real bump allocation and Cheney copying; time per allocation and per copied object vs `malloc`   |
+| 22  | golden outputs; source positions           | all 21 experiments pass in both modes; an error in generated code names its generator line                                             |
+| 22a | generated names by content                 | `genlet_memo` and `Locus.table` deleted; 13, 18 and 19 generate the same code, up to canonical renaming                                |
+| 22b | no first-class continuations               | `shift`/`reset` deleted; 05b, 08b and 16 rewritten in explicit continuation-passing style, with the same output                        |
+| 22c | Core and its two consumers                 | a written grammar of Core that `build` is checked against; `run` refuses a bracket with `set!`, which `offshore` accepts               |
+| 23  | file as a bracket; syntax closures         | `desugar` deleted; 18 and 19 generate byte-identical code from `prelude.eb`                                                            |
+| 24  | records, variants, `match`, `derive-*`     | experiment 10 rewritten with no separate schema data; `point` derives eq/show/validate                                                 |
+| 25  | modules with phases                        | the stream library (17) is an importable module, used at stage −1 and at stage 0 in the same program                                   |
+| 26  | lexical authority (D)                      | 07's bug becomes a generation-time error; no experiment does I/O without a capability                                                  |
+| 27  | eb/C: structs, slices, loops, `inout`      | 17's pipelines over C arrays; a C struct round-trips through generated code; a memory report (H) for each exported function            |
+| 28  | proofs as values (F)                       | zero checks inside fused loops; one check per access in a hand-written loop; time both                                                 |
+| 29  | `import-c`, `#line`, `emit`                | derive a printer for a struct from a real system header; `gdb` steps through the `.eb` source                                          |
+| 30  | eb/py                                      | the regex matcher and query compiler called from Python on numpy data                                                                  |
+| 31  | builders (G), optional                     | every experiment's generators checked automatically against their `eval`-builder erasure; 18's bracketed predicate gets the index join |
+| 32  | images and a generation cache              | a value copied out of an arena saved and loaded (`pickle` standing in for `mmap`); re-running 18 and 19 hits the cache for every form  |
+| 33  | parallel generation                        | 19's forms compiled in parallel, one arena per worker, with byte-identical output; how many forms are independent                      |
+| 34  | a long-running stage-0 program             | 19's compiler, using persistent maps, compiles a large module; peak memory under 21c's policy; cost of content hashing                 |
 
-Steps 21 and 21b are done: they measured what staging says about run-time memory
-and simulated collecting at returns (§8). Steps 22–26 are Plan 1 plus D, about
-5–7 weeks. After 29 ellabella is a tool someone else could use for real work,
+Steps 21, 21b and 21c are done: they measured what staging says about run-time
+memory and simulated collecting at returns and at tail calls (§8). 21d and
+22a–c are each a few days, and come first: 22a and 22b remove things, so the
+rest is built on less. Steps 22–26 are Plan 1 plus D, about 5–7 weeks. After 29 ellabella is a tool someone else could use for real work,
 about 4–6 months from now. Step 30 is optional (Plan 3 weakens once ellabella is
 native). Plan 5's steps S1–S5 follow 29. Steps 32 and 33 test what immutability
 buys beyond freeing memory
-([arenas-and-immutability.md](arenas-and-immutability.md) §2); they can go
-anywhere after 25.
+([arenas-and-immutability.md](arenas-and-immutability.md) §2); they and 34 can
+go anywhere after 25.
 
 **From now on, freeze the Python back end.** `PyGen` keeps working, so the
 `--compile` columns of the golden tests stay meaningful, but it gets no new
@@ -734,23 +782,46 @@ features. New features go into the semantics, `prelude.eb` and the C back end.
 9. **Maps.** Stage 0 uses persistent hash maps, not mutable tables.
 10. **Stage 0 is purely a function of content.** No program at stage −1 or 0 can
     observe an address. `eq?` works only on atoms (symbols, integers, bytes,
-    booleans, `()`); everything else compares with `equal?`, sped up by a cached
-    content hash. Maps iterate in hash order, so the order is the same on every
-    run. Generated names are numbered records, never interned symbols. This is
-    what makes copying invisible, and what images, caching and parallel
-    generation rely on (§8).
+    booleans, `()` and generated names); everything else compares with
+    `equal?`, sped up by a cached content hash. Maps iterate in hash order, so
+    the order is the same on every run. Generated names are atoms but never
+    interned symbols. The names `genlet` and `genletrec` make are derived from
+    content (the expression or key, and the locus), so the same request gets
+    the same name without a table (§8, experiment 22a). This is what makes
+    copying invisible, and what images, caching and parallel generation rely
+    on.
 11. **The only stage-0 write is a transient in the current arena.** A builder
     (vector, map, bytes) is mutable until `freeze`, which is O(1), and can be
     written only while it is in the current arena: the same `p >= mark` test the
     arena already makes. There are no lazy values or memoising thunks at
     stage 0.
-12. **A continuation stays inside the arena it was captured in.** `reset`
-    happens inside the `with-arena`, so copying out never copies a stack.
+12. **No first-class continuations.** `genlet` passes its bindings up inside
+    code values and never needed them; only 05b, 08b and 16 use `shift`/`reset`,
+    and 11 shows the scope extrusion they cause. Without them the runtime
+    never captures a stack, copying out never meets one, 11's bug can't be
+    written, and the last reason for ML's value restriction at stage 0 goes
+    away (references were the other, and there are none). `msp.py` keeps them
+    only until 22b rewrites those experiments. (This replaces the earlier
+    rule that a continuation stays inside its arena.)
+13. **Core is the IR** (§1, "What users write"). One bracket language; the
+    consumer decides which forms are legal: kernels accept mutation and `run`
+    refuses it.
+14. **Printing.** Generated names print numbered in order of appearance in the
+    printed code (`x_1`, `x_2` per top-level form), so output doesn't depend on
+    how many names were made before, or in which worker. Floats print as the
+    shortest string that reads back to the same value.
+15. **Foreign code never keeps a stage-0 pointer.** Collection moves young
+    objects, so C receives second-class slices it may use during the call only.
+    Anything C keeps is a resource (§8).
+16. **Errors are a second kind of return.** An error value leaves each arena by
+    being copied out, like a result, and resources in the dropped arenas are
+    finalized.
 
-Decisions 10–12 come from
-[arenas-and-immutability.md](arenas-and-immutability.md) §3.
+Decisions 10–11 come from
+[arenas-and-immutability.md](arenas-and-immutability.md) §3; 12–16 from a
+review of the whole roadmap after experiment 21c.
 
-Still open: how floats and generated names print (Plan 1).
+Still open: the syntax of kernel types and exports (experiment 27).
 
 ## 8. Memory model (decided 9 December 2026)
 
@@ -787,21 +858,24 @@ object level [Kov24], applied to memory.
 - **`(with-arena body)`** records `mark`, runs `body`, and copies its result out
   with a Cheney copy that stops at any pointer below `mark`: only the new part
   of the result is copied. The copy goes to a scratch range with final addresses
-  already computed, then moves down to `mark` in one block. Sharing is preserved
-  and no reference to the old copies survives, so `eq?` stays identity.
+  already computed, then moves down to `mark` in one block. `eq?` sees only
+  atoms (§7.10), so the copier may preserve sharing or not, whichever is
+  cheaper.
 - **Large objects** (over about 64 KiB) live outside the arena, as in Erlang;
   leaving an arena moves them to the parent's list. **Resources** (files,
   `dlopen` handles) carry a finalizer that moves the same way, as in ella.
 - **Boundaries:** loading a module, compiling each top-level form (in the
-  self-hosted compiler), `run`, library loop forms, and explicit `with-arena`.
+  self-hosted compiler), `run`, and explicit `with-arena`.
   None is needed for correctness: a program without boundaries never frees,
   which is what DMD does on purpose (a bump allocator nearly doubled its speed),
   though its users report running out of memory [Bri]. So the compiler puts a
   boundary around each form.
-- **Collection at returns and tail calls,** with the result or the arguments as
-  the only roots. When a call returns, its region keeps only what the result
-  reaches. Immutability makes this sound without a barrier. Two rules make it
-  cheap:
+- **Collection at returns and tail calls.** When a call returns, its region
+  keeps only what the result reaches. At a tail call the caller is finished,
+  so its region keeps only what the callee and its arguments reach, and the
+  callee goes on in that region. Immutability makes this sound without a
+  barrier, and there are no stack maps: the caller's locals are all older than
+  the mark. Two rules make it cheap:
   - **A threshold:** a region of a few hundred objects isn't collected.
   - **Doubling:** a region is collected only if it is at least twice what its
     callees already copied into it, so total copying stays proportional to
@@ -811,15 +885,46 @@ object level [Kov24], applied to memory.
   0–4% copying (19's `sort`: 17,233 objects → 2,273). Without the doubling rule,
   a recursive list builder copies 45× what it allocates. Returns alone leave
   garbage in loops that haven't returned yet (18: 18,742 objects against an
-  ideal of 79), so tail calls are needed too. About 60 more lines of C.
+  ideal of 79), so tail calls are needed too. Experiment 21c simulates them:
+  18 falls to 527 objects, and a stream loop (17's unstaged `zz`) from 7,539 to 261. An exact check finds no use-after-free in any run. What remains in 19
+  belongs to calls in the middle of non-tail recursion; freeing it would need
+  stack maps, which it isn't worth. About 60 more lines of C.
 
-- **Long-running state:** a loop that carries a large persistent map copies only
-  the changed part each iteration, but replaced versions pile up in the loop's
-  arena. A `loop-carry` form compacts every k iterations: ella's "two arenas
-  that take turns" (its §16), without the analysis.
+- **Long-running state** needs nothing extra. A loop that carries a large
+  persistent map is a tail call, so each step keeps only the current map, and
+  the doubling rule stops it from copying the whole map every step.
 - `with-arena` is dynamically scoped, so no function signature mentions an
   arena. That avoids what put Go's arena proposal on hold: arenas had to be
   passed through every API [GoArena].
+
+### At run time, concretely
+
+```text
+low   images (mapped read-only)        oldest: never point upward
+      symbol table                     never freed
+      ── arena range (one reservation) ──────────────────────────
+      module and static data
+      the current form's arena
+      one region per active call       bump pointer grows up; p >= mark is "young"
+      ── scratch range ──────────────────────────────────────────
+      survivors are copied here, then moved down to the mark
+      ── one arena range per worker (parallel generation) ───────
+high
+      elsewhere: large objects and resources, on malloc'd lists with
+      finalizers, moved from arena to arena
+```
+
+- **Values** are tagged 64-bit words: 63-bit integers, immediate atoms (bytes,
+  booleans, `()`, symbols and generated names as indices) and pointers. An
+  object has one header word: its type, its size, and room for a content hash
+  computed when first needed.
+- **Roots** are never found by scanning: at a return the result, at a tail
+  call the callee and its arguments, at a boundary the boundary's result.
+- **Kernels** run on the C stack and in buffers their caller provides, with an
+  optional arena of their own. Nothing in them moves.
+- **Foreign calls** (§7.15) receive second-class slices. A C library that keeps
+  a pointer must be given a resource instead.
+- **Errors** (§7.16) leave arenas the way results do.
 
 ### Kernels
 
@@ -862,7 +967,15 @@ remove every way to make that write:
   [Pony]; here it is a run-time check until a program needs more.
 - **No lazy values.** Updating a thunk writes a newer value into an older
   object. Streams (17) are explicit closures already.
-- **Continuations** stay inside the arena they were captured in.
+- **No continuations** (§7.12), so no stack is ever captured or copied.
+- **The generator's own state.** In `msp.py`, `genlet`'s common-subexpression
+  memo and `genletrec`'s table of requested functions are written from deep
+  inside generator calls into a table made earlier, which is exactly the
+  forbidden write. A native version would leave them pointing at freed
+  memory. With names derived from content (§7.10) both tables go: equal
+  `genlet`s get the same name and are merged when bindings are placed, and
+  `genletrec` requests travel up inside code values the way `genlet`
+  bindings already do. Experiment 22a.
 
 ### What the copy is also for
 
@@ -900,6 +1013,9 @@ Fedora 39+ and Arch raise it [MaxMap].
   collections: immutability removes the need. Collecting at returns stays, with
   only a threshold and the doubling rule (above).
 - **Reference counting** (Perceus [RXdML21]): `letrec` closures form cycles.
+- **`loop-carry`,** a form that compacted a loop's arena every k iterations:
+  collection at tail calls does the same with no form (21c).
+- **First-class continuations** (§7.12).
 - **Pools with generational references** (Vale): they detect a use after free
   but don't decide when to free; dropped until a program needs them.
 - **ella's placement inference** (most of its `lower.py`): needed there because
@@ -913,9 +1029,11 @@ check the `i64` range, and experiments 06 and 20 compare with `#\*` instead of
 `"*"`. `with-arena` is a no-op in Python apart from statistics: copying out is
 unobservable, so the prototype's behaviour is the specification.
 `(regions thunk T doubling)` and `(live-peak thunk)` simulate collecting at
-returns and measure the ideal (21b). Still to do: `eq?` refuses non-atoms,
-`ast_key` uses content hashes in place of `id()`, and transients replace any
-other stage-0 mutation.
+returns and measure the ideal (21b); `(trace-regions thunk T tail)` replays a
+recorded call collecting at tail calls as well (21c). Still to do: `eq?`
+refuses non-atoms, `ast_key` uses content hashes in place of `id()`, generated
+names come from content (22a), `shift`/`reset` go (22b), and transients replace
+any other stage-0 mutation.
 
 ---
 
