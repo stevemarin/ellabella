@@ -41,9 +41,11 @@ import copy
 import ctypes
 import gc
 import hashlib
+import io as _io
 import itertools
 import json
 import os
+import pickle
 import re
 import shutil
 import subprocess
@@ -189,9 +191,25 @@ class PMap:
 SAME_NAME = weakref.WeakValueDictionary()
 CHECK_CORE = bool(os.environ.get("MSP_CHECK_CORE"))  # check every bracket (tests)
 
-SERIAL = itertools.count(1)  # numbers closures, code values, loci and slots,
+class Serial:
+    """A counter that can be read without taking a number (32: an image
+    records the range of serials its objects took)."""
+
+    def __init__(self):
+        self.n = 1
+
+    def __next__(self):
+        self.n += 1
+        return self.n - 1
+
+
+SERIAL = Serial()  # numbers closures, code values, loci and slots,
 # in the order they are made: what a content key uses for a value that has no
 # content of its own to compare, instead of its address
+
+# Counter-numbered generated names by number, for an image loaded from the
+# generation cache that refers to names made before its form ran (32).
+COUNTER_NAMES = weakref.WeakValueDictionary()
 
 
 class Closure:
@@ -228,6 +246,14 @@ class Code:
         self.cand = cand or {}  # VB's var -> slot keys: see Interp.guarded
         self.uid = next(SERIAL)
         self.erase = None  # how to compute its erasure, with --erase-check (31)
+
+    def __getstate__(self):  # an image (32) keeps no erasure
+        return None, {s: getattr(self, s) for s in self.__slots__ if s != "erase"}
+
+    def __setstate__(self, state):
+        for k, v in state[1].items():
+            setattr(self, k, v)
+        self.erase = None
 
 
 class VB:
@@ -890,7 +916,13 @@ EFFECTS = frozenset(S(x) for x in (
     "print", "read-file", "load", "check", "c-load", "c-time", "c-run",
     "c-import", "c-emit", "c-exe", "c-exec", "c-debug",
     "time-per-call", "%quiet", "compiling?", "steps", "allocs", "live-peak", "regions",
-    "trace-regions", "dump-trace", "module-instances", "bench"))
+    "trace-regions", "dump-trace", "module-instances", "bench", "image-save", "image-load"))
+
+
+# Primitives that are not effects but leave something in the interpreter
+# that a later effect reads: offshore keeps the types it inferred for c-load.
+# The generation cache evaluates a def that reaches one every time (32).
+WRITES_STATE = frozenset([S("offshore")])
 
 
 class Proof:
@@ -1067,6 +1099,9 @@ class Interp:
         self.compile_mode = False  # --compile: run (and closed fns) via Python
         self.builder = "code"  # what brackets build: code, or with-builder's eval or datum (31)
         self.erase_check = None  # --erase-check: counts, and what went wrong (31)
+        self.cache = None  # --cache DIR: the generation cache, {dir, stats} (32)
+        self.def_core = {}  # with the cache: each module-level name -> its def form
+        self._def_node, self._def_hash = {}, {}
         self.c_sigs = {}  # offshored C function -> (argument types, result type)
         self.c_dir = None  # where compiled C goes (a temporary directory)
         self.c_libs = {}  # .so path -> loaded library
@@ -1086,7 +1121,8 @@ class Interp:
                 f"{s.name} is a splice, so it can't be bound as a variable: rename the variable"
                 + (f"\n    {binder}" if binder else ""))
         self.gensym_n += 1
-        return GSym(base_name(s), self.gensym_n, binder)
+        g = COUNTER_NAMES[self.gensym_n] = GSym(base_name(s), self.gensym_n, binder)
+        return g
 
     def content_name(self, s, key, binder=None):
         """The generated name for a genlet or genletrec request whose
@@ -1906,11 +1942,202 @@ class Interp:
     def run_src(self, src, file="prelude"):
         return self.run_forms(self.expand_forms(parse(tokenize(src), file)))
 
+    # -------- the generation cache (32)
+    # A def whose value is computed is generation, a pure function of the
+    # content of its definition and of every definition it reaches (§7.10),
+    # as compiled definitions are in Unison. Its key hashes those, by strongly
+    # connected components of the definitions (so recursion is fine and the
+    # order of definitions isn't), the implementation itself, and where the
+    # counters for generated names and serials stand. Its entry is an image
+    # of the value. A def that reaches an effect, or a stage-0 set!, is
+    # evaluated every time; so is one whose value is a resource.
+    def core_canon(self, a, gm, deps, flags, level=0):
+        """Core a as a hashable tuple: binders numbered by first occurrence,
+        positions kept (code built from a form carries them). Collects the
+        module-level names a mentions in deps, and in flags why it isn't
+        pure."""
+        if isinstance(a, GSym):
+            if isinstance(a.key, int):
+                return ("g", gm.setdefault(a, len(gm)))
+            return ("c", a.base, a.key)
+        if isinstance(a, Sym):
+            if a in EFFECTS or a in WRITES_STATE:
+                flags.add("effect")
+            deps.add(a)
+            return sym_canon(a)
+        if isinstance(a, Const):
+            return ("k", self.value_canon(a.v, deps, flags))
+        if isinstance(a, list):
+            if a and a[0] is QUOTE:
+                return ("quote", self.value_canon(datum(a[1]) if len(a) > 1 else None, set(), flags))
+            if a and a[0] is SET and level == 0:
+                flags.add("set!")
+            lv = level + 1 if a and a[0] is CODE else level - 1 if a and a[0] is ESC else level
+            pos = a.pos if isinstance(a, Form) else None
+            return ("(", pos, tuple(self.core_canon(x, gm, deps, flags, lv) for x in a))
+        if isinstance(a, Slot):
+            return ("slot", self.core_canon(a.ast, gm, deps, flags, level))
+        return self.value_canon(a, deps, flags)
+
+    def value_canon(self, v, deps, flags, seen=None):
+        """A stage-0 value as a hashable tuple, by content."""
+        if v is None or isinstance(v, (bool, int, float, str, bytes)):
+            return (type(v).__name__, v)
+        if isinstance(v, GSym):
+            return ("gsym", v.base, v.key)
+        if isinstance(v, Sym):
+            return sym_canon(v)
+        seen = seen or set()
+        if id(v) in seen:
+            return ("cycle",)
+        seen = seen | {id(v)}
+        if isinstance(v, Pair):
+            items = []
+            while isinstance(v, Pair):
+                items.append(self.value_canon(v.car, deps, flags, seen))
+                v = v.cdr
+            return ("list", tuple(items), self.value_canon(v, deps, flags, seen))
+        if isinstance(v, (list, tuple)):
+            return ("tuple", tuple(self.value_canon(x, deps, flags, seen) for x in v))
+        if isinstance(v, Record):
+            return ("record", sym_canon(v.tag), self.value_canon(tuple(v.vals), deps, flags, seen))
+        if isinstance(v, Vector):
+            return ("vector", self.value_canon(v.items, deps, flags, seen))
+        if isinstance(v, PMap):
+            return ("map", tuple(sorted((repr(self.value_canon(k, deps, flags, seen)),
+                                         self.value_canon(x, deps, flags, seen)) for k, x in v.d.items())))
+        if isinstance(v, Closure):
+            fn = self.core_canon([FN, v.params, v.body], {}, deps, flags)
+            env = tuple(sorted((k.name, self.value_canon(x, deps, flags, seen)) for k, x in v.env.items()))
+            return ("closure", fn, env)
+        if isinstance(v, Code):
+            return ("code", self.core_canon(closed_ast(v), {}, deps, flags))
+        if callable(v) and id(v) in prim_names(self):
+            return ("prim", prim_names(self)[id(v)])
+        flags.add("unhashable")
+        return ("?",)
+
+    def def_node(self, name):
+        """(canon, the definitions it mentions, leaves, flags) for a def."""
+        form = self.def_core[name]
+        memo = self._def_node.get(name)
+        if memo is not None and memo[0] is form:
+            return memo[1]
+        deps, flags = set(), set()
+        canon = self.core_canon(form, {}, deps, flags)
+        defs, leaves = [], []
+        for d in sorted(deps, key=lambda d: repr(sym_canon(d))):
+            if d in self.def_core:
+                defs.append(d)
+            elif d in self.glob:
+                leaves.append((sym_canon(d), self.value_canon(self.glob[d], set(), flags)))
+        r = canon, defs, tuple(leaves), flags
+        self._def_node[name] = (form, r)
+        return r
+
+    def def_hash(self, name):
+        """-> (hash of name's definition and all it reaches, impure?)"""
+        memo = self._def_hash
+        if name in memo:
+            return memo[name]
+        index, low, stack, on = {}, {}, [], set()
+
+        def strong(v):  # Tarjan
+            index[v] = low[v] = len(index)
+            stack.append(v)
+            on.add(v)
+            for w in self.def_node(v)[1]:
+                if w in memo:
+                    continue
+                if w not in index:
+                    strong(w)
+                    low[v] = min(low[v], low[w])
+                elif w in on:
+                    low[v] = min(low[v], index[w])
+            if low[v] == index[v]:
+                comp = []
+                while True:
+                    w = stack.pop()
+                    on.discard(w)
+                    comp.append(w)
+                    if w is v:
+                        break
+                parts, ext, impure = [], set(), False
+                for m in comp:
+                    canon, defs, leaves, flags = self.def_node(m)
+                    parts.append(repr((sym_canon(m), canon, leaves)))
+                    impure |= bool(flags)
+                    for d in defs:
+                        if d not in comp:
+                            h, imp = memo[d]
+                            ext.add(h)
+                            impure |= imp
+                h = hashlib.blake2b(repr((sorted(parts), sorted(ext))).encode(), digest_size=16).hexdigest()
+                for m in comp:
+                    memo[m] = (hashlib.blake2b(f"{h} {sym_canon(m)!r}".encode(), digest_size=16).hexdigest(),
+                               impure)
+
+        strong(name)
+        return memo[name]
+
+    def cached_def(self, name, rhs):
+        """The value of (def name rhs), from the cache if it is there."""
+        st = self.cache["stats"]
+        h, impure = self.def_hash(name)
+        trace = self.cache["trace"]
+        if impure:
+            st["effects"] += 1
+            trace and print(f"cache: {name.name}: effects", file=sys.stderr)
+            return self.ev(rhs, {})
+        key = hashlib.blake2b(repr((msp_version(), self.compile_mode, self.gensym_n, SERIAL.n, h)).encode(),
+                              digest_size=16).hexdigest()
+        path = os.path.join(self.cache["dir"], key + ".img")
+        if os.path.exists(path):
+            t0 = time.perf_counter()
+            with open(path, "rb") as f:
+                data = f.read()
+            v = image_loads(self, data, cache=True)
+            st["hits"] += 1
+            st["loading"] += time.perf_counter() - t0
+            st["saved"] += pickle.loads(data)[0]["seconds"]
+            trace and print(f"cache: {name.name}: hit", file=sys.stderr)
+            return v
+        gb, sb = self.gensym_n, SERIAL.n
+        t0 = time.perf_counter()
+        v = self.ev(rhs, {})
+        t = time.perf_counter() - t0
+        try:
+            data = image_dumps(self, v, {"gbase": gb, "gspan": self.gensym_n - gb,
+                                         "sbase": sb, "sspan": SERIAL.n - sb, "seconds": t})
+        except NotImageable:
+            st["not imageable"] += 1
+            trace and print(f"cache: {name.name}: not imageable", file=sys.stderr)
+            return v
+        tmp = path + f".{os.getpid()}.tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+        st["stored"] += 1
+        trace and print(f"cache: {name.name}: stored", file=sys.stderr)
+        return v
+
     def run_forms(self, forms):
         """Run forms that expand made."""
         result = None
+        if self.cache is not None:  # module scope is letrec*: forward references
+            for form in forms:
+                if isinstance(form, list) and len(form) >= 3 and form[0] is DEF:
+                    name = form[1][0] if isinstance(form[1], list) else form[1]
+                    if name not in self.def_core:
+                        self.def_core[name] = form
+                        self._def_hash.clear()
         for form in forms:
             if isinstance(form, list) and form and form[0] is DEF:
+                if self.cache is not None:
+                    name = form[1][0] if isinstance(form[1], list) else form[1]
+                    if self.def_core.get(name) is not form:  # defined again
+                        self.def_core[name] = form
+                        self._def_hash.clear()
                 if isinstance(form[1], list):  # (def (f x y) body)
                     name, params = form[1][0], form[1][1:]
                     body = form[2] if len(form) == 3 else [DO] + form[2:]
@@ -1926,7 +2153,10 @@ class Interp:
                         self.fn_asts[name] = form[2]
                     else:
                         self.fn_asts.pop(name, None)
-                    v = self.ev(form[2], {})
+                    if self.cache is not None and isinstance(form[2], list) and form[2] and form[2][0] is not QUOTE:
+                        v = self.cached_def(name, form[2])
+                    else:
+                        v = self.ev(form[2], {})
                     if isinstance(v, Closure) and not v.name:
                         v.name = name.name
                     elif getattr(v, "msp_name", None) == "":
@@ -1994,6 +2224,24 @@ def package_reader(d):
     return read_file
 
 
+def sym_canon(s):
+    """A module-level name, by content: a module's names by module and phase."""
+    if isinstance(s, QSym):
+        return ("q", s.name, s.path, s.phase)
+    return ("s", s.name)
+
+
+_MSP_VERSION = []
+
+
+def msp_version():
+    """A hash of this implementation: a cache entry is made by it."""
+    if not _MSP_VERSION:
+        with open(os.path.abspath(__file__), "rb") as f:
+            _MSP_VERSION.append(hashlib.blake2b(f.read(), digest_size=16).hexdigest())
+    return _MSP_VERSION[0]
+
+
 def lift_value(v):
     if v is None or isinstance(v, (bool, int, float, str)):
         return v
@@ -2003,6 +2251,187 @@ def lift_value(v):
         # A code value persisted into a later stage stays a code value there.
         return Const(v)
     return Const(v)
+
+
+# ----------------------------------------------------------------- images (32)
+# An image is a stage-0 value copied out into one self-contained block: every
+# object the value reaches, with pointers between them as positions in the
+# block, and the pointers that leave it (symbols, module-level names,
+# primitives) as references by name. pickle stands in for the block written
+# to a file and mapped back in. What has no content to copy (a compiled
+# function, a C library, a file) is a resource, and is refused.
+
+IMAGE_FORMAT = 1
+_SERIAL_FIELD = {"Closure": "uid", "Code": "uid", "VB": "n", "Locus": "n", "SlotKey": "n"}
+
+
+class NotImageable(LangError):
+    pass
+
+
+def prim_names(I):
+    """The primitives by identity, for references by name."""
+    m = getattr(I, "_prim_names", None)
+    if m is None:
+        m = I._prim_names = {id(v): k.name for k, v in I.orig.items()
+                             if callable(v) and not isinstance(v, Closure)}
+    return m
+
+
+def image_scan(I, v):
+    """Everything an image of v holds: -> dict of objects, generated names
+    (counter-numbered, by number), serial-numbered objects, and the
+    references leaving it. Raises NotImageable on a resource."""
+    prims = prim_names(I)
+    seen, gens, serials = set(), {}, []
+    syms, names, used_prims = set(), set(), set()
+    objects = 0
+    todo = [v]
+    while todo:
+        x = todo.pop()
+        if x is None or isinstance(x, (bool, int, float, str, bytes)):
+            continue
+        if isinstance(x, Sym):
+            if isinstance(x, GSym):
+                if isinstance(x.key, int):
+                    gens[x.key] = x
+            elif isinstance(x, QSym):
+                names.add(x)
+            else:
+                syms.add(x)
+            continue
+        if id(x) in seen:
+            continue
+        seen.add(id(x))
+        t = type(x).__name__
+        if t in _SERIAL_FIELD:
+            serials.append(x)
+        if isinstance(x, (list, tuple, frozenset, set)):
+            objects += 1
+            todo.extend(x)
+        elif isinstance(x, dict):
+            objects += 1
+            todo.extend(x.keys())
+            todo.extend(x.values())
+        elif isinstance(x, (Pair, Record, Vector, PMap, Code, VB, SlotKey, Slot, Const, Closure, Proof)):
+            objects += 1
+            todo.extend(getattr(x, s, None) for s in x.__slots__ if s != "erase")
+        elif isinstance(x, Locus):
+            objects += 1
+        elif callable(x) and id(x) in prims:
+            used_prims.add(prims[id(x)])
+        elif callable(x):
+            raise NotImageable(f"not imageable: {show(x)} is a host function (compiled code), a resource")
+        else:
+            raise NotImageable(f"not imageable: a {t} is a resource")
+    return {"objects": objects, "gens": gens, "serials": serials,
+            "symbols": syms, "names": names, "primitives": used_prims}
+
+
+class _ImagePickler(pickle.Pickler):
+    def __init__(self, f, prims):
+        super().__init__(f, protocol=5)
+        self.prims = prims
+
+    def persistent_id(self, x):
+        if isinstance(x, GSym):
+            return ("g", x.base, x.key, x.binder if isinstance(x.binder, str) else None)
+        if isinstance(x, QSym):
+            return ("q", x.name, x.path, x.phase)
+        if isinstance(x, Sym):
+            return ("s", x.name)
+        if callable(x) and not isinstance(x, Closure) and id(x) in self.prims:
+            return ("p", self.prims[id(x)])
+        return None
+
+
+class _ImageUnpickler(pickle.Unpickler):
+    def __init__(self, f, I, gen_name):
+        super().__init__(f)
+        self.I, self.gen_name = I, gen_name
+
+    def persistent_load(self, pid):
+        tag = pid[0]
+        if tag == "s":
+            return S(pid[1])
+        if tag == "q":
+            return QSym(pid[1], pid[2], pid[3])
+        if tag == "p":
+            return self.I.orig[S(pid[1])]
+        _, base, key, binder = pid
+        if not isinstance(key, int):  # a name by content is the same name anywhere
+            g = SAME_NAME.get((base, key))
+            if g is None:
+                g = SAME_NAME[base, key] = GSym(base, key, binder)
+            return g
+        return self.gen_name(base, key, binder)
+
+    def find_class(self, module, name):
+        if module == __name__ or module == "__main__" or (module == "builtins" and name in ("frozenset", "set")):
+            return super().find_class(module, name)
+        raise pickle.UnpicklingError(f"an image may not name {module}.{name}")
+
+
+def image_dumps(I, v, meta=None):
+    """v as an image: bytes. meta: what the generation cache adds."""
+    scan = image_scan(I, v)
+    gens = sorted(scan["gens"])
+    ns = sorted(getattr(o, _SERIAL_FIELD[type(o).__name__]) for o in scan["serials"])
+    info = {"format": IMAGE_FORMAT,
+            "gens": (gens[0], gens[-1]) if gens else None,
+            "serials": (ns[0], ns[-1]) if ns else None, **(meta or {})}
+    buf = _io.BytesIO()
+    try:
+        _ImagePickler(buf, prim_names(I)).dump(v)
+    except (pickle.PicklingError, TypeError, AttributeError) as ex:
+        raise NotImageable(f"not imageable: {ex}") from None
+    return pickle.dumps((info, buf.getvalue()), protocol=5)
+
+
+def image_loads(I, data, cache=False):
+    """An image's value. Its counter-numbered generated names and serial
+    numbers are made anew, after any the process has made, keeping their
+    order. From the generation cache (cache=True) the numbers are kept, since
+    the key says the counters stand where they stood when it was made, and a
+    name made before the form ran is the live one."""
+    info, payload = pickle.loads(data)
+    if info.get("format") != IMAGE_FORMAT:
+        raise LangError("image-load: not an image, or an image of another format")
+    made = {}
+    if cache:
+        gbase = info["gbase"]
+
+        def gen_name(base, key, binder):
+            g = made.get(key)
+            if g is None and key <= gbase:
+                g = COUNTER_NAMES.get(key)
+            if g is None:
+                g = made[key] = COUNTER_NAMES[key] = GSym(base, key, binder)
+            return g
+    else:
+        lo = info["gens"][0] if info["gens"] else 0
+        goff = I.gensym_n + 1 - lo
+
+        def gen_name(base, key, binder):
+            g = made.get(key)
+            if g is None:
+                g = made[key] = COUNTER_NAMES[key + goff] = GSym(base, key + goff, binder)
+            return g
+    v = _ImageUnpickler(_io.BytesIO(payload), I, gen_name).load()
+    if cache:
+        I.gensym_n = info["gbase"] + info["gspan"]
+        SERIAL.n = info["sbase"] + info["sspan"]
+        return v
+    if info["gens"]:
+        I.gensym_n += info["gens"][1] - info["gens"][0] + 1
+    if info["serials"]:
+        lo, hi = info["serials"]
+        soff = SERIAL.n - lo
+        for o in image_scan(I, v)["serials"]:
+            f = _SERIAL_FIELD[type(o).__name__]
+            setattr(o, f, getattr(o, f) + soff)
+        SERIAL.n += hi - lo + 1
+    return v
 
 
 # ----------------------------------------------------------------- compiling to Python
@@ -3874,8 +4303,13 @@ def install_prims(I):
     @p("time-per-call")
     def _time_per_call(thunk):
         """(time-per-call thunk) -> wall-clock time of one call, as a string.
-        Calls thunk in batches until a batch takes 0.1s; best of 3."""
+        Calls thunk in batches until a batch takes 0.1s; best of 3. How many
+        calls that is depends on the clock, so afterwards the counters for
+        generated names and serials stand where one call left them: what
+        follows doesn't depend on the clock (32)."""
         n = 1
+        I.apply(thunk, [])
+        after = I.gensym_n, SERIAL.n
         while True:
             t0 = time.perf_counter()
             for _ in range(n):
@@ -3890,6 +4324,7 @@ def install_prims(I):
             for _ in range(n):
                 I.apply(thunk, [])
             best = min(best, time.perf_counter() - t0)
+        I.gensym_n, SERIAL.n = after
         us = best / n * 1e6
         return f"{us:.3g} µs" if us < 1000 else f"{us / 1000:.3g} ms"
 
@@ -4677,6 +5112,47 @@ def install_prims(I):
         fn.msp_name = getattr(v, "msp_name", "erased")
         return fn
 
+    # ---- images (32)
+    @p("image-info")
+    def _image_info(v):
+        """(image-info v) -> what an image of v holds, as an association
+        list: objects copied, bytes, and the references that leave it
+        (symbols, module-level names, primitives) and generated names."""
+        sc = image_scan(I, v)
+        size = len(image_dumps(I, v))
+        return from_list([Pair(S(k), x) for k, x in (
+            ("objects", sc["objects"]), ("bytes", size), ("symbols", len(sc["symbols"])),
+            ("module-names", len(sc["names"])), ("primitives", len(sc["primitives"])),
+            ("generated-names", len(sc["gens"])))])
+
+    @p("content-hash")
+    def _content_hash(v):
+        """(content-hash v) -> a hash of v's content, as the generation cache
+        computes it: code by its Core, up to the names of its binders."""
+        flags = set()
+        c = I.value_canon(v, set(), flags)
+        if flags:
+            raise LangError(f"content-hash: {show(v)} has no content to hash")
+        return hashlib.blake2b(repr(c).encode(), digest_size=6).hexdigest()
+
+    @p("image-save")
+    def _image_save(v, path):
+        """(image-save v "dir/name.img") -> the number of bytes written: v as
+        an image, relative to the file being run."""
+        data = image_dumps(I, v)
+        full = os.path.join(I.file_dir, path)
+        os.makedirs(os.path.dirname(full) or ".", exist_ok=True)
+        with open(full, "wb") as f:
+            f.write(data)
+        return len(data)
+
+    @p("image-load")
+    def _image_load(path):
+        """(image-load "dir/name.img") -> the value saved there. Its generated
+        names are made anew, so it can't capture a name of this process."""
+        with open(os.path.join(I.file_dir, path), "rb") as f:
+            return image_loads(I, f.read())
+
     I.orig = dict(g)  # the primitives as installed, for the compiler to inline
 
 
@@ -5195,6 +5671,12 @@ PRELUDE = r"""
 def main(argv):
     I = Interp()
     I.compile_mode = "--compile" in argv
+    for a in argv:
+        if a.startswith("--cache="):  # the generation cache (32)
+            os.makedirs(a[8:], exist_ok=True)
+            I.cache = {"dir": a[8:], "trace": bool(os.environ.get("MSP_CACHE_TRACE")), "stats": {"hits": 0, "stored": 0, "effects": 0, "not imageable": 0,
+                                               "saved": 0.0, "loading": 0.0}}
+            atexit.register(report_cache, I.cache["stats"])
     if "--erase-check" in argv:  # every run is compared with its erasure (31)
         I.erase_check = {"runs": 0, "calls": 0, "staging errors": 0, "not erasable": [], "mismatches": []}
         atexit.register(report_erasure, I.erase_check)
@@ -5232,6 +5714,15 @@ def main(argv):
                 raise
             print(f"!! LangError: {host_error(ex)}")
             sys.exit(1)
+
+
+def report_cache(st):
+    """--cache's summary, on stderr."""
+    print(f"cache: {st['hits']} hits, {st['stored']} stored, {st['effects']} with effects, "
+          f"{st['not imageable']} not imageable", file=sys.stderr)
+    if st["hits"]:
+        print(f"  the hits took {st['saved'] * 1000:.0f} ms to generate, {st['loading'] * 1000:.0f} ms to load",
+              file=sys.stderr)
 
 
 def report_erasure(st):

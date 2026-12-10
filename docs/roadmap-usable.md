@@ -737,31 +737,31 @@ write"). Do it last, if at all.
 
 Each step has one measurable acceptance test, in the style of 01–20.
 
-| exp | step                                          | acceptance test                                                                                                                                       |
-| --- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 21  | run-time memory, seen from staging (done)     | staged code allocates only what the program needs; `code-report` reads the rest off the generated code (§8)                                           |
-| 21b | collecting at returns, simulated (done)       | peaks 7–12× lower for 0–4% copying with the doubling rule; no escapes (see [arenas-and-immutability.md](arenas-and-immutability.md))                  |
-| 21c | collecting at tail calls, simulated (done)    | 18: 18,742 → 527 objects; a stream loop 7,539 → 261 without `loop-carry`; an exact use-after-free check finds 0                                       |
-| 21d | the arena runtime in C (done)                 | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; 4–19 ns per object copied; a region costs a compiled call 0.3–0.5 ns                     |
-| 22  | golden outputs; source positions (done)       | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it (interpreted only)                  |
-| 22a | generated names by content (done)             | `genlet_memo` and `Locus.table` deleted; the same code up to renaming, except that 13 now shares one `(expensive 10)` across forms                    |
-| 22b | no first-class continuations (done)           | `shift`/`reset`, fibers, replay and C4C deleted; 05b, 08b and 16 in explicit CPS generate the same code                                               |
-| 22c | Core and its two consumers (done)             | [core.md](core.md), checked on every bracket of every experiment; `offshore` compiles `set!`/`while`, `run` refuses them                              |
-| 23  | file as a bracket; syntax closures (done)     | `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate byte-identical code in the same number of steps                  |
-| 24  | records, variants, `match`, `derive-*` (done) | 10 derives from `(record person ...)` with no separate schema; `point` derives eq/show/validate; bytes, `#\a`, `i64` traps                            |
-| 25  | modules with phases (done)                    | `lib/streams.eb`, imported at stage 0 and with `import~` at stage −1 in one program: two instances; wrong-stage uses are unbound                      |
-| 26  | lexical authority (D) (done)                  | 07's bug is an error naming the helper's bracket; effects only in programs' stage-0 code; every experiment and library passes                         |
-| 27  | eb/C: structs, slices, loops, `inout` (done)  | 17's pipelines over slices agree with `run`; `box` of two `point`s round-trips; reports per export; bounds checks cost 8–12% in `dot`                 |
-| 28  | proofs as values (F) (done)                   | fused pipelines: 0 checks; a hand-written loop: 1 per access; proved `dot` = hand C, checked +8–10%; `cc` already removes some checks                 |
-| 29  | `import-c`, `#line`, `emit` (done)            | `struct tm` from `<time.h>` via clang's AST; a derived printer runs in a C program; gdb steps through the `.msp` and `.eb` lines                      |
-| 31  | builders (G) (done)                           | every other experiment agrees with its erasure: 7,292 runs, 15,367 calls; 12's extrusions counted apart; 18's bracketed predicates get the index join |
-| 32  | images and a generation cache                 | a value copied out of an arena saved and loaded (`pickle` standing in for `mmap`); re-running 18 and 19 hits the cache for every form                 |
-| 33  | parallel generation                           | 19's forms compiled in parallel, one arena per worker, with byte-identical output; how many forms are independent                                     |
-| 34  | a long-running stage-0 program                | 19's compiler, using persistent maps, compiles a large module; peak memory under 21c's policy; cost of content hashing                                |
+| exp | step                                          | acceptance test                                                                                                                                                    |
+| --- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 21  | run-time memory, seen from staging (done)     | staged code allocates only what the program needs; `code-report` reads the rest off the generated code (§8)                                                        |
+| 21b | collecting at returns, simulated (done)       | peaks 7–12× lower for 0–4% copying with the doubling rule; no escapes (see [arenas-and-immutability.md](arenas-and-immutability.md))                               |
+| 21c | collecting at tail calls, simulated (done)    | 18: 18,742 → 527 objects; a stream loop 7,539 → 261 without `loop-carry`; an exact use-after-free check finds 0                                                    |
+| 21d | the arena runtime in C (done)                 | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; 4–19 ns per object copied; a region costs a compiled call 0.3–0.5 ns                                  |
+| 22  | golden outputs; source positions (done)       | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it (interpreted only)                               |
+| 22a | generated names by content (done)             | `genlet_memo` and `Locus.table` deleted; the same code up to renaming, except that 13 now shares one `(expensive 10)` across forms                                 |
+| 22b | no first-class continuations (done)           | `shift`/`reset`, fibers, replay and C4C deleted; 05b, 08b and 16 in explicit CPS generate the same code                                                            |
+| 22c | Core and its two consumers (done)             | [core.md](core.md), checked on every bracket of every experiment; `offshore` compiles `set!`/`while`, `run` refuses them                                           |
+| 23  | file as a bracket; syntax closures (done)     | `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate byte-identical code in the same number of steps                               |
+| 24  | records, variants, `match`, `derive-*` (done) | 10 derives from `(record person ...)` with no separate schema; `point` derives eq/show/validate; bytes, `#\a`, `i64` traps                                         |
+| 25  | modules with phases (done)                    | `lib/streams.eb`, imported at stage 0 and with `import~` at stage −1 in one program: two instances; wrong-stage uses are unbound                                   |
+| 26  | lexical authority (D) (done)                  | 07's bug is an error naming the helper's bracket; effects only in programs' stage-0 code; every experiment and library passes                                      |
+| 27  | eb/C: structs, slices, loops, `inout` (done)  | 17's pipelines over slices agree with `run`; `box` of two `point`s round-trips; reports per export; bounds checks cost 8–12% in `dot`                              |
+| 28  | proofs as values (F) (done)                   | fused pipelines: 0 checks; a hand-written loop: 1 per access; proved `dot` = hand C, checked +8–10%; `cc` already removes some checks                              |
+| 29  | `import-c`, `#line`, `emit` (done)            | `struct tm` from `<time.h>` via clang's AST; a derived printer runs in a C program; gdb steps through the `.msp` and `.eb` lines                                   |
+| 31  | builders (G) (done)                           | every other experiment agrees with its erasure: 7,292 runs, 15,367 calls; 12's extrusions counted apart; 18's bracketed predicates get the index join              |
+| 32  | images and a generation cache (done)          | data and code saved and loaded with `pickle`; every experiment's second run takes all its defs from the cache, same output; 18: 285 ms of generation loads in 2 ms |
+| 33  | parallel generation                           | 19's forms compiled in parallel, one arena per worker, with byte-identical output; how many forms are independent                                                  |
+| 34  | a long-running stage-0 program                | 19's compiler, using persistent maps, compiles a large module; peak memory under 21c's policy; cost of content hashing                                             |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–29 and 31 are done too. What they left for later:
+(§8). Steps 22–29, 31 and 32 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an
@@ -805,6 +805,18 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   runs under `--erase-check` only, interpreted; it doubles the work, and
   under it 15's timings mean nothing. An ill-staged program (12) is a staging
   error, not a mismatch: erasure is defined for well-staged programs.
+- **Images and the cache, as 32 left them.** An image is a `pickle` of the
+  value, with symbols, module-level names and primitives written as names;
+  sharing is kept. The cache's key includes where the counters for generated
+  names and serials stand, because binders and closures are still numbered by
+  counters. So an edit invalidates every `def` after the first one whose
+  evaluation made a different number of names. Changing 18's data misses 15
+  of its 18 defs. Naming binders by content, as 22a did for `genlet`, would
+  remove that. Positions and module paths are part of the key, so moving a
+  file starts over. The unit is a `def`: generation inside `print` or `bench`
+  (most of 19's) runs every time. Compiled closures are Python functions, a
+  resource. `offshore` keeps types for `c-load` in a table, so a `def` that
+  reaches it isn't cached. An image keeps no erasure (31).
 - **Module scope.** Since 25 and 26, every module's names are its own,
   the program's included: uninterned symbols per module and phase. A program
   that defines `concat` doesn't change the prelude's. An `import~` brings no

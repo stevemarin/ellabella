@@ -1,0 +1,95 @@
+; 32 — Images and a generation cache.
+;
+; Copying a value out of an arena gives one self-contained block whose
+; pointers out all lead to older memory (§8). Written to a file, the block
+; is an IMAGE. Here pickle stands in for the block and for mapping it back:
+;
+;   (image-info v)          what an image of v holds: objects, bytes, and the
+;                           references that leave it, by name
+;   (image-save v "f.img")  write it (an effect: programs only)
+;   (image-load "f.img")    read it back (an effect too)
+;   (content-hash v)        v's content, hashed: what the cache keys on
+;
+; References that leave an image are symbols, module-level names and
+; primitives, written as names. Generated names are atoms: counter-numbered
+; ones are made anew on load, after any the process has made, so a loaded
+; value can't capture a name it didn't have; names by content (genlet) stay.
+; What has no content to copy, a compiled C function, is a resource and is
+; refused.
+;
+; The GENERATION CACHE is the flag --cache=DIR. A def whose value is
+; computed is generation: a pure function of its definition and of every
+; definition it reaches (stage 0 has no effects outside programs, 26, and no
+; mutation, §7.11). Its key hashes all of those, by strongly connected
+; components, together with msp.py itself; its entry is an image of the
+; value. A def that reaches an effect is evaluated every time, and so is one
+; whose value is a resource. tests/cache.py runs experiments twice with an
+; empty cache and compares both runs with the golden output.
+
+(record point (x num) (y num))
+(def (power n x) (if (= n 0) `1 `(* ~x ~(power (- n 1) x))))
+(def (gen-cube) (gen-fn '(x) (fn (xs) (power 3 (car xs)))))
+
+(print "=== an image of data and code")
+(def cube (gen-cube))
+(def v (list 'tag "text" (make-point 1 2) (vector 1 2 3) (map-set empty-map 'a 1) cube))
+(print "value:" v)
+(print "image:" (image-info v))
+;; The objects are the pairs, the record, the vector, the map and the code
+;; value with its AST. The symbols (tag, a, point, fn, *) are references by
+;; name, and so is the primitive the code calls; x_1 is a generated name.
+(print "bytes written:" (image-save v "build/32-v.img"))
+(def w (image-load "build/32-v.img"))
+(print "loaded:" w)
+(def (but-last xs) (if (null? (cdr xs)) nil (cons (car xs) (but-last (cdr xs)))))
+(print "data equal:" (equal? (but-last v) (but-last w)))
+(print "the loaded code runs:" ((run (nth w 5)) 4))
+
+(print "")
+(print "=== content, not identity")
+;; Two generations of the same code make different generated names (x_1,
+;; x_2 inside), and code is never eq?. Their content is the same, up to the
+;; names of binders, and so is their hash. That is what lets a cache entry
+;; made by one process stand for generation in another.
+(def cube2 (gen-cube))
+(print "same hash:" (equal? (content-hash cube) (content-hash cube2))
+       "  loaded too:" (equal? (content-hash cube) (content-hash (nth w 5))))
+(print "power 4 differs:" (equal? (content-hash cube)
+                                  (content-hash (gen-fn '(x) (fn (xs) (power 4 (car xs)))))))
+(print "data:" (equal? (content-hash (list 1 2 (vector 3))) (content-hash (cons 1 (list 2 (vector 3))))))
+
+(print "")
+(print "=== what isn't an image")
+(def c-cube (c-load (offshore 'cube `(fn (x) ~(power 3 `x))) 'cube))
+(print "a C function:" (cdr (try (fn () (image-info c-cube)))))
+(print "a closure:" (car (try (fn () (image-info (fn (x) (+ x 1)))))))
+;; Interpreted, a closure is its code and its environment, both data, so it
+;; is copied. Compiled (--compile), a closure is a Python function and is
+;; refused like the C one: the self-hosted runtime's closures are data.
+
+;; ---------- the generation cache, measured (tests/cache.py)
+;; Every experiment, run twice with an empty cache: the second run takes
+;; every def the first stored from the cache, and both print the golden
+;; output, interpreted and compiled. 18 and 19, interpreted:
+;;
+;;   18   18 defs stored, 18 hits; they took 285 ms to generate, 2 ms to
+;;        load; the run: 0.87 s -> 0.57 s
+;;   19   5 defs, 5 hits: 14 ms -> 1 ms. Its compiler runs mostly inside
+;;        print and bench, which are effects and run every time
+;;
+;; Compiled, closures are Python functions, so a def whose value is one (18's
+;; (run c-opt)) is a resource and is evaluated each time: 10 of 18's hit.
+;; offshore keeps the types it inferred for c-load, a write a later effect
+;; reads, so a def that reaches it isn't cached either.
+;;
+;; What a key costs. It includes where the counters for generated names and
+;; serials stand, because binders and closures are still numbered by
+;; counters (genlet's names are by content since 22a): with the counters
+;; equal, an older name an image mentions is the live one. So a change
+;; misses its own def, those that reach it, and every def after the first
+;; one whose evaluation made a different number of names or closures.
+;; Changing 18's orders data misses 15 of 18: everything from expected
+;; (which interprets over the data) on. Positions and module paths are
+;; content too, since code carries them: moving a file is a new module.
+;; time-per-call, which calls a thunk as often as the clock says, now leaves
+;; the counters where one call left them.
