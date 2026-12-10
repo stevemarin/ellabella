@@ -1,0 +1,24 @@
+=== 19's program, compiled a form at a time
+fib: `(fn (tbl_1)
+   (fn (n_2)
+     (if (< n_2 2)
+       n_2
+       (+
+         ((map-get (tbl_1) 'fib) (- n_2 1))
+         ((map-get (tbl_1) 'fib) (- n_2 2))))))
+runs: fib 15 610  queens 6 4  calc 40 40
+
+=== a large module: 19's program k times over
+64 functions: a form at a time #time    comp-prog #time
+256 functions: a form at a time #time    comp-prog #time
+1024 functions: a form at a time #time    comp-prog #time
+
+=== memory: allocated, the result, the ideal peak, and three policies
+64 functions: trace-regions sees interpreted calls only
+256 functions: trace-regions sees interpreted calls only
+1024 functions: trace-regions sees interpreted calls only
+
+=== content hashing
+64 functions: compile #time   hash the module #time   hash each form #time
+256 functions: compile #time   hash the module #time   hash each form #time
+1024 functions: compile #time   hash the module #time   hash each form #time

@@ -1,0 +1,33 @@
+=== 19's program, compiled a form at a time
+fib: `(fn (tbl_1)
+   (fn (n_2)
+     (if (< n_2 2)
+       n_2
+       (+
+         ((map-get (tbl_1) 'fib) (- n_2 1))
+         ((map-get (tbl_1) 'fib) (- n_2 2))))))
+runs: fib 15 610  queens 6 4  calc 40 40
+
+=== a large module: 19's program k times over
+64 functions: a form at a time #time    comp-prog #time
+256 functions: a form at a time #time    comp-prog #time
+1024 functions: a form at a time #time    comp-prog #time
+
+=== memory: allocated, the result, the ideal peak, and three policies
+64 functions: allocated 4091  result 101  ideal peak 266
+    returns              peak 4091  copied 900 (21%)  use-after-free 0
+    returns, tail calls  peak 351  copied 796 (19%)  use-after-free 0
+    and tenuring         peak 418  copied 126 (3%)  use-after-free 0
+256 functions: allocated 16428  result 329  ideal peak 1059
+    returns              peak 16428  copied 11288 (68%)  use-after-free 0
+    returns, tail calls  peak 676  copied 11041 (67%)  use-after-free 0
+    and tenuring         peak 704  copied 993 (6%)  use-after-free 0
+1024 functions: allocated 66206  result 1336  ideal peak 4470
+    returns              peak 66206  copied 60144 (90%)  use-after-free 0
+    returns, tail calls  peak 2628  copied 59231 (89%)  use-after-free 0
+    and tenuring         peak 1904  copied 5784 (8%)  use-after-free 0
+
+=== content hashing
+64 functions: compile #time   hash the module #time   hash each form #time
+256 functions: compile #time   hash the module #time   hash each form #time
+1024 functions: compile #time   hash the module #time   hash each form #time

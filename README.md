@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~5900-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~6100-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -210,6 +210,18 @@ included. A task has no effects. 19's compiler generates each function body as
 a task, since `genletrec` hands back names, not code. 256 functions are
 generated 3.8× faster with 8 workers, with byte-identical code.
 
+**A long-running stage-0 program** (34). Maps are hash array mapped tries:
+`map-set` copies only the path to its key. 19's compiler, rewritten to compile
+a form at a time in a tail-recursive loop that carries the compiled forms in a
+map, grows linearly: 1024 functions in 0.9 s, where `comp-prog` takes 3 s.
+`(heap-objects v)` counts what `v` reaches. Under 21c's policy the loop's peak
+stays at a small multiple of its result, but each collection copies the
+growing map again, 89% of what it allocates. With `(trace-regions thunk T
+'tenure)`, survivors of a tail-call collection are set aside. Later
+collections copy only newer objects and stop at older ones, which can't point
+back since stage 0 is immutable, so no write barrier is needed. Copying falls
+to 9%. Content-hashing what was generated costs about 4% of generating it.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -282,6 +294,7 @@ overflow (24).
 | 31  | builders: `eval` and `datum`               | yes            | the others agree with their erasure (7,292 runs, 15,367 calls); 31's swapped constant fold is caught; 18's bracketed predicates get the index join                |
 | 32  | images; a generation cache                 | yes            | data and code saved and loaded; every experiment's second run takes all its defs from the cache with the same output; 18's defs: 285 ms to generate, 2 ms to load |
 | 33  | parallel generation                        | yes            | 19's 16 bodies are independent tasks; the same code with 1–16 workers; 256 functions 351 → 92 ms with 8 workers (compiled 84 → 34)                                |
+| 34  | a long-running stage-0 program             | yes            | a form at a time, linear to 1024 functions (comp-prog: 45× for 16×); tail-call collection bounds the peak but copies 89%; tenuring: 9%, no barrier; hashing ≈ 4%  |
 
 ### What plain MSP can do
 

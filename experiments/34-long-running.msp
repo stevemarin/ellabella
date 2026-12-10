@@ -1,0 +1,116 @@
+; 34 — A long-running stage-0 program.
+;
+; A compiler is a stage-0 program that runs for a long time and carries a
+; large state: everything compiled so far. Roadmap §8 says such a loop needs
+; nothing extra: it is a tail call carrying a persistent map, so each step
+; keeps only the current map, and the doubling rule stops it from copying
+; the whole map every step. This checks that claim on 19's compiler, with:
+;
+;   maps as tries (HAMTs): map-set copies the path to its key and shares
+;     the rest, so a map is the persistent structure §7.9 calls for (in
+;     msp.py until now it was a Python dict, copied by every map-set)
+;   (heap-objects v)                how many heap objects v reaches: what
+;                                   copying it out of an arena copies
+;   (trace-regions thunk T 'tenure) 21c's policy, and tenuring (below)
+;
+; The memory tools count pairs, closures, code values, maps and their
+; nodes; a code value counts as one object, its syntax not at all.
+
+(load "19-self-interpreter.msp")
+
+;; ---------- 19's compiler, a form at a time
+;; 19's comp-prog builds the whole program as one letrec, and finds a
+;; function by its name in an association list. Here each function is its
+;; own form, compiled separately: a call to another function is a lookup in
+;; the table of the module, by name, when it runs. The driver loop carries
+;; the compiled forms in a persistent map. It is the long-running program.
+(def (compile-form d)
+  (let* (((name params body) d))
+    (gen-fn '(tbl) (fn (ts)
+      (gen-fn params (fn (xs)
+        (cv body (bind params xs nil)
+            (fn (f) (gen-app `map-get (list (gen-app (car ts) nil) (lift f)))))))))))
+(def (compile-module ds out)          ; a tail call carrying the map
+  (if (null? ds) out
+      (compile-module (cdr ds) (map-set out (car (car ds)) (compile-form (car ds))))))
+(def (link out)                       ; the run-time table: name -> function
+  (letrec ((tbl (fn () table))
+           (table (foldl (fn (m k) (map-set m k ((run (map-get out k)) tbl))) empty-map (map-keys out))))
+    table))
+
+(print "=== 19's program, compiled a form at a time")
+(def small (compile-module (defs-of prog) empty-map))
+(print "fib:" (map-get small 'fib))
+(def linked (link small))
+(print "runs: fib 15" ((map-get linked 'fib) 15) " queens 6" ((map-get linked 'queens-test) 6)
+       " calc 40" ((map-get linked 'calc-test) 40))
+
+(print "")
+(print "=== a large module: 19's program k times over")
+(def sizes '(4 16 64))
+(map (fn (k)
+       (let p (copies k)
+         (let t-form (wall-time (fn () (compile-module (defs-of p) empty-map)))
+           (let t-prog (wall-time (fn () (comp-prog p (entries-of k))))
+             (print (length p) "functions: a form at a time" (cdr t-form)
+                    "   comp-prog" (cdr t-prog))))))
+     sizes)
+;; A form at a time grows linearly: 16 times the functions, 16 times the
+;; time (64 -> 1024 functions: 57 ms -> 0.89 s, interpreted). 19's
+;; comp-prog grows 45 times (66 ms -> 3 s): its lookups in an association
+;; list of all the definitions, which 19 found to be its only superlinear
+;; part.
+
+;; ---------- memory under 21c's policy
+(print "")
+(print "=== memory: allocated, the result, the ideal peak, and three policies")
+(def (pct a b) (/ (* 100 a) (if (= b 0) 1 b)))
+(def (policy label r)
+  (print "   " label " peak" (nth r 2) " copied" (nth r 3)
+         (string-append "(" (show (pct (nth r 3) (nth r 1))) "%)") " use-after-free" (nth r 6)))
+(def (measure k)
+  (let ds (defs-of (copies k))
+    (let th (fn () (compile-module ds empty-map))
+      (if (compiling?)
+          (print (length ds) "functions: trace-regions sees interpreted calls only")
+          (let ideal (live-peak th)
+            (do (print (length ds) "functions: allocated" (nth ideal 1) " result" (heap-objects (th))
+                       " ideal peak" (nth ideal 2))
+                (policy "returns            " (trace-regions th 256 #f))
+                (policy "returns, tail calls" (trace-regions th 256 #t))
+                (policy "and tenuring       " (trace-regions th 256 'tenure))))))))
+(map measure sizes)
+;; Returns alone free nothing: the loop doesn't return until the module is
+;; done, so its peak is everything it allocated. Collecting at tail calls
+;; (21c) bounds the peak to a small multiple of the result, as §8 said (it
+;; is below the "ideal", which counts the finished steps that msp's Python
+;; calls keep alive, as in 21c). But
+;; the copying grows with the module, to 89% of what the loop allocates at
+;; 1024 functions: each collection copies the whole map so far again. The
+;; doubling rule keeps that below what is allocated, no better.
+;;
+;; Tenuring: what survives a collection at a tail call is set aside, and the
+;; next collections copy only what was made since. They stop at tenured
+;; objects, which can't point to younger ones: stage 0 is immutable, so a
+;; generational collector needs no write barrier and no remembered set.
+;; Tenured objects die too (each map-set leaves the old path behind), so
+;; they are collected themselves when they have doubled. At 1024 functions
+;; copying falls from 89% to 9%, and the peak from 2628 to 1904.
+;; use-after-free is 0 throughout.
+
+;; ---------- the cost of content hashing
+(print "")
+(print "=== content hashing")
+(map (fn (k)
+       (let p (copies k)
+         (let r (wall-time (fn () (compile-module (defs-of p) empty-map)))
+           (print (length p) "functions: compile" (cdr r)
+                  "  hash the module" (cdr (wall-time (fn () (content-hash (car r)))))
+                  "  hash each form" (cdr (wall-time (fn ()
+                    (map (fn (k) (content-hash (map-get (car r) k))) (map-keys (car r))))))))))
+     sizes)
+;; Hashing what was generated costs about 4% of generating it, whether all
+;; at once or a form at a time (what the generation cache of 32 does), and
+;; grows with it linearly. Compiled, 10-12%: generation gets 3 times faster,
+;; and hashing, msp.py's own Python, doesn't. Maps hash their keys once: a key's hash is kept
+;; with it, as a native runtime keeps it in the object's header (§7.10).

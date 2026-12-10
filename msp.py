@@ -176,14 +176,119 @@ class Vector:
 
 
 class PMap:
-    """A persistent map from atoms to values (24). map-set returns a new map
-    (a copy here; a HAMT natively). Keys are listed in the order of their
-    content hashes, which is the same on every run."""
+    """A persistent map from atoms to values (24): a hash array mapped trie
+    (34). map-set copies the path to its key, at most MAP_LEVELS nodes, and
+    shares the rest with the old map. A key's hash is its content's, so the
+    trie, and the order the keys are listed in, are the same on every run."""
 
-    __slots__ = ("d",)
+    __slots__ = ("root", "size")
 
-    def __init__(self, d):
-        self.d = d
+    def __init__(self, root, size):
+        self.root, self.size = root, size
+
+    def get(self, k, default=None):
+        h, node = key_hash(k), self.root
+        for lvl in range(MAP_LEVELS):
+            bit = 1 << ((h >> (MAP_TOP - MAP_BITS * lvl)) & 31)
+            if not node.bitmap & bit:
+                return default
+            x = node.slots[(node.bitmap & (bit - 1)).bit_count()]
+            if not isinstance(x, HNode):
+                return x[2] if x[1] == k else default
+            node = x
+        for e in node.slots:  # same hash: a list
+            if e[1] == k:
+                return e[2]
+        return default
+
+    def has(self, k):
+        return self.get(k, _ABSENT) is not _ABSENT
+
+    def set(self, k, v):
+        root, added = hamt_set(self.root, 0, key_hash(k), k, v)
+        return PMap(root, self.size + added)
+
+    def remove(self, k):
+        if not self.has(k):
+            return self
+        return PMap(hamt_remove(self.root, 0, key_hash(k), k), self.size - 1)
+
+    def entries(self):
+        """(key, value) in the order of the keys' hashes."""
+        return _node_entries(self.root)
+
+
+def _node_entries(node):
+    for x in node.slots:
+        if isinstance(x, HNode):
+            yield from _node_entries(x)
+        else:
+            yield x[1], x[2]
+
+
+class HNode:
+    """A node of a map's trie: a 32-bit bitmap of the slots in use, and the
+    slots, each an entry (hash, key, value) or a node one level down. At the
+    last level, a node is a list of the entries whose hashes are equal."""
+
+    __slots__ = ("bitmap", "slots")
+
+    def __init__(self, bitmap, slots):
+        self.bitmap, self.slots = bitmap, slots
+
+
+MAP_BITS, MAP_LEVELS = 5, 10
+MAP_TOP = MAP_BITS * (MAP_LEVELS - 1)  # the top five bits of a 50-bit hash first
+_ABSENT = object()
+_KEY_HASH = {}
+
+
+def key_hash(k):
+    """A map key's hash: the 48 bits of its content's digest, shifted to 50,
+    so the trie lists keys in the order of their digests. Computed once per
+    key (a native runtime keeps it in the object's header)."""
+    h = _KEY_HASH.get(k)
+    if h is None:
+        h = _KEY_HASH[k] = int(digest(map_key_content(k[1])), 16) << 2
+    return h
+
+
+def hamt_set(node, lvl, h, k, v):
+    """-> (the node with k bound to v, 1 if k is new else 0)"""
+    if lvl == MAP_LEVELS:
+        for i, e in enumerate(node.slots):
+            if e[1] == k:
+                return HNode(0, (*node.slots[:i], (h, k, v), *node.slots[i + 1:])), 0
+        return HNode(0, (*node.slots, (h, k, v))), 1
+    bit = 1 << ((h >> (MAP_TOP - MAP_BITS * lvl)) & 31)
+    pos = (node.bitmap & (bit - 1)).bit_count()
+    sl = node.slots
+    if not node.bitmap & bit:
+        return HNode(node.bitmap | bit, (*sl[:pos], (h, k, v), *sl[pos:])), 1
+    x = sl[pos]
+    if isinstance(x, HNode):
+        child, added = hamt_set(x, lvl + 1, h, k, v)
+    elif x[1] == k:
+        child, added = (h, k, v), 0
+    else:  # two keys share this slot: a node one level down holds both
+        child, _ = hamt_set(HNode(0, ()), lvl + 1, x[0], x[1], x[2])
+        child, added = hamt_set(child, lvl + 1, h, k, v)
+    return HNode(node.bitmap, (*sl[:pos], child, *sl[pos + 1:])), added
+
+
+def hamt_remove(node, lvl, h, k):
+    """node without k, which it holds"""
+    if lvl == MAP_LEVELS:
+        return HNode(0, tuple(e for e in node.slots if e[1] != k))
+    bit = 1 << ((h >> (MAP_TOP - MAP_BITS * lvl)) & 31)
+    pos = (node.bitmap & (bit - 1)).bit_count()
+    sl = node.slots
+    x = sl[pos]
+    if isinstance(x, HNode):
+        child = hamt_remove(x, lvl + 1, h, k)
+        if child.slots:
+            return HNode(node.bitmap, (*sl[:pos], child, *sl[pos + 1:]))
+    return HNode(node.bitmap & ~bit, (*sl[:pos], *sl[pos + 1:]))
 
 
 # Equal content names are already equal (GSym.__eq__). This weak cache also
@@ -256,6 +361,10 @@ class Code:
         for k, v in state[1].items():
             setattr(self, k, v)
         self.erase = None
+
+
+# What the memory tools (21-21d, 34) count as objects of the stage-0 heap.
+TRACKED = (Pair, Closure, Code, PMap, HNode)
 
 
 class VB:
@@ -658,7 +767,7 @@ def defines(a):
 def map_items(m):
     """A persistent map's entries, in the order of their keys' content
     hashes: the same on every run."""
-    return sorted(((k[1], v) for k, v in m.d.items()), key=lambda kv: digest(map_key_content(kv[0])))
+    return [(k[1], v) for k, v in m.entries()]
 
 
 def map_key_content(k):
@@ -1102,6 +1211,7 @@ class Interp:
         self.compile_mode = False  # --compile: run (and closed fns) via Python
         self.builder = "code"  # what brackets build: code, or with-builder's eval or datum (31)
         self.erase_check = None  # --erase-check: counts, and what went wrong (31)
+        self.comparing = False  # --erase-check: inside a compared call (31)
         self.cache = None  # --cache DIR: the generation cache, {dir, stats} (32)
         self.def_core = {}  # with the cache: each module-level name -> its def form
         self._def_node, self._def_hash = {}, {}
@@ -1619,6 +1729,15 @@ class Interp:
         st = self.erase_check
         if callable(staged) and callable(erased):
             def both(*xs):
+                if self.comparing:  # a call made while comparing: one run is enough,
+                    return self.apply(staged, list(xs))  # else recursion through a table doubles per level
+                self.comparing = True
+                try:
+                    return compare_call(xs)
+                finally:
+                    self.comparing = False
+
+            def compare_call(xs):
                 try:
                     a = self.apply(staged, list(xs))
                 except (LangError, StageError) as ex:
@@ -2008,7 +2127,7 @@ class Interp:
             return ("vector", self.value_canon(v.items, deps, flags, seen))
         if isinstance(v, PMap):
             return ("map", tuple(sorted((repr(self.value_canon(k, deps, flags, seen)),
-                                         self.value_canon(x, deps, flags, seen)) for k, x in v.d.items())))
+                                         self.value_canon(x, deps, flags, seen)) for k, x in v.entries())))
         if isinstance(v, Closure):
             fn = self.core_canon([FN, v.params, v.body], {}, deps, flags)
             env = tuple(sorted((k.name, self.value_canon(x, deps, flags, seen)) for k, x in v.env.items()))
@@ -2316,7 +2435,7 @@ def image_scan(I, v):
             objects += 1
             todo.extend(x.keys())
             todo.extend(x.values())
-        elif isinstance(x, (Pair, Record, Vector, PMap, Code, VB, SlotKey, Slot, Const, Closure, Proof)):
+        elif isinstance(x, (Pair, Record, Vector, PMap, HNode, Code, VB, SlotKey, Slot, Const, Closure, Proof)):
             objects += 1
             todo.extend(getattr(x, s, None) for s in x.__slots__ if s != "erase")
         elif isinstance(x, Locus):
@@ -3744,7 +3863,7 @@ def install_prims(I):
         if isinstance(a, Vector) and isinstance(b, Vector):
             return len(a.items) == len(b.items) and all(map(equal, a.items, b.items))
         if isinstance(a, PMap) and isinstance(b, PMap):
-            return a.d.keys() == b.d.keys() and all(equal(a.d[k], b.d[k]) for k in a.d)
+            return a.size == b.size and all(b.has(k) and equal(x, b.get(k)) for k, x in a.entries())
         if isinstance(a, (Closure, Code)) or callable(a):
             raise LangError("equal?: functions and code have no equality")
         return g[S("eq?")](a, b)
@@ -4145,9 +4264,9 @@ def install_prims(I):
     def pmap(m, who):
         if not isinstance(m, PMap):
             raise LangError(f"{who}: not a map: {show(m)}")
-        return m.d
+        return m
 
-    g[S("empty-map")] = PMap({})
+    g[S("empty-map")] = PMap(HNode(0, ()), 0)
 
     @p("map?")
     def _mapp(v):
@@ -4156,9 +4275,7 @@ def install_prims(I):
     @p("map-set")
     def _map_set(m, k, v):
         """(map-set m k v) -> a new map, with k bound to v"""
-        d = dict(pmap(m, "map-set"))
-        d[map_key(k, "map-set")] = v
-        return PMap(d)
+        return pmap(m, "map-set").set(map_key(k, "map-set"), v)
 
     @p("map-get")
     def _map_get(m, k, default=None):
@@ -4167,17 +4284,15 @@ def install_prims(I):
 
     @p("map-has?")
     def _map_has(m, k):
-        return map_key(k, "map-has?") in pmap(m, "map-has?")
+        return pmap(m, "map-has?").has(map_key(k, "map-has?"))
 
     @p("map-remove")
     def _map_remove(m, k):
-        d = dict(pmap(m, "map-remove"))
-        d.pop(map_key(k, "map-remove"), None)
-        return PMap(d)
+        return pmap(m, "map-remove").remove(map_key(k, "map-remove"))
 
     @p("map-size")
     def _map_size(m):
-        return len(pmap(m, "map-size"))
+        return pmap(m, "map-size").size
 
     @p("map-keys")
     def _map_keys(m):
@@ -4725,7 +4840,7 @@ def install_prims(I):
         soon as nothing refers to them: what an ideal collector would hold.
         Python's cycle collector is off meanwhile, so this is an upper bound."""
         st = {"live": 0, "peak": 0, "made": 0}
-        saved = {cls: cls.__init__ for cls in (Pair, Closure, Code)}
+        saved = {cls: cls.__init__ for cls in TRACKED}
 
         def counting(orig):
             def init(self, *a, **k):
@@ -4753,6 +4868,13 @@ def install_prims(I):
             gc.enable()
         return from_list([r, st["made"], st["peak"]])
 
+    @p("heap-objects")
+    def _heap_objects(v):
+        """(heap-objects v) -> how many objects of the stage-0 heap v reaches
+        (pairs, closures, code values, maps and their nodes, as 21's tools
+        count them): what copying v out of an arena would copy (34)."""
+        return len(region_reach(v, None))
+
     @p("regions")
     def _regions(thunk, threshold, doubling):
         """(regions thunk threshold doubling) -> (result allocated peak
@@ -4770,7 +4892,7 @@ def install_prims(I):
         stack, surv = [[]], [0]
         st = {"made": 0, "total": 0, "peak": 0, "copied": 0, "colls": 0}
         dropped = []
-        saved = {cls: cls.__init__ for cls in (Pair, Closure, Code)}
+        saved = {cls: cls.__init__ for cls in TRACKED}
 
         def counting(orig):
             def init(self, *a, **k):
@@ -4835,12 +4957,13 @@ def install_prims(I):
         trace collecting at returns (with the doubling rule) and, with
         `tail`, at tail calls too: the region of a call that ends in a tail
         call keeps only what the callee and its arguments reach, and the
-        callee goes on in it. Replaying afterwards is exact because stage 0
+        callee goes on in it. tail 'tenure also tenures what survives a
+        collection at a tail call (34; see replay_trace). Replaying afterwards is exact because stage 0
         is immutable: an object's references are fixed when it is made.
         use-after-free counts objects made after an object they refer to was
         dropped. Interpreted closures only, as for regions."""
         events, tails, r = record_trace(I, thunk)
-        st = replay_trace(events, tails, threshold, tail is not False)
+        st = replay_trace(events, tails, threshold, tail is not False, tail is S("tenure"))
         return from_list(
             [
                 r,
@@ -5100,8 +5223,8 @@ def install_prims(I):
 
         def f(*args):
             b = I.builder
-            if b == "eval":
-                return ev_fn(*args)
+            if b == "eval":  # code made earlier, held in data (19's prims), is erased too
+                return ev_fn(*[I.erased_deep(a) for a in args])
             if b == "datum":
                 if datum_fn is None:
                     raise LangError(f"{name}: the datum builder has no meaning for it")
@@ -5337,11 +5460,11 @@ def region_reach(root, inside):
         if id(x) in seen:
             continue
         seen.add(id(x))
-        if isinstance(x, (Pair, Closure, Code)):
+        if isinstance(x, TRACKED):
             if inside is not None and id(x) not in inside:
                 continue
             out.append(x)
-            todo.extend(getattr(x, s) for s in x.__slots__ if hasattr(x, s))
+            todo.extend(getattr(x, s) for s in x.__slots__ if s != "erase" and hasattr(x, s))
         elif isinstance(x, dict):
             todo.extend(x.values())
         elif isinstance(x, (list, tuple, set, frozenset)):
@@ -5355,10 +5478,10 @@ def tracked_children(o):
     """The pairs, closures and code values o refers to directly (looking
     through Python containers such as environments)."""
     out, seen = [], set()
-    todo = [getattr(o, s) for s in o.__slots__ if hasattr(o, s)]
+    todo = [getattr(o, s) for s in o.__slots__ if s != "erase" and hasattr(o, s)]  # erase: 31's bookkeeping
     while todo:
         x = todo.pop()
-        if isinstance(x, (Pair, Closure, Code)):
+        if isinstance(x, TRACKED):
             out.append(x)
         elif id(x) in seen:
             continue
@@ -5379,7 +5502,7 @@ def record_trace(I, thunk):
     and its arguments. Returns (events, tail calls, result). A call is a
     tail call when its caller returns the same value right after it, with
     nothing allocated or called in between."""
-    events, saved, count = [], {c: c.__init__ for c in (Pair, Closure, Code)}, [0]
+    events, saved, count = [], {c: c.__init__ for c in TRACKED}, [0]
 
     def recording(orig):
         def init(self, *a, **k):
@@ -5419,12 +5542,44 @@ def record_trace(I, thunk):
     return events, tails, r
 
 
-def replay_trace(events, tails, threshold, use_tails):
+def replay_trace(events, tails, threshold, use_tails, tenure=False):
     """Replay a trace from record_trace with collection at returns (and at
-    tail calls), threshold and doubling rule as in regions."""
+    tail calls), threshold and doubling rule as in regions. With tenure
+    (34), what survives a collection at a tail call is TENURED: later
+    collections at tail calls copy only what was made since, and stop at
+    tenured objects, which can't point to younger ones (stage 0 is
+    immutable, so no barrier is needed). The tenured objects are collected
+    themselves when they have doubled since they last were."""
     st = {"made": 0, "total": 0, "peak": 0, "copied": 0, "colls": 0, "tcolls": 0}
     stack = [[[], 0]]  # per frame: [region, objects callees copied into it]
+    old = [[]]  # with tenure, per frame: [tenured objects, how many survived the last full collection]
     born, dropped = {}, {}
+
+    def tenured_collect(frame, ten, roots, t):
+        """At a tail call, with tenure: -> the region, now all tenured."""
+        region = frame[0]
+        did = False
+        if len(region) > threshold:  # the young: copy what the callee reaches
+            keep = region_reach(roots, {id(o) for o in region})
+            kept = {id(o) for o in keep}
+            for o in region:
+                if id(o) not in kept:
+                    dropped[id(o)] = t
+            st["copied"] += len(keep)
+            st["total"] -= len(region) - len(keep)
+            ten[0].extend(keep)
+            region, did = [], True
+        if len(ten[0]) > threshold and len(ten[0]) >= 2 * ten[1]:  # the tenured, when doubled
+            whole = ten[0] + region
+            keep = region_reach(roots, {id(o) for o in whole})
+            kept = {id(o) for o in keep}
+            for o in whole:
+                if id(o) not in kept:
+                    dropped[id(o)] = t
+            st["copied"] += len(keep)
+            st["total"] -= len(whole) - len(keep)
+            ten[0], ten[1], region, did = keep, len(keep), [], True
+        return region, did
 
     def collect(frame, roots, t):
         region, survivors = frame
@@ -5448,14 +5603,27 @@ def replay_trace(events, tails, threshold, use_tails):
             st["peak"] = max(st["peak"], st["total"])
         elif e[0] == "enter":
             if use_tails and e[1] in tails and len(stack) > 1:
-                region, survivors, did = collect(stack[-1], e[2], t)
-                st["tcolls"] += did
-                stack[-1] = [[], 0]  # the callee goes on in the caller's region
-                stack.append([region, survivors])
+                if tenure:
+                    ten = old[-1]
+                    region, did = tenured_collect(stack[-1], ten, e[2], t)
+                    st["tcolls"] += did
+                    stack[-1], old[-1] = [[], 0], [[], 0]
+                    stack.append([region, 0])
+                    old.append(ten)
+                else:
+                    region, survivors, did = collect(stack[-1], e[2], t)
+                    st["tcolls"] += did
+                    stack[-1] = [[], 0]  # the callee goes on in the caller's region
+                    stack.append([region, survivors])
+                    old.append([[], 0])
             else:
                 stack.append([[], 0])
+                old.append([[], 0])
         else:
-            region, survivors, did = collect(stack.pop(), e[2], t)
+            frame, ten = stack.pop(), old.pop()
+            if ten[0]:  # at a return, the tenured are part of the region again
+                frame = [ten[0] + frame[0], frame[1] + len(ten[0])]
+            region, survivors, did = collect(frame, e[2], t)
             st["colls"] += did
             stack[-1][0].extend(region)
             stack[-1][1] += survivors
