@@ -1,0 +1,31 @@
+;; slices.eb — indexing without bounds checks, when the index is proved
+;; (experiment 28).
+;;
+;;   (fold-index a z f)     code for a loop over the indices of vector a
+;;                          (code for a variable): f gets the accumulator's
+;;                          code and a PROOF for the index, and returns the
+;;                          next accumulator's code. -> the final value.
+;;   (at a i)               code for element i of a. i is a proof for a, made
+;;                          by fold-index: no bounds check. Anything else,
+;;                          plain code for an index or a proof about another
+;;                          vector: checked.
+;;
+;; A proof is a stage-0 value. Only this library can make one (index-proof
+;; is privileged), and only where its own loop guarantees the bound, so user
+;; code can pass proofs around but can't forge them. The C back end also
+;; refuses an unchecked access through a variable that set! assigns.
+
+(export fold-index at)
+
+(def (fold-index a z f)
+  `(letrec loop
+     (fn (i acc)
+       (if (>= i (vector-length ~a))
+           acc
+           (loop (+ i 1) ~(f `acc (index-proof `i a)))))
+     (loop 0 ~z)))
+
+(def (at a i)
+  (cond ((proof-for? i a) `(unchecked-ref ~a ~(proof-index i)))
+        ((proof? i) `(vector-ref ~a ~(proof-index i)))   ; a proof about another vector
+        (else `(vector-ref ~a ~i))))

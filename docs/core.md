@@ -58,17 +58,18 @@ top ::= (def x e) | (def~ x e) | (do top ...) | e
 
 ## The two consumers
 
-| form                                  | `run` (stage 0, immutable)  | `offshore` (kernel, mutable)                             |
-| ------------------------------------- | --------------------------- | -------------------------------------------------------- |
-| `set! x e`                            | refused, naming the bracket | `x` bound by a `let` or parameter of the same C function |
-| `while`                               | refused, naming the bracket | the value is `#f`; used for its effect                   |
-| `fn` value                            | yes                         | only as a `letrec` function called directly              |
-| `(% v)`                               | yes                         | strings only                                             |
-| `quote`                               | yes                         | no                                                       |
-| `run`/`code`                          | yes                         | no                                                       |
-| `make-record 'r`, `record-get v 'r i` | yes                         | a C struct, if `r` is in the kernel's signature (27)     |
-| `vector-ref`, `vector-length`         | yes                         | on a slice; each access bounds-checked (27)              |
-| a module-level function               | yes                         | in a kernel, a static C function of its own (27)         |
+| form                                    | `run` (stage 0, immutable)  | `offshore` (kernel, mutable)                             |
+| --------------------------------------- | --------------------------- | -------------------------------------------------------- |
+| `set! x e`                              | refused, naming the bracket | `x` bound by a `let` or parameter of the same C function |
+| `while`                                 | refused, naming the bracket | the value is `#f`; used for its effect                   |
+| `fn` value                              | yes                         | only as a `letrec` function called directly              |
+| `(% v)`                                 | yes                         | strings only                                             |
+| `quote`                                 | yes                         | no                                                       |
+| `run`/`code`                            | yes                         | no                                                       |
+| `make-record 'r`, `record-get v 'r i`   | yes                         | a C struct, if `r` is in the kernel's signature (27)     |
+| `vector-ref`, `vector-length`           | yes                         | on a slice; each access bounds-checked (27)              |
+| `unchecked-ref` (standard library only) | yes, checked                | no check; its variables may not be assigned (28)         |
+| a module-level function                 | yes                         | in a kernel, a static C function of its own (27)         |
 
 A code value never records which consumer it is for: the same generator can
 make a kernel for `offshore` and a function for `run`, and only the consumer

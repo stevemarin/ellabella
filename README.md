@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~4700-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~4800-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -155,6 +155,14 @@ and vectors in and out. The module-level functions a kernel calls go into its C
 as static functions. Each kernel reports its memory: no heap, its loops and
 the state they carry, structs built and bounds checks.
 
+**Proofs** (28). Every slice access is checked unless the standard library
+proves it in bounds: `fold-index` in [`lib/slices.eb`](lib/slices.eb) hands its
+loop body a proof for each index, and `(at a i)` drops the check when `i` is a
+proof about `a`. A proof is a stage-0 value that only the standard library can
+make (`index-proof` and `unchecked-ref` are privileged), so programs can pass
+proofs around but not forge them. `s-of-vector` reads unchecked, so fused
+pipelines run without checks.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -222,6 +230,7 @@ overflow (24).
 | 25  | modules with phases                        | yes            | 17's streams are `lib/streams.eb`, imported at stage 0 and stage −1 in one program: two instances; a name used at the wrong stage is unbound     |
 | 26  | lexical authority                          | yes            | 07's bug is an error naming the helper's bracket; a library that prints can't be imported; stage −1 reads only its package; all experiments pass |
 | 27  | eb/C kernels: structs, slices, `inout`     | yes            | 17's pipelines over C slices agree with `run`; records round-trip as structs; a memory report per export; bounds checks cost ~10% in `dot`       |
+| 28  | proofs as values                           | yes            | fused pipelines keep 0 checks, a hand-written loop 1 per access; the proved `dot` runs as fast as hand-written C; proofs can't be forged         |
 
 ### What plain MSP can do
 

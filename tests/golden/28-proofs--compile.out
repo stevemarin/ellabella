@@ -1,0 +1,78 @@
+=== at, with and without a proof
+`(fn (xs_1)
+   (letrec loop_2
+     (fn (i_3 acc_4)
+       (if (>= i_3 (vector-length xs_1))
+         acc_4
+         (loop_2 (+ i_3 1) (+ acc_4 (unchecked-ref xs_1 i_3)))))
+     (loop_2 0 0)))
+run: 10
+`(fn (xs_1 ys_2)
+   (letrec loop_3
+     (fn (i_4 acc_5)
+       (if (>= i_4 (vector-length ys_2))
+         acc_5
+         (loop_3 (+ i_4 1) (+ acc_5 (vector-ref xs_1 i_4)))))
+     (loop_3 0 0)))
+`(fn (xs_1 ys_2)
+   (letrec loop_3
+     (fn (i_4 acc_5)
+       (if (>= i_4 (vector-length ys_2))
+         acc_5
+         (loop_3 (+ i_4 1) (+ acc_5 (vector-ref xs_1 i_4)))))
+     (loop_3 0 0)))
+
+=== forging
+unchecked-ref: StageError: unchecked-ref is privileged: only the standard library (lib/) may use it. Index with at, which drops the check given an index proof
+  at check:1
+index-proof:   StageError: index-proof is privileged: only the standard library (lib/) may use it. Index with at, which drops the check given an index proof
+  at check:1
+set! of xs:    OffshoreError: unchecked-ref through xs_1, which isn't a variable or is assigned: its proof may no longer hold
+
+=== bounds checks per kernel
+(dot 'checked:' 0 'unchecked:' 2)
+(dot_indexed 'checked:' 2 'unchecked:' 0)
+(sq_evens 'checked:' 0 'unchecked:' 1)
+(sum 'checked:' 0 'unchecked:' 1)
+(sum_while 'checked:' 1 'unchecked:' 0)
+#ifndef MSP_SLICE_LONG
+#define MSP_SLICE_LONG
+typedef struct { const long *p; long n; } msp_slice_long;
+#endif
+
+long sum(msp_slice_long xs_1) {
+  {
+    long i_3;
+    long acc_4;
+    i_3 = 0;
+    acc_4 = 0;
+    goto loop_2;
+    loop_2: {
+      if ((i_3 >= xs_1.n)) {
+        return acc_4;
+      } else {
+        {
+          long t1_ = (i_3 + 1);
+          acc_4 = (acc_4 + xs_1.p[i_3]);
+          i_3 = t1_;
+          goto loop_2;
+        }
+      }
+    }
+  }
+}
+
+
+=== the same answers
+dot:   (933 933) 933
+sum:   (190 190) 190
+empty: 0 0
+
+=== dot product of 1000
+fused, proved (no checks)  => 5999   time: #time
+indexed by hand (checked)  => 5999   time: #time
+hand-written C             => 5999   time: #time
+=== sum of 1000
+fold-index + at (no checks) => 2997   time: #time
+while loop (checked)        => 2997   time: #time
+hand-written C              => 2997   time: #time

@@ -36,8 +36,10 @@
 (def (s-of-list l)
   (stream l (fn (l skip yield done) `(if (null? ~l) ~(done) ~(yield (genlet `(car ~l)) `(cdr ~l))))))
 (def (s-of-vector v)            ; v: code for a vector, which is a slice in C (27)
+  ;; The step tests i against the length just before it reads, so the read
+  ;; needs no check (28). v must be a variable for C to trust that.
   (stream `0 (fn (i skip yield done)
-    `(if (>= ~i (vector-length ~v)) ~(done) ~(yield (genlet `(vector-ref ~v ~i)) `(+ ~i 1))))))
+    `(if (>= ~i (vector-length ~v)) ~(done) ~(yield (genlet `(unchecked-ref ~v ~i)) `(+ ~i 1))))))
 (def (s-map f s)
   (stream (s-init s) (fn (st skip yield done)
     ((s-step s) st skip (fn (x st2) (yield (genlet (f x)) st2)) done))))

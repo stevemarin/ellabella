@@ -375,7 +375,11 @@ on a slice of known length 8).
 **Measurable claim for an experiment:** fused stream pipelines over arrays (17
 and 20) should run with **zero** remaining checks inside their loops, and a
 hand-written indexing loop in user code should keep exactly one check per
-access. Fil-C shows what retrofitting safety onto full C costs (its pointers
+access. **Experiment 28 confirms it** (`lib/slices.eb`): `index-proof` and
+`unchecked-ref` are privileged, usable only in the standard library, and the C
+back end refuses an unchecked access through a variable that `set!` assigns.
+The proved dot product runs as fast as hand-written C, the checked one about
+10% slower; in a plain sum, `cc` removes the check by itself. Fil-C shows what retrofitting safety onto full C costs (its pointers
 take twice the memory, and every pointer load gains an indirection) [FilC];
 ellabella avoids that by owning the target subset.
 
@@ -742,7 +746,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 25  | modules with phases (done)                    | `lib/streams.eb`, imported at stage 0 and with `import~` at stage −1 in one program: two instances; wrong-stage uses are unbound       |
 | 26  | lexical authority (D) (done)                  | 07's bug is an error naming the helper's bracket; effects only in programs' stage-0 code; every experiment and library passes          |
 | 27  | eb/C: structs, slices, loops, `inout` (done)  | 17's pipelines over slices agree with `run`; `box` of two `point`s round-trips; reports per export; bounds checks cost 8–12% in `dot`  |
-| 28  | proofs as values (F)                          | zero checks inside fused loops; one check per access in a hand-written loop; time both                                                 |
+| 28  | proofs as values (F) (done)                   | fused pipelines: 0 checks; a hand-written loop: 1 per access; proved `dot` = hand C, checked +8–10%; `cc` already removes some checks  |
 | 29  | `import-c`, `#line`, `emit`                   | derive a printer for a struct from a real system header; `gdb` steps through the `.eb` source                                          |
 | 31  | builders (G), optional                        | every experiment's generators checked automatically against their `eval`-builder erasure; 18's bracketed predicate gets the index join |
 | 32  | images and a generation cache                 | a value copied out of an arena saved and loaded (`pickle` standing in for `mmap`); re-running 18 and 19 hits the cache for every form  |
@@ -751,7 +755,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–27 are done too. What they left for later:
+(§8). Steps 22–28 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an
@@ -769,6 +773,11 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   `match` and `#line` (29); `emit` to `.c`/`.h` files. A kernel's C carries
   static copies of the functions it reaches, so nothing is shared between
   kernels yet. `derive-show` prints strings with Python's quotes.
+- **Proofs, as 28 left them.** Only `fold-index` and `s-of-vector` make
+  proofs; an index from `s-range` is still checked, and constant indexes
+  (`code-const?`) aren't discharged, since a slice's length is only known when
+  the kernel runs. "Standard library" means `prelude.eb` and `lib/`, by path.
+  At stage 0 `unchecked-ref` is still checked.
 - **Module scope.** Since 25 and 26, every module's names are its own,
   the program's included: uninterned symbols per module and phase. A program
   that defines `concat` doesn't change the prelude's. An `import~` brings no

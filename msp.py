@@ -118,6 +118,8 @@ class ModCtx:
     def __init__(self, path, base, qualify, splices, program=False):
         self.path, self.base, self.qualify = path, base, qualify
         self.program = program  # main's scope: the only one with effects (26)
+        p = os.path.abspath(path)  # the prelude and lib/ may use PRIVILEGED (28)
+        self.stdlib = p == os.path.join(STDLIB, "prelude.eb") or os.path.dirname(p) == os.path.join(STDLIB, "lib")
         self.dir = os.path.dirname(path) if os.path.isabs(path) else "."
         self.scope = {0: {}, -1: {}}
         self.splices = dict(splices)
@@ -862,6 +864,11 @@ def parse(toks, file="?"):
 DEF_SPLICE, DOT = S("def~"), S(".")
 IMPORT, IMPORT_SPLICE, EXPORT = S("import"), S("import~"), S("export")
 READ_FILE, LOAD, QUIET = S("read-file"), S("load"), S("%quiet")
+# Privileged (28): what only the standard library (lib/ and the prelude) may
+# name, as only Rust's std may use unsafe. An index proof says an index is in
+# bounds; unchecked-ref trusts one.
+PRIVILEGED = frozenset(S(x) for x in ("unchecked-ref", "index-proof"))
+STDLIB = os.path.dirname(os.path.abspath(__file__))
 # Effects (26): the root capability. (offshore, kernel, code-report and
 # code-authority read code, which only the implementation may do, but they
 # are pure: libraries that generate C use them, 27.) Only the program's stage-0 code (main's
@@ -872,6 +879,17 @@ EFFECTS = frozenset(S(x) for x in (
     "print", "read-file", "load", "check", "c-load", "c-time", "c-run",
     "time-per-call", "%quiet", "compiling?", "steps", "allocs", "live-peak", "regions",
     "trace-regions", "dump-trace", "module-instances", "bench"))
+
+
+class Proof:
+    """(index-proof i a): the claim that code i, an index, is in bounds for
+    code a, a vector (a slice in C). Made only by the standard library, by
+    the loop that guarantees it (28); at reads it to drop the check."""
+
+    __slots__ = ("a", "i")
+
+    def __init__(self, i, a):
+        self.i, self.a = i, a
 
 
 class GlobalRef:
@@ -954,6 +972,8 @@ def show(v):
         return "#(" + " ".join(map(show, v.items)) + ")"
     if isinstance(v, PMap):
         return "#{" + ", ".join(f"{show(k)} {show(x)}" for k, x in map_items(v)) + "}"
+    if isinstance(v, Proof):
+        return f"#<proof {flat(closed_ast(v.i))} in {flat(closed_ast(v.a))}>"
     if isinstance(v, Closure):
         return f"#<fn {v.name}>" if v.name else "#<fn>"
     if hasattr(v, "msp_name"):  # compiled with --compile
@@ -1369,6 +1389,9 @@ class Interp:
                     return q
                 if e in EFFECTS:
                     return self.effect(e, self.stage + n - 1)
+                if e in PRIVILEGED and not self.ctx.stdlib:
+                    raise StageError(f"{e.name} is privileged: only the standard library (lib/) may use it. "
+                                     "Index with at, which drops the check given an index proof")
                 return e
             if not self.module_build and e not in self.glob and e not in self.defined and e not in CORE_KEYWORDS:
                 ex = LangError(f"unbound variable {e.name} in a bracket, when its code was built")
@@ -2300,6 +2323,7 @@ _C_PRIMS = {  # name -> (argument types, or "n" for any number of longs; result)
     "string-ref": (("str", "long"), "long"), "string-length": (("str",), "long"),
     # a vector parameter is a C slice (27): the same code runs at stage 0
     "vector-ref": ("slice", None), "vector-length": ("slice", "long"),
+    "unchecked-ref": ("slice", None),  # 28: only the standard library emits it
 }
 C_GET, C_MAKE = hidden("%get"), hidden("%make")  # record-get and make-record, tag known
 _C_INFIX = {"+": "+", "-": "-", "*": "*", "=": "==", "<": "<", ">": ">",
@@ -2393,7 +2417,8 @@ class CGen:
         self.inout = set()  # parameters passed by pointer: set! writes through
         self.decls = {}  # C declarations the source needs: key -> text, in order
         self.rep = {"loops": [], "while loops": 0, "static functions": [], "structs built": 0,
-                    "bounds checks": 0, "string constants": 0}
+                    "bounds checks": 0, "unchecked": 0, "string constants": 0}
+        self.assigned = set()  # variables some set! assigns
 
     # ---- preparation: a fresh tree, cond as nested if, literals unwrapped
     def prep(self, e):
@@ -2517,6 +2542,7 @@ class CGen:
                 raise OffshoreError(f"set! of {x.name}, which is not a variable of the kernel")
             if self.owner.get(x, False) != self.cur:
                 raise OffshoreError(f"set! of {x.name} from inside another function")
+            self.assigned.add(x)
             tunify(self.infer(e[2], env), env[x], f"the value assigned to {x.name}")
             return env[x]
         if h is WHILE:
@@ -2754,6 +2780,13 @@ class CGen:
             return stmts, f"((unsigned char){args[0]}.p[{args[1]}])"
         if name == "string-length":
             return stmts, f"{args[0]}.n"
+        if name == "unchecked-ref":
+            for x in e[1:3]:  # the proof was about these variables: they must keep their values
+                if not isinstance(x, Sym) or x in self.assigned:
+                    raise OffshoreError(f"unchecked-ref through {clip(flat(x), 30)}, which isn't a variable "
+                                        "or is assigned: its proof may no longer hold")
+            self.rep["unchecked"] += 1
+            return stmts, f"{args[0]}.p[{args[1]}]"
         if name == "vector-ref":
             self.rep["bounds checks"] += 1
             return stmts, f"{args[0]}.p[msp_idx({args[1]}, {args[0]}.n)]"
@@ -3554,6 +3587,39 @@ def install_prims(I):
             return True, a.v
         return False, None
 
+    @p("index-proof")
+    def _index_proof(i, a):
+        """(index-proof i a) -> a proof that code i is an index in bounds for
+        code a. Privileged: only the standard library, whose loop guarantees
+        it, may make one (28)."""
+        if not (isinstance(i, Code) and isinstance(a, Code)):
+            raise LangError("index-proof expects code for an index and a vector")
+        return Proof(i, a)
+
+    @p("proof?")
+    def _proofp(x):
+        return isinstance(x, Proof)
+
+    @p("proof-index")
+    def _proof_index(p):
+        """(proof-index p) -> the code for the index p is about"""
+        if not isinstance(p, Proof):
+            raise LangError("proof-index expects a proof, got " + show(p))
+        return p.i
+
+    @p("proof-for?")
+    def _proof_for(p, a):
+        """(proof-for? p a) -> is p a proof about vector code a, the same
+        variable? (a proof about one vector says nothing about another)"""
+        return (isinstance(p, Proof) and isinstance(a, Code) and isinstance(a.ast, GSym)
+                and p.a.ast is a.ast)
+
+    @p("unchecked-ref")
+    def _unchecked_ref(v, i):
+        """(unchecked-ref v i): vector-ref that C emits without a bounds
+        check. Privileged (28). Here, at stage 0, it is still checked."""
+        return g[S("vector-ref")](v, i)
+
     @p("code-const?")
     def _code_constp(c):
         """(code-const? c) -> is c a literal or lifted constant?"""
@@ -3695,6 +3761,7 @@ def install_prims(I):
             Pair(S("static-functions"), from_list([S(f) for f in r["static functions"]])),
             Pair(S("structs-built"), r["structs built"]),
             Pair(S("bounds-checks"), r["bounds checks"]),
+            Pair(S("unchecked"), r["unchecked"]),
             Pair(S("string-constants"), r["string constants"]),
         ])
         return Record(S("c-kernel"), (S(gen.name), src, header, sig, result, report))

@@ -1,0 +1,128 @@
+; 28 — Proofs are stage-0 values: bounds checks the generator discharges.
+;
+; Roadmap §1.F. Kernels are memory-safe because every slice access is
+; checked (27). The checks cost time, and often the generator knows they
+; can't fail: it wrote the loop that tests the index against the length.
+; Then it can say so with a value, a PROOF:
+;
+;   (index-proof i a)      the claim "code i is in bounds for vector a".
+;                          Privileged: only the standard library may make one.
+;   (unchecked-ref a i)    an access C emits without a check. Privileged too.
+;
+; lib/slices.eb's fold-index hands its loop body a proof for each index,
+; and (at a i) drops the check exactly when i is a proof about a. A program
+; can hold proofs and pass them on, but can't make one, or name
+; unchecked-ref: as only Rust's std may use unsafe. The C back end refuses
+; an unchecked access through a variable some set! assigns, since the proof
+; was about its old value. lib/streams.eb's s-of-vector reads unchecked too,
+; since its step tests the index just before.
+;
+; The claim to measure: fused pipelines run with no checks in their loops,
+; and a hand-written indexing loop keeps exactly one per access.
+
+(import "../lib/streams.eb")
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+
+(def (report label x) (print label (cdr (try x))))
+(def (checks k)
+  (list (kernel-name k) "checked:" (cdr (assoc 'bounds-checks (kernel-report k)))
+        "unchecked:" (cdr (assoc 'unchecked (kernel-report k)))))
+
+;; ---------------------------------------- proofs
+(print "=== at, with and without a proof")
+(def sum-code `(fn (xs) ~(fold-index `xs `0 (fn (acc i) `(+ ~acc ~(at `xs i))))))
+(print sum-code)
+(print "run:" ((run sum-code) (vector 1 2 3 4)))
+;; the index as plain code, or a proof about another vector: checked
+(print `(fn (xs ys) ~(fold-index `ys `0 (fn (acc i) `(+ ~acc ~(at `xs (proof-index i)))))))
+(print `(fn (xs ys) ~(fold-index `ys `0 (fn (acc i) `(+ ~acc ~(at `xs i))))))
+
+;; ---------------------------------------- what can't be forged
+(print "")
+(print "=== forging")
+(report "unchecked-ref:" (fn () (check "(def (f) `(fn (xs) (unchecked-ref xs 0)))")))
+(report "index-proof:  " (fn () (check "(def (f) (index-proof `0 `xs))")))
+;; xs is assigned before the loop: fine here, but C can't tell when, so it
+;; refuses any unchecked access through an assigned variable.
+(def sneaky-code
+  `(fn (xs ys) (do (set! xs ys) ~(fold-index `xs `0 (fn (acc i) `(+ ~acc ~(at `xs i)))))))
+(report "set! of xs:   " (fn () (kernel 'sneaky '((slice i64) (slice i64)) 'i64 sneaky-code)))
+
+;; ---------------------------------------- checks left in each kernel
+(def dot-code
+  `(fn (a b) ~(s-sum (s-zip-with (fn (x y) `(* ~x ~y)) (s-of-vector `a) (s-of-vector `b)))))
+(def dot-indexed-code        ; the same, indexing by hand through a range
+  `(fn (a b) ~(s-sum (s-map (fn (i) `(* (vector-ref a ~i) (vector-ref b ~i)))
+                            (s-range `0 `(if (< (vector-length a) (vector-length b))
+                                             (vector-length a) (vector-length b)))))))
+(def sq-evens-code
+  `(fn (xs) ~(s-sum (s-map (fn (x) `(* ~x ~x))
+                           (s-filter (fn (x) `(= (mod ~x 2) 0)) (s-of-vector `xs))))))
+(def while-code              ; hand-written stage-1 code, as in 27
+  `(fn (xs)
+     (let i 0
+       (let s 0
+         (do (while (< i (vector-length xs))
+               (set! s (+ s (vector-ref xs i)))
+               (set! i (+ i 1)))
+             s)))))
+(c-export dot ((slice i64) (slice i64)) i64 dot-code)
+(c-export dot-indexed ((slice i64) (slice i64)) i64 dot-indexed-code)
+(c-export sq-evens ((slice i64)) i64 sq-evens-code)
+(c-export sum ((slice i64)) i64 sum-code)
+(c-export sum-while ((slice i64)) i64 while-code)
+
+(print "")
+(print "=== bounds checks per kernel")
+(map (fn (k) (print (checks k))) (list dot dot-indexed sq-evens sum sum-while))
+(print (kernel-source sum))
+
+(def v (list->vector (range 0 20)))
+(def w (list->vector (map (fn (x) (mod (* x 7) 11)) (range 0 20))))
+(print "")
+(print "=== the same answers")
+(print "dot:  " (map (fn (k) ((c-load k) v w)) (list dot dot-indexed)) ((run dot-code) v w))
+(print "sum:  " (map (fn (k) ((c-load k) v)) (list sum sum-while)) ((run sum-code) v))
+(print "empty:" ((c-load dot) (vector) w) ((c-load sum) (vector)))
+
+;; ---------------------------------------- time both
+(def hand "
+long dot_hand(msp_slice_long a, msp_slice_long b) {
+  long s = 0, n = a.n < b.n ? a.n : b.n;
+  for (long i = 0; i < n; i++) s += a.p[i] * b.p[i];
+  return s;
+}
+long sum_hand(msp_slice_long a) {
+  long s = 0;
+  for (long i = 0; i < a.n; i++) s += a.p[i];
+  return s;
+}
+")
+(def setup "static long A[1000], B[1000];
+__attribute__((constructor)) static void init(void) {
+  for (int i = 0; i < 1000; i++) { A[i] = i % 7; B[i] = i % 5; }
+}
+static volatile long n = 1000;")
+(def all-src (string-append (kernel-source dot) (kernel-source dot-indexed) (kernel-source sum)
+                            (kernel-source sum-while) hand))
+(def (time-c label call)
+  (let r (c-time all-src setup call)
+    (print label "=>" (car r) "  time:" (cdr r))))
+(def a "(msp_slice_long){A, n}")
+(def b "(msp_slice_long){B, n}")
+(print "")
+(print "=== dot product of 1000")
+(time-c "fused, proved (no checks) " (string-append "dot(" a ", " b ")"))
+(time-c "indexed by hand (checked) " (string-append "dot_indexed(" a ", " b ")"))
+(time-c "hand-written C            " (string-append "dot_hand(" a ", " b ")"))
+(print "=== sum of 1000")
+(time-c "fold-index + at (no checks)" (string-append "sum(" a ")"))
+(time-c "while loop (checked)       " (string-append "sum_while(" a ")"))
+(time-c "hand-written C             " (string-append "sum_hand(" a ")"))
+;; The proofs remove every check the generator could vouch for: the fused
+;; dot product runs as fast as C written by hand, and indexing by hand
+;; through a range (checked twice per element) costs about 10% more. In the
+;; sum, the checked while loop is as fast as the others: its loop test is
+;; the same comparison as the check, so cc removes the check itself. A proof
+;; is what makes that guaranteed, and not up to the optimiser.

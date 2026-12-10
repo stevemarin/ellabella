@@ -23,7 +23,8 @@
 ;
 ; Each kernel also reports its memory (roadmap §1.H): no heap, ever; the
 ; loops and the state each carries; static functions; structs built (on the
-; stack); and slice accesses, each bounds-checked until 28's proofs.
+; stack); and slice accesses: bounds-checked, or unchecked where the
+; library proved the index in bounds (28: s-of-vector does).
 
 (import "../lib/streams.eb")
 (import "../lib/c.eb")
