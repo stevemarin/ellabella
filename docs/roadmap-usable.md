@@ -527,7 +527,8 @@ the same value.
 and `letrec`, plus tail calls as `goto` (20). Since 27, kernels (`lib/c.eb`)
 add structs from descriptors, read-only slices, `while`, `set!` and `inout`,
 the module-level functions a kernel reaches as static functions, and a memory
-report per export.
+report per export; 28 adds proofs, and 29 `c-import` (structs, via clang's
+JSON AST), `c-emit` and `#line`.
 
 **What to add:**
 
@@ -747,7 +748,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 26  | lexical authority (D) (done)                  | 07's bug is an error naming the helper's bracket; effects only in programs' stage-0 code; every experiment and library passes          |
 | 27  | eb/C: structs, slices, loops, `inout` (done)  | 17's pipelines over slices agree with `run`; `box` of two `point`s round-trips; reports per export; bounds checks cost 8–12% in `dot`  |
 | 28  | proofs as values (F) (done)                   | fused pipelines: 0 checks; a hand-written loop: 1 per access; proved `dot` = hand C, checked +8–10%; `cc` already removes some checks  |
-| 29  | `import-c`, `#line`, `emit`                   | derive a printer for a struct from a real system header; `gdb` steps through the `.eb` source                                          |
+| 29  | `import-c`, `#line`, `emit` (done)            | `struct tm` from `<time.h>` via clang's AST; a derived printer runs in a C program; gdb steps through the `.msp` and `.eb` lines       |
 | 31  | builders (G), optional                        | every experiment's generators checked automatically against their `eval`-builder erasure; 18's bracketed predicate gets the index join |
 | 32  | images and a generation cache                 | a value copied out of an arena saved and loaded (`pickle` standing in for `mmap`); re-running 18 and 19 hits the cache for every form  |
 | 33  | parallel generation                           | 19's forms compiled in parallel, one arena per worker, with byte-identical output; how many forms are independent                      |
@@ -755,7 +756,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–28 are done too. What they left for later:
+(§8). Steps 22–29 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an
@@ -778,6 +779,16 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   (`code-const?`) aren't discharged, since a slice's length is only known when
   the kernel runs. "Standard library" means `prelude.eb` and `lib/`, by path.
   At stage 0 `unchecked-ref` is still checked.
+- **C tools, as 29 left them.** `c-import` reads structs only (no enums,
+  prototypes or unions), and maps field types it doesn't know to `(c "type")`;
+  a kernel can pass such fields along but not compute with them. Extern C
+  functions don't arrive as capabilities yet, so kernels can't call C.
+  `c-printer` writes C text from a descriptor rather than building code. A
+  header's structs depend on the C dialect (glibc hides `tm_gmtoff` under
+  `-std=c11`), so import and build share one flag. `#line` is restated before
+  almost every C line, since C counts lines on from each directive; the C is
+  noisy but every statement lands on its generator. `c-debug` reads gdb's (or
+  lldb's) text output; the golden tests of 29 need clang and gdb.
 - **Module scope.** Since 25 and 26, every module's names are its own,
   the program's included: uninterned symbols per module and phase. A program
   that defines `concat` doesn't change the prelude's. An `import~` brings no

@@ -42,6 +42,7 @@ import ctypes
 import gc
 import hashlib
 import itertools
+import json
 import os
 import re
 import shutil
@@ -720,6 +721,15 @@ def to_list(p):
 
 
 # ----------------------------------------------------------------- reader
+SOURCES = {}  # a source file's base name, as positions give it -> its absolute path (29)
+
+
+def source(path):
+    """The base name a file's positions carry, remembering where it is."""
+    SOURCES[os.path.basename(path)] = os.path.abspath(path)
+    return os.path.basename(path)
+
+
 class Form(list):
     """A list form that knows where it came from: pos is (file, line,
     generated). The reader makes them and build keeps the position. What a
@@ -877,6 +887,7 @@ STDLIB = os.path.dirname(os.path.abspath(__file__))
 # Python-prelude function built from them.
 EFFECTS = frozenset(S(x) for x in (
     "print", "read-file", "load", "check", "c-load", "c-time", "c-run",
+    "c-import", "c-emit", "c-exe", "c-exec", "c-debug",
     "time-per-call", "%quiet", "compiling?", "steps", "allocs", "live-peak", "regions",
     "trace-regions", "dump-trace", "module-instances", "bench"))
 
@@ -1692,7 +1703,7 @@ class Interp:
             raise LangError('load: expected (load "file")')
         path = os.path.normpath(os.path.join(ctx.dir, form[1]))
         with open(path) as f:
-            forms = parse(tokenize(f.read()), os.path.basename(path))
+            forms = parse(tokenize(f.read()), source(path))
         return [[QUIET, True], *self.expand_forms(forms, ctx), [QUIET, False]]
 
     def program_ctx(self, path):
@@ -1756,7 +1767,7 @@ class Interp:
             with open(path) as f:
                 src = f.read()
             ctx = ModCtx(path, phase, {0, -1}, self.prelude_splices)
-            forms = self.expand_forms(parse(tokenize(src), os.path.basename(path)), ctx)
+            forms = self.expand_forms(parse(tokenize(src), source(path)), ctx)
         finally:
             self.loading.discard(key)
         self.instances[key] = ctx
@@ -2402,9 +2413,12 @@ def c_indent(lines):
 
 
 class CGen:
-    def __init__(self, interp, name):
+    def __init__(self, interp, name, lines=False):
         self.I = interp
         self.name = c_name(name)
+        self.lines = lines  # emit #line directives: C errors and debuggers land on the generator (29)
+        self.at_line = None
+        self.headers = {}  # tag -> the C header that declares an imported struct
         self.ty = {}  # binder Sym, or id(list node) -> type
         self.funs = {}  # letrec function Sym -> (parameter types, result type)
         self.loops = {}  # function of an enclosing loop group -> (label, params)
@@ -2422,6 +2436,10 @@ class CGen:
 
     # ---- preparation: a fresh tree, cond as nested if, literals unwrapped
     def prep(self, e):
+        r = self._prep(e)
+        return at(e, r) if isinstance(r, list) and not isinstance(r, Form) else r
+
+    def _prep(self, e):
         if isinstance(e, Const):
             if isinstance(e.v, (bool, int, str)):
                 return self.prep(e.v)
@@ -2484,9 +2502,19 @@ class CGen:
             tag = t.cdr.car
             if tag not in self.structs:
                 self.structs[tag] = None  # a struct may hold itself only through a slice
-                self.structs[tag] = [(f.car, self.sig_type(f.cdr.car)) for f in to_list(t.cdr.cdr.car)]
+                if isinstance(t.cdr.cdr.cdr, Pair):  # (struct name fields "header.h"): from c-import
+                    self.headers[tag] = t.cdr.cdr.cdr.car
+                self.structs[tag] = [(f.car, self.field_type(f.cdr.car, tag)) for f in to_list(t.cdr.cdr.car)]
             return ("struct", tag)
         raise OffshoreError(f"not a kernel type: {show(t)}")
+
+    def field_type(self, t, tag):
+        if tag in self.headers:  # a C header's types: a C int reads as an i64
+            if t is S("i32"):
+                return "long"
+            if t is S("cstr") or not (t in (S("i64"), S("bool")) or isinstance(t, Pair) and t.car is S("struct")):
+                return ("opaque", flat(t))  # kept, passed along, never computed with
+        return self.sig_type(t)
 
     def is_prim(self, h, env):
         return (
@@ -2621,6 +2649,12 @@ class CGen:
 
     def ctype(self, t):
         t = tres(t)
+        if isinstance(t, tuple) and t[0] == "opaque":
+            raise OffshoreError(f"a field of C type {t[1]} can't be computed with in a kernel")
+        if isinstance(t, tuple) and t[0] == "struct" and t[1] in self.headers:
+            h = self.headers[t[1]]
+            self.decls.setdefault(("include", h), f"#include <{h}>")
+            return f"struct {c_name(t[1])}"
         if isinstance(t, tuple) and t[0] == "struct":
             tag = t[1]
             if tag not in self.decls:
@@ -2705,6 +2739,40 @@ class CGen:
             return f"(*{c_name(e)})" if e in self.inout else c_name(e)
         raise OffshoreError(f"can't offshore {clip(flat(e), 60)}")
 
+    def mark(self, e):
+        """A #line directive for e's position, if it moves (29)."""
+        if not (self.lines and isinstance(e, Form) and e.pos):
+            return []
+        f, line = e.pos[0], e.pos[1]
+        if (f, line) == self.at_line:
+            return []
+        self.at_line = (f, line)
+        path = SOURCES.get(f)
+        if path:
+            path = os.path.relpath(path, self.I.file_dir)
+        return [f'#line {line} "{path or f}"']
+
+    def resync(self, text):
+        """A #line names the next line only: C counts on from there. So
+        state the position again before each line of code that would
+        otherwise count as a later line of the source (29)."""
+        if not self.lines:
+            return text
+        out, cur, n = [], None, None
+        for line in text.split("\n"):
+            m = re.match(r'\s*#line (\d+) (".*")$', line)
+            if m:
+                cur, n = (int(m.group(1)), m.group(2)), int(m.group(1))
+                out.append(line)
+                continue
+            if cur and n != cur[0] and line.strip() not in ("{", "}", "} else {"):
+                out.append(" " * (len(line) - len(line.lstrip())) + f"#line {cur[0]} {cur[1]}")
+                n = cur[0]
+            out.append(line)
+            if n is not None:
+                n += 1
+        return "\n".join(out)
+
     def deliver(self, c, dest):
         if dest[0] == "ret":
             return [f"return {c};"]
@@ -2712,6 +2780,13 @@ class CGen:
 
     def expr(self, e):
         """-> (statements to run first, a C expression for e's value)"""
+        if isinstance(e, list) and e and e[0] in (LET, DO, SET, WHILE):
+            m = self.mark(e)
+            s, c = self._expr(e)
+            return m + s, c
+        return self._expr(e)
+
+    def _expr(self, e):
         if not isinstance(e, list):
             return [], self.atom(e)
         h = e[0]
@@ -2820,6 +2895,10 @@ class CGen:
     def stmt(self, e, dest):
         """Statements that compute e and deliver its value to dest: ("ret",)
         returns it; ("set", var, label) assigns it, then jumps to label."""
+        m = self.mark(e)
+        return m + self._stmt(e, dest)
+
+    def _stmt(self, e, dest):
         if not isinstance(e, list):
             return self.deliver(self.atom(e), dest)
         h = e[0]
@@ -2954,8 +3033,8 @@ class CGen:
         parts = [d for d in self.decls.values() if d]
         if self.protos:
             parts.append("\n".join(self.protos))
-        parts += self.defs
-        parts.append("\n".join([self.proto + " {", *c_indent(body), "}"]))
+        parts += [self.resync(d) for d in self.defs]
+        parts.append(self.resync("\n".join([self.proto + " {", *c_indent(body), "}"])))
         ptypes = [("inout", tres(env[p])) if p in self.inout else tres(env[p]) for p in e[1]]
         return "\n\n".join(parts) + "\n", ptypes, tres(rt)
 
@@ -3731,7 +3810,7 @@ def install_prims(I):
             if isinstance(a, Sym):
                 return names.get(a, a)
             if isinstance(a, list) and a and a[0] is not QUOTE:
-                return [sub(x) for x in a]
+                return at(a, [sub(x) for x in a])
             return a
 
         return [FN, ast[1], [LETREC, [[names[g], sub(f)] for g, f in found.items()], sub(ast[2])]]
@@ -3750,7 +3829,7 @@ def install_prims(I):
             raise OffshoreError("kernel needs closed code; free: " + ", ".join(v.name for v in c.fv))
         ast = closed_ast(c)
         check_core(ast, kernel=True)
-        gen = CGen(I, name)
+        gen = CGen(I, name, lines=True)
         src, _, _ = gen.function(canonical(with_globals(ast, name))[0], sig, result)
         header = "\n\n".join([*(d for d in gen.decls.values() if d), gen.proto + ";"]) + "\n"
         r = gen.rep
@@ -3806,6 +3885,10 @@ def install_prims(I):
             return ctypes.c_bool
         if t is S("str"):
             return KStr
+        if t is S("i32"):
+            return ctypes.c_int
+        if t is S("cstr"):
+            return ctypes.c_char_p
         key = flat(t)
         if key not in ktypes:
             if t.car is S("slice"):
@@ -3819,6 +3902,10 @@ def install_prims(I):
         return ktypes[key]
 
     def to_c(x, t, keep):
+        if t is S("cstr"):
+            b = x.encode()
+            keep.append(b)
+            return b
         if t is S("str"):
             b = ctypes.create_string_buffer(x.encode() if isinstance(x, str) else bytes(x))
             keep.append(b)
@@ -3837,6 +3924,8 @@ def install_prims(I):
         return x
 
     def from_c(v, t):
+        if t is S("cstr"):
+            return v.decode() if v is not None else None
         if t is S("str"):
             return ctypes.string_at(v.p, v.n).decode()
         if isinstance(t, Pair) and t.car is S("slice"):
@@ -4173,6 +4262,136 @@ def install_prims(I):
         if r.returncode != 0:
             raise LangError(f"{path} failed:\n{r.stderr.strip()}")
         return r.stdout.rstrip("\n")
+
+    # ---- C files and C programs (29). A header's structs depend on the C
+    # dialect (glibc hides tm_gmtoff under -std=c11), so c-import reads
+    # headers with the same flags c-exe builds with.
+    c_std = "-std=gnu11"
+
+    def c_field(qt):
+        """A C field type, as clang spells it, as data."""
+        qt = re.sub(r"\s+", " ", qt.strip())
+        m = re.fullmatch(r"(.*?) ?\[(\d+)\]", qt)
+        if m:
+            elt = S("char") if m.group(1) in ("char", "const char") else c_field(m.group(1))
+            return from_list([S("array"), elt, int(m.group(2))])
+        if qt in ("int", "signed int", "short", "unsigned short", "signed char", "unsigned char", "char"):
+            return S("i32")
+        if qt in ("long", "long int", "long long", "signed long", "ssize_t", "int64_t", "time_t"):
+            return S("i64")
+        if qt in ("_Bool", "bool"):
+            return S("bool")
+        if qt in ("const char *", "char *"):
+            return S("cstr")
+        if qt.startswith("struct "):
+            return from_list([S("struct-ref"), S(qt[7:])])
+        return from_list([S("c"), qt])
+
+    @p("c-import")
+    def _c_import(header, *names):
+        """(c-import "time.h" 'tm ...) -> descriptors of the named structs, read
+        from a C header with clang's AST: (struct tm ((tm_sec i32) ...) "time.h").
+        Field types: i32 i64 bool cstr (array t n) (struct-ref name) (c "type")."""
+        try:
+            r = subprocess.run(["clang", "-x", "c", c_std, "-fsyntax-only", "-Xclang", "-ast-dump=json", "-"],
+                               input=f"#include <{header}>\n", capture_output=True, text=True, check=False)
+        except FileNotFoundError:
+            raise LangError("c-import needs clang") from None
+        if r.returncode != 0:
+            raise LangError(f"c-import: clang failed on {header}:\n{r.stderr.strip()[:300]}")
+        found = {}
+        for n in json.loads(r.stdout).get("inner", []):
+            if (n.get("kind") == "RecordDecl" and n.get("tagUsed") == "struct" and n.get("completeDefinition")
+                    and n.get("name") in {x.name for x in names}):
+                fs = [from_list([S(f["name"]), c_field(f["type"].get("desugaredQualType", f["type"]["qualType"]))])
+                      for f in n.get("inner", []) if f["kind"] == "FieldDecl"]
+                found[n["name"]] = from_list([S("struct"), S(n["name"]), from_list(fs), header])
+        missing = [x.name for x in names if x.name not in found]
+        if missing:
+            raise LangError(f"c-import: no struct {', '.join(missing)} in {header}")
+        return from_list([found[x.name] for x in names])
+
+    @p("c-emit")
+    def _c_emit(path, kernels):
+        """(c-emit "dir/name" (list k ...)) -> (list "name.h" "name.c"): write the
+        kernels as a C header and source a C program can build with, relative
+        to the file being run. Each kernel's declarations are guarded, so two
+        kernels may share a struct."""
+        base = os.path.join(I.file_dir, path)
+        os.makedirs(os.path.dirname(base) or ".", exist_ok=True)
+        name = os.path.basename(base)
+        guard = "MSP_" + re.sub(r"\W", "_", name).upper() + "_H"
+        ks = [k for k in to_list(kernels)]
+        if not all(isinstance(k, Record) and k.tag is S("c-kernel") for k in ks):
+            raise LangError("c-emit expects a list of kernels")
+        h = "\n".join([f"#ifndef {guard}", f"#define {guard}", C_PRELUDE, *(k.vals[2] for k in ks), f"#endif /* {guard} */", ""])
+        c = "\n".join([f'#include "{name}.h"', "", *(k.vals[1] for k in ks)])
+        for ext, text in ((".h", h), (".c", c)):
+            with open(base + ext, "w") as f:
+                f.write(text)
+        return from_list([name + ".h", name + ".c"])
+
+    @p("c-exe")
+    def _c_exe(files):
+        """(c-exe (list "a.c" ...)) -> an executable built from C files with
+        cc -g -O0, in the directory of the file being run, so that #line
+        paths resolve for a debugger. Cached in a temporary directory."""
+        if I.c_dir is None:
+            I.c_dir = tempfile.mkdtemp(prefix="msp-c-")
+            atexit.register(shutil.rmtree, I.c_dir, True)
+        paths = [os.path.join(I.file_dir, f) for f in to_list(files)]
+        h = hashlib.sha1()
+        for p in paths:
+            with open(p, "rb") as f:
+                h.update(f.read())
+        key = h.hexdigest()[:16]
+        exe = os.path.join(I.c_dir, key + ".exe")
+        if not os.path.exists(exe):
+            r = subprocess.run(["cc", "-g", "-O0", c_std, "-Wall", "-o", exe, *to_list(files)],
+                               cwd=I.file_dir, capture_output=True, text=True, check=False)
+            if r.returncode != 0:
+                raise LangError("C compiler failed:\n" + r.stderr.strip())
+        return exe
+
+    @p("c-exec")
+    def _c_exec(exe):
+        """(c-exec exe) -> what it prints"""
+        r = subprocess.run([exe], capture_output=True, text=True, check=False)
+        if r.returncode != 0:
+            raise LangError(f"the program failed ({r.returncode}):\n{r.stderr.strip()}")
+        return r.stdout.rstrip("\n")
+
+    @p("c-debug")
+    def _c_debug(exe, fn, steps):
+        """(c-debug exe 'function n) -> ((file line text) ...): break at
+        function in gdb (or lldb), then step n lines with next. Each stop is
+        where the debugger says the program is, and the source line it shows."""
+        stops = []
+        if shutil.which("gdb"):
+            cmd = ["gdb", "-batch", "-nx", "-ex", f"break {c_name(fn)}", "-ex", "run"]
+            cmd += [x for _ in range(steps) for x in ("-ex", "next")]
+            r = subprocess.run([*cmd, exe], capture_output=True, text=True, cwd=I.file_dir, check=False, timeout=120)
+            # gdb prints the stop as "LINE\tTEXT" after a "Breakpoint 1, f (...) at FILE:LINE" line
+            file = None
+            for line in r.stdout.splitlines():
+                m = re.search(r" at (\S+):(\d+)$", line)
+                if m:
+                    file = os.path.basename(m.group(1))
+                    continue
+                m = re.match(r"(\d+)\t(.*)$", line)
+                if m and file:
+                    stops.append(from_list([file, int(m.group(1)), m.group(2).strip()]))
+        elif shutil.which("lldb"):
+            cmd = ["lldb", "-b", "-o", f"b {c_name(fn)}", "-o", "run"]
+            cmd += [x for _ in range(steps) for x in ("-o", "next")]
+            r = subprocess.run([*cmd, exe], capture_output=True, text=True, cwd=I.file_dir, check=False, timeout=120)
+            for line in r.stdout.splitlines():
+                m = re.search(r"frame #0: .* at (\S+?):(\d+)", line)
+                if m:
+                    stops.append(from_list([os.path.basename(m.group(1)), int(m.group(2)), ""]))
+        else:
+            raise LangError("c-debug needs gdb or lldb")
+        return from_list(stops)
 
     @p("code-report")
     def _code_report(c):
@@ -4741,7 +4960,7 @@ def main(argv):
     I.run_src(PRELUDE)
     with open(PRELUDE_EB) as f:  # a library like any other: no effects (26)
         pctx = ModCtx(PRELUDE_EB, 0, set(), I.splices)
-        I.run_forms(I.expand_forms(parse(tokenize(f.read()), "prelude.eb"), pctx))
+        I.run_forms(I.expand_forms(parse(tokenize(f.read()), source(PRELUDE_EB)), pctx))
     I.prelude_splices = dict(pctx.splices)
     I.gtypes = {name: UNK for name in I.glob}
     checking = "--unchecked" not in argv
@@ -4751,7 +4970,7 @@ def main(argv):
         I.file_dir = os.path.dirname(os.path.abspath(path))
         try:
             I.program = I.program_ctx(path)
-            forms = I.expand_forms(parse(tokenize(src), os.path.basename(path)), I.program)
+            forms = I.expand_forms(parse(tokenize(src), source(path)), I.program)
         except (LangError, StageError) as ex:
             print(f"!! {type(ex).__name__}: {ex}")
             sys.exit(1)

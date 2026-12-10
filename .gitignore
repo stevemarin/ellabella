@@ -4,3 +4,5 @@ __pycache__/
 .ruff_cache/
 
 .venv/
+# C files experiments emit (29)
+experiments/build/

@@ -5,27 +5,47 @@ typedef struct { const long *p; long n; } msp_slice_long;
 #endif
 
 long dot(msp_slice_long a_1, msp_slice_long b_2) {
+  #line 41 "27-eb-c.msp"
   {
+    #line 41 "27-eb-c.msp"
     long x_4;
+    #line 41 "27-eb-c.msp"
     long x_5;
+    #line 41 "27-eb-c.msp"
     long x_6;
+    #line 41 "27-eb-c.msp"
     x_4 = 0;
+    #line 41 "27-eb-c.msp"
     x_5 = 0;
+    #line 41 "27-eb-c.msp"
     x_6 = 0;
+    #line 41 "27-eb-c.msp"
     goto f_3;
+    #line 41 "27-eb-c.msp"
     f_3: {
+      #line 42 "../lib/streams.eb"
       if ((x_5 >= a_1.n)) {
+        #line 42 "../lib/streams.eb"
         return x_4;
       } else {
+        #line 42 "../lib/streams.eb"
         if ((x_6 >= b_2.n)) {
+          #line 42 "../lib/streams.eb"
           return x_4;
         } else {
+          #line 42 "../lib/streams.eb"
           long t_7 = a_1.p[x_5];
+          #line 42 "../lib/streams.eb"
           long t_8 = b_2.p[x_6];
+          #line 42 "../lib/streams.eb"
           long t_9 = (t_7 * t_8);
+          #line 42 "../lib/streams.eb"
           x_4 = (x_4 + t_9);
+          #line 42 "../lib/streams.eb"
           x_5 = (x_5 + 1);
+          #line 42 "../lib/streams.eb"
           x_6 = (x_6 + 1);
+          #line 42 "../lib/streams.eb"
           goto f_3;
         }
       }
@@ -81,6 +101,7 @@ static struct stats accumulate__make_stats(long n_3, long sum_4, long hi_5) {
 }
 
 static long accumulate__stats_n(struct stats r_6) {
+  #line 132 "../prelude.eb"
   return r_6.n;
 }
 
@@ -89,25 +110,36 @@ static long accumulate__stats_sum(struct stats r_7) {
 }
 
 static long accumulate__max2(long a_8, long b_9) {
+  #line 65 "27-eb-c.msp"
   if ((a_8 < b_9)) {
+    #line 65 "27-eb-c.msp"
     return b_9;
   } else {
+    #line 65 "27-eb-c.msp"
     return a_8;
   }
 }
 
 static long accumulate__stats_hi(struct stats r_10) {
+  #line 132 "../prelude.eb"
   return r_10.hi;
 }
 
 long accumulate(struct stats *st_1, msp_slice_long xs_2) {
+  #line 87 "27-eb-c.msp"
   long i_11 = 0;
+  #line 88 "27-eb-c.msp"
   while ((i_11 < xs_2.n)) {
+    #line 89 "27-eb-c.msp"
     long x_12 = xs_2.p[msp_idx(i_11, xs_2.n)];
+    #line 90 "27-eb-c.msp"
     (*st_1) = accumulate__make_stats((accumulate__stats_n((*st_1)) + 1), (accumulate__stats_sum((*st_1)) + x_12), accumulate__max2(accumulate__stats_hi((*st_1)), x_12));
+    #line 91 "27-eb-c.msp"
     i_11 = (i_11 + 1);
+    #line 91 "27-eb-c.msp"
     (void)i_11;
   }
+  #line 92 "27-eb-c.msp"
   return accumulate__stats_n((*st_1));
 }
 

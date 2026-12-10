@@ -12,11 +12,19 @@
 ;;   (c-load k), a primitive, compiles it and returns a function that takes
 ;;   and returns msp values: vectors as slices, records as structs.
 ;;
+;;   (c-field d code 'field)
+;;       kernel code for a field of a struct with descriptor d, such as one
+;;       c-import read from a C header (29).
+;;   (c-printer d)
+;;       a C function, NAME_print(const struct NAME *p), printing a struct
+;;       with descriptor d, as a kernel c-emit can write out (29). It is C
+;;       text made from the descriptor, not code: no generated code is read.
+;;
 ;; Kernel code is ordinary code: vector-ref and vector-length on a slice,
 ;; make-point and point-x on a struct. So the same code also runs with run,
 ;; except set! and while, which only kernels have.
 
-(export c-export kernel-name kernel-source kernel-header kernel-report)
+(export c-export kernel-name kernel-source kernel-header kernel-report c-field c-printer)
 
 (def~ c-field-type                 ; a record field's declared type -> a C type
   (fn (t)
@@ -49,3 +57,48 @@
 (def (kernel-source k) (record-get k 'c-kernel 1))
 (def (kernel-header k) (record-get k 'c-kernel 2))
 (def (kernel-report k) (record-get k 'c-kernel 5))
+
+;; ---------------------------------------- structs from C headers (29)
+(def (index-of x xs i)
+  (cond ((null? xs) (error "no field" x))
+        ((eq? x (car (car xs))) i)
+        (else (index-of x (cdr xs) (+ i 1)))))
+
+(def (c-field d x field)
+  `(record-get ~x ~(lift (cadr d)) ~(lift (index-of field (caddr d) 0))))
+
+(def (c-string s) (string-append "\"" s "\""))   ; a C string literal (s: no quotes)
+
+(def (c-format t)                  ; -> (printf format . how to pass the field)
+  (cond ((eq? t 'i32) '("%d" . plain))
+        ((eq? t 'i64) '("%ld" . plain))
+        ((eq? t 'bool) '("%d" . plain))
+        ((eq? t 'cstr) '("%s" . cstr))
+        ((and (pair? t) (eq? (car t) 'array) (eq? (cadr t) 'char)) '("%s" . plain))
+        (else '("..." . none))))
+
+(def (c-print-field f first)       ; one printf for field f = (name type)
+  (let* ((name (symbol->string (car f)))
+         (fmt (c-format (cadr f)))
+         (label (string-append (if first "" " ") name "=" (car fmt)))
+         (arg (string-append "p->" name)))
+    (string-append "  printf(" (c-string label)
+                   (cond ((eq? (cdr fmt) 'plain) (string-append ", " arg))
+                         ((eq? (cdr fmt) 'cstr) (string-append ", " arg " ? " arg " : \"(null)\""))
+                         (else ""))
+                   ");\n")))
+
+(def (c-print-fields fs first)
+  (if (null? fs) "" (string-append (c-print-field (car fs) first) (c-print-fields (cdr fs) #f))))
+
+(def (c-printer d)
+  (let* ((n (symbol->string (cadr d)))
+         (fname (string-append n "_print"))
+         (proto (string-append "void " fname "(const struct " n " *p)"))
+         (include (if (null? (cdr (cddr d))) "" (string-append "#include <" (car (cdr (cddr d))) ">\n"))))
+    (make-record 'c-kernel (string->symbol fname)
+                 (string-append proto " {\n  printf(" (c-string (string-append n "{")) ");\n"
+                                (c-print-fields (caddr d) #t)
+                                "  printf(" (c-string "}\\n") ");\n}\n")
+                 (string-append "#include <stdio.h>\n" include proto ";\n")
+                 nil 'void nil)))
