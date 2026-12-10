@@ -84,10 +84,15 @@ are legal: `offshore` accepts `set!`, `while` and `inout`, and `run` refuses
 them with an error naming the bracket, in the place the scope check already
 reports from. A code value never records which tier it is for.
 
-**Surface syntax.** S-expressions stay. Rhombus needed a different intermediate
-form, "shrubbery" notation, to get infix syntax [FAA+23], so a later indentation
-reader would keep splices that use `syntax-parts` and break those that
-pattern-match on `syntax->datum`. Libraries should prefer `syntax-parts`.
+**Surface syntax.** S-expressions stay for now. Rhombus needed a different
+intermediate form, "shrubbery" notation, to get infix syntax [FAA+23], so a later
+indentation reader would keep splices that use `syntax-parts` and break those
+that pattern-match on `syntax->datum`. Libraries should prefer `syntax-parts`.
+[surface-syntax.md](surface-syntax.md) sketches a Python-shaped reader that
+avoids most of Rhombus's machinery: statements have one shape,
+`name args: block`, every statement form is a splice, expressions have a fixed
+grammar, and the reader knows only `elif` and `else`. It would come after idea
+I, which removes most brackets from staged code and doesn't need a new reader.
 
 ### A. A file is a bracket (stage −1 needs no new machinery)
 
@@ -493,21 +498,63 @@ and `datum` builders interpret a bracket's body directly, the code primitives
 dispatching on the current builder. `--erase-check` makes every `run` compare
 with its erasure, and `tests/erasure.py` runs it over every experiment.
 
+### I (proposed). Code values stand for later values
+
+Staged code written with brackets and escapes is hard to write and to read.
+[surface-syntax.md](surface-syntax.md) §2 proposes that **a code value behave
+like the value it stands for**, and that **a function's signature say what is
+known when**: `(def (power [n] x) …)`, with `n` known now and `x` later. Six
+rules:
+
+1. A pure primitive given code builds code; values among its operands are
+   lifted.
+2. `if`, `and`, `or` and `match` on code generate every branch.
+3. A name bound to code is a `genlet`.
+4. A call with a code argument uses the generated function for
+   `(f, [] arguments)`, made the first time that key is met (`mkgenlet`).
+   Inside it, `[]` parameters are values and `()` parameters are code. A
+   function used in one place is inlined.
+5. Values become code element by element; a function becomes its generated
+   function.
+6. While generating, a capability call is generated, not performed.
+
+Rules 1–3 and 5 are λ↑↓ [AR18] with automatic lifting; rule 4 is how Zig
+instantiates `comptime` parameters [Zig], and gives unrolling, loops in
+generated code and termination (finitely many keys) from one rule, as Similix's
+memoisation does [Bon91]. Rule 6 makes memoising sound and makes a staged
+program's effects happen when its erasure's would. The erasure, the
+specification, is the function with the `[]` arguments moved into `()`, which
+`--erase-check` (31) already tests. The power, interpreter and kernel examples
+of 01, 02 and 36 need no brackets; brackets remain for placement, more than two
+stages, and code built from values without computing them.
+
+Two choices to make first:
+
+- **The rules apply everywhere, or only in staged functions.** Everywhere
+  avoids two kinds of function (a plain `square` passed to a generator just
+  works), but it changes generators that test "code or nil" with a generic
+  predicate, such as `prelude.eb`'s `case-test`: their output stays correct
+  but gets worse, and the test becomes `code?`.
+- **`--compile`.** Rule 2 needs a compiled `if` to check for code, which the
+  frozen Python back end doesn't do. Either PyGen gets that one check, or the
+  experiment runs interpreted only.
+
 ---
 
 ## 2. Novelty, honestly
 
-| idea                                     | novelty                                     | closest prior art                                        | what is new here                                                                                                    |
-| ---------------------------------------- | ------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| A file is a bracket                      | medium                                      | Racket phases [Fla02], MacoCaml [XWNY23]                 | phases and macro scope come from the existing multi-level `build`, with no separate expander                        |
-| Syntax closures for splices              | low–medium                                  | [BR88], [HW08], Scala 3 inline [SBO18]                   | binding signatures enforced by `fv` and the dynamic scope check rather than a type system                           |
-| Declarations as data                     | low                                         | Zig, Staged SOP [PLW20]                                  | the combination with staging-based deriving and a C importer                                                        |
-| Authority = free variables               | **high** (I found no prior statement of it) | ocaps [Mil06], W7 [Ree96], LACUNA [Lac26]                | hygiene + build-time resolution as the capability rule for _generated_ code; deterministic stage −1                 |
-| Dynamic meta, monomorphic target         | low                                         | Terra, [Kov24]                                           | scope-safe let-insertion with branch-aware placement inside such a system                                           |
-| Proofs as stage-0 values                 | **medium–high**                             | DML bounds-check removal [XP98], AnyDSL filters [LBH+18] | unforgeable stage-0 tokens as the proof format; no dependent types and no range analysis                            |
-| Memory facts from generated code         | medium                                      | PyPy allocation removal [BCF+11], LegoBase [KKRC14]      | read off closed, hygienic generated code before it runs, instead of inferred from the source or found while it runs |
-| Brackets over a builder                  | medium                                      | LMS / Scala-Virtualized, Squid, [NLSW16]                 | quotation syntax over tagless builders; the `eval` builder as an automatic oracle for differential testing          |
-| Branch-aware `genlet` placement (exists) | high (per the report)                       | [KY22]                                                   | already built; worth a short paper                                                                                  |
+| idea                                     | novelty                                     | closest prior art                                        | what is new here                                                                                                      |
+| ---------------------------------------- | ------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| A file is a bracket                      | medium                                      | Racket phases [Fla02], MacoCaml [XWNY23]                 | phases and macro scope come from the existing multi-level `build`, with no separate expander                          |
+| Syntax closures for splices              | low–medium                                  | [BR88], [HW08], Scala 3 inline [SBO18]                   | binding signatures enforced by `fv` and the dynamic scope check rather than a type system                             |
+| Declarations as data                     | low                                         | Zig, Staged SOP [PLW20]                                  | the combination with staging-based deriving and a C importer                                                          |
+| Authority = free variables               | **high** (I found no prior statement of it) | ocaps [Mil06], W7 [Ree96], LACUNA [Lac26]                | hygiene + build-time resolution as the capability rule for _generated_ code; deterministic stage −1                   |
+| Dynamic meta, monomorphic target         | low                                         | Terra, [Kov24]                                           | scope-safe let-insertion with branch-aware placement inside such a system                                             |
+| Proofs as stage-0 values                 | **medium–high**                             | DML bounds-check removal [XP98], AnyDSL filters [LBH+18] | unforgeable stage-0 tokens as the proof format; no dependent types and no range analysis                              |
+| Memory facts from generated code         | medium                                      | PyPy allocation removal [BCF+11], LegoBase [KKRC14]      | read off closed, hygienic generated code before it runs, instead of inferred from the source or found while it runs   |
+| Brackets over a builder                  | medium                                      | LMS / Scala-Virtualized, Squid, [NLSW16]                 | quotation syntax over tagless builders; the `eval` builder as an automatic oracle for differential testing            |
+| Code values as later values (proposed)   | low–medium                                  | λ↑↓ [AR18], Zig comptime, Similix [Bon91]                | λ↑↓'s rules with Zig's signatures, untyped; `genlet` placement instead of ANF; generation pure by the capability rule |
+| Branch-aware `genlet` placement (exists) | high (per the report)                       | [KY22]                                                   | already built; worth a short paper                                                                                    |
 
 The field is moving toward this project's territory. Stageleft brings typed
 staging to standard Rust because Rust's macros are "unsafe, untyped"
@@ -755,8 +802,8 @@ every extension is a splice over syntax closures (B), a Rhombus-style
 indentation reader [FAA+23] could replace the reader later, keeping every splice
 written with `syntax-parts` rather than `syntax->datum` (§1, "What users
 write"). Do it last, if at all. [surface-syntax.md](surface-syntax.md) sketches
-one, and a way to write most staged code without brackets that can be tried
-first, in S-expressions.
+one (§5 there). Idea I, staged code without most brackets, matters more for
+adoption than the reader, and can be tried first, in S-expressions (43).
 
 ---
 
@@ -777,35 +824,36 @@ first, in S-expressions.
 
 Each step has one measurable acceptance test, in the style of 01–20.
 
-| exp | step                                          | acceptance test                                                                                                                                                                   |
-| --- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 21  | run-time memory, seen from staging (done)     | staged code allocates only what the program needs; `code-report` reads the rest off the generated code (§8)                                                                       |
-| 21b | collecting at returns, simulated (done)       | peaks 7–12× lower for 0–4% copying with the doubling rule; no escapes (see [arenas-and-immutability.md](arenas-and-immutability.md))                                              |
-| 21c | collecting at tail calls, simulated (done)    | 18: 18,742 → 527 objects; a stream loop 7,539 → 261 without `loop-carry`; an exact use-after-free check finds 0                                                                   |
-| 21d | the arena runtime in C (done)                 | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; 4–19 ns per object copied; a region costs a compiled call 0.3–0.5 ns                                                 |
-| 22  | golden outputs; source positions (done)       | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it (interpreted only)                                              |
-| 22a | generated names by content (done)             | `genlet_memo` and `Locus.table` deleted; the same code up to renaming, except that 13 now shares one `(expensive 10)` across forms                                                |
-| 22b | no first-class continuations (done)           | `shift`/`reset`, fibers, replay and C4C deleted; 05b, 08b and 16 in explicit CPS generate the same code                                                                           |
-| 22c | Core and its two consumers (done)             | [core.md](core.md), checked on every bracket of every experiment; `offshore` compiles `set!`/`while`, `run` refuses them                                                          |
-| 23  | file as a bracket; syntax closures (done)     | `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate byte-identical code in the same number of steps                                              |
-| 24  | records, variants, `match`, `derive-*` (done) | 10 derives from `(record person ...)` with no separate schema; `point` derives eq/show/validate; bytes, `#\a`, `i64` traps                                                        |
-| 25  | modules with phases (done)                    | `lib/streams.eb`, imported at stage 0 and with `import~` at stage −1 in one program: two instances; wrong-stage uses are unbound                                                  |
-| 26  | lexical authority (D) (done)                  | 07's bug is an error naming the helper's bracket; effects only in programs' stage-0 code; every experiment and library passes                                                     |
-| 27  | eb/C: structs, slices, loops, `inout` (done)  | 17's pipelines over slices agree with `run`; `box` of two `point`s round-trips; reports per export; bounds checks cost 8–12% in `dot`                                             |
-| 28  | proofs as values (F) (done)                   | fused pipelines: 0 checks; a hand-written loop: 1 per access; proved `dot` = hand C, checked +8–10%; `cc` already removes some checks                                             |
-| 29  | `import-c`, `#line`, `emit` (done)            | `struct tm` from `<time.h>` via clang's AST; a derived printer runs in a C program; gdb steps through the `.msp` and `.eb` lines                                                  |
-| 31  | builders (G) (done)                           | every other experiment agrees with its erasure: 7,321 runs, 7,380 calls (most in 15, varying by run); 12's extrusions counted apart; 18's bracketed predicates get the index join |
-| 32  | images and a generation cache (done)          | data and code saved and loaded with `pickle`; every experiment's second run takes all its defs from the cache, same output; 18: 285 ms of generation loads in 2 ms                |
-| 33  | parallel generation (done)                    | 19's bodies generated by forked workers, joined as images: byte-identical for 1–16 workers; all 16 forms independent; 256 functions 3.8× faster with 8                            |
-| 34  | a long-running stage-0 program (done)         | maps as HAMTs; 1024 functions compiled a form at a time in linear time; peak a small multiple of the result; copying 89% → 9% with tenuring; hashing ≈ 4% of generation           |
-| 35  | names by place (done)                         | an edit to 18's data misses 2 of 18 defs (32: 15), output as with an empty cache; goldens unchanged but 32/33's bytes; no renumbering                                             |
-| 36  | kernels that write (done)                     | prefix sums into an `(inout (slice t))` agree with stage 0; traps on the inputs where `run` raises; checked arithmetic costs 12% on a dot product                                 |
-| 37  | variants and `match` in C (done)              | tagged unions from descriptors, `match` as a chain of tag tests: an evaluator over a 2,000-node tree agrees with `run`, traps where it raises; a kernel's own structs             |
-| 38  | one C unit (done)                             | `c-emit` of four kernels holds each module function once per set of types (17 functions → 11); `last` at two types is two C functions; a C program built from it agrees           |
-| 39  | C in, C out (done)                             | `c-import` reads enums and prototypes; a C function is a value a kernel calls only if given it: `<ctype.h>` kernels agree with `run`; an `int` argument traps out of range   |
-| 40  | proofs from ranges and constants (done)       | `s-indices`/`s-windows` for ranges, `with-length` for constants: 28's indexed dot product 2 checks → 0 (= hand C), a 5-tap convolution 10 per window → 1 in all          |
-| 41  | `eb build` and the library (done)             | Plan 2's example end to end: `ellabella2 build` writes one `.c`/`.h`, a C program with no other library prints what `run` gave; `lib/regex.eb`, `format.eb`, `strings.eb`         |
-| 42  | proofs users make (proposed)                  | `guard-index` and lemmas over general facts (§F): user loops shaped like ranges compile with no checks; `trust` as a capability, checked in a debug mode                         |
+| exp | step                                          | acceptance test                                                                                                                                                                                       |
+| --- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 21  | run-time memory, seen from staging (done)     | staged code allocates only what the program needs; `code-report` reads the rest off the generated code (§8)                                                                                           |
+| 21b | collecting at returns, simulated (done)       | peaks 7–12× lower for 0–4% copying with the doubling rule; no escapes (see [arenas-and-immutability.md](arenas-and-immutability.md))                                                                  |
+| 21c | collecting at tail calls, simulated (done)    | 18: 18,742 → 527 objects; a stream loop 7,539 → 261 without `loop-carry`; an exact use-after-free check finds 0                                                                                       |
+| 21d | the arena runtime in C (done)                 | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; 4–19 ns per object copied; a region costs a compiled call 0.3–0.5 ns                                                                     |
+| 22  | golden outputs; source positions (done)       | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it (interpreted only)                                                                  |
+| 22a | generated names by content (done)             | `genlet_memo` and `Locus.table` deleted; the same code up to renaming, except that 13 now shares one `(expensive 10)` across forms                                                                    |
+| 22b | no first-class continuations (done)           | `shift`/`reset`, fibers, replay and C4C deleted; 05b, 08b and 16 in explicit CPS generate the same code                                                                                               |
+| 22c | Core and its two consumers (done)             | [core.md](core.md), checked on every bracket of every experiment; `offshore` compiles `set!`/`while`, `run` refuses them                                                                              |
+| 23  | file as a bracket; syntax closures (done)     | `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate byte-identical code in the same number of steps                                                                  |
+| 24  | records, variants, `match`, `derive-*` (done) | 10 derives from `(record person ...)` with no separate schema; `point` derives eq/show/validate; bytes, `#\a`, `i64` traps                                                                            |
+| 25  | modules with phases (done)                    | `lib/streams.eb`, imported at stage 0 and with `import~` at stage −1 in one program: two instances; wrong-stage uses are unbound                                                                      |
+| 26  | lexical authority (D) (done)                  | 07's bug is an error naming the helper's bracket; effects only in programs' stage-0 code; every experiment and library passes                                                                         |
+| 27  | eb/C: structs, slices, loops, `inout` (done)  | 17's pipelines over slices agree with `run`; `box` of two `point`s round-trips; reports per export; bounds checks cost 8–12% in `dot`                                                                 |
+| 28  | proofs as values (F) (done)                   | fused pipelines: 0 checks; a hand-written loop: 1 per access; proved `dot` = hand C, checked +8–10%; `cc` already removes some checks                                                                 |
+| 29  | `import-c`, `#line`, `emit` (done)            | `struct tm` from `<time.h>` via clang's AST; a derived printer runs in a C program; gdb steps through the `.msp` and `.eb` lines                                                                      |
+| 31  | builders (G) (done)                           | every other experiment agrees with its erasure: 7,321 runs, 7,380 calls (most in 15, varying by run); 12's extrusions counted apart; 18's bracketed predicates get the index join                     |
+| 32  | images and a generation cache (done)          | data and code saved and loaded with `pickle`; every experiment's second run takes all its defs from the cache, same output; 18: 285 ms of generation loads in 2 ms                                    |
+| 33  | parallel generation (done)                    | 19's bodies generated by forked workers, joined as images: byte-identical for 1–16 workers; all 16 forms independent; 256 functions 3.8× faster with 8                                                |
+| 34  | a long-running stage-0 program (done)         | maps as HAMTs; 1024 functions compiled a form at a time in linear time; peak a small multiple of the result; copying 89% → 9% with tenuring; hashing ≈ 4% of generation                               |
+| 35  | names by place (done)                         | an edit to 18's data misses 2 of 18 defs (32: 15), output as with an empty cache; goldens unchanged but 32/33's bytes; no renumbering                                                                 |
+| 36  | kernels that write (done)                     | prefix sums into an `(inout (slice t))` agree with stage 0; traps on the inputs where `run` raises; checked arithmetic costs 12% on a dot product                                                     |
+| 37  | variants and `match` in C (done)              | tagged unions from descriptors, `match` as a chain of tag tests: an evaluator over a 2,000-node tree agrees with `run`, traps where it raises; a kernel's own structs                                 |
+| 38  | one C unit (done)                             | `c-emit` of four kernels holds each module function once per set of types (17 functions → 11); `last` at two types is two C functions; a C program built from it agrees                               |
+| 39  | C in, C out (done)                            | `c-import` reads enums and prototypes; a C function is a value a kernel calls only if given it: `<ctype.h>` kernels agree with `run`; an `int` argument traps out of range                            |
+| 40  | proofs from ranges and constants (done)       | `s-indices`/`s-windows` for ranges, `with-length` for constants: 28's indexed dot product 2 checks → 0 (= hand C), a 5-tap convolution 10 per window → 1 in all                                       |
+| 41  | `eb build` and the library (done)             | Plan 2's example end to end: `ellabella2 build` writes one `.c`/`.h`, a C program with no other library prints what `run` gave; `lib/regex.eb`, `format.eb`, `strings.eb`                             |
+| 42  | proofs users make (proposed)                  | `guard-index` and lemmas over general facts (§F): user loops shaped like ranges compile with no checks; `trust` as a capability, checked in a debug mode                                              |
+| 43  | code values as later values (I) (proposed)    | `power[13]`, `calc[t]` and 36's `squares-into` generate the hand-staged code with no brackets; an interpreter's loop becomes a loop; 18 rewritten matches; erasure passes; changed generators counted |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
@@ -1287,6 +1335,10 @@ New in this document (the design report's list covers the rest: [Fla02], [KY22],
 - **[BCF+11]** Carl Friedrich Bolz, Antonio Cuni, Maciej Fijałkowski, Michael
   Leuschel, Samuele Pedroni and Armin Rigo. Allocation Removal by Partial
   Evaluation in a Tracing JIT. PEPM 2011. doi:10.1145/1929501.1929508
+- **[AR18]** Nada Amin and Tiark Rompf. Collapsing Towers of Interpreters.
+  Proc. ACM Program. Lang. 2, POPL, Article 33, 2018.
+- **[Bon91]** Anders Bondorf. Automatic Autoprojection of Higher Order
+  Recursive Equations. Science of Computer Programming 17(1–3):3–34, 1991.
 - **[BR88]** Alan Bawden and Jonathan Rees. Syntactic closures. LFP 1988.
 - **[Bor23]** Fernando Borretti. Introducing Austral; How capabilities work in
   Austral. <https://borretti.me/article/introducing-austral>,
