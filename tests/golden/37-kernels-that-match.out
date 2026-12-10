@@ -1,0 +1,168 @@
+=== a variant in C
+struct expr;
+
+#ifndef MSP_VARIANT_expr
+#define MSP_VARIANT_expr
+enum { expr_num, expr_var, expr_add, expr_mul, expr_div, expr_neg, expr_hole };
+struct expr {
+  long tag;
+  union {
+    struct { long n; } num;
+    struct { long i; } var;
+    struct { const struct expr * l; const struct expr * r; } add;
+    struct { const struct expr * l; const struct expr * r; } mul;
+    struct { const struct expr * l; const struct expr * r; } div;
+    struct { const struct expr * x; } neg;
+    struct { char empty_; } hole;
+  } u;
+};
+#endif
+
+#ifndef MSP_SLICE_LONG
+#define MSP_SLICE_LONG
+typedef struct { const long *p; long n; } msp_slice_long;
+#endif
+
+long eval_expr(const struct expr * e_1, msp_slice_long env_2);
+
+=== match in C
+struct expr;
+
+#ifndef MSP_VARIANT_expr
+#define MSP_VARIANT_expr
+enum { expr_num, expr_var, expr_add, expr_mul, expr_div, expr_neg, expr_hole };
+struct expr {
+  long tag;
+  union {
+    struct { long n; } num;
+    struct { long i; } var;
+    struct { const struct expr * l; const struct expr * r; } add;
+    struct { const struct expr * l; const struct expr * r; } mul;
+    struct { const struct expr * l; const struct expr * r; } div;
+    struct { const struct expr * x; } neg;
+    struct { char empty_; } hole;
+  } u;
+};
+#endif
+
+#ifndef MSP_SLICE_LONG
+#define MSP_SLICE_LONG
+typedef struct { const long *p; long n; } msp_slice_long;
+#endif
+
+static long ev_3(const struct expr * e_4, msp_slice_long env_2);
+
+static long ev_3(const struct expr * e_4, msp_slice_long env_2) {
+  #line 45 "37-kernels-that-match.msp"
+  if ((e_4->tag == expr_num)) {
+    #line 45 "37-kernels-that-match.msp"
+    long n_5 = e_4->u.num.n;
+    #line 45 "37-kernels-that-match.msp"
+    return n_5;
+  #line 45 "37-kernels-that-match.msp"
+  } else if ((e_4->tag == expr_var)) {
+    #line 45 "37-kernels-that-match.msp"
+    long i_6 = e_4->u.var.i;
+    #line 47 "37-kernels-that-match.msp"
+    return env_2.p[msp_idx(i_6, env_2.n)];
+  #line 47 "37-kernels-that-match.msp"
+  } else if ((e_4->tag == expr_add)) {
+    #line 47 "37-kernels-that-match.msp"
+    const struct expr * a_7 = e_4->u.add.l;
+    #line 47 "37-kernels-that-match.msp"
+    const struct expr * b_8 = e_4->u.add.r;
+    #line 48 "37-kernels-that-match.msp"
+    return msp_add(ev_3(a_7, env_2), ev_3(b_8, env_2));
+  #line 48 "37-kernels-that-match.msp"
+  } else if ((e_4->tag == expr_mul)) {
+    #line 48 "37-kernels-that-match.msp"
+    const struct expr * a_9 = e_4->u.mul.l;
+    #line 48 "37-kernels-that-match.msp"
+    const struct expr * b_10 = e_4->u.mul.r;
+    #line 49 "37-kernels-that-match.msp"
+    return msp_mul(ev_3(a_9, env_2), ev_3(b_10, env_2));
+  #line 49 "37-kernels-that-match.msp"
+  } else if ((e_4->tag == expr_div)) {
+    #line 49 "37-kernels-that-match.msp"
+    const struct expr * a_11 = e_4->u.div.l;
+    #line 49 "37-kernels-that-match.msp"
+    const struct expr * b_12 = e_4->u.div.r;
+    #line 50 "37-kernels-that-match.msp"
+    return msp_div(ev_3(a_11, env_2), ev_3(b_12, env_2));
+  #line 50 "37-kernels-that-match.msp"
+  } else if ((e_4->tag == expr_neg)) {
+    #line 50 "37-kernels-that-match.msp"
+    const struct expr * x_13 = e_4->u.neg.x;
+    #line 51 "37-kernels-that-match.msp"
+    return msp_sub(0, ev_3(x_13, env_2));
+  #line 51 "37-kernels-that-match.msp"
+  } else if ((e_4->tag == expr_hole)) {
+    #line 52 "37-kernels-that-match.msp"
+    return (MSP_TRAP("a hole has no value"), (long){0});
+  } else {
+    #line 185 "../prelude.eb"
+    return (MSP_TRAP("match: no clause for"), (long){0});
+  }
+}
+
+long eval_expr(const struct expr * e_1, msp_slice_long env_2) {
+  #line 44 "37-kernels-that-match.msp"
+  #line 53 "37-kernels-that-match.msp"
+  return ev_3(e_1, env_2);
+}
+
+=== agreement
+   -17 agrees
+   48 agrees
+   error agrees
+   error agrees
+   error agrees
+   error agrees
+   4650783 agrees
+
+=== a trap names the kernel
+c:   LangError: eval_expr: a hole has no value
+  at 37-kernels-that-match.msp:89
+run: LangError: a hole has no value
+  in code generated at 37-kernels-that-match.msp:52
+
+=== a node back
+leftmost of big: #<num 1> the same record: #t
+
+=== a record of its own
+struct expr;
+
+#ifndef MSP_VARIANT_expr
+#define MSP_VARIANT_expr
+enum { expr_num, expr_var, expr_add, expr_mul, expr_div, expr_neg, expr_hole };
+struct expr {
+  long tag;
+  union {
+    struct { long n; } num;
+    struct { long i; } var;
+    struct { const struct expr * l; const struct expr * r; } add;
+    struct { const struct expr * l; const struct expr * r; } mul;
+    struct { const struct expr * l; const struct expr * r; } div;
+    struct { const struct expr * x; } neg;
+    struct { char empty_; } hole;
+  } u;
+};
+#endif
+
+#ifndef MSP_SLICE_LONG
+#define MSP_SLICE_LONG
+typedef struct { const long *p; long n; } msp_slice_long;
+#endif
+
+long input_range(const struct expr * e_1, msp_slice_long env_2);
+
+((heap . 0) (loops) (while-loops . 0) (static-functions input_range__make_seen input_range__seen_lo input_range__seen_hi sp_7 join_13) (structs-built . 1) (bounds-checks . 1) (unchecked . 0) (string-constants . 0))
+range of big: 100 run: 100
+
+=== what can't
+build a node:      OffshoreError: a kernel can't build a expr: it has no heap
+  at 37-kernels-that-match.msp:139
+a case as a type:  LangError: c-export: add is a case of expr - use expr
+  at c.eb:54
+error with a call: OffshoreError: an error's details must be variables or constants: (- x_1)
+  at 37-kernels-that-match.msp:142

@@ -258,6 +258,20 @@ of the first measurement: the stream library now adds to them with
 `unchecked-add`, which, like `unchecked-ref`, only the standard library may
 use, since only it knows the counter stays below a length.
 
+**Kernels that match** (37). A variant in a kernel's signature is a read-only
+pointer to a tagged union, `struct expr { long tag; union { … } u; }`, laid
+out from its descriptor by `c-type`; a field of the variant's own type points
+to another node, so a tree goes in as it is. `match` becomes a chain of tag
+tests (`else if`) reading `e->u.add.l`; a match that finds no clause traps, as
+`error` does, where stage 0 raises. A record the kernel builds and its
+signature doesn't name is the kernel's own struct (`struct input_range_seen`),
+its fields typed by inference and kept out of the header, so a helper can
+return two values. A kernel still has no heap, so it can't build a node; it
+can return one it was given, and `c-load` hands back the very record. An
+evaluator over expression trees agrees with `run` on a 2,000-node tree, and
+traps on division by zero, overflow, an index out of range and a hole exactly
+where `run` raises.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -333,6 +347,7 @@ overflow (24).
 | 34  | a long-running stage-0 program             | yes            | a form at a time, linear to 1024 functions (comp-prog: 45× for 16×); tail-call collection bounds the peak but copies 89%; tenuring: 9%, no barrier; hashing ≈ 4%  |
 | 35  | names by place                             | yes            | an edit to 18's data misses 2 of 18 defs, not 15; output as with an empty cache; images and joins renumber nothing                                                |
 | 36  | kernels that write, and trap               | yes            | an `(inout (slice t))` is written with `vector-set!`; C traps where stage 0 raises (12% on a dot product); `+% -% *%` wrap                                        |
+| 37  | kernels that match                         | yes            | variants as tagged unions, `match` as tag tests; an evaluator over expression trees agrees with `run` and traps where it raises; records a kernel builds for itself |
 
 ### What plain MSP can do
 

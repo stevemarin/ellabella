@@ -762,7 +762,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 34  | a long-running stage-0 program (done)         | maps as HAMTs; 1024 functions compiled a form at a time in linear time; peak a small multiple of the result; copying 89% → 9% with tenuring; hashing ≈ 4% of generation           |
 | 35  | names by place (done)                         | an edit to 18's data misses 2 of 18 defs (32: 15), output as with an empty cache; goldens unchanged but 32/33's bytes; no renumbering                                             |
 | 36  | kernels that write (done)                     | prefix sums into an `(inout (slice t))` agree with stage 0; traps on the inputs where `run` raises; checked arithmetic costs 12% on a dot product                                 |
-| 37  | variants and `match` in C (proposed)          | tagged unions from descriptors, `match` as `switch`: an evaluator over an expression tree agrees with `run`                                                                       |
+| 37  | variants and `match` in C (done)              | tagged unions from descriptors, `match` as a chain of tag tests: an evaluator over a 2,000-node tree agrees with `run`, traps where it raises; a kernel's own structs        |
 | 38  | one C unit (proposed)                         | `c-emit` of several kernels holds one copy of each function they reach (by `fv`); a module function is monomorphised per type                                                     |
 | 39  | C in, C out (proposed)                        | `c-import` reads enums and prototypes; a kernel calls a C function only through a capability it is given                                                                          |
 | 40  | proofs from ranges and constants (proposed)   | an index from `s-range` or a constant needs no check: 17's pipelines over ranges compile with 0 checks                                                                            |
@@ -770,7 +770,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–29 and 31–36 are done too. What they left for later:
+(§8). Steps 22–29 and 31–37 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an integer,
@@ -904,7 +904,7 @@ compute it. The Python prelude is forms too, so nothing runs outside one;
 `image-load` of an image from another run keeps that run's namespaces, so
 it should map them to fresh ones.
 
-**Steps 36–41: finishing eb/C** (36 done). What Plan 2 still lacks, in an
+**Steps 36–41: finishing eb/C** (36 and 37 done). What Plan 2 still lacks, in an
 order where each step uses the last: kernels that write and trap (36), sum
 types (37), then one C unit per build instead of a static copy of every
 function in every kernel (38), C functions and types coming in (39), the

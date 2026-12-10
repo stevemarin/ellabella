@@ -1,0 +1,142 @@
+; 37 — kernels that match.
+;
+; A kernel could take records, as C structs, but only ones its signature
+; named, and no variants: so no trees, and no match. And a helper inside a
+; kernel couldn't return two values, since a record it built had to be in
+; the signature too.
+;
+;   a variant           in a signature, a read-only pointer to a tagged
+;                       union: struct expr { long tag; union { ... } u; }.
+;                       A field of the variant's type points to another
+;                       node, so a tree goes in as it is.
+;   match               a chain of tag tests; a field is e->u.add.l. Without
+;                       an else, a match that finds no clause traps, where
+;                       stage 0 raises an error, and so does error.
+;   a record built      inside a kernel, and not in its signature: the
+;                       kernel's own struct, typed by inference, named by
+;                       the kernel, and not in its header.
+;
+; A kernel still has no heap, so it can't build a node: it reads the tree
+; it was given, and can return one of its nodes. c-load lays the tree out in
+; C memory, and a node the kernel returns comes back as the record it was.
+;
+; The acceptance test: an evaluator over expression trees agrees with run,
+; traps where run raises, and a helper returns two values in a struct.
+
+(import "../lib/c.eb")
+
+(def (report label x) (print label (cdr (try x))))
+(def (outcome thunk)                 ; a value, or the word error
+  (let r (try thunk) (if (car r) (cdr r) 'error)))
+
+;; ---------------------------------------- a tree, as C reads it
+(variant expr
+  (num (n num))
+  (var (i num))                      ; the i-th of the kernel's inputs
+  (add (l expr) (r expr))
+  (mul (l expr) (r expr))
+  (div (l expr) (r expr))
+  (neg (x expr))
+  (hole))                            ; a part not written yet: no value
+
+(def eval-code
+  `(fn (e env)
+     (letrec ((ev (fn (e)
+                    (match e
+                      ((num n) n)
+                      ((var i) (vector-ref env i))
+                      ((add a b) (+ (ev a) (ev b)))
+                      ((mul a b) (* (ev a) (ev b)))
+                      ((div a b) (/ (ev a) (ev b)))
+                      ((neg x) (- (ev x)))
+                      ((hole) (error "a hole has no value"))))))
+       (ev e))))
+(c-export eval-expr (expr (slice i64)) i64 eval-code)
+
+(print "=== a variant in C")
+(print (kernel-header eval-expr))
+(print "=== match in C")
+(print (kernel-source eval-expr))
+
+;; ---------------------------------------- agreeing with run
+(def ev-c (c-load eval-expr))
+(def ev-run (run eval-code))
+(def (both e env)
+  (let c (outcome (fn () (ev-c e env)))
+    (let r (outcome (fn () (ev-run e env)))
+      (print "  " c (cond ((equal? c r) "agrees")
+                          ((compiling?) (list "run, compiled to Python, doesn't trap:" r))
+                          (else (list "DIFFERS: run says" r)))))))
+
+(def x0 (make-var 0))
+(def x1 (make-var 1))
+(print "=== agreement")
+(both (make-add (make-num 3) (make-mul (make-num 4) (make-neg (make-num 5)))) (vector))
+(both (make-div (make-mul x0 x0) (make-add x1 (make-num 1))) (vector 12 2))
+(both (make-div x0 x1) (vector 7 0))                          ; division by zero
+(both (make-mul x0 x0) (vector 4000000000 0))                  ; overflow (36)
+(both (make-add (make-num 1) (make-hole)) (vector))            ; error
+(both x1 (vector 1))                                           ; out of range
+
+;; A bigger tree, the same both ways: sum of i * x_(i mod 3), i = 1..n.
+(def (term i) (make-mul (make-num i) (make-var (mod i 3))))
+(def (sum-tree n) (if (= n 1) (term 1) (make-add (sum-tree (- n 1)) (term n))))
+(def big (sum-tree 500))
+(both big (vector 1 10 100))
+
+(print "")
+(print "=== a trap names the kernel")
+(report "c:  " (fn () (ev-c (make-hole) (vector))))
+(report "run:" (fn () (ev-run (make-hole) (vector))))
+
+;; ---------------------------------------- returning a node it was given
+(def left-code
+  `(fn (e)
+     (letrec ((go (fn (e) (match e
+                             ((add a b) (go a))
+                             ((mul a b) (go a))
+                             ((div a b) (go a))
+                             (else e)))))
+       (go e))))
+(c-export leftmost (expr) expr left-code)
+(def lm (c-load leftmost))
+(print "")
+(print "=== a node back")
+(print "leftmost of big:" (lm big) "the same record:" (eq? (lm big) ((run left-code) big)))
+
+;; ---------------------------------------- a record the kernel builds
+;; The smallest and largest input a tree reads, in one pass: a helper
+;; returns both, as a record no caller sees.
+(record seen (lo num) (hi num))
+(def range-code
+  `(fn (e env)
+     (letrec ((sp (fn (e)
+                    (match e
+                      ((var i) (let x (vector-ref env i) (make-seen x x)))
+                      ((add a b) (join (sp a) (sp b)))
+                      ((mul a b) (join (sp a) (sp b)))
+                      ((div a b) (join (sp a) (sp b)))
+                      ((neg x) (sp x))
+                      (else (make-seen 0 0)))))
+              (join (fn (p q)
+                      (make-seen (if (< (seen-lo p) (seen-lo q)) (seen-lo p) (seen-lo q))
+                                 (if (> (seen-hi p) (seen-hi q)) (seen-hi p) (seen-hi q))))))
+       (let s (sp e) (- (seen-hi s) (seen-lo s))))))
+(c-export input-range (expr (slice i64)) i64 range-code)
+(print "")
+(print "=== a record of its own")
+(print (kernel-header input-range))
+(print (kernel-report input-range))
+(def ir (c-load input-range))
+(print "range of big:" (ir big (vector 1 10 100)) "run:" ((run range-code) big (vector 1 10 100)))
+
+;; ---------------------------------------- what a kernel can't do
+(print "")
+(print "=== what can't")
+(def~ (layout-of name) (lift (cdr (try (fn () (c-type (syntax->datum name)))))))
+(def expr-type (layout-of expr))   ; the layout c-export reads, as data
+(report "build a node:     "
+        (fn () (kernel 'k (list expr-type) expr-type `(fn (e) (make-neg e)))))
+(print "a case as a type: " (layout-of add))
+(report "error with a call:"
+        (fn () (kernel 'k '(i64) 'i64 `(fn (x) (if (< x 0) (error "negative" (- x)) x)))))

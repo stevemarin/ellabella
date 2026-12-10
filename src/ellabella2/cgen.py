@@ -124,6 +124,8 @@ def ctshow(t: CType) -> str:
             return f"(slice {ctshow(t[1])})"
         if t[0] == "mslice":
             return f"(inout (slice {ctshow(t[1])}))"
+        if t[0] == "variant":
+            return f"(variant {t[1].name})"
         return str(t[1].name)
     return {"long": "i64"}.get(t, t)
 
@@ -159,6 +161,7 @@ _C_PRIMS: dict[
 _C_CHECKED = {"+": "msp_add", "-": "msp_sub", "*": "msp_mul"}
 _C_WRAPPING = {"+%": "+", "-%": "-", "*%": "*"}
 C_GET, C_MAKE = hidden("%get"), hidden("%make")  # record-get and make-record, tag known
+C_IS, C_TRAP = hidden("%is"), hidden("%trap")  # record-of? on a variant, error (37)
 _C_INFIX = {
     "unchecked-add": "+",  # the library vouches that the sum fits (36)
     "+": "+",
@@ -333,6 +336,13 @@ class CGen:
         self.cur: Sym | None = None  # the letrec function being inferred
         # tag -> [(field, type)]: from the kernel's signature (27)
         self.structs: dict[Sym, list[tuple[Sym, CType]] | None] = {}
+        # variant -> its cases; a case -> its variant (37). A case's fields
+        # are in structs, under the case's name.
+        self.variants: dict[Sym, list[Sym]] = {}
+        self.case_of: dict[Sym, Sym] = {}
+        # a record built inside the kernel, not in its signature -> how many
+        # fields make-record gave it; its fields' types are inferred (37)
+        self.built: dict[Sym, int] = {}
         self.inout: set[Sym] = (
             set()
         )  # parameters passed by pointer: set! writes through
@@ -401,6 +411,23 @@ class CGen:
             and e[1][0] is QUOTE
         ):
             return [C_MAKE, e[1][1], *[self.prep(x) for x in e[2:]]]
+        if (
+            self.orig_prim(h, "record-of?")
+            and len(e) == 3
+            and isinstance(e[2], list)
+            and e[2][0] is QUOTE
+        ):
+            return [C_IS, self.prep(e[1]), e[2][1]]
+        if self.orig_prim(h, "error"):
+            # a trap: the message, if it starts with a string; what follows
+            # it can't be printed in C, so it must be a plain value (37)
+            for x in e[2:]:
+                if isinstance(x, list) and not (x and x[0] is QUOTE):
+                    raise OffshoreError(
+                        f"an error's details must be variables or constants: {clip(flat(x), 40)}"
+                    )
+            msg = e[1] if len(e) > 1 and isinstance(e[1], str) else "error"
+            return [C_TRAP, msg]
         if isinstance(h, list) and h and h[0] is LETREC:
             # ((letrec bs f) a ...) -> (letrec bs (f a ...)): genletrec's shape.
             # Hygiene: the arguments can't mention the group's names.
@@ -412,14 +439,29 @@ class CGen:
     def orig_prim(self, h: Ast, name: str) -> bool:
         return h is S(name) and self.I.glob.get(h) is self.I.orig.get(h)
 
-    def fields(self, tag: Sym) -> list[tuple[Sym, CType]]:
+    def fields(self, tag: Sym, upto: int = 0) -> list[tuple[Sym, CType]]:
+        """tag's fields. A record not in the signature is one the kernel
+        builds: its fields are named by position, typed by inference, and
+        there are as many as reading field upto needs, until make-record
+        says (37)."""
         if tag not in self.structs:
-            raise OffshoreError(
-                f"struct {tag.name} isn't in the kernel's signature, so its layout is unknown"
-            )
+            self.structs[tag] = []
+            self.built[tag] = -1  # not yet built
         fs = self.structs[tag]
         assert fs is not None  # None only while its own fields' types are read
+        if tag in self.built:
+            if self.built[tag] >= 0 and upto >= self.built[tag]:
+                raise OffshoreError(f"{tag.name} has {self.built[tag]} fields")
+            while len(fs) <= upto:
+                fs.append((S(f"f{len(fs)}"), TVar()))
         return fs
+
+    def variant_of(self, case: Sym) -> Sym:
+        if case not in self.case_of:
+            raise OffshoreError(
+                f"{case.name} isn't a case of a variant in the kernel's signature"
+            )
+        return self.case_of[case]
 
     def sig_type(self, t: Value, top: bool = False) -> CType:
         """A type of the signature, as data: i64 bool str (slice t)
@@ -449,6 +491,22 @@ class CGen:
                     for f in to_list(t.cdr.cdr.car)
                 ]
             return ("struct", tag)
+        if isinstance(t, Pair) and t.car is S("variant"):
+            # (variant name ((case ((field t) ...)) ...)), or (variant name)
+            # inside itself: a read-only pointer to a tagged union (37)
+            v = t.cdr.car
+            if isinstance(t.cdr.cdr, Pair) and v not in self.variants:
+                cases = to_list(t.cdr.cdr.car)
+                self.variants[v] = [c.car for c in cases]
+                for c in cases:
+                    self.case_of[c.car] = v
+                for c in cases:
+                    self.structs[c.car] = [
+                        (f.car, self.sig_type(f.cdr.car)) for f in to_list(c.cdr.car)
+                    ]
+            elif v not in self.variants:
+                raise OffshoreError(f"variant {v.name} is used before it's laid out")
+            return ("variant", v)
         raise OffshoreError(f"not a kernel type: {show(t)}")
 
     def field_type(self, t: Value, tag: Sym) -> CType:
@@ -561,14 +619,28 @@ class CGen:
                 "a function value (closure) can't be offshored, only letrec functions called directly"
             )
         if h is C_GET:
-            fs = self.fields(e[2])
+            case = e[2] in self.case_of
+            fs = self.fields(e[2], e[3])
             tunify(
                 self.infer(e[1], env),
-                ("struct", e[2]),
+                ("variant", self.case_of[e[2]]) if case else ("struct", e[2]),
                 f"the record of {e[2].name}-{fs[e[3]][0].name}",
             )
             return fs[e[3]][1]
+        if h is C_IS:
+            v = self.variant_of(e[2])
+            tunify(self.infer(e[1], env), ("variant", v), f"the {v.name} tested for {e[2].name}")
+            return "bool"
+        if h is C_TRAP:
+            return TVar()  # it doesn't return: any type will do
         if h is C_MAKE:
+            if e[1] in self.case_of:
+                raise OffshoreError(
+                    f"a kernel can't build a {self.case_of[e[1]].name}: it has no heap"
+                )
+            if e[1] not in self.structs or self.built.get(e[1], 0) < 0:
+                self.fields(e[1], len(e) - 3)
+                self.built[e[1]] = len(e) - 2
             fs = self.fields(e[1])
             if len(fs) != len(e) - 2:
                 raise OffshoreError(f"make-{e[1].name} takes {len(fs)} fields")
@@ -641,16 +713,51 @@ class CGen:
             return f"struct {c_name(t[1])}"
         if isinstance(t, tuple) and t[0] == "struct":
             tag = t[1]
+            name = self.struct_name(tag)
             if tag not in self.decls:
-                self.decls[tag] = None  # fields first: their declarations go before
+                if self.built.get(tag, 0) < 0:
+                    raise OffshoreError(
+                        f"{tag.name} isn't in the kernel's signature, so its layout is unknown"
+                    )
+                self.decls[tag] = None  # while its fields' types are declared
                 fs = "".join(
                     f" {self.ctype(ft)} {c_name(f)};" for f, ft in self.fields(tag)
                 )
-                g = f"MSP_STRUCT_{c_name(tag)}"
+                g = f"MSP_STRUCT_{name}"
+                del self.decls[tag]  # after its fields' declarations
                 self.decls[tag] = (
-                    f"#ifndef {g}\n#define {g}\nstruct {c_name(tag)} {{{fs} }};\n#endif"
+                    f"#ifndef {g}\n#define {g}\nstruct {name} {{{fs} }};\n#endif"
                 )
-            return f"struct {c_name(tag)}"
+            return f"struct {name}"
+        if isinstance(t, tuple) and t[0] == "variant":
+            v = t[1]
+            if v not in self.decls:
+                for w in self.variants:  # a case may point to any of them
+                    self.decls.setdefault(("fwd", w), f"struct {c_name(w)};")
+                self.decls[v] = None
+                cases = []
+                for c in self.variants[v]:
+                    fs = "".join(
+                        f" {self.ctype(ft)} {c_name(f)};" for f, ft in self.fields(c)
+                    )
+                    fs = fs or " char empty_;"  # C has no empty struct
+                    cases.append(f"    struct {{{fs} }} {c_name(c)};")
+                tags = ", ".join(self.tag_name(c) for c in self.variants[v])
+                g = f"MSP_VARIANT_{c_name(v)}"
+                del self.decls[v]
+                self.decls[v] = "\n".join(
+                    [
+                        f"#ifndef {g}\n#define {g}",
+                        f"enum {{ {tags} }};",
+                        f"struct {c_name(v)} {{",
+                        "  long tag;",
+                        "  union {",
+                        *cases,
+                        "  } u;",
+                        "};\n#endif",
+                    ]
+                )
+            return f"const struct {c_name(v)} *"
         if isinstance(t, tuple):  # a slice: a pointer and a length
             elt = self.ctype(t[1])
             writable = t[0] == "mslice"  # (inout (slice t)): vector-set! (36)
@@ -665,6 +772,13 @@ class CGen:
                 )
             return name
         return _C_TYPES[t]
+
+    def struct_name(self, tag: Sym) -> str:
+        """A record the kernel builds is its own: its C name says whose (37)."""
+        return f"{self.name}_{c_name(tag)}" if tag in self.built else c_name(tag)
+
+    def tag_name(self, case: Sym) -> str:
+        return f"{c_name(self.case_of[case])}_{c_name(case)}"
 
     def tmp(self, base: str = "t") -> str:
         self.n += 1
@@ -824,7 +938,16 @@ class CGen:
             return s + [f"{x} = {c};"], x
         if h is C_GET:
             s, c = self.expr(e[1])
-            return s, f"{c}.{c_name(self.fields(e[2])[e[3]][0])}"
+            f = c_name(self.fields(e[2])[e[3]][0])
+            if e[2] in self.case_of:
+                return s, f"{c}->u.{c_name(e[2])}.{f}"
+            return s, f"{c}.{f}"
+        if h is C_IS:
+            s, c = self.expr(e[1])
+            return s, f"({c}->tag == {self.tag_name(e[2])})"
+        if h is C_TRAP:
+            esc = e[1].replace("\\", "\\\\").replace('"', '\\"')
+            return [], f'(MSP_TRAP("{esc}"), ({self.ctype(self.ty[id(e)])}){{0}})'
         if h is C_MAKE:
             parts = [self.expr(a) for a in e[2:]]
             self.rep["structs built"] += 1
@@ -938,14 +1061,7 @@ class CGen:
             return self.deliver(self.atom(e), dest)
         h = e[0]
         if h is IF:
-            s, c = self.expr(e[1])
-            return s + [
-                f"if ({c}) {{",
-                *c_indent(self.stmt(e[2], dest)),
-                "} else {",
-                *c_indent(self.stmt(e[3], dest)),
-                "}",
-            ]
+            return self.if_stmt(e, dest, *self.expr(e[1]))
         if h is AND or h is OR:
             if self.simple(e):
                 return self.deliver(self.expr(e)[1], dest)
@@ -982,6 +1098,21 @@ class CGen:
             return self.tail_call(h, e[1:])
         s, c = self.expr(e)
         return s + self.deliver(c, dest)
+
+    def if_stmt(self, e: Ast, dest: Dest, s: list[str], c: str) -> list[str]:
+        """An if whose test is c, after statements s. An if in its else
+        whose test is one expression continues it, else if: a match's tests
+        read as a chain (37)."""
+        out = s + [f"if ({c}) {{", *c_indent(self.stmt(e[2], dest))]
+        e = e[3]
+        while isinstance(e, list) and e and e[0] is IF:
+            m = self.mark(e)
+            s, c = self.expr(e[1])
+            if s:
+                return out + ["} else {", *c_indent(m + self.if_stmt(e, dest, s, c)), "}"]
+            out += m + [f"}} else if ({c}) {{", *c_indent(self.stmt(e[2], dest))]
+            e = e[3]
+        return out + ["} else {", *c_indent(self.stmt(e, dest)), "}"]
 
     def loopable(self, e: Ast) -> bool:
         names = {n for n, _ in e[1]}

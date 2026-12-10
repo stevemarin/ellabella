@@ -986,8 +986,14 @@ def install_prims(I: Interp) -> None:
         check_core(ast, kernel=True)
         gen = CGen(I, name, lines=True)
         src, _, _ = gen.function(canonical(with_globals(ast, name))[0], sig, result)
-        header = (
-            "\n\n".join([*(d for d in gen.decls.values() if d), gen.proto + ";"]) + "\n"
+        header = (  # a record the kernel builds for itself is its own (37)
+            "\n\n".join(
+                [
+                    *(d for k, d in gen.decls.items() if d and k not in gen.built),
+                    gen.proto + ";",
+                ]
+            )
+            + "\n"
         )
         r = gen.rep
         report = from_list(
@@ -1066,8 +1072,9 @@ def install_prims(I: Interp) -> None:
 
     ktypes: dict[str, Any] = {}
 
-    def kctype(t: Value) -> Any:
-        """The ctypes type for a kernel type given as data (27)."""
+    def kctype(t: Value, env: dict[Sym, Value] | None = None) -> Any:
+        """The ctypes type for a kernel type given as data (27). env: the
+        variants' layouts, for (variant name) inside one (37)."""
         if t is S("i64"):
             return ctypes.c_long
         if t is S("bool"):
@@ -1086,23 +1093,61 @@ def install_prims(I: Interp) -> None:
                     (ctypes.Structure,),
                     {
                         "_fields_": [
-                            ("p", ctypes.POINTER(kctype(t.cdr.car))),
+                            ("p", ctypes.POINTER(kctype(t.cdr.car, env))),
                             ("n", ctypes.c_long),
                         ]
                     },
                 )
             elif t.car is S("struct"):
                 fs = [
-                    (c_name(f.car), kctype(f.cdr.car)) for f in to_list(t.cdr.cdr.car)
+                    (c_name(f.car), kctype(f.cdr.car, env))
+                    for f in to_list(t.cdr.cdr.car)
                 ]
                 ktypes[key] = type(
                     c_name(t.cdr.car), (ctypes.Structure,), {"_fields_": fs}
                 )
+            elif t.car is S("variant"):
+                # a pointer to struct { long tag; union { case ... } u; } (37)
+                if not isinstance(t.cdr.cdr, Pair):
+                    assert env is not None
+                    return kctype(env[t.cdr.car], env)
+                node: Any = type(c_name(t.cdr.car), (ctypes.Structure,), {})
+                ktypes[key] = ctypes.POINTER(node)  # before its fields: they may point to it
+                cases = [
+                    (
+                        c_name(c.car),
+                        type(
+                            c_name(c.car),
+                            (ctypes.Structure,),
+                            {
+                                "_fields_": [
+                                    (c_name(f.car), kctype(f.cdr.car, env))
+                                    for f in to_list(c.cdr.car)
+                                ]
+                                or [("empty_", ctypes.c_char)]
+                            },
+                        ),
+                    )
+                    for c in to_list(t.cdr.cdr.car)
+                ]
+                union = type("u", (ctypes.Union,), {"_fields_": cases})
+                node._fields_ = [("tag", ctypes.c_long), ("u", union)]
             else:
                 raise LangError(f"c-load: not a kernel type: {show(t)}")
         return ktypes[key]
 
-    def to_c(x: Value, t: Value, keep: list[Any]) -> Any:
+    class KCall:
+        """What one call of a kernel converts by: the variants' layouts, the
+        C memory to keep alive, and which record each node came from, so a
+        node the kernel returns comes back as the record it was (37)."""
+
+        def __init__(self, env: dict[Sym, Value]) -> None:
+            self.env = env
+            self.keep: list[Any] = []
+            self.came: dict[int, Record] = {}
+
+    def to_c(x: Value, t: Value, k: KCall) -> Any:
+        keep = k.keep
         if t is S("cstr"):
             b = x.encode()
             keep.append(b)
@@ -1116,38 +1161,68 @@ def install_prims(I: Interp) -> None:
         if isinstance(t, Pair) and t.car is S("slice"):
             et = t.cdr.car
             items = vec(x, "a slice argument")
-            arr = (kctype(et) * len(items))(*[to_c(v, et, keep) for v in items])
+            arr = (kctype(et, k.env) * len(items))(*[to_c(v, et, k) for v in items])
             keep.append(arr)
-            return kctype(t)(ctypes.cast(arr, ctypes.POINTER(kctype(et))), len(items))
+            return kctype(t, k.env)(
+                ctypes.cast(arr, ctypes.POINTER(kctype(et, k.env))), len(items)
+            )
         if isinstance(t, Pair) and t.car is S("struct"):
             if not (isinstance(x, Record) and x.tag is t.cdr.car):
                 raise LangError(f"expected a {t.cdr.car.name} record, got {show(x)}")
             fs = to_list(t.cdr.cdr.car)
-            return kctype(t)(*[to_c(v, f.cdr.car, keep) for v, f in zip(x.vals, fs)])
+            return kctype(t, k.env)(*[to_c(v, f.cdr.car, k) for v, f in zip(x.vals, fs)])
+        if isinstance(t, Pair) and t.car is S("variant"):
+            full = k.env[t.cdr.car]
+            cases = to_list(full.cdr.cdr.car)
+            i = next(
+                (i for i, c in enumerate(cases) if isinstance(x, Record) and x.tag is c.car),
+                None,
+            )
+            if i is None:
+                raise LangError(f"expected a {t.cdr.car.name}, got {show(x)}")
+            ptr = kctype(full, k.env)
+            node = ptr._type_()
+            node.tag = i
+            fs = to_list(cases[i].cdr.car)
+            body = getattr(node.u, c_name(cases[i].car))
+            for v, f in zip(x.vals, fs):
+                setattr(body, c_name(f.car), to_c(v, f.cdr.car, k))
+            keep.append(node)
+            k.came[ctypes.addressof(node)] = x
+            return ptr(node)
         return x
 
-    def from_c(v: Any, t: Value) -> Value:
+    def from_c(v: Any, t: Value, k: KCall) -> Value:
         if t is S("cstr"):
             return v.decode() if v is not None else None
         if t is S("str"):
             return ctypes.string_at(v.p, v.n).decode()
         if isinstance(t, Pair) and t.car is S("slice"):
-            return Vector(from_c(v.p[i], t.cdr.car) for i in range(v.n))
+            return Vector(from_c(v.p[i], t.cdr.car, k) for i in range(v.n))
         if isinstance(t, Pair) and t.car is S("struct"):
             fs = to_list(t.cdr.cdr.car)
             return Record(
                 t.cdr.car,
-                tuple(from_c(getattr(v, c_name(f.car)), f.cdr.car) for f in fs),
+                tuple(from_c(getattr(v, c_name(f.car)), f.cdr.car, k) for f in fs),
             )
+        if isinstance(t, Pair) and t.car is S("variant"):
+            # A kernel can't build a node, so it returns one it was given
+            return k.came[ctypes.addressof(v.contents)]
         return bool(v) if t is S("bool") else v
 
-    def structs_in(t: Value, out: dict[Sym, Value]) -> dict[Sym, Value]:
+    def variants_in(t: Value, out: dict[Sym, Value]) -> dict[Sym, Value]:
+        """Collect the layouts of the variants in type t, by name (37)."""
         if isinstance(t, Pair) and t.car is S("struct"):
-            out[t.cdr.car] = t
             for f in to_list(t.cdr.cdr.car):
-                structs_in(f.cdr.car, out)
+                variants_in(f.cdr.car, out)
+        elif isinstance(t, Pair) and t.car is S("variant"):
+            if isinstance(t.cdr.cdr, Pair) and t.cdr.car not in out:
+                out[t.cdr.car] = t
+                for c in to_list(t.cdr.cdr.car):
+                    for f in to_list(c.cdr.car):
+                        variants_in(f.cdr.car, out)
         elif isinstance(t, Pair):
-            structs_in(t.cdr.car, out)
+            variants_in(t.cdr.car, out)
         return out
 
     # A loaded kernel's traps raise errors instead of stopping the process
@@ -1189,9 +1264,9 @@ def install_prims(I: Interp) -> None:
         error, as stage 0 does."""
         name, src, header, sig, res, _ = k.vals
         sig = to_list(sig)
-        structs: dict[Sym, Value] = {}
-        for t in sig:
-            structs_in(t, structs)
+        env: dict[Sym, Value] = {}
+        for t in [*sig, res]:
+            variants_in(t, env)
         gname, gsrc = guard(header.rstrip().splitlines()[-1].rstrip(";"))
         path = c_build(src + "\n" + gsrc, True, TRAP_JUMP)
         if path not in I.c_libs:
@@ -1203,28 +1278,29 @@ def install_prims(I: Interp) -> None:
             io and not (isinstance(t, Pair) and t.car is S("slice"))
             for t, io in zip(base, inout)
         ]
-        f.argtypes = [ctypes.POINTER(kctype(res))] + [
-            ctypes.POINTER(kctype(t)) if p else kctype(t) for t, p in zip(base, by_ptr)
+        f.argtypes = [ctypes.POINTER(kctype(res, env))] + [
+            ctypes.POINTER(kctype(t, env)) if p else kctype(t, env)
+            for t, p in zip(base, by_ptr)
         ]
         f.restype = ctypes.c_char_p
 
         def call(*xs: Value) -> Value:
             if len(xs) != len(sig):
                 raise LangError(f"arity: {name.name} wants {len(sig)} got {len(xs)}")
-            keep: list[Any] = []
+            k = KCall(env)
             cs: list[Any] = []
             cells: list[tuple[Any, Value]] = []
             for x, t, io, p in zip(xs, base, inout, by_ptr):
-                c = to_c(x, t, keep)
+                c = to_c(x, t, k)
                 if io:
                     cells.append((c, t))
                 cs.append(ctypes.pointer(c) if p else c)
-            out = kctype(res)()
+            out = kctype(res, env)()
             what = f(ctypes.byref(out), *cs)
             if what is not None:
                 raise LangError(f"{name.name}: {what.decode()}")
-            r = from_c(out.value if isinstance(out, ctypes._SimpleCData) else out, res)
-            return from_list([r, *(from_c(c, t) for c, t in cells)]) if cells else r
+            r = from_c(out.value if isinstance(out, ctypes._SimpleCData) else out, res, k)
+            return from_list([r, *(from_c(c, t, k) for c, t in cells)]) if cells else r
 
         return call
 

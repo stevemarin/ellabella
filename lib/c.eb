@@ -5,7 +5,11 @@
 ;;       function name, with these parameter and result types, as in a C
 ;;       prototype; the types inside are inferred. Types: i64 bool str
 ;;       (slice t), (inout t) for a parameter, and record names, which
-;;       become C structs laid out from their descriptors.
+;;       become C structs laid out from their descriptors, and variant
+;;       names, read-only pointers to a tagged union (37).
+;;   (c-type t), at stage -1
+;;       the kernel type, as data, that c-export makes of t: a record's
+;;       layout, or a variant's, cases and all (37).
 ;;   (kernel-name k) (kernel-source k) (kernel-header k) (kernel-report k)
 ;;       its C name, its C, the declarations a C caller needs, and its
 ;;       memory report.
@@ -24,28 +28,37 @@
 ;; make-point and point-x on a struct. So the same code also runs with run,
 ;; except set! and while, which only kernels have.
 
-(export c-export kernel-name kernel-source kernel-header kernel-report c-field c-printer)
+(export c-export c-type kernel-name kernel-source kernel-header kernel-report c-field c-printer)
 
 (def~ c-field-type                 ; a record field's declared type -> a C type
-  (fn (t)
+  (fn (t seen)                     ; seen: the variants being laid out (37)
     (cond ((eq? t 'num) 'i64)
           ((memq t '(str bool)) t)
-          ((and (pair? t) (eq? (car t) 'vector)) (list 'slice (c-field-type (cadr t))))
-          ((sym? t) (c-struct t))
+          ((and (pair? t) (eq? (car t) 'vector)) (list 'slice (c-field-type (cadr t) seen)))
+          ((sym? t) (c-struct t seen))
           (else (error "c-export: no C type for a field of type" t)))))
 
-(def~ c-struct                     ; a record name -> (struct name ((field type) ...))
-  (fn (n)
-    (let* ((d (declared n)))
-      (if (eq? (desc-kind d) 'record)
-          (list 'struct n (map (fn (f) (list (car f) (c-field-type (cadr f)))) (desc-fields d)))
-          (error "c-export:" n "is a variant: only records become C structs")))))
+(def~ c-fields
+  (fn (d seen) (map (fn (f) (list (car f) (c-field-type (cadr f) seen))) (desc-fields d))))
+
+(def~ c-struct                     ; a declared name -> its C layout, as data:
+  (fn (n seen)                     ; (struct name ((field type) ...)), or
+    (let* ((d (declared n)))       ; (variant name ((case ((field type) ...)) ...)) (37)
+      (cond ((eq? (desc-kind d) 'variant)
+             (if (memq n seen)
+                 (list 'variant n)          ; inside itself: named, laid out once
+                 (list 'variant n
+                       (map (fn (c) (list c (c-fields (declared c) (cons n seen))))
+                            (desc-cases d)))))
+            ((not (null? (desc-variant d)))
+             (error "c-export:" n "is a case of" (desc-variant d) "- use" (desc-variant d)))
+            (else (list 'struct n (c-fields d seen)))))))
 
 (def~ c-type
   (fn (t)
     (cond ((memq t '(i64 bool str)) t)
           ((and (pair? t) (memq (car t) '(slice inout))) (list (car t) (c-type (cadr t))))
-          ((sym? t) (c-struct t))
+          ((sym? t) (c-struct t nil))
           (else (error "c-export: not a kernel type:" t)))))
 
 (def~ (c-export name types result code)
