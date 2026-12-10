@@ -466,9 +466,10 @@ Implementing the `letrec*` module scope as frozen cells (§1.A) keeps that, so
 
 **Portability, settled** (§8): integers are `i64` and trap on overflow;
 bytes are integers (`#\a` is 97); strings are immutable UTF-8 bytes; stage 0
-uses persistent maps, not mutable hash tables. Two smaller choices remain,
-since the golden tests compare printed output: the iteration order of maps,
-and how floats and generated names (`x_12`) print.
+uses persistent maps, not mutable hash tables, and they iterate in the order
+of their content hashes, the same on every run (§7.10). One smaller choice
+remains, since the golden tests compare printed output: how floats and
+generated names (`x_12`) print.
 
 ### Plan 2: "eb/C: the preprocessor C should have had" (headline niche)
 
@@ -595,7 +596,8 @@ for a 16-function subset, within 1% of hand-written code.
 **What it decides early.** S2 is the hard step: the `Code` record, placement and
 C4C must be written in eb, so they need a written semantics before that point,
 which is one more reason to write it during Plans 1–2. Memory management is
-decided (§8): arenas with copy-out, about 400 lines of C, no tracing collector.
+decided (§8): arenas with copy-out and collection at returns, about 450 lines
+of C, no tracing collector.
 The compiler compiles each top-level form in its own arena, so its memory is
 bounded by the largest form.
 
@@ -683,12 +685,17 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 29  | `import-c`, `#line`, `emit`               | derive a printer for a struct from a real system header; `gdb` steps through the `.eb` source                                          |
 | 30  | eb/py                                     | the regex matcher and query compiler called from Python on numpy data                                                                  |
 | 31  | builders (G), optional                    | every experiment's generators checked automatically against their `eval`-builder erasure; 18's bracketed predicate gets the index join |
+| 32  | images and a generation cache             | a value copied out of an arena saved and loaded (`pickle` standing in for `mmap`); re-running 18 and 19 hits the cache for every form   |
+| 33  | parallel generation                       | 19's forms compiled in parallel, one arena per worker, with byte-identical output; how many forms are independent                     |
 
-Step 21 is done: it measured what staging says about run-time memory (§8).
+Steps 21 and 21b are done: they measured what staging says about run-time
+memory and simulated collecting at returns (§8).
 Steps 22–26 are Plan 1 plus D, about 5–7 weeks. After 29 ellabella is a tool
 someone else could use for real work, about 4–6 months from now. Step 30 is
 optional (Plan 3 weakens once ellabella is native). Plan 5's steps S1–S5 follow
-29.
+29. Steps 32 and 33 test what immutability buys beyond freeing memory
+([arenas-and-immutability.md](arenas-and-immutability.md) §2); they can go
+anywhere after 25.
 
 **From now on, freeze the Python back end.** `PyGen` keeps working, so the
 `--compile` columns of the golden tests stay meaningful, but it gets no new
@@ -726,9 +733,25 @@ features. New features go into the semantics, `prelude.eb` and the C back end.
 8. **Bytes and strings.** A byte is an integer (`#\a` is 97), and strings
    are immutable UTF-8 bytes, in both tiers.
 9. **Maps.** Stage 0 uses persistent hash maps, not mutable tables.
+10. **Stage 0 is purely a function of content.** No program at stage −1 or 0
+    can observe an address. `eq?` works only on atoms (symbols, integers,
+    bytes, booleans, `()`); everything else compares with `equal?`, sped up by
+    a cached content hash. Maps iterate in hash order, so the order is the
+    same on every run. Generated names are numbered records, never interned
+    symbols. This is what makes copying invisible, and what images, caching
+    and parallel generation rely on (§8).
+11. **The only stage-0 write is a transient in the current arena.** A builder
+    (vector, map, bytes) is mutable until `freeze`, which is O(1), and can be
+    written only while it is in the current arena: the same `p >= mark` test
+    the arena already makes. There are no lazy values or memoising thunks at
+    stage 0.
+12. **A continuation stays inside the arena it was captured in.** `reset`
+    happens inside the `with-arena`, so copying out never copies a stack.
 
-Still open: the iteration order of maps, and how floats and generated names
-print (Plan 1).
+Decisions 10–12 come from
+[arenas-and-immutability.md](arenas-and-immutability.md) §3.
+
+Still open: how floats and generated names print (Plan 1).
 
 ## 8. Memory model (decided 9 December 2026)
 
@@ -759,7 +782,7 @@ imperative object level [Kov24], applied to memory.
   allocates, only the code it returns survives `run` (266 code values made, 1
   kept). Staging boundaries are natural arena boundaries.
 
-### The runtime (about 400 lines of C)
+### The runtime (about 450 lines of C)
 
 - **One reserved address range,** bump-allocated. Address order is age, so
   "is this object in the arena being freed?" is one comparison, `p >= mark`.
@@ -778,9 +801,20 @@ imperative object level [Kov24], applied to memory.
   which is what DMD does on purpose (a bump allocator nearly doubled its
   speed), though its users report running out of memory [Bri]. So the
   compiler puts a boundary around each form.
-- **Later, optionally:** collection at returns and tail calls, with the
-  result or the arguments as the only roots. Immutability makes it sound
-  without a barrier, so it is purely a performance setting.
+- **Collection at returns and tail calls,** with the result or the
+  arguments as the only roots. When a call returns, its region keeps only
+  what the result reaches. Immutability makes this sound without a barrier.
+  Two rules make it cheap:
+  - **A threshold:** a region of a few hundred objects isn't collected.
+  - **Doubling:** a region is collected only if it is at least twice what its
+    callees already copied into it, so total copying stays proportional to
+    allocation.
+
+  Experiment 21b simulates it. Peaks drop 7–12× where results are small, for
+  0–4% copying (19's `sort`: 17,233 objects → 2,273). Without the doubling
+  rule, a recursive list builder copies 45× what it allocates. Returns alone
+  leave garbage in loops that haven't returned yet (18: 18,742 objects against
+  an ideal of 79), so tail calls are needed too. About 60 more lines of C.
 - **Long-running state:** a loop that carries a large persistent map copies
   only the changed part each iteration, but replaced versions pile up in the
   loop's arena. A `loop-carry` form compacts every k iterations: ella's "two
@@ -812,9 +846,51 @@ runtime library. What a kernel allocates is in its memory report (§1.H).
 Go's strings work the same way: immutable bytes, indexing yields bytes. The
 byte-as-integer rule removes `offshore`'s guess between `char` and `str`.
 
+**Equality and identity** (§7.10). `eq?` is defined only on atoms, so no
+result depends on whether a copy preserved sharing. The copier may duplicate
+small objects, and saved images need no identity table. GHC found that
+preserving sharing made its compact-region copy about 10× slower [Yang15].
+Nearly every `eq?` in the experiments already compares symbols or bytes.
+
+### The stage-0 write rule
+
+In an immutable heap, objects point only from newer to older. One write
+breaks that: storing a newer object into an older one. Three rules (§7.11,
+§7.12) remove every way to make that write:
+
+- **Transients** are the one mutable stage-0 value, as in Clojure [CljT]. A
+  write is allowed only while the transient is in the current arena, which is
+  one comparison. Pony's `iso` and `recover` make the same guarantee with
+  types [Pony]; here it is a run-time check until a program needs more.
+- **No lazy values.** Updating a thunk writes a newer value into an older
+  object. Streams (17) are explicit closures already.
+- **Continuations** stay inside the arena they were captured in.
+
+### What the copy is also for
+
+Copying out of an arena produces one self-contained block, whose outgoing
+pointers all lead to older memory. The same block serves:
+
+- **Images.** With offsets relative to the block, it can be written to a file
+  and mapped back in, as GHC's compact regions are [Yang15]. The self-hosted
+  compiler starts from an image of its loaded state. Symbols are written as a
+  table; resources are refused. Experiment 32.
+- **A generation cache.** Generation is a pure function of the content hashes
+  of the generator and its arguments, as compiled definitions are in Unison
+  [Unison]. Cache entries are images. The useful granularity is a form or a
+  module: hashing individual nodes of generated code buys nothing, since
+  hygiene makes 95–100% of them distinct. Experiment 32.
+- **Parallel generation.** Fork-join without mutation is disentangled by
+  construction, the property MPL needs to give each task its own heap
+  [WYFA20]. Each worker allocates in its own reserved range, and a join
+  copies the child's result into the parent. Experiment 33.
+- **Rollback.** Freeing an arena without copying anything is an undo, which
+  helps generators that search, such as autotuning a tile size.
+
 ### Virtual memory
 
-Two reservations in total: the arena range and the scratch range. Targets
+Two reservations in total, the arena range and the scratch range, plus one
+arena range per worker for parallel generation. Targets
 without virtual memory (wasm, eBPF, embedded) use fixed buffers; the semantics
 never depends on it. One range per object is out: Linux's default
 `vm.max_map_count` is still 65,530, though Fedora 39+ and Arch raise it
@@ -823,8 +899,9 @@ never depends on it. One range per object is out: Linux's default
 ### Considered and dropped
 
 - **Boehm**, then a custom collector: one runtime from the start instead.
-- **Collecting at every return** with thresholds, a tenure watermark, a
-  remembered set and full collections: immutability removes the need.
+- **A general collector** with a tenure watermark, a remembered set and full
+  collections: immutability removes the need. Collecting at returns stays,
+  with only a threshold and the doubling rule (above).
 - **Reference counting** (Perceus [RXdML21]): `letrec` closures form cycles.
 - **Pools with generational references** (Vale): they detect a use after free
   but don't decide when to free; dropped until a program needs them.
@@ -838,6 +915,10 @@ Strings become Python `bytes`, `#\x` reads as an integer, integer operations
 check the `i64` range, and experiments 06 and 20 compare with `#\*` instead
 of `"*"`. `with-arena` is a no-op in Python apart from statistics: copying out
 is unobservable, so the prototype's behaviour is the specification.
+`(regions thunk T doubling)` and `(live-peak thunk)` simulate collecting at
+returns and measure the ideal (21b). Still to do: `eq?` refuses non-atoms,
+`ast_key` uses content hashes in place of `id()`, and transients replace any
+other stage-0 mutation.
 
 ---
 
@@ -850,6 +931,7 @@ New in this document (the design report's list covers the rest: [Fla02],
 - **[BR88]** Alan Bawden and Jonathan Rees. Syntactic closures. LFP 1988.
 - **[Bor23]** Fernando Borretti. Introducing Austral; How capabilities work in Austral. <https://borretti.me/article/introducing-austral>, <https://austral.github.io/tutorial/capability-based-security>
 - **[Bri]** Walter Bright. Increasing Compiler Speed by Over 75%. <https://digitalmars.com/articles/b87.html>; users on memory: <https://digitalmars.com/d/archives/digitalmars/D/DMD_memory_management_265888.html>
+- **[CljT]** Clojure. Transient data structures. <https://clojure.org/reference/transients>
 - **[ErlGC]** Erlang garbage collector documentation. <https://www.erlang.org/doc/apps/erts/garbagecollection>
 - **[FAA+23]** Matthew Flatt et al. Rhombus: A New Spin on Macros without All the Parentheses. OOPSLA 2023. doi:10.1145/3622818
 - **[FilC]** Fil-C. <https://fil-c.org/>; LWN coverage, Oct 2025: <https://lwn.net/Articles/1042938/>
@@ -865,6 +947,7 @@ New in this document (the design report's list covers the rest: [Fla02],
 - **[Mil06]** Mark S. Miller. Robust Composition. PhD thesis, Johns Hopkins, 2006; see also <https://en.wikipedia.org/wiki/Object-capability_model>
 - **[NLSW16]** Shayan Najd, Sam Lindley, Josef Svenningsson and Philip Wadler. Everything old is new again: quoted domain-specific languages. PEPM 2016.
 - **[OEW+16]** Leo Osvald, Grégory Essertel, Xilun Wu, Lilliam I. González Alayón and Tiark Rompf. Gentrification Gone too Far? Affordable 2nd-Class Values for Fun and (Co-)Effect. OOPSLA 2016. <https://www.cs.purdue.edu/homes/rompf/papers/osvald-oopsla16.pdf>
+- **[Pony]** Pony tutorial: reference capabilities, recovering capabilities. <https://tutorial.ponylang.io/reference-capabilities/>
 - **[PLW20]** Matthew Pickering, Andres Löh and Nicolas Wu. Staged Sums of Products. Haskell Symposium 2020. doi:10.1145/3406088.3409021
 - **[RAM+13]** Tiark Rompf, Nada Amin, Adriaan Moors, Philipp Haller and Martin Odersky. Scala-Virtualized: linguistic reuse for deep embeddings. HOSC 2013.
 - **[Ree96]** Jonathan Rees. A Security Kernel Based on the Lambda-Calculus. MIT AI Memo 1564, 1996.
@@ -875,6 +958,9 @@ New in this document (the design report's list covers the rest: [Fla02],
 - **[SPy]** Antonio Cuni. SPy (Static Python), redshifting. <https://antocuni.eu/2026/03/25/inside-spy-part-2-language-semantics>
 - **[Stageleft]** Shadaj Laddad et al. Stageleft: Multi-stage Programming in Standard Rust. GPCE 2026. doi:10.1145/3814885.3816414
 - **[UdM20]** Sebastian Ullrich and Leonardo de Moura. Beyond Notations: Hygienic Macro Expansion for Theorem Proving Languages. IJCAR 2020.
+- **[Unison]** Unison: the big idea. <https://www.unison-lang.org/docs/the-big-idea/>
+- **[WYFA20]** Sam Westrick, Rohan Yadav, Matthew Fluet and Umut A. Acar. Disentanglement in Nested-Parallel Programs. POPL 2020. doi:10.1145/3371115
 - **[XP98]** Hongwei Xi and Frank Pfenning. Eliminating Array Bound Checking Through Dependent Types. PLDI 1998.
 - **[Yal17]** Jeremy Yallop. Staged Generic Programming. ICFP 2017.
+- **[Yang15]** Edward Z. Yang, Giovanni Campagna, Ömer S. Ağacan, Ahmed El-Hassany, Abhishek Kulkarni and Ryan R. Newton. Efficient Communication and Collection with Compact Normal Forms. ICFP 2015.
 - **[Zig]** Zig language reference, comptime: <https://ziglang.org/documentation/master>

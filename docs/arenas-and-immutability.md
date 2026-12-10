@@ -295,7 +295,8 @@ Everything in §2 follows from them.
 
 ## 5. Proposed changes to the roadmap
 
-These are not applied yet.
+Applied to the roadmap on 9 December 2026: §7 decisions 10–12, §8 and the
+experiment table in §6.
 
 1. **§8, "Later, optionally" becomes part of the plan:** collection at returns
    and tail calls, using a threshold and the doubling rule. Add the table from
