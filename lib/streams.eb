@@ -10,7 +10,7 @@
 ;; program runs, or with (import~ ...) to build them while the file loads.
 
 (export stream s-init s-step s-range s-of-list s-of-vector s-map s-filter s-take s-take-while
-        s-flat-map s-zip-with s-fold s-sum s-count s-from)
+        s-flat-map s-zip-with s-fold s-sum s-count s-from s-indices s-windows)
 
 ;; ---- states: static data with code at the leaves
 (def (shape st)
@@ -33,6 +33,19 @@
 
 (def (s-range a b)              ; i < b, so i + 1 can't overflow: unchecked (36)
   (stream a (fn (i skip yield done) `(if (>= ~i ~b) ~(done) ~(yield i `(unchecked-add ~i 1))))))
+;; Indices as proofs (40): each element is a proof, not code, for slices.eb's
+;; at and at+; (proof-index p) is the index's code. The loop tests the
+;; index against the least of the vectors' lengths, so each is in bounds
+;; for all of them: vs must be variables for C to trust that.
+(def (least-length vs)          ; code for the least of the vectors' lengths
+  (if (null? (cdr vs)) `(vector-length ~(car vs))
+      `(let n ~(least-length (cdr vs))
+         (if (< (vector-length ~(car vs)) n) (vector-length ~(car vs)) n))))
+(def (s-windows n vs)           ; i where i + k is in bounds for 0 <= k < n
+  (let bound (if (= n 1) (least-length vs) `(- ~(least-length vs) ~(lift (- n 1))))
+    (stream `0 (fn (i skip yield done)
+      `(if (>= ~i ~bound) ~(done) ~(yield (index-proof i vs n) `(unchecked-add ~i 1)))))))
+(def (s-indices vs) (s-windows 1 vs))   ; every index of all of vs
 (def (s-of-list l)
   (stream l (fn (l skip yield done) `(if (null? ~l) ~(done) ~(yield (genlet `(car ~l)) `(cdr ~l))))))
 (def (s-of-vector v)            ; v: code for a vector, which is a slice in C (27)

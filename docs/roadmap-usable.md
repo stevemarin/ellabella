@@ -382,7 +382,43 @@ proved dot product runs as fast as hand-written C, the checked one about 10%
 slower; in a plain sum, `cc` removes the check by itself. Fil-C shows what
 retrofitting safety onto full C costs (its pointers take twice the memory, and
 every pointer load gains an indirection) [FilC]; ellabella avoids that by owning
-the target subset.
+the target subset. Experiment 40 adds proofs from ranges over several vectors
+(`s-indices`), from sliding windows (`s-windows`) and from one up-front length
+check for constant indexes (`with-length`).
+
+**Proofs users make (proposed, step 42).** So far only the standard library
+makes proofs; user code can hold and pass them on. Four ways to let users
+provide their own, by what they must be trusted for:
+
+1. **Checked construction.** `(guard-index `i `a (fn (p) ...))` emits one test,
+   `(if (< i (vector-length a)) body (error ...))`, and hands the body a proof:
+   `with-length` generalised. Sound by construction, since the library emits the
+   test where it makes the proof; what the user gains is choosing where the
+   check goes (out of a loop, or one test for many reads). No new trust.
+2. **Lemmas.** Library functions that derive proofs from proofs:
+   `(proof-narrow p k)` (a window of width n starting at i is one of width n−k
+   starting at i+k), a proof for `a` as one for `b` given a proof that
+   `len b ≥ len a`, a proof for a user loop shaped like a range. Users compose
+   them, and the library vouches for each step, so only the lemmas are trusted.
+   This needs `Proof` to carry a general fact, `lo ≤ i + k < min(len a, …)` for k
+   in a range, not today's fixed (index, vectors, width).
+3. **A checker at generation time.** The user states a claim,
+   `(claim `(< (* 2 j) (vector-length a)))`, and a small decision procedure at
+   stage 0 checks it against the facts the proofs in scope carry (linear
+   arithmetic over index variables): DML-style reasoning [XP98], but over the
+   generator's facts, not program text. The most expressive and the most work;
+   it pulls toward the solver this design has avoided.
+4. **Trust as a capability.** `main` hands out a `trust` capability whose holder
+   may call `index-proof` directly. Forging becomes visible authority that
+   `code-authority` reports (§D), like Rust's `unsafe` but granted, not
+   ambient. A debug mode (`--check-proofs`, or under `--erase-check`) compiles
+   unchecked reads with their checks anyway, so a false proof fails in tests,
+   as a `debug_assert` would.
+
+All four keep one rule: a proof is about variables, and the C back end refuses
+an unchecked read through an assigned one. Recommended: 1 and 2 first (no new
+trust), then 4 as the escape hatch with its debug-mode check; 3 only when real
+kernels show claims the lemmas can't express.
 
 ### H. Generated code carries its memory facts
 
@@ -718,7 +754,9 @@ A later, optional bet: **surface syntax.** S-expressions limit adoption. Because
 every extension is a splice over syntax closures (B), a Rhombus-style
 indentation reader [FAA+23] could replace the reader later, keeping every splice
 written with `syntax-parts` rather than `syntax->datum` (§1, "What users
-write"). Do it last, if at all.
+write"). Do it last, if at all. [surface-syntax.md](surface-syntax.md) sketches
+one, and a way to write most staged code without brackets that can be tried
+first, in S-expressions.
 
 ---
 
@@ -765,12 +803,13 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 37  | variants and `match` in C (done)              | tagged unions from descriptors, `match` as a chain of tag tests: an evaluator over a 2,000-node tree agrees with `run`, traps where it raises; a kernel's own structs             |
 | 38  | one C unit (done)                             | `c-emit` of four kernels holds each module function once per set of types (17 functions → 11); `last` at two types is two C functions; a C program built from it agrees           |
 | 39  | C in, C out (done)                             | `c-import` reads enums and prototypes; a C function is a value a kernel calls only if given it: `<ctype.h>` kernels agree with `run`; an `int` argument traps out of range   |
-| 40  | proofs from ranges and constants (proposed)   | an index from `s-range` or a constant needs no check: 17's pipelines over ranges compile with 0 checks                                                                            |
+| 40  | proofs from ranges and constants (done)       | `s-indices`/`s-windows` for ranges, `with-length` for constants: 28's indexed dot product 2 checks → 0 (= hand C), a 5-tap convolution 10 per window → 1 in all          |
 | 41  | `eb build` and the library (proposed)         | Plan 2's example, end to end: `.c`/`.h` with no runtime library, linked into a C program; strings, formatting and regex in eb                                                     |
+| 42  | proofs users make (proposed)                  | `guard-index` and lemmas over general facts (§F): user loops shaped like ranges compile with no checks; `trust` as a capability, checked in a debug mode                         |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–29 and 31–39 are done too. What they left for later:
+(§8). Steps 22–29 and 31–40 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an integer,
@@ -790,9 +829,12 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   `match`; `emit` to `.c`/`.h` files. A kernel's C carries static copies of the
   functions it reaches, so nothing is shared between kernels yet. `derive-show`
   prints strings with Python's quotes.
-- **Proofs, as 28 left them.** Only `fold-index` and `s-of-vector` make proofs;
-  an index from `s-range` is still checked, and constant indexes (`code-const?`)
-  aren't discharged, since a slice's length is only known when the kernel runs.
+- **Proofs, as 28 and 40 left them.** `fold-index`, `s-of-vector`,
+  `s-indices`, `s-windows` and `with-length` make proofs; a plain `s-range` is
+  still checked, since its bound is just code, and so is a constant index
+  outside a `with-length`. (The roadmap's row for 40 named 17's pipelines,
+  but they range over integers and read no vectors: 40 measures 28's.) User
+  code still can't make a proof; §F's "Proofs users make" proposes how (42).
   "Standard library" means `prelude.eb` and `lib/`, by path. At stage 0
   `unchecked-ref` is still checked.
 - **C tools, as 29 and 39 left them.** `c-import` reads structs, enums and
@@ -906,12 +948,13 @@ it. The Python prelude is forms too, so nothing runs outside one;
 `image-load` of an image from another run keeps that run's namespaces, so it
 should map them to fresh ones.
 
-**Steps 36–41: finishing eb/C** (36–39 done). What Plan 2 still lacks, in an
+**Steps 36–41: finishing eb/C** (36–40 done). What Plan 2 still lacks, in an
 order where each step uses the last: kernels that write and trap (36), sum types
 (37), then one C unit per build instead of a static copy of every function in
 every kernel (38), C functions and types coming in (39), the checks proofs don't
-yet remove (40), and the tool and library a user needs (41). Sized integer types
-(`i8`…`u64`, decision 7) are left for after 41.
+yet remove (40), and the tool and library a user needs (41). Then proofs users
+make themselves (42, §F). Sized integer types (`i8`…`u64`, decision 7) are left
+for after 42.
 
 Steps 22–26 are Plan 1 plus D, about 5–7 weeks. After 29 ellabella is a tool
 someone else could use for real work, about 4–6 months from now. Step 30 (eb/py,

@@ -1,0 +1,141 @@
+; 40 — proofs from ranges and constants.
+;
+; 28 made proofs where the library's own loop tests an index against one
+; vector's length: fold-index and s-of-vector. An index from s-range was
+; still checked, since a range's bound is just code, and so was a constant
+; index, since a slice's length is only known when the kernel runs. Both
+; are common: indexing two vectors through one range, and a filter's fixed
+; weights.
+;
+;   (s-indices (list `a ...)) each index below the least of the lengths,
+;                             as a proof for every one of the vectors
+;   (s-windows n (list `a ...))each i where i + k is in bounds for every k
+;                             below n: a sliding window of width n
+;   (with-length `w n f)      code that checks once that w has n elements,
+;                             and hands f a proof for the constant indexes
+;                             0 .. n-1
+;   (at+ a p k)               element i + k: unchecked when proof p covers
+;                             it, checked otherwise
+;
+; The library still makes every proof, where its own code tests the bound:
+; s-indices and s-windows in their loop test, with-length in its one check.
+; A proof covers a fixed set of vectors and offsets, so a read outside it is
+; checked as before.
+;
+; The claim to measure: 28's hand-indexed dot product and a convolution
+; compile with no checks in their loops, agree with run, and run as fast as
+; C written by hand.
+
+(import "../lib/streams.eb")
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+
+(def (report label x) (print label (cdr (try x))))
+(def (checks k)
+  (list (kernel-name k) "checked:" (cdr (assoc 'bounds-checks (kernel-report k)))
+        "unchecked:" (cdr (assoc 'unchecked (kernel-report k)))))
+
+;; ---------------------------------------- two vectors, one range
+(def dot-range-code          ; 28's, indexing by hand through a range: checked
+  `(fn (a b) ~(s-sum (s-map (fn (i) `(* (vector-ref a ~i) (vector-ref b ~i)))
+                            (s-range `0 `(if (< (vector-length a) (vector-length b))
+                                             (vector-length a) (vector-length b)))))))
+(def dot-indices-code        ; the same through s-indices: proved for a and b
+  `(fn (a b) ~(s-sum (s-map (fn (i) `(* ~(at `a i) ~(at `b i))) (s-indices (list `a `b))))))
+(print "=== an index for two vectors")
+(print dot-indices-code)
+(c-export dot-range ((slice i64) (slice i64)) i64 dot-range-code)
+(c-export dot-indices ((slice i64) (slice i64)) i64 dot-indices-code)
+
+;; ---------------------------------------- windows and constants
+;; (conv w): the sum over each window of x of w[k] * x[i + k], w of width
+;; n. Checked: two reads per tap. Proved: the windows cover x, and one
+;; check of w's length covers its weights.
+(def (taps n f) (if (= n 0) `0 `(+ ~(f (- n 1)) ~(taps (- n 1) f))))
+(def (conv-checked n)
+  `(fn (w x) ~(s-sum (s-map (fn (i) (taps n (fn (k) `(* (vector-ref w ~(lift k))
+                                                         (vector-ref x (+ ~i ~(lift k)))))))
+                            (s-range `0 `(- (vector-length x) ~(lift (- n 1))))))))
+(def (conv-proved n)
+  `(fn (w x) ~(with-length `w n (fn (wp)
+                (s-sum (s-map (fn (i) (taps n (fn (k) `(* ~(at+ `w wp k) ~(at+ `x i k)))))
+                              (s-windows n (list `x))))))))
+(print "")
+(print "=== a window and its weights")
+(print (conv-proved 3))
+(c-export conv5-checked ((slice i64) (slice i64)) i64 (conv-checked 5))
+(c-export conv5-proved ((slice i64) (slice i64)) i64 (conv-proved 5))
+(print (kernel-source conv5-proved))
+
+(print "")
+(print "=== bounds checks per kernel")
+(map (fn (k) (print (checks k))) (list dot-range dot-indices conv5-checked conv5-proved))
+
+;; ---------------------------------------- the same answers
+(def v (list->vector (range 0 20)))
+(def u (list->vector (map (fn (x) (mod (* x 7) 11)) (range 0 15))))
+(def w5 (vector 1 -2 3 -2 1))
+(def (both k code args)
+  (let c (outcome (fn () (apply (c-load k) args)))
+    (let r (outcome (fn () (apply (run code) args)))
+      (list c (if (equal? c r) "agrees" (list "DIFFERS: run says" r))))))
+(def (outcome thunk) (let r (try thunk) (if (car r) (cdr r) 'error)))
+(print "")
+(print "=== the same answers")
+(print "dot, range:  " (both dot-range dot-range-code (list v u)))
+(print "dot, indices:" (both dot-indices dot-indices-code (list v u)) (both dot-indices dot-indices-code (list (vector) u)))
+(print "conv:        " (both conv5-checked (conv-checked 5) (list w5 v)) (both conv5-proved (conv-proved 5) (list w5 v)))
+(print "x too short: " (both conv5-proved (conv-proved 5) (list w5 (vector 1 2 3))))
+(print "w too short: " (both conv5-checked (conv-checked 5) (list (vector 1 2) v))
+       (both conv5-proved (conv-proved 5) (list (vector 1 2) v)))
+(report "the trap:    " (fn () ((c-load conv5-proved) (vector 1 2) v)))
+
+;; ---------------------------------------- what a proof doesn't cover
+(print "")
+(print "=== outside a proof: checked")
+(print `(fn (x) ~(s-sum (s-map (fn (i) (at+ `x i 1)) (s-indices (list `x))))))      ; i + 1: past the end
+(print `(fn (x) ~(s-sum (s-map (fn (i) (at+ `x i 2)) (s-windows 2 (list `x))))))    ; width 2 covers 0, 1
+(print `(fn (x y) ~(s-sum (s-map (fn (i) (at `y i)) (s-indices (list `x))))))       ; another vector
+(report "forging:     " (fn () (check "(def (f) (index-proof `0 `w 9))")))
+
+;; ---------------------------------------- time them
+(def hand "
+long dot_hand(msp_slice_long a, msp_slice_long b) {
+  long s = 0, n = a.n < b.n ? a.n : b.n;
+  for (long i = 0; i < n; i++) s += a.p[i] * b.p[i];
+  return s;
+}
+long conv5_hand(msp_slice_long w, msp_slice_long x) {
+  long s = 0;
+  for (long i = 0; i + 4 < x.n; i++)
+    for (long k = 0; k < 5; k++) s += w.p[k] * x.p[i + k];
+  return s;
+}
+")
+(def all-src (string-append (kernel-source dot-range) (kernel-source dot-indices)
+                            (kernel-source conv5-checked) (kernel-source conv5-proved) hand))
+(def setup "static long A[1000], B[1000], W[5] = {1, -2, 3, -2, 1};
+__attribute__((constructor)) static void init(void) {
+  for (int i = 0; i < 1000; i++) { A[i] = i % 7; B[i] = i % 5; }
+}
+static volatile long n = 1000, five = 5;")
+(def (time-c label call)
+  (let r (c-time all-src setup call)
+    (print label "=>" (car r) "  time:" (cdr r))))
+(def a "(msp_slice_long){A, n}")
+(def b "(msp_slice_long){B, n}")
+(def w "(msp_slice_long){W, five}")
+(print "")
+(print "=== dot product of 1000")
+(time-c "range, checked   " (string-append "dot_range(" a ", " b ")"))
+(time-c "indices, proved  " (string-append "dot_indices(" a ", " b ")"))
+(time-c "hand-written C   " (string-append "dot_hand(" a ", " b ")"))
+(print "=== convolution of 1000 by 5")
+(time-c "checked          " (string-append "conv5_checked(" w ", " a ")"))
+(time-c "proved           " (string-append "conv5_proved(" w ", " a ")"))
+(time-c "hand-written C   " (string-append "conv5_hand(" w ", " a ")"))
+;; With the checks gone, the dot product through s-indices runs as fast as
+;; hand-written C, and the range version, checked twice per element, about
+;; 50% slower. The convolution's proved kernel beats the hand-written loop:
+;; the generator unrolled the taps, and cc -O2 leaves the hand loop over k
+;; rolled. One check of w's length replaces ten checks per window.

@@ -70,28 +70,28 @@ long dot(msp_slice_long a_1, msp_slice_long b_2) {
     goto f_3;
     #line 125 "36-kernels-that-write.msp"
     f_3: {
-      #line 43 "../lib/streams.eb"
+      #line 56 "../lib/streams.eb"
       if ((x_5 >= a_1.n)) {
-        #line 43 "../lib/streams.eb"
+        #line 56 "../lib/streams.eb"
         return x_4;
-      #line 43 "../lib/streams.eb"
+      #line 56 "../lib/streams.eb"
       } else if ((x_6 >= b_2.n)) {
-        #line 43 "../lib/streams.eb"
+        #line 56 "../lib/streams.eb"
         return x_4;
       } else {
-        #line 43 "../lib/streams.eb"
+        #line 56 "../lib/streams.eb"
         long t_7 = a_1.p[x_5];
-        #line 43 "../lib/streams.eb"
+        #line 56 "../lib/streams.eb"
         long t_8 = b_2.p[x_6];
-        #line 43 "../lib/streams.eb"
+        #line 56 "../lib/streams.eb"
         long t_9 = msp_mul(t_7, t_8);
-        #line 43 "../lib/streams.eb"
+        #line 56 "../lib/streams.eb"
         x_4 = msp_add(x_4, t_9);
-        #line 43 "../lib/streams.eb"
+        #line 56 "../lib/streams.eb"
         x_5 = (x_5 + 1);
-        #line 43 "../lib/streams.eb"
+        #line 56 "../lib/streams.eb"
         x_6 = (x_6 + 1);
-        #line 43 "../lib/streams.eb"
+        #line 56 "../lib/streams.eb"
         goto f_3;
       }
     }

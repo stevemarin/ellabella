@@ -788,13 +788,24 @@ def install_prims(I: Interp) -> None:
         return False, None
 
     @p("index-proof")
-    def _index_proof(i: Value, a: Value) -> Proof:
+    def _index_proof(i: Value, a: Value, n: Value = 1) -> Proof:
         """(index-proof i a) -> a proof that code i is an index in bounds for
         code a. Privileged: only the standard library, whose loop guarantees
-        it, may make one (28)."""
-        if not (isinstance(i, Code) and isinstance(a, Code)):
-            raise LangError("index-proof expects code for an index and a vector")
-        return Proof(i, a)
+        it, may make one (28). (index-proof i (list a ...) n): i + k is in
+        bounds for each vector, for 0 <= k < n (40)."""
+        vs = to_list(a) if isinstance(a, Pair) else [a]
+        if not (isinstance(i, Code) and vs and all(isinstance(v, Code) for v in vs)):
+            raise LangError("index-proof expects code for an index and vectors")
+        if not (isinstance(n, int) and n >= 1):
+            raise LangError("index-proof: n must be a positive integer")
+        return Proof(i, vs[0] if len(vs) == 1 else tuple(vs), n)
+
+    @p("proof-width")
+    def _proof_width(p: Value) -> int:
+        """(proof-width p) -> n: p covers i + k for 0 <= k < n (40)"""
+        if not isinstance(p, Proof):
+            raise LangError("proof-width expects a proof, got " + show(p))
+        return p.n
 
     @p("proof?")
     def _proofp(x: Value) -> bool:
@@ -815,7 +826,7 @@ def install_prims(I: Interp) -> None:
             isinstance(p, Proof)
             and isinstance(a, Code)
             and isinstance(a.ast, GSym)
-            and p.a.ast is a.ast
+            and any(v.ast is a.ast for v in p.vectors())
         )
 
     @p("unchecked-add")
@@ -2004,8 +2015,13 @@ def install_prims(I: Interp) -> None:
     builders("code-const?", lambda v: False, lambda v: False)
     builders("code?", lambda v: False, lambda v: False)
     # 28's proofs, erased: about the index and the vector themselves
-    builders("index-proof", lambda i, a: Proof(i, a))
-    builders("proof-for?", lambda p, a: isinstance(p, Proof) and p.a is a)
+    builders(
+        "index-proof",
+        lambda i, a, n=1: Proof(i, tuple(to_list(a)) if isinstance(a, Pair) else a, n),
+    )
+    builders(
+        "proof-for?", lambda p, a: isinstance(p, Proof) and any(v is a for v in p.vectors())
+    )
 
     @p("with-builder")
     def _with_builder(b: Value, thunk: Value) -> Value:

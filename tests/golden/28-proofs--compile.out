@@ -41,34 +41,34 @@ typedef struct { const long *p; long n; } msp_slice_long;
 #endif
 
 long sum(msp_slice_long xs_1) {
-  #line 21 "../lib/slices.eb"
+  #line 29 "../lib/slices.eb"
   {
-    #line 21 "../lib/slices.eb"
+    #line 29 "../lib/slices.eb"
     long i_3;
-    #line 21 "../lib/slices.eb"
+    #line 29 "../lib/slices.eb"
     long acc_4;
-    #line 26 "../lib/slices.eb"
+    #line 34 "../lib/slices.eb"
     i_3 = 0;
-    #line 26 "../lib/slices.eb"
+    #line 34 "../lib/slices.eb"
     acc_4 = 0;
-    #line 26 "../lib/slices.eb"
+    #line 34 "../lib/slices.eb"
     goto loop_2;
-    #line 26 "../lib/slices.eb"
+    #line 34 "../lib/slices.eb"
     loop_2: {
-      #line 23 "../lib/slices.eb"
+      #line 31 "../lib/slices.eb"
       if ((i_3 >= xs_1.n)) {
-        #line 23 "../lib/slices.eb"
+        #line 31 "../lib/slices.eb"
         return acc_4;
       } else {
-        #line 25 "../lib/slices.eb"
+        #line 33 "../lib/slices.eb"
         {
-          #line 25 "../lib/slices.eb"
+          #line 33 "../lib/slices.eb"
           long t1_ = msp_add(i_3, 1);
-          #line 25 "../lib/slices.eb"
+          #line 33 "../lib/slices.eb"
           acc_4 = msp_add(acc_4, xs_1.p[i_3]);
-          #line 25 "../lib/slices.eb"
+          #line 33 "../lib/slices.eb"
           i_3 = t1_;
-          #line 25 "../lib/slices.eb"
+          #line 33 "../lib/slices.eb"
           goto loop_2;
         }
       }

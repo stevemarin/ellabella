@@ -1193,9 +1193,21 @@ class CGen:
         if name == "string-length":
             return stmts, f"{args[0]}.n"
         if name == "unchecked-ref":
-            for x in e[
-                1:3
-            ]:  # the proof was about these variables: they must keep their values
+            # The proof was about these variables: they must keep their
+            # values. The index may also be a constant, or a variable plus
+            # one: a proof covers i + k (40).
+            ix = e[2]
+            if (
+                isinstance(ix, list)
+                and len(ix) == 3
+                and self.orig_prim(ix[0], "unchecked-add")
+                and isinstance(ix[2], int)
+                and not isinstance(ix[2], bool)
+            ):
+                ix = ix[1]
+            for x in (e[1], ix):
+                if isinstance(x, int) and not isinstance(x, bool) and x is ix:
+                    continue
                 if not isinstance(x, Sym) or x in self.assigned:
                     raise OffshoreError(
                         f"unchecked-ref through {clip(flat(x), 30)}, which isn't a variable "

@@ -98,12 +98,17 @@ WRITES_STATE = frozenset([S("offshore")])
 class Proof:
     """(index-proof i a): the claim that code i, an index, is in bounds for
     code a, a vector (a slice in C). Made only by the standard library, by
-    the loop that guarantees it (28); at reads it to drop the check."""
+    the loop that guarantees it (28); at reads it to drop the check.
+    (index-proof i (list a b ...) n) claims i + k is in bounds for each of
+    the vectors, for every k from 0 below n (40)."""
 
-    __slots__ = ("a", "i")
+    __slots__ = ("a", "i", "n")
 
-    def __init__(self, i: Code, a: Code) -> None:
-        self.i, self.a = i, a
+    def __init__(self, i: Code, a: Code | tuple[Code, ...], n: int = 1) -> None:
+        self.i, self.a, self.n = i, a, n
+
+    def vectors(self) -> tuple[Code, ...]:
+        return self.a if isinstance(self.a, tuple) else (self.a,)
 
 
 class GlobalRef:

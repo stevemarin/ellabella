@@ -3,8 +3,8 @@
 # How far does "just multi-stage programming" go?
 
 `src/ellabella2` is a ~7000-line interpreter, a Python package (`msp.py` until
-experiment 34), for a small untyped Lisp-like language. Its
-**only** metaprogramming feature is MetaML-style staging:
+experiment 34), for a small untyped Lisp-like language. Its **only**
+metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
 | ---------- | -------------------------------------------------------------------- |
@@ -24,8 +24,8 @@ _built_, as if the whole file were inside a bracket. That is stage −1, and it 
 where syntax is extended, with no separate macro system:
 
 - `(def~ (name . params) body)` defines a **splice**. A later form
-  `(name arg ...)` is a splice call: `name` runs while the form is built, and the
-  code it returns takes the call's place. Splice names can't be rebound as
+  `(name arg ...)` is a splice call: `name` runs while the form is built, and
+  the code it returns takes the call's place. Splice names can't be rebound as
   variables.
 - A splice receives each argument as a **syntax closure**, the source with the
   scope it was written in. `(syntax->datum s)` reads it as data,
@@ -43,13 +43,13 @@ sugar in `msp.py`:
 
 It also declares data (24):
 
-- `(record point (x num) (y num))` defines `make-point`, `point?`, `point-x`
-  and `point-y`, and binds `point` at stage −1 to a _descriptor_, plain data.
+- `(record point (x num) (y num))` defines `make-point`, `point?`, `point-x` and
+  `point-y`, and binds `point` at stage −1 to a _descriptor_, plain data.
 - `(variant expr (lit (n num)) (add (a expr) (b expr)) ...)` declares one record
   type per case.
-- `(match e ((lit n) ...) ((add a b) ...) (else ...))` dispatches on the type and
-  binds fields. A `match` over a variant without `else` must cover every case;
-  that is checked while the file is built.
+- `(match e ((lit n) ...) ((add a b) ...) (else ...))` dispatches on the type
+  and binds fields. A `match` over a variant without `else` must cover every
+  case; that is checked while the file is built.
 - `~(derive-eq point)`, `~(derive-show point)` and `~(derive-validate point)`
   read the descriptor and define `point-eq?`, `point-show` and `point-valid?`.
 
@@ -62,13 +62,13 @@ exports; `(name new)` renames an import. Splices are imported too, and two
 splices with one name must be renamed apart. The stream library of 17 is
 [`lib/streams.eb`](lib/streams.eb).
 
-**What code can do is what it names** (26). A name is resolved to its
-binding when code is built, so an unbound name in a bracket is an error then,
-naming the bracket, and nothing looks a binding up by name. Effects (`print`,
-`read-file`, the C tools, the clocks and counters) are the root capability:
-only the program's stage-0 code names them, a library gets them as arguments,
-and stage −1 has none except `read-file` within its package, so builds are
-deterministic. `(code-authority c)` lists what a code value can reach.
+**What code can do is what it names** (26). A name is resolved to its binding
+when code is built, so an unbound name in a bracket is an error then, naming the
+bracket, and nothing looks a binding up by name. Effects (`print`, `read-file`,
+the C tools, the clocks and counters) are the root capability: only the
+program's stage-0 code names them, a library gets them as arguments, and stage
+−1 has none except `read-file` within its package, so builds are deterministic.
+`(code-authority c)` lists what a code value can reach.
 
 `apply`, `string->symbol` and `symbol->string` are primitives, and so are
 immutable vectors (`vector`, `vector-ref`, `vector-set`) and persistent maps
@@ -77,8 +77,8 @@ run). Strings are UTF-8 bytes: `string-ref` returns a byte, an integer, and
 `#\a` reads as 97. Integers are `i64` and overflow is an error. `eq?` compares
 atoms and `equal?` contents (27).
 
-Until 22b, one more extension sat on top: `shift`/`reset`, delimited control,
-on threads, made multi-shot by replay. It let 05, 08 and 16 be written in direct
+Until 22b, one more extension sat on top: `shift`/`reset`, delimited control, on
+threads, made multi-shot by replay. It let 05, 08 and 16 be written in direct
 style. 22b deleted it (roadmap decision 12), and those experiments are now in
 explicit continuation-passing style, generating the same code.
 
@@ -152,21 +152,21 @@ and experiments import it by path.
 it. So do top-level definitions and closed lambdas that contain no brackets, so
 the unstaged program and the generated one are both Python, and the comparison
 measures staging rather than "compiled vs interpreted". Generators and anything
-else the compiler doesn't handle (brackets, nested `run`) stay interpreted,
-and compiled and interpreted functions call each other freely. A `letrec` group
+else the compiler doesn't handle (brackets, nested `run`) stay interpreted, and
+compiled and interpreted functions call each other freely. A `letrec` group
 whose functions tail-call each other (and make no closures) becomes one loop,
 since Python has no tail calls. `bench` then reports wall-clock time per call
 instead of steps.
 
 **Kernels** (27). `(c-export name (type ...) type code)`, from
-[`lib/c.eb`](lib/c.eb), makes code a C function with that prototype. A vector
-is a C slice (a pointer and a length), a record a C struct laid out from its
+[`lib/c.eb`](lib/c.eb), makes code a C function with that prototype. A vector is
+a C slice (a pointer and a length), a record a C struct laid out from its
 descriptor, and `(inout t)` a parameter passed by pointer that `set!` writes
 through. Kernel code is ordinary code (`vector-ref`, `point-x`), so the same
 generated pipeline runs under `run` and in C, and `(c-load k)` passes records
 and vectors in and out. The module-level functions a kernel calls go into its C
-as static functions. Each kernel reports its memory: no heap, its loops and
-the state they carry, structs built and bounds checks.
+as static functions. Each kernel reports its memory: no heap, its loops and the
+state they carry, structs built and bounds checks.
 
 **Proofs** (28). Every slice access is checked unless the standard library
 proves it in bounds: `fold-index` in [`lib/slices.eb`](lib/slices.eb) hands its
@@ -179,69 +179,70 @@ pipelines run without checks.
 **C tools** (29). `(c-import "time.h" 'tm)` reads a struct from a C header
 through clang's JSON AST into a descriptor, which a kernel can take as a type
 and `(c-printer d)` turns into a printer. `(c-emit "build/x" kernels)` writes
-`x.h` and `x.c` for a C build. Every kernel's C carries `#line` directives, so
-a C error, or a debugger, lands on the line of the `.msp` or `.eb` file that
+`x.h` and `x.c` for a C build. Every kernel's C carries `#line` directives, so a
+C error, or a debugger, lands on the line of the `.msp` or `.eb` file that
 generated the statement: `(c-debug exe 'f n)` steps through `f` in gdb.
 Experiment 29 needs clang and gdb.
 
 **Builders** (31). Brackets build with the current builder.
-`(with-builder 'eval thunk)` erases them: `` `e `` is `e`, `~e` is `e`, `run`
-is the identity, and the code primitives (`gen-fn`, `genlet`, `lift`, …)
-compute instead of building, so `thunk` returns the value of the unstaged
-program. `(with-builder 'datum thunk)` returns a bracket's body as an
-s-expression, the escapes' values in place. Code values stay opaque; what
-becomes readable is a generator run under a builder you chose. With
-`--erase-check`, every `run` compares the staged result with its erasure, on
-every call made through it; `python3 tests/erasure.py` does that for every
-experiment. Under `datum`, 18's bracketed predicates come back as data, and
-its optimiser turns the join into an index join.
+`(with-builder 'eval thunk)` erases them: `` `e `` is `e`, `~e` is `e`, `run` is
+the identity, and the code primitives (`gen-fn`, `genlet`, `lift`, …) compute
+instead of building, so `thunk` returns the value of the unstaged program.
+`(with-builder 'datum thunk)` returns a bracket's body as an s-expression, the
+escapes' values in place. Code values stay opaque; what becomes readable is a
+generator run under a builder you chose. With `--erase-check`, every `run`
+compares the staged result with its erasure, on every call made through it;
+`python3 tests/erasure.py` does that for every experiment. Under `datum`, 18's
+bracketed predicates come back as data, and its optimiser turns the join into an
+index join.
 
 **Images and the generation cache** (32). `(image-save v "f.img")` writes a
 stage-0 value as an image: the objects it reaches, with the references that
 leave it (symbols, module-level names, primitives) written as names;
 `image-load` reads it back. `pickle` stands in for a block mapped from a file.
 Resources, such as a compiled C function, are refused. With `--cache=DIR`, a
-`def` whose value is computed is taken from the cache when its key matches.
-The key hashes the definition, every definition it reaches and the
-implementation itself; since 35, no counter. A `def` that reaches an effect runs
-every time. `python3 tests/cache.py` runs every experiment twice with an empty
-cache. The second run takes every `def` from the cache, and both runs print
-the golden output.
+`def` whose value is computed is taken from the cache when its key matches. The
+key hashes the definition, every definition it reaches and the implementation
+itself; since 35, no counter. A `def` that reaches an effect runs every time.
+`python3 tests/cache.py` runs every experiment twice with an empty cache. The
+second run takes every `def` from the cache, and both runs print the golden
+output.
 
 **Parallel generation** (33). `(par-map f xs)` is `(map f xs)` computed by
-forked worker processes, each with its own heap, as a worker would have its
-own arena. A worker's result comes back as an image. Pointers into memory older
-than the fork stay pointers, and what item `i` makes is numbered under (the
-number `par-map` took, `i`) (35), so the join renumbers nothing. The result is
-the same as `map`'s, generated names included. A task has no effects. 19's compiler generates each function body as
-a task, since `genletrec` hands back names, not code. 256 functions are
-generated 3.8× faster with 8 workers, with byte-identical code.
+forked worker processes, each with its own heap, as a worker would have its own
+arena. A worker's result comes back as an image. Pointers into memory older than
+the fork stay pointers, and what item `i` makes is numbered under (the number
+`par-map` took, `i`) (35), so the join renumbers nothing. The result is the same
+as `map`'s, generated names included. A task has no effects. 19's compiler
+generates each function body as a task, since `genletrec` hands back names, not
+code. 256 functions are generated 3.8× faster with 8 workers, with
+byte-identical code.
 
 **A long-running stage-0 program** (34). Maps are hash array mapped tries:
-`map-set` copies only the path to its key. 19's compiler, rewritten to compile
-a form at a time in a tail-recursive loop that carries the compiled forms in a
+`map-set` copies only the path to its key. 19's compiler, rewritten to compile a
+form at a time in a tail-recursive loop that carries the compiled forms in a
 map, grows linearly: 1024 functions in 0.9 s, where `comp-prog` takes 3 s.
 `(heap-objects v)` counts what `v` reaches. Under 21c's policy the loop's peak
-stays at a small multiple of its result, but each collection copies the
-growing map again, 89% of what it allocates. With `(trace-regions thunk T
-'tenure)`, survivors of a tail-call collection are set aside. Later
-collections copy only newer objects and stop at older ones, which can't point
-back since stage 0 is immutable, so no write barrier is needed. Copying falls
-to 9%. Content-hashing what was generated costs about 4% of generating it.
+stays at a small multiple of its result, but each collection copies the growing
+map again, 89% of what it allocates. With `(trace-regions thunk T 'tenure)`,
+survivors of a tail-call collection are set aside. Later collections copy only
+newer objects and stop at older ones, which can't point back since stage 0 is
+immutable, so no write barrier is needed. Copying falls to 9%. Content-hashing
+what was generated costs about 4% of generating it.
 
-**Names by place** (35). Generated names, closures, code values, loci and
-slots used to be numbered by two counters for the whole run, so the cache's
-key had to say where they stood, and an edit missed every later `def` once it
-changed how many names were made. Now each top-level form numbers what it
-makes from its own namespace: a hash of its module, phase and source text (not
-its position), and how many identical forms precede it. A number is a tuple of
-integers, and a `par-map` item's are under (the number the call took, its
-index), so they compare in the order a sequential run makes them. Changing
-18's orders misses `orders` and `expected` only (it was 15 of its 18 defs),
-and prints what an empty cache does; `tests/cache.py` makes that edit. Images
-and fork joins renumber nothing, and an image's size no longer depends on what
-ran first (32's is 776 bytes in both modes). The cost: each number carries a
-48-bit namespace, so a fork's join copies about 14% more.
+**Names by place** (35). Generated names, closures, code values, loci and slots
+used to be numbered by two counters for the whole run, so the cache's key had to
+say where they stood, and an edit missed every later `def` once it changed how
+many names were made. Now each top-level form numbers what it makes from its own
+namespace: a hash of its module, phase and source text (not its position), and
+how many identical forms precede it. A number is a tuple of integers, and a
+`par-map` item's are under (the number the call took, its index), so they
+compare in the order a sequential run makes them. Changing 18's orders misses
+`orders` and `expected` only (it was 15 of its 18 defs), and prints what an
+empty cache does; `tests/cache.py` makes that edit. Images and fork joins
+renumber nothing, and an image's size no longer depends on what ran first (32's
+is 776 bytes in both modes). The cost: each number carries a 48-bit namespace,
+so a fork's join copies about 14% more.
 
 **Kernels that write, and trap** (36). A kernel parameter declared
 `(inout (slice t))` is the caller's array, which `vector-set!` writes in place
@@ -253,53 +254,62 @@ library; `c-load` defines it to jump back, so a loaded kernel raises an error
 naming itself. `+% -% *%` wrap modulo 2^64 in both tiers, for hashes. Prefix
 sums agree with a stage-0 reference, and 21!, division by zero and
 `LONG_MIN / -1` trap exactly where `run` raises. On 28's dot product the checks
-cost 12% (279 ns against 250 for hand-written C). The loop counters were half
-of the first measurement: the stream library now adds to them with
-`unchecked-add`, which, like `unchecked-ref`, only the standard library may
-use, since only it knows the counter stays below a length.
+cost 12% (279 ns against 250 for hand-written C). The loop counters were half of
+the first measurement: the stream library now adds to them with `unchecked-add`,
+which, like `unchecked-ref`, only the standard library may use, since only it
+knows the counter stays below a length.
 
 **Kernels that match** (37). A variant in a kernel's signature is a read-only
-pointer to a tagged union, `struct expr { long tag; union { … } u; }`, laid
-out from its descriptor by `c-type`; a field of the variant's own type points
-to another node, so a tree goes in as it is. `match` becomes a chain of tag
-tests (`else if`) reading `e->u.add.l`; a match that finds no clause traps, as
-`error` does, where stage 0 raises. A record the kernel builds and its
-signature doesn't name is the kernel's own struct (`struct input_range_seen`),
-its fields typed by inference and kept out of the header, so a helper can
-return two values. A kernel still has no heap, so it can't build a node; it
-can return one it was given, and `c-load` hands back the very record. An
-evaluator over expression trees agrees with `run` on a 2,000-node tree, and
-traps on division by zero, overflow, an index out of range and a hole exactly
-where `run` raises.
+pointer to a tagged union, `struct expr { long tag; union { … } u; }`, laid out
+from its descriptor by `c-type`; a field of the variant's own type points to
+another node, so a tree goes in as it is. `match` becomes a chain of tag tests
+(`else if`) reading `e->u.add.l`; a match that finds no clause traps, as `error`
+does, where stage 0 raises. A record the kernel builds and its signature doesn't
+name is the kernel's own struct (`struct input_range_seen`), its fields typed by
+inference and kept out of the header, so a helper can return two values. A
+kernel still has no heap, so it can't build a node; it can return one it was
+given, and `c-load` hands back the very record. An evaluator over expression
+trees agrees with `run` on a 2,000-node tree, and traps on division by zero,
+overflow, an index out of range and a hole exactly where `run` raises.
 
 **One C unit** (38). A kernel's C used to carry its own copy of every module
 function it reaches, so `c-emit` of four kernels wrote `sq` three times, and a
 module function had one type per kernel. Now each call of a module function is
-typed on its own, and calls whose types come out the same share one C
-function: `last` used on numbers and on points is
-`geometry__last__slice_i64` and `geometry__last__slice_point`. A function's
-names are numbered on their own, so its C doesn't depend on which kernel
-reached it first. A kernel record carries its code, and `c-emit` infers its
-kernels together as one unit: four kernels that were 17 functions and 6,422
-bytes of C separately are 11 functions and 4,843 bytes together, and a C
-program built from the unit prints what `c-load` returns. Lifted local
-functions that clash across kernels take their kernel's name. A record type
-is still one layout per unit: a record built at two types isn't
-monomorphised.
+typed on its own, and calls whose types come out the same share one C function:
+`last` used on numbers and on points is `geometry__last__slice_i64` and
+`geometry__last__slice_point`. A function's names are numbered on their own, so
+its C doesn't depend on which kernel reached it first. A kernel record carries
+its code, and `c-emit` infers its kernels together as one unit: four kernels
+that were 17 functions and 6,422 bytes of C separately are 11 functions and
+4,843 bytes together, and a C program built from the unit prints what `c-load`
+returns. Lifted local functions that clash across kernels take their kernel's
+name. A record type is still one layout per unit: a record built at two types
+isn't monomorphised.
 
 **C in** (39). `c-import` now reads enums, by tag or typedef name, as
 `(enum name ((NAME value) …) "h")`, and prototypes as C function values. A C
 function value called at stage 0 goes through ctypes to the libraries the
-process has loaded; in a kernel it is a call in C, and the kernel includes
-the header (by path, for one next to the program). Nothing names a C function
+process has loaded; in a kernel it is a call in C, and the kernel includes the
+header (by path, for one next to the program). Nothing names a C function
 ambiently: there is no `extern`, `c-import` is a C tool only the program's
-stage-0 code may call (26), and code calls a C function only if it was given
-the value, which `code-authority` counts as persisted. Kernels built by
-generators handed `isalpha`, `isdigit`, `isspace` and `toupper` from
-`<ctype.h>` agree with `run`; an i64 passed to a C `int` traps outside its
-range in both tiers; a kernel dispatches on an enum read from a header over
-that header's structs. Varargs functions and parameters of types kernels
-lack (`double`) are refused.
+stage-0 code may call (26), and code calls a C function only if it was given the
+value, which `code-authority` counts as persisted. Kernels built by generators
+handed `isalpha`, `isdigit`, `isspace` and `toupper` from `<ctype.h>` agree with
+`run`; an i64 passed to a C `int` traps outside its range in both tiers; a
+kernel dispatches on an enum read from a header over that header's structs.
+Varargs functions and parameters of types kernels lack (`double`) are refused.
+
+**Proofs from ranges and constants** (40). `s-indices` streams the indices below
+the least of several vectors' lengths, each a proof for all of them; `s-windows`
+streams window starts whose proofs cover `i + k` for every `k` below the width;
+`with-length` checks a vector's length once and proves every constant index
+below it; `at+` reads `a[i + k]` unchecked when a proof covers it. The library
+still makes every proof, where its own code tests the bound. 28's hand-indexed
+dot product goes from 2 checks per element to 0 and runs as fast as hand-written
+C (244 against 265 ns; the checked range version takes 382); a 5-tap convolution
+goes from 10 checks per window to 0 inside the loop and 1 before it, and beats
+the hand-written loop, since the generator unrolled the taps (888 ns against
+1.34 µs). A read a proof doesn't cover is checked as before.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
@@ -313,8 +323,8 @@ code values one call allocates. `(code-report code)` reads generated code the
 way `offshore` does and reports what it will allocate: its known functions,
 closures that never escape, allocation sites, constants and the state each loop
 carries. `(load "file")` at the top of a program includes another experiment
-silently, so 21 can reuse 02, 17, 18 and 19. 21b adds
-two: `(live-peak thunk)` is the most objects alive at once during a call, and
+silently, so 21 can reuse 02, 17, 18 and 19. 21b adds two: `(live-peak thunk)`
+is the most objects alive at once during a call, and
 `(regions thunk T doubling)` simulates collecting at returns, where each call's
 region keeps only what its result reaches. 21c adds
 `(trace-regions thunk T tail)`, which records a call and replays it collecting
@@ -324,61 +334,62 @@ file, and `(c-run "file.c" args…)` compiles a C program with `cc -O2` and
 returns what it prints. The program is the arena runtime's core, replaying the
 trace.
 
-Every experiment prints the same results in both modes, except where 15, 21, 21b,
-21c and 21d say otherwise: compiled code's closures are Python functions, which
-`allocs` can't count and `regions`, `trace-regions` and `dump-trace` can't see.
-Compiled code also carries no source positions (22) and doesn't trap on integer
-overflow (24).
+Every experiment prints the same results in both modes, except where 15, 21,
+21b, 21c and 21d say otherwise: compiled code's closures are Python functions,
+which `allocs` can't count and `regions`, `trace-regions` and `dump-trace` can't
+see. Compiled code also carries no source positions (22) and doesn't trap on
+integer overflow (24).
 
 ## Results
 
-| #   | experiment                                 | works?         | result                                                                                                                                                            |
-| --- | ------------------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps. Compiled: 0.43 → 0.11 µs                                                                                                                          |
-| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs; hand-written: 47 µs                                                                       |
-| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                                                            |
-| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                                                            |
-| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                                                                 |
-| 05b | the same, after `shift/reset` (CPS)        | yes            | was direct style with `shift`; now explicit CPS (22b), same code. The misplaced `reset` that extruded scope can no longer be written                              |
-| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps. Compiled: 32 → 11 µs                                                                                                                         |
-| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                                                                |
-| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                                                                |
-| 08b | autodiff with sharing, in CPS              | yes            | was direct style with `shift`; now CPS (22b), same code, but the user's `f` must be rewritten in CPS. 13 keeps `f` unchanged                                      |
-| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                                                                  |
-| 10  | "deriving" validators from a declaration   | yes            | since 24, from `(record person ...)` itself, with no separate schema; derived validators compose through field types                                              |
-| 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter                                                                      |
-| 12  | dynamic scope-extrusion check              | yes            | eager, as BER MetaOCaml. Without `shift` (22b), the extrusions left are a persisted closure and `run` of open code; both are caught                               |
-| 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b in direct style with no control effects: no `reset` to misplace, no dead bindings. Ackermann, n mutually recursive functions                          |
-| 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                                                        |
-| 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400                                                  |
-| 16  | if-insertion ("the trick")                 | yes            | with `k` explicit (22b), same code as with multi-shot `shift`; a DFA compiles to one function per state                                                           |
-| 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged                                   |
-| 18  | staged query compiler + optimiser          | yes            | pushdown and index joins for data or tagless-final predicates; bracket generators only get pushdown (by probing). 75× over interpreting                           |
-| 19  | staged interpreter for a subset of msp     | yes            | 16 functions: within 1% of hand-written in steps, 0–22% faster with `--compile`, 400–750× over the meta-interpreter. Scales linearly                              |
-| 20  | the generators of 01, 06, 17 emitting C    | yes            | generators unchanged. Regex 6× faster than Kernighan–Pike's C; fused streams as fast as hand-written loops; `power` no better than `cc`                           |
-| 21  | what staging says about run-time memory    | yes            | compiled code allocates only what the program needs (02: 5,963 pairs → 0; 18: 71,469 → 45, the output). Fused loops allocate nothing                              |
-| 21b | collecting at returns (simulated)          | yes            | peaks 7–12× lower for 0–4% copying (19 sort: 17,233 → 2,273); the doubling rule is needed (17: copying 4,456% → 66%); no escapes                                  |
-| 21c | collecting at tail calls too (simulated)   | yes            | 18: peak 18,742 → 527; a stream loop 7,539 → 261 with no `loop-carry`; use-after-free 0 in every run                                                              |
-| 21d | the arena runtime in C, on replayed traces | yes            | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; copying 4–19 ns per object copied; a region per call costs 0.3–0.5 ns                                |
-| 22  | golden outputs; source positions           | yes            | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it                                                 |
-| 22a | generated names by content                 | yes            | `genlet`'s memo and `genletrec`'s table deleted; the same code up to renaming everywhere; printing numbers names per code value                                   |
-| 22c | Core and its two consumers                 | yes            | [docs/core.md](docs/core.md), checked on every bracket; `offshore` compiles `set!`/`while` to C, `run` refuses them naming the bracket                            |
-| 23  | a file is a bracket; syntax closures       | yes            | `def~` splices; `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate the same code in the same steps                              |
-| 24  | records, variants, `match`, `derive-*`     | yes            | all in `prelude.eb`; `match` over a variant checked for missing cases at load; bytes as integers, `#\a`, `i64` overflow traps                                     |
-| 25  | modules with phases                        | yes            | 17's streams are `lib/streams.eb`, imported at stage 0 and stage −1 in one program: two instances; a name used at the wrong stage is unbound                      |
-| 26  | lexical authority                          | yes            | 07's bug is an error naming the helper's bracket; a library that prints can't be imported; stage −1 reads only its package; all experiments pass                  |
-| 27  | eb/C kernels: structs, slices, `inout`     | yes            | 17's pipelines over C slices agree with `run`; records round-trip as structs; a memory report per export; bounds checks cost ~10% in `dot`                        |
-| 28  | proofs as values                           | yes            | fused pipelines keep 0 checks, a hand-written loop 1 per access; the proved `dot` runs as fast as hand-written C; proofs can't be forged                          |
-| 29  | `import-c`, `#line`, `emit`                | yes            | `struct tm` read from `<time.h>`; a derived printer runs in a hand-written C program; gdb steps through the `.msp` and `.eb` lines that generated each statement  |
-| 31  | builders: `eval` and `datum`               | yes            | the others agree with their erasure (7,321 runs, 7,380 calls in one run; most are 15's timing loop, which varies); 31's swapped constant fold is caught; 18's bracketed predicates get the index join                |
-| 32  | images; a generation cache                 | yes            | data and code saved and loaded; every experiment's second run takes all its defs from the cache with the same output; 18's defs: 285 ms to generate, 2 ms to load |
-| 33  | parallel generation                        | yes            | 19's 16 bodies are independent tasks; the same code with 1–16 workers; 256 functions 351 → 92 ms with 8 workers (compiled 84 → 34)                                |
-| 34  | a long-running stage-0 program             | yes            | a form at a time, linear to 1024 functions (comp-prog: 45× for 16×); tail-call collection bounds the peak but copies 89%; tenuring: 9%, no barrier; hashing ≈ 4%  |
-| 35  | names by place                             | yes            | an edit to 18's data misses 2 of 18 defs, not 15; output as with an empty cache; images and joins renumber nothing                                                |
-| 36  | kernels that write, and trap               | yes            | an `(inout (slice t))` is written with `vector-set!`; C traps where stage 0 raises (12% on a dot product); `+% -% *%` wrap                                        |
-| 37  | kernels that match                         | yes            | variants as tagged unions, `match` as tag tests; an evaluator over expression trees agrees with `run` and traps where it raises; records a kernel builds for itself |
-| 38  | one C unit                                 | yes            | `c-emit` infers its kernels together: each module function once per set of types (17 → 11 functions for four kernels); a C program built from it agrees with `c-load` |
-| 39  | C in: enums, prototypes, capabilities      | yes            | C functions are values a generator is handed; `<ctype.h>` kernels agree with `run`; an enum from a header drives a kernel over its structs                        |
+| #   | experiment                                 | works?         | result                                                                                                                                                                                                |
+| --- | ------------------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps. Compiled: 0.43 → 0.11 µs                                                                                                                                                              |
+| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs; hand-written: 47 µs                                                                                                           |
+| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                                                                                                |
+| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                                                                                                |
+| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                                                                                                     |
+| 05b | the same, after `shift/reset` (CPS)        | yes            | was direct style with `shift`; now explicit CPS (22b), same code. The misplaced `reset` that extruded scope can no longer be written                                                                  |
+| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps. Compiled: 32 → 11 µs                                                                                                                                                             |
+| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                                                                                                    |
+| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                                                                                                    |
+| 08b | autodiff with sharing, in CPS              | yes            | was direct style with `shift`; now CPS (22b), same code, but the user's `f` must be rewritten in CPS. 13 keeps `f` unchanged                                                                          |
+| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                                                                                                      |
+| 10  | "deriving" validators from a declaration   | yes            | since 24, from `(record person ...)` itself, with no separate schema; derived validators compose through field types                                                                                  |
+| 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter                                                                                                          |
+| 12  | dynamic scope-extrusion check              | yes            | eager, as BER MetaOCaml. Without `shift` (22b), the extrusions left are a persisted closure and `run` of open code; both are caught                                                                   |
+| 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b in direct style with no control effects: no `reset` to misplace, no dead bindings. Ackermann, n mutually recursive functions                                                              |
+| 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                                                                                            |
+| 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400                                                                                      |
+| 16  | if-insertion ("the trick")                 | yes            | with `k` explicit (22b), same code as with multi-shot `shift`; a DFA compiles to one function per state                                                                                               |
+| 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged                                                                       |
+| 18  | staged query compiler + optimiser          | yes            | pushdown and index joins for data or tagless-final predicates; bracket generators only get pushdown (by probing). 75× over interpreting                                                               |
+| 19  | staged interpreter for a subset of msp     | yes            | 16 functions: within 1% of hand-written in steps, 0–22% faster with `--compile`, 400–750× over the meta-interpreter. Scales linearly                                                                  |
+| 20  | the generators of 01, 06, 17 emitting C    | yes            | generators unchanged. Regex 6× faster than Kernighan–Pike's C; fused streams as fast as hand-written loops; `power` no better than `cc`                                                               |
+| 21  | what staging says about run-time memory    | yes            | compiled code allocates only what the program needs (02: 5,963 pairs → 0; 18: 71,469 → 45, the output). Fused loops allocate nothing                                                                  |
+| 21b | collecting at returns (simulated)          | yes            | peaks 7–12× lower for 0–4% copying (19 sort: 17,233 → 2,273); the doubling rule is needed (17: copying 4,456% → 66%); no escapes                                                                      |
+| 21c | collecting at tail calls too (simulated)   | yes            | 18: peak 18,742 → 527; a stream loop 7,539 → 261 with no `loop-carry`; use-after-free 0 in every run                                                                                                  |
+| 21d | the arena runtime in C, on replayed traces | yes            | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; copying 4–19 ns per object copied; a region per call costs 0.3–0.5 ns                                                                    |
+| 22  | golden outputs; source positions           | yes            | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it                                                                                     |
+| 22a | generated names by content                 | yes            | `genlet`'s memo and `genletrec`'s table deleted; the same code up to renaming everywhere; printing numbers names per code value                                                                       |
+| 22c | Core and its two consumers                 | yes            | [docs/core.md](docs/core.md), checked on every bracket; `offshore` compiles `set!`/`while` to C, `run` refuses them naming the bracket                                                                |
+| 23  | a file is a bracket; syntax closures       | yes            | `def~` splices; `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate the same code in the same steps                                                                  |
+| 24  | records, variants, `match`, `derive-*`     | yes            | all in `prelude.eb`; `match` over a variant checked for missing cases at load; bytes as integers, `#\a`, `i64` overflow traps                                                                         |
+| 25  | modules with phases                        | yes            | 17's streams are `lib/streams.eb`, imported at stage 0 and stage −1 in one program: two instances; a name used at the wrong stage is unbound                                                          |
+| 26  | lexical authority                          | yes            | 07's bug is an error naming the helper's bracket; a library that prints can't be imported; stage −1 reads only its package; all experiments pass                                                      |
+| 27  | eb/C kernels: structs, slices, `inout`     | yes            | 17's pipelines over C slices agree with `run`; records round-trip as structs; a memory report per export; bounds checks cost ~10% in `dot`                                                            |
+| 28  | proofs as values                           | yes            | fused pipelines keep 0 checks, a hand-written loop 1 per access; the proved `dot` runs as fast as hand-written C; proofs can't be forged                                                              |
+| 29  | `import-c`, `#line`, `emit`                | yes            | `struct tm` read from `<time.h>`; a derived printer runs in a hand-written C program; gdb steps through the `.msp` and `.eb` lines that generated each statement                                      |
+| 31  | builders: `eval` and `datum`               | yes            | the others agree with their erasure (7,321 runs, 7,380 calls in one run; most are 15's timing loop, which varies); 31's swapped constant fold is caught; 18's bracketed predicates get the index join |
+| 32  | images; a generation cache                 | yes            | data and code saved and loaded; every experiment's second run takes all its defs from the cache with the same output; 18's defs: 285 ms to generate, 2 ms to load                                     |
+| 33  | parallel generation                        | yes            | 19's 16 bodies are independent tasks; the same code with 1–16 workers; 256 functions 351 → 92 ms with 8 workers (compiled 84 → 34)                                                                    |
+| 34  | a long-running stage-0 program             | yes            | a form at a time, linear to 1024 functions (comp-prog: 45× for 16×); tail-call collection bounds the peak but copies 89%; tenuring: 9%, no barrier; hashing ≈ 4%                                      |
+| 35  | names by place                             | yes            | an edit to 18's data misses 2 of 18 defs, not 15; output as with an empty cache; images and joins renumber nothing                                                                                    |
+| 36  | kernels that write, and trap               | yes            | an `(inout (slice t))` is written with `vector-set!`; C traps where stage 0 raises (12% on a dot product); `+% -% *%` wrap                                                                            |
+| 37  | kernels that match                         | yes            | variants as tagged unions, `match` as tag tests; an evaluator over expression trees agrees with `run` and traps where it raises; records a kernel builds for itself                                   |
+| 38  | one C unit                                 | yes            | `c-emit` infers its kernels together: each module function once per set of types (17 → 11 functions for four kernels); a C program built from it agrees with `c-load`                                 |
+| 39  | C in: enums, prototypes, capabilities      | yes            | C functions are values a generator is handed; `<ctype.h>` kernels agree with `run`; an enum from a header drives a kernel over its structs                                                            |
+| 40  | proofs from ranges and constants           | yes            | `s-indices`, `s-windows`, `with-length`: a dot product over two vectors and a 5-tap convolution compile with no checks in their loops, as fast as hand C                                              |
 
 ### What plain MSP can do
 
@@ -639,17 +650,18 @@ decision is also what gives hygiene and well-scoped output.
    - **What it misses** comes from gradual typing: function parameters are
      unknown, so open code passed through a function isn't caught, and neither
      is code that is open on only one branch.
-   - **It also missed scope extrusion via `shift` (05b, until 22b).** The checker doesn't
-     know where `let!` will move a binding. Catching that statically needs
-     classifiers that are _ordered_ by scope (refined environment classifiers),
-     and those reject most useful let-insertion (see below).
+   - **It also missed scope extrusion via `shift` (05b, until 22b).** The
+     checker doesn't know where `let!` will move a binding. Catching that
+     statically needs classifiers that are _ordered_ by scope (refined
+     environment classifiers), and those reject most useful let-insertion (see
+     below).
 
    **The dynamic scope check (12) covers what the static checker can't.** (The
-   points about `shift` and C4C below were measured before 22b deleted both;
-   12 now compares the eager check with no check.) It
-   follows BER MetaOCaml (Kiselyov, FLOPS 2014), which dropped environment
-   classifiers for a check like this, refined by Lee, Xie, Kiselyov and Yallop,
-   "Handling Scope Checks" (POPL 2026):
+   points about `shift` and C4C below were measured before 22b deleted both; 12
+   now compares the eager check with no check.) It follows BER MetaOCaml
+   (Kiselyov, FLOPS 2014), which dropped environment classifiers for a check
+   like this, refined by Lee, Xie, Kiselyov and Yallop, "Handling Scope Checks"
+   (POPL 2026):
    - **Scope is dynamic, not lexical.** A variable is in scope while its
      binder's body is being built, on the current stack. With `shift/reset` that
      means _deep_ binding: a fiber's scope is the scope where it was last
@@ -712,12 +724,12 @@ decision is also what gives hygiene and well-scoped output.
 
    **23 retires this limit without a macro system.** A file is a bracket, so a
    stage −1 function (a splice, `def~`) can run while the file is built, and a
-   splice argument is a syntax closure: data to look at, or code to build in
-   its own scope. List patterns and `case` are now ordinary splices in
-   `prelude.eb`, and 18 and 19 generate the same code in the same number of
-   steps. A user can write the same things: 23 defines a `for` loop that can't
-   capture the caller's names, and a `printf` that checks its format string
-   while the file loads.
+   splice argument is a syntax closure: data to look at, or code to build in its
+   own scope. List patterns and `case` are now ordinary splices in `prelude.eb`,
+   and 18 and 19 generate the same code in the same number of steps. A user can
+   write the same things: 23 defines a `for` loop that can't capture the
+   caller's names, and a `printf` that checks its format string while the file
+   loads.
 
 ### Summary
 
@@ -731,21 +743,21 @@ data, dual numbers, schemas as data), at the cost of boilerplate. Avoiding
 duplicated work used to cost CPS as well. Delimited control removed that cost,
 but brought back the scoping hazards that opaque code otherwise rules out, and
 needed threads and replay; a cheap dynamic check caught those hazards (12), and
-22b deleted delimited control again. Letting code values carry their pending bindings (13) does let-insertion
-with no effects at all, can't extrude, doesn't speculate past a test, drops dead
-bindings, and generates mutually recursive groups of computed size. Two narrow
-holes in opacity (14), computed binders and visible constants, remove the
-curried-function and tagging workarounds without giving up hygiene or scope
-safety. Two case studies hold this up: a strymonas-style stream library (17)
-fuses completely, including `zip` of nested streams, and a query compiler (18)
-optimises plans freely. Its predicates can be optimised when given as data, or
-written once in tagless-final style and reified as data, but not when written
-with brackets, since those can be run but not read, until 31 runs them under a
-builder that makes data. A staged interpreter for a
-subset of the language itself (19) compiles a 16-function program to code as
-fast as hand-written, and scales linearly to 256 functions. If-insertion needs
-the continuation once per branch, which an explicit continuation gives at no
-extra cost (16). The cost of having only staging that the case studies felt
+22b deleted delimited control again. Letting code values carry their pending
+bindings (13) does let-insertion with no effects at all, can't extrude, doesn't
+speculate past a test, drops dead bindings, and generates mutually recursive
+groups of computed size. Two narrow holes in opacity (14), computed binders and
+visible constants, remove the curried-function and tagging workarounds without
+giving up hygiene or scope safety. Two case studies hold this up: a
+strymonas-style stream library (17) fuses completely, including `zip` of nested
+streams, and a query compiler (18) optimises plans freely. Its predicates can be
+optimised when given as data, or written once in tagless-final style and reified
+as data, but not when written with brackets, since those can be run but not
+read, until 31 runs them under a builder that makes data. A staged interpreter
+for a subset of the language itself (19) compiles a 16-function program to code
+as fast as hand-written, and scales linearly to 256 functions. If-insertion
+needs the continuation once per branch, which an explicit continuation gives at
+no extra cost (16). The cost of having only staging that the case studies felt
 most was not expressiveness but syntax: nothing let a user add a form. 23 fixes
 that with the same machinery, by treating the file itself as a bracket.
 
