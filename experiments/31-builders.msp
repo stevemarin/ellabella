@@ -1,0 +1,104 @@
+; 31 — Brackets over a builder (roadmap §G).
+;
+; A bracket builds code: that is the only thing it can do, which is why 18's
+; optimiser couldn't read a predicate written with brackets. Here brackets
+; build with the CURRENT builder:
+;
+;   (with-builder 'code  thunk)   code, as always (the default)
+;   (with-builder 'eval  thunk)   the value of the UNSTAGED program: brackets
+;                                 erased (`e is e, ~e is e, run is the
+;                                 identity); the code primitives (gen-fn,
+;                                 genlet, lift, ...) compute instead of build
+;   (with-builder 'datum thunk)   the bracket's body as data, an s-expression,
+;                                 escapes' values (data too) in place
+;
+; Code values stay opaque. What becomes readable is a GENERATOR you run
+; yourself, under a builder you chose.
+
+(def (power n x) (if (= n 0) `1 `(* ~x ~(power (- n 1) x))))
+
+(print "=== one generator, three builders")
+(print "code: " (gen-fn '(x) (fn (xs) (power 3 (car xs)))))
+(print "datum:" (with-builder 'datum (fn () (power 3 'x))))
+(print "eval: " (with-builder 'eval (fn () (power 3 2))))
+;; Under eval, (power 3 2) is the unstaged program: x is the number 2, not
+;; code, and `(* ~x ...) is just (* x ...). A function made under eval stays
+;; erased when it is called later:
+(def cube (with-builder 'eval (fn () (gen-fn '(x) (fn (xs) (power 3 (car xs)))))))
+(print "erased cube 5:" (cube 5) "   staged:" ((run (gen-fn '(x) (fn (xs) (power 3 (car xs))))) 5))
+
+;; ---------- eval: every generator gets a reference semantics for free
+(print "")
+(print "=== the erasure as a test oracle")
+;; A generator that folds constants. The folding is a SHORTCUT: it only
+;; happens when both arguments are known, and it has a bug, the operands are
+;; swapped. Erased, code-const? is false (there is no code), so the erasure
+;; takes the general path: it is the reference the shortcut must agree with.
+(def (sub a b)
+  (if (and (code-const? a) (code-const? b))
+      (lift (- (code-value b) (code-value a)))   ; the bug
+      `(- ~a ~b)))
+(def (gen-dist ks) (gen-fn '(x) (fn (xs) `(+ ~(car xs) ~(sub (lift (car ks)) (lift (cadr ks)))))))
+(def (gen-dist-var) (gen-fn '(x y) (fn (xs) (sub (car xs) (cadr xs)))))
+(print "staged (10 3) at 1:" ((run (gen-dist '(10 3))) 1)
+       "  erased:" ((with-builder 'eval (fn () (gen-dist '(10 3)))) 1))
+(print "staged x-y at 10 3:" ((run (gen-dist-var)) 10 3)
+       "  erased:" ((with-builder 'eval (fn () (gen-dist-var))) 10 3))
+;; Only the constant path disagrees; tests on variables alone pass. Run with
+;; --erase-check, every (run c) does this comparison by itself: c remembers
+;; how it was built, its erasure is computed, and each call to the result is
+;; made on both and compared. tests/erasure.py runs every experiment so:
+;;   erasure: 14 runs erased, 0 not erasable, 14 calls compared,
+;;            1 mismatches, 0 staging errors
+;;     MISMATCH run `(fn (x_1) (+ x_1 -7)) (1): staged -6, erased 8
+;; for this file (18, loaded below, makes most of the runs). Every other experiment agrees with its erasure (12's scope
+;; extrusions are counted apart: an ill-staged program has no erasure to
+;; agree with).
+
+;; ---------- datum: 18's bracketed predicates, read
+(print "")
+(print "=== 18's bracketed predicates, read by the optimiser")
+(load "18-query-compiler.msp")
+;; 18's q-gen: a filter and a join condition written as generators,
+;; (fn (r) `(...)), which 18's optimiser could only run, not read:
+(print "18, optimised:     " (plan-shape (optimise q-gen)))
+;; Run each one under the datum builder, on a row that maps every column to
+;; its own name: what comes back is the predicate as data, in 18's predicate
+;; language (eq? on symbols is its =).
+(def (all-cols p)                ; every column of every scan in plan p
+  (case (car p)
+    ((scan) (caddr p)) ((filter project) (all-cols (caddr p)))
+    (else (append (all-cols (left p)) (all-cols (right p))))))
+(def (subst e al)
+  (cond ((pair? e) (cons (subst (car e) al) (subst (cdr e) al)))
+        ((and (sym? e) (assoc e al)) (cdr (assoc e al)))
+        (else e)))
+(def (to-data pred row)          ; a generator predicate, read as data
+  (if (pair? pred) pred (subst (with-builder 'datum (fn () (pred row))) '((eq? . =)))))
+(def (read-preds p row)
+  (case (car p)
+    ((filter) (let* (((_ pred sub) p)) (list 'filter (to-data pred row) (read-preds sub row))))
+    ((join) (let* (((_ pred l r) p))
+              (list 'join (to-data pred row) (read-preds l row) (read-preds r row))))
+    ((project) (let* (((_ cols sub) p)) (list 'project cols (read-preds sub row))))
+    (else p)))
+(def (read-plan p) (read-preds p (map (fn (c) (cons c c)) (all-cols p))))
+(def q-read (read-plan q-gen))
+(print "read:              " q-read)
+(print "read, optimised:   " (optimise q-read))
+(print "the same as 18's data query, optimised:" (same? (optimise q-read) (optimise q)))
+;; The plan of 18's data query, index join included. The predicates are
+;; written with brackets, as 18's q-gen was: no tagless interface, no
+;; extra parameter. They also still compile as they did, under the default
+;; builder:
+(def c-read (compile-query (optimise q-read)))
+(print "agree:" (same? ((run c-read) orders customers) expected)
+       (same? ((run (compile-query q-gen)) orders customers) expected))
+
+;; What datum can't read: whatever the generator decides at stage 0 from the
+;; code it is given. A predicate that asks (code-const? x) sees #f under
+;; datum (there is no code), so it is read along its general path, like
+;; eval. Binders inside a bracket come back as their source names: the data
+;; is for reading, not for splicing back. A nested bracket is an error.
+(print "")
+(print "nested:" (cdr (try (fn () (with-builder 'datum (fn () `(list `1)))))))

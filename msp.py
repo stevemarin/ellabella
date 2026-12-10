@@ -221,12 +221,13 @@ class Code:
     Variables bound by them do not count as free in .fv; the free variables of
     their right-hand sides do."""
 
-    __slots__ = ("ast", "cand", "fv", "uid", "vb")
+    __slots__ = ("ast", "cand", "erase", "fv", "uid", "vb")
 
     def __init__(self, ast, fv=frozenset(), vb=(), cand=None):
         self.ast, self.fv, self.vb = ast, frozenset(fv), tuple(vb)
         self.cand = cand or {}  # VB's var -> slot keys: see Interp.guarded
         self.uid = next(SERIAL)
+        self.erase = None  # how to compute its erasure, with --erase-check (31)
 
 
 class VB:
@@ -1064,6 +1065,8 @@ class Interp:
         self.out = sys.stdout
         self.quiet = 0  # > 0 while load runs a file's forms silently
         self.compile_mode = False  # --compile: run (and closed fns) via Python
+        self.builder = "code"  # what brackets build: code, or with-builder's eval or datum (31)
+        self.erase_check = None  # --erase-check: counts, and what went wrong (31)
         self.c_sigs = {}  # offshored C function -> (argument types, result type)
         self.c_dir = None  # where compiled C goes (a temporary directory)
         self.c_libs = {}  # .so path -> loaded library
@@ -1177,13 +1180,21 @@ class Interp:
         if h is QUOTE:
             return datum(e[1])
         if h is CODE:
+            if self.builder == "eval":  # erasure: the bracket is just its body
+                return self.ev(e[1], env)
+            if self.builder == "datum":
+                return self.datum_of(e[1], env)
             acc = Acc()
             c = acc.code(self.build(e[1], env, 1, acc))
             self.check_scope(c, "bracket " + clip(flat(e), 50))
             if CHECK_CORE:
                 check_core(c.ast, kernel=True, top=True)
+            if self.erase_check is not None:
+                c.erase = (e[1], env)
             return c
         if h is ESC:
+            if self.builder == "eval":
+                return self.erased(self.ev(e[1], env))
             raise StageError("escape (~) outside of any bracket")
         if h is SET or h is WHILE:
             raise StageError(f"{h.name} is only for kernels (code that is offshored): stage 0 is immutable")
@@ -1191,22 +1202,13 @@ class Interp:
             return self.ev(e[1], env)
         if h is RUN:
             c = self.ev(e[1], env)
+            if self.builder == "eval":  # erased code is already its value
+                return self.erased(c)
             if not isinstance(c, Code):
                 raise LangError("run: not a code value: " + show(c))
-            self.check_closed(c)
-            for r in c.vb:
-                if r.kind == "rec":
-                    raise StageError(
-                        f"run: {r.var.name} was made by genletrec but its "
-                        f"with-locus-rec has not placed it"
-                    )
-            ast = closed_ast(c)
-            check_core(ast, kernel=False)
-            if self.compile_mode:
-                thunk = compile_expr(self, ast)
-                if thunk is not None:
-                    return thunk()
-            return self.ev(ast, {})
+            if self.erase_check is not None:
+                return self.check_erasure(c, self.run_code(c))
+            return self.run_code(c)
         if h is DO:
             v = None
             for x in e[1:]:
@@ -1515,6 +1517,130 @@ class Interp:
         self.check_scope(c, "splice " + clip(flat(e), 50))
         acc.add_code(c)
         return c.ast
+
+    def run_code(self, c):
+        """(run c), for code c built by brackets."""
+        self.check_closed(c)
+        for r in c.vb:
+            if r.kind == "rec":
+                raise StageError(
+                    f"run: {r.var.name} was made by genletrec but its "
+                    f"with-locus-rec has not placed it"
+                )
+        ast = closed_ast(c)
+        check_core(ast, kernel=False)
+        if self.compile_mode:
+            thunk = compile_expr(self, ast)
+            if thunk is not None:
+                return thunk()
+        return self.ev(ast, {})
+
+    # ---- builders (31): what brackets build
+    def erased(self, v):
+        """v's erasure: v itself, unless it is a code value built earlier,
+        whose erasure is recomputed from how it was made."""
+        if not isinstance(v, Code):
+            return v
+        ok, k = self.const_of(v)
+        if ok:
+            return k
+        how = v.erase
+        if how is None:
+            raise LangError("not erasable: code built without --erase-check, or open code: " + clip(show(v), 50))
+        saved, self.builder = self.builder, "eval"
+        try:
+            if isinstance(how, tuple) and len(how) == 2 and isinstance(how[1], dict):
+                return self.erased(self.ev(how[0], how[1]))  # a bracket's body, in its environment
+            f, args = how  # a primitive's eval meaning, on its arguments' erasures
+            return self.erased(f(*[self.erased_deep(a) for a in args]))
+        finally:
+            self.builder = saved
+
+    def erased_deep(self, v):
+        if isinstance(v, Pair):
+            return Pair(self.erased_deep(v.car), self.erased_deep(v.cdr))
+        return self.erased(v)
+
+    def check_erasure(self, c, staged):
+        """--erase-check: compare what run made of c with c's erasure, the
+        unstaged program. A function is compared on every call."""
+        st = self.erase_check
+        self.quiet += 1
+        try:
+            erased = self.erased(c)
+        except (LangError, StageError) as ex:
+            st["not erasable"].append(str(ex).split("\n")[0][:100])
+            return staged
+        finally:
+            self.quiet -= 1
+        st["runs"] += 1
+        return self.compare_erased(staged, erased, "run " + clip(show(c), 50))
+
+    def compare_erased(self, staged, erased, what):
+        st = self.erase_check
+        if callable(staged) and callable(erased):
+            def both(*xs):
+                try:
+                    a = self.apply(staged, list(xs))
+                except (LangError, StageError) as ex:
+                    a_err = ex
+                else:
+                    a_err = None
+                saved, self.builder = self.builder, "eval"
+                self.quiet += 1
+                try:
+                    b = self.apply(erased, list(xs))
+                    b_err = None
+                except (LangError, StageError) as ex:
+                    b, b_err = None, ex
+                finally:
+                    self.builder = saved
+                    self.quiet -= 1
+                st["calls"] += 1
+                args = " ".join(clip(show(x), 20) for x in xs)
+                if a_err or b_err:
+                    if isinstance(a_err, StageError) and not b_err:
+                        # ill-staged, which erasure can't be: not a mismatch
+                        st["staging errors"] += 1
+                    elif not (a_err and b_err):
+                        st["mismatches"].append(f"{what} ({args}): staged "
+                                                + (f"failed: {a_err}" if a_err else "ran") + ", erased "
+                                                + (f"failed: {b_err}" if b_err else "ran"))
+                    if a_err:
+                        raise a_err
+                    return a
+                return self.compare_erased(a, b, f"{what} ({args})")
+            return both
+        if not callable(staged) and not callable(erased):
+            try:
+                same = self.equal(staged, erased)
+            except LangError:
+                same = True  # code or functions inside: not comparable
+            if not same:
+                st["mismatches"].append(f"{what}: staged {clip(show(staged), 40)}, erased {clip(show(erased), 40)}")
+        return staged
+
+    def datum_of(self, body, env):
+        """A bracket under the datum builder: its body as data, with each
+        escape's value (data too) in its place. Names are plain symbols."""
+        def walk(a):
+            if isinstance(a, Sym):
+                return S(a.name)
+            if isinstance(a, Const):
+                return a.v
+            if isinstance(a, list) and a:
+                if a[0] is ESC:
+                    v = self.ev(a[1], env)
+                    if isinstance(v, Code):
+                        raise LangError("datum builder: an escape returned code, not data")
+                    return v
+                if a[0] is QUOTE:
+                    return from_list([QUOTE, datum(a[1])])
+                if a[0] is CODE:
+                    raise LangError("datum builder: nested brackets aren't supported")
+                return from_list([walk(x) for x in a])
+            return a
+        return walk(body)
 
     def effect(self, e, stage):
         """An effect named in a module's source, in code that runs at stage."""
@@ -4439,6 +4565,118 @@ def install_prims(I):
         print nothing (see expand's load)"""
         I.quiet += 1 if on else -1
 
+    # ---- builders (31). Under (with-builder 'eval ...) brackets erase: the
+    # code primitives compute values instead (the unstaged program). Under
+    # 'datum they build s-expressions. Under the default, with --erase-check,
+    # what they make remembers how to erase it.
+    I.const_of, I.equal = const_of, equal
+
+    def builders(name, ev_fn, datum_fn=None):
+        code_fn = g[S(name)]
+
+        def f(*args):
+            b = I.builder
+            if b == "eval":
+                return ev_fn(*args)
+            if b == "datum":
+                if datum_fn is None:
+                    raise LangError(f"{name}: the datum builder has no meaning for it")
+                return datum_fn(*args)
+            c = code_fn(*args)
+            if I.erase_check is not None and isinstance(c, Code) and c.erase is None:
+                c.erase = (ev_fn, args)
+            return c
+
+        f.__doc__ = code_fn.__doc__
+        g[S(name)] = f
+
+    def first_true(clauses):
+        for c in to_list(clauses):
+            if c.car is ELSE or truthy(c.car):
+                return c.cdr
+        return None
+
+    def seq(vs, op):
+        v = op == "and"
+        for v in to_list(vs):
+            if (op == "and") != truthy(v):
+                return v
+        return v
+
+    def eval_fn(spec, f):
+        def fn(*xs):
+            return I.erased(I.apply(f, [from_list(list(xs))]))
+        fn.msp_name = "gen-fn"
+        return fn
+
+    def eval_g(gen, key):
+        return I.erased(I.apply(gen, [key]))
+
+    builders("genlet", lambda v, locus=None: v, lambda d, locus=None: d)
+    builders("with-locus", lambda f: I.erased(I.apply(f, [Locus(rec=False)])))
+    builders("with-locus-rec", lambda f: I.erased(I.apply(f, [Locus(rec=True)])))
+    mk_code = g[S("mkgenlet")]
+
+    def mkgenlet(locus):
+        if I.builder == "eval":
+            return eval_g
+        code_g = mk_code(locus)
+
+        def gl(gen, key):
+            if I.builder == "eval":
+                return eval_g(gen, key)
+            c = code_g(gen, key)
+            if I.erase_check is not None:
+                c.erase = (eval_g, (gen, key))
+            return c
+        return gl
+
+    g[S("mkgenlet")] = mkgenlet
+    builders("lift", lambda v: v, lambda v: v if v is None or isinstance(v, (bool, int, float, str)) else from_list([QUOTE, v]))
+    builders("gen-cond", first_true)
+    builders("gen-do", lambda vs: to_list(vs)[-1])
+    builders("gen-and", lambda vs: seq(vs, "and"))
+    builders("gen-or", lambda vs: seq(vs, "or"))
+    builders("gen-fn", eval_fn)
+    builders("gen-let", lambda name, rhs, f: I.erased(I.apply(f, [rhs])))
+    builders("gen-app", lambda f, args: I.apply(f, to_list(args)), lambda f, args: Pair(f, args))
+    builders("code-const?", lambda v: False, lambda v: False)
+    builders("code?", lambda v: False, lambda v: False)
+    # 28's proofs, erased: about the index and the vector themselves
+    builders("index-proof", lambda i, a: Proof(i, a))
+    builders("proof-for?", lambda p, a: isinstance(p, Proof) and p.a is a)
+
+    @p("with-builder")
+    def _with_builder(b, thunk):
+        """(with-builder 'eval thunk) or (with-builder 'datum thunk) -> what
+        thunk returns when brackets build with that builder (31): 'eval erases
+        them, giving the unstaged program's value; 'datum builds data, an
+        s-expression. 'code is the default. Code values stay opaque: what a
+        builder reads is a generator you run yourself."""
+        if not (isinstance(b, Sym) and b.name in ("code", "eval", "datum")):
+            raise LangError("with-builder: expected 'code, 'eval or 'datum, got " + show(b))
+        saved, I.builder = I.builder, b.name
+        try:
+            v = I.apply(thunk, [])
+            return under_eval(I.erased(v)) if b.name == "eval" else v
+        finally:
+            I.builder = saved
+
+    def under_eval(v):
+        """An erased function, as a value outside with-builder: a call to it
+        still runs under the eval builder (its body may hold escapes)."""
+        if not callable(v):
+            return v
+
+        def fn(*xs):
+            saved, I.builder = I.builder, "eval"
+            try:
+                return under_eval(I.erased(I.apply(v, list(xs))))
+            finally:
+                I.builder = saved
+        fn.msp_name = getattr(v, "msp_name", "erased")
+        return fn
+
     I.orig = dict(g)  # the primitives as installed, for the compiler to inline
 
 
@@ -4957,6 +5195,9 @@ PRELUDE = r"""
 def main(argv):
     I = Interp()
     I.compile_mode = "--compile" in argv
+    if "--erase-check" in argv:  # every run is compared with its erasure (31)
+        I.erase_check = {"runs": 0, "calls": 0, "staging errors": 0, "not erasable": [], "mismatches": []}
+        atexit.register(report_erasure, I.erase_check)
     I.run_src(PRELUDE)
     with open(PRELUDE_EB) as f:  # a library like any other: no effects (26)
         pctx = ModCtx(PRELUDE_EB, 0, set(), I.splices)
@@ -4991,6 +5232,17 @@ def main(argv):
                 raise
             print(f"!! LangError: {host_error(ex)}")
             sys.exit(1)
+
+
+def report_erasure(st):
+    """--erase-check's summary, on stderr: one line, then the details."""
+    print(f"erasure: {st['runs']} runs erased, {len(st['not erasable'])} not erasable, "
+          f"{st['calls']} calls compared, {len(st['mismatches'])} mismatches, "
+          f"{st['staging errors']} staging errors", file=sys.stderr)
+    for m in st["mismatches"][:10]:
+        print("  MISMATCH " + m, file=sys.stderr)
+    for m in sorted(set(st["not erasable"]))[:10]:
+        print("  not erasable: " + m, file=sys.stderr)
 
 
 if __name__ == "__main__":

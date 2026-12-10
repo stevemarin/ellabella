@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~5000-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~5300-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -124,7 +124,9 @@ Errors name **source positions** (22): `at FILE:LINE` for the file's own code,
 and `in code generated at FILE:LINE` for code a bracket made, naming that
 bracket. `python3 tests/golden.py` runs every experiment in both modes and
 compares the output with `tests/golden/`, with times masked; it also checks the
-result of every bracket against the Core grammar.
+result of every bracket against the Core grammar. `python3 tests/erasure.py`
+runs every experiment with `--erase-check` and reports where staged code and the
+unstaged program disagree (31).
 
 ```bash
 python3 msp.py experiments/02-interpreter-to-compiler.msp
@@ -132,6 +134,7 @@ for f in experiments/*.msp; do echo "== $f"; python3 msp.py "$f"; done
 python3 msp.py --unchecked some-file.msp     # skip the level checker
 python3 msp.py --compile some-file.msp       # compile to Python; benchmarks report time
 python3 tests/golden.py                      # every experiment, both modes, vs tests/golden/
+python3 tests/erasure.py                     # every experiment's staged code vs its erasure
 ```
 
 "Steps" are evaluator steps counted by the host, a rough cost measure. With
@@ -170,6 +173,18 @@ and `(c-printer d)` turns into a printer. `(c-emit "build/x" kernels)` writes
 a C error, or a debugger, lands on the line of the `.msp` or `.eb` file that
 generated the statement: `(c-debug exe 'f n)` steps through `f` in gdb.
 Experiment 29 needs clang and gdb.
+
+**Builders** (31). Brackets build with the current builder.
+`(with-builder 'eval thunk)` erases them: `` `e `` is `e`, `~e` is `e`, `run`
+is the identity, and the code primitives (`gen-fn`, `genlet`, `lift`, …)
+compute instead of building, so `thunk` returns the value of the unstaged
+program. `(with-builder 'datum thunk)` returns a bracket's body as an
+s-expression, the escapes' values in place. Code values stay opaque; what
+becomes readable is a generator run under a builder you chose. With
+`--erase-check`, every `run` compares the staged result with its erasure, on
+every call made through it; `python3 tests/erasure.py` does that for every
+experiment. Under `datum`, 18's bracketed predicates come back as data, and
+its optimiser turns the join into an index join.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
@@ -240,6 +255,7 @@ overflow (24).
 | 27  | eb/C kernels: structs, slices, `inout`     | yes            | 17's pipelines over C slices agree with `run`; records round-trip as structs; a memory report per export; bounds checks cost ~10% in `dot`                       |
 | 28  | proofs as values                           | yes            | fused pipelines keep 0 checks, a hand-written loop 1 per access; the proved `dot` runs as fast as hand-written C; proofs can't be forged                         |
 | 29  | `import-c`, `#line`, `emit`                | yes            | `struct tm` read from `<time.h>`; a derived printer runs in a hand-written C program; gdb steps through the `.msp` and `.eb` lines that generated each statement |
+| 31  | builders: `eval` and `datum`               | yes            | the others agree with their erasure (7,292 runs, 15,367 calls); 31's swapped constant fold is caught; 18's bracketed predicates get the index join               |
 
 ### What plain MSP can do
 
@@ -601,7 +617,8 @@ safety. Two case studies hold this up: a strymonas-style stream library (17)
 fuses completely, including `zip` of nested streams, and a query compiler (18)
 optimises plans freely. Its predicates can be optimised when given as data, or
 written once in tagless-final style and reified as data, but not when written
-with brackets, since those can be run but not read. A staged interpreter for a
+with brackets, since those can be run but not read, until 31 runs them under a
+builder that makes data. A staged interpreter for a
 subset of the language itself (19) compiles a 16-function program to code as
 fast as hand-written, and scales linearly to 256 functions. If-insertion needs
 the continuation once per branch, which an explicit continuation gives at no

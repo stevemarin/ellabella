@@ -1,0 +1,19 @@
+=== one generator, three builders
+code:  `(fn (x_1) (* x_1 (* x_1 (* x_1 1))))
+datum: (* x (* x (* x 1)))
+eval:  8
+erased cube 5: 125    staged: 125
+
+=== the erasure as a test oracle
+staged (10 3) at 1: -6   erased: 8
+staged x-y at 10 3: 7   erased: 7
+
+=== 18's bracketed predicates, read by the optimiser
+18, optimised:      (project (name total) (filter <code> (join <code> (scan orders (oid cust total)) (scan customers (cid name city)))))
+read:               (project (name total) (filter (and (= city (quote oslo)) (> total 200)) (join (= cust cid) (scan orders (oid cust total)) (scan customers (cid name city)))))
+read, optimised:    (project (name total) (ijoin cust cid (filter (> total 200) (scan orders (oid cust total))) (filter (= city (quote oslo)) (scan customers (cid name city)))))
+the same as 18's data query, optimised: #t
+agree: #t #t
+
+nested: LangError: datum builder: nested brackets aren't supported
+  at 31-builders.msp:104
