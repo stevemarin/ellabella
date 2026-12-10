@@ -26,8 +26,9 @@
 ;;   (= cust cid)  (> total 100)  (and p q)  (= city 'oslo)
 ;; OR a generator, (fn (row) code), where row maps column names to code.
 
-;; (let (((op . args) p)) ...) and (case op ...) are the sugar from msp.py:
-;; list patterns and dispatch, expanded to core forms when read.
+;; (let* (((op . args) p)) ...) and (case op ...) are splices from prelude.eb
+;; (23): list patterns and dispatch, expanded to core forms when the file is
+;; built.
 (def (schema p)
   (case (car p)
     ((scan) (caddr p)) ((filter) (schema (caddr p))) ((project) (cadr p))
@@ -35,7 +36,7 @@
 (def (left p) (case (car p) ((join) (caddr p)) (else (cadddr p))))
 (def (right p) (case (car p) ((join) (cadddr p)) (else (nth p 4))))
 (def (with-children p l r)
-  (let (((op a . _) p))
+  (let* (((op a . _) p))
     (case op ((join) (list op a l r)) (else (list op a (caddr p) l r)))))
 (def (get row c) (lookup c row))
 (def (index-of x xs) (if (eq? x (car xs)) 0 (+ 1 (index-of x (cdr xs)))))
@@ -64,22 +65,22 @@
      (loop ~rows-code ~acc)))
 
 (def (exec p tables acc k)
-  (let (((op . args) p))
+  (let* (((op . args) p))
     (case op
-      ((scan) (let (((table cols) args)) (scan-loop (lookup table tables) cols acc k)))
+      ((scan) (let* (((table cols) args)) (scan-loop (lookup table tables) cols acc k)))
       ((filter)
-       (let (((pred sub) args))
+       (let* (((pred sub) args))
          (exec sub tables acc (fn (row a) `(if ~(pred-code pred row) ~(k row a) ~a)))))
       ((project)
-       (let (((cols sub) args))
+       (let* (((cols sub) args))
          (exec sub tables acc (fn (row a) (k (map (fn (c) (cons c (get row c))) cols) a)))))
       ((join)
-       (let (((pred l r) args))
+       (let* (((pred l r) args))
          (exec l tables acc (fn (lrow a)
            (exec r tables a (fn (rrow a2)
-             (let ((lr (append lrow rrow))) `(if ~(pred-code pred lr) ~(k lr a2) ~a2))))))))
+             (let* ((lr (append lrow rrow))) `(if ~(pred-code pred lr) ~(k lr a2) ~a2))))))))
       ((ijoin)                      ; (ijoin lcol rcol left right): index right on rcol
-       (let (((lcol rcol l r) args) ((_ table cols) (base-scan r)))
+       (let* (((lcol rcol l r) args) ((_ table cols) (base-scan r)))
          `(let idx (build-index ~(lookup table tables) ~(lift (index-of rcol cols)))
             ~(exec l tables acc (fn (lrow a)
                (exec r (cons (cons table `(lookup-all ~(get lrow lcol) idx)) tables) a
@@ -127,9 +128,9 @@
     ((join) (choose-join (list 'join (cadr p) (optimise (caddr p)) (optimise (cadddr p)))))
     (else p)))
 (def (choose-join p)             ; an equality between a left and a right column: index join
-  (let (((_ pred l r) p))
+  (let* (((_ pred l r) p))
     (if (and (pair? pred) (eq? (car pred) '=) (sym? (cadr pred)) (sym? (caddr pred)))
-        (let (((_ a b) pred))
+        (let* (((_ a b) pred))
           (cond ((and (member? a (schema l)) (member? b (schema r))) (list 'ijoin a b l r))
                 ((and (member? b (schema l)) (member? a (schema r))) (list 'ijoin b a l r))
                 (else p)))
@@ -143,17 +144,17 @@
                 (f (eval-expr (cadr e) row) (eval-expr (caddr e) row))))))
 (def (zip-row cols row) (if (null? cols) nil (cons (cons (car cols) (car row)) (zip-row (cdr cols) (cdr row)))))
 (def (run-plan p tables acc k)
-  (let (((op . args) p))
+  (let* (((op . args) p))
     (case op
-      ((scan) (let (((table cols) args)) (foldl (fn (a row) (k (zip-row cols row) a)) acc (lookup table tables))))
-      ((filter) (let (((pred sub) args)) (run-plan sub tables acc (fn (row a) (if (eval-expr pred row) (k row a) a)))))
-      ((project) (let (((cols sub) args)) (run-plan sub tables acc (fn (row a) (k (map (fn (c) (cons c (get row c))) cols) a)))))
+      ((scan) (let* (((table cols) args)) (foldl (fn (a row) (k (zip-row cols row) a)) acc (lookup table tables))))
+      ((filter) (let* (((pred sub) args)) (run-plan sub tables acc (fn (row a) (if (eval-expr pred row) (k row a) a)))))
+      ((project) (let* (((cols sub) args)) (run-plan sub tables acc (fn (row a) (k (map (fn (c) (cons c (get row c))) cols) a)))))
       ((join)
-       (let (((pred l r) args))
+       (let* (((pred l r) args))
          (run-plan l tables acc (fn (lrow a) (run-plan r tables a (fn (rrow a2)
-           (let ((lr (append lrow rrow))) (if (eval-expr pred lr) (k lr a2) a2))))))))
+           (let* ((lr (append lrow rrow))) (if (eval-expr pred lr) (k lr a2) a2))))))))
       ((ijoin)
-       (let (((lcol rcol l r) args) ((_ table cols) (base-scan r))
+       (let* (((lcol rcol l r) args) ((_ table cols) (base-scan r))
              (idx (build-index (lookup table tables) (index-of rcol cols))))
          (run-plan l tables acc (fn (lrow a)
            (run-plan r (cons (cons table (lookup-all (get lrow lcol) idx)) tables) a
@@ -269,9 +270,9 @@
       (list 'join join '(scan orders (oid cust total)) '(scan customers (cid name city))))))
 (def (reify-plan p)              ; every predicate in the plan, as data
   (case (car p)
-    ((filter) (let (((_ pred sub) p)) (list 'filter (use as-data pred) (reify-plan sub))))
-    ((join) (let (((_ pred l r) p)) (list 'join (use as-data pred) (reify-plan l) (reify-plan r))))
-    ((project) (let (((_ cols sub) p)) (list 'project cols (reify-plan sub))))
+    ((filter) (let* (((_ pred sub) p)) (list 'filter (use as-data pred) (reify-plan sub))))
+    ((join) (let* (((_ pred l r) p)) (list 'join (use as-data pred) (reify-plan l) (reify-plan r))))
+    ((project) (let* (((_ cols sub) p)) (list 'project cols (reify-plan sub))))
     (else p)))
 (def q-tf (plan-tf big-oslo-orders same-customer))
 (print "optimised:" (optimise (reify-plan q-tf)))

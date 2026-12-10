@@ -1,0 +1,28 @@
+`(fn (t_1)
+   (and
+     (< 0 (string-length t_1))
+     (eq? 'a' (string-ref t_1 0))
+     (letrec star_2
+       (fn (j_3)
+         (or
+           (and
+             (< j_3 (string-length t_1))
+             (eq? 'c' (string-ref t_1 j_3))
+             (and
+               (< (+ j_3 1) (string-length t_1))
+               #t
+               (and
+                 (< (+ (+ j_3 1) 1) (string-length t_1))
+                 (eq? 'd' (string-ref t_1 (+ (+ j_3 1) 1)))
+                 (= (+ (+ (+ j_3 1) 1) 1) (string-length t_1)))))
+           (and
+             (< j_3 (string-length t_1))
+             (eq? 'b' (string-ref t_1 j_3))
+             (star_2 (+ j_3 1)))))
+       (star_2 (+ 0 1)))))
+acxd -> #t #t
+abbbbcxd -> #t #t
+abbbbc -> #f #f
+xabcqd -> #f #f
+interpreted regex => #t   steps: 5130
+compiled regex    => #t   steps: 1757

@@ -1,0 +1,9 @@
+compiled object program:
+`(letrec g_1
+   (fn (x_2) (if (< x_2 2) x_2 (+ (g_1 (- x_2 1)) (g_1 (- x_2 2)))))
+   (letrec g_3
+     (fn (x_4) (fn (x_5) (if (= x_4 0) x_5 ((g_3 (- x_4 1)) (* x_4 x_5)))))
+     (letrec g_6 (fn (x_7) (+ (g_1 x_7) ((g_3 5) 1))) g_6)))
+interpreted   main 15 => 730   time: #time
+compiled      main 15 => 730   time: #time
+hand-written  main 15 => 730   time: #time

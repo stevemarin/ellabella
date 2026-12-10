@@ -1,0 +1,70 @@
+mode: compiled (--compile)
+=== generated code: fib, and qsort with the functions it calls
+`(letrec ((fib_1
+            (fn (n_2)
+              (if (< n_2 2) n_2 (+ (fib_1 (- n_2 1)) (fib_1 (- n_2 2)))))))
+   (list fib_1))
+`(letrec ((qsort_1
+            (fn (xs_2)
+              (if (null? xs_2)
+                nil
+                (let p_3 (car xs_2)
+                  (append_4
+                    (qsort_1 (filter_5 (fn (x_6) (< x_6 p_3)) (cdr xs_2)))
+                    (cons
+                      p_3
+                      (qsort_1
+                        (filter_5 (fn (x_7) (not (< x_7 p_3))) (cdr xs_2)))))))))
+          (filter_5
+            (fn (p_8 xs_9)
+              (if (null? xs_9)
+                nil
+                (if (p_8 (car xs_9))
+                  (cons (car xs_9) (filter_5 p_8 (cdr xs_9)))
+                  (filter_5 p_8 (cdr xs_9))))))
+          (append_4
+            (fn (xs_10 ys_11)
+              (if (null? xs_10)
+                ys_11
+                (cons (car xs_10) (append_4 (cdr xs_10) ys_11))))))
+   (list qsort_1))
+
+=== all three agree
+fib 15: 610 610 610
+sort 50: 50 50 50
+queens 6: 4 4 4
+calc 40: 40 40 40
+
+=== constant folding and static ifs
+`(letrec ((f_1 (fn (x_2) 45))) (list f_1))
+
+=== cost
+fib 12      interpreted => 144   time: #time
+            compiled    => 144   time: #time
+            native      => 144   time: #time
+sort 40     interpreted => 40   time: #time
+            compiled    => 40   time: #time
+            native      => 40   time: #time
+queens 5    interpreted => 10   time: #time
+            compiled    => 10   time: #time
+            native      => 10   time: #time
+calc 40     interpreted => 40   time: #time
+            compiled    => 40   time: #time
+            native      => 40   time: #time
+
+=== scale: k renamed copies of the program, compiled together
+k = 1   16 functions
+  generate => 1   time: #time
+  run      => 1   time: #time
+k = 2   32 functions
+  generate => 2   time: #time
+  run      => 2   time: #time
+k = 4   64 functions
+  generate => 4   time: #time
+  run      => 4   time: #time
+k = 8   128 functions
+  generate => 8   time: #time
+  run      => 8   time: #time
+k = 16   256 functions
+  generate => 16   time: #time
+  run      => 16   time: #time

@@ -1,0 +1,16 @@
+`(fn (v_1)
+   (do
+     (print 'elem' 0 '=' (nth v_1 0))
+     (do
+       (print 'elem' 1 '=' (nth v_1 1))
+       (do
+         (print 'elem' 2 '=' (nth v_1 2))
+         (do (print 'elem' 3 '=' (nth v_1 3)) nil)))))
+elem 0 = 10
+elem 1 = 20
+elem 2 = 30
+elem 3 = 40
+`(let t_1 5 (let t_2 #f (if t_2 t_2 t_1)))
+hygienic my-or => 5
+`(fn (xs_1) (let it_2 (assoc 'b xs_1) (if it_2 (cdr it_2) nil)))
+2

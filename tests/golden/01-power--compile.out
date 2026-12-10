@@ -1,0 +1,10 @@
+generated:
+`(fn (x_1)
+   (*
+     x_1
+     (let y_2
+       (let y_3 (* x_1 (let y_4 (* x_1 1) (* y_4 y_4))) (* y_3 y_3))
+       (* y_2 y_2))))
+unstaged (power 13 2) => 8192   time: #time
+staged   (power13 2)  => 8192   time: #time
+cost of generating+running once => 8192   time: #time

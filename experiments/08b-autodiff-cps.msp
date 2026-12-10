@@ -1,0 +1,52 @@
+; 08b — 08 redone with let-insertion: staged autodiff WITH sharing, in CPS.
+;
+; 08 generated  (+ (* 3 (+ (* x (+ x x)) (* x x))) 2)  — x*x computed twice,
+; because the primal x*x is spliced into both the primal and the tangent.
+; The fix is let-insertion. This experiment used to do it with shift/reset,
+; which let the user's f stay in direct style. Decision 12 deleted
+; first-class continuations (22b), so here it is in explicit CPS: every
+; operation takes a continuation, and the user's f must be rewritten in CPS
+; too. The abstraction boundary leaks into user code. The generated code is
+; the same as the shift version's.
+;
+; 13 shows the way that keeps f in direct style: genlet, where the binding
+; travels with the code value instead of with the control stack.
+
+(def (let! c k) `(let t ~c ~(k `t)))
+
+;; partially-static numbers, as in 08, but every residual operation is
+;; let-bound and every operation passes its result to k.
+(def (sta n) (cons 'S n)) (def (dyn c) (cons 'D c))
+(def (static? x) (eq? (car x) 'S))
+(def (reify x) (if (static? x) (lift (cdr x)) (cdr x)))
+(def (ps+ a b k) (cond ((and (static? a) (static? b)) (k (sta (+ (cdr a) (cdr b)))))
+                       ((and (static? a) (= (cdr a) 0)) (k b)) ((and (static? b) (= (cdr b) 0)) (k a))
+                       (else (let! `(+ ~(reify a) ~(reify b)) (fn (t) (k (dyn t)))))))
+(def (ps* a b k) (cond ((and (static? a) (static? b)) (k (sta (* (cdr a) (cdr b)))))
+                       ((or (and (static? a) (= (cdr a) 0)) (and (static? b) (= (cdr b) 0))) (k (sta 0)))
+                       ((and (static? a) (= (cdr a) 1)) (k b)) ((and (static? b) (= (cdr b) 1)) (k a))
+                       (else (let! `(* ~(reify a) ~(reify b)) (fn (t) (k (dyn t)))))))
+(def (d+ a b k) (ps+ (car a) (car b) (fn (p) (ps+ (cdr a) (cdr b) (fn (q) (k (cons p q)))))))
+(def (d* a b k)
+  (ps* (car a) (car b) (fn (p)
+    (ps* (car a) (cdr b) (fn (q1)
+      (ps* (cdr a) (car b) (fn (q2)
+        (ps+ q1 q2 (fn (q) (k (cons p q)))))))))))
+(def (dconst n) (cons (sta n) (sta 0)))
+
+;; The user's function, f(x) = 3x^3 + 2x + 7. In 08 it was
+;;   (add (mul (k 3) (mul x (mul x x))) (add (mul (k 2) x) (k 7)))
+;; and now it is rewritten by hand:
+(def (f add mul k x ret)
+  (mul x x (fn (a) (mul x a (fn (b) (mul (k 3) b (fn (c)
+    (mul (k 2) x (fn (d) (add d (k 7) (fn (e) (add c e ret))))))))))))
+
+(def df-code `(fn (x) ~(f d+ d* dconst (cons (dyn `x) (sta 1)) (fn (r) (reify (cdr r))))))
+(print "generated f' (shared):" df-code)
+(print "f'(2) =" ((run df-code) 2))          ; 9x^2+2 = 38
+
+;; Both value and derivative at once, sharing work between them:
+(def fdf-code `(fn (x) ~(f d+ d* dconst (cons (dyn `x) (sta 1))
+                          (fn (r) `(cons ~(reify (car r)) ~(reify (cdr r)))))))
+(print "generated (f . f'):" fdf-code)
+(print "(f 2 . f' 2) =" ((run fdf-code) 2))

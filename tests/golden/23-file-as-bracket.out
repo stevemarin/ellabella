@@ -1,0 +1,23 @@
+stage -1: this ran while the file was being built, before any form ran
+stage 0: the first form of the file runs
+stage 0: the code that the top-level ~ returned
+  the caller's own loop: 0
+  the caller's own loop: 1
+  the caller's own loop: 4
+  the caller's own loop: 9
+`(fn (n_1)
+   (letrec loop_2
+     (fn (k_3 end_4)
+       (if (< k_3 end_4) (do (loop k_3) (loop_2 (+ k_3 1) end_4)) nil))
+     (loop_2 0 n_1)))
+6 times 7 is 42
+check: LangError: printf: % and % has 2 holes but 1 arguments
+  at 23-file-as-bracket.msp:81
+  expanding (printf '% and %' 1) at check:1
+outer xs survives: 103
+`(fn (xs_1)
+   (let xs_2 (list 1 2)
+     (let a_3 (car xs_2) (let b_4 (car (cdr xs_2)) (+ a_3 b_4 xs_1)))))
+rebinding: StageError: for is a splice, so it can't be bound as a variable: rename the variable
+    (fn (for) (+ for 1))
+  at check:1

@@ -1,0 +1,5 @@
+=== 02 interpreter, main 15 : regions sees interpreted calls only
+=== 17 tri-sum with lists, n = 200 : regions sees interpreted calls only
+=== 18 query, interpreted : regions sees interpreted calls only
+=== 19 sort 40, interpreted : regions sees interpreted calls only
+=== 19 calc 40, interpreted : regions sees interpreted calls only

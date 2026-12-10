@@ -1,0 +1,12 @@
+`(let t_1 (expensive 10) (+ (* t_1 t_1) 1))
+CPS, n=6: `(fn (a_1 b_2)
+   (let t_3 (+ a_1 b_2)
+     (let t_4 (+ b_2 t_3)
+       (let t_5 (+ t_3 t_4)
+         (let t_6 (+ t_4 t_5) (let t_7 (+ t_5 t_6) (let t_8 (+ t_6 t_7) t_7)))))))
+  value at a=1,b=1: 13
+binding inside fn: `(fn (x_1) (let t_2 (+ x_1 1) (* t_2 t_2)))
+  => 9
+invariant hoisted out of fn: `(let t_1 (expensive 10) (fn (x_2) (+ x_2 (* t_1 t_1))))
+genlet, outside or inside: `(let t_1 (expensive 10)
+   (fn (x_2) (let t_3 (+ x_2 1) (+ (* t_3 t_3) (* t_1 t_1)))))

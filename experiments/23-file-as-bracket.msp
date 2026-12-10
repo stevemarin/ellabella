@@ -1,0 +1,97 @@
+; 23 — A file is a bracket; splice arguments are syntax closures.
+;
+; Before a file runs, each of its top-level forms is BUILT, as if the whole
+; file were inside a bracket: binders are renamed, and the result is Core
+; (docs/core.md). That building is stage -1. Three things happen there:
+;
+;   (def~ (name . params) body)   defines a SPLICE. A form (name arg ...)
+;                                 anywhere after it is a splice call: name's
+;                                 body runs while the form is built, and the
+;                                 code it returns takes the call's place.
+;   (def~ name e)                 a stage -1 value, for splices to use.
+;   ~e                            at top level: run e now; the code it
+;                                 returns is the form.
+;
+; A splice receives each argument as a syntax closure: the source together
+; with the scope it was written in.
+;
+;   (syntax->datum s)        the source as data: look at it freely
+;   (syntax-parts s)         a list form's elements, as syntax closures
+;   (code-of s [binds])      build s in ITS OWN scope: hygienic code.
+;                            binds, a list of (name . `var), adds the
+;                            binders the splice supplies, and only those.
+;   (code-of-body ss [binds])  the same for a list of forms, as (do ...)
+;
+; There is no separate macro system: a splice is a stage -1 function that
+; returns code, and building is the same `build` that brackets use. The
+; read-time sugar (let patterns and case, ~100 lines of Python) is now
+; prelude.eb, and experiments 18 and 19 generate byte-identical code (and
+; run the same number of steps) with it.
+
+(print "stage 0: the first form of the file runs")
+~(do (print "stage -1: this ran while the file was being built, before any form ran")
+     `(print "stage 0: the code that the top-level ~ returned"))
+
+;; ------------------------------------------------ a splice with a binder
+;; (for (i from to) body ...) runs body with i = from, from+1, ..., to-1.
+;; The splice makes a loop function and a limit of its own. The body is
+;; built in the CALLER's scope, plus i, so it can't see the splice's names.
+(def~ (for spec . body)
+  (let* (((i from to) (syntax-parts spec)) (name (syntax->datum i)))
+    `(letrec loop
+       ~(gen-fn (list name 'end)
+          (fn (vs)
+            `(if (< ~(car vs) ~(cadr vs))
+                 (do ~(code-of-body body (list (cons name (car vs))))
+                     (loop (+ ~(car vs) 1) ~(cadr vs)))
+                 nil)))
+       (loop ~(code-of from) ~(code-of to)))))
+
+(def (loop x) (print "  the caller's own loop:" x))
+(def (squares n) (for (k 0 n) (loop (* k k))))
+(squares 4)
+;; The body's (loop ...) is the global loop above, not the splice's: the
+;; splice's loop is a generated name that no source text can mean. Inside a
+;; bracket the splice expands too, and the code shows both:
+(print `(fn (n) (for (k 0 n) (loop k))))
+
+;; ------------------------------------------------ data from the source
+;; A splice can read an argument as data. printf checks its format string
+;; while the file is built: a wrong number of arguments stops the load.
+(def~ count-holes
+  (fn (s i)
+    (cond ((= i (string-length s)) 0)
+          ((eq? (string-ref s i) "%") (+ 1 (count-holes s (+ i 1))))
+          (else (count-holes s (+ i 1))))))
+(def~ split-holes          ; the pieces of s between the %s
+  (fn (s start i)
+    (cond ((= i (string-length s)) (list (substring s start i)))
+          ((eq? (string-ref s i) "%")
+           (cons (substring s start i) (split-holes s (+ i 1) (+ i 1))))
+          (else (split-holes s start (+ i 1))))))
+(def~ interleave
+  (fn (pieces args)
+    (if (null? args) (list (lift (car pieces)))
+        (cons (lift (car pieces))
+              (cons `(show ~(car args)) (interleave (cdr pieces) (cdr args)))))))
+(def~ (printf fmt . args)
+  (let* ((f (syntax->datum fmt)) (n (count-holes f 0)))
+    (if (= n (length args))
+        `(print ~(gen-app `string-append (interleave (split-holes f 0 0) (map code-of args))))
+        (error "printf:" f "has" n "holes but" (length args) "arguments"))))
+
+(let* ((x 6) (y 7)) (printf "% times % is %" x y (* x y)))
+(print "check:" (cdr (try (fn () (check "(printf \"% and %\" 1)")))))
+
+;; ------------------------------------------------ hygiene of the prelude's let*
+;; A list pattern binds a temporary (named xs) for the value it takes apart.
+;; The body is built with only the pattern's names added, so a caller's own
+;; xs is not captured:
+(let xs 100
+  (print "outer xs survives:" (let* (((a b) (list 1 2))) (+ a b xs))))
+(print `(fn (xs) (let* (((a b) (list 1 2))) (+ a b xs))))
+
+;; ------------------------------------------------ splice names can't be rebound
+;; Whether (name ...) is a splice call then depends only on the file's
+;; definitions, never on local scope:
+(print "rebinding:" (cdr (try (fn () (check "(def (f for) (+ for 1))")))))

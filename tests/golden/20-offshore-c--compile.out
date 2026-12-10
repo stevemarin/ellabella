@@ -1,0 +1,137 @@
+=== power (01)
+long power13(long x_1) {
+  long y_4 = (x_1 * 1);
+  long y_3 = (x_1 * (y_4 * y_4));
+  long y_2 = (y_3 * y_3);
+  return (x_1 * (y_2 * y_2));
+}
+
+  x^13 (2) => (8192 8192 8192) agree
+  x^13 (3) => (1594323 1594323 1594323) agree
+  x^13 (-5) => (-1220703125 -1220703125 -1220703125) agree
+generated C, power13(x)           => 1594323   time: #time
+hand C, n at run time             => 1594323   time: #time
+hand C, 13 written in the source  => 1594323   time: #time
+
+=== regex (06): the pattern ab*c.d
+bool match_abcd(msp_str t_1) {
+  {
+    long i_3;
+    i_3 = 0;
+    goto search_2;
+    search_2: {
+      bool t1_;
+      if ((i_3 < t_1.n)) {
+        if (('a' == t_1.p[i_3])) {
+          {
+            long j_5;
+            j_5 = (i_3 + 1);
+            goto star_4;
+            star_4: {
+              if (!((j_5 < t_1.n) && ('c' == t_1.p[j_5]) && (((j_5 + 1) < t_1.n) && ((((j_5 + 1) + 1) < t_1.n) && ('d' == t_1.p[((j_5 + 1) + 1)]))))) {
+                if ((j_5 < t_1.n)) {
+                  if (('b' == t_1.p[j_5])) {
+                    j_5 = (j_5 + 1);
+                    goto star_4;
+                  } else {
+                    t1_ = false;
+                    goto done2_;
+                  }
+                } else {
+                  t1_ = false;
+                  goto done2_;
+                }
+              } else {
+                t1_ = true;
+                goto done2_;
+              }
+            }
+          }
+          done2_:;
+        } else {
+          t1_ = false;
+        }
+      } else {
+        t1_ = false;
+      }
+      if (!t1_) {
+        if ((i_3 < t_1.n)) {
+          i_3 = (i_3 + 1);
+          goto search_2;
+        } else {
+          return false;
+        }
+      } else {
+        return true;
+      }
+    }
+  }
+}
+
+  ab*c.d ('abcxd') => (#t #t #t) agree
+  ab*c.d ('zzabbbbcqd') => (#t #t #t) agree
+  ab*c.d ('abc') => (#f #f #f) agree
+  ab*c.d ('') => (#f #f #f) agree
+  ab*c.d ('xxabd') => (#f #f #f) agree
+  ab*c.d ('acxd') => (#t #t #t) agree
+  ^ab*c.d$ ('acxd') => (#t #t #t) agree
+  ^ab*c.d$ ('abbbbcxd') => (#t #t #t) agree
+  ^ab*c.d$ ('abbbbc') => (#f #f #f) agree
+  ^ab*c.d$ ('xabcqd') => (#f #f #f) agree
+generated C                      => 1   time: #time
+hand C, pattern at run time      => 1   time: #time
+hand C, pattern in the source    => 1   time: #time
+
+=== streams (17)
+long tri_sum(long n_1) {
+  {
+    long x_3;
+    long x_4;
+    long x_6;
+    long x_7;
+    long x_8;
+    long x_9;
+    x_3 = 0;
+    x_4 = 0;
+    goto f_2;
+    f_2: {
+      if ((x_4 >= n_1)) {
+        return x_3;
+      } else {
+        x_6 = x_3;
+        x_7 = (x_4 + 1);
+        x_8 = x_4;
+        x_9 = 0;
+        goto f_5;
+      }
+    }
+    f_5: {
+      if ((x_9 >= x_8)) {
+        x_3 = x_6;
+        x_4 = x_7;
+        goto f_2;
+      } else {
+        long t_10 = (x_8 * x_9);
+        x_6 = (x_6 + t_10);
+        x_9 = (x_9 + 1);
+        goto f_5;
+      }
+    }
+  }
+}
+
+  sq-evens (1000) => (166167000 166167000 166167000) agree
+  tri-sum  (60) => (1531345 1531345 1531345) agree
+  zz       (60 60) => (1392059 1392059 1392059) agree
+  zz       (9 9) => (436 436 436) agree
+  zz       (12 5) => (63 63 63) agree
+  zz       (0 7) => (0 0 0) agree
+--- sum of squares of evens below 1000
+generated C  => 166167000   time: #time
+hand C       => 166167000   time: #time
+--- sum of x*y for y < x < 60
+generated C  => 1531345   time: #time
+hand C       => 1531345   time: #time
+--- zip of two nested streams, n = m = 60
+generated C  => 1392059   time: #time
+hand C       => 1392059   time: #time

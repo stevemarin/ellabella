@@ -1,0 +1,16 @@
+`(fn (p_1)
+   (and
+     (pair? p_1)
+     (str? (car p_1))
+     (and
+       (pair? (cdr p_1))
+       (num? (car (cdr p_1)))
+       (and
+         (pair? (cdr (cdr p_1)))
+         (letrec ok_2
+           (fn (xs_3)
+             (or (null? xs_3) (and (str? (car xs_3)) (ok_2 (cdr xs_3)))))
+           (ok_2 (car (cdr (cdr p_1)))))
+         (null? (cdr (cdr (cdr p_1))))))))
+#t
+#f

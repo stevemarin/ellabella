@@ -1,0 +1,41 @@
+kernel: `(fn (x_1)
+   (let acc_2 0
+     (do
+       (set! acc_2 (+ (* acc_2 x_1) 3))
+       (do
+         (set! acc_2 (+ (* acc_2 x_1) 0))
+         (do
+           (set! acc_2 (+ (* acc_2 x_1) 2))
+           (do (set! acc_2 (+ (* acc_2 x_1) 7)) acc_2))))))
+long poly(long x_1) {
+  long acc_2 = 0;
+  acc_2 = ((acc_2 * x_1) + 3);
+  acc_2 = ((acc_2 * x_1) + 0);
+  acc_2 = ((acc_2 * x_1) + 2);
+  acc_2 = ((acc_2 * x_1) + 7);
+  return acc_2;
+}
+
+  C poly(2) => 35
+run: StageError: run refuses set!: it is for kernels, which offshore accepts; code that is run is immutable
+    (set! acc (+ (* acc x) 3))
+  in code generated at 22c-core.msp:24
+immutable: `(fn (x_1) (+ (* (+ (* (+ (* (+ (* 0 x_1) 3) x_1) 0) x_1) 2) x_1) 7))
+  run poly(2) => 35   C poly(2) => 35
+long sum_squares(long n_1) {
+  long i_2 = 0;
+  long s_3 = 0;
+  while ((i_2 < n_1)) {
+    s_3 = (s_3 + (i_2 * i_2));
+    i_2 = (i_2 + 1);
+  }
+  return s_3;
+}
+
+  sum of squares below 10 => 285
+offshore: OffshoreError: set! of c_2 from inside another function
+  at 22c-core.msp:58
+check: ('def count: set! is only for kernels (code that is offshored): stage 0 is immutable\n      in: (set! n (length xs))')
+def in a bracket: StageError: not Core: def is not a Core form
+    (def x 1)
+  in code generated at 22c-core.msp:66

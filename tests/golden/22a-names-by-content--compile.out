@@ -1,0 +1,12 @@
+shared: `(fn (x_1) (let t_2 (expensive x_1) (+ t_2 t_2)))
+not shared: `(fn (x_1 y_2)
+   (let t_3 (expensive x_1) (let t_4 (expensive y_2) (+ t_3 t_4))))
+from two places: `(fn (x_1) (let t_2 (expensive x_1) (* t_2 t_2)))
+ack m=2: `(letrec ((f_1 (fn (n_2) (if (= n_2 0) (f_3 1) (f_3 (f_1 (- n_2 1))))))
+          (f_3 (fn (n_4) (if (= n_4 0) (f_5 1) (f_5 (f_3 (- n_4 1))))))
+          (f_5 (fn (n_6) (+ n_6 1))))
+   f_1)
+  ack(2,3) = 9
+only what is used: `(letrec ((f_1 (fn (n_2) (+ n_2 1)))) f_1)
+`(fn (a_1 b_2) (let t_3 (+ a_1 b_2) (+ t_3 t_3)))
+printed the same both times: #t

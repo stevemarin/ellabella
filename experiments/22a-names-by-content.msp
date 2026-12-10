@@ -1,0 +1,70 @@
+; 22a — Generated names by content: genlet and genletrec without tables
+;
+; Roadmap §8's write rule says stage 0 never stores a newer value into an
+; older object. msp broke it in two places, both inside the implementation:
+;   - genlet kept a table from (expression, locus) to its binding, so asking
+;     twice for the same expression reused one binding (sharing, as in CSE);
+;   - with-locus-rec kept a table of the functions requested through
+;     mkgenlet, so asking twice for the same key tied the knot.
+; Both tables were written from deep inside generator calls. With collection
+; at returns (21b-d) a native version would leave them pointing at freed
+; memory.
+;
+; Now a binding's name comes from what was asked for: genlet's from the
+; expression and the locus, genletrec's from the key and the locus. The same
+; request always gets the same name, and bindings with the same name are
+; the same binding, merged as code is combined. A genletrec request travels
+; up inside the code that asked for it, as genlet bindings always did, and
+; with-locus-rec collects the requests from the code it is given, runs each
+; generator once, and repeats until no new requests appear. Both tables are
+; gone, and 13, 18 and 19 generate the same code as before.
+;
+; Decision 14 comes with it: printed code numbers its generated names x_1,
+; x_2, ... in order of appearance. A name made from content isn't a counter,
+; and printing shouldn't depend on how many names were made before anyway.
+
+(def (expensive n) (* n n))
+
+;; ------------------------------------------------ sharing without a table
+;; The same expression asked for twice: one binding, used twice.
+(def (twice c) `(+ ~(genlet c) ~(genlet c)))
+(print "shared:" `(fn (x) ~(twice `(expensive x))))
+;; Different expressions, different bindings:
+(print "not shared:" `(fn (x y) (+ ~(genlet `(expensive x)) ~(genlet `(expensive y)))))
+;; Asked for in two separate generators, combined later: still one binding,
+;; because the name is the same wherever it was made.
+(def (left x) (genlet `(expensive ~x)))
+(def (right x) (genlet `(expensive ~x)))
+(print "from two places:" `(fn (x) (* ~(left `x) ~(right `x))))
+
+;; ------------------------------------------------ knot-tying without a table
+;; 13's Ackermann generator, unchanged. Each (g loop k) call returns code
+;; whose name comes from k, so the recursive requests for the same k meet.
+(def (sack m)
+  (with-locus-rec (fn (l)
+    (let g (mkgenlet l)
+      (letrec loop (fn (m)
+          (if (= m 0) `(fn (n) (+ n 1))
+              `(fn (n) (if (= n 0) (~(g loop (- m 1)) 1)
+                           (~(g loop (- m 1)) (~(g loop m) (- n 1)))))))
+        (g loop m))))))
+(print "ack m=2:" (sack 2))
+(print "  ack(2,3) =" ((run (sack 2)) 3))
+;; A request that no surviving code mentions is never generated: the code
+;; that asked was thrown away.
+(def (wasteful)
+  (with-locus-rec (fn (l)
+    (let g (mkgenlet l)
+      (letrec f (fn (k) `(fn (n) (+ n ~(lift k))))
+        (do (g f 99)            ; asked for, then dropped
+            (g f 1)))))))
+(print "only what is used:" (wasteful))
+
+;; ------------------------------------------------ printing
+;; Generate the same code twice: the second time made new names, but it
+;; prints the same, so outputs can be compared (and golden-tested).
+(def (gen-fn-code) `(fn (a b) ~(twice `(+ a b))))
+(def first (show (gen-fn-code)))
+(def second (show (gen-fn-code)))
+(print first)
+(print "printed the same both times:" (eq? (string->symbol first) (string->symbol second)))

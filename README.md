@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~3400-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~3700-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -18,23 +18,34 @@ renamed automatically (hygiene). A present-stage variable used inside a bracket
 is persisted into the code (cross-stage persistence). The language has no
 macros, no reflection, no `eval` of data and no types.
 
-A little sugar is built in, expanded when a file is read, so it works at every
-stage, inside brackets too. It exists because users can't add their own (limit
-8):
+**A file is a bracket** (23). Before a file runs, each top-level form is
+_built_, as if the whole file were inside a bracket. That is stage −1, and it is
+where syntax is extended, with no separate macro system:
 
-- `(let ((p e) ...) body ...)` binds sequentially. Each `p` is a name, `_`, or a
-  list pattern such as `(op (a b) . rest)`.
+- `(def~ (name . params) body)` defines a **splice**. A later form
+  `(name arg ...)` is a splice call: `name` runs while the form is built, and the
+  code it returns takes the call's place. Splice names can't be rebound as
+  variables.
+- A splice receives each argument as a **syntax closure**, the source with the
+  scope it was written in. `(syntax->datum s)` reads it as data,
+  `(syntax-parts s)` splits a list form, and `(code-of s binds)` builds it as
+  hygienic code in its own scope, plus exactly the binders in `binds`.
+- A top-level `~e` runs `e` while the file is built; the code it returns is the
+  form.
+
+`prelude.eb` uses this for the two derived forms, which used to be read-time
+sugar in `msp.py`:
+
+- `(let* ((p e) ...) body ...)` binds sequentially. Each `p` is a name, `_`, or
+  a list pattern such as `(op (a b) . rest)`.
 - `(case e ((k ...) body ...) ... (else body ...))` dispatches on `eq?` keys.
-- `apply`, `string->symbol` and `symbol->string` are primitives.
 
-One extension sits on top, used by the `b` experiments and 16: **`(reset e)` /
-`(shift k e)`**, delimited control. It lets 05 and 08 be redone in direct style,
-to measure what plain MSP was missing there. Each `reset` runs its body on its
-own thread, and `shift` suspends that thread. A thread can be resumed only once,
-which is enough for let-insertion. Calling `k` again _replays_: the `reset`'s
-body runs again from the start, and the earlier shifts get the answers they got
-the first time. That makes continuations multi-shot, which if-insertion needs
-(16).
+`apply`, `string->symbol` and `symbol->string` are primitives.
+
+Until 22b, one more extension sat on top: `shift`/`reset`, delimited control,
+on threads, made multi-shot by replay. It let 05, 08 and 16 be written in direct
+style. 22b deleted it (roadmap decision 12), and those experiments are now in
+explicit continuation-passing style, generating the same code.
 
 A second way to do let-insertion needs no control effects at all (13):
 **`genlet` / `genletrec`**, after Kiselyov and Yallop. A code value can carry
@@ -63,21 +74,30 @@ unknown, and reports only what is definitely wrong. Two ways around it:
 - `(unchecked e)` exempts one expression;
 - `--unchecked` turns the checker off for the whole run.
 
-Generation is also guarded by a **dynamic scope-extrusion check** (12). A
-generated variable is in scope only while the body of its binder is being built.
-Every code value carries its free generated variables. Whenever code is spliced,
-bracketed, run or printed, every one of those variables must be in scope at that
-moment, or the generator stops with an error naming the variable and its binder.
-The default is the _Cause-for-Concern_ variant, which tolerates code that is out
-of scope only while a captured continuation could still bring it back.
-`(scope-check 'eager)` switches to BER MetaOCaml's stricter check, and
-`(scope-check 'off)` turns checking off.
+Generation is also guarded by a **dynamic scope-extrusion check** (12), as in
+BER MetaOCaml. A generated variable is in scope only while the body of its
+binder is being built. Every code value carries its free generated variables.
+Whenever code is spliced, bracketed, run or printed, every one of those
+variables must be in scope at that moment, or the generator stops with an error
+naming the variable and its binder. `(scope-check 'off)` turns checking off.
+
+What a bracket builds is **Core** (22c), whose grammar is in
+[docs/core.md](docs/core.md). `run` and `offshore` check it first, and the
+consumer decides which forms are legal: `offshore` accepts `set!` and `while`
+for C kernels, and `run` refuses them with an error naming the bracket.
+
+Errors name **source positions** (22): `at FILE:LINE` for the file's own code,
+and `in code generated at FILE:LINE` for code a bracket made, naming that
+bracket. `python3 tests/golden.py` runs every experiment in both modes and
+compares the output with `tests/golden/`, with times masked; it also checks the
+result of every bracket against the Core grammar.
 
 ```bash
 python3 msp.py experiments/02-interpreter-to-compiler.msp
 for f in experiments/*.msp; do echo "== $f"; python3 msp.py "$f"; done
 python3 msp.py --unchecked some-file.msp     # skip the level checker
 python3 msp.py --compile some-file.msp       # compile to Python; benchmarks report time
+python3 tests/golden.py                      # every experiment, both modes, vs tests/golden/
 ```
 
 "Steps" are evaluator steps counted by the host, a rough cost measure. With
@@ -85,7 +105,7 @@ python3 msp.py --compile some-file.msp       # compile to Python; benchmarks rep
 it. So do top-level definitions and closed lambdas that contain no brackets, so
 the unstaged program and the generated one are both Python, and the comparison
 measures staging rather than "compiled vs interpreted". Generators and anything
-else the compiler doesn't handle (`shift/reset`, nested `run`) stay interpreted,
+else the compiler doesn't handle (brackets, nested `run`) stay interpreted,
 and compiled and interpreted functions call each other freely. A `letrec` group
 whose functions tail-call each other (and make no closures) becomes one loop,
 since Python has no tail calls. `bench` then reports wall-clock time per call
@@ -120,34 +140,38 @@ Every experiment prints the same results in both modes, except where 15, 21, 21b
 
 ## Results
 
-| #   | experiment                                 | works?         | result                                                                                                                                  |
-| --- | ------------------------------------------ | -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps. Compiled: 0.43 → 0.11 µs                                                                                                |
-| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs; hand-written: 47 µs                                             |
-| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                                  |
-| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                                  |
-| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                                       |
-| 05b | the same, with `shift/reset`               | yes            | direct style: one `let!` call, no CPS. A misplaced `reset` would produce ill-scoped code; the scope check (12) stops it                 |
-| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps. Compiled: 32 → 11 µs                                                                                               |
-| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                                      |
-| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                                      |
-| 08b | autodiff with sharing, `shift/reset`       | yes            | user's `f` unchanged. The CPS version forces `f` into CPS too; both generate identical code                                             |
-| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                                        |
-| 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                                                                  |
-| 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter, and 05b's misplaced `reset`               |
-| 12  | dynamic scope-extrusion checks             | yes            | eager vs Cause-for-Concern on the POPL 2026 listings: matches the paper's Table 4. C4C accepts Listing 10, eager doesn't                |
-| 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b without `shift`: no `reset` to misplace, no dead bindings. Ackermann and n mutually recursive functions                     |
-| 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                              |
-| 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400                        |
-| 16  | if-insertion ("the trick"), multi-shot `k` | yes            | direct style via replay; a DFA compiles to one function per state. Replay costs 1.3× (depth 1) to 2.6× (depth 5) over CPS               |
-| 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged         |
-| 18  | staged query compiler + optimiser          | yes            | pushdown and index joins for data or tagless-final predicates; bracket generators only get pushdown (by probing). 75× over interpreting |
-| 19  | staged interpreter for a subset of msp     | yes            | 16 functions: within 1% of hand-written in steps, 0–22% faster with `--compile`, 400–750× over the meta-interpreter. Scales linearly    |
-| 20  | the generators of 01, 06, 17 emitting C    | yes            | generators unchanged. Regex 6× faster than Kernighan–Pike's C; fused streams as fast as hand-written loops; `power` no better than `cc` |
-| 21  | what staging says about run-time memory    | yes            | compiled code allocates only what the program needs (02: 5,963 pairs → 0; 18: 71,469 → 45, the output). Fused loops allocate nothing    |
-| 21b | collecting at returns (simulated)          | yes            | peaks 7–12× lower for 0–4% copying (19 sort: 17,233 → 2,273); the doubling rule is needed (17: copying 4,456% → 66%); no escapes        |
-| 21c | collecting at tail calls too (simulated)   | yes            | 18: peak 18,742 → 527; a stream loop 7,539 → 261 with no `loop-carry`; use-after-free 0 in every run                                    |
-| 21d | the arena runtime in C, on replayed traces | yes            | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; copying 4–19 ns per object copied; a region per call costs 0.3–0.5 ns      |
+| #   | experiment                                 | works?         | result                                                                                                                                   |
+| --- | ------------------------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps. Compiled: 0.43 → 0.11 µs                                                                                                 |
+| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs; hand-written: 47 µs                                              |
+| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                                   |
+| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                                   |
+| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                                        |
+| 05b | the same, after `shift/reset` (CPS)        | yes            | was direct style with `shift`; now explicit CPS (22b), same code. The misplaced `reset` that extruded scope can no longer be written     |
+| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps. Compiled: 32 → 11 µs                                                                                                |
+| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                                       |
+| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                                       |
+| 08b | autodiff with sharing, in CPS              | yes            | was direct style with `shift`; now CPS (22b), same code, but the user's `f` must be rewritten in CPS. 13 keeps `f` unchanged             |
+| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                                         |
+| 10  | "deriving" validators from a schema        | yes            | only if the schema is supplied as data                                                                                                   |
+| 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter                                             |
+| 12  | dynamic scope-extrusion check              | yes            | eager, as BER MetaOCaml. Without `shift` (22b), the extrusions left are a persisted closure and `run` of open code; both are caught      |
+| 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b in direct style with no control effects: no `reset` to misplace, no dead bindings. Ackermann, n mutually recursive functions |
+| 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                               |
+| 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400                         |
+| 16  | if-insertion ("the trick")                 | yes            | with `k` explicit (22b), same code as with multi-shot `shift`; a DFA compiles to one function per state                                  |
+| 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged          |
+| 18  | staged query compiler + optimiser          | yes            | pushdown and index joins for data or tagless-final predicates; bracket generators only get pushdown (by probing). 75× over interpreting  |
+| 19  | staged interpreter for a subset of msp     | yes            | 16 functions: within 1% of hand-written in steps, 0–22% faster with `--compile`, 400–750× over the meta-interpreter. Scales linearly     |
+| 20  | the generators of 01, 06, 17 emitting C    | yes            | generators unchanged. Regex 6× faster than Kernighan–Pike's C; fused streams as fast as hand-written loops; `power` no better than `cc`  |
+| 21  | what staging says about run-time memory    | yes            | compiled code allocates only what the program needs (02: 5,963 pairs → 0; 18: 71,469 → 45, the output). Fused loops allocate nothing     |
+| 21b | collecting at returns (simulated)          | yes            | peaks 7–12× lower for 0–4% copying (19 sort: 17,233 → 2,273); the doubling rule is needed (17: copying 4,456% → 66%); no escapes         |
+| 21c | collecting at tail calls too (simulated)   | yes            | 18: peak 18,742 → 527; a stream loop 7,539 → 261 with no `loop-carry`; use-after-free 0 in every run                                     |
+| 21d | the arena runtime in C, on replayed traces | yes            | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; copying 4–19 ns per object copied; a region per call costs 0.3–0.5 ns       |
+| 22  | golden outputs; source positions           | yes            | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it                        |
+| 22a | generated names by content                 | yes            | `genlet`'s memo and `genletrec`'s table deleted; the same code up to renaming everywhere; printing numbers names per code value          |
+| 22c | Core and its two consumers                 | yes            | [docs/core.md](docs/core.md), checked on every bracket; `offshore` compiles `set!`/`while` to C, `run` refuses them naming the bracket   |
+| 23  | a file is a bracket; syntax closures       | yes            | `def~` splices; `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate the same code in the same steps     |
 
 ### What plain MSP can do
 
@@ -321,7 +345,8 @@ decision is also what gives hygiene and well-scoped output.
 4. **Duplicated computation.** Splicing a code value twice computes it twice
    (05). Let-insertion fixes it, but because a bracket builds one expression,
    the generator has to be written in continuation-passing style. **Adding
-   `shift/reset` removes the CPS completely** (05b, 08b):
+   `shift/reset` removed the CPS completely** (05b, 08b, before 22b; what
+   follows is what that measured, and why 22b deleted it again):
    - `sfib` becomes the naive version plus one `let!` call.
    - In 08b, the user's function `f` stays untouched. Without `shift/reset`, CPS
      spreads past the library into the user's code (compare `f` with `f-cps`).
@@ -407,12 +432,14 @@ decision is also what gives hygiene and well-scoped output.
    - **What it misses** comes from gradual typing: function parameters are
      unknown, so open code passed through a function isn't caught, and neither
      is code that is open on only one branch.
-   - **It also misses scope extrusion via `shift` (05b).** The checker doesn't
+   - **It also missed scope extrusion via `shift` (05b, until 22b).** The checker doesn't
      know where `let!` will move a binding. Catching that statically needs
      classifiers that are _ordered_ by scope (refined environment classifiers),
      and those reject most useful let-insertion (see below).
 
-   **The dynamic scope check (12) covers what the static checker can't.** It
+   **The dynamic scope check (12) covers what the static checker can't.** (The
+   points about `shift` and C4C below were measured before 22b deleted both;
+   12 now compares the eager check with no check.) It
    follows BER MetaOCaml (Kiselyov, FLOPS 2014), which dropped environment
    classifiers for a check like this, refined by Lee, Xie, Kiselyov and Yallop,
    "Handling Scope Checks" (POPL 2026):
@@ -473,6 +500,15 @@ decision is also what gives hygiene and well-scoped output.
    compiler read like any Lisp's. A user could not have done this. Staging makes
    programs fast; it can't make the language pleasanter to write.
 
+   **23 retires this limit without a macro system.** A file is a bracket, so a
+   stage −1 function (a splice, `def~`) can run while the file is built, and a
+   splice argument is a syntax closure: data to look at, or code to build in
+   its own scope. List patterns and `case` are now ordinary splices in
+   `prelude.eb`, and 18 and 19 generate the same code in the same number of
+   steps. A user can write the same things: 23 defines a `for` loop that can't
+   capture the caller's names, and a `printf` that checks its format string
+   while the file loads.
+
 ### Summary
 
 Plain MSP covers most of what people use metaprogramming _for_ in performance
@@ -482,10 +518,10 @@ the metaprogram is _syntax_ rather than _values_: syntax-inspecting macros,
 optimizing already-built code, and reflection. You can often get around that by
 turning the task into non-standard interpretation over values (partially static
 data, dual numbers, schemas as data), at the cost of boilerplate. Avoiding
-duplicated work used to cost CPS as well. Delimited control removes that cost,
-but brings back the scoping hazards that opaque code otherwise rules out. A
-cheap dynamic check catches those while the code is being generated (12). Better
-still, letting code values carry their pending bindings (13) does let-insertion
+duplicated work used to cost CPS as well. Delimited control removed that cost,
+but brought back the scoping hazards that opaque code otherwise rules out, and
+needed threads and replay; a cheap dynamic check caught those hazards (12), and
+22b deleted delimited control again. Letting code values carry their pending bindings (13) does let-insertion
 with no effects at all, can't extrude, doesn't speculate past a test, drops dead
 bindings, and generates mutually recursive groups of computed size. Two narrow
 holes in opacity (14), computed binders and visible constants, remove the
@@ -497,23 +533,19 @@ written once in tagless-final style and reified as data, but not when written
 with brackets, since those can be run but not read. A staged interpreter for a
 subset of the language itself (19) compiles a 16-function program to code as
 fast as hand-written, and scales linearly to 256 functions. If-insertion needs
-the continuation once per branch, and replay gives that on a one-shot substrate
-(16), at a cost that grows with nesting depth. The cost of having only staging
-that the case studies felt most is not expressiveness but syntax: nothing lets a
-user add a form, so the language's own conveniences had to be built in.
+the continuation once per branch, which an explicit continuation gives at no
+extra cost (16). The cost of having only staging that the case studies felt
+most was not expressiveness but syntax: nothing let a user add a form. 23 fixes
+that with the same machinery, by treating the file itself as a bracket.
 
 ## Possible next steps
 
 - Grow the level checker into a real type system. Infer function types instead
   of treating parameters as unknown, which would close the "through a function
-  parameter" gap. Refined environment classifiers would reject the misplaced
-  `reset` statically, but reject almost every other use of let-insertion too.
-- Add mutable refs and show scope extrusion.
+  parameter" gap.
 - Go one step past constants: reveal whether code is a variable, and test two
   variables for equality. That would allow algebraic simplification such as
   `x - x = 0`, at the cost of exposing sharing.
-- Real multi-shot continuations (copying the stack, or a CPS interpreter for
-  generators) instead of replay, to remove its depth-dependent cost.
 - Grow offshoring (20) into a front end for C: structs and arrays, `#line`
   directives pointing back at the generator, writing `.c`/`.h` files for a
   build, and a header importer so generators can read existing C types.

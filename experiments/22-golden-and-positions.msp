@@ -1,0 +1,63 @@
+; 22 — Golden outputs, and errors that name the line that generated the code
+;
+; Two things that make the experiments a regression suite and generated code
+; debuggable.
+;
+; 1. Golden outputs. tests/golden.py runs every experiment in both modes and
+;    compares what it prints with tests/golden/, with timings masked:
+;      python3 tests/golden.py            compare
+;      python3 tests/golden.py --update   accept the current outputs
+;    Every later change to msp is checked against all of them.
+;
+; 2. Positions. The reader records each form's file and line. build keeps the
+;    line of the source form each piece of generated code comes from, marked
+;    as generated, and a splice keeps the lines of the code it splices. So an
+;    error while running generated code names the line inside the bracket
+;    that produced the failing expression, even when the code was assembled
+;    from several generators in other places. The level checker reports
+;    lines too.
+;
+; With --compile, generated code runs as Python, which keeps no positions:
+; an error there names the nearest interpreted form instead (the Python back
+; end is frozen, roadmap §6). The C back end will carry them as #line (29).
+
+(def (show-error label thunk)
+  (let r (try thunk)
+    (print label (if (car r) (list 'ok (cdr r)) (cdr r)))))
+
+;; ------------------------------------------------ an error in plain code
+(def (average xs) (/ (foldl + 0 xs) (length xs)))
+(show-error "average of nothing:" (fn () (average nil)))
+
+;; ------------------------------------------------ an error in generated code
+;; Two generators in different places. The field accessor's bracket is on
+;; one line, the record reader's on others; the code they build is spliced
+;; together and run elsewhere.
+(def (field i v)
+  (if (= i 0) `(car ~v) `(cdr ~(field (- i 1) v))))   ; a mistake: cdr, not car of cdr
+(def (gen-reader n)
+  `(fn (r)
+     (+ 1
+        ~(field n `r))))
+(def read2 (run (gen-reader 2)))
+(print (gen-reader 2))
+(show-error "read field 2:" (fn () (read2 (list 10 20 30))))
+;; The expression that fails is a (cdr ...) that field's bracket made, so
+;; field's line is named: not gen-reader's, which assembled the code, and
+;; not the line that called read2. Fixing the accessor fixes it:
+(def (field i v)
+  (if (= i 0) `(car ~v) (field (- i 1) `(cdr ~v))))
+(def read2 (run (gen-reader 2)))
+(show-error "fixed:" (fn () (read2 (list 10 20 30))))
+
+;; An error inside code a splice contributed names the splice's own bracket:
+(def (gen-scale d) `(fn (x) (+ 1 ~(per `x d))))
+(def (per x d)
+  `(/ ~x ~(lift d)))
+(def scale0 (run (gen-scale 0)))
+(show-error "scale by 0:" (fn () (scale0 9)))
+
+;; ------------------------------------------------ the level checker
+(print (check "(def (f x) (+ x 1))\n(def (g y) (* y `y))"))
+;; (check "...") reads a string, so its lines aren't the file's: they are
+;; left out. For a file, the checker says "line N: def g: ...".

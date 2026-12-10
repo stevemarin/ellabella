@@ -1,22 +1,21 @@
-; 12 — Dynamic scope-extrusion checks: eager (BER MetaOCaml) vs Cause-for-Concern.
+; 12 — The dynamic scope-extrusion check (eager, as in BER MetaOCaml).
 ;
 ; Every generated variable is "in scope" only while the body of its binder is
 ; being built. Every code value carries the set of generated variables free in
 ; it. Whenever code is used (spliced with ~, built by a bracket, run, printed),
 ; each of its free variables must be in scope at that moment, or the generator
-; stops with an error naming the variable and its binder. With shift/reset,
-; "in scope" means on the CURRENT stack: a shift handler runs at its reset,
-; outside the binders inside the continuation it captured.
+; stops with an error naming the variable and its binder (Kiselyov, FLOPS
+; 2014; BER MetaOCaml).
 ;
-;   eager  checks exactly that (Kiselyov, FLOPS 2014; BER MetaOCaml).
-;   c4c    Cause-for-Concern (Lee, Xie, Kiselyov & Yallop, POPL 2026), the
-;          default. A shift MUTES the binders inside the continuation it
-;          captures: resuming that continuation could put code that mentions
-;          them back in scope, so they don't count as errors yet. Once control
-;          is back at the reset, nothing can resume it any more, so they are
-;          unmuted and the result of the reset is checked strictly.
+; This experiment first compared that check with Cause-for-Concern (Lee, Xie,
+; Kiselyov & Yallop, POPL 2026) on the paper's listings 7-11. Every one of
+; those listings used shift: a shift handler runs outside the binders in the
+; continuation it captured, so code built inside a binder could reach a place
+; where that binder no longer was. Decision 12 deleted first-class
+; continuations (22b), and with them C4C and those listings. Here are the
+; extrusions a generator can still write, and what each mode does.
 ;
-; (scope-check 'eager | 'c4c | 'off) switches modes and returns the old one.
+; (scope-check 'eager | 'off) switches modes and returns the old one.
 
 (def (outcome thunk)
   (let r (try thunk)
@@ -34,67 +33,31 @@
   (do (print "--" label)
       (scope-check 'eager)
       (print "   eager:" (outcome thunk))
-      (scope-check 'c4c)
-      (print "   c4c:  " (outcome thunk))))
+      (scope-check 'off)
+      (print "   off:  " (outcome thunk))
+      (scope-check 'eager)))
 
-(def (let! c) (shift k `(let t ~c ~(k `t))))
-(def (square c) (let t (let! c) `(* ~t ~t)))
+;; A closure persisted into generated code (cross-stage persistence) keeps the
+;; generator's environment, including code for the bracket's x. Running the
+;; generated function hands the closure back, and the code it returns
+;; mentions an x whose binder was finished long ago.
+(def smuggle
+  (fn () (let f (run `(fn (x) ~(let g (fn () `(+ x 1)) `g)))
+           `(* 2 ~((f 0))))))
+(compare "closure persisted into code smuggles `x out" smuggle)
 
-(print "=== the paper's listings")
-;; The paper's op(<<x>>) is (let c `x (shift k ...)) here: the code for x is
-;; built inside its binder, then handed to the shift handler.
-
-;; Listing 7: the handler returns open code out of the reset; it is spliced.
-(compare "L7  handler returns `x, spliced later       (both reject)"
-  (fn () (let z (reset `(fn (x) ~(let c `x (shift k c)))) `(+ ~z 1))))
-
-;; Listing 8: the extruded code is thrown away.
-(compare "L8  extruded code discarded                 (both accept)"
-  (fn () (reset `(fn (x) ~(let c `x (shift k (let w c `0)))))))
-
-;; Listing 9: the extruded code goes straight back through k.
-(compare "L9  `x passed straight back to k            (both accept)"
-  (fn () (reset `(fn (x) ~(let c `x (shift k (k c)))))))
-
-;; Listing 10: built on OUTSIDE x's binder, then passed back through k.
-;; The result is well scoped. Eager fires at the bracket; c4c sees that k
-;; (still unused) could bring x back, so it waits, and k does.
-(compare "L10 `(+ ~c 0) built outside, passed to k    (eager: false positive)"
-  (fn () (reset `(fn (x) ~(let c `x (shift k (k `(+ ~c 0))))))))
-
-;; Listing 11: the open code ends up inside (fn (x) ...) and the whole thing
-;; is thrown away. Safe, but by the time it's checked the reset has returned.
-(compare "L11 open code built, then thrown away       (c4c: false positive)"
-  (fn () (do `(fn (x) ~(reset `(fn (y) ~(let c `y (shift k c))))) `1)))
-
-(print "")
-(print "=== our own cases")
-
-(compare "misplaced reset (05b)"
-  (fn () (reset `(fn (x) ~(square `(+ x 1))))))
-(compare "handler drops k, returns open code"
-  (fn () (reset `(fn (x) ~(shift k `(+ x 1))))))
-(compare "closure smuggles a bracket out of its binder"
-  (fn () (let f (reset `(fn (x) ~(shift k (fn () `(+ x 1))))) (f))))
 (compare "run of open code (also caught statically, hence unchecked)"
   (fn () (unchecked `(fn (x) ~(do (run `(+ x 1)) `0)))))
-(compare "reset inside the binder"
-  (fn () `(fn (x) ~(reset (square `(+ x 1))))))
-(compare "invariant code motion past (fn (x) ...)"
-  (fn () (reset `(fn (x) (+ x ~(square `(* 6 7)))))))
+
+;; The two ways to insert a let cannot extrude:
+(def (let! c k) `(let t ~c ~(k `t)))
+(compare "CPS let-insertion: the let wraps what k builds, inside the binder"
+  (fn () `(fn (x) ~(let! `(+ x 1) (fn (t) `(* ~t ~t))))))
+(compare "genlet asked to land outside x's binder lands at the binder"
+  (fn () (with-locus (fn (l) `(fn (x) ~(let t (genlet `(+ x 1) l) `(* ~t ~t)))))))
 
 (print "")
-(print "=== the error messages for the misplaced reset")
-(scope-check 'eager)
-(print "eager:" (cdr (try (fn () (reset `(fn (x) ~(square `(+ x 1))))))))
-(scope-check 'c4c)
-(print "c4c:" (cdr (try (fn () (reset `(fn (x) ~(square `(+ x 1))))))))
-;; Eager points at the exact splice (~c inside let!). c4c has to wait until
-;; the reset returns -- before that, k might still have put x back in scope --
-;; so it reports later, but shows the ill-scoped result and names the shift.
-
-(print "")
-(print "=== and with no check at all")
-(scope-check 'off)
-(print "off:" (reset `(fn (x) ~(square `(+ x 1)))))
-(scope-check 'c4c)
+(print "=== the error message")
+(print (cdr (try smuggle)))
+;; The check fires as soon as g builds its bracket again, outside the binder
+;; of x: the first moment the smuggled code exists where x does not.

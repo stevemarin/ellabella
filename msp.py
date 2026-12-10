@@ -16,10 +16,10 @@ Binders inside brackets are renamed automatically (hygiene). A present-stage
 variable used inside a bracket is "cross-stage persisted": numbers/bools become
 literals, anything else (closures, lists) is embedded by reference as (% value).
 
-Extensions, each measured separately (see README): shift/reset (multi-shot
-by replay), effect-free let(rec)-insertion (genlet / with-locus / mkgenlet / with-locus-rec),
-computed binders (gen-fn / gen-let / gen-app), and one exception to opacity: code may
-reveal that it is a constant (code-const? / code-value).
+Extensions, each measured separately (see README): effect-free let(rec)-insertion
+(genlet / with-locus / mkgenlet / with-locus-rec), computed binders (gen-fn /
+gen-let / gen-app / gen-cond), and one exception to opacity: code may reveal that
+it is a constant (code-const? / code-value).
 
 With --compile, `run` compiles generated code to Python (as do bracket-free
 top-level definitions), so benchmarks measure wall-clock time. (offshore 'f
@@ -28,7 +28,9 @@ compile it with cc.
 
 Base language: ints, bools, strings, symbols ('x), cons lists, first-class fns,
 let / letrec / if / cond / and / or / do, top-level def. Pure except `print`.
-Sugar, expanded when read: (let ((pattern e) ...) body ...) and case.
+A file is a bracket: each top-level form is built (stage -1) before it runs,
+and splices defined with def~ run then (experiment 23). let* with patterns and
+case are splices in prelude.eb. Kernels (offshore) also accept set! and while.
 """
 
 import atexit
@@ -37,7 +39,6 @@ import gc
 import hashlib
 import itertools
 import os
-import queue
 import re
 import shutil
 import subprocess
@@ -45,6 +46,7 @@ import sys
 import tempfile
 import threading
 import time
+import weakref
 from typing import ClassVar
 
 
@@ -65,6 +67,23 @@ class Sym:
         return self.name
 
 
+class GSym(Sym):
+    """A generated name: made by build for a binder, or by genlet and
+    genletrec for a binding. Never interned, so no source text can mean it.
+    base is the source name it was made from; key makes it unique: a counter
+    for a binder, and a digest of the request's content for genlet and
+    genletrec, so the same request always gets the same name and needs no
+    table to find it (experiment 22a). SAME_NAME makes equal content names
+    the same object, so GSyms compare by identity. binder describes where it
+    was bound, for errors."""
+
+    def __new__(cls, base, key, binder=None):
+        s = object.__new__(cls)
+        s.base, s.key, s.binder = base, key, binder
+        s.name = f"{base}_{key}"
+        return s
+
+
 class Pair:
     __slots__ = ("car", "cdr")
 
@@ -72,13 +91,26 @@ class Pair:
         self.car, self.cdr = a, d
 
 
+# Equal content names are already equal (GSym.__eq__). This weak cache also
+# makes them the same object, so code that compares variables with `is`
+# works too. It keeps nothing alive; a native implementation compares names
+# as values and needs no such thing.
+SAME_NAME = weakref.WeakValueDictionary()
+CHECK_CORE = bool(os.environ.get("MSP_CHECK_CORE"))  # check every bracket (tests)
+
+SERIAL = itertools.count(1)  # numbers closures, code values, loci and slots,
+# in the order they are made: what a content key uses for a value that has no
+# content of its own to compare, instead of its address
+
+
 class Closure:
-    __slots__ = ("body", "env", "name", "params")
+    __slots__ = ("body", "env", "name", "params", "uid")
 
     interp = None  # set by Interp: lets compiled code call interpreted closures
 
     def __init__(self, params, body, env, name=None):
         self.params, self.body, self.env, self.name = params, body, env, name
+        self.uid = next(SERIAL)
 
     def __call__(self, *args):
         return Closure.interp.apply(self, list(args))
@@ -98,31 +130,49 @@ class Code:
     Variables bound by them do not count as free in .fv; the free variables of
     their right-hand sides do."""
 
-    __slots__ = ("ast", "cand", "fv", "vb")
+    __slots__ = ("ast", "cand", "fv", "uid", "vb")
 
     def __init__(self, ast, fv=frozenset(), vb=(), cand=None):
         self.ast, self.fv, self.vb = ast, frozenset(fv), tuple(vb)
-        self.cand = cand or {}  # id(VB) -> slot keys: see Interp.guarded
+        self.cand = cand or {}  # VB's var -> slot keys: see Interp.guarded
+        self.uid = next(SERIAL)
 
 
 class VB:
     """A virtual binding. kind "let" (genlet): var = ast, waiting to be placed.
     kind "rec" (genletrec): var will be bound by the letrec its locus makes.
     fv: generated variables the right-hand side depends on (including the
-    variables of the bindings it depends on), which decides where it may land."""
+    variables of the bindings it depends on), which decides where it may land.
 
-    __slots__ = ("ast", "fv", "kind", "locus", "var")
+    A binding is identified by its var: genlet and genletrec name a request
+    by its content, so two VBs with the same var are the same binding.
+    A "rec" binding also carries the request: its generator and key, which
+    with-locus-rec runs once it has collected the requests (no table), and n,
+    which orders requests by when they were made."""
 
-    def __init__(self, kind, var, ast, fv, locus):
+    __slots__ = ("ast", "fv", "gen", "key", "kind", "locus", "n", "var")
+
+    def __init__(self, kind, var, ast, fv, locus, gen=None, key=None):
         self.kind, self.var, self.ast, self.fv, self.locus = kind, var, ast, fv, locus
+        self.gen, self.key, self.n = gen, key, next(SERIAL)
 
 
 class Locus:
-    """A place marked by with-locus / with-locus-rec where bindings may land."""
+    """A place marked by with-locus / with-locus-rec where bindings may land.
+    n numbers it, for the content keys of the bindings aimed at it."""
 
     def __init__(self, rec):
         self.rec = rec
-        self.table = []  # with-locus-rec: [key, var, generator, rhs code, VB]
+        self.n = next(SERIAL)
+
+
+class SlotKey:
+    """Identifies a conditional branch (see Slot); n numbers it."""
+
+    __slots__ = ("n",)
+
+    def __init__(self):
+        self.n = next(SERIAL)
 
 
 class Acc:
@@ -142,16 +192,16 @@ class Acc:
         # outside any slot means it runs whenever this code does, so it is
         # no longer a candidate.
         for r in vbs:
-            k = cand.get(id(r)) if cand else None
-            if id(r) not in self.seen:
-                self.seen.add(id(r))
+            k = cand.get(r.var) if cand else None
+            if r.var not in self.seen:
+                self.seen.add(r.var)
                 self.vb.append(r)
                 if k is not None:
-                    self.cand[id(r)] = k
+                    self.cand[r.var] = k
             elif k is None:
-                self.cand.pop(id(r), None)
-            elif id(r) in self.cand:
-                self.cand[id(r)] = self.cand[id(r)] | k
+                self.cand.pop(r.var, None)
+            elif r.var in self.cand:
+                self.cand[r.var] = self.cand[r.var] | k
 
     def add_code(self, c):
         self.fv |= c.fv
@@ -163,7 +213,7 @@ class Acc:
         ast, here, self.vb = place(self.vb, ast, must, self.cand)
         for b in here:
             self.fv |= b.fv
-            self.cand.pop(id(b), None)
+            self.cand.pop(b.var, None)
         self.fv -= {b.var for b in here}
         return ast
 
@@ -172,19 +222,41 @@ class Acc:
         for r in self.vb:
             fv |= r.fv
         fv -= {r.var for r in self.vb}
-        ids = {id(r) for r in self.vb}
-        return Code(ast, fv, self.vb, {k: v for k, v in self.cand.items() if k in ids})
+        mine = {r.var for r in self.vb}
+        return Code(ast, fv, self.vb, {k: v for k, v in self.cand.items() if k in mine})
 
 
-def ast_key(a):
-    """A hashable structural key for an AST (type-tagged, so 1 != #t)."""
+def content_key(a):
+    """A hashable key for an AST or a stage-0 value, from its content alone
+    (type-tagged, so 1 != #t). Nothing in it depends on an address: values
+    with no content to compare (closures, code values, primitives) are keyed
+    by their serial number or name."""
     if isinstance(a, list):
-        return tuple(ast_key(x) for x in a)
+        return tuple(content_key(x) for x in a)
     if isinstance(a, Slot):
-        return ("slot", id(a.key), ast_key(a.ast))
+        return ("slot", a.key.n, content_key(a.ast))
     if isinstance(a, Const):
-        return ("%", id(a.v))
+        return ("%", content_key(a.v))
+    if isinstance(a, GSym):
+        return ("gen", a.base, a.key)
+    if isinstance(a, Sym):
+        return ("sym", a.name)
+    if isinstance(a, Pair):
+        items = []
+        while isinstance(a, Pair):
+            items.append(content_key(a.car))
+            a = a.cdr
+        return ("list", tuple(items), content_key(a))
+    if isinstance(a, (Closure, Code, Locus)):
+        return (type(a).__name__, a.uid if not isinstance(a, Locus) else a.n)
+    if callable(a):
+        return ("prim", getattr(a, "__name__", "?"))
     return (type(a).__name__, a)
+
+
+def digest(key):
+    """A short name for a content key."""
+    return hashlib.blake2b(repr(key).encode(), digest_size=6).hexdigest()
 
 
 class Slot:
@@ -215,7 +287,7 @@ def fill_slot(ast, key, rs, found):
         return ast if inner is ast.ast else Slot(ast.key, inner)
     if isinstance(ast, list):
         new = [fill_slot(x, key, rs, found) for x in ast]
-        return ast if all(a is b for a, b in zip(new, ast)) else new
+        return ast if all(a is b for a, b in zip(new, ast)) else at(ast, new)
     return ast
 
 
@@ -240,15 +312,15 @@ def place(vbs, ast, must, cand=None):
             for v in r.fv:
                 needs.setdefault(v, set()).add(None)
         for r in reversed(here):
-            d = cand.get(id(r))
+            d = cand.get(r.var)
             for nd in needs.get(r.var, ()):
                 d = None if nd is None or d is None else d | nd
-            dest[id(r)] = d
+            dest[r.var] = d
             for v in r.fv:
                 needs.setdefault(v, set()).add(d)
     top, slots = [], {}
     for r in here:
-        d = dest.get(id(r))
+        d = dest.get(r.var)
         if d is None:
             top.append(r)
         else:
@@ -269,7 +341,7 @@ def strip_slots(a):
         return strip_slots(a.ast)
     if not isinstance(a, list):
         return a
-    out = [strip_slots(x) for x in a]
+    out = at(a, [strip_slots(x) for x in a])
     if out and out[0] is COND and len(out) > 1:
         last = a[-1]
         if (
@@ -285,10 +357,153 @@ def strip_slots(a):
     return out
 
 
+def canonical(ast):
+    """ast with its generated names renamed x_1, x_2, ... in order of
+    appearance, and the renaming. What is printed, so output depends neither
+    on how many names were made before nor on how they were made (decision
+    14); offshore uses it too, so C output is stable."""
+    names = {}
+
+    def walk(a):
+        if isinstance(a, GSym):
+            if a not in names:
+                names[a] = hidden(f"{a.base}_{len(names) + 1}")
+            return names[a]
+        if isinstance(a, Slot):
+            return Slot(a.key, walk(a.ast))
+        if isinstance(a, list) and not (a and a[0] is QUOTE):
+            return at(a, [walk(x) for x in a])
+        return a
+
+    return walk(ast), names
+
+
+def printed_name(c, v):
+    """v's name as it appears when code c is printed."""
+    return canonical(closed_ast(c))[1].get(v, v).name
+
+
 def closed_ast(c):
     """The code with every remaining let binding placed at the top (the global
     locus): what is printed, and what is run."""
     return strip_slots(place(c.vb, c.ast, lambda r, placed: True, c.cand)[0])
+
+
+# ------------------------------------------------------------------- Core
+# The grammar of what `build` produces (docs/core.md). Every consumer of code
+# checks it first; the consumer decides which forms are legal: `offshore`
+# (kernels) accepts set! and while, and `run` refuses them.
+CORE_KEYWORDS = None  # filled in below, once the form symbols exist
+
+
+def check_core(a, kernel, level=1):
+    """Raise StageError unless a is Core at the given level. kernel: may it
+    use the forms only kernels accept (set!, while)?"""
+    if isinstance(a, Sym):
+        if a in CORE_KEYWORDS:
+            raise core_error(f"{a.name} is a keyword, not a variable", a)
+        return
+    if a is None or isinstance(a, (bool, int, float, str, Const)) or a == []:
+        return
+    if isinstance(a, Slot):  # a branch not yet placed: only inside a bracket
+        return check_core(a.ast, kernel, level)
+    if not isinstance(a, list):
+        raise core_error(f"{clip(flat(a), 40)} is not a Core expression", a)
+    h, n = a[0], len(a)
+
+    def binder(x):
+        if not isinstance(x, GSym):
+            raise core_error(f"{h.name} binds {clip(flat(x), 30)}, not a generated variable", a)
+
+    def sub(*xs, lv=level):
+        for x in xs:
+            check_core(x, kernel, lv)
+
+    if h is QUOTE:
+        if n != 2:
+            raise core_error("quote takes one datum", a)
+    elif h is FN:
+        if n != 3 or not isinstance(a[1], list):
+            raise core_error("expected (fn (x ...) e)", a)
+        for x in a[1]:
+            binder(x)
+        if len(set(a[1])) != len(a[1]):
+            raise core_error("fn binds a variable twice", a)
+        sub(a[2])
+    elif h is LET:
+        if n != 4:
+            raise core_error("expected (let x e e)", a)
+        binder(a[1])
+        sub(a[2], a[3])
+    elif h is LETREC and n == 3:
+        if not isinstance(a[1], list):
+            raise core_error("expected (letrec ((x e) ...) e)", a)
+        for b in a[1]:
+            if not (isinstance(b, list) and len(b) == 2):
+                raise core_error("expected (letrec ((x e) ...) e)", a)
+            binder(b[0])
+            sub(b[1])
+        sub(a[2])
+    elif h is LETREC:
+        if n != 4:
+            raise core_error("expected (letrec x e e) or (letrec ((x e) ...) e)", a)
+        binder(a[1])
+        sub(a[2], a[3])
+    elif h is IF:
+        if n not in (3, 4):
+            raise core_error("expected (if e e) or (if e e e)", a)
+        sub(*a[1:])
+    elif h is COND:
+        for i, c in enumerate(a[1:], 1):
+            if not (isinstance(c, list) and len(c) == 2):
+                raise core_error("expected (cond (e e) ... [(else e)])", a)
+            if c[0] is ELSE:
+                if i != n - 1:
+                    raise core_error("else must be the last cond clause", a)
+            else:
+                sub(c[0])
+            sub(c[1])
+    elif h is AND or h is OR:
+        sub(*a[1:])
+    elif h is DO:
+        if n < 2:
+            raise core_error("(do) needs at least one expression", a)
+        sub(*a[1:])
+    elif h is SET or h is WHILE:
+        if not kernel:
+            raise core_error(
+                f"run refuses {h.name}: it is for kernels, which offshore accepts; "
+                f"code that is run is immutable", a, "")
+        if h is SET:
+            if n != 3:
+                raise core_error("expected (set! x e)", a)
+            binder(a[1])
+            sub(a[2])
+        else:
+            if n < 3:
+                raise core_error("expected (while test e ...)", a)
+            sub(*a[1:])
+    elif h is RUN:
+        if n != 2:
+            raise core_error("expected (run e)", a)
+        sub(a[1])
+    elif h is CODE:
+        if n != 2:
+            raise core_error("expected (code e)", a)
+        sub(a[1], lv=level + 1)
+    elif h is ESC:
+        if n != 2 or level < 2:
+            raise core_error("an escape (~) left in Core", a)
+        sub(a[1], lv=level - 1)
+    elif isinstance(h, Sym) and h in CORE_KEYWORDS:
+        raise core_error(f"{h.name} is not a Core form", a)
+    else:
+        sub(*a)  # application
+
+
+def core_error(msg, a, prefix="not Core: "):
+    w = where(a)
+    return StageError(f"{prefix}{msg}\n    {clip(flat(a), 70)}" + (f"\n  {w}" if w else ""))
 
 
 class Const:
@@ -313,71 +528,14 @@ class Scope:
     """The future-stage binders whose bodies are being built right now.
 
     A generated variable is *in scope* only while the `build` of its binder's
-    body is on the current stack. With delimited control that stack is split
-    across fibers, so this is deep binding: a fiber's scope is whatever was in
-    scope where it was last resumed (`base`) plus the binders it has entered
-    itself since (`local`). A shift handler runs in the context of its reset,
-    so binders inside the captured continuation are NOT in scope there.
-
-    depth() is the length of the logical stack, counting binder frames and one
-    frame per reset/resume. Cause-for-Concern uses it to decide when muted
-    variables can be unmuted."""
+    body is on the current stack: bind_body pushes its binders on entry and
+    pops them on exit."""
 
     def __init__(self):
-        self.base = frozenset()
-        self.base_depth = 0
         self.local = []
 
     def __contains__(self, v):
-        return v in self.base or v in self.local
-
-    def depth(self):
-        return self.base_depth + len(self.local)
-
-    def snapshot(self):
-        return self.base.union(self.local)
-
-
-class Fiber(Scope):
-    """A suspended computation running on its own thread, delimited by a reset.
-
-    A thread can be resumed only once, so continuations are made multi-shot by
-    REPLAY: to resume shift number i a second time, the reset's body is run
-    again on a new fiber, and shifts 0..i-1 return the answers they got the
-    first time (`replay`) without suspending. This relies on generation being
-    deterministic, which it is apart from fresh names and print: replays make
-    new fresh names (so each copy of the continuation has its own binders), and
-    print is silent until the replay reaches shift i."""
-
-    def __init__(self, interp, thunk, replay=()):
-        super().__init__()
-        self.interp = interp
-        self.thunk = thunk
-        self.replay = list(replay)  # answers to feed the first shifts
-        self.answers = []  # answers to the shifts so far
-        self.quiet = bool(self.replay)  # silencing print until replay is done
-        self.inbox = queue.Queue()  # driver -> fiber
-        self.outbox = queue.Queue()  # fiber -> driver
-
-        def body():
-            interp.fibers[threading.get_ident()] = self
-            self.inbox.get()
-            try:
-                self.outbox.put(("done", thunk()))
-            except BaseException as ex:  # noqa
-                self.outbox.put(("err", ex))
-            finally:
-                interp.fibers.pop(threading.get_ident(), None)
-
-        threading.Thread(target=body, daemon=True).start()
-
-    def resume(self, value):
-        self.inbox.put(value)
-        return self.outbox.get()
-
-    def suspend(self, payload):
-        self.outbox.put(("shift", payload))
-        return self.inbox.get()
+        return v in self.local
 
 
 class StageError(Exception):
@@ -408,8 +566,8 @@ FN, LET, LETREC, IF, QUOTE, CODE, ESC, RUN, DEF, DO, COND, AND, OR, ELSE = map(
         "else",
     ],
 )
-SHIFT, RESET = S("shift"), S("reset")
 UNCHECKED = S("unchecked")
+SET, WHILE = S("set!"), S("while")  # Core forms only kernels accept (22c)
 
 
 def from_list(xs, tail=None):
@@ -428,17 +586,57 @@ def to_list(p):
 
 
 # ----------------------------------------------------------------- reader
+class Form(list):
+    """A list form that knows where it came from: pos is (file, line,
+    generated). The reader makes them and build keeps the position. What a
+    bracket builds is marked as generated, so an error in generated code can
+    name the bracket that produced it; what expand builds from the file
+    itself is not. Everything else treats a Form
+    as the list it is."""
+
+    __slots__ = ("pos",)
+
+    def __init__(self, items=(), pos=None):
+        super().__init__(items)
+        self.pos = pos
+
+
+def at(e, items):
+    """items as a Form with e's position, if e has one."""
+    return Form(items, e.pos) if isinstance(e, Form) and e.pos else items
+
+
+def where(e):
+    """Where form e came from, for an error message; "" if unknown."""
+    if not (isinstance(e, Form) and e.pos):
+        return ""
+    file, line, gen = e.pos
+    return f"in code generated at {file}:{line}" if gen else f"at {file}:{line}"
+
+
+class Toks(list):
+    __slots__ = ("lines",)
+
+
 def tokenize(src):
-    toks, i, n = [], 0, len(src)
+    """The tokens of src; toks.lines[i] is the line token i starts on."""
+    toks, i, n, line = Toks(), 0, len(src), 1
+    toks.lines = []
+
+    def add(t):
+        toks.append(t)
+        toks.lines.append(line)
+
     while i < n:
         c = src[i]
         if c.isspace():
+            line += c == "\n"
             i += 1
         elif c == ";":
             while i < n and src[i] != "\n":
                 i += 1
         elif c in "()`~'":
-            toks.append(c)
+            add(c)
             i += 1
         elif c == '"':
             j = i + 1
@@ -450,36 +648,42 @@ def tokenize(src):
                 else:
                     buf.append(src[j])
                 j += 1
-            toks.append(("str", "".join(buf)))
+            add(("str", "".join(buf)))
+            line += src.count("\n", i, j)
             i = j + 1
         else:
             j = i
-            while j < n and not src[j].isspace() and src[j] not in "()`~';\"":
+            # ~ starts an escape, but inside a name it is a letter (def~)
+            while j < n and not src[j].isspace() and src[j] not in "()`';\"":
                 j += 1
-            toks.append(src[i:j])
+            add(src[i:j])
             i = j
     return toks
 
 
-def parse(toks):
+def parse(toks, file="?"):
+    """The forms in toks. List forms are Forms carrying their file and
+    line."""
     pos = 0
+    lines = getattr(toks, "lines", None)
 
     def read():
         nonlocal pos
         t = toks[pos]
+        here = (file, lines[pos], False) if lines else None
         pos += 1
         if t == "(":
-            xs = []
+            xs = Form(pos=here)
             while toks[pos] != ")":
                 xs.append(read())
             pos += 1
             return xs
         if t == "`":
-            return [CODE, read()]
+            return Form([CODE, read()], here)
         if t == "~":
-            return [ESC, read()]
+            return Form([ESC, read()], here)
         if t == "'":
-            return [QUOTE, read()]
+            return Form([QUOTE, read()], here)
         if isinstance(t, tuple):
             return t[1]
         if t == "#t":
@@ -499,20 +703,37 @@ def parse(toks):
 
     out = []
     while pos < len(toks):
-        out.append(desugar(read()))
+        out.append(read())
     return out
 
 
-# ----------------------------------------------------------------- sugar
-# A few derived forms, expanded right after reading, so the checker, the
-# interpreter, the stage-1 builder and the compiler only ever see core forms.
-# They work at every stage, inside brackets too. This is the language
-# designer's privilege: the language itself has no way to add syntax.
-#
-#   (let ((p1 e1) (p2 e2) ...) body ...)   sequential bindings; each p is a
-#        name, _ (ignore), or a list pattern (a (b c) . rest), nested
-#   (case e ((k ...) body ...) ... (else body ...))   dispatch on eq? keys
-CASE, UNDERSCORE, DOT = S("case"), S("_"), S(".")
+# ------------------------------------------------------------ splices (23)
+# A file is a bracket: each top-level form is built at level 1 (`expand`)
+# before it runs, which is stage -1. A form whose head names a splice binding,
+# made by (def~ (name . params) body), is a splice call: the splice runs while
+# the form is built and receives each argument as a syntax closure, the source
+# datum together with the scope it appeared in. What it returns is code, put
+# in place of the call. Let patterns and case are splices in prelude.eb.
+DEF_SPLICE, DOT = S("def~"), S(".")
+CORE_KEYWORDS = frozenset(
+    [FN, LET, LETREC, IF, QUOTE, CODE, ESC, RUN, DEF, DO, COND, AND, OR, ELSE, UNCHECKED, SET, WHILE,
+     DEF_SPLICE]
+)
+
+
+class Syntax:
+    """A syntax closure: a splice argument (datum) with the environment and
+    level it appeared at. module: was it part of a file being expanded?"""
+
+    __slots__ = ("datum", "env", "module", "n")
+
+    def __init__(self, datum, env, n, module):
+        self.datum, self.env, self.n, self.module = datum, env, n, module
+
+
+def base_name(s):
+    """The source name a generated name is made from: x for x, x_12 or x2."""
+    return getattr(s, "base", None) or s.name.rstrip("0123456789_") or "v"
 
 
 def hidden(name):
@@ -524,70 +745,6 @@ def hidden(name):
 
 def body_of(forms):
     return forms[0] if len(forms) == 1 else [DO, *forms]
-
-
-def desugar(e):
-    if not isinstance(e, list) or not e or e[0] is QUOTE:
-        return e
-    h = e[0]
-    if h is LET and len(e) >= 3 and isinstance(e[1], list):
-        body = desugar(body_of(e[2:]))
-        for b in reversed(e[1]):
-            if not (isinstance(b, list) and len(b) == 2):
-                raise LangError(f"let: a binding must be (pattern expr), got {flat(b)}")
-            body = bind_pattern(b[0], desugar(b[1]), body)
-        return body
-    if h is CASE and len(e) >= 2:
-        key = desugar(e[1])
-        t = key if isinstance(key, Sym) else hidden("key")
-        clauses = []
-        for c in e[2:]:
-            if not (isinstance(c, list) and len(c) >= 2):
-                raise LangError(f"case: bad clause {flat(c)}")
-            if c[0] is ELSE:
-                test = ELSE
-            elif isinstance(c[0], list) and c[0]:
-                tests = [[S("eq?"), t, [QUOTE, k] if isinstance(k, (Sym, list)) else k] for k in c[0]]
-                test = tests[0] if len(tests) == 1 else [OR, *tests]
-            else:
-                raise LangError(f"case: keys must be a list, got {flat(c[0])}")
-            clauses.append([test, desugar(body_of(c[1:]))])
-        return [COND, *clauses] if t is key else [LET, t, key, [COND, *clauses]]
-    return [desugar(x) for x in e]
-
-
-def bind_pattern(p, ex, body):
-    """(let p ex body) for a pattern p, as core lets. ex is evaluated once."""
-    if p is UNDERSCORE:
-        return [LET, hidden("_"), ex, body]
-    if isinstance(p, Sym):
-        return [LET, p, ex, body]
-    if isinstance(p, list):
-        items, tail = p, None
-        if len(p) >= 3 and p[-2] is DOT:
-            items, tail = p[:-2], p[-1]
-        if isinstance(ex, Sym):  # already a variable: no need to copy it
-            return bind_items(items, tail, ex, body)
-        src = hidden("xs")
-        return [LET, src, ex, bind_items(items, tail, src, body)]
-    raise LangError(f"let: bad pattern {flat(p)}")
-
-
-def bind_items(items, tail, src, body):
-    """Bind items (and tail) from the list in variable src."""
-    if not items:
-        return body if tail is None else bind_pattern(tail, src, body)
-    rest = [S("cdr"), src]
-    if len(items) == 1:
-        inner = body if tail is None else bind_pattern(tail, rest, body)
-    elif len(items) == 2 and tail is None:  # the rest is used once
-        inner = bind_pattern(items[1], [S("car"), rest], body)
-    else:
-        r = hidden("xs")
-        inner = [LET, r, rest, bind_items(items[1:], tail, r, body)]
-    if items[0] is UNDERSCORE:
-        return inner
-    return bind_pattern(items[0], [S("car"), src], inner)
 
 
 def datum(x):
@@ -609,6 +766,8 @@ def show(v):
         return "#f"
     if isinstance(v, str):
         return repr(v)
+    if isinstance(v, GSym):  # in messages: printed code is canonical first
+        return v.base
     if isinstance(v, Sym):
         return v.name
     if isinstance(v, Pair):
@@ -626,7 +785,7 @@ def show(v):
     if callable(v):
         return "#<prim>"
     if isinstance(v, Code):
-        return pretty(closed_ast(v), prefix="`")
+        return pretty(canonical(closed_ast(v))[0], prefix="`")
     return str(v)
 
 
@@ -685,19 +844,14 @@ class Interp:
     def __init__(self):
         self.glob = {}
         self.steps = 0
-        self.fibers = {}
-        self.main_scope = Scope()
-        self.binder_of = {}  # generated variable -> source of the binder form
-        # Scope check: "c4c" (default), "eager" (BER MetaOCaml) or "off".
-        self.scope_mode = "c4c"
-        self.muted = set()  # C4C: variables allowed to be out of scope for now
-        self.unmute_at = INF  # C4C: unmute once the stack is this short again
-        self.muted_by = {}  # generated variable -> the shift that muted it
+        self.in_scope = Scope()
+        self.splices = {}  # name -> stage -1 function, from def~ (23)
+        self.module_build = False  # building a file's forms (stage -1)?
+        # Scope check: "eager" (default, as BER MetaOCaml) or "off".
+        self.scope_mode = "eager"
         self.gensym_n = 0
         self.out = sys.stdout
-        self.genlet_memo = {}  # (code, locus) -> its virtual binding
-        self.replays = 0  # multi-shot resumptions, each one a replay
-        self.quiet = 0  # > 0 while a replay is re-running already-done work
+        self.quiet = 0  # > 0 while load runs a file's forms silently
         self.compile_mode = False  # --compile: run (and closed fns) via Python
         self.c_sigs = {}  # offshored C function -> (argument types, result type)
         self.c_dir = None  # where compiled C goes (a temporary directory)
@@ -708,69 +862,45 @@ class Interp:
         install_prims(self)
 
     def fresh(self, s, binder=None):
+        """A new generated name for a binder of source name s."""
+        if s in self.splices:
+            raise StageError(
+                f"{s.name} is a splice, so it can't be bound as a variable: rename the variable"
+                + (f"\n    {binder}" if binder else ""))
         self.gensym_n += 1
-        base = s.name.rstrip("0123456789_") or "v"
-        q = S(f"{base}_{self.gensym_n}")
-        if binder is not None:
-            self.binder_of[q] = binder
-        return q
+        return GSym(base_name(s), self.gensym_n, binder)
+
+    def content_name(self, s, key, binder=None):
+        """The generated name for a genlet or genletrec request whose
+        content is key: the same request always gets the same name."""
+        base, k = base_name(s), digest(key)
+        g = SAME_NAME.get((base, k))
+        if g is None:
+            g = SAME_NAME[base, k] = GSym(base, k, binder)
+        return g
 
     # -------- scope-extrusion check (dynamic, as in BER MetaOCaml)
-    def scope(self):
-        return self.fibers.get(threading.get_ident(), self.main_scope)
-
     def check_scope(self, c, where):
-        """Every generated variable free in code c must be in scope here, or
-        (Cause-for-Concern) muted: out of scope only because a continuation
-        that would bring it back into scope has been captured by a shift."""
+        """Every generated variable free in code c must be in scope here."""
         if not c.fv or self.scope_mode == "off":
             return
-        sc = self.scope()
         for v in sorted(c.fv, key=lambda v: v.name):
-            if v not in sc and v not in self.muted:
-                how = ""
-                if v in self.muted_by:
-                    how = (
-                        f"\n  It was carried out of its binder by\n"
-                        f"    {clip(self.muted_by[v])}\n"
-                        f"  and no continuation can bring it back into scope"
-                    )
+            if v not in self.in_scope:
                 raise StageError(
                     f"scope extrusion at {where}: the code\n"
                     f"    {clip(show(c))}\n"
-                    f"  mentions {v.name}, bound by\n"
-                    f"    {clip(self.binder_of.get(v, '?'))}\n"
-                    f"  but that binder's body is no longer being built here" + how
+                    f"  mentions {printed_name(c, v)}, bound by\n"
+                    f"    {clip(getattr(v, 'binder', None) or '?')}\n"
+                    f"  but that binder's body is no longer being built here"
                 )
-
-    # Cause-for-Concern (Lee, Xie, Kiselyov & Yallop, POPL 2026). A shift mutes
-    # the binders inside the continuation it captures, because resuming that
-    # continuation may put code mentioning them back in scope. Once the stack
-    # is no longer than it was at the reset, no captured continuation can do
-    # that any more, so everything is unmuted and checked strictly again.
-    def mute(self, fiber, shift_src, reset_depth):
-        if self.scope_mode != "c4c" or not fiber.local:
-            return
-        for v in fiber.local:
-            self.muted.add(v)
-            self.muted_by.setdefault(v, shift_src)
-        self.unmute_at = min(self.unmute_at, reset_depth)
-
-    def maybe_unmute(self, depth):
-        if self.muted and depth <= self.unmute_at:
-            self.unmute()
-
-    def unmute(self):
-        self.muted = set()
-        self.unmute_at = INF
 
     def check_closed(self, c):
         if c.fv:
             v = min(c.fv, key=lambda v: v.name)
             raise StageError(
-                f"run of open code: {v.name} is free in\n"
+                f"run of open code: {printed_name(c, v)} is free in\n"
                 f"    {clip(show(c))}\n"
-                f"  (bound by {clip(self.binder_of.get(v, '?'))})"
+                f"  (bound by {clip(getattr(v, 'binder', None) or '?')})"
             )
 
     # -------- stage 0 evaluation
@@ -781,7 +911,7 @@ class Interp:
                 v = env[e]
                 if isinstance(v, Gen):
                     raise StageError(
-                        f"variable {e.name} is bound at a later stage "
+                        f"variable {show(e)} is bound at a later stage "
                         f"but used at the current stage"
                     )
                 return v
@@ -833,28 +963,15 @@ class Interp:
             acc = Acc()
             c = acc.code(self.build(e[1], env, 1, acc))
             self.check_scope(c, "bracket " + clip(flat(e), 50))
+            if CHECK_CORE:
+                check_core(c.ast, kernel=True)
             return c
         if h is ESC:
             raise StageError("escape (~) outside of any bracket")
+        if h is SET or h is WHILE:
+            raise StageError(f"{h.name} is only for kernels (code that is offshored): stage 0 is immutable")
         if h is UNCHECKED:
             return self.ev(e[1], env)
-        if h is RESET:
-            return self.reset(lambda: self.ev(e[1], env))
-        if h is SHIFT:
-            fiber = self.fibers.get(threading.get_ident())
-            if fiber is None:
-                raise LangError("shift outside of any reset")
-            i = len(fiber.answers)
-            if i < len(fiber.replay):  # replaying: answer as the first time
-                v = fiber.replay[i]
-                fiber.answers.append(v)
-                if i + 1 == len(fiber.replay):
-                    fiber.quiet = False
-                    self.quiet -= 1
-                return v
-            # Suspend this fiber; hand (k-name, body, env) to whoever is driving it.
-            msg = fiber.suspend((e[1], e[2], env, flat(e)))
-            return msg
         if h is RUN:
             c = self.ev(e[1], env)
             if not isinstance(c, Code):
@@ -867,6 +984,7 @@ class Interp:
                         f"with-locus-rec has not placed it"
                     )
             ast = closed_ast(c)
+            check_core(ast, kernel=False)
             if self.compile_mode:
                 thunk = compile_expr(self, ast)
                 if thunk is not None:
@@ -895,9 +1013,16 @@ class Interp:
                 if clause[0] is ELSE or truthy(self.ev(clause[0], env)):
                     return self.ev(clause[1], env)
             return None
-        f = self.ev(h, env)
-        args = [self.ev(x, env) for x in e[1:]]
-        return self.apply(f, args)
+        try:
+            f = self.ev(h, env)
+            args = [self.ev(x, env) for x in e[1:]]
+            return self.apply(f, args)
+        except StageError:
+            raise
+        except LangError as ex:
+            raise locate(ex, e) from None
+        except HOST_ERRORS as ex:
+            raise locate(host_error(ex), e) from ex
 
     def compiled_fn(self, e, env, name=None):
         """The compiled Python function for the fn form e, if it has one and
@@ -910,59 +1035,6 @@ class Interp:
         if f is None or any(v in env for v in free):
             return None
         return f
-
-    # -------- delimited control: one-shot shift/reset
-    #
-    # (reset e) runs e on its own thread (a "fiber"). (shift k body) suspends the
-    # current fiber and runs body -- itself under a fresh reset, as shift
-    # semantics require -- with k bound to a function that resumes the fiber.
-    # k may be called at most once (one-shot), which is all let-insertion needs.
-
-    def reset(self, thunk):
-        here = self.scope()
-        r = self.drive(Fiber(self, thunk), None)
-        if self.scope_mode == "c4c":
-            self.maybe_unmute(here.depth())
-            if isinstance(r, Code):
-                self.check_scope(r, "the result of a reset")
-        return r
-
-    def drive(self, fiber, value):
-        # Deep binding: the resumed fiber runs on top of the resumer's scope.
-        here = self.scope()
-        fiber.base = here.snapshot()
-        fiber.base_depth = here.depth() + 1
-        tag, x = fiber.resume(value)
-        if tag != "shift" and fiber.quiet:
-            fiber.quiet = False
-            self.quiet -= 1
-            if tag == "done":
-                raise LangError(
-                    "replay diverged: the reset's body finished before reaching "
-                    "the shift being resumed (is generation deterministic?)"
-                )
-        if tag == "done":
-            return x
-        if tag == "err":
-            raise x
-        kname, body, env, src = x  # tag == "shift"
-        self.mute(fiber, src, here.depth())
-
-        prefix = list(fiber.answers)  # the answers that led to this shift
-        used = [False]
-
-        def k(v):
-            if not used[0]:  # first time: resume the suspended thread
-                used[0] = True
-                fiber.answers.append(v)
-                return self.drive(fiber, v)
-            self.replays += 1
-            self.quiet += 1
-            return self.drive(Fiber(self, fiber.thunk, [*prefix, v]), None)
-
-        env2 = dict(env)
-        env2[kname] = k
-        return self.reset(lambda: self.ev(body, env2))
 
     def apply(self, f, args):
         if isinstance(f, Closure):
@@ -984,16 +1056,13 @@ class Interp:
     # bindings. Each binder enters the current Scope while its body is built,
     # and leaves it after.
     def bind_body(self, qs, e, env, n, acc):
-        sc = self.scope()
-        sc.local.extend(qs)
+        sc = self.in_scope.local
+        sc.extend(qs)
         inner = Acc()
         try:
             r = self.build(e, env, n, inner)
         finally:
-            # A shift in the body suspends and later resumes this same thread,
-            # so sc is still our fiber's scope: pop exactly what we pushed.
-            del sc.local[len(sc.local) - len(qs) :]
-        self.maybe_unmute(sc.depth())
+            del sc[len(sc) - len(qs) :]
         if n == 1 and inner.vb:
             # A virtual binding that mentions one of these binders cannot float
             # past them: it lands here, just inside the binder. (MetaOCaml's
@@ -1023,17 +1092,17 @@ class Interp:
         for b in builders:
             a = Acc()
             parts.append((a, b(a)))
-        direct = [{id(r) for r in a.vb if id(r) not in a.cand} for a, _ in parts]
+        direct = [{r.var for r in a.vb if r.var not in a.cand} for a, _ in parts]
         everywhere = set.intersection(*direct) if len(parts) > 1 else set()
         out = []
         for a, ast in parts:
             key, mine = None, set()
             for r in a.vb:
-                if r.kind != "let" or id(r) in a.cand or id(r) in everywhere:
+                if r.kind != "let" or r.var in a.cand or r.var in everywhere:
                     continue
                 if r.locus is None or r.fv & mine:
-                    key = key or object()
-                    a.cand[id(r)] = frozenset([key])
+                    key = key or SlotKey()
+                    a.cand[r.var] = frozenset([key])
                     mine.add(r.var)
             acc.fv |= a.fv
             acc.add_vb(a.vb, a.cand)
@@ -1087,6 +1156,14 @@ class Interp:
         return [h, first] + (r[1:] if r is rest_ast[0] else [r])
 
     def build(self, e, env, n, acc):
+        """Code for e at stage n (see _build). What it makes from a source
+        form keeps that form's position, marked as generated."""
+        r = self._build(e, env, n, acc)
+        if type(r) is list and isinstance(e, Form) and e.pos:
+            r = Form(r, (e.pos[0], e.pos[1], not self.module_build))
+        return r
+
+    def _build(self, e, env, n, acc):
         self.steps += 1
         if isinstance(e, Sym):
             if e in env:
@@ -1099,7 +1176,9 @@ class Interp:
         if not isinstance(e, list) or not e:
             return e
         h = e[0]
-        if h in (FN, LET, LETREC, SHIFT):
+        if isinstance(h, Sym) and h in self.splices:
+            return self.splice_call(e, env, n, acc)
+        if h in (FN, LET, LETREC):
             src = clip(flat(e), 60)
         if h is FN:
             env2 = dict(env)
@@ -1131,17 +1210,18 @@ class Interp:
             rhs = self.bind_body([q], e[2], env2, n, acc)
             return [LETREC, q, rhs, self.bind_body([q], e[3], env2, n, acc)]
         if h is UNCHECKED:
+            if self.module_build:  # kept for the level checker, which skips it
+                return [UNCHECKED, self.build(e[1], env, n, acc)]
             return self.build(e[1], env, n, acc)
-        if h is SHIFT:
-            q = self.fresh(e[1], src)
-            env2 = dict(env)
-            env2[e[1]] = Gen(q)
-            return [SHIFT, q, self.bind_body([q], e[2], env2, n, acc)]
         if h is QUOTE:
             return e
         if h is CODE:
             return [CODE, self.build(e[1], env, n + 1, acc)]
         if h is ESC:
+            if n == 1 and self.module_build:
+                # ~ in stage-0 code, outside any bracket: an error when it
+                # runs (a top-level ~ form is expand's, not this).
+                return e
             if n == 1:
                 c = self.ev(e[1], env)
                 if not isinstance(c, Code):
@@ -1169,15 +1249,115 @@ class Interp:
             ]
         return [self.build(x, env, n, acc) for x in e]
 
+    # -------- splices (23)
+    def splice_call(self, e, env, n, acc):
+        """(name arg ...), name a splice: call it on syntax closures of the
+        arguments, at stage n-1, and put the code it returns in place."""
+        f, fixed = self.splices[e[0]]
+        args = [Syntax(x, env, n, self.module_build) for x in e[1:]]
+        if fixed is not None:  # (def~ (name a ... . rest) ...)
+            if len(args) < fixed:
+                raise LangError(f"splice {e[0].name} needs at least {fixed} arguments")
+            args = args[:fixed] + [from_list(args[fixed:])]
+        saved, self.module_build = self.module_build, False
+        try:
+            c = self.apply(f, args)
+        except StageError:
+            raise
+        except LangError as ex:
+            w = where(e)
+            if w and getattr(ex, "located", False):  # name the call too
+                ex.args = (f"{ex.args[0]}\n  expanding {clip(flat(e), 40)} {w}",)
+            raise locate(ex, e) from None
+        finally:
+            self.module_build = saved
+        if not isinstance(c, Code):
+            raise LangError(f"splice {e[0].name} must return code, got {show(c)}")
+        self.check_scope(c, "splice " + clip(flat(e), 50))
+        acc.add_code(c)
+        return c.ast
+
+    def code_of(self, s, binds):
+        """Build syntax closure s in its own scope, plus binds: a list of
+        (name . code of a variable) the expansion supplies."""
+        env = dict(s.env)
+        for b in reversed(binds):  # the first binding of a name wins
+            if not (isinstance(b, Pair) and isinstance(b.car, Sym) and isinstance(b.cdr, Code)
+                    and isinstance(b.cdr.ast, GSym)):
+                raise LangError("code-of: binds must be (name . code of a variable) pairs, got " + show(b))
+            env[b.car] = Gen(b.cdr.ast)
+        acc = Acc()
+        saved, self.module_build = self.module_build, s.module
+        try:
+            ast = self.build(s.datum, env, s.n, acc)
+        finally:
+            self.module_build = saved
+        return acc.code(ast)
+
+    def build_module(self, e):
+        """Stage -1: build a stage-0 form as code (the file is a bracket)."""
+        saved, self.module_build = self.module_build, True
+        try:
+            acc = Acc()
+            c = acc.code(self.build(e, {}, 1, acc))
+        finally:
+            self.module_build = saved
+        return closed_ast(c)
+
+    def expand(self, form):
+        """A top-level form as Core, or None if it only acts at stage -1:
+        (def~ ...) defines at stage -1, and ~e runs e now and puts the code it
+        returns in its place."""
+        if not (isinstance(form, list) and form):
+            return form
+        h = form[0]
+        if h is DEF_SPLICE:
+            if isinstance(form[1], list):  # (def~ (name . params) body ...): a splice
+                name, params, fixed = form[1][0], form[1][1:], None
+                if DOT in params:  # a rest parameter gets the remaining arguments
+                    fixed = params.index(DOT)
+                    params = params[:fixed] + params[fixed + 1 :]
+                fn = self.build_module([FN, params, body_of(form[2:])])
+                f = self.ev(fn, {})
+                f.name = name.name
+                self.splices[name] = (f, fixed)
+            else:  # (def~ name e): a stage -1 value, for splices to use
+                self.glob[form[1]] = self.ev(self.build_module(form[2]), {})
+            return None
+        if h is ESC:
+            c = self.ev(self.build_module(form[1]), {})
+            if not isinstance(c, Code):
+                raise LangError("a top-level ~ must return code, got " + show(c))
+            self.check_closed(c)
+            return at(form, closed_ast(c)) if isinstance(closed_ast(c), list) else closed_ast(c)
+        if h is DEF and isinstance(form[1], list):  # (def (f x ...) body ...)
+            fn = self.build_module(at(form, [FN, form[1][1:], body_of(form[2:])]))
+            return at(form, [DEF, [form[1][0], *fn[1]], fn[2]])
+        if h is DEF and len(form) == 3:
+            return at(form, [DEF, form[1], self.build_module(form[2])])
+        if h is DEF:
+            return form  # malformed: the checker reports it
+        return self.build_module(form)
+
+    def expand_forms(self, forms):
+        out = []
+        for f in forms:
+            try:
+                x = self.expand(f)
+            except (LangError, StageError) as ex:
+                raise locate(ex, f) from None
+            if x is not None:
+                out.append(x)
+        return out
+
     # -------- top level
-    def run_src(self, src):
-        return self.run_forms(parse(tokenize(src)))
+    def run_src(self, src, file="prelude"):
+        return self.run_forms(self.expand_forms(parse(tokenize(src), file)))
 
     def run_forms(self, forms):
+        """Run forms that expand made."""
         result = None
         for form in forms:
-            self.unmute()  # nothing captured by a shift survives a top-level form
-            self.genlet_memo.clear()  # share bindings within one form only
             if isinstance(form, list) and form and form[0] is DEF:
                 if isinstance(form[1], list):  # (def (f x y) body)
                     name, params = form[1][0], form[1][1:]
@@ -1198,6 +1378,24 @@ class Interp:
             else:
                 result = self.ev(form, {})
         return result
+
+
+# Python errors that mean a mistake in the program, not in msp: they become
+# language errors, with a position.
+HOST_ERRORS = (
+    TypeError, ValueError, ZeroDivisionError, IndexError, KeyError,
+    OverflowError, RecursionError,
+)
+
+
+def locate(ex, e):
+    """ex, with the position of form e added if it has none yet: the
+    innermost form with a known position names where the error happened."""
+    w = where(e)
+    if w and not getattr(ex, "located", False):
+        ex.args = (f"{ex.args[0] if ex.args else ''}\n  {w}",)
+        ex.located = True
+    return ex
 
 
 def truthy(v):
@@ -1239,7 +1437,7 @@ def lift_value(v):
 # lambdas that contain no brackets: that way an unstaged program and the code
 # a generator makes for it are both Python, and wall-clock comparisons between
 # them measure staging, not "compiled vs interpreted". Anything the compiler
-# does not handle (brackets, shift/reset, run) stays interpreted. Compiled and
+# does not handle (brackets, run) stays interpreted. Compiled and
 # interpreted functions call each other freely: interpreted closures are
 # Python callables too.
 
@@ -1410,7 +1608,7 @@ class PyGen:
             return self.expr(e[-1], env, ind)
         if h is UNCHECKED:
             return self.expr(e[1], env, ind)
-        if h in (CODE, ESC, RUN, SHIFT, RESET, DEF, ELSE):
+        if h in (CODE, ESC, RUN, DEF, ELSE):
             raise Unsupported(h.name)
         if isinstance(h, Sym) and h not in env and h.name in _INLINE and self.prim_ok(h):
             xs = self.seq(e[1:], env, ind)
@@ -1761,6 +1959,8 @@ class CGen:
         self.lifted = {}  # lifted function Sym -> extra (free) parameters
         self.protos, self.defs = [], []
         self.n = 0
+        self.owner = {}  # variable -> the letrec function it is local to (None: the top)
+        self.cur = None  # the letrec function being inferred
 
     # ---- preparation: a fresh tree, cond as nested if, literals unwrapped
     def prep(self, e):
@@ -1847,7 +2047,21 @@ class CGen:
         if h is LET:
             t = self.infer(e[2], env)
             self.ty[e[1]] = t
+            self.owner[e[1]] = self.cur
             return self.infer(e[3], {**env, e[1]: t})
+        if h is SET:
+            x = e[1]
+            if x not in env:
+                raise OffshoreError(f"set! of {x.name}, which is not a variable of the kernel")
+            if self.owner.get(x, False) != self.cur:
+                raise OffshoreError(f"set! of {x.name} from inside another function")
+            tunify(self.infer(e[2], env), env[x], f"the value assigned to {x.name}")
+            return env[x]
+        if h is WHILE:
+            tunify(self.infer(e[1], env), "bool", "the test of a while")
+            for x in e[2:]:
+                self.infer(x, env)
+            return "bool"
         if h is DO:
             for x in e[1:-1]:
                 self.infer(x, env)
@@ -1857,12 +2071,16 @@ class CGen:
                 if not (isinstance(rhs, list) and rhs[0] is FN):
                     raise OffshoreError(f"letrec binds {name.name} to something other than a function")
                 self.funs[name] = ([TVar() for _ in rhs[1]], TVar())
+            saved = self.cur
             for name, rhs in e[1]:
                 pts, rt = self.funs[name]
                 env2 = dict(env)
+                self.cur = name
                 for p, t in zip(rhs[1], pts):
                     self.ty[p] = env2[p] = t
+                    self.owner[p] = name
                 tunify(self.infer(rhs[2], env2), rt, f"the result of {name.name}")
+            self.cur = saved
             return self.infer(e[2], env)
         if h is FN:
             raise OffshoreError("a function value (closure) can't be offshored, only letrec functions called directly")
@@ -1940,7 +2158,7 @@ class CGen:
                 out |= self.free_vars(r, b2)
             return out
         out = set()
-        for x in e[1:] if h in (IF, AND, OR, DO) else e:
+        for x in e[1:] if h in (IF, AND, OR, DO, SET, WHILE) else e:
             out |= self.free_vars(x, bound)
         return out
 
@@ -1993,10 +2211,20 @@ class CGen:
         if h is DO:
             out = []
             for x in e[1:-1]:
-                s, c = self.expr(x)
-                out += s + [f"(void){c};"]
+                out += self.effect(x)
             s, c = self.expr(e[-1])
             return out + s, c
+        if h is SET:
+            s, c = self.expr(e[2])
+            return s + [f"{c_name(e[1])} = {c};"], c_name(e[1])
+        if h is WHILE:
+            s, c = self.expr(e[1])
+            body = []
+            for x in e[2:]:
+                body += self.effect(x)
+            if s:
+                return ["for (;;) {", *c_indent(s + [f"if (!{c}) break;"] + body), "}"], "false"
+            return [f"while ({c}) {{", *c_indent(body), "}"], "false"
         if h is LETREC:
             if self.loopable(e):
                 return self.via_tmp(e)
@@ -2026,11 +2254,18 @@ class CGen:
             return stmts, args[0]
         return stmts, "(" + f" {_C_INFIX[name]} ".join(args) + ")"
 
+    def effect(self, e):
+        """Statements that evaluate e for its effect only."""
+        s, c = self.expr(e)
+        if isinstance(e, list) and e[0] in (SET, WHILE):
+            return s  # the assignment or loop is the effect
+        return s + [f"(void){c};"]
+
     def simple(self, e):
         """Can e be one C expression? (no binders, no loop jumps)"""
         if not isinstance(e, list):
             return True
-        if e[0] in (LET, LETREC, DO, FN) or e[0] in self.loops:
+        if e[0] in (LET, LETREC, DO, FN, SET, WHILE) or e[0] in self.loops:
             return False
         return all(self.simple(x) for x in e[1:])
 
@@ -2064,8 +2299,7 @@ class CGen:
         if h is DO:
             out = []
             for x in e[1:-1]:
-                s, c = self.expr(x)
-                out += s + [f"(void){c};"]
+                out += self.effect(x)
             return out + self.stmt(e[-1], dest)
         if h is LETREC:
             if self.loopable(e):
@@ -2243,19 +2477,18 @@ def install_prims(I):
         if c.cand:  # branch-local bindings of c stay inside its branches
             a = Acc()
             a.add_code(c)
-            ast = a.settle(c.ast, lambda r, placed: id(r) in a.cand or bool(r.fv & placed))
+            ast = a.settle(c.ast, lambda r, placed: r.var in a.cand or bool(r.fv & placed))
             c = a.code(ast)
         # Identical code for the same locus shares one binding (common
-        # subexpression elimination). Generated variables are fresh, so equal
-        # ASTs mean the same binders, hence the same value: genlet already
-        # assumes the expression is pure when it moves it.
-        key = (ast_key(c.ast), id(locus))
-        vb = I.genlet_memo.get(key)
-        if vb is None or vb.locus is not locus:
-            t = I.fresh(S("t"), "genlet " + clip(show(c), 60))
-            deps = set(c.fv) | {r.var for r in c.vb}
-            vb = VB("let", t, c.ast, frozenset(deps), locus)
-            I.genlet_memo[key] = vb
+        # subexpression elimination): its name comes from its content, so
+        # the same request gets the same name, and bindings with the same
+        # name are merged as code is combined. Generated variables are
+        # unique, so equal ASTs mean the same binders, hence the same value:
+        # genlet already assumes the expression is pure when it moves it.
+        key = ("let", content_key(c.ast), locus.n if locus else None)
+        t = I.content_name(S("t"), key, "genlet " + clip(show(c), 60))
+        deps = set(c.fv) | {r.var for r in c.vb}
+        vb = VB("let", t, c.ast, frozenset(deps), locus)
         acc = Acc()
         acc.add_vb(c.vb)
         acc.add_vb([vb])
@@ -2291,13 +2524,14 @@ def install_prims(I):
             raise LangError("mkgenlet: the locus must come from with-locus-rec")
 
         def g(gen, key):
-            for entry in locus.table:
-                if equal(entry[0], key):
-                    return Code(entry[1], (), [entry[4]])
+            # The request travels up inside the code, like a genlet binding;
+            # its name comes from the key, so asking again for the same key
+            # gives the same function.
             name = key.name if isinstance(key, Sym) else f"f{show(key)}" if isinstance(key, int) else "f"
-            var = I.fresh(S(name), "genletrec for key " + show(key))
-            vb = VB("rec", var, None, frozenset(), locus)
-            locus.table.append([key, var, gen, None, vb])
+            var = I.content_name(
+                S(name), ("rec", content_key(key), locus.n), "genletrec for key " + show(key)
+            )
+            vb = VB("rec", var, None, frozenset(), locus, gen, key)
             return Code(var, (), [vb])
 
         return g
@@ -2311,21 +2545,25 @@ def install_prims(I):
         c = I.apply(f, [l])
         if not isinstance(c, Code):
             raise LangError("with-locus-rec: body must return code, got " + show(c))
-        i = 0
-        while i < len(l.table):  # generating one function may request more
-            key, _var, gen, _, _ = l.table[i]
-            rhs = I.apply(gen, [key])
-            if not isinstance(rhs, Code):
-                raise LangError("genletrec generator must return code, got " + show(rhs))
-            l.table[i][3] = rhs
-            i += 1
-        mine = {id(e[4]) for e in l.table}
-        names = {e[1] for e in l.table}
         acc = Acc()
         acc.add_code(c)
-        for e in l.table:
-            acc.add_code(e[3])
-        rest = [r for r in acc.vb if id(r) not in mine]
+        fns = {}  # var -> (when first requested, the code its generator made)
+        while True:  # generating one function may request more
+            first = {}
+            for r in acc.vb:
+                if r.kind == "rec" and r.locus is l and r.var not in fns:
+                    first[r.var] = min(first.get(r.var, (r.n,))[0], r.n), r
+            if not first:
+                break
+            for n, r in sorted(first.values(), key=lambda x: x[0]):
+                rhs = I.apply(r.gen, [r.key])
+                if not isinstance(rhs, Code):
+                    raise LangError("genletrec generator must return code, got " + show(rhs))
+                fns[r.var] = n, rhs
+                acc.add_code(rhs)
+        fns = {v: rhs for v, (_, rhs) in sorted(fns.items(), key=lambda x: x[1][0])}
+        names = set(fns)
+        rest = [r for r in acc.vb if r.var not in names]
         for r in rest:
             if r.fv & names:
                 raise StageError(
@@ -2336,17 +2574,16 @@ def install_prims(I):
         out = Acc()
         out.fv |= acc.fv
         out.add_vb(rest, acc.cand)
-        if not l.table:
+        if not fns:
             return out.code(c.ast)
-        return out.code([LETREC, [[e[1], e[3].ast] for e in l.table], c.ast])
+        return out.code([LETREC, [[v, rhs.ast] for v, rhs in fns.items()], c.ast])
 
     @p("scope-check")
     def _scope_check(mode):
-        """(scope-check 'eager | 'c4c | 'off) -> the previous mode"""
-        if not isinstance(mode, Sym) or mode.name not in ("eager", "c4c", "off"):
-            raise LangError("scope-check: expected 'eager, 'c4c or 'off")
+        """(scope-check 'eager | 'off) -> the previous mode"""
+        if not isinstance(mode, Sym) or mode.name not in ("eager", "off"):
+            raise LangError("scope-check: expected 'eager or 'off")
         old, I.scope_mode = I.scope_mode, mode.name
-        I.unmute()
         return S(old)
 
     @p("show")
@@ -2379,16 +2616,15 @@ def install_prims(I):
         code to f, and settle the bindings that need them around its body.
         Returns the variables, an Acc for the result, and the body's AST."""
         qs = [I.fresh(x, src) for x in names]
-        sc = I.scope()
-        sc.local.extend(qs)
+        sc = I.in_scope.local
+        sc.extend(qs)
         try:
             c = I.apply(f, [from_list([Code(q, {q}) for q in qs])])
             if not isinstance(c, Code):
                 raise LangError(src.split()[0] + ": body must return code, got " + show(c))
             I.check_scope(c, src)
         finally:
-            del sc.local[len(sc.local) - len(qs) :]
-        I.maybe_unmute(sc.depth())
+            del sc[len(sc) - len(qs) :]
         acc = Acc()
         acc.add_code(c)
         bound = set(qs)
@@ -2402,6 +2638,72 @@ def install_prims(I):
         if not isinstance(x, Sym):
             raise LangError(who + ": expected a name, got " + show(x))
         return x
+
+    # ---- syntax closures: what a splice receives (23)
+    def syntax(s, who):
+        if not isinstance(s, Syntax):
+            raise LangError(f"{who}: expected a splice argument (syntax), got {show(s)}")
+        return s
+
+    @p("syntax?")
+    def _syntaxp(s):
+        return isinstance(s, Syntax)
+
+    @p("syntax->datum")
+    def _syntax_datum(s):
+        """(syntax->datum s) -> the source of splice argument s, as data"""
+        return datum(syntax(s, "syntax->datum").datum)
+
+    @p("syntax-parts")
+    def _syntax_parts(s):
+        """(syntax-parts s) -> the elements of list form s, as syntax closures
+        in the same scope"""
+        s = syntax(s, "syntax-parts")
+        if not isinstance(s.datum, list):
+            raise LangError("syntax-parts: not a list form: " + flat(s.datum))
+        return from_list([Syntax(x, s.env, s.n, s.module) for x in s.datum])
+
+    @p("code-of")
+    def _code_of(s, binds=None):
+        """(code-of s [binds]) -> code for splice argument s, built in its own
+        scope; binds, a list of (name . `var), adds the binders the expansion
+        supplies"""
+        return I.code_of(syntax(s, "code-of"), to_list(binds))
+
+    @p("code-of-body")
+    def _code_of_body(ss, binds=None):
+        """(code-of-body (list s ...) [binds]) -> code for a body of forms,
+        (do s ...) if there is more than one; all from the same scope"""
+        ss = [syntax(x, "code-of-body") for x in to_list(ss)]
+        if not ss:
+            raise LangError("code-of-body: no forms")
+        if len(ss) == 1:
+            return I.code_of(ss[0], to_list(binds))
+        s0 = ss[0]
+        if any(x.env is not s0.env or x.n != s0.n for x in ss):
+            raise LangError("code-of-body: the forms come from different scopes")
+        body = at(s0.datum, [DO, *[x.datum for x in ss]])
+        return I.code_of(Syntax(body, s0.env, s0.n, s0.module), to_list(binds))
+
+    @p("gen-cond")
+    def _gen_cond(clauses):
+        """(gen-cond (list (cons `test `body) ... [(cons 'else `body)])) ->
+        code for (cond (test body) ...): a cond with a computed number of
+        clauses"""
+        acc, parts = Acc(), []
+        for c in to_list(clauses):
+            if not isinstance(c, Pair) or not isinstance(c.cdr, Code):
+                raise LangError("gen-cond: a clause must be (test . code), got " + show(c))
+            if c.car is ELSE:
+                test = ELSE
+            elif isinstance(c.car, Code):
+                acc.add_code(c.car)
+                test = c.car.ast
+            else:
+                raise LangError("gen-cond: a test must be code or 'else, got " + show(c.car))
+            acc.add_code(c.cdr)
+            parts.append([test, c.cdr.ast])
+        return acc.code([COND, *parts])
 
     @p("gen-fn")
     def _gen_fn(spec, f):
@@ -2488,12 +2790,7 @@ def install_prims(I):
     def _check(src):
         """(check "source") -> list of level-check errors (nil if it passes)"""
         gtypes = dict(getattr(I, "gtypes", {})) or {name: UNK for name in g}
-        return from_list(Checker(gtypes).check_forms(parse(tokenize(src))))
-
-    @p("replay-count")
-    def _replay_count():
-        """(replay-count) -> multi-shot resumptions so far (each is a replay)"""
-        return I.replays
+        return from_list(Checker(gtypes).check_forms(I.expand_forms(parse(tokenize(src), "check"))))
 
     @p("compiling?")
     def _compilingp():
@@ -2533,8 +2830,10 @@ def install_prims(I):
         I.check_scope(c, "offshore")
         if c.fv:
             raise OffshoreError("offshore needs closed code; free: " + ", ".join(v.name for v in c.fv))
+        ast = closed_ast(c)
+        check_core(ast, kernel=True)
         gen = CGen(I, name)
-        src, args, res = gen.function(closed_ast(c))
+        src, args, res = gen.function(canonical(ast)[0])
         I.c_sigs[gen.name] = (args, res)
         return src
 
@@ -2864,10 +3163,10 @@ def install_prims(I):
         run. Not checked: the file is checked when it is run on its own. A
         stand-in until modules exist."""
         with open(os.path.join(I.file_dir, path)) as f:
-            forms = parse(tokenize(f.read()))
+            forms = parse(tokenize(f.read()), os.path.basename(path))
         quiet, I.quiet = I.quiet, True
         try:
-            I.run_forms(forms)
+            I.run_forms(I.expand_forms(forms))
         finally:
             I.quiet = quiet
         return True
@@ -3139,9 +3438,7 @@ def code_report(ast):
 # mention free. At a stage-0 join (if/cond) F is intersected, since only one
 # branch is taken; inside code every part is present, so mentions are unioned.
 #
-# Not checked: anything that flows through a function parameter (params are ?),
-# and scope extrusion via shift (the misplaced reset in 05b) -- that needs
-# refined environment classifiers.
+# Not checked: anything that flows through a function parameter (params are ?).
 
 UNK, NUM, BOOL, STR, SYMT = "?", "num", "bool", "str", "sym"
 BASE = (NUM, BOOL, STR, SYMT)
@@ -3199,7 +3496,7 @@ class Checker:
 
     def bind(self, env, name, n, t=UNK):
         self.n_ids += 1
-        self.names[self.n_ids] = name.name
+        self.names[self.n_ids] = show(name)
         env2 = dict(env)
         env2[name] = (n, t, self.n_ids)
         return env2, self.n_ids
@@ -3212,15 +3509,17 @@ class Checker:
             self.loaded_defs(f)
         for i, f in enumerate(forms):
             if isinstance(f, list) and f and f[0] is DEF:
+                line = f"line {f.pos[1]}: " if isinstance(f, Form) and f.pos and f.pos[0] != "check" else ""
                 if isinstance(f[1], list):
                     name, params = f[1][0], f[1][1:]
-                    self.ctx = f"def {name.name}"
+                    self.ctx = f"{line}def {name.name}"
                     self.chk([FN, params, f[2] if len(f) == 3 else [DO] + f[2:]], {}, 0)
                 else:
-                    self.ctx = f"def {f[1].name}"
+                    self.ctx = f"{line}def {f[1].name}"
                     self.g[f[1]] = self.chk(f[2], {}, 0)[0]
             else:
-                self.ctx = f"top-level form {i + 1}"
+                line = f"line {f.pos[1]}: " if isinstance(f, Form) and f.pos and f.pos[0] != "check" else ""
+                self.ctx = f"{line}top-level form {i + 1}"
                 self.chk(f, {}, 0)
         return self.errors
 
@@ -3235,7 +3534,7 @@ class Checker:
             return
         seen.add(path)
         with open(path) as fh:
-            for g in parse(tokenize(fh.read())):
+            for g in parse(tokenize(fh.read()), os.path.basename(path)):
                 if isinstance(g, list) and g and g[0] is DEF:
                     self.g.setdefault(g[1][0] if isinstance(g[1], list) else g[1], UNK)
                 self.loaded_defs(g, seen)
@@ -3247,7 +3546,7 @@ class Checker:
                 m, t, i = env[e]
                 if m > n:
                     self.err(
-                        f"{e.name} is bound at level {m} but used at level {n}: "
+                        f"{show(e)} is bound at level {m} but used at level {n}: "
                         f"it does not exist yet at this stage",
                         e,
                     )
@@ -3297,10 +3596,6 @@ class Checker:
             _, M1 = self.chk(e[2], env2, n)
             t2, M2 = self.chk(e[3], env2, n)
             return t2, (M1 | M2) - {i}
-        if h is SHIFT:
-            env2, i = self.bind(env, e[1], n)
-            t, M = self.chk(e[2], env2, n)
-            return t, M - {i}
         if h is CODE:
             t, M = self.chk(e[1], env, n + 1)
             return CodeT(t, M), (M if n >= 1 else E0)
@@ -3344,12 +3639,20 @@ class Checker:
                 t = tc if t is None else tjoin(t, tc)
                 M |= Mc
             return (t or UNK), M
-        if h in (DO, AND, OR, RESET):
+        if h is SET or h is WHILE:
+            if n == 0:
+                self.err(f"{h.name} is only for kernels (code that is offshored): stage 0 is immutable", e)
             t, M = UNK, E0
             for x in e[1:]:
                 t, Mx = self.chk(x, env, n)
                 M |= Mx
-            return (t if h in (DO, RESET) else UNK), M
+            return UNK, M
+        if h in (DO, AND, OR):
+            t, M = UNK, E0
+            for x in e[1:]:
+                t, Mx = self.chk(x, env, n)
+                M |= Mx
+            return (t if h is DO else UNK), M
         if h is DEF:
             self.err("def is only allowed at top level", e)
             return UNK, E0
@@ -3376,6 +3679,7 @@ class Checker:
         return UNK, M
 
 
+PRELUDE_EB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prelude.eb")
 PRELUDE = r"""
 (def (map f xs) (if (null? xs) nil (cons (f (car xs)) (map f (cdr xs)))))
 (def (foldr f z xs) (if (null? xs) z (f (car xs) (foldr f z (cdr xs)))))
@@ -3401,16 +3705,21 @@ PRELUDE = r"""
 
 def main(argv):
     I = Interp()
-    threading.stack_size(1 << 26)  # fibers (shift/reset) get smaller stacks
     I.compile_mode = "--compile" in argv
     I.run_src(PRELUDE)
+    with open(PRELUDE_EB) as f:
+        I.run_src(f.read(), "prelude.eb")
     I.gtypes = {name: UNK for name in I.glob}
     checking = "--unchecked" not in argv
     for path in [a for a in argv[1:] if not a.startswith("--")]:
         with open(path) as f:
             src = f.read()
         I.file_dir = os.path.dirname(os.path.abspath(path))
-        forms = parse(tokenize(src))
+        try:
+            forms = I.expand_forms(parse(tokenize(src), os.path.basename(path)))
+        except (LangError, StageError) as ex:
+            print(f"!! {type(ex).__name__}: {ex}")
+            sys.exit(1)
         if checking:
             errors = Checker(I.gtypes, I.file_dir).check_forms(forms)
             if errors:

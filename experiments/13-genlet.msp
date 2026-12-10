@@ -24,7 +24,8 @@
 
 (def (square c) (let t (genlet c) `(* ~t ~t)))
 (print "square:" `(+ ~(square `(expensive 10)) 1))
-;; Same caller as 05b, and no reset to place.
+;; The caller shift allowed in 05b's first version, with no reset to place
+;; and no continuation to pass.
 
 (def (sfib n a b) (if (= n 0) a (sfib (- n 1) b (genlet `(+ ~a ~b)))))
 (print "sfib 6:" `(fn (a b) ~(sfib 6 `a `b)))
@@ -36,13 +37,13 @@
 (print "")
 (print "=== where bindings land")
 
-;; A locus OUTSIDE the binder the expression needs: with shift this was scope
-;; extrusion (05b, 12). genlet lands at the binder instead.
+;; A locus OUTSIDE the binder the expression needs: with shift (deleted in
+;; 22b) this was scope extrusion. genlet lands at the binder instead.
 (print "locus outside (fn (x) ...):"
   (with-locus (fn (l) `(fn (x) ~(let t (genlet `(+ x 1) l) `(* ~t ~t))))))
 
 ;; An expression that needs no binder floats all the way out: loop-invariant
-;; code motion, for free (as in 05b).
+;; code motion, for free (05b has to start its CPS outside the fn for this).
 (print "invariant:" `(fn (x) (+ x ~(square `(expensive 10)))))
 
 ;; ...but not past a test. Floating "all the way out" would put (car xs)
@@ -71,7 +72,7 @@
   (with-locus (fn (l) `(fn (xs) (if (null? xs) 0 ~(genlet `(expensive 10) l))))))
 
 (print "")
-(print "=== 08b again: autodiff with sharing, no reset")
+(print "=== 08b again: autodiff with sharing, f in direct style")
 
 (def (sta n) (cons 'S n)) (def (dyn c) (cons 'D c))
 (def (static? x) (eq? (car x) 'S))
@@ -87,7 +88,7 @@
 (def (d* a b) (cons (ps* (car a) (car b))
                     (ps+ (ps* (car a) (cdr b)) (ps* (cdr a) (car b)))))
 (def (dconst n) (cons (sta n) (sta 0)))
-(def (f add mul k x)        ; f(x) = 3x^3 + 2x + 7, unchanged from 08 and 08b
+(def (f add mul k x)        ; f(x) = 3x^3 + 2x + 7, unchanged from 08
   (add (mul (k 3) (mul x (mul x x))) (add (mul (k 2) x) (k 7))))
 
 (def df-code `(fn (x) ~(reify (cdr (f d+ d* dconst (cons (dyn `x) (sta 1)))))))

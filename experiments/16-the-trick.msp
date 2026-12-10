@@ -1,29 +1,31 @@
-; 16 — If-insertion ("the trick") with multi-shot continuations.
+; 16 — If-insertion ("the trick"), with the continuation explicit.
 ;
 ; Let-insertion uses its continuation once. If-insertion uses it once per
 ; branch: when a dynamic value d is known to be one of a few static values,
 ; generate (if (eq? d v1) <rest with v1> (if (eq? d v2) <rest with v2> ...))
 ; and specialise the rest of the generator to each vi. Partial evaluators
-; call this "the trick". In direct style it needs `k` more than once.
+; call this "the trick".
 ;
-; Our shift runs on threads, and a thread can only be resumed once. So the
-; first call to k resumes the thread, and each later call REPLAYS: the reset's
-; body runs again from the start, and the shifts before this one get the
-; answers they got the first time. Generation is deterministic except for
-; fresh names and print, so a replay builds the same code with new names, and
-; print stays silent until the replay catches up.
+; This experiment first did it in direct style with shift, whose k was
+; multi-shot by REPLAY: each later call to k re-ran the reset's body from the
+; start. Decision 12 deleted first-class continuations (22b), so here the
+; continuation is an ordinary function the generator passes. Calling it
+; twice costs nothing extra, and every program below is the one the shift
+; version generated, up to renaming. What went with shift: writing the trick
+; inside an expression without naming the rest of the generator, and the
+; replay cost measured here before (1.3x the CPS steps at depth 1, 2.6x at
+; depth 5).
 
-(def (cases d vals k)               ; the case analysis, with k explicit
+(def (cases d vals k)               ; the case analysis: k is the rest
   (if (null? (cdr vals)) (k (car vals))   ; closed domain: the last needs no test
       `(if (eq? ~d ~(lift (car vals))) ~(k (car vals)) ~(cases d (cdr vals) k))))
-(def (trick d vals) (shift k (cases d vals k)))   ; ...and in direct style
 
 (def (spower n x) (if (= n 0) `1 `(* ~x ~(spower (- n 1) x))))
 
 (print "=== the trick, buried in an expression")
-;; The exponent is dynamic but known to be 0..3. The context (* 2 []) is part
-;; of the continuation, so it is copied into every branch.
-(def pw `(fn (x n) ~(reset `(* 2 ~(spower (trick `n '(0 1 2 3)) `x)))))
+;; The exponent is dynamic but known to be 0..3. The context (* 2 []) is the
+;; rest of the generator, so it is what k builds, once per branch.
+(def pw `(fn (x n) ~(cases `n '(0 1 2 3) (fn (m) `(* 2 ~(spower m `x))))))
 (print pw)
 (print "  x=3, n=2 =>" ((run pw) 3 2))
 
@@ -46,44 +48,38 @@
     (let g (mkgenlet l)
       (letrec state (fn (q)
           `(fn (cs) (if (null? cs) ~(lift (member? q accepting))
-                        ~(reset (let c (trick (genlet `(car cs)) '(a b))
-                                  `(~(g state (next q c)) (cdr cs)))))))
+                        ~(cases (genlet `(car cs)) '(a b)
+                           (fn (c) `(~(g state (next q c)) (cdr cs)))))))
         (g state 's0))))))
 (def dfa-code (compile-dfa 's0))
 (print dfa-code)
 (def m (run dfa-code))
 (print "  aab =>" (m '(a a b)) "  aba =>" (m '(a b a)) "  bbab =>" (m '(b b a b)))
 ;; No interpreter of the transition table survives: each state is a function,
-;; each transition a direct call. Without multi-shot k, the generator has to
-;; be written in CPS around each character test.
+;; each transition a direct call.
 
 (print "")
-(print "=== what replay costs")
-;; d nested tricks over 3 values each. Direct style vs the same generator in
-;; CPS, which plain MSP can write without shift (it needs k only explicitly).
-(def (nest-shift xs vals)
-  (if (null? xs) `0 (let i (trick (car xs) vals) `(+ ~(lift i) ~(nest-shift (cdr xs) vals)))))
-(def (nest-cps xs vals)
-  (if (null? xs) `0 (cases (car xs) vals (fn (i) `(+ ~(lift i) ~(nest-cps (cdr xs) vals))))))
-(def (measure d)
-  (let r0 (replay-count)
-    (let a (steps (fn () (gen-fn d (fn (xs) (nest-cps xs '(0 1 2))))))
-      (let b (steps (fn () (gen-fn d (fn (xs) (reset (nest-shift xs '(0 1 2)))))))
-        (print "  d =" d "  CPS:" (cdr a) "steps   shift:" (cdr b) "steps,"
-               (- (replay-count) r0) "replays")))))
-(print "d = 2, direct style:" (gen-fn 2 (fn (xs) (reset (nest-shift xs '(0 1 2))))))
-(measure 1) (measure 2) (measure 3) (measure 4) (measure 5)
-;; Both generate the same code (up to variable names). Each replay re-runs
-;; the generator up to the trick it resumes, so direct style costs a factor
-;; that grows with nesting depth: 1.3x at depth 1, 2.6x at depth 5. Real
-;; multi-shot continuations (copying the stack) would avoid that.
+(print "=== nested tricks")
+;; d tricks over 3 values each, one per parameter: 3^d leaves. The context
+;; of each trick, (+ i []), belongs to the rest of the generator, so k must
+;; carry it: then every leaf is a complete sum, as shift made it.
+(def (nest xs vals k)
+  (if (null? xs) (k `0)
+      (cases (car xs) vals
+        (fn (i) (nest (cdr xs) vals (fn (r) (k `(+ ~(lift i) ~r))))))))
+(print "d = 2:" (gen-fn 2 (fn (xs) (nest xs '(0 1 2) (fn (r) r)))))
+;; Leaving the context out of k, (cases ... (fn (i) `(+ ~(lift i) ~(nest ...)))),
+;; is also CPS, and generates a smaller program: the tests nest inside the sums.
 
 (print "")
-(print "=== scope: copies get fresh binders; a misplaced reset is still caught")
+(print "=== scope: copies get fresh binders")
 ;; The POPL 2026 paper (section 4.5) notes that re-entering a continuation
 ;; inside itself can generate (fn (x) (fn (x) ...)): the same binder name
-;; twice, which none of the dynamic checks catch. With replay, the second
-;; copy builds its binder again, so it gets a fresh name:
-(print "k inside k:" (reset `(fn (x) ~(shift k (k (k `1))))))
-;; A reset outside the binder puts the tests (on a) outside the fn:
-(print (cdr (try (fn () (reset `(fn (a) ~(lift (trick `a '(0 1)))))))))
+;; twice. With k an ordinary function, each call builds its binder again, so
+;; each copy gets a fresh name:
+(let k (fn (c) `(fn (x) ~c))
+  (print "k inside k:" (k (k `1))))
+;; The shift version could also put the tests on a OUTSIDE the (fn (a) ...)
+;; that binds a, by placing the reset outside it; a dynamic check (C4C)
+;; caught that. In CPS the tests are built where cases is called, inside
+;; the bracket that binds a, so the mistake cannot be written.

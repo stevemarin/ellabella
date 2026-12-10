@@ -245,7 +245,7 @@ static int call_cost(void) {
     if (t1 - t0 < plain) plain = t1 - t0;
     if (t2 - t1 < regions) regions = t2 - t1;
   }
-  printf("    fib 30, compiled: %.2f ns per call, %.2f with a region per call:"
+  printf("    fib 30, compiled: %.2f ns per call, %.2f ns with a region per call:"
          " %.2f ns more%s\n",
          plain / calls, regions / calls, (regions - plain) / calls,
          sink == 20 * 2 * 832040 ? "" : " (wrong result)");

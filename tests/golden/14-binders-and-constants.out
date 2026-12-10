@@ -1,0 +1,30 @@
+=== 02 again: an n-ary, mutually recursive compiler
+`(letrec ((main_1 (fn (n_2) (+ (fact_3 n_2 1) (even_4 n_2))))
+          (fact_3
+            (fn (n_5 acc_6)
+              (if (= n_5 0) acc_6 (fact_3 (- n_5 1) (* n_5 acc_6)))))
+          (even_4 (fn (n_7) (if (= n_7 0) 1 (odd_8 (- n_7 1)))))
+          (odd_8 (fn (n_9) (if (= n_9 0) 0 (even_4 (- n_9 1))))))
+   main_1)
+main 10 = 3628801   main 7 = 5040
+
+=== 10 again: a constructor whose parameters are the schema's fields
+`(fn (name_1 age_2)
+   (let r_3 (list name_1 age_2)
+     (if (and (pair? r_3) (str? (car r_3)) (and (pair? (cdr r_3)) (num? (car (cdr r_3))) (null? (cdr (cdr r_3)))))
+       r_3
+       (error 'bad record' r_3))))
+ok: ('ann' 41)   bad: LangError: bad record (41 'ann')
+  in code generated at 14-binders-and-constants.msp:73
+
+=== 04 again: partially static values without the tagging
+dot: `(fn (v_1) (+ (nth v_1 0) (* 2 (nth v_1 3))))
+=> 21
+
+=== 08b/13 again: autodiff with sharing and no tagging
+generated f': `(fn (x_1)
+   (let t_2 (+ x_1 x_1)
+     (let t_3 (* x_1 t_2)
+       (let t_4 (* x_1 x_1)
+         (let t_5 (+ t_3 t_4) (let t_6 (* 3 t_5) (+ t_6 2)))))))
+f'(2) = 38

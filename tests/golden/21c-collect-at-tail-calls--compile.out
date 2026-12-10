@@ -1,0 +1,6 @@
+=== 02 interpreter, main 15 : trace-regions sees interpreted calls only
+=== 17 zz, unstaged streams, 30 x 20 : trace-regions sees interpreted calls only
+=== 17 tri-sum with lists, n = 200 : trace-regions sees interpreted calls only
+=== 18 query, interpreted : trace-regions sees interpreted calls only
+=== 19 sort 40, interpreted : trace-regions sees interpreted calls only
+=== 19 queens 5, interpreted : trace-regions sees interpreted calls only

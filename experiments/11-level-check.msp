@@ -53,13 +53,3 @@
 (verdict "open on only one branch: maybe wrong, not definitely, so it passes"
   "(def (f flag) `(fn (x) ~(do (run (if flag `1 `x)) `0)))")
 
-(verdict "05b: misplaced reset hoists a let past its binder (scope extrusion via shift)"
-  "(def (let! c) (shift k `(let t ~c ~(k `t))))
-   (def (square c) (let t (let! c) `(* ~t ~t)))
-   (def bad (reset `(fn (x) ~(square `(+ x 1)))))")
-
-(print "")
-(print "...but the dynamic scope check (12) stops that last one while generating:")
-(def (let! c) (shift k `(let t ~c ~(k `t))))
-(def (square c) (let t (let! c) `(* ~t ~t)))
-(print "  " (cdr (try (fn () (reset `(fn (x) ~(square `(+ x 1))))))))

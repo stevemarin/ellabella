@@ -69,7 +69,7 @@
         (list 'car car `car #f) (list 'cdr cdr `cdr #f) (list 'cons cons `cons #f)
         (list 'list list `list #f)))
 (def (prim? f env) (and (sym? f) (assoc f prims) (not (assoc f env))))
-(def (defs-of prog) (map (fn (d) (let (((_ (name . params) body) d)) (list name params body))) prog))
+(def (defs-of prog) (map (fn (d) (let* (((_ (name . params) body) d)) (list name params body))) prog))
 (def (bind ps vs env) (if (null? ps) env (cons (cons (car ps) (car vs)) (bind (cdr ps) (cdr vs) env))))
 (def (self-evaluating? e) (or (num? e) (or (str? e) (or (eq? e #t) (eq? e #f)))))
 
@@ -78,24 +78,24 @@
 (def (ev e env fenv)
   (cond
     ((self-evaluating? e) e)
-    ((sym? e) (let ((p (assoc e env))) (if p (cdr p) (fenv e))))
+    ((sym? e) (let* ((p (assoc e env))) (if p (cdr p) (fenv e))))
     (else
      (case (car e)
        ((quote) (cadr e))
-       ((if) (let (((_ c a b) e)) (if (ev c env fenv) (ev a env fenv) (ev b env fenv))))
-       ((and) (let (((_ a b) e)) (if (ev a env fenv) (ev b env fenv) #f)))
-       ((let) (let (((_ x rhs body) e)) (ev body (cons (cons x (ev rhs env fenv)) env) fenv)))
-       ((fn) (let (((_ ps body) e)) (fn (args) (ev body (bind ps args env) fenv))))
+       ((if) (let* (((_ c a b) e)) (if (ev c env fenv) (ev a env fenv) (ev b env fenv))))
+       ((and) (let* (((_ a b) e)) (if (ev a env fenv) (ev b env fenv) #f)))
+       ((let) (let* (((_ x rhs body) e)) (ev body (cons (cons x (ev rhs env fenv)) env) fenv)))
+       ((fn) (let* (((_ ps body) e)) (fn (args) (ev body (bind ps args env) fenv))))
        (else
-        (let (((f . args) e) (vs (map (fn (a) (ev a env fenv)) args)))
+        (let* (((f . args) e) (vs (map (fn (a) (ev a env fenv)) args)))
           (if (prim? f env)
               (apply (cadr (assoc f prims)) vs)
               ((ev f env fenv) vs))))))))
 
 (def (interp-prog prog)              ; name -> object function
-  (let ((defs (defs-of prog)))
+  (let* ((defs (defs-of prog)))
     (letrec fenv (fn (name)
-        (let (((params body) (lookup name defs)))
+        (let* (((params body) (lookup name defs)))
           (fn (args) (ev body (bind params args nil) fenv))))
       fenv)))
 
@@ -108,21 +108,21 @@
 (def (cv e env fns)
   (cond
     ((self-evaluating? e) (lift e))
-    ((sym? e) (let ((p (assoc e env))) (if p (cdr p) (fns e))))
+    ((sym? e) (let* ((p (assoc e env))) (if p (cdr p) (fns e))))
     (else
      (case (car e)
        ((quote) (lift (cadr e)))
-       ((if) (let (((_ c a b) e)) (s-if (cv c env fns) (fn () (cv a env fns)) (fn () (cv b env fns)))))
-       ((and) (let (((_ a b) e)) (s-if (cv a env fns) (fn () (cv b env fns)) (fn () `#f))))
-       ((let) (let (((_ x rhs body) e) (r (cv rhs env fns)))
+       ((if) (let* (((_ c a b) e)) (s-if (cv c env fns) (fn () (cv a env fns)) (fn () (cv b env fns)))))
+       ((and) (let* (((_ a b) e)) (s-if (cv a env fns) (fn () (cv b env fns)) (fn () `#f))))
+       ((let) (let* (((_ x rhs body) e) (r (cv rhs env fns)))
                 (if (code-const? r)
                     (cv body (cons (cons x r) env) fns)
                     (gen-let x r (fn (v) (cv body (cons (cons x v) env) fns))))))
-       ((fn) (let (((_ ps body) e)) (gen-fn ps (fn (xs) (cv body (bind ps xs env) fns)))))
+       ((fn) (let* (((_ ps body) e)) (gen-fn ps (fn (xs) (cv body (bind ps xs env) fns)))))
        (else
-        (let (((f . args) e) (cs (map (fn (a) (cv a env fns)) args)))
+        (let* (((f . args) e) (cs (map (fn (a) (cv a env fns)) args)))
           (if (prim? f env)
-              (let (((_ host code foldable) (assoc f prims)))
+              (let* (((_ host code foldable) (assoc f prims)))
                 (if (and foldable (all-const? cs))
                     (lift (apply host (map code-value cs)))
                     (gen-app code cs)))
@@ -132,12 +132,12 @@
 (def (all-const? cs) (or (null? cs) (and (code-const? (car cs)) (all-const? (cdr cs)))))
 
 (def (comp-prog prog entries)        ; code for a list of the entry functions
-  (let ((defs (defs-of prog)))
+  (let* ((defs (defs-of prog)))
     (with-locus-rec (fn (l)
-      (let ((g (mkgenlet l)))
+      (let* ((g (mkgenlet l)))
         (letrec fns (fn (name)
             (g (fn (name)
-                 (let (((params body) (lookup name defs)))
+                 (let* (((params body) (lookup name defs)))
                    (gen-fn params (fn (xs) (cv body (bind params xs nil) fns)))))
                name))
           (gen-app `list (map fns entries))))))))
@@ -242,7 +242,7 @@
 (def (copies k) (if (= k 0) nil (append (rename prog k) (copies (- k 1)))))
 (def (entries-of k) (if (= k 0) nil (append (rename names k) (entries-of (- k 1)))))
 (def (scale k)
-  (let ((p (copies k)) (es (entries-of k)) (cd (comp-prog p es)))
+  (let* ((p (copies k)) (es (entries-of k)) (cd (comp-prog p es)))
     (do (print "k =" k " " (length p) "functions")
         (bench "  generate" (fn () (do (comp-prog p es) k)))
         (bench "  run     " (fn () (do (run cd) k))))))
@@ -257,6 +257,6 @@
 ;; The two interpreters are line for line the same: cv is ev with brackets
 ;; where ev acts, gen-fn/gen-app where ev builds and applies functions, and
 ;; two optimisations that ask whether code is a constant. The list patterns
-;; and case (sugar, expanded when read) keep both close to how they would be
-;; written in any Lisp; before them, every (let (((_ c a b) e)) ...) was
+;; and case (splices from prelude.eb, 23) keep both close to how they would be
+;; written in any Lisp; before them, every (let* (((_ c a b) e)) ...) was
 ;; three nested lets over cadr, caddr and cadddr.

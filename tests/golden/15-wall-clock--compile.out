@@ -1,0 +1,11 @@
+mode: compiled (--compile)
+
+=== the price of compiling generated code
+generate (spower 13): #time
+run the code: #time
+(power 13 2) unstaged: #time
+(power13 2) generated: #time
+
+=== generated code can beat the hand-written program
+top-level (def (hfib n) ...) 15: #time
+generated (letrec fib ...)   15: #time

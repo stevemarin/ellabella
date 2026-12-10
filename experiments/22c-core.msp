@@ -1,0 +1,66 @@
+; 22c — Core, and the two consumers of a bracket.
+;
+; Core is what `build` makes from a bracket: about ten forms, every binder a
+; generated variable, values from generation time persisted as constants. Its
+; grammar is written down in docs/core.md, and every consumer of code checks
+; it first (check_core in msp.py). The golden tests (tests/golden.py) also
+; check the result of every bracket in every experiment against it.
+;
+; One bracket language has two consumers, and the consumer decides which
+; forms are legal:
+;
+;   offshore   kernels: first-order, mutable. Accepts (set! x e), on a
+;              variable that a let or a parameter of the same function binds,
+;              and (while test e ...).
+;   run        stage-0 code: immutable. Refuses both, naming the bracket.
+;
+; A code value never records which consumer it is for.
+
+;; ------------------------------------------------ one generator, a kernel
+;; Horner's rule for a polynomial whose coefficients are known at generation
+;; time, written with an accumulator that the kernel updates in place.
+(def (horner! cs acc x)
+  (if (null? cs) acc
+      `(do (set! ~acc (+ (* ~acc ~x) ~(lift (car cs))))
+           ~(horner! (cdr cs) acc x))))
+(def poly-kernel `(fn (x) (let acc 0 ~(horner! '(3 0 2 7) `acc `x))))
+(print "kernel:" poly-kernel)
+(def poly-c (offshore 'poly poly-kernel))
+(print poly-c)
+(def c-poly (c-load poly-c 'poly))
+(print "  C poly(2) =>" (c-poly 2))         ; 3*8 + 2*2 + 7 = 35
+
+;; run refuses the same code, at the bracket that made the set!:
+(print "run:" (cdr (try (fn () (run poly-kernel)))))
+
+;; The immutable version of the same generator threads the accumulator
+;; through the recursion instead. Both consumers accept it.
+(def (horner cs acc x)
+  (if (null? cs) acc (horner (cdr cs) `(+ (* ~acc ~x) ~(lift (car cs))) x)))
+(def poly-code `(fn (x) ~(horner '(3 0 2 7) `0 `x)))
+(print "immutable:" poly-code)
+(print "  run poly(2) =>" ((run poly-code) 2)
+       "  C poly(2) =>" ((c-load (offshore 'poly2 poly-code) 'poly2) 2))
+
+;; ------------------------------------------------ a loop
+(def sum-squares
+  `(fn (n) (let i 0 (let s 0 (do (while (< i n) (set! s (+ s (* i i))) (set! i (+ i 1)))
+                                 s)))))
+(def sum-squares-c (offshore 'sum_squares sum-squares))
+(print sum-squares-c)
+(print "  sum of squares below 10 =>" ((c-load sum-squares-c 'sum_squares) 10))
+
+;; ------------------------------------------------ what each refuses
+;; offshore: a function that assigns a variable of the function around it.
+;; C would pass it a copy, so the assignment would be lost.
+(def bump
+  `(fn (n) (let c 0 (letrec bump (fn (k) (do (set! c (+ c k)) c)) (bump n)))))
+(print "offshore:" (cdr (try (fn () (offshore 'bump bump)))))
+
+;; Stage 0: set! and while don't exist. The level checker says so before
+;; anything runs:
+(print "check:" (check "(def (count xs) (let n 0 (do (set! n (length xs)) n)))"))
+
+;; Not Core at all: a def inside a bracket is not a form of generated code.
+;; (unchecked: the level checker rejects it statically.)
+(print "def in a bracket:" (cdr (try (fn () (run (unchecked `(def x 1)))))))

@@ -1,0 +1,52 @@
+=== the query: names and totals of orders over 200 from customers in oslo
+plan:      (project (name total) (filter (and (= city (quote oslo)) (> total 200)) (join (= cust cid) (scan orders (oid cust total)) (scan customers (cid name city)))))
+optimised: (project (name total) (ijoin cust cid (filter (> total 200) (scan orders (oid cust total))) (filter (= city (quote oslo)) (scan customers (cid name city)))))
+
+compiled, optimised: `(fn (orders_1 customers_2)
+   (let idx_3 (build-index customers_2 0)
+     (letrec loop_4
+       (fn (rows_5 acc_6)
+         (if (null? rows_5)
+           acc_6
+           (let t_7 (nth (car rows_5) 2)
+             (loop_4
+               (cdr rows_5)
+               (if (> t_7 200)
+                 (let t_8 (nth (car rows_5) 1)
+                   (letrec loop_9
+                     (fn (rows_10 acc_11)
+                       (if (null? rows_10)
+                         acc_11
+                         (let t_12 (nth (car rows_10) 2)
+                           (loop_9
+                             (cdr rows_10)
+                             (if (= t_12 'oslo)
+                               (let t_13 (nth (car rows_10) 1)
+                                 (cons (list t_13 t_7) acc_11))
+                               acc_11)))))
+                     (loop_9 (lookup-all t_8 idx_3) acc_6)))
+                 acc_6)))))
+       (loop_4 orders_1 nil))))
+
+result: (('c3' 243) ('c18' 208) ('c18' 218) ('c9' 209) ('c18' 228) ('c9' 219) ('c0' 210) ('c18' 238) ('c9' 229) ('c0' 220) ('c18' 248) ('c9' 239) ('c0' 230) ('c9' 249) ('c0' 240))
+all agree: #t
+
+=== the same query with predicates written as generators
+optimised: (project (name total) (filter <code> (join <code> (scan orders (oid cust total)) (scan customers (cid name city)))))
+as two filters: (project (name total) (join <code> (filter <code> (scan orders (oid cust total))) (filter <code> (scan customers (cid name city)))))
+agrees: #t
+
+=== the same query with predicates written once (tagless final)
+as data: (and (= city (quote oslo)) (> total 200))   (= cust cid)
+as code: `(fn (city_1 total_2) (if (= city_1 'oslo) (> total_2 200) #f))
+as a value: #t
+optimised: (project (name total) (ijoin cust cid (filter (> total 200) (scan orders (oid cust total))) (filter (= city (quote oslo)) (scan customers (cid name city)))))
+agree: #t #t
+
+=== cost (200 orders x 20 customers)
+interpreted plan             => 15   time: #time
+interpreted, optimised       => 15   time: #time
+compiled                     => 15   time: #time
+compiled, optimised          => 15   time: #time
+compiled, generator filters  => 15   time: #time
+compiled, tagless, optimised => 15   time: #time

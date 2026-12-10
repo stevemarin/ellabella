@@ -1,0 +1,9 @@
+=== 02 interpreter, main 15 : dump-trace sees interpreted calls only
+=== 17 zz, unstaged streams, 30 x 20 : dump-trace sees interpreted calls only
+=== 17 tri-sum with lists, n = 200 : dump-trace sees interpreted calls only
+=== 18 query, interpreted : dump-trace sees interpreted calls only
+=== 19 sort 40, interpreted : dump-trace sees interpreted calls only
+=== 19 queens 5, interpreted : dump-trace sees interpreted calls only
+
+=== the cost of a region per call, compiled
+    fib 30, compiled: #time per call, #time with a region per call: #time more

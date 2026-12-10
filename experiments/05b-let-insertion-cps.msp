@@ -1,0 +1,55 @@
+; 05b — 05's let-insertion, without shift/reset (22b).
+;
+; This experiment used to show let-insertion in DIRECT style: (shift k body)
+; grabbed "the rest of the code being generated" up to the nearest (reset e),
+; so `let!` could return a variable and callers never saw a continuation.
+; Decision 12 deleted first-class continuations: they needed threads (or a
+; CPS interpreter), replay for multi-shot use, and a scope check
+; (Cause-for-Concern) that only a dynamic analysis could do. Self-hosted,
+; they would cost a runtime feature the generated code never uses.
+;
+; What replaces them: explicit continuation passing where the generator wants
+; to choose where a binding goes, and genlet (13) where it doesn't. This file
+; is the shift version rewritten in CPS. Every generated program is the same
+; as before, up to renaming. The one thing it can no longer express is the
+; mistake: a reset placed outside the binder its let needs.
+
+;; (The level checker caught that the generated code calls an undefined
+;;  `expensive`, so here it is.)
+(def (expensive n) (* n n))
+
+;; let! takes the rest of the code as k, as in 05. Before: (shift k ...).
+(def (let! c k) `(let t ~c ~(k `t)))
+
+;; ---- square: the caller passes what to do with the result
+(def (square c k) (let! c (fn (t) (k `(* ~t ~t)))))
+(print (square `(expensive 10) (fn (r) `(+ ~r 1))))
+;; With shift the caller was `(+ ~(square ...) 1) under a reset. Here the
+;; reset is gone and its place is the function the caller passes.
+
+;; ---- the recurrence, in CPS
+(def (sfib n a b k)
+  (if (= n 0) (k a) (let! `(+ ~a ~b) (fn (t) (sfib (- n 1) b t k)))))
+(print "CPS, n=6:" `(fn (a b) ~(sfib 6 `a `b (fn (r) r))))
+(print "  value at a=1,b=1:" ((run `(fn (a b) ~(sfib 6 `a `b (fn (r) r)))) 1 1))
+
+;; ---- where does the binding go? Where k is called.
+;; The let wraps whatever k returns, and k runs inside every binder that
+;; encloses the call to square. So the binding is always inside the binder
+;; of x: the scope extrusion the misplaced reset produced,
+;;   `(let t_1 (+ x_2 1) (fn (x_2) (* t_1 t_1)))
+;; cannot be written.
+(def good `(fn (x) ~(square `(+ x 1) (fn (r) r))))
+(print "binding inside fn:" good)
+(print "  =>" ((run good) 2))
+
+;; Hoisting past a binder is still possible when the expression does NOT
+;; mention x: start the CPS outside the fn. That is loop-invariant code
+;; motion, chosen by the generator.
+(def hoisted (square `(expensive 10) (fn (r) `(fn (x) (+ x ~r)))))
+(print "invariant hoisted out of fn:" hoisted)
+
+;; genlet (13) decides the place itself, in direct style, and never extrudes:
+(def (square! c) (let t (genlet c) `(* ~t ~t)))
+(print "genlet, outside or inside:"
+  `(fn (x) (+ ~(square! `(+ x 1)) ~(square! `(expensive 10)))))

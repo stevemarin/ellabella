@@ -1,0 +1,24 @@
+
+=== 02 interpreter, main 15  allocated 7943  ideal peak 38
+    returns              peak 673  copied 0 (0%)  at returns 27  at tail calls 0  use-after-free 0
+    returns, tail calls  peak 649  copied 0 (0%)  at returns 0  at tail calls 27  use-after-free 0
+
+=== 17 zz, unstaged streams, 30 x 20  allocated 7539  ideal peak 6993
+    returns              peak 7539  copied 0 (0%)  at returns 29  at tail calls 0  use-after-free 0
+    returns, tail calls  peak 261  copied 1351 (17%)  at returns 0  at tail calls 34  use-after-free 0
+
+=== 17 tri-sum with lists, n = 200  allocated 60101  ideal peak 20301
+    returns              peak 40057  copied 39765 (66%)  at returns 75  at tail calls 0  use-after-free 0
+    returns, tail calls  peak 39930  copied 39765 (66%)  at returns 73  at tail calls 2  use-after-free 0
+
+=== 18 query, interpreted  allocated 71889  ideal peak 79
+    returns              peak 18742  copied 1227 (1%)  at returns 266  at tail calls 0  use-after-free 0
+    returns, tail calls  peak 527  copied 4168 (5%)  at returns 0  at tail calls 269  use-after-free 0
+
+=== 19 sort 40, interpreted  allocated 17233  ideal peak 440
+    returns              peak 2273  copied 746 (4%)  at returns 64  at tail calls 0  use-after-free 0
+    returns, tail calls  peak 2186  copied 748 (4%)  at returns 40  at tail calls 21  use-after-free 0
+
+=== 19 queens 5, interpreted  allocated 20655  ideal peak 348
+    returns              peak 2062  copied 70 (0%)  at returns 70  at tail calls 0  use-after-free 0
+    returns, tail calls  peak 2087  copied 70 (0%)  at returns 67  at tail calls 0  use-after-free 0

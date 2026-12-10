@@ -1,0 +1,35 @@
+=== caught statically
+-- 09a: future variable used now
+    def bad: x is bound at level 1 but used at level 0: it does not exist yet at this stage
+      in: x
+    def bad: ~ expects code, but this expression has type num
+      in: ~(+ x 1)
+-- 09b: run of open code
+    def bad: run of open code: it mentions x, bound by an enclosing bracket, which run cannot supply
+      in: (run `(+ x 1))
+-- 09h: level confusion
+    def bad: ~ expects code, but this expression has type num
+      in: ~~c1
+-- 07: the bug I actually wrote (bracket outside the binder it means)
+    def helper: unbound variable x
+      in: x
+-- forgot a ~: a code value persisted into code and multiplied
+    def bad: * expects numbers, but an argument has type code(num) (forgot a ~ ?)
+      in: c
+    def bad: * expects numbers, but an argument has type code(num) (forgot a ~ ?)
+      in: c
+-- 05: generated code calls an undefined function
+    def bad: unbound variable expensive
+      in: expensive
+
+=== correct programs pass
+-- 01: spower
+   ok: no errors
+-- cross-stage persistence: a stage-0 number used inside code
+   ok: no errors
+
+=== NOT caught (gradual: unknowns pass)
+-- open code laundered through a function parameter (params are ?)
+   ok: no errors
+-- open on only one branch: maybe wrong, not definitely, so it passes
+   ok: no errors

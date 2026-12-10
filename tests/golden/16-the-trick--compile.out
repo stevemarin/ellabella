@@ -1,0 +1,49 @@
+=== the trick, buried in an expression
+`(fn (x_1 n_2)
+   (if (eq? n_2 0)
+     (* 2 1)
+     (if (eq? n_2 1)
+       (* 2 (* x_1 1))
+       (if (eq? n_2 2)
+         (* 2 (* x_1 (* x_1 1)))
+         (* 2 (* x_1 (* x_1 (* x_1 1))))))))
+  x=3, n=2 => 18
+
+=== a DFA, compiled to one function per state
+`(letrec ((s_1
+            (fn (cs_2)
+              (if (null? cs_2)
+                #f
+                (let t_3 (car cs_2)
+                  (if (eq? t_3 'a) (s_4 (cdr cs_2)) (s_1 (cdr cs_2)))))))
+          (s_4
+            (fn (cs_5)
+              (if (null? cs_5)
+                #f
+                (let t_6 (car cs_5)
+                  (if (eq? t_6 'a) (s_4 (cdr cs_5)) (s_7 (cdr cs_5)))))))
+          (s_7
+            (fn (cs_8)
+              (if (null? cs_8)
+                #t
+                (let t_9 (car cs_8)
+                  (if (eq? t_9 'a) (s_4 (cdr cs_8)) (s_1 (cdr cs_8))))))))
+   s_1)
+  aab => #t   aba => #f   bbab => #t
+
+=== nested tricks
+d = 2: `(fn (x_1 x_2)
+   (if (eq? x_1 0)
+     (if (eq? x_2 0)
+       (+ 0 (+ 0 0))
+       (if (eq? x_2 1) (+ 0 (+ 1 0)) (+ 0 (+ 2 0))))
+     (if (eq? x_1 1)
+       (if (eq? x_2 0)
+         (+ 1 (+ 0 0))
+         (if (eq? x_2 1) (+ 1 (+ 1 0)) (+ 1 (+ 2 0))))
+       (if (eq? x_2 0)
+         (+ 2 (+ 0 0))
+         (if (eq? x_2 1) (+ 2 (+ 1 0)) (+ 2 (+ 2 0)))))))
+
+=== scope: copies get fresh binders
+k inside k: `(fn (x_1) (fn (x_2) 1))

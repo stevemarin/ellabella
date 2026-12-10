@@ -1,0 +1,87 @@
+; prelude.eb — the derived forms, as splices (experiment 23).
+;
+; Until 23 these were read-time sugar in msp.py (desugar, bind_pattern,
+; bind_items). Now they are ordinary splices: each receives its arguments as
+; syntax closures, looks at the parts that are data (patterns, case keys)
+; with syntax->datum, and builds the parts that are code (right-hand sides,
+; bodies) with code-of, in the caller's scope. A body sees exactly the names
+; the splice passes in binds, so the temporaries a splice makes can never
+; capture the caller's names.
+;
+;   (let* ((p1 e1) (p2 e2) ...) body ...)   sequential bindings; each p is a
+;        name, _ (ignore), or a list pattern (a (b c) . rest), nested
+;   (case e ((k ...) body ...) ... (else body ...))   dispatch on eq? keys
+;
+; Both expand to exactly the Core the read-time sugar made, so programs that
+; use them run the same number of steps as before.
+
+;; ------------------------------------------------------------------ let*
+;; p is a pattern (data), ex code for its value; var?: is ex a variable, so
+;; that a list pattern can take it apart without copying it first? binds is
+;; the (name . `var) list so far; k makes the rest from the final binds.
+(def~ bind-pattern
+  (fn (p ex var? binds k)
+    (cond ((eq? p '_) (gen-let '_ ex (fn (v) (k binds))))
+          ((sym? p) (gen-let p ex (fn (v) (k (cons (cons p v) binds)))))
+          ((pair? p)
+           (if var?
+               (bind-items (pattern-items p) (pattern-tail p) ex binds k)
+               (gen-let 'xs ex
+                 (fn (v) (bind-items (pattern-items p) (pattern-tail p) v binds k)))))
+          (else (error "let*: bad pattern" p)))))
+
+(def~ pattern-items (fn (p) (if (pair? p) (cons (car p) (pattern-items (cdr p))) nil)))
+(def~ pattern-tail (fn (p) (if (pair? p) (pattern-tail (cdr p)) p)))
+
+;; Bind items (and tail) from the list in variable src.
+(def~ bind-items
+  (fn (items tail src binds k)
+    (if (null? items)
+        (if (null? tail) (k binds) (bind-pattern tail src #t binds k))
+        (let rest `(cdr ~src)
+          (let inner
+            (fn (binds)
+              (cond ((null? (cdr items))
+                     (if (null? tail) (k binds) (bind-pattern tail rest #f binds k)))
+                    ((and (null? (cddr items)) (null? tail))   ; the rest is used once
+                     (bind-pattern (cadr items) `(car ~rest) #f binds k))
+                    (else (gen-let 'xs rest
+                            (fn (r) (bind-items (cdr items) tail r binds k))))))
+            (if (eq? (car items) '_)
+                (inner binds)
+                (bind-pattern (car items) `(car ~src) #f binds inner)))))))
+
+;; Each right-hand side sees the bindings before it.
+(def~ bind-all
+  (fn (bs binds body)
+    (if (null? bs)
+        (code-of-body body binds)
+        (let b (syntax-parts (car bs))
+          (if (not (and (pair? b) (pair? (cdr b)) (null? (cddr b))))
+              (error "let*: a binding must be (pattern expr), got" (syntax->datum (car bs)))
+              (bind-pattern (syntax->datum (car b)) (code-of (cadr b) binds)
+                            (sym? (syntax->datum (cadr b))) binds
+                            (fn (binds) (bind-all (cdr bs) binds body))))))))
+
+(def~ (let* bindings . body) (bind-all (syntax-parts bindings) nil body))
+
+;; ------------------------------------------------------------------ case
+(def~ case-test
+  (fn (t keys)
+    (let tests (map (fn (k) `(eq? ~t ~(lift k))) keys)
+      (foldr (fn (a b) (if (null? b) a `(or ~a ~b))) nil tests))))
+
+(def~ case-clauses
+  (fn (t clauses)
+    (gen-cond
+      (map (fn (c)
+             (let parts (syntax-parts c)
+               (let keys (syntax->datum (car parts))
+                 (cons (if (eq? keys 'else) 'else (case-test t keys))
+                       (code-of-body (cdr parts))))))
+           clauses))))
+
+(def~ (case key . clauses)
+  (if (sym? (syntax->datum key))
+      (case-clauses (code-of key) clauses)
+      (gen-let 'key (code-of key) (fn (t) (case-clauses t clauses)))))
