@@ -246,11 +246,12 @@ eb).
 
 ### D. Authority is the free variables
 
-**Today.** In a bracket, a name not bound in the bracket's scope is left as a
-bare symbol and looked up in the global table **when the code runs**
-([msp.py:1096](../msp.py#L1096)). Generated code can therefore reach _any_
-global, chosen by name at run time. That is ambient authority. It is also where
-07's bug came from: a helper's `` `x `` silently became a global `x`.
+**Before 26**, a name not bound in a bracket's scope was left as a bare symbol
+and looked up in the global table **when the code ran**. Generated code could
+therefore reach _any_ global, chosen by name at run time. That is ambient
+authority. It is also where 07's bug came from: a helper's `` `x `` silently
+became a global `x`. **Experiment 26 implements what follows** (see §6 for what
+it left out).
 
 **Proposed.** Resolve every name when the code is **built**, as A already makes
 natural, because all names are lexically bound:
@@ -736,7 +737,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 23  | file as a bracket; syntax closures (done)     | `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate byte-identical code in the same number of steps   |
 | 24  | records, variants, `match`, `derive-*` (done) | 10 derives from `(record person ...)` with no separate schema; `point` derives eq/show/validate; bytes, `#\a`, `i64` traps             |
 | 25  | modules with phases (done)                    | `lib/streams.eb`, imported at stage 0 and with `import~` at stage −1 in one program: two instances; wrong-stage uses are unbound       |
-| 26  | lexical authority (D)                         | 07's bug becomes a generation-time error; no experiment does I/O without a capability                                                  |
+| 26  | lexical authority (D) (done)                  | 07's bug is an error naming the helper's bracket; effects only in programs' stage-0 code; every experiment and library passes          |
 | 27  | eb/C: structs, slices, loops, `inout`         | 17's pipelines over C arrays; a C struct round-trips through generated code; a memory report (H) for each exported function            |
 | 28  | proofs as values (F)                          | zero checks inside fused loops; one check per access in a hand-written loop; time both                                                 |
 | 29  | `import-c`, `#line`, `emit`                   | derive a printer for a struct from a real system header; `gdb` steps through the `.eb` source                                          |
@@ -747,7 +748,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–25 are done too. What they left for later:
+(§8). Steps 22–26 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an
@@ -758,21 +759,27 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   Python code doesn't trap on overflow, since PyGen is frozen.
 - **Records stop at stage 0.** `offshore` doesn't accept them yet; structs from
   descriptors are step 27. `derive-show` prints strings with Python's quotes.
-- **Module scope, partly.** Since 25, a module's names are its own: an
-  imported module's names, at both stages, and a program's stage −1 names are
-  uninterned symbols per module and phase, so instances can't clash, and splice
-  names are checked per module. A program's own stage-0 names are still plain
-  globals in `Interp.glob`, so its stage −1 code can still call them once they
-  are defined (the checker doesn't stop it). An `import~` brings no splices, and
-  a module has one splice table, not one per phase.
+- **Module scope.** Since 25 and 26, every module's names are its own,
+  the program's included: uninterned symbols per module and phase. A program
+  that defines `concat` doesn't change the prelude's. An `import~` brings no
+  splices, and a module has one splice table, not one per phase.
 - **Instances live in one process.** A stage −1 instance is gone, in principle,
   when the file runs, but in `msp.py` its values stay in `Interp.glob`, and code
   it generates may still refer to them. The C back end (27) is where that has to
   be enforced.
-- **`load` is a stand-in.** It runs another file's forms in this program. An
-  `import` in a loaded file shares the program's instances, and since the
-  program is expanded before it runs, a program that loads such a file and
-  imports the same module must import it first (21 does).
+- **`load` is an include.** Since 26, `(load "file")` at the top of a program
+  expands the file's forms into the program's scope, silently, so 21 can measure
+  02, 17, 18 and 19. Libraries are imported instead, and can't load.
+- **Authority, as 26 left it.** Effects are the names in the root capability:
+  only the program's stage-0 code can name them, and stage −1 gets `read-file`
+  limited to its package. They are still primitives a program names, not
+  fields of `main`'s argument, so experiments keep writing `(print ...)`. A
+  splice that computes a name with `gen-global` can name any stage-0 definition
+  of the module that called it, and so whatever those definitions can do: the
+  caller grants that by calling it, as with Racket's unhygienic identifiers.
+  `code-authority` reports names and counts persisted values, but a persisted
+  closure's own authority isn't traced. Imports may read any file, not only the
+  package's.
 - **Compiled code (`--compile`) has no source positions**, so errors from it
   name no line.
 - **Definitions from stage −1.** Since 24, a top-level `~` or splice call may

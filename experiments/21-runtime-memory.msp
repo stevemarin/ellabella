@@ -36,7 +36,7 @@
         (print " " label "  pairs:" (nth r 1) " closures:" (nth r 2)))))
 (def (report label c) (print " " label (code-report c)))
 
-(import "../lib/streams.eb")  ; first: 17, loaded below, shares this instance
+(import "../lib/streams.eb")  ; 17, loaded below, shares this instance
 
 ;; ------------------------------------------------------------ 1. 02
 (load "02-interpreter-to-compiler.msp")

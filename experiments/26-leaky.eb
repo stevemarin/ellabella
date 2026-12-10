@@ -1,0 +1,3 @@
+;; A library for experiment 26 that tries to print on its own. Importing it
+;; is an error: only the program has print.
+(def (shout x) (print x))

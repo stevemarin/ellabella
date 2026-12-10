@@ -112,11 +112,12 @@ class ModCtx:
     imported with import~. scope[s] maps the names visible to its stage-s code
     (s is 0, or -1 for def~ bodies and top-level ~) to their bindings; a name
     not there is a primitive or prelude name. qualify: the stages whose own
-    definitions get instance names. The program keeps plain names at stage 0,
-    so load and the experiments before 25 work as they did."""
+    definitions get instance names: both, for every module and (since 26)
+    the program, whose (load "file") forms include files in its own scope."""
 
-    def __init__(self, path, base, qualify, splices):
+    def __init__(self, path, base, qualify, splices, program=False):
         self.path, self.base, self.qualify = path, base, qualify
+        self.program = program  # main's scope: the only one with effects (26)
         self.dir = os.path.dirname(path) if os.path.isabs(path) else "."
         self.scope = {0: {}, -1: {}}
         self.splices = dict(splices)
@@ -492,7 +493,7 @@ def check_core(a, kernel, level=1, top=False):
         if a in CORE_KEYWORDS:
             raise core_error(f"{a.name} is a keyword, not a variable", a)
         return
-    if a is None or isinstance(a, (bool, int, float, str, Const)) or a == []:
+    if a is None or isinstance(a, (bool, int, float, str, Const, GlobalRef)) or a == []:
         return
     if isinstance(a, Slot):  # a branch not yet placed: only inside a bracket
         return check_core(a.ast, kernel, level)
@@ -839,6 +840,27 @@ def parse(toks, file="?"):
 # in place of the call. Let patterns and case are splices in prelude.eb.
 DEF_SPLICE, DOT = S("def~"), S(".")
 IMPORT, IMPORT_SPLICE, EXPORT = S("import"), S("import~"), S("export")
+READ_FILE, LOAD, QUIET = S("read-file"), S("load"), S("%quiet")
+# Effects (26): the root capability. Only the program's stage-0 code (main's
+# scope) can name them; a library gets one only as an argument, and stage -1
+# gets none, except read-file restricted to the package. bench is a
+# Python-prelude function built from them.
+EFFECTS = frozenset(S(x) for x in (
+    "print", "read-file", "load", "check", "offshore", "c-load", "c-time", "c-run",
+    "time-per-call", "%quiet", "compiling?", "steps", "allocs", "live-peak", "regions",
+    "trace-regions", "dump-trace", "module-instances", "bench", "code-report", "code-authority"))
+
+
+class GlobalRef:
+    """(gen-global 'name): a name a splice computed, resolved where the
+    splice's code becomes top-level forms, to a definition of the module
+    that called the splice (26)."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def __repr__(self):
+        return self.name.name
 CORE_KEYWORDS = frozenset(
     [FN, LET, LETREC, IF, QUOTE, CODE, ESC, RUN, DEF, DO, COND, AND, OR, ELSE, UNCHECKED, SET, WHILE,
      DEF_SPLICE, IMPORT, IMPORT_SPLICE, EXPORT]
@@ -994,6 +1016,7 @@ class Interp:
         self.file_dir = "."  # directory of the file being run (read-file)
         self.fn_cache = {}  # id(fn form) -> (form, python fn or None, free names)
         self.prelude_splices = {}
+        self.defined = set()  # every module-level name expansion has seen (26)
         self.program = None
         Closure.interp = self
         install_prims(self)
@@ -1058,6 +1081,8 @@ class Interp:
         if isinstance(e, Const):
             return e.v
         if not isinstance(e, list):
+            if isinstance(e, GlobalRef):
+                raise LangError(f"gen-global: {e.name.name} isn't defined in the module that called the splice")
             return e
         if not e:
             raise LangError("empty application")
@@ -1295,7 +1320,12 @@ class Interp:
     def build(self, e, env, n, acc):
         """Code for e at stage n (see _build). What it makes from a source
         form keeps that form's position, marked as generated."""
-        r = self._build(e, env, n, acc)
+        try:
+            r = self._build(e, env, n, acc)
+        except LangError as ex:
+            if getattr(ex, "unbound", False):  # name the innermost form that mentions it
+                raise locate(ex, e) from None
+            raise
         if type(r) is list and isinstance(e, Form) and e.pos:
             r = Form(r, (e.pos[0], e.pos[1], not self.module_build))
         return r
@@ -1310,8 +1340,17 @@ class Interp:
                     return v.sym
                 return lift_value(v)  # cross-stage persistence
             if self.module_build and self.ctx is not None:  # a module's own or imported name
-                return self.ctx.scope[self.stage].get(e, e)
-            return e  # global / primitive: resolved when run
+                q = self.ctx.scope[self.stage].get(e)
+                if q is not None:
+                    return q
+                if e in EFFECTS:
+                    return self.effect(e, self.stage + n - 1)
+                return e
+            if not self.module_build and e not in self.glob and e not in self.defined and e not in CORE_KEYWORDS:
+                ex = LangError(f"unbound variable {e.name} in a bracket, when its code was built")
+                ex.unbound = True
+                raise ex
+            return e  # a module-level name: its binding, read when the code runs
         if not isinstance(e, list) or not e:
             return e
         h = e[0]
@@ -1354,6 +1393,8 @@ class Interp:
             return self.build(e[1], env, n, acc)
         if h is QUOTE:
             return e
+        if h is DEF and not self.module_build and len(e) == 3 and isinstance(e[1], Sym):
+            return [DEF, e[1], self.build(e[2], env, n, acc)]  # a name being defined
         if h is CODE:
             return [CODE, self.build(e[1], env, n + 1, acc)]
         if h is ESC:
@@ -1416,6 +1457,19 @@ class Interp:
         self.check_scope(c, "splice " + clip(flat(e), 50))
         acc.add_code(c)
         return c.ast
+
+    def effect(self, e, stage):
+        """An effect named in a module's source, in code that runs at stage."""
+        ctx = self.ctx
+        if ctx.program and stage >= 0:
+            return e  # main's own code, or code it generates
+        if stage < 0 and e is READ_FILE:  # a build may read its own package
+            return lift_value(package_reader(ctx.dir))
+        if stage < 0:
+            raise StageError(f"{e.name} is an effect, and stage -1 code has none: "
+                             "a build must be deterministic (read-file reads only the package)")
+        raise StageError(f"{e.name} is an effect, and only the program has it: "
+                         f"{os.path.basename(ctx.path)} must take it as an argument")
 
     def in_module(self, ctx, stage, f):
         """f() with ctx's names and splices in scope at stage."""
@@ -1485,6 +1539,8 @@ class Interp:
             return []
         if h is IMPORT or h is IMPORT_SPLICE:
             return self.import_module(form, 0 if h is IMPORT else -1)
+        if h is LOAD:
+            return self.include(form)
         if h is EXPORT:
             if ctx is None or not all(isinstance(x, Sym) for x in form[1:]):
                 raise LangError("export: expected (export name ...) in a module")
@@ -1526,6 +1582,9 @@ class Interp:
             self.glob[q] = self.ev(ast[2], {})
             return []
         if isinstance(ast, list) and ast and ast[0] is DO and any(defines(x) for x in ast[1:]):
+            for x in ast[1:]:  # letrec*: they may refer to each other
+                if isinstance(x, list) and x and x[0] is DEF and ctx is not None:
+                    ctx.define(x[1], 0)
             return [f for x in ast[1:] for f in self.top_forms(x)]
         if isinstance(ast, list) and ast and ast[0] is DEF:
             q = ctx.define(ast[1], 0) if ctx is not None else ast[1]
@@ -1533,12 +1592,14 @@ class Interp:
         return [self.resolve_names(ast)]
 
     def resolve_names(self, a):
-        """a with the current module's free names resolved (not in quotes)."""
-        sc = self.ctx.scope[0] if self.ctx is not None else None
-        if not sc:
-            return a
-        if isinstance(a, Sym):
-            return sc.get(a, a)
+        """a with the names gen-global computed resolved: each must be a
+        stage-0 definition of the module the splice was called from."""
+        if isinstance(a, GlobalRef):
+            own = self.ctx.own.get(a.name) if self.ctx is not None else None
+            if own is None or own[0] != 0:
+                raise StageError(f"gen-global: {a.name.name} isn't defined in this module, and a splice "
+                                 "can name only the calling module's own definitions")
+            return own[1]
         if isinstance(a, Slot):
             return Slot(a.key, self.resolve_names(a.ast))
         if not isinstance(a, list) or not a or a[0] is QUOTE:
@@ -1568,12 +1629,29 @@ class Interp:
                     raise locate(ex, f) from None
         finally:
             self.ctx, self.splices = saved
+            if ctx is not None:
+                self.defined.update(q for _, q in ctx.own.values())
         return out
+
+    def include(self, form):
+        """(load "file") at the top of a program: the file's forms, expanded
+        in the program's own scope as if written here, and run silently. So a
+        program can reuse another program's definitions (21 measures 02, 17,
+        18 and 19). Not for libraries: they are imported."""
+        ctx = self.ctx
+        if ctx is None or not ctx.program:
+            raise StageError("load is an effect, and only the program has it: import a library instead")
+        if len(form) != 2 or not isinstance(form[1], str):
+            raise LangError('load: expected (load "file")')
+        path = os.path.normpath(os.path.join(ctx.dir, form[1]))
+        with open(path) as f:
+            forms = parse(tokenize(f.read()), os.path.basename(path))
+        return [[QUIET, True], *self.expand_forms(forms, ctx), [QUIET, False]]
 
     def program_ctx(self, path):
         """The scope of a program file (or one run with load): its stage -1
         definitions are its own, its stage-0 ones plain globals."""
-        return ModCtx(os.path.abspath(path), 0, {-1}, self.prelude_splices)
+        return ModCtx(os.path.abspath(path), 0, {0, -1}, self.prelude_splices, program=True)
 
     # -------- modules (25)
     def import_module(self, form, stage):
@@ -1710,6 +1788,21 @@ def clip(s, n=200):
 
 
 I64 = 1 << 63
+
+
+def package_reader(d):
+    """read-file for stage -1 code: files under d (the module's directory)
+    only, so a build reads nothing but its own package (26)."""
+    root = os.path.realpath(d)
+
+    def read_file(path):
+        full = os.path.realpath(os.path.join(root, path))
+        if os.path.commonpath([root, full]) != root:
+            raise LangError(f"read-file at stage -1: {path} is outside the package")
+        with open(full) as f:
+            return f.read()
+
+    return read_file
 
 
 def lift_value(v):
@@ -3207,18 +3300,23 @@ def install_prims(I):
 
     @p("gen-global")
     def _gen_global(name):
-        """(gen-global 'name) -> code for the top-level name, a name computed
-        from data (derive-eq calls point-eq? for a point field)"""
+        """(gen-global 'name) -> code for a name computed from data (derive-eq
+        calls point-eq? for a point field): only a stage-0 definition of the
+        module that called the splice, never an import, a primitive or an
+        effect (26)"""
         if not isinstance(name, Sym) or isinstance(name, GSym) or name in CORE_KEYWORDS:
             raise LangError("gen-global: expected a name, got " + show(name))
-        return Code(name)
+        own = I.ctx.own.get(name) if I.ctx is not None else None
+        if own is not None and own[0] == 0:
+            return Code(own[1])
+        return Code(GlobalRef(name))  # maybe defined by the same splice: see top_forms
 
     @p("declared")
     def _declared(name):
         """(declared 'name) -> name's stage -1 value: the descriptor that
         record or variant bound it to"""
-        q = I.ctx.scope[-1].get(name, name) if I.ctx is not None else name
-        if q not in I.glob:
+        q = I.ctx.scope[-1].get(name) if I.ctx is not None else None
+        if q not in I.glob:  # only stage -1 definitions: no lookup of a binding by name (26)
             raise LangError(f"{show(name)} is not declared")
         return I.glob[q]
 
@@ -3681,21 +3779,43 @@ def install_prims(I):
             raise LangError("code-report expects code, got " + show(c))
         return code_report(closed_ast(c))
 
-    @p("load")
-    def _load(path):
-        """(load path) -> run another file in this interpreter, printing
-        nothing, so its definitions can be reused. Relative to the file being
-        run. Not checked: the file is checked when it is run on its own. A
-        stand-in until modules exist."""
-        full = os.path.join(I.file_dir, path)
-        with open(full) as f:
-            forms = parse(tokenize(f.read()), os.path.basename(path))
-        quiet, I.quiet = I.quiet, True
-        try:
-            I.run_forms(I.expand_forms(forms, I.program_ctx(full)))
-        finally:
-            I.quiet = quiet
-        return True
+    @p("code-authority")
+    def _code_authority(c):
+        """(code-authority c) -> ((effects name ...) (names name ...) (persisted . n)):
+        everything code c can reach besides its own variables (26). Names are
+        module-level bindings and primitives, resolved when c was built;
+        effects are those of them in the root capability; persisted counts
+        the values carried in from the generator, closures included, which
+        bring what they themselves can reach."""
+        if not isinstance(c, Code):
+            raise LangError("code-authority expects code, got " + show(c))
+        names, persisted = set(), [0]
+
+        def walk(a):
+            if isinstance(a, GSym):
+                return
+            if isinstance(a, Sym):
+                if a not in CORE_KEYWORDS:
+                    names.add(a)
+            elif isinstance(a, Const):
+                persisted[0] += 1
+            elif isinstance(a, Slot):
+                walk(a.ast)
+            elif isinstance(a, list) and a and a[0] is not QUOTE:
+                for x in a:
+                    walk(x)
+
+        walk(closed_ast(c))
+        effects = sorted((n for n in names if n in EFFECTS), key=lambda n: n.name)
+        others = sorted((n for n in names if n not in EFFECTS), key=lambda n: n.name)
+        return from_list([from_list([S("effects"), *effects]), from_list([S("names"), *others]),
+                          Pair(S("persisted"), persisted[0])])
+
+    @p("%quiet")
+    def _quiet(on):
+        """(%quiet #t) ... (%quiet #f): around a loaded file's forms, so they
+        print nothing (see expand's load)"""
+        I.quiet += 1 if on else -1
 
     I.orig = dict(g)  # the primitives as installed, for the compiler to inline
 
@@ -4008,7 +4128,7 @@ E0 = frozenset()  # type: ignore
 class Checker:
     def __init__(self, gtypes, file_dir="."):
         self.g = gtypes  # global name -> type
-        self.file_dir = file_dir  # for (load "file"): see loaded_defs
+        self.file_dir = file_dir
         self.errors = []
         self.ctx = ""
         self.n_ids = 0
@@ -4032,7 +4152,6 @@ class Checker:
             if isinstance(f, list) and f and f[0] is DEF:
                 name = f[1][0] if isinstance(f[1], list) else f[1]
                 self.g.setdefault(name, UNK)
-            self.loaded_defs(f)
         for i, f in enumerate(forms):
             if isinstance(f, list) and f and f[0] is DEF:
                 line = f"line {f.pos[1]}: " if isinstance(f, Form) and f.pos and f.pos[0] != "check" else ""
@@ -4048,22 +4167,6 @@ class Checker:
                 self.ctx = f"{line}top-level form {i + 1}"
                 self.chk(f, {}, 0)
         return self.errors
-
-    def loaded_defs(self, f, seen=None):
-        """A top-level (load "file") defines that file's names: register them
-        as unknown. The file itself is checked when it is run on its own."""
-        if not (isinstance(f, list) and len(f) == 2 and f[0] is S("load") and isinstance(f[1], str)):
-            return
-        path = os.path.join(self.file_dir, f[1])
-        seen = seen if seen is not None else set()
-        if path in seen or not os.path.exists(path):
-            return
-        seen.add(path)
-        with open(path) as fh:
-            for g in parse(tokenize(fh.read()), os.path.basename(path)):
-                if isinstance(g, list) and g and g[0] is DEF:
-                    self.g.setdefault(g[1][0] if isinstance(g[1], list) else g[1], UNK)
-                self.loaded_defs(g, seen)
 
     def chk(self, e, env, n):
         """-> (type, M): M = ids of bracket-bound variables e mentions free."""
@@ -4233,9 +4336,10 @@ def main(argv):
     I = Interp()
     I.compile_mode = "--compile" in argv
     I.run_src(PRELUDE)
-    with open(PRELUDE_EB) as f:
-        I.run_src(f.read(), "prelude.eb")
-    I.prelude_splices = dict(I.splices)
+    with open(PRELUDE_EB) as f:  # a library like any other: no effects (26)
+        pctx = ModCtx(PRELUDE_EB, 0, set(), I.splices)
+        I.run_forms(I.expand_forms(parse(tokenize(f.read()), "prelude.eb"), pctx))
+    I.prelude_splices = dict(pctx.splices)
     I.gtypes = {name: UNK for name in I.glob}
     checking = "--unchecked" not in argv
     for path in [a for a in argv[1:] if not a.startswith("--")]:

@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~4300-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~4400-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -60,6 +60,14 @@ Racket, and the instances share nothing. `(export name ...)` lists what a module
 exports; `(name new)` renames an import. Splices are imported too, and two
 splices with one name must be renamed apart. The stream library of 17 is
 [`lib/streams.eb`](lib/streams.eb).
+
+**What code can do is what it names** (26). A name is resolved to its
+binding when code is built, so an unbound name in a bracket is an error then,
+naming the bracket, and nothing looks a binding up by name. Effects (`print`,
+`read-file`, the C tools, the clocks and counters) are the root capability:
+only the program's stage-0 code names them, a library gets them as arguments,
+and stage −1 has none except `read-file` within its package, so builds are
+deterministic. `(code-authority c)` lists what a code value can reach.
 
 `apply`, `string->symbol` and `symbol->string` are primitives, and so are
 immutable vectors (`vector`, `vector-ref`, `vector-set`) and persistent maps
@@ -147,8 +155,8 @@ Three tools measure memory (21). `(allocs thunk)` counts the pairs, closures and
 code values one call allocates. `(code-report code)` reads generated code the
 way `offshore` does and reports what it will allocate: its known functions,
 closures that never escape, allocation sites, constants and the state each loop
-carries. `(load "file")` runs another experiment silently, so 21 can reuse 02,
-17, 18 and 19; the level checker reads the loaded file's definitions. 21b adds
+carries. `(load "file")` at the top of a program includes another experiment
+silently, so 21 can reuse 02, 17, 18 and 19. 21b adds
 two: `(live-peak thunk)` is the most objects alive at once during a call, and
 `(regions thunk T doubling)` simulates collecting at returns, where each call's
 region keeps only what its result reaches. 21c adds
@@ -167,40 +175,41 @@ overflow (24).
 
 ## Results
 
-| #   | experiment                                 | works?         | result                                                                                                                                       |
-| --- | ------------------------------------------ | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps. Compiled: 0.43 → 0.11 µs                                                                                                     |
-| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs; hand-written: 47 µs                                                  |
-| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                                       |
-| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                                       |
-| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                                            |
-| 05b | the same, after `shift/reset` (CPS)        | yes            | was direct style with `shift`; now explicit CPS (22b), same code. The misplaced `reset` that extruded scope can no longer be written         |
-| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps. Compiled: 32 → 11 µs                                                                                                    |
-| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                                           |
-| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                                           |
-| 08b | autodiff with sharing, in CPS              | yes            | was direct style with `shift`; now CPS (22b), same code, but the user's `f` must be rewritten in CPS. 13 keeps `f` unchanged                 |
-| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                                             |
-| 10  | "deriving" validators from a declaration   | yes            | since 24, from `(record person ...)` itself, with no separate schema; derived validators compose through field types                         |
-| 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter                                                 |
-| 12  | dynamic scope-extrusion check              | yes            | eager, as BER MetaOCaml. Without `shift` (22b), the extrusions left are a persisted closure and `run` of open code; both are caught          |
-| 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b in direct style with no control effects: no `reset` to misplace, no dead bindings. Ackermann, n mutually recursive functions     |
-| 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                                   |
-| 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400                             |
-| 16  | if-insertion ("the trick")                 | yes            | with `k` explicit (22b), same code as with multi-shot `shift`; a DFA compiles to one function per state                                      |
-| 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged              |
-| 18  | staged query compiler + optimiser          | yes            | pushdown and index joins for data or tagless-final predicates; bracket generators only get pushdown (by probing). 75× over interpreting      |
-| 19  | staged interpreter for a subset of msp     | yes            | 16 functions: within 1% of hand-written in steps, 0–22% faster with `--compile`, 400–750× over the meta-interpreter. Scales linearly         |
-| 20  | the generators of 01, 06, 17 emitting C    | yes            | generators unchanged. Regex 6× faster than Kernighan–Pike's C; fused streams as fast as hand-written loops; `power` no better than `cc`      |
-| 21  | what staging says about run-time memory    | yes            | compiled code allocates only what the program needs (02: 5,963 pairs → 0; 18: 71,469 → 45, the output). Fused loops allocate nothing         |
-| 21b | collecting at returns (simulated)          | yes            | peaks 7–12× lower for 0–4% copying (19 sort: 17,233 → 2,273); the doubling rule is needed (17: copying 4,456% → 66%); no escapes             |
-| 21c | collecting at tail calls too (simulated)   | yes            | 18: peak 18,742 → 527; a stream loop 7,539 → 261 with no `loop-carry`; use-after-free 0 in every run                                         |
-| 21d | the arena runtime in C, on replayed traces | yes            | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; copying 4–19 ns per object copied; a region per call costs 0.3–0.5 ns           |
-| 22  | golden outputs; source positions           | yes            | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it                            |
-| 22a | generated names by content                 | yes            | `genlet`'s memo and `genletrec`'s table deleted; the same code up to renaming everywhere; printing numbers names per code value              |
-| 22c | Core and its two consumers                 | yes            | [docs/core.md](docs/core.md), checked on every bracket; `offshore` compiles `set!`/`while` to C, `run` refuses them naming the bracket       |
-| 23  | a file is a bracket; syntax closures       | yes            | `def~` splices; `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate the same code in the same steps         |
-| 24  | records, variants, `match`, `derive-*`     | yes            | all in `prelude.eb`; `match` over a variant checked for missing cases at load; bytes as integers, `#\a`, `i64` overflow traps                |
-| 25  | modules with phases                        | yes            | 17's streams are `lib/streams.eb`, imported at stage 0 and stage −1 in one program: two instances; a name used at the wrong stage is unbound |
+| #   | experiment                                 | works?         | result                                                                                                                                           |
+| --- | ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps. Compiled: 0.43 → 0.11 µs                                                                                                         |
+| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs; hand-written: 47 µs                                                      |
+| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                                           |
+| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                                           |
+| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                                                |
+| 05b | the same, after `shift/reset` (CPS)        | yes            | was direct style with `shift`; now explicit CPS (22b), same code. The misplaced `reset` that extruded scope can no longer be written             |
+| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps. Compiled: 32 → 11 µs                                                                                                        |
+| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                                               |
+| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                                               |
+| 08b | autodiff with sharing, in CPS              | yes            | was direct style with `shift`; now CPS (22b), same code, but the user's `f` must be rewritten in CPS. 13 keeps `f` unchanged                     |
+| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                                                 |
+| 10  | "deriving" validators from a declaration   | yes            | since 24, from `(record person ...)` itself, with no separate schema; derived validators compose through field types                             |
+| 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter                                                     |
+| 12  | dynamic scope-extrusion check              | yes            | eager, as BER MetaOCaml. Without `shift` (22b), the extrusions left are a persisted closure and `run` of open code; both are caught              |
+| 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b in direct style with no control effects: no `reset` to misplace, no dead bindings. Ackermann, n mutually recursive functions         |
+| 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                                       |
+| 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400                                 |
+| 16  | if-insertion ("the trick")                 | yes            | with `k` explicit (22b), same code as with multi-shot `shift`; a DFA compiles to one function per state                                          |
+| 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged                  |
+| 18  | staged query compiler + optimiser          | yes            | pushdown and index joins for data or tagless-final predicates; bracket generators only get pushdown (by probing). 75× over interpreting          |
+| 19  | staged interpreter for a subset of msp     | yes            | 16 functions: within 1% of hand-written in steps, 0–22% faster with `--compile`, 400–750× over the meta-interpreter. Scales linearly             |
+| 20  | the generators of 01, 06, 17 emitting C    | yes            | generators unchanged. Regex 6× faster than Kernighan–Pike's C; fused streams as fast as hand-written loops; `power` no better than `cc`          |
+| 21  | what staging says about run-time memory    | yes            | compiled code allocates only what the program needs (02: 5,963 pairs → 0; 18: 71,469 → 45, the output). Fused loops allocate nothing             |
+| 21b | collecting at returns (simulated)          | yes            | peaks 7–12× lower for 0–4% copying (19 sort: 17,233 → 2,273); the doubling rule is needed (17: copying 4,456% → 66%); no escapes                 |
+| 21c | collecting at tail calls too (simulated)   | yes            | 18: peak 18,742 → 527; a stream loop 7,539 → 261 with no `loop-carry`; use-after-free 0 in every run                                             |
+| 21d | the arena runtime in C, on replayed traces | yes            | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; copying 4–19 ns per object copied; a region per call costs 0.3–0.5 ns               |
+| 22  | golden outputs; source positions           | yes            | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it                                |
+| 22a | generated names by content                 | yes            | `genlet`'s memo and `genletrec`'s table deleted; the same code up to renaming everywhere; printing numbers names per code value                  |
+| 22c | Core and its two consumers                 | yes            | [docs/core.md](docs/core.md), checked on every bracket; `offshore` compiles `set!`/`while` to C, `run` refuses them naming the bracket           |
+| 23  | a file is a bracket; syntax closures       | yes            | `def~` splices; `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate the same code in the same steps             |
+| 24  | records, variants, `match`, `derive-*`     | yes            | all in `prelude.eb`; `match` over a variant checked for missing cases at load; bytes as integers, `#\a`, `i64` overflow traps                    |
+| 25  | modules with phases                        | yes            | 17's streams are `lib/streams.eb`, imported at stage 0 and stage −1 in one program: two instances; a name used at the wrong stage is unbound     |
+| 26  | lexical authority                          | yes            | 07's bug is an error naming the helper's bracket; a library that prints can't be imported; stage −1 reads only its package; all experiments pass |
 
 ### What plain MSP can do
 

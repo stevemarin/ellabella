@@ -1,0 +1,35 @@
+=== 07's bug
+LangError: unbound variable x in a bracket, when its code was built
+  at 26-lexical-authority.msp:29
+('def helper: unbound variable x\n      in: x')
+
+=== what generated code can reach
+sum-sq:  ((effects) (names + >= sq) (persisted . 0))
+loud-sq: ((effects print) (names sq) (persisted . 0))
+sum-sq of 10: 285
+
+=== a library gets effects only as arguments
+log: 7
+49
+StageError: print is an effect, and only the program has it: 26-leaky.eb must take it as an argument
+  at 26-leaky.eb:3
+
+=== stage -1
+read while building: 3 1 4 1 5 9 2 6
+
+StageError: print is an effect, and stage -1 code has none: a build must be deterministic (read-file reads only the package)
+  at check:1
+LangError: read-file at stage -1: ../msp.py is outside the package
+  at check:1
+
+=== names computed from data
+1
+StageError: gen-global: print isn't defined in this module, and a splice can name only the calling module's own definitions
+  at check:1
+StageError: gen-global: s-sum isn't defined in this module, and a splice can name only the calling module's own definitions
+  at check:1
+LangError: print is not declared
+  at check:1
+
+=== the program's names are its own
+match still works: 5

@@ -1,0 +1,81 @@
+; 26 — Lexical authority: what code can do is what it names.
+;
+; Roadmap §1.D. Every name is resolved to its binding when the code is
+; BUILT, never looked up by name when it runs:
+;
+;   * a free name in a bracket must be bound where the bracket is written;
+;     if it isn't, that is an error while the code is built (07's bug);
+;   * a module-level name means that module's binding, the program's
+;     included: a program's (def (concat ...)) can't change the prelude's;
+;   * nothing looks a binding up by name: gen-global names only definitions
+;     of the module that called the splice, and declared only stage -1 ones.
+;
+; So what a code value can do is its free names plus the values persisted
+; into it: (code-authority c) lists them. Two rules make that a capability
+; rule (object capabilities, after W7):
+;
+;   1. No ambient effects. print, read-file, the C tools, the clocks and
+;      counters are the root capability. Only the program's stage-0 code
+;      names them; a library gets one only as an argument.
+;   2. Stage -1 is deterministic. Code that runs while a file is built has
+;      no effects, except read-file of files in its own package.
+
+(def (report x) (print (cdr (try x))))
+
+;; ---------------------------------------- 07's bug
+;; A helper's `x meant the x of the bracket that calls it. It is unbound
+;; where the helper is written, so the checker rejects the file before it
+;; runs; with the check skipped (unchecked), building the code fails.
+(def (helper) (unchecked `(+ x 1)))
+(print "=== 07's bug")
+(report (fn () `(fn (x) ~(helper))))
+(print (check "(def (helper) `(+ x 1))"))
+
+;; ---------------------------------------- authority is visible
+(import "../lib/streams.eb")
+(def (sq x) (* x x))
+(def sum-sq `(fn (n) ~(s-sum (s-map (fn (x) `(sq ~x)) (s-range `0 `n)))))
+(def loud-sq `(fn (n) (do (print "squaring" n) (sq n))))
+(print "")
+(print "=== what generated code can reach")
+(print "sum-sq: " (code-authority sum-sq))
+(print "loud-sq:" (code-authority loud-sq))
+(print "sum-sq of 10:" ((run sum-sq) 10))
+;; sum-sq can call sq and arithmetic, nothing else, whoever runs it. loud-sq
+;; can print, because this program wrote print into it.
+
+;; ---------------------------------------- no ambient effects
+(import "26-logger.eb")
+(def log (make-logger print "log:"))
+(def loud-square (traced log sq))
+(print "")
+(print "=== a library gets effects only as arguments")
+(print (loud-square 7))
+(report (fn () (check "(import \"26-leaky.eb\")")))
+
+;; ---------------------------------------- stage -1 is deterministic
+~`(def digits ~(lift (read-file "26-data.txt")))   ; this package: allowed
+(print "")
+(print "=== stage -1")
+(print "read while building:" digits)
+(report (fn () (check "~(do (print \"building\") `0)")))
+(report (fn () (check "~`(def p ~(lift (read-file \"../msp.py\")))")))
+
+;; ---------------------------------------- no lookup by name
+;; derive-* still compute names (point-eq?), but only of the calling
+;; module's own definitions; and declared reads only stage -1 values.
+(def~ (call-named name) (gen-app (gen-global (syntax->datum name)) (list `1)))
+(print "")
+(print "=== names computed from data")
+(print (call-named sq))
+(report (fn () (check "(call-named print)")))
+(report (fn () (check "(call-named s-sum)")))
+(report (fn () (check "~`(def p ~(lift (declared 'print)))")))
+
+;; ---------------------------------------- module bindings, not names
+;; This program's own concat doesn't change what the prelude's match means.
+(def (concat a b) (error "the program's concat"))
+(record pt (x num))
+(print "")
+(print "=== the program's names are its own")
+(print "match still works:" (match (make-pt 5) ((pt x) x)))

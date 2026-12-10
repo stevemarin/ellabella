@@ -28,9 +28,11 @@
 ; prelude.eb, and experiments 18 and 19 generate byte-identical code (and
 ; run the same number of steps) with it.
 
+;; Stage -1 code can't print (since 26 it has no effects), so this one
+;; returns code that prints what it found while the file was being built.
 (print "stage 0: the first form of the file runs")
-~(do (print "stage -1: this ran while the file was being built, before any form ran")
-     `(print "stage 0: the code that the top-level ~ returned"))
+~(let n (length '(a b c))
+   `(print "stage 0: the code that the top-level ~ returned, with" ~(lift n) "from stage -1"))
 
 ;; ------------------------------------------------ a splice with a binder
 ;; (for (i from to) body ...) runs body with i = from, from+1, ..., to-1.

@@ -1,0 +1,9 @@
+;; A library for experiment 26 that logs, without being able to print: the
+;; program hands it the effect it may use.
+(export make-logger traced)
+
+(def (make-logger out prefix)        ; out: a function the caller trusts it with
+  (fn (msg) (out prefix msg)))
+
+(def (traced log f)                  ; f, reporting each call through log
+  (fn (x) (do (log x) (f x))))
