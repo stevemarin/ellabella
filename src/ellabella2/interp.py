@@ -11,7 +11,15 @@ from collections.abc import Callable
 from typing import Any
 
 from .core import check_core, defines
-from .placement import Acc, Slot, SlotKey, closed_ast, digest, printed_name
+from .placement import (
+    Acc,
+    Slot,
+    SlotKey,
+    closed_ast,
+    digest,
+    first_printed,
+    printed_name,
+)
 from .printer import flat, show
 from .reader import Form, at, parse, source, tokenize, where
 from .syntax import (
@@ -177,19 +185,20 @@ class Interp:
         """Every generated variable free in code c must be in scope here."""
         if not c.fv or self.scope_mode == "off":
             return
-        for v in sorted(c.fv, key=lambda v: v.name):
-            if v not in self.in_scope:
-                raise StageError(
-                    f"scope extrusion at {where}: the code\n"
-                    f"    {clip(show(c))}\n"
-                    f"  mentions {printed_name(c, v)}, bound by\n"
-                    f"    {clip(getattr(v, 'binder', None) or '?')}\n"
-                    f"  but that binder's body is no longer being built here"
-                )
+        out = [v for v in c.fv if v not in self.in_scope]
+        if out:
+            v = first_printed(c, out)
+            raise StageError(
+                f"scope extrusion at {where}: the code\n"
+                f"    {clip(show(c))}\n"
+                f"  mentions {printed_name(c, v)}, bound by\n"
+                f"    {clip(getattr(v, 'binder', None) or '?')}\n"
+                f"  but that binder's body is no longer being built here"
+            )
 
     def check_closed(self, c: Code) -> None:
         if c.fv:
-            v = min(c.fv, key=lambda v: v.name)
+            v = first_printed(c, c.fv)
             raise StageError(
                 f"run of open code: {printed_name(c, v)} is free in\n"
                 f"    {clip(show(c))}\n"

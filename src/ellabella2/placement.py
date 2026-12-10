@@ -324,6 +324,13 @@ def printed_name(c: Code, v: GSym) -> str:
     return canonical(closed_ast(c))[1].get(v, v).name
 
 
+def first_printed(c: Code, vs: Iterable[GSym]) -> GSym:
+    """Of vs, the name that appears first when c is printed: an order that
+    depends on the code alone, not on how its names were numbered."""
+    pos = {v: i for i, v in enumerate(canonical(closed_ast(c))[1])}
+    return min(vs, key=lambda v: pos.get(v, len(pos)))
+
+
 def closed_ast(c: Code) -> Ast:
     """The code with every remaining let binding placed at the top (the global
     locus): what is printed, and what is run."""
