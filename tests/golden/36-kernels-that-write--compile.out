@@ -1,0 +1,106 @@
+=== a kernel that writes
+#ifndef MSP_SLICE_LONG
+#define MSP_SLICE_LONG
+typedef struct { const long *p; long n; } msp_slice_long;
+#endif
+
+#ifndef MSP_MSLICE_LONG
+#define MSP_MSLICE_LONG
+typedef struct { long *p; long n; } msp_mslice_long;
+#endif
+
+long prefix_sums(msp_slice_long xs_1, msp_mslice_long out_2);
+
+   #(1 2 3 4) -> #(1 3 6 10) total 10 agrees
+   #(5 -5 7) -> #(5 0 7) total 7 agrees
+   #() -> #() total 0 agrees
+squares: (3 #(1 4 9))
+
+=== what can't write
+out too short:    LangError: prefix_sums: index out of range
+a read-only slice: OffshoreError: vector-set! writes only a slice the kernel was given as (inout (slice t))
+  at 36-kernels-that-write.msp:73
+at stage 0:       LangError: vector-set! writes in place, which only a kernel may do, to an (inout (slice t)) parameter: stage 0 is immutable (use vector-set)
+
+=== overflow and division
+   fact (19) -> 121645100408832000 (agrees)
+   fact (20) -> 2432902008176640000 (agrees)
+   fact (21) -> error ("run, compiled to Python, doesn't trap:" 51090942171709440000)
+   fact (22) -> error ("run, compiled to Python, doesn't trap:" 1124000727777607680000)
+   div  (7 2) -> 3 (agrees)
+   div  (-7 2) -> -4 (agrees)
+   div  (1 0) -> error (agrees)
+   div  (-9223372036854775808 -1) -> error (agrees)
+   div  (-9223372036854775808 1) -> -9223372036854775808 (agrees)
+   mod  (-7 2) -> 1 (agrees)
+   mod  (7 -2) -> -1 (agrees)
+   mod  (1 0) -> error (agrees)
+   mod  (-9223372036854775808 -1) -> 0 (agrees)
+the error: LangError: fact: integer overflow in *
+
+=== wrapping
+   hash ('') -> 7 (agrees)
+   hash ('a') -> 314 (agrees)
+   hash ('staging') -> 298064958036 (agrees)
+   hash ('a string long enough to wrap around several times') -> -8384756366739160299 (agrees)
+-9223372036854775808 -9223372036854775808 9223372036854775807
+
+=== the checked dot product
+#ifndef MSP_SLICE_LONG
+#define MSP_SLICE_LONG
+typedef struct { const long *p; long n; } msp_slice_long;
+#endif
+
+long dot(msp_slice_long a_1, msp_slice_long b_2) {
+  #line 125 "36-kernels-that-write.msp"
+  {
+    #line 125 "36-kernels-that-write.msp"
+    long x_4;
+    #line 125 "36-kernels-that-write.msp"
+    long x_5;
+    #line 125 "36-kernels-that-write.msp"
+    long x_6;
+    #line 125 "36-kernels-that-write.msp"
+    x_4 = 0;
+    #line 125 "36-kernels-that-write.msp"
+    x_5 = 0;
+    #line 125 "36-kernels-that-write.msp"
+    x_6 = 0;
+    #line 125 "36-kernels-that-write.msp"
+    goto f_3;
+    #line 125 "36-kernels-that-write.msp"
+    f_3: {
+      #line 43 "../lib/streams.eb"
+      if ((x_5 >= a_1.n)) {
+        #line 43 "../lib/streams.eb"
+        return x_4;
+      } else {
+        #line 43 "../lib/streams.eb"
+        if ((x_6 >= b_2.n)) {
+          #line 43 "../lib/streams.eb"
+          return x_4;
+        } else {
+          #line 43 "../lib/streams.eb"
+          long t_7 = a_1.p[x_5];
+          #line 43 "../lib/streams.eb"
+          long t_8 = b_2.p[x_6];
+          #line 43 "../lib/streams.eb"
+          long t_9 = msp_mul(t_7, t_8);
+          #line 43 "../lib/streams.eb"
+          x_4 = msp_add(x_4, t_9);
+          #line 43 "../lib/streams.eb"
+          x_5 = (x_5 + 1);
+          #line 43 "../lib/streams.eb"
+          x_6 = (x_6 + 1);
+          #line 43 "../lib/streams.eb"
+          goto f_3;
+        }
+      }
+    }
+  }
+}
+
+=== dot product of 1000
+checked (traps)   => 5999   time: #time
+wrapping (+% *%)  => 5999   time: #time
+hand-written C    => 5999   time: #time

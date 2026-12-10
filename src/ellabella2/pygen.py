@@ -60,8 +60,12 @@ _INLINE = {  # primitive -> Python operator, when the primitive is unchanged
     ">": ">",
     "<=": "<=",
     ">=": ">=",
+    "unchecked-add": "+",  # the stream library's loop counters (36)
 }
 _BOOL = {"=", "<", ">", "<=", ">="}
+# Wrapping arithmetic (36), inline too: the stream library's loop counters
+# use +%, and a call per step would make fused loops several times slower.
+_WRAPPING = {"+%": "+", "-%": "-", "*%": "*"}
 _ATOM = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*|-?[0-9.]+|True|False|None)$")
 _and_or_n = [0]
 
@@ -238,6 +242,20 @@ class PyGen:
                 return f"({xs[0]} {op} {xs[1]})", h.name in _BOOL
             if len(xs) == 1 and h.name == "-":
                 return f"(-{xs[0]})", False
+        if (
+            isinstance(h, Sym)
+            and h not in env
+            and h.name in _WRAPPING
+            and len(e) == 3
+            and self.prim_ok(h)
+        ):
+            x, y = self.seq(e[1:], env, ind)
+            wrapped = (  # wraps only when out of range
+                f"(_w if -0x8000000000000000 <= (_w := {x} {_WRAPPING[h.name]} {y})"
+                " < 0x8000000000000000 else (_w + 0x8000000000000000)"
+                " % 0x10000000000000000 - 0x8000000000000000)"
+            )
+            return wrapped, False
         if h is S("null?") and h not in env and len(e) == 2 and self.prim_ok(h):
             return f"({self.seq(e[1:], env, ind)[0]} is None)", True
         xs = self.seq(e, env, ind)

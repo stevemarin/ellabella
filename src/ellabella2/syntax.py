@@ -43,8 +43,9 @@ IMPORT, IMPORT_SPLICE, EXPORT = S("import"), S("import~"), S("export")
 READ_FILE, LOAD, QUIET = S("read-file"), S("load"), S("%quiet")
 # Privileged (28): what only the standard library (lib/ and the prelude) may
 # name, as only Rust's std may use unsafe. An index proof says an index is in
-# bounds; unchecked-ref trusts one.
-PRIVILEGED = frozenset(S(x) for x in ("unchecked-ref", "index-proof"))
+# bounds; unchecked-ref trusts one. unchecked-add is + where the library knows
+# the sum fits, as a loop counter below a length does (36).
+PRIVILEGED = frozenset(S(x) for x in ("unchecked-ref", "index-proof", "unchecked-add"))
 # The standard library (prelude.eb and lib/) is at the root of the checkout,
 # two levels above this package (src/ellabella2).
 STDLIB = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

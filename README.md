@@ -243,6 +243,21 @@ and fork joins renumber nothing, and an image's size no longer depends on what
 ran first (32's is 776 bytes in both modes). The cost: each number carries a
 48-bit namespace, so a fork's join copies about 14% more.
 
+**Kernels that write, and trap** (36). A kernel parameter declared
+`(inout (slice t))` is the caller's array, which `vector-set!` writes in place
+(stage 0 is immutable, so there it is an error, as `set!` is for `run`).
+Integers now trap on overflow in C as they raise at stage 0: `+ - *` go through
+`__builtin_*_overflow`, and `/` and `mod` check for zero, all through one
+`MSP_TRAP` macro. It is `__builtin_trap()`, so emitted C needs no runtime
+library; `c-load` defines it to jump back, so a loaded kernel raises an error
+naming itself. `+% -% *%` wrap modulo 2^64 in both tiers, for hashes. Prefix
+sums agree with a stage-0 reference, and 21!, division by zero and
+`LONG_MIN / -1` trap exactly where `run` raises. On 28's dot product the checks
+cost 12% (279 ns against 250 for hand-written C). The loop counters were half
+of the first measurement: the stream library now adds to them with
+`unchecked-add`, which, like `unchecked-ref`, only the standard library may
+use, since only it knows the counter stays below a length.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -317,6 +332,7 @@ overflow (24).
 | 33  | parallel generation                        | yes            | 19's 16 bodies are independent tasks; the same code with 1–16 workers; 256 functions 351 → 92 ms with 8 workers (compiled 84 → 34)                                |
 | 34  | a long-running stage-0 program             | yes            | a form at a time, linear to 1024 functions (comp-prog: 45× for 16×); tail-call collection bounds the peak but copies 89%; tenuring: 9%, no barrier; hashing ≈ 4%  |
 | 35  | names by place                             | yes            | an edit to 18's data misses 2 of 18 defs, not 15; output as with an empty cache; images and joins renumber nothing                                                |
+| 36  | kernels that write, and trap               | yes            | an `(inout (slice t))` is written with `vector-set!`; C traps where stage 0 raises (12% on a dot product); `+% -% *%` wrap                                        |
 
 ### What plain MSP can do
 

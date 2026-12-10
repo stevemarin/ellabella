@@ -63,9 +63,9 @@ long sum(msp_slice_long xs_1) {
         #line 25 "../lib/slices.eb"
         {
           #line 25 "../lib/slices.eb"
-          long t1_ = (i_3 + 1);
+          long t1_ = msp_add(i_3, 1);
           #line 25 "../lib/slices.eb"
-          acc_4 = (acc_4 + xs_1.p[i_3]);
+          acc_4 = msp_add(acc_4, xs_1.p[i_3]);
           #line 25 "../lib/slices.eb"
           i_3 = t1_;
           #line 25 "../lib/slices.eb"

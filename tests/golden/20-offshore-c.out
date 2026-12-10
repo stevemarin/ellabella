@@ -1,9 +1,9 @@
 === power (01)
 long power13(long x_1) {
-  long y_4 = (x_1 * 1);
-  long y_3 = (x_1 * (y_4 * y_4));
-  long y_2 = (y_3 * y_3);
-  return (x_1 * (y_2 * y_2));
+  long y_4 = msp_mul(x_1, 1);
+  long y_3 = msp_mul(x_1, msp_mul(y_4, y_4));
+  long y_2 = msp_mul(y_3, y_3);
+  return msp_mul(x_1, msp_mul(y_2, y_2));
 }
 
   x^13 (2) => (8192 8192 8192) agree
@@ -25,13 +25,13 @@ bool match_abcd(msp_str t_1) {
         if ((97 == ((unsigned char)t_1.p[i_3]))) {
           {
             long j_5;
-            j_5 = (i_3 + 1);
+            j_5 = msp_add(i_3, 1);
             goto star_4;
             star_4: {
-              if (!((j_5 < t_1.n) && (99 == ((unsigned char)t_1.p[j_5])) && (((j_5 + 1) < t_1.n) && ((((j_5 + 1) + 1) < t_1.n) && (100 == ((unsigned char)t_1.p[((j_5 + 1) + 1)])))))) {
+              if (!((j_5 < t_1.n) && (99 == ((unsigned char)t_1.p[j_5])) && ((msp_add(j_5, 1) < t_1.n) && ((msp_add(msp_add(j_5, 1), 1) < t_1.n) && (100 == ((unsigned char)t_1.p[msp_add(msp_add(j_5, 1), 1)])))))) {
                 if ((j_5 < t_1.n)) {
                   if ((98 == ((unsigned char)t_1.p[j_5]))) {
-                    j_5 = (j_5 + 1);
+                    j_5 = msp_add(j_5, 1);
                     goto star_4;
                   } else {
                     t1_ = false;
@@ -56,7 +56,7 @@ bool match_abcd(msp_str t_1) {
       }
       if (!t1_) {
         if ((i_3 < t_1.n)) {
-          i_3 = (i_3 + 1);
+          i_3 = msp_add(i_3, 1);
           goto search_2;
         } else {
           return false;
@@ -99,7 +99,7 @@ long tri_sum(long n_1) {
         return x_3;
       } else {
         x_6 = x_3;
-        x_7 = (x_4 + 1);
+        x_7 = msp_add(x_4, 1);
         x_8 = x_4;
         x_9 = 0;
         goto f_5;
@@ -111,9 +111,9 @@ long tri_sum(long n_1) {
         x_4 = x_7;
         goto f_2;
       } else {
-        long t_10 = (x_8 * x_9);
-        x_6 = (x_6 + t_10);
-        x_9 = (x_9 + 1);
+        long t_10 = msp_mul(x_8, x_9);
+        x_6 = msp_add(x_6, t_10);
+        x_9 = msp_add(x_9, 1);
         goto f_5;
       }
     }

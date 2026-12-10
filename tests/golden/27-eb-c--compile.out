@@ -23,29 +23,29 @@ long dot(msp_slice_long a_1, msp_slice_long b_2) {
     goto f_3;
     #line 41 "27-eb-c.msp"
     f_3: {
-      #line 42 "../lib/streams.eb"
+      #line 43 "../lib/streams.eb"
       if ((x_5 >= a_1.n)) {
-        #line 42 "../lib/streams.eb"
+        #line 43 "../lib/streams.eb"
         return x_4;
       } else {
-        #line 42 "../lib/streams.eb"
+        #line 43 "../lib/streams.eb"
         if ((x_6 >= b_2.n)) {
-          #line 42 "../lib/streams.eb"
+          #line 43 "../lib/streams.eb"
           return x_4;
         } else {
-          #line 42 "../lib/streams.eb"
+          #line 43 "../lib/streams.eb"
           long t_7 = a_1.p[x_5];
-          #line 42 "../lib/streams.eb"
+          #line 43 "../lib/streams.eb"
           long t_8 = b_2.p[x_6];
-          #line 42 "../lib/streams.eb"
-          long t_9 = (t_7 * t_8);
-          #line 42 "../lib/streams.eb"
-          x_4 = (x_4 + t_9);
-          #line 42 "../lib/streams.eb"
+          #line 43 "../lib/streams.eb"
+          long t_9 = msp_mul(t_7, t_8);
+          #line 43 "../lib/streams.eb"
+          x_4 = msp_add(x_4, t_9);
+          #line 43 "../lib/streams.eb"
           x_5 = (x_5 + 1);
-          #line 42 "../lib/streams.eb"
+          #line 43 "../lib/streams.eb"
           x_6 = (x_6 + 1);
-          #line 42 "../lib/streams.eb"
+          #line 43 "../lib/streams.eb"
           goto f_3;
         }
       }
@@ -133,9 +133,9 @@ long accumulate(struct stats *st_1, msp_slice_long xs_2) {
     #line 89 "27-eb-c.msp"
     long x_12 = xs_2.p[msp_idx(i_11, xs_2.n)];
     #line 90 "27-eb-c.msp"
-    (*st_1) = accumulate__make_stats((accumulate__stats_n((*st_1)) + 1), (accumulate__stats_sum((*st_1)) + x_12), accumulate__max2(accumulate__stats_hi((*st_1)), x_12));
+    (*st_1) = accumulate__make_stats(msp_add(accumulate__stats_n((*st_1)), 1), msp_add(accumulate__stats_sum((*st_1)), x_12), accumulate__max2(accumulate__stats_hi((*st_1)), x_12));
     #line 91 "27-eb-c.msp"
-    i_11 = (i_11 + 1);
+    i_11 = msp_add(i_11, 1);
     #line 91 "27-eb-c.msp"
     (void)i_11;
   }

@@ -4,7 +4,7 @@ LangError: unbound variable x in a bracket, when its code was built
 ('def helper: unbound variable x\n      in: x')
 
 === what generated code can reach
-sum-sq:  ((effects) (names + >= sq) (persisted . 0))
+sum-sq:  ((effects) (names + >= sq unchecked-add) (persisted . 0))
 loud-sq: ((effects print) (names sq) (persisted . 0))
 sum-sq of 10: 285
 

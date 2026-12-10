@@ -110,8 +110,8 @@ def tres(t: CType) -> str | tuple[Any, ...]:
     t = tfind(t)
     if isinstance(t, TVar):
         return "long"
-    if isinstance(t, tuple) and t[0] == "slice":
-        return ("slice", tres(t[1]))
+    if isinstance(t, tuple) and t[0] in ("slice", "mslice"):
+        return (t[0], tres(t[1]))
     return t
 
 
@@ -120,7 +120,11 @@ def ctshow(t: CType) -> str:
     if isinstance(t, TVar):
         return "?"
     if isinstance(t, tuple):
-        return f"(slice {ctshow(t[1])})" if t[0] == "slice" else t[1].name
+        if t[0] == "slice":
+            return f"(slice {ctshow(t[1])})"
+        if t[0] == "mslice":
+            return f"(inout (slice {ctshow(t[1])}))"
+        return str(t[1].name)
     return {"long": "i64"}.get(t, t)
 
 
@@ -143,12 +147,20 @@ _C_PRIMS: dict[
     "string-ref": (("str", "long"), "long"),
     "string-length": (("str",), "long"),
     # a vector parameter is a C slice (27): the same code runs at stage 0
+    "+%": (("long", "long"), "long"),  # wrapping (36)
+    "-%": (("long", "long"), "long"),
+    "*%": (("long", "long"), "long"),
     "vector-ref": ("slice", None),
     "vector-length": ("slice", "long"),
+    "vector-set!": ("slice", "set"),  # 36: only on an (inout (slice t))
     "unchecked-ref": ("slice", None),  # 28: only the standard library emits it
+    "unchecked-add": (("long", "long"), "long"),  # 36: the same
 }
+_C_CHECKED = {"+": "msp_add", "-": "msp_sub", "*": "msp_mul"}
+_C_WRAPPING = {"+%": "+", "-%": "-", "*%": "*"}
 C_GET, C_MAKE = hidden("%get"), hidden("%make")  # record-get and make-record, tag known
 _C_INFIX = {
+    "unchecked-add": "+",  # the library vouches that the sum fits (36)
     "+": "+",
     "-": "-",
     "*": "*",
@@ -204,20 +216,47 @@ _C_KEYWORDS = {
 C_PRELUDE = """\
 #ifndef MSP_C_PRELUDE
 #define MSP_C_PRELUDE
+#include <limits.h>
 #include <stdbool.h>
 typedef struct { const char *p; long n; } msp_str;
+/* A trap (36): an integer overflow, a division by zero or an index out of
+   range stops the program, where stage 0 raises an error. Define MSP_TRAP
+   before this to do something else (c-load does, to raise the error). */
+#ifndef MSP_TRAP
+#define MSP_TRAP(what) __builtin_trap()
+#endif
+/* integers are i64 and trap on overflow; +% -% *% wrap (36) */
+static inline long msp_add(long a, long b) {
+  long r;
+  if (__builtin_add_overflow(a, b, &r)) MSP_TRAP("integer overflow in +");
+  return r;
+}
+static inline long msp_sub(long a, long b) {
+  long r;
+  if (__builtin_sub_overflow(a, b, &r)) MSP_TRAP("integer overflow in -");
+  return r;
+}
+static inline long msp_mul(long a, long b) {
+  long r;
+  if (__builtin_mul_overflow(a, b, &r)) MSP_TRAP("integer overflow in *");
+  return r;
+}
 /* msp's / and mod round towards minus infinity; C's towards zero */
 static inline long msp_div(long a, long b) {
+  if (b == 0) MSP_TRAP("division by zero");
+  if (a == LONG_MIN && b == -1) MSP_TRAP("integer overflow in /");
   long q = a / b;
   return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
 }
 static inline long msp_mod(long a, long b) {
+  if (b == 0) MSP_TRAP("division by zero");
+  if (b == -1) return 0; /* LONG_MIN % -1 overflows in C */
   long r = a % b;
   return (r != 0 && (r < 0) != (b < 0)) ? r + b : r;
 }
-/* a slice index, checked: out of range traps (no proofs yet: 28) */
+/* a slice index, checked: out of range traps (unless proved: 28) */
 static inline long msp_idx(long i, long n) {
-  if ((unsigned long)i >= (unsigned long)n) __builtin_trap();
+  if ((unsigned long)i >= (unsigned long)n) MSP_TRAP("index out of range");
   return i;
 }
 #endif
@@ -391,7 +430,10 @@ class CGen:
         if isinstance(t, Pair) and t.car is S("slice"):
             return ("slice", self.sig_type(t.cdr.car))
         if isinstance(t, Pair) and t.car is S("inout") and top:
-            return ("inout", self.sig_type(t.cdr.car))
+            inner = t.cdr.car
+            if isinstance(inner, Pair) and inner.car is S("slice"):
+                return ("mslice", self.sig_type(inner.cdr.car))  # writable (36)
+            return ("inout", self.sig_type(inner))
         if isinstance(t, Pair) and t.car is S("struct"):
             tag = t.cdr.car
             if tag not in self.structs:
@@ -545,11 +587,24 @@ class CGen:
         if self.is_prim(h, env):
             args, res = _C_PRIMS[h.name]
             ts = [self.infer(a, env) for a in e[1:]]
-            if args == "slice":  # vector-ref, vector-length
-                if len(ts) != (2 if res is None else 1):
+            if args == "slice":  # vector-ref, vector-length, vector-set!
+                arity = {None: 2, "set": 3}.get(res, 1)
+                if len(ts) != arity:
                     raise OffshoreError(f"{h.name}: wrong number of arguments")
                 elt = TVar()
-                tunify(ts[0], ("slice", elt), f"the vector of {h.name}")
+                s = tfind(ts[0])
+                if res == "set":
+                    if not (isinstance(s, tuple) and s[0] == "mslice"):
+                        raise OffshoreError(
+                            "vector-set! writes only a slice the kernel was given as "
+                            "(inout (slice t))"
+                        )
+                    tunify(s, ("mslice", elt), "the vector of vector-set!")
+                    tunify(ts[1], "long", "an index")
+                    tunify(ts[2], elt, "the value vector-set! writes")
+                    return elt
+                kind = s[0] if isinstance(s, tuple) and s[0] == "mslice" else "slice"
+                tunify(ts[0], (kind, elt), f"the vector of {h.name}")
                 if res is None:
                     tunify(ts[1], "long", "an index")
                     return elt
@@ -596,15 +651,17 @@ class CGen:
                     f"#ifndef {g}\n#define {g}\nstruct {c_name(tag)} {{{fs} }};\n#endif"
                 )
             return f"struct {c_name(tag)}"
-        if isinstance(t, tuple):  # a slice: a pointer and a length, read-only
+        if isinstance(t, tuple):  # a slice: a pointer and a length
             elt = self.ctype(t[1])
-            name = "msp_slice_" + re.sub(
+            writable = t[0] == "mslice"  # (inout (slice t)): vector-set! (36)
+            name = ("msp_mslice_" if writable else "msp_slice_") + re.sub(
                 r"\W", "", elt.replace("struct ", "").replace("msp_", "")
             )
             if name not in self.decls:
                 self.decls[name] = (
                     f"#ifndef {name.upper()}\n#define {name.upper()}\n"
-                    f"typedef struct {{ const {elt} *p; long n; }} {name};\n#endif"
+                    f"typedef struct {{ {'' if writable else 'const '}{elt} *p; long n; }}"
+                    f" {name};\n#endif"
                 )
             return name
         return _C_TYPES[t]
@@ -809,7 +866,18 @@ class CGen:
         if name in ("/", "mod"):
             return stmts, f"msp_{'div' if name == '/' else 'mod'}({args[0]}, {args[1]})"
         if name == "-" and len(args) == 1:
-            return stmts, f"(-{args[0]})"
+            return stmts, f"msp_sub(0, {args[0]})"
+        if name in _C_CHECKED and len(args) > 1:  # trap on overflow (36)
+            c = args[0]
+            for a in args[1:]:
+                c = f"{_C_CHECKED[name]}({c}, {a})"
+            return stmts, c
+        if name in _C_WRAPPING:  # modulo 2^64, as unsigned arithmetic (36)
+            op = _C_WRAPPING[name]
+            return stmts, f"(long)((unsigned long){args[0]} {op} (unsigned long){args[1]})"
+        if name == "vector-set!":
+            self.rep["bounds checks"] += 1
+            return stmts, f"({args[0]}.p[msp_idx({args[1]}, {args[0]}.n)] = {args[2]})"
         if name == "not":
             return stmts, f"(!{args[0]})"
         if name == "string-ref":

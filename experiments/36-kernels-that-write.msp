@@ -1,0 +1,153 @@
+; 36 — kernels that write, and trap.
+;
+; Two things 27 left out of eb/C. A kernel could read a slice but not write
+; one, so a C caller couldn't hand it an array to fill. And C's arithmetic
+; wrapped silently where stage 0 raises an error, though decision 7 says
+; integers are i64 and trap on overflow in both tiers.
+;
+;   (inout (slice t))   a parameter: the caller's array, which vector-set!
+;                       writes in place. Stage 0 is immutable, so there
+;                       vector-set! is an error, as set! is for run; c-load
+;                       passes a copy and returns it after the result.
+;   + - * / mod         trap in C where stage 0 raises an error: on
+;                       overflow, and on division by zero
+;   +% -% *%            wrap, modulo 2^64, in both tiers: for hashes
+;
+; A trap stops a C program: MSP_TRAP is __builtin_trap(), so the C a kernel
+; is needs no runtime library. A kernel loaded with c-load raises an error
+; instead, naming the kernel and what trapped, an index out of range too.
+;
+; The acceptance test: a kernel that fills an array agrees with a reference
+; written at stage 0; kernels trap on exactly the inputs where run raises;
+; a wrapping hash agrees in both tiers; and what the checks cost.
+
+(import "../lib/streams.eb")
+(import "../lib/c.eb")
+
+(def (outcome thunk)                 ; a value, or the word error
+  (let r (try thunk) (if (car r) (cdr r) 'error)))
+(def (report label x) (print label (cdr (try x))))
+
+;; ---------------------------------------- filling the caller's array
+;; Written by hand, as stage-1 code, as in 27.
+(def prefix-code
+  `(fn (xs out)
+     (let i 0
+       (let acc 0
+         (do (while (< i (vector-length xs))
+               (set! acc (+ acc (vector-ref xs i)))
+               (vector-set! out i acc)
+               (set! i (+ i 1)))
+             acc)))))
+(c-export prefix-sums ((slice i64) (inout (slice i64))) i64 prefix-code)
+(print "=== a kernel that writes")
+(print (kernel-header prefix-sums))
+
+(def (sums xs acc)                   ; the reference, at stage 0
+  (if (null? xs) nil (let a (+ acc (car xs)) (cons a (sums (cdr xs) a)))))
+(def (prefix-ref v) (list->vector (sums (vector->list v) 0)))
+
+(def ps (c-load prefix-sums))
+(def (check-prefix xs)
+  (let r (ps xs (list->vector (map (fn (x) 0) (vector->list xs))))
+    (print "  " xs "->" (cadr r) "total" (car r)
+           (if (equal? (cadr r) (prefix-ref xs)) "agrees" "DIFFERS"))))
+(check-prefix (vector 1 2 3 4))
+(check-prefix (vector 5 -5 7))
+(check-prefix (vector))
+
+;; Generated: code for a kernel that writes (f x) for each x into out.
+(def (map-into f)
+  `(fn (xs out)
+     (let i 0
+       (do (while (< i (vector-length xs))
+             (vector-set! out i ~(f `(vector-ref xs i)))
+             (set! i (+ i 1)))
+           i))))
+(c-export squares-into ((slice i64) (inout (slice i64))) i64 (map-into (fn (x) `(* ~x ~x))))
+(print "squares:" ((c-load squares-into) (vector 1 2 3) (vector 0 0 0)))
+
+(print "")
+(print "=== what can't write")
+(report "out too short:   " (fn () (ps (vector 1 2 3) (vector 0 0))))
+(report "a read-only slice:" (fn () (kernel 'w '((slice i64)) 'i64 `(fn (xs) (vector-set! xs 0 1)))))
+(report "at stage 0:      " (fn () (vector-set! (vector 1 2) 0 9)))
+
+;; ---------------------------------------- traps where stage 0 raises
+;; A product of 1..n: a tail-recursive letrec, so run takes it as it is, and
+;; C makes it a loop. 21! doesn't fit in 64 bits. (With --compile, run makes
+;; Python, which doesn't check: the Python back end is frozen.)
+(def fact-code
+  `(fn (n) (letrec f (fn (k acc) (if (> k n) acc (f (+ k 1) (* acc k)))) (f 1 1))))
+(c-export fact (i64) i64 fact-code)
+(def div-code `(fn (a b) (/ a b)))
+(c-export div (i64 i64) i64 div-code)
+(def mod-code `(fn (a b) (mod a b)))
+(c-export modulo (i64 i64) i64 mod-code)
+
+(def (both label k code args)        ; C and run: the same value, or both error
+  (let c (outcome (fn () (apply (c-load k) args)))
+    (let s (outcome (fn () (apply (run code) args)))
+      (print "  " label args "->" c
+             (cond ((equal? c s) "(agrees)")
+                   ((compiling?) (list "run, compiled to Python, doesn't trap:" s))
+                   (else (list "DIFFERS: run gives" s)))))))
+(print "")
+(print "=== overflow and division")
+(map (fn (n) (both "fact" fact fact-code (list n))) (list 19 20 21 22))
+(def min-i64 (- -9223372036854775807 1))
+(map (fn (ab) (both "div " div div-code ab))
+     (list (list 7 2) (list -7 2) (list 1 0) (list min-i64 -1) (list min-i64 1)))
+(map (fn (ab) (both "mod " modulo mod-code ab))
+     (list (list -7 2) (list 7 -2) (list 1 0) (list min-i64 -1)))
+(report "the error:" (fn () ((c-load fact) 25)))
+
+;; ---------------------------------------- wrapping, for a hash
+;; The polynomial hash h = 31h + byte, modulo 2^64: it overflows for any
+;; string longer than a dozen bytes, which is what a hash wants.
+(def hash-code
+  `(fn (s)
+     (letrec go (fn (i h)
+                  (if (= i (string-length s)) h
+                      (go (+ i 1) (+% (*% h 31) (string-ref s i)))))
+       (go 0 7))))
+(c-export str-hash (str) i64 hash-code)
+(print "")
+(print "=== wrapping")
+(map (fn (s) (both "hash" str-hash hash-code (list s)))
+     (list "" "a" "staging" "a string long enough to wrap around several times"))
+(print (*% 4611686018427387904 2) (+% 9223372036854775807 1) (-% min-i64 1))
+
+;; ---------------------------------------- what the checks cost
+;; The dot product of 28, fused and proved (no bounds checks), with checked
+;; arithmetic and with wrapping arithmetic, against C written by hand.
+(def (dot-with plus times)
+  `(fn (a b) ~(s-fold (fn (acc x) `(~plus ~acc ~x)) `0
+                      (s-zip-with (fn (x y) `(~times ~x ~y)) (s-of-vector `a) (s-of-vector `b)))))
+(c-export dot ((slice i64) (slice i64)) i64 (dot-with `+ `*))
+(c-export dot-wrapping ((slice i64) (slice i64)) i64 (dot-with `+% `*%))
+(print "")
+(print "=== the checked dot product")
+(print (kernel-source dot))
+(def hand "
+long dot_hand(msp_slice_long a, msp_slice_long b) {
+  long s = 0;
+  for (long i = 0; i < a.n && i < b.n; i++) s += a.p[i] * b.p[i];
+  return s;
+}
+")
+(def setup "static long A[1000], B[1000];
+__attribute__((constructor)) static void init(void) {
+  for (int i = 0; i < 1000; i++) { A[i] = i % 7; B[i] = i % 5; }
+}
+static volatile long n = 1000;")
+(def all-src (string-append (kernel-source dot) (kernel-source dot-wrapping) hand))
+(def (time-c label call)
+  (let r (c-time all-src setup call)
+    (print label "=>" (car r) "  time:" (cdr r))))
+(def a "(msp_slice_long){A, n}")
+(def b "(msp_slice_long){B, n}")
+(print "=== dot product of 1000")
+(time-c "checked (traps)  " (string-append "dot(" a ", " b ")"))
+(time-c "wrapping (+% *%) " (string-append "dot_wrapping(" a ", " b ")"))
+(time-c "hand-written C   " (string-append "dot_hand(" a ", " b ")"))

@@ -113,8 +113,25 @@ def install_prims(I: Interp) -> None:
 
     g[S("*")] = mul
     g[S("/")] = lambda a, b: (
-        a // b if isinstance(a, int) and isinstance(b, int) else a / b
+        i64(a // b, "/") if isinstance(a, int) and isinstance(b, int) else a / b
     )
+
+    # Wrapping arithmetic (36): the i64 result modulo 2^64, as C's unsigned
+    # arithmetic gives it; never an overflow.
+    def wrap(r: int) -> int:
+        return (r + I64) % (2 * I64) - I64
+
+    def wrapping(op: str, f: Callable[[int, int], int]) -> Prim:
+        def w(a: Value, b: Value) -> int:
+            if not (type(a) is int and type(b) is int):
+                raise LangError(f"{op} expects integers, got {show(a)} and {show(b)}")
+            return wrap(f(a, b))
+
+        return w
+
+    g[S("+%")] = wrapping("+%", lambda a, b: a + b)
+    g[S("-%")] = wrapping("-%", lambda a, b: a - b)
+    g[S("*%")] = wrapping("*%", lambda a, b: a * b)
     g[S("mod")] = lambda a, b: a % b
     g[S("=")] = lambda a, b: a == b
     g[S("<")] = lambda a, b: a < b
@@ -564,6 +581,15 @@ def install_prims(I: Interp) -> None:
             )
         return items[i]
 
+    @p("vector-set!")
+    def _vector_set_bang(v: Value, i: Value, x: Value) -> NoReturn:
+        """(vector-set! v i x) writes a slice in place: kernels only, on an
+        (inout (slice t)) parameter (36). Stage 0 is immutable."""
+        raise LangError(
+            "vector-set! writes in place, which only a kernel may do, to an "
+            "(inout (slice t)) parameter: stage 0 is immutable (use vector-set)"
+        )
+
     @p("vector-set")
     def _vector_set(v: Value, i: Value, x: Value) -> Vector:
         """(vector-set v i x) -> a new vector, with x at i"""
@@ -793,6 +819,13 @@ def install_prims(I: Interp) -> None:
             and p.a.ast is a.ast
         )
 
+    @p("unchecked-add")
+    def _unchecked_add(a: Value, b: Value) -> Value:
+        """(unchecked-add a b): + that C and compiled code emit without an
+        overflow check, where the standard library knows the sum fits (36).
+        Privileged. At stage 0 it is checked anyway."""
+        return i64(a + b, "+")
+
     @p("unchecked-ref")
     def _unchecked_ref(v: Value, i: Value) -> Value:
         """(unchecked-ref v i): vector-ref that C emits without a bounds
@@ -992,19 +1025,22 @@ def install_prims(I: Interp) -> None:
     }  # the last two for hand-written C
     g[S("c-prelude")] = C_PRELUDE
 
-    def c_build(src: str, shared: bool) -> str:
-        """Compile C source with cc -O2; cached by content. -> output path"""
+    def c_build(src: str, shared: bool, head: str = "") -> str:
+        """Compile C source with cc -O2; cached by content. head goes before
+        the C prelude. -> output path"""
         if I.c_dir is None:
             I.c_dir = tempfile.mkdtemp(prefix="msp-c-")
             atexit.register(shutil.rmtree, I.c_dir, True)
-        src = C_PRELUDE + src
+        src = head + C_PRELUDE + src
         key = hashlib.sha1((src + str(shared)).encode()).hexdigest()[:16]
         out = os.path.join(I.c_dir, key + (".so" if shared else ""))
         if not os.path.exists(out):
             path = os.path.join(I.c_dir, key + ".c")
             with open(path, "w") as f:
                 f.write(src)
-            flags = ["-shared", "-fPIC"] if shared else []
+            # -Bsymbolic: a call inside the library goes to its own function,
+            # even one named as a libc function is (a kernel called div, 36)
+            flags = ["-shared", "-fPIC", "-Wl,-Bsymbolic"] if shared else []
             r = subprocess.run(
                 [
                     "cc",
@@ -1114,25 +1150,63 @@ def install_prims(I: Interp) -> None:
             structs_in(t.cdr.car, out)
         return out
 
+    # A loaded kernel's traps raise errors instead of stopping the process
+    # (36): MSP_TRAP jumps back to a guard around the call, which returns
+    # what trapped.
+    TRAP_JUMP = (
+        "#include <setjmp.h>\n"
+        "static jmp_buf *msp_trap_to;\n"
+        "static const char *msp_trap_what;\n"
+        "#define MSP_TRAP(what) (msp_trap_what = (what), longjmp(*msp_trap_to, 1))\n"
+    )
+
+    def guard(proto: str) -> tuple[str, str]:
+        """-> (name, C source) of a guard around the kernel with prototype
+        proto: it returns NULL and the result through its first argument, or
+        what trapped."""
+        m = re.fullmatch(r"(.*?)\s*\b(\w+)\((.*)\)", proto.strip())
+        if m is None:
+            raise LangError(f"c-load: can't read the prototype {proto}")
+        rtype, fname, params = m.groups()
+        ps = [] if params.strip() in ("", "void") else params.split(",")
+        args = ", ".join(re.findall(r"\w+", p)[-1] for p in ps)
+        g = "msp_guard_" + fname
+        return g, (
+            f"const char *{g}({', '.join([f'{rtype} *msp_r', *(p.strip() for p in ps)])}) {{\n"
+            "  jmp_buf msp_jb;\n"
+            "  msp_trap_to = &msp_jb;\n"
+            "  if (setjmp(msp_jb)) return msp_trap_what;\n"
+            f"  *msp_r = {fname}({args});\n"
+            "  return 0;\n"
+            "}\n"
+        )
+
     def load_kernel(k: Record) -> Prim:
         """(c-load kernel) -> a function calling it in C. A struct goes in
         as a record and comes back as one; an inout argument's new value is
-        returned after the result: (result new ...)."""
-        name, src, _, sig, res, _ = k.vals
+        returned after the result: (result new ...). An (inout (slice t))
+        is a copy of the vector the kernel may write (36). A trap raises an
+        error, as stage 0 does."""
+        name, src, header, sig, res, _ = k.vals
         sig = to_list(sig)
         structs: dict[Sym, Value] = {}
         for t in sig:
             structs_in(t, structs)
-        path = c_build(src, True)
+        gname, gsrc = guard(header.rstrip().splitlines()[-1].rstrip(";"))
+        path = c_build(src + "\n" + gsrc, True, TRAP_JUMP)
         if path not in I.c_libs:
             I.c_libs[path] = ctypes.CDLL(path)
-        f = getattr(I.c_libs[path], name.name)
+        f = getattr(I.c_libs[path], gname)
         inout = [isinstance(t, Pair) and t.car is S("inout") for t in sig]
         base = [t.cdr.car if io else t for t, io in zip(sig, inout)]
-        f.argtypes = [
-            ctypes.POINTER(kctype(t)) if io else kctype(t) for t, io in zip(base, inout)
+        by_ptr = [  # a writable slice is passed by value: it points at the data
+            io and not (isinstance(t, Pair) and t.car is S("slice"))
+            for t, io in zip(base, inout)
         ]
-        f.restype = kctype(res)
+        f.argtypes = [ctypes.POINTER(kctype(res))] + [
+            ctypes.POINTER(kctype(t)) if p else kctype(t) for t, p in zip(base, by_ptr)
+        ]
+        f.restype = ctypes.c_char_p
 
         def call(*xs: Value) -> Value:
             if len(xs) != len(sig):
@@ -1140,13 +1214,16 @@ def install_prims(I: Interp) -> None:
             keep: list[Any] = []
             cs: list[Any] = []
             cells: list[tuple[Any, Value]] = []
-            for x, t, io in zip(xs, base, inout):
+            for x, t, io, p in zip(xs, base, inout, by_ptr):
                 c = to_c(x, t, keep)
                 if io:
                     cells.append((c, t))
-                    c = ctypes.pointer(c)
-                cs.append(c)
-            r = from_c(f(*cs), res)
+                cs.append(ctypes.pointer(c) if p else c)
+            out = kctype(res)()
+            what = f(ctypes.byref(out), *cs)
+            if what is not None:
+                raise LangError(f"{name.name}: {what.decode()}")
+            r = from_c(out.value if isinstance(out, ctypes._SimpleCData) else out, res)
             return from_list([r, *(from_c(c, t) for c, t in cells)]) if cells else r
 
         return call

@@ -40,7 +40,9 @@ Run all three harnesses and mypy before calling a change done.
 ## Conventions
 
 - The Python back end (`pygen`) is frozen: new features go into the
-  semantics, `prelude.eb`/`lib/` and the C back end.
+  semantics, `prelude.eb`/`lib/` and the C back end. It may inline a new
+  primitive (as it does `+%` and `unchecked-add`, 36) so `--compile` timings
+  stay comparable.
 - Write as much as possible in eb rather than Python; it carries over to the
   self-hosted version.
 - Image and fork byte counts in goldens (32, 33) include pickled module names,

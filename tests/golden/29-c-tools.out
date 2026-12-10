@@ -35,11 +35,11 @@ long clamp_sum(msp_slice_long xs_1, long lo_2, long hi_3) {
     #line 44 "29-c-tools.msp"
     long x_6 = xs_1.p[msp_idx(i_5, xs_1.n)];
     #line 45 "29-c-tools.msp"
-    s_4 = (s_4 + ((x_6 < lo_2) ? lo_2 : ((x_6 > hi_3) ? hi_3 : x_6)));
+    s_4 = msp_add(s_4, ((x_6 < lo_2) ? lo_2 : ((x_6 > hi_3) ? hi_3 : x_6)));
     #line 45 "29-c-tools.msp"
     (void)s_4;
     #line 46 "29-c-tools.msp"
-    i_5 = (i_5 + 1);
+    i_5 = msp_add(i_5, 1);
   }
   #line 46 "29-c-tools.msp"
   return s_4;
@@ -67,11 +67,11 @@ sq_evens: 2556
 
 === gdb, stepping through sq_evens
 29-c-tools.msp 50   `(fn (xs) ~(s-sum (s-map (fn (x) `(* ~x ~x))
-streams.eb 42   `(if (>= ~i (vector-length ~v)) ~(done) ~(yield (genlet `(unchecked-ref ~v ~i)) `(+ ~i 1))))))
-streams.eb 48   ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(skip st2))) done))))
-streams.eb 42   `(if (>= ~i (vector-length ~v)) ~(done) ~(yield (genlet `(unchecked-ref ~v ~i)) `(+ ~i 1))))))
-streams.eb 48   ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(skip st2))) done))))
-streams.eb 42   `(if (>= ~i (vector-length ~v)) ~(done) ~(yield (genlet `(unchecked-ref ~v ~i)) `(+ ~i 1))))))
-streams.eb 48   ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(skip st2))) done))))
-streams.eb 42   `(if (>= ~i (vector-length ~v)) ~(done) ~(yield (genlet `(unchecked-ref ~v ~i)) `(+ ~i 1))))))
-streams.eb 48   ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(skip st2))) done))))
+streams.eb 43   `(if (>= ~i (vector-length ~v)) ~(done) ~(yield (genlet `(unchecked-ref ~v ~i)) `(unchecked-add ~i 1))))))
+streams.eb 49   ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(skip st2))) done))))
+streams.eb 43   `(if (>= ~i (vector-length ~v)) ~(done) ~(yield (genlet `(unchecked-ref ~v ~i)) `(unchecked-add ~i 1))))))
+streams.eb 49   ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(skip st2))) done))))
+streams.eb 43   `(if (>= ~i (vector-length ~v)) ~(done) ~(yield (genlet `(unchecked-ref ~v ~i)) `(unchecked-add ~i 1))))))
+streams.eb 49   ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(skip st2))) done))))
+streams.eb 43   `(if (>= ~i (vector-length ~v)) ~(done) ~(yield (genlet `(unchecked-ref ~v ~i)) `(unchecked-add ~i 1))))))
+streams.eb 49   ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(skip st2))) done))))
