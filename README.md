@@ -98,19 +98,19 @@ types inferred by unification. Tail-calling `letrec` groups become labels and
 `goto`s; other groups become static C functions. `c-load` compiles the result
 with `cc -O2` and calls it from msp; `c-time` times a C expression in a C loop.
 
-Three tools measure memory (21). `(allocs thunk)` counts the pairs, closures
-and code values one call allocates. `(code-report code)` reads generated code
-the way `offshore` does and reports what it will allocate: its known
-functions, closures that never escape, allocation sites, constants and the
-state each loop carries. `(load "file")` runs another experiment silently, so
-21 can reuse 02, 17, 18 and 19; the level checker reads the loaded file's
-definitions. 21b adds two: `(live-peak thunk)` is the most objects alive at
-once during a call, and `(regions thunk T doubling)` simulates collecting at
-returns, where each call's region keeps only what its result reaches.
+Three tools measure memory (21). `(allocs thunk)` counts the pairs, closures and
+code values one call allocates. `(code-report code)` reads generated code the
+way `offshore` does and reports what it will allocate: its known functions,
+closures that never escape, allocation sites, constants and the state each loop
+carries. `(load "file")` runs another experiment silently, so 21 can reuse 02,
+17, 18 and 19; the level checker reads the loaded file's definitions. 21b adds
+two: `(live-peak thunk)` is the most objects alive at once during a call, and
+`(regions thunk T doubling)` simulates collecting at returns, where each call's
+region keeps only what its result reaches.
 
-Every experiment prints the same results in both modes, except where 15, 21
-and 21b say otherwise: compiled code's closures are Python functions, which
-`allocs` can't count and `regions` can't see.
+Every experiment prints the same results in both modes, except where 15, 21 and
+21b say otherwise: compiled code's closures are Python functions, which `allocs`
+can't count and `regions` can't see.
 
 ## Results
 
@@ -139,7 +139,7 @@ and 21b say otherwise: compiled code's closures are Python functions, which
 | 19  | staged interpreter for a subset of msp     | yes            | 16 functions: within 1% of hand-written in steps, 0–22% faster with `--compile`, 400–750× over the meta-interpreter. Scales linearly    |
 | 20  | the generators of 01, 06, 17 emitting C    | yes            | generators unchanged. Regex 6× faster than Kernighan–Pike's C; fused streams as fast as hand-written loops; `power` no better than `cc` |
 | 21  | what staging says about run-time memory    | yes            | compiled code allocates only what the program needs (02: 5,963 pairs → 0; 18: 71,469 → 45, the output). Fused loops allocate nothing    |
-| 21b | collecting at returns (simulated)          | yes            | peaks 7–12× lower for 0–4% copying (19 sort: 17,233 → 2,273); the doubling rule is needed (17: copying 4,456% → 66%); no escapes      |
+| 21b | collecting at returns (simulated)          | yes            | peaks 7–12× lower for 0–4% copying (19 sort: 17,233 → 2,273); the doubling rule is needed (17: copying 4,456% → 66%); no escapes        |
 
 ### What plain MSP can do
 
@@ -169,50 +169,50 @@ and 21b say otherwise: compiled code's closures are Python functions, which
   stack.
 - **A query compiler with an optimiser** (18). Staging an interpreter of
   relational plans gives a query compiler, after Rompf and Amin's "SQL to C in
-  500 lines". The optimiser pushes filters below joins and turns equi-joins
-  into index joins, and it composes with staging, because it rewrites the plan
-  (data) before the plan is staged. Compiling alone is 17× faster than
-  interpreting under `--compile`, and optimising as well gives 75×. `genlet`
-  only reads the columns a query uses, which is projection pushdown for free.
-  Predicates show where the limit really is (see limit 1).
+  500 lines". The optimiser pushes filters below joins and turns equi-joins into
+  index joins, and it composes with staging, because it rewrites the plan (data)
+  before the plan is staged. Compiling alone is 17× faster than interpreting
+  under `--compile`, and optimising as well gives 75×. `genlet` only reads the
+  columns a query uses, which is projection pushdown for free. Predicates show
+  where the limit really is (see limit 1).
 - **A compiler for the language itself, at scale** (19). An interpreter for a
   real subset of msp (closures, n-ary and mutually recursive functions, `let`,
   quoted data), staged, compiles a 16-function program: list functions, `fib`,
   quicksort with closures, n-queens, and an interpreter for arithmetic running
   inside the object language. The compiler is the interpreter with brackets
-  added, plus constant folding and static `if`s via `code-const?`. Compiled
-  code is within 1% of the hand-written program in steps, and 0–22% faster
-  under `--compile` (closed `letrec`, as in 15). The meta-interpreter is
-  400–750× slower, so generating (5 ms) and running (1 ms) the compiler's
-  output pays off on the first call. At 16 copies of the program (256
-  functions), generating costs 19× as much and `run` 17×. The staging
-  machinery (genletrec, placement, scope checks) grows linearly. The only
-  superlinear part is the generator's own association list.
+  added, plus constant folding and static `if`s via `code-const?`. Compiled code
+  is within 1% of the hand-written program in steps, and 0–22% faster under
+  `--compile` (closed `letrec`, as in 15). The meta-interpreter is 400–750×
+  slower, so generating (5 ms) and running (1 ms) the compiler's output pays off
+  on the first call. At 16 copies of the program (256 functions), generating
+  costs 19× as much and `run` 17×. The staging machinery (genletrec, placement,
+  scope checks) grows linearly. The only superlinear part is the generator's own
+  association list.
 - **Generating another language** (20). The generators of 01, 06 and 17 emit C
   without any change: `offshore` translates the code they build, inferring its
-  types. Every result agrees with msp and with hand-written C. The regex
-  matcher is about 6× faster than Kernighan and Pike's C matcher (15 ns
-  against 92 ns), even when the pattern is a constant in the C source, because
-  `cc` doesn't unfold a recursive interpreter into the pattern's loops. The
-  fused stream pipelines run as fast as loops written by hand. For `power`,
-  `cc` specialises the loop itself once 13 is in the source, so staging only
-  helps when `n` is known at run time. So the same generators can drive a
-  language with a weak metaprogramming story, and staging pays exactly where
-  the target's own optimiser stops.
+  types. Every result agrees with msp and with hand-written C. The regex matcher
+  is about 6× faster than Kernighan and Pike's C matcher (15 ns against 92 ns),
+  even when the pattern is a constant in the C source, because `cc` doesn't
+  unfold a recursive interpreter into the pattern's loops. The fused stream
+  pipelines run as fast as loops written by hand. For `power`, `cc` specialises
+  the loop itself once 13 is in the source, so staging only helps when `n` is
+  known at run time. So the same generators can drive a language with a weak
+  metaprogramming story, and staging pays exactly where the target's own
+  optimiser stops.
 - **Knowing run-time memory before running** (21). Staging removes the
   interpreter's allocation and leaves only the program's own: 02's compiled
   program allocates nothing (5,963 pairs interpreted), 19's compiled programs
-  allocate exactly what the hand-written ones do, and 18's query allocates
-  its 15 output rows (71,469 pairs interpreted). Fused stream loops have no
+  allocate exactly what the hand-written ones do, and 18's query allocates its
+  15 output rows (71,469 pairs interpreted). Fused stream loops have no
   allocation sites at all, and each carries a fixed number of values, known
-  before it runs. Because generated code is closed and every binder is
-  unique, a syntactic pass over it is precise: of the 19 `fn`s in 19's output,
-  16 are known functions and 3 are predicates passed to a function that only
-  calls them, so none needs the heap. Anything computed while generating is
-  static data in the output, allocated zero times. Generation itself is a
-  phase with an end: of everything a generator allocates, only the code it
-  returns survives `run` (19: 266 code values made, 1 kept), so the staging
-  boundary is a natural place to free memory.
+  before it runs. Because generated code is closed and every binder is unique, a
+  syntactic pass over it is precise: of the 19 `fn`s in 19's output, 16 are
+  known functions and 3 are predicates passed to a function that only calls
+  them, so none needs the heap. Anything computed while generating is static
+  data in the output, allocated zero times. Generation itself is a phase with an
+  end: of everything a generator allocates, only the code it returns survives
+  `run` (19: 266 code values made, 1 kept), so the staging boundary is a natural
+  place to free memory.
 - **Real speedups, not just fewer steps** (15). With `--compile`, staging speeds
   up 01 3.8×, 02 227× and 06 3×, against 5.3×, 35× and 2.9× by step count. Steps
   weigh every evaluation the same. Compiled, the overhead staging removes
@@ -254,27 +254,25 @@ decision is also what gives hygiene and well-scoped output.
    **The query compiler (18) shows where the line falls for an optimiser.**
    Anything the optimiser analyses must be data, not code. Plans are data, so
    rewriting them is easy. A predicate written as data (`(= cust cid)`) can be
-   split at `and`, pushed to one side of a join, and recognised as an
-   equality, which selects an index join. A predicate written as a generator,
+   split at `and`, pushed to one side of a join, and recognised as an equality,
+   which selects an index join. A predicate written as a generator,
    ``(fn (r) `(= ~(get r 'cust) ~(get r 'cid)))``, is opaque. It can still be
    _run_: calling it on a row that has only one side's columns, and seeing
-   whether it asks for another, shows which columns it uses. That is enough
-   to push separate filters down. But no experiment can show what it does
-   with them, so a conjunction can't be split and the index join is out of
-   reach.
+   whether it asks for another, shows which columns it uses. That is enough to
+   push separate filters down. But no experiment can show what it does with
+   them, so a conjunction can't be split and the index join is out of reach.
 
-   **What is opaque is the brackets, not the generator.** Write the
-   predicate once over an interface instead, `(fn (col k eq gt both) …)`,
-   in tagless-final style (18). Then it can be run with operations that
-   build code, operations that build data for the optimiser, or operations
-   that just compute. Reified as data, it gets the full optimisation,
-   including the index join, and its compiled query is exactly the data
-   version (194 µs against 196). It is still an ordinary function, so it
-   can use helpers and loops at stage 0, which a quoted predicate can't.
-   No language change is needed. The cost is giving up brackets inside the
-   predicate, an extra parameter, and an interface fixed in advance: adding
-   an operation means adding a case to every interpretation. So the line
-   isn't "code vs data". It is between generators written against fixed
+   **What is opaque is the brackets, not the generator.** Write the predicate
+   once over an interface instead, `(fn (col k eq gt both) …)`, in tagless-final
+   style (18). Then it can be run with operations that build code, operations
+   that build data for the optimiser, or operations that just compute. Reified
+   as data, it gets the full optimisation, including the index join, and its
+   compiled query is exactly the data version (194 µs against 196). It is still
+   an ordinary function, so it can use helpers and loops at stage 0, which a
+   quoted predicate can't. No language change is needed. The cost is giving up
+   brackets inside the predicate, an extra parameter, and an interface fixed in
+   advance: adding an operation means adding a case to every interpretation. So
+   the line isn't "code vs data". It is between generators written against fixed
    builders (brackets), which can only build code, and generators written
    against abstract builders, which can be read by running them on data.
    Anything that inspects code someone else wrote with brackets, such as a
@@ -366,18 +364,18 @@ decision is also what gives hygiene and well-scoped output.
      further out. A binding used in the test or in both branches runs on every
      path anyway, so it still floats. Bindings are data on the branch's code, so
      this needs one extra placement rule, not control-flow analysis.
-   - **Branches don't decide alone.** When an `if` is built, a later use of
-     the same binding (after the `if`, or in an enclosing test) may not exist
-     yet. So a branch only marks its bindings as _candidates_ for a slot
-     around it, and they are placed when they land. A binding that by then
-     has a use outside every branch is computed once, where it would have
-     landed anyway. One used only in branches goes into each of them, so it
-     is never computed before its test. In 18 this removes a second read of
-     `total` per match. Duplicating across branches is the safe choice:
-     sharing would mean hoisting above a test that may guard the expression,
-     as in `(if (and (pair? x) (> (car x) 0)) (car x) 0)`. `shift/reset` has
-     the hoisting problem with a `reset` outside an `if`, and nothing fixes
-     it there.
+   - **Branches don't decide alone.** When an `if` is built, a later use of the
+     same binding (after the `if`, or in an enclosing test) may not exist yet.
+     So a branch only marks its bindings as _candidates_ for a slot around it,
+     and they are placed when they land. A binding that by then has a use
+     outside every branch is computed once, where it would have landed anyway.
+     One used only in branches goes into each of them, so it is never computed
+     before its test. In 18 this removes a second read of `total` per match.
+     Duplicating across branches is the safe choice: sharing would mean hoisting
+     above a test that may guard the expression, as in
+     `(if (and (pair? x) (> (car x) 0)) (car x) 0)`. `shift/reset` has the
+     hoisting problem with a `reset` outside an `if`, and nothing fixes it
+     there.
 
 5. **Untyped staging has sharp edges.** Using a later-stage variable too early
    (09a), running open code (09b) and confusing levels (<code>``~~c</code> in
@@ -464,8 +462,8 @@ decision is also what gives hygiene and well-scoped output.
    (19) is made of little else, so the language designer added list patterns,
    `case` and `apply` (sugar, expanded when read). With them, 18's engine
    generates exactly the same code with less text, and 19's interpreter and
-   compiler read like any Lisp's. A user could not have done this. Staging
-   makes programs fast; it can't make the language pleasanter to write.
+   compiler read like any Lisp's. A user could not have done this. Staging makes
+   programs fast; it can't make the language pleasanter to write.
 
 ### Summary
 
@@ -513,5 +511,5 @@ user add a form, so the language's own conveniences had to be built in.
   build, and a header importer so generators can read existing C types.
 - Compile generators too, so the cost of generation can be measured on the same
   footing. That needs brackets in the Python back end: code values built by
-  compiled code. In 19, generating is still 5 ms for 16 functions, against
-  1 ms for Python to compile the result.
+  compiled code. In 19, generating is still 5 ms for 16 functions, against 1 ms
+  for Python to compile the result.

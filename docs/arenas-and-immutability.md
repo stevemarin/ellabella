@@ -15,9 +15,9 @@ Short answers:
 
 1. **Collect at returns.** It should move from "later, optionally" into the
    plan. Experiment 21b shows it cuts peak memory 7–12× wherever results are
-   small, for 0–4% extra copying. That holds only with one small rule,
-   without which copying becomes quadratic. Collecting at tail calls closes
-   most of the remaining gap.
+   small, for 0–4% extra copying. That holds only with one small rule, without
+   which copying becomes quadratic. Collecting at tail calls closes most of the
+   remaining gap.
 2. **Two more uses of the copy.** The same copy-out that frees an arena also
    gives saved images and caching of generated code. Both need stage 0 to be
    deterministic, which costs four small choices, made below.
@@ -40,8 +40,8 @@ answered by throwaway scripts; collecting at returns is experiment 21b.
 
 ### Peak memory when collecting at returns
 
-Experiment [21b](../experiments/21b-collect-at-returns.msp) simulates the
-policy with two new primitives:
+Experiment [21b](../experiments/21b-collect-at-returns.msp) simulates the policy
+with two new primitives:
 
 - **`(live-peak thunk)`** measures the ideal: the most objects alive at once,
   each freed the moment nothing refers to it.
@@ -56,22 +56,22 @@ Objects are pairs, closures and code values, as in 21. Each count below is the
 number of objects held at the busiest moment of one call of the unstaged
 program. "Never collect" is one arena for the whole call.
 
-| one call                       | allocated | never collect | T=256 | T=256, doubling | ideal | copied (doubling) |
-| ------------------------------ | --------: | ------------: | ----: | --------------: | ----: | ----------------: |
-| 02 interpreter, `main 15`      |     7,943 |         7,943 |   673 |         **673** |    38 |                0% |
+| one call                       | allocated | never collect |  T=256 | T=256, doubling |  ideal | copied (doubling) |
+| ------------------------------ | --------: | ------------: | -----: | --------------: | -----: | ----------------: |
+| 02 interpreter, `main 15`      |     7,943 |         7,943 |    673 |         **673** |     38 |                0% |
 | 17 `tri-sum` with lists, n=200 |    60,101 |        60,101 | 28,557 |      **40,057** | 20,301 |               66% |
-| 18 query, interpreted          |    71,889 |        71,889 | 18,742 |      **18,742** |    79 |                1% |
-| 19 `sort 40`, interpreted      |    17,233 |        17,233 | 2,273 |       **2,273** |   440 |                4% |
-| 19 `calc 40`, interpreted      |    17,113 |        17,113 | 2,298 |       **2,298** |   429 |                1% |
+| 18 query, interpreted          |    71,889 |        71,889 | 18,742 |      **18,742** |     79 |                1% |
+| 19 `sort 40`, interpreted      |    17,233 |        17,233 |  2,273 |       **2,273** |    440 |                4% |
+| 19 `calc 40`, interpreted      |    17,113 |        17,113 |  2,298 |       **2,298** |    429 |                1% |
 
 **Findings:**
 
-- **Peaks drop 7–12× wherever results are small**, for almost no copying:
-  02, 18 and 19 copy 0–4% of what they allocate.
+- **Peaks drop 7–12× wherever results are small**, for almost no copying: 02, 18
+  and 19 copy 0–4% of what they allocate.
 - **A naive policy is quadratic.** A recursive list builder returns a list that
-  grows by one element per level, and every return copies all of it again.
-  With T=256 alone, 17's `tri-sum` copies **4,456%** of what it allocates. The
-  fix is the rule a Cheney collector uses for heap growth:
+  grows by one element per level, and every return copies all of it again. With
+  T=256 alone, 17's `tri-sum` copies **4,456%** of what it allocates. The fix is
+  the rule a Cheney collector uses for heap growth:
 
   > Collect a region only if it is at least twice the size of what its callees
   > have already copied into it.
@@ -82,8 +82,8 @@ program. "Never collect" is one arena for the whole call.
 
 - **The threshold matters.** With T=0 the doubling rule copies 75–145%, and the
   peaks return almost to never collecting: copying every small call's result
-  over and over makes the rule defer the large regions. A few hundred objects
-  (a few KiB of arena) is enough.
+  over and over makes the rule defer the large regions. A few hundred objects (a
+  few KiB of arena) is enough.
 - **Nothing escaped.** After each call, 21b searches everything the result and
   the globals reach for an object a collection dropped. It found none.
   - This checks the rule that newer objects point only to older ones, on the
@@ -93,13 +93,13 @@ program. "Never collect" is one arena for the whole call.
 - **One gap is left: 18.** Its peak is 18,742 against an ideal of 79. The rest
   is garbage of calls that have not returned yet: a loop over 200 orders that
   calls deeper on each step. Returns alone cannot free it. Fixing it needs
-  collection at tail calls, with the call's arguments as the roots, which is
-  the other half of the roadmap's "returns and tail calls".
+  collection at tail calls, with the call's arguments as the roots, which is the
+  other half of the roadmap's "returns and tail calls".
 
 An earlier probe ran the same policy over whole files, with an arena per
 top-level form underneath. It found the same pattern:
 
-| file | arena per form peak | collecting at returns (doubling) | ideal  |
+| file | arena per form peak | collecting at returns (doubling) |  ideal |
 | ---- | ------------------: | -------------------------------: | -----: |
 | 19   |             204,122 |                           23,586 | 24,854 |
 | 17   |              55,121 |                           55,120 | 51,602 |
