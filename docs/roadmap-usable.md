@@ -7,8 +7,7 @@ _9 December 2026. Builds on the README (experiments 01–20) and
 roadmap). Everything marked **proposed** is a design, not something that has
 been built. Revised the same day, after the decisions in §7: the end state is a
 **self-hosted** ellabella, so `msp.py` (since 10 December the package
-`src/ellabella2`) is now the prototype and bootstrap
-compiler, not the product._
+`src/ellabella2`) is now the prototype and bootstrap compiler, not the product._
 
 ## 0. The argument in one paragraph
 
@@ -96,8 +95,8 @@ pattern-match on `syntax->datum`. Libraries should prefer `syntax-parts`.
 globals live in a table (`Interp.glob`). Compile-time splices were a decided
 direction ([memory: syntax extension via splices]) with no mechanism.
 **Experiments 23 and 25 implement what follows**: 23 the loader, `def~` and
-top-level `~`; 25 module scope as a `letrec*`, imports and phases (§6 lists
-what is still missing).
+top-level `~`; 25 module scope as a `letrec*`, imports and phases (§6 lists what
+is still missing).
 
 **Design.** Load a module by _building_ it, then running the result:
 
@@ -112,8 +111,8 @@ load(file)  =  run( `(module-body …) )        ; at stage −1, the file is cod
   definitions and expressions, in file order. It is not a global table. Every
   name in a program is then _lexically_ bound: by the module, by an import, or
   by a local binder. Idea D depends on this. Natively, each top-level name
-  compiles to one static slot. In the prototype it can be implemented as a table of
-  cells that is frozen after loading, which keeps `--compile`'s one Python
+  compiles to one static slot. In the prototype it can be implemented as a table
+  of cells that is frozen after loading, which keeps `--compile`'s one Python
   function per `def`. That is an implementation detail, not semantics.
 - `(def~ (name . params) body)` defines a name at stage −1, a _splice binding_.
   A form `(name args…)` whose head is a splice binding is read as
@@ -125,12 +124,12 @@ load(file)  =  run( `(module-body …) )        ; at stage −1, the file is cod
   of that name is visible is a load-time error, for example "`for` is a splice
   from `streams.eb`; rename your variable or rename the import". Core forms
   already work this way: `build` tests `h is FN` before it looks at the
-  environment (`Interp.build` in [interp.py](../src/ellabella2/interp.py)). So whether `(name …)` is a
-  splice call depends only on the module's definitions and imports, never on
-  local scope. The expander needs one module-level table, and editors,
-  highlighters and the self-hosted implementation can recognise splice calls
-  without resolving scopes. Two imports that export the same splice name must be
-  renamed on import.
+  environment (`Interp.build` in [interp.py](../src/ellabella2/interp.py)). So
+  whether `(name …)` is a splice call depends only on the module's definitions
+  and imports, never on local scope. The expander needs one module-level table,
+  and editors, highlighters and the self-hosted implementation can recognise
+  splice calls without resolving scopes. Two imports that export the same splice
+  name must be renamed on import.
 - Phases follow from the structure. Stage −1 definitions exist while the module
   is being built and are gone when it runs. An imported module is instantiated
   once for each phase it is used in, after Flatt's "you want it when?" [Fla02].
@@ -151,8 +150,8 @@ linear in its size (experiment 19 measured that `build` scales linearly).
 A splice binding receives each argument as a **syntax closure** [BR88]: the
 source datum together with the static scope it appeared in. It gets a handful of
 operations (implemented in experiment 23, with `code-of-body` for a list of
-forms and `gen-cond` for a computed `cond`; `prelude.eb` calls the pattern
-`let` `let*`, since `let` is a Core form):
+forms and `gen-cond` for a computed `cond`; `prelude.eb` calls the pattern `let`
+`let*`, since `let` is a Core form):
 
 | operation           | result                                                                                      |
 | ------------------- | ------------------------------------------------------------------------------------------- |
@@ -378,11 +377,12 @@ and 20) should run with **zero** remaining checks inside their loops, and a
 hand-written indexing loop in user code should keep exactly one check per
 access. **Experiment 28 confirms it** (`lib/slices.eb`): `index-proof` and
 `unchecked-ref` are privileged, usable only in the standard library, and the C
-back end refuses an unchecked access through a variable that `set!` assigns.
-The proved dot product runs as fast as hand-written C, the checked one about
-10% slower; in a plain sum, `cc` removes the check by itself. Fil-C shows what retrofitting safety onto full C costs (its pointers
-take twice the memory, and every pointer load gains an indirection) [FilC];
-ellabella avoids that by owning the target subset.
+back end refuses an unchecked access through a variable that `set!` assigns. The
+proved dot product runs as fast as hand-written C, the checked one about 10%
+slower; in a plain sum, `cc` removes the check by itself. Fil-C shows what
+retrofitting safety onto full C costs (its pointers take twice the memory, and
+every pointer load gains an indirection) [FilC]; ellabella avoids that by owning
+the target subset.
 
 ### H. Generated code carries its memory facts
 
@@ -529,12 +529,12 @@ the same value.
 
 **Ideas:** E, F, C over C types, D's deterministic build, provenance as `#line`.
 
-**What exists:** `offshore` handles ints, bools, chars, strings, `let`, `if`
-and `letrec`, plus tail calls as `goto` (20). Since 27, kernels (`lib/c.eb`)
-add structs from descriptors, read-only slices, `while`, `set!` and `inout`,
-the module-level functions a kernel reaches as static functions, and a memory
-report per export; 28 adds proofs, and 29 `c-import` (structs, via clang's
-JSON AST), `c-emit` and `#line`.
+**What exists:** `offshore` handles ints, bools, chars, strings, `let`, `if` and
+`letrec`, plus tail calls as `goto` (20). Since 27, kernels (`lib/c.eb`) add
+structs from descriptors, read-only slices, `while`, `set!` and `inout`, the
+module-level functions a kernel reaches as static functions, and a memory report
+per export; 28 adds proofs, and 29 `c-import` (structs, via clang's JSON AST),
+`c-emit` and `#line`.
 
 **What to add:**
 
@@ -649,13 +649,13 @@ ellabella compiles itself to native code, through C. This is the first Futamura
 projection applied to the language itself. Experiment 19 already did it for a
 16-function subset, within 1% of hand-written code.
 
-| step | what                                                                                                                                                                                | acceptance test                                                |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| S1   | **Hosted C tier and runtime.** Heap values (pairs, closures, vectors, records, strings, code values), the arena runtime of §8, primitives and I/O, written in C                     | experiment 19's compiled output runs as native C with a heap   |
+| step | what                                                                                                                                                                                | acceptance test                                                     |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| S1   | **Hosted C tier and runtime.** Heap values (pairs, closures, vectors, records, strings, code values), the arena runtime of §8, primitives and I/O, written in C                     | experiment 19's compiled output runs as native C with a heap        |
 | S2   | **The full interpreter in eb.** Grow 19's interpreter to the whole language, including `build`, the `Code` record, `genlet` placement and both scope checks                         | runs every experiment, with the same golden output as the prototype |
-| S3   | **Stage it.** The staged interpreter is the compiler; `offshore` emits hosted-tier C                                                                                                | the compiler, run by the prototype, compiles all experiments  |
-| S4   | **Bootstrap.** The prototype compiles the compiler to `eb1`; `eb1` compiles it again to `eb2`                                                                                            | `eb1` and `eb2` produce byte-identical C: the fixed point      |
-| S5   | **`run` while a native program runs.** Interpret generated code at first; compile code that is used often with `cc` + `dlopen` behind a content-hash cache (what `c-load` does now) | experiment 15's break-even measured natively                   |
+| S3   | **Stage it.** The staged interpreter is the compiler; `offshore` emits hosted-tier C                                                                                                | the compiler, run by the prototype, compiles all experiments        |
+| S4   | **Bootstrap.** The prototype compiles the compiler to `eb1`; `eb1` compiles it again to `eb2`                                                                                       | `eb1` and `eb2` produce byte-identical C: the fixed point           |
+| S5   | **`run` while a native program runs.** Interpret generated code at first; compile code that is used often with `cc` + `dlopen` behind a content-hash cache (what `c-load` does now) | experiment 15's break-even measured natively                        |
 
 **What it decides early.** S2 is the hard step: the `Code` record, placement and
 C4C must be written in eb, so they need a written semantics before that point,
@@ -704,8 +704,8 @@ Ranked by how directly the existing results support each one.
    LACUNA (2026) argues for lexically scoped authority for agent-written code
    [Lac26]; eb gets it from hygiene.
 4. **The specializer for Python (Plan 3).** Dropped: see Plan 3. Smaller than
-   Mojo or SPy, and aimed at a different job: Python data → generated C
-   kernels, at import or at run time.
+   Mojo or SPy, and aimed at a different job: Python data → generated C kernels,
+   at import or at run time.
 5. **Teaching and research: multi-stage programming you can see.** The
    experiments, the primer and the design report already make a course.
    Branch-aware placement, C4C and replay are each worth a paper or a lecture.
@@ -756,7 +756,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 27  | eb/C: structs, slices, loops, `inout` (done)  | 17's pipelines over slices agree with `run`; `box` of two `point`s round-trips; reports per export; bounds checks cost 8–12% in `dot`                                   |
 | 28  | proofs as values (F) (done)                   | fused pipelines: 0 checks; a hand-written loop: 1 per access; proved `dot` = hand C, checked +8–10%; `cc` already removes some checks                                   |
 | 29  | `import-c`, `#line`, `emit` (done)            | `struct tm` from `<time.h>` via clang's AST; a derived printer runs in a C program; gdb steps through the `.msp` and `.eb` lines                                        |
-| 31  | builders (G) (done)                           | every other experiment agrees with its erasure: 7,292 runs, 15,367 calls; 12's extrusions counted apart; 18's bracketed predicates get the index join                   |
+| 31  | builders (G) (done)                           | every other experiment agrees with its erasure: 7,321 runs, 7,380 calls (most in 15, varying by run); 12's extrusions counted apart; 18's bracketed predicates get the index join                   |
 | 32  | images and a generation cache (done)          | data and code saved and loaded with `pickle`; every experiment's second run takes all its defs from the cache, same output; 18: 285 ms of generation loads in 2 ms      |
 | 33  | parallel generation (done)                    | 19's bodies generated by forked workers, joined as images: byte-identical for 1–16 workers; all 16 forms independent; 256 functions 3.8× faster with 8                  |
 | 34  | a long-running stage-0 program (done)         | maps as HAMTs; 1024 functions compiled a form at a time in linear time; peak a small multiple of the result; copying 89% → 9% with tenuring; hashing ≈ 4% of generation |
@@ -766,29 +766,29 @@ simulated collecting at returns and at tail calls, and ran that policy in C
 (§8). Steps 22–29 and 31–34 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
-  and the value rules: strings are UTF-8 bytes (`string-ref` returns an
-  integer, `#\a` is 97) and `i64` arithmetic traps on overflow. Still to do:
-  transients (§7.11), so a vector or map can be built in O(n) (maps are HAMTs
-  since 34, so `map-set` shares all but a path); wrapping operators
-  (`+%`, `*%`); floats printing as the shortest string that reads back. Compiled
-  Python code doesn't trap on overflow, since PyGen is frozen.
+  and the value rules: strings are UTF-8 bytes (`string-ref` returns an integer,
+  `#\a` is 97) and `i64` arithmetic traps on overflow. Still to do: transients
+  (§7.11), so a vector or map can be built in O(n) (maps are HAMTs since 34, so
+  `map-set` shares all but a path); wrapping operators (`+%`, `*%`); floats
+  printing as the shortest string that reads back. Compiled Python code doesn't
+  trap on overflow, since PyGen is frozen.
 - **Kernels, as 27 left them.** `(c-export name (type ...) type code)` in
   `lib/c.eb` is the export syntax; the types are `i64 bool str (slice t)`,
-  record names (C structs from their descriptors) and `(inout t)`. Still to
-  do: overflow traps in C (decision 7); slices are read-only, so a kernel
-  can't write an array; a struct a kernel builds must appear in its signature;
-  a module-level function a kernel calls is monomorphic in it; variants,
-  `match` and `#line` (29); `emit` to `.c`/`.h` files. A kernel's C carries
-  static copies of the functions it reaches, so nothing is shared between
-  kernels yet. `derive-show` prints strings with Python's quotes.
-- **Proofs, as 28 left them.** Only `fold-index` and `s-of-vector` make
-  proofs; an index from `s-range` is still checked, and constant indexes
-  (`code-const?`) aren't discharged, since a slice's length is only known when
-  the kernel runs. "Standard library" means `prelude.eb` and `lib/`, by path.
-  At stage 0 `unchecked-ref` is still checked.
+  record names (C structs from their descriptors) and `(inout t)`. Still to do:
+  overflow traps in C (decision 7); slices are read-only, so a kernel can't
+  write an array; a struct a kernel builds must appear in its signature; a
+  module-level function a kernel calls is monomorphic in it; variants, `match`
+  and `#line` (29); `emit` to `.c`/`.h` files. A kernel's C carries static
+  copies of the functions it reaches, so nothing is shared between kernels yet.
+  `derive-show` prints strings with Python's quotes.
+- **Proofs, as 28 left them.** Only `fold-index` and `s-of-vector` make proofs;
+  an index from `s-range` is still checked, and constant indexes (`code-const?`)
+  aren't discharged, since a slice's length is only known when the kernel runs.
+  "Standard library" means `prelude.eb` and `lib/`, by path. At stage 0
+  `unchecked-ref` is still checked.
 - **C tools, as 29 left them.** `c-import` reads structs only (no enums,
-  prototypes or unions), and maps field types it doesn't know to `(c "type")`;
-  a kernel can pass such fields along but not compute with them. Extern C
+  prototypes or unions), and maps field types it doesn't know to `(c "type")`; a
+  kernel can pass such fields along but not compute with them. Extern C
   functions don't arrive as capabilities yet, so kernels can't call C.
   `c-printer` writes C text from a descriptor rather than building code. A
   header's structs depend on the C dialect (glibc hides `tm_gmtoff` under
@@ -800,65 +800,64 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   Brackets aren't refactored into calls on a builder in higher-order abstract
   syntax: `build` is unchanged, and the other builders interpret the bracket's
   body directly (≈270 lines, plus `tests/erasure.py`). `datum` gives binders
-  their source names and refuses nested brackets; its output is for reading,
-  not for splicing back. A generator that decides at stage 0 from the code it
-  is given (`code-const?`, `code?`) is read and erased along its general path,
-  which is what makes the erasure a reference for its shortcuts. The check
-  runs under `--erase-check` only, interpreted; it doubles the work, and
-  under it 15's timings mean nothing. An ill-staged program (12) is a staging
-  error, not a mismatch: erasure is defined for well-staged programs.
+  their source names and refuses nested brackets; its output is for reading, not
+  for splicing back. A generator that decides at stage 0 from the code it is
+  given (`code-const?`, `code?`) is read and erased along its general path,
+  which is what makes the erasure a reference for its shortcuts. The check runs
+  under `--erase-check` only, interpreted; it doubles the work, and under it
+  15's timings mean nothing. An ill-staged program (12) is a staging error, not
+  a mismatch: erasure is defined for well-staged programs.
 - **Images and the cache, as 32 left them.** An image is a `pickle` of the
   value, with symbols, module-level names and primitives written as names;
   sharing is kept. The cache's key includes where the counters for generated
   names and serials stand, because binders and closures are still numbered by
   counters. So an edit invalidates every `def` after the first one whose
-  evaluation made a different number of names. Changing 18's data misses 15
-  of its 18 defs. Naming binders by content, as 22a did for `genlet`, would
-  remove that. Positions and module paths are part of the key, so moving a
-  file starts over. The unit is a `def`: generation inside `print` or `bench`
-  (most of 19's) runs every time. Compiled closures are Python functions, a
-  resource. `offshore` keeps types for `c-load` in a table, so a `def` that
-  reaches it isn't cached. An image keeps no erasure (31).
-- **Parallel generation, as 33 left it.** A worker is a forked process, and
-  its result is copied in at the join as an image. Its pointers into memory
-  older than the fork are addresses, valid because the child is a copy of the
-  parent; arenas would make that the rule rather than a trick. Tasks run in
-  contiguous runs, one fork per worker per `par-map`, so forking and copying
-  limit the speedup (16 workers: 4.4× interpreted, 2.5× compiled). Placing
-  bindings stays serial. A task's effects are errors, but only those named
-  through the module scope; compiled code calling a primitive directly isn't
-  caught. Under `--erase-check` a `par-map` of generators isn't erasable,
-  since an erased `gen-fn` is a host function. Names by content inside a
-  task's code are computed with the task's own numbering, so a genlet in two
-  tasks merges only when its content names no binder the task made.
-- **Long-running programs, as 34 left them.** Tenuring is simulated by
-  replaying traces, like 21c's policy; 21d's C runtime doesn't do it yet. The
-  memory tools count a code value as one object and its syntax not at all, and
-  records and vectors not at all. Hashes of map keys are memoised in a table,
-  standing in for the header word; content hashes of values aren't memoised.
-  Hashing is about 4% of generation interpreted and 10–12% compiled, since
-  hashing is the prototype's own Python either way. `--erase-check` compares only
-  the outermost call of a compared function: calls made through a table
-  during a comparison run once, since comparing each level doubled the work
-  per level of recursion.
-- **Module scope.** Since 25 and 26, every module's names are its own,
-  the program's included: uninterned symbols per module and phase. A program
-  that defines `concat` doesn't change the prelude's. An `import~` brings no
-  splices, and a module has one splice table, not one per phase.
+  evaluation made a different number of names. Changing 18's data misses 15 of
+  its 18 defs. Naming binders by content, as 22a did for `genlet`, would remove
+  that. Positions and module paths are part of the key, so moving a file starts
+  over. The unit is a `def`: generation inside `print` or `bench` (most of 19's)
+  runs every time. Compiled closures are Python functions, a resource.
+  `offshore` keeps types for `c-load` in a table, so a `def` that reaches it
+  isn't cached. An image keeps no erasure (31).
+- **Parallel generation, as 33 left it.** A worker is a forked process, and its
+  result is copied in at the join as an image. Its pointers into memory older
+  than the fork are addresses, valid because the child is a copy of the parent;
+  arenas would make that the rule rather than a trick. Tasks run in contiguous
+  runs, one fork per worker per `par-map`, so forking and copying limit the
+  speedup (16 workers: 4.4× interpreted, 2.5× compiled). Placing bindings stays
+  serial. A task's effects are errors, but only those named through the module
+  scope; compiled code calling a primitive directly isn't caught. Under
+  `--erase-check` a `par-map` of generators isn't erasable, since an erased
+  `gen-fn` is a host function. Names by content inside a task's code are
+  computed with the task's own numbering, so a genlet in two tasks merges only
+  when its content names no binder the task made.
+- **Long-running programs, as 34 left them.** Tenuring is simulated by replaying
+  traces, like 21c's policy; 21d's C runtime doesn't do it yet. The memory tools
+  count a code value as one object and its syntax not at all, and records and
+  vectors not at all. Hashes of map keys are memoised in a table, standing in
+  for the header word; content hashes of values aren't memoised. Hashing is
+  about 4% of generation interpreted and 10–12% compiled, since hashing is the
+  prototype's own Python either way. `--erase-check` compares only the outermost
+  call of a compared function: calls made through a table during a comparison
+  run once, since comparing each level doubled the work per level of recursion.
+- **Module scope.** Since 25 and 26, every module's names are its own, the
+  program's included: uninterned symbols per module and phase. A program that
+  defines `concat` doesn't change the prelude's. An `import~` brings no splices,
+  and a module has one splice table, not one per phase.
 - **Instances live in one process.** A stage −1 instance is gone, in principle,
-  when the file runs, but in the prototype its values stay in `Interp.glob`, and code
-  it generates may still refer to them. A kernel can't (27: it reaches only
+  when the file runs, but in the prototype its values stay in `Interp.glob`, and
+  code it generates may still refer to them. A kernel can't (27: it reaches only
   functions, compiled into its C), but code for `run` still can.
 - **`load` is an include.** Since 26, `(load "file")` at the top of a program
   expands the file's forms into the program's scope, silently, so 21 can measure
   02, 17, 18 and 19. Libraries are imported instead, and can't load.
 - **Authority, as 26 left it.** Effects are the names in the root capability:
   only the program's stage-0 code can name them, and stage −1 gets `read-file`
-  limited to its package. They are still primitives a program names, not
-  fields of `main`'s argument, so experiments keep writing `(print ...)`. A
-  splice that computes a name with `gen-global` can name any stage-0 definition
-  of the module that called it, and so whatever those definitions can do: the
-  caller grants that by calling it, as with Racket's unhygienic identifiers.
+  limited to its package. They are still primitives a program names, not fields
+  of `main`'s argument, so experiments keep writing `(print ...)`. A splice that
+  computes a name with `gen-global` can name any stage-0 definition of the
+  module that called it, and so whatever those definitions can do: the caller
+  grants that by calling it, as with Racket's unhygienic identifiers.
   `code-authority` reports names and counts persisted values, but a persisted
   closure's own authority isn't traced. Imports may read any file, not only the
   package's.
@@ -870,12 +869,12 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   define functions. Stage-0 code can't see a stage −1 name (the level checker
   reports it as unbound).
 
-Steps 22–26 are Plan 1 plus D, about 5–7 weeks. After
-29 ellabella is a tool someone else could use for real work, about 4–6 months
-from now. Step 30 (eb/py, Plan 3) is dropped; the numbers after it are kept.
-Plan 5's steps S1–S5 follow 29. Steps 32 and 33 test what immutability buys beyond
-freeing memory ([arenas-and-immutability.md](arenas-and-immutability.md) §2);
-they and 34 can go anywhere after 25.
+Steps 22–26 are Plan 1 plus D, about 5–7 weeks. After 29 ellabella is a tool
+someone else could use for real work, about 4–6 months from now. Step 30 (eb/py,
+Plan 3) is dropped; the numbers after it are kept. Plan 5's steps S1–S5
+follow 29. Steps 32 and 33 test what immutability buys beyond freeing memory
+([arenas-and-immutability.md](arenas-and-immutability.md) §2); they and 34 can
+go anywhere after 25.
 
 **From now on, freeze the Python back end.** `PyGen` keeps working, so the
 `--compile` columns of the golden tests stay meaningful, but it gets no new
@@ -894,14 +893,14 @@ features. New features go into the semantics, `prelude.eb` and the C back end.
    Rebinding a visible splice name as a variable is a load-time error, as
    rebinding `fn` already is. Whether a form is a splice call therefore depends
    only on module-level definitions and imports.
-3. **Module scope is specified as one `letrec*`.** The prototype may implement it as
-   frozen cells. Brackets resolve each name to its binding when the code is
-   built and persist the binding, not its value (§1.D). Earlier I preferred a
+3. **Module scope is specified as one `letrec*`.** The prototype may implement
+   it as frozen cells. Brackets resolve each name to its binding when the code
+   is built and persist the binding, not its value (§1.D). Earlier I preferred a
    global table, for the Python back end's sake. That reason goes away once
    ellabella is native, because both forms compile to the same static slots.
-4. **ellabella will host itself** (Plan 5). `msp.py` (now `src/ellabella2`) becomes the prototype, the
-   bootstrap compiler and the reference for golden tests. Its Python back end is
-   frozen.
+4. **ellabella will host itself** (Plan 5). `msp.py` (now `src/ellabella2`)
+   becomes the prototype, the bootstrap compiler and the reference for golden
+   tests. Its Python back end is frozen.
 
 5. **Memory** (§8). Stage 0 is immutable, in a stack of arenas, and leaving an
    arena copies its result out. Kernels are mutable, in the same arenas, and
@@ -953,10 +952,9 @@ Decisions 10–11 come from
 [arenas-and-immutability.md](arenas-and-immutability.md) §3; 12–16 from a review
 of the whole roadmap after experiment 21c.
 
-The syntax of kernel types and exports was settled by experiment 27: a
-signature in the export form, `(c-export name (type ...) type code)`, with
-record names as struct types, as a C prototype has; everything inside is
-inferred.
+The syntax of kernel types and exports was settled by experiment 27: a signature
+in the export form, `(c-export name (type ...) type code)`, with record names as
+struct types, as a C prototype has; everything inside is inferred.
 
 ## 8. Memory model (decided 9 December 2026)
 
@@ -1039,14 +1037,14 @@ object level [Kov24], applied to memory.
   persistent map is a tail call, so each step keeps only the current map, and
   the doubling rule stops it from copying the whole map every step. But
   experiment 34 measured it still copying the map over and over: 89% of what
-  19's compiler allocates over 1024 functions, at a peak of 2,628 objects for
-  a result of 1,336. The rule that fixes it is **tenuring at tail calls**.
-  What survives a tail-call collection is set aside, and later collections copy
-  only what was made since, stopping at the tenured objects. Stage 0 is
-  immutable, so a tenured object never points to a younger one: no write
-  barrier, no remembered set. The tenured objects are collected in turn when
-  they have doubled. Copying falls to 9%, and the peak to 1,904 objects for a
-  result of 1,336.
+  19's compiler allocates over 1024 functions, at a peak of 2,628 objects for a
+  result of 1,336. The rule that fixes it is **tenuring at tail calls**. What
+  survives a tail-call collection is set aside, and later collections copy only
+  what was made since, stopping at the tenured objects. Stage 0 is immutable, so
+  a tenured object never points to a younger one: no write barrier, no
+  remembered set. The tenured objects are collected in turn when they have
+  doubled. Copying falls to 9%, and the peak to 1,904 objects for a result of
+  1,336.
 - `with-arena` is dynamically scoped, so no function signature mentions an
   arena. That avoids what put Go's arena proposal on hold: arenas had to be
   passed through every API [GoArena].
@@ -1122,14 +1120,14 @@ remove every way to make that write:
 - **No lazy values.** Updating a thunk writes a newer value into an older
   object. Streams (17) are explicit closures already.
 - **No continuations** (§7.12), so no stack is ever captured or copied.
-- **The generator's own state.** In the prototype, `genlet`'s common-subexpression
-  memo and `genletrec`'s table of requested functions are written from deep
-  inside generator calls into a table made earlier, which is exactly the
-  forbidden write. A native version would leave them pointing at freed memory.
-  With names derived from content (§7.10) both tables go: equal `genlet`s get
-  the same name and are merged when bindings are placed, and `genletrec`
-  requests travel up inside code values the way `genlet` bindings already do.
-  Experiment 22a.
+- **The generator's own state.** In the prototype, `genlet`'s
+  common-subexpression memo and `genletrec`'s table of requested functions are
+  written from deep inside generator calls into a table made earlier, which is
+  exactly the forbidden write. A native version would leave them pointing at
+  freed memory. With names derived from content (§7.10) both tables go: equal
+  `genlet`s get the same name and are merged when bindings are placed, and
+  `genletrec` requests travel up inside code values the way `genlet` bindings
+  already do. Experiment 22a.
 
 ### What the copy is also for
 
