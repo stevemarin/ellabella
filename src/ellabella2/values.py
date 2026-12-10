@@ -1,6 +1,7 @@
 """The data of stage 0: symbols, pairs, records, vectors, maps (HAMTs),
 closures and code values, and the errors.
 """
+import contextlib
 import copy
 import os
 import weakref
@@ -27,6 +28,7 @@ type Cand = dict[
 type Must = Callable[[VB, set[GSym]], bool]  # does a binding land here? (see place)
 type Pos = tuple[str, int, bool]  # a form's file, line, and whether it was generated
 type Canon = tuple[Any, ...]  # something by content, hashable
+type Place = tuple[int, ...]  # (namespace, n, ...): where a number was taken (35)
 
 
 class Sym:
@@ -49,21 +51,26 @@ class Sym:
 class GSym(Sym):
     """A generated name: made by build for a binder, or by genlet and
     genletrec for a binding. Never interned, so no source text can mean it.
-    base is the source name it was made from; key makes it unique: a counter
-    for a binder, and a digest of the request's content for genlet and
+    base is the source name it was made from; key makes it unique: a serial
+    number for a binder (by place, 35), and a digest of the request's content for genlet and
     genletrec, so the same request always gets the same name and needs no
     table to find it (experiment 22a). SAME_NAME makes equal content names
     the same object, so GSyms compare by identity. binder describes where it
     was bound, for errors."""
 
     base: str
-    key: int | str
+    key: Place | str
     binder: str | None
 
-    def __new__(cls, base: str, key: int | str, binder: str | None = None) -> GSym:
+    def __new__(cls, base: str, key: Place | str, binder: str | None = None) -> GSym:
         s = object.__new__(cls)
         s.base, s.key, s.binder = base, key, binder
-        s.name = f"{base}_{key}"
+        if isinstance(key, tuple):  # x_<namespace>.<numbers>, for reading only
+            s.name = f"{base}_{key[0]:012x}"[: len(base) + 5] + "." + ".".join(
+                str(k) for k in key[1:]
+            )
+        else:
+            s.name = f"{base}_{key}"
         return s
 
 
@@ -302,24 +309,42 @@ CHECK_CORE = bool(os.environ.get("MSP_CHECK_CORE"))  # check every bracket (test
 
 
 class Serial:
-    """A counter that can be read without taking a number (32: an image
-    records the range of serials its objects took)."""
+    """Numbers what is made by place, not by count (35): a number is the
+    place being numbered, path, followed by a counter that starts over in
+    each place. A top-level form's path is (its namespace,) when it is
+    expanded and (namespace, 0, j) when its j-th expansion runs; an item
+    of a par-map is numbered under (the number the call took, its index).
+    So what one form makes doesn't depend on how much the forms before it
+    made, and numbers compare (as tuples) in the order a sequential run
+    would make them, within a place and the places under it."""
 
     def __init__(self) -> None:
-        self.n = 1
+        self.path: Place = (0,)  # nothing runs outside a form but the setup
+        self.n = 0
 
-    def __next__(self) -> int:
+    def __next__(self) -> Place:
         self.n += 1
-        return self.n - 1
+        return (*self.path, self.n)
+
+    @contextlib.contextmanager
+    def within(self, path: Place) -> Iterator[None]:
+        """Number under path, from 1, until the block ends."""
+        saved = self.path, self.n
+        self.path, self.n = path, 0
+        try:
+            yield
+        finally:
+            self.path, self.n = saved
 
 
-SERIAL = Serial()  # numbers closures, code values, loci and slots,
-# in the order they are made: what a content key uses for a value that has no
-# content of its own to compare, instead of its address
+SERIAL = Serial()  # numbers binders, closures, code values, loci and slots:
+# what a content key uses for a value that has no content of its own to
+# compare, instead of its address
 
-# Counter-numbered generated names by number, for an image loaded from the
-# generation cache that refers to names made before its form ran (32).
-COUNTER_NAMES: weakref.WeakValueDictionary[int, GSym] = weakref.WeakValueDictionary()
+# Generated names numbered by place, by their number: so an image (from the
+# generation cache, or a fork's join) that refers to a name already made in
+# this process gets the live one.
+PLACED_NAMES: weakref.WeakValueDictionary[Place, GSym] = weakref.WeakValueDictionary()
 
 
 class Closure:

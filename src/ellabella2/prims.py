@@ -60,6 +60,7 @@ from .values import (
     LangError,
     MapKey,
     Pair,
+    Place,
     PMap,
     Prim,
     Record,
@@ -325,10 +326,10 @@ def install_prims(I: Interp) -> None:
         acc = Acc()
         acc.add_code(c)
         fns: dict[
-            GSym, tuple[int, Code]
+            GSym, tuple[Place, Code]
         ] = {}  # var -> (when first requested, the code its generator made)
         while True:  # generating one function may request more
-            first: dict[GSym, tuple[int, VB]] = {}
+            first: dict[GSym, tuple[Place, VB]] = {}
             for r in acc.vb:
                 if r.kind == "rec" and r.locus is l and r.var not in fns:
                     first[r.var] = min(first.get(r.var, (r.n,))[0], r.n), r
@@ -852,12 +853,12 @@ def install_prims(I: Interp) -> None:
     def _time_per_call(thunk: Value) -> str:
         """(time-per-call thunk) -> wall-clock time of one call, as a string.
         Calls thunk in batches until a batch takes 0.1s; best of 3. How many
-        calls that is depends on the clock, so afterwards the counters for
-        generated names and serials stand where one call left them: what
-        follows doesn't depend on the clock (32)."""
+        calls that is depends on the clock, so afterwards the form's counter
+        (35) stands where one call left it: what follows doesn't depend on
+        the clock (32)."""
         n = 1
         I.apply(thunk, [])
-        after = I.gensym_n, SERIAL.n
+        after = SERIAL.n
         while True:
             t0 = time.perf_counter()
             for _ in range(n):
@@ -872,7 +873,7 @@ def install_prims(I: Interp) -> None:
             for _ in range(n):
                 I.apply(thunk, [])
             best = min(best, time.perf_counter() - t0)
-        I.gensym_n, SERIAL.n = after
+        SERIAL.n = after
         us = best / n * 1e6
         return f"{us:.3g} µs" if us < 1000 else f"{us / 1000:.3g} ms"
 
@@ -1913,23 +1914,30 @@ def install_prims(I: Interp) -> None:
     @p("par-map")
     def _par_map(f: Value, xs: Value, workers: Value = None) -> Value:
         """(par-map f xs [workers]) -> (map f xs), computed by worker
-        processes, each over a run of xs, joined in order. The result is the
-        same as map's, generated names included. A task has no effects."""
+        processes, each over a run of xs, joined in order. Item i is numbered
+        under (the number the call takes, i) (35), so the result is the same,
+        generated names included, for any number of workers. A task has no
+        effects."""
         items = to_list(xs)
         w = min(
             len(items), int(workers) if workers is not None else os.cpu_count() or 1
         )
+        place = next(SERIAL)
+
+        def task(i: int, x: Value) -> Value:
+            with SERIAL.within((*place, i)):
+                return I.apply(f, [x])
+
         if w <= 1:
-            return from_list([I.apply(f, [x]) for x in items])
+            return from_list([task(i, x) for i, x in enumerate(items)])
         size, extra = divmod(len(items), w)
         chunks, at = [], 0
         for i in range(w):
             n = size + (i < extra)
-            chunks.append(items[at : at + n])
+            chunks.append(list(enumerate(items[at : at + n], at)))
             at += n
         sys.stdout.flush()
         sys.stderr.flush()
-        gbase, sbase = I.gensym_n, SERIAL.n
         tmp = tempfile.mkdtemp(prefix="msp-par-")
         jobs = []
         try:
@@ -1947,10 +1955,7 @@ def install_prims(I: Interp) -> None:
                                 if e in I.glob:
                                     I.glob[e] = no_effect(e)
                             data = fork_dumps(
-                                I,
-                                from_list([I.apply(f, [x]) for x in chunk]),
-                                gbase,
-                                sbase,
+                                I, from_list([task(k, x) for k, x in chunk]), place
                             )
                         except BaseException as ex:  # noqa: BLE001 - reported at the join
                             data = pickle.dumps(
@@ -1967,8 +1972,8 @@ def install_prims(I: Interp) -> None:
             out, copied = [], 0
             for pid, path in jobs:
                 os.waitpid(pid, 0)
-                with open(path, "rb") as fh:
-                    v, size = fork_loads(I, fh.read(), gbase, sbase)
+                with open(path, "rb") as fr:
+                    v, size = fork_loads(I, fr.read())
                 copied += size
                 out.extend(to_list(v))
             I.par_stats = {"workers": w, "bytes": copied}

@@ -14,9 +14,9 @@
 ;
 ; A worker's result comes back as an image (32): the join copies it into the
 ; parent. Its pointers into memory older than the fork stay pointers (the
-; child has the parent's address space). What the task made is numbered as
-; if the tasks had run one after another, so the result is the same as
-; map's, generated names included. A task has no effects: print in one is an
+; child has the parent's address space). What item i makes is numbered under
+; (the number par-map took, i) (35), so the result is map's for any number of
+; workers, generated names included. A task has no effects: print in one is an
 ; error, not output in a nondeterministic order.
 
 (load "19-self-interpreter.msp")

@@ -11,8 +11,8 @@
 ;   (content-hash v)        v's content, hashed: what the cache keys on
 ;
 ; References that leave an image are symbols, module-level names and
-; primitives, written as names. Generated names are atoms: counter-numbered
-; ones are made anew on load, after any the process has made, so a loaded
+; primitives, written as names. Generated names are atoms, numbered by place
+; (35); image-load moves them under the place the load took, so a loaded
 ; value can't capture a name it didn't have; names by content (genlet) stay.
 ; What has no content to copy, a compiled C function, is a resource and is
 ; refused.
@@ -82,14 +82,14 @@
 ;; offshore keeps the types it inferred for c-load, a write a later effect
 ;; reads, so a def that reaches it isn't cached either.
 ;;
-;; What a key costs. It includes where the counters for generated names and
-;; serials stand, because binders and closures are still numbered by
-;; counters (genlet's names are by content since 22a): with the counters
-;; equal, an older name an image mentions is the live one. So a change
-;; misses its own def, those that reach it, and every def after the first
-;; one whose evaluation made a different number of names or closures.
-;; Changing 18's orders data misses 15 of 18: everything from expected
-;; (which interprets over the data) on. Positions and module paths are
-;; content too, since code carries them: moving a file is a new module.
-;; time-per-call, which calls a thunk as often as the clock says, now leaves
-;; the counters where one call left them.
+;; What a key costs. Since 35 it holds no counter: binders, closures and
+;; code values are numbered by place, within the top-level form that makes
+;; them, so a def's value doesn't depend on how much the forms before it
+;; made, and an older name an image mentions is the live one. So a change
+;; misses its own def and those that reach it. Changing 18's orders data
+;; misses 2 of 18, orders and expected (15 of 18 before 35; tests/cache.py
+;; makes this edit). Positions and module paths are content too, since code
+;; carries them: moving a file is a new module.
+;; time-per-call, which calls a thunk as often as the clock says, leaves
+;; the form's counter where one call left it.
+;;

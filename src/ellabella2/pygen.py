@@ -25,6 +25,7 @@ from .values import (
     UNCHECKED,
     Ast,
     Const,
+    GSym,
     LangError,
     S,
     Sym,
@@ -85,9 +86,8 @@ class PyGen:
 
     def var(self, sym: Sym) -> str:
         """A fresh Python name for a binder, readable in tracebacks."""
-        return self.tmp(
-            re.sub(r"\W|^(?=\d)", "_", sym.name.rstrip("0123456789_")) or "v"
-        )
+        text = sym.base if isinstance(sym, GSym) else sym.name.rstrip("0123456789_")
+        return self.tmp(re.sub(r"\W|^(?=\d)", "_", text) or "v")
 
     def const(self, v: object) -> str:
         key = id(v)

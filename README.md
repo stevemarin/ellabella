@@ -202,8 +202,8 @@ leave it (symbols, module-level names, primitives) written as names;
 `image-load` reads it back. `pickle` stands in for a block mapped from a file.
 Resources, such as a compiled C function, are refused. With `--cache=DIR`, a
 `def` whose value is computed is taken from the cache when its key matches.
-The key hashes the definition, every definition it reaches, the implementation itself,
-and the counters for generated names. A `def` that reaches an effect runs
+The key hashes the definition, every definition it reaches and the
+implementation itself; since 35, no counter. A `def` that reaches an effect runs
 every time. `python3 tests/cache.py` runs every experiment twice with an empty
 cache. The second run takes every `def` from the cache, and both runs print
 the golden output.
@@ -211,9 +211,9 @@ the golden output.
 **Parallel generation** (33). `(par-map f xs)` is `(map f xs)` computed by
 forked worker processes, each with its own heap, as a worker would have its
 own arena. A worker's result comes back as an image. Pointers into memory older
-than the fork stay pointers, and what the task made is numbered as if the
-tasks had run in order. So the result is the same as `map`'s, generated names
-included. A task has no effects. 19's compiler generates each function body as
+than the fork stay pointers, and what item `i` makes is numbered under (the
+number `par-map` took, `i`) (35), so the join renumbers nothing. The result is
+the same as `map`'s, generated names included. A task has no effects. 19's compiler generates each function body as
 a task, since `genletrec` hands back names, not code. 256 functions are
 generated 3.8× faster with 8 workers, with byte-identical code.
 
@@ -228,6 +228,20 @@ growing map again, 89% of what it allocates. With `(trace-regions thunk T
 collections copy only newer objects and stop at older ones, which can't point
 back since stage 0 is immutable, so no write barrier is needed. Copying falls
 to 9%. Content-hashing what was generated costs about 4% of generating it.
+
+**Names by place** (35). Generated names, closures, code values, loci and
+slots used to be numbered by two counters for the whole run, so the cache's
+key had to say where they stood, and an edit missed every later `def` once it
+changed how many names were made. Now each top-level form numbers what it
+makes from its own namespace: a hash of its module, phase and source text (not
+its position), and how many identical forms precede it. A number is a tuple of
+integers, and a `par-map` item's are under (the number the call took, its
+index), so they compare in the order a sequential run makes them. Changing
+18's orders misses `orders` and `expected` only (it was 15 of its 18 defs),
+and prints what an empty cache does; `tests/cache.py` makes that edit. Images
+and fork joins renumber nothing, and an image's size no longer depends on what
+ran first (32's is 776 bytes in both modes). The cost: each number carries a
+48-bit namespace, so a fork's join copies about 14% more.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
@@ -302,6 +316,7 @@ overflow (24).
 | 32  | images; a generation cache                 | yes            | data and code saved and loaded; every experiment's second run takes all its defs from the cache with the same output; 18's defs: 285 ms to generate, 2 ms to load |
 | 33  | parallel generation                        | yes            | 19's 16 bodies are independent tasks; the same code with 1–16 workers; 256 functions 351 → 92 ms with 8 workers (compiled 84 → 34)                                |
 | 34  | a long-running stage-0 program             | yes            | a form at a time, linear to 1024 functions (comp-prog: 45× for 16×); tail-call collection bounds the peak but copies 89%; tenuring: 9%, no barrier; hashing ≈ 4%  |
+| 35  | names by place                             | yes            | an edit to 18's data misses 2 of 18 defs, not 15; output as with an empty cache; images and joins renumber nothing                                                |
 
 ### What plain MSP can do
 

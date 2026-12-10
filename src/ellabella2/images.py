@@ -10,7 +10,7 @@ from .placement import VB, Locus, Slot, SlotKey
 from .printer import show
 from .syntax import Proof
 from .values import (
-    COUNTER_NAMES,
+    PLACED_NAMES,
     SAME_NAME,
     SERIAL,
     Closure,
@@ -20,6 +20,7 @@ from .values import (
     HNode,
     LangError,
     Pair,
+    Place,
     PMap,
     QSym,
     Record,
@@ -29,9 +30,7 @@ from .values import (
     Vector,
 )
 
-type GenName = Callable[
-    [str, int, str | None], GSym
-]  # an image's counter names, renumbered
+type GenName = Callable[[str, Place, str | None], GSym]  # an image's names, as loaded
 
 
 # An image is a stage-0 value copied out into one self-contained block: every
@@ -41,7 +40,7 @@ type GenName = Callable[
 # to a file and mapped back in. What has no content to copy (a compiled
 # function, a C library, a file) is a resource, and is refused.
 
-IMAGE_FORMAT = 1
+IMAGE_FORMAT = 2  # 2: names and serials numbered by place (35)
 _SERIAL_FIELD = {
     "Closure": "uid",
     "Code": "uid",
@@ -69,7 +68,7 @@ def prim_names(I: Interp) -> dict[int, str]:
 
 def image_scan(I: Interp, v: Value) -> dict[str, Any]:
     """Everything an image of v holds: -> dict of objects, generated names
-    (counter-numbered, by number), serial-numbered objects, and the
+    (numbered by place, by number), serial-numbered objects, and the
     references leaving it. Raises NotImageable on a resource."""
     prims = prim_names(I)
     seen, gens, serials = set(), {}, []
@@ -82,7 +81,7 @@ def image_scan(I: Interp, v: Value) -> dict[str, Any]:
             continue
         if isinstance(x, Sym):
             if isinstance(x, GSym):
-                if isinstance(x.key, int):
+                if isinstance(x.key, tuple):
                     gens[x.key] = x
             elif isinstance(x, QSym):
                 names.add(x)
@@ -120,7 +119,8 @@ def image_scan(I: Interp, v: Value) -> dict[str, Any]:
             ),
         ):
             objects += 1
-            todo.extend(getattr(x, s, None) for s in x.__slots__ if s != "erase")
+            skip = ("erase", _SERIAL_FIELD.get(t))  # a serial is a number (35)
+            todo.extend(getattr(x, s, None) for s in x.__slots__ if s not in skip)
         elif isinstance(x, Locus):
             objects += 1
         elif callable(x) and id(x) in prims:
@@ -172,7 +172,7 @@ class _ImageUnpickler(pickle.Unpickler):
         if tag == "p":
             return self.I.orig[S(pid[1])]
         _, base, key, binder = pid
-        if not isinstance(key, int):  # a name by content is the same name anywhere
+        if not isinstance(key, tuple):  # a name by content is the same name anywhere
             g = SAME_NAME.get((base, key))
             if g is None:
                 g = SAME_NAME[base, key] = GSym(base, key, binder)
@@ -190,15 +190,8 @@ class _ImageUnpickler(pickle.Unpickler):
 
 def image_dumps(I: Interp, v: Value, meta: dict[str, Any] | None = None) -> bytes:
     """v as an image: bytes. meta: what the generation cache adds."""
-    scan = image_scan(I, v)
-    gens = sorted(scan["gens"])
-    ns = sorted(getattr(o, _SERIAL_FIELD[type(o).__name__]) for o in scan["serials"])
-    info = {
-        "format": IMAGE_FORMAT,
-        "gens": (gens[0], gens[-1]) if gens else None,
-        "serials": (ns[0], ns[-1]) if ns else None,
-        **(meta or {}),
-    }
+    image_scan(I, v)  # refuses a resource
+    info = {"format": IMAGE_FORMAT, **(meta or {})}
     buf = _io.BytesIO()
     try:
         _ImagePickler(buf, prim_names(I)).dump(v)
@@ -207,50 +200,34 @@ def image_dumps(I: Interp, v: Value, meta: dict[str, Any] | None = None) -> byte
     return pickle.dumps((info, buf.getvalue()), protocol=5)
 
 
+def placed_name(base: str, key: Place, binder: str | None) -> GSym:
+    """The generated name numbered key: the live one if this process has
+    it, as when a def from the generation cache refers to a binder another
+    def made; else made now."""
+    g = PLACED_NAMES.get(key)
+    if g is None:
+        g = PLACED_NAMES[key] = GSym(base, key, binder)
+    return g
+
+
 def image_loads(I: Interp, data: bytes, cache: bool = False) -> Value:
-    """An image's value. Its counter-numbered generated names and serial
-    numbers are made anew, after any the process has made, keeping their
-    order. From the generation cache (cache=True) the numbers are kept, since
-    the key says the counters stand where they stood when it was made, and a
-    name made before the form ran is the live one."""
+    """An image's value. From the generation cache (cache=True) its numbers
+    are kept: they are where its form made them (35), and a name it shares
+    with a def already run is the live one. Loaded with image-load, every
+    number is moved under the place the load took, so nothing in it can be
+    mistaken for something this process made."""
     info, payload = pickle.loads(data)
     if info.get("format") != IMAGE_FORMAT:
         raise LangError("image-load: not an image, or an image of another format")
-    made: dict[int, GSym] = {}
     if cache:
-        gbase = info["gbase"]
+        return _ImageUnpickler(_io.BytesIO(payload), I, placed_name).load()
+    at = next(SERIAL)
 
-        def gen_name(base: str, key: int, binder: str | None) -> GSym:
-            g = made.get(key)
-            if g is None and key <= gbase:
-                g = COUNTER_NAMES.get(key)
-            if g is None:
-                g = made[key] = COUNTER_NAMES[key] = GSym(base, key, binder)
-            return g
-    else:
-        lo = info["gens"][0] if info["gens"] else 0
-        goff = I.gensym_n + 1 - lo
-
-        def gen_name(base: str, key: int, binder: str | None) -> GSym:
-            g = made.get(key)
-            if g is None:
-                g = made[key] = COUNTER_NAMES[key + goff] = GSym(
-                    base, key + goff, binder
-                )
-            return g
+    def gen_name(base: str, key: Place, binder: str | None) -> GSym:
+        return placed_name(base, (*at, *key), binder)
 
     v = _ImageUnpickler(_io.BytesIO(payload), I, gen_name).load()
-    if cache:
-        I.gensym_n = info["gbase"] + info["gspan"]
-        SERIAL.n = info["sbase"] + info["sspan"]
-        return v
-    if info["gens"]:
-        I.gensym_n += info["gens"][1] - info["gens"][0] + 1
-    if info["serials"]:
-        lo, hi = info["serials"]
-        soff = SERIAL.n - lo
-        for o in image_scan(I, v)["serials"]:
-            f = _SERIAL_FIELD[type(o).__name__]
-            setattr(o, f, getattr(o, f) + soff)
-        SERIAL.n += hi - lo + 1
+    for o in image_scan(I, v)["serials"]:
+        f = _SERIAL_FIELD[type(o).__name__]
+        setattr(o, f, (*at, *getattr(o, f)))
     return v

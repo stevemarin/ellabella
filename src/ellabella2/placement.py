@@ -161,6 +161,17 @@ def digest(key: object) -> str:
     return hashlib.blake2b(repr(key).encode(), digest_size=6).hexdigest()
 
 
+def form_namespace(module: tuple[str, int], f: Ast, seen: dict[str, int]) -> int:
+    """A top-level form's namespace (35): a hash of its module and phase,
+    its source text, and how many identical forms came before it there
+    (seen counts them). Not its position, so an edit elsewhere doesn't
+    change it. An integer, so a number is all integers, written by value."""
+    d = digest((module, content_key(f)))
+    k = seen.get(d, 0)
+    seen[d] = k + 1
+    return int(digest((d, k)), 16)
+
+
 class Slot:
     """An AST node marking a conditional branch (see Interp.guarded): bindings
     used only in that branch are placed here when they land. Removed by

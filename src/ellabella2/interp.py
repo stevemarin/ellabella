@@ -1,6 +1,7 @@
 """The evaluator: building brackets, running code, modules and the generation
 cache.
 """
+import contextlib
 import ctypes
 import hashlib
 import os
@@ -18,6 +19,7 @@ from .placement import (
     closed_ast,
     digest,
     first_printed,
+    form_namespace,
     printed_name,
 )
 from .printer import flat, show
@@ -46,7 +48,6 @@ from .values import (
     CHECK_CORE,
     CODE,
     COND,
-    COUNTER_NAMES,
     DEF,
     DO,
     ELSE,
@@ -56,6 +57,7 @@ from .values import (
     LET,
     LETREC,
     OR,
+    PLACED_NAMES,
     QUOTE,
     RUN,
     SAME_NAME,
@@ -74,6 +76,7 @@ from .values import (
     LangError,
     ModCtx,
     Pair,
+    Place,
     PMap,
     Prim,
     QSym,
@@ -119,7 +122,8 @@ class Interp:
         )  # modules being instantiated, to report cycles
         # Scope check: "eager" (default, as BER MetaOCaml) or "off".
         self.scope_mode = "eager"
-        self.gensym_n = 0
+        # Where each expanded top-level form runs, by id, until it runs (35).
+        self.form_place: dict[int, Place] = {}
         self.out = sys.stdout
         self.quiet = 0  # > 0 while load runs a file's forms silently
         self.compile_mode = False  # --compile: run (and closed fns) via Python
@@ -167,8 +171,8 @@ class Interp:
                 f"{s.name} is a splice, so it can't be bound as a variable: rename the variable"
                 + (f"\n    {binder}" if binder else "")
             )
-        self.gensym_n += 1
-        g = COUNTER_NAMES[self.gensym_n] = GSym(base_name(s), self.gensym_n, binder)
+        key = next(SERIAL)
+        g = PLACED_NAMES[key] = GSym(base_name(s), key, binder)
         return g
 
     def content_name(self, s: Sym, key: object, binder: str | None = None) -> GSym:
@@ -977,12 +981,20 @@ class Interp:
         else:
             self.ctx = None
         out = []
+        module = (ctx.path, ctx.base) if ctx is not None else ("<prelude>", 0)
+        seen: dict[str, int] = {}
         try:
             for f in forms:
+                ns = form_namespace(module, f, seen)
                 try:
-                    out.extend(self.expand(f))
+                    with SERIAL.within((ns,)):
+                        made = self.expand(f)
                 except (LangError, StageError) as ex:
                     raise locate(ex, f) from None
+                for j, g in enumerate(made, 1):
+                    if isinstance(g, list):
+                        self.form_place[id(g)] = (ns, 0, j)
+                out.extend(made)
         finally:
             self.ctx, self.splices = saved
             if ctx is not None:
@@ -1105,8 +1117,9 @@ class Interp:
     # content of its definition and of every definition it reaches (§7.10),
     # as compiled definitions are in Unison. Its key hashes those, by strongly
     # connected components of the definitions (so recursion is fine and the
-    # order of definitions isn't), the implementation itself, and where the
-    # counters for generated names and serials stand. Its entry is an image
+    # order of definitions isn't) and the implementation itself; not where any
+    # counter stands, since a form numbers what it makes by place (35). Its
+    # entry is an image
     # of the value. A def that reaches an effect, or a stage-0 set!, is
     # evaluated every time; so is one whose value is a resource.
     def core_canon(
@@ -1122,7 +1135,7 @@ class Interp:
         module-level names a mentions in deps, and in flags why it isn't
         pure."""
         if isinstance(a, GSym):
-            if isinstance(a.key, int):
+            if isinstance(a.key, tuple):  # a binder: by first occurrence
                 return ("g", gm.setdefault(a, len(gm)))
             return ("c", a.base, a.key)
         if isinstance(a, Sym):
@@ -1299,7 +1312,7 @@ class Interp:
             return self.ev(rhs, {})
         key = hashlib.blake2b(
             repr(
-                (msp_version(), self.compile_mode, self.gensym_n, SERIAL.n, h)
+                (msp_version(), self.compile_mode, h)
             ).encode(),
             digest_size=16,
         ).hexdigest()
@@ -1314,7 +1327,6 @@ class Interp:
             st["saved"] += pickle.loads(data)[0]["seconds"]
             trace and print(f"cache: {name.name}: hit", file=sys.stderr)
             return v
-        gb, sb = self.gensym_n, SERIAL.n
         t0 = time.perf_counter()
         v = self.ev(rhs, {})
         t = time.perf_counter() - t0
@@ -1322,13 +1334,7 @@ class Interp:
             data = image_dumps(
                 self,
                 v,
-                {
-                    "gbase": gb,
-                    "gspan": self.gensym_n - gb,
-                    "sbase": sb,
-                    "sspan": SERIAL.n - sb,
-                    "seconds": t,
-                },
+                {"seconds": t},
             )
         except NotImageable:
             st["not imageable"] += 1
@@ -1353,43 +1359,45 @@ class Interp:
                         self.def_core[name] = form
                         self._def_hash.clear()
         for form in forms:
-            if isinstance(form, list) and form and form[0] is DEF:
-                if self.cache is not None:
-                    name = form[1][0] if isinstance(form[1], list) else form[1]
-                    if self.def_core.get(name) is not form:  # defined again
-                        self.def_core[name] = form
-                        self._def_hash.clear()
-                if isinstance(form[1], list):  # (def (f x y) body)
-                    name, params = form[1][0], form[1][1:]
-                    body = form[2] if len(form) == 3 else [DO] + form[2:]
-                    v = None
-                    self.fn_asts[name] = [FN, params, body]
-                    if self.compile_mode:
-                        v = self.compiled_fn([FN, params, body], {}, name.name)
-                    if v is None:
-                        v = Closure(params, body, {}, name.name)
+            place = self.form_place.pop(id(form), None)
+            with SERIAL.within(place) if place else contextlib.nullcontext():
+                if isinstance(form, list) and form and form[0] is DEF:
+                    if self.cache is not None:
+                        name = form[1][0] if isinstance(form[1], list) else form[1]
+                        if self.def_core.get(name) is not form:  # defined again
+                            self.def_core[name] = form
+                            self._def_hash.clear()
+                    if isinstance(form[1], list):  # (def (f x y) body)
+                        name, params = form[1][0], form[1][1:]
+                        body = form[2] if len(form) == 3 else [DO] + form[2:]
+                        v = None
+                        self.fn_asts[name] = [FN, params, body]
+                        if self.compile_mode:
+                            v = self.compiled_fn([FN, params, body], {}, name.name)
+                        if v is None:
+                            v = Closure(params, body, {}, name.name)
+                    else:
+                        name = form[1]
+                        if isinstance(form[2], list) and form[2] and form[2][0] is FN:
+                            self.fn_asts[name] = form[2]
+                        else:
+                            self.fn_asts.pop(name, None)
+                        if (
+                            self.cache is not None
+                            and isinstance(form[2], list)
+                            and form[2]
+                            and form[2][0] is not QUOTE
+                        ):
+                            v = self.cached_def(name, form[2])
+                        else:
+                            v = self.ev(form[2], {})
+                        if isinstance(v, Closure) and not v.name:
+                            v.name = name.name
+                        elif getattr(v, "msp_name", None) == "":
+                            v.msp_name = name.name
+                    self.glob[name] = v
                 else:
-                    name = form[1]
-                    if isinstance(form[2], list) and form[2] and form[2][0] is FN:
-                        self.fn_asts[name] = form[2]
-                    else:
-                        self.fn_asts.pop(name, None)
-                    if (
-                        self.cache is not None
-                        and isinstance(form[2], list)
-                        and form[2]
-                        and form[2][0] is not QUOTE
-                    ):
-                        v = self.cached_def(name, form[2])
-                    else:
-                        v = self.ev(form[2], {})
-                    if isinstance(v, Closure) and not v.name:
-                        v.name = name.name
-                    elif getattr(v, "msp_name", None) == "":
-                        v.msp_name = name.name
-                self.glob[name] = v
-            else:
-                result = self.ev(form, {})
+                    result = self.ev(form, {})
         return result
 
 
