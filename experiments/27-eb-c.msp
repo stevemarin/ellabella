@@ -1,0 +1,129 @@
+; 27 — eb/C: structs, slices, loops and inout.
+;
+; Plan 2's first step: kernels that C programs can call, over C's own data.
+;
+;   (c-export name (type ...) type code)        lib/c.eb
+;
+; makes code, a (fn (x ...) body), the C function name. The parameter and
+; result types are given, as in a C prototype; everything inside is
+; inferred, as offshore (20) did. The types:
+;
+;   i64 bool str     long, bool, a (pointer, length) string
+;   (slice t)        a C array and its length: a vector, in msp
+;   point            a record name: a C struct, laid out from the record's
+;                    descriptor (24), so records and structs are one thing
+;   (inout t)        a parameter passed by pointer: set! writes through
+;
+; Kernel code is ordinary code. vector-ref and vector-length work on slices
+; and make-point and point-x on structs, so the code a generator makes runs
+; both ways: with run, over msp vectors and records, and in C. Only set!
+; and while are kernel-only (Core, 22c). Module-level functions the kernel
+; calls (point-x, or a min written in msp) go into its C as static
+; functions, so a kernel's C needs nothing but itself.
+;
+; Each kernel also reports its memory (roadmap §1.H): no heap, ever; the
+; loops and the state each carries; static functions; structs built (on the
+; stack); and slice accesses, each bounds-checked until 28's proofs.
+
+(import "../lib/streams.eb")
+(import "../lib/c.eb")
+
+(def (agree label k code args)       ; C and run give the same answer
+  (let* ((c (apply (c-load k) args)) (r (apply (run code) args)))
+    (print label "=>" c (if (equal? c r) "agree" (list "run says" r)))))
+
+;; ---------------------------------------- 17's pipelines over C arrays
+(def sq-evens-code
+  `(fn (xs) ~(s-sum (s-map (fn (x) `(* ~x ~x))
+                           (s-filter (fn (x) `(= (mod ~x 2) 0)) (s-of-vector `xs))))))
+(def dot-code
+  `(fn (a b) ~(s-sum (s-zip-with (fn (x y) `(* ~x ~y)) (s-of-vector `a) (s-of-vector `b)))))
+(def inversions-code                 ; pairs i < j with xs[i] > xs[j]
+  `(fn (xs) ~(s-count (s-flat-map
+                        (fn (i) (s-filter (fn (j) `(> (vector-ref xs ~i) (vector-ref xs ~j)))
+                                          (s-range `(+ ~i 1) `(vector-length xs))))
+                        (s-range `0 `(vector-length xs))))))
+
+(c-export sq-evens ((slice i64)) i64 sq-evens-code)
+(c-export dot ((slice i64) (slice i64)) i64 dot-code)
+(c-export inversions ((slice i64)) i64 inversions-code)
+
+(print "=== streams over slices")
+(print (kernel-source dot))
+(def v (list->vector (range 0 10)))
+(def w (list->vector '(3 1 4 1 5 9 2 6)))
+(agree "sq-evens  " sq-evens sq-evens-code (list v))
+(agree "dot       " dot dot-code (list v w))
+(agree "inversions" inversions inversions-code (list w))
+(agree "empty     " dot dot-code (list (vector) w))
+
+;; ---------------------------------------- structs round-trip
+(record point (x num) (y num))
+(record box (lo point) (hi point))
+(def (min2 a b) (if (< a b) a b))
+(def (max2 a b) (if (< a b) b a))
+(def (grow b p)                      ; the box b, grown to hold p
+  (make-box (make-point (min2 (point-x (box-lo b)) (point-x p)) (min2 (point-y (box-lo b)) (point-y p)))
+            (make-point (max2 (point-x (box-hi b)) (point-x p)) (max2 (point-y (box-hi b)) (point-y p)))))
+(def bbox-code                       ; the box around a non-empty slice of points
+  `(fn (ps) ~(s-fold (fn (b p) `(grow ~b ~p))
+                     `(make-box (vector-ref ps 0) (vector-ref ps 0)) (s-of-vector `ps))))
+(c-export bbox ((slice point)) box bbox-code)
+
+(print "")
+(print "=== records in, records out")
+(print (kernel-header bbox))
+(def ps (vector (make-point 3 1) (make-point -2 5) (make-point 4 -7)))
+(agree "bbox" bbox bbox-code (list ps))
+(agree "one " bbox bbox-code (list (vector (make-point 1 2))))
+
+;; ---------------------------------------- loops and inout
+;; Written by hand, as stage-1 code: a while loop over mutable locals, and
+;; an inout struct the caller keeps. run refuses it: stage 0 is immutable.
+(record stats (n num) (sum num) (hi num))
+(def add-all-code
+  `(fn (st xs)
+     (let i 0
+       (do (while (< i (vector-length xs))
+             (let x (vector-ref xs i)
+               (do (set! st (make-stats (+ (stats-n st) 1) (+ (stats-sum st) x) (max2 (stats-hi st) x)))
+                   (set! i (+ i 1)))))
+           (stats-n st)))))
+(c-export accumulate ((inout stats) (slice i64)) i64 add-all-code)
+
+(print "")
+(print "=== while and inout")
+(print (kernel-source accumulate))
+(def add-all (c-load accumulate))
+(def r1 (add-all (make-stats 0 0 0) w))
+(print "after w:      " r1)
+(print "after w again:" (add-all (cadr r1) w))
+(print (cdr (try (fn () (run add-all-code)))))
+
+;; ---------------------------------------- memory reports
+(print "")
+(print "=== memory, per exported function")
+(map (fn (k) (do (print (kernel-name k))
+                 (map (fn (kv) (print "   " (car kv) (cdr kv))) (kernel-report k))))
+     (list sq-evens dot inversions bbox accumulate))
+
+;; ---------------------------------------- against C written by hand
+(def hand "
+long dot_hand(msp_slice_long a, msp_slice_long b) {
+  long s = 0, n = a.n < b.n ? a.n : b.n;
+  for (long i = 0; i < n; i++) s += a.p[i] * b.p[i];
+  return s;
+}
+")
+(def setup "static long A[1000], B[1000];
+__attribute__((constructor)) static void init(void) {
+  for (int i = 0; i < 1000; i++) { A[i] = i % 7; B[i] = i % 5; }
+}
+static volatile long n = 1000;")
+(def (time-c label call)
+  (let r (c-time (string-append (kernel-source dot) hand) setup call)
+    (print label "=>" (car r) "  time:" (cdr r))))
+(print "")
+(print "=== dot product of 1000, generated vs hand-written")
+(time-c "generated C " "dot((msp_slice_long){A, n}, (msp_slice_long){B, n})")
+(time-c "hand C      " "dot_hand((msp_slice_long){A, n}, (msp_slice_long){B, n})")

@@ -419,7 +419,28 @@ def place(vbs, ast, must, cand=None):
         ast = fill_slot(ast, key, rs, found)
         if not found[0]:  # the branch is not in this code: land here instead
             ast = wrap_lets(rs, ast)
+    multi = {v for v, d in dest.items() if d is not None and len(d) > 1}
+    if multi:  # one slot may be inside another: bind once, in the outer one
+        ast = drop_rebinds(ast, multi, frozenset())
     return wrap_lets(top, ast), here, rest
+
+
+def drop_rebinds(ast, vs, bound):
+    """ast without the lets of a variable in vs inside a let of the same
+    variable: the same genlet request (content names, 22a), so the same value."""
+    if isinstance(ast, Slot):
+        inner = drop_rebinds(ast.ast, vs, bound)
+        return ast if inner is ast.ast else Slot(ast.key, inner)
+    if not isinstance(ast, list) or not ast:
+        return ast
+    if ast[0] is LET and ast[1] in vs:
+        if ast[1] in bound:
+            return drop_rebinds(ast[3], vs, bound)
+        body = drop_rebinds(ast[3], vs, bound | {ast[1]})
+        rhs = drop_rebinds(ast[2], vs, bound)
+        return ast if body is ast[3] and rhs is ast[2] else at(ast, [LET, ast[1], rhs, body])
+    new = [drop_rebinds(x, vs, bound) for x in ast]
+    return ast if all(a is b for a, b in zip(new, ast)) else at(ast, new)
 
 
 def strip_slots(a):
@@ -841,14 +862,16 @@ def parse(toks, file="?"):
 DEF_SPLICE, DOT = S("def~"), S(".")
 IMPORT, IMPORT_SPLICE, EXPORT = S("import"), S("import~"), S("export")
 READ_FILE, LOAD, QUIET = S("read-file"), S("load"), S("%quiet")
-# Effects (26): the root capability. Only the program's stage-0 code (main's
+# Effects (26): the root capability. (offshore, kernel, code-report and
+# code-authority read code, which only the implementation may do, but they
+# are pure: libraries that generate C use them, 27.) Only the program's stage-0 code (main's
 # scope) can name them; a library gets one only as an argument, and stage -1
 # gets none, except read-file restricted to the package. bench is a
 # Python-prelude function built from them.
 EFFECTS = frozenset(S(x) for x in (
-    "print", "read-file", "load", "check", "offshore", "c-load", "c-time", "c-run",
+    "print", "read-file", "load", "check", "c-load", "c-time", "c-run",
     "time-per-call", "%quiet", "compiling?", "steps", "allocs", "live-peak", "regions",
-    "trace-regions", "dump-trace", "module-instances", "bench", "code-report", "code-authority"))
+    "trace-regions", "dump-trace", "module-instances", "bench"))
 
 
 class GlobalRef:
@@ -1017,6 +1040,7 @@ class Interp:
         self.fn_cache = {}  # id(fn form) -> (form, python fn or None, free names)
         self.prelude_splices = {}
         self.defined = set()  # every module-level name expansion has seen (26)
+        self.fn_asts = {}  # module-level function name -> its (fn ...) Core, for kernels (27)
         self.program = None
         Closure.interp = self
         install_prims(self)
@@ -1731,12 +1755,17 @@ class Interp:
                     name, params = form[1][0], form[1][1:]
                     body = form[2] if len(form) == 3 else [DO] + form[2:]
                     v = None
+                    self.fn_asts[name] = [FN, params, body]
                     if self.compile_mode:
                         v = self.compiled_fn([FN, params, body], {}, name.name)
                     if v is None:
                         v = Closure(params, body, {}, name.name)
                 else:
                     name = form[1]
+                    if isinstance(form[2], list) and form[2] and form[2][0] is FN:
+                        self.fn_asts[name] = form[2]
+                    else:
+                        self.fn_asts.pop(name, None)
                     v = self.ev(form[2], {})
                     if isinstance(v, Closure) and not v.name:
                         v.name = name.name
@@ -2233,8 +2262,12 @@ def tunify(a, b, where):
     if isinstance(a, TVar):
         a.ref = b
         return
+    if isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b) and a[0] == b[0]:
+        for x, y in zip(a[1:], b[1:]):  # (slice t), (struct name): 27
+            tunify(x, y, where)
+        return
     if a != b:
-        raise OffshoreError(f"{where}: {a} where {b} is needed")
+        raise OffshoreError(f"{where}: {ctshow(a)} where {ctshow(b)} is needed")
 
 
 def tres(t):
@@ -2242,7 +2275,18 @@ def tres(t):
     t = tfind(t)
     if isinstance(t, TVar):
         return "long"
+    if isinstance(t, tuple) and t[0] == "slice":
+        return ("slice", tres(t[1]))
     return t
+
+
+def ctshow(t):
+    t = tfind(t)
+    if isinstance(t, TVar):
+        return "?"
+    if isinstance(t, tuple):
+        return f"(slice {ctshow(t[1])})" if t[0] == "slice" else t[1].name
+    return {"long": "i64"}.get(t, t)
 
 
 _C_TYPES = {"long": "long", "bool": "bool", "char": "char", "str": "msp_str"}
@@ -2254,7 +2298,10 @@ _C_PRIMS = {  # name -> (argument types, or "n" for any number of longs; result)
     ">=": (("long", "long"), "bool"), "eq?": (None, "bool"),
     "not": (("bool",), "bool"),
     "string-ref": (("str", "long"), "long"), "string-length": (("str",), "long"),
+    # a vector parameter is a C slice (27): the same code runs at stage 0
+    "vector-ref": ("slice", None), "vector-length": ("slice", "long"),
 }
+C_GET, C_MAKE = hidden("%get"), hidden("%make")  # record-get and make-record, tag known
 _C_INFIX = {"+": "+", "-": "-", "*": "*", "=": "==", "<": "<", ">": ">",
             "<=": "<=", ">=": ">=", "eq?": "=="}
 _C_KEYWORDS = {
@@ -2278,6 +2325,11 @@ static inline long msp_div(long a, long b) {
 static inline long msp_mod(long a, long b) {
   long r = a % b;
   return (r != 0 && (r < 0) != (b < 0)) ? r + b : r;
+}
+/* a slice index, checked: out of range traps (no proofs yet: 28) */
+static inline long msp_idx(long i, long n) {
+  if ((unsigned long)i >= (unsigned long)n) __builtin_trap();
+  return i;
 }
 #endif
 """
@@ -2337,6 +2389,11 @@ class CGen:
         self.n = 0
         self.owner = {}  # variable -> the letrec function it is local to (None: the top)
         self.cur = None  # the letrec function being inferred
+        self.structs = {}  # tag -> [(field, type)]: from the kernel's signature (27)
+        self.inout = set()  # parameters passed by pointer: set! writes through
+        self.decls = {}  # C declarations the source needs: key -> text, in order
+        self.rep = {"loops": [], "while loops": 0, "static functions": [], "structs built": 0,
+                    "bounds checks": 0, "string constants": 0}
 
     # ---- preparation: a fresh tree, cond as nested if, literals unwrapped
     def prep(self, e):
@@ -2369,6 +2426,10 @@ class CGen:
         if e[0] is QUOTE:
             raise OffshoreError(f"quoted data can't be offshored: {clip(flat(e), 60)}")
         h = e[0]
+        if self.orig_prim(h, "record-get") and len(e) == 4 and isinstance(e[2], list) and e[2][0] is QUOTE:
+            return [C_GET, self.prep(e[1]), e[2][1], e[3]]
+        if self.orig_prim(h, "make-record") and len(e) >= 2 and isinstance(e[1], list) and e[1][0] is QUOTE:
+            return [C_MAKE, e[1][1], *[self.prep(x) for x in e[2:]]]
         if isinstance(h, list) and h and h[0] is LETREC:
             # ((letrec bs f) a ...) -> (letrec bs (f a ...)): genletrec's shape.
             # Hygiene: the arguments can't mention the group's names.
@@ -2376,6 +2437,31 @@ class CGen:
             if isinstance(h[2], Sym) and h[2] in {n for n, _ in h[1]}:
                 return [LETREC, h[1], [h[2], *[self.prep(x) for x in e[1:]]]]
         return [self.prep(x) for x in e]
+
+    def orig_prim(self, h, name):
+        return h is S(name) and self.I.glob.get(h) is self.I.orig.get(h)
+
+    def fields(self, tag):
+        if tag not in self.structs:
+            raise OffshoreError(f"struct {tag.name} isn't in the kernel's signature, so its layout is unknown")
+        return self.structs[tag]
+
+    def sig_type(self, t, top=False):
+        """A type of the signature, as data: i64 bool str (slice t)
+        (struct name ((field t) ...)) and, for a parameter, (inout t)."""
+        if t in (S("i64"), S("bool"), S("str")):
+            return {"i64": "long"}.get(t.name, t.name)
+        if isinstance(t, Pair) and t.car is S("slice"):
+            return ("slice", self.sig_type(t.cdr.car))
+        if isinstance(t, Pair) and t.car is S("inout") and top:
+            return ("inout", self.sig_type(t.cdr.car))
+        if isinstance(t, Pair) and t.car is S("struct"):
+            tag = t.cdr.car
+            if tag not in self.structs:
+                self.structs[tag] = None  # a struct may hold itself only through a slice
+                self.structs[tag] = [(f.car, self.sig_type(f.cdr.car)) for f in to_list(t.cdr.cdr.car)]
+            return ("struct", tag)
+        raise OffshoreError(f"not a kernel type: {show(t)}")
 
     def is_prim(self, h, env):
         return (
@@ -2460,6 +2546,17 @@ class CGen:
             return self.infer(e[2], env)
         if h is FN:
             raise OffshoreError("a function value (closure) can't be offshored, only letrec functions called directly")
+        if h is C_GET:
+            fs = self.fields(e[2])
+            tunify(self.infer(e[1], env), ("struct", e[2]), f"the record of {e[2].name}-{fs[e[3]][0].name}")
+            return fs[e[3]][1]
+        if h is C_MAKE:
+            fs = self.fields(e[1])
+            if len(fs) != len(e) - 2:
+                raise OffshoreError(f"make-{e[1].name} takes {len(fs)} fields")
+            for (f, t), a in zip(fs, e[2:]):
+                tunify(self.infer(a, env), t, f"field {f.name} of {e[1].name}")
+            return ("struct", e[1])
         if isinstance(h, Sym) and h in self.funs and h not in env:
             pts, rt = self.funs[h]
             if len(pts) != len(e) - 1:
@@ -2470,6 +2567,15 @@ class CGen:
         if self.is_prim(h, env):
             args, res = _C_PRIMS[h.name]
             ts = [self.infer(a, env) for a in e[1:]]
+            if args == "slice":  # vector-ref, vector-length
+                if len(ts) != (2 if res is None else 1):
+                    raise OffshoreError(f"{h.name}: wrong number of arguments")
+                elt = TVar()
+                tunify(ts[0], ("slice", elt), f"the vector of {h.name}")
+                if res is None:
+                    tunify(ts[1], "long", "an index")
+                    return elt
+                return res
             if args == "n":
                 if not ts or (h.name == "-" and len(ts) > 2):
                     raise OffshoreError(f"({h.name}) with {len(ts)} arguments")
@@ -2488,7 +2594,23 @@ class CGen:
         raise OffshoreError(f"can't offshore a call to {clip(flat(h), 40)}: only C primitives and letrec functions")
 
     def ctype(self, t):
-        return _C_TYPES[tres(t)]
+        t = tres(t)
+        if isinstance(t, tuple) and t[0] == "struct":
+            tag = t[1]
+            if tag not in self.decls:
+                self.decls[tag] = None  # fields first: their declarations go before
+                fs = "".join(f" {self.ctype(ft)} {c_name(f)};" for f, ft in self.fields(tag))
+                g = f"MSP_STRUCT_{c_name(tag)}"
+                self.decls[tag] = f"#ifndef {g}\n#define {g}\nstruct {c_name(tag)} {{{fs} }};\n#endif"
+            return f"struct {c_name(tag)}"
+        if isinstance(t, tuple):  # a slice: a pointer and a length, read-only
+            elt = self.ctype(t[1])
+            name = "msp_slice_" + re.sub(r"\W", "", elt.replace("struct ", "").replace("msp_", ""))
+            if name not in self.decls:
+                self.decls[name] = (f"#ifndef {name.upper()}\n#define {name.upper()}\n"
+                                    f"typedef struct {{ const {elt} *p; long n; }} {name};\n#endif")
+            return name
+        return _C_TYPES[t]
 
     def tmp(self, base="t"):
         self.n += 1
@@ -2548,12 +2670,13 @@ class CGen:
             b = e.s.encode()
             if not all(32 <= c < 127 for c in b):
                 raise OffshoreError(f"only printable ASCII strings can be offshored: {e.s!r}")
+            self.rep["string constants"] += 1
             esc = e.s.replace("\\", "\\\\").replace('"', '\\"')
             return f'((msp_str){{"{esc}", {len(b)}}})'
         if isinstance(e, Sym):
             if e in self.funs:
                 raise OffshoreError(f"{e.name} is used as a value")
-            return c_name(e)
+            return f"(*{c_name(e)})" if e in self.inout else c_name(e)
         raise OffshoreError(f"can't offshore {clip(flat(e), 60)}")
 
     def deliver(self, c, dest):
@@ -2589,8 +2712,18 @@ class CGen:
             return out + s, c
         if h is SET:
             s, c = self.expr(e[2])
-            return s + [f"{c_name(e[1])} = {c};"], c_name(e[1])
+            x = self.atom(e[1])
+            return s + [f"{x} = {c};"], x
+        if h is C_GET:
+            s, c = self.expr(e[1])
+            return s, f"{c}.{c_name(self.fields(e[2])[e[3]][0])}"
+        if h is C_MAKE:
+            parts = [self.expr(a) for a in e[2:]]
+            self.rep["structs built"] += 1
+            return ([x for p in parts for x in p[0]],
+                    f"(({self.ctype(('struct', e[1]))}){{{', '.join(c for _, c in parts)}}})")
         if h is WHILE:
+            self.rep["while loops"] += 1
             s, c = self.expr(e[1])
             body = []
             for x in e[2:]:
@@ -2620,6 +2753,11 @@ class CGen:
         if name == "string-ref":
             return stmts, f"((unsigned char){args[0]}.p[{args[1]}])"
         if name == "string-length":
+            return stmts, f"{args[0]}.n"
+        if name == "vector-ref":
+            self.rep["bounds checks"] += 1
+            return stmts, f"{args[0]}.p[msp_idx({args[1]}, {args[0]}.n)]"
+        if name == "vector-length":
             return stmts, f"{args[0]}.n"
         if name == "eq?" and tres(self.ty[("eq?", id(e))]) == "str":
             raise OffshoreError("eq? on strings can't be offshored")
@@ -2698,6 +2836,7 @@ class CGen:
         for name, rhs in e[1]:
             self.loops[name] = (c_name(name), rhs[1])
             decls += [f"{self.ctype(self.ty[p])} {c_name(p)};" for p in rhs[1]]
+            self.rep["loops"].append((c_name(name), [ctshow(tres(self.ty[p])) for p in rhs[1]]))
         body = decls + self.stmt(e[2], dest)
         for name, rhs in e[1]:
             body += [f"{c_name(name)}: {{", *c_indent(self.stmt(rhs[2], dest)), "}"]
@@ -2731,6 +2870,8 @@ class CGen:
         for _, rhs in bs:
             free |= self.free_vars(rhs[2], set(rhs[1]) | names)
         for v in free:
+            if v in self.inout:
+                raise OffshoreError(f"{v.name} is an inout parameter, used inside another function")
             if v in self.loops:
                 raise OffshoreError(f"{v.name} is a loop, and is called from a function that isn't")
             free = free | set(self.lifted.get(v, ()))  # calls pass their extras on
@@ -2746,26 +2887,44 @@ class CGen:
                 sig = (f"static {self.ctype(self.funs[n][1])} {c_name(n)}("
                        + (", ".join(f"{self.ctype(self.ty[p])} {c_name(p)}" for p in ps) or "void") + ")")
                 self.protos.append(sig + ";")
+                self.rep["static functions"].append(c_name(n))
                 self.defs.append("\n".join([sig + " {", *c_indent(self.stmt(rhs[2], ("ret",))), "}"]))
         finally:
             self.loops = saved
 
-    def function(self, ast):
+    def function(self, ast, sig=None, result=None):
+        """-> (C source, parameter types, result type). sig, if given, is the
+        list of parameter types as data, and result the result's (27);
+        otherwise they are inferred."""
+        types = [self.sig_type(t, top=True) for t in to_list(sig)] if sig is not None else None
+        rtype = self.sig_type(result) if result is not None else None
         e = self.prep(ast)
         if not (isinstance(e, list) and e and e[0] is FN):
             raise OffshoreError("offshore expects code for a function, (fn (x ...) body)")
-        env = {p: TVar() for p in e[1]}
+        if types is not None and len(types) != len(e[1]):
+            raise OffshoreError(f"the signature has {len(types)} types for {len(e[1])} parameters")
+        env = {}
+        for k, p in enumerate(e[1]):
+            t = types[k] if types else TVar()
+            if isinstance(t, tuple) and t[0] == "inout":
+                self.inout.add(p)
+                t = t[1]
+            env[p] = t
+            self.owner[p] = None  # the kernel's own: set! may assign them
         self.ty.update(env)
         rt = self.infer(e[2], env)
-        sig = (f"{self.ctype(rt)} {self.name}("
-               + (", ".join(f"{self.ctype(env[p])} {c_name(p)}" for p in e[1]) or "void") + ")")
+        if rtype is not None:
+            tunify(rt, rtype, f"the result of {self.name}")
+        params = [f"{self.ctype(env[p])} {'*' if p in self.inout else ''}{c_name(p)}" for p in e[1]]
+        self.proto = f"{self.ctype(rt)} {self.name}({', '.join(params) or 'void'})"
         body = self.stmt(e[2], ("ret",))
-        parts = []
+        parts = [d for d in self.decls.values() if d]
         if self.protos:
             parts.append("\n".join(self.protos))
         parts += self.defs
-        parts.append("\n".join([sig + " {", *c_indent(body), "}"]))
-        return "\n\n".join(parts) + "\n", [tres(env[p]) for p in e[1]], tres(rt)
+        parts.append("\n".join([self.proto + " {", *c_indent(body), "}"]))
+        ptypes = [("inout", tres(env[p])) if p in self.inout else tres(env[p]) for p in e[1]]
+        return "\n\n".join(parts) + "\n", ptypes, tres(rt)
 
 
 # ----------------------------------------------------------------- primitives
@@ -2814,6 +2973,27 @@ def install_prims(I):
         or (type(a) == type(b) and not isinstance(a, (Pair, Closure, Code, Record, Vector, PMap)) and a == b)
     )
     g[S("cons")] = Pair
+
+    def equal(a, b):
+        """Structural equality (decision 10): atoms as eq?, pairs, records,
+        vectors and maps by content. Never on functions or code."""
+        if isinstance(a, Pair) and isinstance(b, Pair):
+            while isinstance(a, Pair) and isinstance(b, Pair):
+                if not equal(a.car, b.car):
+                    return False
+                a, b = a.cdr, b.cdr
+            return equal(a, b)
+        if isinstance(a, Record) and isinstance(b, Record):
+            return a.tag is b.tag and len(a.vals) == len(b.vals) and all(map(equal, a.vals, b.vals))
+        if isinstance(a, Vector) and isinstance(b, Vector):
+            return len(a.items) == len(b.items) and all(map(equal, a.items, b.items))
+        if isinstance(a, PMap) and isinstance(b, PMap):
+            return a.d.keys() == b.d.keys() and all(equal(a.d[k], b.d[k]) for k in a.d)
+        if isinstance(a, (Closure, Code)) or callable(a):
+            raise LangError("equal?: functions and code have no equality")
+        return g[S("eq?")](a, b)
+
+    g[S("equal?")] = equal
     g[S("apply")] = lambda f, args: I.apply(f, to_list(args))
 
     def car(x):
@@ -3460,6 +3640,65 @@ def install_prims(I):
         I.c_sigs[gen.name] = (args, res)
         return src
 
+    def with_globals(ast, kname):
+        """ast, a (fn ...), with the module-level functions it reaches
+        bound around its body: a kernel's C carries its own copies, as static
+        functions named after the kernel (27)."""
+        found = {}
+
+        def walk(a):
+            if isinstance(a, Sym) and a in I.fn_asts and I.glob.get(a) is not I.orig.get(a):
+                if a not in found:
+                    found[a] = None
+                    found[a] = I.fn_asts[a]
+                    walk(found[a])
+            elif isinstance(a, list) and a and a[0] is not QUOTE:
+                for x in a:
+                    walk(x)
+
+        walk(ast)
+        if not found:
+            return ast
+        names = {g: hidden(f"{c_name(kname)}__{c_name(g)}") for g in found}
+
+        def sub(a):
+            if isinstance(a, Sym):
+                return names.get(a, a)
+            if isinstance(a, list) and a and a[0] is not QUOTE:
+                return [sub(x) for x in a]
+            return a
+
+        return [FN, ast[1], [LETREC, [[names[g], sub(f)] for g, f in found.items()], sub(ast[2])]]
+
+    @p("kernel")
+    def _kernel(name, sig, result, c):
+        """(kernel 'name '(type ...) 'type code) -> a c-kernel record: (fn (x
+        ...) body) as an exported C function with these parameter and result
+        types (i64 bool str (slice t) (struct name fields), and (inout t) for
+        a parameter), its C source and header, and a memory report (27).
+        Everything inside is inferred."""
+        if not isinstance(c, Code):
+            raise LangError("kernel expects code, got " + show(c))
+        I.check_scope(c, "kernel")
+        if c.fv:
+            raise OffshoreError("kernel needs closed code; free: " + ", ".join(v.name for v in c.fv))
+        ast = closed_ast(c)
+        check_core(ast, kernel=True)
+        gen = CGen(I, name)
+        src, _, _ = gen.function(canonical(with_globals(ast, name))[0], sig, result)
+        header = "\n\n".join([*(d for d in gen.decls.values() if d), gen.proto + ";"]) + "\n"
+        r = gen.rep
+        report = from_list([
+            Pair(S("heap"), 0),
+            Pair(S("loops"), from_list([from_list([S(lbl), *map(S, ts)]) for lbl, ts in r["loops"]])),
+            Pair(S("while-loops"), r["while loops"]),
+            Pair(S("static-functions"), from_list([S(f) for f in r["static functions"]])),
+            Pair(S("structs-built"), r["structs built"]),
+            Pair(S("bounds-checks"), r["bounds checks"]),
+            Pair(S("string-constants"), r["string constants"]),
+        ])
+        return Record(S("c-kernel"), (S(gen.name), src, header, sig, result, report))
+
     class MspStr(ctypes.Structure):
         _fields_ = [("p", ctypes.c_char_p), ("n", ctypes.c_long)]
 
@@ -3487,11 +3726,108 @@ def install_prims(I):
                 raise LangError("C compiler failed:\n" + r.stderr.strip())
         return out
 
+    class KStr(ctypes.Structure):  # msp_str, read back by its length
+        _fields_ = [("p", ctypes.c_void_p), ("n", ctypes.c_long)]
+
+    ktypes = {}
+
+    def kctype(t):
+        """The ctypes type for a kernel type given as data (27)."""
+        if t is S("i64"):
+            return ctypes.c_long
+        if t is S("bool"):
+            return ctypes.c_bool
+        if t is S("str"):
+            return KStr
+        key = flat(t)
+        if key not in ktypes:
+            if t.car is S("slice"):
+                ktypes[key] = type("Slice", (ctypes.Structure,),
+                                   {"_fields_": [("p", ctypes.POINTER(kctype(t.cdr.car))), ("n", ctypes.c_long)]})
+            elif t.car is S("struct"):
+                fs = [(c_name(f.car), kctype(f.cdr.car)) for f in to_list(t.cdr.cdr.car)]
+                ktypes[key] = type(c_name(t.cdr.car), (ctypes.Structure,), {"_fields_": fs})
+            else:
+                raise LangError(f"c-load: not a kernel type: {show(t)}")
+        return ktypes[key]
+
+    def to_c(x, t, keep):
+        if t is S("str"):
+            b = ctypes.create_string_buffer(x.encode() if isinstance(x, str) else bytes(x))
+            keep.append(b)
+            return KStr(ctypes.cast(b, ctypes.c_void_p), len(b) - 1)
+        if isinstance(t, Pair) and t.car is S("slice"):
+            et = t.cdr.car
+            items = vec(x, "a slice argument")
+            arr = (kctype(et) * len(items))(*[to_c(v, et, keep) for v in items])
+            keep.append(arr)
+            return kctype(t)(ctypes.cast(arr, ctypes.POINTER(kctype(et))), len(items))
+        if isinstance(t, Pair) and t.car is S("struct"):
+            if not (isinstance(x, Record) and x.tag is t.cdr.car):
+                raise LangError(f"expected a {t.cdr.car.name} record, got {show(x)}")
+            fs = to_list(t.cdr.cdr.car)
+            return kctype(t)(*[to_c(v, f.cdr.car, keep) for v, f in zip(x.vals, fs)])
+        return x
+
+    def from_c(v, t):
+        if t is S("str"):
+            return ctypes.string_at(v.p, v.n).decode()
+        if isinstance(t, Pair) and t.car is S("slice"):
+            return Vector(from_c(v.p[i], t.cdr.car) for i in range(v.n))
+        if isinstance(t, Pair) and t.car is S("struct"):
+            fs = to_list(t.cdr.cdr.car)
+            return Record(t.cdr.car, tuple(from_c(getattr(v, c_name(f.car)), f.cdr.car) for f in fs))
+        return bool(v) if t is S("bool") else v
+
+    def structs_in(t, out):
+        if isinstance(t, Pair) and t.car is S("struct"):
+            out[t.cdr.car] = t
+            for f in to_list(t.cdr.cdr.car):
+                structs_in(f.cdr.car, out)
+        elif isinstance(t, Pair):
+            structs_in(t.cdr.car, out)
+        return out
+
+    def load_kernel(k):
+        """(c-load kernel) -> a function calling it in C. A struct goes in
+        as a record and comes back as one; an inout argument's new value is
+        returned after the result: (result new ...)."""
+        name, src, _, sig, res, _ = k.vals
+        sig = to_list(sig)
+        structs = {}
+        for t in sig:
+            structs_in(t, structs)
+        path = c_build(src, True)
+        if path not in I.c_libs:
+            I.c_libs[path] = ctypes.CDLL(path)
+        f = getattr(I.c_libs[path], name.name)
+        inout = [isinstance(t, Pair) and t.car is S("inout") for t in sig]
+        base = [t.cdr.car if io else t for t, io in zip(sig, inout)]
+        f.argtypes = [ctypes.POINTER(kctype(t)) if io else kctype(t) for t, io in zip(base, inout)]
+        f.restype = kctype(res)
+
+        def call(*xs):
+            if len(xs) != len(sig):
+                raise LangError(f"arity: {name.name} wants {len(sig)} got {len(xs)}")
+            keep, cs, cells = [], [], []
+            for x, t, io in zip(xs, base, inout):
+                c = to_c(x, t, keep)
+                if io:
+                    cells.append((c, t))
+                    c = ctypes.pointer(c)
+                cs.append(c)
+            r = from_c(f(*cs), res)
+            return from_list([r, *(from_c(c, t) for c, t in cells)]) if cells else r
+
+        return call
+
     @p("c-load")
-    def _c_load(src, name, *sig):
+    def _c_load(src, name=None, *sig):
         """(c-load src 'name) -> a function calling the C function name in
         src, compiled with cc -O2. Its types come from offshore, or are given:
-        (c-load src 'name '(long str) 'bool)."""
+        (c-load src 'name '(long str) 'bool). (c-load kernel) loads a kernel."""
+        if isinstance(src, Record) and src.tag is S("c-kernel"):
+            return load_kernel(src)
         cname = c_name(name)
         if sig:
             args, res = [t.name for t in to_list(sig[0])], sig[1].name

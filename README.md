@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~4400-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~4700-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -73,7 +73,8 @@ deterministic. `(code-authority c)` lists what a code value can reach.
 immutable vectors (`vector`, `vector-ref`, `vector-set`) and persistent maps
 (`map-set`, `map-get`, `map-keys`, whose keys come in the same order on every
 run). Strings are UTF-8 bytes: `string-ref` returns a byte, an integer, and
-`#\a` reads as 97. Integers are `i64` and overflow is an error.
+`#\a` reads as 97. Integers are `i64` and overflow is an error. `eq?` compares
+atoms and `equal?` contents (27).
 
 Until 22b, one more extension sat on top: `shift`/`reset`, delimited control,
 on threads, made multi-shot by replay. It let 05, 08 and 16 be written in direct
@@ -144,6 +145,16 @@ whose functions tail-call each other (and make no closures) becomes one loop,
 since Python has no tail calls. `bench` then reports wall-clock time per call
 instead of steps.
 
+**Kernels** (27). `(c-export name (type ...) type code)`, from
+[`lib/c.eb`](lib/c.eb), makes code a C function with that prototype. A vector
+is a C slice (a pointer and a length), a record a C struct laid out from its
+descriptor, and `(inout t)` a parameter passed by pointer that `set!` writes
+through. Kernel code is ordinary code (`vector-ref`, `point-x`), so the same
+generated pipeline runs under `run` and in C, and `(c-load k)` passes records
+and vectors in and out. The module-level functions a kernel calls go into its C
+as static functions. Each kernel reports its memory: no heap, its loops and
+the state they carry, structs built and bounds checks.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -210,6 +221,7 @@ overflow (24).
 | 24  | records, variants, `match`, `derive-*`     | yes            | all in `prelude.eb`; `match` over a variant checked for missing cases at load; bytes as integers, `#\a`, `i64` overflow traps                    |
 | 25  | modules with phases                        | yes            | 17's streams are `lib/streams.eb`, imported at stage 0 and stage −1 in one program: two instances; a name used at the wrong stage is unbound     |
 | 26  | lexical authority                          | yes            | 07's bug is an error naming the helper's bracket; a library that prints can't be imported; stage −1 reads only its package; all experiments pass |
+| 27  | eb/C kernels: structs, slices, `inout`     | yes            | 17's pipelines over C slices agree with `run`; records round-trip as structs; a memory report per export; bounds checks cost ~10% in `dot`       |
 
 ### What plain MSP can do
 

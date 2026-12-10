@@ -519,8 +519,11 @@ the same value.
 
 **Ideas:** E, F, C over C types, D's deterministic build, provenance as `#line`.
 
-**What exists:** `offshore` (570 lines) handles ints, bools, chars, strings,
-`let`, `if` and `letrec`, plus tail calls as `goto`.
+**What exists:** `offshore` handles ints, bools, chars, strings, `let`, `if`
+and `letrec`, plus tail calls as `goto` (20). Since 27, kernels (`lib/c.eb`)
+add structs from descriptors, read-only slices, `while`, `set!` and `inout`,
+the module-level functions a kernel reaches as static functions, and a memory
+report per export.
 
 **What to add:**
 
@@ -738,7 +741,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 24  | records, variants, `match`, `derive-*` (done) | 10 derives from `(record person ...)` with no separate schema; `point` derives eq/show/validate; bytes, `#\a`, `i64` traps             |
 | 25  | modules with phases (done)                    | `lib/streams.eb`, imported at stage 0 and with `import~` at stage −1 in one program: two instances; wrong-stage uses are unbound       |
 | 26  | lexical authority (D) (done)                  | 07's bug is an error naming the helper's bracket; effects only in programs' stage-0 code; every experiment and library passes          |
-| 27  | eb/C: structs, slices, loops, `inout`         | 17's pipelines over C arrays; a C struct round-trips through generated code; a memory report (H) for each exported function            |
+| 27  | eb/C: structs, slices, loops, `inout` (done)  | 17's pipelines over slices agree with `run`; `box` of two `point`s round-trips; reports per export; bounds checks cost 8–12% in `dot`  |
 | 28  | proofs as values (F)                          | zero checks inside fused loops; one check per access in a hand-written loop; time both                                                 |
 | 29  | `import-c`, `#line`, `emit`                   | derive a printer for a struct from a real system header; `gdb` steps through the `.eb` source                                          |
 | 31  | builders (G), optional                        | every experiment's generators checked automatically against their `eval`-builder erasure; 18's bracketed predicate gets the index join |
@@ -748,7 +751,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–26 are done too. What they left for later:
+(§8). Steps 22–27 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an
@@ -757,16 +760,23 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   the map in `msp.py`, where a HAMT would share it); wrapping operators
   (`+%`, `*%`); floats printing as the shortest string that reads back. Compiled
   Python code doesn't trap on overflow, since PyGen is frozen.
-- **Records stop at stage 0.** `offshore` doesn't accept them yet; structs from
-  descriptors are step 27. `derive-show` prints strings with Python's quotes.
+- **Kernels, as 27 left them.** `(c-export name (type ...) type code)` in
+  `lib/c.eb` is the export syntax; the types are `i64 bool str (slice t)`,
+  record names (C structs from their descriptors) and `(inout t)`. Still to
+  do: overflow traps in C (decision 7); slices are read-only, so a kernel
+  can't write an array; a struct a kernel builds must appear in its signature;
+  a module-level function a kernel calls is monomorphic in it; variants,
+  `match` and `#line` (29); `emit` to `.c`/`.h` files. A kernel's C carries
+  static copies of the functions it reaches, so nothing is shared between
+  kernels yet. `derive-show` prints strings with Python's quotes.
 - **Module scope.** Since 25 and 26, every module's names are its own,
   the program's included: uninterned symbols per module and phase. A program
   that defines `concat` doesn't change the prelude's. An `import~` brings no
   splices, and a module has one splice table, not one per phase.
 - **Instances live in one process.** A stage −1 instance is gone, in principle,
   when the file runs, but in `msp.py` its values stay in `Interp.glob`, and code
-  it generates may still refer to them. The C back end (27) is where that has to
-  be enforced.
+  it generates may still refer to them. A kernel can't (27: it reaches only
+  functions, compiled into its C), but code for `run` still can.
 - **`load` is an include.** Since 26, `(load "file")` at the top of a program
   expands the file's forms into the program's scope, silently, so 21 can measure
   02, 17, 18 and 19. Libraries are imported instead, and can't load.
@@ -871,7 +881,10 @@ Decisions 10–11 come from
 [arenas-and-immutability.md](arenas-and-immutability.md) §3; 12–16 from a review
 of the whole roadmap after experiment 21c.
 
-Still open: the syntax of kernel types and exports (experiment 27).
+The syntax of kernel types and exports was settled by experiment 27: a
+signature in the export form, `(c-export name (type ...) type code)`, with
+record names as struct types, as a C prototype has; everything inside is
+inferred.
 
 ## 8. Memory model (decided 9 December 2026)
 

@@ -1,0 +1,51 @@
+;; c.eb — exporting kernels to C (experiment 27).
+;;
+;;   (c-export name (type ...) type code)
+;;       defines name as a c-kernel: code, a (fn (x ...) body), as the C
+;;       function name, with these parameter and result types, as in a C
+;;       prototype; the types inside are inferred. Types: i64 bool str
+;;       (slice t), (inout t) for a parameter, and record names, which
+;;       become C structs laid out from their descriptors.
+;;   (kernel-name k) (kernel-source k) (kernel-header k) (kernel-report k)
+;;       its C name, its C, the declarations a C caller needs, and its
+;;       memory report.
+;;   (c-load k), a primitive, compiles it and returns a function that takes
+;;   and returns msp values: vectors as slices, records as structs.
+;;
+;; Kernel code is ordinary code: vector-ref and vector-length on a slice,
+;; make-point and point-x on a struct. So the same code also runs with run,
+;; except set! and while, which only kernels have.
+
+(export c-export kernel-name kernel-source kernel-header kernel-report)
+
+(def~ c-field-type                 ; a record field's declared type -> a C type
+  (fn (t)
+    (cond ((eq? t 'num) 'i64)
+          ((memq t '(str bool)) t)
+          ((and (pair? t) (eq? (car t) 'vector)) (list 'slice (c-field-type (cadr t))))
+          ((sym? t) (c-struct t))
+          (else (error "c-export: no C type for a field of type" t)))))
+
+(def~ c-struct                     ; a record name -> (struct name ((field type) ...))
+  (fn (n)
+    (let* ((d (declared n)))
+      (if (eq? (desc-kind d) 'record)
+          (list 'struct n (map (fn (f) (list (car f) (c-field-type (cadr f)))) (desc-fields d)))
+          (error "c-export:" n "is a variant: only records become C structs")))))
+
+(def~ c-type
+  (fn (t)
+    (cond ((memq t '(i64 bool str)) t)
+          ((and (pair? t) (memq (car t) '(slice inout))) (list (car t) (c-type (cadr t))))
+          ((sym? t) (c-struct t))
+          (else (error "c-export: not a kernel type:" t)))))
+
+(def~ (c-export name types result code)
+  (let* ((n (syntax->datum name)))
+    (gen-def n `(kernel ~(lift n) ~(lift (map c-type (syntax->datum types)))
+                        ~(lift (c-type (syntax->datum result))) ~(code-of code)))))
+
+(def (kernel-name k) (record-get k 'c-kernel 0))
+(def (kernel-source k) (record-get k 'c-kernel 1))
+(def (kernel-header k) (record-get k 'c-kernel 2))
+(def (kernel-report k) (record-get k 'c-kernel 5))

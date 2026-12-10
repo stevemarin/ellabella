@@ -9,7 +9,7 @@
 ;; Import it with (import "lib/streams.eb") to build pipelines while the
 ;; program runs, or with (import~ ...) to build them while the file loads.
 
-(export stream s-init s-step s-range s-of-list s-map s-filter s-take s-take-while
+(export stream s-init s-step s-range s-of-list s-of-vector s-map s-filter s-take s-take-while
         s-flat-map s-zip-with s-fold s-sum s-count s-from)
 
 ;; ---- states: static data with code at the leaves
@@ -35,6 +35,9 @@
   (stream a (fn (i skip yield done) `(if (>= ~i ~b) ~(done) ~(yield i `(+ ~i 1))))))
 (def (s-of-list l)
   (stream l (fn (l skip yield done) `(if (null? ~l) ~(done) ~(yield (genlet `(car ~l)) `(cdr ~l))))))
+(def (s-of-vector v)            ; v: code for a vector, which is a slice in C (27)
+  (stream `0 (fn (i skip yield done)
+    `(if (>= ~i (vector-length ~v)) ~(done) ~(yield (genlet `(vector-ref ~v ~i)) `(+ ~i 1))))))
 (def (s-map f s)
   (stream (s-init s) (fn (st skip yield done)
     ((s-step s) st skip (fn (x st2) (yield (genlet (f x)) st2)) done))))
