@@ -33,6 +33,7 @@ Sugar, expanded when read: (let ((pattern e) ...) body ...) and case.
 
 import atexit
 import ctypes
+import gc
 import hashlib
 import os
 import queue
@@ -2652,6 +2653,115 @@ def install_prims(I):
                 cls.__init__ = init
         return from_list([r, made[Pair], made[Closure], made[Code]])
 
+    @p("live-peak")
+    def _live_peak(thunk):
+        """(live-peak thunk) -> (result allocated peak): the most pairs,
+        closures and code values alive at once during one call, freed as
+        soon as nothing refers to them: what an ideal collector would hold.
+        Python's cycle collector is off meanwhile, so this is an upper bound."""
+        st = {"live": 0, "peak": 0, "made": 0}
+        saved = {cls: cls.__init__ for cls in (Pair, Closure, Code)}
+
+        def counting(orig):
+            def init(self, *a, **k):
+                st["made"] += 1
+                st["live"] += 1
+                st["peak"] = max(st["peak"], st["live"])
+                orig(self, *a, **k)
+
+            return init
+
+        def dead(self):
+            st["live"] -= 1
+
+        gc.collect()
+        gc.disable()
+        for cls, init in saved.items():
+            cls.__init__ = counting(init)
+            cls.__del__ = dead
+        try:
+            r = I.apply(thunk, [])
+        finally:
+            for cls, init in saved.items():
+                cls.__init__ = init
+                del cls.__del__
+            gc.enable()
+        return from_list([r, st["made"], st["peak"]])
+
+    @p("regions")
+    def _regions(thunk, threshold, doubling):
+        """(regions thunk threshold doubling) -> (result allocated peak
+        copied collections escapes): simulate collecting at returns. Each
+        closure call opens a region of the pairs, closures and code values it
+        allocates. On return, if the region holds more than `threshold`
+        objects (and, with `doubling`, at least twice what its callees
+        already copied into it), only what the result reaches inside the
+        region is kept and passed to the caller: a Cheney copy that stops at
+        older objects. Sound only because stage 0 never writes to an older
+        object; `escapes` counts dropped objects the result or the globals
+        still reach afterwards, which would refute that. threshold #f never
+        collects. Interpreted closures only: under --compile, compiled code
+        doesn't call through the interpreter."""
+        stack, surv = [[]], [0]
+        st = {"made": 0, "total": 0, "peak": 0, "copied": 0, "colls": 0}
+        dropped = []
+        saved = {cls: cls.__init__ for cls in (Pair, Closure, Code)}
+
+        def counting(orig):
+            def init(self, *a, **k):
+                orig(self, *a, **k)
+                st["made"] += 1
+                st["total"] += 1
+                st["peak"] = max(st["peak"], st["total"])
+                stack[-1].append(self)
+
+            return init
+
+        apply = I.apply
+
+        def region_apply(f, args):
+            if not isinstance(f, Closure):
+                return apply(f, args)
+            stack.append([])
+            surv.append(0)
+            r = None
+            try:
+                r = apply(f, args)
+            finally:
+                reg, sv = stack.pop(), surv.pop()
+                if (
+                    threshold is not False
+                    and len(reg) > threshold
+                    and (doubling is False or len(reg) >= 2 * sv)
+                ):
+                    keep = region_reach(r, {id(o) for o in reg})
+                    kept = {id(o) for o in keep}
+                    dropped.extend(o for o in reg if id(o) not in kept)
+                    st["colls"] += 1
+                    st["copied"] += len(keep)
+                    st["total"] -= len(reg) - len(keep)
+                    stack[-1].extend(keep)
+                    surv[-1] += len(keep)
+                else:
+                    stack[-1].extend(reg)
+                    surv[-1] += sv
+            return r
+
+        for cls, init in saved.items():
+            cls.__init__ = counting(init)
+        I.apply = region_apply
+        try:
+            r = region_apply(thunk, [])
+        finally:
+            del I.apply
+            for cls, init in saved.items():
+                cls.__init__ = init
+        gone = {id(o) for o in dropped}  # `dropped` keeps the ids unique
+        escapes = sum(id(o) in gone for o in region_reach([r, I.glob], None))
+        return from_list(
+            [r, st["made"], st["peak"], st["copied"], st["colls"], escapes]
+        )
+
     @p("code-report")
     def _code_report(c):
         """(code-report c) -> what generated code will allocate, read off its
@@ -2681,6 +2791,31 @@ def install_prims(I):
 # Allocating primitives, for code_report. (append and range are prelude
 # functions, but generated code calls them like primitives.)
 _ALLOC_PRIMS = {"cons", "list", "append", "range", "map", "string-append"}
+
+
+def region_reach(root, inside):
+    """The pairs, closures and code values reachable from root. With
+    `inside` (a set of ids), only those in it, and the search stops at any
+    other one: the objects a Cheney copy out of a region would copy.
+    Python containers (environments, ASTs) are looked through."""
+    out, seen, todo = [], set(), [root]
+    while todo:
+        x = todo.pop()
+        if id(x) in seen:
+            continue
+        seen.add(id(x))
+        if isinstance(x, (Pair, Closure, Code)):
+            if inside is not None and id(x) not in inside:
+                continue
+            out.append(x)
+            todo.extend(getattr(x, s) for s in x.__slots__ if hasattr(x, s))
+        elif isinstance(x, dict):
+            todo.extend(x.values())
+        elif isinstance(x, (list, tuple, set, frozenset)):
+            todo.extend(x)
+        elif hasattr(x, "__slots__") and not isinstance(x, type):
+            todo.extend(getattr(x, s) for s in x.__slots__ if hasattr(x, s))
+    return out
 
 
 def code_report(ast):

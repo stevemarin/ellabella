@@ -2,7 +2,7 @@
 
 # How far does "just multi-stage programming" go?
 
-`msp.py` is a ~3100-line interpreter for a small untyped Lisp-like language. Its
+`msp.py` is a ~3200-line interpreter for a small untyped Lisp-like language. Its
 **only** metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
@@ -104,11 +104,13 @@ the way `offshore` does and reports what it will allocate: its known
 functions, closures that never escape, allocation sites, constants and the
 state each loop carries. `(load "file")` runs another experiment silently, so
 21 can reuse 02, 17, 18 and 19; the level checker reads the loaded file's
-definitions.
+definitions. 21b adds two: `(live-peak thunk)` is the most objects alive at
+once during a call, and `(regions thunk T doubling)` simulates collecting at
+returns, where each call's region keeps only what its result reaches.
 
-Every experiment prints the same results in both modes, except where 15 and
-21 say otherwise: compiled code's closures are Python functions, which
-`allocs` can't count.
+Every experiment prints the same results in both modes, except where 15, 21
+and 21b say otherwise: compiled code's closures are Python functions, which
+`allocs` can't count and `regions` can't see.
 
 ## Results
 
@@ -137,6 +139,7 @@ Every experiment prints the same results in both modes, except where 15 and
 | 19  | staged interpreter for a subset of msp     | yes            | 16 functions: within 1% of hand-written in steps, 0–22% faster with `--compile`, 400–750× over the meta-interpreter. Scales linearly    |
 | 20  | the generators of 01, 06, 17 emitting C    | yes            | generators unchanged. Regex 6× faster than Kernighan–Pike's C; fused streams as fast as hand-written loops; `power` no better than `cc` |
 | 21  | what staging says about run-time memory    | yes            | compiled code allocates only what the program needs (02: 5,963 pairs → 0; 18: 71,469 → 45, the output). Fused loops allocate nothing    |
+| 21b | collecting at returns (simulated)          | yes            | peaks 7–12× lower for 0–4% copying (19 sort: 17,233 → 2,273); the doubling rule is needed (17: copying 4,456% → 66%); no escapes      |
 
 ### What plain MSP can do
 

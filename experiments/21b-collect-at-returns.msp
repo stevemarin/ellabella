@@ -1,0 +1,69 @@
+; 21b — Collecting at returns: how close does it get to an ideal collector?
+;
+; Stage 0 is immutable, so newer objects point only to older ones (roadmap
+; §8). Then everything a call allocated is reachable, after it returns, only
+; through its result: to free the call's memory, copy out what the result
+; reaches and drop the rest. No write barrier, no remembered set. This
+; experiment simulates that policy on the unstaged programs of 21, which
+; allocate the most.
+;
+;   (live-peak thunk)             (result allocated peak): the most objects
+;                                 alive at once, freed the moment nothing
+;                                 refers to them. The ideal.
+;   (regions thunk T doubling)    (result allocated peak copied collections
+;                                 escapes): each closure call is a region; on
+;                                 return a region of more than T objects keeps
+;                                 only what its result reaches. With doubling,
+;                                 only if it is also at least twice what its
+;                                 callees already copied into it. T = #f:
+;                                 never collect (an arena per call of the
+;                                 thunk). escapes: dropped objects still
+;                                 reachable afterwards (should be 0).
+;
+; Objects are pairs, closures and code values, as in 21. The simulation sees
+; only interpreted calls, so under --compile it prints a note for each.
+
+(def (pct a b) (/ (* 100 a) (if (= b 0) 1 b)))
+(def (policy label thunk t d)
+  (let r (regions thunk t d)
+    (print "   " label " peak" (nth r 2) " copied" (nth r 3)
+           (string-append "(" (show (pct (nth r 3) (nth r 1))) "%)")
+           " collections" (nth r 4) " escapes" (nth r 5))))
+(def (measure label thunk)
+  (if (compiling?)
+      (print "===" label ": regions sees interpreted calls only")
+  (let ideal (live-peak thunk)
+    (do (print "")
+        (print "===" label " allocated" (nth ideal 1) " ideal peak" (nth ideal 2))
+        (policy "never collect      " thunk #f #f)
+        (policy "T=256              " thunk 256 #f)
+        (policy "T=256, doubling    " thunk 256 #t)
+        (policy "T=0,   doubling    " thunk 0 #t)))))
+
+;; Each load is followed by its measurements: 19 redefines 02's prog.
+(load "02-interpreter-to-compiler.msp")
+(measure "02 interpreter, main 15" (fn () (run-interp prog 15)))
+;; The interpreter's garbage is environments and intermediate values; a
+;; result is a number, so every collection copies nothing: peak 7943 -> 673.
+(load "17-streams.msp")
+(measure "17 tri-sum with lists, n = 200" (fn () (l-tri-sum 200)))
+;; The quadratic case. A recursive list builder returns a list that grows by
+;; one element per level, and each level's return copies all of it again:
+;; T=256 alone copies 45 times what the program allocates. Doubling is the
+;; rule a Cheney collector uses to grow its heap: a region that is mostly
+;; survivors isn't worth collecting yet. It bounds copying by a constant
+;; times allocation, here 66%, for a peak still below never collecting.
+(load "18-query-compiler.msp")
+(measure "18 query, interpreted" (fn () (interpret q)))
+;; 18742 against an ideal of 79: the rest is garbage of calls that have not
+;; returned yet, a loop over 200 orders that calls deeper on each step.
+;; Returns alone can't free it. Collecting at tail calls, with the call's
+;; arguments as the roots, is the other half of the policy.
+(load "19-self-interpreter.msp")
+(measure "19 sort 40, interpreted" (fn () ((i 'sort-test) (list 40))))
+(measure "19 calc 40, interpreted" (fn () ((i 'calc-test) (list 40))))
+;; Across all five: escapes 0, so no object dropped at a return was ever
+;; reached again. That is the newer-to-older rule, checked on real
+;; programs. T=0 is worst everywhere: collecting every small call copies its
+;; result over and over, and the doubling rule then defers the large ones.
+;; A threshold of a few hundred objects (a few KiB of arena) is enough.

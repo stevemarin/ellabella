@@ -672,6 +672,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | exp | step                                      | acceptance test                                                                                                                        |
 | --- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | 21  | run-time memory, seen from staging (done) | staged code allocates only what the program needs; `code-report` reads the rest off the generated code (§8)                            |
+| 21b | collecting at returns, simulated (done)   | peaks 7–12× lower for 0–4% copying with the doubling rule; no escapes (see [arenas-and-immutability.md](arenas-and-immutability.md)) |
 | 22  | golden outputs; source positions          | all 21 experiments pass in both modes; an error in generated code names its generator line                                             |
 | 23  | file as a bracket; syntax closures        | `desugar` deleted; 18 and 19 generate byte-identical code from `prelude.eb`                                                            |
 | 24  | records, variants, `match`, `derive-*`    | experiment 10 rewritten with no separate schema data; `point` derives eq/show/validate                                                 |
