@@ -593,10 +593,11 @@ testing, and a cache.
 
 ```python
 import ellabella as eb
-k = eb.load("kernels.eb")            # generates, compiles with cc, caches by content hash
-k.match_http(b"GET /index")          # C speed, called through cffi or ctypes
-q = k.compile_query(plan)            # generation at run time, as in 18; result cached
-q(customers_np, orders_np)           # numpy buffers arrive as (pointer, length) slices
+
+k = eb.load("kernels.eb")  # generates, compiles with cc, caches by content hash
+k.match_http(b"GET /index")  # C speed, called through cffi or ctypes
+q = k.compile_query(plan)  # generation at run time, as in 18; result cached
+q(customers_np, orders_np)  # numpy buffers arrive as (pointer, length) slices
 ```
 
 **Final shape:** a pip package, ~1.5k lines beyond Plan 1 and the array part of

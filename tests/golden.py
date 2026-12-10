@@ -26,8 +26,8 @@ _TIME = re.compile(r"\s*-?\d+(?:\.\d+)?(?:e[-+]?\d+)?( ?)(" + _UNIT + r")")
 _RATIO = re.compile(r"\d+(?:\.\d+)?( ?)(×|x\b)")
 
 
-def mask(text):
-    out = []
+def mask(text: str) -> str:
+    out: list[str] = []
     for line in text.splitlines():
         timed = _TIME.search(line)
         line = _TIME.sub(" #time", line)
@@ -37,21 +37,30 @@ def mask(text):
     return "\n".join(out) + "\n"
 
 
-def run(name, mode):
+def run(name: str, mode: str) -> tuple[str, str, str]:
     r = subprocess.run(
-        [sys.executable, os.path.join(ROOT, "msp.py"), *MODES[mode],
-         os.path.join(EXP, name + ".msp")],
-        capture_output=True, text=True, cwd=ROOT, timeout=1800,
+        [
+            sys.executable,
+            os.path.join(ROOT, "msp.py"),
+            *MODES[mode],
+            os.path.join(EXP, name + ".msp"),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=1800,
+        check=False,
         env={**os.environ, "MSP_CHECK_CORE": "1"},  # every bracket is Core
     )
     return name, mode, mask(r.stdout + r.stderr)
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
     update = "--update" in argv
     only = [a for a in argv[1:] if not a.startswith("--")]
     names = sorted(
-        f[:-4] for f in os.listdir(EXP)
+        f[:-4]
+        for f in os.listdir(EXP)
         if f.endswith(".msp") and (not only or any(f.startswith(o) for o in only))
     )
     jobs = [(n, m) for n in names for m in MODES]
@@ -65,14 +74,23 @@ def main(argv):
             with open(path, "w") as f:
                 f.write(out)
             continue
-        want = open(path).read() if os.path.exists(path) else ""
+        want = ""
+        if os.path.exists(path):
+            with open(path) as f:
+                want = f.read()
         if out != want:
             failed += 1
             print(f"FAIL {name} {mode or '(interpreted)'}")
             sys.stdout.writelines(
-                list(difflib.unified_diff(
-                    want.splitlines(True), out.splitlines(True),
-                    "golden", "now", n=1))[:40]
+                list(
+                    difflib.unified_diff(
+                        want.splitlines(True),
+                        out.splitlines(True),
+                        "golden",
+                        "now",
+                        n=1,
+                    )
+                )[:40]
             )
     if update:
         print(f"wrote {len(results)} golden outputs")

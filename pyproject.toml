@@ -21,3 +21,7 @@ dev = [
     "mypy>=2.4.1",
     "ruff>=0.17.6",
 ]
+
+[tool.mypy]
+files = ["msp.py", "tests"]
+strict = true

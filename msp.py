@@ -40,6 +40,7 @@ import atexit
 import contextlib
 import copy
 import ctypes
+import functools
 import gc
 import hashlib
 import io as _io
@@ -56,7 +57,39 @@ import threading
 import time
 import warnings
 import weakref
-from typing import ClassVar
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from typing import IO, Any, ClassVar, NoReturn, final
+
+# ----------------------------------------------------------------- types
+# msp is dynamically typed, so to Python a stage-0 value and a node of code
+# are Any. These aliases say which one a name holds.
+type Value = (
+    Any  # a stage-0 value: None, bool, int, str, Sym, Pair, Closure, Code, Record, ...
+)
+type Ast = Any  # code: a Form or list, Sym, Const, Slot, GlobalRef or literal
+type Env = dict[Sym, Any]  # a variable -> its value, or a Gen if a later stage binds it
+type Prim = Callable[..., Value]  # a primitive, or anything else callable as a function
+type MapKey = tuple[type, Any]  # a map's key: (type, atom), so 1 and #t differ
+type Cand = dict[
+    GSym, frozenset[SlotKey]
+]  # a binding -> the branch slots it may land in
+type Must = Callable[[VB, set[GSym]], bool]  # does a binding land here? (see place)
+type Pos = tuple[str, int, bool]  # a form's file, line, and whether it was generated
+type Canon = tuple[Any, ...]  # something by content, hashable
+type GenName = Callable[
+    [str, int, str | None], GSym
+]  # an image's counter names, renumbered
+type PyEnv = dict[Sym, str]  # a variable -> its Python name
+type CType = (
+    str | TVar | tuple[Any, ...]
+)  # long, (slice t), (struct tag), ... (offshore)
+type CEnv = dict[Sym, CType]
+type Dest = tuple[Any, ...]  # ("ret",) or ("set", var, label): where a C value goes
+type CT = str | CodeT  # a level checker type
+type CheckEnv = dict[Sym, tuple[int, CT, int]]  # a variable -> (level, type, id)
+type Tracked = (
+    Pair | Closure | Code | PMap | HNode
+)  # an object of the stage-0 heap (21, 34)
 
 
 # ----------------------------------------------------------------- data
@@ -64,7 +97,7 @@ class Sym:
     _table: ClassVar[dict[str, Sym]] = {}
     name: str
 
-    def __new__(cls, name):
+    def __new__(cls, name: str) -> Sym:  # noqa: PYI034 - an interned Sym, not always a new cls
         s = cls._table.get(name)
         if s is None:
             s = object.__new__(cls)
@@ -72,10 +105,11 @@ class Sym:
             cls._table[name] = s
         return s
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return self.name
 
 
+@final
 class GSym(Sym):
     """A generated name: made by build for a binder, or by genlet and
     genletrec for a binding. Never interned, so no source text can mean it.
@@ -86,20 +120,28 @@ class GSym(Sym):
     the same object, so GSyms compare by identity. binder describes where it
     was bound, for errors."""
 
-    def __new__(cls, base, key, binder=None):
+    base: str
+    key: int | str
+    binder: str | None
+
+    def __new__(cls, base: str, key: int | str, binder: str | None = None) -> GSym:
         s = object.__new__(cls)
         s.base, s.key, s.binder = base, key, binder
         s.name = f"{base}_{key}"
         return s
 
 
+@final
 class QSym(Sym):
     """A module-level name of one module instance (25): the name `base` as
     defined by the module at path, instantiated for phase. Never interned:
     one object per (path, phase, base), from QNAMES, so two instances of a
     module never share a binding. It prints as its source name."""
 
-    def __new__(cls, base, path, phase):
+    path: str
+    phase: int
+
+    def __new__(cls, base: str, path: str, phase: int) -> QSym:
         q = QNAMES.get((path, phase, base))
         if q is None:
             q = object.__new__(cls)
@@ -108,7 +150,7 @@ class QSym(Sym):
         return q
 
 
-QNAMES = {}
+QNAMES: dict[tuple[str, int, str], QSym] = {}
 
 
 class ModCtx:
@@ -120,29 +162,50 @@ class ModCtx:
     definitions get instance names: both, for every module and (since 26)
     the program, whose (load "file") forms include files in its own scope."""
 
-    def __init__(self, path, base, qualify, splices, program=False):
+    def __init__(
+        self,
+        path: str,
+        base: int,
+        qualify: set[int],
+        splices: dict[Sym, Any],
+        program: bool = False,
+    ) -> None:
         self.path, self.base, self.qualify = path, base, qualify
         self.program = program  # main's scope: the only one with effects (26)
         p = os.path.abspath(path)  # the prelude and lib/ may use PRIVILEGED (28)
-        self.stdlib = p == os.path.join(STDLIB, "prelude.eb") or os.path.dirname(p) == os.path.join(STDLIB, "lib")
+        self.stdlib = p == os.path.join(STDLIB, "prelude.eb") or os.path.dirname(
+            p
+        ) == os.path.join(STDLIB, "lib")
         self.dir = os.path.dirname(path) if os.path.isabs(path) else "."
-        self.scope = {0: {}, -1: {}}
+        self.scope: dict[int, dict[Sym, Sym]] = {0: {}, -1: {}}
         self.splices = dict(splices)
-        self.own = {}  # source name -> (stage, binding): what export-all exports
-        self.own_splices = set()
-        self.exports = None  # None: everything it defines
+        self.own: dict[
+            Sym, tuple[int, Sym]
+        ] = {}  # source name -> (stage, binding): what export-all exports
+        self.own_splices: set[Sym] = set()
+        self.exports: list[Sym] | None = None  # None: everything it defines
 
-    def child(self):
+    def child(self) -> ModCtx:
         c = copy.copy(self)
         c.scope = {k: dict(v) for k, v in self.scope.items()}
-        c.splices, c.own, c.own_splices = dict(self.splices), dict(self.own), set(self.own_splices)
+        c.splices, c.own, c.own_splices = (
+            dict(self.splices),
+            dict(self.own),
+            set(self.own_splices),
+        )
         return c
 
-    def define(self, name, stage):
+    def define(self, name: Sym, stage: int) -> Sym:
         prev = self.scope[stage].get(name)
         if prev is not None and self.own.get(name, (None, None))[1] is not prev:
-            raise StageError(f"{name.name} is imported here: rename the import or the definition")
-        q = QSym(name.name, self.path, self.base + stage) if stage in self.qualify else name
+            raise StageError(
+                f"{name.name} is imported here: rename the import or the definition"
+            )
+        q = (
+            QSym(name.name, self.path, self.base + stage)
+            if stage in self.qualify
+            else name
+        )
         if q is not name:
             self.scope[stage][name] = q
         self.own[name] = (stage, q)
@@ -152,7 +215,7 @@ class ModCtx:
 class Pair:
     __slots__ = ("car", "cdr")
 
-    def __init__(self, a, d):
+    def __init__(self, a: Value, d: Value) -> None:
         self.car, self.cdr = a, d
 
 
@@ -162,7 +225,7 @@ class Record:
 
     __slots__ = ("tag", "vals")
 
-    def __init__(self, tag, vals):
+    def __init__(self, tag: Sym, vals: tuple[Value, ...]) -> None:
         self.tag, self.vals = tag, vals
 
 
@@ -171,7 +234,7 @@ class Vector:
 
     __slots__ = ("items",)
 
-    def __init__(self, items):
+    def __init__(self, items: Iterable[Value]) -> None:
         self.items = tuple(items)
 
 
@@ -183,10 +246,10 @@ class PMap:
 
     __slots__ = ("root", "size")
 
-    def __init__(self, root, size):
+    def __init__(self, root: HNode, size: int) -> None:
         self.root, self.size = root, size
 
-    def get(self, k, default=None):
+    def get(self, k: MapKey, default: Value = None) -> Value:
         h, node = key_hash(k), self.root
         for lvl in range(MAP_LEVELS):
             bit = 1 << ((h >> (MAP_TOP - MAP_BITS * lvl)) & 31)
@@ -201,24 +264,24 @@ class PMap:
                 return e[2]
         return default
 
-    def has(self, k):
+    def has(self, k: MapKey) -> bool:
         return self.get(k, _ABSENT) is not _ABSENT
 
-    def set(self, k, v):
+    def set(self, k: MapKey, v: Value) -> PMap:
         root, added = hamt_set(self.root, 0, key_hash(k), k, v)
         return PMap(root, self.size + added)
 
-    def remove(self, k):
+    def remove(self, k: MapKey) -> PMap:
         if not self.has(k):
             return self
         return PMap(hamt_remove(self.root, 0, key_hash(k), k), self.size - 1)
 
-    def entries(self):
+    def entries(self) -> Iterator[tuple[MapKey, Value]]:
         """(key, value) in the order of the keys' hashes."""
         return _node_entries(self.root)
 
 
-def _node_entries(node):
+def _node_entries(node: HNode) -> Iterator[tuple[MapKey, Value]]:
     for x in node.slots:
         if isinstance(x, HNode):
             yield from _node_entries(x)
@@ -233,17 +296,17 @@ class HNode:
 
     __slots__ = ("bitmap", "slots")
 
-    def __init__(self, bitmap, slots):
+    def __init__(self, bitmap: int, slots: tuple[Any, ...]) -> None:
         self.bitmap, self.slots = bitmap, slots
 
 
 MAP_BITS, MAP_LEVELS = 5, 10
 MAP_TOP = MAP_BITS * (MAP_LEVELS - 1)  # the top five bits of a 50-bit hash first
 _ABSENT = object()
-_KEY_HASH = {}
+_KEY_HASH: dict[MapKey, int] = {}
 
 
-def key_hash(k):
+def key_hash(k: MapKey) -> int:
     """A map key's hash: the 48 bits of its content's digest, shifted to 50,
     so the trie lists keys in the order of their digests. Computed once per
     key (a native runtime keeps it in the object's header)."""
@@ -253,12 +316,12 @@ def key_hash(k):
     return h
 
 
-def hamt_set(node, lvl, h, k, v):
+def hamt_set(node: HNode, lvl: int, h: int, k: MapKey, v: Value) -> tuple[HNode, int]:
     """-> (the node with k bound to v, 1 if k is new else 0)"""
     if lvl == MAP_LEVELS:
         for i, e in enumerate(node.slots):
             if e[1] == k:
-                return HNode(0, (*node.slots[:i], (h, k, v), *node.slots[i + 1:])), 0
+                return HNode(0, (*node.slots[:i], (h, k, v), *node.slots[i + 1 :])), 0
         return HNode(0, (*node.slots, (h, k, v))), 1
     bit = 1 << ((h >> (MAP_TOP - MAP_BITS * lvl)) & 31)
     pos = (node.bitmap & (bit - 1)).bit_count()
@@ -266,6 +329,7 @@ def hamt_set(node, lvl, h, k, v):
     if not node.bitmap & bit:
         return HNode(node.bitmap | bit, (*sl[:pos], (h, k, v), *sl[pos:])), 1
     x = sl[pos]
+    child: HNode | tuple[int, MapKey, Value]
     if isinstance(x, HNode):
         child, added = hamt_set(x, lvl + 1, h, k, v)
     elif x[1] == k:
@@ -273,10 +337,10 @@ def hamt_set(node, lvl, h, k, v):
     else:  # two keys share this slot: a node one level down holds both
         child, _ = hamt_set(HNode(0, ()), lvl + 1, x[0], x[1], x[2])
         child, added = hamt_set(child, lvl + 1, h, k, v)
-    return HNode(node.bitmap, (*sl[:pos], child, *sl[pos + 1:])), added
+    return HNode(node.bitmap, (*sl[:pos], child, *sl[pos + 1 :])), added
 
 
-def hamt_remove(node, lvl, h, k):
+def hamt_remove(node: HNode, lvl: int, h: int, k: MapKey) -> HNode:
     """node without k, which it holds"""
     if lvl == MAP_LEVELS:
         return HNode(0, tuple(e for e in node.slots if e[1] != k))
@@ -287,25 +351,28 @@ def hamt_remove(node, lvl, h, k):
     if isinstance(x, HNode):
         child = hamt_remove(x, lvl + 1, h, k)
         if child.slots:
-            return HNode(node.bitmap, (*sl[:pos], child, *sl[pos + 1:]))
-    return HNode(node.bitmap & ~bit, (*sl[:pos], *sl[pos + 1:]))
+            return HNode(node.bitmap, (*sl[:pos], child, *sl[pos + 1 :]))
+    return HNode(node.bitmap & ~bit, (*sl[:pos], *sl[pos + 1 :]))
 
 
 # Equal content names are already equal (GSym.__eq__). This weak cache also
 # makes them the same object, so code that compares variables with `is`
 # works too. It keeps nothing alive; a native implementation compares names
 # as values and needs no such thing.
-SAME_NAME = weakref.WeakValueDictionary()
+SAME_NAME: weakref.WeakValueDictionary[tuple[str, str], GSym] = (
+    weakref.WeakValueDictionary()
+)
 CHECK_CORE = bool(os.environ.get("MSP_CHECK_CORE"))  # check every bracket (tests)
+
 
 class Serial:
     """A counter that can be read without taking a number (32: an image
     records the range of serials its objects took)."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.n = 1
 
-    def __next__(self):
+    def __next__(self) -> int:
         self.n += 1
         return self.n - 1
 
@@ -316,19 +383,23 @@ SERIAL = Serial()  # numbers closures, code values, loci and slots,
 
 # Counter-numbered generated names by number, for an image loaded from the
 # generation cache that refers to names made before its form ran (32).
-COUNTER_NAMES = weakref.WeakValueDictionary()
+COUNTER_NAMES: weakref.WeakValueDictionary[int, GSym] = weakref.WeakValueDictionary()
 
 
 class Closure:
     __slots__ = ("body", "env", "name", "params", "uid")
 
-    interp = None  # set by Interp: lets compiled code call interpreted closures
+    interp: ClassVar[
+        Interp
+    ]  # set by Interp: lets compiled code call interpreted closures
 
-    def __init__(self, params, body, env, name=None):
+    def __init__(
+        self, params: list[GSym], body: Ast, env: Env, name: str | None = None
+    ) -> None:
         self.params, self.body, self.env, self.name = params, body, env, name
         self.uid = next(SERIAL)
 
-    def __call__(self, *args):
+    def __call__(self, *args: Value) -> Value:
         return Closure.interp.apply(self, list(args))
 
 
@@ -348,16 +419,26 @@ class Code:
 
     __slots__ = ("ast", "cand", "erase", "fv", "uid", "vb")
 
-    def __init__(self, ast, fv=frozenset(), vb=(), cand=None):
+    def __init__(
+        self,
+        ast: Ast,
+        fv: Iterable[GSym] = frozenset(),
+        vb: Iterable[VB] = (),
+        cand: Cand | None = None,
+    ) -> None:
         self.ast, self.fv, self.vb = ast, frozenset(fv), tuple(vb)
         self.cand = cand or {}  # VB's var -> slot keys: see Interp.guarded
         self.uid = next(SERIAL)
-        self.erase = None  # how to compute its erasure, with --erase-check (31)
+        self.erase: tuple[Any, Any] | None = (
+            None  # how to compute its erasure, with --erase-check (31)
+        )
 
-    def __getstate__(self):  # an image (32) keeps no erasure
+    def __getstate__(
+        self,
+    ) -> tuple[None, dict[str, Any]]:  # an image (32) keeps no erasure
         return None, {s: getattr(self, s) for s in self.__slots__ if s != "erase"}
 
-    def __setstate__(self, state):
+    def __setstate__(self, state: tuple[None, dict[str, Any]]) -> None:
         for k, v in state[1].items():
             setattr(self, k, v)
         self.erase = None
@@ -381,7 +462,16 @@ class VB:
 
     __slots__ = ("ast", "fv", "gen", "key", "kind", "locus", "n", "var")
 
-    def __init__(self, kind, var, ast, fv, locus, gen=None, key=None):
+    def __init__(
+        self,
+        kind: str,
+        var: GSym,
+        ast: Ast,
+        fv: frozenset[GSym],
+        locus: Locus | None,
+        gen: Value = None,
+        key: Value = None,
+    ) -> None:
         self.kind, self.var, self.ast, self.fv, self.locus = kind, var, ast, fv, locus
         self.gen, self.key, self.n = gen, key, next(SERIAL)
 
@@ -390,7 +480,7 @@ class Locus:
     """A place marked by with-locus / with-locus-rec where bindings may land.
     n numbers it, for the content keys of the bindings aimed at it."""
 
-    def __init__(self, rec):
+    def __init__(self, rec: bool) -> None:
         self.rec = rec
         self.n = next(SERIAL)
 
@@ -400,7 +490,7 @@ class SlotKey:
 
     __slots__ = ("n",)
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.n = next(SERIAL)
 
 
@@ -411,10 +501,13 @@ class Acc:
 
     __slots__ = ("cand", "fv", "seen", "vb")
 
-    def __init__(self):
-        self.fv, self.vb, self.seen, self.cand = set(), [], set(), {}
+    def __init__(self) -> None:
+        self.fv: set[GSym] = set()
+        self.vb: list[VB] = []
+        self.seen: set[GSym] = set()
+        self.cand: Cand = {}
 
-    def add_vb(self, vbs, cand=None):
+    def add_vb(self, vbs: Iterable[VB], cand: Cand | None = None) -> None:
         # Ordered union: each list is already in dependency order, and a binding
         # that is new here comes after the ones (old or new) it depends on.
         # A binding seen again collects the slots of both uses; one use
@@ -432,11 +525,11 @@ class Acc:
             elif r.var in self.cand:
                 self.cand[r.var] = self.cand[r.var] | k
 
-    def add_code(self, c):
+    def add_code(self, c: Code) -> None:
         self.fv |= c.fv
         self.add_vb(c.vb, c.cand)
 
-    def settle(self, ast, must):
+    def settle(self, ast: Ast, must: Must) -> Ast:
         """Place the bindings that must land here around ast (see place),
         keep the rest, and update the free variables to match."""
         ast, here, self.vb = place(self.vb, ast, must, self.cand)
@@ -446,7 +539,7 @@ class Acc:
         self.fv -= {b.var for b in here}
         return ast
 
-    def code(self, ast):
+    def code(self, ast: Ast) -> Code:
         fv = set(self.fv)
         for r in self.vb:
             fv |= r.fv
@@ -455,7 +548,7 @@ class Acc:
         return Code(ast, fv, self.vb, {k: v for k, v in self.cand.items() if k in mine})
 
 
-def content_key(a):
+def content_key(a: Any) -> tuple[Any, ...]:
     """A hashable key for an AST or a stage-0 value, from its content alone
     (type-tagged, so 1 != #t). Nothing in it depends on an address: values
     with no content to compare (closures, code values, primitives) are keyed
@@ -483,7 +576,7 @@ def content_key(a):
     return (type(a).__name__, a)
 
 
-def digest(key):
+def digest(key: object) -> str:
     """A short name for a content key."""
     return hashlib.blake2b(repr(key).encode(), digest_size=6).hexdigest()
 
@@ -496,17 +589,17 @@ class Slot:
 
     __slots__ = ("ast", "key")
 
-    def __init__(self, key, ast):
+    def __init__(self, key: SlotKey, ast: Ast) -> None:
         self.key, self.ast = key, ast
 
 
-def wrap_lets(rs, ast):
+def wrap_lets(rs: Sequence[VB], ast: Ast) -> Ast:
     for r in reversed(rs):
         ast = r.ast if ast is r.var else [LET, r.var, r.ast, ast]
     return ast
 
 
-def fill_slot(ast, key, rs, found):
+def fill_slot(ast: Ast, key: SlotKey, rs: list[VB], found: list[int]) -> Ast:
     """ast with every slot `key` wrapped in rs's lets; found[0] counts them."""
     if isinstance(ast, Slot):
         inner = fill_slot(ast.ast, key, rs, found)
@@ -520,23 +613,29 @@ def fill_slot(ast, key, rs, found):
     return ast
 
 
-def place(vbs, ast, must, cand=None):
+def place(
+    vbs: Iterable[VB], ast: Ast, must: Must, cand: Cand | None = None
+) -> tuple[Ast, list[VB], list[VB]]:
     """Turn the virtual bindings that must land here into real lets around ast.
     must(r, placed) says whether binding r has to land here, given the set of
     variables bound here so far. A binding that is a candidate for branch
     slots (cand) goes into each of those slots instead, unless something
     landing outside them depends on it. Returns (new ast, placed bindings,
     the rest)."""
-    placed_vars, here, rest = set(), [], []
+    placed_vars: set[GSym] = set()
+    here: list[VB] = []
+    rest: list[VB] = []
     for r in vbs:
         if r.kind == "let" and must(r, placed_vars):
             here.append(r)
             placed_vars.add(r.var)
         else:
             rest.append(r)
-    dest = {}
+    dest: dict[GSym, frozenset[SlotKey] | None] = {}
     if cand:
-        needs = {}  # var -> destinations of bindings that use it
+        needs: dict[
+            GSym, set[frozenset[SlotKey] | None]
+        ] = {}  # var -> destinations of bindings that use it
         for r in rest:
             for v in r.fv:
                 needs.setdefault(v, set()).add(None)
@@ -547,7 +646,8 @@ def place(vbs, ast, must, cand=None):
             dest[r.var] = d
             for v in r.fv:
                 needs.setdefault(v, set()).add(d)
-    top, slots = [], {}
+    top: list[VB] = []
+    slots: dict[SlotKey, list[VB]] = {}
     for r in here:
         d = dest.get(r.var)
         if d is None:
@@ -566,7 +666,7 @@ def place(vbs, ast, must, cand=None):
     return wrap_lets(top, ast), here, rest
 
 
-def drop_rebinds(ast, vs, bound):
+def drop_rebinds(ast: Ast, vs: set[GSym], bound: frozenset[GSym]) -> Ast:
     """ast without the lets of a variable in vs inside a let of the same
     variable: the same genlet request (content names, 22a), so the same value."""
     if isinstance(ast, Slot):
@@ -579,12 +679,16 @@ def drop_rebinds(ast, vs, bound):
             return drop_rebinds(ast[3], vs, bound)
         body = drop_rebinds(ast[3], vs, bound | {ast[1]})
         rhs = drop_rebinds(ast[2], vs, bound)
-        return ast if body is ast[3] and rhs is ast[2] else at(ast, [LET, ast[1], rhs, body])
+        return (
+            ast
+            if body is ast[3] and rhs is ast[2]
+            else at(ast, [LET, ast[1], rhs, body])
+        )
     new = [drop_rebinds(x, vs, bound) for x in ast]
     return ast if all(a is b for a, b in zip(new, ast)) else at(ast, new)
 
 
-def strip_slots(a):
+def strip_slots(a: Ast) -> Ast:
     """Remove the Slot nodes. A branch that got no bindings and holds the rest
     of a cond, and or or (see build_cond) is merged back into its parent."""
     if isinstance(a, Slot):
@@ -595,26 +699,33 @@ def strip_slots(a):
     if out and out[0] is COND and len(out) > 1:
         last = a[-1]
         if (
-            isinstance(last, list) and len(last) == 2 and last[0] is ELSE
-            and isinstance(last[1], Slot) and isinstance(last[1].ast, list)
+            isinstance(last, list)
+            and len(last) == 2
+            and last[0] is ELSE
+            and isinstance(last[1], Slot)
+            and isinstance(last[1].ast, list)
             and last[1].ast[:1] == [COND]
         ):
             out = out[:-1] + out[-1][1][1:]
     elif out and out[0] in (AND, OR) and len(a) == 3:
         last = a[2]
-        if isinstance(last, Slot) and isinstance(last.ast, list) and last.ast[:1] == [a[0]]:
+        if (
+            isinstance(last, Slot)
+            and isinstance(last.ast, list)
+            and last.ast[:1] == [a[0]]
+        ):
             out = out[:2] + out[2][1:]
     return out
 
 
-def canonical(ast):
+def canonical(ast: Ast) -> tuple[Ast, dict[GSym, Sym]]:
     """ast with its generated names renamed x_1, x_2, ... in order of
     appearance, and the renaming. What is printed, so output depends neither
     on how many names were made before nor on how they were made (decision
     14); offshore uses it too, so C output is stable."""
-    names = {}
+    names: dict[GSym, Sym] = {}
 
-    def walk(a):
+    def walk(a: Ast) -> Ast:
         if isinstance(a, GSym):
             if a not in names:
                 names[a] = hidden(f"{a.base}_{len(names) + 1}")
@@ -628,12 +739,12 @@ def canonical(ast):
     return walk(ast), names
 
 
-def printed_name(c, v):
+def printed_name(c: Code, v: GSym) -> str:
     """v's name as it appears when code c is printed."""
     return canonical(closed_ast(c))[1].get(v, v).name
 
 
-def closed_ast(c):
+def closed_ast(c: Code) -> Ast:
     """The code with every remaining let binding placed at the top (the global
     locus): what is printed, and what is run."""
     return strip_slots(place(c.vb, c.ast, lambda r, placed: True, c.cand)[0])
@@ -643,10 +754,12 @@ def closed_ast(c):
 # The grammar of what `build` produces (docs/core.md). Every consumer of code
 # checks it first; the consumer decides which forms are legal: `offshore`
 # (kernels) accepts set! and while, and `run` refuses them.
-CORE_KEYWORDS = None  # filled in below, once the form symbols exist
+CORE_KEYWORDS: frozenset[Sym] = (
+    frozenset()
+)  # filled in below, once the form symbols exist
 
 
-def check_core(a, kernel, level=1, top=False):
+def check_core(a: Ast, kernel: bool, level: int = 1, top: bool = False) -> None:
     """Raise StageError unless a is Core at the given level. kernel: may it
     use the forms only kernels accept (set!, while)? top: may it be
     definitions, (def x e), (def~ x e) or a do of them, as code that becomes
@@ -663,11 +776,13 @@ def check_core(a, kernel, level=1, top=False):
         raise core_error(f"{clip(flat(a), 40)} is not a Core expression", a)
     h, n = a[0], len(a)
 
-    def binder(x):
+    def binder(x: Ast) -> None:
         if not isinstance(x, GSym):
-            raise core_error(f"{h.name} binds {clip(flat(x), 30)}, not a generated variable", a)
+            raise core_error(
+                f"{h.name} binds {clip(flat(x), 30)}, not a generated variable", a
+            )
 
-    def sub(*xs, lv=level):
+    def sub(*xs: Ast, lv: int = level) -> None:
         for x in xs:
             check_core(x, kernel, lv)
 
@@ -730,7 +845,10 @@ def check_core(a, kernel, level=1, top=False):
         if not kernel:
             raise core_error(
                 f"run refuses {h.name}: it is for kernels, which offshore accepts; "
-                f"code that is run is immutable", a, "")
+                f"code that is run is immutable",
+                a,
+                "",
+            )
         if h is SET:
             if n != 3:
                 raise core_error("expected (set! x e)", a)
@@ -758,25 +876,34 @@ def check_core(a, kernel, level=1, top=False):
         sub(*a)  # application
 
 
-def defines(a):
+def defines(a: Ast) -> bool:
     """Is a a definition, or a do containing one?"""
-    return isinstance(a, list) and bool(a) and (
-        a[0] is DEF or a[0] is DEF_SPLICE or (a[0] is DO and any(defines(x) for x in a[1:])))
+    return (
+        isinstance(a, list)
+        and bool(a)
+        and (
+            a[0] is DEF
+            or a[0] is DEF_SPLICE
+            or (a[0] is DO and any(defines(x) for x in a[1:]))
+        )
+    )
 
 
-def map_items(m):
+def map_items(m: PMap) -> list[tuple[Value, Value]]:
     """A persistent map's entries, in the order of their keys' content
     hashes: the same on every run."""
     return [(k[1], v) for k, v in m.entries()]
 
 
-def map_key_content(k):
+def map_key_content(k: Value) -> tuple[str, Any]:
     return (type(k).__name__, k.name if isinstance(k, Sym) else k)
 
 
-def core_error(msg, a, prefix="not Core: "):
+def core_error(msg: str, a: Ast, prefix: str = "not Core: ") -> StageError:
     w = where(a)
-    return StageError(f"{prefix}{msg}\n    {clip(flat(a), 70)}" + (f"\n  {w}" if w else ""))
+    return StageError(
+        f"{prefix}{msg}\n    {clip(flat(a), 70)}" + (f"\n  {w}" if w else "")
+    )
 
 
 class Const:
@@ -784,7 +911,7 @@ class Const:
 
     __slots__ = ("v",)
 
-    def __init__(self, v):
+    def __init__(self, v: Value) -> None:
         self.v = v
 
 
@@ -793,7 +920,7 @@ class Gen:
 
     __slots__ = ("sym",)
 
-    def __init__(self, sym):
+    def __init__(self, sym: GSym) -> None:
         self.sym = sym
 
 
@@ -804,19 +931,20 @@ class Scope:
     body is on the current stack: bind_body pushes its binders on entry and
     pops them on exit."""
 
-    def __init__(self):
-        self.local = []
+    def __init__(self) -> None:
+        self.local: list[GSym] = []
 
-    def __contains__(self, v):
+    def __contains__(self, v: object) -> bool:
         return v in self.local
 
 
 class StageError(Exception):
-    pass
+    located: bool  # its message says where already (locate)
 
 
 class LangError(Exception):
-    pass
+    located: bool
+    unbound: bool  # an unbound variable in a bracket: build names the form
 
 
 S = Sym
@@ -843,14 +971,14 @@ UNCHECKED = S("unchecked")
 SET, WHILE = S("set!"), S("while")  # Core forms only kernels accept (22c)
 
 
-def from_list(xs, tail=None):
+def from_list(xs: Sequence[Value], tail: Value = None) -> Value:
     r = tail
     for x in reversed(xs):
         r = Pair(x, r)
     return r
 
 
-def to_list(p):
+def to_list(p: Value) -> list[Value]:
     out = []
     while isinstance(p, Pair):
         out.append(p.car)
@@ -859,16 +987,18 @@ def to_list(p):
 
 
 # ----------------------------------------------------------------- reader
-SOURCES = {}  # a source file's base name, as positions give it -> its absolute path (29)
+SOURCES: dict[
+    str, str
+] = {}  # a source file's base name, as positions give it -> its absolute path (29)
 
 
-def source(path):
+def source(path: str) -> str:
     """The base name a file's positions carry, remembering where it is."""
     SOURCES[os.path.basename(path)] = os.path.abspath(path)
     return os.path.basename(path)
 
 
-class Form(list):
+class Form(list[Any]):
     """A list form that knows where it came from: pos is (file, line,
     generated). The reader makes them and build keeps the position. What a
     bracket builds is marked as generated, so an error in generated code can
@@ -878,17 +1008,17 @@ class Form(list):
 
     __slots__ = ("pos",)
 
-    def __init__(self, items=(), pos=None):
+    def __init__(self, items: Iterable[Any] = (), pos: Pos | None = None) -> None:
         super().__init__(items)
         self.pos = pos
 
 
-def at(e, items):
+def at(e: Ast, items: list[Any]) -> list[Any]:
     """items as a Form with e's position, if e has one."""
     return Form(items, e.pos) if isinstance(e, Form) and e.pos else items
 
 
-def where(e):
+def where(e: Ast) -> str:
     """Where form e came from, for an error message; "" if unknown."""
     if not (isinstance(e, Form) and e.pos):
         return ""
@@ -896,16 +1026,17 @@ def where(e):
     return f"in code generated at {file}:{line}" if gen else f"at {file}:{line}"
 
 
-class Toks(list):
+class Toks(list[Any]):
     __slots__ = ("lines",)
+    lines: list[int]
 
 
-def tokenize(src):
+def tokenize(src: str) -> Toks:
     """The tokens of src; toks.lines[i] is the line token i starts on."""
     toks, i, n, line = Toks(), 0, len(src), 1
     toks.lines = []
 
-    def add(t):
+    def add(t: str | tuple[str, Any]) -> None:
         toks.append(t)
         toks.lines.append(line)
 
@@ -930,7 +1061,9 @@ def tokenize(src):
                 raise LangError(f"unknown character name #\\{text} (line {line})")
             b = named.get(text, text).encode()
             if len(b) != 1:
-                raise LangError(f"#\\{text} is not one byte (line {line}): use a string")
+                raise LangError(
+                    f"#\\{text} is not one byte (line {line}): use a string"
+                )
             add(("byte", b[0]))
             i = j
         elif c == '"':
@@ -956,13 +1089,13 @@ def tokenize(src):
     return toks
 
 
-def parse(toks, file="?"):
+def parse(toks: list[Any], file: str = "?") -> list[Any]:
     """The forms in toks. List forms are Forms carrying their file and
     line."""
     pos = 0
     lines = getattr(toks, "lines", None)
 
-    def read():
+    def read() -> Any:
         nonlocal pos
         t = toks[pos]
         here = (file, lines[pos], False) if lines else None
@@ -1023,12 +1156,38 @@ STDLIB = os.path.dirname(os.path.abspath(__file__))
 # scope) can name them; a library gets one only as an argument, and stage -1
 # gets none, except read-file restricted to the package. bench is a
 # Python-prelude function built from them.
-EFFECTS = frozenset(S(x) for x in (
-    "print", "read-file", "load", "check", "c-load", "c-time", "c-run",
-    "c-import", "c-emit", "c-exe", "c-exec", "c-debug",
-    "time-per-call", "%quiet", "compiling?", "steps", "allocs", "live-peak", "regions",
-    "trace-regions", "dump-trace", "module-instances", "bench", "image-save", "image-load",
-    "par-stats", "wall-time"))
+EFFECTS = frozenset(
+    S(x)
+    for x in (
+        "print",
+        "read-file",
+        "load",
+        "check",
+        "c-load",
+        "c-time",
+        "c-run",
+        "c-import",
+        "c-emit",
+        "c-exe",
+        "c-exec",
+        "c-debug",
+        "time-per-call",
+        "%quiet",
+        "compiling?",
+        "steps",
+        "allocs",
+        "live-peak",
+        "regions",
+        "trace-regions",
+        "dump-trace",
+        "module-instances",
+        "bench",
+        "image-save",
+        "image-load",
+        "par-stats",
+        "wall-time",
+    )
+)
 
 
 # Primitives that are not effects but leave something in the interpreter
@@ -1044,7 +1203,7 @@ class Proof:
 
     __slots__ = ("a", "i")
 
-    def __init__(self, i, a):
+    def __init__(self, i: Code, a: Code) -> None:
         self.i, self.a = i, a
 
 
@@ -1053,14 +1212,37 @@ class GlobalRef:
     splice's code becomes top-level forms, to a definition of the module
     that called the splice (26)."""
 
-    def __init__(self, name):
+    def __init__(self, name: Sym) -> None:
         self.name = name
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return self.name.name
+
+
 CORE_KEYWORDS = frozenset(
-    [FN, LET, LETREC, IF, QUOTE, CODE, ESC, RUN, DEF, DO, COND, AND, OR, ELSE, UNCHECKED, SET, WHILE,
-     DEF_SPLICE, IMPORT, IMPORT_SPLICE, EXPORT]
+    [
+        FN,
+        LET,
+        LETREC,
+        IF,
+        QUOTE,
+        CODE,
+        ESC,
+        RUN,
+        DEF,
+        DO,
+        COND,
+        AND,
+        OR,
+        ELSE,
+        UNCHECKED,
+        SET,
+        WHILE,
+        DEF_SPLICE,
+        IMPORT,
+        IMPORT_SPLICE,
+        EXPORT,
+    ]
 )
 
 
@@ -1071,27 +1253,35 @@ class Syntax:
 
     __slots__ = ("datum", "env", "module", "n")
 
-    def __init__(self, datum, env, n, module):
+    def __init__(
+        self,
+        datum: Ast,
+        env: dict[Sym, Any],
+        n: int,
+        module: tuple[ModCtx | None, int] | None,
+    ) -> None:
         self.datum, self.env, self.n, self.module = datum, env, n, module
 
 
-def base_name(s):
+def base_name(s: Sym) -> str:
     """The source name a generated name is made from: x for x, x_12 or x2."""
-    return getattr(s, "base", None) or s.name.rstrip("0123456789_") or "v"
+    if isinstance(s, GSym) and s.base:
+        return s.base
+    return s.name.rstrip("0123456789_") or "v"
 
 
-def hidden(name):
+def hidden(name: str) -> Sym:
     """An uninterned symbol: no source text can refer to it."""
     s = object.__new__(Sym)
     s.name = name
     return s
 
 
-def body_of(forms):
+def body_of(forms: list[Any]) -> Ast:
     return forms[0] if len(forms) == 1 else [DO, *forms]
 
 
-def datum(x):
+def datum(x: Ast) -> Value:
     """Turn a quoted s-expression into runtime data (symbols / cons lists)."""
     if isinstance(x, list):
         if len(x) >= 3 and x[-2] is S("."):
@@ -1101,7 +1291,7 @@ def datum(x):
 
 
 # ----------------------------------------------------------------- printing
-def show(v):
+def show(v: Value) -> str:
     if v is None:
         return "nil"
     if v is True:
@@ -1141,7 +1331,7 @@ def show(v):
     return str(v)
 
 
-def flat(a):
+def flat(a: Ast) -> str:
     if isinstance(a, list):
         if len(a) == 2 and a[0] is CODE:
             return "`" + flat(a[1])
@@ -1155,7 +1345,7 @@ def flat(a):
     return show(a)
 
 
-def pretty(a, indent=0, prefix="", width=78):
+def pretty(a: Ast, indent: int = 0, prefix: str = "", width: int = 78) -> str:
     s = prefix + flat(a)
     if len(s) + indent <= width or not isinstance(a, list) or len(a) < 2:
         return s
@@ -1168,7 +1358,9 @@ def pretty(a, indent=0, prefix="", width=78):
         ind = indent + len(prefix) + len("(letrec (")
         bs = [pretty(b, ind, "", width) for b in a[1]]
         head = prefix + "(letrec (" + ("\n" + " " * ind).join(bs) + ")"
-        return head + "\n" + pad + pretty(a[2], indent + len(prefix) + 2, "", width) + ")"
+        return (
+            head + "\n" + pad + pretty(a[2], indent + len(prefix) + 2, "", width) + ")"
+        )
     head = prefix + "(" + flat(a[0])
     rest = a[1:]
     # keep binder lists / short args on the head line
@@ -1193,51 +1385,85 @@ def pretty(a, indent=0, prefix="", width=78):
 
 # ----------------------------------------------------------------- evaluator
 class Interp:
-    def __init__(self):
-        self.glob = {}
+    # Set by install_prims and main:
+    const_of: Callable[[Code], tuple[bool, Value]]
+    equal: Callable[[Value, Value], Value]
+    orig: dict[Sym, Value]  # the primitives as installed
+    gtypes: dict[Sym, CT]  # the level checker's types of the globals
+    par_stats: dict[str, int]  # the last par-map's
+    _prim_names: dict[int, str]
+
+    def __init__(self) -> None:
+        self.glob: dict[Sym, Value] = {}
         self.steps = 0
         self.in_scope = Scope()
-        self.splices = {}  # name -> stage -1 function, from def~ (23): the current module's
+        self.splices: dict[
+            Sym, tuple[Value, int | None]
+        ] = {}  # name -> stage -1 function, from def~ (23): the current module's
         self.module_build = False  # building a file's forms (stage -1)?
-        self.ctx = None  # the module whose forms are being built (25)
+        self.ctx: ModCtx | None = None  # the module whose forms are being built (25)
         self.stage = 0  # ...and whether its stage-0 code or its stage -1 code
-        self.instances = {}  # (path, phase) -> ModCtx of an instantiated module
-        self.loading = set()  # modules being instantiated, to report cycles
+        self.instances: dict[
+            tuple[str, int], ModCtx
+        ] = {}  # (path, phase) -> ModCtx of an instantiated module
+        self.loading: set[tuple[str, int]] = (
+            set()
+        )  # modules being instantiated, to report cycles
         # Scope check: "eager" (default, as BER MetaOCaml) or "off".
         self.scope_mode = "eager"
         self.gensym_n = 0
         self.out = sys.stdout
         self.quiet = 0  # > 0 while load runs a file's forms silently
         self.compile_mode = False  # --compile: run (and closed fns) via Python
-        self.builder = "code"  # what brackets build: code, or with-builder's eval or datum (31)
-        self.erase_check = None  # --erase-check: counts, and what went wrong (31)
+        self.builder = (
+            "code"  # what brackets build: code, or with-builder's eval or datum (31)
+        )
+        self.erase_check: dict[str, Any] | None = (
+            None  # --erase-check: counts, and what went wrong (31)
+        )
         self.comparing = False  # --erase-check: inside a compared call (31)
-        self.cache = None  # --cache DIR: the generation cache, {dir, stats} (32)
-        self.def_core = {}  # with the cache: each module-level name -> its def form
-        self._def_node, self._def_hash = {}, {}
-        self.c_sigs = {}  # offshored C function -> (argument types, result type)
-        self.c_dir = None  # where compiled C goes (a temporary directory)
-        self.c_libs = {}  # .so path -> loaded library
+        self.cache: dict[str, Any] | None = (
+            None  # --cache DIR: the generation cache, {dir, stats} (32)
+        )
+        self.def_core: dict[
+            Sym, Ast
+        ] = {}  # with the cache: each module-level name -> its def form
+        self._def_node: dict[
+            Sym, tuple[Ast, tuple[Canon, list[Sym], tuple[Any, ...], set[str]]]
+        ] = {}
+        self._def_hash: dict[Sym, tuple[str, bool]] = {}
+        self.c_sigs: dict[
+            str, tuple[Any, Any]
+        ] = {}  # offshored C function -> (argument types, result type)
+        self.c_dir: str | None = None  # where compiled C goes (a temporary directory)
+        self.c_libs: dict[str, ctypes.CDLL] = {}  # .so path -> loaded library
         self.file_dir = "."  # directory of the file being run (read-file)
-        self.fn_cache = {}  # id(fn form) -> (form, python fn or None, free names)
-        self.prelude_splices = {}
-        self.defined = set()  # every module-level name expansion has seen (26)
-        self.fn_asts = {}  # module-level function name -> its (fn ...) Core, for kernels (27)
-        self.program = None
+        self.fn_cache: dict[
+            int, tuple[Ast, Prim | None, set[Sym] | None]
+        ] = {}  # id(fn form) -> (form, python fn or None, free names)
+        self.prelude_splices: dict[Sym, Any] = {}
+        self.defined: set[Sym] = (
+            set()
+        )  # every module-level name expansion has seen (26)
+        self.fn_asts: dict[
+            Sym, Ast
+        ] = {}  # module-level function name -> its (fn ...) Core, for kernels (27)
+        self.program: ModCtx | None = None
         Closure.interp = self
         install_prims(self)
 
-    def fresh(self, s, binder=None):
+    def fresh(self, s: Sym, binder: str | None = None) -> GSym:
         """A new generated name for a binder of source name s."""
         if s in self.splices:
             raise StageError(
                 f"{s.name} is a splice, so it can't be bound as a variable: rename the variable"
-                + (f"\n    {binder}" if binder else ""))
+                + (f"\n    {binder}" if binder else "")
+            )
         self.gensym_n += 1
         g = COUNTER_NAMES[self.gensym_n] = GSym(base_name(s), self.gensym_n, binder)
         return g
 
-    def content_name(self, s, key, binder=None):
+    def content_name(self, s: Sym, key: object, binder: str | None = None) -> GSym:
         """The generated name for a genlet or genletrec request whose
         content is key: the same request always gets the same name."""
         base, k = base_name(s), digest(key)
@@ -1247,7 +1473,7 @@ class Interp:
         return g
 
     # -------- scope-extrusion check (dynamic, as in BER MetaOCaml)
-    def check_scope(self, c, where):
+    def check_scope(self, c: Code, where: str) -> None:
         """Every generated variable free in code c must be in scope here."""
         if not c.fv or self.scope_mode == "off":
             return
@@ -1261,7 +1487,7 @@ class Interp:
                     f"  but that binder's body is no longer being built here"
                 )
 
-    def check_closed(self, c):
+    def check_closed(self, c: Code) -> None:
         if c.fv:
             v = min(c.fv, key=lambda v: v.name)
             raise StageError(
@@ -1271,7 +1497,7 @@ class Interp:
             )
 
     # -------- stage 0 evaluation
-    def ev(self, e, env):
+    def ev(self, e: Ast, env: Env) -> Value:
         self.steps += 1
         if isinstance(e, Sym):
             if e in env:
@@ -1289,7 +1515,9 @@ class Interp:
             return e.v
         if not isinstance(e, list):
             if isinstance(e, GlobalRef):
-                raise LangError(f"gen-global: {e.name.name} isn't defined in the module that called the splice")
+                raise LangError(
+                    f"gen-global: {e.name.name} isn't defined in the module that called the splice"
+                )
             return e
         if not e:
             raise LangError("empty application")
@@ -1346,7 +1574,9 @@ class Interp:
                 return self.erased(self.ev(e[1], env))
             raise StageError("escape (~) outside of any bracket")
         if h is SET or h is WHILE:
-            raise StageError(f"{h.name} is only for kernels (code that is offshored): stage 0 is immutable")
+            raise StageError(
+                f"{h.name} is only for kernels (code that is offshored): stage 0 is immutable"
+            )
         if h is UNCHECKED:
             return self.ev(e[1], env)
         if h is RUN:
@@ -1392,7 +1622,9 @@ class Interp:
         except HOST_ERRORS as ex:
             raise locate(host_error(ex), e) from ex
 
-    def compiled_fn(self, e, env, name=None):
+    def compiled_fn(
+        self, e: Ast, env: Env, name: str | None = None
+    ) -> Callable[..., Value] | None:
         """The compiled Python function for the fn form e, if it has one and
         none of its free names is a local variable here."""
         hit = self.fn_cache.get(id(e))
@@ -1400,11 +1632,11 @@ class Interp:
             f, free = compile_fn(self, e[1], e[2], name)
             hit = self.fn_cache[id(e)] = (e, f, free)
         _, f, free = hit
-        if f is None or any(v in env for v in free):
+        if f is None or free is None or any(v in env for v in free):
             return None
         return f
 
-    def apply(self, f, args):
+    def apply(self, f: Value, args: list[Value]) -> Value:
         if isinstance(f, Closure):
             if len(args) != len(f.params):
                 raise LangError(
@@ -1423,7 +1655,7 @@ class Interp:
     # acc collects the generated variables free in the result and its virtual
     # bindings. Each binder enters the current Scope while its body is built,
     # and leaves it after.
-    def bind_body(self, qs, e, env, n, acc):
+    def bind_body(self, qs: list[GSym], e: Ast, env: Env, n: int, acc: Acc) -> Ast:
         sc = self.in_scope.local
         sc.extend(qs)
         inner = Acc()
@@ -1442,7 +1674,7 @@ class Interp:
         acc.add_vb(inner.vb, inner.cand)
         return r
 
-    def guarded(self, acc, builders):
+    def guarded(self, acc: Acc, builders: list[Callable[[Acc], Ast]]) -> list[Ast]:
         """Build the parts of a form that run only conditionally (the branches
         of an if, the rest of a cond, and or or), each into its own Acc.
 
@@ -1464,7 +1696,8 @@ class Interp:
         everywhere = set.intersection(*direct) if len(parts) > 1 else set()
         out = []
         for a, ast in parts:
-            key, mine = None, set()
+            key: SlotKey | None = None
+            mine: set[GSym] = set()
             for r in a.vb:
                 if r.kind != "let" or r.var in a.cand or r.var in everywhere:
                     continue
@@ -1477,7 +1710,11 @@ class Interp:
             out.append(Slot(key, ast) if key else ast)
         return out
 
-    def build_cond(self, clauses, env, n, acc):
+    def build_into(self, e: Ast, env: Env, n: int) -> Callable[[Acc], Ast]:
+        """A part for guarded: code for e, built into the Acc it is given."""
+        return lambda a: self.build(e, env, n, a)
+
+    def build_cond(self, clauses: list[Any], env: Env, n: int, acc: Acc) -> list[Any]:
         """The clauses of a cond at stage 1, with branch-local bindings placed:
         each clause's body is guarded by its test, and the clauses after it by
         the test failing. Bindings local to those later clauses go around a
@@ -1493,19 +1730,21 @@ class Interp:
         if len(rest) == 1 and rest[0][0] is ELSE:
             b, r = self.guarded(
                 acc,
-                [lambda a, x=x: self.build(x, env, n, a) for x in (body, rest[0][1])],
+                [self.build_into(x, env, n) for x in (body, rest[0][1])],
             )
             return [[t, b], [ELSE, r]]
-        rest_ast = [None]
+        rest_ast: list[Ast] = [None]
 
-        def build_rest(a):
+        def build_rest(a: Acc) -> Ast:
             rest_ast[0] = [COND] + self.build_cond(rest, env, n, a)
             return rest_ast[0]
 
         b, r = self.guarded(acc, [lambda a: self.build(body, env, n, a), build_rest])
         return [[t, b]] + (r[1:] if r is rest_ast[0] else [[ELSE, r]])
 
-    def build_andor(self, h, args, env, n, acc):
+    def build_andor(
+        self, h: Sym, args: list[Any], env: Env, n: int, acc: Acc
+    ) -> list[Any]:
         """(and a b ...) / (or a b ...) at stage 1: everything after a runs only
         depending on a's value, so it is guarded like an if branch."""
         first = self.build(args[0], env, n, acc)
@@ -1514,29 +1753,31 @@ class Interp:
         if len(args) == 2:
             (r,) = self.guarded(acc, [lambda a: self.build(args[1], env, n, a)])
             return [h, first, r]
-        rest_ast = [None]
+        rest_ast: list[Ast] = [None]
 
-        def build_rest(a):
+        def build_rest(a: Acc) -> Ast:
             rest_ast[0] = self.build_andor(h, args[1:], env, n, a)
             return rest_ast[0]
 
         (r,) = self.guarded(acc, [build_rest])
         return [h, first] + (r[1:] if r is rest_ast[0] else [r])
 
-    def build(self, e, env, n, acc):
+    def build(self, e: Ast, env: Env, n: int, acc: Acc) -> Ast:
         """Code for e at stage n (see _build). What it makes from a source
         form keeps that form's position, marked as generated."""
         try:
             r = self._build(e, env, n, acc)
         except LangError as ex:
-            if getattr(ex, "unbound", False):  # name the innermost form that mentions it
+            if getattr(
+                ex, "unbound", False
+            ):  # name the innermost form that mentions it
                 raise locate(ex, e) from None
             raise
         if type(r) is list and isinstance(e, Form) and e.pos:
             r = Form(r, (e.pos[0], e.pos[1], not self.module_build))
         return r
 
-    def _build(self, e, env, n, acc):
+    def _build(self, e: Ast, env: Env, n: int, acc: Acc) -> Ast:
         self.steps += 1
         if isinstance(e, Sym):
             if e in env:
@@ -1545,18 +1786,29 @@ class Interp:
                     acc.fv.add(v.sym)
                     return v.sym
                 return lift_value(v)  # cross-stage persistence
-            if self.module_build and self.ctx is not None:  # a module's own or imported name
+            if (
+                self.module_build and self.ctx is not None
+            ):  # a module's own or imported name
                 q = self.ctx.scope[self.stage].get(e)
                 if q is not None:
                     return q
                 if e in EFFECTS:
                     return self.effect(e, self.stage + n - 1)
                 if e in PRIVILEGED and not self.ctx.stdlib:
-                    raise StageError(f"{e.name} is privileged: only the standard library (lib/) may use it. "
-                                     "Index with at, which drops the check given an index proof")
+                    raise StageError(
+                        f"{e.name} is privileged: only the standard library (lib/) may use it. "
+                        "Index with at, which drops the check given an index proof"
+                    )
                 return e
-            if not self.module_build and e not in self.glob and e not in self.defined and e not in CORE_KEYWORDS:
-                ex = LangError(f"unbound variable {e.name} in a bracket, when its code was built")
+            if (
+                not self.module_build
+                and e not in self.glob
+                and e not in self.defined
+                and e not in CORE_KEYWORDS
+            ):
+                ex = LangError(
+                    f"unbound variable {e.name} in a bracket, when its code was built"
+                )
                 ex.unbound = True
                 raise ex
             return e  # a module-level name: its binding, read when the code runs
@@ -1588,7 +1840,10 @@ class Interp:
                 q = self.fresh(name, src)
                 env2[name] = Gen(q)
                 qs.append(q)
-            bs = [[q, self.bind_body(qs, rhs, env2, n, acc)] for q, (_, rhs) in zip(qs, e[1])]
+            bs = [
+                [q, self.bind_body(qs, rhs, env2, n, acc)]
+                for q, (_, rhs) in zip(qs, e[1])
+            ]
             return [LETREC, bs, self.bind_body(qs, e[2], env2, n, acc)]
         if h is LETREC:
             q = self.fresh(e[1], src)
@@ -1622,7 +1877,7 @@ class Interp:
         if n == 1 and h is IF:
             t = self.build(e[1], env, n, acc)
             return [IF, t] + self.guarded(
-                acc, [lambda a, x=x: self.build(x, env, n, a) for x in e[2:]]
+                acc, [self.build_into(x, env, n) for x in e[2:]]
             )
         if n == 1 and h is COND and len(e) > 1:
             return [COND] + self.build_cond(e[1:], env, n, acc)
@@ -1639,7 +1894,7 @@ class Interp:
         return [self.build(x, env, n, acc) for x in e]
 
     # -------- splices (23)
-    def splice_call(self, e, env, n, acc):
+    def splice_call(self, e: Ast, env: Env, n: int, acc: Acc) -> Ast:
         """(name arg ...), name a splice: call it on syntax closures of the
         arguments, at stage n-1, and put the code it returns in place."""
         f, fixed = self.splices[e[0]]
@@ -1667,7 +1922,7 @@ class Interp:
         acc.add_code(c)
         return c.ast
 
-    def run_code(self, c):
+    def run_code(self, c: Code) -> Value:
         """(run c), for code c built by brackets."""
         self.check_closed(c)
         for r in c.vb:
@@ -1685,7 +1940,7 @@ class Interp:
         return self.ev(ast, {})
 
     # ---- builders (31): what brackets build
-    def erased(self, v):
+    def erased(self, v: Value) -> Value:
         """v's erasure: v itself, unless it is a code value built earlier,
         whose erasure is recomputed from how it was made."""
         if not isinstance(v, Code):
@@ -1695,25 +1950,31 @@ class Interp:
             return k
         how = v.erase
         if how is None:
-            raise LangError("not erasable: code built without --erase-check, or open code: " + clip(show(v), 50))
+            raise LangError(
+                "not erasable: code built without --erase-check, or open code: "
+                + clip(show(v), 50)
+            )
         saved, self.builder = self.builder, "eval"
         try:
             if isinstance(how, tuple) and len(how) == 2 and isinstance(how[1], dict):
-                return self.erased(self.ev(how[0], how[1]))  # a bracket's body, in its environment
+                return self.erased(
+                    self.ev(how[0], how[1])
+                )  # a bracket's body, in its environment
             f, args = how  # a primitive's eval meaning, on its arguments' erasures
             return self.erased(f(*[self.erased_deep(a) for a in args]))
         finally:
             self.builder = saved
 
-    def erased_deep(self, v):
+    def erased_deep(self, v: Value) -> Value:
         if isinstance(v, Pair):
             return Pair(self.erased_deep(v.car), self.erased_deep(v.cdr))
         return self.erased(v)
 
-    def check_erasure(self, c, staged):
+    def check_erasure(self, c: Code, staged: Value) -> Value:
         """--erase-check: compare what run made of c with c's erasure, the
         unstaged program. A function is compared on every call."""
         st = self.erase_check
+        assert st is not None
         self.quiet += 1
         try:
             erased = self.erased(c)
@@ -1725,19 +1986,25 @@ class Interp:
         st["runs"] += 1
         return self.compare_erased(staged, erased, "run " + clip(show(c), 50))
 
-    def compare_erased(self, staged, erased, what):
+    def compare_erased(self, staged: Value, erased: Value, what: str) -> Value:
         st = self.erase_check
+        assert st is not None
         if callable(staged) and callable(erased):
-            def both(*xs):
+
+            def both(*xs: Value) -> Value:
                 if self.comparing:  # a call made while comparing: one run is enough,
-                    return self.apply(staged, list(xs))  # else recursion through a table doubles per level
+                    return self.apply(
+                        staged, list(xs)
+                    )  # else recursion through a table doubles per level
                 self.comparing = True
                 try:
                     return compare_call(xs)
                 finally:
                     self.comparing = False
 
-            def compare_call(xs):
+            def compare_call(xs: tuple[Value, ...]) -> Value:
+                a_err: LangError | StageError | None
+                b_err: LangError | StageError | None
                 try:
                     a = self.apply(staged, list(xs))
                 except (LangError, StageError) as ex:
@@ -1761,13 +2028,17 @@ class Interp:
                         # ill-staged, which erasure can't be: not a mismatch
                         st["staging errors"] += 1
                     elif not (a_err and b_err):
-                        st["mismatches"].append(f"{what} ({args}): staged "
-                                                + (f"failed: {a_err}" if a_err else "ran") + ", erased "
-                                                + (f"failed: {b_err}" if b_err else "ran"))
+                        st["mismatches"].append(
+                            f"{what} ({args}): staged "
+                            + (f"failed: {a_err}" if a_err else "ran")
+                            + ", erased "
+                            + (f"failed: {b_err}" if b_err else "ran")
+                        )
                     if a_err:
                         raise a_err
                     return a
                 return self.compare_erased(a, b, f"{what} ({args})")
+
             return both
         if not callable(staged) and not callable(erased):
             try:
@@ -1775,13 +2046,16 @@ class Interp:
             except LangError:
                 same = True  # code or functions inside: not comparable
             if not same:
-                st["mismatches"].append(f"{what}: staged {clip(show(staged), 40)}, erased {clip(show(erased), 40)}")
+                st["mismatches"].append(
+                    f"{what}: staged {clip(show(staged), 40)}, erased {clip(show(erased), 40)}"
+                )
         return staged
 
-    def datum_of(self, body, env):
+    def datum_of(self, body: Ast, env: Env) -> Value:
         """A bracket under the datum builder: its body as data, with each
         escape's value (data too) in its place. Names are plain symbols."""
-        def walk(a):
+
+        def walk(a: Ast) -> Value:
             if isinstance(a, Sym):
                 return S(a.name)
             if isinstance(a, Const):
@@ -1790,7 +2064,9 @@ class Interp:
                 if a[0] is ESC:
                     v = self.ev(a[1], env)
                     if isinstance(v, Code):
-                        raise LangError("datum builder: an escape returned code, not data")
+                        raise LangError(
+                            "datum builder: an escape returned code, not data"
+                        )
                     return v
                 if a[0] is QUOTE:
                     return from_list([QUOTE, datum(a[1])])
@@ -1798,22 +2074,28 @@ class Interp:
                     raise LangError("datum builder: nested brackets aren't supported")
                 return from_list([walk(x) for x in a])
             return a
+
         return walk(body)
 
-    def effect(self, e, stage):
+    def effect(self, e: Sym, stage: int) -> Ast:
         """An effect named in a module's source, in code that runs at stage."""
         ctx = self.ctx
+        assert ctx is not None  # only a module's source names effects
         if ctx.program and stage >= 0:
             return e  # main's own code, or code it generates
         if stage < 0 and e is READ_FILE:  # a build may read its own package
             return lift_value(package_reader(ctx.dir))
         if stage < 0:
-            raise StageError(f"{e.name} is an effect, and stage -1 code has none: "
-                             "a build must be deterministic (read-file reads only the package)")
-        raise StageError(f"{e.name} is an effect, and only the program has it: "
-                         f"{os.path.basename(ctx.path)} must take it as an argument")
+            raise StageError(
+                f"{e.name} is an effect, and stage -1 code has none: "
+                "a build must be deterministic (read-file reads only the package)"
+            )
+        raise StageError(
+            f"{e.name} is an effect, and only the program has it: "
+            f"{os.path.basename(ctx.path)} must take it as an argument"
+        )
 
-    def in_module(self, ctx, stage, f):
+    def in_module[T](self, ctx: ModCtx | None, stage: int, f: Callable[[], T]) -> T:
         """f() with ctx's names and splices in scope at stage."""
         saved = self.module_build, self.ctx, self.stage, self.splices
         self.module_build, self.ctx, self.stage = True, ctx, stage
@@ -1824,14 +2106,21 @@ class Interp:
         finally:
             self.module_build, self.ctx, self.stage, self.splices = saved
 
-    def code_of(self, s, binds):
+    def code_of(self, s: Syntax, binds: list[Value]) -> Code:
         """Build syntax closure s in its own scope, plus binds: a list of
         (name . code of a variable) the expansion supplies."""
         env = dict(s.env)
         for b in reversed(binds):  # the first binding of a name wins
-            if not (isinstance(b, Pair) and isinstance(b.car, Sym) and isinstance(b.cdr, Code)
-                    and isinstance(b.cdr.ast, GSym)):
-                raise LangError("code-of: binds must be (name . code of a variable) pairs, got " + show(b))
+            if not (
+                isinstance(b, Pair)
+                and isinstance(b.car, Sym)
+                and isinstance(b.cdr, Code)
+                and isinstance(b.cdr.ast, GSym)
+            ):
+                raise LangError(
+                    "code-of: binds must be (name . code of a variable) pairs, got "
+                    + show(b)
+                )
             env[b.car] = Gen(b.cdr.ast)
         acc = Acc()
         if s.module is None:
@@ -1844,16 +2133,18 @@ class Interp:
             ast = self.in_module(*s.module, lambda: self.build(s.datum, env, s.n, acc))
         return acc.code(ast)
 
-    def build_module(self, e, stage=0):
+    def build_module(self, e: Ast, stage: int = 0) -> Ast:
         """Build a form of the current module as code at level 1 (the file
         is a bracket): its stage-0 code, or with stage -1 a def~ body or the
         expression of a top-level ~."""
-        def go():
+
+        def go() -> Code:
             acc = Acc()
             return acc.code(self.build(e, {}, 1, acc))
+
         return closed_ast(self.in_module(self.ctx, stage, go))
 
-    def expand(self, form):
+    def expand(self, form: Ast) -> list[Any]:
         """A top-level form as a list of Core forms (none if it only acts at
         stage -1): (def~ ...) defines at stage -1, and ~e runs e now and puts
         the code it returns in its place. That code, and the code a top-level
@@ -1898,7 +2189,9 @@ class Interp:
         if h is DEF:
             name = form[1][0] if isinstance(form[1], list) and form[1] else form[1]
             if isinstance(name, Sym) and name in self.splices:
-                raise StageError(f"{show(name)} is a splice, so it can't be defined with def: rename it")
+                raise StageError(
+                    f"{show(name)} is a splice, so it can't be defined with def: rename it"
+                )
         if h is DEF and isinstance(form[1], list):  # (def (f x ...) body ...)
             q = ctx.define(form[1][0], 0) if ctx is not None else form[1][0]
             fn = self.build_module(at(form, [FN, form[1][1:], body_of(form[2:])]))
@@ -1912,7 +2205,7 @@ class Interp:
             return self.top_forms(self.build_module(form))
         return [self.build_module(form)]
 
-    def top_forms(self, ast):
+    def top_forms(self, ast: Ast) -> list[Any]:
         """Code that a top-level splice call or ~ returned, as top-level
         forms: a do whose parts include definitions is split up, and a
         (def~ name e) takes effect at once. The names it defines become the
@@ -1923,7 +2216,12 @@ class Interp:
             q = ctx.define(ast[1], -1) if ctx is not None else ast[1]
             self.glob[q] = self.ev(ast[2], {})
             return []
-        if isinstance(ast, list) and ast and ast[0] is DO and any(defines(x) for x in ast[1:]):
+        if (
+            isinstance(ast, list)
+            and ast
+            and ast[0] is DO
+            and any(defines(x) for x in ast[1:])
+        ):
             for x in ast[1:]:  # letrec*: they may refer to each other
                 if isinstance(x, list) and x and x[0] is DEF and ctx is not None:
                     ctx.define(x[1], 0)
@@ -1933,14 +2231,16 @@ class Interp:
             return [at(ast, [DEF, q, self.resolve_names(ast[2])])]
         return [self.resolve_names(ast)]
 
-    def resolve_names(self, a):
+    def resolve_names(self, a: Ast) -> Ast:
         """a with the names gen-global computed resolved: each must be a
         stage-0 definition of the module the splice was called from."""
         if isinstance(a, GlobalRef):
             own = self.ctx.own.get(a.name) if self.ctx is not None else None
             if own is None or own[0] != 0:
-                raise StageError(f"gen-global: {a.name.name} isn't defined in this module, and a splice "
-                                 "can name only the calling module's own definitions")
+                raise StageError(
+                    f"gen-global: {a.name.name} isn't defined in this module, and a splice "
+                    "can name only the calling module's own definitions"
+                )
             return own[1]
         if isinstance(a, Slot):
             return Slot(a.key, self.resolve_names(a.ast))
@@ -1948,7 +2248,7 @@ class Interp:
             return a
         return at(a, [self.resolve_names(x) for x in a])
 
-    def expand_forms(self, forms, ctx=None):
+    def expand_forms(self, forms: list[Any], ctx: ModCtx | None = None) -> list[Any]:
         """Expand a file's forms in module ctx (the prelude's if None)."""
         saved = self.ctx, self.splices
         if ctx is not None:
@@ -1958,7 +2258,12 @@ class Interp:
                     name = f[1][0] if isinstance(f[1], list) and f[1] else f[1]
                     if isinstance(name, Sym):
                         ctx.define(name, 0)
-                elif isinstance(f, list) and len(f) == 3 and f[0] is DEF_SPLICE and isinstance(f[1], Sym):
+                elif (
+                    isinstance(f, list)
+                    and len(f) == 3
+                    and f[0] is DEF_SPLICE
+                    and isinstance(f[1], Sym)
+                ):
                     ctx.define(f[1], -1)
         else:
             self.ctx = None
@@ -1975,14 +2280,16 @@ class Interp:
                 self.defined.update(q for _, q in ctx.own.values())
         return out
 
-    def include(self, form):
+    def include(self, form: Ast) -> list[Any]:
         """(load "file") at the top of a program: the file's forms, expanded
         in the program's own scope as if written here, and run silently. So a
         program can reuse another program's definitions (21 measures 02, 17,
         18 and 19). Not for libraries: they are imported."""
         ctx = self.ctx
         if ctx is None or not ctx.program:
-            raise StageError("load is an effect, and only the program has it: import a library instead")
+            raise StageError(
+                "load is an effect, and only the program has it: import a library instead"
+            )
         if len(form) != 2 or not isinstance(form[1], str):
             raise LangError('load: expected (load "file")')
         path = os.path.normpath(os.path.join(ctx.dir, form[1]))
@@ -1990,13 +2297,15 @@ class Interp:
             forms = parse(tokenize(f.read()), source(path))
         return [[QUIET, True], *self.expand_forms(forms, ctx), [QUIET, False]]
 
-    def program_ctx(self, path):
+    def program_ctx(self, path: str) -> ModCtx:
         """The scope of a program file (or one run with load): its stage -1
         definitions are its own, its stage-0 ones plain globals."""
-        return ModCtx(os.path.abspath(path), 0, {0, -1}, self.prelude_splices, program=True)
+        return ModCtx(
+            os.path.abspath(path), 0, {0, -1}, self.prelude_splices, program=True
+        )
 
     # -------- modules (25)
-    def import_module(self, form, stage):
+    def import_module(self, form: Ast, stage: int) -> list[Any]:
         """(import "file" spec ...) or (import~ ...): instantiate the module
         for the phase that the importer's stage-`stage` code runs at, and make
         its exports visible to that code. A spec is a name, or (name new) to
@@ -2005,13 +2314,21 @@ class Interp:
         importer's (phase 0); a phase below 0 has run already."""
         ctx = self.ctx
         if ctx is None or len(form) < 2 or not isinstance(form[1], str):
-            raise LangError(f"{form[0].name}: expected ({form[0].name} \"file\" name ...)")
+            raise LangError(
+                f'{form[0].name}: expected ({form[0].name} "file" name ...)'
+            )
         path = os.path.normpath(os.path.join(ctx.dir, form[1]))
         inst, forms = self.instantiate(path, ctx.base + stage)
-        exported = inst.exports if inst.exports is not None else [*inst.own, *inst.own_splices]
+        exported = (
+            inst.exports if inst.exports is not None else [*inst.own, *inst.own_splices]
+        )
         specs = form[2:] or exported
         for spec in specs:
-            old, new = (spec[0], spec[1]) if isinstance(spec, list) and len(spec) == 2 else (spec, spec)
+            old, new = (
+                (spec[0], spec[1])
+                if isinstance(spec, list) and len(spec) == 2
+                else (spec, spec)
+            )
             if not (isinstance(old, Sym) and isinstance(new, Sym)):
                 raise LangError(f"{form[0].name}: bad spec {flat(spec)}")
             if old not in exported:
@@ -2020,22 +2337,32 @@ class Interp:
                 if stage != 0:
                     continue  # import~ brings values for stage -1 code, not splices
                 if new in ctx.splices and ctx.splices[new] is not inst.splices[old]:
-                    raise StageError(f"{new.name} is already a splice here: rename it on import, ({old.name} other)")
+                    raise StageError(
+                        f"{new.name} is already a splice here: rename it on import, ({old.name} other)"
+                    )
                 ctx.splices[new] = inst.splices[old]
                 continue
-            st, q = inst.own[old] if old in inst.own else (0, inst.scope[0].get(old, old))
-            to = stage + st  # its stage-0 names to the importing stage; its -1 names one below
+            st, q = (
+                inst.own[old] if old in inst.own else (0, inst.scope[0].get(old, old))
+            )
+            to = (
+                stage + st
+            )  # its stage-0 names to the importing stage; its -1 names one below
             if to not in ctx.scope:
                 continue  # nothing in this module runs at that stage
             prev = ctx.scope[to].get(new)
             if prev is not None and prev is not q:
-                raise StageError(f"{new.name} is imported twice: rename one, ({old.name} other)")
+                raise StageError(
+                    f"{new.name} is imported twice: rename one, ({old.name} other)"
+                )
             if to == 0 and new in ctx.own and ctx.own[new][0] == 0:
-                raise StageError(f"{new.name} is defined here and imported from {form[1]}: rename the import")
+                raise StageError(
+                    f"{new.name} is defined here and imported from {form[1]}: rename the import"
+                )
             ctx.scope[to][new] = q
         return forms
 
-    def instantiate(self, path, phase):
+    def instantiate(self, path: str, phase: int) -> tuple[ModCtx, list[Any]]:
         """The instance of module path for phase, made the first time: its
         forms are expanded in a scope of its own, so its names are its own.
         -> (ModCtx, forms still to run)."""
@@ -2061,7 +2388,7 @@ class Interp:
         return ctx, forms
 
     # -------- top level
-    def run_src(self, src, file="prelude"):
+    def run_src(self, src: str, file: str = "prelude") -> Value:
         return self.run_forms(self.expand_forms(parse(tokenize(src), file)))
 
     # -------- the generation cache (32)
@@ -2073,7 +2400,14 @@ class Interp:
     # counters for generated names and serials stand. Its entry is an image
     # of the value. A def that reaches an effect, or a stage-0 set!, is
     # evaluated every time; so is one whose value is a resource.
-    def core_canon(self, a, gm, deps, flags, level=0):
+    def core_canon(
+        self,
+        a: Ast,
+        gm: dict[GSym, int],
+        deps: set[Sym],
+        flags: set[str],
+        level: int = 0,
+    ) -> Canon:
         """Core a as a hashable tuple: binders numbered by first occurrence,
         positions kept (code built from a form carries them). Collects the
         module-level names a mentions in deps, and in flags why it isn't
@@ -2091,17 +2425,28 @@ class Interp:
             return ("k", self.value_canon(a.v, deps, flags))
         if isinstance(a, list):
             if a and a[0] is QUOTE:
-                return ("quote", self.value_canon(datum(a[1]) if len(a) > 1 else None, set(), flags))
+                return (
+                    "quote",
+                    self.value_canon(datum(a[1]) if len(a) > 1 else None, set(), flags),
+                )
             if a and a[0] is SET and level == 0:
                 flags.add("set!")
-            lv = level + 1 if a and a[0] is CODE else level - 1 if a and a[0] is ESC else level
+            lv = (
+                level + 1
+                if a and a[0] is CODE
+                else level - 1
+                if a and a[0] is ESC
+                else level
+            )
             pos = a.pos if isinstance(a, Form) else None
             return ("(", pos, tuple(self.core_canon(x, gm, deps, flags, lv) for x in a))
         if isinstance(a, Slot):
             return ("slot", self.core_canon(a.ast, gm, deps, flags, level))
         return self.value_canon(a, deps, flags)
 
-    def value_canon(self, v, deps, flags, seen=None):
+    def value_canon(
+        self, v: Value, deps: set[Sym], flags: set[str], seen: set[int] | None = None
+    ) -> Canon:
         """A stage-0 value as a hashable tuple, by content."""
         if v is None or isinstance(v, (bool, int, float, str, bytes)):
             return (type(v).__name__, v)
@@ -2122,15 +2467,34 @@ class Interp:
         if isinstance(v, (list, tuple)):
             return ("tuple", tuple(self.value_canon(x, deps, flags, seen) for x in v))
         if isinstance(v, Record):
-            return ("record", sym_canon(v.tag), self.value_canon(tuple(v.vals), deps, flags, seen))
+            return (
+                "record",
+                sym_canon(v.tag),
+                self.value_canon(tuple(v.vals), deps, flags, seen),
+            )
         if isinstance(v, Vector):
             return ("vector", self.value_canon(v.items, deps, flags, seen))
         if isinstance(v, PMap):
-            return ("map", tuple(sorted((repr(self.value_canon(k, deps, flags, seen)),
-                                         self.value_canon(x, deps, flags, seen)) for k, x in v.entries())))
+            return (
+                "map",
+                tuple(
+                    sorted(
+                        (
+                            repr(self.value_canon(k, deps, flags, seen)),
+                            self.value_canon(x, deps, flags, seen),
+                        )
+                        for k, x in v.entries()
+                    )
+                ),
+            )
         if isinstance(v, Closure):
             fn = self.core_canon([FN, v.params, v.body], {}, deps, flags)
-            env = tuple(sorted((k.name, self.value_canon(x, deps, flags, seen)) for k, x in v.env.items()))
+            env = tuple(
+                sorted(
+                    (k.name, self.value_canon(x, deps, flags, seen))
+                    for k, x in v.env.items()
+                )
+            )
             return ("closure", fn, env)
         if isinstance(v, Code):
             return ("code", self.core_canon(closed_ast(v), {}, deps, flags))
@@ -2139,32 +2503,38 @@ class Interp:
         flags.add("unhashable")
         return ("?",)
 
-    def def_node(self, name):
+    def def_node(self, name: Sym) -> tuple[Canon, list[Sym], tuple[Any, ...], set[str]]:
         """(canon, the definitions it mentions, leaves, flags) for a def."""
         form = self.def_core[name]
         memo = self._def_node.get(name)
         if memo is not None and memo[0] is form:
             return memo[1]
-        deps, flags = set(), set()
+        deps: set[Sym] = set()
+        flags: set[str] = set()
         canon = self.core_canon(form, {}, deps, flags)
         defs, leaves = [], []
         for d in sorted(deps, key=lambda d: repr(sym_canon(d))):
             if d in self.def_core:
                 defs.append(d)
             elif d in self.glob:
-                leaves.append((sym_canon(d), self.value_canon(self.glob[d], set(), flags)))
+                leaves.append(
+                    (sym_canon(d), self.value_canon(self.glob[d], set(), flags))
+                )
         r = canon, defs, tuple(leaves), flags
         self._def_node[name] = (form, r)
         return r
 
-    def def_hash(self, name):
+    def def_hash(self, name: Sym) -> tuple[str, bool]:
         """-> (hash of name's definition and all it reaches, impure?)"""
         memo = self._def_hash
         if name in memo:
             return memo[name]
-        index, low, stack, on = {}, {}, [], set()
+        index: dict[Sym, int] = {}
+        low: dict[Sym, int] = {}
+        stack: list[Sym] = []
+        on: set[Sym] = set()
 
-        def strong(v):  # Tarjan
+        def strong(v: Sym) -> None:  # Tarjan
             index[v] = low[v] = len(index)
             stack.append(v)
             on.add(v)
@@ -2194,16 +2564,23 @@ class Interp:
                             h, imp = memo[d]
                             ext.add(h)
                             impure |= imp
-                h = hashlib.blake2b(repr((sorted(parts), sorted(ext))).encode(), digest_size=16).hexdigest()
+                h = hashlib.blake2b(
+                    repr((sorted(parts), sorted(ext))).encode(), digest_size=16
+                ).hexdigest()
                 for m in comp:
-                    memo[m] = (hashlib.blake2b(f"{h} {sym_canon(m)!r}".encode(), digest_size=16).hexdigest(),
-                               impure)
+                    memo[m] = (
+                        hashlib.blake2b(
+                            f"{h} {sym_canon(m)!r}".encode(), digest_size=16
+                        ).hexdigest(),
+                        impure,
+                    )
 
         strong(name)
         return memo[name]
 
-    def cached_def(self, name, rhs):
+    def cached_def(self, name: Sym, rhs: Ast) -> Value:
         """The value of (def name rhs), from the cache if it is there."""
+        assert self.cache is not None
         st = self.cache["stats"]
         h, impure = self.def_hash(name)
         trace = self.cache["trace"]
@@ -2211,8 +2588,12 @@ class Interp:
             st["effects"] += 1
             trace and print(f"cache: {name.name}: effects", file=sys.stderr)
             return self.ev(rhs, {})
-        key = hashlib.blake2b(repr((msp_version(), self.compile_mode, self.gensym_n, SERIAL.n, h)).encode(),
-                              digest_size=16).hexdigest()
+        key = hashlib.blake2b(
+            repr(
+                (msp_version(), self.compile_mode, self.gensym_n, SERIAL.n, h)
+            ).encode(),
+            digest_size=16,
+        ).hexdigest()
         path = os.path.join(self.cache["dir"], key + ".img")
         if os.path.exists(path):
             t0 = time.perf_counter()
@@ -2229,8 +2610,17 @@ class Interp:
         v = self.ev(rhs, {})
         t = time.perf_counter() - t0
         try:
-            data = image_dumps(self, v, {"gbase": gb, "gspan": self.gensym_n - gb,
-                                         "sbase": sb, "sspan": SERIAL.n - sb, "seconds": t})
+            data = image_dumps(
+                self,
+                v,
+                {
+                    "gbase": gb,
+                    "gspan": self.gensym_n - gb,
+                    "sbase": sb,
+                    "sspan": SERIAL.n - sb,
+                    "seconds": t,
+                },
+            )
         except NotImageable:
             st["not imageable"] += 1
             trace and print(f"cache: {name.name}: not imageable", file=sys.stderr)
@@ -2243,7 +2633,7 @@ class Interp:
         trace and print(f"cache: {name.name}: stored", file=sys.stderr)
         return v
 
-    def run_forms(self, forms):
+    def run_forms(self, forms: list[Any]) -> Value:
         """Run forms that expand made."""
         result = None
         if self.cache is not None:  # module scope is letrec*: forward references
@@ -2275,7 +2665,12 @@ class Interp:
                         self.fn_asts[name] = form[2]
                     else:
                         self.fn_asts.pop(name, None)
-                    if self.cache is not None and isinstance(form[2], list) and form[2] and form[2][0] is not QUOTE:
+                    if (
+                        self.cache is not None
+                        and isinstance(form[2], list)
+                        and form[2]
+                        and form[2][0] is not QUOTE
+                    ):
                         v = self.cached_def(name, form[2])
                     else:
                         v = self.ev(form[2], {})
@@ -2292,12 +2687,17 @@ class Interp:
 # Python errors that mean a mistake in the program, not in msp: they become
 # language errors, with a position.
 HOST_ERRORS = (
-    TypeError, ValueError, ZeroDivisionError, IndexError, KeyError,
-    OverflowError, RecursionError,
+    TypeError,
+    ValueError,
+    ZeroDivisionError,
+    IndexError,
+    KeyError,
+    OverflowError,
+    RecursionError,
 )
 
 
-def locate(ex, e):
+def locate[E: LangError | StageError](ex: E, e: Ast) -> E:
     """ex, with the position of form e added if it has none yet: the
     innermost form with a known position names where the error happened."""
     w = where(e)
@@ -2307,14 +2707,14 @@ def locate(ex, e):
     return ex
 
 
-def truthy(v):
+def truthy(v: Value) -> bool:
     return v is not False and v is not None
 
 
 INF = float("inf")
 
 
-def equal(a, b):
+def equal(a: Value, b: Value) -> bool:
     """Structural equality on stage-0 data (memo keys)."""
     if isinstance(a, Pair) and isinstance(b, Pair):
         return equal(a.car, b.car) and equal(a.cdr, b.cdr)
@@ -2323,7 +2723,7 @@ def equal(a, b):
     return type(a) == type(b) and a == b
 
 
-def clip(s, n=200):
+def clip(s: str, n: int = 200) -> str:
     s = " ".join(s.split())
     return s if len(s) <= n else s[: n - 1] + "…"
 
@@ -2331,12 +2731,12 @@ def clip(s, n=200):
 I64 = 1 << 63
 
 
-def package_reader(d):
+def package_reader(d: str) -> Callable[[str], str]:
     """read-file for stage -1 code: files under d (the module's directory)
     only, so a build reads nothing but its own package (26)."""
     root = os.path.realpath(d)
 
-    def read_file(path):
+    def read_file(path: str) -> str:
         full = os.path.realpath(os.path.join(root, path))
         if os.path.commonpath([root, full]) != root:
             raise LangError(f"read-file at stage -1: {path} is outside the package")
@@ -2346,17 +2746,17 @@ def package_reader(d):
     return read_file
 
 
-def sym_canon(s):
+def sym_canon(s: Sym) -> Canon:
     """A module-level name, by content: a module's names by module and phase."""
     if isinstance(s, QSym):
         return ("q", s.name, s.path, s.phase)
     return ("s", s.name)
 
 
-_MSP_VERSION = []
+_MSP_VERSION: list[str] = []
 
 
-def msp_version():
+def msp_version() -> str:
     """A hash of this implementation: a cache entry is made by it."""
     if not _MSP_VERSION:
         with open(os.path.abspath(__file__), "rb") as f:
@@ -2364,7 +2764,7 @@ def msp_version():
     return _MSP_VERSION[0]
 
 
-def lift_value(v):
+def lift_value(v: Value) -> Ast:
     if v is None or isinstance(v, (bool, int, float, str)):
         return v
     if isinstance(v, Sym):
@@ -2384,23 +2784,32 @@ def lift_value(v):
 # function, a C library, a file) is a resource, and is refused.
 
 IMAGE_FORMAT = 1
-_SERIAL_FIELD = {"Closure": "uid", "Code": "uid", "VB": "n", "Locus": "n", "SlotKey": "n"}
+_SERIAL_FIELD = {
+    "Closure": "uid",
+    "Code": "uid",
+    "VB": "n",
+    "Locus": "n",
+    "SlotKey": "n",
+}
 
 
 class NotImageable(LangError):
     pass
 
 
-def prim_names(I):
+def prim_names(I: Interp) -> dict[int, str]:
     """The primitives by identity, for references by name."""
-    m = getattr(I, "_prim_names", None)
+    m: dict[int, str] | None = getattr(I, "_prim_names", None)
     if m is None:
-        m = I._prim_names = {id(v): k.name for k, v in I.orig.items()
-                             if callable(v) and not isinstance(v, Closure)}
+        m = I._prim_names = {
+            id(v): k.name
+            for k, v in I.orig.items()
+            if callable(v) and not isinstance(v, Closure)
+        }
     return m
 
 
-def image_scan(I, v):
+def image_scan(I: Interp, v: Value) -> dict[str, Any]:
     """Everything an image of v holds: -> dict of objects, generated names
     (counter-numbered, by number), serial-numbered objects, and the
     references leaving it. Raises NotImageable on a resource."""
@@ -2435,7 +2844,23 @@ def image_scan(I, v):
             objects += 1
             todo.extend(x.keys())
             todo.extend(x.values())
-        elif isinstance(x, (Pair, Record, Vector, PMap, HNode, Code, VB, SlotKey, Slot, Const, Closure, Proof)):
+        elif isinstance(
+            x,
+            (
+                Pair,
+                Record,
+                Vector,
+                PMap,
+                HNode,
+                Code,
+                VB,
+                SlotKey,
+                Slot,
+                Const,
+                Closure,
+                Proof,
+            ),
+        ):
             objects += 1
             todo.extend(getattr(x, s, None) for s in x.__slots__ if s != "erase")
         elif isinstance(x, Locus):
@@ -2443,19 +2868,27 @@ def image_scan(I, v):
         elif callable(x) and id(x) in prims:
             used_prims.add(prims[id(x)])
         elif callable(x):
-            raise NotImageable(f"not imageable: {show(x)} is a host function (compiled code), a resource")
+            raise NotImageable(
+                f"not imageable: {show(x)} is a host function (compiled code), a resource"
+            )
         else:
             raise NotImageable(f"not imageable: a {t} is a resource")
-    return {"objects": objects, "gens": gens, "serials": serials,
-            "symbols": syms, "names": names, "primitives": used_prims}
+    return {
+        "objects": objects,
+        "gens": gens,
+        "serials": serials,
+        "symbols": syms,
+        "names": names,
+        "primitives": used_prims,
+    }
 
 
 class _ImagePickler(pickle.Pickler):
-    def __init__(self, f, prims):
+    def __init__(self, f: IO[bytes], prims: dict[int, str]) -> None:
         super().__init__(f, protocol=5)
         self.prims = prims
 
-    def persistent_id(self, x):
+    def persistent_id(self, x: object) -> tuple[Any, ...] | None:
         if isinstance(x, GSym):
             return ("g", x.base, x.key, x.binder if isinstance(x.binder, str) else None)
         if isinstance(x, QSym):
@@ -2468,11 +2901,11 @@ class _ImagePickler(pickle.Pickler):
 
 
 class _ImageUnpickler(pickle.Unpickler):
-    def __init__(self, f, I, gen_name):
+    def __init__(self, f: IO[bytes], I: Interp, gen_name: GenName) -> None:
         super().__init__(f)
         self.I, self.gen_name = I, gen_name
 
-    def persistent_load(self, pid):
+    def persistent_load(self, pid: tuple[Any, ...]) -> Any:
         tag = pid[0]
         if tag == "s":
             return S(pid[1])
@@ -2488,20 +2921,27 @@ class _ImageUnpickler(pickle.Unpickler):
             return g
         return self.gen_name(base, key, binder)
 
-    def find_class(self, module, name):
-        if module == __name__ or module == "__main__" or (module == "builtins" and name in ("frozenset", "set")):
+    def find_class(self, module: str, name: str) -> Any:
+        if (
+            module == __name__
+            or module == "__main__"
+            or (module == "builtins" and name in ("frozenset", "set"))
+        ):
             return super().find_class(module, name)
         raise pickle.UnpicklingError(f"an image may not name {module}.{name}")
 
 
-def image_dumps(I, v, meta=None):
+def image_dumps(I: Interp, v: Value, meta: dict[str, Any] | None = None) -> bytes:
     """v as an image: bytes. meta: what the generation cache adds."""
     scan = image_scan(I, v)
     gens = sorted(scan["gens"])
     ns = sorted(getattr(o, _SERIAL_FIELD[type(o).__name__]) for o in scan["serials"])
-    info = {"format": IMAGE_FORMAT,
-            "gens": (gens[0], gens[-1]) if gens else None,
-            "serials": (ns[0], ns[-1]) if ns else None, **(meta or {})}
+    info = {
+        "format": IMAGE_FORMAT,
+        "gens": (gens[0], gens[-1]) if gens else None,
+        "serials": (ns[0], ns[-1]) if ns else None,
+        **(meta or {}),
+    }
     buf = _io.BytesIO()
     try:
         _ImagePickler(buf, prim_names(I)).dump(v)
@@ -2510,7 +2950,7 @@ def image_dumps(I, v, meta=None):
     return pickle.dumps((info, buf.getvalue()), protocol=5)
 
 
-def image_loads(I, data, cache=False):
+def image_loads(I: Interp, data: bytes, cache: bool = False) -> Value:
     """An image's value. Its counter-numbered generated names and serial
     numbers are made anew, after any the process has made, keeping their
     order. From the generation cache (cache=True) the numbers are kept, since
@@ -2519,11 +2959,11 @@ def image_loads(I, data, cache=False):
     info, payload = pickle.loads(data)
     if info.get("format") != IMAGE_FORMAT:
         raise LangError("image-load: not an image, or an image of another format")
-    made = {}
+    made: dict[int, GSym] = {}
     if cache:
         gbase = info["gbase"]
 
-        def gen_name(base, key, binder):
+        def gen_name(base: str, key: int, binder: str | None) -> GSym:
             g = made.get(key)
             if g is None and key <= gbase:
                 g = COUNTER_NAMES.get(key)
@@ -2534,11 +2974,14 @@ def image_loads(I, data, cache=False):
         lo = info["gens"][0] if info["gens"] else 0
         goff = I.gensym_n + 1 - lo
 
-        def gen_name(base, key, binder):
+        def gen_name(base: str, key: int, binder: str | None) -> GSym:
             g = made.get(key)
             if g is None:
-                g = made[key] = COUNTER_NAMES[key + goff] = GSym(base, key + goff, binder)
+                g = made[key] = COUNTER_NAMES[key + goff] = GSym(
+                    base, key + goff, binder
+                )
             return g
+
     v = _ImageUnpickler(_io.BytesIO(payload), I, gen_name).load()
     if cache:
         I.gensym_n = info["gbase"] + info["gspan"]
@@ -2568,11 +3011,13 @@ def image_loads(I, data, cache=False):
 
 
 class _ForkPickler(_ImagePickler):
-    def __init__(self, f, prims, gbase, sbase):
+    def __init__(
+        self, f: IO[bytes], prims: dict[int, str], gbase: int, sbase: int
+    ) -> None:
         super().__init__(f, prims)
         self.gbase, self.sbase = gbase, sbase
 
-    def persistent_id(self, x):
+    def persistent_id(self, x: object) -> tuple[Any, ...] | None:
         if isinstance(x, GSym) and isinstance(x.key, int) and x.key <= self.gbase:
             return ("o", id(x))
         f = _SERIAL_FIELD.get(type(x).__name__)
@@ -2580,39 +3025,45 @@ class _ForkPickler(_ImagePickler):
             return ("o", id(x))
         pid = super().persistent_id(x)
         if pid is None and callable(x) and not isinstance(x, (Closure, type)):
-            raise NotImageable(f"not imageable: {show(x)} is a host function (compiled code), a resource")
+            raise NotImageable(
+                f"not imageable: {show(x)} is a host function (compiled code), a resource"
+            )
         return pid
 
 
 class _ForkUnpickler(_ImageUnpickler):
-    def __init__(self, f, I, gen_name):
+    def __init__(self, f: IO[bytes], I: Interp, gen_name: GenName) -> None:
         super().__init__(f, I, gen_name)
-        self.old = set()
+        self.old: set[int] = set()
 
-    def persistent_load(self, pid):
-        if pid[0] == "o":  # older than the fork: alive in the parent, which waits for the join
+    def persistent_load(self, pid: tuple[Any, ...]) -> Any:
+        if (
+            pid[0] == "o"
+        ):  # older than the fork: alive in the parent, which waits for the join
             self.old.add(pid[1])
             return ctypes.cast(pid[1], ctypes.py_object).value
         return super().persistent_load(pid)
 
 
-def fork_dumps(I, v, gbase, sbase):
+def fork_dumps(I: Interp, v: Value, gbase: int, sbase: int) -> bytes:
     """In a worker: its result, for the join."""
     buf = _io.BytesIO()
     _ForkPickler(buf, prim_names(I), gbase, sbase).dump(v)
-    return pickle.dumps(("ok", I.gensym_n - gbase, SERIAL.n - sbase, buf.getvalue()), protocol=5)
+    return pickle.dumps(
+        ("ok", I.gensym_n - gbase, SERIAL.n - sbase, buf.getvalue()), protocol=5
+    )
 
 
-def fork_loads(I, data, gbase, sbase):
+def fork_loads(I: Interp, data: bytes, gbase: int, sbase: int) -> tuple[Value, int]:
     """At the join: a worker's result, numbered as if its task ran now."""
     tag, *rest = pickle.loads(data)
     if tag != "ok":
         raise LangError(rest[0])
     gspan, sspan, payload = rest
     goff, soff = I.gensym_n - gbase, SERIAL.n - sbase
-    made = {}
+    made: dict[int, GSym] = {}
 
-    def gen_name(base, key, binder):
+    def gen_name(base: str, key: int, binder: str | None) -> GSym:
         g = made.get(key)
         if g is None:
             g = made[key] = COUNTER_NAMES[key + goff] = GSym(base, key + goff, binder)
@@ -2624,7 +3075,11 @@ def fork_loads(I, data, gbase, sbase):
         seen, todo = set(u.old), [v]
         while todo:
             x = todo.pop()
-            if x is None or isinstance(x, (bool, int, float, str, bytes, Sym)) or id(x) in seen:
+            if (
+                x is None
+                or isinstance(x, (bool, int, float, str, bytes, Sym))
+                or id(x) in seen
+            ):
                 continue
             seen.add(id(x))
             f = _SERIAL_FIELD.get(type(x).__name__)
@@ -2659,8 +3114,15 @@ class Unsupported(Exception):
 
 
 _INLINE = {  # primitive -> Python operator, when the primitive is unchanged
-    "+": "+", "-": "-", "*": "*", "mod": "%",
-    "=": "==", "<": "<", ">": ">", "<=": "<=", ">=": ">=",
+    "+": "+",
+    "-": "-",
+    "*": "*",
+    "mod": "%",
+    "=": "==",
+    "<": "<",
+    ">": ">",
+    "<=": "<=",
+    ">=": ">=",
 }
 _BOOL = {"=", "<", ">", "<=", ">="}
 _ATOM = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*|-?[0-9.]+|True|False|None)$")
@@ -2673,23 +3135,25 @@ class PyGen:
     name is assigned once per call, so Python's by-reference closures behave
     like the interpreter's by-value environments."""
 
-    def __init__(self, interp):
+    def __init__(self, interp: Interp) -> None:
         self.I = interp
-        self.out = []
-        self.consts = {}  # python name -> value
-        self.const_ids = {}
+        self.out: list[str] = []
+        self.consts: dict[str, Value] = {}  # python name -> value
+        self.const_ids: dict[int, str] = {}
         self.n = 0
-        self.globals_used = set()
+        self.globals_used: set[Sym] = set()
 
-    def tmp(self, base):
+    def tmp(self, base: str) -> str:
         self.n += 1
         return f"{base}_{self.n}"
 
-    def var(self, sym):
+    def var(self, sym: Sym) -> str:
         """A fresh Python name for a binder, readable in tracebacks."""
-        return self.tmp(re.sub(r"\W|^(?=\d)", "_", sym.name.rstrip("0123456789_")) or "v")
+        return self.tmp(
+            re.sub(r"\W|^(?=\d)", "_", sym.name.rstrip("0123456789_")) or "v"
+        )
 
-    def const(self, v):
+    def const(self, v: object) -> str:
         key = id(v)
         if key not in self.const_ids:
             name = f"K{len(self.consts)}"
@@ -2697,10 +3161,10 @@ class PyGen:
             self.const_ids[key] = name
         return self.const_ids[key]
 
-    def emit(self, ind, s):
+    def emit(self, ind: int, s: str) -> None:
         self.out.append("    " * ind + s)
 
-    def sub(self, f):
+    def sub[T](self, f: Callable[[], T]) -> tuple[T, list[str]]:
         saved, self.out = self.out, []
         try:
             r = f()
@@ -2708,15 +3172,15 @@ class PyGen:
             buf, self.out = self.out, saved
         return r, buf
 
-    def prim_ok(self, h):
+    def prim_ok(self, h: Sym) -> bool:
         return h in self.I.orig and self.I.glob.get(h) is self.I.orig[h]
 
-    def seq(self, es, env, ind):
+    def seq(self, es: list[Any], env: PyEnv, ind: int) -> list[str]:
         """Compile es in order. If a later one needs statements, earlier
         results are saved in temporaries first, to keep evaluation order."""
-        parts = [self.sub(lambda e=e: self.expr(e, env, ind)[0]) for e in es]
+        parts = [self.sub(functools.partial(self.expr, e, env, ind)) for e in es]
         res = []
-        for i, (x, buf) in enumerate(parts):
+        for i, ((x, _), buf) in enumerate(parts):
             self.out.extend(buf)
             if not _ATOM.match(x) and any(b for _, b in parts[i + 1 :]):
                 t = self.tmp("t")
@@ -2725,7 +3189,7 @@ class PyGen:
             res.append(x)
         return res
 
-    def test(self, e, env, ind):
+    def test(self, e: Ast, env: PyEnv, ind: int) -> str:
         x, isbool = self.expr(e, env, ind)
         if isbool:
             return x
@@ -2737,7 +3201,9 @@ class PyGen:
             x = t
         return f"({x} is not False and {x} is not None)"
 
-    def fndef(self, name, params, body, env, ind):
+    def fndef(
+        self, name: str, params: list[Sym], body: Ast, env: PyEnv, ind: int
+    ) -> None:
         env2 = dict(env)
         ps = []
         for p in params:
@@ -2747,7 +3213,7 @@ class PyGen:
         x = self.expr(body, env2, ind + 1)[0]
         self.emit(ind + 1, f"return {x}")
 
-    def expr(self, e, env, ind):
+    def expr(self, e: Ast, env: PyEnv, ind: int) -> tuple[str, bool]:
         """-> (python expression, whether it is certainly a bool)"""
         if isinstance(e, Sym):
             if e in env:
@@ -2777,7 +3243,9 @@ class PyGen:
                 self.emit(ind, f"{py} = {self.expr(e[2], env, ind)[0]}")
             return self.expr(e[3], {**env, e[1]: py}, ind)
         if h is LETREC:
-            bs, body = (e[1], e[2]) if isinstance(e[1], list) else ([[e[1], e[2]]], e[3])
+            bs, body = (
+                (e[1], e[2]) if isinstance(e[1], list) else ([[e[1], e[2]]], e[3])
+            )
             env2 = dict(env)
             for name, _ in bs:
                 env2[name] = self.var(name)
@@ -2793,7 +3261,7 @@ class PyGen:
         if h is IF:
             cond = self.test(e[1], env, ind)
             (b, bb), (c, cb) = [
-                self.sub(lambda x=x: self.expr(x, env, ind + 1))
+                self.sub(functools.partial(self.expr, x, env, ind + 1))
                 for x in (e[2], e[3] if len(e) > 3 else None)
             ]
             if not bb and not cb:
@@ -2822,7 +3290,12 @@ class PyGen:
             return self.expr(e[1], env, ind)
         if h in (CODE, ESC, RUN, DEF, ELSE):
             raise Unsupported(h.name)
-        if isinstance(h, Sym) and h not in env and h.name in _INLINE and self.prim_ok(h):
+        if (
+            isinstance(h, Sym)
+            and h not in env
+            and h.name in _INLINE
+            and self.prim_ok(h)
+        ):
             xs = self.seq(e[1:], env, ind)
             op = _INLINE[h.name]
             if len(xs) == 2:
@@ -2845,7 +3318,7 @@ class PyGen:
     # Each member is still a Python function, entering the loop, for calls
     # that are not tail calls and for use as a value.
 
-    def loop_group(self, bs, env, ind):
+    def loop_group(self, bs: list[Any], env: PyEnv, ind: int) -> None:
         k = self.tmp("which")
         grp = self.tmp("loop")
         members = {}
@@ -2864,7 +3337,14 @@ class PyGen:
             self.emit(ind, f"def {pyname}({', '.join(ps)}):")
             self.emit(ind + 1, f"return {grp}({i}{', ' if kw else ''}{kw})")
 
-    def tail(self, e, env, ind, members, k):
+    def tail(
+        self,
+        e: Ast,
+        env: PyEnv,
+        ind: int,
+        members: dict[Sym, tuple[int, str, list[str]]],
+        k: str,
+    ) -> None:
         """Compile e in tail position of a loop group member: every path ends
         in `return` or, for a tail call to a member, in `continue`."""
         if isinstance(e, list) and e:
@@ -2900,12 +3380,14 @@ class PyGen:
             m = members.get(h) if isinstance(h, Sym) else None
             if m is not None and env.get(h) == m[1] and len(e) - 1 == len(m[2]):
                 xs = self.seq(e[1:], env, ind)
-                self.emit(ind, f"{', '.join([*m[2], k])} = {', '.join([*xs, str(m[0])])}")
+                self.emit(
+                    ind, f"{', '.join([*m[2], k])} = {', '.join([*xs, str(m[0])])}"
+                )
                 self.emit(ind, "continue")
                 return
         self.emit(ind, f"return {self.expr(e, env, ind)[0]}")
 
-    def cond_to_if(self, clauses):
+    def cond_to_if(self, clauses: list[Any]) -> Ast:
         if not clauses:
             return None
         test, body = clauses[0]
@@ -2913,7 +3395,7 @@ class PyGen:
             return body
         return [IF, test, body, self.cond_to_if(clauses[1:])]
 
-    def andor_to_if(self, h, args):
+    def andor_to_if(self, h: Sym, args: list[Any]) -> Ast:
         if not args:
             return h is AND
         _and_or_n[0] += 1
@@ -2923,14 +3405,14 @@ class PyGen:
             return [LET, t, args[0], [IF, t, rest if len(args) > 1 else t, False]]
         return [LET, t, args[0], [IF, t, t, rest if len(args) > 1 else False]]
 
-    def finish(self, entry):
+    def finish(self, entry: str) -> Any:
         ns = dict(self.consts)
         ns["_g"] = self.I.glob
         exec(compile("\n".join(self.out), "<msp>", "exec"), ns)  # noqa: S102
         return ns[entry]
 
 
-def makes_closures(e):
+def makes_closures(e: Ast) -> bool:
     if not isinstance(e, list) or not e or e[0] is QUOTE:
         return False
     if e[0] is FN or e[0] is LETREC:
@@ -2938,7 +3420,7 @@ def makes_closures(e):
     return any(makes_closures(x) for x in e)
 
 
-def tail_calls(e, names):
+def tail_calls(e: Ast, names: set[Sym]) -> bool:
     """Does e call one of names in tail position?"""
     if not isinstance(e, list) or not e:
         return False
@@ -2956,7 +3438,7 @@ def tail_calls(e, names):
     return h in names
 
 
-def loopable(bs):
+def loopable(bs: list[Any]) -> bool:
     """Should this letrec group be compiled as one loop? Only if no member
     makes closures and some member makes a tail call to a member: otherwise
     the loop only adds a call per call. (See PyGen.loop_group.)"""
@@ -2969,26 +3451,29 @@ def loopable(bs):
     return any(tail_calls(rhs[2], names) for _, rhs in bs)
 
 
-def compile_expr(interp, ast):
+def compile_expr(interp: Interp, ast: Ast) -> Callable[[], Value] | None:
     """A Python thunk computing the closed expression ast, or None."""
     gen = PyGen(interp)
     try:
         gen.emit(0, "def _main():")
         x = gen.expr(ast, {}, 1)[0]
         gen.emit(1, f"return {x}")
-        return gen.finish("_main")
-    except (Unsupported, SyntaxError, RecursionError, MemoryError):
+        thunk: Callable[[], Value] = gen.finish("_main")
+        return thunk
+    except Unsupported, SyntaxError, RecursionError, MemoryError:
         return None
 
 
-def compile_fn(interp, params, body, name=None):
+def compile_fn(
+    interp: Interp, params: list[Sym], body: Ast, name: str | None = None
+) -> tuple[Callable[..., Value], set[Sym]] | tuple[None, None]:
     """A Python function for (fn params body) with no free local variables,
     and the set of free names it treats as globals; or (None, None)."""
     gen = PyGen(interp)
     try:
         gen.fndef("_fn", params, body, {}, 0)
         f = gen.finish("_fn")
-    except (Unsupported, SyntaxError, RecursionError, MemoryError):
+    except Unsupported, SyntaxError, RecursionError, MemoryError:
         return None, None
     f.msp_name = name or ""
     if name:
@@ -2996,7 +3481,7 @@ def compile_fn(interp, params, body, name=None):
     return f, gen.globals_used
 
 
-def host_error(ex):
+def host_error(ex: BaseException) -> LangError:
     """A Python exception escaping compiled code (or a primitive), as a
     language error."""
     if isinstance(ex, KeyError) and ex.args and isinstance(ex.args[0], Sym):
@@ -3029,8 +3514,8 @@ class TVar:
 
     __slots__ = ("ref",)
 
-    def __init__(self):
-        self.ref = None
+    def __init__(self) -> None:
+        self.ref: CType | None = None
 
 
 class StrLit:
@@ -3039,18 +3524,18 @@ class StrLit:
 
     __slots__ = ("s", "t")
 
-    def __init__(self, s):
+    def __init__(self, s: str) -> None:
         self.s = s
         self.t = "str"  # a byte is an integer, so a literal is always a string
 
 
-def tfind(t):
+def tfind(t: CType) -> CType:
     while isinstance(t, TVar) and t.ref is not None:
         t = t.ref
     return t
 
 
-def tunify(a, b, where):
+def tunify(a: CType, b: CType, where: str) -> None:
     a, b = tfind(a), tfind(b)
     if a is b:
         return
@@ -3059,7 +3544,12 @@ def tunify(a, b, where):
     if isinstance(a, TVar):
         a.ref = b
         return
-    if isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b) and a[0] == b[0]:
+    if (
+        isinstance(a, tuple)
+        and isinstance(b, tuple)
+        and len(a) == len(b)
+        and a[0] == b[0]
+    ):
         for x, y in zip(a[1:], b[1:]):  # (slice t), (struct name): 27
             tunify(x, y, where)
         return
@@ -3067,7 +3557,7 @@ def tunify(a, b, where):
         raise OffshoreError(f"{where}: {ctshow(a)} where {ctshow(b)} is needed")
 
 
-def tres(t):
+def tres(t: CType) -> str | tuple[Any, ...]:
     """The type t resolved to; what is still unknown defaults to long."""
     t = tfind(t)
     if isinstance(t, TVar):
@@ -3077,7 +3567,7 @@ def tres(t):
     return t
 
 
-def ctshow(t):
+def ctshow(t: CType) -> str:
     t = tfind(t)
     if isinstance(t, TVar):
         return "?"
@@ -3087,27 +3577,80 @@ def ctshow(t):
 
 
 _C_TYPES = {"long": "long", "bool": "bool", "char": "char", "str": "msp_str"}
-_C_PRIMS = {  # name -> (argument types, or "n" for any number of longs; result)
-    "+": ("n", "long"), "-": ("n", "long"), "*": ("n", "long"),
-    "/": (("long", "long"), "long"), "mod": (("long", "long"), "long"),
-    "=": (("long", "long"), "bool"), "<": (("long", "long"), "bool"),
-    ">": (("long", "long"), "bool"), "<=": (("long", "long"), "bool"),
-    ">=": (("long", "long"), "bool"), "eq?": (None, "bool"),
+_C_PRIMS: dict[
+    str, tuple[Any, str | None]
+] = {  # name -> (argument types, or "n" for any number of longs; result)
+    "+": ("n", "long"),
+    "-": ("n", "long"),
+    "*": ("n", "long"),
+    "/": (("long", "long"), "long"),
+    "mod": (("long", "long"), "long"),
+    "=": (("long", "long"), "bool"),
+    "<": (("long", "long"), "bool"),
+    ">": (("long", "long"), "bool"),
+    "<=": (("long", "long"), "bool"),
+    ">=": (("long", "long"), "bool"),
+    "eq?": (None, "bool"),
     "not": (("bool",), "bool"),
-    "string-ref": (("str", "long"), "long"), "string-length": (("str",), "long"),
+    "string-ref": (("str", "long"), "long"),
+    "string-length": (("str",), "long"),
     # a vector parameter is a C slice (27): the same code runs at stage 0
-    "vector-ref": ("slice", None), "vector-length": ("slice", "long"),
+    "vector-ref": ("slice", None),
+    "vector-length": ("slice", "long"),
     "unchecked-ref": ("slice", None),  # 28: only the standard library emits it
 }
 C_GET, C_MAKE = hidden("%get"), hidden("%make")  # record-get and make-record, tag known
-_C_INFIX = {"+": "+", "-": "-", "*": "*", "=": "==", "<": "<", ">": ">",
-            "<=": "<=", ">=": ">=", "eq?": "=="}
+_C_INFIX = {
+    "+": "+",
+    "-": "-",
+    "*": "*",
+    "=": "==",
+    "<": "<",
+    ">": ">",
+    "<=": "<=",
+    ">=": ">=",
+    "eq?": "==",
+}
 _C_KEYWORDS = {
-    "auto", "bool", "break", "case", "char", "const", "continue", "default", "do",
-    "double", "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int",
-    "long", "register", "restrict", "return", "short", "signed", "sizeof", "static",
-    "struct", "switch", "typedef", "union", "unsigned", "void", "volatile", "while",
-    "true", "false", "main", "msp_str",
+    "auto",
+    "bool",
+    "break",
+    "case",
+    "char",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extern",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "register",
+    "restrict",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "struct",
+    "switch",
+    "typedef",
+    "union",
+    "unsigned",
+    "void",
+    "volatile",
+    "while",
+    "true",
+    "false",
+    "main",
+    "msp_str",
 }
 
 C_PRELUDE = """\
@@ -3164,49 +3707,74 @@ int main(void) {
 """
 
 
-def c_name(x):
+def c_name(x: object) -> str:
     s = re.sub(r"\W", "_", x.name if isinstance(x, Sym) else str(x))
     if not s or s[0].isdigit() or s in _C_KEYWORDS:
         s = "_" + s
     return s
 
 
-def c_indent(lines):
+def c_indent(lines: list[str]) -> list[str]:
     return ["  " + s for s in lines]
 
 
 class CGen:
-    def __init__(self, interp, name, lines=False):
+    def __init__(self, interp: Interp, name: Sym, lines: bool = False) -> None:
         self.I = interp
         self.name = c_name(name)
         self.lines = lines  # emit #line directives: C errors and debuggers land on the generator (29)
-        self.at_line = None
-        self.headers = {}  # tag -> the C header that declares an imported struct
-        self.ty = {}  # binder Sym, or id(list node) -> type
-        self.funs = {}  # letrec function Sym -> (parameter types, result type)
-        self.loops = {}  # function of an enclosing loop group -> (label, params)
-        self.lifted = {}  # lifted function Sym -> extra (free) parameters
-        self.protos, self.defs = [], []
+        self.at_line: tuple[str, int] | None = None
+        self.headers: dict[
+            Sym, str
+        ] = {}  # tag -> the C header that declares an imported struct
+        self.ty: dict[Any, CType] = {}  # binder Sym, or id(list node) -> type
+        self.funs: dict[
+            Sym, tuple[list[TVar], TVar]
+        ] = {}  # letrec function Sym -> (parameter types, result type)
+        self.loops: dict[
+            Sym, tuple[str, list[Sym]]
+        ] = {}  # function of an enclosing loop group -> (label, params)
+        self.lifted: dict[
+            Sym, list[Sym]
+        ] = {}  # lifted function Sym -> extra (free) parameters
+        self.protos: list[str] = []
+        self.defs: list[str] = []
         self.n = 0
-        self.owner = {}  # variable -> the letrec function it is local to (None: the top)
-        self.cur = None  # the letrec function being inferred
-        self.structs = {}  # tag -> [(field, type)]: from the kernel's signature (27)
-        self.inout = set()  # parameters passed by pointer: set! writes through
-        self.decls = {}  # C declarations the source needs: key -> text, in order
-        self.rep = {"loops": [], "while loops": 0, "static functions": [], "structs built": 0,
-                    "bounds checks": 0, "unchecked": 0, "string constants": 0}
-        self.assigned = set()  # variables some set! assigns
+        self.owner: dict[
+            Sym, Sym | None
+        ] = {}  # variable -> the letrec function it is local to (None: the top)
+        self.cur: Sym | None = None  # the letrec function being inferred
+        # tag -> [(field, type)]: from the kernel's signature (27)
+        self.structs: dict[Sym, list[tuple[Sym, CType]] | None] = {}
+        self.inout: set[Sym] = (
+            set()
+        )  # parameters passed by pointer: set! writes through
+        self.decls: dict[
+            Any, str | None
+        ] = {}  # C declarations the source needs: key -> text, in order
+        self.rep: dict[str, Any] = {
+            "loops": [],
+            "while loops": 0,
+            "static functions": [],
+            "structs built": 0,
+            "bounds checks": 0,
+            "unchecked": 0,
+            "string constants": 0,
+        }
+        self.assigned: set[Sym] = set()  # variables some set! assigns
 
     # ---- preparation: a fresh tree, cond as nested if, literals unwrapped
-    def prep(self, e):
+    def prep(self, e: Ast) -> Ast:
         r = self._prep(e)
         return at(e, r) if isinstance(r, list) and not isinstance(r, Form) else r
 
-    def _prep(self, e):
+    def _prep(self, e: Ast) -> Ast:
         if isinstance(e, Const):
             if isinstance(e.v, (bool, int, str)):
                 return self.prep(e.v)
-            raise OffshoreError(f"a value persisted from generation time can't be offshored: {clip(show(e.v), 60)}")
+            raise OffshoreError(
+                f"a value persisted from generation time can't be offshored: {clip(show(e.v), 60)}"
+            )
         if isinstance(e, str):
             return StrLit(e)
         if not isinstance(e, list) or not e:
@@ -3232,9 +3800,19 @@ class CGen:
         if e[0] is QUOTE:
             raise OffshoreError(f"quoted data can't be offshored: {clip(flat(e), 60)}")
         h = e[0]
-        if self.orig_prim(h, "record-get") and len(e) == 4 and isinstance(e[2], list) and e[2][0] is QUOTE:
+        if (
+            self.orig_prim(h, "record-get")
+            and len(e) == 4
+            and isinstance(e[2], list)
+            and e[2][0] is QUOTE
+        ):
             return [C_GET, self.prep(e[1]), e[2][1], e[3]]
-        if self.orig_prim(h, "make-record") and len(e) >= 2 and isinstance(e[1], list) and e[1][0] is QUOTE:
+        if (
+            self.orig_prim(h, "make-record")
+            and len(e) >= 2
+            and isinstance(e[1], list)
+            and e[1][0] is QUOTE
+        ):
             return [C_MAKE, e[1][1], *[self.prep(x) for x in e[2:]]]
         if isinstance(h, list) and h and h[0] is LETREC:
             # ((letrec bs f) a ...) -> (letrec bs (f a ...)): genletrec's shape.
@@ -3244,19 +3822,24 @@ class CGen:
                 return [LETREC, h[1], [h[2], *[self.prep(x) for x in e[1:]]]]
         return [self.prep(x) for x in e]
 
-    def orig_prim(self, h, name):
+    def orig_prim(self, h: Ast, name: str) -> bool:
         return h is S(name) and self.I.glob.get(h) is self.I.orig.get(h)
 
-    def fields(self, tag):
+    def fields(self, tag: Sym) -> list[tuple[Sym, CType]]:
         if tag not in self.structs:
-            raise OffshoreError(f"struct {tag.name} isn't in the kernel's signature, so its layout is unknown")
-        return self.structs[tag]
+            raise OffshoreError(
+                f"struct {tag.name} isn't in the kernel's signature, so its layout is unknown"
+            )
+        fs = self.structs[tag]
+        assert fs is not None  # None only while its own fields' types are read
+        return fs
 
-    def sig_type(self, t, top=False):
+    def sig_type(self, t: Value, top: bool = False) -> CType:
         """A type of the signature, as data: i64 bool str (slice t)
         (struct name ((field t) ...)) and, for a parameter, (inout t)."""
         if t in (S("i64"), S("bool"), S("str")):
-            return {"i64": "long"}.get(t.name, t.name)
+            name: str = t.name
+            return {"i64": "long"}.get(name, name)
         if isinstance(t, Pair) and t.car is S("slice"):
             return ("slice", self.sig_type(t.cdr.car))
         if isinstance(t, Pair) and t.car is S("inout") and top:
@@ -3264,36 +3847,50 @@ class CGen:
         if isinstance(t, Pair) and t.car is S("struct"):
             tag = t.cdr.car
             if tag not in self.structs:
-                self.structs[tag] = None  # a struct may hold itself only through a slice
-                if isinstance(t.cdr.cdr.cdr, Pair):  # (struct name fields "header.h"): from c-import
+                self.structs[tag] = (
+                    None  # a struct may hold itself only through a slice
+                )
+                if isinstance(
+                    t.cdr.cdr.cdr, Pair
+                ):  # (struct name fields "header.h"): from c-import
                     self.headers[tag] = t.cdr.cdr.cdr.car
-                self.structs[tag] = [(f.car, self.field_type(f.cdr.car, tag)) for f in to_list(t.cdr.cdr.car)]
+                self.structs[tag] = [
+                    (f.car, self.field_type(f.cdr.car, tag))
+                    for f in to_list(t.cdr.cdr.car)
+                ]
             return ("struct", tag)
         raise OffshoreError(f"not a kernel type: {show(t)}")
 
-    def field_type(self, t, tag):
+    def field_type(self, t: Value, tag: Sym) -> CType:
         if tag in self.headers:  # a C header's types: a C int reads as an i64
             if t is S("i32"):
                 return "long"
-            if t is S("cstr") or not (t in (S("i64"), S("bool")) or isinstance(t, Pair) and t.car is S("struct")):
+            if t is S("cstr") or not (
+                t in (S("i64"), S("bool"))
+                or isinstance(t, Pair)
+                and t.car is S("struct")
+            ):
                 return ("opaque", flat(t))  # kept, passed along, never computed with
         return self.sig_type(t)
 
-    def is_prim(self, h, env):
+    def is_prim(self, h: Ast, env: CEnv) -> bool:
         return (
-            isinstance(h, Sym) and h not in env and h not in self.funs
-            and h.name in _C_PRIMS and h in self.I.orig
+            isinstance(h, Sym)
+            and h not in env
+            and h not in self.funs
+            and h.name in _C_PRIMS
+            and h in self.I.orig
             and self.I.glob.get(h) is self.I.orig[h]
         )
 
     # ---- type inference
-    def infer(self, e, env):
+    def infer(self, e: Ast, env: CEnv) -> CType:
         t = self._infer(e, env)
         if isinstance(e, list):
             self.ty[id(e)] = t
         return t
 
-    def _infer(self, e, env):
+    def _infer(self, e: Ast, env: CEnv) -> CType:
         if isinstance(e, bool):
             return "bool"
         if isinstance(e, int):
@@ -3306,8 +3903,12 @@ class CGen:
             if e in env:
                 return env[e]
             if e in self.funs:
-                raise OffshoreError(f"{e.name} is used as a value: only direct calls to letrec functions can be offshored")
-            raise OffshoreError(f"{e.name} is not a variable of the generated code (global functions aren't offshored)")
+                raise OffshoreError(
+                    f"{e.name} is used as a value: only direct calls to letrec functions can be offshored"
+                )
+            raise OffshoreError(
+                f"{e.name} is not a variable of the generated code (global functions aren't offshored)"
+            )
         if not isinstance(e, list) or not e:
             raise OffshoreError(f"can't offshore {clip(flat(e), 60)}")
         h = e[0]
@@ -3330,7 +3931,9 @@ class CGen:
         if h is SET:
             x = e[1]
             if x not in env:
-                raise OffshoreError(f"set! of {x.name}, which is not a variable of the kernel")
+                raise OffshoreError(
+                    f"set! of {x.name}, which is not a variable of the kernel"
+                )
             if self.owner.get(x, False) != self.cur:
                 raise OffshoreError(f"set! of {x.name} from inside another function")
             self.assigned.add(x)
@@ -3348,7 +3951,9 @@ class CGen:
         if h is LETREC:
             for name, rhs in e[1]:
                 if not (isinstance(rhs, list) and rhs[0] is FN):
-                    raise OffshoreError(f"letrec binds {name.name} to something other than a function")
+                    raise OffshoreError(
+                        f"letrec binds {name.name} to something other than a function"
+                    )
                 self.funs[name] = ([TVar() for _ in rhs[1]], TVar())
             saved = self.cur
             for name, rhs in e[1]:
@@ -3362,10 +3967,16 @@ class CGen:
             self.cur = saved
             return self.infer(e[2], env)
         if h is FN:
-            raise OffshoreError("a function value (closure) can't be offshored, only letrec functions called directly")
+            raise OffshoreError(
+                "a function value (closure) can't be offshored, only letrec functions called directly"
+            )
         if h is C_GET:
             fs = self.fields(e[2])
-            tunify(self.infer(e[1], env), ("struct", e[2]), f"the record of {e[2].name}-{fs[e[3]][0].name}")
+            tunify(
+                self.infer(e[1], env),
+                ("struct", e[2]),
+                f"the record of {e[2].name}-{fs[e[3]][0].name}",
+            )
             return fs[e[3]][1]
         if h is C_MAKE:
             fs = self.fields(e[1])
@@ -3377,7 +3988,9 @@ class CGen:
         if isinstance(h, Sym) and h in self.funs and h not in env:
             pts, rt = self.funs[h]
             if len(pts) != len(e) - 1:
-                raise OffshoreError(f"{h.name} takes {len(pts)} arguments, called with {len(e) - 1}")
+                raise OffshoreError(
+                    f"{h.name} takes {len(pts)} arguments, called with {len(e) - 1}"
+                )
             for a, t in zip(e[1:], pts):
                 tunify(self.infer(a, env), t, f"an argument of {h.name}")
             return rt
@@ -3393,6 +4006,7 @@ class CGen:
                     tunify(ts[1], "long", "an index")
                     return elt
                 return res
+            assert res is not None  # None only for vector-ref: the element's type
             if args == "n":
                 if not ts or (h.name == "-" and len(ts) > 2):
                     raise OffshoreError(f"({h.name}) with {len(ts)} arguments")
@@ -3408,12 +4022,16 @@ class CGen:
             for t, want in zip(ts, args):
                 tunify(t, want, f"an argument of {h.name}")
             return res
-        raise OffshoreError(f"can't offshore a call to {clip(flat(h), 40)}: only C primitives and letrec functions")
+        raise OffshoreError(
+            f"can't offshore a call to {clip(flat(h), 40)}: only C primitives and letrec functions"
+        )
 
-    def ctype(self, t):
+    def ctype(self, t: CType) -> str:
         t = tres(t)
         if isinstance(t, tuple) and t[0] == "opaque":
-            raise OffshoreError(f"a field of C type {t[1]} can't be computed with in a kernel")
+            raise OffshoreError(
+                f"a field of C type {t[1]} can't be computed with in a kernel"
+            )
         if isinstance(t, tuple) and t[0] == "struct" and t[1] in self.headers:
             h = self.headers[t[1]]
             self.decls.setdefault(("include", h), f"#include <{h}>")
@@ -3422,25 +4040,33 @@ class CGen:
             tag = t[1]
             if tag not in self.decls:
                 self.decls[tag] = None  # fields first: their declarations go before
-                fs = "".join(f" {self.ctype(ft)} {c_name(f)};" for f, ft in self.fields(tag))
+                fs = "".join(
+                    f" {self.ctype(ft)} {c_name(f)};" for f, ft in self.fields(tag)
+                )
                 g = f"MSP_STRUCT_{c_name(tag)}"
-                self.decls[tag] = f"#ifndef {g}\n#define {g}\nstruct {c_name(tag)} {{{fs} }};\n#endif"
+                self.decls[tag] = (
+                    f"#ifndef {g}\n#define {g}\nstruct {c_name(tag)} {{{fs} }};\n#endif"
+                )
             return f"struct {c_name(tag)}"
         if isinstance(t, tuple):  # a slice: a pointer and a length, read-only
             elt = self.ctype(t[1])
-            name = "msp_slice_" + re.sub(r"\W", "", elt.replace("struct ", "").replace("msp_", ""))
+            name = "msp_slice_" + re.sub(
+                r"\W", "", elt.replace("struct ", "").replace("msp_", "")
+            )
             if name not in self.decls:
-                self.decls[name] = (f"#ifndef {name.upper()}\n#define {name.upper()}\n"
-                                    f"typedef struct {{ const {elt} *p; long n; }} {name};\n#endif")
+                self.decls[name] = (
+                    f"#ifndef {name.upper()}\n#define {name.upper()}\n"
+                    f"typedef struct {{ const {elt} *p; long n; }} {name};\n#endif"
+                )
             return name
         return _C_TYPES[t]
 
-    def tmp(self, base="t"):
+    def tmp(self, base: str = "t") -> str:
         self.n += 1
         return f"{base}{self.n}_"  # trailing _: never a generated name
 
     # ---- which letrec groups are loops
-    def tail_only(self, names, e, tail):
+    def tail_only(self, names: set[Sym], e: Ast, tail: bool) -> bool:
         """Is every mention of a function in names a call in tail position?"""
         if isinstance(e, Sym):
             return e not in names
@@ -3448,21 +4074,28 @@ class CGen:
             return True
         h = e[0]
         if h is IF:
-            return self.tail_only(names, e[1], False) and all(self.tail_only(names, x, tail) for x in e[2:])
+            return self.tail_only(names, e[1], False) and all(
+                self.tail_only(names, x, tail) for x in e[2:]
+            )
         if h in (AND, OR, DO):
             return all(self.tail_only(names, x, False) for x in e[1:-1]) and (
-                len(e) == 1 or self.tail_only(names, e[-1], tail))
+                len(e) == 1 or self.tail_only(names, e[-1], tail)
+            )
         if h is LET:
-            return self.tail_only(names, e[2], False) and self.tail_only(names, e[3], tail)
+            return self.tail_only(names, e[2], False) and self.tail_only(
+                names, e[3], tail
+            )
         if h is LETREC:
-            return all(self.tail_only(names, r[2], False) for _, r in e[1]) and self.tail_only(names, e[2], tail)
+            return all(
+                self.tail_only(names, r[2], False) for _, r in e[1]
+            ) and self.tail_only(names, e[2], tail)
         if h is FN:
             return self.tail_only(names, e[2], False)
         if h in names:
             return tail and all(self.tail_only(names, a, False) for a in e[1:])
         return all(self.tail_only(names, a, False) for a in e)
 
-    def free_vars(self, e, bound):
+    def free_vars(self, e: Ast, bound: set[Sym]) -> set[Sym]:
         if isinstance(e, Sym):
             return set() if e in bound else {e}
         if not isinstance(e, list) or not e:
@@ -3484,7 +4117,7 @@ class CGen:
         return out
 
     # ---- emission
-    def atom(self, e):
+    def atom(self, e: Ast) -> str:
         if isinstance(e, bool):
             return "true" if e else "false"
         if isinstance(e, int):
@@ -3492,7 +4125,9 @@ class CGen:
         if isinstance(e, StrLit):
             b = e.s.encode()
             if not all(32 <= c < 127 for c in b):
-                raise OffshoreError(f"only printable ASCII strings can be offshored: {e.s!r}")
+                raise OffshoreError(
+                    f"only printable ASCII strings can be offshored: {e.s!r}"
+                )
             self.rep["string constants"] += 1
             esc = e.s.replace("\\", "\\\\").replace('"', '\\"')
             return f'((msp_str){{"{esc}", {len(b)}}})'
@@ -3502,7 +4137,7 @@ class CGen:
             return f"(*{c_name(e)})" if e in self.inout else c_name(e)
         raise OffshoreError(f"can't offshore {clip(flat(e), 60)}")
 
-    def mark(self, e):
+    def mark(self, e: Ast) -> list[str]:
         """A #line directive for e's position, if it moves (29)."""
         if not (self.lines and isinstance(e, Form) and e.pos):
             return []
@@ -3515,13 +4150,15 @@ class CGen:
             path = os.path.relpath(path, self.I.file_dir)
         return [f'#line {line} "{path or f}"']
 
-    def resync(self, text):
+    def resync(self, text: str) -> str:
         """A #line names the next line only: C counts on from there. So
         state the position again before each line of code that would
         otherwise count as a later line of the source (29)."""
         if not self.lines:
             return text
-        out, cur, n = [], None, None
+        out: list[str] = []
+        cur: tuple[int, str] | None = None
+        n: int | None = None
         for line in text.split("\n"):
             m = re.match(r'\s*#line (\d+) (".*")$', line)
             if m:
@@ -3529,19 +4166,21 @@ class CGen:
                 out.append(line)
                 continue
             if cur and n != cur[0] and line.strip() not in ("{", "}", "} else {"):
-                out.append(" " * (len(line) - len(line.lstrip())) + f"#line {cur[0]} {cur[1]}")
+                out.append(
+                    " " * (len(line) - len(line.lstrip())) + f"#line {cur[0]} {cur[1]}"
+                )
                 n = cur[0]
             out.append(line)
             if n is not None:
                 n += 1
         return "\n".join(out)
 
-    def deliver(self, c, dest):
+    def deliver(self, c: str, dest: Dest) -> list[str]:
         if dest[0] == "ret":
             return [f"return {c};"]
         return [f"{dest[1]} = {c};"] + ([f"goto {dest[2]};"] if dest[2] else [])
 
-    def expr(self, e):
+    def expr(self, e: Ast) -> tuple[list[str], str]:
         """-> (statements to run first, a C expression for e's value)"""
         if isinstance(e, list) and e and e[0] in (LET, DO, SET, WHILE):
             m = self.mark(e)
@@ -3549,7 +4188,7 @@ class CGen:
             return m + s, c
         return self._expr(e)
 
-    def _expr(self, e):
+    def _expr(self, e: Ast) -> tuple[list[str], str]:
         if not isinstance(e, list):
             return [], self.atom(e)
         h = e[0]
@@ -3584,8 +4223,10 @@ class CGen:
         if h is C_MAKE:
             parts = [self.expr(a) for a in e[2:]]
             self.rep["structs built"] += 1
-            return ([x for p in parts for x in p[0]],
-                    f"(({self.ctype(('struct', e[1]))}){{{', '.join(c for _, c in parts)}}})")
+            return (
+                [x for p in parts for x in p[0]],
+                f"(({self.ctype(('struct', e[1]))}){{{', '.join(c for _, c in parts)}}})",
+            )
         if h is WHILE:
             self.rep["while loops"] += 1
             s, c = self.expr(e[1])
@@ -3593,7 +4234,11 @@ class CGen:
             for x in e[2:]:
                 body += self.effect(x)
             if s:
-                return ["for (;;) {", *c_indent(s + [f"if (!{c}) break;"] + body), "}"], "false"
+                return [
+                    "for (;;) {",
+                    *c_indent(s + [f"if (!{c}) break;"] + body),
+                    "}",
+                ], "false"
             return [f"while ({c}) {{", *c_indent(body), "}"], "false"
         if h is LETREC:
             if self.loopable(e):
@@ -3601,12 +4246,17 @@ class CGen:
             self.lift_group(e[1])
             return self.expr(e[2])
         if h in self.loops:
-            raise OffshoreError(f"internal: call to loop function {h.name} not in tail position")
+            raise OffshoreError(
+                f"internal: call to loop function {h.name} not in tail position"
+            )
         parts = [self.expr(a) for a in e[1:]]
         stmts = [s for p in parts for s in p[0]]
         args = [c for _, c in parts]
         if h in self.lifted:
-            return stmts, f"{c_name(h)}({', '.join(args + [c_name(v) for v in self.lifted[h]])})"
+            return (
+                stmts,
+                f"{c_name(h)}({', '.join(args + [c_name(v) for v in self.lifted[h]])})",
+            )
         name = h.name
         if name in ("/", "mod"):
             return stmts, f"msp_{'div' if name == '/' else 'mod'}({args[0]}, {args[1]})"
@@ -3619,10 +4269,14 @@ class CGen:
         if name == "string-length":
             return stmts, f"{args[0]}.n"
         if name == "unchecked-ref":
-            for x in e[1:3]:  # the proof was about these variables: they must keep their values
+            for x in e[
+                1:3
+            ]:  # the proof was about these variables: they must keep their values
                 if not isinstance(x, Sym) or x in self.assigned:
-                    raise OffshoreError(f"unchecked-ref through {clip(flat(x), 30)}, which isn't a variable "
-                                        "or is assigned: its proof may no longer hold")
+                    raise OffshoreError(
+                        f"unchecked-ref through {clip(flat(x), 30)}, which isn't a variable "
+                        "or is assigned: its proof may no longer hold"
+                    )
             self.rep["unchecked"] += 1
             return stmts, f"{args[0]}.p[{args[1]}]"
         if name == "vector-ref":
@@ -3636,14 +4290,14 @@ class CGen:
             return stmts, args[0]
         return stmts, "(" + f" {_C_INFIX[name]} ".join(args) + ")"
 
-    def effect(self, e):
+    def effect(self, e: Ast) -> list[str]:
         """Statements that evaluate e for its effect only."""
         s, c = self.expr(e)
         if isinstance(e, list) and e[0] in (SET, WHILE):
             return s  # the assignment or loop is the effect
         return s + [f"(void){c};"]
 
-    def simple(self, e):
+    def simple(self, e: Ast) -> bool:
         """Can e be one C expression? (no binders, no loop jumps)"""
         if not isinstance(e, list):
             return True
@@ -3651,24 +4305,31 @@ class CGen:
             return False
         return all(self.simple(x) for x in e[1:])
 
-    def via_tmp(self, e):
+    def via_tmp(self, e: Ast) -> tuple[list[str], str]:
         t = self.tmp()
-        return [f"{self.ctype(self.ty[id(e)])} {t};"] + self.stmt(e, ("set", t, None)), t
+        return [f"{self.ctype(self.ty[id(e)])} {t};"] + self.stmt(
+            e, ("set", t, None)
+        ), t
 
-    def stmt(self, e, dest):
+    def stmt(self, e: Ast, dest: Dest) -> list[str]:
         """Statements that compute e and deliver its value to dest: ("ret",)
         returns it; ("set", var, label) assigns it, then jumps to label."""
         m = self.mark(e)
         return m + self._stmt(e, dest)
 
-    def _stmt(self, e, dest):
+    def _stmt(self, e: Ast, dest: Dest) -> list[str]:
         if not isinstance(e, list):
             return self.deliver(self.atom(e), dest)
         h = e[0]
         if h is IF:
             s, c = self.expr(e[1])
-            return s + [f"if ({c}) {{", *c_indent(self.stmt(e[2], dest)), "} else {",
-                        *c_indent(self.stmt(e[3], dest)), "}"]
+            return s + [
+                f"if ({c}) {{",
+                *c_indent(self.stmt(e[2], dest)),
+                "} else {",
+                *c_indent(self.stmt(e[3], dest)),
+                "}",
+            ]
         if h is AND or h is OR:
             if self.simple(e):
                 return self.deliver(self.expr(e)[1], dest)
@@ -3677,11 +4338,20 @@ class CGen:
             # (and a b ...) = (if a (and b ...) #f), and dually for or
             s, c = self.expr(e[1])
             test = c if h is AND else f"!{c}"
-            return s + [f"if ({test}) {{", *c_indent(self.stmt([h, *e[2:]], dest)), "} else {",
-                        *c_indent(self.deliver("false" if h is AND else "true", dest)), "}"]
+            return s + [
+                f"if ({test}) {{",
+                *c_indent(self.stmt([h, *e[2:]], dest)),
+                "} else {",
+                *c_indent(self.deliver("false" if h is AND else "true", dest)),
+                "}",
+            ]
         if h is LET:
             s, c = self.expr(e[2])
-            return s + [f"{self.ctype(self.ty[e[1]])} {c_name(e[1])} = {c};"] + self.stmt(e[3], dest)
+            return (
+                s
+                + [f"{self.ctype(self.ty[e[1]])} {c_name(e[1])} = {c};"]
+                + self.stmt(e[3], dest)
+            )
         if h is DO:
             out = []
             for x in e[1:-1]:
@@ -3697,11 +4367,13 @@ class CGen:
         s, c = self.expr(e)
         return s + self.deliver(c, dest)
 
-    def loopable(self, e):
+    def loopable(self, e: Ast) -> bool:
         names = {n for n, _ in e[1]}
-        return all(self.tail_only(names, r[2], True) for _, r in e[1]) and self.tail_only(names, e[2], True)
+        return all(
+            self.tail_only(names, r[2], True) for _, r in e[1]
+        ) and self.tail_only(names, e[2], True)
 
-    def loop_group(self, e, dest):
+    def loop_group(self, e: Ast, dest: Dest) -> list[str]:
         end = []
         if dest[0] == "set" and dest[2] is None:
             label = self.tmp("done")
@@ -3711,13 +4383,15 @@ class CGen:
         for name, rhs in e[1]:
             self.loops[name] = (c_name(name), rhs[1])
             decls += [f"{self.ctype(self.ty[p])} {c_name(p)};" for p in rhs[1]]
-            self.rep["loops"].append((c_name(name), [ctshow(tres(self.ty[p])) for p in rhs[1]]))
+            self.rep["loops"].append(
+                (c_name(name), [ctshow(tres(self.ty[p])) for p in rhs[1]])
+            )
         body = decls + self.stmt(e[2], dest)
         for name, rhs in e[1]:
             body += [f"{c_name(name)}: {{", *c_indent(self.stmt(rhs[2], dest)), "}"]
         return ["{", *c_indent(body), "}"] + end
 
-    def tail_call(self, h, args):
+    def tail_call(self, h: Sym, args: list[Any]) -> list[str]:
         label, params = self.loops[h]
         if len(params) != len(args):
             raise OffshoreError(f"{h.name} takes {len(params)} arguments")
@@ -3739,19 +4413,26 @@ class CGen:
         jump = stmts + direct + late + [f"goto {label};"]
         return jump if not stmts else ["{", *c_indent(jump), "}"]
 
-    def lift_group(self, bs):
+    def lift_group(self, bs: list[Any]) -> None:
         names = {n for n, _ in bs}
         free = set()
         for _, rhs in bs:
             free |= self.free_vars(rhs[2], set(rhs[1]) | names)
         for v in free:
             if v in self.inout:
-                raise OffshoreError(f"{v.name} is an inout parameter, used inside another function")
+                raise OffshoreError(
+                    f"{v.name} is an inout parameter, used inside another function"
+                )
             if v in self.loops:
-                raise OffshoreError(f"{v.name} is a loop, and is called from a function that isn't")
+                raise OffshoreError(
+                    f"{v.name} is a loop, and is called from a function that isn't"
+                )
             free = free | set(self.lifted.get(v, ()))  # calls pass their extras on
         # variables only: primitives and functions aren't passed
-        extra = sorted((v for v in free if v in self.ty and v not in self.funs), key=lambda v: v.name)
+        extra = sorted(
+            (v for v in free if v in self.ty and v not in self.funs),
+            key=lambda v: v.name,
+        )
         for n, _ in bs:
             self.lifted[n] = extra
         saved = self.loops
@@ -3759,25 +4440,43 @@ class CGen:
         try:
             for n, rhs in bs:
                 ps = list(rhs[1]) + extra
-                sig = (f"static {self.ctype(self.funs[n][1])} {c_name(n)}("
-                       + (", ".join(f"{self.ctype(self.ty[p])} {c_name(p)}" for p in ps) or "void") + ")")
+                sig = (
+                    f"static {self.ctype(self.funs[n][1])} {c_name(n)}("
+                    + (
+                        ", ".join(f"{self.ctype(self.ty[p])} {c_name(p)}" for p in ps)
+                        or "void"
+                    )
+                    + ")"
+                )
                 self.protos.append(sig + ";")
                 self.rep["static functions"].append(c_name(n))
-                self.defs.append("\n".join([sig + " {", *c_indent(self.stmt(rhs[2], ("ret",))), "}"]))
+                self.defs.append(
+                    "\n".join([sig + " {", *c_indent(self.stmt(rhs[2], ("ret",))), "}"])
+                )
         finally:
             self.loops = saved
 
-    def function(self, ast, sig=None, result=None):
+    def function(
+        self, ast: Ast, sig: Value = None, result: Value = None
+    ) -> tuple[str, list[CType], CType]:
         """-> (C source, parameter types, result type). sig, if given, is the
         list of parameter types as data, and result the result's (27);
         otherwise they are inferred."""
-        types = [self.sig_type(t, top=True) for t in to_list(sig)] if sig is not None else None
+        types = (
+            [self.sig_type(t, top=True) for t in to_list(sig)]
+            if sig is not None
+            else None
+        )
         rtype = self.sig_type(result) if result is not None else None
         e = self.prep(ast)
         if not (isinstance(e, list) and e and e[0] is FN):
-            raise OffshoreError("offshore expects code for a function, (fn (x ...) body)")
+            raise OffshoreError(
+                "offshore expects code for a function, (fn (x ...) body)"
+            )
         if types is not None and len(types) != len(e[1]):
-            raise OffshoreError(f"the signature has {len(types)} types for {len(e[1])} parameters")
+            raise OffshoreError(
+                f"the signature has {len(types)} types for {len(e[1])} parameters"
+            )
         env = {}
         for k, p in enumerate(e[1]):
             t = types[k] if types else TVar()
@@ -3790,7 +4489,10 @@ class CGen:
         rt = self.infer(e[2], env)
         if rtype is not None:
             tunify(rt, rtype, f"the result of {self.name}")
-        params = [f"{self.ctype(env[p])} {'*' if p in self.inout else ''}{c_name(p)}" for p in e[1]]
+        params = [
+            f"{self.ctype(env[p])} {'*' if p in self.inout else ''}{c_name(p)}"
+            for p in e[1]
+        ]
         self.proto = f"{self.ctype(rt)} {self.name}({', '.join(params) or 'void'})"
         body = self.stmt(e[2], ("ret",))
         parts = [d for d in self.decls.values() if d]
@@ -3798,27 +4500,29 @@ class CGen:
             parts.append("\n".join(self.protos))
         parts += [self.resync(d) for d in self.defs]
         parts.append(self.resync("\n".join([self.proto + " {", *c_indent(body), "}"])))
-        ptypes = [("inout", tres(env[p])) if p in self.inout else tres(env[p]) for p in e[1]]
+        ptypes: list[CType] = [
+            ("inout", tres(env[p])) if p in self.inout else tres(env[p]) for p in e[1]
+        ]
         return "\n\n".join(parts) + "\n", ptypes, tres(rt)
 
 
 # ----------------------------------------------------------------- primitives
-def install_prims(I):
+def install_prims(I: Interp) -> None:
     g = I.glob
 
-    def p(name):
-        def deco(f):
+    def p(name: str) -> Callable[[Prim], Prim]:
+        def deco(f: Prim) -> Prim:
             g[S(name)] = f
             return f
 
         return deco
 
-    def num(op):
+    def num(op: Callable[[tuple[Value, ...]], Value]) -> Prim:
         return lambda *xs: op(xs)
 
     # Integers are i64 and trap on overflow (24). Compiled code (--compile)
     # doesn't check: PyGen is frozen.
-    def i64(r, op):
+    def i64(r: Value, op: str) -> Value:
         if type(r) is int and not -I64 <= r < I64:
             raise LangError(f"integer overflow in {op}: {r} doesn't fit in 64 bits")
         return r
@@ -3826,7 +4530,7 @@ def install_prims(I):
     g[S("+")] = lambda *xs: i64(sum(xs), "+")
     g[S("-")] = lambda a, b=None: i64(-a if b is None else a - b, "-")
 
-    def mul(*xs):
+    def mul(*xs: Value) -> Value:
         r = 1
         for x in xs:
             r *= x
@@ -3845,11 +4549,15 @@ def install_prims(I):
     g[S("not")] = lambda a: not truthy(a)
     g[S("eq?")] = lambda a, b: (
         a is b
-        or (type(a) == type(b) and not isinstance(a, (Pair, Closure, Code, Record, Vector, PMap)) and a == b)
+        or (
+            type(a) == type(b)
+            and not isinstance(a, (Pair, Closure, Code, Record, Vector, PMap))
+            and a == b
+        )
     )
     g[S("cons")] = Pair
 
-    def equal(a, b):
+    def equal(a: Value, b: Value) -> Value:
         """Structural equality (decision 10): atoms as eq?, pairs, records,
         vectors and maps by content. Never on functions or code."""
         if isinstance(a, Pair) and isinstance(b, Pair):
@@ -3859,11 +4567,17 @@ def install_prims(I):
                 a, b = a.cdr, b.cdr
             return equal(a, b)
         if isinstance(a, Record) and isinstance(b, Record):
-            return a.tag is b.tag and len(a.vals) == len(b.vals) and all(map(equal, a.vals, b.vals))
+            return (
+                a.tag is b.tag
+                and len(a.vals) == len(b.vals)
+                and all(map(equal, a.vals, b.vals))
+            )
         if isinstance(a, Vector) and isinstance(b, Vector):
             return len(a.items) == len(b.items) and all(map(equal, a.items, b.items))
         if isinstance(a, PMap) and isinstance(b, PMap):
-            return a.size == b.size and all(b.has(k) and equal(x, b.get(k)) for k, x in a.entries())
+            return a.size == b.size and all(
+                b.has(k) and equal(x, b.get(k)) for k, x in a.entries()
+            )
         if isinstance(a, (Closure, Code)) or callable(a):
             raise LangError("equal?: functions and code have no equality")
         return g[S("eq?")](a, b)
@@ -3871,12 +4585,12 @@ def install_prims(I):
     g[S("equal?")] = equal
     g[S("apply")] = lambda f, args: I.apply(f, to_list(args))
 
-    def car(x):
+    def car(x: Value) -> Value:
         if not isinstance(x, Pair):
             raise LangError("car of " + show(x))
         return x.car
 
-    def cdr(x):
+    def cdr(x: Value) -> Value:
         if not isinstance(x, Pair):
             raise LangError("cdr of " + show(x))
         return x.cdr
@@ -3889,38 +4603,47 @@ def install_prims(I):
     g[S("num?")] = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
     g[S("str?")] = lambda x: isinstance(x, str)
     g[S("list")] = lambda *xs: from_list(list(xs))
+
     # Strings are immutable UTF-8 bytes (24): lengths and indices count
     # bytes, and string-ref returns one, an integer. (Python strings stand in;
     # for ASCII, which isascii() tells in O(1), bytes and characters agree.)
-    def utf8(s):
+    def utf8(s: Value) -> str | bytes:
         if not isinstance(s, str):
             raise LangError("not a string: " + show(s))
         return s if s.isascii() else s.encode()
 
-    def _string_ref(s, i):
+    def _string_ref(s: Value, i: Value) -> int:
         b = utf8(s)
         if not (type(i) is int and 0 <= i < len(b)):
-            raise LangError(f"string-ref: index {show(i)} out of range for length {len(b)}")
-        return ord(b[i]) if type(b) is str else b[i]
+            raise LangError(
+                f"string-ref: index {show(i)} out of range for length {len(b)}"
+            )
+        return ord(b[i]) if isinstance(b, str) else b[i]
 
-    def _substring(s, a, z):
+    def _substring(s: Value, a: Value, z: Value) -> str:
         b = utf8(s)
         if not (type(a) is int and type(z) is int and 0 <= a <= z <= len(b)):
-            raise LangError(f"substring: {show(a)}..{show(z)} out of range for length {len(b)}")
-        if type(b) is str:
+            raise LangError(
+                f"substring: {show(a)}..{show(z)} out of range for length {len(b)}"
+            )
+        if isinstance(b, str):
             return b[a:z]
         try:
             return b[a:z].decode()
         except UnicodeDecodeError:
             raise LangError(f"substring: {a}..{z} splits a UTF-8 character") from None
 
-    def _bytes_string(*bs):
+    def _bytes_string(*bs: Value) -> str:
         if not all(type(x) is int and 0 <= x < 256 for x in bs):
-            raise LangError("bytes->string: expected bytes (0..255), got " + " ".join(map(show, bs)))
+            raise LangError(
+                "bytes->string: expected bytes (0..255), got " + " ".join(map(show, bs))
+            )
         try:
             return bytes(bs).decode()
         except UnicodeDecodeError:
-            raise LangError("bytes->string: not UTF-8: " + " ".join(map(show, bs))) from None
+            raise LangError(
+                "bytes->string: not UTF-8: " + " ".join(map(show, bs))
+            ) from None
 
     g[S("string-length")] = lambda s: len(utf8(s))
     g[S("string-ref")] = _string_ref
@@ -3929,9 +4652,10 @@ def install_prims(I):
     g[S("string")] = _bytes_string  # (string #\a #\b) -> "ab"
     g[S("string->symbol")] = S
     g[S("symbol->string")] = lambda x: x.name
+
     # ---- let(rec)-insertion without effects (Kiselyov & Yallop; MetaOCaml N111)
     @p("genlet")
-    def _genlet(c, locus=None):
+    def _genlet(c: Value, locus: Value = None) -> Code:
         """(genlet c [locus]) -> code for a fresh variable t, carrying the
         virtual binding t = c. It lands at the narrowest of: the locus (the
         top of the final code if none is given) and the binder of any variable
@@ -3946,7 +4670,9 @@ def install_prims(I):
         if c.cand:  # branch-local bindings of c stay inside its branches
             a = Acc()
             a.add_code(c)
-            ast = a.settle(c.ast, lambda r, placed: r.var in a.cand or bool(r.fv & placed))
+            ast = a.settle(
+                c.ast, lambda r, placed: r.var in a.cand or bool(r.fv & placed)
+            )
             c = a.code(ast)
         # Identical code for the same locus shares one binding (common
         # subexpression elimination): its name comes from its content, so
@@ -3964,7 +4690,7 @@ def install_prims(I):
         return acc.code(vb.var)
 
     @p("with-locus")
-    def _with_locus(f):
+    def _with_locus(f: Value) -> Code:
         """(with-locus (fn (l) ...)) -> the code f returns, with the bindings
         genlet made for locus l (and any that depend on them) placed on top."""
         l = Locus(rec=False)
@@ -3983,7 +4709,7 @@ def install_prims(I):
         return acc.code(ast)
 
     @p("mkgenlet")
-    def _mkgenlet(locus):
+    def _mkgenlet(locus: Value) -> Callable[[Value, Value], Code]:
         """(mkgenlet l) -> g. (g gen key) is code for the function that
         (gen key) generates, bound in the letrec made by l's with-locus-rec.
         The same key (compared structurally) gives the same function, so
@@ -3992,13 +4718,21 @@ def install_prims(I):
         if not isinstance(locus, Locus) or not locus.rec:
             raise LangError("mkgenlet: the locus must come from with-locus-rec")
 
-        def g(gen, key):
+        def g(gen: Value, key: Value) -> Code:
             # The request travels up inside the code, like a genlet binding;
             # its name comes from the key, so asking again for the same key
             # gives the same function.
-            name = key.name if isinstance(key, Sym) else f"f{show(key)}" if isinstance(key, int) else "f"
+            name = (
+                key.name
+                if isinstance(key, Sym)
+                else f"f{show(key)}"
+                if isinstance(key, int)
+                else "f"
+            )
             var = I.content_name(
-                S(name), ("rec", content_key(key), locus.n), "genletrec for key " + show(key)
+                S(name),
+                ("rec", content_key(key), locus.n),
+                "genletrec for key " + show(key),
             )
             vb = VB("rec", var, None, frozenset(), locus, gen, key)
             return Code(var, (), [vb])
@@ -4006,7 +4740,7 @@ def install_prims(I):
         return g
 
     @p("with-locus-rec")
-    def _with_locus_rec(f):
+    def _with_locus_rec(f: Value) -> Code:
         """(with-locus-rec (fn (l) ...)) -> the code f returns, inside one
         letrec binding every function requested through (mkgenlet l). The
         generators run here, each once, until no new keys appear."""
@@ -4016,9 +4750,11 @@ def install_prims(I):
             raise LangError("with-locus-rec: body must return code, got " + show(c))
         acc = Acc()
         acc.add_code(c)
-        fns = {}  # var -> (when first requested, the code its generator made)
+        fns: dict[
+            GSym, tuple[int, Code]
+        ] = {}  # var -> (when first requested, the code its generator made)
         while True:  # generating one function may request more
-            first = {}
+            first: dict[GSym, tuple[int, VB]] = {}
             for r in acc.vb:
                 if r.kind == "rec" and r.locus is l and r.var not in fns:
                     first[r.var] = min(first.get(r.var, (r.n,))[0], r.n), r
@@ -4027,11 +4763,13 @@ def install_prims(I):
             for n, r in sorted(first.values(), key=lambda x: x[0]):
                 rhs = I.apply(r.gen, [r.key])
                 if not isinstance(rhs, Code):
-                    raise LangError("genletrec generator must return code, got " + show(rhs))
+                    raise LangError(
+                        "genletrec generator must return code, got " + show(rhs)
+                    )
                 fns[r.var] = n, rhs
                 acc.add_code(rhs)
-        fns = {v: rhs for v, (_, rhs) in sorted(fns.items(), key=lambda x: x[1][0])}
-        names = set(fns)
+        made = {v: rhs for v, (_, rhs) in sorted(fns.items(), key=lambda x: x[1][0])}
+        names = set(made)
         rest = [r for r in acc.vb if r.var not in names]
         for r in rest:
             if r.fv & names:
@@ -4043,12 +4781,12 @@ def install_prims(I):
         out = Acc()
         out.fv |= acc.fv
         out.add_vb(rest, acc.cand)
-        if not fns:
+        if not made:
             return out.code(c.ast)
-        return out.code([LETREC, [[v, rhs.ast] for v, rhs in fns.items()], c.ast])
+        return out.code([LETREC, [[v, rhs.ast] for v, rhs in made.items()], c.ast])
 
     @p("scope-check")
-    def _scope_check(mode):
+    def _scope_check(mode: Value) -> Sym:
         """(scope-check 'eager | 'off) -> the previous mode"""
         if not isinstance(mode, Sym) or mode.name not in ("eager", "off"):
             raise LangError("scope-check: expected 'eager or 'off")
@@ -4056,13 +4794,13 @@ def install_prims(I):
         return S(old)
 
     @p("show")
-    def _show(v):
+    def _show(v: Value) -> str:
         if isinstance(v, Code):
             I.check_scope(v, "show")
         return show(v)
 
     @p("print")
-    def _print(*xs):
+    def _print(*xs: Value) -> None:
         if I.quiet:
             return
         for x in xs:
@@ -4071,16 +4809,18 @@ def install_prims(I):
         print(*[x if isinstance(x, str) else show(x) for x in xs], file=I.out)
 
     @p("error")
-    def _error(*xs):
+    def _error(*xs: Value) -> NoReturn:
         raise LangError(" ".join(x if isinstance(x, str) else show(x) for x in xs))
 
     @p("lift")
-    def _lift(v):
+    def _lift(v: Value) -> Code:
         return Code(lift_value(v))
 
     # ---- computed binders: a parameter list whose length (and name hints)
     # are stage-0 data, and a call with a computed number of arguments.
-    def computed_binders(names, src, f):
+    def computed_binders(
+        names: list[Sym], src: str, f: Value
+    ) -> tuple[list[GSym], Acc, Ast]:
         """Bind fresh variables named after names (hints only), pass their
         code to f, and settle the bindings that need them around its body.
         Returns the variables, an Acc for the result, and the body's AST."""
@@ -4090,7 +4830,9 @@ def install_prims(I):
         try:
             c = I.apply(f, [from_list([Code(q, {q}) for q in qs])])
             if not isinstance(c, Code):
-                raise LangError(src.split()[0] + ": body must return code, got " + show(c))
+                raise LangError(
+                    src.split()[0] + ": body must return code, got " + show(c)
+                )
             I.check_scope(c, src)
         finally:
             del sc[len(sc) - len(qs) :]
@@ -4101,7 +4843,7 @@ def install_prims(I):
         acc.fv -= bound
         return qs, acc, ast
 
-    def hint(x, who):
+    def hint(x: Value, who: str) -> Sym:
         if isinstance(x, str):
             return S(x)
         if not isinstance(x, Sym):
@@ -4109,22 +4851,24 @@ def install_prims(I):
         return x
 
     # ---- syntax closures: what a splice receives (23)
-    def syntax(s, who):
+    def syntax(s: Value, who: str) -> Syntax:
         if not isinstance(s, Syntax):
-            raise LangError(f"{who}: expected a splice argument (syntax), got {show(s)}")
+            raise LangError(
+                f"{who}: expected a splice argument (syntax), got {show(s)}"
+            )
         return s
 
     @p("syntax?")
-    def _syntaxp(s):
+    def _syntaxp(s: Value) -> bool:
         return isinstance(s, Syntax)
 
     @p("syntax->datum")
-    def _syntax_datum(s):
+    def _syntax_datum(s: Value) -> Value:
         """(syntax->datum s) -> the source of splice argument s, as data"""
         return datum(syntax(s, "syntax->datum").datum)
 
     @p("syntax-parts")
-    def _syntax_parts(s):
+    def _syntax_parts(s: Value) -> Value:
         """(syntax-parts s) -> the elements of list form s, as syntax closures
         in the same scope"""
         s = syntax(s, "syntax-parts")
@@ -4133,14 +4877,14 @@ def install_prims(I):
         return from_list([Syntax(x, s.env, s.n, s.module) for x in s.datum])
 
     @p("code-of")
-    def _code_of(s, binds=None):
+    def _code_of(s: Value, binds: Value = None) -> Code:
         """(code-of s [binds]) -> code for splice argument s, built in its own
         scope; binds, a list of (name . `var), adds the binders the expansion
         supplies"""
         return I.code_of(syntax(s, "code-of"), to_list(binds))
 
     @p("code-of-body")
-    def _code_of_body(ss, binds=None):
+    def _code_of_body(ss: Value, binds: Value = None) -> Code:
         """(code-of-body (list s ...) [binds]) -> code for a body of forms,
         (do s ...) if there is more than one; all from the same scope"""
         ss = [syntax(x, "code-of-body") for x in to_list(ss)]
@@ -4155,21 +4899,25 @@ def install_prims(I):
         return I.code_of(Syntax(body, s0.env, s0.n, s0.module), to_list(binds))
 
     @p("gen-cond")
-    def _gen_cond(clauses):
+    def _gen_cond(clauses: Value) -> Code:
         """(gen-cond (list (cons `test `body) ... [(cons 'else `body)])) ->
         code for (cond (test body) ...): a cond with a computed number of
         clauses"""
         acc, parts = Acc(), []
         for c in to_list(clauses):
             if not isinstance(c, Pair) or not isinstance(c.cdr, Code):
-                raise LangError("gen-cond: a clause must be (test . code), got " + show(c))
+                raise LangError(
+                    "gen-cond: a clause must be (test . code), got " + show(c)
+                )
             if c.car is ELSE:
                 test = ELSE
             elif isinstance(c.car, Code):
                 acc.add_code(c.car)
                 test = c.car.ast
             else:
-                raise LangError("gen-cond: a test must be code or 'else, got " + show(c.car))
+                raise LangError(
+                    "gen-cond: a test must be code or 'else, got " + show(c.car)
+                )
             acc.add_code(c.cdr)
             parts.append([test, c.cdr.ast])
         return acc.code([COND, *parts])
@@ -4177,91 +4925,97 @@ def install_prims(I):
     # ---- records, vectors and maps (24). record, variant, match and derive-*
     # are splices in prelude.eb; these are what they generate calls to.
     @p("make-record")
-    def _make_record(tag, *vals):
+    def _make_record(tag: Value, *vals: Value) -> Record:
         """(make-record 'tag v ...) -> a record"""
         if not isinstance(tag, Sym):
             raise LangError("make-record: the tag must be a symbol, got " + show(tag))
         return Record(tag, vals)
 
     @p("record?")
-    def _recordp(v):
+    def _recordp(v: Value) -> bool:
         return isinstance(v, Record)
 
     @p("record-of?")
-    def _record_of(v, tag):
+    def _record_of(v: Value, tag: Value) -> bool:
         """(record-of? v 'tag) -> is v a record of type tag?"""
         return isinstance(v, Record) and v.tag is tag
 
     @p("record-tag")
-    def _record_tag(r):
+    def _record_tag(r: Value) -> Sym:
         if not isinstance(r, Record):
             raise LangError("record-tag: not a record: " + show(r))
         return r.tag
 
     @p("record-get")
-    def _record_get(r, tag, i):
+    def _record_get(r: Value, tag: Value, i: Value) -> Value:
         """(record-get r 'tag i) -> field i of r, which must be a tag"""
         if not (isinstance(r, Record) and r.tag is tag):
             raise LangError(f"expected a {tag.name}, got {show(r)}")
         return r.vals[i]
 
     @p("record-in?")
-    def _record_in(v, tags):
+    def _record_in(v: Value, tags: Value) -> bool:
         """(record-in? v '(tag ...)) -> is v a record of one of these types?"""
         return isinstance(v, Record) and any(v.tag is t for t in to_list(tags))
 
     @p("symbol-append")
-    def _symbol_append(*xs):
+    def _symbol_append(*xs: Value) -> Sym:
         """(symbol-append 'a "-" 'b) -> a-b"""
         return S("".join(x.name if isinstance(x, Sym) else x for x in xs))
 
     @p("vector")
-    def _vector(*xs):
+    def _vector(*xs: Value) -> Vector:
         return Vector(xs)
 
     @p("vector?")
-    def _vectorp(v):
+    def _vectorp(v: Value) -> bool:
         return isinstance(v, Vector)
 
-    def vec(v, who):
+    def vec(v: Value, who: str) -> tuple[Value, ...]:
         if not isinstance(v, Vector):
             raise LangError(f"{who}: not a vector: {show(v)}")
         return v.items
 
     @p("vector-length")
-    def _vector_length(v):
+    def _vector_length(v: Value) -> int:
         return len(vec(v, "vector-length"))
 
     @p("vector-ref")
-    def _vector_ref(v, i):
+    def _vector_ref(v: Value, i: Value) -> Value:
         items = vec(v, "vector-ref")
         if not (isinstance(i, int) and 0 <= i < len(items)):
-            raise LangError(f"vector-ref: index {show(i)} out of range for length {len(items)}")
+            raise LangError(
+                f"vector-ref: index {show(i)} out of range for length {len(items)}"
+            )
         return items[i]
 
     @p("vector-set")
-    def _vector_set(v, i, x):
+    def _vector_set(v: Value, i: Value, x: Value) -> Vector:
         """(vector-set v i x) -> a new vector, with x at i"""
         items = list(vec(v, "vector-set"))
         if not (isinstance(i, int) and 0 <= i < len(items)):
-            raise LangError(f"vector-set: index {show(i)} out of range for length {len(items)}")
+            raise LangError(
+                f"vector-set: index {show(i)} out of range for length {len(items)}"
+            )
         items[i] = x
         return Vector(items)
 
     @p("vector->list")
-    def _vector_list(v):
+    def _vector_list(v: Value) -> Value:
         return from_list(list(vec(v, "vector->list")))
 
     @p("list->vector")
-    def _list_vector(xs):
+    def _list_vector(xs: Value) -> Vector:
         return Vector(to_list(xs))
 
-    def map_key(k, who):
+    def map_key(k: Value, who: str) -> MapKey:
         if not (k is None or isinstance(k, (bool, int, float, str, Sym))):
-            raise LangError(f"{who}: a key must be an atom (number, string, symbol), got {show(k)}")
+            raise LangError(
+                f"{who}: a key must be an atom (number, string, symbol), got {show(k)}"
+            )
         return (type(k), k)
 
-    def pmap(m, who):
+    def pmap(m: Value, who: str) -> PMap:
         if not isinstance(m, PMap):
             raise LangError(f"{who}: not a map: {show(m)}")
         return m
@@ -4269,39 +5023,39 @@ def install_prims(I):
     g[S("empty-map")] = PMap(HNode(0, ()), 0)
 
     @p("map?")
-    def _mapp(v):
+    def _mapp(v: Value) -> bool:
         return isinstance(v, PMap)
 
     @p("map-set")
-    def _map_set(m, k, v):
+    def _map_set(m: Value, k: Value, v: Value) -> PMap:
         """(map-set m k v) -> a new map, with k bound to v"""
         return pmap(m, "map-set").set(map_key(k, "map-set"), v)
 
     @p("map-get")
-    def _map_get(m, k, default=None):
+    def _map_get(m: Value, k: Value, default: Value = None) -> Value:
         """(map-get m k [default]) -> k's value, or default (nil)"""
         return pmap(m, "map-get").get(map_key(k, "map-get"), default)
 
     @p("map-has?")
-    def _map_has(m, k):
+    def _map_has(m: Value, k: Value) -> bool:
         return pmap(m, "map-has?").has(map_key(k, "map-has?"))
 
     @p("map-remove")
-    def _map_remove(m, k):
+    def _map_remove(m: Value, k: Value) -> PMap:
         return pmap(m, "map-remove").remove(map_key(k, "map-remove"))
 
     @p("map-size")
-    def _map_size(m):
+    def _map_size(m: Value) -> int:
         return pmap(m, "map-size").size
 
     @p("map-keys")
-    def _map_keys(m):
+    def _map_keys(m: Value) -> Value:
         """(map-keys m) -> the keys, in content-hash order"""
         pmap(m, "map-keys")
         return from_list([k for k, _ in map_items(m)])
 
     # ---- generating definitions and n-ary forms (24)
-    def gen_seq(head, codes, who):
+    def gen_seq(head: Sym, codes: list[Value], who: str) -> Code:
         acc = Acc()
         for c in codes:
             if not isinstance(c, Code):
@@ -4310,7 +5064,7 @@ def install_prims(I):
         return acc.code([head, *[c.ast for c in codes]])
 
     @p("gen-do")
-    def _gen_do(codes):
+    def _gen_do(codes: Value) -> Value:
         """(gen-do (list `a `b ...)) -> code for (do a b ...)"""
         cs = to_list(codes)
         if not cs:
@@ -4318,18 +5072,18 @@ def install_prims(I):
         return cs[0] if len(cs) == 1 else gen_seq(DO, cs, "gen-do")
 
     @p("gen-and")
-    def _gen_and(codes):
+    def _gen_and(codes: Value) -> Value:
         """(gen-and (list `a ...)) -> code for (and a ...)"""
         cs = to_list(codes)
         return cs[0] if len(cs) == 1 else gen_seq(AND, cs, "gen-and")
 
     @p("gen-or")
-    def _gen_or(codes):
+    def _gen_or(codes: Value) -> Value:
         """(gen-or (list `a ...)) -> code for (or a ...)"""
         cs = to_list(codes)
         return cs[0] if len(cs) == 1 else gen_seq(OR, cs, "gen-or")
 
-    def gen_definition(head, name, c, who):
+    def gen_definition(head: Sym, name: Value, c: Value, who: str) -> Code:
         if not isinstance(name, Sym) or isinstance(name, GSym) or name in CORE_KEYWORDS:
             raise LangError(f"{who}: the name must be a symbol, got {show(name)}")
         if not isinstance(c, Code):
@@ -4339,18 +5093,18 @@ def install_prims(I):
         return acc.code([head, name, c.ast])
 
     @p("gen-def")
-    def _gen_def(name, c):
+    def _gen_def(name: Value, c: Value) -> Code:
         """(gen-def 'name `e) -> code for (def name e): a definition, which a
         top-level splice call or ~ may return"""
         return gen_definition(DEF, name, c, "gen-def")
 
     @p("gen-def~")
-    def _gen_def_splice(name, c):
+    def _gen_def_splice(name: Value, c: Value) -> Code:
         """(gen-def~ 'name `e) -> code for (def~ name e): a stage -1 value"""
         return gen_definition(DEF_SPLICE, name, c, "gen-def~")
 
     @p("gen-global")
-    def _gen_global(name):
+    def _gen_global(name: Value) -> Code:
         """(gen-global 'name) -> code for a name computed from data (derive-eq
         calls point-eq? for a point field): only a stage-0 definition of the
         module that called the splice, never an import, a primitive or an
@@ -4363,22 +5117,26 @@ def install_prims(I):
         return Code(GlobalRef(name))  # maybe defined by the same splice: see top_forms
 
     @p("declared")
-    def _declared(name):
+    def _declared(name: Value) -> Value:
         """(declared 'name) -> name's stage -1 value: the descriptor that
         record or variant bound it to"""
         q = I.ctx.scope[-1].get(name) if I.ctx is not None else None
-        if q not in I.glob:  # only stage -1 definitions: no lookup of a binding by name (26)
+        if (
+            q not in I.glob
+        ):  # only stage -1 definitions: no lookup of a binding by name (26)
             raise LangError(f"{show(name)} is not declared")
         return I.glob[q]
 
     @p("module-instances")
-    def _module_instances():
+    def _module_instances() -> Value:
         """(module-instances) -> ((file phase) ...): the modules imported so
         far, one instance per phase each is used at"""
-        return from_list([from_list([os.path.basename(p), ph]) for p, ph in sorted(I.instances)])
+        return from_list(
+            [from_list([os.path.basename(p), ph]) for p, ph in sorted(I.instances)]
+        )
 
     @p("gen-fn")
-    def _gen_fn(spec, f):
+    def _gen_fn(spec: Value, f: Value) -> Code:
         """(gen-fn n f) or (gen-fn '(a b ...) f) -> code for (fn (q1 ... qn) body)
         where body = (f (list `q1 ... `qn)). The qi are fresh, as for any
         binder: names given as data are only hints for the printed code."""
@@ -4390,19 +5148,23 @@ def install_prims(I):
         return acc.code([FN, qs, ast])
 
     @p("gen-let")
-    def _gen_let(name, rhs, f):
+    def _gen_let(name: Value, rhs: Value, f: Value) -> Code:
         """(gen-let 'name `rhs f) -> code for (let q rhs body), body = (f `q).
         `(let x ...) fixes the binder's name when the bracket is written;
         here the name is data, and like gen-fn's only a hint: q is fresh."""
         if not isinstance(rhs, Code):
-            raise LangError("gen-let expects code for the bound expression, got " + show(rhs))
+            raise LangError(
+                "gen-let expects code for the bound expression, got " + show(rhs)
+            )
         x = hint(name, "gen-let")
-        (q,), acc, ast = computed_binders([x], "gen-let " + x.name, lambda xs: I.apply(f, [car(xs)]))
+        (q,), acc, ast = computed_binders(
+            [x], "gen-let " + x.name, lambda xs: I.apply(f, [car(xs)])
+        )
         acc.add_code(rhs)
         return acc.code([LET, q, rhs.ast, ast])
 
     @p("gen-app")
-    def _gen_app(f, args):
+    def _gen_app(f: Value, args: Value) -> Code:
         """(gen-app `f (list `a `b ...)) -> code for (f a b ...)"""
         cs = [f] + to_list(args)
         acc = Acc()
@@ -4415,7 +5177,7 @@ def install_prims(I):
     # ---- the one thing code may reveal: that it is a constant, and which.
     # A constant mentions no variables, so hygiene and scoping are untouched.
     # What is lost: `3 and `(+ 1 2) can now be told apart.
-    def const_of(c):
+    def const_of(c: Code) -> tuple[bool, Value]:
         a = c.ast
         if a is None or isinstance(a, (bool, int, float, str)):
             return True, a
@@ -4426,7 +5188,7 @@ def install_prims(I):
         return False, None
 
     @p("index-proof")
-    def _index_proof(i, a):
+    def _index_proof(i: Value, a: Value) -> Proof:
         """(index-proof i a) -> a proof that code i is an index in bounds for
         code a. Privileged: only the standard library, whose loop guarantees
         it, may make one (28)."""
@@ -4435,38 +5197,42 @@ def install_prims(I):
         return Proof(i, a)
 
     @p("proof?")
-    def _proofp(x):
+    def _proofp(x: Value) -> bool:
         return isinstance(x, Proof)
 
     @p("proof-index")
-    def _proof_index(p):
+    def _proof_index(p: Value) -> Code:
         """(proof-index p) -> the code for the index p is about"""
         if not isinstance(p, Proof):
             raise LangError("proof-index expects a proof, got " + show(p))
         return p.i
 
     @p("proof-for?")
-    def _proof_for(p, a):
+    def _proof_for(p: Value, a: Value) -> bool:
         """(proof-for? p a) -> is p a proof about vector code a, the same
         variable? (a proof about one vector says nothing about another)"""
-        return (isinstance(p, Proof) and isinstance(a, Code) and isinstance(a.ast, GSym)
-                and p.a.ast is a.ast)
+        return (
+            isinstance(p, Proof)
+            and isinstance(a, Code)
+            and isinstance(a.ast, GSym)
+            and p.a.ast is a.ast
+        )
 
     @p("unchecked-ref")
-    def _unchecked_ref(v, i):
+    def _unchecked_ref(v: Value, i: Value) -> Value:
         """(unchecked-ref v i): vector-ref that C emits without a bounds
         check. Privileged (28). Here, at stage 0, it is still checked."""
         return g[S("vector-ref")](v, i)
 
     @p("code-const?")
-    def _code_constp(c):
+    def _code_constp(c: Value) -> bool:
         """(code-const? c) -> is c a literal or lifted constant?"""
         if not isinstance(c, Code):
             raise LangError("code-const? expects code, got " + show(c))
         return const_of(c)[0]
 
     @p("code-value")
-    def _code_value(c):
+    def _code_value(c: Value) -> Value:
         """(code-value c) -> the value of constant code c"""
         if not isinstance(c, Code):
             raise LangError("code-value expects code, got " + show(c))
@@ -4478,11 +5244,11 @@ def install_prims(I):
     @p(
         "code?"
     )  # the ONLY question you may ask about code: is this a code value at all?
-    def _codep(v):
+    def _codep(v: Value) -> bool:
         return isinstance(v, Code)
 
     @p("try")
-    def _try(thunk):
+    def _try(thunk: Value) -> Pair:
         """(try thunk) -> (#t . result) or (#f . error-message)"""
         try:
             return Pair(True, I.apply(thunk, []))
@@ -4492,20 +5258,24 @@ def install_prims(I):
             return Pair(False, f"LangError: {host_error(ex)}")
 
     @p("check")
-    def _check(src):
+    def _check(src: Value) -> Value:
         """(check "source") -> list of level-check errors (nil if it passes)"""
         gtypes = dict(getattr(I, "gtypes", {})) or {name: UNK for name in g}
         ctx = I.ctx or I.program or I.program_ctx(os.path.join(I.file_dir, "check"))
         ctx = ctx.child()  # sees the module's names and splices, defines nothing in it
-        return from_list(Checker(gtypes).check_forms(I.expand_forms(parse(tokenize(src), "check"), ctx)))
+        return from_list(
+            Checker(gtypes).check_forms(
+                I.expand_forms(parse(tokenize(src), "check"), ctx)
+            )
+        )
 
     @p("compiling?")
-    def _compilingp():
+    def _compilingp() -> bool:
         """(compiling?) -> was msp started with --compile?"""
         return I.compile_mode
 
     @p("time-per-call")
-    def _time_per_call(thunk):
+    def _time_per_call(thunk: Value) -> str:
         """(time-per-call thunk) -> wall-clock time of one call, as a string.
         Calls thunk in batches until a batch takes 0.1s; best of 3. How many
         calls that is depends on the clock, so afterwards the counters for
@@ -4534,7 +5304,7 @@ def install_prims(I):
 
     # ---- offshoring: generated code as C (see CGen)
     @p("offshore")
-    def _offshore(name, c):
+    def _offshore(name: Value, c: Value) -> str:
         """(offshore 'name code) -> C source for code, a (fn (x ...) body),
         as a C function called name. Types are inferred. The source needs
         c-prelude before it (c-load and c-time add it)."""
@@ -4542,7 +5312,9 @@ def install_prims(I):
             raise LangError("offshore expects code, got " + show(c))
         I.check_scope(c, "offshore")
         if c.fv:
-            raise OffshoreError("offshore needs closed code; free: " + ", ".join(v.name for v in c.fv))
+            raise OffshoreError(
+                "offshore needs closed code; free: " + ", ".join(v.name for v in c.fv)
+            )
         ast = closed_ast(c)
         check_core(ast, kernel=True)
         gen = CGen(I, name)
@@ -4550,14 +5322,18 @@ def install_prims(I):
         I.c_sigs[gen.name] = (args, res)
         return src
 
-    def with_globals(ast, kname):
+    def with_globals(ast: Ast, kname: Sym) -> Ast:
         """ast, a (fn ...), with the module-level functions it reaches
         bound around its body: a kernel's C carries its own copies, as static
         functions named after the kernel (27)."""
-        found = {}
+        found: dict[Sym, Ast] = {}
 
-        def walk(a):
-            if isinstance(a, Sym) and a in I.fn_asts and I.glob.get(a) is not I.orig.get(a):
+        def walk(a: Ast) -> None:
+            if (
+                isinstance(a, Sym)
+                and a in I.fn_asts
+                and I.glob.get(a) is not I.orig.get(a)
+            ):
                 if a not in found:
                     found[a] = None
                     found[a] = I.fn_asts[a]
@@ -4571,17 +5347,21 @@ def install_prims(I):
             return ast
         names = {g: hidden(f"{c_name(kname)}__{c_name(g)}") for g in found}
 
-        def sub(a):
+        def sub(a: Ast) -> Ast:
             if isinstance(a, Sym):
                 return names.get(a, a)
             if isinstance(a, list) and a and a[0] is not QUOTE:
                 return at(a, [sub(x) for x in a])
             return a
 
-        return [FN, ast[1], [LETREC, [[names[g], sub(f)] for g, f in found.items()], sub(ast[2])]]
+        return [
+            FN,
+            ast[1],
+            [LETREC, [[names[g], sub(f)] for g, f in found.items()], sub(ast[2])],
+        ]
 
     @p("kernel")
-    def _kernel(name, sig, result, c):
+    def _kernel(name: Value, sig: Value, result: Value, c: Value) -> Record:
         """(kernel 'name '(type ...) 'type code) -> a c-kernel record: (fn (x
         ...) body) as an exported C function with these parameter and result
         types (i64 bool str (slice t) (struct name fields), and (inout t) for
@@ -4591,33 +5371,53 @@ def install_prims(I):
             raise LangError("kernel expects code, got " + show(c))
         I.check_scope(c, "kernel")
         if c.fv:
-            raise OffshoreError("kernel needs closed code; free: " + ", ".join(v.name for v in c.fv))
+            raise OffshoreError(
+                "kernel needs closed code; free: " + ", ".join(v.name for v in c.fv)
+            )
         ast = closed_ast(c)
         check_core(ast, kernel=True)
         gen = CGen(I, name, lines=True)
         src, _, _ = gen.function(canonical(with_globals(ast, name))[0], sig, result)
-        header = "\n\n".join([*(d for d in gen.decls.values() if d), gen.proto + ";"]) + "\n"
+        header = (
+            "\n\n".join([*(d for d in gen.decls.values() if d), gen.proto + ";"]) + "\n"
+        )
         r = gen.rep
-        report = from_list([
-            Pair(S("heap"), 0),
-            Pair(S("loops"), from_list([from_list([S(lbl), *map(S, ts)]) for lbl, ts in r["loops"]])),
-            Pair(S("while-loops"), r["while loops"]),
-            Pair(S("static-functions"), from_list([S(f) for f in r["static functions"]])),
-            Pair(S("structs-built"), r["structs built"]),
-            Pair(S("bounds-checks"), r["bounds checks"]),
-            Pair(S("unchecked"), r["unchecked"]),
-            Pair(S("string-constants"), r["string constants"]),
-        ])
+        report = from_list(
+            [
+                Pair(S("heap"), 0),
+                Pair(
+                    S("loops"),
+                    from_list(
+                        [from_list([S(lbl), *map(S, ts)]) for lbl, ts in r["loops"]]
+                    ),
+                ),
+                Pair(S("while-loops"), r["while loops"]),
+                Pair(
+                    S("static-functions"),
+                    from_list([S(f) for f in r["static functions"]]),
+                ),
+                Pair(S("structs-built"), r["structs built"]),
+                Pair(S("bounds-checks"), r["bounds checks"]),
+                Pair(S("unchecked"), r["unchecked"]),
+                Pair(S("string-constants"), r["string constants"]),
+            ]
+        )
         return Record(S("c-kernel"), (S(gen.name), src, header, sig, result, report))
 
     class MspStr(ctypes.Structure):
         _fields_ = [("p", ctypes.c_char_p), ("n", ctypes.c_long)]
 
-    ctypes_of = {"long": ctypes.c_long, "bool": ctypes.c_bool, "char": ctypes.c_char, "str": MspStr,
-                 "int": ctypes.c_int, "cstr": ctypes.c_char_p}  # the last two for hand-written C
+    ctypes_of = {
+        "long": ctypes.c_long,
+        "bool": ctypes.c_bool,
+        "char": ctypes.c_char,
+        "str": MspStr,
+        "int": ctypes.c_int,
+        "cstr": ctypes.c_char_p,
+    }  # the last two for hand-written C
     g[S("c-prelude")] = C_PRELUDE
 
-    def c_build(src, shared):
+    def c_build(src: str, shared: bool) -> str:
         """Compile C source with cc -O2; cached by content. -> output path"""
         if I.c_dir is None:
             I.c_dir = tempfile.mkdtemp(prefix="msp-c-")
@@ -4630,9 +5430,22 @@ def install_prims(I):
             with open(path, "w") as f:
                 f.write(src)
             flags = ["-shared", "-fPIC"] if shared else []
-            r = subprocess.run(["cc", "-O2", "-std=c11", "-D_POSIX_C_SOURCE=199309L", "-Wall",
-                                *flags, "-o", out, path],
-                               check=False, capture_output=True, text=True)
+            r = subprocess.run(
+                [
+                    "cc",
+                    "-O2",
+                    "-std=c11",
+                    "-D_POSIX_C_SOURCE=199309L",
+                    "-Wall",
+                    *flags,
+                    "-o",
+                    out,
+                    path,
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
             if r.returncode != 0:
                 raise LangError("C compiler failed:\n" + r.stderr.strip())
         return out
@@ -4640,9 +5453,9 @@ def install_prims(I):
     class KStr(ctypes.Structure):  # msp_str, read back by its length
         _fields_ = [("p", ctypes.c_void_p), ("n", ctypes.c_long)]
 
-    ktypes = {}
+    ktypes: dict[str, Any] = {}
 
-    def kctype(t):
+    def kctype(t: Value) -> Any:
         """The ctypes type for a kernel type given as data (27)."""
         if t is S("i64"):
             return ctypes.c_long
@@ -4657,22 +5470,36 @@ def install_prims(I):
         key = flat(t)
         if key not in ktypes:
             if t.car is S("slice"):
-                ktypes[key] = type("Slice", (ctypes.Structure,),
-                                   {"_fields_": [("p", ctypes.POINTER(kctype(t.cdr.car))), ("n", ctypes.c_long)]})
+                ktypes[key] = type(
+                    "Slice",
+                    (ctypes.Structure,),
+                    {
+                        "_fields_": [
+                            ("p", ctypes.POINTER(kctype(t.cdr.car))),
+                            ("n", ctypes.c_long),
+                        ]
+                    },
+                )
             elif t.car is S("struct"):
-                fs = [(c_name(f.car), kctype(f.cdr.car)) for f in to_list(t.cdr.cdr.car)]
-                ktypes[key] = type(c_name(t.cdr.car), (ctypes.Structure,), {"_fields_": fs})
+                fs = [
+                    (c_name(f.car), kctype(f.cdr.car)) for f in to_list(t.cdr.cdr.car)
+                ]
+                ktypes[key] = type(
+                    c_name(t.cdr.car), (ctypes.Structure,), {"_fields_": fs}
+                )
             else:
                 raise LangError(f"c-load: not a kernel type: {show(t)}")
         return ktypes[key]
 
-    def to_c(x, t, keep):
+    def to_c(x: Value, t: Value, keep: list[Any]) -> Any:
         if t is S("cstr"):
             b = x.encode()
             keep.append(b)
             return b
         if t is S("str"):
-            b = ctypes.create_string_buffer(x.encode() if isinstance(x, str) else bytes(x))
+            b = ctypes.create_string_buffer(
+                x.encode() if isinstance(x, str) else bytes(x)
+            )
             keep.append(b)
             return KStr(ctypes.cast(b, ctypes.c_void_p), len(b) - 1)
         if isinstance(t, Pair) and t.car is S("slice"):
@@ -4688,7 +5515,7 @@ def install_prims(I):
             return kctype(t)(*[to_c(v, f.cdr.car, keep) for v, f in zip(x.vals, fs)])
         return x
 
-    def from_c(v, t):
+    def from_c(v: Any, t: Value) -> Value:
         if t is S("cstr"):
             return v.decode() if v is not None else None
         if t is S("str"):
@@ -4697,10 +5524,13 @@ def install_prims(I):
             return Vector(from_c(v.p[i], t.cdr.car) for i in range(v.n))
         if isinstance(t, Pair) and t.car is S("struct"):
             fs = to_list(t.cdr.cdr.car)
-            return Record(t.cdr.car, tuple(from_c(getattr(v, c_name(f.car)), f.cdr.car) for f in fs))
+            return Record(
+                t.cdr.car,
+                tuple(from_c(getattr(v, c_name(f.car)), f.cdr.car) for f in fs),
+            )
         return bool(v) if t is S("bool") else v
 
-    def structs_in(t, out):
+    def structs_in(t: Value, out: dict[Sym, Value]) -> dict[Sym, Value]:
         if isinstance(t, Pair) and t.car is S("struct"):
             out[t.cdr.car] = t
             for f in to_list(t.cdr.cdr.car):
@@ -4709,13 +5539,13 @@ def install_prims(I):
             structs_in(t.cdr.car, out)
         return out
 
-    def load_kernel(k):
+    def load_kernel(k: Record) -> Prim:
         """(c-load kernel) -> a function calling it in C. A struct goes in
         as a record and comes back as one; an inout argument's new value is
         returned after the result: (result new ...)."""
         name, src, _, sig, res, _ = k.vals
         sig = to_list(sig)
-        structs = {}
+        structs: dict[Sym, Value] = {}
         for t in sig:
             structs_in(t, structs)
         path = c_build(src, True)
@@ -4724,13 +5554,17 @@ def install_prims(I):
         f = getattr(I.c_libs[path], name.name)
         inout = [isinstance(t, Pair) and t.car is S("inout") for t in sig]
         base = [t.cdr.car if io else t for t, io in zip(sig, inout)]
-        f.argtypes = [ctypes.POINTER(kctype(t)) if io else kctype(t) for t, io in zip(base, inout)]
+        f.argtypes = [
+            ctypes.POINTER(kctype(t)) if io else kctype(t) for t, io in zip(base, inout)
+        ]
         f.restype = kctype(res)
 
-        def call(*xs):
+        def call(*xs: Value) -> Value:
             if len(xs) != len(sig):
                 raise LangError(f"arity: {name.name} wants {len(sig)} got {len(xs)}")
-            keep, cs, cells = [], [], []
+            keep: list[Any] = []
+            cs: list[Any] = []
+            cells: list[tuple[Any, Value]] = []
             for x, t, io in zip(xs, base, inout):
                 c = to_c(x, t, keep)
                 if io:
@@ -4743,7 +5577,7 @@ def install_prims(I):
         return call
 
     @p("c-load")
-    def _c_load(src, name=None, *sig):
+    def _c_load(src: Value, name: Value = None, *sig: Value) -> Prim:
         """(c-load src 'name) -> a function calling the C function name in
         src, compiled with cc -O2. Its types come from offshore, or are given:
         (c-load src 'name '(long str) 'bool). (c-load kernel) loads a kernel."""
@@ -4763,7 +5597,7 @@ def install_prims(I):
         f.argtypes = [ctypes_of[t] for t in args]
         f.restype = ctypes_of[res]
 
-        def call(*xs):
+        def call(*xs: Value) -> Value:
             if len(xs) != len(args):
                 raise LangError(f"arity: {cname} wants {len(args)} got {len(xs)}")
             cs = []
@@ -4781,60 +5615,75 @@ def install_prims(I):
         return call
 
     @p("c-time")
-    def _c_time(src, setup, call):
+    def _c_time(src: Value, setup: Value, call: Value) -> Pair:
         """(c-time src setup call) -> (result . time per call). Builds a
         program from src, the declarations in setup (make inputs volatile, so
         the C compiler can't specialise on them) and a main that runs the C
         expression call in a loop until it takes 0.1s; best of 3."""
-        prog = src + "\n#include <stdio.h>\n#include <time.h>\n" + setup + C_TIMER.replace("CALL", call)
-        r = subprocess.run([c_build(prog, False)], capture_output=True, text=True, check=True)
+        prog = (
+            src
+            + "\n#include <stdio.h>\n#include <time.h>\n"
+            + setup
+            + C_TIMER.replace("CALL", call)
+        )
+        r = subprocess.run(
+            [c_build(prog, False)], capture_output=True, text=True, check=True
+        )
         result, secs = r.stdout.split()
         ns = float(secs) * 1e9
-        t = f"{ns:.3g} ns" if ns < 1000 else f"{ns / 1000:.3g} µs" if ns < 1e6 else f"{ns / 1e6:.3g} ms"
+        t = (
+            f"{ns:.3g} ns"
+            if ns < 1000
+            else f"{ns / 1000:.3g} µs"
+            if ns < 1e6
+            else f"{ns / 1e6:.3g} ms"
+        )
         return Pair(int(result), t)
 
     @p("read-file")
-    def _read_file(path):
+    def _read_file(path: Value) -> str:
         """(read-file path) -> the file's text; relative to the file being run"""
         with open(os.path.join(I.file_dir, path)) as f:
             return f.read()
 
     @p("steps")
-    def _steps(thunk):
+    def _steps(thunk: Value) -> Pair:
         """(steps thunk) -> (result . number-of-evaluator-steps)"""
         before = I.steps
         r = I.apply(thunk, [])
         return Pair(r, I.steps - before)
 
     @p("allocs")
-    def _allocs(thunk):
+    def _allocs(thunk: Value) -> Value:
         """(allocs thunk) -> (result pairs closures code-values): what one call
         allocates. Pairs and closures are the object program's heap; msp's own
         environments are Python dicts and don't count. Closures made by code
         compiled with --compile are Python functions and don't count either."""
-        made = {Pair: 0, Closure: 0, Code: 0}
-        inits = {cls: cls.__init__ for cls in made}
+        made: dict[type[Pair | Closure | Code], int] = {Pair: 0, Closure: 0, Code: 0}
+        inits: dict[type[Pair | Closure | Code], Callable[..., None]] = {
+            cls: cls.__init__ for cls in made
+        }
 
-        def counting(cls):
+        def counting(cls: type[Pair | Closure | Code]) -> Callable[..., None]:
             orig = inits[cls]
 
-            def init(self, *a, **k):
+            def init(self: object, *a: Any, **k: Any) -> None:
                 made[cls] += 1
                 orig(self, *a, **k)
 
             return init
 
         for cls in made:
-            cls.__init__ = counting(cls)
+            cls.__init__ = counting(cls)  # type: ignore[method-assign]
         try:
             r = I.apply(thunk, [])
         finally:
             for cls, init in inits.items():
-                cls.__init__ = init
+                cls.__init__ = init  # type: ignore[method-assign]
         return from_list([r, made[Pair], made[Closure], made[Code]])
 
     @p("live-peak")
-    def _live_peak(thunk):
+    def _live_peak(thunk: Value) -> Value:
         """(live-peak thunk) -> (result allocated peak): the most pairs,
         closures and code values alive at once during one call, freed as
         soon as nothing refers to them: what an ideal collector would hold.
@@ -4842,8 +5691,8 @@ def install_prims(I):
         st = {"live": 0, "peak": 0, "made": 0}
         saved = {cls: cls.__init__ for cls in TRACKED}
 
-        def counting(orig):
-            def init(self, *a, **k):
+        def counting(orig: Callable[..., None]) -> Callable[..., None]:
+            def init(self: object, *a: Any, **k: Any) -> None:
                 st["made"] += 1
                 st["live"] += 1
                 st["peak"] = max(st["peak"], st["live"])
@@ -4851,32 +5700,32 @@ def install_prims(I):
 
             return init
 
-        def dead(self):
+        def dead(self: object) -> None:
             st["live"] -= 1
 
         gc.collect()
         gc.disable()
         for cls, init in saved.items():
-            cls.__init__ = counting(init)
-            cls.__del__ = dead
+            cls.__init__ = counting(init)  # type: ignore[method-assign]
+            cls.__del__ = dead  # type: ignore[union-attr]
         try:
             r = I.apply(thunk, [])
         finally:
             for cls, init in saved.items():
-                cls.__init__ = init
-                del cls.__del__
+                cls.__init__ = init  # type: ignore[method-assign]
+                del cls.__del__  # type: ignore[union-attr]
             gc.enable()
         return from_list([r, st["made"], st["peak"]])
 
     @p("heap-objects")
-    def _heap_objects(v):
+    def _heap_objects(v: Value) -> int:
         """(heap-objects v) -> how many objects of the stage-0 heap v reaches
         (pairs, closures, code values, maps and their nodes, as 21's tools
         count them): what copying v out of an arena would copy (34)."""
         return len(region_reach(v, None))
 
     @p("regions")
-    def _regions(thunk, threshold, doubling):
+    def _regions(thunk: Value, threshold: Value, doubling: Value) -> Value:
         """(regions thunk threshold doubling) -> (result allocated peak
         copied collections escapes): simulate collecting at returns. Each
         closure call opens a region of the pairs, closures and code values it
@@ -4889,13 +5738,14 @@ def install_prims(I):
         still reach afterwards, which would refute that. threshold #f never
         collects. Interpreted closures only: under --compile, compiled code
         doesn't call through the interpreter."""
-        stack, surv = [[]], [0]
+        stack: list[list[object]] = [[]]
+        surv = [0]
         st = {"made": 0, "total": 0, "peak": 0, "copied": 0, "colls": 0}
-        dropped = []
+        dropped: list[object] = []
         saved = {cls: cls.__init__ for cls in TRACKED}
 
-        def counting(orig):
-            def init(self, *a, **k):
+        def counting(orig: Callable[..., None]) -> Callable[..., None]:
+            def init(self: object, *a: Any, **k: Any) -> None:
                 orig(self, *a, **k)
                 st["made"] += 1
                 st["total"] += 1
@@ -4906,7 +5756,7 @@ def install_prims(I):
 
         apply = I.apply
 
-        def region_apply(f, args):
+        def region_apply(f: Value, args: list[Value]) -> Value:
             if not isinstance(f, Closure):
                 return apply(f, args)
             stack.append([])
@@ -4935,14 +5785,14 @@ def install_prims(I):
             return r
 
         for cls, init in saved.items():
-            cls.__init__ = counting(init)
-        I.apply = region_apply
+            cls.__init__ = counting(init)  # type: ignore[method-assign]
+        I.apply = region_apply  # type: ignore[method-assign]  # an instance attribute, over the method
         try:
             r = region_apply(thunk, [])
         finally:
             del I.apply
             for cls, init in saved.items():
-                cls.__init__ = init
+                cls.__init__ = init  # type: ignore[method-assign]
         gone = {id(o) for o in dropped}  # `dropped` keeps the ids unique
         escapes = sum(id(o) in gone for o in region_reach([r, I.glob], None))
         return from_list(
@@ -4950,7 +5800,7 @@ def install_prims(I):
         )
 
     @p("trace-regions")
-    def _trace_regions(thunk, threshold, tail):
+    def _trace_regions(thunk: Value, threshold: Value, tail: Value) -> Value:
         """(trace-regions thunk threshold tail) -> (result allocated peak
         copied return-collections tail-collections use-after-free). Records
         one call's closure calls, allocations and returns, then replays the
@@ -4963,7 +5813,9 @@ def install_prims(I):
         use-after-free counts objects made after an object they refer to was
         dropped. Interpreted closures only, as for regions."""
         events, tails, r = record_trace(I, thunk)
-        st = replay_trace(events, tails, threshold, tail is not False, tail is S("tenure"))
+        st = replay_trace(
+            events, tails, threshold, tail is not False, tail is S("tenure")
+        )
         return from_list(
             [
                 r,
@@ -4977,7 +5829,7 @@ def install_prims(I):
         )
 
     @p("dump-trace")
-    def _dump_trace(thunk):
+    def _dump_trace(thunk: Value) -> Value:
         """(dump-trace thunk) -> (path result allocated calls tail-calls):
         record one call as trace-regions does and write the trace to a
         temporary file, for a runtime written in C to replay. Objects are
@@ -4991,8 +5843,9 @@ def install_prims(I):
         to a later one: the closures of a letrec, which a native runtime
         allocates together."""
         events, tails, r = record_trace(I, thunk)
-        num = {}
-        lines, allocs, calls = [], 0, 0
+        num: dict[int, int] = {}
+        lines: list[str] = []
+        allocs, calls = 0, 0
         for e in events:
             if e[0] == "alloc":
                 o = e[1]
@@ -5021,7 +5874,7 @@ def install_prims(I):
         return from_list([path, r, allocs, calls, len(tails)])
 
     @p("c-run")
-    def _c_run(path, *args):
+    def _c_run(path: Value, *args: Value) -> str:
         """(c-run "file.c" arg ...) -> what the C program prints: compile a C
         file (relative to the file being run) with cc -O2 and run it."""
         with open(os.path.join(I.file_dir, path)) as f:
@@ -5041,16 +5894,36 @@ def install_prims(I):
     # headers with the same flags c-exe builds with.
     c_std = "-std=gnu11"
 
-    def c_field(qt):
+    def c_field(qt: str) -> Value:
         """A C field type, as clang spells it, as data."""
         qt = re.sub(r"\s+", " ", qt.strip())
         m = re.fullmatch(r"(.*?) ?\[(\d+)\]", qt)
         if m:
-            elt = S("char") if m.group(1) in ("char", "const char") else c_field(m.group(1))
+            elt = (
+                S("char")
+                if m.group(1) in ("char", "const char")
+                else c_field(m.group(1))
+            )
             return from_list([S("array"), elt, int(m.group(2))])
-        if qt in ("int", "signed int", "short", "unsigned short", "signed char", "unsigned char", "char"):
+        if qt in (
+            "int",
+            "signed int",
+            "short",
+            "unsigned short",
+            "signed char",
+            "unsigned char",
+            "char",
+        ):
             return S("i32")
-        if qt in ("long", "long int", "long long", "signed long", "ssize_t", "int64_t", "time_t"):
+        if qt in (
+            "long",
+            "long int",
+            "long long",
+            "signed long",
+            "ssize_t",
+            "int64_t",
+            "time_t",
+        ):
             return S("i64")
         if qt in ("_Bool", "bool"):
             return S("bool")
@@ -5061,31 +5934,65 @@ def install_prims(I):
         return from_list([S("c"), qt])
 
     @p("c-import")
-    def _c_import(header, *names):
+    def _c_import(header: Value, *names: Value) -> Value:
         """(c-import "time.h" 'tm ...) -> descriptors of the named structs, read
         from a C header with clang's AST: (struct tm ((tm_sec i32) ...) "time.h").
         Field types: i32 i64 bool cstr (array t n) (struct-ref name) (c "type")."""
         try:
-            r = subprocess.run(["clang", "-x", "c", c_std, "-fsyntax-only", "-Xclang", "-ast-dump=json", "-"],
-                               input=f"#include <{header}>\n", capture_output=True, text=True, check=False)
+            r = subprocess.run(
+                [
+                    "clang",
+                    "-x",
+                    "c",
+                    c_std,
+                    "-fsyntax-only",
+                    "-Xclang",
+                    "-ast-dump=json",
+                    "-",
+                ],
+                input=f"#include <{header}>\n",
+                capture_output=True,
+                text=True,
+                check=False,
+            )
         except FileNotFoundError:
             raise LangError("c-import needs clang") from None
         if r.returncode != 0:
-            raise LangError(f"c-import: clang failed on {header}:\n{r.stderr.strip()[:300]}")
+            raise LangError(
+                f"c-import: clang failed on {header}:\n{r.stderr.strip()[:300]}"
+            )
         found = {}
         for n in json.loads(r.stdout).get("inner", []):
-            if (n.get("kind") == "RecordDecl" and n.get("tagUsed") == "struct" and n.get("completeDefinition")
-                    and n.get("name") in {x.name for x in names}):
-                fs = [from_list([S(f["name"]), c_field(f["type"].get("desugaredQualType", f["type"]["qualType"]))])
-                      for f in n.get("inner", []) if f["kind"] == "FieldDecl"]
-                found[n["name"]] = from_list([S("struct"), S(n["name"]), from_list(fs), header])
+            if (
+                n.get("kind") == "RecordDecl"
+                and n.get("tagUsed") == "struct"
+                and n.get("completeDefinition")
+                and n.get("name") in {x.name for x in names}
+            ):
+                fs = [
+                    from_list(
+                        [
+                            S(f["name"]),
+                            c_field(
+                                f["type"].get(
+                                    "desugaredQualType", f["type"]["qualType"]
+                                )
+                            ),
+                        ]
+                    )
+                    for f in n.get("inner", [])
+                    if f["kind"] == "FieldDecl"
+                ]
+                found[n["name"]] = from_list(
+                    [S("struct"), S(n["name"]), from_list(fs), header]
+                )
         missing = [x.name for x in names if x.name not in found]
         if missing:
             raise LangError(f"c-import: no struct {', '.join(missing)} in {header}")
         return from_list([found[x.name] for x in names])
 
     @p("c-emit")
-    def _c_emit(path, kernels):
+    def _c_emit(path: Value, kernels: Value) -> Value:
         """(c-emit "dir/name" (list k ...)) -> (list "name.h" "name.c"): write the
         kernels as a C header and source a C program can build with, relative
         to the file being run. Each kernel's declarations are guarded, so two
@@ -5097,7 +6004,16 @@ def install_prims(I):
         ks = [k for k in to_list(kernels)]
         if not all(isinstance(k, Record) and k.tag is S("c-kernel") for k in ks):
             raise LangError("c-emit expects a list of kernels")
-        h = "\n".join([f"#ifndef {guard}", f"#define {guard}", C_PRELUDE, *(k.vals[2] for k in ks), f"#endif /* {guard} */", ""])
+        h = "\n".join(
+            [
+                f"#ifndef {guard}",
+                f"#define {guard}",
+                C_PRELUDE,
+                *(k.vals[2] for k in ks),
+                f"#endif /* {guard} */",
+                "",
+            ]
+        )
         c = "\n".join([f'#include "{name}.h"', "", *(k.vals[1] for k in ks)])
         for ext, text in ((".h", h), (".c", c)):
             with open(base + ext, "w") as f:
@@ -5105,7 +6021,7 @@ def install_prims(I):
         return from_list([name + ".h", name + ".c"])
 
     @p("c-exe")
-    def _c_exe(files):
+    def _c_exe(files: Value) -> str:
         """(c-exe (list "a.c" ...)) -> an executable built from C files with
         cc -g -O0, in the directory of the file being run, so that #line
         paths resolve for a debugger. Cached in a temporary directory."""
@@ -5120,14 +6036,19 @@ def install_prims(I):
         key = h.hexdigest()[:16]
         exe = os.path.join(I.c_dir, key + ".exe")
         if not os.path.exists(exe):
-            r = subprocess.run(["cc", "-g", "-O0", c_std, "-Wall", "-o", exe, *to_list(files)],
-                               cwd=I.file_dir, capture_output=True, text=True, check=False)
+            r = subprocess.run(
+                ["cc", "-g", "-O0", c_std, "-Wall", "-o", exe, *to_list(files)],
+                cwd=I.file_dir,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
             if r.returncode != 0:
                 raise LangError("C compiler failed:\n" + r.stderr.strip())
         return exe
 
     @p("c-exec")
-    def _c_exec(exe):
+    def _c_exec(exe: Value) -> str:
         """(c-exec exe) -> what it prints"""
         r = subprocess.run([exe], capture_output=True, text=True, check=False)
         if r.returncode != 0:
@@ -5135,7 +6056,7 @@ def install_prims(I):
         return r.stdout.rstrip("\n")
 
     @p("c-debug")
-    def _c_debug(exe, fn, steps):
+    def _c_debug(exe: Value, fn: Value, steps: Value) -> Value:
         """(c-debug exe 'function n) -> ((file line text) ...): break at
         function in gdb (or lldb), then step n lines with next. Each stop is
         where the debugger says the program is, and the source line it shows."""
@@ -5143,7 +6064,14 @@ def install_prims(I):
         if shutil.which("gdb"):
             cmd = ["gdb", "-batch", "-nx", "-ex", f"break {c_name(fn)}", "-ex", "run"]
             cmd += [x for _ in range(steps) for x in ("-ex", "next")]
-            r = subprocess.run([*cmd, exe], capture_output=True, text=True, cwd=I.file_dir, check=False, timeout=120)
+            r = subprocess.run(
+                [*cmd, exe],
+                capture_output=True,
+                text=True,
+                cwd=I.file_dir,
+                check=False,
+                timeout=120,
+            )
             # gdb prints the stop as "LINE\tTEXT" after a "Breakpoint 1, f (...) at FILE:LINE" line
             file = None
             for line in r.stdout.splitlines():
@@ -5157,17 +6085,26 @@ def install_prims(I):
         elif shutil.which("lldb"):
             cmd = ["lldb", "-b", "-o", f"b {c_name(fn)}", "-o", "run"]
             cmd += [x for _ in range(steps) for x in ("-o", "next")]
-            r = subprocess.run([*cmd, exe], capture_output=True, text=True, cwd=I.file_dir, check=False, timeout=120)
+            r = subprocess.run(
+                [*cmd, exe],
+                capture_output=True,
+                text=True,
+                cwd=I.file_dir,
+                check=False,
+                timeout=120,
+            )
             for line in r.stdout.splitlines():
                 m = re.search(r"frame #0: .* at (\S+?):(\d+)", line)
                 if m:
-                    stops.append(from_list([os.path.basename(m.group(1)), int(m.group(2)), ""]))
+                    stops.append(
+                        from_list([os.path.basename(m.group(1)), int(m.group(2)), ""])
+                    )
         else:
             raise LangError("c-debug needs gdb or lldb")
         return from_list(stops)
 
     @p("code-report")
-    def _code_report(c):
+    def _code_report(c: Value) -> Value:
         """(code-report c) -> what generated code will allocate, read off its
         syntax (a privileged read, like offshore's). See code_report."""
         if not isinstance(c, Code):
@@ -5175,7 +6112,7 @@ def install_prims(I):
         return code_report(closed_ast(c))
 
     @p("code-authority")
-    def _code_authority(c):
+    def _code_authority(c: Value) -> Value:
         """(code-authority c) -> ((effects name ...) (names name ...) (persisted . n)):
         everything code c can reach besides its own variables (26). Names are
         module-level bindings and primitives, resolved when c was built;
@@ -5186,7 +6123,7 @@ def install_prims(I):
             raise LangError("code-authority expects code, got " + show(c))
         names, persisted = set(), [0]
 
-        def walk(a):
+        def walk(a: Ast) -> None:
             if isinstance(a, GSym):
                 return
             if isinstance(a, Sym):
@@ -5203,11 +6140,16 @@ def install_prims(I):
         walk(closed_ast(c))
         effects = sorted((n for n in names if n in EFFECTS), key=lambda n: n.name)
         others = sorted((n for n in names if n not in EFFECTS), key=lambda n: n.name)
-        return from_list([from_list([S("effects"), *effects]), from_list([S("names"), *others]),
-                          Pair(S("persisted"), persisted[0])])
+        return from_list(
+            [
+                from_list([S("effects"), *effects]),
+                from_list([S("names"), *others]),
+                Pair(S("persisted"), persisted[0]),
+            ]
+        )
 
     @p("%quiet")
-    def _quiet(on):
+    def _quiet(on: Value) -> None:
         """(%quiet #t) ... (%quiet #f): around a loaded file's forms, so they
         print nothing (see expand's load)"""
         I.quiet += 1 if on else -1
@@ -5218,12 +6160,14 @@ def install_prims(I):
     # what they make remembers how to erase it.
     I.const_of, I.equal = const_of, equal
 
-    def builders(name, ev_fn, datum_fn=None):
+    def builders(name: str, ev_fn: Prim, datum_fn: Prim | None = None) -> None:
         code_fn = g[S(name)]
 
-        def f(*args):
+        def f(*args: Value) -> Value:
             b = I.builder
-            if b == "eval":  # code made earlier, held in data (19's prims), is erased too
+            if (
+                b == "eval"
+            ):  # code made earlier, held in data (19's prims), is erased too
                 return ev_fn(*[I.erased_deep(a) for a in args])
             if b == "datum":
                 if datum_fn is None:
@@ -5237,26 +6181,27 @@ def install_prims(I):
         f.__doc__ = code_fn.__doc__
         g[S(name)] = f
 
-    def first_true(clauses):
+    def first_true(clauses: Value) -> Value:
         for c in to_list(clauses):
             if c.car is ELSE or truthy(c.car):
                 return c.cdr
         return None
 
-    def seq(vs, op):
+    def seq(vs: Value, op: str) -> Value:
         v = op == "and"
         for v in to_list(vs):
             if (op == "and") != truthy(v):
                 return v
         return v
 
-    def eval_fn(spec, f):
-        def fn(*xs):
+    def eval_fn(spec: Value, f: Value) -> Prim:
+        def fn(*xs: Value) -> Value:
             return I.erased(I.apply(f, [from_list(list(xs))]))
-        fn.msp_name = "gen-fn"
+
+        fn.msp_name = "gen-fn"  # type: ignore[attr-defined]
         return fn
 
-    def eval_g(gen, key):
+    def eval_g(gen: Value, key: Value) -> Value:
         return I.erased(I.apply(gen, [key]))
 
     builders("genlet", lambda v, locus=None: v, lambda d, locus=None: d)
@@ -5264,29 +6209,42 @@ def install_prims(I):
     builders("with-locus-rec", lambda f: I.erased(I.apply(f, [Locus(rec=True)])))
     mk_code = g[S("mkgenlet")]
 
-    def mkgenlet(locus):
+    def mkgenlet(locus: Value) -> Prim:
         if I.builder == "eval":
             return eval_g
         code_g = mk_code(locus)
 
-        def gl(gen, key):
+        def gl(gen: Value, key: Value) -> Value:
             if I.builder == "eval":
                 return eval_g(gen, key)
             c = code_g(gen, key)
             if I.erase_check is not None:
                 c.erase = (eval_g, (gen, key))
             return c
+
         return gl
 
     g[S("mkgenlet")] = mkgenlet
-    builders("lift", lambda v: v, lambda v: v if v is None or isinstance(v, (bool, int, float, str)) else from_list([QUOTE, v]))
+    builders(
+        "lift",
+        lambda v: v,
+        lambda v: (
+            v
+            if v is None or isinstance(v, (bool, int, float, str))
+            else from_list([QUOTE, v])
+        ),
+    )
     builders("gen-cond", first_true)
     builders("gen-do", lambda vs: to_list(vs)[-1])
     builders("gen-and", lambda vs: seq(vs, "and"))
     builders("gen-or", lambda vs: seq(vs, "or"))
     builders("gen-fn", eval_fn)
     builders("gen-let", lambda name, rhs, f: I.erased(I.apply(f, [rhs])))
-    builders("gen-app", lambda f, args: I.apply(f, to_list(args)), lambda f, args: Pair(f, args))
+    builders(
+        "gen-app",
+        lambda f, args: I.apply(f, to_list(args)),
+        lambda f, args: Pair(f, args),
+    )
     builders("code-const?", lambda v: False, lambda v: False)
     builders("code?", lambda v: False, lambda v: False)
     # 28's proofs, erased: about the index and the vector themselves
@@ -5294,14 +6252,16 @@ def install_prims(I):
     builders("proof-for?", lambda p, a: isinstance(p, Proof) and p.a is a)
 
     @p("with-builder")
-    def _with_builder(b, thunk):
+    def _with_builder(b: Value, thunk: Value) -> Value:
         """(with-builder 'eval thunk) or (with-builder 'datum thunk) -> what
         thunk returns when brackets build with that builder (31): 'eval erases
         them, giving the unstaged program's value; 'datum builds data, an
         s-expression. 'code is the default. Code values stay opaque: what a
         builder reads is a generator you run yourself."""
         if not (isinstance(b, Sym) and b.name in ("code", "eval", "datum")):
-            raise LangError("with-builder: expected 'code, 'eval or 'datum, got " + show(b))
+            raise LangError(
+                "with-builder: expected 'code, 'eval or 'datum, got " + show(b)
+            )
         saved, I.builder = I.builder, b.name
         try:
             v = I.apply(thunk, [])
@@ -5309,46 +6269,56 @@ def install_prims(I):
         finally:
             I.builder = saved
 
-    def under_eval(v):
+    def under_eval(v: Value) -> Value:
         """An erased function, as a value outside with-builder: a call to it
         still runs under the eval builder (its body may hold escapes)."""
         if not callable(v):
             return v
 
-        def fn(*xs):
+        def fn(*xs: Value) -> Value:
             saved, I.builder = I.builder, "eval"
             try:
                 return under_eval(I.erased(I.apply(v, list(xs))))
             finally:
                 I.builder = saved
-        fn.msp_name = getattr(v, "msp_name", "erased")
+
+        fn.msp_name = getattr(v, "msp_name", "erased")  # type: ignore[attr-defined]
         return fn
 
     # ---- images (32)
     @p("image-info")
-    def _image_info(v):
+    def _image_info(v: Value) -> Value:
         """(image-info v) -> what an image of v holds, as an association
         list: objects copied, bytes, and the references that leave it
         (symbols, module-level names, primitives) and generated names."""
         sc = image_scan(I, v)
         size = len(image_dumps(I, v))
-        return from_list([Pair(S(k), x) for k, x in (
-            ("objects", sc["objects"]), ("bytes", size), ("symbols", len(sc["symbols"])),
-            ("module-names", len(sc["names"])), ("primitives", len(sc["primitives"])),
-            ("generated-names", len(sc["gens"])))])
+        return from_list(
+            [
+                Pair(S(k), x)
+                for k, x in (
+                    ("objects", sc["objects"]),
+                    ("bytes", size),
+                    ("symbols", len(sc["symbols"])),
+                    ("module-names", len(sc["names"])),
+                    ("primitives", len(sc["primitives"])),
+                    ("generated-names", len(sc["gens"])),
+                )
+            ]
+        )
 
     @p("content-hash")
-    def _content_hash(v):
+    def _content_hash(v: Value) -> str:
         """(content-hash v) -> a hash of v's content, as the generation cache
         computes it: code by its Core, up to the names of its binders."""
-        flags = set()
+        flags: set[str] = set()
         c = I.value_canon(v, set(), flags)
         if flags:
             raise LangError(f"content-hash: {show(v)} has no content to hash")
         return hashlib.blake2b(repr(c).encode(), digest_size=6).hexdigest()
 
     @p("image-save")
-    def _image_save(v, path):
+    def _image_save(v: Value, path: Value) -> int:
         """(image-save v "dir/name.img") -> the number of bytes written: v as
         an image, relative to the file being run."""
         data = image_dumps(I, v)
@@ -5359,7 +6329,7 @@ def install_prims(I):
         return len(data)
 
     @p("image-load")
-    def _image_load(path):
+    def _image_load(path: Value) -> Value:
         """(image-load "dir/name.img") -> the value saved there. Its generated
         names are made anew, so it can't capture a name of this process."""
         with open(os.path.join(I.file_dir, path), "rb") as f:
@@ -5367,19 +6337,21 @@ def install_prims(I):
 
     # ---- fork-join (33)
     @p("par-map")
-    def _par_map(f, xs, workers=None):
+    def _par_map(f: Value, xs: Value, workers: Value = None) -> Value:
         """(par-map f xs [workers]) -> (map f xs), computed by worker
         processes, each over a run of xs, joined in order. The result is the
         same as map's, generated names included. A task has no effects."""
         items = to_list(xs)
-        w = min(len(items), int(workers) if workers is not None else os.cpu_count() or 1)
+        w = min(
+            len(items), int(workers) if workers is not None else os.cpu_count() or 1
+        )
         if w <= 1:
             return from_list([I.apply(f, [x]) for x in items])
         size, extra = divmod(len(items), w)
         chunks, at = [], 0
         for i in range(w):
             n = size + (i < extra)
-            chunks.append(items[at:at + n])
+            chunks.append(items[at : at + n])
             at += n
         sys.stdout.flush()
         sys.stderr.flush()
@@ -5389,7 +6361,9 @@ def install_prims(I):
         try:
             for i, chunk in enumerate(chunks):
                 path = os.path.join(tmp, f"{i}.img")
-                with warnings.catch_warnings():  # fork in a threaded process: the child runs only this thread
+                with (
+                    warnings.catch_warnings()
+                ):  # fork in a threaded process: the child runs only this thread
                     warnings.simplefilter("ignore", DeprecationWarning)
                     pid = os.fork()
                 if pid == 0:  # the worker: whatever happens, it ends here
@@ -5398,9 +6372,19 @@ def install_prims(I):
                             for e in EFFECTS | WRITES_STATE:
                                 if e in I.glob:
                                     I.glob[e] = no_effect(e)
-                            data = fork_dumps(I, from_list([I.apply(f, [x]) for x in chunk]), gbase, sbase)
+                            data = fork_dumps(
+                                I,
+                                from_list([I.apply(f, [x]) for x in chunk]),
+                                gbase,
+                                sbase,
+                            )
                         except BaseException as ex:  # noqa: BLE001 - reported at the join
-                            data = pickle.dumps(("error", f"par-map: a task failed: {type(ex).__name__}: {ex}"))
+                            data = pickle.dumps(
+                                (
+                                    "error",
+                                    f"par-map: a task failed: {type(ex).__name__}: {ex}",
+                                )
+                            )
                         with open(path, "wb") as fh:
                             fh.write(data)
                     finally:
@@ -5421,20 +6405,21 @@ def install_prims(I):
                     os.waitpid(pid, os.WNOHANG)
             shutil.rmtree(tmp, True)
 
-    def no_effect(e):
-        def f(*_):
+    def no_effect(e: Sym) -> Prim:
+        def f(*_: Value) -> NoReturn:
             raise LangError(f"{e.name} is an effect, and a par-map task has none")
+
         return f
 
     @p("par-stats")
-    def _par_stats():
+    def _par_stats() -> Value:
         """(par-stats) -> ((workers . n) (bytes . n)): the last par-map's
         workers, and the bytes its joins copied into this process."""
         st = getattr(I, "par_stats", None) or {"workers": 0, "bytes": 0}
         return from_list([Pair(S(k), x) for k, x in st.items()])
 
     @p("wall-time")
-    def _wall_time(thunk):
+    def _wall_time(thunk: Value) -> Pair:
         """(wall-time thunk) -> (value . "time"): one call, timed."""
         t0 = time.perf_counter()
         v = I.apply(thunk, [])
@@ -5449,12 +6434,14 @@ def install_prims(I):
 _ALLOC_PRIMS = {"cons", "list", "append", "range", "map", "string-append"}
 
 
-def region_reach(root, inside):
+def region_reach(root: object, inside: set[int] | None) -> list[Tracked]:
     """The pairs, closures and code values reachable from root. With
     `inside` (a set of ids), only those in it, and the search stops at any
     other one: the objects a Cheney copy out of a region would copy.
     Python containers (environments, ASTs) are looked through."""
-    out, seen, todo = [], set(), [root]
+    out: list[Tracked] = []
+    seen: set[int] = set()
+    todo = [root]
     while todo:
         x = todo.pop()
         if id(x) in seen:
@@ -5464,7 +6451,9 @@ def region_reach(root, inside):
             if inside is not None and id(x) not in inside:
                 continue
             out.append(x)
-            todo.extend(getattr(x, s) for s in x.__slots__ if s != "erase" and hasattr(x, s))
+            todo.extend(
+                getattr(x, s) for s in x.__slots__ if s != "erase" and hasattr(x, s)
+            )
         elif isinstance(x, dict):
             todo.extend(x.values())
         elif isinstance(x, (list, tuple, set, frozenset)):
@@ -5474,11 +6463,14 @@ def region_reach(root, inside):
     return out
 
 
-def tracked_children(o):
+def tracked_children(o: Tracked) -> list[Tracked]:
     """The pairs, closures and code values o refers to directly (looking
     through Python containers such as environments)."""
-    out, seen = [], set()
-    todo = [getattr(o, s) for s in o.__slots__ if s != "erase" and hasattr(o, s)]  # erase: 31's bookkeeping
+    out: list[Tracked] = []
+    seen: set[int] = set()
+    todo = [
+        getattr(o, s) for s in o.__slots__ if s != "erase" and hasattr(o, s)
+    ]  # erase: 31's bookkeeping
     while todo:
         x = todo.pop()
         if isinstance(x, TRACKED):
@@ -5496,16 +6488,20 @@ def tracked_children(o):
     return out
 
 
-def record_trace(I, thunk):
+def record_trace(
+    I: Interp, thunk: Value
+) -> tuple[list[tuple[Any, ...]], set[int], Value]:
     """Run thunk, recording ("alloc", obj), ("enter", n, roots) and
     ("return", n, result) for every closure call n; roots are the closure
     and its arguments. Returns (events, tail calls, result). A call is a
     tail call when its caller returns the same value right after it, with
     nothing allocated or called in between."""
-    events, saved, count = [], {c: c.__init__ for c in TRACKED}, [0]
+    events: list[tuple[Any, ...]] = []
+    saved = {c: c.__init__ for c in TRACKED}
+    count = [0]
 
-    def recording(orig):
-        def init(self, *a, **k):
+    def recording(orig: Callable[..., None]) -> Callable[..., None]:
+        def init(self: object, *a: Any, **k: Any) -> None:
             orig(self, *a, **k)
             events.append(("alloc", self))
 
@@ -5513,7 +6509,7 @@ def record_trace(I, thunk):
 
     apply = I.apply
 
-    def traced_apply(f, args):
+    def traced_apply(f: Value, args: list[Value]) -> Value:
         if not isinstance(f, Closure):
             return apply(f, args)
         count[0] += 1
@@ -5525,14 +6521,14 @@ def record_trace(I, thunk):
 
     gc.disable()  # objects stay alive in `events`; ids stay unique
     for cls, init in saved.items():
-        cls.__init__ = recording(init)
-    I.apply = traced_apply
+        cls.__init__ = recording(init)  # type: ignore[method-assign]
+    I.apply = traced_apply  # type: ignore[method-assign]  # an instance attribute, over the method
     try:
         r = traced_apply(thunk, [])
     finally:
         del I.apply
         for cls, init in saved.items():
-            cls.__init__ = init
+            cls.__init__ = init  # type: ignore[method-assign]
         gc.enable()
     tails = {
         a[1]
@@ -5542,7 +6538,13 @@ def record_trace(I, thunk):
     return events, tails, r
 
 
-def replay_trace(events, tails, threshold, use_tails, tenure=False):
+def replay_trace(
+    events: list[tuple[Any, ...]],
+    tails: set[int],
+    threshold: int,
+    use_tails: bool,
+    tenure: bool = False,
+) -> dict[str, int]:
     """Replay a trace from record_trace with collection at returns (and at
     tail calls), threshold and doubling rule as in regions. With tenure
     (34), what survives a collection at a tail call is TENURED: later
@@ -5551,11 +6553,18 @@ def replay_trace(events, tails, threshold, use_tails, tenure=False):
     immutable, so no barrier is needed). The tenured objects are collected
     themselves when they have doubled since they last were."""
     st = {"made": 0, "total": 0, "peak": 0, "copied": 0, "colls": 0, "tcolls": 0}
-    stack = [[[], 0]]  # per frame: [region, objects callees copied into it]
-    old = [[]]  # with tenure, per frame: [tenured objects, how many survived the last full collection]
-    born, dropped = {}, {}
+    stack: list[list[Any]] = [
+        [[], 0]
+    ]  # per frame: [region, objects callees copied into it]
+    old: list[list[Any]] = [
+        []
+    ]  # with tenure, per frame: [tenured objects, how many survived the last full collection]
+    born: dict[int, int] = {}
+    dropped: dict[int, int] = {}
 
-    def tenured_collect(frame, ten, roots, t):
+    def tenured_collect(
+        frame: list[Any], ten: list[Any], roots: object, t: int
+    ) -> tuple[list[Tracked], bool]:
         """At a tail call, with tenure: -> the region, now all tenured."""
         region = frame[0]
         did = False
@@ -5569,7 +6578,9 @@ def replay_trace(events, tails, threshold, use_tails, tenure=False):
             st["total"] -= len(region) - len(keep)
             ten[0].extend(keep)
             region, did = [], True
-        if len(ten[0]) > threshold and len(ten[0]) >= 2 * ten[1]:  # the tenured, when doubled
+        if (
+            len(ten[0]) > threshold and len(ten[0]) >= 2 * ten[1]
+        ):  # the tenured, when doubled
             whole = ten[0] + region
             keep = region_reach(roots, {id(o) for o in whole})
             kept = {id(o) for o in keep}
@@ -5581,7 +6592,9 @@ def replay_trace(events, tails, threshold, use_tails, tenure=False):
             ten[0], ten[1], region, did = keep, len(keep), [], True
         return region, did
 
-    def collect(frame, roots, t):
+    def collect(
+        frame: list[Any], roots: object, t: int
+    ) -> tuple[list[Tracked], int, bool]:
         region, survivors = frame
         if not (len(region) > threshold and len(region) >= 2 * survivors):
             return region, survivors, False
@@ -5637,7 +6650,7 @@ def replay_trace(events, tails, threshold, use_tails, tenure=False):
     return st
 
 
-def code_report(ast):
+def code_report(ast: Ast) -> Value:
     """What generated code allocates, read off its syntax. Generated code is
     closed and hygiene makes every binder unique, so a syntactic pass is
     precise enough to say:
@@ -5653,9 +6666,9 @@ def code_report(ast):
       state:      the parameter counts of the letrec functions: for a fused
                   loop, the number of values it carries
       nodes:      the size of the code"""
-    fns = {}
+    fns: dict[Sym, Ast] = {}
 
-    def collect(a):
+    def collect(a: Ast) -> None:
         if isinstance(a, list) and a:
             if a[0] is LETREC and isinstance(a[1], list):
                 for name, rhs in a[1]:
@@ -5668,25 +6681,32 @@ def code_report(ast):
 
     collect(ast)
 
-    def only_called(p, body, f, i):
+    def only_called(p: Ast, body: Ast, f: Ast, i: int) -> bool:
         ok = True
 
-        def walk(a, pos):
+        def walk(a: Ast, pos: str) -> None:
             nonlocal ok
             if a is p:
                 ok = ok and pos in ("head", "same")
             elif isinstance(a, list) and a and a[0] is not QUOTE:
                 for j, x in enumerate(a):
-                    walk(x, "head" if j == 0 else "same" if a[0] is f and j - 1 == i else "arg")
+                    walk(
+                        x,
+                        "head"
+                        if j == 0
+                        else "same"
+                        if a[0] is f and j - 1 == i
+                        else "arg",
+                    )
 
         walk(body, "arg")
         return ok
 
     r = {"functions": 0, "local": 0, "escaping": 0, "constants": 0}
-    sites = {}
+    sites: dict[str, int] = {}
     nodes = 0
 
-    def walk(a, ctx):
+    def walk(a: Ast, ctx: str | tuple[Any, int] | None) -> None:
         nonlocal nodes
         nodes += 1
         if isinstance(a, Const):
@@ -5704,7 +6724,11 @@ def code_report(ast):
             elif isinstance(ctx, tuple):
                 f, i = ctx
                 ps, body = fns[f][1], fns[f][2]
-                r["local" if i < len(ps) and only_called(ps[i], body, f, i) else "escaping"] += 1
+                r[
+                    "local"
+                    if i < len(ps) and only_called(ps[i], body, f, i)
+                    else "escaping"
+                ] += 1
             elif ctx != "entry":
                 r["escaping"] += 1
             walk(a[2], None)
@@ -5728,7 +6752,11 @@ def code_report(ast):
     state = [len(f[1]) for f in fns.values()]
     return from_list(
         [Pair(S(k), v) for k, v in r.items()]
-        + [Pair(S("sites"), from_list([Pair(S(k), v) for k, v in sorted(sites.items())]))]
+        + [
+            Pair(
+                S("sites"), from_list([Pair(S(k), v) for k, v in sorted(sites.items())])
+            )
+        ]
         + [Pair(S("state"), from_list(state)), Pair(S("nodes"), nodes)]
     )
 
@@ -5762,18 +6790,18 @@ BASE = (NUM, BOOL, STR, SYMT)
 class CodeT:
     __slots__ = ("F", "t")
 
-    def __init__(self, t, F=frozenset()):
+    def __init__(self, t: CT, F: Iterable[int] = frozenset()) -> None:
         self.t, self.F = t, frozenset(F)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"code({tshow(self.t)})"
 
 
-def tshow(t):
+def tshow(t: CT) -> str:
     return repr(t) if isinstance(t, CodeT) else t
 
 
-def tjoin(a, b):
+def tjoin(a: CT, b: CT) -> CT:
     if isinstance(a, CodeT) and isinstance(b, CodeT):
         return CodeT(tjoin(a.t, b.t), a.F & b.F)
     return a if a == b and not isinstance(a, CodeT) else UNK
@@ -5791,39 +6819,45 @@ PRIM_RET |= {
 }
 NUMERIC_ARGS = {S(x) for x in _ARITH | _CMP}
 
-E0 = frozenset()  # type: ignore
+E0: frozenset[int] = frozenset()
 
 
 class Checker:
-    def __init__(self, gtypes, file_dir="."):
+    def __init__(self, gtypes: dict[Sym, CT], file_dir: str = ".") -> None:
         self.g = gtypes  # global name -> type
         self.file_dir = file_dir
-        self.errors = []
+        self.errors: list[str] = []
         self.ctx = ""
         self.n_ids = 0
-        self.names = {}
+        self.names: dict[int, str] = {}
 
-    def err(self, msg, e):
+    def err(self, msg: str, e: Ast) -> None:
         where = flat(e)
         if len(where) > 90:
             where = where[:87] + "..."
         self.errors.append(f"{self.ctx}: {msg}\n      in: {where}")
 
-    def bind(self, env, name, n, t=UNK):
+    def bind(
+        self, env: CheckEnv, name: Sym, n: int, t: CT = UNK
+    ) -> tuple[CheckEnv, int]:
         self.n_ids += 1
         self.names[self.n_ids] = show(name)
         env2 = dict(env)
         env2[name] = (n, t, self.n_ids)
         return env2, self.n_ids
 
-    def check_forms(self, forms, src_defs=True):
+    def check_forms(self, forms: list[Any], src_defs: bool = True) -> list[str]:
         for f in forms:  # forward references between top-level defs are fine
             if isinstance(f, list) and f and f[0] is DEF:
                 name = f[1][0] if isinstance(f[1], list) else f[1]
                 self.g.setdefault(name, UNK)
         for i, f in enumerate(forms):
             if isinstance(f, list) and f and f[0] is DEF:
-                line = f"line {f.pos[1]}: " if isinstance(f, Form) and f.pos and f.pos[0] != "check" else ""
+                line = (
+                    f"line {f.pos[1]}: "
+                    if isinstance(f, Form) and f.pos and f.pos[0] != "check"
+                    else ""
+                )
                 if isinstance(f[1], list):
                     name, params = f[1][0], f[1][1:]
                     self.ctx = f"{line}def {name.name}"
@@ -5832,12 +6866,16 @@ class Checker:
                     self.ctx = f"{line}def {f[1].name}"
                     self.g[f[1]] = self.chk(f[2], {}, 0)[0]
             else:
-                line = f"line {f.pos[1]}: " if isinstance(f, Form) and f.pos and f.pos[0] != "check" else ""
+                line = (
+                    f"line {f.pos[1]}: "
+                    if isinstance(f, Form) and f.pos and f.pos[0] != "check"
+                    else ""
+                )
                 self.ctx = f"{line}top-level form {i + 1}"
                 self.chk(f, {}, 0)
         return self.errors
 
-    def chk(self, e, env, n):
+    def chk(self, e: Ast, env: CheckEnv, n: int) -> tuple[CT, frozenset[int]]:
         """-> (type, M): M = ids of bracket-bound variables e mentions free."""
         if isinstance(e, Sym):
             if e in env:
@@ -5884,7 +6922,7 @@ class Checker:
             for name, _ in e[1]:
                 env2, i = self.bind(env2, name, n)
                 ids.add(i)
-            M = set()
+            M = E0
             for _, rhs in e[1]:
                 M |= self.chk(rhs, env2, n)[1]
             t2, M2 = self.chk(e[2], env2, n)
@@ -5929,17 +6967,21 @@ class Checker:
             tb, Mb = self.chk(e[3], env, n)
             return tjoin(ta, tb), Mc | Ma | Mb
         if h is COND:
-            t, M = None, E0
+            tj: CT | None = None
+            M = E0
             for c in e[1:]:
                 if c[0] is not ELSE:
                     M |= self.chk(c[0], env, n)[1]
                 tc, Mc = self.chk(c[1], env, n)
-                t = tc if t is None else tjoin(t, tc)
+                tj = tc if tj is None else tjoin(tj, tc)
                 M |= Mc
-            return (t or UNK), M
+            return (tj or UNK), M
         if h is SET or h is WHILE:
             if n == 0:
-                self.err(f"{h.name} is only for kernels (code that is offshored): stage 0 is immutable", e)
+                self.err(
+                    f"{h.name} is only for kernels (code that is offshored): stage 0 is immutable",
+                    e,
+                )
             t, M = UNK, E0
             for x in e[1:]:
                 t, Mx = self.chk(x, env, n)
@@ -6001,17 +7043,33 @@ PRELUDE = r"""
 """
 
 
-def main(argv):
+def main(argv: list[str]) -> None:
     I = Interp()
     I.compile_mode = "--compile" in argv
     for a in argv:
         if a.startswith("--cache="):  # the generation cache (32)
             os.makedirs(a[8:], exist_ok=True)
-            I.cache = {"dir": a[8:], "trace": bool(os.environ.get("MSP_CACHE_TRACE")), "stats": {"hits": 0, "stored": 0, "effects": 0, "not imageable": 0,
-                                               "saved": 0.0, "loading": 0.0}}
+            I.cache = {
+                "dir": a[8:],
+                "trace": bool(os.environ.get("MSP_CACHE_TRACE")),
+                "stats": {
+                    "hits": 0,
+                    "stored": 0,
+                    "effects": 0,
+                    "not imageable": 0,
+                    "saved": 0.0,
+                    "loading": 0.0,
+                },
+            }
             atexit.register(report_cache, I.cache["stats"])
     if "--erase-check" in argv:  # every run is compared with its erasure (31)
-        I.erase_check = {"runs": 0, "calls": 0, "staging errors": 0, "not erasable": [], "mismatches": []}
+        I.erase_check = {
+            "runs": 0,
+            "calls": 0,
+            "staging errors": 0,
+            "not erasable": [],
+            "mismatches": [],
+        }
         atexit.register(report_erasure, I.erase_check)
     I.run_src(PRELUDE)
     with open(PRELUDE_EB) as f:  # a library like any other: no effects (26)
@@ -6049,20 +7107,28 @@ def main(argv):
             sys.exit(1)
 
 
-def report_cache(st):
+def report_cache(st: dict[str, Any]) -> None:
     """--cache's summary, on stderr."""
-    print(f"cache: {st['hits']} hits, {st['stored']} stored, {st['effects']} with effects, "
-          f"{st['not imageable']} not imageable", file=sys.stderr)
+    print(
+        f"cache: {st['hits']} hits, {st['stored']} stored, {st['effects']} with effects, "
+        f"{st['not imageable']} not imageable",
+        file=sys.stderr,
+    )
     if st["hits"]:
-        print(f"  the hits took {st['saved'] * 1000:.0f} ms to generate, {st['loading'] * 1000:.0f} ms to load",
-              file=sys.stderr)
+        print(
+            f"  the hits took {st['saved'] * 1000:.0f} ms to generate, {st['loading'] * 1000:.0f} ms to load",
+            file=sys.stderr,
+        )
 
 
-def report_erasure(st):
+def report_erasure(st: dict[str, Any]) -> None:
     """--erase-check's summary, on stderr: one line, then the details."""
-    print(f"erasure: {st['runs']} runs erased, {len(st['not erasable'])} not erasable, "
-          f"{st['calls']} calls compared, {len(st['mismatches'])} mismatches, "
-          f"{st['staging errors']} staging errors", file=sys.stderr)
+    print(
+        f"erasure: {st['runs']} runs erased, {len(st['not erasable'])} not erasable, "
+        f"{st['calls']} calls compared, {len(st['mismatches'])} mismatches, "
+        f"{st['staging errors']} staging errors",
+        file=sys.stderr,
+    )
     for m in st["mismatches"][:10]:
         print("  MISMATCH " + m, file=sys.stderr)
     for m in sorted(set(st["not erasable"]))[:10]:
