@@ -19,6 +19,8 @@
 ;;   (c-field d code 'field)
 ;;       kernel code for a field of a struct with descriptor d, such as one
 ;;       c-import read from a C header (29).
+;;   (c-enum-value d 'NAME)
+;;       the value of constant NAME of an enum c-import read (39).
 ;;   (c-printer d)
 ;;       a C function, NAME_print(const struct NAME *p), printing a struct
 ;;       with descriptor d, as a kernel c-emit can write out (29). It is C
@@ -28,7 +30,8 @@
 ;; make-point and point-x on a struct. So the same code also runs with run,
 ;; except set! and while, which only kernels have.
 
-(export c-export c-type kernel-name kernel-source kernel-header kernel-report c-field c-printer)
+(export c-export c-type kernel-name kernel-source kernel-header kernel-report c-field c-printer
+        c-enum-value)
 
 (def~ c-field-type                 ; a record field's declared type -> a C type
   (fn (t seen)                     ; seen: the variants being laid out (37)
@@ -79,6 +82,10 @@
 
 (def (c-field d x field)
   `(record-get ~x ~(lift (cadr d)) ~(lift (index-of field (caddr d) 0))))
+
+(def (c-enum-value d name)
+  (let c (assoc name (caddr d))
+    (if c (cadr c) (error "no constant" name "in enum" (cadr d)))))
 
 (def (c-string s) (string-append "\"" s "\""))   ; a C string literal (s: no quotes)
 

@@ -1,5 +1,7 @@
 """Offshoring generated code to C.
 """
+import ctypes
+import ctypes.util
 import os
 import re
 from typing import Any
@@ -288,8 +290,69 @@ static inline long msp_idx(long i, long n) {
   if ((unsigned long)i >= (unsigned long)n) MSP_TRAP("index out of range");
   return i;
 }
+/* an i64 passed to a C int parameter (39) */
+static inline int msp_i32(long x) {
+  if (x < INT_MIN || x > INT_MAX) MSP_TRAP("argument out of int range");
+  return (int)x;
+}
 #endif
 """
+
+
+def include_line(header: str, file_dir: str) -> str:
+    """#include a header: one next to the program by its path, with
+    quotes; any other from the system's (39)."""
+    if os.path.exists(os.path.join(file_dir, header)):
+        return f'#include "{header}"'
+    return f"#include <{header}>"
+
+
+_CF_TYPES = {"i32": "long", "i64": "long", "bool": "bool"}  # C type -> kernel type
+
+
+class CFunction:
+    """A C function, from c-import's reading of its prototype (39). It is
+    a value: code calls it only if it was given it, as an argument or a
+    persisted value, since nothing else names a C function. At stage 0 it
+    is called through ctypes, from the libraries the process has loaded; in
+    a kernel it is a call in C."""
+
+    c_signature = True
+
+    def __init__(self, name: str, params: list[Value], result: Value, header: str) -> None:
+        self.name, self.params, self.result, self.header = name, params, result, header
+        self._f: Any = None
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {**self.__dict__, "_f": None}  # the ctypes function is found again
+
+    def kernel_types(self, err: type[LangError] = OffshoreError) -> tuple[list[CType], CType]:
+        def kt(t: Value, what: str) -> CType:
+            if isinstance(t, Sym) and t.name in _CF_TYPES:
+                return _CF_TYPES[t.name]
+            raise err(f"{self.name}: its {what} is C type {flat(t)}, which no kernel type is")
+        return [kt(t, "parameter") for t in self.params], kt(self.result, "result")
+
+    def __call__(self, *xs: Value) -> Value:
+        ps, _ = self.kernel_types(LangError)  # what C passes, so does stage 0
+        if len(xs) != len(ps):
+            raise LangError(f"arity: {self.name} wants {len(ps)} got {len(xs)}")
+        if self._f is None:
+            libs = [ctypes.CDLL(None)] + [
+                ctypes.CDLL(p) for p in filter(None, [ctypes.util.find_library("m")])
+            ]
+            f = next((getattr(lib, self.name) for lib in libs if hasattr(lib, self.name)), None)
+            if f is None:
+                raise LangError(f"{self.name}: no library loaded here defines it")
+            ct = {"i32": ctypes.c_int, "i64": ctypes.c_long, "bool": ctypes.c_bool}
+            f.argtypes = [ct[t.name] for t in self.params]
+            f.restype = ct[self.result.name]
+            self._f = f
+        for x, t in zip(xs, self.params):
+            if t is S("i32") and not -(2**31) <= x < 2**31:
+                raise LangError(f"{self.name}: argument out of int range")
+        r = self._f(*xs)
+        return bool(r) if self.result is S("bool") else r
 
 
 C_TIMER = """
@@ -397,6 +460,7 @@ class CGen:
         self.built_by: dict[Sym, str] = {}  # a record a kernel builds -> that kernel
         self.cnames: dict[Sym, str] = {}  # a lifted function -> its C name
         self.statics: set[str] = set()  # the C unit's function names
+        self.c_calls: dict[int, CFunction] = {}  # id(call node) -> the C function (39)
 
     # ---- preparation: a fresh tree, cond as nested if, literals unwrapped
     def prep(self, e: Ast) -> Ast:
@@ -407,6 +471,8 @@ class CGen:
         if isinstance(e, Const):
             if isinstance(e.v, (bool, int, str)):
                 return self.prep(e.v)
+            if isinstance(e.v, CFunction):
+                return e  # a C function the generator was given (39)
             raise OffshoreError(
                 f"a value persisted from generation time can't be offshored: {clip(show(e.v), 60)}"
             )
@@ -559,6 +625,16 @@ class CGen:
             ):
                 return ("opaque", flat(t))  # kept, passed along, never computed with
         return self.sig_type(t)
+
+    def c_function(self, h: Ast, env: CEnv) -> CFunction | None:
+        """The C function a call's head is: a persisted one, or a module
+        variable's value (39)."""
+        if isinstance(h, Const):
+            return h.v if isinstance(h.v, CFunction) else None
+        if isinstance(h, Sym) and h not in env and h not in self.funs:
+            v = self.I.glob.get(h)
+            return v if isinstance(v, CFunction) else None
+        return None
 
     def is_module_fn(self, h: Sym) -> bool:
         I = self.I
@@ -735,6 +811,16 @@ class CGen:
             for (f, t), a in zip(fs, e[2:]):
                 tunify(self.infer(a, env), t, f"field {f.name} of {e[1].name}")
             return ("struct", e[1])
+        cf = self.c_function(h, env)
+        if cf is not None:
+            cpts, crt = cf.kernel_types()
+            if len(cpts) != len(e) - 1:
+                raise OffshoreError(f"{cf.name} takes {len(cpts)} arguments, called with {len(e) - 1}")
+            for a, t in zip(e[1:], cpts):
+                tunify(self.infer(a, env), t, f"an argument of {cf.name}")
+            self.c_calls[id(e)] = cf
+            self.decls.setdefault(("include", cf.header), include_line(cf.header, self.I.file_dir))
+            return crt
         if isinstance(h, Sym) and h not in env and h not in self.funs and self.is_module_fn(h):
             ts = [self.infer(a, env) for a in e[1:]]
             inst = self.instance(h, ts)
@@ -802,7 +888,7 @@ class CGen:
             )
         if isinstance(t, tuple) and t[0] == "struct" and t[1] in self.headers:
             h = self.headers[t[1]]
-            self.decls.setdefault(("include", h), f"#include <{h}>")
+            self.decls.setdefault(("include", h), include_line(h, self.I.file_dir))
             return f"struct {c_name(t[1])}"
         if isinstance(t, tuple) and t[0] == "struct":
             tag = t[1]
@@ -1075,6 +1161,10 @@ class CGen:
         args = [c for _, c in parts]
         if id(e) in self.calls:
             return stmts, f"{self.calls[id(e)].cname}({', '.join(args)})"
+        if id(e) in self.c_calls:
+            cf = self.c_calls[id(e)]
+            args = [a if t is not S("i32") else f"msp_i32({a})" for a, t in zip(args, cf.params)]
+            return stmts, f"{cf.name}({', '.join(args)})"
         if h in self.lifted:
             return (
                 stmts,

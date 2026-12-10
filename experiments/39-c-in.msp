@@ -1,0 +1,142 @@
+; 39 — C in: enums, prototypes, and C functions as capabilities.
+;
+; Since 29, c-import has read a C header's structs. A kernel couldn't call C
+; at all, and roadmap §1.D says how it should: a C function arrives as a
+; capability, never ambiently.
+;
+;   (c-import "h" 'name ...)  now reads, besides structs,
+;       an enum            (enum name ((NAME value) ...) "h"), by its tag or
+;                          a typedef's name; (c-enum-value d 'NAME)
+;       a function         a C function value, from its prototype. Called
+;                          at stage 0, it goes through ctypes to the
+;                          libraries the process has loaded; in a kernel it
+;                          is a call in C, and the kernel includes the
+;                          header. An i64 passed to a C int traps outside
+;                          int's range, in both tiers.
+;   a header next to the program is read from there, and included by its
+;   path.
+;
+; Nothing names a C function: there is no extern, and no primitive looks one
+; up by name. c-import is a C tool, so only the program's stage-0 code can
+; call it (26), and code calls a C function only if it was given the value:
+; a generator persists it into the code it builds, and code-authority counts
+; it.
+;
+; The acceptance test: kernels that classify bytes with <ctype.h>, through
+; functions handed to a generator, agree with run; a bracket that names one
+; it wasn't given doesn't build; and a kernel dispatches on an enum read
+; from a header, over that header's structs.
+
+(import "../lib/c.eb")
+
+(def (report label x) (print label (cdr (try x))))
+
+;; ---------------------------------------- C functions are values
+(def ctype (c-import "ctype.h" 'isalpha 'isdigit 'isspace 'toupper))
+(def isalpha (car ctype))
+(def isdigit (cadr ctype))
+(def isspace (caddr ctype))
+(def toupper (cadddr ctype))
+(print "=== from <ctype.h>")
+(print ctype)
+(print "at stage 0:" (toupper 97) (if (= (isdigit 55) 0) "not a digit" "a digit"))
+
+;; ---------------------------------------- a generator given C functions
+;; It names no C function: it builds a kernel around whatever it's handed.
+(def (count-where pred)              ; how many bytes of s pred accepts
+  `(fn (s)
+     (letrec ((go (fn (i n)
+                    (if (>= i (string-length s)) n
+                        (go (+ i 1) (+ n (if (= (~(lift pred) (string-ref s i)) 0) 0 1)))))))
+       (go 0 0))))
+(def (map-bytes f)                   ; (f b) for each byte of s, into out: a kernel only
+  `(fn (s out)
+     (let i 0
+       (do (while (< i (string-length s))
+             (vector-set! out i (~(lift f) (string-ref s i)))
+             (set! i (+ i 1)))
+           i))))
+
+(c-export letters (str) i64 (count-where isalpha))
+(c-export digits (str) i64 (count-where isdigit))
+(c-export spaces (str) i64 (count-where isspace))
+(c-export upper (str (inout (slice i64))) i64 (map-bytes toupper))
+(print "")
+(print "=== a kernel that calls C")
+(print (kernel-source letters))
+
+(def texts (list "Hello, world" "route 66, exit 9" "" "  two\tspaces, a tab  "))
+(def (both k code s)
+  (let c ((c-load k) s)
+    (let r ((run code) s)
+      (list c (if (equal? c r) "agrees" (list "DIFFERS: run says" r))))))
+(print "=== agreement")
+(map (fn (s)
+       (do (print "  " (list s))
+           (print "     letters" (both letters (count-where isalpha) s)
+                  "digits" (both digits (count-where isdigit) s)
+                  "spaces" (both spaces (count-where isspace) s))))
+     texts)
+(def (zeros n) (list->vector (map (fn (i) 0) (range 0 n))))
+(def shout ((c-load upper) "Hello, world" (zeros 12)))
+(def hello "Hello, world")
+(print "  upper, as bytes:" (cadr shout)
+       (if (equal? (cadr shout) (list->vector (map (fn (i) (toupper (string-ref hello i))) (range 0 12))))
+           "agrees with toupper at stage 0" "DIFFERS"))
+
+;; ---------------------------------------- authority
+(print "")
+(print "=== what the code can reach")
+(print "count-where isalpha:" (code-authority (count-where isalpha)))
+;; Code can't name a C function it wasn't given: strlen is in every C
+;; library, but this program never imported it, so the name is unbound.
+(print "naming one:" (check "(def (f) `(fn (s) (strlen s)))"))
+
+(print "")
+(print "=== C's int")
+(c-export is-alpha (i64) i64 `(fn (b) (isalpha b)))
+(report "c:   " (fn () ((c-load is-alpha) 4294967296)))
+(report "run: " (fn () ((run `(fn (b) (~(lift isalpha) b))) 4294967296)))
+
+(print "")
+(print "=== what can't be called")
+(report "varargs:   " (fn () (c-import "stdio.h" 'printf)))
+(def sqrt-fn (car (c-import "math.h" 'sqrt)))
+(report "a double:  " (fn () (kernel 'k '(i64) 'i64 `(fn (x) (~(lift sqrt-fn) x)))))
+(report "at stage 0:" (fn () (sqrt-fn 4)))
+
+;; ---------------------------------------- an enum from a header
+(def shapes-h (c-import "39-shapes.h" 'shape_kind 'shape))
+(def kinds (car shapes-h))
+(def shape-t (cadr shapes-h))
+(print "")
+(print "=== from 39-shapes.h, next to this file")
+(print kinds)
+(print shape-t)
+
+;; The area of each shape, by its kind: the generator reads the constants
+;; from the enum, so the kernel and the header agree on them.
+(def (kind-is k name) `(= ~k ~(lift (c-enum-value kinds name))))
+(def area-code
+  `(fn (ss)
+     (letrec ((go (fn (i total)
+                    (if (>= i (vector-length ss)) total
+                        (let s (vector-ref ss i)
+                          (let k ~(c-field shape-t `s 'kind)
+                            (let a ~(c-field shape-t `s 'a)
+                              (let b ~(c-field shape-t `s 'b)
+                                (go (+ i 1)
+                                    (+ total
+                                       (cond (~(kind-is `k 'SHAPE_SQUARE) (* a a))
+                                             (~(kind-is `k 'SHAPE_RECT) (* a b))
+                                             (~(kind-is `k 'SHAPE_TRIANGLE) (/ (* a b) 2))
+                                             (else (error "not a shape kind")))))))))))))
+       (go 0 0))))
+(def area (kernel 'total_area (list (list 'slice shape-t)) 'i64 area-code))
+(print (kernel-header area))
+(def (shape k a b) (make-record 'shape (c-enum-value kinds k) a b))
+(def some (vector (shape 'SHAPE_SQUARE 3 0) (shape 'SHAPE_RECT 2 5) (shape 'SHAPE_TRIANGLE 4 3)))
+(print "total area:" ((c-load area) some) "run:" ((run area-code) some))
+(def odd-one (vector (make-record 'shape 3 1 1)))   ; 3 is no kind
+(report "a bad kind, c:  " (fn () ((c-load area) odd-one)))
+(report "a bad kind, run:" (fn () ((run area-code) odd-one)))

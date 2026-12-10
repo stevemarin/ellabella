@@ -287,6 +287,20 @@ functions that clash across kernels take their kernel's name. A record type
 is still one layout per unit: a record built at two types isn't
 monomorphised.
 
+**C in** (39). `c-import` now reads enums, by tag or typedef name, as
+`(enum name ((NAME value) …) "h")`, and prototypes as C function values. A C
+function value called at stage 0 goes through ctypes to the libraries the
+process has loaded; in a kernel it is a call in C, and the kernel includes
+the header (by path, for one next to the program). Nothing names a C function
+ambiently: there is no `extern`, `c-import` is a C tool only the program's
+stage-0 code may call (26), and code calls a C function only if it was given
+the value, which `code-authority` counts as persisted. Kernels built by
+generators handed `isalpha`, `isdigit`, `isspace` and `toupper` from
+`<ctype.h>` agree with `run`; an i64 passed to a C `int` traps outside its
+range in both tiers; a kernel dispatches on an enum read from a header over
+that header's structs. Varargs functions and parameters of types kernels
+lack (`double`) are refused.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -364,6 +378,7 @@ overflow (24).
 | 36  | kernels that write, and trap               | yes            | an `(inout (slice t))` is written with `vector-set!`; C traps where stage 0 raises (12% on a dot product); `+% -% *%` wrap                                        |
 | 37  | kernels that match                         | yes            | variants as tagged unions, `match` as tag tests; an evaluator over expression trees agrees with `run` and traps where it raises; records a kernel builds for itself |
 | 38  | one C unit                                 | yes            | `c-emit` infers its kernels together: each module function once per set of types (17 → 11 functions for four kernels); a C program built from it agrees with `c-load` |
+| 39  | C in: enums, prototypes, capabilities      | yes            | C functions are values a generator is handed; `<ctype.h>` kernels agree with `run`; an enum from a header drives a kernel over its structs                        |
 
 ### What plain MSP can do
 

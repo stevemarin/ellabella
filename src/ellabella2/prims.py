@@ -18,7 +18,7 @@ import warnings
 from collections.abc import Callable
 from typing import Any, NoReturn
 
-from .cgen import C_PRELUDE, C_TIMER, CGen, OffshoreError, c_name
+from .cgen import C_PRELUDE, C_TIMER, CFunction, CGen, OffshoreError, c_name
 from .core import check_core, map_items
 from .fork import fork_dumps, fork_loads
 from .images import image_dumps, image_loads, image_scan
@@ -1003,6 +1003,7 @@ def install_prims(I: Interp) -> None:
             # -Bsymbolic: a call inside the library goes to its own function,
             # even one named as a libc function is (a kernel called div, 36)
             flags = ["-shared", "-fPIC", "-Wl,-Bsymbolic"] if shared else []
+            flags += ["-I", I.file_dir]  # headers next to the program (39)
             r = subprocess.run(
                 [
                     "cc",
@@ -1611,17 +1612,51 @@ def install_prims(I: Interp) -> None:
             return S("i64")
         if qt in ("_Bool", "bool"):
             return S("bool")
+        if qt.startswith("enum "):  # an enum is an int in C (39)
+            return S("i32")
         if qt in ("const char *", "char *"):
             return S("cstr")
         if qt.startswith("struct "):
             return from_list([S("struct-ref"), S(qt[7:])])
         return from_list([S("c"), qt])
 
+    def enum_constants(n: dict[str, Any]) -> Value:
+        """((NAME value) ...) of an EnumDecl: a constant without an
+        initialiser is the one before it plus 1."""
+        out, v = [], -1
+        for c in n.get("inner", []):
+            if c["kind"] != "EnumConstantDecl":
+                continue
+            vals = [x.get("value") for x in c.get("inner", []) if x.get("value") is not None]
+            v = int(vals[0]) if vals else v + 1
+            out.append(from_list([S(c["name"]), v]))
+        return from_list(out)
+
+    def owned_tag(n: Any) -> str | None:
+        """The id of the declaration a typedef names, if it names one."""
+        if isinstance(n, dict):
+            for k in ("ownedTagDecl", "decl"):
+                if isinstance(n.get(k), dict) and "id" in n[k]:
+                    return str(n[k]["id"])
+            for x in n.get("inner", []):
+                r = owned_tag(x)
+                if r is not None:
+                    return r
+        return None
+
     @p("c-import")
     def _c_import(header: Value, *names: Value) -> Value:
-        """(c-import "time.h" 'tm ...) -> descriptors of the named structs, read
-        from a C header with clang's AST: (struct tm ((tm_sec i32) ...) "time.h").
-        Field types: i32 i64 bool cstr (array t n) (struct-ref name) (c "type")."""
+        """(c-import "time.h" 'tm ...) -> what a C header declares under these
+        names, read with clang's AST:
+          a struct       (struct tm ((tm_sec i32) ...) "time.h"). Field types:
+                         i32 i64 bool cstr (array t n) (struct-ref name) (c "type")
+          an enum        (enum name ((NAME value) ...) "h"), by its tag or a
+                         typedef's name (39)
+          a function     a C function value, from its prototype (39): called
+                         through ctypes at stage 0, and in C in a kernel.
+        A header next to the program is read from there, and included by its
+        path."""
+        local = os.path.exists(os.path.join(I.file_dir, header))
         try:
             r = subprocess.run(
                 [
@@ -1630,11 +1665,13 @@ def install_prims(I: Interp) -> None:
                     "c",
                     c_std,
                     "-fsyntax-only",
+                    "-I",
+                    I.file_dir,
                     "-Xclang",
                     "-ast-dump=json",
                     "-",
                 ],
-                input=f"#include <{header}>\n",
+                input=(f'#include "{header}"\n' if local else f"#include <{header}>\n"),
                 capture_output=True,
                 text=True,
                 check=False,
@@ -1645,13 +1682,18 @@ def install_prims(I: Interp) -> None:
             raise LangError(
                 f"c-import: clang failed on {header}:\n{r.stderr.strip()[:300]}"
             )
-        found = {}
-        for n in json.loads(r.stdout).get("inner", []):
+        wanted = {x.name for x in names}
+        found: dict[str, Value] = {}
+        decls = json.loads(r.stdout).get("inner", [])
+        enums = {str(n["id"]): n for n in decls if n.get("kind") == "EnumDecl"}
+        for n in decls:
+            kind, name = n.get("kind"), n.get("name")
+            if name not in wanted:
+                continue
             if (
-                n.get("kind") == "RecordDecl"
+                kind == "RecordDecl"
                 and n.get("tagUsed") == "struct"
                 and n.get("completeDefinition")
-                and n.get("name") in {x.name for x in names}
             ):
                 fs = [
                     from_list(
@@ -1667,12 +1709,25 @@ def install_prims(I: Interp) -> None:
                     for f in n.get("inner", [])
                     if f["kind"] == "FieldDecl"
                 ]
-                found[n["name"]] = from_list(
-                    [S("struct"), S(n["name"]), from_list(fs), header]
-                )
+                found[name] = from_list([S("struct"), S(name), from_list(fs), header])
+            elif kind == "EnumDecl" and n.get("inner"):
+                found[name] = from_list([S("enum"), S(name), enum_constants(n), header])
+            elif kind == "TypedefDecl" and owned_tag(n) in enums:
+                e = enums[owned_tag(n) or ""]
+                found[name] = from_list([S("enum"), S(name), enum_constants(e), header])
+            elif kind == "FunctionDecl" and name not in found:
+                qt = n["type"]["qualType"]
+                params = [
+                    c_field(p["type"].get("desugaredQualType", p["type"]["qualType"]))
+                    for p in n.get("inner", [])
+                    if p["kind"] == "ParmVarDecl"
+                ]
+                if qt.endswith("...)"):
+                    raise LangError(f"c-import: {name} takes varargs, which a kernel can't pass")
+                found[name] = CFunction(name, params, c_field(qt[: qt.index("(")]), header)
         missing = [x.name for x in names if x.name not in found]
         if missing:
-            raise LangError(f"c-import: no struct {', '.join(missing)} in {header}")
+            raise LangError(f"c-import: nothing named {', '.join(missing)} in {header}")
         return from_list([found[x.name] for x in names])
 
     @p("c-emit")
@@ -1738,7 +1793,7 @@ def install_prims(I: Interp) -> None:
         exe = os.path.join(I.c_dir, key + ".exe")
         if not os.path.exists(exe):
             r = subprocess.run(
-                ["cc", "-g", "-O0", c_std, "-Wall", "-o", exe, *to_list(files)],
+                ["cc", "-g", "-O0", c_std, "-Wall", "-I.", "-o", exe, *to_list(files)],
                 cwd=I.file_dir,
                 capture_output=True,
                 text=True,

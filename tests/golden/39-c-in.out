@@ -1,0 +1,89 @@
+=== from <ctype.h>
+(#<c-function isalpha> #<c-function isdigit> #<c-function isspace> #<c-function toupper>)
+at stage 0: 65 a digit
+
+=== a kernel that calls C
+#include <ctype.h>
+
+long letters(msp_str s_1) {
+  #line 48 "39-c-in.msp"
+  {
+    #line 48 "39-c-in.msp"
+    long i_3;
+    #line 48 "39-c-in.msp"
+    long n_4;
+    #line 51 "39-c-in.msp"
+    i_3 = 0;
+    #line 51 "39-c-in.msp"
+    n_4 = 0;
+    #line 51 "39-c-in.msp"
+    goto go_2;
+    #line 51 "39-c-in.msp"
+    go_2: {
+      #line 49 "39-c-in.msp"
+      if ((i_3 >= s_1.n)) {
+        #line 49 "39-c-in.msp"
+        return n_4;
+      } else {
+        #line 50 "39-c-in.msp"
+        {
+          #line 50 "39-c-in.msp"
+          long t1_ = msp_add(i_3, 1);
+          #line 50 "39-c-in.msp"
+          n_4 = msp_add(n_4, ((isalpha(msp_i32(((unsigned char)s_1.p[i_3]))) == 0) ? 0 : 1));
+          #line 50 "39-c-in.msp"
+          i_3 = t1_;
+          #line 50 "39-c-in.msp"
+          goto go_2;
+        }
+      }
+    }
+  }
+}
+
+=== agreement
+   ('Hello, world')
+     letters (10 'agrees') digits (0 'agrees') spaces (1 'agrees')
+   ('route 66, exit 9')
+     letters (9 'agrees') digits (3 'agrees') spaces (3 'agrees')
+   ('')
+     letters (0 'agrees') digits (0 'agrees') spaces (0 'agrees')
+   ('  two\tspaces, a tab  ')
+     letters (13 'agrees') digits (0 'agrees') spaces (7 'agrees')
+  upper, as bytes: #(72 69 76 76 79 44 32 87 79 82 76 68) agrees with toupper at stage 0
+
+=== what the code can reach
+count-where isalpha: ((effects) (names + = >= string-length string-ref) (persisted . 1))
+naming one: ('def f: unbound variable strlen\n      in: strlen')
+
+=== C's int
+c:    LangError: is_alpha: argument out of int range
+  at 39-c-in.msp:98
+run:  LangError: isalpha: argument out of int range
+  in code generated at 39-c-in.msp:99
+
+=== what can't be called
+varargs:    LangError: c-import: printf takes varargs, which a kernel can't pass
+  at 39-c-in.msp:103
+a double:   OffshoreError: sqrt: its parameter is C type (c 'double'), which no kernel type is
+  at 39-c-in.msp:105
+at stage 0: LangError: sqrt: its parameter is C type (c 'double'), which no kernel type is
+  at 39-c-in.msp:106
+
+=== from 39-shapes.h, next to this file
+(enum shape_kind ((SHAPE_SQUARE 1) (SHAPE_RECT 2) (SHAPE_TRIANGLE 4)) '39-shapes.h')
+(struct shape ((kind i32) (a i64) (b i64)) '39-shapes.h')
+#include "39-shapes.h"
+
+#ifndef MSP_SLICE_SHAPE
+#define MSP_SLICE_SHAPE
+typedef struct { const struct shape *p; long n; } msp_slice_shape;
+#endif
+
+long total_area(msp_slice_shape ss_1);
+
+total area: 25 run: 25
+a bad kind, c:   LangError: total_area: not a shape kind
+  at 39-c-in.msp:141
+a bad kind, run: LangError: not a shape kind
+  in code generated at 39-c-in.msp:133

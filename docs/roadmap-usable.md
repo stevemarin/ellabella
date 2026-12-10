@@ -762,43 +762,46 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 34  | a long-running stage-0 program (done)         | maps as HAMTs; 1024 functions compiled a form at a time in linear time; peak a small multiple of the result; copying 89% → 9% with tenuring; hashing ≈ 4% of generation           |
 | 35  | names by place (done)                         | an edit to 18's data misses 2 of 18 defs (32: 15), output as with an empty cache; goldens unchanged but 32/33's bytes; no renumbering                                             |
 | 36  | kernels that write (done)                     | prefix sums into an `(inout (slice t))` agree with stage 0; traps on the inputs where `run` raises; checked arithmetic costs 12% on a dot product                                 |
-| 37  | variants and `match` in C (done)              | tagged unions from descriptors, `match` as a chain of tag tests: an evaluator over a 2,000-node tree agrees with `run`, traps where it raises; a kernel's own structs        |
-| 38  | one C unit (done)                             | `c-emit` of four kernels holds each module function once per set of types (17 functions → 11); `last` at two types is two C functions; a C program built from it agrees  |
-| 39  | C in, C out (proposed)                        | `c-import` reads enums and prototypes; a kernel calls a C function only through a capability it is given                                                                          |
+| 37  | variants and `match` in C (done)              | tagged unions from descriptors, `match` as a chain of tag tests: an evaluator over a 2,000-node tree agrees with `run`, traps where it raises; a kernel's own structs             |
+| 38  | one C unit (done)                             | `c-emit` of four kernels holds each module function once per set of types (17 functions → 11); `last` at two types is two C functions; a C program built from it agrees           |
+| 39  | C in, C out (done)                             | `c-import` reads enums and prototypes; a C function is a value a kernel calls only if given it: `<ctype.h>` kernels agree with `run`; an `int` argument traps out of range   |
 | 40  | proofs from ranges and constants (proposed)   | an index from `s-range` or a constant needs no check: 17's pipelines over ranges compile with 0 checks                                                                            |
 | 41  | `eb build` and the library (proposed)         | Plan 2's example, end to end: `.c`/`.h` with no runtime library, linked into a C program; strings, formatting and regex in eb                                                     |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–29 and 31–38 are done too. What they left for later:
+(§8). Steps 22–29 and 31–39 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an integer,
   `#\a` is 97) and `i64` arithmetic traps on overflow. Still to do: transients
   (§7.11), so a vector or map can be built in O(n) (maps are HAMTs since 34, so
-  `map-set` shares all but a path); floats printing as the shortest string
-  that reads back. Wrapping operators (`+% -% *%`) exist since 36. Compiled
-  Python code doesn't trap on overflow, since PyGen is frozen; it does inline
+  `map-set` shares all but a path); floats printing as the shortest string that
+  reads back. Wrapping operators (`+% -% *%`) exist since 36. Compiled Python
+  code doesn't trap on overflow, since PyGen is frozen; it does inline
   `+% -% *%` and the library's `unchecked-add`, so fused loops stay fast.
 - **Kernels, as 27 left them.** `(c-export name (type ...) type code)` in
   `lib/c.eb` is the export syntax; the types are `i64 bool str (slice t)`,
   record names (C structs from their descriptors) and `(inout t)`; since 36,
-  `(inout (slice t))` is an array the kernel writes with `vector-set!`, and
-  C traps on overflow and division by zero (a loaded kernel raises an error
-  instead). Still to do: a struct a kernel builds must appear in its
-  signature; a module-level function a kernel calls is monomorphic in it;
-  variants and `match`; `emit` to `.c`/`.h` files. A kernel's C carries static
-  copies of the functions it reaches, so nothing is shared between kernels yet.
-  `derive-show` prints strings with Python's quotes.
+  `(inout (slice t))` is an array the kernel writes with `vector-set!`, and C
+  traps on overflow and division by zero (a loaded kernel raises an error
+  instead). Still to do: a struct a kernel builds must appear in its signature;
+  a module-level function a kernel calls is monomorphic in it; variants and
+  `match`; `emit` to `.c`/`.h` files. A kernel's C carries static copies of the
+  functions it reaches, so nothing is shared between kernels yet. `derive-show`
+  prints strings with Python's quotes.
 - **Proofs, as 28 left them.** Only `fold-index` and `s-of-vector` make proofs;
   an index from `s-range` is still checked, and constant indexes (`code-const?`)
   aren't discharged, since a slice's length is only known when the kernel runs.
   "Standard library" means `prelude.eb` and `lib/`, by path. At stage 0
   `unchecked-ref` is still checked.
-- **C tools, as 29 left them.** `c-import` reads structs only (no enums,
-  prototypes or unions), and maps field types it doesn't know to `(c "type")`; a
-  kernel can pass such fields along but not compute with them. Extern C
-  functions don't arrive as capabilities yet, so kernels can't call C.
+- **C tools, as 29 and 39 left them.** `c-import` reads structs, enums and
+  prototypes (not unions), and maps types it doesn't know to `(c "type")`; a
+  kernel can pass such fields along but not compute with them, nor call a C
+  function whose prototype has one (`double`, pointers) or takes varargs. A C
+  function is a value (39): at stage 0 it is found by name in the libraries
+  the process has loaded, so one defined only in the program's own C can't
+  be called at stage 0 or through `c-load` (untested in a `c-emit` unit).
   `c-printer` writes C text from a descriptor rather than building code. A
   header's structs depend on the C dialect (glibc hides `tm_gmtoff` under
   `-std=c11`), so import and build share one flag. `#line` is restated before
@@ -818,13 +821,13 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   a mismatch: erasure is defined for well-staged programs.
 - **Images and the cache, as 32 left them.** An image is a `pickle` of the
   value, with symbols, module-level names and primitives written as names;
-  sharing is kept. Since 35 the cache's key holds no counter, so an edit
-  misses only the `def`s that reach it (18's data: 2 of 18, was 15).
-  Positions and module paths are part of the key, so moving a file starts
-  over. The unit is a `def`: generation inside `print` or `bench` (most of 19's)
-  runs every time. Compiled closures are Python functions, a resource.
-  `offshore` keeps types for `c-load` in a table, so a `def` that reaches it
-  isn't cached. An image keeps no erasure (31).
+  sharing is kept. Since 35 the cache's key holds no counter, so an edit misses
+  only the `def`s that reach it (18's data: 2 of 18, was 15). Positions and
+  module paths are part of the key, so moving a file starts over. The unit is a
+  `def`: generation inside `print` or `bench` (most of 19's) runs every time.
+  Compiled closures are Python functions, a resource. `offshore` keeps types for
+  `c-load` in a table, so a `def` that reaches it isn't cached. An image keeps
+  no erasure (31).
 - **Parallel generation, as 33 left it.** A worker is a forked process, and its
   result is copied in at the join as an image. Its pointers into memory older
   than the fork are addresses, valid because the child is a copy of the parent;
@@ -834,10 +837,10 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   serial. A task's effects are errors, but only those named through the module
   scope; compiled code calling a primitive directly isn't caught. Under
   `--erase-check` a `par-map` of generators isn't erasable, since an erased
-  `gen-fn` is a host function. Since 35 an item's numbers are under (the
-  number `par-map` took, its index), so the join renumbers nothing; a genlet
-  whose content names a binder an item made is that item's own, as it should
-  be. Each number carries a 48-bit namespace, so a join copies about 14% more.
+  `gen-fn` is a host function. Since 35 an item's numbers are under (the number
+  `par-map` took, its index), so the join renumbers nothing; a genlet whose
+  content names a binder an item made is that item's own, as it should be. Each
+  number carries a 48-bit namespace, so a join copies about 14% more.
 - **Long-running programs, as 34 left them.** Tenuring is simulated by replaying
   traces, like 21c's policy; 21d's C runtime doesn't do it yet. The memory tools
   count a code value as one object and its syntax not at all, and records and
@@ -876,40 +879,39 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   define functions. Stage-0 code can't see a stage −1 name (the level checker
   reports it as unbound).
 
-**Step 35 (done): names by place.** Generated names and serials are
-numbered by two counters for the whole run, so the cache's key must include
-where they stand (32), images renumber what they load, and a fork's join
-renumbers what its task made (33). Instead, number them within the top-level
-form that makes them: a form's namespace hashes its module, phase and source
-text and how many identical forms precede it, a name's key is `ns.n`, and a
-`par-map` task's names are numbered under the parent's, as (its counter at
-the call, the task's index, the task's own counter). A form is deterministic given its
-inputs (stage 0 has no effects or mutation), so the output doesn't change,
-and the key needs no counters. Naming binders by content, as 22a named
-`genlet`s, was considered and set aside: a binder is named before its body
-is built, so it would need renaming after, a pass over the body per binder.
-The audit (10 December): only `with-locus-rec` orders serials, and only the
-requests of one locus, all made while one call runs, so within one form;
-tasks of a `par-map` inside it keep their order under the nested numbering,
-as the join's renumbering keeps it now. Everything else uses serials and
-keys for identity (content names, images, forks). One order read name
-strings and so depended on the counters: which variable a scope error names.
-It now follows the printed code (`first_printed`), with no golden output
-changed. `offshore` sorts lifted parameters by name too, but of code
-already renamed by `canonical`, so its C never depended on them.
+**Step 35 (done): names by place.** Generated names and serials are numbered by
+two counters for the whole run, so the cache's key must include where they stand
+(32), images renumber what they load, and a fork's join renumbers what its task
+made (33). Instead, number them within the top-level form that makes them: a
+form's namespace hashes its module, phase and source text and how many identical
+forms precede it, a name's key is `ns.n`, and a `par-map` task's names are
+numbered under the parent's, as (its counter at the call, the task's index, the
+task's own counter). A form is deterministic given its inputs (stage 0 has no
+effects or mutation), so the output doesn't change, and the key needs no
+counters. Naming binders by content, as 22a named `genlet`s, was considered and
+set aside: a binder is named before its body is built, so it would need renaming
+after, a pass over the body per binder. The audit (10 December): only
+`with-locus-rec` orders serials, and only the requests of one locus, all made
+while one call runs, so within one form; tasks of a `par-map` inside it keep
+their order under the nested numbering, as the join's renumbering keeps it now.
+Everything else uses serials and keys for identity (content names, images,
+forks). One order read name strings and so depended on the counters: which
+variable a scope error names. It now follows the printed code (`first_printed`),
+with no golden output changed. `offshore` sorts lifted parameters by name too,
+but of code already renamed by `canonical`, so its C never depended on them.
 `def_hash` can't be the namespace: expansion makes binders before the hash
-exists (it hashes the expanded code), and runs without `--cache` don't
-compute it. The Python prelude is forms too, so nothing runs outside one;
+exists (it hashes the expanded code), and runs without `--cache` don't compute
+it. The Python prelude is forms too, so nothing runs outside one;
 `time-per-call` restores the form's counter rather than the global ones. An
-`image-load` of an image from another run keeps that run's namespaces, so
-it should map them to fresh ones.
+`image-load` of an image from another run keeps that run's namespaces, so it
+should map them to fresh ones.
 
-**Steps 36–41: finishing eb/C** (36–38 done). What Plan 2 still lacks, in an
-order where each step uses the last: kernels that write and trap (36), sum
-types (37), then one C unit per build instead of a static copy of every
-function in every kernel (38), C functions and types coming in (39), the
-checks proofs don't yet remove (40), and the tool and library a user needs
-(41). Sized integer types (`i8`…`u64`, decision 7) are left for after 41.
+**Steps 36–41: finishing eb/C** (36–39 done). What Plan 2 still lacks, in an
+order where each step uses the last: kernels that write and trap (36), sum types
+(37), then one C unit per build instead of a static copy of every function in
+every kernel (38), C functions and types coming in (39), the checks proofs don't
+yet remove (40), and the tool and library a user needs (41). Sized integer types
+(`i8`…`u64`, decision 7) are left for after 41.
 
 Steps 22–26 are Plan 1 plus D, about 5–7 weeks. After 29 ellabella is a tool
 someone else could use for real work, about 4–6 months from now. Step 30 (eb/py,

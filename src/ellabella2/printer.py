@@ -60,6 +60,8 @@ def show(v: Value) -> str:
         return f"#<fn {v.name}>" if v.name else "#<fn>"
     if hasattr(v, "msp_name"):  # compiled with --compile
         return f"#<fn {v.msp_name}>" if v.msp_name else "#<fn>"
+    if hasattr(v, "c_signature"):  # a C function, from c-import (39)
+        return f"#<c-function {v.name}>"
     if callable(v):
         return "#<prim>"
     if isinstance(v, Code):
