@@ -1,0 +1,30 @@
+=== stage 0: generated while the program runs
+`(fn (n_1)
+   (letrec ((f_2
+              (fn (x_3 x_4)
+                (if (>= x_4 n_1)
+                  x_3
+                  (if (= (mod x_4 2) 0)
+                    (let t_5 (* x_4 x_4) (f_2 (+ x_3 t_5) (+ x_4 1)))
+                    (f_2 x_3 (+ x_4 1)))))))
+     (f_2 0 0)))
+sum of squares of evens below 10: 120
+
+=== stage -1: generated while the file loaded
+multiples of 3 up to 20: 6
+
+instances (file phase): (('25-unless.eb' 0) ('streams.eb' -1) ('streams.eb' 0))
+
+=== phase errors
+('def f: unbound variable s-count\n      in: s-count')
+LangError: unbound variable s-sum
+  at check:1
+
+=== splices, exports, clashes
+unless: 1 isn't 2
+when-not: the same splice, renamed
+StageError: match is already a splice here: rename it on import, (unless other)
+  at check:1
+LangError: ../lib/streams.eb doesn't export shape
+  at check:1
+StageError: s-sum is imported here: rename the import or the definition

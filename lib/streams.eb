@@ -1,0 +1,98 @@
+;; streams.eb — the staged stream library of experiment 17, as a module.
+;;
+;; A stream is (init . step): init is static state with code at its leaves,
+;; step a generator taking (st skip yield done). Consumers (s-fold, s-sum,
+;; s-count) generate one tail-recursive function per state shape, so a
+;; pipeline compiles to a loop with no lists, closures or tuples.
+;; See experiments/17-streams.msp for the design and the tests.
+;;
+;; Import it with (import "lib/streams.eb") to build pipelines while the
+;; program runs, or with (import~ ...) to build them while the file loads.
+
+(export stream s-init s-step s-range s-of-list s-map s-filter s-take s-take-while
+        s-flat-map s-zip-with s-fold s-sum s-count s-from)
+
+;; ---- states: static data with code at the leaves
+(def (shape st)
+  (cond ((code? st) '%code) ((pair? st) (cons (shape (car st)) (shape (cdr st)))) (else st)))
+(def (leaves st)
+  (cond ((code? st) (list st)) ((pair? st) (append (leaves (car st)) (leaves (cdr st)))) (else nil)))
+(def (n-leaves sh)
+  (cond ((eq? sh '%code) 1) ((pair? sh) (+ (n-leaves (car sh)) (n-leaves (cdr sh)))) (else 0)))
+(def (rebuild sh cs)            ; -> (state . unused codes)
+  (cond ((eq? sh '%code) cs)
+        ((pair? sh) (let a (rebuild (car sh) cs)
+                      (let b (rebuild (cdr sh) (cdr a))
+                        (cons (cons (car a) (car b)) (cdr b)))))
+        (else (cons sh cs))))
+
+;; ---- a stream: (init . step); (step st skip yield done) -> code
+(def (stream init step) (cons init step))
+(def (s-init s) (car s))
+(def (s-step s) (cdr s))
+
+(def (s-range a b)
+  (stream a (fn (i skip yield done) `(if (>= ~i ~b) ~(done) ~(yield i `(+ ~i 1))))))
+(def (s-of-list l)
+  (stream l (fn (l skip yield done) `(if (null? ~l) ~(done) ~(yield (genlet `(car ~l)) `(cdr ~l))))))
+(def (s-map f s)
+  (stream (s-init s) (fn (st skip yield done)
+    ((s-step s) st skip (fn (x st2) (yield (genlet (f x)) st2)) done))))
+(def (s-filter p s)
+  (stream (s-init s) (fn (st skip yield done)
+    ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(skip st2))) done))))
+(def (s-take n s)
+  (stream (cons n (s-init s)) (fn (st skip yield done)
+    `(if (<= ~(car st) 0) ~(done)
+         ~((s-step s) (cdr st)
+             (fn (st2) (skip (cons (car st) st2)))
+             (fn (x st2) (yield x (cons `(- ~(car st) 1) st2)))
+             done)))))
+(def (s-take-while p s)
+  (stream (s-init s) (fn (st skip yield done)
+    ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(done))) done))))
+(def (s-flat-map f s)            ; f: code -> stream
+  (stream (list 'outer (s-init s)) (fn (st skip yield done)
+    (if (eq? (car st) 'outer)
+        ((s-step s) (cadr st)
+           (fn (o) (skip (list 'outer o)))
+           (fn (x o) (skip (list 'inner o x (s-init (f x)))))
+           done)
+        (let o (cadr st) (let x (caddr st)
+          ((s-step (f x)) (cadddr st)
+             (fn (i) (skip (list 'inner o x i)))
+             (fn (y i) (yield y (list 'inner o x i)))
+             (fn () (skip (list 'outer o))))))))))
+(def (s-zip-with f s1 s2)
+  (stream (list 'left (s-init s1) (s-init s2)) (fn (st skip yield done)
+    (let right (fn (a b x)        ; have x from s1; pull from s2
+                 ((s-step s2) b
+                    (fn (b2) (skip (list 'right a b2 x)))
+                    (fn (y b2) (yield (genlet (f x y)) (list 'left a b2)))
+                    done))
+      (if (eq? (car st) 'left)
+          ((s-step s1) (cadr st)
+             (fn (a2) (skip (list 'left a2 (caddr st))))
+             (fn (x a2) (right a2 (caddr st) x))
+             done)
+          (right (cadr st) (caddr st) (cadddr st)))))))
+
+;; ---- the consumer: one generated function per state shape
+(def (s-fold f z s)
+  (with-locus-rec (fn (l)
+    (let g (mkgenlet l)
+      (letrec ((loop (fn (sh)
+                 (gen-fn (n-leaves sh) (fn (vs)
+                   (let st (car (rebuild sh vs))
+                     ((s-step s) (cdr st)
+                        (fn (st2) (jump (cons (car st) st2)))
+                        (fn (x st2) (jump (cons (f (car st) x) st2)))
+                        (fn () (car st))))))))
+               (jump (fn (st) (gen-app (g loop (shape st)) (leaves st)))))
+        (jump (cons z (s-init s))))))))
+(def (s-sum s) (s-fold (fn (a x) `(+ ~a ~x)) `0 s))
+(def (s-count s) (s-fold (fn (a x) `(+ ~a 1)) `0 s))
+
+(def (s-from a)                 ; a, a+1, ... forever
+  (stream a (fn (i skip yield done) (yield i `(+ ~i 1)))))
+

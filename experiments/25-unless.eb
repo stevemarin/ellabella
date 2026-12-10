@@ -1,0 +1,5 @@
+;; A module that exports a splice, for experiment 25.
+(export unless)
+
+(def~ (unless test . body)
+  `(if ~(code-of test) nil ~(code-of-body body)))

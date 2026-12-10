@@ -94,8 +94,9 @@ pattern-match on `syntax->datum`. Libraries should prefer `syntax-parts`.
 **Before 23**, each top-level form was evaluated with an empty environment, and
 globals live in a table (`Interp.glob`). Compile-time splices were a decided
 direction ([memory: syntax extension via splices]) with no mechanism.
-**Experiment 23 implements what follows**, except module scope as a `letrec*`
-and phases (§6, after the step table).
+**Experiments 23 and 25 implement what follows**: 23 the loader, `def~` and
+top-level `~`; 25 module scope as a `letrec*`, imports and phases (§6 lists
+what is still missing).
 
 **Design.** Load a module by _building_ it, then running the result:
 
@@ -566,7 +567,12 @@ Nim. The pitch against them: _keep your C and your build, and get generators
 that are hygienic, scope-safe, deterministic and debuggable at the generator's
 line._
 
-### Plan 3: "eb/py: the specializer you call from Python" (fastest to useful)
+### Plan 3: "eb/py: the specializer you call from Python" (dropped)
+
+**Dropped** (December 2026), with its experiment, 30. Self-hosting makes eb/py a
+C library with Python bindings that can pass only buffers and scalars, and an
+outside Python user isn't worth the time before eb/C is usable. The plan is kept
+here for the record.
 
 **Ideas:** Plan 2's C subset (arrays, structs), E, G's `eval` builder for
 testing, and a cache.
@@ -681,9 +687,9 @@ Ranked by how directly the existing results support each one.
    unable to exceed the authority it was handed has a story nobody else has.
    LACUNA (2026) argues for lexically scoped authority for agent-written code
    [Lac26]; eb gets it from hygiene.
-4. **The specializer for Python (Plan 3).** Smaller than Mojo or SPy, and aimed
-   at a different job: Python data → generated C kernels, at import or at run
-   time.
+4. **The specializer for Python (Plan 3).** Dropped: see Plan 3. Smaller than
+   Mojo or SPy, and aimed at a different job: Python data → generated C
+   kernels, at import or at run time.
 5. **Teaching and research: multi-stage programming you can see.** The
    experiments, the primer and the design report already make a course.
    Branch-aware placement, C4C and replay are each worth a paper or a lecture.
@@ -729,12 +735,11 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 22c | Core and its two consumers (done)             | [core.md](core.md), checked on every bracket of every experiment; `offshore` compiles `set!`/`while`, `run` refuses them               |
 | 23  | file as a bracket; syntax closures (done)     | `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate byte-identical code in the same number of steps   |
 | 24  | records, variants, `match`, `derive-*` (done) | 10 derives from `(record person ...)` with no separate schema; `point` derives eq/show/validate; bytes, `#\a`, `i64` traps             |
-| 25  | modules with phases                           | the stream library (17) is an importable module, used at stage −1 and at stage 0 in the same program                                   |
+| 25  | modules with phases (done)                    | `lib/streams.eb`, imported at stage 0 and with `import~` at stage −1 in one program: two instances; wrong-stage uses are unbound       |
 | 26  | lexical authority (D)                         | 07's bug becomes a generation-time error; no experiment does I/O without a capability                                                  |
 | 27  | eb/C: structs, slices, loops, `inout`         | 17's pipelines over C arrays; a C struct round-trips through generated code; a memory report (H) for each exported function            |
 | 28  | proofs as values (F)                          | zero checks inside fused loops; one check per access in a hand-written loop; time both                                                 |
 | 29  | `import-c`, `#line`, `emit`                   | derive a printer for a struct from a real system header; `gdb` steps through the `.eb` source                                          |
-| 30  | eb/py                                         | the regex matcher and query compiler called from Python on numpy data                                                                  |
 | 31  | builders (G), optional                        | every experiment's generators checked automatically against their `eval`-builder erasure; 18's bracketed predicate gets the index join |
 | 32  | images and a generation cache                 | a value copied out of an arena saved and loaded (`pickle` standing in for `mmap`); re-running 18 and 19 hits the cache for every form  |
 | 33  | parallel generation                           | 19's forms compiled in parallel, one arena per worker, with byte-identical output; how many forms are independent                      |
@@ -742,7 +747,7 @@ Each step has one measurable acceptance test, in the style of 01–20.
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–24 are done too. What they left for later:
+(§8). Steps 22–25 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an
@@ -753,25 +758,33 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   Python code doesn't trap on overflow, since PyGen is frozen.
 - **Records stop at stage 0.** `offshore` doesn't accept them yet; structs from
   descriptors are step 27. `derive-show` prints strings with Python's quotes.
-- **Module scope is still `Interp.glob`**, not a `letrec*` (§1.A): 23 builds
-  each top-level form, but names defined by `def` are still looked up in a
-  table when they run. That is the implementation the decision allows, but the
-  "splice names can't be rebound" rule is checked against one global table of
-  splices, and 25's modules will need it per module.
-- **`(def~ name e)` values live in the same global table** as stage-0
-  definitions, so stage −1 and stage 0 are not yet separate instances (25).
+- **Module scope, partly.** Since 25, a module's names are its own: an
+  imported module's names, at both stages, and a program's stage −1 names are
+  uninterned symbols per module and phase, so instances can't clash, and splice
+  names are checked per module. A program's own stage-0 names are still plain
+  globals in `Interp.glob`, so its stage −1 code can still call them once they
+  are defined (the checker doesn't stop it). An `import~` brings no splices, and
+  a module has one splice table, not one per phase.
+- **Instances live in one process.** A stage −1 instance is gone, in principle,
+  when the file runs, but in `msp.py` its values stay in `Interp.glob`, and code
+  it generates may still refer to them. The C back end (27) is where that has to
+  be enforced.
+- **`load` is a stand-in.** It runs another file's forms in this program. An
+  `import` in a loaded file shares the program's instances, and since the
+  program is expanded before it runs, a program that loads such a file and
+  imports the same module must import it first (21 does).
 - **Compiled code (`--compile`) has no source positions**, so errors from it
   name no line.
 - **Definitions from stage −1.** Since 24, a top-level `~` or splice call may
   return definitions (`(def x e)`, `(def~ x e)`, or a `do` of them), and Core
   allows them at the top of such code. That is how `record` and `derive-*`
   define functions. Stage-0 code can't see a stage −1 name (the level checker
-  reports it as unbound), but both still share `Interp.glob` (25).
+  reports it as unbound).
 
 Steps 22–26 are Plan 1 plus D, about 5–7 weeks. After
 29 ellabella is a tool someone else could use for real work, about 4–6 months
-from now. Step 30 is optional (Plan 3 weakens once ellabella is native). Plan
-5's steps S1–S5 follow 29. Steps 32 and 33 test what immutability buys beyond
+from now. Step 30 (eb/py, Plan 3) is dropped; the numbers after it are kept.
+Plan 5's steps S1–S5 follow 29. Steps 32 and 33 test what immutability buys beyond
 freeing memory ([arenas-and-immutability.md](arenas-and-immutability.md) §2);
 they and 34 can go anywhere after 25.
 

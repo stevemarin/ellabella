@@ -1,0 +1,68 @@
+; 25 — Modules with phases.
+;
+; A file is a module: its top level is letrec* (forward references are
+; fine), and the names it defines are its own. Another file uses them with
+;
+;   (import "file" spec ...)    for this file's stage-0 code: the program
+;   (import~ "file" spec ...)   for its stage -1 code: what runs while the
+;                               file loads, splices and top-level ~
+;
+; A spec is a name, or (name new) to rename it; with no specs, everything
+; the module exports. (export name ...) lists what a module exports; with
+; no export form, everything it defines.
+;
+; As in Racket (Flatt, "Composable and Compilable Macros", ICFP 2002), a
+; module is instantiated once for each phase it is used at, and the
+; instances share nothing: the stage -1 instance runs while this file is
+; built and is gone when it runs, the stage-0 one runs with the program.
+; Imported names are bound per stage, so a stage-0 name can't be used at
+; stage -1 or the reverse, and the checker says so.
+;
+; The acceptance test is the stream library of 17, now lib/streams.eb,
+; used both ways in one program.
+
+;; ---------------------------------------- one library, two phases
+(import "../lib/streams.eb" s-range s-map s-filter s-sum)   ; the program's
+(import~ "../lib/streams.eb" s-range s-filter s-count)     ; the loader's
+
+(def (square-evens-code)        ; stage 0: generate a kernel while running
+  `(fn (n) ~(s-sum (s-map (fn (x) `(* ~x ~x))
+                          (s-filter (fn (x) `(= (mod ~x 2) 0)) (s-range `0 `n))))))
+
+;; stage -1: generate one while the file loads. The definition below is
+;; code that a stage -1 expression made, from the library's stage -1 instance.
+~`(def count-multiples
+    (fn (k n) ~(s-count (s-filter (fn (x) `(= (mod ~x k) 0)) (s-range `1 `(+ n 1))))))
+
+(print "=== stage 0: generated while the program runs")
+(def square-evens (run (square-evens-code)))
+(print (square-evens-code))
+(print "sum of squares of evens below 10:" (square-evens 10))
+(print "")
+(print "=== stage -1: generated while the file loaded")
+(print "multiples of 3 up to 20:" (count-multiples 3 20))
+(print "")
+(print "instances (file phase):" (module-instances))
+
+;; ---------------------------------------- the phases are kept apart
+;; This program imported s-count only for stage -1, so its stage-0 code
+;; can't call it; and s-sum only for stage 0, so its stage -1 code can't.
+(print "")
+(print "=== phase errors")
+(print (check "(def (f n) (s-count (s-range `0 `n)))"))
+(print (cdr (try (fn () (check "~(s-sum (s-range `0 `3))")))))
+
+;; ---------------------------------------- splices, exports, clashes
+(import "25-unless.eb")
+(import "25-unless.eb" (unless when-not))
+(print "")
+(print "=== splices, exports, clashes")
+(unless (= 1 2) (print "unless: 1 isn't 2"))
+(when-not (= 1 2) (print "when-not: the same splice, renamed"))
+;; A splice name can't be rebound, so a clash on import is an error until
+;; one of them is renamed:
+(print (cdr (try (fn () (check "(import \"25-unless.eb\" (unless match))")))))
+;; Only what a module exports can be imported (shape is a helper of the
+;; library), and a name can't be both imported and defined here:
+(print (cdr (try (fn () (check "(import \"../lib/streams.eb\" shape)")))))
+(print (cdr (try (fn () (check "(def s-sum 0)")))))

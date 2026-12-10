@@ -36,6 +36,8 @@
         (print " " label "  pairs:" (nth r 1) " closures:" (nth r 2)))))
 (def (report label c) (print " " label (code-report c)))
 
+(import "../lib/streams.eb")  ; first: 17, loaded below, shares this instance
+
 ;; ------------------------------------------------------------ 1. 02
 (load "02-interpreter-to-compiler.msp")
 (print "=== 02: interpreter -> compiler, main 15")
@@ -129,7 +131,6 @@
 (print "")
 (print "=== generation is a phase: what the generator makes vs what it keeps")
 (gen "19, 16 functions" (fn () (comp-prog prog entries)))
-(load "17-streams.msp")
 (gen "17 zz           "
      (fn () `(fn (n m) ~(s-sum (s-zip-with (fn (a b) `(* ~a ~b))
                                            (s-flat-map (fn (x) (s-range `0 x)) (s-range `0 `n))
