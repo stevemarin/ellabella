@@ -1,0 +1,89 @@
+;; regex.eb — a regular-expression compiler: a pattern, known while the
+;; program is built, becomes code that matches it (experiments 06, 20, 41).
+;;
+;;   (regex "pattern")      code for (fn (t) bool): does the pattern match
+;;                          string t somewhere? It runs with run, and
+;;                          offshores to C as loops (20).
+;;
+;; Patterns: c (a byte), . (any byte), [a-z0-9_] and [^...] (classes), \c
+;; (c itself), each optionally followed by * (any number), + (one or more)
+;; or ? (at most one); ^ at the start and $ at the end anchor. Bytes, not
+;; characters: a pattern is matched against UTF-8 bytes. A malformed pattern
+;; is an error while the code is built, never in the code.
+;;
+;; The pattern is gone from the code: each atom is a test on a byte, and
+;; each * a loop, so there is no interpreter left to run (Kernighan and
+;; Pike's matcher, staged, as in 06).
+
+(export regex)
+
+(def (byte-at re p)                  ; the pattern's byte at p, or an error
+  (if (< p (string-length re)) (string-ref re p) (error "regex: pattern ends early:" re)))
+
+(def (class-end re p)                ; p is just past [: -> the index of its ]
+  (cond ((>= p (string-length re)) (error "regex: no ] in" re))
+        ((= (string-ref re p) 93) p)
+        (else (class-end re (+ p 1)))))
+
+(def (atom-end re p)                 ; the index just past the atom at p
+  (let c (byte-at re p)
+    (cond ((= c 91) (+ (class-end re (+ p 1)) 1))     ; [
+          ((= c 92) (do (byte-at re (+ p 1)) (+ p 2)))      ; \c
+          (else (+ p 1)))))
+
+(def (class-items re p end c)        ; code: is byte c one of the items in re[p..end)?
+  (cond ((>= p end) `#f)
+        ((and (< (+ p 2) end) (= (string-ref re (+ p 1)) 45))   ; a-z
+         (either `(and (<= ~(lift (string-ref re p)) ~c) (<= ~c ~(lift (string-ref re (+ p 2)))))
+                 (class-items re (+ p 3) end c) (>= (+ p 3) end)))
+        (else (either `(= ~c ~(lift (string-ref re p)))
+                      (class-items re (+ p 1) end c) (>= (+ p 1) end)))))
+
+(def (either a b last) (if last a `(or ~a ~b)))   ; a, or (or a b) if b has items
+
+(def (next i)                        ; code for i + 1, folded when i is a constant
+  (if (code-const? i) (lift (+ (code-value i) 1)) `(+ ~i 1)))
+
+(def (atom-test re p c)              ; code: does byte c (code for a variable) match the atom at p?
+  (let a (string-ref re p)
+    (cond ((= a 46) `#t)                                  ; .
+          ((= a 92) `(= ~c ~(lift (string-ref re (+ p 1)))))
+          ((= a 91)
+           (let end (class-end re (+ p 1))
+             (if (and (< (+ p 1) end) (= (string-ref re (+ p 1)) 94))   ; [^...]
+                 `(not ~(class-items re (+ p 2) end c))
+                 (class-items re (+ p 1) end c))))
+          (else `(= ~c ~(lift a))))))
+
+(def (one re p t i)                  ; code: the atom at p matches t's byte at i
+  `(and (< ~i (string-length ~t)) (let c (string-ref ~t ~i) ~(atom-test re p `c))))
+
+(def (here re p t i)                 ; code: re[p..] matches t from i on (anchored)
+  (cond ((= p (string-length re)) `#t)
+        ((and (= (string-ref re p) 36) (= (+ p 1) (string-length re)))   ; $
+         `(= ~i (string-length ~t)))
+        (else
+         (let e (atom-end re p)
+           (let q (if (< e (string-length re)) (string-ref re e) 0)
+             (cond ((= q 42) (star re p (+ e 1) t i))                     ; *
+                   ((= q 43) `(and ~(one re p t i) ~(star re p (+ e 1) t (next i))))   ; +
+                   ((= q 63) `(or (and ~(one re p t i) ~(here re (+ e 1) t (next i)))  ; ?
+                                  ~(here re (+ e 1) t i)))
+                   (else `(and ~(one re p t i) ~(here re e t (next i))))))))))
+
+(def (star re p rest t i)            ; code: any number of the atom at p, then re[rest..]
+  (if (= rest (string-length re))
+      `#t                            ; nothing follows: none of them will do
+      (star-loop re p rest t i)))
+(def (star-loop re p rest t i)
+  `(letrec star (fn (j) (or ~(here re rest t `j)
+                            (and ~(one re p t `j) (star (+ j 1)))))
+     (star ~i)))
+
+(def (regex re)
+  `(fn (t)
+     ~(if (and (> (string-length re) 0) (= (string-ref re 0) 94))   ; ^
+          (here re 1 `t `0)
+          `(letrec search (fn (i) (or ~(here re 0 `t `i)
+                                      (and (< i (string-length t)) (search (+ i 1)))))
+             (search 0)))))

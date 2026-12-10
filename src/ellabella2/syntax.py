@@ -67,6 +67,7 @@ EFFECTS = frozenset(
         "c-run",
         "c-import",
         "c-emit",
+        "eb-build",
         "c-exe",
         "c-exec",
         "c-debug",

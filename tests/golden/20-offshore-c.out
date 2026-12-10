@@ -22,15 +22,15 @@ bool match_abcd(msp_str t_1) {
     search_2: {
       bool t1_;
       if ((i_3 < t_1.n)) {
-        if ((97 == ((unsigned char)t_1.p[i_3]))) {
+        if ((97 == ((unsigned char)t_1.p[msp_idx(i_3, t_1.n)]))) {
           {
             long j_5;
             j_5 = msp_add(i_3, 1);
             goto star_4;
             star_4: {
-              if (!((j_5 < t_1.n) && (99 == ((unsigned char)t_1.p[j_5])) && ((msp_add(j_5, 1) < t_1.n) && ((msp_add(msp_add(j_5, 1), 1) < t_1.n) && (100 == ((unsigned char)t_1.p[msp_add(msp_add(j_5, 1), 1)])))))) {
+              if (!((j_5 < t_1.n) && (99 == ((unsigned char)t_1.p[msp_idx(j_5, t_1.n)])) && ((msp_add(j_5, 1) < t_1.n) && ((msp_add(msp_add(j_5, 1), 1) < t_1.n) && (100 == ((unsigned char)t_1.p[msp_idx(msp_add(msp_add(j_5, 1), 1), t_1.n)])))))) {
                 if ((j_5 < t_1.n)) {
-                  if ((98 == ((unsigned char)t_1.p[j_5]))) {
+                  if ((98 == ((unsigned char)t_1.p[msp_idx(j_5, t_1.n)]))) {
                     j_5 = msp_add(j_5, 1);
                     goto star_4;
                   } else {

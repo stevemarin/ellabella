@@ -804,12 +804,12 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 38  | one C unit (done)                             | `c-emit` of four kernels holds each module function once per set of types (17 functions → 11); `last` at two types is two C functions; a C program built from it agrees           |
 | 39  | C in, C out (done)                             | `c-import` reads enums and prototypes; a C function is a value a kernel calls only if given it: `<ctype.h>` kernels agree with `run`; an `int` argument traps out of range   |
 | 40  | proofs from ranges and constants (done)       | `s-indices`/`s-windows` for ranges, `with-length` for constants: 28's indexed dot product 2 checks → 0 (= hand C), a 5-tap convolution 10 per window → 1 in all          |
-| 41  | `eb build` and the library (proposed)         | Plan 2's example, end to end: `.c`/`.h` with no runtime library, linked into a C program; strings, formatting and regex in eb                                                     |
+| 41  | `eb build` and the library (done)             | Plan 2's example end to end: `ellabella2 build` writes one `.c`/`.h`, a C program with no other library prints what `run` gave; `lib/regex.eb`, `format.eb`, `strings.eb`         |
 | 42  | proofs users make (proposed)                  | `guard-index` and lemmas over general facts (§F): user loops shaped like ranges compile with no checks; `trust` as a capability, checked in a debug mode                         |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–29 and 31–40 are done too. What they left for later:
+(§8). Steps 22–29 and 31–41 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an integer,
@@ -844,7 +844,10 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   function is a value (39): at stage 0 it is found by name in the libraries
   the process has loaded, so one defined only in the program's own C can't
   be called at stage 0 or through `c-load` (untested in a `c-emit` unit).
-  `c-printer` writes C text from a descriptor rather than building code. A
+  `c-printer` writes C text from a descriptor; `derive-print` (41) builds a
+  kernel instead, but prints a `cstr` field as `...`, since kernels can't read
+  one. Strings have no proofs yet: the regex and prefix kernels keep a check
+  per byte read, which `cc` removes where the length was just tested. A
   header's structs depend on the C dialect (glibc hides `tm_gmtoff` under
   `-std=c11`), so import and build share one flag. `#line` is restated before
   almost every C line, since C counts lines on from each directive; the C is
@@ -948,7 +951,7 @@ it. The Python prelude is forms too, so nothing runs outside one;
 `image-load` of an image from another run keeps that run's namespaces, so it
 should map them to fresh ones.
 
-**Steps 36–41: finishing eb/C** (36–40 done). What Plan 2 still lacks, in an
+**Steps 36–41: finishing eb/C** (all done). What Plan 2 still lacks, in an
 order where each step uses the last: kernels that write and trap (36), sum types
 (37), then one C unit per build instead of a static copy of every function in
 every kernel (38), C functions and types coming in (39), the checks proofs don't

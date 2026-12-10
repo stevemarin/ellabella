@@ -1,0 +1,102 @@
+; 41 — eb build: Plan 2's example, end to end.
+;
+; The roadmap's Plan 2 ends with what a user should write: import a C
+; header's struct, derive a printer for it, compile a regex while the
+; program is built, export kernels, and get .c and .h files a C program
+; builds with, needing no runtime library. This file is that program:
+;
+;   ellabella2 build 41-plan2.msp      runs it, then writes its kernels to
+;                                      build/41-plan2.h and .c
+;   (eb-build "dir/name")              the same from inside the program
+;
+; The kernels are the c-kernel values the program's own definitions hold:
+; those it exports, if it has an export form, else all. Everything they
+; reach is static in the .c, so it exports exactly these.
+;
+; The library it uses is written in eb, at generation time:
+;
+;   lib/regex.eb     (regex "p"): classes, * + ?, anchors: 06's matcher,
+;                    with no pattern left in the code
+;   lib/format.eb    (format putc "f" args): a format string compiled to
+;                    one putc per literal byte and a digit loop; and
+;                    (derive-print d putc), a printer kernel from a struct
+;                    descriptor, replacing 29's c-printer text
+;   lib/strings.eb   str=?, str-prefix? (unrolled against a literal),
+;                    str-index
+;
+; Output is an effect, so the program hands putchar, from c-import, to
+; derive-print (39). C's string-ref now checks its index, as vector-ref
+; does: before 41 a kernel could read past a string's end.
+;
+; The acceptance test: the kernels agree with run; the build writes one C
+; unit; a C program built from it and 41-main.c, with no library but C's,
+; prints what the kernels returned here.
+
+(import "../lib/c.eb")
+(import "../lib/streams.eb")
+(import "../lib/regex.eb")
+(import "../lib/format.eb")
+(import "../lib/strings.eb")
+(export pkt-print is-http-get is-get sum-squares)
+
+;; ---------------------------------------- Plan 2, as written
+(def pkt (car (c-import "41-packet.h" 'pkt)))        ; struct pkt -> descriptor
+(def putchar (car (c-import "stdio.h" 'putchar)))   ; the output capability
+(def pkt-print (derive-print pkt putchar))           ; long pkt_print(struct pkt)
+(def http-get-code (regex "^GET /[a-z]*$"))         ; 06's generator, now a library
+(c-export is-http-get (str) bool http-get-code)
+(def get-code `(fn (s) ~(str-prefix? `s "GET /")))
+(c-export is-get (str) bool get-code)
+(def (square x) `(* ~x ~x))
+(def sum-code `(fn (xs) ~(s-sum (s-map square (s-of-vector `xs)))))   ; fused, unchecked (28)
+(c-export sum-squares ((slice i64)) i64 sum-code)
+
+(print "=== the descriptor and the printer derived from it")
+(print pkt)
+(print (kernel-source pkt-print))
+
+(print "=== the regex, compiled")
+(print http-get-code)
+
+;; ---------------------------------------- agreement
+(def reqs (list "GET /index" "GET /" "POST /index" "GET /Index" "GET"))
+(def (both k code x)
+  (let c ((c-load k) x)
+    (let r ((run code) x)
+      (if (equal? c r) c (list c "DIFFERS: run says" r)))))
+(print "")
+(print "=== the kernels agree with run")
+(map (fn (s) (print "  " (list s) "http-get?" (both is-http-get http-get-code s)
+                    "get?" (both is-get get-code s)))
+     reqs)
+(print "   sum of squares:" (both sum-squares sum-code (vector 1 2 3 4 -5)))
+(print "   bounds checks:" (map (fn (k) (list (kernel-name k) (cdr (assoc 'bounds-checks (kernel-report k)))))
+                             (list is-http-get is-get sum-squares)))
+(print "   pkt_print here:")
+((c-load pkt-print) (make-record 'pkt 8080 443 1500 #t "hello"))
+
+;; ---------------------------------------- build
+(print "")
+(print "=== eb-build")
+(def files (eb-build "build/41-plan2"))
+(print files)
+(def (lines-from s start i)
+  (cond ((= i (string-length s)) (if (< start i) (list (substring s start i)) nil))
+        ((= (string-ref s i) 10) (cons (substring s start i) (lines-from s (+ i 1) (+ i 1))))
+        (else (lines-from s start (+ i 1)))))
+(def (keep p xs) (cond ((null? xs) nil) ((p (car xs)) (cons (car xs) (keep p (cdr xs)))) (else (keep p (cdr xs)))))
+(def (starts? p s) (and (<= (string-length p) (string-length s)) (equal? (substring s 0 (string-length p)) p)))
+(def (ends-with-brace? l) (and (> (string-length l) 0) (= (string-ref l (- (string-length l) 1)) 123)))
+(def defined (keep (fn (l) (and (ends-with-brace? l) (not (starts? " " l)) (not (starts? "#" l))))
+                   (lines-from (read-file "build/41-plan2.c") 0 0)))
+(print "functions in the .c:")
+(map (fn (l) (print "  " l)) defined)
+(def (ends-with-paren? l) (and (> (string-length l) 1) (equal? (substring l (- (string-length l) 2) (string-length l)) ");")))
+(print "declared in the .h:")
+(map (fn (l) (print "  " l))
+     (keep (fn (l) (and (ends-with-paren? l) (not (starts? " " l)) (not (starts? "static" l))))
+           (lines-from (read-file "build/41-plan2.h") 0 0)))
+
+(print "")
+(print "=== a C program built from it: cc 41-main.c build/41-plan2.c, nothing else")
+(print (c-exec (c-exe '("41-main.c" "build/41-plan2.c"))))

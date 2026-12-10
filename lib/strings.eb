@@ -1,0 +1,41 @@
+;; strings.eb — string code for kernels (experiment 41). Strings are byte
+;; strings (24): string-ref is a byte, string-length a count of bytes.
+;;
+;;   (str=? a b)            code: do strings a and b hold the same bytes?
+;;   (str-prefix? s "lit")  code: does s start with lit, a string known now?
+;;                          One comparison per byte of lit, no loop.
+;;   (str-index s b)        code: the index of the first byte b in s, or -1
+;;
+;; a, b and s are code. Every function returns code that runs with run and
+;; offshores to C; eq? on strings doesn't offshore (20), str=? does.
+
+(export str=? str-prefix? str-index)
+
+(def (str=? a b)
+  `(let a ~a
+     (let b ~b
+       (and (= (string-length a) (string-length b))
+            (letrec ((go (fn (i) (or (>= i (string-length a))
+                                     (and (= (string-ref a i) (string-ref b i)) (go (+ i 1)))))))
+              (go 0))))))
+
+(def (bytes-from lit i s)            ; code: s's bytes from i on are lit's
+  ;; nested inside the bracket, not a list joined later: each test runs only
+  ;; if the ones before it held, in the erased program too (31)
+  (let test `(= (string-ref ~s ~(lift i)) ~(lift (string-ref lit i)))
+    (if (= (+ i 1) (string-length lit)) test
+        `(and ~test ~(bytes-from lit (+ i 1) s)))))
+
+(def (str-prefix? s lit)
+  (if (= (string-length lit) 0) `#t
+      `(let s ~s
+         (and (>= (string-length s) ~(lift (string-length lit)))
+              ~(bytes-from lit 0 `s)))))
+
+(def (str-index s b)
+  `(let s ~s
+     (let b ~b
+       (letrec ((go (fn (i) (cond ((>= i (string-length s)) -1)
+                                  ((= (string-ref s i) b) i)
+                                  (else (go (+ i 1)))))))
+         (go 0)))))

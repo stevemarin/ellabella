@@ -11,7 +11,7 @@ from .interp import Interp
 from .pygen import host_error
 from .reader import parse, source, tokenize
 from .syntax import STDLIB
-from .values import LangError, ModCtx, StageError
+from .values import LangError, ModCtx, S, StageError, to_list
 
 PRELUDE_EB = os.path.join(STDLIB, "prelude.eb")
 PRELUDE = r"""
@@ -72,7 +72,16 @@ def main(argv: list[str]) -> None:
     I.prelude_splices = dict(pctx.splices)
     I.gtypes = {name: UNK for name in I.glob}
     checking = "--unchecked" not in argv
-    for path in [a for a in argv[1:] if not a.startswith("--")]:
+    args = [a for a in argv[1:] if not a.startswith("--")]
+    build = None  # ellabella2 build file [out]: run it, then write its kernels as C (41)
+    if args and args[0] == "build":
+        if len(args) not in (2, 3):
+            print("usage: ellabella2 build file [dir/name]")
+            sys.exit(2)
+        stem = os.path.splitext(os.path.basename(args[1]))[0]
+        build = args[2] if len(args) == 3 else os.path.join("build", stem)
+        args = [args[1]]
+    for path in args:
         with open(path) as f:
             src = f.read()
         I.file_dir = os.path.dirname(os.path.abspath(path))
@@ -99,6 +108,15 @@ def main(argv: list[str]) -> None:
                 raise
             print(f"!! LangError: {host_error(ex)}")
             sys.exit(1)
+        if build is not None:
+            try:
+                files = I.glob[S("eb-build")](build)
+            except LangError as ex:
+                print(f"!! {type(ex).__name__}: {ex}")
+                sys.exit(1)
+            out = os.path.join(I.file_dir, os.path.dirname(build))
+            for f in to_list(files):
+                print(os.path.relpath(os.path.join(out, f)))
 
 
 def report_cache(st: dict[str, Any]) -> None:

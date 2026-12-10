@@ -1163,7 +1163,12 @@ class CGen:
             return stmts, f"{self.calls[id(e)].cname}({', '.join(args)})"
         if id(e) in self.c_calls:
             cf = self.c_calls[id(e)]
-            args = [a if t is not S("i32") else f"msp_i32({a})" for a, t in zip(args, cf.params)]
+            args = [
+                a
+                if t is not S("i32") or re.fullmatch(r"\(?-?\d{1,9}\)?", a)  # fits an int
+                else f"msp_i32({a})"
+                for a, t in zip(args, cf.params)
+            ]
             return stmts, f"{cf.name}({', '.join(args)})"
         if h in self.lifted:
             return (
@@ -1189,7 +1194,8 @@ class CGen:
         if name == "not":
             return stmts, f"(!{args[0]})"
         if name == "string-ref":
-            return stmts, f"((unsigned char){args[0]}.p[{args[1]}])"
+            self.rep["bounds checks"] += 1  # unchecked before 41: a hole
+            return stmts, f"((unsigned char){args[0]}.p[msp_idx({args[1]}, {args[0]}.n)])"
         if name == "string-length":
             return stmts, f"{args[0]}.n"
         if name == "unchecked-ref":

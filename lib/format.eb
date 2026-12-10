@@ -1,0 +1,89 @@
+;; format.eb — formatted output, compiled (experiment 41).
+;;
+;;   (format putc "f" args)  code that writes format string f through putc,
+;;                           a C function value (int putc(int), such as
+;;                           putchar from c-import). %d writes an i64 (args'
+;;                           next element, code), %s a string, %% a %. The
+;;                           format is gone from the code: its literal bytes
+;;                           are one putc each, so there is no printf to
+;;                           parse it at run time, and no varargs (39).
+;;   (derive-print d putc)   a kernel NAME_print, (fn (p) ...): writes a
+;;                           struct with descriptor d (from c-import) as
+;;                           NAME{field=value ...} and a newline. Fields of
+;;                           types a kernel can't read print as "...".
+;;
+;; Output is an effect, so putc is a capability the caller hands over (26,
+;; 39): this library names no C function itself.
+
+(import "c.eb")
+(export format derive-print)
+
+(def (put putc c) `(~(lift putc) ~c))
+
+(def (digits-fn g putc)             ; code for (fn (m) ...): writes the digits of -m
+  ;; It works on m <= 0, so the most negative i64 needs no negation. / floors,
+  ;; so m / 10 rounded toward zero is (m + 9) / 10. One per format: g (13)
+  ;; makes it once, and its recursive call names it.
+  `(fn (m)
+     (let q (/ (+ m 9) 10)
+       (do (if (< q 0) (~(g (fn (k) (digits-fn g putc)) 0) q) 0)
+           ~(put putc `(+ 48 (- (* q 10) m)))))))
+
+(def (put-i64 putc digits n)         ; code writing i64 n in decimal; digits: its loop
+  `(let v ~n
+     (if (< v 0)
+         (do ~(put putc `45) (~digits v))
+         (~digits (- 0 v)))))
+
+(def (put-str putc s)                ; code writing string s, byte by byte
+  `(let s ~s
+     (letrec ((go (fn (i) (if (< i (string-length s))
+                              (do ~(put putc `(string-ref s i)) (go (+ i 1)))
+                              0))))
+       (go 0))))
+
+(def (format-parts putc digits f i start args)   ; -> list of code, one per part
+  (cond ((= i (string-length f))
+         (literal putc f start i))
+        ((and (= (string-ref f i) 37) (< (+ i 1) (string-length f)))    ; %
+         (let d (string-ref f (+ i 1))
+           (append (literal putc f start i)
+                   (cond ((= d 100) (cons (put-i64 putc (digits) (first-arg args f))       ; %d
+                                          (format-parts putc digits f (+ i 2) (+ i 2) (cdr args))))
+                         ((= d 115) (cons (put-str putc (first-arg args f))       ; %s
+                                          (format-parts putc digits f (+ i 2) (+ i 2) (cdr args))))
+                         ((= d 37) (cons (put putc `37) (format-parts putc digits f (+ i 2) (+ i 2) args)))
+                         (else (error "format: no directive %" (substring f (+ i 1) (+ i 2)) "in" f))))))
+        (else (format-parts putc digits f (+ i 1) start args))))
+
+(def (first-arg args f) (if (pair? args) (car args) (error "format: too few arguments for" f)))
+
+(def (literal putc f start end)      ; one putc per byte of f[start..end)
+  (if (>= start end) nil
+      (cons (put putc (lift (string-ref f start))) (literal putc f (+ start 1) end))))
+
+(def (format putc f args)
+  (with-locus-rec (fn (l)
+    (let g (mkgenlet l)
+      (let digits (fn () (g (fn (k) (digits-fn g putc)) 0))   ; made at the first %d
+        (gen-do (append (format-parts putc digits f 0 0 args) (list `0))))))))
+
+;; ---------------------------------------- printers derived from descriptors
+(def (printable? t) (memq t '(i32 i64 bool)))
+(def (field-format fs first)         ; the format for fields fs
+  (if (null? fs) ""
+      (string-append (if first "" " ") (symbol->string (car (car fs)))
+                     (if (printable? (cadr (car fs))) "=%d" "=...")
+                     (field-format (cdr fs) #f))))
+(def (memq x xs) (and (pair? xs) (or (eq? x (car xs)) (memq x (cdr xs)))))
+(def (keep p xs) (cond ((null? xs) nil) ((p (car xs)) (cons (car xs) (keep p (cdr xs)))) (else (keep p (cdr xs)))))
+
+(def (derive-print d putc)
+  (let* ((name (symbol->string (cadr d)))
+         (fs (caddr d))
+         (shown (keep (fn (f) (printable? (cadr f))) fs)))
+    (kernel (string->symbol (string-append name "_print")) (list d) 'i64
+            `(fn (p) ~(format putc (string-append name "{" (field-format fs #t) "}\n")
+                              (map (fn (f) (let c (c-field d `p (car f))
+                                             (if (eq? (cadr f) 'bool) `(if ~c 1 0) c)))
+                                   shown))))))

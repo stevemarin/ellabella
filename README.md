@@ -137,6 +137,7 @@ for f in experiments/*.msp; do echo "== $f"; uv run ellabella2 "$f"; done
 uv run ellabella2 --unchecked some-file.msp     # skip the level checker
 uv run ellabella2 --compile some-file.msp       # compile to Python; benchmarks report time
 uv run ellabella2 --cache=/tmp/eb some-file.msp # take defs from the generation cache
+uv run ellabella2 build experiments/41-plan2.msp # run it, then write its kernels as build/41-plan2.{h,c}
 python3 tests/golden.py                         # every experiment, both modes, vs tests/golden/
 python3 tests/erasure.py                        # every experiment's staged code vs its erasure
 python3 tests/cache.py                          # every experiment twice with --cache: all hits, same output
@@ -311,6 +312,26 @@ goes from 10 checks per window to 0 inside the loop and 1 before it, and beats
 the hand-written loop, since the generator unrolled the taps (888 ns against
 1.34 µs). A read a proof doesn't cover is checked as before.
 
+**`eb build`** (41). Plan 2's example runs end to end. `ellabella2 build
+file` runs a program, then writes the kernels its own definitions hold (the
+exported ones, if it exports) as one C unit, `build/file.h` and `.c`;
+`(eb-build "dir/name")` does the same from inside it. Three libraries,
+written in eb, run at generation time: `lib/regex.eb` compiles a pattern
+(classes, `* + ?`, anchors) to code with no pattern left in it,
+`lib/format.eb` compiles a format string to one `putc` per literal byte and
+a shared digit loop, and derives a printer kernel from a struct descriptor
+(replacing 29's `c-printer` text), and `lib/strings.eb` has `str=?`,
+`str-prefix?` (unrolled against a literal) and `str-index`. The program
+imports `struct pkt` from a header, hands `putchar` to the printer as a
+capability, and exports a printer, an HTTP-request regex, a prefix test and a
+fused sum of squares; its kernels agree with `run`, and a C program built
+from `41-main.c` and the emitted `.c`, with no library but C's, prints what
+they returned. C's `string-ref` now checks its index, as `vector-ref` does:
+before 41 a kernel could read past a string's end (the check costs nothing
+measurable on 20's regex, whose loop tests the length first). Erasure caught a
+library bug on the way: `str-prefix?` joined a list of tests with `gen-and`,
+so the erased program ran them all.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -390,6 +411,7 @@ integer overflow (24).
 | 38  | one C unit                                 | yes            | `c-emit` infers its kernels together: each module function once per set of types (17 → 11 functions for four kernels); a C program built from it agrees with `c-load`                                 |
 | 39  | C in: enums, prototypes, capabilities      | yes            | C functions are values a generator is handed; `<ctype.h>` kernels agree with `run`; an enum from a header drives a kernel over its structs                                                            |
 | 40  | proofs from ranges and constants           | yes            | `s-indices`, `s-windows`, `with-length`: a dot product over two vectors and a 5-tap convolution compile with no checks in their loops, as fast as hand C                                              |
+| 41  | `eb build`: Plan 2 end to end              | yes            | a header's struct, a derived printer, a regex and a fused sum, built to `.c`/`.h`; a C program linked with them prints what `run` gave; regex, format, strings in eb |
 
 ### What plain MSP can do
 

@@ -1224,6 +1224,8 @@ def install_prims(I: Interp) -> None:
             "}\n"
         )
 
+    libc = ctypes.CDLL(None)
+
     def load_kernel(k: Record) -> Prim:
         """(c-load kernel) -> a function calling it in C. A struct goes in
         as a record and comes back as one; an inout argument's new value is
@@ -1264,7 +1266,11 @@ def install_prims(I: Interp) -> None:
                     cells.append((c, t))
                 cs.append(ctypes.pointer(c) if p else c)
             out = kctype(res, env)()
+            # A kernel may write through C's stdio (41): keep the two
+            # streams in order around the call.
+            I.out.flush()
             what = f(ctypes.byref(out), *cs)
+            libc.fflush(None)
             if what is not None:
                 raise LangError(f"{name.name}: {what.decode()}")
             r = from_c(out.value if isinstance(out, ctypes._SimpleCData) else out, res, k)
@@ -1783,9 +1789,34 @@ def install_prims(I: Interp) -> None:
         )
 
         for ext, text in ((".h", h), (".c", c)):
-            with open(base + ext, "w") as f:
+            # whole or not at all: another run may be compiling the last one
+            tmp = f"{base}{ext}.{os.getpid()}.tmp"
+            with open(tmp, "w") as f:
                 f.write(text)
+            os.replace(tmp, base + ext)
         return from_list([name + ".h", name + ".c"])
+
+    @p("eb-build")
+    def _eb_build(path: Value) -> Value:
+        """(eb-build "dir/name") -> (list "name.h" "name.c"): the program's
+        kernels as one C unit (38), what `ellabella2 build file` writes once
+        the file has run (41). Its kernels are the c-kernel values its own
+        top-level definitions hold, in order: those it exports, if it has an
+        export form, else all of them. Every function they reach is static,
+        so the .c exports exactly these."""
+        ctx = I.program
+        if ctx is None:
+            raise LangError("eb-build: no program is running")
+        names = ctx.exports if ctx.exports is not None else list(ctx.own)
+        ks = []
+        for n in names:
+            stage, q = ctx.own.get(n, (None, None))
+            v = I.glob.get(q) if stage == 0 and q is not None else None
+            if isinstance(v, Record) and v.tag is S("c-kernel"):
+                ks.append(v)
+        if not ks:
+            raise LangError("eb-build: the program defines no kernels")
+        return _c_emit(path, from_list(ks))
 
     @p("c-exe")
     def _c_exe(files: Value) -> str:
