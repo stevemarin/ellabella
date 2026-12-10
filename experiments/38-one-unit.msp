@@ -1,0 +1,116 @@
+; 38 — one C unit.
+;
+; Since 27 a kernel's C has carried its own copy of every module function it
+; reaches: a static function named after the kernel. Two kernels that use
+; sq had two copies, and c-emit wrote both into one .c. And within a kernel
+; a module function had one type: last, used on a vector of numbers and on a
+; vector of points, didn't unify.
+;
+;   a module function   in C, one function for each set of types it is used
+;                       at. Each call is typed on its own; calls whose types
+;                       come out the same share a function: unit__last, or
+;                       unit__last__slice_i64 and unit__last__slice_point
+;                       when last is used at two. Its names are numbered on
+;                       their own, so its C is the same whichever kernel
+;                       reached it first.
+;   c-emit              several kernels as one unit: each module function
+;                       and each declaration once. A kernel record carries
+;                       its code, so c-emit infers them together.
+;
+; The acceptance test: four kernels that share module functions, one used at
+; two types, agree with run; emitted as one unit they hold one copy of each
+; function where separately they held one per kernel, and a C program built
+; from the unit prints what c-load returns.
+
+(import "../lib/c.eb")
+(import "../lib/streams.eb")
+
+;; ---------------------------------------- module functions
+(record point (x num) (y num))
+(def (sq x) (* x x))
+(def (clamp lo hi x) (if (< x lo) lo (if (> x hi) hi x)))
+(def (last v) (vector-ref v (- (vector-length v) 1)))     ; any vector
+(def (dist2 p q) (+ (sq (- (point-x p) (point-x q))) (sq (- (point-y p) (point-y q)))))
+
+;; ---------------------------------------- four kernels
+(def path-code                       ; the squared lengths of a path's steps
+  `(fn (ps)
+     (letrec ((go (fn (i acc)
+                    (if (>= i (vector-length ps)) acc
+                        (go (+ i 1) (+ acc (dist2 (vector-ref ps (- i 1)) (vector-ref ps i))))))))
+       (go 1 0))))
+(c-export path-length2 ((slice point)) i64 path-code)
+
+(def gap-code                        ; last at two types
+  `(fn (xs ps) (- (last xs) (point-x (last ps)))))
+(c-export last-gap ((slice i64) (slice point)) i64 gap-code)
+
+(def clamped-code                    ; a stream pipeline, with clamp and sq
+  `(fn (xs lo hi)
+     ~(s-sum (s-map (fn (x) `(clamp lo hi (sq ~x))) (s-of-vector `xs)))))
+(c-export clamped-sum ((slice i64) i64 i64) i64 clamped-code)
+
+(def nearest-code                    ; the index of the point nearest q
+  `(fn (ps q)
+     (letrec ((go (fn (i best)
+                    (if (>= i (vector-length ps)) best
+                        (go (+ i 1)
+                            (if (< (dist2 (vector-ref ps i) q) (dist2 (vector-ref ps best) q))
+                                i best))))))
+       (go 1 0))))
+(c-export nearest ((slice point) point) i64 nearest-code)
+
+(def kernels (list path-length2 last-gap clamped-sum nearest))
+
+;; ---------------------------------------- agreement
+(def path (vector (make-point 0 0) (make-point 3 4) (make-point 3 10) (make-point -5 4)))
+(def xs (vector 3 -1 4 1 50 9 2 6))
+(def (both label k code args)
+  (let c (apply (c-load k) args)
+    (let r (apply (run code) args)
+      (print "  " label c (if (equal? c r) "agrees" (list "DIFFERS: run says" r))))))
+(print "=== the kernels agree with run")
+(both "path-length2" path-length2 path-code (list path))
+(both "last-gap    " last-gap gap-code (list xs path))
+(both "clamped-sum " clamped-sum clamped-code (list xs 0 20))
+(both "nearest     " nearest nearest-code (list path (make-point 3 9)))
+
+(print "")
+(print "=== last-gap alone: last at two types")
+(print (kernel-source last-gap))
+
+;; ---------------------------------------- one unit
+;; A little text handling, to read the C back.
+(def (lines-from s start i)          ; s's lines, from start on
+  (cond ((= i (string-length s)) (if (< start i) (list (substring s start i)) nil))
+        ((= (string-ref s i) 10) (cons (substring s start i) (lines-from s (+ i 1) (+ i 1))))
+        (else (lines-from s start (+ i 1)))))
+(def (keep p xs) (cond ((null? xs) nil) ((p (car xs)) (cons (car xs) (keep p (cdr xs)))) (else (keep p (cdr xs)))))
+(def (append-all xss) (if (null? xss) nil (append (car xss) (append-all (cdr xss)))))
+(def (total ns) (if (null? ns) 0 (+ (car ns) (total (cdr ns)))))
+(def (starts? p s) (and (<= (string-length p) (string-length s))
+                        (equal? (substring s 0 (string-length p)) p)))
+(def (definitions src)               ; the first line of each function defined
+  (keep (fn (l) (and (not (starts? " " l)) (not (starts? "#" l))
+                            (> (string-length l) 2)
+                            (= (string-ref l (- (string-length l) 1)) 123)))   ; ends in {
+          (lines-from src 0 0)))
+
+(def separate (append-all (map (fn (k) (definitions (kernel-source k))) kernels)))
+(print "")
+(print "=== separately:" (length separate) "functions,"
+       (total (map (fn (k) (string-length (kernel-source k))) kernels)) "bytes of C")
+(map (fn (l) (print "  " l)) separate)
+
+(def files (c-emit "build/geometry" kernels))
+(def unit (read-file "build/geometry.c"))
+(def together (definitions unit))
+(print "")
+(print "=== one unit:" files (length together) "functions," (string-length unit) "bytes of C")
+(map (fn (l) (print "  " l)) together)
+
+(print "")
+(print "=== a C program built from the unit")
+(print (c-exec (c-exe '("38-main.c" "build/geometry.c"))))
+(print "c-load says:" ((c-load path-length2) path) ((c-load last-gap) xs path)
+       ((c-load clamped-sum) xs 0 20) ((c-load nearest) path (vector-ref path 2)))

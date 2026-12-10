@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from .interp import Interp, clip
+from .placement import canonical
 from .printer import flat, show
 from .reader import SOURCES, Form, at
 from .syntax import hidden
@@ -113,6 +114,31 @@ def tres(t: CType) -> str | tuple[Any, ...]:
     if isinstance(t, tuple) and t[0] in ("slice", "mslice"):
         return (t[0], tres(t[1]))
     return t
+
+
+def tground(t: CType) -> CType | None:
+    """t resolved, if nothing in it is still unknown; else None."""
+    t = tfind(t)
+    if isinstance(t, TVar):
+        return None
+    if isinstance(t, tuple) and t[0] in ("slice", "mslice"):
+        x = tground(t[1])
+        return None if x is None else (t[0], x)
+    return t
+
+
+class Inst:
+    """One use of a module function in C: a copy of it, typed where it is
+    called (38). Copies whose types come out the same are one C function."""
+
+    __slots__ = ("cname", "fn", "g", "pts", "rt")
+
+    def __init__(self, g: Sym, fn: Ast, pts: list[CType], rt: CType) -> None:
+        self.g, self.fn, self.pts, self.rt = g, fn, pts, rt
+        self.cname = ""
+
+    def key(self) -> tuple[Any, ...]:
+        return (self.g, tuple(tres(t) for t in self.pts), tres(self.rt))
 
 
 def ctshow(t: CType) -> str:
@@ -309,9 +335,12 @@ def c_indent(lines: list[str]) -> list[str]:
 
 
 class CGen:
-    def __init__(self, interp: Interp, name: Sym, lines: bool = False) -> None:
+    def __init__(
+        self, interp: Interp, name: Sym, lines: bool = False, modules: bool = False
+    ) -> None:
         self.I = interp
         self.name = c_name(name)
+        self.unit = self.name  # module functions' C names start with it (38)
         self.lines = lines  # emit #line directives: C errors and debuggers land on the generator (29)
         self.at_line: tuple[str, int] | None = None
         self.headers: dict[
@@ -359,6 +388,15 @@ class CGen:
             "string constants": 0,
         }
         self.assigned: set[Sym] = set()  # variables some set! assigns
+        # module functions (38): called by name, each call an instance
+        self.modules = modules
+        self.insts: list[Inst] = []
+        self.calls: dict[int, Inst] = {}  # id(call node) -> its instance
+        self.memo: dict[tuple[Any, ...], Inst] = {}  # (g, argument types) -> instance
+        self.within: list[Inst] = []  # the instances being inferred
+        self.built_by: dict[Sym, str] = {}  # a record a kernel builds -> that kernel
+        self.cnames: dict[Sym, str] = {}  # a lifted function -> its C name
+        self.statics: set[str] = set()  # the C unit's function names
 
     # ---- preparation: a fresh tree, cond as nested if, literals unwrapped
     def prep(self, e: Ast) -> Ast:
@@ -447,6 +485,7 @@ class CGen:
         if tag not in self.structs:
             self.structs[tag] = []
             self.built[tag] = -1  # not yet built
+            self.built_by[tag] = self.name
         fs = self.structs[tag]
         assert fs is not None  # None only while its own fields' types are read
         if tag in self.built:
@@ -520,6 +559,55 @@ class CGen:
             ):
                 return ("opaque", flat(t))  # kept, passed along, never computed with
         return self.sig_type(t)
+
+    def is_module_fn(self, h: Sym) -> bool:
+        I = self.I
+        return (
+            self.modules and h in I.fn_asts and I.glob.get(h) is not I.orig.get(h)
+        )
+
+    def instance(self, g: Sym, ts: list[CType]) -> Inst:
+        """The instance of module function g a call with argument types ts
+        uses: inside g, g itself (recursion is at one type); one made
+        before at the same types; or a new copy of g, inferred (38)."""
+        for inst in reversed(self.within):
+            if inst.g is g:
+                self.unify_args(inst, ts)
+                return inst
+        ground = [tground(t) for t in ts]
+        key = (g, tuple(ground)) if None not in ground else None
+        if key is not None and key in self.memo:
+            self.unify_args(self.memo[key], ts)
+            return self.memo[key]
+        fn = self.prep(canonical(self.I.fn_asts[g])[0])
+        if not (isinstance(fn, list) and fn and fn[0] is FN):
+            raise OffshoreError(f"{g.name} isn't a function")
+        inst = Inst(g, fn, [TVar() for _ in fn[1]], TVar())
+        self.unify_args(inst, ts)
+        self.insts.append(inst)
+        if key is not None:
+            self.memo[key] = inst
+        self.within.append(inst)
+        saved = self.cur
+        self.cur = hidden(g.name)  # its parameters are its own, for set!
+        try:
+            env: CEnv = {}
+            for p, t in zip(fn[1], inst.pts):
+                self.ty[p] = env[p] = t
+                self.owner[p] = self.cur
+            tunify(self.infer(fn[2], env), inst.rt, f"the result of {g.name}")
+        finally:
+            self.cur = saved
+            self.within.pop()
+        return inst
+
+    def unify_args(self, inst: Inst, ts: list[CType]) -> None:
+        if len(inst.pts) != len(ts):
+            raise OffshoreError(
+                f"{inst.g.name} takes {len(inst.pts)} arguments, called with {len(ts)}"
+            )
+        for t, p in zip(ts, inst.pts):
+            tunify(t, p, f"an argument of {inst.g.name}")
 
     def is_prim(self, h: Ast, env: CEnv) -> bool:
         return (
@@ -647,6 +735,11 @@ class CGen:
             for (f, t), a in zip(fs, e[2:]):
                 tunify(self.infer(a, env), t, f"field {f.name} of {e[1].name}")
             return ("struct", e[1])
+        if isinstance(h, Sym) and h not in env and h not in self.funs and self.is_module_fn(h):
+            ts = [self.infer(a, env) for a in e[1:]]
+            inst = self.instance(h, ts)
+            self.calls[id(e)] = inst
+            return inst.rt
         if isinstance(h, Sym) and h in self.funs and h not in env:
             pts, rt = self.funs[h]
             if len(pts) != len(e) - 1:
@@ -775,7 +868,7 @@ class CGen:
 
     def struct_name(self, tag: Sym) -> str:
         """A record the kernel builds is its own: its C name says whose (37)."""
-        return f"{self.name}_{c_name(tag)}" if tag in self.built else c_name(tag)
+        return f"{self.built_by[tag]}_{c_name(tag)}" if tag in self.built else c_name(tag)
 
     def tag_name(self, case: Sym) -> str:
         return f"{c_name(self.case_of[case])}_{c_name(case)}"
@@ -980,10 +1073,12 @@ class CGen:
         parts = [self.expr(a) for a in e[1:]]
         stmts = [s for p in parts for s in p[0]]
         args = [c for _, c in parts]
+        if id(e) in self.calls:
+            return stmts, f"{self.calls[id(e)].cname}({', '.join(args)})"
         if h in self.lifted:
             return (
                 stmts,
-                f"{c_name(h)}({', '.join(args + [c_name(v) for v in self.lifted[h]])})",
+                f"{self.cnames[h]}({', '.join(args + [c_name(v) for v in self.lifted[h]])})",
             )
         name = h.name
         if name in ("/", "mod"):
@@ -1182,13 +1277,14 @@ class CGen:
         )
         for n, _ in bs:
             self.lifted[n] = extra
+            self.cnames[n] = self.static_name(c_name(n))
         saved = self.loops
         self.loops = {}
         try:
             for n, rhs in bs:
                 ps = list(rhs[1]) + extra
                 sig = (
-                    f"static {self.ctype(self.funs[n][1])} {c_name(n)}("
+                    f"static {self.ctype(self.funs[n][1])} {self.cnames[n]}("
                     + (
                         ", ".join(f"{self.ctype(self.ty[p])} {c_name(p)}" for p in ps)
                         or "void"
@@ -1196,19 +1292,35 @@ class CGen:
                     + ")"
                 )
                 self.protos.append(sig + ";")
-                self.rep["static functions"].append(c_name(n))
+                self.rep["static functions"].append(self.cnames[n])
+                self.at_line = None  # C counts a function's lines from its own #line
                 self.defs.append(
                     "\n".join([sig + " {", *c_indent(self.stmt(rhs[2], ("ret",))), "}"])
                 )
         finally:
             self.loops = saved
 
-    def function(
-        self, ast: Ast, sig: Value = None, result: Value = None
-    ) -> tuple[str, list[CType], CType]:
-        """-> (C source, parameter types, result type). sig, if given, is the
-        list of parameter types as data, and result the result's (27);
-        otherwise they are inferred."""
+    def static_name(self, base: str) -> str:
+        """A C function name no other function of the unit has: a clash
+        takes the name of the kernel it is in (38)."""
+        name = base
+        if name in self.statics:
+            name = f"{self.name}__{base}"
+        n = 1
+        while name in self.statics:
+            n += 1
+            name = f"{self.name}__{base}_{n}"
+        self.statics.add(name)
+        return name
+
+    def infer_kernel(
+        self, name: Sym, ast: Ast, sig: Value = None, result: Value = None
+    ) -> tuple[str, Ast, CEnv, CType]:
+        """Infer a kernel's types: -> (C name, its prepared fn, parameter
+        types, result type). sig, if given, is the list of parameter types
+        as data, and result the result's (27); otherwise they are inferred."""
+        self.name = c_name(name)
+        self.statics.add(self.name)
         types = (
             [self.sig_type(t, top=True) for t in to_list(sig)]
             if sig is not None
@@ -1233,21 +1345,110 @@ class CGen:
             env[p] = t
             self.owner[p] = None  # the kernel's own: set! may assign them
         self.ty.update(env)
+        self.cur = None
         rt = self.infer(e[2], env)
         if rtype is not None:
             tunify(rt, rtype, f"the result of {self.name}")
+        return self.name, e, env, rt
+
+    def emit_instances(self) -> None:
+        """Name the instances of module functions, one C function for each
+        set of types: g alone, or g__types if g is used at more than one
+        (38), and write each once."""
+        keys: dict[Sym, list[tuple[Any, ...]]] = {}
+        first: dict[tuple[Any, ...], Inst] = {}
+        for inst in self.insts:
+            k = inst.key()
+            if k not in first:
+                first[k] = inst
+                keys.setdefault(inst.g, []).append(k)
+        names: dict[tuple[Any, ...], str] = {}
+        for g, ks in keys.items():
+            for k in ks:
+                base = f"{self.unit}__{c_name(g)}"
+                if len(ks) > 1:
+                    base += "__" + "_".join(
+                        re.sub(r"\W+", "_", ctshow(t)).strip("_") for t in k[1]
+                    )
+                names[k] = self.static_name(base)
+        for inst in self.insts:
+            inst.cname = names[inst.key()]
+        saved = self.loops, self.name
+        self.loops = {}
+        try:
+            for k, inst in first.items():
+                fn = inst.fn
+                sig = (
+                    f"static {self.ctype(inst.rt)} {inst.cname}("
+                    + (
+                        ", ".join(f"{self.ctype(self.ty[p])} {c_name(p)}" for p in fn[1])
+                        or "void"
+                    )
+                    + ")"
+                )
+                self.protos.append(sig + ";")
+                self.rep["static functions"].append(inst.cname)
+                self.name = inst.cname  # a clash inside takes its name
+                self.at_line = None
+                self.defs.append(
+                    "\n".join([sig + " {", *c_indent(self.stmt(fn[2], ("ret",))), "}"])
+                )
+        finally:
+            self.loops, self.name = saved
+
+    def emit_kernel(self, name: str, e: Ast, env: CEnv, rt: CType) -> tuple[str, str]:
+        """-> (the kernel's prototype, its definition)"""
+        self.name = name
         params = [
             f"{self.ctype(env[p])} {'*' if p in self.inout else ''}{c_name(p)}"
             for p in e[1]
         ]
-        self.proto = f"{self.ctype(rt)} {self.name}({', '.join(params) or 'void'})"
+        proto = f"{self.ctype(rt)} {name}({', '.join(params) or 'void'})"
+        self.at_line = None
         body = self.stmt(e[2], ("ret",))
+        return proto, self.resync("\n".join([proto + " {", *c_indent(body), "}"]))
+
+    def assemble(self, kernels: list[str]) -> str:
         parts = [d for d in self.decls.values() if d]
         if self.protos:
             parts.append("\n".join(self.protos))
         parts += [self.resync(d) for d in self.defs]
-        parts.append(self.resync("\n".join([self.proto + " {", *c_indent(body), "}"])))
+        return "\n\n".join(parts + kernels) + "\n"
+
+    def header(self, protos: list[str]) -> str:
+        """The declarations a C caller needs: not the records a kernel
+        builds for itself (37)."""
+        return (
+            "\n\n".join(
+                [
+                    *(d for k, d in self.decls.items() if d and k not in self.built),
+                    *(p + ";" for p in protos),
+                ]
+            )
+            + "\n"
+        )
+
+    def function(
+        self, ast: Ast, sig: Value = None, result: Value = None
+    ) -> tuple[str, list[CType], CType]:
+        """-> (C source, parameter types, result type) of one kernel."""
+        name, e, env, rt = self.infer_kernel(S(self.name), ast, sig, result)
+        self.emit_instances()
+        self.proto, text = self.emit_kernel(name, e, env, rt)
         ptypes: list[CType] = [
             ("inout", tres(env[p])) if p in self.inout else tres(env[p]) for p in e[1]
         ]
-        return "\n\n".join(parts) + "\n", ptypes, tres(rt)
+        return self.assemble([text]), ptypes, tres(rt)
+
+    def units(self, kernels: list[tuple[Sym, Ast, Value, Value]]) -> tuple[str, str]:
+        """Several kernels as one C unit (38): -> (header, source). A module
+        function they reach is in it once for each set of types it is used
+        at, and each declaration once."""
+        plans = [self.infer_kernel(*k) for k in kernels]
+        self.emit_instances()
+        protos, texts = [], []
+        for plan in plans:
+            p, t = self.emit_kernel(*plan)
+            protos.append(p)
+            texts.append(t)
+        return self.header(protos), self.assemble(texts)

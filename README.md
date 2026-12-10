@@ -272,6 +272,21 @@ evaluator over expression trees agrees with `run` on a 2,000-node tree, and
 traps on division by zero, overflow, an index out of range and a hole exactly
 where `run` raises.
 
+**One C unit** (38). A kernel's C used to carry its own copy of every module
+function it reaches, so `c-emit` of four kernels wrote `sq` three times, and a
+module function had one type per kernel. Now each call of a module function is
+typed on its own, and calls whose types come out the same share one C
+function: `last` used on numbers and on points is
+`geometry__last__slice_i64` and `geometry__last__slice_point`. A function's
+names are numbered on their own, so its C doesn't depend on which kernel
+reached it first. A kernel record carries its code, and `c-emit` infers its
+kernels together as one unit: four kernels that were 17 functions and 6,422
+bytes of C separately are 11 functions and 4,843 bytes together, and a C
+program built from the unit prints what `c-load` returns. Lifted local
+functions that clash across kernels take their kernel's name. A record type
+is still one layout per unit: a record built at two types isn't
+monomorphised.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -348,6 +363,7 @@ overflow (24).
 | 35  | names by place                             | yes            | an edit to 18's data misses 2 of 18 defs, not 15; output as with an empty cache; images and joins renumber nothing                                                |
 | 36  | kernels that write, and trap               | yes            | an `(inout (slice t))` is written with `vector-set!`; C traps where stage 0 raises (12% on a dot product); `+% -% *%` wrap                                        |
 | 37  | kernels that match                         | yes            | variants as tagged unions, `match` as tag tests; an evaluator over expression trees agrees with `run` and traps where it raises; records a kernel builds for itself |
+| 38  | one C unit                                 | yes            | `c-emit` infers its kernels together: each module function once per set of types (17 → 11 functions for four kernels); a C program built from it agrees with `c-load` |
 
 ### What plain MSP can do
 

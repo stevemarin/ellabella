@@ -36,7 +36,6 @@ from .syntax import (
     Proof,
     Syntax,
     datum,
-    hidden,
 )
 from .values import (
     AND,
@@ -930,44 +929,6 @@ def install_prims(I: Interp) -> None:
         I.c_sigs[gen.name] = (args, res)
         return src
 
-    def with_globals(ast: Ast, kname: Sym) -> Ast:
-        """ast, a (fn ...), with the module-level functions it reaches
-        bound around its body: a kernel's C carries its own copies, as static
-        functions named after the kernel (27)."""
-        found: dict[Sym, Ast] = {}
-
-        def walk(a: Ast) -> None:
-            if (
-                isinstance(a, Sym)
-                and a in I.fn_asts
-                and I.glob.get(a) is not I.orig.get(a)
-            ):
-                if a not in found:
-                    found[a] = None
-                    found[a] = I.fn_asts[a]
-                    walk(found[a])
-            elif isinstance(a, list) and a and a[0] is not QUOTE:
-                for x in a:
-                    walk(x)
-
-        walk(ast)
-        if not found:
-            return ast
-        names = {g: hidden(f"{c_name(kname)}__{c_name(g)}") for g in found}
-
-        def sub(a: Ast) -> Ast:
-            if isinstance(a, Sym):
-                return names.get(a, a)
-            if isinstance(a, list) and a and a[0] is not QUOTE:
-                return at(a, [sub(x) for x in a])
-            return a
-
-        return [
-            FN,
-            ast[1],
-            [LETREC, [[names[g], sub(f)] for g, f in found.items()], sub(ast[2])],
-        ]
-
     @p("kernel")
     def _kernel(name: Value, sig: Value, result: Value, c: Value) -> Record:
         """(kernel 'name '(type ...) 'type code) -> a c-kernel record: (fn (x
@@ -984,17 +945,9 @@ def install_prims(I: Interp) -> None:
             )
         ast = closed_ast(c)
         check_core(ast, kernel=True)
-        gen = CGen(I, name, lines=True)
-        src, _, _ = gen.function(canonical(with_globals(ast, name))[0], sig, result)
-        header = (  # a record the kernel builds for itself is its own (37)
-            "\n\n".join(
-                [
-                    *(d for k, d in gen.decls.items() if d and k not in gen.built),
-                    gen.proto + ";",
-                ]
-            )
-            + "\n"
-        )
+        gen = CGen(I, name, lines=True, modules=True)
+        src, _, _ = gen.function(canonical(ast)[0], sig, result)
+        header = gen.header([gen.proto])
         r = gen.rep
         report = from_list(
             [
@@ -1016,7 +969,10 @@ def install_prims(I: Interp) -> None:
                 Pair(S("string-constants"), r["string constants"]),
             ]
         )
-        return Record(S("c-kernel"), (S(gen.name), src, header, sig, result, report))
+        # the code too, so c-emit can make one C unit of several kernels (38)
+        return Record(
+            S("c-kernel"), (S(gen.name), src, header, sig, result, report, c)
+        )
 
     class MspStr(ctypes.Structure):
         _fields_ = [("p", ctypes.c_char_p), ("n", ctypes.c_long)]
@@ -1262,7 +1218,7 @@ def install_prims(I: Interp) -> None:
         returned after the result: (result new ...). An (inout (slice t))
         is a copy of the vector the kernel may write (36). A trap raises an
         error, as stage 0 does."""
-        name, src, header, sig, res, _ = k.vals
+        name, src, header, sig, res = k.vals[:5]
         sig = to_list(sig)
         env: dict[Sym, Value] = {}
         for t in [*sig, res]:
@@ -1723,8 +1679,8 @@ def install_prims(I: Interp) -> None:
     def _c_emit(path: Value, kernels: Value) -> Value:
         """(c-emit "dir/name" (list k ...)) -> (list "name.h" "name.c"): write the
         kernels as a C header and source a C program can build with, relative
-        to the file being run. Each kernel's declarations are guarded, so two
-        kernels may share a struct."""
+        to the file being run: one C unit, holding each function the kernels
+        reach once for each set of types it is used at (38)."""
         base = os.path.join(I.file_dir, path)
         os.makedirs(os.path.dirname(base) or ".", exist_ok=True)
         name = os.path.basename(base)
@@ -1732,17 +1688,34 @@ def install_prims(I: Interp) -> None:
         ks = [k for k in to_list(kernels)]
         if not all(isinstance(k, Record) and k.tag is S("c-kernel") for k in ks):
             raise LangError("c-emit expects a list of kernels")
+        # the kernels made from code are one C unit: what they share is in
+        # it once (38); others (c-printer's) are text, added as they are
+        coded = [k for k in ks if len(k.vals) > 6]
+        texts = [k for k in ks if len(k.vals) <= 6]
+        unit_h, unit_c = "", ""
+        if coded:
+            gen = CGen(I, S(name), lines=True, modules=True)
+            unit_h, unit_c = gen.units(
+                [
+                    (k.vals[0], canonical(closed_ast(k.vals[6]))[0], k.vals[3], k.vals[4])
+                    for k in coded
+                ]
+            )
         h = "\n".join(
             [
                 f"#ifndef {guard}",
                 f"#define {guard}",
                 C_PRELUDE,
-                *(k.vals[2] for k in ks),
+                *([unit_h] if coded else []),
+                *(k.vals[2] for k in texts),
                 f"#endif /* {guard} */",
                 "",
             ]
         )
-        c = "\n".join([f'#include "{name}.h"', "", *(k.vals[1] for k in ks)])
+        c = "\n".join(
+            [f'#include "{name}.h"', "", *([unit_c] if coded else []), *(k.vals[1] for k in texts)]
+        )
+
         for ext, text in ((".h", h), (".c", c)):
             with open(base + ext, "w") as f:
                 f.write(text)

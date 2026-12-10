@@ -156,7 +156,7 @@ typedef struct { const long *p; long n; } msp_slice_long;
 
 long input_range(const struct expr * e_1, msp_slice_long env_2);
 
-((heap . 0) (loops) (while-loops . 0) (static-functions input_range__make_seen input_range__seen_lo input_range__seen_hi sp_7 join_13) (structs-built . 1) (bounds-checks . 1) (unchecked . 0) (string-constants . 0))
+((heap . 0) (loops) (while-loops . 0) (static-functions input_range__make_seen input_range__seen_lo input_range__seen_hi sp_3 join_9) (structs-built . 1) (bounds-checks . 1) (unchecked . 0) (string-constants . 0))
 range of big: 100 run: 100
 
 === what can't

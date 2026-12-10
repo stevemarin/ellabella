@@ -62,14 +62,14 @@ empty      => 0 agree
 struct point { long x; long y; };
 #endif
 
-#ifndef MSP_SLICE_POINT
-#define MSP_SLICE_POINT
-typedef struct { const struct point *p; long n; } msp_slice_point;
-#endif
-
 #ifndef MSP_STRUCT_box
 #define MSP_STRUCT_box
 struct box { struct point lo; struct point hi; };
+#endif
+
+#ifndef MSP_SLICE_POINT
+#define MSP_SLICE_POINT
+typedef struct { const struct point *p; long n; } msp_slice_point;
 #endif
 
 struct box bbox(msp_slice_point ps_1);
@@ -88,54 +88,55 @@ struct stats { long n; long sum; long hi; };
 typedef struct { const long *p; long n; } msp_slice_long;
 #endif
 
-static struct stats accumulate__make_stats(long n_3, long sum_4, long hi_5);
-static long accumulate__stats_n(struct stats r_6);
-static long accumulate__stats_sum(struct stats r_7);
-static long accumulate__max2(long a_8, long b_9);
-static long accumulate__stats_hi(struct stats r_10);
+static long accumulate__stats_n(struct stats r_1);
+static long accumulate__stats_sum(struct stats r_1);
+static long accumulate__stats_hi(struct stats r_1);
+static long accumulate__max2(long a_1, long b_2);
+static struct stats accumulate__make_stats(long n_1, long sum_2, long hi_3);
 
-static struct stats accumulate__make_stats(long n_3, long sum_4, long hi_5) {
-  return ((struct stats){n_3, sum_4, hi_5});
-}
-
-static long accumulate__stats_n(struct stats r_6) {
+static long accumulate__stats_n(struct stats r_1) {
   #line 132 "../prelude.eb"
-  return r_6.n;
+  return r_1.n;
 }
 
-static long accumulate__stats_sum(struct stats r_7) {
-  return r_7.sum;
+static long accumulate__stats_sum(struct stats r_1) {
+  #line 132 "../prelude.eb"
+  return r_1.sum;
 }
 
-static long accumulate__max2(long a_8, long b_9) {
+static long accumulate__stats_hi(struct stats r_1) {
+  #line 132 "../prelude.eb"
+  return r_1.hi;
+}
+
+static long accumulate__max2(long a_1, long b_2) {
   #line 65 "27-eb-c.msp"
-  if ((a_8 < b_9)) {
+  if ((a_1 < b_2)) {
     #line 65 "27-eb-c.msp"
-    return b_9;
+    return b_2;
   } else {
     #line 65 "27-eb-c.msp"
-    return a_8;
+    return a_1;
   }
 }
 
-static long accumulate__stats_hi(struct stats r_10) {
-  #line 132 "../prelude.eb"
-  return r_10.hi;
+static struct stats accumulate__make_stats(long n_1, long sum_2, long hi_3) {
+  return ((struct stats){n_1, sum_2, hi_3});
 }
 
 long accumulate(struct stats *st_1, msp_slice_long xs_2) {
   #line 87 "27-eb-c.msp"
-  long i_11 = 0;
+  long i_3 = 0;
   #line 88 "27-eb-c.msp"
-  while ((i_11 < xs_2.n)) {
+  while ((i_3 < xs_2.n)) {
     #line 89 "27-eb-c.msp"
-    long x_12 = xs_2.p[msp_idx(i_11, xs_2.n)];
+    long x_4 = xs_2.p[msp_idx(i_3, xs_2.n)];
     #line 90 "27-eb-c.msp"
-    (*st_1) = accumulate__make_stats(msp_add(accumulate__stats_n((*st_1)), 1), msp_add(accumulate__stats_sum((*st_1)), x_12), accumulate__max2(accumulate__stats_hi((*st_1)), x_12));
+    (*st_1) = accumulate__make_stats(msp_add(accumulate__stats_n((*st_1)), 1), msp_add(accumulate__stats_sum((*st_1)), x_4), accumulate__max2(accumulate__stats_hi((*st_1)), x_4));
     #line 91 "27-eb-c.msp"
-    i_11 = msp_add(i_11, 1);
+    i_3 = msp_add(i_3, 1);
     #line 91 "27-eb-c.msp"
-    (void)i_11;
+    (void)i_3;
   }
   #line 92 "27-eb-c.msp"
   return accumulate__stats_n((*st_1));
@@ -177,9 +178,9 @@ inversions
     string-constants 0
 bbox
     heap 0
-    loops ((f_16 box i64))
+    loops ((f_2 box i64))
     while-loops 0
-    static-functions (bbox__grow bbox__make_box bbox__make_point bbox__min2 bbox__point_x bbox__box_lo bbox__point_y bbox__max2 bbox__box_hi)
+    static-functions (bbox__grow bbox__box_lo bbox__point_x bbox__min2 bbox__point_y bbox__make_point bbox__box_hi bbox__max2 bbox__make_box)
     structs-built 2
     bounds-checks 2
     unchecked 1
@@ -188,7 +189,7 @@ accumulate
     heap 0
     loops nil
     while-loops 1
-    static-functions (accumulate__make_stats accumulate__stats_n accumulate__stats_sum accumulate__max2 accumulate__stats_hi)
+    static-functions (accumulate__stats_n accumulate__stats_sum accumulate__stats_hi accumulate__max2 accumulate__make_stats)
     structs-built 1
     bounds-checks 1
     unchecked 0
