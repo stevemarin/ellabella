@@ -385,6 +385,31 @@ else is on one line, or is a local `def`.
 values, which is the compiled specialisation. To call that, name it first:
 `q = query[p]`, then `q(orders, customers)`.
 
+### 5.2 The printer (46)
+
+`surface_show(v)` prints a value as the reader reads it. It prints code as the
+surface syntax and other values as expressions that make them
+(`[1, 'a, "s"]`, `vector(…)`, `make_point(1, 2)`). The printer is an eb
+program, [lib/surface-print.eb](../lib/surface-print.eb). Only its text comes
+back to the program: the primitive passes it the code's canonical form, so code
+stays opaque, and `code?` is still the only question a program can ask of it.
+It has three passes:
+
+1. **Blocks.** Generated code nests `let`s inside expressions, as in
+   `(* x (let y … ))`, and the surface syntax has no inline `let`. Such a
+   `let` becomes statements before the expression. Any operand it would move
+   past, unless that operand is a variable or a constant, is bound to a
+   temporary first, so everything runs in the order it did. An `if` or `fn`
+   that needs lines of its own, as an operand, is bound to a temporary too.
+2. **Names.** A generated name prints as the name it was generated from:
+   `x`, not `x_1`. When several share one, they print as `y`, `y2`, `y3` in
+   the order they are printed. The reader drops a hint's digits, so text read
+   back numbers the same way.
+3. **Lines.** Each statement goes on its own line, with blocks after `:`.
+   An `if`, `fn` or `def` stays on one line when it fits in 78 columns. A
+   `let` whose body assigns its name prints as `var`. A `cond` prints as
+   `if`/`elif`/`else`.
+
 ## 6. Why this fits ellabella
 
 - **Immutable stage 0** ([roadmap §8](roadmap-usable.md)) makes R2 sound:
@@ -617,6 +642,44 @@ Found on the way:
 
 Left for 46: a printer for the surface syntax. `trace` shows `(* a a)`, and
 generated code is still printed as S-expressions.
+
+## 13. Result of experiment 46
+
+[46-surface-printer.ella](../experiments/46-surface-printer.ella) prints twelve
+programs that 43 to 45 generate in the surface syntax, reads each text back with
+`source_code` (a bracket built from source), and prints it again. Eleven of
+them print the same text again (the twelfth is refused; see below), and all compute the same as the code they
+were printed from: run at stage 0, compiled to C for the kernels, and checked
+against 18's expected rows for the queries. `power[13]` is:
+
+```python
+fn(x):
+    y = x * 1
+    y2 = x * (y * y)
+    y3 = y2 * y2
+    x * (y3 * y3)
+```
+
+The interpreter loop prints as a local `def`, the kernels as `var` and
+`while`, and the optimised query as two nested `def`s with the index built
+once, outside them. The printer is about 380 lines of eb, and the experiment
+runs in 5 s.
+
+What printing showed:
+
+- **Printed code doesn't carry its authority.** `sum_for` generates a call of
+  `unchecked_add`, which only `lib/` may name (42). The text prints, but reading
+  it back in the program is refused. A generated program is trusted because of
+  where it came from, and text doesn't record that.
+- **Reading back isn't the identity on Core.** Temporaries add `let`s, and a
+  `cond` comes back as nested `if`s. Printing again gives the same text, and the
+  code computes the same, but the comparison is of text, not of Core.
+- **eb's `=` has no infix form**, so numeric equality prints as `(=)(t, t3)`.
+  Making `==` mean `=` on numbers would read better.
+- **Functions don't print as expressions:** `(+)` prints as `#<prim>`.
+- **Not every program can be printed yet.** A `while` test or the second
+  operand of `and`/`or` that binds a name can't be: hoisting it would change
+  when it runs. None of 43 to 45's programs has one.
 
 ## References
 

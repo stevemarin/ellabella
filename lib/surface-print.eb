@@ -1,0 +1,379 @@
+;; surface-print.eb — the surface syntax's printer (experiment 46,
+;; docs/surface-syntax.md §5.2). (show-code datum gens) prints a code value
+;; as the surface syntax lib/surface.eb reads; (show-value v) prints a value
+;; as an expression that makes it. The primitive surface-show calls them, so
+;; a program gets only text: the code itself stays opaque (code? is the one
+;; question a program may ask of it).
+;;
+;; datum is the code's canonical form (what show prints), with generated
+;; names x_1, x_2 ... and gens their bases in order of appearance,
+;; ((x_1 . x) ...). Three passes:
+;;
+;;   blocks   (below)
+;;   names    a generated name prints as its base, x, unless another
+;;            generated name has that base or the code names it freely:
+;;            then x2, x3 ... in order of appearance
+;;   blocks   a let or do inside an expression becomes statements before
+;;            it; an operand it would move past is bound to a temporary
+;;            first, unless it is a variable or a constant, so everything
+;;            runs in the order it did
+;;   print    statements one to a line and blocks after `:`, as the
+;;            reader reads them; an if, fn or def on one line when it fits
+
+(export show-code show-value)
+
+(def (rev xs) (foldl (fn (acc x) (cons x acc)) nil xs))
+(def (member? x xs) (and (pair? xs) (or (equal? x (car xs)) (member? x (cdr xs)))))
+(def (concat xss) (foldr append nil xss))
+(def (join sep xs)
+  (if (null? xs) ""
+      (foldl (fn (acc x) (string-append acc sep x)) (car xs) (cdr xs))))
+(def width 78)
+(def (pad n) (if (= n 0) "" (string-append "    " (pad (- n 1)))))
+(def (head? d h) (and (pair? d) (eq? (car d) h)))
+(def (sym-named s) (string->symbol s))
+(def nil-sym (sym-named "nil"))           ; 'nil reads as the empty list
+(def const-tag (sym-named "%const"))
+(def square-sym (sym-named "[]"))
+
+;; ------------------------------------------------------------------ names
+(def (symbols-of d)                    ; the symbols d names, outside quotes
+  (cond ((sym? d) (list d))
+        ((head? d 'quote) nil)
+        ((head? d const-tag) nil)
+        ((pair? d) (concat (map symbols-of d)))
+        (else nil)))
+
+;; The generated names in the order they are printed (after blocks, a
+;; binding's name comes before its right-hand side).
+(def (in-order d gens acc)
+  (cond ((sym? d) (if (and (assoc d gens) (not (member? d acc))) (cons d acc) acc))
+        ((or (head? d 'quote) (head? d const-tag)) acc)
+        ((pair? d) (foldl (fn (a x) (in-order x gens a)) acc d))
+        (else acc)))
+
+(def (count-of x xs) (foldl (fn (n y) (if (eq? x y) (+ n 1) n)) 0 xs))
+
+;; gens -> ((x_1 . x) (x_2 . x2) ...): each generated name and its printed name
+(def (rename gens free)
+  (let bases (map cdr gens)
+    (car (foldl (fn (st g)
+                  (let n (pick (cdr g) (if (and (= (count-of (cdr g) bases) 1)
+                                                (not (member? (cdr g) free)))
+                                           1 (if (member? (cdr g) (cdr st)) 2 1))
+                               (append free (cdr st)))
+                    (cons (cons (cons (car g) n) (car st)) (cons n (cdr st)))))
+                (cons nil nil) gens))))
+(def (pick base k used)                ; base, or base2, base3 ...: the first free one
+  (let s (if (= k 1) base (symbol-append base (show k)))
+    (if (member? s used) (pick base (+ k 1) used) s)))
+
+(def (subst d m)
+  (cond ((sym? d) (let a (assoc d m) (if a (cdr a) d)))
+        ((head? d 'quote) d)
+        ((head? d const-tag) d)
+        ((pair? d) (map (fn (x) (subst x m)) d))
+        (else d)))
+
+;; ------------------------------------------------------------------ blocks
+;; (nb e k) -> (stmts e' k2): e as statements to run first, then e'; k
+;; counts the temporaries made so far. A statement is (= x e), (var x e),
+;; (def f (fn ...)), (set! x e), (while c block) or an expression; a block
+;; is (%blk stmt ... value). A let or do inside an expression becomes
+;; statements before it; an operand before such a one, unless a variable or
+;; a constant, is bound to a temporary first, so everything runs in the
+;; order it did.
+(def blk (sym-named "%blk"))
+(def (temp-sym k) (sym-named (string-append "%t" (show k))))
+(def (atomic? e) (or (not (pair? e)) (head? e 'quote) (head? e const-tag)))
+(def (assigns? d x)                    ; does d (set! x ...)?
+  (cond ((head? d 'quote) #f)
+        ((and (head? d 'set!) (eq? (cadr d) x)) #t)
+        ((pair? d) (foldl (fn (r y) (or r (assigns? y x))) #f d))
+        (else #f)))
+(def (inline? v)                       ; can v be printed inside an expression?
+  (cond ((atomic? v) #t)
+        ((or (head? v blk) (head? v 'while) (head? v 'set!)) #f)
+        ((or (head? v 'code) (head? v 'esc)) #t)
+        (else (foldl (fn (r x) (and r (inline? x))) #t v))))
+(def (else-of e) (if (pair? (cdr (cddr e))) (cadddr e) nil))
+(def (cond->if cs)
+  (cond ((null? cs) nil)
+        ((eq? (car (car cs)) 'else) (cadr (car cs)))
+        (else (list 'if (car (car cs)) (cadr (car cs)) (cond->if (cdr cs))))))
+
+(def (blockify e k)                    ; -> (block . k), or e itself if it has no statements
+  (let r (nb e k)
+    (cons (if (null? (car r)) (cadr r) (cons blk (append (car r) (list (cadr r))))) (caddr r))))
+
+(def (nb e k)
+  (cond ((atomic? e) (list nil e k))
+        ((or (head? e 'code) (head? e 'esc)) (list nil e k))
+        ((head? e 'let)
+         (let r (nb (caddr e) k)
+           (let b (nb (cadddr e) (caddr r))
+             (list (append (car r)
+                           (cons (list (if (assigns? (cadddr e) (cadr e)) 'var '=) (cadr e) (cadr r))
+                                 (car b)))
+                   (cadr b) (caddr b)))))
+        ((head? e 'do) (nb-do (cdr e) nil k))
+        ((and (head? e 'letrec) (sym? (cadr e)))
+         (let f (nb (caddr e) k)
+           (let b (nb (cadddr e) (caddr f))
+             (list (append (car f) (cons (list 'def (cadr e) (cadr f)) (car b))) (cadr b) (caddr b)))))
+        ((head? e 'letrec) (nb-letrec (cadr e) (caddr e) nil k))
+        ((head? e 'fn)
+         (let b (blockify (caddr e) k) (list nil (list 'fn (cadr e) (car b)) (cdr b))))
+        ((head? e 'if)                 ; the test runs first; the branches are blocks
+         (let c (nb (cadr e) k)
+           (let a (blockify (caddr e) (caddr c))
+             (let b (blockify (else-of e) (cdr a))
+               (list (car c) (list 'if (cadr c) (car a) (car b)) (cdr b))))))
+        ((head? e 'cond) (nb (cond->if (cdr e)) k))
+        ((head? e 'set!)
+         (let r (nb (caddr e) k) (list (car r) (list 'set! (cadr e) (cadr r)) (caddr r))))
+        ((head? e 'while)              ; its test runs every time: it can't move
+         (let c (nb (cadr e) k)
+           (if (pair? (car c))
+               (error "surface-show: can't print a while whose test binds a name:" e)
+               (let b (blockify (cons 'do (cddr e)) (caddr c))
+                 (list nil (list 'while (cadr c) (car b)) (cdr b))))))
+        ((or (head? e 'and) (head? e 'or))
+         (let a (nb (cadr e) k)        ; the second runs only sometimes
+           (let b (blockify (caddr e) (caddr a))
+             (if (inline? (car b))
+                 (list (car a) (list (car e) (cadr a) (car b)) (cdr b))
+                 (error "surface-show: can't print an and/or whose second part binds a name:" e)))))
+        (else (nb-call e k))))
+
+(def (nb-do xs stmts k)
+  (let r (nb (car xs) k)
+    (if (null? (cdr xs))
+        (list (append stmts (car r)) (cadr r) (caddr r))
+        (nb-do (cdr xs) (append stmts (append (car r) (list (cadr r)))) (caddr r)))))
+
+(def (nb-letrec bs body stmts k)
+  (if (null? bs)
+      (let b (nb body k) (list (append stmts (car b)) (cadr b) (caddr b)))
+      (let f (nb (cadr (car bs)) k)
+        (nb-letrec (cdr bs) body
+                   (append stmts (append (car f) (list (list 'def (car (car bs)) (cadr f)))))
+                   (caddr f)))))
+
+;; A call. An operand with statements, or one that needs lines of its own
+;; (an if with blocks, a fn with a block), binds the operands before it to
+;; temporaries; one that needs lines is bound to a temporary itself.
+(def (nb-call e k)
+  (let r (foldl (fn (st x)            ; st: (stmts reversed-values k)
+                  (let h (nb x (caddr st))
+                    (if (and (null? (car h)) (inline? (cadr h)))
+                        (list (car st) (cons (cadr h) (cadr st)) (caddr h))
+                        (let t (temps (rev (cadr st)) (caddr h))
+                          (let pre (append (car st) (append (car t) (car h)))
+                            (if (inline? (cadr h))
+                                (list pre (cons (cadr h) (rev (cadr t))) (caddr t))
+                                (list (append pre (list (list '= (temp-sym (caddr t)) (cadr h))))
+                                      (cons (temp-sym (caddr t)) (rev (cadr t)))
+                                      (+ (caddr t) 1))))))))
+                (list nil nil k) e)
+    (list (car r) (rev (cadr r)) (caddr r))))
+
+(def (temps vs k)                      ; -> (stmts values k): non-atomic vs bound to temporaries
+  (cond ((null? vs) (list nil nil k))
+        ((atomic? (car vs))
+         (let r (temps (cdr vs) k) (list (car r) (cons (car vs) (cadr r)) (caddr r))))
+        (else
+         (let r (temps (cdr vs) (+ k 1))
+           (list (cons (list '= (temp-sym k) (car vs)) (car r)) (cons (temp-sym k) (cadr r)) (caddr r))))))
+
+;; ------------------------------------------------------------------ print
+(def (name-str s)                      ; vector-ref -> vector_ref
+  (let t (symbol->string s)
+    (apply string (map (fn (i) (let b (string-ref t i) (if (= b #\-) #\_ b)))
+                       (range 0 (string-length t))))))
+
+(def (quote-str s)                     ; "..." with \ escapes
+  (string-append "\""
+    (apply string (concat (map (fn (i) (let b (string-ref s i)
+                                         (cond ((= b #\") (list #\\ #\"))
+                                               ((= b #\\) (list #\\ #\\))
+                                               ((= b #\newline) (list #\\ #\n))
+                                               ((= b #\tab) (list #\\ #\t))
+                                               (else (list b)))))
+                               (range 0 (string-length s)))))
+    "\""))
+
+;; operator -> (text precedence); comparisons don't chain, so both their
+;; operands bind tighter
+(def binary-ops
+  '((or "or" 1) (and "and" 2)
+    (equal? "==" 4) (< "<" 4) (<= "<=" 4) (> ">" 4) (>= ">=" 4)
+    (+ "+" 5) (- "-" 5) (+% "+%" 5) (-% "-%" 5)
+    (* "*" 6) (/ "/" 6) (mod "%" 6) (*% "*%" 6)))
+(def operator-fns                      ; an operator as a value: (+)
+  '((+ "(+)") (- "(-)") (* "(*)") (/ "(/)") (mod "(%)") (+% "(+%)") (-% "(-%)") (*% "(*%)")
+    (equal? "(==)") (< "(<)") (<= "(<=)") (> "(>)") (>= "(>=)") (= "(=)")))
+
+(def (paren s p q) (if (< p q) (string-append "(" s ")") s))
+
+;; (ex e p) -> e on one line, in a context of precedence p, or #f if it
+;; needs lines of its own
+(def (ex e p)
+  (cond ((eq? e #t) "true")
+        ((eq? e #f) "false")
+        ((null? e) "nil")
+        ((num? e) (if (< e 0) (paren (show e) 7 p) (show e)))
+        ((str? e) (quote-str e))
+        ((sym? e) (let o (assoc e operator-fns) (if o (cadr o) (name-str e))))
+        ((head? e 'quote) (quoted (cadr e)))
+        ((head? e const-tag) (string-append "<" (show (cadr e)) ">"))
+        ((head? e 'code) (let b (ex (cadr e) 0) (and b (string-append "`(" b ")"))))
+        ((head? e 'esc) (let b (ex (cadr e) 8) (and b (string-append "$" b))))
+        ((head? e 'fn)
+         (let b (ex (caddr e) 0)
+           (and b (paren (string-append "fn(" (join ", " (map name-str (cadr e))) "): " b) 0 p))))
+        ((head? e 'if) (let s (inline-if e) (and s (paren s 0 p))))
+        ((head? e 'cond) #f)
+        ((or (head? e blk) (head? e 'while) (head? e 'set!)) #f)
+        ((and (head? e 'not) (= (length e) 2))
+         (if (and (head? (cadr e) 'equal?) (= (length (cadr e)) 3))
+             (binary "!=" 4 (cadr (cadr e)) (caddr (cadr e)) p)
+             (let a (ex (cadr e) 3) (and a (paren (string-append "not " a) 3 p)))))
+        ((and (head? e '-) (= (length e) 2))
+         (let a (ex (cadr e) 7) (and a (paren (string-append "-" a) 7 p))))
+        ((and (head? e 'index) (= (length e) 3))
+         (let a (ex (cadr e) 8)
+           (let k (ex (caddr e) 0) (and a k (string-append a "[" k "]")))))
+        ((and (pair? e) (assoc (car e) binary-ops) (= (length e) 3))
+         (let o (assoc (car e) binary-ops) (binary (cadr o) (caddr o) (cadr e) (caddr e) p)))
+        ((pair? e) (call e))
+        (else (string-append "<" (show e) ">"))))
+
+(def (binary text q a b p)
+  (let l (ex a (if (= q 4) 5 q))
+    (let r (ex b (+ q 1))
+      (and l r (paren (string-append l " " text " " r) q p)))))
+
+(def (call e)
+  (let f (ex (car e) 8)
+    (let args (map (fn (a) (ex a 0)) (cdr e))
+      (and f (not (member? #f args))
+           (string-append f "(" (join ", " args) ")")))))
+
+(def (quoted d)                        ; 'x, '(a b), nil
+  (cond ((null? d) "nil")
+        ((sym? d) (string-append "'" (name-str d)))
+        ((or (num? d) (str? d) (eq? d #t) (eq? d #f)) (ex d 0))
+        (else (string-append "'" (show-datum d)))))
+(def (show-datum d)                    ; an S-expression, as '( ) reads it
+  (cond ((pair? d) (string-append "(" (join " " (map show-datum d)) ")"))
+        ((str? d) (quote-str d))
+        ((eq? d #t) "#t")
+        ((eq? d #f) "#f")
+        ((null? d) "nil")
+        (else (show d))))
+
+;; if c: a elif d: b else: e, on one line, or #f
+(def (inline-if e)                    ; a test, or a then-branch, that is an if gets ( )
+  (let c (ex (cadr e) 1)
+    (let a (ex (caddr e) 1)
+      (and c a
+           (if (null? (cadddr e))
+               (string-append "if " c ": " a)
+               (let b (if (head? (cadddr e) 'if) (inline-if (cadddr e)) (ex (cadddr e) 0))
+                 (and b (string-append "if " c ": " a
+                                       (if (head? (cadddr e) 'if) " el" " else: ")
+                                       b))))))))
+
+;; ------------------------------------------------------------------ lines
+;; (block e n) -> the lines of e, a block or an expression, at indentation n
+(def (block e n)
+  (if (head? e blk)
+      (concat (map (fn (s) (stmt s n)) (cdr e)))
+      (stmt e n)))
+
+(def (fits? n s) (<= (+ (* 4 n) (string-length s)) width))
+(def (line n s) (list (string-append (pad n) s)))
+
+;; (stmt s n) -> lines
+(def (stmt s n)
+  (cond ((or (head? s '=) (head? s 'var))
+         (bind-lines (string-append (if (head? s 'var) "var " "") (name-str (cadr s)) " = ") (caddr s) n))
+        ((head? s 'def) (def-lines (cadr s) (caddr s) n))
+        ((head? s 'set!) (bind-lines (string-append (name-str (cadr s)) " = ") (caddr s) n))
+        ((head? s 'while)
+         (let c (ex (cadr s) 1)
+           (if c
+               (append (line n (string-append "while " c ":")) (block (caddr s) (+ n 1)))
+               (unprintable s n))))
+        ((head? s blk) (block s n))
+        (else (bind-lines "" s n))))
+
+;; prefix then e: on one line if it fits, else with a block after `:`
+(def (bind-lines prefix e n)
+  (let one (ex e 0)
+    (cond ((and one (fits? n (string-append prefix one))) (line n (string-append prefix one)))
+          ((head? e 'if) (if-lines prefix e n))
+          ((head? e 'fn)
+           (append (line n (string-append prefix "fn(" (join ", " (map name-str (cadr e))) "):"))
+                   (block (caddr e) (+ n 1))))
+          ((and (pair? e) (string=? prefix "") (trailing-fn e n)) (trailing-fn e n))
+          (one (line n (string-append prefix one)))
+          (else (unprintable e n)))))
+
+(def (string=? a b) (equal? a b))
+
+(def (if-lines prefix e n)
+  (let c (ex (cadr e) 1)
+    (if (not c) (unprintable e n)
+        (concat (list (line n (string-append prefix "if " c ":"))
+                      (block (caddr e) (+ n 1))
+                      (else-lines (else-of e) n))))))
+(def (else-lines e n)
+  (cond ((null? e) nil)
+        ((and (head? e 'if) (ex (cadr e) 1))
+         (concat (list (line n (string-append "elif " (ex (cadr e) 1) ":"))
+                       (block (caddr e) (+ n 1))
+                       (else-lines (else-of e) n))))
+        (else (append (line n "else:") (block e (+ n 1))))))
+
+(def (def-lines f e n)
+  (if (head? e 'fn)
+      (let sig (string-append "def " (name-str f) "(" (join ", " (map name-str (cadr e))) "):")
+        (let one (ex (caddr e) 0)
+          (if (and one (fits? n (string-append sig " " one)))
+              (line n (string-append sig " " one))
+              (append (line n sig) (block (caddr e) (+ n 1))))))
+      (bind-lines (string-append (name-str f) " = ") e n)))
+
+;; f(a) fn(x): followed by a block: a call whose last argument is a lambda
+(def (trailing-fn e n)
+  (let l (car (rev (cdr e)))
+    (and (head? l 'fn)
+         (let c (call (rev (cdr (rev e))))
+           (and c (append (line n (string-append c " fn(" (join ", " (map name-str (cadr l))) "):"))
+                          (block (caddr l) (+ n 1))))))))
+
+(def (unprintable e n)
+  (error "surface-show: can't print this yet:" e))
+
+;; ------------------------------------------------------------------ entry
+(def (show-code d gens)
+  (let b (blockify d 0)
+    (let gs (append gens (map (fn (i) (cons (temp-sym i) 'tmp)) (range 0 (cdr b))))
+      (let m (rename (map (fn (x) (assoc x gs)) (rev (in-order (car b) gs nil))) (symbols-of d))
+        (let e (subst (car b) m)
+          (join "\n" (if (head? e 'fn) (bind-lines "" e 0) (block e 0))))))))
+
+;; A value as an expression that makes it
+(def (show-value v)
+  (cond ((code? v) (error "show-value: code goes to show-code"))
+        ((record? v) (string-append "make_" (name-str (record-tag v)) "("
+                                    (join ", " (map show-value (record-fields v))) ")"))
+        ((vector? v) (string-append "vector(" (join ", " (map show-value (vector->list v))) ")"))
+        ((and (pair? v) (proper? v)) (string-append "[" (join ", " (map show-value v)) "]"))
+        ((pair? v) (string-append "cons(" (show-value (car v)) ", " (show-value (cdr v)) ")"))
+        ((sym? v) (quoted v))
+        ((or (num? v) (str? v) (null? v) (eq? v #t) (eq? v #f)) (ex v 0))
+        (else (show v))))
+(def (proper? v) (or (null? v) (and (pair? v) (proper? (cdr v)))))

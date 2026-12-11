@@ -39,6 +39,7 @@ from .syntax import (
 )
 from .values import (
     AND,
+    CODE,
     COND,
     DEF,
     DO,
@@ -558,6 +559,13 @@ def install_prims(I: Interp) -> None:
         if not isinstance(r, Record):
             raise LangError("record-tag: not a record: " + show(r))
         return r.tag
+
+    @p("record-fields")
+    def _record_fields(r: Value) -> Value:
+        """(record-fields r) -> r's fields, in order (46: printing a value)"""
+        if not isinstance(r, Record):
+            raise LangError("record-fields: not a record: " + show(r))
+        return from_list(list(r.vals))
 
     @p("record-get")
     def _record_get(r: Value, tag: Value, i: Value) -> Value:
@@ -2345,6 +2353,35 @@ def install_prims(I: Interp) -> None:
         """(index x k): x[k] in the surface syntax (44)."""
         return index(I, x, *ks)
 
+    @p("surface-show")
+    def _surface_show(v: Value) -> str:
+        """(surface-show v) -> v in the surface syntax (46): code as the
+        reader reads it, a value as an expression that makes it. Only text
+        comes back: code stays opaque."""
+        if not isinstance(v, Code):
+            return str(I.call_stdlib("surface-print.eb", "show-value", [v]))
+        ast, names = canonical(closed_ast(v))
+        gens = from_list([Pair(h, S(gsym.base)) for gsym, h in names.items()])
+        out = I.call_stdlib("surface-print.eb", "show-code", [ast_datum(ast), gens])
+        assert isinstance(out, str)
+        return out
+
+    @p("source-code")
+    def _source_code(src: Value, file: Value = "source.ella") -> Code:
+        """(source-code "e" ["file"]) -> the code of expression e, as a
+        bracket in this module would build it; .ella source is the surface
+        syntax (46: reading printed code back)"""
+        if not isinstance(src, str) or not isinstance(file, str):
+            raise LangError("source-code: expected source and a file name, as strings")
+        forms = I.read_forms(src, file) if file.endswith(".ella") else parse(tokenize(src), file)
+        if len(forms) != 1:
+            raise LangError(f"source-code: expected one expression, got {len(forms)} forms")
+        ctx = I.ctx or I.program or I.program_ctx(os.path.join(I.file_dir, "check"))
+        (core,) = I.expand_forms([[CODE, forms[0]]], ctx.child())
+        c = I.ev(core, {})
+        assert isinstance(c, Code)
+        return c
+
     @p("splice-generate")
     def _splice_generate(f: Value, args: Value) -> Code:
         """(splice-generate f args) -> a surface splice's body f applied to
@@ -2378,3 +2415,13 @@ def install_prims(I: Interp) -> None:
             I.effect_names[id(g[e])] = e
 
     I.orig = dict(g)  # the primitives as installed, for the compiler to inline
+
+
+def ast_datum(a: Ast) -> Value:
+    """Canonical code as eb data, for surface-print.eb: a list is a list, a
+    persisted value (%const v)."""
+    if isinstance(a, list):
+        return from_list([ast_datum(x) for x in a])
+    if isinstance(a, Const):
+        return from_list([S("%const"), a.v])
+    return a

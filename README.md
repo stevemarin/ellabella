@@ -390,6 +390,15 @@ is; a kernel written with that `for` compiles to C and agrees with stage 0.
 `@derive(eq, show)` before a `record` or `variant` derives after it is
 declared, and `import static` imports a module's stage -1 code.
 
+**A surface printer** (46). `surface_show(c)` prints generated code as the
+surface syntax reads it: `power[13]` is `fn(x):` and four lines, `y = x * 1` to
+`x * (y3 * y3)`. A `let` inside an expression is printed as a line before
+it, binding any operand it moves past to a temporary so the order of
+evaluation stays, and generated names print as the names they came from. The
+printer is eb, and returns only text, so code stays opaque. Each of the eleven
+programs 43–45 generate reads back as itself and computes the same, at stage
+0, in C, and against 18's rows.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -474,6 +483,7 @@ integer overflow (24).
 | 43  | code values as later values                | yes            | no brackets: `power[13]`, `calc[t]` exactly the hand-staged code; a loop from a staged interpreter; 18 rewritten: its code but for one `let`, 38% fewer steps; 2 generators changed                   |
 | 44  | a surface syntax                           | yes            | `.ella` files, read by an eb reader: 43's programs written with indentation and infix generate exactly 43's code; errors at surface lines                                                             |
 | 45  | splices in the surface syntax              | yes            | `splice unless(test, body: block)`: bodies without brackets, run while generating; a `for` kernel compiles to C and agrees; `@derive` decorators; `import static`                                     |
+| 46  | a surface printer                          | yes            | `surface_show`, in eb: twelve programs from 43–45 print in the surface syntax; eleven read back as themselves and compute the same, one is refused (`lib/` authority)                                 |
 
 ### What plain MSP can do
 

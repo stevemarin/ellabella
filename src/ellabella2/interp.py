@@ -1221,17 +1221,23 @@ class Interp:
         lib/surface.eb (44), anything else as S-expressions."""
         if not path.endswith(".ella"):
             return parse(tokenize(src), source(path))
-        reader = os.path.join(STDLIB, "lib", "surface.eb")
-        inst, _ = self.instantiate(reader, -1)
-        _, q = inst.own[S("surface-read")]
-        saved = self.ctx, self.splices, self.module_build
         try:
-            d = self.apply(self.glob[q], [src])
+            d = self.call_stdlib("surface.eb", "surface-read", [src])
         except LangError as ex:
             raise LangError(f"{os.path.basename(path)}: {ex}") from None
-        finally:
-            self.ctx, self.splices, self.module_build = saved
         return [forms_of(x, source(path)) for x in to_list(d)]
+
+    def call_stdlib(self, lib: str, name: str, args: list[Value]) -> Value:
+        """Call function name of lib/<lib>, an eb module the implementation
+        itself uses (the surface syntax's reader and printer, 44, 46)."""
+        inst, _ = self.instantiate(os.path.join(STDLIB, "lib", lib), -1)
+        _, q = inst.own[S(name)]
+        saved = self.ctx, self.splices, self.module_build, self.generating
+        self.generating = 0
+        try:
+            return self.apply(self.glob[q], args)
+        finally:
+            self.ctx, self.splices, self.module_build, self.generating = saved
 
     # -------- top level
     def run_src(self, src: str, file: str = "prelude") -> Value:

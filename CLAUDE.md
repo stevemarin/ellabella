@@ -26,6 +26,8 @@ bootstrap compiler; the end state is a self-hosted ellabella
   Surface splices (45) expand through `splice-args` in `prelude.eb` and run
   while generating (`later.splice_generate`). A module an experiment only
   imports goes in `experiments/NN/`, which the harnesses don't scan.
+  `lib/surface-print.eb` (46) prints code in the surface syntax; the
+  `surface-show` primitive calls it with the canonical form and returns text.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with
   an acceptance test; README.md and docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes.

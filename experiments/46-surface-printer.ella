@@ -1,0 +1,183 @@
+# 46 — printing in the surface syntax (docs/surface-syntax.md §5.2).
+#
+#   surface_show(v)
+#
+# is v as text in the surface syntax: code as lib/surface.eb reads it, a
+# value as an expression that makes it. The printer is an eb program,
+# lib/surface-print.eb. A program gets only the text: code stays opaque.
+#
+# Generated names print as the names they were generated from (x, not x_1),
+# numbered y, y2, y3 in the order they are printed when several share one.
+# A let inside an expression is printed as a line before it, which is where
+# it runs: the operands before it are variables or constants.
+#
+# The acceptance test, for every program 43 to 45 generate: read back, the
+# text is the same code, as far as printing can tell (it prints the same
+# text again), and it computes the same, run at stage 0 or compiled to C.
+
+load "18-query-compiler.msp"          # its data, plans and compiled queries
+import "45/loops.ella"                # unless, for, unroll, sum_for
+
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+def roundtrip(label, c):
+    t = surface_show(c)
+    print("===", label)
+    print(t)
+    print("reads back as itself:", surface_show(source_code(t)) == t)
+    source_code(t)
+
+# ---------------------------------------- 43 and 44's programs
+def power[n](x):
+    if n == 0: 1
+    elif n % 2 == 0:
+        y = power[n / 2](x)
+        y * y
+    else: x * power[n - 1](x)
+
+p13 = roundtrip("power[13]", generated(power, 13))
+print("agrees:", run(p13)(2) == power[13](2), run(p13)(2))
+
+def calc[t](x):
+    case car(t):
+        lit: cadr(t)
+        arg: x
+        add: calc[cadr(t)](x) + calc[caddr(t)](x)
+        mul: calc[cadr(t)](x) * calc[caddr(t)](x)
+
+print("")
+c1 = roundtrip("calc[x * x + 1]", generated(calc, '(add (mul (arg) (arg)) (lit 1))))
+print("agrees:", run(c1)(7) == 50)
+
+def env_ref(env, i): if i == 0: car(env) else: env_ref(cdr(env), i - 1)
+def env_set(env, i, v):
+    if i == 0: cons(v, cdr(env))
+    else: cons(car(env), env_set(cdr(env), i - 1, v))
+def value(e, vars, env):
+    if num?(e): e
+    elif sym?(e): env_ref(env, index_of(e, vars))
+    else:
+        f = lookup(car(e), [cons('+, (+)), cons('-, (-)), cons('<, (<))])
+        f(value(cadr(e), vars, env), value(caddr(e), vars, env))
+def exec_stmt[s, vars](env):
+    case car(s):
+        assign: env_set(env, index_of(cadr(s), vars), value(caddr(s), vars, env))
+        seq: exec_stmt[caddr(s), vars](exec_stmt[cadr(s), vars](env))
+        loop:
+            if value(cadr(s), vars, env): exec_stmt[s, vars](exec_stmt[caddr(s), vars](env))
+            else: env
+
+sum_to_n = '(seq (assign acc 0) (seq (assign i 0) (loop (< i n) (seq (assign i (+ i 1)) (assign acc (+ acc i))))))
+print("")
+e1 = roundtrip("exec-stmt[sum-to-n], a loop", generated(exec_stmt, sum_to_n, '(i acc n)))
+print("agrees:", run(e1)([0, 0, 10]) == exec_stmt[sum_to_n, '(i acc n)]([0, 0, 10]), run(e1)([0, 0, 10]))
+
+def noisy[n](x):
+    print("  noisy runs, n =", n)
+    x * n
+print("")
+n3 = roundtrip("noisy[3], an effect", generated(noisy, 3))
+print("agrees:", run(n3)(5) == 15)
+
+# ---------------------------------------- kernels: compared in C
+def map_into[f](xs, out):
+    var i = 0
+    while i < vector_length(xs):
+        vector_set!(out, i, f(xs[i]))
+        i = i + 1
+    i
+def square(x): x * x
+print("")
+m1 = roundtrip("map-into[square], a kernel", generated(map_into, square))
+def squares(code): c_load(kernel('squares_into, '((slice i64) (inout (slice i64))), 'i64, code))
+print("agrees in C:", squares(m1)(vector(1, 2, 3), vector(0, 0, 0)) == squares(generated(map_into, square))(vector(1, 2, 3), vector(0, 0, 0)),
+      squares(m1)(vector(1, 2, 3), vector(0, 0, 0)))
+
+def sum_sq[g](xs):
+    var acc = 0
+    for i in range(vector_length(xs)):
+        acc = acc + g(xs[i])
+    acc
+print("")
+s1 = roundtrip("sum-sq[square], 45's for", generated(sum_sq, square))
+def sums(code): c_load(kernel('sum_squares, '((slice i64)), 'i64, code))
+print("agrees in C:", sums(s1)(vector(1, 2, 3, 4)) == sums(generated(sum_sq, square))(vector(1, 2, 3, 4)))
+
+# ---------------------------------------- 45's splices
+print("")
+roundtrip("unless", `(fn(x): unless x > 3: print("small", x)))
+print("")
+roundtrip("nested for", `(fn(n, m): for i in range(n): for j in range(m): print(i, j)))
+print("")
+roundtrip("unroll", `(fn(v): unroll j in range(3): print(j, v[j])))
+print("")
+# The streams library may call unchecked_add, a privileged primitive (42); this
+# program may not, so its text can be printed but not read back here.
+d0 = `(fn(m, v): sum_for j in range(m): v[j] * v[j])
+print("=== sum_for, fused by streams")
+print(surface_show(d0))
+r = try(fn(): source_code(surface_show(d0)))
+print("read back here:", if car(r): "#t" else: first_line(cdr(r), 0))
+
+# ---------------------------------------- 18 rewritten
+def loop[cols, k](rows, acc):
+    if null?(rows): acc
+    else: loop[cols, k](cdr(rows), k(bind_row(cols, car(rows)), acc))
+def r_expr(e, row):
+    if sym?(e): get(row, e)
+    elif num?(e): e
+    elif car(e) == 'quote: cadr(e)
+    elif car(e) == 'and: if r_expr(cadr(e), row): r_expr(caddr(e), row) else: false
+    else:
+        f = lookup(car(e), [cons('=, (=)), cons('<, (<)), cons('>, (>)), cons('+, (+))])
+        apply(f, map(fn(x): r_expr(x, row), cdr(e)))
+def r_pred(p, row): if pair?(p): r_expr(p, row) else: p(row)
+def r_exec(p, tables, acc, k):
+    args = cdr(p)
+    case car(p):
+        scan: loop[cadr(args), k](lookup(car(args), tables), acc)
+        filter:
+            pred = car(args)
+            r_exec(cadr(args), tables, acc) fn(row, a):
+                if r_pred(pred, row): k(row, a) else: a
+        project:
+            cols = car(args)
+            r_exec(cadr(args), tables, acc) fn(row, a):
+                k(map(fn(c): cons(c, get(row, c)), cols), a)
+        join:
+            pred = car(args)
+            r_exec(cadr(args), tables, acc) fn(lrow, a):
+                r_exec(caddr(args), tables, a) fn(rrow, a2):
+                    lr = append(lrow, rrow)
+                    if r_pred(pred, lr): k(lr, a2) else: a2
+        ijoin:
+            lcol = car(args)
+            rcol = cadr(args)
+            r = cadddr(args)
+            base = base_scan(r)
+            idx = `(build_index($lookup(cadr(base), tables), $lift(index_of(rcol, caddr(base)))))
+            r_exec(caddr(args), tables, acc) fn(lrow, a):
+                found = cons(cadr(base), `(lookup_all($get(lrow, lcol), $idx)))
+                r_exec(r, cons(found, tables), a) fn(rrow, a2):
+                    k(append(lrow, rrow), a2)
+def query[p](orders, customers):
+    tables = [cons('orders, orders), cons('customers, customers)]
+    r_exec(p, tables, nil) fn(row, a):
+        cons(map(cdr, row), a)
+
+print("")
+q1 = roundtrip("query[q], 18 rewritten", generated(query, q))
+print("agrees with 18:", same?(run(q1)(orders, customers), expected))
+print("")
+q2 = roundtrip("query[optimise(q)]", generated(query, optimise(q)))
+print("agrees with 18:", same?(run(q2)(orders, customers), expected))
+
+# ---------------------------------------- values
+print("")
+print("=== values")
+print(surface_show([1, -2, "a \"quoted\" line\n", 'sym, true, false, nil]))
+print(surface_show(vector(1, [2, 3], cons(4, 5))))
+record point(x: num, y: num)
+print(surface_show([make_point(1, -2), 'exec_stmt, (+)]))
