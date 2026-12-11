@@ -436,7 +436,13 @@ when it returns. Immutability makes the result the only root, so there are no
 stack maps and no barrier. `lib/hosted.eb`, in eb, lifts every function to C
 with its free variables and keeps eb's evaluation order. `(hosted-load code)`
 runs it: experiment 19's compiler output, run this way, agrees with `run` on
-every test and is 5–50× faster than `--compile`.
+every test and is 5–50× faster than `--compile`. Since 51 a unit takes whole
+programs: the module-level functions its code reaches (the prelude's `map`
+and `assoc` too) become C functions, records and variants live on the heap,
+and a function calling itself in tail position is a loop whose region is
+collected at each iteration, so a million iterations that allocate 9 million
+words peak at about 4,000. `(hosted-exe code)` builds a standalone program
+from the same C.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
@@ -527,6 +533,7 @@ integer overflow (24).
 | 48  | sized integers in kernels                  | yes            | `(slice u8)` is `uint8_t`, a record of four `u8` a 4-byte struct; `as-u8` checked, `wrap-u8` wraps, at stage 0 too: `run` and C agree and trap alike; c-import reads C's small integers at their sizes |
 | 49  | transients                                 | yes            | a vector of 1,000 in 1,000 words (`vector-set`: 1,001,000), a map of 1,000 in 1,919 (`map-set`: 47,240); a builder is written only in its own arena; a kernel writes into one; `lib/build.eb` |
 | 50  | the hosted tier (Plan 5, S1)               | yes            | 19's compiled program as native C with a heap: agrees with `run`, 5–50× faster than `--compile`; regions collected at returns; the C emitter is eb |
+| 51  | whole programs in the hosted tier          | yes            | module-level functions and records in C: a variant evaluator agrees with `run`; self tail calls loop, collected each iteration (a million iterations peak at ~4,000 words); `hosted-exe` builds a standalone program |
 
 ### What plain MSP can do
 
@@ -906,10 +913,9 @@ that with the same machinery, by treating the file itself as a bracket.
 - Go one step past constants: reveal whether code is a variable, and test two
   variables for equality. That would allow algebraic simplification such as
   `x - x = 0`, at the cost of exposing sharing.
-- Self-hosting (roadmap Plan 5), starting with S1: a hosted C tier with a
-  heap and the arena runtime, so experiment 19's compiled output runs as
-  native C. The front end for C that offshoring (20) began is done (27–29,
-  36–42, 48).
+- Self-hosting (roadmap Plan 5). S1, the hosted C tier with a heap and the
+  arena runtime, is done (50, 51); S2 is next: grow 19's interpreter to the
+  whole language, in eb, so the hosted tier can run it.
 - Compile generators too, so the cost of generation can be measured on the same
   footing. That comes with self-hosting, since the Python back end is frozen.
   In 19, generating is still 5 ms for 16 functions, against 1 ms for Python to

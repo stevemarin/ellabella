@@ -26,6 +26,7 @@
    a list returned up a deep recursion isn't copied at every level. */
 
 #pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-label"
 #include <limits.h>
 #include <setjmp.h>
 #include <stdint.h>
@@ -47,7 +48,7 @@ typedef uintptr_t V;
 #define EB_BOOL(c) ((c) ? EB_TRUE : EB_FALSE)
 #define EB_TRUTHY(v) ((v) != EB_FALSE && (v) != EB_NIL)
 
-enum { K_PAIR = 1, K_BOX, K_STR, K_CLO, K_VEC };
+enum { K_PAIR = 1, K_BOX, K_STR, K_CLO, K_VEC, K_REC };
 
 /* ------------------------------------------------------------- traps */
 /* A trap: stage 0 raises an error. Loaded (hosted-load), a guard around
@@ -150,6 +151,33 @@ static V eb_leave(eb_frame *f, V r) {
   return r;
 }
 #define EB_ENTER eb_frame eb_f = {eb_top, 0, eb_fp}; eb_fp = &eb_f
+
+/* A call to itself in tail position (51) is a jump: the parameters take the
+   new values, and the region, which nothing older points into, keeps only
+   what they reach (21c's collection at tail calls). The 2x rule is as at a
+   return, against what the last collection kept. */
+static void eb_tail(eb_frame *f, long n, V **ps, const V *vals) {
+  V nv[n > 0 ? n : 1];
+  for (long i = 0; i < n; i++) nv[i] = vals[i];
+  long region = eb_top - f->mark;
+  if (eb_top - eb_base > eb_peak) eb_peak = eb_top - eb_base;
+  if (region > EB_T && region >= 2 * f->kept) {
+    eb_copy_mark = f->mark, eb_copy_end = eb_top, eb_copy_free = eb_scratch;
+    for (long i = 0; i < n; i++) nv[i] = eb_copy(nv[i]);
+    for (V *scan = eb_scratch; scan < eb_copy_free;) {
+      long raw = EB_RAW(scan), nf = EB_NFIELDS(scan);
+      for (long j = 0; j < nf; j++) scan[1 + raw + j] = eb_copy(scan[1 + raw + j]);
+      scan += 1 + raw + nf;
+    }
+    long kept = eb_copy_free - eb_scratch;
+    memmove(f->mark, eb_scratch, kept * sizeof(V));
+    eb_top = f->mark + kept;
+    f->kept = kept;
+    eb_collections++;
+    eb_copied += kept;
+  }
+  for (long i = 0; i < n; i++) *ps[i] = nv[i];
+}
 #define EB_LEAVE(r) eb_leave(&eb_f, (r))
 
 /* ------------------------------------------------------------- integers */
@@ -274,6 +302,47 @@ static V eb_vector_length(V v) {
   return EB_FIX(EB_NFIELDS(EB_OBJ(v)));
 }
 
+static V eb_string_length(V s) {
+  if (!eb_kind_is(s, K_STR)) eb_trap("string-length: not a string");
+  return EB_FIX(EB_STR_LEN(s));
+}
+static V eb_string_ref(V s, V i) {
+  if (!eb_kind_is(s, K_STR)) eb_trap("string-ref: not a string");
+  long k = eb_ival(i, "string-ref");
+  if (k < 0 || k >= EB_STR_LEN(s)) eb_trap("string-ref: index out of range");
+  return EB_FIX((unsigned char)EB_STR_BYTES(s)[k]);
+}
+static V eb_string_append(long n, const V *xs) {
+  long len = 0;
+  for (long i = 0; i < n; i++) {
+    if (!eb_kind_is(xs[i], K_STR)) eb_trap("string-append: not a string");
+    len += EB_STR_LEN(xs[i]);
+  }
+  V *p = eb_alloc(K_STR, 1 + (len + 8) / 8, 0);
+  p[1] = (V)len;
+  char *d = (char *)(p + 2);
+  for (long i = 0; i < n; i++) {
+    memcpy(d, EB_STR_BYTES(xs[i]), EB_STR_LEN(xs[i]));
+    d += EB_STR_LEN(xs[i]);
+  }
+  *d = 0;
+  return (V)p;
+}
+static V eb_substring(V s, V a, V z) {
+  if (!eb_kind_is(s, K_STR)) eb_trap("substring: not a string");
+  long i = eb_ival(a, "substring"), j = eb_ival(z, "substring");
+  if (i < 0 || i > j || j > EB_STR_LEN(s)) eb_trap("substring: out of range");
+  return eb_string(EB_STR_BYTES(s) + i, j - i);
+}
+static V eb_symbol_string(V x) {
+  if (!EB_ISSYM(x)) eb_trap("symbol->string: not a symbol");
+  return eb_string(eb_sym_name(x), (long)strlen(eb_sym_name(x)));
+}
+static V eb_string_symbol(V s) {
+  if (!eb_kind_is(s, K_STR)) eb_trap("string->symbol: not a string");
+  return eb_intern(EB_STR_BYTES(s));
+}
+
 /* A closure: raw words, the C function and its arity; then the values it
    captured. The C function takes the closure first, then the arguments. */
 static V eb_closure(void *code, long arity, long n, const V *fv) {
@@ -304,6 +373,44 @@ static V eb_call(V f, long n, const V *a) {
   return EB_NIL;
 }
 
+/* A record (51): its tag, a symbol, then its fields. */
+static V eb_make_record(long n, const V *xs) {
+  if (n < 1 || !EB_ISSYM(xs[0])) eb_trap("make-record: the tag must be a symbol");
+  V *p = eb_alloc(K_REC, 0, n);
+  memcpy(p + 1, xs, n * sizeof(V));
+  return (V)p;
+}
+static int eb_record_of(V v, V tag) { return eb_kind_is(v, K_REC) && EB_OBJ(v)[1] == tag; }
+static V eb_record_get(V r, V tag, V i) {
+  if (!eb_record_of(r, tag)) {
+    char m[160];
+    snprintf(m, sizeof m, "expected a %s", EB_ISSYM(tag) ? eb_sym_name(tag) : "record");
+    eb_trap(m);
+  }
+  long k = eb_ival(i, "record-get");
+  if (k < 0 || k >= EB_NFIELDS(EB_OBJ(r)) - 1) eb_trap("record-get: no such field");
+  return EB_OBJ(r)[2 + k];
+}
+static int eb_record_in(V v, V tags) {
+  if (!eb_kind_is(v, K_REC)) return 0;
+  for (; eb_kind_is(tags, K_PAIR); tags = EB_OBJ(tags)[2])
+    if (EB_OBJ(tags)[1] == EB_OBJ(v)[1]) return 1;
+  return 0;
+}
+static V eb_record_tag(V r) {
+  if (!eb_kind_is(r, K_REC)) eb_trap("record-tag: not a record");
+  return EB_OBJ(r)[1];
+}
+static V eb_apply_list(V f, V xs) {
+  V a[4];
+  long n = 0;
+  for (; eb_kind_is(xs, K_PAIR); xs = EB_OBJ(xs)[2]) {
+    if (n == 4) eb_trap("apply: more than 4 arguments");
+    a[n++] = EB_OBJ(xs)[1];
+  }
+  return eb_call(f, n, a);
+}
+
 /* ------------------------------------------------------------- equality */
 static int eb_eqv(V a, V b) { /* eq?: atoms by value, as stage 0 does */
   if (a == b) return 1;
@@ -319,6 +426,13 @@ static int eb_equal(V a, V b) {
     a = EB_OBJ(a)[2], b = EB_OBJ(b)[2];
   }
   if (eb_kind_is(a, K_VEC) && eb_kind_is(b, K_VEC)) {
+    long n = EB_NFIELDS(EB_OBJ(a));
+    if (n != EB_NFIELDS(EB_OBJ(b))) return 0;
+    for (long i = 0; i < n; i++)
+      if (!eb_equal(EB_OBJ(a)[1 + i], EB_OBJ(b)[1 + i])) return 0;
+    return 1;
+  }
+  if (eb_kind_is(a, K_REC) && eb_kind_is(b, K_REC)) {
     long n = EB_NFIELDS(EB_OBJ(a));
     if (n != EB_NFIELDS(EB_OBJ(b))) return 0;
     for (long i = 0; i < n; i++)
@@ -368,6 +482,13 @@ static void eb_show(FILE *o, V v, int top) {
       eb_show(o, EB_OBJ(v)[1 + i], 0);
     }
     fputc(')', o);
+  } else if (eb_kind_is(v, K_REC)) {
+    fputs("#<", o);
+    for (long i = 0; i < EB_NFIELDS(EB_OBJ(v)); i++) {
+      if (i) fputc(' ', o);
+      eb_show(o, EB_OBJ(v)[1 + i], 0);
+    }
+    fputc('>', o);
   } else if (eb_kind_is(v, K_CLO)) fputs("#<fn>", o);
   else fputs("#<?>", o);
 }
@@ -399,7 +520,7 @@ long eb_tag(V v) {
   if (v == EB_TRUE || v == EB_FALSE) return 1;
   if (eb_isint(v)) return 2;
   if (EB_ISSYM(v)) return 3;
-  if (EB_ISPTR(v)) return 3 + EB_KIND(EB_OBJ(v)); /* 4 pair 6 str 7 clo 8 vec */
+  if (EB_ISPTR(v)) return 3 + EB_KIND(EB_OBJ(v)); /* 4 pair 6 str 7 clo 8 vec 9 rec */
   return -1;
 }
 long eb_host_int(V v) { return eb_ival(v, "host"); }
@@ -415,6 +536,7 @@ const char *eb_host_str_bytes(V s) { return EB_STR_BYTES(s); }
 V eb_host_vector(long n, const V *xs) { return eb_vector(n, xs); }
 long eb_host_vec_len(V v) { return EB_NFIELDS(EB_OBJ(v)); }
 V eb_host_vec_ref(V v, long i) { return EB_OBJ(v)[1 + i]; }
+V eb_host_record(long n, const V *xs) { return eb_make_record(n, xs); }
 V *eb_host_top(void) { return eb_top; }
 void eb_host_reset(V *mark) { eb_top = mark; } /* what one call made is dropped */
 void eb_host_stats(long *out) {

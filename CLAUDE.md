@@ -30,7 +30,8 @@ bootstrap compiler; the end state is a self-hosted ellabella
   `surface-show` primitive calls it with the canonical form and returns text.
 - `runtime/eb.c` (50): the hosted tier's C runtime (values, §8's arena,
   primitives). `lib/hosted.eb` compiles Core to C over it; `hosted-c` and
-  `hosted-load` call it like `surface-show` does. Experiment 19's program and
+  `hosted-load` call it like `surface-show` does; `hosted-exe` (51) builds a
+  standalone program. Experiment 19's program and
   compiler are in `experiments/19/selfcomp.msp`, loaded by 19 and 50.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with
   an acceptance test; README.md and docs/roadmap-usable.md §6 record results.

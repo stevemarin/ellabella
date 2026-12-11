@@ -1,0 +1,131 @@
+=== 1. hosted-c of a call to run-tree: every function it reaches
+   static V g_make_ref(V v_name_1);
+   static V g_make_lit(V v_n_1);
+   static V g_make_add(V v_a_1, V v_b_2);
+   static V g_make_mul(V v_a_1_33, V v_b_2_34);
+   static V g_make_bind(V v_name_1_40, V v_e_2, V v_body_3);
+   static V g_build(V v_depth_1_2, V v_seed_2_3);
+   static V g_size(V v_e_1);
+   static V g_assoc(V v_k_1, V v_al_2);
+   static V g_evaluate(V v_e_1_76, V v_env_2);
+   static V g_run_tree(V v_depth_1, V v_seed_2);
+   static V lam_1(V v_d_1, V v_s_2);
+   static V lam_1_clo(V self, V a0, V a1);
+evaluate, in C:
+   static V g_evaluate(V v_e_1_76, V v_env_2) {
+     EB_ENTER;
+   top:;
+     V t_77 = EB_BOOL(eb_record_of(v_e_1_76, k_14));
+     V t_117;
+     if (EB_TRUTHY(t_77)) {
+       V t_78 = eb_record_get(v_e_1_76, k_14, EB_FIX(0L));
+       V v_n_3 = t_78;
+       t_117 = v_n_3;
+     } else {
+       V t_79 = EB_BOOL(eb_record_of(v_e_1_76, k_10));
+       V t_116;
+       if (EB_TRUTHY(t_79)) {
+         V t_80 = eb_record_get(v_e_1_76, k_10, EB_FIX(0L));
+         V v_x_4 = t_80;
+         V t_89 = g_assoc(v_x_4, v_env_2);
+         V t_90 = eb_cdr(t_89);
+         t_116 = t_90;
+       } else {
+         V t_91 = EB_BOOL(eb_record_of(v_e_1_76, k_27));
+         V t_115;
+         if (EB_TRUTHY(t_91)) {
+           V t_92 = eb_record_get(v_e_1_76, k_27, EB_FIX(0L));
+           V v_a_5 = t_92;
+           V t_93 = eb_record_get(v_e_1_76, k_27, EB_FIX(1L));
+           V v_b_6 = t_93;
+           V t_94 = g_evaluate(v_a_5, v_env_2);
+           V t_95 = g_evaluate(v_b_6, v_env_2);
+           V t_96 = eb_add(t_94, t_95);
+           t_115 = t_96;
+         } else {
+           V t_97 = EB_BOOL(eb_record_of(v_e_1_76, k_35));
+           V t_114;
+           if (EB_TRUTHY(t_97)) {
+             V t_98 = eb_record_get(v_e_1_76, k_35, EB_FIX(0L));
+             V v_a_7 = t_98;
+             V t_99 = eb_record_get(v_e_1_76, k_35, EB_FIX(1L));
+             V v_b_8 = t_99;
+             V t_100 = g_evaluate(v_a_7, v_env_2);
+             V t_101 = g_evaluate(v_b_8, v_env_2);
+             V t_102 = eb_mul(t_100, t_101);
+             V t_103 = eb_mod(t_102, EB_FIX(1000003L));
+             t_114 = t_103;
+           } else {
+             V t_104 = EB_BOOL(eb_record_of(v_e_1_76, k_41));
+             V t_113;
+             if (EB_TRUTHY(t_104)) {
+               V t_105 = eb_record_get(v_e_1_76, k_41, EB_FIX(0L));
+               V v_x_9 = t_105;
+               V t_106 = eb_record_get(v_e_1_76, k_41, EB_FIX(1L));
+               V v_v_10 = t_106;
+               V t_107 = eb_record_get(v_e_1_76, k_41, EB_FIX(2L));
+               V v_body_11 = t_107;
+               V t_108 = g_evaluate(v_v_10, v_env_2);
+               V t_109 = eb_cons(v_x_9, t_108);
+               V t_110 = eb_cons(t_109, v_env_2);
+               eb_tail(&eb_f, 2, (V *[]){&v_e_1_76, &v_env_2}, (V[]){v_body_11, t_110});
+               goto top;
+               t_113 = EB_NIL;
+             } else {
+               V t_112 = eb_error(2, (V[]){k_111, v_e_1_76});
+               t_113 = t_112;
+             }
+             t_114 = t_113;
+           }
+           t_115 = t_114;
+         }
+         t_116 = t_115;
+       }
+       t_117 = t_116;
+     }
+     return EB_LEAVE(t_117);
+   }
+
+=== 2. run and the hosted C agree
+  depth 4 seed 1 -> (size value) (31 70669) 
+  depth 10 seed 2 -> (size value) (2047 595304) 
+  depth 14 seed 3 -> (size value) (32767 1264289) 
+  records cross both ways: (7 #<add #<ref x> #<lit 4>>)
+  an unbound ref, in C:   LangError: hosted: cdr of a non-pair
+  and at stage 0:         LangError: cdr of #f
+  heap, depth 14: ((allocated . 251336) (collections . 38) (copied . 120136) (peak . 134578))
+
+=== 3. a loop that allocates: collected at each tail call
+  churn 1000000:      3000000 ((allocated . 9000000) (collections . 2192) (copied . 0) (peak . 4116))
+  churn-keep 100000:  100000 ((allocated . 1200000) (collections . 9) (copied . 2097144) (peak . 1200012))
+   static V g_churn(V v_n_1_2, V v_acc_2) {
+     EB_ENTER;
+   top:;
+     V t_3 = eb_num_eq(v_n_1_2, EB_FIX(0L));
+     V t_15;
+     if (EB_TRUTHY(t_3)) {
+       t_15 = v_acc_2;
+     } else {
+       V t_4 = eb_sub(v_n_1_2, EB_FIX(1L));
+       V t_10 = eb_add(v_n_1_2, EB_FIX(1L));
+       V t_11 = eb_add(v_n_1_2, EB_FIX(2L));
+       V t_12 = eb_cons(v_n_1_2, eb_cons(t_10, eb_cons(t_11, EB_NIL)));
+       V t_13 = g_length(t_12);
+       V t_14 = eb_add(v_acc_2, t_13);
+       eb_tail(&eb_f, 2, (V *[]){&v_n_1_2, &v_acc_2}, (V[]){t_4, t_14});
+       goto top;
+       t_15 = EB_NIL;
+     }
+     return EB_LEAVE(t_15);
+   }
+
+=== 4. hosted-exe: a native program, no Python
+tree, depth 14: (32767 1264289)
+churn: 3000000
+a record: #<bind y #<lit 2> #<mul #<ref y> #<ref y>>>
+its value: 4
+stage 0 says:
+tree, depth 14: (32767 1264289)
+churn: 3000000
+a record: #<bind y #<lit 2> #<mul #<ref y> #<ref y>>>
+its value: 4

@@ -68,6 +68,7 @@ EFFECTS = frozenset(
         "c-load",
         "hosted-load",
         "hosted-heap",
+        "hosted-exe",
         "c-time",
         "c-run",
         "c-import",

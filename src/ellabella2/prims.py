@@ -2580,11 +2580,27 @@ def install_prims(I: Interp) -> None:
         I.check_scope(c, who)
         if c.fv:
             raise LangError(f"{who} needs closed code; free: " + ", ".join(v.name for v in c.fv))
-        ast, names = canonical(closed_ast(c))
-        gens = from_list([Pair(h, S(gsym.base)) for gsym, h in names.items()])
-        out = I.call_stdlib("hosted.eb", "hosted-unit", [ast_datum(ast), gens])
+        ast, _ = canonical(closed_ast(c))
+
+        def global_(name: Value) -> Value:
+            """What module-level name is, for hosted.eb (51): (fn . its
+            Core), (value . v), or #f for a primitive or an unbound name."""
+            if not isinstance(name, Sym) or name not in I.glob:
+                return False
+            v = I.glob[name]
+            if v is I.orig.get(name):
+                return False
+            if name in I.fn_asts:
+                return Pair(S("fn"), ast_datum(canonical(I.fn_asts[name])[0], True))
+            return Pair(S("value"), v)
+
+        out = I.call_stdlib("hosted.eb", "hosted-unit", [ast_datum(ast, True), global_])
         assert isinstance(out, str)
         return out
+
+    def runtime_c() -> str:
+        with open(os.path.join(STDLIB, "runtime", "eb.c")) as f:
+            return f.read()
 
     @p("hosted-c")
     def _hosted_c(c: Value) -> str:
@@ -2598,9 +2614,7 @@ def install_prims(I: Interp) -> None:
         hosted C (50). A function in it comes back as a stage-0 function
         that calls the C; data comes back as data."""
         unit = hosted_source(c, "hosted-load")
-        with open(os.path.join(STDLIB, "runtime", "eb.c")) as f:
-            runtime = f.read()
-        path = c_build(runtime + "\n" + unit, True, "#define _DEFAULT_SOURCE 1\n")
+        path = c_build(runtime_c() + "\n" + unit, True, "#define _DEFAULT_SOURCE 1\n")
         h = Hosted(path)
         out = h.V()
         what = h.lib.eb_host_run(ctypes.byref(out))
@@ -2636,6 +2650,7 @@ def install_prims(I: Interp) -> None:
                 ("eb_host_vector", [ctypes.c_long, ctypes.POINTER(V)], V),
                 ("eb_host_vec_len", [V], ctypes.c_long),
                 ("eb_host_vec_ref", [V, ctypes.c_long], V),
+                ("eb_host_record", [ctypes.c_long, ctypes.POINTER(V)], V),
                 ("eb_host_top", [], ctypes.c_void_p),
                 ("eb_host_reset", [ctypes.c_void_p], None),
                 ("eb_host_stats", [ctypes.POINTER(ctypes.c_long)], None),
@@ -2668,6 +2683,9 @@ def install_prims(I: Interp) -> None:
             if isinstance(x, Vector):
                 vs = (self.V * len(x.items))(*[self.to_host(y) for y in x.items])
                 return int(lib.eb_host_vector(len(x.items), vs))
+            if isinstance(x, Record):  # (51)
+                fs = [self.to_host(x.tag), *(self.to_host(y) for y in x.vals)]
+                return int(lib.eb_host_record(len(fs), (self.V * len(fs))(*fs)))
             if isinstance(x, HostedFn) and x.unit is self:
                 return x.v
             raise LangError(f"hosted: can't pass {show(x)} to hosted code")
@@ -2699,11 +2717,12 @@ def install_prims(I: Interp) -> None:
                 if made is not None:
                     made.append(True)
                 return HostedFn(self, v)
-            if tag == 8:
-                return Vector(
+            if tag in (8, 9):  # a record's fields are its tag, then its values
+                xs = [
                     self.from_host(lib.eb_host_vec_ref(v, i), made)
                     for i in range(lib.eb_host_vec_len(v))
-                )
+                ]
+                return Vector(xs) if tag == 8 else Record(xs[0], tuple(xs[1:]))
             raise LangError(f"hosted: a value of unknown kind {tag}")
 
     class HostedFn:
@@ -2731,6 +2750,21 @@ def install_prims(I: Interp) -> None:
             if not made:
                 lib.eb_host_reset(mark)
             return r
+
+    @p("hosted-exe")
+    def _hosted_exe(c: Value) -> str:
+        """(hosted-exe code) -> a native program, built with cc -O2, that
+        evaluates code and prints its value, as print would (51). Only C:
+        no Python, no library but libc. c-exec runs it."""
+        main = (
+            "int main(void) {\n  eb_init_arena();\n  eb_unit_init();\n"
+            "  V r = eb_unit_main();\n  if (r != EB_NIL) eb_print(1, &r);\n  return 0;\n}\n"
+        )
+        return c_build(
+            runtime_c() + "\n" + hosted_source(c, "hosted-exe") + "\n" + main,
+            False,
+            "#define _DEFAULT_SOURCE 1\n",
+        )
 
     @p("hosted-heap")
     def _hosted_heap(f: Value) -> Value:
@@ -2794,11 +2828,15 @@ def install_prims(I: Interp) -> None:
     I.orig = dict(g)  # the primitives as installed, for the compiler to inline
 
 
-def ast_datum(a: Ast) -> Value:
+def ast_datum(a: Ast, quoted: bool = False) -> Value:
     """Canonical code as eb data, for surface-print.eb: a list is a list, a
-    persisted value (%const v)."""
+    persisted value (%const v). With quoted, quoted data is the data it reads
+    as (a dotted list a pair), as the hosted tier needs; surface-print.eb
+    prints the text, dots and all."""
+    if quoted and isinstance(a, list) and len(a) == 2 and a[0] is QUOTE:
+        return from_list([QUOTE, datum(a[1])])
     if isinstance(a, list):
-        return from_list([ast_datum(x) for x in a])
+        return from_list([ast_datum(x, quoted) for x in a])
     if isinstance(a, Const):
         return from_list([S("%const"), a.v])
     return a

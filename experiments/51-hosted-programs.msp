@@ -1,0 +1,148 @@
+; 51 — whole programs in the hosted tier: module functions, records, loops,
+; and a program that is only C.
+;
+; 50 compiled one code value: what 19's compiler generated, closed, with
+; only primitives outside it. A program is more than that. It has its own
+; module-level functions and the library's, its records, and loops that run
+; for as long as they need. This step adds:
+;
+;   - module-level functions. hosted.eb asks, for each global name the code
+;     uses, what it is (the hosted-c primitive answers from the module): a
+;     function is compiled once, as a C function, and so is everything it
+;     reaches, the prelude's map, assoc and append included; data becomes a
+;     constant. Every binder gets a C name of its own, since source names,
+;     unlike generated ones, repeat.
+;   - records: make-record, record-get, record-of?, record-in?, so record,
+;     variant and match work. A kernel can't build a variant node (37: it
+;     has no heap); hosted code can.
+;   - loops: a call a function makes to itself in tail position is a jump
+;     back to its start, so it doesn't grow the C stack. There the region is
+;     collected too, keeping only what the new arguments reach: 21c's
+;     collection at tail calls, measured then by replaying traces, now in C.
+;   - (hosted-exe code): a native program that evaluates code and prints
+;     its value. Its C is the runtime and the unit; it needs nothing but libc.
+;
+; The acceptance test: an evaluator over a variant, with its trees built at
+; run time, agrees with run; a loop that allocates a million lists runs in a
+; small, bounded arena; and the same programs as a standalone executable
+; print what stage 0 prints.
+
+(def (report label thunk)          ; a value, or an error's first line
+  (let r (try thunk)
+    (print label (if (car r) (cdr r) (first-line (cdr r) 0)))))
+(def (first-line s i)
+  (cond ((= i (string-length s)) s)
+        ((= (string-ref s i) 10) (substring s 0 i))
+        (else (first-line s (+ i 1)))))
+
+;; ---------------------------------------- the program: an evaluator over a variant
+(variant expr (lit (n num)) (ref (name sym)) (add (a expr) (b expr))
+              (mul (a expr) (b expr)) (bind (name sym) (e expr) (body expr)))
+
+(def (evaluate e env)
+  (match e
+    ((lit n) n)
+    ((ref x) (cdr (assoc x env)))
+    ((add a b) (+ (evaluate a env) (evaluate b env)))
+    ((mul a b) (mod (* (evaluate a env) (evaluate b env)) 1000003))
+    ((bind x v body) (evaluate body (cons (cons x (evaluate v env)) env)))))
+
+(def (build depth seed)            ; a tree from a seed: (tree . next seed)
+  (let s (mod (+ (* seed 75) 74) 65537)
+    (if (= depth 0)
+        (cons (if (= (mod s 3) 0) (make-ref 'x) (make-lit (mod s 100))) s)
+        (let* ((l (build (- depth 1) s)) (r (build (- depth 1) (cdr l))))
+          (cons (case (mod s 3)
+                  ((0) (make-add (car l) (car r)))
+                  ((1) (make-mul (car l) (car r)))
+                  (else (make-bind 'x (car l) (car r))))
+                (cdr r))))))
+
+(def (size e)
+  (match e
+    ((add a b) (+ 1 (size a) (size b)))
+    ((mul a b) (+ 1 (size a) (size b)))
+    ((bind x v body) (+ 1 (size v) (size body)))
+    (else 1)))
+
+(def (run-tree depth seed)         ; build a tree, then evaluate it with x = 7
+  (let t (car (build depth seed))
+    (list (size t) (evaluate t (list (cons 'x 7))))))
+
+;; ---------------------------------------- 1. the C of a whole program
+(print "=== 1. hosted-c of a call to run-tree: every function it reaches")
+(def program `(fn (d s) (run-tree d s)))
+(def c-text (hosted-c program))
+(def (lines-of s start i)
+  (cond ((= i (string-length s)) (if (< start i) (list (substring s start i)) nil))
+        ((= (string-ref s i) 10) (cons (substring s start i) (lines-of s (+ i 1) (+ i 1))))
+        (else (lines-of s start (+ i 1)))))
+(def (starts? p s) (and (<= (string-length p) (string-length s)) (equal? (substring s 0 (string-length p)) p)))
+(def (ends? e s) (and (<= (string-length e) (string-length s))
+                      (equal? (substring s (- (string-length s) (string-length e)) (string-length s)) e)))
+(def (filter-list p xs)
+  (cond ((null? xs) nil) ((p (car xs)) (cons (car xs) (filter-list p (cdr xs)))) (else (filter-list p (cdr xs)))))
+(map (fn (l) (print "  " l))
+     (filter-list (fn (l) (and (starts? "static V " l) (ends? ");" l))) (lines-of c-text 0 0)))
+(print "evaluate, in C:")
+(def (show-function name text)    ; the lines of C function name
+  (letrec go (fn (ls on)
+               (cond ((null? ls) nil)
+                     ((and (not on) (starts? (string-append "static V " name "(") (car ls)) (ends? "{" (car ls)))
+                      (do (print "  " (car ls)) (go (cdr ls) #t)))
+                     (on (do (print "  " (car ls)) (if (equal? (car ls) "}") nil (go (cdr ls) #t))))
+                     (else (go (cdr ls) #f))))
+    (go (lines-of text 0 0) #f)))
+(show-function "g_evaluate" c-text)
+
+;; ---------------------------------------- 2. it agrees
+(print "")
+(print "=== 2. run and the hosted C agree")
+(def in-c (hosted-load program))
+(def at-0 (run program))
+(def (both d s)
+  (let* ((a (at-0 d s)) (b (in-c d s)))
+    (print "  depth" d "seed" s "-> (size value)" b (if (equal? a b) "" (list "DIFFERS: run says" a)))))
+(both 4 1)
+(both 10 2)
+(both 14 3)
+(print "  records cross both ways:" ((hosted-load `(fn (e) (list (evaluate e '((x . 3))) e)))
+                                   (make-add (make-ref 'x) (make-lit 4))))
+(report "  an unbound ref, in C:  " (fn () ((hosted-load `(fn (e) (evaluate e nil))) (make-ref 'z))))
+(report "  and at stage 0:        " (fn () (evaluate (make-ref 'z) nil)))
+(print "  heap, depth 14:" (do (hosted-heap in-c) (in-c 14 3) (hosted-heap in-c)))
+
+;; ---------------------------------------- 3. loops
+(print "")
+(print "=== 3. a loop that allocates: collected at each tail call")
+(def (churn n acc)                 ; a million iterations, three pairs each
+  (if (= n 0) acc (churn (- n 1) (+ acc (length (list n (+ n 1) (+ n 2)))))))
+(def (churn-keep n acc)            ; the same, but it keeps every list
+  (if (= n 0) (length acc) (churn-keep (- n 1) (cons (list n n n) acc))))
+(def loops (hosted-load `(list (fn (n) (churn n 0)) (fn (n) (churn-keep n nil)))))
+(hosted-heap (car loops))
+(print "  churn 1000000:     " ((car loops) 1000000) (hosted-heap (car loops)))
+(print "  churn-keep 100000: " ((cadr loops) 100000) (hosted-heap (cadr loops)))
+(show-function "g_churn" (hosted-c `(fn (n) (churn n 0))))
+;; churn allocates 9 million words and the arena peaks at about 4000: each
+;; iteration's list is garbage by the next tail call, and a collection copies
+;; nothing (the new arguments are integers). churn-keep keeps everything, so
+;; its peak is everything; since a collection runs only once the region is
+;; twice what the last one kept, it collects 9 times, not 100000, and copies
+;; under twice what it keeps in all.
+
+;; ---------------------------------------- 4. a program that is only C
+(print "")
+(print "=== 4. hosted-exe: a native program, no Python")
+(def exe (hosted-exe `(do (print "tree, depth 14:" (run-tree 14 3))
+                          (print "churn:" (churn 1000000 0))
+                          (print "a record:" (make-bind 'y (make-lit 2) (make-mul (make-ref 'y) (make-ref 'y))))
+                          (print "its value:" (evaluate (make-bind 'y (make-lit 2) (make-mul (make-ref 'y) (make-ref 'y))) nil)))))
+(print (c-exec exe))
+(print "stage 0 says:")
+(print "tree, depth 14:" (run-tree 14 3))
+;; Stage 0 can't run churn a million deep: its evaluator recurses in Python
+;; for each call, tail or not. 1000 iterations stand in for it.
+(print "churn:" (* 1000 (churn 1000 0)))
+(print "a record:" (make-bind 'y (make-lit 2) (make-mul (make-ref 'y) (make-ref 'y))))
+(print "its value:" (evaluate (make-bind 'y (make-lit 2) (make-mul (make-ref 'y) (make-ref 'y))) nil))

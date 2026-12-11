@@ -906,10 +906,11 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 48  | sized integers in kernels (done)              | `i8`–`u64` as storage: a `(slice u8)` is C's `uint8_t`, a record of four `u8` a 4-byte struct; arithmetic widens, a sized place takes `as-u8` (checked) or `wrap-u8`, the same at stage 0, so `run` and C agree and trap alike; c-import reads `short`, `unsigned char`, `size_t` at their sizes |
 | 49  | transients (done)                             | `transient`, `push!`, `map-set!`, `freeze!`: a vector of 1,000 in 1,000 words where `vector-set` takes 1,001,000, a map of 1,000 in 1,919 words where `map-set` takes 47,240; a builder written only in its own arena (each top-level form, `with-arena`); a kernel writes into one; `lib/build.eb` |
 | 50  | the hosted tier (Plan 5, S1) (done)          | 19's compiled program as native C over `runtime/eb.c`: all its tests agree with `run`, 5–50× faster than `--compile`; regions collected at returns (sort 2000: arena peak 37% of what it allocates); closures, symbols, i64 past 63 bits and traps as at stage 0; the emitter is eb (`lib/hosted.eb`) |
+| 51  | whole programs in the hosted tier (done)     | module-level functions (the prelude's too) and records in C: an evaluator over a variant, its trees built at run time, agrees with `run`; a self tail call is a loop collected at each iteration (a million iterations allocating 9M words peak at about 4,000); `hosted-exe` writes a standalone program that prints what stage 0 prints |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–29 and 31–50 are done too. What they left for later:
+(§8). Steps 22–29 and 31–51 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an integer,
@@ -986,17 +987,22 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   `par-map` took, its index), so the join renumbers nothing; a genlet whose
   content names a binder an item made is that item's own, as it should be. Each
   number carries a 48-bit namespace, so a join copies about 14% more.
-- **The hosted tier, as 50 left it.** `runtime/eb.c` has pairs, closures,
-  symbols, strings, vectors and boxed i64s, but no records or maps; Core with
-  a module-level function, `set!`/`while`, `run`/`code`, a `letrec` binding
-  anything but functions, or an unknown call of more than 4 arguments is
-  refused. A tail call is a C call: a loop recurses on the C stack and its
-  region is collected only when it returns (21c's collection at tail calls
-  isn't in C yet). Units are loaded with `hosted-load` (a shared library per
-  unit, each with its own arena); there is no standalone program or
-  `c-emit` for them yet. Symbols are interned by a linear search, at load.
-  Compiled Python doesn't trap on i64 overflow, so `run` and C differ there
-  under `--compile`.
+- **The hosted tier, as 51 left it.** `runtime/eb.c` has pairs, closures,
+  symbols, strings, vectors, records and boxed i64s, but no maps. A unit
+  compiles the module-level functions its code reaches, the prelude's
+  included; a module-level name bound to data is a constant, copied at load.
+  Core with `set!`/`while`, `run`/`code`, a `letrec` binding anything but
+  functions, or an unknown call of more than 4 arguments is refused. A call a
+  function makes to itself in tail position is a loop, collected at each
+  iteration (21c's policy); any other tail call, mutual recursion included,
+  is a C call and grows the C stack. Units are loaded with `hosted-load` (a
+  shared library per unit, each with its own arena) or built as a program
+  with `hosted-exe`, which prints its value; that program has no I/O but
+  `print`. Symbols are interned by a linear search, so `string->symbol` at
+  run time is slow. Compiled Python doesn't trap on i64 overflow, so `run`
+  and C differ there under `--compile`. Stage 0 recurses in Python for every
+  call, tail or not, so a loop the hosted tier runs a million times deep
+  overflows it.
 - **Long-running programs, as 34 left them.** Tenuring is simulated by replaying
   traces, like 21c's policy; 21d's C runtime doesn't do it yet. The memory tools
   count a code value as one object and its syntax not at all, and records and
