@@ -1,0 +1,5 @@
+;; A library for experiment 42 that tries to make a proof on its own trust.
+;; Importing it is an error: trust-index is an effect, which only the
+;; program has. A library that needs it takes it as an argument.
+(export forge)
+(def (forge i v) (trust-index i v))

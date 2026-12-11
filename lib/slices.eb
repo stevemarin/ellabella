@@ -11,19 +11,44 @@
 ;;                          vector: checked.
 ;;   (at+ a i k)            element i + k, k a number: unchecked when i is a
 ;;                          proof for a that covers i + k (40)
+;;   (set-at! a i x)        (vector-set! a i x), unchecked as at is (42)
+;;   (set-at+! a i k x)     the same for element i + k (42)
 ;;   (with-length a n f)    code that checks once that a has at least n
 ;;                          elements, then runs (f p): p is a proof for the
 ;;                          constant index 0 that covers 0 .. n-1, so
 ;;                          (at+ a p k) is a[k] unchecked (40)
 ;;
-;; streams.eb's s-indices and s-windows make proofs too (40).
+;; Proofs users make (42). A proof covers offsets lo .. hi-1: i + k is in
+;; bounds for each of its vectors.
+;;
+;;   (guard-range i vs lo hi f)  code that tests once that i + k is in
+;;                          bounds of every vector in vs (code, or a list
+;;                          of it) for lo <= k < hi, and errors if not; f
+;;                          gets the proof. Where the test goes is the
+;;                          user's choice: out of a loop, or one test for
+;;                          many reads.
+;;   (guard-index i vs f)   the same for i alone: lo 0, hi 1
+;;   (guard-longer b a f)   code that tests once that b is at least as long
+;;                          as a; f gets a lemma, a function from a proof
+;;                          for a to the same proof for b
+;;   (proof-join p q)       proofs about the same index -> one about all
+;;                          their vectors, for the offsets both cover
+;;   (proof-shift p k f)    code binding j = i + k; f gets j's proof, the
+;;                          same facts with offsets moved by -k
+;;
+;; streams.eb's s-indices, s-windows and s-guarded make proofs too (40, 42).
 ;;
 ;; A proof is a stage-0 value. Only this library can make one (index-proof
-;; is privileged), and only where its own loop guarantees the bound, so user
-;; code can pass proofs around but can't forge them. The C back end also
-;; refuses an unchecked access through a variable that set! assigns.
+;; is privileged), where its own loop or test guarantees the bound, and the
+;; lemmas only from proofs, so user code can pass proofs around and combine
+;; them but can't forge them. The program can: main holds trust-index, an
+;; effect, and may pass it on; such proofs are trusted, and a debug build
+;; (c-load 'check-proofs, --check-proofs) checks every proved index (42).
+;; The C back end also refuses an unchecked access through a variable that
+;; set! assigns.
 
-(export fold-index at at+ with-length)
+(export fold-index at at+ set-at! set-at+! with-length
+        guard-range guard-index guard-longer proof-join proof-shift)
 
 (def (fold-index a z f)
   `(letrec loop
@@ -39,15 +64,66 @@
         (unchecked `(unchecked-add ~i ~(lift k)))   ; the proof says it fits
         (else `(+ ~i ~(lift k)))))
 
+(def (covers? p a k)            ; is proof p about a, for offset k?
+  (and (proof-for? p a) (<= (proof-lo p) k) (< k (proof-hi p))))
+
 (def (at+ a i k)                ; element i + k of a, k a number (40)
-  (cond ((and (proof-for? i a) (>= k 0) (< k (proof-width i)))
+  (cond ((and (proof? i) (covers? i a k))
          `(unchecked-ref ~a ~(plus (proof-index i) k #t)))
         ((proof? i) `(vector-ref ~a ~(plus (proof-index i) k #f)))   ; not covered
         (else `(vector-ref ~a ~(plus i k #f)))))
 
 (def (at a i) (at+ a i 0))
 
+(def (set-at+! a i k x)         ; a[i + k] = x (42)
+  (cond ((and (proof? i) (covers? i a k))
+         `(unchecked-set! ~a ~(plus (proof-index i) k #t) ~x))
+        ((proof? i) `(vector-set! ~a ~(plus (proof-index i) k #f) ~x))
+        (else `(vector-set! ~a ~(plus i k #f) ~x))))
+
+(def (set-at! a i x) (set-at+! a i 0 x))
+
 (def (with-length a n f)        ; one check that a has n elements (40)
   `(if (< (vector-length ~a) ~(lift n))
        (error "vector shorter than" ~(lift n))
        ~(f (index-proof `0 a n))))
+
+;; ---------------------------------------- proofs users make (42)
+(def (vector-list vs) (if (pair? vs) vs (list vs)))
+
+(def (all-of tests)             ; code for (and t ...), built inside brackets
+  (if (null? (cdr tests)) (car tests) `(and ~(car tests) ~(all-of (cdr tests)))))
+
+(def (guard-range i vs lo hi f)
+  (let vs (vector-list vs)
+    `(let j ~i
+       (if ~(all-of (cons `(<= 0 ~(plus `j lo #f))
+                          (map (fn (v) `(<= ~(plus `j hi #f) (vector-length ~v))) vs)))
+           ~(f (index-proof `j vs lo hi))
+           (error "index out of range" j)))))
+
+(def (guard-index i vs f) (guard-range i vs 0 1 f))
+
+(def (guard-longer b a f)
+  `(if (< (vector-length ~b) (vector-length ~a))
+       (error "vector shorter than another")
+       ~(f (fn (p)                 ; the lemma: in bounds of a, so of b
+             (if (proof-for? p a)
+                 (index-proof (proof-index p) b (proof-lo p) (proof-hi p) (list p))
+                 (error "guard-longer: not a proof for" a))))))
+
+(def (proof-join p q)
+  (if (same-code? (proof-index p) (proof-index q))
+      (let lo (if (> (proof-lo p) (proof-lo q)) (proof-lo p) (proof-lo q))
+        (let hi (if (< (proof-hi p) (proof-hi q)) (proof-hi p) (proof-hi q))
+          (if (< lo hi)
+              (index-proof (proof-index p) (append (proof-vectors p) (proof-vectors q))
+                           lo hi (list p q))
+              (error "proof-join: the proofs share no offsets"))))
+      (error "proof-join: proofs about different indexes")))
+
+(def (proof-shift p k f)
+  (let lo (proof-lo p)
+    (let hi (proof-hi p)
+      `(let j ~(plus (proof-index p) k (and (<= lo k) (< k hi)))   ; in bounds: fits
+         ~(f (index-proof `j (proof-vectors p) (- lo k) (- hi k) (list p)))))))

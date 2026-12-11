@@ -56,8 +56,9 @@ def show(v: Value) -> str:
         return "#{" + ", ".join(f"{show(k)} {show(x)}" for k, x in map_items(v)) + "}"
     if isinstance(v, Proof):
         vs = " ".join(flat(closed_ast(a)) for a in v.vectors())
-        at = "" if v.n == 1 else f" +0..{v.n - 1}"
-        return f"#<proof {flat(closed_ast(v.i))}{at} in {vs}>"
+        at = "" if (v.lo, v.hi) == (0, 1) else f" {v.lo:+}..{v.hi - 1:+}"
+        how = "trusted proof" if v.trusted else "proof"
+        return f"#<{how} {flat(closed_ast(v.i))}{at} in {vs}>"
     if isinstance(v, Closure):
         return f"#<fn {v.name}>" if v.name else "#<fn>"
     if hasattr(v, "msp_name"):  # compiled with --compile

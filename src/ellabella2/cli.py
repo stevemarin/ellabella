@@ -56,6 +56,7 @@ def main(argv: list[str]) -> None:
                 },
             }
             atexit.register(report_cache, I.cache["stats"])
+    I.check_proofs = "--check-proofs" in argv  # C built with proved indexes checked (42)
     if "--erase-check" in argv:  # every run is compared with its erasure (31)
         I.erase_check = {
             "runs": 0,

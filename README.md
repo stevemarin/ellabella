@@ -138,6 +138,7 @@ uv run ellabella2 --unchecked some-file.msp     # skip the level checker
 uv run ellabella2 --compile some-file.msp       # compile to Python; benchmarks report time
 uv run ellabella2 --cache=/tmp/eb some-file.msp # take defs from the generation cache
 uv run ellabella2 build experiments/41-plan2.msp # run it, then write its kernels as build/41-plan2.{h,c}
+uv run ellabella2 --check-proofs some-file.msp  # C built with proved indexes checked: a false proof traps
 python3 tests/golden.py                         # every experiment, both modes, vs tests/golden/
 python3 tests/erasure.py                        # every experiment's staged code vs its erasure
 python3 tests/cache.py                          # every experiment twice with --cache: all hits, same output
@@ -312,25 +313,45 @@ goes from 10 checks per window to 0 inside the loop and 1 before it, and beats
 the hand-written loop, since the generator unrolled the taps (888 ns against
 1.34 µs). A read a proof doesn't cover is checked as before.
 
-**`eb build`** (41). Plan 2's example runs end to end. `ellabella2 build
-file` runs a program, then writes the kernels its own definitions hold (the
-exported ones, if it exports) as one C unit, `build/file.h` and `.c`;
-`(eb-build "dir/name")` does the same from inside it. Three libraries,
-written in eb, run at generation time: `lib/regex.eb` compiles a pattern
-(classes, `* + ?`, anchors) to code with no pattern left in it,
-`lib/format.eb` compiles a format string to one `putc` per literal byte and
-a shared digit loop, and derives a printer kernel from a struct descriptor
-(replacing 29's `c-printer` text), and `lib/strings.eb` has `str=?`,
-`str-prefix?` (unrolled against a literal) and `str-index`. The program
-imports `struct pkt` from a header, hands `putchar` to the printer as a
-capability, and exports a printer, an HTTP-request regex, a prefix test and a
-fused sum of squares; its kernels agree with `run`, and a C program built
-from `41-main.c` and the emitted `.c`, with no library but C's, prints what
-they returned. C's `string-ref` now checks its index, as `vector-ref` does:
-before 41 a kernel could read past a string's end (the check costs nothing
-measurable on 20's regex, whose loop tests the length first). Erasure caught a
-library bug on the way: `str-prefix?` joined a list of tests with `gen-and`,
-so the erased program ran them all.
+**`eb build`** (41). Plan 2's example runs end to end. `ellabella2 build file`
+runs a program, then writes the kernels its own definitions hold (the exported
+ones, if it exports) as one C unit, `build/file.h` and `.c`;
+`(eb-build "dir/name")` does the same from inside it. Three libraries, written
+in eb, run at generation time: `lib/regex.eb` compiles a pattern (classes,
+`* + ?`, anchors) to code with no pattern left in it, `lib/format.eb` compiles a
+format string to one `putc` per literal byte and a shared digit loop, and
+derives a printer kernel from a struct descriptor (replacing 29's `c-printer`
+text), and `lib/strings.eb` has `str=?`, `str-prefix?` (unrolled against a
+literal) and `str-index`. The program imports `struct pkt` from a header, hands
+`putchar` to the printer as a capability, and exports a printer, an HTTP-request
+regex, a prefix test and a fused sum of squares; its kernels agree with `run`,
+and a C program built from `41-main.c` and the emitted `.c`, with no library but
+C's, prints what they returned. C's `string-ref` now checks its index, as
+`vector-ref` does: before 41 a kernel could read past a string's end (the check
+costs nothing measurable on 20's regex, whose loop tests the length first).
+Erasure caught a library bug on the way: `str-prefix?` joined a list of tests
+with `gen-and`, so the erased program ran them all.
+
+**Proofs users make** (42). A proof now covers a range of offsets, `i + k` for
+`lo <= k < hi`, and users can make one three ways, by what must be trusted.
+_Checked construction:_ `(guard-range i vs lo hi f)` emits one test where the
+user puts it and hands `f` the proof; `(s-guarded lo hi vs klo khi f)` tests a
+user's range once before its loop. _Lemmas_, eb functions from proofs to proofs:
+`guard-longer` tests once that `b` is as long as `a` and carries proofs for `a`
+over to `b`, `proof-join` merges proofs about one index, and `proof-shift` moves
+one to `j = i + k`. _Trust:_ `trust-index` is an effect, so only the program has
+it and a library must be handed it (importing one that names it is an error);
+its proofs are marked trusted. A debug build, `(c-load k 'check-proofs)` or
+`--check-proofs` (C compiled with `-DMSP_CHECK_PROOFS`), checks every proved
+index, so a false proof traps instead of reading out of bounds. `set-at!` writes
+through a proof too (`unchecked-set!`). A lookup reading `t[i]` and `t[i+1]`
+goes from 3 checks to 1 test; a second-difference stencil over `1 .. n-2`
+written by the user, from 4 checks per element to 0 and one test before the
+loop, running 1.8 times as fast (386 against 678 ns), and with wrapping
+arithmetic within a few percent of hand-written C (256 against 240 ns); a sum
+into a third vector and a gather through a trusted permutation have no checks.
+All agree with `run` or a stage-0 reference; a bad permutation traps in the
+debug build.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
@@ -411,7 +432,8 @@ integer overflow (24).
 | 38  | one C unit                                 | yes            | `c-emit` infers its kernels together: each module function once per set of types (17 → 11 functions for four kernels); a C program built from it agrees with `c-load`                                 |
 | 39  | C in: enums, prototypes, capabilities      | yes            | C functions are values a generator is handed; `<ctype.h>` kernels agree with `run`; an enum from a header drives a kernel over its structs                                                            |
 | 40  | proofs from ranges and constants           | yes            | `s-indices`, `s-windows`, `with-length`: a dot product over two vectors and a 5-tap convolution compile with no checks in their loops, as fast as hand C                                              |
-| 41  | `eb build`: Plan 2 end to end              | yes            | a header's struct, a derived printer, a regex and a fused sum, built to `.c`/`.h`; a C program linked with them prints what `run` gave; regex, format, strings in eb |
+| 41  | `eb build`: Plan 2 end to end              | yes            | a header's struct, a derived printer, a regex and a fused sum, built to `.c`/`.h`; a C program linked with them prints what `run` gave; regex, format, strings in eb                                  |
+| 42  | proofs users make                          | yes            | `guard-range`, `s-guarded`, lemmas, `trust-index`: a user's stencil over `1 .. n-2` with 0 checks in its loop (1.8× faster); a false trusted proof traps in a debug build                             |
 
 ### What plain MSP can do
 

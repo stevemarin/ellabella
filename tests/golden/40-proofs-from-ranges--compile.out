@@ -37,24 +37,24 @@ typedef struct { const long *p; long n; } msp_slice_long;
 #endif
 
 long conv5_proved(msp_slice_long w_1, msp_slice_long x_2) {
-  #line 51 "../lib/slices.eb"
+  #line 87 "../lib/slices.eb"
   if ((w_1.n < 5)) {
-    #line 52 "../lib/slices.eb"
+    #line 88 "../lib/slices.eb"
     return (MSP_TRAP("vector shorter than"), (long){0});
   } else {
-    #line 53 "../lib/slices.eb"
+    #line 89 "../lib/slices.eb"
     {
-      #line 53 "../lib/slices.eb"
+      #line 89 "../lib/slices.eb"
       long x_4;
-      #line 53 "../lib/slices.eb"
+      #line 89 "../lib/slices.eb"
       long x_5;
-      #line 53 "../lib/slices.eb"
+      #line 89 "../lib/slices.eb"
       x_4 = 0;
-      #line 53 "../lib/slices.eb"
+      #line 89 "../lib/slices.eb"
       x_5 = 0;
-      #line 53 "../lib/slices.eb"
+      #line 89 "../lib/slices.eb"
       goto f_3;
-      #line 53 "../lib/slices.eb"
+      #line 89 "../lib/slices.eb"
       f_3: {
         #line 47 "../lib/streams.eb"
         if ((x_5 >= msp_sub(x_2.n, 4))) {
@@ -62,7 +62,7 @@ long conv5_proved(msp_slice_long w_1, msp_slice_long x_2) {
           return x_4;
         } else {
           #line 47 "../lib/streams.eb"
-          long t_6 = msp_add(msp_mul(w_1.p[4], x_2.p[(x_5 + 4)]), msp_add(msp_mul(w_1.p[3], x_2.p[(x_5 + 3)]), msp_add(msp_mul(w_1.p[2], x_2.p[(x_5 + 2)]), msp_add(msp_mul(w_1.p[1], x_2.p[(x_5 + 1)]), msp_add(msp_mul(w_1.p[0], x_2.p[x_5]), 0)))));
+          long t_6 = msp_add(msp_mul(w_1.p[msp_proof(4, w_1.n)], x_2.p[msp_proof((x_5 + 4), x_2.n)]), msp_add(msp_mul(w_1.p[msp_proof(3, w_1.n)], x_2.p[msp_proof((x_5 + 3), x_2.n)]), msp_add(msp_mul(w_1.p[msp_proof(2, w_1.n)], x_2.p[msp_proof((x_5 + 2), x_2.n)]), msp_add(msp_mul(w_1.p[msp_proof(1, w_1.n)], x_2.p[msp_proof((x_5 + 1), x_2.n)]), msp_add(msp_mul(w_1.p[msp_proof(0, w_1.n)], x_2.p[msp_proof(x_5, x_2.n)]), 0)))));
           #line 47 "../lib/streams.eb"
           x_4 = msp_add(x_4, t_6);
           #line 47 "../lib/streams.eb"

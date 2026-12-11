@@ -45,7 +45,7 @@ long last_gap(msp_slice_long xs_1, msp_slice_point ps_2) {
 }
 
 
-=== separately: 17 functions, 6451 bytes of C
+=== separately: 17 functions, 6470 bytes of C
    static long path_length2__dist2(struct point p_1, struct point q_2) {
    static long path_length2__point_x(struct point r_1) {
    static long path_length2__sq(long x_1) {
@@ -64,7 +64,7 @@ long last_gap(msp_slice_long xs_1, msp_slice_point ps_2) {
    static long nearest__point_y(struct point r_1) {
    long nearest(msp_slice_point ps_1, struct point q_2) {
 
-=== one unit: ('geometry.h' 'geometry.c') 11 functions, 4843 bytes of C
+=== one unit: ('geometry.h' 'geometry.c') 11 functions, 4862 bytes of C
    static long geometry__dist2(struct point p_1, struct point q_2) {
    static long geometry__point_x(struct point r_1) {
    static long geometry__sq(long x_1) {

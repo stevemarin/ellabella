@@ -184,6 +184,7 @@ _C_PRIMS: dict[
     "vector-length": ("slice", "long"),
     "vector-set!": ("slice", "set"),  # 36: only on an (inout (slice t))
     "unchecked-ref": ("slice", None),  # 28: only the standard library emits it
+    "unchecked-set!": ("slice", "set"),  # 42: the same
     "unchecked-add": (("long", "long"), "long"),  # 36: the same
 }
 _C_CHECKED = {"+": "msp_add", "-": "msp_sub", "*": "msp_mul"}
@@ -290,6 +291,15 @@ static inline long msp_idx(long i, long n) {
   if ((unsigned long)i >= (unsigned long)n) MSP_TRAP("index out of range");
   return i;
 }
+/* a proved index: checked only in a debug build, where a false proof traps (42) */
+#ifdef MSP_CHECK_PROOFS
+static inline long msp_proof(long i, long n) {
+  if ((unsigned long)i >= (unsigned long)n) MSP_TRAP("false proof: index out of range");
+  return i;
+}
+#else
+#define msp_proof(i, n) (i)
+#endif
 /* an i64 passed to a C int parameter (39) */
 static inline int msp_i32(long x) {
   if (x < INT_MIN || x > INT_MAX) MSP_TRAP("argument out of int range");
@@ -838,7 +848,7 @@ class CGen:
         if self.is_prim(h, env):
             args, res = _C_PRIMS[h.name]
             ts = [self.infer(a, env) for a in e[1:]]
-            if args == "slice":  # vector-ref, vector-length, vector-set!
+            if args == "slice":  # vector-ref, vector-length, vector-set!, unchecked-
                 arity = {None: 2, "set": 3}.get(res, 1)
                 if len(ts) != arity:
                     raise OffshoreError(f"{h.name}: wrong number of arguments")
@@ -847,12 +857,12 @@ class CGen:
                 if res == "set":
                     if not (isinstance(s, tuple) and s[0] == "mslice"):
                         raise OffshoreError(
-                            "vector-set! writes only a slice the kernel was given as "
+                            f"{h.name} writes only a slice the kernel was given as "
                             "(inout (slice t))"
                         )
-                    tunify(s, ("mslice", elt), "the vector of vector-set!")
+                    tunify(s, ("mslice", elt), f"the vector of {h.name}")
                     tunify(ts[1], "long", "an index")
-                    tunify(ts[2], elt, "the value vector-set! writes")
+                    tunify(ts[2], elt, f"the value {h.name} writes")
                     return elt
                 kind = s[0] if isinstance(s, tuple) and s[0] == "mslice" else "slice"
                 tunify(ts[0], (kind, elt), f"the vector of {h.name}")
@@ -1198,10 +1208,11 @@ class CGen:
             return stmts, f"((unsigned char){args[0]}.p[msp_idx({args[1]}, {args[0]}.n)])"
         if name == "string-length":
             return stmts, f"{args[0]}.n"
-        if name == "unchecked-ref":
+        if name in ("unchecked-ref", "unchecked-set!"):
             # The proof was about these variables: they must keep their
             # values. The index may also be a constant, or a variable plus
-            # one: a proof covers i + k (40).
+            # a constant: a proof covers i + k (40). A debug build checks
+            # it anyway (msp_proof, 42).
             ix = e[2]
             if (
                 isinstance(ix, list)
@@ -1216,11 +1227,12 @@ class CGen:
                     continue
                 if not isinstance(x, Sym) or x in self.assigned:
                     raise OffshoreError(
-                        f"unchecked-ref through {clip(flat(x), 30)}, which isn't a variable "
+                        f"{name} through {clip(flat(x), 30)}, which isn't a variable "
                         "or is assigned: its proof may no longer hold"
                     )
             self.rep["unchecked"] += 1
-            return stmts, f"{args[0]}.p[{args[1]}]"
+            at = f"{args[0]}.p[msp_proof({args[1]}, {args[0]}.n)]"
+            return stmts, at if name == "unchecked-ref" else f"({at} = {args[2]})"
         if name == "vector-ref":
             self.rep["bounds checks"] += 1
             return stmts, f"{args[0]}.p[msp_idx({args[1]}, {args[0]}.n)]"

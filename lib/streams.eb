@@ -10,7 +10,7 @@
 ;; program runs, or with (import~ ...) to build them while the file loads.
 
 (export stream s-init s-step s-range s-of-list s-of-vector s-map s-filter s-take s-take-while
-        s-flat-map s-zip-with s-fold s-sum s-count s-from s-indices s-windows)
+        s-flat-map s-zip-with s-fold s-sum s-count s-from s-indices s-windows s-guarded)
 
 ;; ---- states: static data with code at the leaves
 (def (shape st)
@@ -46,6 +46,23 @@
     (stream `0 (fn (i skip yield done)
       `(if (>= ~i ~bound) ~(done) ~(yield (index-proof i vs n) `(unchecked-add ~i 1)))))))
 (def (s-indices vs) (s-windows 1 vs))   ; every index of all of vs
+;; A user's range as proofs (42): (s-guarded lo hi vs klo khi f) is code
+;; that tests once, before the loop, that i + k is in bounds of each of vs
+;; for every i from lo below hi and k from klo below khi, and errors if
+;; not; f gets the stream of those i as proofs covering klo .. khi-1, and
+;; returns the code that consumes it. An empty range passes the test.
+(def (all-of tests)             ; (and t ...), built inside brackets
+  (if (null? (cdr tests)) (car tests) `(and ~(car tests) ~(all-of (cdr tests)))))
+(def (s-guarded lo hi vs klo khi f)
+  `(let start ~lo
+     (let end ~hi
+       (if (or (>= start end)
+               ~(all-of (cons `(<= 0 (+ start ~(lift klo)))
+                              (map (fn (v) `(<= (+ end ~(lift (- khi 1))) (vector-length ~v))) vs))))
+           ~(f (stream `start (fn (i skip yield done)
+                 `(if (>= ~i end) ~(done)
+                      ~(yield (index-proof i vs klo khi) `(unchecked-add ~i 1))))))
+           (error "range out of bounds" start end)))))
 (def (s-of-list l)
   (stream l (fn (l skip yield done) `(if (null? ~l) ~(done) ~(yield (genlet `(car ~l)) `(cdr ~l))))))
 (def (s-of-vector v)            ; v: code for a vector, which is a slice in C (27)

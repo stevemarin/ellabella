@@ -1,4 +1,4 @@
-<!-- markdownlint-disable-file MD013 MD033 -->
+<!-- markdownlint-disable-file MD013 MD033 MD038-->
 
 # ellabella2: the shortest road to a usable language
 
@@ -85,11 +85,11 @@ them with an error naming the bracket, in the place the scope check already
 reports from. A code value never records which tier it is for.
 
 **Surface syntax.** S-expressions stay for now. Rhombus needed a different
-intermediate form, "shrubbery" notation, to get infix syntax [FAA+23], so a later
-indentation reader would keep splices that use `syntax-parts` and break those
-that pattern-match on `syntax->datum`. Libraries should prefer `syntax-parts`.
-[surface-syntax.md](surface-syntax.md) sketches a Python-shaped reader that
-avoids most of Rhombus's machinery: statements have one shape,
+intermediate form, "shrubbery" notation, to get infix syntax [FAA+23], so a
+later indentation reader would keep splices that use `syntax-parts` and break
+those that pattern-match on `syntax->datum`. Libraries should prefer
+`syntax-parts`. [surface-syntax.md](surface-syntax.md) sketches a Python-shaped
+reader that avoids most of Rhombus's machinery: statements have one shape,
 `name args: block`, every statement form is a splice, expressions have a fixed
 grammar, and the reader knows only `elif` and `else`. It would come after idea
 I, which removes most brackets from staged code and doesn't need a new reader.
@@ -391,9 +391,9 @@ the target subset. Experiment 40 adds proofs from ranges over several vectors
 (`s-indices`), from sliding windows (`s-windows`) and from one up-front length
 check for constant indexes (`with-length`).
 
-**Proofs users make (proposed, step 42).** So far only the standard library
-makes proofs; user code can hold and pass them on. Four ways to let users
-provide their own, by what they must be trusted for:
+**Proofs users make (step 42, done but for 3).** Before 42 only the standard
+library makes proofs; user code can hold and pass them on. Four ways to let
+users provide their own, by what they must be trusted for:
 
 1. **Checked construction.** `(guard-index `i `a (fn (p) ...))` emits one test,
    `(if (< i (vector-length a)) body (error ...))`, and hands the body a proof:
@@ -405,25 +405,44 @@ provide their own, by what they must be trusted for:
    starting at i+k), a proof for `a` as one for `b` given a proof that
    `len b ≥ len a`, a proof for a user loop shaped like a range. Users compose
    them, and the library vouches for each step, so only the lemmas are trusted.
-   This needs `Proof` to carry a general fact, `lo ≤ i + k < min(len a, …)` for k
-   in a range, not today's fixed (index, vectors, width).
-3. **A checker at generation time.** The user states a claim,
-   `(claim `(< (* 2 j) (vector-length a)))`, and a small decision procedure at
-   stage 0 checks it against the facts the proofs in scope carry (linear
-   arithmetic over index variables): DML-style reasoning [XP98], but over the
-   generator's facts, not program text. The most expressive and the most work;
-   it pulls toward the solver this design has avoided.
+   This needs `Proof` to carry a general fact, `lo ≤ i + k < min(len a, …)` for
+   k in a range, not today's fixed (index, vectors, width).
+3. **A checker at generation time.** The user states a claim, `(claim `(< (\* 2
+   j) (vector-length a)))`, and a small decision procedure at stage 0 checks it
+   against the facts the proofs in scope carry (linear arithmetic over index
+   variables): DML-style reasoning [XP98], but over the generator's facts, not
+   program text. The most expressive and the most work; it pulls toward the
+   solver this design has avoided.
 4. **Trust as a capability.** `main` hands out a `trust` capability whose holder
    may call `index-proof` directly. Forging becomes visible authority that
-   `code-authority` reports (§D), like Rust's `unsafe` but granted, not
-   ambient. A debug mode (`--check-proofs`, or under `--erase-check`) compiles
-   unchecked reads with their checks anyway, so a false proof fails in tests,
-   as a `debug_assert` would.
+   `code-authority` reports (§D), like Rust's `unsafe` but granted, not ambient.
+   A debug mode (`--check-proofs`, or under `--erase-check`) compiles unchecked
+   reads with their checks anyway, so a false proof fails in tests, as a
+   `debug_assert` would.
 
 All four keep one rule: a proof is about variables, and the C back end refuses
 an unchecked read through an assigned one. Recommended: 1 and 2 first (no new
 trust), then 4 as the escape hatch with its debug-mode check; 3 only when real
 kernels show claims the lemmas can't express.
+
+**Experiment 42 builds 1, 2 and 4.** A proof carries `lo ≤ k < hi` (offsets may
+be negative) besides its index and vectors, and a flag for trust.
+`guard-range`/`guard-index` are 1; `s-guarded` is 1 for a user's range, one test
+before the loop that every `i + k` is in bounds, passing an empty range. The
+lemmas are eb in `lib/slices.eb`: `guard-longer` (one length test, then a
+function carrying proofs for `a` to `b`), `proof-join` (same index, by
+`same-code?`) and `proof-shift` (2's `proof-narrow`, as a new variable bound to
+`i + k`). `trust-index` is an effect (§D) rather than a capability value, so the
+existing rule gives the "granted, not ambient" part: a library that names it
+fails to import. The debug mode is a C flag, `MSP_CHECK_PROOFS`: every proved
+index goes through `msp_proof`, the identity unless the flag is set, so release
+code is unchanged and a C program built from `eb build` can turn it on too.
+`unchecked-set!` lets `set-at!` write through a proof. Left: proofs made by a
+guard are sound only in the code the guard's test dominates; `guard-range`'s
+proof names the variable it binds, so using it outside is a scope error, but
+`guard-longer`'s lemma could in principle be kept at stage 0 and applied to code
+outside its test. A proof's facts are still per index, not relations between
+indexes (`j < i`), which is what 3 would add.
 
 ### H. Generated code carries its memory facts
 
@@ -511,9 +530,9 @@ rules:
 2. `if`, `and`, `or` and `match` on code generate every branch.
 3. A name bound to code is a `genlet`.
 4. A call with a code argument uses the generated function for
-   `(f, [] arguments)`, made the first time that key is met (`mkgenlet`).
-   Inside it, `[]` parameters are values and `()` parameters are code. A
-   function used in one place is inlined.
+   `(f, [] arguments)`, made the first time that key is met (`mkgenlet`). Inside
+   it, `[]` parameters are values and `()` parameters are code. A function used
+   in one place is inlined.
 5. Values become code element by element; a function becomes its generated
    function.
 6. While generating, a capability call is generated, not performed.
@@ -530,11 +549,11 @@ stages, and code built from values without computing them.
 
 Two choices to make first:
 
-- **The rules apply everywhere, or only in staged functions.** Everywhere
-  avoids two kinds of function (a plain `square` passed to a generator just
-  works), but it changes generators that test "code or nil" with a generic
-  predicate, such as `prelude.eb`'s `case-test`: their output stays correct
-  but gets worse, and the test becomes `code?`.
+- **The rules apply everywhere, or only in staged functions.** Everywhere avoids
+  two kinds of function (a plain `square` passed to a generator just works), but
+  it changes generators that test "code or nil" with a generic predicate, such
+  as `prelude.eb`'s `case-test`: their output stays correct but gets worse, and
+  the test becomes `code?`.
 - **`--compile`.** Rule 2 needs a compiled `if` to check for code, which the
   frozen Python back end doesn't do. Either PyGen gets that one check, or the
   experiment runs interpreted only.
@@ -824,40 +843,40 @@ adoption than the reader, and can be tried first, in S-expressions (43).
 
 Each step has one measurable acceptance test, in the style of 01–20.
 
-| exp | step                                          | acceptance test                                                                                                                                                                                       |
-| --- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 21  | run-time memory, seen from staging (done)     | staged code allocates only what the program needs; `code-report` reads the rest off the generated code (§8)                                                                                           |
-| 21b | collecting at returns, simulated (done)       | peaks 7–12× lower for 0–4% copying with the doubling rule; no escapes (see [arenas-and-immutability.md](arenas-and-immutability.md))                                                                  |
-| 21c | collecting at tail calls, simulated (done)    | 18: 18,742 → 527 objects; a stream loop 7,539 → 261 without `loop-carry`; an exact use-after-free check finds 0                                                                                       |
-| 21d | the arena runtime in C (done)                 | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; 4–19 ns per object copied; a region costs a compiled call 0.3–0.5 ns                                                                     |
-| 22  | golden outputs; source positions (done)       | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it (interpreted only)                                                                  |
-| 22a | generated names by content (done)             | `genlet_memo` and `Locus.table` deleted; the same code up to renaming, except that 13 now shares one `(expensive 10)` across forms                                                                    |
-| 22b | no first-class continuations (done)           | `shift`/`reset`, fibers, replay and C4C deleted; 05b, 08b and 16 in explicit CPS generate the same code                                                                                               |
-| 22c | Core and its two consumers (done)             | [core.md](core.md), checked on every bracket of every experiment; `offshore` compiles `set!`/`while`, `run` refuses them                                                                              |
-| 23  | file as a bracket; syntax closures (done)     | `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate byte-identical code in the same number of steps                                                                  |
-| 24  | records, variants, `match`, `derive-*` (done) | 10 derives from `(record person ...)` with no separate schema; `point` derives eq/show/validate; bytes, `#\a`, `i64` traps                                                                            |
-| 25  | modules with phases (done)                    | `lib/streams.eb`, imported at stage 0 and with `import~` at stage −1 in one program: two instances; wrong-stage uses are unbound                                                                      |
-| 26  | lexical authority (D) (done)                  | 07's bug is an error naming the helper's bracket; effects only in programs' stage-0 code; every experiment and library passes                                                                         |
-| 27  | eb/C: structs, slices, loops, `inout` (done)  | 17's pipelines over slices agree with `run`; `box` of two `point`s round-trips; reports per export; bounds checks cost 8–12% in `dot`                                                                 |
-| 28  | proofs as values (F) (done)                   | fused pipelines: 0 checks; a hand-written loop: 1 per access; proved `dot` = hand C, checked +8–10%; `cc` already removes some checks                                                                 |
-| 29  | `import-c`, `#line`, `emit` (done)            | `struct tm` from `<time.h>` via clang's AST; a derived printer runs in a C program; gdb steps through the `.msp` and `.eb` lines                                                                      |
-| 31  | builders (G) (done)                           | every other experiment agrees with its erasure: 7,321 runs, 7,380 calls (most in 15, varying by run); 12's extrusions counted apart; 18's bracketed predicates get the index join                     |
-| 32  | images and a generation cache (done)          | data and code saved and loaded with `pickle`; every experiment's second run takes all its defs from the cache, same output; 18: 285 ms of generation loads in 2 ms                                    |
-| 33  | parallel generation (done)                    | 19's bodies generated by forked workers, joined as images: byte-identical for 1–16 workers; all 16 forms independent; 256 functions 3.8× faster with 8                                                |
-| 34  | a long-running stage-0 program (done)         | maps as HAMTs; 1024 functions compiled a form at a time in linear time; peak a small multiple of the result; copying 89% → 9% with tenuring; hashing ≈ 4% of generation                               |
-| 35  | names by place (done)                         | an edit to 18's data misses 2 of 18 defs (32: 15), output as with an empty cache; goldens unchanged but 32/33's bytes; no renumbering                                                                 |
-| 36  | kernels that write (done)                     | prefix sums into an `(inout (slice t))` agree with stage 0; traps on the inputs where `run` raises; checked arithmetic costs 12% on a dot product                                                     |
-| 37  | variants and `match` in C (done)              | tagged unions from descriptors, `match` as a chain of tag tests: an evaluator over a 2,000-node tree agrees with `run`, traps where it raises; a kernel's own structs                                 |
-| 38  | one C unit (done)                             | `c-emit` of four kernels holds each module function once per set of types (17 functions → 11); `last` at two types is two C functions; a C program built from it agrees                               |
-| 39  | C in, C out (done)                            | `c-import` reads enums and prototypes; a C function is a value a kernel calls only if given it: `<ctype.h>` kernels agree with `run`; an `int` argument traps out of range                            |
-| 40  | proofs from ranges and constants (done)       | `s-indices`/`s-windows` for ranges, `with-length` for constants: 28's indexed dot product 2 checks → 0 (= hand C), a 5-tap convolution 10 per window → 1 in all                                       |
-| 41  | `eb build` and the library (done)             | Plan 2's example end to end: `ellabella2 build` writes one `.c`/`.h`, a C program with no other library prints what `run` gave; `lib/regex.eb`, `format.eb`, `strings.eb`                             |
-| 42  | proofs users make (proposed)                  | `guard-index` and lemmas over general facts (§F): user loops shaped like ranges compile with no checks; `trust` as a capability, checked in a debug mode                                              |
-| 43  | code values as later values (I) (proposed)    | `power[13]`, `calc[t]` and 36's `squares-into` generate the hand-staged code with no brackets; an interpreter's loop becomes a loop; 18 rewritten matches; erasure passes; changed generators counted |
+| exp | step                                          | acceptance test                                                                                                                                                                                                                                 |
+| --- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 21  | run-time memory, seen from staging (done)     | staged code allocates only what the program needs; `code-report` reads the rest off the generated code (§8)                                                                                                                                     |
+| 21b | collecting at returns, simulated (done)       | peaks 7–12× lower for 0–4% copying with the doubling rule; no escapes (see [arenas-and-immutability.md](arenas-and-immutability.md))                                                                                                            |
+| 21c | collecting at tail calls, simulated (done)    | 18: 18,742 → 527 objects; a stream loop 7,539 → 261 without `loop-carry`; an exact use-after-free check finds 0                                                                                                                                 |
+| 21d | the arena runtime in C (done)                 | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; 4–19 ns per object copied; a region costs a compiled call 0.3–0.5 ns                                                                                                               |
+| 22  | golden outputs; source positions (done)       | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it (interpreted only)                                                                                                            |
+| 22a | generated names by content (done)             | `genlet_memo` and `Locus.table` deleted; the same code up to renaming, except that 13 now shares one `(expensive 10)` across forms                                                                                                              |
+| 22b | no first-class continuations (done)           | `shift`/`reset`, fibers, replay and C4C deleted; 05b, 08b and 16 in explicit CPS generate the same code                                                                                                                                         |
+| 22c | Core and its two consumers (done)             | [core.md](core.md), checked on every bracket of every experiment; `offshore` compiles `set!`/`while`, `run` refuses them                                                                                                                        |
+| 23  | file as a bracket; syntax closures (done)     | `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate byte-identical code in the same number of steps                                                                                                            |
+| 24  | records, variants, `match`, `derive-*` (done) | 10 derives from `(record person ...)` with no separate schema; `point` derives eq/show/validate; bytes, `#\a`, `i64` traps                                                                                                                      |
+| 25  | modules with phases (done)                    | `lib/streams.eb`, imported at stage 0 and with `import~` at stage −1 in one program: two instances; wrong-stage uses are unbound                                                                                                                |
+| 26  | lexical authority (D) (done)                  | 07's bug is an error naming the helper's bracket; effects only in programs' stage-0 code; every experiment and library passes                                                                                                                   |
+| 27  | eb/C: structs, slices, loops, `inout` (done)  | 17's pipelines over slices agree with `run`; `box` of two `point`s round-trips; reports per export; bounds checks cost 8–12% in `dot`                                                                                                           |
+| 28  | proofs as values (F) (done)                   | fused pipelines: 0 checks; a hand-written loop: 1 per access; proved `dot` = hand C, checked +8–10%; `cc` already removes some checks                                                                                                           |
+| 29  | `import-c`, `#line`, `emit` (done)            | `struct tm` from `<time.h>` via clang's AST; a derived printer runs in a C program; gdb steps through the `.msp` and `.eb` lines                                                                                                                |
+| 31  | builders (G) (done)                           | every other experiment agrees with its erasure: 7,321 runs, 7,380 calls (most in 15, varying by run); 12's extrusions counted apart; 18's bracketed predicates get the index join                                                               |
+| 32  | images and a generation cache (done)          | data and code saved and loaded with `pickle`; every experiment's second run takes all its defs from the cache, same output; 18: 285 ms of generation loads in 2 ms                                                                              |
+| 33  | parallel generation (done)                    | 19's bodies generated by forked workers, joined as images: byte-identical for 1–16 workers; all 16 forms independent; 256 functions 3.8× faster with 8                                                                                          |
+| 34  | a long-running stage-0 program (done)         | maps as HAMTs; 1024 functions compiled a form at a time in linear time; peak a small multiple of the result; copying 89% → 9% with tenuring; hashing ≈ 4% of generation                                                                         |
+| 35  | names by place (done)                         | an edit to 18's data misses 2 of 18 defs (32: 15), output as with an empty cache; goldens unchanged but 32/33's bytes; no renumbering                                                                                                           |
+| 36  | kernels that write (done)                     | prefix sums into an `(inout (slice t))` agree with stage 0; traps on the inputs where `run` raises; checked arithmetic costs 12% on a dot product                                                                                               |
+| 37  | variants and `match` in C (done)              | tagged unions from descriptors, `match` as a chain of tag tests: an evaluator over a 2,000-node tree agrees with `run`, traps where it raises; a kernel's own structs                                                                           |
+| 38  | one C unit (done)                             | `c-emit` of four kernels holds each module function once per set of types (17 functions → 11); `last` at two types is two C functions; a C program built from it agrees                                                                         |
+| 39  | C in, C out (done)                            | `c-import` reads enums and prototypes; a C function is a value a kernel calls only if given it: `<ctype.h>` kernels agree with `run`; an `int` argument traps out of range                                                                      |
+| 40  | proofs from ranges and constants (done)       | `s-indices`/`s-windows` for ranges, `with-length` for constants: 28's indexed dot product 2 checks → 0 (= hand C), a 5-tap convolution 10 per window → 1 in all                                                                                 |
+| 41  | `eb build` and the library (done)             | Plan 2's example end to end: `ellabella2 build` writes one `.c`/`.h`, a C program with no other library prints what `run` gave; `lib/regex.eb`, `format.eb`, `strings.eb`                                                                       |
+| 42  | proofs users make (done)                      | a user's stencil over `1 .. n-2` via `s-guarded`: 4 checks per element → 0 and one test, 1.8× faster, within a few % of hand C with wrapping arithmetic; lemmas carry proofs across vectors; a false `trust-index` proof traps in a debug build |
+| 43  | code values as later values (I) (proposed)    | `power[13]`, `calc[t]` and 36's `squares-into` generate the hand-staged code with no brackets; an interpreter's loop becomes a loop; 18 rewritten matches; erasure passes; changed generators counted                                           |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–29 and 31–41 are done too. What they left for later:
+(§8). Steps 22–29 and 31–42 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an integer,
@@ -877,30 +896,30 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   `match`; `emit` to `.c`/`.h` files. A kernel's C carries static copies of the
   functions it reaches, so nothing is shared between kernels yet. `derive-show`
   prints strings with Python's quotes.
-- **Proofs, as 28 and 40 left them.** `fold-index`, `s-of-vector`,
+- **Proofs, as 28, 40 and 42 left them.** `fold-index`, `s-of-vector`,
   `s-indices`, `s-windows` and `with-length` make proofs; a plain `s-range` is
   still checked, since its bound is just code, and so is a constant index
-  outside a `with-length`. (The roadmap's row for 40 named 17's pipelines,
-  but they range over integers and read no vectors: 40 measures 28's.) User
-  code still can't make a proof; §F's "Proofs users make" proposes how (42).
-  "Standard library" means `prelude.eb` and `lib/`, by path. At stage 0
-  `unchecked-ref` is still checked.
+  outside a `with-length`. (The roadmap's row for 40 named 17's pipelines, but
+  they range over integers and read no vectors: 40 measures 28's.) User User
+  code makes proofs through tests the library emits and lemmas over proofs, or
+  trusts them with `trust-index`, an effect (42, §F). "Standard library" means
+  `prelude.eb` and `lib/`, by path. At stage 0 `unchecked-ref` is still checked.
 - **C tools, as 29 and 39 left them.** `c-import` reads structs, enums and
   prototypes (not unions), and maps types it doesn't know to `(c "type")`; a
   kernel can pass such fields along but not compute with them, nor call a C
   function whose prototype has one (`double`, pointers) or takes varargs. A C
-  function is a value (39): at stage 0 it is found by name in the libraries
-  the process has loaded, so one defined only in the program's own C can't
-  be called at stage 0 or through `c-load` (untested in a `c-emit` unit).
-  `c-printer` writes C text from a descriptor; `derive-print` (41) builds a
-  kernel instead, but prints a `cstr` field as `...`, since kernels can't read
-  one. Strings have no proofs yet: the regex and prefix kernels keep a check
-  per byte read, which `cc` removes where the length was just tested. A
-  header's structs depend on the C dialect (glibc hides `tm_gmtoff` under
-  `-std=c11`), so import and build share one flag. `#line` is restated before
-  almost every C line, since C counts lines on from each directive; the C is
-  noisy but every statement lands on its generator. `c-debug` reads gdb's (or
-  lldb's) text output; the golden tests of 29 need clang and gdb.
+  function is a value (39): at stage 0 it is found by name in the libraries the
+  process has loaded, so one defined only in the program's own C can't be called
+  at stage 0 or through `c-load` (untested in a `c-emit` unit). `c-printer`
+  writes C text from a descriptor; `derive-print` (41) builds a kernel instead,
+  but prints a `cstr` field as `...`, since kernels can't read one. Strings have
+  no proofs yet: the regex and prefix kernels keep a check per byte read, which
+  `cc` removes where the length was just tested. A header's structs depend on
+  the C dialect (glibc hides `tm_gmtoff` under `-std=c11`), so import and build
+  share one flag. `#line` is restated before almost every C line, since C counts
+  lines on from each directive; the C is noisy but every statement lands on its
+  generator. `c-debug` reads gdb's (or lldb's) text output; the golden tests of
+  29 need clang and gdb.
 - **Builders, as 31 left them.** `eval` and `datum` exist; `size`/`cost` don't.
   Brackets aren't refactored into calls on a builder in higher-order abstract
   syntax: `build` is unchanged, and the other builders interpret the bracket's
@@ -999,13 +1018,13 @@ it. The Python prelude is forms too, so nothing runs outside one;
 `image-load` of an image from another run keeps that run's namespaces, so it
 should map them to fresh ones.
 
-**Steps 36–41: finishing eb/C** (all done). What Plan 2 still lacks, in an
-order where each step uses the last: kernels that write and trap (36), sum types
-(37), then one C unit per build instead of a static copy of every function in
-every kernel (38), C functions and types coming in (39), the checks proofs don't
-yet remove (40), and the tool and library a user needs (41). Then proofs users
-make themselves (42, §F). Sized integer types (`i8`…`u64`, decision 7) are left
-for after 42.
+**Steps 36–41: finishing eb/C** (all done). What Plan 2 still lacks, in an order
+where each step uses the last: kernels that write and trap (36), sum types (37),
+then one C unit per build instead of a static copy of every function in every
+kernel (38), C functions and types coming in (39), the checks proofs don't yet
+remove (40), and the tool and library a user needs (41). Then proofs users make
+themselves (42, §F, done). Sized integer types (`i8`…`u64`, decision 7) are next
+on this track.
 
 Steps 22–26 are Plan 1 plus D, about 5–7 weeks. After 29 ellabella is a tool
 someone else could use for real work, about 4–6 months from now. Step 30 (eb/py,
@@ -1335,10 +1354,10 @@ New in this document (the design report's list covers the rest: [Fla02], [KY22],
 - **[BCF+11]** Carl Friedrich Bolz, Antonio Cuni, Maciej Fijałkowski, Michael
   Leuschel, Samuele Pedroni and Armin Rigo. Allocation Removal by Partial
   Evaluation in a Tracing JIT. PEPM 2011. doi:10.1145/1929501.1929508
-- **[AR18]** Nada Amin and Tiark Rompf. Collapsing Towers of Interpreters.
-  Proc. ACM Program. Lang. 2, POPL, Article 33, 2018.
-- **[Bon91]** Anders Bondorf. Automatic Autoprojection of Higher Order
-  Recursive Equations. Science of Computer Programming 17(1–3):3–34, 1991.
+- **[AR18]** Nada Amin and Tiark Rompf. Collapsing Towers of Interpreters. Proc.
+  ACM Program. Lang. 2, POPL, Article 33, 2018.
+- **[Bon91]** Anders Bondorf. Automatic Autoprojection of Higher Order Recursive
+  Equations. Science of Computer Programming 17(1–3):3–34, 1991.
 - **[BR88]** Alan Bawden and Jonathan Rees. Syntactic closures. LFP 1988.
 - **[Bor23]** Fernando Borretti. Introducing Austral; How capabilities work in
   Austral. <https://borretti.me/article/introducing-austral>,

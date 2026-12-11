@@ -130,6 +130,7 @@ class Interp:
         self.builder = (
             "code"  # what brackets build: code, or with-builder's eval or datum (31)
         )
+        self.check_proofs = False  # --check-proofs: C built with MSP_CHECK_PROOFS (42)
         self.erase_check: dict[str, Any] | None = (
             None  # --erase-check: counts, and what went wrong (31)
         )

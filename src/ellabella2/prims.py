@@ -787,25 +787,67 @@ def install_prims(I: Interp) -> None:
             return True, a.v
         return False, None
 
-    @p("index-proof")
-    def _index_proof(i: Value, a: Value, n: Value = 1) -> Proof:
-        """(index-proof i a) -> a proof that code i is an index in bounds for
-        code a. Privileged: only the standard library, whose loop guarantees
-        it, may make one (28). (index-proof i (list a ...) n): i + k is in
-        bounds for each vector, for 0 <= k < n (40)."""
+    def make_proof(i: Value, a: Value, more: tuple[Value, ...], who: str) -> Proof:
+        """(i a), (i a n), (i a lo hi) or (i a lo hi (list p ...)) -> a proof
+        that i + k is in bounds for each vector of a, for lo <= k < hi:
+        trusted if who is trust-index or a proof it came from is (42)."""
         vs = to_list(a) if isinstance(a, Pair) else [a]
         if not (isinstance(i, Code) and vs and all(isinstance(v, Code) for v in vs)):
-            raise LangError("index-proof expects code for an index and vectors")
-        if not (isinstance(n, int) and n >= 1):
-            raise LangError("index-proof: n must be a positive integer")
-        return Proof(i, vs[0] if len(vs) == 1 else tuple(vs), n)
+            raise LangError(who + " expects code for an index and vectors")
+        if len(more) > 3:
+            raise LangError(who + ": too many arguments")
+        lo, hi = (0, 1) if not more else (0, more[0]) if len(more) == 1 else more[:2]
+        if not (
+            isinstance(lo, int) and isinstance(hi, int) and not isinstance(lo, bool) and lo < hi
+        ):
+            raise LangError(f"{who}: offsets must be integers, lo < hi: {show(lo)} {show(hi)}")
+        came = to_list(more[2]) if len(more) == 3 else []
+        if not all(isinstance(q, Proof) for q in came):
+            raise LangError(who + ": what it came from must be proofs")
+        trusted = who == "trust-index" or any(q.trusted for q in came)
+        return Proof(i, vs[0] if len(vs) == 1 else tuple(vs), lo, hi, trusted)
 
-    @p("proof-width")
-    def _proof_width(p: Value) -> int:
-        """(proof-width p) -> n: p covers i + k for 0 <= k < n (40)"""
+    @p("index-proof")
+    def _index_proof(i: Value, a: Value, *more: Value) -> Proof:
+        """(index-proof i a) -> a proof that code i is an index in bounds for
+        code a. Privileged: only the standard library, whose loop or test
+        guarantees it, may make one (28). (index-proof i (list a ...) n): i +
+        k is in bounds for each vector, for 0 <= k < n (40); (index-proof i
+        vs lo hi), for lo <= k < hi, and (index-proof i vs lo hi (list p
+        ...)) for a lemma's proof derived from proofs p (42)."""
+        return make_proof(i, a, more, "index-proof")
+
+    @p("trust-index")
+    def _trust_index(i: Value, a: Value, *more: Value) -> Proof:
+        """(trust-index i vs [lo hi]) -> a proof, as index-proof makes, that
+        nothing checks: the claim of whoever holds this capability, which
+        main has and passes on (42). Debug builds check it (-DMSP_CHECK_PROOFS)."""
+        return make_proof(i, a, more, "trust-index")
+
+    def the_proof(p: Value, who: str) -> Proof:
         if not isinstance(p, Proof):
-            raise LangError("proof-width expects a proof, got " + show(p))
-        return p.n
+            raise LangError(f"{who} expects a proof, got " + show(p))
+        return p
+
+    @p("proof-lo")
+    def _proof_lo(p: Value) -> int:
+        """(proof-lo p) -> the least offset k p covers: i + k is in bounds (42)"""
+        return the_proof(p, "proof-lo").lo
+
+    @p("proof-hi")
+    def _proof_hi(p: Value) -> int:
+        """(proof-hi p) -> one past the greatest offset p covers (42)"""
+        return the_proof(p, "proof-hi").hi
+
+    @p("proof-vectors")
+    def _proof_vectors(p: Value) -> Value:
+        """(proof-vectors p) -> the list of vector code p is about (42)"""
+        return from_list(list(the_proof(p, "proof-vectors").vectors()))
+
+    @p("proof-trusted?")
+    def _proof_trusted(p: Value) -> bool:
+        """(proof-trusted? p) -> was p made with trust-index, or from such a proof? (42)"""
+        return the_proof(p, "proof-trusted?").trusted
 
     @p("proof?")
     def _proofp(x: Value) -> bool:
@@ -814,9 +856,7 @@ def install_prims(I: Interp) -> None:
     @p("proof-index")
     def _proof_index(p: Value) -> Code:
         """(proof-index p) -> the code for the index p is about"""
-        if not isinstance(p, Proof):
-            raise LangError("proof-index expects a proof, got " + show(p))
-        return p.i
+        return the_proof(p, "proof-index").i
 
     @p("proof-for?")
     def _proof_for(p: Value, a: Value) -> bool:
@@ -828,6 +868,18 @@ def install_prims(I: Interp) -> None:
             and isinstance(a.ast, GSym)
             and any(v.ast is a.ast for v in p.vectors())
         )
+
+    @p("same-code?")
+    def _same_code(a: Value, b: Value) -> bool:
+        """(same-code? a b) -> are code a and b the same variable, or
+        constants with the same value? What a lemma asks of two proofs'
+        indexes before joining them (42)."""
+        if not (isinstance(a, Code) and isinstance(b, Code)):
+            raise LangError("same-code? expects code")
+        if isinstance(a.ast, GSym):
+            return a.ast is b.ast
+        (ca, va), (cb, vb) = const_of(a), const_of(b)
+        return ca and cb and type(va) is type(vb) and va == vb
 
     @p("unchecked-add")
     def _unchecked_add(a: Value, b: Value) -> Value:
@@ -841,6 +893,12 @@ def install_prims(I: Interp) -> None:
         """(unchecked-ref v i): vector-ref that C emits without a bounds
         check. Privileged (28). Here, at stage 0, it is still checked."""
         return g[S("vector-ref")](v, i)
+
+    @p("unchecked-set!")
+    def _unchecked_set(v: Value, i: Value, x: Value) -> Value:
+        """(unchecked-set! v i x): vector-set! that C emits without a bounds
+        check. Privileged (42). Here, at stage 0, it is still checked."""
+        return g[S("vector-set!")](v, i, x)
 
     @p("code-const?")
     def _code_constp(c: Value) -> bool:
@@ -1004,6 +1062,8 @@ def install_prims(I: Interp) -> None:
         if I.c_dir is None:
             I.c_dir = tempfile.mkdtemp(prefix="msp-c-")
             atexit.register(shutil.rmtree, I.c_dir, True)
+        if I.check_proofs:  # a debug build: proved indexes are checked too (42)
+            head = "#define MSP_CHECK_PROOFS 1\n" + head
         src = head + C_PRELUDE + src
         key = hashlib.sha1((src + str(shared)).encode()).hexdigest()[:16]
         out = os.path.join(I.c_dir, key + (".so" if shared else ""))
@@ -1226,7 +1286,7 @@ def install_prims(I: Interp) -> None:
 
     libc = ctypes.CDLL(None)
 
-    def load_kernel(k: Record) -> Prim:
+    def load_kernel(k: Record, check: bool = False) -> Prim:
         """(c-load kernel) -> a function calling it in C. A struct goes in
         as a record and comes back as one; an inout argument's new value is
         returned after the result: (result new ...). An (inout (slice t))
@@ -1238,7 +1298,8 @@ def install_prims(I: Interp) -> None:
         for t in [*sig, res]:
             variants_in(t, env)
         gname, gsrc = guard(header.rstrip().splitlines()[-1].rstrip(";"))
-        path = c_build(src + "\n" + gsrc, True, TRAP_JUMP)
+        debug = "#define MSP_CHECK_PROOFS 1\n" if check else ""
+        path = c_build(src + "\n" + gsrc, True, debug + TRAP_JUMP)
         if path not in I.c_libs:
             I.c_libs[path] = ctypes.CDLL(path)
         f = getattr(I.c_libs[path], gname)
@@ -1282,9 +1343,13 @@ def install_prims(I: Interp) -> None:
     def _c_load(src: Value, name: Value = None, *sig: Value) -> Prim:
         """(c-load src 'name) -> a function calling the C function name in
         src, compiled with cc -O2. Its types come from offshore, or are given:
-        (c-load src 'name '(long str) 'bool). (c-load kernel) loads a kernel."""
+        (c-load src 'name '(long str) 'bool). (c-load kernel) loads a kernel;
+        (c-load kernel 'check-proofs) a debug build of it, in which a false
+        proof traps (42)."""
         if isinstance(src, Record) and src.tag is S("c-kernel"):
-            return load_kernel(src)
+            if name not in (None, S("check-proofs")):
+                raise LangError("c-load of a kernel takes only 'check-proofs")
+            return load_kernel(src, name is S("check-proofs"))
         cname = c_name(name)
         if sig:
             args, res = [t.name for t in to_list(sig[0])], sig[1].name
@@ -2046,10 +2111,19 @@ def install_prims(I: Interp) -> None:
     builders("code-const?", lambda v: False, lambda v: False)
     builders("code?", lambda v: False, lambda v: False)
     # 28's proofs, erased: about the index and the vector themselves
-    builders(
-        "index-proof",
-        lambda i, a, n=1: Proof(i, tuple(to_list(a)) if isinstance(a, Pair) else a, n),
-    )
+    def erased_proof(trust: bool) -> Prim:
+        def make(i: Value, a: Value, *more: Value) -> Proof:
+            vs = to_list(a) if isinstance(a, Pair) else [a]
+            lo, hi = (0, 1) if not more else (0, more[0]) if len(more) == 1 else more[:2]
+            came = to_list(more[2]) if len(more) == 3 else []
+            trusted = trust or any(isinstance(q, Proof) and q.trusted for q in came)
+            return Proof(i, vs[0] if len(vs) == 1 else tuple(vs), lo, hi, trusted)
+
+        return make
+
+    builders("index-proof", erased_proof(False))
+    builders("trust-index", erased_proof(True))
+    builders("same-code?", lambda a, b: type(a) is type(b) and a == b)
     builders(
         "proof-for?", lambda p, a: isinstance(p, Proof) and any(v is a for v in p.vectors())
     )

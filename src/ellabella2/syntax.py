@@ -44,8 +44,11 @@ READ_FILE, LOAD, QUIET = S("read-file"), S("load"), S("%quiet")
 # Privileged (28): what only the standard library (lib/ and the prelude) may
 # name, as only Rust's std may use unsafe. An index proof says an index is in
 # bounds; unchecked-ref trusts one. unchecked-add is + where the library knows
-# the sum fits, as a loop counter below a length does (36).
-PRIVILEGED = frozenset(S(x) for x in ("unchecked-ref", "index-proof", "unchecked-add"))
+# the sum fits, as a loop counter below a length does (36). unchecked-set! is
+# vector-set! given a proof (42).
+PRIVILEGED = frozenset(
+    S(x) for x in ("unchecked-ref", "unchecked-set!", "index-proof", "unchecked-add")
+)
 # The standard library (prelude.eb and lib/) is at the root of the checkout,
 # two levels above this package (src/ellabella2).
 STDLIB = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -68,6 +71,7 @@ EFFECTS = frozenset(
         "c-import",
         "c-emit",
         "eb-build",
+        "trust-index",
         "c-exe",
         "c-exec",
         "c-debug",
@@ -99,14 +103,17 @@ WRITES_STATE = frozenset([S("offshore")])
 class Proof:
     """(index-proof i a): the claim that code i, an index, is in bounds for
     code a, a vector (a slice in C). Made only by the standard library, by
-    the loop that guarantees it (28); at reads it to drop the check.
-    (index-proof i (list a b ...) n) claims i + k is in bounds for each of
-    the vectors, for every k from 0 below n (40)."""
+    the loop or the test that guarantees it (28); at reads it to drop the
+    check. (index-proof i (list a b ...) lo hi) claims i + k is in bounds
+    for each of the vectors, for every k from lo below hi (40, 42). A proof
+    made with the trust capability, or derived from one, is trusted (42)."""
 
-    __slots__ = ("a", "i", "n")
+    __slots__ = ("a", "hi", "i", "lo", "trusted")
 
-    def __init__(self, i: Code, a: Code | tuple[Code, ...], n: int = 1) -> None:
-        self.i, self.a, self.n = i, a, n
+    def __init__(
+        self, i: Code, a: Code | tuple[Code, ...], lo: int = 0, hi: int = 1, trusted: bool = False
+    ) -> None:
+        self.i, self.a, self.lo, self.hi, self.trusted = i, a, lo, hi, trusted
 
     def vectors(self) -> tuple[Code, ...]:
         return self.a if isinstance(self.a, tuple) else (self.a,)

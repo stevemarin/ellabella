@@ -1,0 +1,208 @@
+; 42 — proofs users make.
+;
+; Until now only the standard library made proofs, in its own loops (28,
+; 40). A user's loop, a lookup at a computed index, or a read of a second
+; vector through the first one's index stayed checked. Three ways to make a
+; proof, by what must be trusted (docs/roadmap-usable.md §F):
+;
+;   checked construction   the library emits one test where the user
+;                          chooses and hands over a proof of it:
+;                          (guard-range i vs lo hi f), and for a range,
+;                          (s-guarded lo hi vs klo khi f), one test before
+;                          the loop. No new trust.
+;   lemmas                 library functions from proofs to proofs:
+;                          (guard-longer b a f) gives f a function from a
+;                          proof for a to one for b, proof-join and
+;                          proof-shift combine and move them. Only the
+;                          lemmas are trusted, and they are eb.
+;   trust                  trust-index is an effect: main holds it and may
+;                          pass it on, so a forged proof is visible
+;                          authority, granted, not ambient. A debug build,
+;                          (c-load k 'check-proofs) or --check-proofs,
+;                          checks every proved index, and a false proof
+;                          traps.
+;
+; The claim: a lookup, a 3-point stencil written by the user over the
+; range 1 .. n-2, and a sum of two vectors compile with no checks in their
+; loops; the same answers as stage 0; a false trusted proof traps in the
+; debug build.
+
+(import "../lib/streams.eb")
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+
+(def (outcome thunk) (let r (try thunk) (if (car r) (cdr r) 'error)))
+(def (report label x) (print label (cdr (try x))))
+(def (checks k)
+  (list (kernel-name k) "checked:" (cdr (assoc 'bounds-checks (kernel-report k)))
+        "unchecked:" (cdr (assoc 'unchecked (kernel-report k)))))
+
+;; ---------------------------------------- one test, two reads
+;; A table lookup with linear interpolation: x in 1/256ths, reading t[i]
+;; and t[i+1]. Checked, each read tests i; guarded, one test covers both.
+(def (lerp t i f) `(+ ~(t 0) (/ (* (- ~(t 1) ~(t 0)) ~f) 256)))
+(def lookup-checked-code
+  `(fn (t x) (let i (/ x 256) ~(lerp (fn (k) (at+ `t `i k)) `i `(mod x 256)))))
+(def lookup-guarded-code
+  `(fn (t x) ~(guard-range `(/ x 256) `t 0 2 (fn (p)
+                (lerp (fn (k) (at+ `t p k)) (proof-index p) `(mod x 256))))))
+(print "=== a lookup: one test for two reads")
+(print lookup-guarded-code)
+(c-export lookup-checked ((slice i64) i64) i64 lookup-checked-code)
+(c-export lookup-guarded ((slice i64) i64) i64 lookup-guarded-code)
+(print (kernel-source lookup-guarded))
+
+;; ---------------------------------------- a user's range
+;; A 3-point stencil, the second difference: out[i] = a[i-1] - 2a[i] +
+;; a[i+1] for i from 1 to n-2. The range isn't one the library chose, so 40's proofs don't
+;; apply; s-guarded tests it once against a and out, for offsets -1 .. 1.
+(def (smooth-at a out i)
+  (set-at! out i `(- (+ ~(at+ a i -1) ~(at+ a i 1)) (* 2 ~(at a i)))))
+(def (smooth-wrapping-at a out i)     ; modulo 2^64, as C's own arithmetic (36)
+  (set-at! out i `(-% (+% ~(at+ a i -1) ~(at+ a i 1)) (*% 2 ~(at a i)))))
+(def smooth-checked-code
+  `(fn (a out)
+     ~(s-fold (fn (acc i) `(do ~(smooth-at `a `out i) (+ ~acc 1)))
+              `0 (s-range `1 `(- (vector-length a) 1)))))
+(def smooth-guarded-code
+  `(fn (a out)
+     ~(s-guarded `1 `(- (vector-length a) 1) (list `a `out) -1 2 (fn (is)
+        (s-fold (fn (acc i) `(do ~(smooth-at `a `out i) (+ ~acc 1))) `0 is)))))
+(print "")
+(print "=== a stencil over 1 .. n-2: one test before the loop")
+(def smooth-wrapping-code
+  `(fn (a out)
+     ~(s-guarded `1 `(- (vector-length a) 1) (list `a `out) -1 2 (fn (is)
+        (s-fold (fn (acc i) `(do ~(smooth-wrapping-at `a `out i) (+% ~acc 1))) `0 is)))))
+(print smooth-guarded-code)
+(c-export smooth-checked ((slice i64) (inout (slice i64))) i64 smooth-checked-code)
+(c-export smooth-guarded ((slice i64) (inout (slice i64))) i64 smooth-guarded-code)
+(c-export smooth-wrapping ((slice i64) (inout (slice i64))) i64 smooth-wrapping-code)
+(print (kernel-source smooth-guarded))
+
+;; ---------------------------------------- lemmas
+;; out[i] = a[i] + b[i] over a's indices: fold-index proves i for a; one
+;; test that b and out are as long as a, and the lemma carries the proof
+;; over. proof-join makes one proof of the two.
+(def add-code
+  `(fn (a b out)
+     ~(guard-longer `b `a (fn (to-b)
+        (guard-longer `out `a (fn (to-out)
+          (fold-index `a `0 (fn (acc p)
+            (let q (proof-join (to-b p) (to-out p))
+              `(do ~(set-at! `out q `(+ ~(at `a p) ~(at `b q))) (+ ~acc 1)))))))))))
+(print "")
+(print "=== lemmas: a's index, for b and out")
+(print add-code)
+(c-export add-into ((slice i64) (slice i64) (inout (slice i64))) i64 add-code)
+
+;; proof-shift: a proof for i covering 0 .. 2 is one for j = i + 1
+;; covering -1 .. 1, so a centred window reads from j.
+(def shift-code
+  `(fn (x) ~(s-sum (s-map (fn (i) (proof-shift i 1 (fn (j) `(- ~(at+ `x j 1) ~(at+ `x j -1)))))
+                          (s-windows 3 (list `x))))))
+(print shift-code)
+(c-export spread ((slice i64)) i64 shift-code)
+
+;; ---------------------------------------- trust
+;; A gather, out[i] = a[perm[i]]: that perm holds indexes of a is a fact
+;; about the data, which no test in the kernel shows. The program holds
+;; trust-index and passes it to the generator that makes the claim.
+(def (gather-code trust)
+  `(fn (a perm out)
+     ~(guard-longer `out `perm (fn (to-out)
+        (fold-index `perm `0 (fn (acc p)
+          `(let j ~(at `perm p)
+             (do ~(set-at! `out (to-out p) (at `a (trust `j `a)))
+                 (+ ~acc 1)))))))))
+(print "")
+(print "=== trust: a capability main passes on")
+(print (gather-code trust-index))
+(c-export gather ((slice i64) (slice i64) (inout (slice i64))) i64 (gather-code trust-index))
+(report "a library can't:" (fn () (check "(import \"42-forger.eb\")")))
+
+(print "")
+(print "=== bounds checks per kernel")
+(map (fn (k) (print (checks k)))
+     (list lookup-checked lookup-guarded smooth-checked smooth-guarded smooth-wrapping add-into
+           spread gather))
+
+;; ---------------------------------------- the same answers
+;; Kernels that only read agree with run. Kernels that write are compared
+;; with a reference at stage 0, as in 36 (run has no vector-set!).
+(def (both k code args)
+  (let c (outcome (fn () (apply (c-load k) args)))
+    (let r (outcome (fn () (apply (run code) args)))
+      (list c (if (equal? c r) "agrees" (list "DIFFERS: run says" r))))))
+(def (zeros n) (list->vector (map (fn (x) 0) (range 0 n))))
+(def (smooth-ref v)
+  (let n (vector-length v)
+    (let out (vector->list (zeros n))
+      (list->vector
+        (map (fn (i) (if (or (= i 0) (= i (- n 1))) 0
+                         (- (+ (vector-ref v (- i 1)) (vector-ref v (+ i 1))) (* 2 (vector-ref v i)))))
+             (range 0 n))))))
+(def (writes k args want)
+  (let r (outcome (fn () (apply (c-load k) args)))
+    (cond ((eq? r 'error) r)
+          ((equal? (cadr r) want) (list r "agrees"))
+          (else (list r "DIFFERS: want" want)))))
+(def t (vector 0 100 400 900 1600))
+(def v (list->vector (map (fn (x) (mod (* x x 37) 101)) (range 0 12))))
+(print "")
+(print "=== the same answers")
+(print "lookup:" (both lookup-checked lookup-checked-code (list t 600))
+       (both lookup-guarded lookup-guarded-code (list t 600)))
+(print "  past the end:" (both lookup-checked lookup-checked-code (list t 1024))
+       (both lookup-guarded lookup-guarded-code (list t 1024)))
+(print "  negative:    " (both lookup-guarded lookup-guarded-code (list t -5)))
+(print "smooth:" (writes smooth-checked (list v (zeros 12)) (smooth-ref v)))
+(print "       " (writes smooth-guarded (list v (zeros 12)) (smooth-ref v)))
+(print "       " (writes smooth-wrapping (list v (zeros 12)) (smooth-ref v)))
+(print "  short out:" (writes smooth-checked (list v (zeros 5)) 'none)
+       (writes smooth-guarded (list v (zeros 5)) 'none))
+(print "  tiny:     " (writes smooth-guarded (list (vector 7) (zeros 1)) (vector 0)))
+(print "add:   " (writes add-into (list (vector 1 2 3) (vector 10 20 30 40) (zeros 3)) (vector 11 22 33)))
+(print "  b short:" (writes add-into (list (vector 1 2 3) (vector 10) (zeros 3)) 'none))
+(print "spread:" (both spread shift-code (list v)))
+(def perm (vector 3 0 2 1))
+(print "gather:" (writes gather (list (vector 10 11 12 13) perm (zeros 4)) (vector 13 10 12 11)))
+
+;; ---------------------------------------- a false proof, in a debug build
+(print "")
+(print "=== a false trusted proof")
+(def gather-debug (c-load gather 'check-proofs))
+(print "debug, good perm:" (outcome (fn () (gather-debug (vector 10 11 12 13) perm (zeros 4)))))
+(report "debug, bad perm: " (fn () (gather-debug (vector 10 11 12 13) (vector 3 0 9 1) (zeros 4))))
+(print "debug build of a library proof:"
+       (outcome (fn () ((c-load smooth-guarded 'check-proofs) v (zeros 12)))))
+
+;; ---------------------------------------- time them
+(def hand "
+long smooth_hand(msp_slice_long a, msp_mslice_long out) {
+  long c = 0;
+  for (long i = 1; i < a.n - 1; i++, c++) out.p[i] = a.p[i - 1] + a.p[i + 1] - 2 * a.p[i];
+  return c;
+}
+")
+(def all-src (string-append (kernel-source smooth-checked) (kernel-source smooth-guarded)
+                            (kernel-source smooth-wrapping) hand))
+(def setup "static long A[1000], OUT[1000];
+__attribute__((constructor)) static void init(void) {
+  for (int i = 0; i < 1000; i++) A[i] = i % 7;
+}
+static volatile long n = 1000;")
+(def (time-c label call)
+  (let r (c-time all-src setup call)
+    (print label "=>" (car r) "  time:" (cdr r))))
+(def args "((msp_slice_long){A, n}, (msp_mslice_long){OUT, n})")
+(print "")
+(print "=== the stencil over 1000")
+(time-c "checked          " (string-append "smooth_checked" args))
+(time-c "guarded          " (string-append "smooth_guarded" args))
+(time-c "guarded, wrapping" (string-append "smooth_wrapping" args))
+(time-c "hand-written C   " (string-append "smooth_hand" args))
+;; One test before the loop replaces four per element: the guarded stencil
+;; runs about 1.8x as fast as the checked one. What still separates it from
+;; the hand-written loop is 36's overflow checks: with wrapping arithmetic,
+;; what the C loop does, it is within a few percent of it.

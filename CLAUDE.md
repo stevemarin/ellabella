@@ -28,6 +28,7 @@ bootstrap compiler; the end state is a self-hosted ellabella
 ```bash
 uv run ellabella2 [--compile] [--cache=DIR] [--erase-check] file.msp
 uv run ellabella2 build file.msp [dir/name]   # run it, then write its kernels as C (41)
+uv run ellabella2 --check-proofs file.msp     # C with proved indexes checked anyway (42)
 python3 tests/golden.py [NN ...]      # both modes vs tests/golden/; --update rewrites
 python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders has 1 expected mismatch)
 python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
