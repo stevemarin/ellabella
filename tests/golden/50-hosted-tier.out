@@ -137,10 +137,10 @@ static V eb_unit_main(void) {
    calc-test 3000 -> 3000 
 
 === 3. the heap: regions collected at returns
-   fib 22 ((allocated . 0) (collections . 0) (copied . 0) (peak . 69))
-   sort-test 2000 ((allocated . 143002) (collections . 27) (copied . 41916) (peak . 52894))
-   queens-test 8 ((allocated . 6168) (collections . 1) (copied . 0) (peak . 6237))
-   calc-test 3000 ((allocated . 54003) (collections . 13) (copied . 56634) (peak . 45894))
+   fib 22 ((allocated . 0) (collections . 0) (copied . 0) (peak . 69) (builders . 0))
+   sort-test 2000 ((allocated . 143002) (collections . 28) (copied . 41916) (peak . 52894) (builders . 0))
+   queens-test 8 ((allocated . 6168) (collections . 1) (copied . 0) (peak . 6237) (builders . 0))
+   calc-test 3000 ((allocated . 54003) (collections . 14) (copied . 56634) (peak . 45894) (builders . 0))
 
 === 4. closures, data, integers and traps, as at stage 0
 a closure from C, called from stage 0: #<fn hosted> 15

@@ -1,0 +1,220 @@
+; 57 — state in the native runtime: builders, maps and try (roadmap Plan 5,
+; S2 on eb data).
+;
+; The evaluator, the bracket builder and the module loader all keep state:
+; environments, the names a module has defined, the code being generated.
+; At stage 0 that state is builders (49): transient, push!, vector-set!,
+; map-set!, freeze!, the one write stage 0 has. The hosted tier had none of
+; them, nor maps, nor try. runtime/eb.c now has all three:
+;
+;   - builders as roots. A builder's header is in the arena; its storage is
+;     malloc'd, and doesn't move. A builder may be written by any function
+;     the code that made it calls, so an older builder can point into a
+;     younger region, which §8's arena assumed nothing could. A registry of
+;     live builders makes them roots: a collection copies what an older
+;     builder's slots reach into the region (only when the newest pointer
+;     written into it is in the region), scans a builder made in the region
+;     when the copy reaches its header, and frees its storage when it
+;     doesn't. freeze! copies the storage into a vector, map or string.
+;   - maps: keys are atoms, compared by value; an open-addressing table,
+;     at most half full. An immutable map is one arena object, and map-set
+;     copies it; a map builder's table grows in place. map-keys isn't there
+;     yet: stage 0 lists keys in the order of their content digests, and
+;     the native table doesn't keep that order.
+;   - try: a trap unwinds to the nearest try. The frames it skips leave
+;     their regions to try's caller, which collects them when it returns,
+;     so what a builder was given before the trap stays.
+;
+; hosted-heap now also says how many builders are live.
+;
+; The acceptance test: programs that keep their state in builders and maps,
+; written across calls deep enough that their regions are collected, and
+; that trap and recover, agree with stage 0, natively; dead builders are
+; freed; and the same program as a standalone executable prints what stage
+; 0 prints.
+
+(import "../lib/read.eb")
+
+;; ---------------------------------------- the programs
+;; garbage: a list of n numbers, made to fill a region past the threshold
+(def (garbage n acc) (if (= n 0) (length acc) (garbage (- n 1) (cons n acc))))
+
+;; A row pushed by a call whose region is collected when it returns: the
+;; row survives only because the (older) builder is a root.
+(def (row! b i) (do (garbage 3000 nil) (push! b (list i (* i i) (substring "abcdefghij" (mod i 10) 10))) b))
+(def (rows n)
+  (let b (transient (vector))
+    (letrec go (fn (i) (if (= i n) (freeze! b) (do (row! b i) (go (+ i 1)))))
+      (go 0))))
+
+;; The same through a loop: each tail call collects the region, its
+;; arguments and the builder's slots the roots.
+(def (fill! b i n)
+  (if (= i n) b
+      (do (garbage 500 nil) (push! b (vector i (list i))) (fill! b (+ i 1) n))))
+(def (looped n) (freeze! (fill! (transient (vector)) 0 n)))
+
+;; vector-set! over a builder: a sieve
+(def (sieve n)
+  (let b (transient (vector))
+    (do (letrec init (fn (i) (if (= i n) #t (do (push! b #t) (init (+ i 1))))) (init 0))
+        (letrec cross (fn (p q) (cond ((>= q n) #t) (else (do (vector-set! b q #f) (cross p (+ q p))))))
+          (letrec go (fn (p)
+                       (cond ((> (* p p) n) #t)
+                             ((vector-ref b p) (do (cross p (* p p)) (go (+ p 1))))
+                             (else (go (+ p 1)))))
+            (go 2)))
+        (letrec count (fn (i acc) (if (= i n) acc (count (+ i 1) (if (vector-ref b i) (+ acc 1) acc))))
+          (count 2 0)))))
+
+;; A map builder as a symbol table: how often each symbol heads a form,
+;; at any depth.
+(def (count-heads! m f)
+  (if (form? f)
+      (let items (form-items f)
+        (do (if (and (> (vector-length items) 0) (sym? (vector-ref items 0)))
+                (map-set! m (vector-ref items 0) (+ 1 (map-get m (vector-ref items 0) 0)))
+                #f)
+            (letrec go (fn (i) (if (= i (vector-length items)) m
+                                   (do (count-heads! m (vector-ref items i)) (go (+ i 1)))))
+              (go 0))))
+      m))
+(def (heads forms)
+  (let m (transient empty-map)
+    (letrec go (fn (fs) (if (null? fs) (freeze! m) (do (count-heads! m (car fs)) (go (cdr fs)))))
+      (go forms))))
+
+;; String keys, and a map built in one call and read in another.
+(def (rev xs acc) (if (null? xs) acc (rev (cdr xs) (cons (car xs) acc))))
+(def (words s)                     ; s's words, split at spaces
+  (letrec go (fn (i j acc)
+               (cond ((= j (string-length s))
+                      (rev (if (< i j) (cons (substring s i j) acc) acc) nil))
+                     ((= (string-ref s j) 32)
+                      (go (+ j 1) (+ j 1) (if (< i j) (cons (substring s i j) acc) acc)))
+                     (else (go i (+ j 1) acc))))
+    (go 0 0 nil)))
+(def (tally ws)
+  (let m (transient empty-map)
+    (letrec go (fn (ws) (if (null? ws) (freeze! m)
+                            (do (map-set! m (car ws) (+ 1 (map-get m (car ws) 0))) (go (cdr ws)))))
+      (go ws))))
+
+;; Immutable maps: each map-set a new map, the old one unchanged.
+(def (persistent)
+  (let* ((a (map-set (map-set empty-map 'x 1) "y" 2))
+         (b (map-set a 'x 10))
+         (c (map-remove b "y"))
+         (d (map-set (map-set c 7 'seven) nil 'none)))
+    (list (map-get a 'x) (map-get b 'x) (map-size a) (map-size c) (map-has? c "y")
+          (map-get d 7) (map-get d nil) (map-get d #f 'absent) (map? d) (map? (vector))
+          (equal? (map-set (map-set empty-map 1 2) 3 4) (map-set (map-set empty-map 3 4) 1 2))
+          (equal? a b))))
+
+;; A map builder that grows, loses keys, and is read before it is frozen.
+(def (churn n)
+  (let m (transient empty-map)
+    (letrec go (fn (i)
+                 (if (= i n)
+                     (let size (map-size m) (list size (map-get m 0) (map-get m (- n 1)) (map-size (freeze! m))))
+                     (do (map-set! m i (* i 3))
+                         (if (= (mod i 3) 0) (map-remove! m (/ i 2)) m)
+                         (go (+ i 1)))))
+      (go 0))))
+
+;; try: the error's message comes back; a builder keeps what it was given
+;; before the trap; a try inside a try; a trap from deep in a loop. Stage 0
+;; adds where the error was, on lines of its own; native code can't say.
+(def (first-line s i)
+  (cond ((= i (string-length s)) s)
+        ((= (string-ref s i) 10) (substring s 0 i))
+        (else (first-line s (+ i 1)))))
+(def (try1 thunk) (let r (try thunk) (if (car r) r (cons #f (first-line (cdr r) 0)))))
+(def (safe-div a b) (if (= b 0) (error "divide" a "by zero") (/ a b)))
+(def (deep n) (if (= n 0) (error "bottom") (do (garbage 100 nil) (+ 1 (deep (- n 1))))))
+(def (trying)
+  (let b (transient (vector))
+    (let* ((r1 (try1 (fn () (safe-div 7 2))))
+           (r2 (try1 (fn () (safe-div 7 0))))
+           (r3 (try1 (fn () (do (push! b 'before) (push! b (list 1 2)) (error "after a push") (push! b 'never)))))
+           (r4 (try (fn () (car (try (fn () (deep 200)))))))
+           (r5 (try (fn () (vector-set! (freeze! (transient (vector 1))) 0 2)))))
+      (list r1 r2 r3 (car r4) (cdr r4) (car r5) (freeze! b)))))
+
+;; A builder made in a region that is collected, returned through it (its
+;; header moves), then written again by its caller.
+(def (started i big)               ; two copies of big, in started's own region
+  (let b (transient (vector))
+    (do (push! b (list i (string-length (string-append big big)))) b)))
+(def (moved n big)
+  (letrec go (fn (i acc)
+               (if (= i n) acc
+                   (let b (started i big)
+                     (do (garbage 3000 nil) (push! b (list (* 2 i)))
+                         (go (+ i 1) (cons (freeze! b) acc))))))
+    (go 0 nil)))
+
+;; Dead builders: made and dropped in each call, freed when its region is.
+(def (scratch i) (let b (transient (vector)) (do (push! b i) (push! b (garbage 200 nil)) (vector-length b))))
+(def (many n acc) (if (= n 0) acc (many (- n 1) (+ acc (scratch n)))))
+
+;; ---------------------------------------- stage 0 and native, side by side
+(def prelude-forms (read-forms (read-file "../prelude.eb") "prelude.eb"))
+(def text "the cat and the hat and the bat sat on the mat the end")
+
+(def native
+  (hosted-load `(list (fn (n) (rows n)) (fn (n) (looped n)) (fn (n) (sieve n))
+                      (fn (fs) (heads fs)) (fn (s) (tally (words s)))
+                      (fn () (persistent)) (fn (n) (churn n)) (fn () (trying))
+                      (fn (n) (many n 0)) (fn (n big) (moved n big)))))
+(def (nat i) (nth native i))
+
+(def (agree label at-0 at-c)
+  (print label (if (equal? at-0 at-c) "same" (list "DIFFER" at-0 at-c))))
+
+(print "=== builders older than the region")
+(def r0 (rows 300))
+(agree "rows 300:" r0 ((nat 0) 300))
+(print "  row 299:" (vector-ref r0 299))
+(print "  heap:" (hosted-heap (nat 0)))
+(agree "looped 2000:" (looped 2000) ((nat 1) 2000))
+(print "  heap:" (hosted-heap (nat 1)))
+(agree "sieve 10000:" (sieve 10000) ((nat 2) 10000))
+(print "  primes below 10000:" ((nat 2) 10000))
+
+(print "")
+(print "=== maps")
+(def h0 (heads prelude-forms))
+(def hc ((nat 3) prelude-forms))
+(agree "the prelude's heads:" h0 hc)
+(print "  keys:" (map-size hc) " def~:" (map-get hc 'def~) " fn:" (map-get hc 'fn) " quote:" (map-get hc 'quote))
+(agree "tally:" (tally (words text)) ((nat 4) text))
+(print "  the:" (map-get ((nat 4) text) "the") " and:" (map-get ((nat 4) text) "and"))
+(agree "persistent:" (persistent) ((nat 5)))
+(print "  " ((nat 5)))
+(agree "churn 20000:" (churn 20000) ((nat 6) 20000))
+(print "  " ((nat 6) 20000))
+
+(print "")
+(print "=== try")
+(agree "trying:" (trying) ((nat 7)))
+(map (fn (r) (print "  " r)) ((nat 7)))
+
+(def big (read-file "../prelude.eb"))
+(agree "moved 100:" (moved 100 big) ((nat 9) 100 big))
+(print "  " (car ((nat 9) 100 big)))
+
+(print "")
+(print "=== dead builders are freed")
+(hosted-heap (nat 8))
+(agree "many 20000:" (many 20000 0) ((nat 8) 20000))
+(print "  heap:" (hosted-heap (nat 8)))
+
+;; ---------------------------------------- a program that is only C
+(print "")
+(print "=== a native program")
+(def program
+  `(list (vector-ref (rows 50) 49) (sieve 1000) (map-get (heads (read-forms (read-file "../prelude.eb") "p")) 'fn)
+         (map-get (tally (words "a b a c a")) "a") (cadr (trying)) (churn 100)))
+(print (c-exec (hosted-exe program)))
+(print (run program))

@@ -6,6 +6,22 @@ stage 0: #time
 native: #time
 
 === a native program that reads files
-!! LangError: the program failed (70):
-trap: read-file: can't open the file
-  at 56-reader-native.msp:43
+(('../prelude.eb' 50) ('../lib/read.eb' 44) ('56-reader-native.msp' 22))
+stage 0 says: (('../prelude.eb' 50) ('../lib/read.eb' 44) ('56-reader-native.msp' 22))
+
+=== corners
+  (1: [] a b)
+  (1: code (1: f (1: esc x)))
+  (1: quote q)
+  def~
+  97
+  32
+  "s\n\"t"
+  -9223372036854775808
+  1000
+  5
+  -
+  nil
+  #t
+(#f . "LangError: a form at line 1 isn't closed\n  at read.eb:120")
+(#f . 'LangError: unknown character name #\\bogus (line 1)\n  at read.eb:98')

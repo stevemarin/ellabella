@@ -847,7 +847,7 @@ the native implementation (`--compile`, kernels, the cache). The steps:
 | step | what                                                                                                   | acceptance test                                                   |
 | ---- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
 | 56   | the reader in eb, native (`lib/read.eb`): forms are records with an items vector, a file and a line   | reads every source file as the prototype does (done: `tests/reader.py`) |
-| 57   | what the implementation needs from the runtime: maps, catching errors, and how its state (fresh names, accumulators, module tables) obeys §8 without builders a callee could write | a native program with maps and `try` agrees with `run` |
+| 57   | what the implementation needs from the runtime: maps, catching errors, and state (fresh names, accumulators, module tables) as builders, which a callee may write, so they are the collector's roots | a native program with maps, builders and `try` agrees with `run` (done) |
 | 58   | the evaluator on eb data, native: eval.eb with its `%` interface written in eb                       | stage-0 programs run natively with the goldens' output            |
 | 59   | brackets, code values and placement on eb data, native (bracket.eb, place.eb; the `Code` record)      | the staging experiments without splices, natively                 |
 | 60   | names, splices and modules on eb data, native (names.eb; the module system)                          | every experiment that uses no retired consumer, natively           |
@@ -981,10 +981,11 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 54  | placement in eb (Plan 5, S2) (done)          | `lib/place.eb` is the accumulator, `place`, slots, `strip_slots` and guarding: every `Acc`, `place` and `strip_slots` of the prototype (`closed_ast` too) runs it under `--eval=eb` (`placement.EB`); every experiment still prints what the prototype prints |
 | 55  | names and splice calls in eb (Plan 5, S2) (done) | `lib/names.eb` is `Interp.global_name`, `effect`, `check_statement`, `splice_call`, `code_of` and `in_module`: what a name bound by no binder means (module scope, effects, privileges), splice calls with rest lists, code-of; every experiment still prints what the prototype prints |
 | 56  | the reader in eb, native (Plan 5, S2 on eb data) (done) | `lib/read.eb`, compiled by the hosted tier, reads all 77 source files as the prototype does, form by form and line by line (`tests/reader.py`); 765× faster than the same reader at stage 0; the runtime gained `read-file`, `list->vector`, `string-concat` and hashed symbols |
+| 57  | state in the native runtime (Plan 5, S2 on eb data) (done) | `runtime/eb.c` has builders, maps and `try`. A builder's storage is malloc'd and a registry of live builders makes them roots: a collection copies what an older builder points to in the region (when the newest pointer written into it is there), scans one made in the region when the copy reaches its header, and frees it when not. Programs that keep their state in builders and maps across collected regions, and trap and recover, agree with stage 0, natively and standalone; dead builders are freed. A region that nothing can survive is now collected despite the 2x rule (21d), which bet that what callees kept was still live: a loop calling an allocating loop no longer keeps everything until it returns. `map-keys` is still missing: stage 0's key order follows content digests. Hosted code resolves relative paths as stage 0 does, against the file being run (56's standalone program had failed on that) |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–29 and 31–56 are done too. What they left for later:
+(§8). Steps 22–29 and 31–57 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an integer,

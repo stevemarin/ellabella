@@ -47,8 +47,11 @@ bootstrap compiler; the end state is a self-hosted ellabella
   prelude functions or `case`.
 - Since 56 the implementation moves onto eb data and runs as native C (the
   Python consumers retire; roadmap Plan 5, "S2 on eb data"). `lib/read.eb`
-  is the reader, written to compile with the hosted tier: no builders or
-  maps, so far. `%` primitives aren't added any more.
+  is the reader, written to compile with the hosted tier. Since 57 the
+  runtime has builders (malloc'd, registered as the collector's roots), maps
+  and `try`, so eb code there may keep its state in builders; not yet
+  `map-keys`. Hosted code resolves relative paths against the file being
+  run, as stage 0 does. `%` primitives aren't added any more.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with
   an acceptance test; README.md and docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes.

@@ -456,7 +456,11 @@ is still the prototype's, and all of it works over the prototype's data.
 Since 56 the implementation moves onto eb data and runs natively instead,
 and the Python consumers retire: `lib/read.eb`, the first piece, is compiled
 by the hosted tier and reads every source file as the prototype does, 765×
-faster than at stage 0.
+faster than at stage 0. In 57 the runtime gained the state the rest needs:
+builders (`transient`, `push!`, `map-set!`, `freeze!`), maps and `try`. A
+builder may be written by any function its maker calls, so it can point into
+a younger region; a registry of live builders makes them roots of every
+collection, and frees the dead ones.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
@@ -553,6 +557,7 @@ integer overflow (24).
 | 54  | placement in eb (Plan 5, S2)              | yes            | `lib/place.eb`: accumulators, `place`, slots and guarding for every caller under `--eval=eb`; every experiment prints what the prototype prints |
 | 55  | names and splice calls in eb (Plan 5, S2)  | yes            | `lib/names.eb`: module-scope names, effects, privileges, splice calls and code-of under `--eval=eb`; every experiment prints what the prototype prints |
 | 56  | the reader in eb, native                   | yes            | `lib/read.eb` as native C reads all 77 source files as the prototype does (`tests/reader.py`); 765× faster than at stage 0 |
+| 57  | state in the native runtime                | yes            | builders as roots of the collector, maps and `try` in `runtime/eb.c`: programs keeping their state in builders and maps across collected regions, and trapping, agree with stage 0, natively and as standalone programs; dead builders are freed |
 
 ### What plain MSP can do
 

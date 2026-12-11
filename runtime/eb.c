@@ -20,10 +20,12 @@
    reaches: a Cheney copy that stops at anything below the mark, into a
    scratch range, with final addresses computed ahead, then moved down to
    the mark. Nothing older can point into the region, since nothing is ever
-   written after it is made, so the result is the only root: no stack maps,
-   no barrier. A region is collected only when it is bigger than EB_T words
-   and at least twice what its callees already copied into it (21d), so
-   a list returned up a deep recursion isn't copied at every level. */
+   written after it is made, except a builder (57), so the roots are the
+   result and the registry of live builders: no stack maps, no barrier. A
+   region is collected only when it is bigger than EB_T words and at least
+   twice what its callees already copied into it (21d), so a list returned
+   up a deep recursion isn't copied at every level; or when nothing in it
+   can survive, which costs nothing (57). */
 
 #pragma GCC diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wunused-label"
@@ -48,7 +50,7 @@ typedef uintptr_t V;
 #define EB_BOOL(c) ((c) ? EB_TRUE : EB_FALSE)
 #define EB_TRUTHY(v) ((v) != EB_FALSE && (v) != EB_NIL)
 
-enum { K_PAIR = 1, K_BOX, K_STR, K_CLO, K_VEC, K_REC };
+enum { K_PAIR = 1, K_BOX, K_STR, K_CLO, K_VEC, K_REC, K_BLD, K_MAP };
 
 /* ------------------------------------------------------------- traps */
 /* A trap: stage 0 raises an error. Loaded (hosted-load), a guard around
@@ -126,56 +128,111 @@ static V eb_copy(V v) {
   return final;
 }
 
-/* A call returns r: collect its region if that is worth it. */
+/* Builders (57): the one write stage 0 has (49). A builder is a header
+   in the arena (K_BLD) whose raw word points to its storage, which is
+   malloc'd and doesn't move. A builder may be written by any function its
+   arena's code calls, so an older builder's slots can point into a younger
+   region: the registry of live builders makes them roots. A collection
+   copies what the slots of an older builder reach into the region (when
+   the newest pointer it was given, hi, is in it); a builder made in the
+   region is scanned when the copy reaches its header, and freed when it
+   doesn't. freeze! copies the storage into a vector, map or string. */
+typedef struct eb_bld {
+  long kind; /* 0 a vector, 1 a map, 2 a string */
+  long n, cap; /* a vector: n slots; a map: n keys in a table of cap pairs; a string: n bytes */
+  V *slots;
+  char *bytes;
+  V *hdr; /* its header, in the arena */
+  V hi;   /* the newest pointer stored in it since it was last scanned */
+  long idx; /* its place in the registry */
+} eb_bld;
+static eb_bld **eb_blds;
+static long eb_nblds, eb_capblds;
+enum { B_VEC, B_MAP, B_STR };
+#define EB_UNSET ((V)0x1a) /* an empty slot of a map's table: no value is it */
+
+static void eb_bld_free(eb_bld *b) {
+  eb_blds[b->idx] = 0;
+  while (eb_nblds && !eb_blds[eb_nblds - 1]) eb_nblds--;
+  free(b->slots), free(b->bytes), free(b);
+}
+static long eb_bld_nslots(eb_bld *b) {
+  return b->kind == B_VEC ? b->n : b->kind == B_MAP ? 2 * b->cap : 0;
+}
+static void eb_bld_scan(eb_bld *b) { /* copy what its slots reach */
+  V hi = 0, *s = b->slots;
+  for (long i = 0, n = eb_bld_nslots(b); i < n; i++) {
+    s[i] = eb_copy(s[i]);
+    if (EB_ISPTR(s[i]) && s[i] > hi) hi = s[i];
+  }
+  b->hi = hi;
+}
+
+/* Collect the region mark .. top, keeping what roots and builders reach. */
+static long eb_collect(V *mark, long n, V *roots) {
+  eb_copy_mark = mark, eb_copy_end = eb_top, eb_copy_free = eb_scratch;
+  for (long i = 0; i < n; i++) roots[i] = eb_copy(roots[i]);
+  for (long i = 0; i < eb_nblds; i++) {
+    eb_bld *b = eb_blds[i];
+    if (b && b->hdr < mark && b->hi >= (V)mark) eb_bld_scan(b);
+  }
+  for (V *scan = eb_scratch; scan < eb_copy_free;) {
+    long raw = EB_RAW(scan), nf = EB_NFIELDS(scan);
+    for (long i = 0; i < nf; i++) scan[1 + raw + i] = eb_copy(scan[1 + raw + i]);
+    if (EB_KIND(scan) == K_BLD && scan[1]) eb_bld_scan((eb_bld *)scan[1]);
+    scan += 1 + raw + nf;
+  }
+  for (long i = 0; i < eb_nblds; i++) { /* the region's builders: moved, or dead */
+    eb_bld *b = eb_blds[i];
+    if (!b || b->hdr < mark) continue;
+    if (b->hdr[0] & 1) b->hdr = (V *)(b->hdr[0] & ~(V)1);
+    else eb_bld_free(b);
+  }
+  long kept = eb_copy_free - eb_scratch;
+  memmove(mark, eb_scratch, kept * sizeof(V));
+  eb_top = mark + kept;
+  eb_collections++;
+  eb_copied += kept;
+  return kept;
+}
+
+static inline int eb_in(V v, V *mark) { return EB_ISPTR(v) && EB_OBJ(v) >= mark; }
+static int eb_builders_in(V *mark) { /* does an older builder point into mark .. top? */
+  for (long i = 0; i < eb_nblds; i++)
+    if (eb_blds[i] && eb_blds[i]->hdr < mark && eb_blds[i]->hi >= (V)mark) return 1;
+  return 0;
+}
+
+/* A call returns r: collect its region if that is worth it. When nothing
+   can survive (r isn't in the region, and no older builder points into
+   it), the 2x rule, which bets that what callees kept is still live,
+   doesn't apply: the collection copies nothing (57). */
 static V eb_leave(eb_frame *f, V r) {
   eb_fp = f->up;
   long region = eb_top - f->mark;
   if (eb_top - eb_base > eb_peak) eb_peak = eb_top - eb_base;
-  if (region <= EB_T || region < 2 * f->kept) {
+  if (region <= EB_T || (region < 2 * f->kept && (eb_in(r, f->mark) || eb_builders_in(f->mark)))) {
     eb_fp->kept += f->kept; /* its callees' survivors are now the caller's */
     return r;
   }
-  eb_copy_mark = f->mark, eb_copy_end = eb_top, eb_copy_free = eb_scratch;
-  r = eb_copy(r);
-  for (V *scan = eb_scratch; scan < eb_copy_free;) {
-    long raw = EB_RAW(scan), nf = EB_NFIELDS(scan);
-    for (long i = 0; i < nf; i++) scan[1 + raw + i] = eb_copy(scan[1 + raw + i]);
-    scan += 1 + raw + nf;
-  }
-  long kept = eb_copy_free - eb_scratch;
-  memmove(f->mark, eb_scratch, kept * sizeof(V));
-  eb_top = f->mark + kept;
-  eb_collections++;
-  eb_copied += kept;
-  eb_fp->kept += kept;
+  eb_fp->kept += eb_collect(f->mark, 1, &r);
   return r;
 }
 #define EB_ENTER eb_frame eb_f = {eb_top, 0, eb_fp}; eb_fp = &eb_f
 
 /* A call to itself in tail position (51) is a jump: the parameters take the
-   new values, and the region, which nothing older points into, keeps only
-   what they reach (21c's collection at tail calls). The 2x rule is as at a
-   return, against what the last collection kept. */
+   new values, and the region, which only builders older than it point
+   into, keeps only what they reach (21c's collection at tail calls). The
+   2x rule is as at a return, against what the last collection kept. */
 static void eb_tail(eb_frame *f, long n, V **ps, const V *vals) {
   V nv[n > 0 ? n : 1];
   for (long i = 0; i < n; i++) nv[i] = vals[i];
   long region = eb_top - f->mark;
   if (eb_top - eb_base > eb_peak) eb_peak = eb_top - eb_base;
-  if (region > EB_T && region >= 2 * f->kept) {
-    eb_copy_mark = f->mark, eb_copy_end = eb_top, eb_copy_free = eb_scratch;
-    for (long i = 0; i < n; i++) nv[i] = eb_copy(nv[i]);
-    for (V *scan = eb_scratch; scan < eb_copy_free;) {
-      long raw = EB_RAW(scan), nf = EB_NFIELDS(scan);
-      for (long j = 0; j < nf; j++) scan[1 + raw + j] = eb_copy(scan[1 + raw + j]);
-      scan += 1 + raw + nf;
-    }
-    long kept = eb_copy_free - eb_scratch;
-    memmove(f->mark, eb_scratch, kept * sizeof(V));
-    eb_top = f->mark + kept;
-    f->kept = kept;
-    eb_collections++;
-    eb_copied += kept;
-  }
+  int in = 0;
+  for (long i = 0; i < n; i++) in |= eb_in(nv[i], f->mark);
+  if (region > EB_T && (region >= 2 * f->kept || !(in || eb_builders_in(f->mark))))
+    f->kept = eb_collect(f->mark, n, nv);
   for (long i = 0; i < n; i++) *ps[i] = nv[i];
 }
 #define EB_LEAVE(r) eb_leave(&eb_f, (r))
@@ -311,15 +368,32 @@ static V eb_vector(long n, const V *xs) {
   memcpy(p + 1, xs, n * sizeof(V));
   return (V)p;
 }
+/* a vector, or what a vector builder holds so far (49) */
+static const V *eb_vec_view(V v, long *n, const char *who) {
+  if (eb_kind_is(v, K_VEC)) {
+    *n = EB_NFIELDS(EB_OBJ(v));
+    return EB_OBJ(v) + 1;
+  }
+  if (eb_kind_is(v, K_BLD) && EB_OBJ(v)[1] && ((eb_bld *)EB_OBJ(v)[1])->kind == B_VEC) {
+    *n = ((eb_bld *)EB_OBJ(v)[1])->n;
+    return ((eb_bld *)EB_OBJ(v)[1])->slots;
+  }
+  char m[96];
+  snprintf(m, sizeof m, "%s: not a vector", who);
+  eb_trap(m);
+  return 0;
+}
 static V eb_vector_ref(V v, V i) {
-  if (!eb_kind_is(v, K_VEC)) eb_trap("vector-ref: not a vector");
+  long n;
+  const V *xs = eb_vec_view(v, &n, "vector-ref");
   long k = eb_ival(i, "vector-ref");
-  if (k < 0 || k >= EB_NFIELDS(EB_OBJ(v))) eb_trap("vector-ref: index out of range");
-  return EB_OBJ(v)[1 + k];
+  if (k < 0 || k >= n) eb_trap("vector-ref: index out of range");
+  return xs[k];
 }
 static V eb_vector_length(V v) {
-  if (!eb_kind_is(v, K_VEC)) eb_trap("vector-length: not a vector");
-  return EB_FIX(EB_NFIELDS(EB_OBJ(v)));
+  long n;
+  eb_vec_view(v, &n, "vector-length");
+  return EB_FIX(n);
 }
 
 static V eb_string_length(V s) {
@@ -469,6 +543,314 @@ static V eb_apply_list(V f, V xs) {
   return eb_call(f, n, a);
 }
 
+/* ------------------------------------------------------------- maps */
+static int eb_eqv(V a, V b);
+/* A map (57): its keys are atoms (nil, a boolean, an integer, a string, a
+   symbol), compared by value. An immutable map is K_MAP: a raw word, the
+   count, then a table of cap (key, value) pairs, open addressing with
+   linear probing, at most half full; an empty slot's key is EB_UNSET.
+   map-set copies it. A map builder has the same table, malloc'd. */
+static unsigned long eb_mix(unsigned long x) {
+  x ^= x >> 33, x *= 0xff51afd7ed558ccdUL, x ^= x >> 33, x *= 0xc4ceb9fe1a85ec53UL;
+  return x ^ (x >> 33);
+}
+static unsigned long eb_key_hash(V k, const char *who) {
+  if (eb_isint(k)) return eb_mix((unsigned long)eb_ival(k, who) * 2 + 1);
+  if (eb_kind_is(k, K_STR)) {
+    unsigned long h = 1469598103934665603UL;
+    for (long i = 0; i < EB_STR_LEN(k); i++) h = (h ^ (unsigned char)EB_STR_BYTES(k)[i]) * 1099511628211UL;
+    return eb_mix(h);
+  }
+  if (EB_ISSYM(k) || k == EB_NIL || k == EB_TRUE || k == EB_FALSE) return eb_mix(k);
+  char m[96];
+  snprintf(m, sizeof m, "%s: a key must be an atom (number, string, symbol)", who);
+  eb_trap(m);
+  return 0;
+}
+/* k's slot in tab, or the empty one where it would go */
+static long eb_probe(const V *tab, long cap, V k, const char *who) {
+  long i = (long)(eb_key_hash(k, who) & (unsigned long)(cap - 1));
+  while (tab[2 * i] != EB_UNSET && !eb_eqv(tab[2 * i], k)) i = (i + 1) & (cap - 1);
+  return i;
+}
+static long eb_find(const V *tab, long cap, V k, const char *who) { /* -1: absent */
+  if (!cap) {
+    eb_key_hash(k, who);
+    return -1;
+  }
+  long i = eb_probe(tab, cap, k, who);
+  return tab[2 * i] == EB_UNSET ? -1 : i;
+}
+static void eb_tab_clear(V *tab, long cap) {
+  for (long i = 0; i < cap; i++) tab[2 * i] = EB_UNSET, tab[2 * i + 1] = EB_NIL;
+}
+static void eb_tab_put(V *tab, long cap, V k, V v) { /* k is absent, and there is room */
+  long i = eb_probe(tab, cap, k, "map");
+  tab[2 * i] = k, tab[2 * i + 1] = v;
+}
+static void eb_tab_remove(V *tab, long cap, long i) { /* backward shift */
+  long j = i;
+  for (;;) {
+    j = (j + 1) & (cap - 1);
+    if (tab[2 * j] == EB_UNSET) break;
+    long h = (long)(eb_key_hash(tab[2 * j], "map") & (unsigned long)(cap - 1));
+    if ((j > i && (h <= i || h > j)) || (j < i && h <= i && h > j)) {
+      tab[2 * i] = tab[2 * j], tab[2 * i + 1] = tab[2 * j + 1];
+      i = j;
+    }
+  }
+  tab[2 * i] = EB_UNSET, tab[2 * i + 1] = EB_NIL;
+}
+static long eb_cap_for(long n) { /* a table's capacity for n keys */
+  long cap = 0;
+  if (n) for (cap = 4; cap < 2 * n; cap *= 2) {}
+  return cap;
+}
+#define EB_MAP_N(m) ((long)EB_OBJ(m)[1])
+#define EB_MAP_CAP(m) (EB_NFIELDS(EB_OBJ(m)) / 2)
+#define EB_MAP_TAB(m) (EB_OBJ(m) + 2)
+static V eb_map_alloc(long n, long cap) {
+  V *p = eb_alloc(K_MAP, 1, 2 * cap);
+  p[1] = (V)n;
+  eb_tab_clear(p + 2, cap);
+  return (V)p;
+}
+static V eb_map_from(const V *tab, long cap, long n, long newcap) { /* rehashed */
+  V m = eb_map_alloc(n, newcap);
+  for (long i = 0; i < cap; i++)
+    if (tab[2 * i] != EB_UNSET) eb_tab_put(EB_MAP_TAB(m), newcap, tab[2 * i], tab[2 * i + 1]);
+  return m;
+}
+static V eb_empty_map(void) { return eb_map_alloc(0, 0); }
+
+static eb_bld *eb_bld_of(V b) { /* b's storage, or 0 */
+  return eb_kind_is(b, K_BLD) ? (eb_bld *)EB_OBJ(b)[1] : 0;
+}
+/* a map, or a map builder, read: its table */
+static int eb_map_view(V m, const V **tab, long *cap, long *n, const char *who) {
+  if (eb_kind_is(m, K_MAP)) {
+    *tab = EB_MAP_TAB(m), *cap = EB_MAP_CAP(m), *n = EB_MAP_N(m);
+    return 1;
+  }
+  eb_bld *b = eb_bld_of(m);
+  if (b && b->kind == B_MAP) {
+    *tab = b->slots, *cap = b->cap, *n = b->n;
+    return 1;
+  }
+  char msg[96];
+  snprintf(msg, sizeof msg, "%s: not a map", who);
+  eb_trap(msg);
+  return 0;
+}
+static V eb_map_get(long n, const V *xs) { /* (map-get m k [default]) */
+  if (n < 2 || n > 3) eb_trap("map-get takes 2 or 3 arguments");
+  const V *tab;
+  long cap, cnt;
+  eb_map_view(xs[0], &tab, &cap, &cnt, "map-get");
+  long i = eb_find(tab, cap, xs[1], "map-get");
+  return i >= 0 ? tab[2 * i + 1] : n == 3 ? xs[2] : EB_NIL;
+}
+static V eb_map_has(V m, V k) {
+  const V *tab;
+  long cap, n;
+  eb_map_view(m, &tab, &cap, &n, "map-has?");
+  return EB_BOOL(eb_find(tab, cap, k, "map-has?") >= 0);
+}
+static V eb_map_size(V m) {
+  const V *tab;
+  long cap, n;
+  eb_map_view(m, &tab, &cap, &n, "map-size");
+  return EB_FIX(n);
+}
+static V eb_map_set(V m, V k, V v) {
+  if (!eb_kind_is(m, K_MAP)) eb_trap("map-set: not a map");
+  long cap = EB_MAP_CAP(m), n = EB_MAP_N(m);
+  long i = eb_find(EB_MAP_TAB(m), cap, k, "map-set");
+  V r = eb_map_from(EB_MAP_TAB(m), cap, n + (i < 0), eb_cap_for(n + (i < 0)));
+  long j = eb_probe(EB_MAP_TAB(r), EB_MAP_CAP(r), k, "map-set");
+  EB_MAP_TAB(r)[2 * j] = k, EB_MAP_TAB(r)[2 * j + 1] = v;
+  return r;
+}
+static V eb_map_remove(V m, V k) {
+  if (!eb_kind_is(m, K_MAP)) eb_trap("map-remove: not a map");
+  long cap = EB_MAP_CAP(m), n = EB_MAP_N(m);
+  if (eb_find(EB_MAP_TAB(m), cap, k, "map-remove") < 0) return m;
+  V r = eb_map_from(EB_MAP_TAB(m), cap, n, cap);
+  eb_tab_remove(EB_MAP_TAB(r), cap, eb_probe(EB_MAP_TAB(r), cap, k, "map-remove"));
+  EB_OBJ(r)[1] = (V)(n - 1);
+  return r;
+}
+
+/* ------------------------------------------------------------- builders */
+static V eb_bld_new(long kind) {
+  eb_bld *b = calloc(1, sizeof *b);
+  if (!b) eb_trap("out of memory");
+  b->kind = kind;
+  V *h = eb_alloc(K_BLD, 1, 0);
+  h[1] = (V)b;
+  b->hdr = h;
+  if (eb_nblds == eb_capblds) {
+    eb_capblds = eb_capblds ? 2 * eb_capblds : 64;
+    eb_blds = realloc(eb_blds, eb_capblds * sizeof *eb_blds);
+    if (!eb_blds) eb_trap("out of memory");
+  }
+  b->idx = eb_nblds;
+  eb_blds[eb_nblds++] = b;
+  return (V)h;
+}
+static void eb_bld_note(eb_bld *b, V x) { /* x was stored in b */
+  if (EB_ISPTR(x) && x > b->hi) b->hi = x;
+}
+static void *eb_grow(void *p, long *cap, long need, long size) {
+  if (need <= *cap) return p;
+  long c = *cap ? *cap : 8;
+  while (c < need) c *= 2;
+  p = realloc(p, c * size);
+  if (!p) eb_trap("out of memory");
+  *cap = c;
+  return p;
+}
+static V eb_transient(V v) { /* a builder starting from vector, map or string v */
+  if (eb_kind_is(v, K_VEC)) {
+    V h = eb_bld_new(B_VEC);
+    eb_bld *b = eb_bld_of(h);
+    long n = EB_NFIELDS(EB_OBJ(v));
+    b->slots = eb_grow(0, &b->cap, n, sizeof(V));
+    memcpy(b->slots, EB_OBJ(v) + 1, n * sizeof(V));
+    b->n = n;
+    for (long i = 0; i < n; i++) eb_bld_note(b, b->slots[i]);
+    return h;
+  }
+  if (eb_kind_is(v, K_MAP)) {
+    V h = eb_bld_new(B_MAP);
+    eb_bld *b = eb_bld_of(h);
+    long cap = EB_MAP_CAP(v);
+    b->cap = cap, b->n = EB_MAP_N(v);
+    if (cap) {
+      b->slots = malloc(2 * cap * sizeof(V));
+      if (!b->slots) eb_trap("out of memory");
+      memcpy(b->slots, EB_MAP_TAB(v), 2 * cap * sizeof(V));
+      for (long i = 0; i < 2 * cap; i++) eb_bld_note(b, b->slots[i]);
+    }
+    return h;
+  }
+  if (eb_kind_is(v, K_STR)) {
+    V h = eb_bld_new(B_STR);
+    eb_bld *b = eb_bld_of(h);
+    long n = EB_STR_LEN(v);
+    b->bytes = eb_grow(0, &b->cap, n + 1, 1);
+    memcpy(b->bytes, EB_STR_BYTES(v), n);
+    b->n = n;
+    return h;
+  }
+  eb_trap("transient: expected a vector, map or string");
+  return EB_NIL;
+}
+static eb_bld *eb_writable(V v, long kind, const char *who) {
+  char m[96];
+  if (!eb_kind_is(v, K_BLD) || (EB_OBJ(v)[1] && eb_bld_of(v)->kind != kind)) {
+    snprintf(m, sizeof m, "%s: not a %s builder", who, kind == B_VEC ? "vector" : kind == B_MAP ? "map" : "string");
+    eb_trap(m);
+  }
+  if (!EB_OBJ(v)[1]) {
+    snprintf(m, sizeof m, "%s: the builder was frozen", who);
+    eb_trap(m);
+  }
+  return eb_bld_of(v);
+}
+static V eb_push(V h, V x) { /* (push! b x) -> b, with x at its end */
+  eb_bld *b = eb_bld_of(h);
+  if (b && b->kind == B_STR) {
+    if (EB_ISFIX(x) && EB_UNFIX(x) >= 0 && EB_UNFIX(x) < 256) {
+      b->bytes = eb_grow(b->bytes, &b->cap, b->n + 2, 1);
+      b->bytes[b->n++] = (char)EB_UNFIX(x);
+    } else if (eb_kind_is(x, K_STR)) {
+      b->bytes = eb_grow(b->bytes, &b->cap, b->n + EB_STR_LEN(x) + 1, 1);
+      memcpy(b->bytes + b->n, EB_STR_BYTES(x), EB_STR_LEN(x));
+      b->n += EB_STR_LEN(x);
+    } else eb_trap("push!: a string builder takes a byte or a string");
+    return h;
+  }
+  b = eb_writable(h, B_VEC, "push!");
+  b->slots = eb_grow(b->slots, &b->cap, b->n + 1, sizeof(V));
+  b->slots[b->n++] = x;
+  eb_bld_note(b, x);
+  return h;
+}
+static V eb_vector_set_x(V h, V i, V x) {
+  if (!eb_kind_is(h, K_BLD)) eb_trap("vector-set!: stage 0 writes only a builder (transient v)");
+  eb_bld *b = eb_writable(h, B_VEC, "vector-set!");
+  long k = EB_ISFIX(i) ? EB_UNFIX(i) : -1;
+  if (k < 0 || k >= b->n) eb_trap("vector-set!: index out of range");
+  b->slots[k] = x;
+  eb_bld_note(b, x);
+  return x;
+}
+static V eb_map_set_x(V h, V k, V v) {
+  eb_bld *b = eb_writable(h, B_MAP, "map-set!");
+  long i = eb_find(b->slots, b->cap, k, "map-set!");
+  if (i < 0) {
+    if (2 * (b->n + 1) > b->cap) { /* grow, and rehash */
+      long cap = eb_cap_for(b->n + 1);
+      V *tab = malloc(2 * cap * sizeof(V));
+      if (!tab) eb_trap("out of memory");
+      eb_tab_clear(tab, cap);
+      for (long j = 0; j < b->cap; j++)
+        if (b->slots[2 * j] != EB_UNSET) eb_tab_put(tab, cap, b->slots[2 * j], b->slots[2 * j + 1]);
+      free(b->slots);
+      b->slots = tab, b->cap = cap;
+    }
+    i = eb_probe(b->slots, b->cap, k, "map-set!");
+    b->slots[2 * i] = k;
+    b->n++;
+    eb_bld_note(b, k);
+  }
+  b->slots[2 * i + 1] = v;
+  eb_bld_note(b, v);
+  return h;
+}
+static V eb_map_remove_x(V h, V k) {
+  eb_bld *b = eb_writable(h, B_MAP, "map-remove!");
+  long i = eb_find(b->slots, b->cap, k, "map-remove!");
+  if (i >= 0) eb_tab_remove(b->slots, b->cap, i), b->n--;
+  return h;
+}
+static V eb_freeze(V h) { /* the value built; the builder is dead after it */
+  if (!eb_kind_is(h, K_BLD)) eb_trap("freeze!: not a builder");
+  eb_bld *b = eb_writable(h, eb_bld_of(h) ? eb_bld_of(h)->kind : B_VEC, "freeze!");
+  V r;
+  if (b->kind == B_VEC) r = eb_vector(b->n, b->slots);
+  else if (b->kind == B_MAP) r = eb_map_from(b->slots, b->cap, b->n, eb_cap_for(b->n));
+  else r = eb_string(b->bytes ? b->bytes : "", b->n);
+  EB_OBJ(h)[1] = 0;
+  eb_bld_free(b);
+  return r;
+}
+
+/* ------------------------------------------------------------- try */
+/* (try thunk) -> (#t . its value), or (#f . the error's message) (57). A
+   trap unwinds to here: the frames it skips leave their regions to the
+   caller's, which collects them when it returns, so a builder written
+   before the trap keeps what was written. */
+static V eb_try(V thunk) {
+  jmp_buf jb, *saved = eb_trap_to;
+  eb_frame *fp = eb_fp;
+  eb_trap_to = &jb;
+  if (setjmp(jb)) {
+    eb_trap_to = saved;
+    eb_fp = fp;
+    long n = (long)strlen(eb_trap_msg);
+    V *p = eb_alloc(K_STR, 1 + (n + 19) / 8, 0);
+    p[1] = (V)(n + 11);
+    memcpy((char *)(p + 2), "LangError: ", 11);
+    memcpy((char *)(p + 2) + 11, eb_trap_msg, n + 1);
+    return eb_cons(EB_FALSE, (V)p);
+  }
+  V r = EB_CALL0(thunk);
+  eb_trap_to = saved;
+  return eb_cons(EB_TRUE, r);
+}
+
 /* ------------------------------------------------------------- equality */
 static int eb_eqv(V a, V b) { /* eq?: atoms by value, as stage 0 does */
   if (a == b) return 1;
@@ -495,6 +877,16 @@ static int eb_equal(V a, V b) {
     if (n != EB_NFIELDS(EB_OBJ(b))) return 0;
     for (long i = 0; i < n; i++)
       if (!eb_equal(EB_OBJ(a)[1 + i], EB_OBJ(b)[1 + i])) return 0;
+    return 1;
+  }
+  if (eb_kind_is(a, K_MAP) && eb_kind_is(b, K_MAP)) {
+    if (EB_MAP_N(a) != EB_MAP_N(b)) return 0;
+    for (long i = 0; i < EB_MAP_CAP(a); i++) {
+      V k = EB_MAP_TAB(a)[2 * i];
+      if (k == EB_UNSET) continue;
+      long j = eb_find(EB_MAP_TAB(b), EB_MAP_CAP(b), k, "equal?");
+      if (j < 0 || !eb_equal(EB_MAP_TAB(a)[2 * i + 1], EB_MAP_TAB(b)[2 * j + 1])) return 0;
+    }
     return 1;
   }
   if (eb_kind_is(a, K_CLO) || eb_kind_is(b, K_CLO)) eb_trap("equal?: functions have no equality");
@@ -548,6 +940,8 @@ static void eb_show(FILE *o, V v, int top) {
     }
     fputc('>', o);
   } else if (eb_kind_is(v, K_CLO)) fputs("#<fn>", o);
+  else if (eb_kind_is(v, K_MAP)) fprintf(o, "#<map %ld>", EB_MAP_N(v));
+  else if (eb_kind_is(v, K_BLD)) fputs("#<builder>", o);
   else fputs("#<?>", o);
 }
 static V eb_print(long n, const V *xs) {
@@ -578,7 +972,7 @@ long eb_tag(V v) {
   if (v == EB_TRUE || v == EB_FALSE) return 1;
   if (eb_isint(v)) return 2;
   if (EB_ISSYM(v)) return 3;
-  if (EB_ISPTR(v)) return 3 + EB_KIND(EB_OBJ(v)); /* 4 pair 6 str 7 clo 8 vec 9 rec */
+  if (EB_ISPTR(v)) return 3 + EB_KIND(EB_OBJ(v)); /* 4 pair 6 str 7 clo 8 vec 9 rec 10 builder 11 map */
   return -1;
 }
 long eb_host_int(V v) { return eb_ival(v, "host"); }
@@ -595,10 +989,20 @@ V eb_host_vector(long n, const V *xs) { return eb_vector(n, xs); }
 long eb_host_vec_len(V v) { return EB_NFIELDS(EB_OBJ(v)); }
 V eb_host_vec_ref(V v, long i) { return EB_OBJ(v)[1 + i]; }
 V eb_host_record(long n, const V *xs) { return eb_make_record(n, xs); }
+V eb_host_empty_map(void) { return eb_empty_map(); }
+V eb_host_map_set(V m, V k, V v) { return eb_map_set(m, k, v); }
+long eb_host_map_cap(V m) { return EB_MAP_CAP(m); }
+V eb_host_map_slot(V m, long i) { return EB_MAP_TAB(m)[i]; } /* 2i: a key, or 0x1a; 2i+1 its value */
 V *eb_host_top(void) { return eb_top; }
-void eb_host_reset(V *mark) { eb_top = mark; } /* what one call made is dropped */
+void eb_host_reset(V *mark) { /* what one call made is dropped */
+  for (long i = 0; i < eb_nblds; i++)
+    if (eb_blds[i] && eb_blds[i]->hdr >= mark) eb_bld_free(eb_blds[i]);
+  eb_top = mark;
+}
 void eb_host_stats(long *out) {
-  out[0] = eb_allocated, out[1] = eb_collections, out[2] = eb_copied, out[3] = eb_peak;
+  long live = 0;
+  for (long i = 0; i < eb_nblds; i++) live += eb_blds[i] != 0;
+  out[0] = eb_allocated, out[1] = eb_collections, out[2] = eb_copied, out[3] = eb_peak, out[4] = live;
   eb_allocated = eb_collections = eb_copied = eb_peak = 0;
 }
 const char *eb_host_call(V f, long n, const V *args, V *out) {

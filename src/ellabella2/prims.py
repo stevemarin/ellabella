@@ -2154,8 +2154,9 @@ def install_prims(I: Interp) -> None:
 
     @p("c-exec")
     def _c_exec(exe: Value) -> str:
-        """(c-exec exe) -> what it prints"""
-        r = subprocess.run([exe], capture_output=True, text=True, check=False)
+        """(c-exec exe) -> what it prints. It runs in the directory of the
+        file being run, so a relative path means what read-file takes it to"""
+        r = subprocess.run([exe], capture_output=True, text=True, check=False, cwd=I.file_dir)
         if r.returncode != 0:
             raise LangError(f"the program failed ({r.returncode}):\n{r.stderr.strip()}")
         return r.stdout.rstrip("\n")
@@ -2622,10 +2623,22 @@ def install_prims(I: Interp) -> None:
         path = c_build(runtime_c() + "\n" + unit, True, "#define _DEFAULT_SOURCE 1\n")
         h = Hosted(path)
         out = h.V()
-        what = h.lib.eb_host_run(ctypes.byref(out))
+        with in_file_dir():
+            what = h.lib.eb_host_run(ctypes.byref(out))
         if what is not None:
             raise LangError(f"hosted: {what.decode()}")
         return h.from_host(out.value)
+
+    @contextlib.contextmanager
+    def in_file_dir() -> Any:
+        """Hosted code runs in the directory of the file being run, so its
+        read-file resolves a relative path as stage 0's does (57)."""
+        here = os.getcwd()
+        os.chdir(I.file_dir)
+        try:
+            yield
+        finally:
+            os.chdir(here)
 
     class Hosted:
         """A loaded unit: its library, with a heap of its own, and the
@@ -2656,6 +2669,10 @@ def install_prims(I: Interp) -> None:
                 ("eb_host_vec_len", [V], ctypes.c_long),
                 ("eb_host_vec_ref", [V, ctypes.c_long], V),
                 ("eb_host_record", [ctypes.c_long, ctypes.POINTER(V)], V),
+                ("eb_host_empty_map", [], V),
+                ("eb_host_map_set", [V, V, V], V),
+                ("eb_host_map_cap", [V], ctypes.c_long),
+                ("eb_host_map_slot", [V, ctypes.c_long], V),
                 ("eb_host_top", [], ctypes.c_void_p),
                 ("eb_host_reset", [ctypes.c_void_p], None),
                 ("eb_host_stats", [ctypes.POINTER(ctypes.c_long)], None),
@@ -2691,6 +2708,11 @@ def install_prims(I: Interp) -> None:
             if isinstance(x, Record):  # (51)
                 fs = [self.to_host(x.tag), *(self.to_host(y) for y in x.vals)]
                 return int(lib.eb_host_record(len(fs), (self.V * len(fs))(*fs)))
+            if isinstance(x, PMap):  # (57)
+                m = int(lib.eb_host_empty_map())
+                for k, y in map_items(x):
+                    m = int(lib.eb_host_map_set(m, self.to_host(k), self.to_host(y)))
+                return m
             if isinstance(x, HostedFn) and x.unit is self:
                 return x.v
             raise LangError(f"hosted: can't pass {show(x)} to hosted code")
@@ -2728,6 +2750,16 @@ def install_prims(I: Interp) -> None:
                     for i in range(lib.eb_host_vec_len(v))
                 ]
                 return Vector(xs) if tag == 8 else Record(xs[0], tuple(xs[1:]))
+            if tag == 11:  # a map (57): its table's filled slots
+                m = PMap(HNode(0, ()), 0)
+                for i in range(lib.eb_host_map_cap(v)):
+                    k = lib.eb_host_map_slot(v, 2 * i)
+                    if k != 0x1A:
+                        key = self.from_host(k, made)
+                        m = m.set(map_key(key, "hosted"), self.from_host(lib.eb_host_map_slot(v, 2 * i + 1), made))
+                return m
+            if tag == 10:
+                raise LangError("hosted: a builder can't leave hosted code: freeze! it")
             raise LangError(f"hosted: a value of unknown kind {tag}")
 
     class HostedFn:
@@ -2746,7 +2778,8 @@ def install_prims(I: Interp) -> None:
             args = (u.V * max(1, len(xs)))(*[u.to_host(x) for x in xs])
             out = u.V()
             I.out.flush()
-            what = lib.eb_host_call(self.v, len(xs), args, ctypes.byref(out))
+            with in_file_dir():
+                what = lib.eb_host_call(self.v, len(xs), args, ctypes.byref(out))
             if what is not None:
                 lib.eb_host_reset(mark)
                 raise LangError(f"hosted: {what.decode()}")
@@ -2774,12 +2807,13 @@ def install_prims(I: Interp) -> None:
     @p("hosted-heap")
     def _hosted_heap(f: Value) -> Value:
         """(hosted-heap f) -> what f's unit's heap did since the last ask:
-        ((allocated . words) (collections . n) (copied . words) (peak . words))"""
+        ((allocated . words) (collections . n) (copied . words) (peak . words)
+        (builders . n)): builders is how many are live now (57)"""
         if not isinstance(f, HostedFn):
             raise LangError(f"hosted-heap expects a hosted function, got {show(f)}")
-        out = (ctypes.c_long * 4)()
+        out = (ctypes.c_long * 5)()
         f.unit.lib.eb_host_stats(out)
-        names = ("allocated", "collections", "copied", "peak")
+        names = ("allocated", "collections", "copied", "peak", "builders")
         return from_list([Pair(S(n), int(x)) for n, x in zip(names, out)])
 
     @p("source-code")
