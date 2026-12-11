@@ -452,8 +452,11 @@ counts and error positions included (`tests/evaleb.py`). Since 53
 `lib/bracket.eb` builds brackets too: binders renamed, escapes spliced,
 values persisted; since 54 `lib/place.eb` decides where genlets land, and
 since 55 `lib/names.eb` resolves names and calls splices. The module system
-is still the prototype's, and all of it works over the prototype's data;
-those are the next pieces.
+is still the prototype's, and all of it works over the prototype's data.
+Since 56 the implementation moves onto eb data and runs natively instead,
+and the Python consumers retire: `lib/read.eb`, the first piece, is compiled
+by the hosted tier and reads every source file as the prototype does, 765×
+faster than at stage 0.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
@@ -549,6 +552,7 @@ integer overflow (24).
 | 53  | building code in eb (Plan 5, S2)           | yes            | `lib/bracket.eb` builds brackets and the file as a bracket under `--eval=eb`; every experiment prints what the prototype prints; placement, module names and splice calls still the prototype's |
 | 54  | placement in eb (Plan 5, S2)              | yes            | `lib/place.eb`: accumulators, `place`, slots and guarding for every caller under `--eval=eb`; every experiment prints what the prototype prints |
 | 55  | names and splice calls in eb (Plan 5, S2)  | yes            | `lib/names.eb`: module-scope names, effects, privileges, splice calls and code-of under `--eval=eb`; every experiment prints what the prototype prints |
+| 56  | the reader in eb, native                   | yes            | `lib/read.eb` as native C reads all 77 source files as the prototype does (`tests/reader.py`); 765× faster than at stage 0 |
 
 ### What plain MSP can do
 
@@ -931,7 +935,9 @@ that with the same machinery, by treating the file itself as a bracket.
 - Self-hosting (roadmap Plan 5). S1, the hosted C tier with a heap and the
   arena runtime, is done (50, 51). S2 has begun: the evaluator (52) and
   the bracket builder (53), placement (54) and names and splices (55) are
-  in eb. The module system is next, then the forms as eb data.
+  in eb, over the prototype's data. Since 56 the implementation moves onto
+  eb data and runs natively (roadmap Plan 5, "S2 on eb data"); the reader is
+  done, the runtime's maps, errors and state are next.
 - Compile generators too, so the cost of generation can be measured on the same
   footing. That comes with self-hosting, since the Python back end is frozen.
   In 19, generating is still 5 ms for 16 functions, against 1 ms for Python to

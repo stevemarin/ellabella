@@ -447,6 +447,54 @@ proof names the variable it binds, so using it outside is a scope error, but
 outside its test. A proof's facts are still per index, not relations between
 indexes (`j < i`), which is what 3 would add.
 
+**Proofs at the C boundary (proposed).** Proofs exist only in kernels eb
+generates. Around them:
+
+| code                                    | bounds safety today                                                                                                     |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| eb kernels (`CGen`)                     | proofs remove checks; anything unproved goes through `msp_idx`                                                          |
+| C functions a kernel calls (39)         | no slices cross: a pointer parameter is `(c "long *")`, opaque to kernels; only `msp_i32` checks an `int` argument       |
+| a C program calling kernels (41)        | plain C: unchecked                                                                                                      |
+| the hosted tier (`runtime/eb.c`, 50–51) | no proofs: `eb_vector_ref` always checks                                                                                |
+
+The hole is on the C-out side: a kernel's checks and proofs are all against the
+slice length `n` its C caller passes. A caller that passes `{p, 1000}` for a
+10-element array makes a proved kernel, and a checked one, read past the end.
+So the C caller is trusted for every slice it builds, and nothing says so.
+
+The trusted base for proofs is small but unchecked: `index-proof` (privileged),
+the makers and lemmas in `lib/slices.eb` and `lib/streams.eb`, `CGen`'s rule
+that an unchecked access goes through an unassigned variable plus a constant,
+`trust-index` (an effect), `msp_proof` under `MSP_CHECK_PROOFS`, and below
+them `CGen` and `cc`. Four ways to extend proofs past kernels, in the order
+they pay off:
+
+1. **Slices made safely in C.** The emitted header gets `MSP_SLICE(array)`, a
+   slice built with `sizeof`, so a C caller passing an array can't get `n`
+   wrong; a pointer still needs its length from the caller. Tests build the C
+   program with `-DMSP_CHECK_PROOFS` (and ASan). Acceptance: 41's `main.c`
+   builds its slices with the macro, and a wrong length in a test program
+   traps in the debug build.
+2. **Proofs in the hosted tier.** `lib/hosted.eb` learns `unchecked-ref`,
+   `unchecked-set!` and `unchecked-add`, and `runtime/eb.c` a proof check
+   under the same flag, so library proofs remove checks in native code too.
+   This belongs with Plan 5's S3: without it every vector access in the
+   self-hosted compiler pays a check. Acceptance: 28's and 40's proved loops
+   compiled by `hosted-c` with 0 checks, agreeing with `run`.
+3. **Slices into C functions.** `c-import` reads a pointer-and-length pair as
+   a `(slice t)` parameter when the header says they belong together (clang's
+   `__counted_by`, GCC's `access` attribute, or an annotation of eb's own;
+   which of these clang's JSON AST exposes on parameters is to be checked).
+   That is the header's claim, so it is trusted like `trust-index`: the
+   program grants it when it imports the function, and the debug build checks
+   it at the call. Acceptance: a kernel passes a slice to a C function taking
+   `(const long *, size_t)`, and a header with a wrong length traps in debug.
+4. **Checking hand-written C** is a verifier's job (Frama-C, CBMC) and outside
+   this design: ellabella's answer is to generate the C instead.
+
+Which comes first depends on the user: calling eb from existing C code bases
+wants 1 and 3; the native compiler wants 2.
+
 ### H. Generated code carries its memory facts
 
 Experiment 21 measured what staging does to run-time memory, with two prototype
@@ -782,9 +830,30 @@ projection applied to the language itself. Experiment 19 already did it for a
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | S1   | **Hosted C tier and runtime.** Heap values (pairs, closures, vectors, records, strings, code values), the arena runtime of §8, primitives and I/O, written in C                     | experiment 19's compiled output runs as native C with a heap (done: 50) |
 | S2   | **The full interpreter in eb.** Grow 19's interpreter to the whole language, including `build`, the `Code` record, `genlet` placement and both scope checks                         | runs every experiment, with the same golden output as the prototype (the evaluator: 52; building: 53; placement: 54; names and splices: 55) |
-| S3   | **Stage it.** The staged interpreter is the compiler; `offshore` emits hosted-tier C                                                                                                | the compiler, run by the prototype, compiles all experiments        |
+| S3   | **Stage it.** The staged interpreter is the compiler; `offshore` emits hosted-tier C, with proofs removing checks there as in kernels (§F, "Proofs at the C boundary", 2)            | the compiler, run by the prototype, compiles all experiments        |
 | S4   | **Bootstrap.** The prototype compiles the compiler to `eb1`; `eb1` compiles it again to `eb2`                                                                                       | `eb1` and `eb2` produce byte-identical C: the fixed point           |
 | S5   | **`run` while a native program runs.** Interpret generated code at first; compile code that is used often with `cc` + `dlopen` behind a content-hash cache (what `c-load` does now) | experiment 15's break-even measured natively                        |
+
+**S2 on eb data, natively (decided 2026-12-11).** Experiments 52–55 put the
+evaluator, the bracket builder, placement and names in eb, but over the
+prototype's Python data, through `%` primitives, so they run only on the
+prototype. The Python consumers (`pygen`, `cgen`, the printer, the level
+checker, images, the cache) retire instead of being taught eb data: the
+implementation moves onto eb data and runs as native C through the hosted
+tier, and the prototype stays as the bootstrap and the reference the goldens
+come from. Until a consumer is rewritten in eb, what it gave is missing from
+the native implementation (`--compile`, kernels, the cache). The steps:
+
+| step | what                                                                                                   | acceptance test                                                   |
+| ---- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| 56   | the reader in eb, native (`lib/read.eb`): forms are records with an items vector, a file and a line   | reads every source file as the prototype does (done: `tests/reader.py`) |
+| 57   | what the implementation needs from the runtime: maps, catching errors, and how its state (fresh names, accumulators, module tables) obeys §8 without builders a callee could write | a native program with maps and `try` agrees with `run` |
+| 58   | the evaluator on eb data, native: eval.eb with its `%` interface written in eb                       | stage-0 programs run natively with the goldens' output            |
+| 59   | brackets, code values and placement on eb data, native (bracket.eb, place.eb; the `Code` record)      | the staging experiments without splices, natively                 |
+| 60   | names, splices and modules on eb data, native (names.eb; the module system)                          | every experiment that uses no retired consumer, natively           |
+| 61   | the printer in eb (code as the goldens show it)                                                        | a golden harness for the native implementation                    |
+
+Then S3: the implementation, compiled by the hosted tier, is the compiler.
 
 **What it decides early.** S2 is the hard step: the `Code` record, placement and
 C4C must be written in eb, so they need a written semantics before that point,
@@ -911,10 +980,11 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 53  | building code in eb (Plan 5, S2) (done)      | `lib/bracket.eb` is `Interp.build`: binders renamed, escapes evaluated by eval.eb, stage-0 values persisted, positions kept, binders and conditional parts as scopes for genlets; brackets and the file as a bracket are built by it under `--eval=eb`, and every experiment still prints what the prototype prints; placement, module names and splice calls still the prototype's |
 | 54  | placement in eb (Plan 5, S2) (done)          | `lib/place.eb` is the accumulator, `place`, slots, `strip_slots` and guarding: every `Acc`, `place` and `strip_slots` of the prototype (`closed_ast` too) runs it under `--eval=eb` (`placement.EB`); every experiment still prints what the prototype prints |
 | 55  | names and splice calls in eb (Plan 5, S2) (done) | `lib/names.eb` is `Interp.global_name`, `effect`, `check_statement`, `splice_call`, `code_of` and `in_module`: what a name bound by no binder means (module scope, effects, privileges), splice calls with rest lists, code-of; every experiment still prints what the prototype prints |
+| 56  | the reader in eb, native (Plan 5, S2 on eb data) (done) | `lib/read.eb`, compiled by the hosted tier, reads all 77 source files as the prototype does, form by form and line by line (`tests/reader.py`); 765× faster than the same reader at stage 0; the runtime gained `read-file`, `list->vector`, `string-concat` and hashed symbols |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–29 and 31–55 are done too. What they left for later:
+(§8). Steps 22–29 and 31–56 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an integer,
@@ -938,10 +1008,13 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   `s-indices`, `s-windows` and `with-length` make proofs; a plain `s-range` is
   still checked, since its bound is just code, and so is a constant index
   outside a `with-length`. (The roadmap's row for 40 named 17's pipelines, but
-  they range over integers and read no vectors: 40 measures 28's.) User User
+  they range over integers and read no vectors: 40 measures 28's.) User
   code makes proofs through tests the library emits and lemmas over proofs, or
   trusts them with `trust-index`, an effect (42, §F). "Standard library" means
   `prelude.eb` and `lib/`, by path. At stage 0 `unchecked-ref` is still checked.
+  Proofs stop at the kernel: a C caller is trusted for each slice's length, C
+  functions take no slices, and the hosted tier has none (§F, "Proofs at the C
+  boundary", proposed).
 - **C tools, as 29 and 39 left them.** `c-import` reads structs, enums and
   prototypes (not unions), and maps types it doesn't know to `(c "type")`; a
   kernel can pass such fields along but not compute with them, nor call a C
@@ -1022,8 +1095,9 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   instances, `def~`). They run compiled by PyGen, so `--eval=eb` is 5–8×
   slower than the prototype's evaluator, and take about four Python frames
   for each of its, so `--eval=eb` raises the recursion limit to four million.
-  Next: the module system, then the forms, environments and code values as
-  eb data, until no `%` primitive is left.
+  This bridge is not extended further: since 56 the implementation moves
+  onto eb data and runs natively (Plan 5, "S2 on eb data"), and these files
+  are ported onto it there, their `%` interface written in eb.
 - **Long-running programs, as 34 left them.** Tenuring is simulated by replaying
   traces, like 21c's policy; 21d's C runtime doesn't do it yet. The memory tools
   count a code value as one object and its syntax not at all, and records and

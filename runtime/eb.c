@@ -250,14 +250,34 @@ static inline long eb_cmp(V a, V b, const char *who) {
 /* ------------------------------------------------------------- symbols */
 static char **eb_sym_names;
 static long eb_nsyms, eb_sym_cap;
+static long *eb_sym_table, eb_sym_slots; /* open addressing: symbol number + 1, or 0 */
+static unsigned long eb_hash(const char *s) {
+  unsigned long h = 14695981039346656037UL; /* FNV-1a */
+  for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211UL;
+  return h;
+}
 static V eb_intern(const char *name) {
-  for (long i = 0; i < eb_nsyms; i++) /* few symbols, interned at load */
-    if (strcmp(eb_sym_names[i], name) == 0) return ((V)i << 3) | 6;
+  if (2 * (eb_nsyms + 1) > eb_sym_slots) { /* keep the table at most half full */
+    long n = eb_sym_slots ? 2 * eb_sym_slots : 256;
+    long *t = calloc(n, sizeof(long));
+    for (long i = 0; i < eb_nsyms; i++) {
+      unsigned long h = eb_hash(eb_sym_names[i]) & (n - 1);
+      while (t[h]) h = (h + 1) & (n - 1);
+      t[h] = i + 1;
+    }
+    free(eb_sym_table);
+    eb_sym_table = t, eb_sym_slots = n;
+  }
+  unsigned long h = eb_hash(name) & (eb_sym_slots - 1);
+  for (; eb_sym_table[h]; h = (h + 1) & (eb_sym_slots - 1))
+    if (strcmp(eb_sym_names[eb_sym_table[h] - 1], name) == 0)
+      return ((V)(eb_sym_table[h] - 1) << 3) | 6;
   if (eb_nsyms == eb_sym_cap) {
     eb_sym_cap = eb_sym_cap ? 2 * eb_sym_cap : 64;
     eb_sym_names = realloc(eb_sym_names, eb_sym_cap * sizeof(char *));
   }
   eb_sym_names[eb_nsyms] = strdup(name);
+  eb_sym_table[h] = eb_nsyms + 1;
   return ((V)eb_nsyms++ << 3) | 6;
 }
 static const char *eb_sym_name(V s) { return eb_sym_names[s >> 3]; }
@@ -333,6 +353,44 @@ static V eb_substring(V s, V a, V z) {
   long i = eb_ival(a, "substring"), j = eb_ival(z, "substring");
   if (i < 0 || i > j || j > EB_STR_LEN(s)) eb_trap("substring: out of range");
   return eb_string(EB_STR_BYTES(s) + i, j - i);
+}
+static V eb_string_concat(V xs) { /* the strings of list xs, joined */
+  long len = 0;
+  for (V p = xs; p != EB_NIL; p = eb_cdr(p)) {
+    if (!eb_kind_is(EB_OBJ(p)[1], K_STR)) eb_trap("string-concat: not a string");
+    len += EB_STR_LEN(EB_OBJ(p)[1]);
+  }
+  V *r = eb_alloc(K_STR, 1 + (len + 8) / 8, 0);
+  r[1] = (V)len;
+  char *d = (char *)(r + 2);
+  for (V p = xs; p != EB_NIL; p = EB_OBJ(p)[2]) {
+    memcpy(d, EB_STR_BYTES(EB_OBJ(p)[1]), EB_STR_LEN(EB_OBJ(p)[1]));
+    d += EB_STR_LEN(EB_OBJ(p)[1]);
+  }
+  *d = 0;
+  return (V)r;
+}
+static V eb_list_to_vector(V xs) {
+  long n = 0;
+  for (V p = xs; p != EB_NIL; p = eb_cdr(p)) n++;
+  V *v = eb_alloc(K_VEC, 0, n);
+  long i = 1;
+  for (V p = xs; p != EB_NIL; p = EB_OBJ(p)[2]) v[i++] = EB_OBJ(p)[1];
+  return (V)v;
+}
+static V eb_read_file(V path) { /* a file's bytes, as a string */
+  if (!eb_kind_is(path, K_STR)) eb_trap("read-file: not a string");
+  FILE *f = fopen(EB_STR_BYTES(path), "rb");
+  if (!f) eb_trap("read-file: can't open the file");
+  fseek(f, 0, SEEK_END);
+  long n = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  V *p = eb_alloc(K_STR, 1 + (n + 8) / 8, 0);
+  p[1] = (V)n;
+  if (fread(p + 2, 1, n, f) != (size_t)n) eb_trap("read-file: short read");
+  ((char *)(p + 2))[n] = 0;
+  fclose(f);
+  return (V)p;
 }
 static V eb_symbol_string(V x) {
   if (!EB_ISSYM(x)) eb_trap("symbol->string: not a symbol");

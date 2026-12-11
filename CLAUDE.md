@@ -45,6 +45,10 @@ bootstrap compiler; the end state is a self-hosted ellabella
   data and its bracket builder through `%` primitives (`ebeval.py`,
   `syntax.EVAL_PRIMS`, privileged). It runs compiled, so it may not call
   prelude functions or `case`.
+- Since 56 the implementation moves onto eb data and runs as native C (the
+  Python consumers retire; roadmap Plan 5, "S2 on eb data"). `lib/read.eb`
+  is the reader, written to compile with the hosted tier: no builders or
+  maps, so far. `%` primitives aren't added any more.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with
   an acceptance test; README.md and docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes.
@@ -59,6 +63,7 @@ python3 tests/golden.py [NN ...]      # both modes vs tests/golden/; --update re
 python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders has 1 expected mismatch)
 python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
 python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52–55); ~7 min
+python3 tests/reader.py               # lib/read.eb, native, reads every source as the prototype (56)
 uv run mypy                           # strict, src/ and tests/
 uv run ruff check src tests
 ```

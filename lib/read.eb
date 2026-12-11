@@ -1,0 +1,181 @@
+;; read.eb — the reader, in eb (roadmap Plan 5, S2; experiment 56).
+;;
+;; reader.py's tokenize and parse, as eb over eb data, written so that the
+;; hosted tier compiles it (lib/hosted.eb): no builders or maps, nothing but
+;; lists, records, vectors, strings and symbols. It is the first piece of the
+;; implementation that runs natively, with no Python (56).
+;;
+;;   (read-forms text file) -> the forms of text, in order
+;;
+;; A list form is a record (form items file line): items is a vector, and
+;; file and line say where it starts, for error messages. [a b] reads as
+;; ([] a b) (43); `e, ~e and 'e as (code e), (esc e) and (quote e). An atom
+;; is #t, #f, nil, an integer, or a symbol; "..." is a string (\n and \t
+;; escape a newline and a tab, \ anything else itself); #\a is the byte 97,
+;; and #\space, #\newline, #\tab, #\nul name bytes too. ; starts a comment
+;; to the end of the line. ~ inside a name is a letter (def~).
+;;
+;;   (dump-form x) -> x as canonical text: what tests/reader.py compares
+;;                    with the prototype's reader, file by file
+
+(export read-forms dump-form form? form-items form-line form-file)
+
+;; ---------------------------------------------------------------- forms
+(def (make-form items file line) (make-record 'form items file line))
+(def (form? x) (record-of? x 'form))
+(def (form-items f) (record-get f 'form 0))
+(def (form-file f) (record-get f 'form 1))
+(def (form-line f) (record-get f 'form 2))
+
+;; ---------------------------------------------------------------- tokens
+;; A token is (tok kind value line): kind is one of open close sq-open
+;; sq-close bq esc quote (value nil), str (a string), byte (an integer) or
+;; atom (its text).
+(def (tok kind value line) (make-record 'tok kind value line))
+(def (tok-kind t) (record-get t 'tok 0))
+(def (tok-value t) (record-get t 'tok 1))
+(def (tok-line t) (record-get t 'tok 2))
+
+(def (space? c) (or (= c 32) (= c 10) (= c 9) (= c 13) (= c 11) (= c 12)))
+(def (alpha? c) (or (and (>= c 97) (<= c 122)) (and (>= c 65) (<= c 90))))
+(def (ends-atom? c)                ; whitespace ( ) [ ] ` ' ; " end a name; ~ doesn't
+  (or (space? c) (= c 40) (= c 41) (= c 91) (= c 93) (= c 96) (= c 39) (= c 59) (= c 34)))
+(def (punct c)                     ; the kind of a one-character token, or #f
+  (cond ((= c 40) 'open) ((= c 41) 'close) ((= c 91) 'sq-open) ((= c 93) 'sq-close)
+        ((= c 96) 'bq) ((= c 126) 'esc) ((= c 39) 'quote) (else #f)))
+
+(def (tokens s)                    ; s's tokens, in order
+  (reverse-onto (scan s 0 1 nil) nil))
+(def (reverse-onto xs acc) (if (null? xs) acc (reverse-onto (cdr xs) (cons (car xs) acc))))
+
+;; scan: from byte i on line `line`, with the tokens so far (newest first)
+(def (scan s i line acc)
+  (if (>= i (string-length s)) acc
+      (let c (string-ref s i)
+        (cond ((= c 10) (scan s (+ i 1) (+ line 1) acc))
+              ((space? c) (scan s (+ i 1) line acc))
+              ((= c 59) (scan s (line-end s i) line acc))
+              ((punct c) (scan s (+ i 1) line (cons (tok (punct c) nil line) acc)))
+              ((and (= c 35) (< (+ i 1) (string-length s)) (= (string-ref s (+ i 1)) 92))
+               (let j (byte-end s i)
+                 (scan s j line (cons (tok 'byte (byte-of (substring s (+ i 2) j) line) line) acc))))
+              ((= c 34)
+               (let j (string-end s (+ i 1))
+                 (scan s (+ j 1) (+ line (newlines s i j 0)) (cons (tok 'str (unescape s (+ i 1) j nil) line) acc))))
+              (else
+               (let j (atom-end s i)
+                 (scan s j line (cons (tok 'atom (substring s i j) line) acc))))))))
+
+(def (line-end s i) (if (or (>= i (string-length s)) (= (string-ref s i) 10)) i (line-end s (+ i 1))))
+(def (atom-end s j) (if (or (>= j (string-length s)) (ends-atom? (string-ref s j))) j (atom-end s (+ j 1))))
+(def (string-end s j)              ; the closing quote, skipping escaped characters
+  (cond ((= (string-ref s j) 34) j)
+        ((= (string-ref s j) 92) (string-end s (+ j 2)))
+        (else (string-end s (+ j 1)))))
+(def (newlines s i j n) (if (>= i j) n (newlines s (+ i 1) j (if (= (string-ref s i) 10) (+ n 1) n))))
+(def (unescape s i j acc)          ; the string between i and j, escapes undone
+  (if (>= i j) (string-concat (reverse-onto acc nil))
+      (let c (string-ref s i)
+        (if (= c 92)
+            (let d (string-ref s (+ i 1))
+              (unescape s (+ i 2) j (cons (cond ((= d 110) (byte-string 10)) ((= d 116) (byte-string 9))
+                                                (else (substring s (+ i 1) (+ i 2))))
+                                          acc)))
+            (let k (plain-end s i j)
+              (unescape s k j (cons (substring s i k) acc)))))))
+(def (plain-end s i j) (if (or (>= i j) (= (string-ref s i) 92)) i (plain-end s (+ i 1) j)))
+(def (byte-string b) (if (= b 10) "\n" "\t"))
+
+;; #\a: one character, or a name made of letters
+(def (byte-end s i)
+  (if (and (< (+ i 2) (string-length s)) (alpha? (string-ref s (+ i 2))))
+      (letters-end s (+ i 3))
+      (+ i 3)))
+(def (letters-end s j) (if (and (< j (string-length s)) (alpha? (string-ref s j))) (letters-end s (+ j 1)) j))
+(def (byte-of text line)
+  (cond ((= (string-length text) 1) (string-ref text 0))
+        ((equal? text "space") 32) ((equal? text "newline") 10) ((equal? text "tab") 9) ((equal? text "nul") 0)
+        (else (error (string-append "unknown character name #\\" text " (line " (int->string line) ")")))))
+
+;; ---------------------------------------------------------------- forms from tokens
+(def (read-forms text file)
+  (read-all (tokens text) file nil))
+(def (read-all ts file acc)
+  (if (null? ts) (reverse-onto acc nil)
+      (let r (read1 ts file)
+        (read-all (cdr r) file (cons (car r) acc)))))
+
+;; read1: the first datum of ts -> (datum . the tokens after it)
+(def (read1 ts file)
+  (let* ((t (car ts)) (k (tok-kind t)) (line (tok-line t)))
+    (cond ((eq? k 'open) (read-items (cdr ts) 'close file line nil))
+          ((eq? k 'sq-open) (read-items (cdr ts) 'sq-close file line (list (string->symbol "[]"))))
+          ((eq? k 'bq) (wrap 'code (cdr ts) file line))
+          ((eq? k 'esc) (wrap 'esc (cdr ts) file line))
+          ((eq? k 'quote) (wrap 'quote (cdr ts) file line))
+          ((or (eq? k 'str) (eq? k 'byte)) (cons (tok-value t) (cdr ts)))
+          ((or (eq? k 'close) (eq? k 'sq-close)) (error (string-append "unexpected ) or ] at line " (int->string line))))
+          (else (cons (atom (tok-value t)) (cdr ts))))))
+(def (read-items ts close file line acc)   ; items up to the closing token; acc newest first
+  (cond ((null? ts) (error (string-append "a form at line " (int->string line) " isn't closed")))
+        ((eq? (tok-kind (car ts)) close)
+         (cons (make-form (list->vector (reverse-onto acc nil)) file line) (cdr ts)))
+        (else (let r (read1 ts file) (read-items (cdr r) close file line (cons (car r) acc))))))
+(def (wrap head ts file line)
+  (let r (read1 ts file)
+    (cons (make-form (list->vector (list head (car r))) file line) (cdr r))))
+
+(def (atom text)
+  (cond ((equal? text "#t") #t)
+        ((equal? text "#f") #f)
+        ((equal? text "nil") nil)
+        ((integer-text? text) (parse-int text))
+        (else (string->symbol text))))
+(def (digit? c) (and (>= c 48) (<= c 57)))
+(def (integer-text? s)             ; [+-]digits, with single _ between digits (Python's int)
+  (let start (if (and (> (string-length s) 1) (or (= (string-ref s 0) 45) (= (string-ref s 0) 43))) 1 0)
+    (and (< start (string-length s)) (digit? (string-ref s start)) (digits-ok? s (+ start 1)))))
+(def (digits-ok? s i)
+  (cond ((= i (string-length s)) #t)
+        ((digit? (string-ref s i)) (digits-ok? s (+ i 1)))
+        ((and (= (string-ref s i) 95) (< (+ i 1) (string-length s)) (digit? (string-ref s (+ i 1))))
+         (digits-ok? s (+ i 1)))
+        (else #f)))
+(def (parse-int s)                 ; a negative number is accumulated downwards, so the most negative fits
+  (if (= (string-ref s 0) 45) (digits-value s 1 0 -1)
+      (digits-value s (if (= (string-ref s 0) 43) 1 0) 0 1)))
+(def (digits-value s i n sign)
+  (cond ((= i (string-length s)) n)
+        ((= (string-ref s i) 95) (digits-value s (+ i 1) n sign))
+        (else (digits-value s (+ i 1) (+ (* n 10) (* sign (- (string-ref s i) 48))) sign))))
+
+;; ---------------------------------------------------------------- canonical text
+(def (dump-form x)
+  (cond ((form? x)
+         (let items (form-items x)
+           (string-append "(" (int->string (form-line x)) ":" (dump-items items 0 nil) ")")))
+        ((eq? x #t) "#t")
+        ((eq? x #f) "#f")
+        ((null? x) "nil")
+        ((int? x) (int->string x))
+        ((sym? x) (symbol->string x))
+        ((str? x) (string-append "\"" (escape x 0 nil) "\""))
+        (else (error "dump-form: what is this?"))))
+(def (dump-items v i acc)
+  (if (= i (vector-length v)) (string-concat (reverse-onto acc nil))
+      (dump-items v (+ i 1) (cons (dump-form (vector-ref v i)) (cons " " acc)))))
+(def (escape s i acc)              ; \\ \" \n, and \xNN for any other byte outside 32..126
+  (if (= i (string-length s)) (string-concat (reverse-onto acc nil))
+      (let c (string-ref s i)
+        (escape s (+ i 1)
+                (cons (cond ((= c 92) "\\\\") ((= c 34) "\\\"") ((= c 10) "\\n")
+                            ((or (< c 32) (> c 126)) (string-append "\\x" (hex2 c)))
+                            (else (substring s i (+ i 1))))
+                      acc)))))
+(def (hex2 c) (string-append (hex-digit (/ c 16)) (hex-digit (mod c 16))))
+(def (hex-digit d) (substring "0123456789abcdef" d (+ d 1)))
+(def (int->string n)
+  (cond ((= n -9223372036854775808) "-9223372036854775808")   ; its negation doesn't fit
+        ((< n 0) (string-append "-" (int->string (- 0 n))))
+        ((< n 10) (substring "0123456789" n (+ n 1)))
+        (else (string-append (int->string (/ n 10)) (int->string (mod n 10))))))

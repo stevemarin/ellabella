@@ -1,0 +1,54 @@
+; 56 — the reader, in eb, as native C (roadmap Plan 5, S2 on eb data).
+;
+; 52–55 moved the evaluator, the bracket builder, placement and names into
+; eb, but over the prototype's Python data, through % primitives: they can
+; only run on the prototype. The plan changed (2026-12-11): the Python
+; consumers retire, and the implementation moves onto eb data and runs
+; natively, through the hosted tier (50, 51). This is the first piece on that
+; path: lib/read.eb, the reader, written over eb data alone (lists,
+; records, vectors, strings, symbols), so the hosted tier compiles it.
+;
+; A form is a record (form items file line); its items are a vector, as
+; eval.eb already reads them. The runtime gained what a reader needs: read-file,
+; list->vector, string-concat (a list of strings, joined), and a hash table
+; for symbols (eb_intern searched linearly).
+;
+; The acceptance test is tests/reader.py: the reader, built as a standalone
+; program, reads every source file of the repository (the experiments, their
+; modules, the prelude, lib/) exactly as the prototype's reader does, form by
+; form, position by position. This file shows it at work.
+
+(import "../lib/read.eb")
+
+(def prelude-text (read-file "../prelude.eb"))
+
+;; ---------------------------------------- the same reader, twice
+(print "=== the prelude, read at stage 0 and natively")
+(def at-0 (map dump-form (read-forms prelude-text "prelude.eb")))
+(def read-natively (hosted-load `(fn (text file) (map dump-form (read-forms text file)))))
+(def native (read-natively prelude-text "prelude.eb"))
+(print "forms:" (length at-0) "  the same text:" (equal? at-0 native))
+(print "the first, as read:")
+(print " " (car native))
+
+(def (time-of thunk) (time-per-call thunk))
+(print "stage 0:" (time-of (fn () (read-forms prelude-text "prelude.eb"))))
+(print "native: " (time-of (fn () (read-natively prelude-text "prelude.eb"))))
+
+;; ---------------------------------------- a program that is only C
+(print "")
+(print "=== a native program that reads files")
+(def exe (hosted-exe `(map (fn (p) (list p (length (read-forms (read-file p) p))))
+                           (list "../prelude.eb" "../lib/read.eb" "56-reader-native.msp"))))
+(print (c-exec exe))
+(print "stage 0 says:"
+       (map (fn (p) (list p (length (read-forms (read-file p) p))))
+            (list "../prelude.eb" "../lib/read.eb" "56-reader-native.msp")))
+
+;; ---------------------------------------- what it reads
+(print "")
+(print "=== corners")
+(map (fn (f) (print " " (dump-form f)))
+     (read-forms "[a b] `(f ~x) 'q def~ #\\a #\\space \"s\\n\\\"t\" -9223372036854775808 1_000 +5 - nil #t" "corners"))
+(print (try (fn () (read-forms "(a (b" "open"))))
+(print (try (fn () (read-forms "#\\bogus" "bad byte"))))

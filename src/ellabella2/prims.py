@@ -304,6 +304,7 @@ def install_prims(I: Interp) -> None:
     g[S("string-length")] = lambda s: len(utf8(s))
     g[S("string-ref")] = _string_ref
     g[S("string-append")] = lambda *xs: "".join(xs)
+    g[S("string-concat")] = lambda xs: "".join(to_list(xs))  # a list of strings, joined (56)
     g[S("substring")] = _substring
     g[S("string")] = _bytes_string  # (string #\a #\b) -> "ab"
     g[S("string->symbol")] = S
