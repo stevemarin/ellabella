@@ -185,6 +185,7 @@ class Interp:
         self.generating = 0  # > 0 inside a staged call or a branch on code
         self.branch_depth = 0  # branches on code being generated, nested
         self.splice_body = False  # building a surface splice's body (45)
+        self.erasing = 0  # > 0 inside a staged function's erasure (47)
         self.staging: dict[Any, Any] = {}  # key being generated -> its Frame (R4)
         self.mutable: set[GSym] = set()  # a kernel's variables (set! assigns them)
         self.assigns_cache: dict[tuple[int, Sym], bool] = {}
@@ -961,6 +962,7 @@ class Interp:
         if h is DEF_SPLICE:
             if isinstance(form[1], list):  # (def~ (name . params) body ...): a splice
                 name, params, fixed = form[1][0], form[1][1:], None
+                self.check_splice_name(name, form)
                 if DOT in params:  # a rest parameter gets the remaining arguments
                     fixed = params.index(DOT)
                     params = params[:fixed] + params[fixed + 1 :]
@@ -984,7 +986,7 @@ class Interp:
                 if ctx is not None:
                     ctx.own_splices.add(name)
             else:  # (def~ name e): a stage -1 value, for splices to use
-                q = ctx.define(form[1], -1) if ctx is not None else form[1]
+                q = self.define_here(form[1], -1, form)
                 self.glob[q] = self.ev(self.build_module(form[2], -1), {})
             return []
         if h is IMPORT or h is IMPORT_SPLICE:
@@ -1010,20 +1012,52 @@ class Interp:
                     f"{show(name)} is a splice, so it can't be defined with def: rename it"
                 )
         if h is DEF and isinstance(form[1], list):  # (def (f x ...) body ...)
-            q = ctx.define(form[1][0], 0) if ctx is not None else form[1][0]
+            q = self.define_here(form[1][0], 0, form)
             sd = staged_def(form[1][0], form[1][1:], body_of(form[2:]))
             if sd is not None:  # (def (f [k] x) ...): a staged function (43)
                 return [at(form, [DEF, q, self.build_module(at(form, sd))])]
             fn = self.build_module(at(form, [FN, form[1][1:], body_of(form[2:])]))
             return [at(form, [DEF, [q, *fn[1]], fn[2]])]
         if h is DEF and len(form) == 3 and isinstance(form[1], Sym):
-            q = ctx.define(form[1], 0) if ctx is not None else form[1]
+            q = self.define_here(form[1], 0, form)
             return [at(form, [DEF, q, self.build_module(form[2])])]
         if h is DEF:
             return [form]  # malformed: the checker reports it
         if isinstance(h, Sym) and h in self.splices:  # may expand to definitions
             return self.top_forms(self.build_module(form))
         return [self.build_module(form)]
+
+    def define_here(self, name: Sym, stage: int, form: Ast) -> Sym:
+        """Define name in the current module, once: a second definition of
+        a name at one stage is an error, not a silent redefinition. One
+        exception: an experiment a program loads may redefine what an earlier
+        load defined, since each is a whole program, run to reuse it (21
+        loads 02 and then 19, which both define prog)."""
+        ctx = self.ctx
+        if ctx is None:
+            return name
+        file = form.pos[0] if isinstance(form, Form) and form.pos else ""
+        prev = ctx.made.get((name, stage))
+        if prev is not None:
+            own = ctx.own_file or source(ctx.path)
+            loads = prev[0] not in ("", own) and file not in ("", own) and prev[0] != file
+            if not loads:
+                first = f" (first {prev[1]})" if prev[1] else ""
+                raise StageError(f"{name.name} is defined twice{first}: rename one of them")
+        ctx.made[(name, stage)] = (file, where(form))
+        return ctx.define(name, stage)
+
+    def check_splice_name(self, name: Sym, form: Ast) -> None:
+        """A splice can't take the name of a function the module can see: a
+        call of it would silently become a splice call."""
+        ctx = self.ctx
+        if ctx is None or ctx.stdlib:
+            return
+        if name in ctx.own or name in ctx.scope[0] or (name in self.glob and name not in self.splices):
+            what = "defined here" if name in ctx.own else "a function here"
+            raise StageError(
+                f"{name.name} is {what}, so a splice can't take its name: rename the splice"
+            )
 
     def top_forms(self, ast: Ast) -> list[Any]:
         """Code that a top-level splice call or ~ returned, as top-level
@@ -1033,7 +1067,7 @@ class Interp:
         derive-* names functions it computed, with gen-global)."""
         ctx = self.ctx
         if isinstance(ast, list) and ast and ast[0] is DEF_SPLICE:
-            q = ctx.define(ast[1], -1) if ctx is not None else ast[1]
+            q = self.define_here(ast[1], -1, ast)
             self.glob[q] = self.ev(ast[2], {})
             return []
         if (
@@ -1047,7 +1081,7 @@ class Interp:
                     ctx.define(x[1], 0)
             return [f for x in ast[1:] for f in self.top_forms(x)]
         if isinstance(ast, list) and ast and ast[0] is DEF:
-            q = ctx.define(ast[1], 0) if ctx is not None else ast[1]
+            q = self.define_here(ast[1], 0, ast)
             return [at(ast, [DEF, q, self.resolve_names(ast[2])])]
         return [self.resolve_names(ast)]
 
@@ -1230,7 +1264,13 @@ class Interp:
     def call_stdlib(self, lib: str, name: str, args: list[Value]) -> Value:
         """Call function name of lib/<lib>, an eb module the implementation
         itself uses (the surface syntax's reader and printer, 44, 46)."""
-        inst, _ = self.instantiate(os.path.join(STDLIB, "lib", lib), -1)
+        # The reader and printer are data in, data out: they run compiled
+        # (PyGen) whatever the program's mode, 4x faster interpreted (47).
+        saved_cm, self.compile_mode = self.compile_mode, True
+        try:
+            inst, _ = self.instantiate(os.path.join(STDLIB, "lib", lib), -1)
+        finally:
+            self.compile_mode = saved_cm
         _, q = inst.own[S(name)]
         saved = self.ctx, self.splices, self.module_build, self.generating
         self.generating = 0

@@ -399,6 +399,13 @@ printer is eb, and returns only text, so code stays opaque. Each of the eleven
 programs 43–45 generate reads back as itself and computes the same, at stage
 0, in C, and against 18's rows.
 
+**Fixes** (47). A module defines a name once: a second definition in a
+program's own source, or a splice named after a visible function, is an error
+(a later `load` may still redefine an earlier one's names). It found a latent
+bug in 43. `vector->list` reads in the surface syntax; `f[k](x)` calls the
+compiled `f[k]`; `==` and an `if` without `else` compile in C kernels; and
+`if c: n = n + 1`, which read as a comparison, assigns.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -484,6 +491,7 @@ integer overflow (24).
 | 44  | a surface syntax                           | yes            | `.ella` files, read by an eb reader: 43's programs written with indentation and infix generate exactly 43's code; errors at surface lines                                                             |
 | 45  | splices in the surface syntax              | yes            | `splice unless(test, body: block)`: bodies without brackets, run while generating; a `for` kernel compiles to C and agrees; `@derive` decorators; `import static`                                     |
 | 46  | a surface printer                          | yes            | `surface_show`, in eb: twelve programs from 43–45 print in the surface syntax; eleven read back as themselves and compute the same, one is refused (`lib/` authority)                                 |
+| 47  | what 44–46 found, fixed                    | yes            | a name is defined once (found 43's `q-gen2`); `vector->list`; `f[k](x)` compiled; `==` and one-armed `if` in C kernels; `if c: n = n + 1` assigns (it compared, silently); reader 3× faster           |
 
 ### What plain MSP can do
 

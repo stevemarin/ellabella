@@ -44,11 +44,14 @@
 (show-error "read field 2:" (fn () (read2 (list 10 20 30))))
 ;; The expression that fails is a (cdr ...) that field's bracket made, so
 ;; field's line is named: not gen-reader's, which assembled the code, and
-;; not the line that called read2. Fixing the accessor fixes it:
-(def (field i v)
-  (if (= i 0) `(car ~v) (field (- i 1) `(cdr ~v))))
-(def read2 (run (gen-reader 2)))
-(show-error "fixed:" (fn () (read2 (list 10 20 30))))
+;; not the line that called read2. Fixing the accessor fixes it (under a
+;; new name: a module defines a name once):
+(def (field-fixed i v)
+  (if (= i 0) `(car ~v) (field-fixed (- i 1) `(cdr ~v))))
+(def (gen-reader-fixed n)
+  `(fn (r) (+ 1 ~(field-fixed n `r))))
+(def read2-fixed (run (gen-reader-fixed 2)))
+(show-error "fixed:" (fn () (read2-fixed (list 10 20 30))))
 
 ;; An error inside code a splice contributed names the splice's own bracket:
 (def (gen-scale d) `(fn (x) (+ 1 ~(per `x d))))

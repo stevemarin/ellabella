@@ -116,9 +116,9 @@ fn(orders, customers):
                     r2 = car(rows2)
                     t3 = nth(r2, 0)
                     tmp2 = cdr(rows2)
-                    tmp3 = if (=)(t, t3):
+                    tmp3 = if t == t3:
                         t4 = nth(r2, 2)
-                        if (if (=)(t4, 'oslo): t2 > 200 else: false):
+                        if (if t4 == 'oslo: t2 > 200 else: false):
                             t5 = nth(r2, 1)
                             cons(list(t5, t2), acc2)
                         else:
@@ -150,7 +150,7 @@ fn(orders, customers):
                         r2 = car(rows2)
                         t3 = nth(r2, 2)
                         tmp3 = cdr(rows2)
-                        tmp4 = if (=)(t3, 'oslo):
+                        tmp4 = if t3 == 'oslo:
                             t4 = nth(r2, 1)
                             cons(list(t4, t), acc2)
                         else:

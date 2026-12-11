@@ -58,4 +58,7 @@ Run all three harnesses and mypy before calling a change done.
   self-hosted version.
 - Image and fork byte counts in goldens (32, 33) include pickled module names,
   so renaming or moving a class changes them.
+- A module defines each name once (47): an experiment can't redefine a name it
+  defined or one a file it loads defined; a later `load` may redefine an
+  earlier load's. Use a new name.
 - Commit only when asked. Work happens on `extend-to-general-purpose`.

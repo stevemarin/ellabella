@@ -67,7 +67,7 @@
 
 ;; ------------------------------------------------------------------ blocks (44)
 ;; (%block line ...): a block of the surface syntax (lib/surface.eb) as an
-;; expression. (= x e) and (var x e) bind x for the lines after it (the
+;; expression. (%= x e) and (var x e) bind x for the lines after it (the
 ;; reader has made an assignment to a var a set!); the last line is the
 ;; value. A name bound twice in one block is an error.
 (def~ (%block . lines) (block-lines lines nil))
@@ -75,7 +75,7 @@
 (def~ block-lines
   (fn (ls binds)
     (let d (syntax->datum (car ls))
-      (cond ((and (pair? d) (or (eq? (car d) '=) (eq? (car d) 'var)))
+      (cond ((and (pair? d) (or (eq? (car d) '%=) (eq? (car d) 'var)))
              (let* ((p (syntax-parts (car ls)))
                     (x (syntax->datum (cadr p))))
                (cond ((null? (cdr ls)) (error "a block can't end with a binding:" (syntax->datum (car ls))))

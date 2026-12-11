@@ -11,7 +11,7 @@
 ;;   h a: block          (h a (%block line ...)), or (h a line) if inline
 ;;   f(a, b)  f[k](x)    (f a b)  (f [k] x)
 ;;   e[k]                (index e k)      a vector's element, or f[k]
-;;   x = e   var x = e   (= x e)  (var x e); x = e on a var is (set! x e)
+;;   x = e   var x = e   (%= x e)  (var x e); x = e on a var is (set! x e)
 ;;   if c: a elif d: b else: e     (if c a (if d b e))
 ;;   fn(x): e            (fn (x) e); a call followed by fn(x): and a block
 ;;                       gets the lambda as its last argument
@@ -26,7 +26,7 @@
 ;;
 ;; Every list form comes back as (%at line item ...), which the command line
 ;; turns into a form with its position. Names map _ to -, so vector_ref is
-;; vector-ref; `_` alone stays _.
+;; vector-ref; `_` alone stays _; vector->list is a name (-> is no operator).
 
 (export surface-read)
 
@@ -86,8 +86,9 @@
 (def (end-of-line s i) (if (or (= (at s i) -1) (= (at s i) #\newline)) i (end-of-line s (+ i 1))))
 (def (digits-end s i) (if (digit? (at s i)) (digits-end s (+ i 1)) i))
 (def (number s i j acc) (if (= i j) acc (number s (+ i 1) j (+ (* acc 10) (- (string-ref s i) #\0)))))
-(def (name-end s i)
+(def (name-end s i)                   ; vector->list is a name: -> followed by a letter
   (cond ((name-byte? (at s i)) (name-end s (+ i 1)))
+        ((and (= (at s i) #\-) (= (at s (+ i 1)) #\>) (letter? (at s (+ i 2)))) (name-end s (+ i 2)))
         ((or (= (at s i) #\?) (= (at s i) #\!)) (+ i 1))
         (else i)))
 (def (name s i j)                       ; _ -> -, except _ alone
@@ -229,7 +230,7 @@
         (let e (expr p i)
           (if (op? p (cdr e) '=)
               (let r (expr p (+ (cdr e) 1))
-                (cons (mk line (list '= (car e) (car r))) (cdr r)))
+                (cons (mk line (list '%= (car e) (car r))) (cdr r)))
               (let more (juxtaposed p (cdr e) nil)
                 (let parts (cons (car e) (car more))
                   (if (op? p (cdr more) 'colon)
@@ -383,6 +384,11 @@
 (def (resolve f vars)
   (cond ((head? f '%block) (mk (cadr f) (cons '%block (resolve-lines (cdr (items f)) vars))))
         ((head? f 'quote) f)
+        ((head? f '%=)                  ; a line of its own, as an if's branch: if c: n = n + 1
+         (if (member? (cadr (items f)) vars)
+             (mk (cadr f) (list 'set! (cadr (items f)) (resolve (caddr (items f)) vars)))
+             (error (string-append "line " (show (cadr f)) ": " (show (cadr (items f)))
+                                   " = ... binds a name nothing can use here: assign a var, or write a block"))))
         ((form? f) (cons (car f) (cons (cadr f) (map (fn (x) (resolve x vars)) (items f)))))
         (else f)))
 (def (resolve-lines ls vars)
@@ -398,8 +404,11 @@
                                (list 'letrec (car sig)
                                      (mk (cadr l) (list 'fn (mk (cadr l) (cdr sig)) (resolve (caddr (items l)) vars)))
                                      (mk (cadr l) (cons '%block (resolve-lines (cdr ls) vars)))))))))
-              ((and (head? l '=) (member? (cadr (items l)) vars))
+              ((and (head? l '%=) (member? (cadr (items l)) vars))
                (cons (mk (cadr l) (list 'set! (cadr (items l)) (resolve (caddr (items l)) vars)))
+                     (resolve-lines (cdr ls) vars)))
+              ((head? l '%=)            ; x = e binds x for the lines after it
+               (cons (mk (cadr l) (list '%= (cadr (items l)) (resolve (caddr (items l)) vars)))
                      (resolve-lines (cdr ls) vars)))
               (else (cons (resolve l vars) (resolve-lines (cdr ls) vars)))))))
 
@@ -457,7 +466,7 @@
              (append (top decl)
                      (list (stmt (cadr f) (append (if (form? d) (items d) (list d))
                                                   (list (declared-name decl)))))))))
-        ((head? f '=) (list (mk (cadr f) (cons 'def (cdr (items f))))))
+        ((head? f '%=) (list (mk (cadr f) (cons 'def (cdr (items f))))))
         ((head? f 'splice) (list (splice-def f)))
         ((and (head? f 'import) (pair? (cdr (items f))) (eq? (cadr (items f)) 'static))
          (list (stmt (cadr f) (cons 'import~ (cddr (items f))))))

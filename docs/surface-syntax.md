@@ -92,7 +92,9 @@ There are also two entry points and one error:
 
 - `f[k]`, with no parentheses, is the generated function for `(f, k)`, compiled.
   It is memoised, and across runs it can be cached (32).
-- `f[k](values)`, with no code anywhere, is an ordinary call: the erasure.
+- `f[k](values)`, with no code anywhere, calls `f[k]`, compiled (47). Inside
+  `f`'s own erasure, and while generating, it is the erasure, so
+  `power(13, 2)` runs no generated code at all.
 - A `[]` argument that is itself code is an error naming the parameter: "n
   must be known now". A `[]` argument may be data or a function that contains
   or captures code. Such keys are compared by identity.
@@ -285,7 +287,7 @@ alternatives for this instead [FAA+23]. Two fixed words are simpler, and they
 are the words Python programmers expect.
 
 **Expressions** have a fixed grammar, with Python's precedence table:
-`+ - * / % == != < <= > >= and or not in ..`, plus `+% -% *%`, `->` and
+`+ - * / % == != < <= > >= and or not in ..`, plus `+% -% *%` and
 `a: b` (an annotation, in parameter lists). Users can't define operators, so
 the reader parses expressions completely and splices receive them parsed. This
 avoids Rhombus's enforestation step.
@@ -341,7 +343,7 @@ Every statement maps to an S-expression the same way:
 | `h a: e` (one line)                   | `(h a e)`                             |
 | `e: block`, `e` one expression        | `(e (%block …))`: a clause            |
 | `f(a, b)`, `f[k](x)`, `e[k]`          | `(f a b)`, `(f [k] x)`, `(index e k)` |
-| `x = e`, `var x = e`                  | `(= x e)`, `(var x e)`                |
+| `x = e`, `var x = e`                  | `(%= x e)`, `(var x e)`               |
 | `x = e`, `x` a `var` of a block above | `(set! x e)`                          |
 | `if c: a elif d: b else: e`           | `(if c a (if d b e))`                 |
 | `fn(x): e`; `f(a) fn(x):` + block     | `(fn (x) e)`; `(f a (fn (x) …))`      |
@@ -381,9 +383,13 @@ form. A trailing lambda, `f(a) fn(x):` followed by a block, is the last
 argument of the call, as in Kotlin and Scala 3 [SIP-44]. A lambda anywhere
 else is on one line, or is a local `def`.
 
-`f[k](values)` is the erasure (§2). It is not `f[k]` called with those
-values, which is the compiled specialisation. To call that, name it first:
-`q = query[p]`, then `q(orders, customers)`.
+`f[k](values)` calls the compiled `f[k]` (§2, since 47). In 44 it was the
+erasure, so 44 names the compiled query first: `q = query[p]`.
+
+Since 47: a binding is `(%= x e)`, so `(=)(a, b)`, eb's numeric `=` called as a
+function, is never read as one. `x = e` on a branch's one line, as in
+`if c: n = n + 1`, assigns the var `n`, and is an error if `n` isn't a var.
+`vector->list` is a name, since `->` followed by a letter continues one.
 
 ### 5.2 The printer (46)
 
@@ -633,10 +639,10 @@ Found on the way:
 
 - Defining a splice named after a primitive shadows it silently. The first
   version of `ensure` was called `check` and captured the `check` primitive,
-  as 44's `exec` captured 18's. Redefinition should be an error.
+  as 44's `exec` captured 18's. Redefinition should be an error (fixed in 47).
 - Names containing `->` (`vector->list`, `string->symbol`) can't be written in
   the surface syntax, because `->` is an operator. They need a rule, such as
-  `vector_to_list`, or aliases.
+  `vector_to_list`, or aliases. (Fixed in 47.)
 - A splice library's `.ella` modules can't sit beside the experiments, which
   the harnesses run, so they live in `experiments/45/`.
 
@@ -674,12 +680,52 @@ What printing showed:
 - **Reading back isn't the identity on Core.** Temporaries add `let`s, and a
   `cond` comes back as nested `if`s. Printing again gives the same text, and the
   code computes the same, but the comparison is of text, not of Core.
-- **eb's `=` has no infix form**, so numeric equality prints as `(=)(t, t3)`.
+- **eb's `=` has no infix form**, so numeric equality prints as `(=)(t, t3)`
+  (since 47, as `t == t3`).
   Making `==` mean `=` on numbers would read better.
 - **Functions don't print as expressions:** `(+)` prints as `#<prim>`.
 - **Not every program can be printed yet.** A `while` test or the second
   operand of `and`/`or` that binds a name can't be: hoisting it would change
   when it runs. None of 43 to 45's programs has one.
+
+## 14. Result of experiment 47
+
+[47-surface-fixes.ella](../experiments/47-surface-fixes.ella) fixes what 44 to
+46 found.
+
+- **A module defines a name once.** A second definition in a program's own
+  source is an error naming the first, and so is a splice named after a
+  function the module can see. An experiment a program loads may still
+  redefine what an earlier load defined, since each is a whole program loaded
+  to reuse it: 21 loads 02 and then 19, which both define `prog`. The check
+  found two more cases. 43 defined `q-gen2` as the query compiled from 18's
+  plan of the same name, which worked only because of evaluation order. 22
+  redefined `field` on purpose, to show a fix. Both now use new names.
+  `check` is still a sandbox: its source may define the module's names over.
+- **`vector->list` is a name** in the surface syntax, and prints as one.
+- **`f[k](x)` calls the compiled `f[k]`.** 44 had to write
+  `q = query[p]` first; `query[q](orders, customers)` now works and agrees
+  with 18.
+- **`==` works in a kernel.** The C back end compiles `equal?` on integers,
+  bools and bytes to C's `==`. An `if` used as a statement there is C's `if`,
+  so its branches need no common type and one may be `nil`: `if xs[i] == 0:
+n = n + 1` compiles. 41's formatting kernel changes from `?:` to an `if`,
+  and computes the same.
+- **A silent bug, found on the way.** `if c: n = n + 1` read as
+  `(if c (= n (+ n 1)))`, a numeric comparison, because only a block's own
+  lines resolved `x = e`. A binding is now `(%= x e)`, which nothing else
+  makes, and the reader resolves it wherever it is.
+- **The printer shows numeric `=` as `==`.** Read back, it is `equal?`. That is
+  the same on numbers and in C, so printing stays a fixed point.
+- **The reader and printer always run compiled** (PyGen), as data-in,
+  data-out programs. Reading 44's 7 KB takes 0.29 s, down from 0.9 s, about
+  40 µs a byte.
+
+One finding stays as it is, by design: **printed code doesn't carry its
+authority.** Text records no provenance, so code read from it has the
+authority of the module that reads it. A program that reads back a library's
+generated text can't name what only the library may name (`unchecked_add`).
+That is the rule working.
 
 ## References
 

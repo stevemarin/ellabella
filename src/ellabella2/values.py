@@ -126,6 +126,9 @@ class ModCtx:
             Sym, tuple[int, Sym]
         ] = {}  # source name -> (stage, binding): what export-all exports
         self.own_splices: set[Sym] = set()
+        # (name, stage) -> (its file, where): a second definition is an error
+        self.made: dict[tuple[Sym, int], tuple[str, str]] = {}
+        self.own_file: str | None = None  # the file of its own source, if not path's
         self.exports: list[Sym] | None = None  # None: everything it defines
 
     def child(self) -> ModCtx:
@@ -136,6 +139,7 @@ class ModCtx:
             dict(self.own),
             set(self.own_splices),
         )
+        c.made = {}  # check's source may define the module's names over: it defines nothing
         return c
 
     def define(self, name: Sym, stage: int) -> Sym:

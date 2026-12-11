@@ -5,5 +5,5 @@ read field 2: LangError: cdr of 10
   in code generated at 22-golden-and-positions.msp:37
 fixed: (ok 31)
 scale by 0: LangError: ZeroDivisionError: division by zero
-  in code generated at 22-golden-and-positions.msp:56
+  in code generated at 22-golden-and-positions.msp:59
 ('def g: * expects numbers, but an argument has type code(?) (forgot a ~ ?)\n      in: `y')

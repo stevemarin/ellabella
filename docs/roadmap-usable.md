@@ -902,10 +902,11 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 44  | a surface syntax (done)                       | `.ella` files read by an eb reader: 43's `power`, `calc`, interpreter, `map_into` and 18's rewrite generate exactly 43's code; same output in both modes; 0 erasure mismatches; errors at surface lines                                                                                        |
 | 45  | splices in the surface syntax (done)          | `splice f(test, body: block)` without brackets: `unless` is the hand-written `if`; a `for` kernel compiles to C and agrees; `block(i)`, `name`, `syntax`, patterns; `@derive` on records and variants; `import static`; library splices can't generate effects                                 |
 | 46  | a surface printer (done)                      | `surface_show`, in eb: 43–45's eleven generated programs print in the surface syntax, read back as themselves, and compute the same (stage 0, C, 18's rows); `power[13]` is four lines; printed text loses its authority (`unchecked_add`)                                                     |
+| 47  | what 44–46 found, fixed (done)                | a name defined twice in a program's source is an error (found 43's `q-gen2`); `vector->list` reads; `f[k](x)` is the compiled call; `==` and one-armed `if` in C kernels; a silent `if c: n = n + 1` bug; reader 3× faster                                                                     |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–29 and 31–46 are done too. What they left for later:
+(§8). Steps 22–29 and 31–47 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an integer,
@@ -1000,7 +1001,7 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   code it generates may still refer to them. A kernel can't (27: it reaches only
   functions, compiled into its C), but code for `run` still can.
 - **`load` is an include.** Since 26, `(load "file")` at the top of a program
-  expands the file's forms into the program's scope, silently, so 21 can measure
+  expands the file's forms into the program's scope, so 21 can measure
   02, 17, 18 and 19. Libraries are imported instead, and can't load.
 - **Authority, as 26 left it.** Effects are the names in the root capability:
   only the program's stage-0 code can name them, and stage −1 gets `read-file`

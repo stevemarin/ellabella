@@ -198,10 +198,10 @@
 ;; (as 18's explicit let put it), not in the branch.
 (def q-plain (query [q]))
 (def q-opt (query [(optimise q)]))
-(def q-gen2 (query [(optimise q-gen2)]))
+(def q-filters (query [(optimise q-gen2)]))
 (print "agrees with 18:"
        (all? (fn (r) (same? r expected))
-             (list (q-plain orders customers) (q-opt orders customers) (q-gen2 orders customers))))
+             (list (q-plain orders customers) (q-opt orders customers) (q-filters orders customers))))
 ;; For the unoptimised plan and the generator filters, the code differs
 ;; more: 18 reads the outer row's columns inside the inner loop, once per
 ;; inner row, since a genlet used only in a branch lands in that branch.
@@ -210,7 +210,7 @@
 (bench "18, compiled                 " (fn () (length (f-plain orders customers))))
 (bench "43, compiled                 " (fn () (length (q-plain orders customers))))
 (bench "18, compiled, generator filters" (fn () (length (f-gen2 orders customers))))
-(bench "43, compiled, generator filters" (fn () (length (q-gen2 orders customers))))
+(bench "43, compiled, generator filters" (fn () (length (q-filters orders customers))))
 
 ;; ---------------------------------------- what is an error
 (def (len xs) (if (null? xs) 0 (+ 1 (len (cdr xs)))))

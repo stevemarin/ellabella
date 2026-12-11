@@ -1,0 +1,115 @@
+# 47 — what 44 to 46 found, fixed.
+#
+#   1. A module defines a name once. A second definition in a program's own
+#      source, or a splice named after a function it can see, is an error;
+#      it used to replace the first silently (44's exec, 45's check, and
+#      43's q-gen2, which read 18's plan of the same name). An experiment a
+#      program loads may still redefine an earlier load's names (21).
+#   2. vector->list is a name: -> followed by a letter, with no spaces.
+#   3. f[k](x) calls f[k], compiled, as one expects; inside f's own erasure,
+#      and while generating, it is still the erasure.
+#   4. == works in a kernel: C's == on integers, bools and bytes; an if with
+#      no else is a statement in C. And x = e on a branch's one line
+#      assigns a var: it used to compare x with e, silently. A binding is
+#      (%= x e), so (=)(a, b), eb's numeric =, is never read as one.
+#   5. The printer shows numeric = as ==.
+#
+# The acceptance test: each of these, and every earlier experiment
+# unchanged, but for 21 to 43's sources where they redefined a name.
+
+load "18-query-compiler.msp"          # its data and plans, for 3
+import "../lib/c.eb"                  # kernel_source, for 4
+
+def report(label, thunk):             # a value, or an error's first line
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+def check_ella(src): fn(): check(src, "check.ella")
+
+# ---------------------------------------- 1. a name is defined once
+print("=== 1. defined once")
+report("twice in one file:      ", check_ella("def f(x): x\ndef f(x): x + 1\n"))
+report("over a loaded name:     ", check_ella("load \"18-query-compiler.msp\"\ndef optimise(p): p\n"))
+report("a splice named check:   ", check_ella("splice check(e): e\n"))
+report("a splice named show:    ", check_ella("splice show(e): e\n"))
+report("in S-expressions:       ", fn(): check("(def x 1) (def x 2)"))
+report("a new name is fine:     ", check_ella("def g(x): x\nsplice twice(e): e + e\n"))
+
+# ---------------------------------------- 2. -> in names
+print("")
+print("=== 2. vector->list")
+print(vector->list(vector(1, 2)), list->vector([3, 4]), symbol->string('abc))
+print(surface_show(`(fn(v): list->vector(vector->list(v)))))
+
+# ---------------------------------------- 3. f[k](x) is compiled
+print("")
+print("=== 3. f[k](x)")
+def r_expr(e, row):
+    if sym?(e): get(row, e)
+    elif num?(e): e
+    elif car(e) == 'quote: cadr(e)
+    elif car(e) == 'and: if r_expr(cadr(e), row): r_expr(caddr(e), row) else: false
+    else:
+        f = lookup(car(e), [cons('=, (=)), cons('<, (<)), cons('>, (>)), cons('+, (+))])
+        apply(f, map(fn(x): r_expr(x, row), cdr(e)))
+def loop[cols, k](rows, acc):
+    if null?(rows): acc
+    else: loop[cols, k](cdr(rows), k(bind_row(cols, car(rows)), acc))
+def r_exec(p, tables, acc, k):
+    args = cdr(p)
+    case car(p):
+        scan: loop[cadr(args), k](lookup(car(args), tables), acc)
+        filter:
+            pred = car(args)
+            r_exec(cadr(args), tables, acc) fn(row, a):
+                if pair?(pred) and r_expr(pred, row): k(row, a) else: a
+        project:
+            cols = car(args)
+            r_exec(cadr(args), tables, acc) fn(row, a):
+                k(map(fn(c): cons(c, get(row, c)), cols), a)
+        join:
+            pred = car(args)
+            r_exec(cadr(args), tables, acc) fn(lrow, a):
+                r_exec(caddr(args), tables, a) fn(rrow, a2):
+                    lr = append(lrow, rrow)
+                    if r_expr(pred, lr): k(lr, a2) else: a2
+def query[p](orders, customers):
+    tables = [cons('orders, orders), cons('customers, customers)]
+    r_exec(p, tables, nil) fn(row, a):
+        cons(map(cdr, row), a)
+# 44 had to name query[q] first: called with values, it was the erasure,
+# which can't run 18's plan. Now it calls the compiled query.
+print("query[q](orders, customers) agrees with 18:", same?(query[q](orders, customers), expected))
+def power[n](x):
+    if n == 0: 1
+    else: x * power[n - 1](x)
+print("power[5](2) =", power[5](2), "  power(5, 2) =", power(5, 2), "(the erasure, all the way down)")
+
+# ---------------------------------------- 4. == and one-armed if in a kernel
+print("")
+print("=== 4. == in a kernel")
+def count_zeros[](xs):
+    var n = 0
+    var i = 0
+    while i < vector_length(xs):
+        if xs[i] == 0: n = n + 1
+        i = i + 1
+    n
+print(surface_show(generated(count_zeros)))
+k = kernel('count_zeros, '((slice i64)), 'i64, generated(count_zeros))
+print(kernel_source(k))
+zeros = c_load(k)
+print("zeros in 0 1 0 3 0:", zeros(vector(0, 1, 0, 3, 0)))
+report("a binding nothing uses: ", check_ella("def f(c): if c: y = 1 else: 2\n"))
+def eq_line(a, b):
+    (=)(a, b)
+print("(=)(a, b) on a line of its own:", eq_line(2, 2), eq_line(2, 3))
+
+# ---------------------------------------- 5. = prints as ==
+print("")
+print("=== 5. = prints as ==")
+c = `(fn(a, b): (=)(a, b) and a < 10)
+print(c)
+print(surface_show(c))

@@ -187,9 +187,12 @@
            (list (cons (list '= (temp-sym k) (car vs)) (car r)) (cons (temp-sym k) (cadr r)) (caddr r))))))
 
 ;; ------------------------------------------------------------------ print
-(def (name-str s)                      ; vector-ref -> vector_ref
+(def (name-str s)                      ; vector-ref -> vector_ref; vector->list stays
   (let t (symbol->string s)
-    (apply string (map (fn (i) (let b (string-ref t i) (if (= b #\-) #\_ b)))
+    (apply string (map (fn (i) (let b (string-ref t i)
+                                 (if (and (= b #\-) (not (and (< (+ i 1) (string-length t))
+                                                              (= (string-ref t (+ i 1)) #\>))))
+                                     #\_ b)))
                        (range 0 (string-length t))))))
 
 (def (quote-str s)                     ; "..." with \ escapes
@@ -244,6 +247,8 @@
         ((and (head? e 'index) (= (length e) 3))
          (let a (ex (cadr e) 8)
            (let k (ex (caddr e) 0) (and a k (string-append a "[" k "]")))))
+        ((and (head? e '=) (= (length e) 3))   ; numeric =: on numbers, == is the same
+         (binary "==" 4 (cadr e) (caddr e) p))
         ((and (pair? e) (assoc (car e) binary-ops) (= (length e) 3))
          (let o (assoc (car e) binary-ops) (binary (cadr o) (caddr o) (cadr e) (caddr e) p)))
         ((pair? e) (call e))

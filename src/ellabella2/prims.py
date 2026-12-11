@@ -972,6 +972,7 @@ def install_prims(I: Interp) -> None:
         gtypes = dict(getattr(I, "gtypes", {})) or {name: UNK for name in g}
         ctx = I.ctx or I.program or I.program_ctx(os.path.join(I.file_dir, "check"))
         ctx = ctx.child()  # sees the module's names and splices, defines nothing in it
+        ctx.own_file = file  # check's source is the program's own: it may not redefine
         forms = I.read_forms(src, file) if file.endswith(".ella") else parse(tokenize(src), file)
         return from_list(Checker(gtypes).check_forms(I.expand_forms(forms, ctx)))
 

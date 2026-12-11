@@ -10,7 +10,10 @@ static long f_2(long m_3) {
   #line 28 "../lib/format.eb"
   long q_4 = msp_div(msp_add(m_3, 9), 10);
   #line 29 "../lib/format.eb"
-  (void)((q_4 < 0) ? f_2(q_4) : 0);
+  if ((q_4 < 0)) {
+    #line 29 "../lib/format.eb"
+    (void)f_2(q_4);
+  }
   #line 21 "../lib/format.eb"
   return putchar(msp_i32(msp_add(48, msp_sub(msp_mul(q_4, 10), m_3))));
 }

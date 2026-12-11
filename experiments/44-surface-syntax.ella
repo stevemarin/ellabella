@@ -159,7 +159,7 @@ print("")
 print("=== 18 rewritten, the optimised query")
 print(generated(query, optimise(q)))
 print("43's code:", same_as_43(generated(query, optimise(q))))
-q_opt = query[optimise(q)]            # compiled; query[k](orders, customers) is the erasure
+q_opt = query[optimise(q)]            # compiled, once
 print("agrees with 18:", same?(q_opt(orders, customers), expected))
 
 # ---------------------------------------- errors name a line of this syntax

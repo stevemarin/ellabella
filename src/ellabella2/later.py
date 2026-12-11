@@ -382,6 +382,9 @@ def staged_apply(I: Interp, st: Staged, args: list[Value]) -> Value:
         key, rest = args[0].vals, args[1:]
         if not rest:
             return entry(I, st, key)
+        if not (I.generating or I.erasing or any(has_code(a) for a in rest)):
+            # f[k](x) calls f[k], compiled; inside an erasure it stays one
+            return I.apply(entry(I, st, key), list(rest))
         it_k, it_r = iter(key), iter(rest)
         try:
             args = [next(it_k) if m else next(it_r) for m in st.mask]
@@ -395,7 +398,11 @@ def staged_apply(I: Interp, st: Staged, args: list[Value]) -> Value:
         # the erasure: an ordinary call
         env = dict(st.env)
         env.update(zip(st.params, args))
-        return I.ev(st.body, env)
+        I.erasing += 1
+        try:
+            return I.ev(st.body, env)
+        finally:
+            I.erasing -= 1
     return staged_call(I, st, static, dyn)
 
 

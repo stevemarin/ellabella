@@ -173,6 +173,7 @@ _C_PRIMS: dict[
     "<=": (("long", "long"), "bool"),
     ">=": (("long", "long"), "bool"),
     "eq?": (None, "bool"),
+    "equal?": (None, "bool"),  # the surface syntax's == (47): on scalars, C's ==
     "not": (("bool",), "bool"),
     "string-ref": (("str", "long"), "long"),
     "string-length": (("str",), "long"),
@@ -202,6 +203,7 @@ _C_INFIX = {
     "<=": "<=",
     ">=": ">=",
     "eq?": "==",
+    "equal?": "==",
 }
 _C_KEYWORDS = {
     "auto",
@@ -712,6 +714,23 @@ class CGen:
             self.ty[id(e)] = t
         return t
 
+    def infer_effect(self, e: Ast, env: CEnv) -> None:
+        """e, evaluated for its effect only: an if there is a statement, its
+        branches need no common type, and nil is no statement (47: the
+        surface syntax's if c: x = e has no else)."""
+        if e is None:
+            return
+        if isinstance(e, list) and e and e[0] is IF and len(e) == 4:
+            tunify(self.infer(e[1], env), "bool", "the test of an if")
+            self.infer_effect(e[2], env)
+            self.infer_effect(e[3], env)
+            return
+        if isinstance(e, list) and e and e[0] is DO:
+            for x in e[1:]:
+                self.infer_effect(x, env)
+            return
+        self.infer(e, env)
+
     def _infer(self, e: Ast, env: CEnv) -> CType:
         if isinstance(e, bool):
             return "bool"
@@ -764,11 +783,11 @@ class CGen:
         if h is WHILE:
             tunify(self.infer(e[1], env), "bool", "the test of a while")
             for x in e[2:]:
-                self.infer(x, env)
+                self.infer_effect(x, env)
             return "bool"
         if h is DO:
             for x in e[1:-1]:
-                self.infer(x, env)
+                self.infer_effect(x, env)
             return self.infer(e[-1], env)
         if h is LETREC:
             for name, rhs in e[1]:
@@ -875,11 +894,11 @@ class CGen:
                 if not ts or (h.name == "-" and len(ts) > 2):
                     raise OffshoreError(f"({h.name}) with {len(ts)} arguments")
                 args = ["long"] * len(ts)
-            elif args is None:  # eq?
+            elif args is None:  # eq?, equal?
                 if len(ts) != 2:
-                    raise OffshoreError("eq? takes two arguments")
-                tunify(ts[0], ts[1], "the arguments of eq?")
-                self.ty[("eq?", id(e))] = ts[0]
+                    raise OffshoreError(f"{h.name} takes two arguments")
+                tunify(ts[0], ts[1], f"the arguments of {h.name}")
+                self.ty[(h.name, id(e))] = ts[0]
                 return res
             if len(ts) != len(args):
                 raise OffshoreError(f"{h.name} takes {len(args)} arguments")
@@ -1240,12 +1259,27 @@ class CGen:
             return stmts, f"{args[0]}.n"
         if name == "eq?" and tres(self.ty[("eq?", id(e))]) == "str":
             raise OffshoreError("eq? on strings can't be offshored")
+        if name == "equal?" and tres(self.ty[("equal?", id(e))]) not in ("long", "bool", "char"):
+            raise OffshoreError("equal? can be offshored only on integers, bools and bytes")
         if len(args) == 1:
             return stmts, args[0]
         return stmts, "(" + f" {_C_INFIX[name]} ".join(args) + ")"
 
     def effect(self, e: Ast) -> list[str]:
         """Statements that evaluate e for its effect only."""
+        if not isinstance(e, list) and not isinstance(e, Sym):
+            return []  # a constant, nil included, has no effect
+        if isinstance(e, list) and e and e[0] is IF and len(e) == 4 and id(e) not in self.ty:
+            s, c = self.expr(e[1])  # an if typed as a statement (infer_effect)
+            else_ = self.effect(e[3])
+            return s + [
+                f"if ({c}) {{",
+                *c_indent(self.effect(e[2])),
+                *(["} else {", *c_indent(else_)] if else_ else []),
+                "}",
+            ]
+        if isinstance(e, list) and e and e[0] is DO and id(e) not in self.ty:
+            return [x for y in e[1:] for x in self.effect(y)]
         s, c = self.expr(e)
         if isinstance(e, list) and e[0] in (SET, WHILE):
             return s  # the assignment or loop is the effect
