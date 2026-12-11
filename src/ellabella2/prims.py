@@ -1791,11 +1791,15 @@ def install_prims(I: Interp) -> None:
 
         for cls, init in saved.items():
             cls.__init__ = counting(init)  # type: ignore[method-assign]
+        prev = I.__dict__.get("apply")  # the evaluator in eb's (52), if it is installed
         I.apply = region_apply  # type: ignore[method-assign]  # an instance attribute, over the method
         try:
             r = region_apply(thunk, [])
         finally:
-            del I.apply
+            if prev is None:
+                del I.apply
+            else:
+                I.apply = prev  # type: ignore[method-assign]
             for cls, init in saved.items():
                 cls.__init__ = init  # type: ignore[method-assign]
         gone = {id(o) for o in dropped}  # `dropped` keeps the ids unique

@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""The evaluator in eb (52) against the goldens: every experiment, run with
+--eval=eb, should print what the prototype's evaluator prints (its
+interpreted golden, timings masked the same way). A table of what passes,
+what differs and how long each took; with -v, the first lines of each
+difference.
+
+  python3 tests/evaleb.py [-v] [NN ...]
+"""
+
+import difflib
+import os
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from golden import ENV, EXP, GOLD, MSP, ROOT, experiment, mask
+
+TIMEOUT = 1800
+
+
+def run(name: str) -> tuple[str, str, float]:
+    t0 = time.time()
+    try:
+        r = subprocess.run(
+            [*MSP, "--eval=eb", experiment(name)],
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+            timeout=TIMEOUT,
+            check=False,
+            env={**ENV, "MSP_CHECK_CORE": "1"},
+        )
+        out = mask(r.stdout + r.stderr)
+    except subprocess.TimeoutExpired:
+        out = f"!! timed out after {TIMEOUT} s\n"
+    return name, out, time.time() - t0
+
+
+def main(argv: list[str]) -> int:
+    verbose = "-v" in argv
+    only = [a for a in argv[1:] if not a.startswith("-")]
+    names = sorted(
+        os.path.splitext(f)[0]
+        for f in os.listdir(EXP)
+        if f.endswith((".msp", ".ella")) and (not only or any(f.startswith(o) for o in only))
+    )
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
+        results = list(pool.map(run, names))
+    failed = 0
+    for name, out, secs in results:
+        with open(os.path.join(GOLD, name + ".out")) as f:
+            want = f.read()
+        ok = out == want
+        failed += not ok
+        print(f"{name:32} {'same' if ok else 'DIFFERS':8} {secs:7.1f} s")
+        if not ok and verbose:
+            diff = difflib.unified_diff(want.splitlines(True), out.splitlines(True), n=0)
+            sys.stdout.writelines(["    " + d for d in list(diff)[2:14]])
+    print(f"{len(results) - failed}/{len(results)} print what the prototype's evaluator prints")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

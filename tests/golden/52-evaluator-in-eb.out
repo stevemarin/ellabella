@@ -1,0 +1,42 @@
+=== the forms
+if:      a b a
+cond:    2 nil
+and/or:  #t 2 #f #f 3 #f
+do:      3
+let:     2
+letrec:  5050
+group:   (#f #t)
+quote:   (a (b . c) 's' 1) (x . 3)
+closure: 81
+named:   #<fn> #<fn parity>
+steps:   ((#t #f) . 246)
+
+=== errors
+unbound:       LangError: unbound variable undefined-thing
+  at 52-evaluator-in-eb.msp:53
+arity:         LangError: arity: #<fn> wants 1 got 2
+  at 52-evaluator-in-eb.msp:54
+not a fn:      LangError: not a function: 5
+  at 52-evaluator-in-eb.msp:55
+a primitive's: LangError: car of 5
+  at 52-evaluator-in-eb.msp:56
+inner first:   LangError: car of x
+  at 52-evaluator-in-eb.msp:57
+error:         LangError: raised here 42
+  at 52-evaluator-in-eb.msp:58
+set!:          StageError: run refuses set!: it is for kernels, which offshore accepts; code that is run is immutable
+    (set! x 2)
+  in code generated at 52-evaluator-in-eb.msp:59
+
+=== generating
+`(fn (x_1) (* x_1 (let y_2 (let y_3 (* x_1 1) (* y_3 y_3)) (* y_2 y_2)))) 32
+`(fn (x_1) (if (< x_1 0) -10 (if (= x_1 0) 0 10)))
+-10 0 10
+`(fn (x_1) (let y_2 (* x_1 3) (+ y_2 y_2)))
+`(fn (x_1)
+   (if (and (> x_1 0) (< x_1 100)) x_1 (if (or (< x_1 0) (= x_1 0)) 0 100)))
+(0 0 50 100)
+`(fn (x_1) (do (print 'running, with' x_1) (+ x_1 1)))
+running, with 41
+42
+`(fn (x_1) (* x_1 (* x_1 (* x_1 1)))) 125

@@ -1,0 +1,137 @@
+;; eval.eb — the evaluator, in eb (roadmap Plan 5, S2; experiment 52).
+;;
+;; Interp.ev and Interp.apply of the prototype, written in eb: what a form of
+;; Core means at stage 0, and while generating. ebeval.py installs it in their
+;; place (ellabella2 --eval=eb), so a program's forms, its splices, the
+;; escapes of its brackets and what run runs are all evaluated here.
+;;
+;; It reads the prototype's data through primitives (ebeval.py), an
+;; interface that stays when they become eb data:
+;;   - a form is a vector of its items: (%kind e) is sym, const, form or
+;;     literal, and (%items e) its items;
+;;   - an environment is opaque: (%var x env), (%extend env xs vs),
+;;     (%env-copy env), (%env-set! env x v);
+;;   - a closure is (%closure params body env), with its parts;
+;;   - a call's arguments are a frame: a vector builder (%frame), never
+;;     frozen, so what the program allocates is all the meters count.
+;; and it hands the prototype what isn't here yet: a bracket, an escape
+;; outside one, set! and while, and run (%ev-py, one form); where a genlet
+;; goes (%bind, %code-if, %code-andor, %ev-do, %effect-call); and the
+;; position an error is reported at (%located).
+;;
+;; Every function here runs compiled, so none of it is evaluated by itself.
+;; It uses no prelude function for the same reason, nor case (it expands
+;; to one).
+
+(export eb-ev eb-apply)
+
+(def (eb-ev e env)
+  (let k (%kind e)
+    (cond ((eq? k 'form) (ev-form (%items e) e env))
+          ((eq? k 'sym) (do (%step!) (%var e env)))
+          ((eq? k 'const) (do (%step!) (%const-value e)))
+          (else (do (%step!) (%literal e))))))
+
+(def (ev-form f e env)
+  (if (= (vector-length f) 0) (do (%step!) (error "empty application"))
+      (ev-head (vector-ref f 0) f e env)))
+(def (ev-head h f e env)
+    (cond ((eq? h 'if) (do (%step!) (ev-if f env)))
+          ((eq? h 'fn) (do (%step!) (%closure (vector-ref f 1) (vector-ref f 2) env)))
+          ((eq? h 'let) (do (%step!) (ev-let f env)))
+          ((eq? h 'letrec) (do (%step!) (ev-letrec f env)))
+          ((eq? h 'quote) (do (%step!) (%datum (vector-ref f 1))))
+          ((eq? h 'cond) (do (%step!) (ev-cond f 1 env)))
+          ((eq? h 'do) (do (%step!) (ev-do f e env)))
+          ((eq? h 'and) (do (%step!) (ev-and f e env)))
+          ((eq? h 'or) (do (%step!) (ev-or f e env)))
+          ((eq? h 'unchecked) (do (%step!) (eb-ev (vector-ref f 1) env)))
+          ((or (eq? h 'code) (eq? h 'esc) (eq? h 'run) (eq? h 'set!) (eq? h 'while))
+           (%ev-py e env))
+          (else (do (%step!) (%located e (fn () (ev-call f env)))))))
+
+;; ---------------------------------------------------------------- forms
+(def (ev-if f env)                 ; R2: a test that is code makes an if of both branches
+  (let c (eb-ev (vector-ref f 1) env)
+    (if (code? c)
+        (%code-if c (fn () (eb-ev (vector-ref f 2) env)) (fn () (ev-else f env)))
+        (if c (eb-ev (vector-ref f 2) env) (ev-else f env)))))
+(def (ev-else f env) (if (= (vector-length f) 4) (eb-ev (vector-ref f 3) env) nil))
+
+(def (ev-let f env)                ; R3: code bound to a name is a genlet
+  (let* ((x (vector-ref f 1)) (v (eb-ev (vector-ref f 2) env)) (body (vector-ref f 3)))
+    (if (and (%generating?) (or (code? v) (%assigns? body x)))
+        (%bind x (push! (%frame) v) env body (fn (en) (eb-ev body en)))
+        (eb-ev body (%extend env x (push! (%frame) v))))))
+
+(def (ev-letrec f env)             ; the closures see the environment they're put in
+  (let env2 (%env-copy env)
+    (if (eq? (%kind (vector-ref f 1)) 'form)
+        (let bs (%items (vector-ref f 1))
+          (letrec go (fn (i)
+                       (if (= i (vector-length bs)) (eb-ev (vector-ref f 2) env2)
+                           (let* ((b (%items (vector-ref bs i))) (v (eb-ev (vector-ref b 1) env2)))
+                             (do (%name! v (vector-ref b 0))
+                                 (%env-set! env2 (vector-ref b 0) v)
+                                 (go (+ i 1))))))
+            (go 0)))
+        (let v (eb-ev (vector-ref f 2) env2)
+          (do (%name! v (vector-ref f 1))
+              (%env-set! env2 (vector-ref f 1) v)
+              (eb-ev (vector-ref f 3) env2))))))
+
+(def (ev-cond f j env)             ; from clause j; R2 for a test that is code
+  (if (= j (vector-length f)) nil
+      (let cl (%items (vector-ref f j))
+        (if (eq? (vector-ref cl 0) 'else) (eb-ev (vector-ref cl 1) env)
+            (let t (eb-ev (vector-ref cl 0) env)
+              (cond ((code? t) (%code-if t (fn () (eb-ev (vector-ref cl 1) env))
+                                         (fn () (ev-cond f (+ j 1) env))))
+                    (t (eb-ev (vector-ref cl 1) env))
+                    (else (ev-cond f (+ j 1) env))))))))
+
+(def (ev-do f e env)               ; R6: while generating, code before the last is a statement
+  (if (%generating?) (%ev-do e env)
+      (letrec go (fn (i v)
+                   (if (= i (vector-length f)) v (go (+ i 1) (eb-ev (vector-ref f i) env))))
+        (go 1 nil))))
+
+(def (ev-and f e env)              ; R2: code before the last makes the rest code
+  (letrec go (fn (i v)
+               (if (= i (vector-length f)) v
+                   (let v2 (eb-ev (vector-ref f i) env)
+                     (cond ((and (code? v2) (< i (- (vector-length f) 1))) (%code-andor e i v2 env))
+                           (v2 (go (+ i 1) v2))
+                           (else #f)))))
+    (go 1 #t)))
+(def (ev-or f e env)
+  (letrec go (fn (i)
+               (if (= i (vector-length f)) #f
+                   (let v (eb-ev (vector-ref f i) env)
+                     (cond ((and (code? v) (< i (- (vector-length f) 1))) (%code-andor e i v env))
+                           (v v)
+                           (else (go (+ i 1)))))))
+    (go 1)))
+
+(def (ev-call f env)               ; R6: an effect, while generating, is generated
+  (let* ((g (eb-ev (vector-ref f 0) env)) (args (ev-args f 1 env (%frame))))
+    (cond ((and (%generating?) (%effect? g)) (%effect-call g args))
+          ((%hooked?) (%hook-apply g args))   ; a meter in Interp.apply's place (21, 34)
+          (else (eb-apply g args)))))
+(def (ev-args f i env fr)          ; left to right, into the frame fr
+  (if (= i (vector-length f)) fr
+      (ev-args f (+ i 1) env (push! fr (eb-ev (vector-ref f i) env)))))
+
+;; ---------------------------------------------------------------- apply
+(def (eb-apply g args)            ; args: a frame
+  (cond ((%closure? g)
+         (let ps (%items (%closure-params g))
+           (do (if (= (vector-length ps) (vector-length args)) nil (%arity-error g (vector-length args)))
+               (if (and (%generating?) (any-code? args 0))   ; R3: a parameter bound to code
+                   (%bind (%closure-params g) args (%closure-env g) nil
+                          (fn (en) (eb-ev (%closure-body g) en)))
+                   (eb-ev (%closure-body g) (%extend (%closure-env g) (%closure-params g) args))))))
+        ((%callable? g) (%call g args))
+        (else (%not-a-function g))))
+(def (any-code? fr i)
+  (cond ((= i (vector-length fr)) #f) ((code? (vector-ref fr i)) #t) (else (any-code? fr (+ i 1)))))

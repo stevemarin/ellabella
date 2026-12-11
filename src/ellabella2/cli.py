@@ -6,6 +6,7 @@ import sys
 import threading
 from typing import Any
 
+from . import ebeval
 from .check import UNK, Checker
 from .interp import Interp
 from .pygen import host_error
@@ -71,6 +72,9 @@ def main(argv: list[str]) -> None:
         pctx = ModCtx(PRELUDE_EB, 0, set(), I.splices)
         I.run_forms(I.expand_forms(parse(tokenize(f.read()), source(PRELUDE_EB)), pctx))
     I.prelude_splices = dict(pctx.splices)
+    if "--eval=eb" in argv:  # the evaluator in eb evaluates the program (52)
+        ebeval.install(I)
+        sys.setrecursionlimit(4_000_000)  # it takes about four frames for each of Interp.ev's
     I.gtypes = {name: UNK for name in I.glob}
     checking = "--unchecked" not in argv
     args = [a for a in argv[1:] if not a.startswith("--")]

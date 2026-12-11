@@ -46,9 +46,18 @@ READ_FILE, LOAD, QUIET = S("read-file"), S("load"), S("%quiet")
 # bounds; unchecked-ref trusts one. unchecked-add is + where the library knows
 # the sum fits, as a loop counter below a length does (36). unchecked-set! is
 # vector-set! given a proof (42).
+# The primitives of the evaluator in eb (52, lib/eval.eb, ebeval.py) reach
+# the implementation's own data, so they are privileged too.
+EVAL_PRIMS = (
+    "%kind", "%items", "%var", "%const-value", "%literal", "%step!", "%generating?",
+    "%datum", "%ev-py", "%closure", "%closure?", "%closure-params", "%closure-body",
+    "%closure-env", "%name!", "%env-copy", "%env-set!", "%extend", "%assigns?",
+    "%bind", "%code-if", "%code-andor", "%ev-do", "%effect?", "%effect-call",
+    "%located", "%callable?", "%call", "%arity-error", "%not-a-function",
+)  # fmt: skip
 PRIVILEGED = frozenset(
     S(x) for x in ("unchecked-ref", "unchecked-set!", "index-proof", "unchecked-add")
-)
+) | frozenset(S(x) for x in EVAL_PRIMS)
 # The standard library (prelude.eb and lib/) is at the root of the checkout,
 # two levels above this package (src/ellabella2).
 STDLIB = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

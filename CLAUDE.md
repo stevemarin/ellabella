@@ -14,7 +14,8 @@ bootstrap compiler; the end state is a self-hosted ellabella
   scope, authority) → `printer` → `interp` (the evaluator, cache) → `later`
   (code values as later values: staged functions, 43) → `images` →
   `fork` → `pygen` (`--compile`) → `cgen` (offshore to C) → `prims` →
-  `memory` → `check` (level checker) → `cli`.
+  `memory` → `check` (level checker) → `ebeval` (the evaluator in eb's
+  primitives, 52) → `cli`.
   An import from a lower module is a plain `from .x import`; one from a higher
   module is `lazy from .x import` (Python 3.15), which is how the cycles
   between them are broken. Keep to that rule when adding imports.
@@ -33,6 +34,11 @@ bootstrap compiler; the end state is a self-hosted ellabella
   `hosted-load` call it like `surface-show` does; `hosted-exe` (51) builds a
   standalone program. Experiment 19's program and
   compiler are in `experiments/19/selfcomp.msp`, loaded by 19 and 50.
+- `lib/eval.eb` (52): the evaluator in eb (Plan 5, S2), installed in place of
+  `Interp.ev`/`Interp.apply` by `--eval=eb`. It reaches the prototype's
+  data and its bracket builder through `%` primitives (`ebeval.py`,
+  `syntax.EVAL_PRIMS`, privileged). It runs compiled, so it may not call
+  prelude functions or `case`.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with
   an acceptance test; README.md and docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes.
@@ -40,17 +46,19 @@ bootstrap compiler; the end state is a self-hosted ellabella
 ## Commands
 
 ```bash
-uv run ellabella2 [--compile] [--cache=DIR] [--erase-check] file.msp
+uv run ellabella2 [--compile] [--cache=DIR] [--erase-check] [--eval=eb] file.msp
 uv run ellabella2 build file.msp [dir/name]   # run it, then write its kernels as C (41)
 uv run ellabella2 --check-proofs file.msp     # C with proved indexes checked anyway (42)
 python3 tests/golden.py [NN ...]      # both modes vs tests/golden/; --update rewrites
 python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders has 1 expected mismatch)
 python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
+python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52); ~7 min
 uv run mypy                           # strict, src/ and tests/
 uv run ruff check src tests
 ```
 
-Run all three harnesses and mypy before calling a change done.
+Run all three harnesses and mypy before calling a change done; run
+tests/evaleb.py too after a change to the evaluator or to what it calls.
 15-wall-clock's erasure counts vary from run to run (they follow the clock).
 
 ## Conventions

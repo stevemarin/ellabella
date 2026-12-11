@@ -444,6 +444,13 @@ collected at each iteration, so a million iterations that allocate 9 million
 words peak at about 4,000. `(hosted-exe code)` builds a standalone program
 from the same C.
 
+**The evaluator in eb** (52) is Plan 5's S2 begun: `lib/eval.eb` is the
+prototype's `Interp.ev` and `Interp.apply`, all of stage-0 Core and the rules
+of generation, and `ellabella2 --eval=eb` runs a program with it. Every
+experiment prints the same with it as with the prototype's evaluator, step
+counts and error positions included (`tests/evaleb.py`). It still asks the
+prototype to build brackets and place genlets; those are the next pieces.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -534,6 +541,7 @@ integer overflow (24).
 | 49  | transients                                 | yes            | a vector of 1,000 in 1,000 words (`vector-set`: 1,001,000), a map of 1,000 in 1,919 (`map-set`: 47,240); a builder is written only in its own arena; a kernel writes into one; `lib/build.eb` |
 | 50  | the hosted tier (Plan 5, S1)               | yes            | 19's compiled program as native C with a heap: agrees with `run`, 5–50× faster than `--compile`; regions collected at returns; the C emitter is eb |
 | 51  | whole programs in the hosted tier          | yes            | module-level functions and records in C: a variant evaluator agrees with `run`; self tail calls loop, collected each iteration (a million iterations peak at ~4,000 words); `hosted-exe` builds a standalone program |
+| 52  | the evaluator in eb (Plan 5, S2)           | yes            | `lib/eval.eb` evaluates Core, R2/R3/R6 included; with `--eval=eb` all 57 experiments print what the prototype prints; 5–8× slower; brackets and placement still the prototype's |
 
 ### What plain MSP can do
 
@@ -914,8 +922,9 @@ that with the same machinery, by treating the file itself as a bracket.
   variables for equality. That would allow algebraic simplification such as
   `x - x = 0`, at the cost of exposing sharing.
 - Self-hosting (roadmap Plan 5). S1, the hosted C tier with a heap and the
-  arena runtime, is done (50, 51); S2 is next: grow 19's interpreter to the
-  whole language, in eb, so the hosted tier can run it.
+  arena runtime, is done (50, 51). S2 has begun with the evaluator (52);
+  `build` and placement in eb are next, then expansion and the forms as eb
+  data.
 - Compile generators too, so the cost of generation can be measured on the same
   footing. That comes with self-hosting, since the Python back end is frozen.
   In 19, generating is still 5 ms for 16 functions, against 1 ms for Python to

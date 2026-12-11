@@ -1,0 +1,94 @@
+; 52 — the evaluator, in eb (roadmap Plan 5, S2: its first step).
+;
+; Plan 5 ends with ellabella written in ellabella. S1 (50, 51) made a tier
+; that runs eb as native C; S2 writes the implementation in eb, a piece at a
+; time, each piece checked against the prototype it replaces. This is the
+; first piece: Interp.ev and Interp.apply, the evaluator, as lib/eval.eb.
+;
+;   ellabella2 --eval=eb file.msp
+;
+; runs a program with it: every top-level form, every splice, the escapes of
+; every bracket and whatever run runs are evaluated by eval.eb (itself run
+; compiled, as the surface reader is). It is all of stage-0 Core (if, fn,
+; let, letrec, cond, and, or, do, quote, application, closures) and the
+; rules of generation from 43: R2, a test that is code makes code of every
+; branch; R3, code bound to a name is a genlet; R6, an effect while
+; generating is generated. What it doesn't do yet it asks the prototype
+; for, through privileged primitives: building a bracket, placing a genlet,
+; and the prototype's data (a form is a vector, an environment and a
+; closure are opaque). Those are the next pieces.
+;
+; The acceptance test is that every experiment prints the same with it as
+; with the prototype's evaluator (tests/evaleb.py), step counts, memory
+; meters and error positions included. This file exercises the corners the
+; others may not reach; its golden output is the prototype's, and
+; tests/evaleb.py runs it with --eval=eb.
+
+(def (report label thunk)          ; a value, or an error's message
+  (let r (try thunk)
+    (print label (cdr r))))
+
+;; ---------------------------------------- stage-0 Core, form by form
+(print "=== the forms")
+(print "if:     " (if #t 'a 'b) (if nil 'a 'b) (if 0 'a 'b))
+(print "cond:   " (cond (#f 1) ((= 1 1) 2) (else 3)) (cond (#f 1)))
+(print "and/or: " (and) (and 1 2) (and 1 #f 3) (or) (or #f nil 3) (or #f nil))
+(print "do:     " (do 1 2 3))
+(print "let:    " (let x 1 (let x (+ x 1) x)))
+(print "letrec: " (letrec loop (fn (n acc) (if (= n 0) acc (loop (- n 1) (+ acc n)))) (loop 100 0)))
+(def (parity n)                    ; a letrec group (genletrec's shape)
+  (letrec ((ev? (fn (n) (if (= n 0) #t (od? (- n 1)))))
+           (od? (fn (n) (if (= n 0) #f (ev? (- n 1))))))
+    (list (ev? n) (od? n))))
+(print "group:  " (parity 7))
+(print "quote:  " '(a (b . c) "s" 1) (car '((x . 3))))
+(print "closure:" ((fn (f) (f (f 3))) (fn (x) (* x x))))
+(def (adder n) (fn (x) (+ x n)))
+(print "named:  " (adder 1) parity)
+(print "steps:  " (steps (fn () (parity 10))))
+
+;; ---------------------------------------- errors, and where they are
+(print "")
+(print "=== errors")
+(report "unbound:      " (fn () (car (unchecked (undefined-thing 1)))))
+(report "arity:        " (fn () ((adder 1) 1 2)))
+(report "not a fn:     " (fn () (let f 5 (f 1))))
+(report "a primitive's:" (fn () (car 5)))
+(report "inner first:  " (fn () (+ 1 (parity (car 'x)))))
+(report "error:        " (fn () ((fn () (error "raised" 'here 42)))))
+(report "set!:         " (fn () (run `(let x 1 (do (set! x 2) x)))))
+
+;; ---------------------------------------- generating: brackets, and 43's rules
+(print "")
+(print "=== generating")
+(def (spower n x)                  ; 01's, with brackets: escapes evaluated by eval.eb
+  (cond ((= n 0) `1)
+        ((= (mod n 2) 0) `(let y ~(spower (/ n 2) x) (* y y)))
+        (else `(* ~x ~(spower (- n 1) x)))))
+(def p5 `(fn (x) ~(spower 5 `x)))
+(print p5 ((run p5) 2))
+
+(def (sgn [k] x)                   ; R2: a test that is code makes code of both branches
+  (if (< x 0) (- k) (if (= x 0) 0 k)))
+(print (generated sgn 10))
+(print ((sgn [10]) -3) ((sgn [10]) 0) ((sgn [10]) 4))
+
+(def (twice [k] x)                 ; R3: x code, so y is a genlet, not computed twice
+  (let y (* x k) (+ y y)))
+(print (generated twice 3))
+
+(def (clamp [lo] x)                ; R2 through and, or and cond
+  (cond ((and (> x lo) (< x 100)) x)
+        ((or (< x lo) (= x lo)) lo)
+        (else 100)))
+(print (generated clamp 0))
+(print (map (clamp [0]) '(-5 0 50 500)))
+
+(def (noisy [k] x)                 ; R6: the print is generated, so it runs at run time
+  (do (print "running, with" x) (+ x k)))
+(print (generated noisy 1))
+(print ((noisy [1]) 41))
+
+(def (pow [n] x)                   ; R4: a staged function calling itself
+  (if (= n 0) 1 (* x (pow (- n 1) x))))
+(print (generated pow 3) ((pow [3]) 5))

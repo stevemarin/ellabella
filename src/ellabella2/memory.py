@@ -122,11 +122,15 @@ def record_trace(
     gc.disable()  # objects stay alive in `events`; ids stay unique
     for cls, init in saved.items():
         cls.__init__ = recording(init)  # type: ignore[method-assign]
+    prev = I.__dict__.get("apply")  # the evaluator in eb's (52), if it is installed
     I.apply = traced_apply  # type: ignore[method-assign]  # an instance attribute, over the method
     try:
         r = traced_apply(thunk, [])
     finally:
-        del I.apply
+        if prev is None:
+            del I.apply
+        else:
+            I.apply = prev  # type: ignore[method-assign]
         for cls, init in saved.items():
             cls.__init__ = init  # type: ignore[method-assign]
         gc.enable()
