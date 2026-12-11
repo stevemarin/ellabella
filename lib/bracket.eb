@@ -1,0 +1,179 @@
+;; bracket.eb — building code, in eb (roadmap Plan 5, S2; experiment 53).
+;;
+;; Interp.build of the prototype: what a bracket makes of its body, at
+;; stage n >= 1 (n is 1 in `e, 2 in ``e ...). It walks the form, renaming
+;; each binder to a fresh generated variable, evaluating each escape at
+;; stage 1 (with the evaluator installed, eval.eb since 52) and splicing in
+;; the code it returns, persisting a stage-0 value a variable names, and
+;; keeping each form's position, marked as generated. Each binder is a scope:
+;; a genlet that mentions it lands inside it, and a conditional part (the
+;; branches of an if, the rest of a cond, and or or) is guarded, so a
+;; binding only it uses is placed there.
+;;
+;; ebeval.py installs it in Interp.build's place (ellabella2 --eval=eb), so
+;; brackets, the file as a bracket (23) and splices' syntax closures are all
+;; built here. As eval.eb does, it reads the prototype's data through
+;; primitives, and hands it what isn't written in eb yet:
+;;   - placement (54): an accumulator of free variables and virtual
+;;     bindings (%acc-new, %acc-fv!, %acc-add-code!, %acc-join!), where a
+;;     binder's genlets settle (%settle) and guarding (%guarded);
+;;   - expansion (55): what a name outside every binder means
+;;     (%global-name: module scope, effects, privileges) and a splice call
+;;     (%splice?, %splice-call);
+;;   - an error's position (%build-located) and a result's (%positioned).
+;; A built form is a frame (eval.eb's: a vector builder) turned into the
+;; prototype's form by %form.
+;;
+;; Like eval.eb it runs compiled, so it calls no prelude function and no case.
+
+(export eb-build)
+
+(def (eb-build e env n acc)
+  (%build-located e (fn () (%positioned (build1 e env n acc) e))))
+
+(def (build1 e env n acc)
+  (do (%step!)
+      (let k (%kind e)
+        (cond ((eq? k 'sym) (build-sym e env n acc))
+              ((not (eq? k 'form)) e)
+              (else (let f (%items e)
+                      (if (= (vector-length f) 0) e (build-form (vector-ref f 0) f e env n acc))))))))
+
+(def (build-sym e env n acc)
+  (if (%bound? env e)
+      (let v (%env-ref env e)
+        (if (%gen? v)
+            (let s (%gen-sym v)     ; a variable, or a constant a block binds (45)
+              (do (if (%gsym? s) (%acc-fv! acc s) nil) s))
+            (%lift v)))             ; cross-stage persistence
+      (%global-name e n)))
+
+;; ---------------------------------------------------------------- forms
+(def (build-form h f e env n acc)
+  (cond ((%splice? h) (%splice-call e env n acc))
+        ((do (%statement-check e h) (eq? h 'fn))
+         (let* ((src (%src e)) (env2 (%env-copy env)) (ps (fresh-all (%items (vector-ref f 1)) 0 src env2 (%frame))))
+           (form3 'fn (%form ps) (bind-body ps (vector-ref f 2) env2 n acc))))
+        ((eq? h 'let)
+         (let* ((env2 (%env-copy env)) (q (fresh1 (vector-ref f 1) (%src e) env2))
+                (rhs (eb-build (vector-ref f 2) env n acc)))
+           (form4 'let q rhs (bind-body (push! (%frame) q) (vector-ref f 3) env2 n acc))))
+        ((and (eq? h 'letrec) (eq? (%kind (vector-ref f 1)) 'form))
+         (let* ((src (%src e)) (env2 (%env-copy env)) (bs (%items (vector-ref f 1)))
+                (qs (fresh-names bs 0 src env2 (%frame))))
+           (form3 'letrec (%form (build-bindings bs qs 0 env2 n acc (%frame)))
+                  (bind-body qs (vector-ref f 2) env2 n acc))))
+        ((eq? h 'letrec)
+         (let* ((env2 (%env-copy env)) (q (fresh1 (vector-ref f 1) (%src e) env2))
+                (qs (push! (%frame) q)) (rhs (bind-body qs (vector-ref f 2) env2 n acc)))
+           (form4 'letrec q rhs (bind-body qs (vector-ref f 3) env2 n acc))))
+        ((eq? h 'unchecked)
+         (if (%module-build?)       ; kept for the level checker, which skips it
+             (form2 'unchecked (eb-build (vector-ref f 1) env n acc))
+             (eb-build (vector-ref f 1) env n acc)))
+        ((eq? h 'quote) e)
+        ((and (eq? h 'def) (not (%module-build?)) (= (vector-length f) 3) (eq? (%kind (vector-ref f 1)) 'sym))
+         (form3 'def (vector-ref f 1) (eb-build (vector-ref f 2) env n acc)))   ; a name being defined
+        ((eq? h 'code) (form2 'code (eb-build (vector-ref f 1) env (+ n 1) acc)))
+        ((eq? h 'esc) (build-esc f e env n acc))
+        ((and (= n 1) (eq? h 'if))
+         (let t (eb-build (vector-ref f 1) env n acc)
+           (%form-cat (push! (push! (%frame) 'if) t) (%guarded acc (parts f 2 env n (%frame))))))
+        ((and (= n 1) (eq? h 'cond) (> (vector-length f) 1))
+         (%form (build-cond f 1 env n acc (push! (%frame) 'cond))))
+        ((and (= n 1) (or (eq? h 'and) (eq? h 'or)) (> (vector-length f) 1))
+         (%form (build-andor h f 1 env n acc)))
+        ((eq? h 'cond)              ; at a later stage: no placement to do
+         (%form (later-clauses f 1 env n acc (push! (%frame) 'cond))))
+        (else (%form (build-all f 0 env n acc (%frame))))))
+
+(def (build-esc f e env n acc)
+  (cond ((and (= n 1) (%module-build?)) e)   ; ~ outside any bracket: an error when it runs
+        ((= n 1)
+         (let c (%ev (vector-ref f 1) env)
+           (do (if (code? c) nil (%not-code-error c))
+               (%check-splice-scope c e)
+               (%acc-add-code! acc c)
+               (%code-ast c))))
+        (else (form2 'esc (eb-build (vector-ref f 1) env (- n 1) acc)))))
+
+(def (build-all f i env n acc fr)
+  (if (= i (vector-length f)) fr
+      (build-all f (+ i 1) env n acc (push! fr (eb-build (vector-ref f i) env n acc)))))
+
+(def (later-clauses f i env n acc fr)
+  (if (= i (vector-length f)) fr
+      (let cl (%items (vector-ref f i))
+        (later-clauses f (+ i 1) env n acc
+                       (push! fr (form2 (if (eq? (vector-ref cl 0) 'else) 'else (eb-build (vector-ref cl 0) env n acc))
+                                        (eb-build (vector-ref cl 1) env n acc)))))))
+
+;; ---------------------------------------------------------------- binders
+(def (fresh1 x src env2)           ; x's generated variable, bound in env2
+  (let q (%fresh x src) (do (%env-set! env2 x (%gen q)) q)))
+(def (fresh-all xs i src env2 fr)
+  (if (= i (vector-length xs)) fr
+      (fresh-all xs (+ i 1) src env2 (push! fr (fresh1 (vector-ref xs i) src env2)))))
+(def (fresh-names bs i src env2 fr)   ; a letrec group's: every name before any right side
+  (if (= i (vector-length bs)) fr
+      (fresh-names bs (+ i 1) src env2 (push! fr (fresh1 (vector-ref (%items (vector-ref bs i)) 0) src env2)))))
+(def (build-bindings bs qs i env2 n acc fr)
+  (if (= i (vector-length bs)) fr
+      (build-bindings bs qs (+ i 1) env2 n acc
+                      (push! fr (form2 (vector-ref qs i)
+                                       (bind-body qs (vector-ref (%items (vector-ref bs i)) 1) env2 n acc))))))
+
+(def (bind-body qs e env n acc)    ; e, in the scope of the binders qs (a frame)
+  (let* ((inner (%acc-new)) (r (%in-scope qs (fn () (eb-build e env n inner))))
+         ;; a genlet that mentions a binder can't float past it: it lands here
+         (r2 (if (= n 1) (%settle inner r qs) r)))
+    (do (%acc-join! acc inner qs) r2)))
+
+;; ---------------------------------------------------------------- conditional parts
+(def (parts f i env n fr)          ; a part per item from i: (fn (a) code for it, into a)
+  (if (= i (vector-length f)) fr
+      (parts f (+ i 1) env n (push! fr (part (vector-ref f i) env n)))))
+(def (part x env n) (fn (a) (eb-build x env n a)))
+
+;; The clauses of a cond at stage 1, from clause i, pushed onto fr: each
+;; clause's body is guarded by its test, and the clauses after it by the test
+;; failing. Bindings local to those later clauses go around a nested cond in
+;; an else clause.
+(def (build-cond f i env n acc fr)
+  (let* ((cl (%items (vector-ref f i))) (test (vector-ref cl 0)) (body (vector-ref cl 1))
+         (last? (= (+ i 1) (vector-length f))))
+    (if (eq? test 'else) (push! fr (form2 'else (eb-build body env n acc)))
+        (let t (eb-build test env n acc)
+          (cond (last? (push! fr (form2 t (vector-ref (%guarded acc (push! (%frame) (part body env n))) 0))))
+                ((eq? (vector-ref (%items (vector-ref f (+ i 1))) 0) 'else)
+                 (let bs (%guarded acc (push! (push! (%frame) (part body env n))
+                                              (part (vector-ref (%items (vector-ref f (+ i 1))) 1) env n)))
+                   (push! (push! fr (form2 t (vector-ref bs 0))) (form2 'else (vector-ref bs 1)))))
+                (else
+                 (let* ((rest (%frame))   ; the nested cond's clauses, once built
+                        (bs (%guarded acc (push! (push! (%frame) (part body env n))
+                                                 (fn (a) (%form (build-cond f (+ i 1) env n a (push! rest 'cond))))))))
+                   (do (push! fr (form2 t (vector-ref bs 0)))
+                       (if (not (%slot? (vector-ref bs 1)))   ; not guarded: its clauses are ours
+                           (append-from fr rest 1)
+                           (push! fr (form2 'else (vector-ref bs 1))))))))))))
+
+;; (and a b ...) / (or a b ...) at stage 1, from item i: everything after a
+;; runs only depending on a's value, so it is guarded like an if branch.
+(def (build-andor h f i env n acc)
+  (let* ((fr (push! (push! (%frame) h) (eb-build (vector-ref f i) env n acc)))
+         (left (- (- (vector-length f) i) 1)))
+    (cond ((= left 0) fr)
+          ((= left 1) (push! fr (vector-ref (%guarded acc (push! (%frame) (part (vector-ref f (+ i 1)) env n))) 0)))
+          (else
+           (let* ((rest (%frame))
+                  (r (vector-ref (%guarded acc (push! (%frame) (fn (a) (%form (append-from rest (build-andor h f (+ i 1) env n a) 0))))) 0)))
+             (if (%slot? r) (push! fr r) (append-from fr rest 1)))))))
+
+(def (append-from fr src i)        ; fr, then src's items from i
+  (if (= i (vector-length src)) fr (append-from (push! fr (vector-ref src i)) src (+ i 1))))
+
+;; ---------------------------------------------------------------- forms from frames
+(def (form2 a b) (%form (push! (push! (%frame) a) b)))
+(def (form3 a b c) (%form (push! (push! (push! (%frame) a) b) c)))
+(def (form4 a b c d) (%form (push! (push! (push! (push! (%frame) a) b) c) d)))

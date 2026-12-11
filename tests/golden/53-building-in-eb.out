@@ -1,0 +1,39 @@
+=== binders
+`(fn (x_1 y_2)
+   (let x_3 (+ x_1 y_2)
+     (letrec f_4 (fn (n_5) (if (= n_5 0) x_3 (f_4 (- n_5 1)))) (f_4 y_2))))
+`(letrec ((ev?_1 (fn (n_2) (if (= n_2 0) #t (od?_3 (- n_2 1)))))
+          (od?_3 (fn (n_4) (if (= n_4 0) #f (ev?_1 (- n_4 1))))))
+   (ev?_1 10))
+20
+`(list n 7 xs '(a b) (cond ((= n 1) 'one) (else 'other)))
+`(list 3 3 (% (4 5)))
+
+=== escapes and stages
+`(fn (a_1) (+ (* a_1 a_1) (* a_1 a_1)))
+``(+ 1 ~(lift 5))
+`(+ 1 5) 6
+`(fn (x_1) `(+ ~x_1 ~(lift 10)))
+`(+ 1 10)
+~ of a number: LangError: ~ expects a code value, got 5
+
+=== genlets in branches
+floats out:      `(let t_1 (expensive 10) (fn (x_2) (+ x_2 (* t_1 t_1))))
+stays in if:     `(fn (xs_1) (if (null? xs_1) 0 (let t_2 (car xs_1) (* t_2 t_2))))
+cond's clauses:  `(fn (xs_1)
+   (cond
+     ((null? xs_1) 0)
+     ((null? (cdr xs_1)) (let t_2 (car xs_1) (* t_2 t_2)))
+     (else (let t_3 (cadr xs_1) (* t_3 t_3)))))
+cond, then else: `(fn (xs_1) (cond ((null? xs_1) 0) (else (let t_2 (car xs_1) (* t_2 t_2)))))
+and's rest:      `(fn (xs_1)
+   (and (pair? xs_1) (let t_2 (car xs_1) (and (> (* t_2 t_2) 10) 'big))))
+or's rest:       `(fn (xs_1) (or (null? xs_1) (let t_2 (car xs_1) (* t_2 t_2))))
+inside a binder: `(fn (x_1) (let y_2 (+ x_1 1) (let t_3 (* y_2 2) (* t_3 t_3))))
+  run: (0 9 16)
+
+=== errors while building
+unbound: LangError: unbound variable not-defined-anywhere in a bracket, when its code was built
+  at 53-building-in-eb.msp:72
+locus:   LangError: genlet: the locus must come from with-locus
+  at 53-building-in-eb.msp:73

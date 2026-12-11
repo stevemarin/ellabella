@@ -575,43 +575,13 @@ class Interp:
                         acc.fv.add(v.sym)
                     return v.sym  # a variable, or a constant a block binds (45)
                 return lift_value(v)  # cross-stage persistence
-            if (
-                self.module_build and self.ctx is not None
-            ):  # a module's own or imported name
-                q = self.ctx.scope[self.stage].get(e)
-                if q is not None:
-                    return q
-                if e in EFFECTS:
-                    return self.effect(e, self.stage + n - 1)
-                if e in PRIVILEGED and not self.ctx.stdlib:
-                    raise StageError(
-                        f"{e.name} is privileged: only the standard library (lib/) may use it. "
-                        "Index with at, which drops the check given an index proof"
-                    )
-                return e
-            if (
-                not self.module_build
-                and e not in self.glob
-                and e not in self.defined
-                and e not in CORE_KEYWORDS
-            ):
-                ex = LangError(
-                    f"unbound variable {e.name} in a bracket, when its code was built"
-                )
-                ex.unbound = True
-                raise ex
-            return e  # a module-level name: its binding, read when the code runs
+            return self.global_name(e, n)
         if not isinstance(e, list) or not e:
             return e
         h = e[0]
         if isinstance(h, Sym) and h in self.splices:
             return self.splice_call(e, env, n, acc)
-        if type(e) is Statement and h not in CORE_KEYWORDS:
-            name = h.name if isinstance(h, Sym) else flat(h)
-            raise StageError(
-                f"{name} isn't a splice, so `{clip(flat(e), 40)}` isn't a statement: "
-                f"a call is written {name}(...)"
-            )
+        self.check_statement(e, h)
         if h in (FN, LET, LETREC):
             src = clip(flat(e), 60)
         if h is FN:
@@ -687,6 +657,41 @@ class Interp:
                 for c in e[1:]
             ]
         return [self.build(x, env, n, acc) for x in e]
+
+    def global_name(self, e: Sym, n: int) -> Ast:
+        """Code for name e at stage n, bound by no binder around it: a
+        module's own or imported name, an effect, or a module-level name."""
+        if self.module_build and self.ctx is not None:  # a module's own or imported name
+            q = self.ctx.scope[self.stage].get(e)
+            if q is not None:
+                return q
+            if e in EFFECTS:
+                return self.effect(e, self.stage + n - 1)
+            if e in PRIVILEGED and not self.ctx.stdlib:
+                raise StageError(
+                    f"{e.name} is privileged: only the standard library (lib/) may use it. "
+                    "Index with at, which drops the check given an index proof"
+                )
+            return e
+        if (
+            not self.module_build
+            and e not in self.glob
+            and e not in self.defined
+            and e not in CORE_KEYWORDS
+        ):
+            ex = LangError(f"unbound variable {e.name} in a bracket, when its code was built")
+            ex.unbound = True
+            raise ex
+        return e  # a module-level name: its binding, read when the code runs
+
+    def check_statement(self, e: Ast, h: Ast) -> None:
+        """A statement (44) must start with a splice or a Core form."""
+        if type(e) is Statement and h not in CORE_KEYWORDS:
+            name = h.name if isinstance(h, Sym) else flat(h)
+            raise StageError(
+                f"{name} isn't a splice, so `{clip(flat(e), 40)}` isn't a statement: "
+                f"a call is written {name}(...)"
+            )
 
     # -------- splices (23)
     def splice_call(self, e: Ast, env: Env, n: int, acc: Acc) -> Ast:

@@ -781,7 +781,7 @@ projection applied to the language itself. Experiment 19 already did it for a
 | step | what                                                                                                                                                                                | acceptance test                                                     |
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | S1   | **Hosted C tier and runtime.** Heap values (pairs, closures, vectors, records, strings, code values), the arena runtime of §8, primitives and I/O, written in C                     | experiment 19's compiled output runs as native C with a heap (done: 50) |
-| S2   | **The full interpreter in eb.** Grow 19's interpreter to the whole language, including `build`, the `Code` record, `genlet` placement and both scope checks                         | runs every experiment, with the same golden output as the prototype (the evaluator: 52) |
+| S2   | **The full interpreter in eb.** Grow 19's interpreter to the whole language, including `build`, the `Code` record, `genlet` placement and both scope checks                         | runs every experiment, with the same golden output as the prototype (the evaluator: 52; building: 53) |
 | S3   | **Stage it.** The staged interpreter is the compiler; `offshore` emits hosted-tier C                                                                                                | the compiler, run by the prototype, compiles all experiments        |
 | S4   | **Bootstrap.** The prototype compiles the compiler to `eb1`; `eb1` compiles it again to `eb2`                                                                                       | `eb1` and `eb2` produce byte-identical C: the fixed point           |
 | S5   | **`run` while a native program runs.** Interpret generated code at first; compile code that is used often with `cc` + `dlopen` behind a content-hash cache (what `c-load` does now) | experiment 15's break-even measured natively                        |
@@ -907,11 +907,12 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 49  | transients (done)                             | `transient`, `push!`, `map-set!`, `freeze!`: a vector of 1,000 in 1,000 words where `vector-set` takes 1,001,000, a map of 1,000 in 1,919 words where `map-set` takes 47,240; a builder written only in its own arena (each top-level form, `with-arena`); a kernel writes into one; `lib/build.eb` |
 | 50  | the hosted tier (Plan 5, S1) (done)          | 19's compiled program as native C over `runtime/eb.c`: all its tests agree with `run`, 5–50× faster than `--compile`; regions collected at returns (sort 2000: arena peak 37% of what it allocates); closures, symbols, i64 past 63 bits and traps as at stage 0; the emitter is eb (`lib/hosted.eb`) |
 | 51  | whole programs in the hosted tier (done)     | module-level functions (the prelude's too) and records in C: an evaluator over a variant, its trees built at run time, agrees with `run`; a self tail call is a loop collected at each iteration (a million iterations allocating 9M words peak at about 4,000); `hosted-exe` writes a standalone program that prints what stage 0 prints |
-| 52  | the evaluator in eb (Plan 5, S2, first piece) (done) | `lib/eval.eb` is `Interp.ev` and `Interp.apply`: all of stage-0 Core and 43's R2, R3 and R6; with `--eval=eb` every experiment prints what the prototype prints, step counts, memory meters and error positions included (`tests/evaleb.py`, 57/57); 5–8× slower than the prototype's evaluator; brackets, placement and the prototype's data still reached through privileged primitives |
+| 52  | the evaluator in eb (Plan 5, S2, first piece) (done) | `lib/eval.eb` is `Interp.ev` and `Interp.apply`: all of stage-0 Core and 43's R2, R3 and R6; with `--eval=eb` every experiment prints what the prototype prints, step counts, memory meters and error positions included (`tests/evaleb.py`); 5–8× slower than the prototype's evaluator; brackets, placement and the prototype's data still reached through privileged primitives |
+| 53  | building code in eb (Plan 5, S2) (done)      | `lib/bracket.eb` is `Interp.build`: binders renamed, escapes evaluated by eval.eb, stage-0 values persisted, positions kept, binders and conditional parts as scopes for genlets; brackets and the file as a bracket are built by it under `--eval=eb`, and every experiment still prints what the prototype prints; placement, module names and splice calls still the prototype's |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–29 and 31–52 are done too. What they left for later:
+(§8). Steps 22–29 and 31–53 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an integer,
@@ -1004,16 +1005,19 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   and C differ there under `--compile`. Stage 0 recurses in Python for every
   call, tail or not, so a loop the hosted tier runs a million times deep
   overflows it.
-- **The evaluator in eb, as 52 left it.** `lib/eval.eb` evaluates every form
-  (`ellabella2 --eval=eb`), but over the prototype's data: a form is a Python
-  list it sees as a vector (`%items`), an environment a Python dict, a closure
-  the prototype's `Closure`. A bracket, an escape outside one, `set!`/`while`
-  and `run` are the prototype's `Interp.ev`, given that one form; genlet
-  placement is `later`'s. The evaluator itself runs compiled by PyGen, so it is
-  5–8× slower than the prototype's evaluator, and takes about four Python
-  frames for each of its, so `--eval=eb` raises the recursion limit to four
-  million. Next: `build` in eb (53), then expansion (splices, modules), then
-  the forms as eb data, until no `%` primitive is left.
+- **The evaluator in eb, as 53 left it.** `lib/eval.eb` evaluates every form
+  and `lib/bracket.eb` builds every bracket (`ellabella2 --eval=eb`), but over
+  the prototype's data: a form is a Python list they see as a vector
+  (`%items`) and build as a frame (`%form`), an environment is a Python dict,
+  a closure the prototype's `Closure`, a code value its `Code`. `set!`/`while`
+  and `run` are still the prototype's `Interp.ev`, given that one form; so are
+  placement (`Acc`, `guarded`, `settle`, `later`'s rules), what a name outside
+  every binder means (`Interp.global_name`) and a splice call. Both run
+  compiled by PyGen, so `--eval=eb` is 5–8× slower than the prototype's
+  evaluator, and they take about four Python frames for each of its, so
+  `--eval=eb` raises the recursion limit to four million. Next: placement in
+  eb, then expansion (splices, modules), then the forms, environments and
+  code values as eb data, until no `%` primitive is left.
 - **Long-running programs, as 34 left them.** Tenuring is simulated by replaying
   traces, like 21c's policy; 21d's C runtime doesn't do it yet. The memory tools
   count a code value as one object and its syntax not at all, and records and

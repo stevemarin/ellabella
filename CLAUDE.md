@@ -15,7 +15,7 @@ bootstrap compiler; the end state is a self-hosted ellabella
   (code values as later values: staged functions, 43) → `images` →
   `fork` → `pygen` (`--compile`) → `cgen` (offshore to C) → `prims` →
   `memory` → `check` (level checker) → `ebeval` (the evaluator in eb's
-  primitives, 52) → `cli`.
+  primitives, 52, 53) → `cli`.
   An import from a lower module is a plain `from .x import`; one from a higher
   module is `lazy from .x import` (Python 3.15), which is how the cycles
   between them are broken. Keep to that rule when adding imports.
@@ -34,8 +34,9 @@ bootstrap compiler; the end state is a self-hosted ellabella
   `hosted-load` call it like `surface-show` does; `hosted-exe` (51) builds a
   standalone program. Experiment 19's program and
   compiler are in `experiments/19/selfcomp.msp`, loaded by 19 and 50.
-- `lib/eval.eb` (52): the evaluator in eb (Plan 5, S2), installed in place of
-  `Interp.ev`/`Interp.apply` by `--eval=eb`. It reaches the prototype's
+- `lib/eval.eb` (52) and `lib/bracket.eb` (53): the evaluator and the
+  bracket builder in eb (Plan 5, S2), installed in place of
+  `Interp.ev`/`Interp.apply`/`Interp.build` by `--eval=eb`. It reaches the prototype's
   data and its bracket builder through `%` primitives (`ebeval.py`,
   `syntax.EVAL_PRIMS`, privileged). It runs compiled, so it may not call
   prelude functions or `case`.
@@ -52,7 +53,7 @@ uv run ellabella2 --check-proofs file.msp     # C with proved indexes checked an
 python3 tests/golden.py [NN ...]      # both modes vs tests/golden/; --update rewrites
 python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders has 1 expected mismatch)
 python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
-python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52); ~7 min
+python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52, 53); ~7 min
 uv run mypy                           # strict, src/ and tests/
 uv run ruff check src tests
 ```

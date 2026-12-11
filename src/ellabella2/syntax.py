@@ -46,7 +46,8 @@ READ_FILE, LOAD, QUIET = S("read-file"), S("load"), S("%quiet")
 # bounds; unchecked-ref trusts one. unchecked-add is + where the library knows
 # the sum fits, as a loop counter below a length does (36). unchecked-set! is
 # vector-set! given a proof (42).
-# The primitives of the evaluator in eb (52, lib/eval.eb, ebeval.py) reach
+# The primitives of the evaluator and builder in eb (52, 53: lib/eval.eb,
+# lib/bracket.eb, ebeval.py) reach
 # the implementation's own data, so they are privileged too.
 EVAL_PRIMS = (
     "%kind", "%items", "%var", "%const-value", "%literal", "%step!", "%generating?",
@@ -54,6 +55,14 @@ EVAL_PRIMS = (
     "%closure-env", "%name!", "%env-copy", "%env-set!", "%extend", "%assigns?",
     "%bind", "%code-if", "%code-andor", "%ev-do", "%effect?", "%effect-call",
     "%located", "%callable?", "%call", "%arity-error", "%not-a-function",
+    "%frame", "%hooked?", "%hook-apply",
+    # building code (53, lib/bracket.eb)
+    "%bound?", "%env-ref", "%gen", "%gen?", "%gen-sym", "%gsym?", "%lift",
+    "%global-name", "%splice?", "%splice-call", "%statement-check", "%src", "%fresh",
+    "%form", "%form-cat", "%module-build?", "%ev", "%not-code-error",
+    "%check-splice-scope", "%code-ast", "%acc-new", "%acc-fv!", "%acc-add-code!",
+    "%acc-join!", "%settle", "%in-scope", "%guarded", "%slot?", "%build-located",
+    "%positioned",
 )  # fmt: skip
 PRIVILEGED = frozenset(
     S(x) for x in ("unchecked-ref", "unchecked-set!", "index-proof", "unchecked-add")
