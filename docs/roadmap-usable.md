@@ -917,16 +917,17 @@ simulated collecting at returns and at tail calls, and ran that policy in C
   shortest string that reads back. Wrapping operators (`+% -% *%`) exist since 36. Compiled Python
   code doesn't trap on overflow, since PyGen is frozen; it does inline
   `+% -% *%` and the library's `unchecked-add`, so fused loops stay fast.
-- **Kernels, as 27 left them.** `(c-export name (type ...) type code)` in
-  `lib/c.eb` is the export syntax; the types are `i64 bool str (slice t)`,
-  record names (C structs from their descriptors) and `(inout t)`; since 36,
+- **Kernels, as 27–48 left them.** `(c-export name (type ...) type code)` in
+  `lib/c.eb` is the export syntax; the types are `i64 bool str`, the sized
+  integers `i8`…`u64` (48), `(slice t)`, record names (C structs from their
+  descriptors), variant names (tagged unions, 37) and `(inout t)`. Since 36,
   `(inout (slice t))` is an array the kernel writes with `vector-set!`, and C
   traps on overflow and division by zero (a loaded kernel raises an error
-  instead). Still to do: a struct a kernel builds must appear in its signature;
-  a module-level function a kernel calls is monomorphic in it; variants and
-  `match`; `emit` to `.c`/`.h` files. A kernel's C carries static copies of the
-  functions it reaches, so nothing is shared between kernels yet. `derive-show`
-  prints strings with Python's quotes.
+  instead). A kernel may build its own structs (37); a module function it
+  calls is copied once per set of types (38); `c-emit` and `ellabella2 build`
+  write one `.c`/`.h` unit (38, 41). A kernel can't build a variant node (it
+  has no heap), and a u64 is limited to the i64 range. `derive-show` prints
+  strings with Python's quotes.
 - **Proofs, as 28, 40 and 42 left them.** `fold-index`, `s-of-vector`,
   `s-indices`, `s-windows` and `with-length` make proofs; a plain `s-range` is
   still checked, since its bound is just code, and so is a constant index
@@ -1054,8 +1055,8 @@ where each step uses the last: kernels that write and trap (36), sum types (37),
 then one C unit per build instead of a static copy of every function in every
 kernel (38), C functions and types coming in (39), the checks proofs don't yet
 remove (40), and the tool and library a user needs (41). Then proofs users make
-themselves (42, §F, done). Sized integer types (`i8`…`u64`, decision 7) are next
-on this track.
+themselves (42, §F, done). Sized integer types (`i8`…`u64`, decision 7, 48)
+and transients (49, decision 11) finish this track; Plan 5's S1 is next.
 
 Steps 22–26 are Plan 1 plus D, about 5–7 weeks. After 29 ellabella is a tool
 someone else could use for real work, about 4–6 months from now. Step 30 (eb/py,
@@ -1367,13 +1368,14 @@ Fedora 39+ and Arch raise it [MaxMap].
 
 Strings become Python `bytes`, `#\x` reads as an integer, integer operations
 check the `i64` range, and experiments 06 and 20 compare with `#\*` instead of
-`"*"`. `with-arena` is a no-op in Python apart from statistics: copying out is
-unobservable, so the prototype's behaviour is the specification.
+`"*"`. `with-arena` (49) only names a new arena: copying out is unobservable,
+so the prototype's behaviour is the specification.
 `(regions thunk T doubling)` and `(live-peak thunk)` simulate collecting at
 returns and measure the ideal (21b); `(trace-regions thunk T tail)` replays a
-recorded call collecting at tail calls as well (21c). Still to do: `eq?` refuses
-non-atoms, `ast_key` uses content hashes in place of `id()`, generated names
-come from content (22a), and `shift`/`reset` go (22b). Transients (49) are the
+recorded call collecting at tail calls as well (21c). Generated names come from
+content and `content_key` replaced `id()`-based keys (22a), and `shift`/`reset`
+are gone (22b). Still to do: `eq?` refuses non-atoms (it still compares them
+by identity). Transients (49) are the
 one stage-0 write: each top-level form and each `with-arena` is an arena in
 name only, and a builder may be written only in the one it was made in.
 

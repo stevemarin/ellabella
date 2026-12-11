@@ -895,10 +895,11 @@ that with the same machinery, by treating the file itself as a bracket.
 - Go one step past constants: reveal whether code is a variable, and test two
   variables for equality. That would allow algebraic simplification such as
   `x - x = 0`, at the cost of exposing sharing.
-- Grow offshoring (20) into a front end for C: structs and arrays, `#line`
-  directives pointing back at the generator, writing `.c`/`.h` files for a
-  build, and a header importer so generators can read existing C types.
+- Self-hosting (roadmap Plan 5), starting with S1: a hosted C tier with a
+  heap and the arena runtime, so experiment 19's compiled output runs as
+  native C. The front end for C that offshoring (20) began is done (27–29,
+  36–42, 48).
 - Compile generators too, so the cost of generation can be measured on the same
-  footing. That needs brackets in the Python back end: code values built by
-  compiled code. In 19, generating is still 5 ms for 16 functions, against 1 ms
-  for Python to compile the result.
+  footing. That comes with self-hosting, since the Python back end is frozen.
+  In 19, generating is still 5 ms for 16 functions, against 1 ms for Python to
+  compile the result.

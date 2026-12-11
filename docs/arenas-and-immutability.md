@@ -165,9 +165,10 @@ nothing. What pays is caching at the level of a call: a top-level form, a
 module, a `(compile …)`. Cache entries are images (L2), so a hit costs one
 `mmap`.
 
-The prototype already has a weak point here: `ast_key` uses Python's `id()` for
-`Const` and `Slot`, so its keys depend on memory addresses. The native version
-needs content hashes in any case, so this is not extra work.
+The prototype had a weak point here: `ast_key` used Python's `id()` for
+`Const` and `Slot`, so its keys depended on memory addresses. Experiment 22a
+replaced it with `content_key`; the native version needs content hashes in any
+case.
 
 ### L4. Arenas as free rollback
 

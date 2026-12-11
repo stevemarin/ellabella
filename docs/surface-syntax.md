@@ -589,7 +589,7 @@ What the S-expression side needed: `%block` and `clauses-of` in `prelude.eb`,
 `case` keys written alone, an `index` primitive for `e[k]`, a `Statement` form,
 `.ella` dispatch in `read_forms`, and the test harnesses finding `.ella` files.
 
-Left for 45 and 46: splices written in the surface syntax with §4's parameter
+Left for 45 and 46 (both done: §12, §13): splices written in the surface syntax with §4's parameter
 kinds, decorators and `import static`; `record` and `variant` declarations
 (`record point(x: num, y: num)` reads as `(record (point (x num) (y num)))`,
 which `record` doesn't accept yet); destructuring with `=`; and a printer
