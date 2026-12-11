@@ -5,10 +5,10 @@ struct expr;
 #define MSP_VARIANT_expr
 enum { expr_num, expr_var, expr_add, expr_mul, expr_div, expr_neg, expr_hole };
 struct expr {
-  long tag;
+  int64_t tag;
   union {
-    struct { long n; } num;
-    struct { long i; } var;
+    struct { int64_t n; } num;
+    struct { int64_t i; } var;
     struct { const struct expr * l; const struct expr * r; } add;
     struct { const struct expr * l; const struct expr * r; } mul;
     struct { const struct expr * l; const struct expr * r; } div;
@@ -18,12 +18,12 @@ struct expr {
 };
 #endif
 
-#ifndef MSP_SLICE_LONG
-#define MSP_SLICE_LONG
-typedef struct { const long *p; long n; } msp_slice_long;
+#ifndef MSP_SLICE_I64
+#define MSP_SLICE_I64
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
 #endif
 
-long eval_expr(const struct expr * e_1, msp_slice_long env_2);
+int64_t eval_expr(const struct expr * e_1, msp_slice_i64 env_2);
 
 === match in C
 struct expr;
@@ -32,10 +32,10 @@ struct expr;
 #define MSP_VARIANT_expr
 enum { expr_num, expr_var, expr_add, expr_mul, expr_div, expr_neg, expr_hole };
 struct expr {
-  long tag;
+  int64_t tag;
   union {
-    struct { long n; } num;
-    struct { long i; } var;
+    struct { int64_t n; } num;
+    struct { int64_t i; } var;
     struct { const struct expr * l; const struct expr * r; } add;
     struct { const struct expr * l; const struct expr * r; } mul;
     struct { const struct expr * l; const struct expr * r; } div;
@@ -45,24 +45,24 @@ struct expr {
 };
 #endif
 
-#ifndef MSP_SLICE_LONG
-#define MSP_SLICE_LONG
-typedef struct { const long *p; long n; } msp_slice_long;
+#ifndef MSP_SLICE_I64
+#define MSP_SLICE_I64
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
 #endif
 
-static long ev_3(const struct expr * e_4, msp_slice_long env_2);
+static int64_t ev_3(const struct expr * e_4, msp_slice_i64 env_2);
 
-static long ev_3(const struct expr * e_4, msp_slice_long env_2) {
+static int64_t ev_3(const struct expr * e_4, msp_slice_i64 env_2) {
   #line 45 "37-kernels-that-match.msp"
   if ((e_4->tag == expr_num)) {
     #line 45 "37-kernels-that-match.msp"
-    long n_5 = e_4->u.num.n;
+    int64_t n_5 = e_4->u.num.n;
     #line 45 "37-kernels-that-match.msp"
     return n_5;
   #line 45 "37-kernels-that-match.msp"
   } else if ((e_4->tag == expr_var)) {
     #line 45 "37-kernels-that-match.msp"
-    long i_6 = e_4->u.var.i;
+    int64_t i_6 = e_4->u.var.i;
     #line 47 "37-kernels-that-match.msp"
     return env_2.p[msp_idx(i_6, env_2.n)];
   #line 47 "37-kernels-that-match.msp"
@@ -98,14 +98,17 @@ static long ev_3(const struct expr * e_4, msp_slice_long env_2) {
   #line 51 "37-kernels-that-match.msp"
   } else if ((e_4->tag == expr_hole)) {
     #line 52 "37-kernels-that-match.msp"
-    return (MSP_TRAP("a hole has no value"), (long){0});
+    return (MSP_TRAP("a hole has no value"), (int64_t){0});
   } else {
     #line 227 "../prelude.eb"
-    return (MSP_TRAP("match: no clause for"), (long){0});
+    return (MSP_TRAP("match: no clause for"), (int64_t){0});
   }
 }
 
-long eval_expr(const struct expr * e_1, msp_slice_long env_2) {
+/*@ requires 0 <= env_2.n && \valid_read(env_2.p + (0 .. env_2.n - 1));
+    assigns \nothing;
+    exits \true; */
+int64_t eval_expr(const struct expr * e_1, msp_slice_i64 env_2) {
   #line 44 "37-kernels-that-match.msp"
   #line 53 "37-kernels-that-match.msp"
   return ev_3(e_1, env_2);
@@ -136,10 +139,10 @@ struct expr;
 #define MSP_VARIANT_expr
 enum { expr_num, expr_var, expr_add, expr_mul, expr_div, expr_neg, expr_hole };
 struct expr {
-  long tag;
+  int64_t tag;
   union {
-    struct { long n; } num;
-    struct { long i; } var;
+    struct { int64_t n; } num;
+    struct { int64_t i; } var;
     struct { const struct expr * l; const struct expr * r; } add;
     struct { const struct expr * l; const struct expr * r; } mul;
     struct { const struct expr * l; const struct expr * r; } div;
@@ -149,12 +152,12 @@ struct expr {
 };
 #endif
 
-#ifndef MSP_SLICE_LONG
-#define MSP_SLICE_LONG
-typedef struct { const long *p; long n; } msp_slice_long;
+#ifndef MSP_SLICE_I64
+#define MSP_SLICE_I64
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
 #endif
 
-long input_range(const struct expr * e_1, msp_slice_long env_2);
+int64_t input_range(const struct expr * e_1, msp_slice_i64 env_2);
 
 ((heap . 0) (loops) (while-loops . 0) (static-functions input_range__make_seen input_range__seen_lo input_range__seen_hi sp_3 join_9) (structs-built . 1) (bounds-checks . 1) (unchecked . 0) (string-constants . 0))
 range of big: 100 run: 100

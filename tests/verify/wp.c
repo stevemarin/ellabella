@@ -1,16 +1,15 @@
-/* tests/verify: what an annotating CGen would emit for five kernels of
-   kernels.msp, written by hand. Bodies as CGen emits them in
-   build/kernels.c (keep them in step), but each goto loop is a while (1),
-   which WP needs (it refuses CGen's goto loops as non-natural), and:
-     - slices: requires valid memory for their length, separated from an
-       inout slice (the aliasing finding);
-     - loops: invariants from the facts the library's proof already holds;
-     - the prelude: portable checked arithmetic with contracts.
+/* tests/verify: five kernels of kernels.msp as CGen emits them in
+   build/kernels.c, with its contracts (keep them in step), and by hand
+   what CGen doesn't emit yet:
+     - loops: invariants from the facts the library's proof already holds,
+       and variants, so that the memory accesses through proofs and
+       termination prove;
+     - the prelude: its portable arithmetic, standing alone.
    tests/verify.py runs frama-c -wp -wp-rte on it. */
-#include <limits.h>
+#include <stdint.h>
 
-typedef struct { const long *p; long n; } msp_slice_long;
-typedef struct { long *p; long n; } msp_mslice_long;
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
+typedef struct { int64_t *p; int64_t n; } msp_mslice_i64;
 #define msp_proof(i, n) (i)
 /* A trap ends the program: it exits, it doesn't hang. */
 /*@ terminates \true;
@@ -23,27 +22,27 @@ void msp_trap(void);
 /*@ assigns \nothing;
     ensures \result == a + b;
     exits \true; */
-static long msp_add(long a, long b) {
-  if ((b > 0 && a > LONG_MAX - b) || (b < 0 && a < LONG_MIN - b)) msp_trap();
+static int64_t msp_add(int64_t a, int64_t b) {
+  if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) msp_trap();
   return a + b;
 }
 /*@ assigns \nothing;
     ensures \result == a - b;
     exits \true; */
-static long msp_sub(long a, long b) {
-  if ((b < 0 && a > LONG_MAX + b) || (b > 0 && a < LONG_MIN + b)) msp_trap();
+static int64_t msp_sub(int64_t a, int64_t b) {
+  if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) msp_trap();
   return a - b;
 }
 /*@ assigns \nothing;
     ensures \result == a * b;
     exits \true; */
-static long msp_mul(long a, long b) {
+static int64_t msp_mul(int64_t a, int64_t b) {
   if (a > 0) {
-    if (b > 0) { if (a > LONG_MAX / b) msp_trap(); }
-    else if (b < LONG_MIN / a) msp_trap();
+    if (b > 0) { if (a > INT64_MAX / b) msp_trap(); }
+    else if (b < INT64_MIN / a) msp_trap();
   } else if (a < 0) {
-    if (b > 0) { if (a < LONG_MIN / b) msp_trap(); }
-    else if (b != 0 && a < LONG_MAX / b) msp_trap();
+    if (b > 0) { if (a < INT64_MIN / b) msp_trap(); }
+    else if (b != 0 && a < INT64_MAX / b) msp_trap();
   }
   return a * b;
 }
@@ -53,16 +52,16 @@ static long msp_mul(long a, long b) {
     requires 0 <= b_2.n && \valid_read(b_2.p + (0 .. b_2.n - 1));
     assigns \nothing;
     exits \true; */
-long dot_indices(msp_slice_long a_1, msp_slice_long b_2) {
-  long x_4 = 0, x_5 = 0;
+int64_t dot_indices(msp_slice_i64 a_1, msp_slice_i64 b_2) {
+  int64_t x_4 = 0, x_5 = 0;
   /*@ loop invariant 0 <= x_5;
       loop invariant x_5 <= a_1.n || x_5 == 0;
       loop assigns x_4, x_5;
       loop variant a_1.n - x_5; */
   while (1) {
-    long n_6 = b_2.n;
+    int64_t n_6 = b_2.n;
     if (x_5 >= ((a_1.n < n_6) ? a_1.n : n_6)) return x_4;
-    long t_7 = msp_mul(a_1.p[msp_proof(x_5, a_1.n)], b_2.p[msp_proof(x_5, b_2.n)]);
+    int64_t t_7 = msp_mul(a_1.p[msp_proof(x_5, a_1.n)], b_2.p[msp_proof(x_5, b_2.n)]);
     x_4 = msp_add(x_4, t_7);
     x_5 = (x_5 + 1);
   }
@@ -73,15 +72,15 @@ long dot_indices(msp_slice_long a_1, msp_slice_long b_2) {
     requires 0 <= x_2.n && \valid_read(x_2.p + (0 .. x_2.n - 1));
     assigns \nothing;
     exits \true; */
-long conv3_proved(msp_slice_long w_1, msp_slice_long x_2) {
+int64_t conv3_proved(msp_slice_i64 w_1, msp_slice_i64 x_2) {
   if (w_1.n < 3) msp_trap();
-  long x_4 = 0, x_5 = 0;
+  int64_t x_4 = 0, x_5 = 0;
   /*@ loop invariant 0 <= x_5;
       loop assigns x_4, x_5;
       loop variant x_2.n - x_5; */
   while (1) {
     if (x_5 >= msp_sub(x_2.n, 2)) return x_4;
-    long t_6 = msp_add(msp_mul(w_1.p[msp_proof(2, w_1.n)], x_2.p[msp_proof((x_5 + 2), x_2.n)]),
+    int64_t t_6 = msp_add(msp_mul(w_1.p[msp_proof(2, w_1.n)], x_2.p[msp_proof((x_5 + 2), x_2.n)]),
                msp_add(msp_mul(w_1.p[msp_proof(1, w_1.n)], x_2.p[msp_proof((x_5 + 1), x_2.n)]),
                msp_add(msp_mul(w_1.p[msp_proof(0, w_1.n)], x_2.p[msp_proof(x_5, x_2.n)]), 0)));
     x_4 = msp_add(x_4, t_6);
@@ -95,12 +94,12 @@ long conv3_proved(msp_slice_long w_1, msp_slice_long x_2) {
     requires \separated(out_2.p + (0 .. out_2.n - 1), a_1.p + (0 .. a_1.n - 1));
     assigns out_2.p[0 .. out_2.n - 1];
     exits \true; */
-long smooth_guarded(msp_slice_long a_1, msp_mslice_long out_2) {
-  long start_3 = 1;
-  long end_4 = msp_sub(a_1.n, 1);
+int64_t smooth_guarded(msp_slice_i64 a_1, msp_mslice_i64 out_2) {
+  int64_t start_3 = 1;
+  int64_t end_4 = msp_sub(a_1.n, 1);
   if (!((start_3 >= end_4) || ((0 <= msp_add(start_3, (-1))) && ((msp_add(end_4, 1) <= a_1.n) && (msp_add(end_4, 1) <= out_2.n)))))
     msp_trap();
-  long x_6 = 0, x_7 = start_3;
+  int64_t x_6 = 0, x_7 = start_3;
   /*@ loop invariant start_3 <= x_7;
       loop invariant start_3 < end_4 ==> x_7 <= end_4;
       loop invariant start_3 < end_4 ==>
@@ -125,10 +124,10 @@ long smooth_guarded(msp_slice_long a_1, msp_mslice_long out_2) {
     requires \separated(out_3.p + (0 .. out_3.n - 1), b_2.p + (0 .. b_2.n - 1));
     assigns out_3.p[0 .. out_3.n - 1];
     exits \true; */
-long add_into(msp_slice_long a_1, msp_slice_long b_2, msp_mslice_long out_3) {
+int64_t add_into(msp_slice_i64 a_1, msp_slice_i64 b_2, msp_mslice_i64 out_3) {
   if (b_2.n < a_1.n) msp_trap();
   if (out_3.n < a_1.n) msp_trap();
-  long i_5 = 0, acc_6 = 0;
+  int64_t i_5 = 0, acc_6 = 0;
   /*@ loop invariant 0 <= i_5 <= a_1.n;
       loop invariant a_1.n <= b_2.n && a_1.n <= out_3.n;
       loop assigns i_5, acc_6, out_3.p[0 .. out_3.n - 1];
@@ -154,16 +153,16 @@ long add_into(msp_slice_long a_1, msp_slice_long b_2, msp_mslice_long out_3) {
 #endif
     assigns out_3.p[0 .. out_3.n - 1];
     exits \true; */
-long gather(msp_slice_long a_1, msp_slice_long perm_2, msp_mslice_long out_3) {
+int64_t gather(msp_slice_i64 a_1, msp_slice_i64 perm_2, msp_mslice_i64 out_3) {
   if (out_3.n < perm_2.n) msp_trap();
-  long i_5 = 0, acc_6 = 0;
+  int64_t i_5 = 0, acc_6 = 0;
   /*@ loop invariant 0 <= i_5 <= perm_2.n;
       loop invariant perm_2.n <= out_3.n;
       loop assigns i_5, acc_6, out_3.p[0 .. out_3.n - 1];
       loop variant perm_2.n - i_5; */
   while (1) {
     if (i_5 >= perm_2.n) return acc_6;
-    long j_7 = perm_2.p[msp_proof(i_5, perm_2.n)];
+    int64_t j_7 = perm_2.p[msp_proof(i_5, perm_2.n)];
     out_3.p[msp_proof(i_5, out_3.n)] = a_1.p[msp_proof(j_7, a_1.n)];
     i_5 = msp_add(i_5, 1);
     acc_6 = msp_add(acc_6, 1);

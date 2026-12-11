@@ -6,9 +6,9 @@ as-u64 -1:    LangError: as-u64: -1 is out of u64 range
 as-u64 2^63-1: 9223372036854775807
 
 === 2. brighten: (slice u8) in, (inout (slice u8)) out
-   typedef struct { const uint8_t *p; long n; } msp_slice_uint8_t;
-   typedef struct { uint8_t *p; long n; } msp_mslice_uint8_t;
-   long brighten(msp_slice_uint8_t src_1, msp_mslice_uint8_t dst_2, long k_3) {
+   typedef struct { const uint8_t *p; int64_t n; } msp_slice_u8;
+   typedef struct { uint8_t *p; int64_t n; } msp_mslice_u8;
+   int64_t brighten(msp_slice_u8 src_1, msp_mslice_u8 dst_2, int64_t k_3) {
            (void)(dst_2.p[msp_idx(i_5, dst_2.n)] = msp_as_u8(((x_6 > 255) ? 255 : x_6)));
 C:   #(10 110 210 255 255)
 run: #(10 110 210 255 255)

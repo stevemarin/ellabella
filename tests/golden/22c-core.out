@@ -7,8 +7,10 @@ kernel: `(fn (x_1)
          (do
            (set! acc_2 (+ (* acc_2 x_1) 2))
            (do (set! acc_2 (+ (* acc_2 x_1) 7)) acc_2))))))
-long poly(long x_1) {
-  long acc_2 = 0;
+/*@ assigns \nothing;
+    exits \true; */
+int64_t poly(int64_t x_1) {
+  int64_t acc_2 = 0;
   acc_2 = msp_add(msp_mul(acc_2, x_1), 3);
   acc_2 = msp_add(msp_mul(acc_2, x_1), 0);
   acc_2 = msp_add(msp_mul(acc_2, x_1), 2);
@@ -22,9 +24,12 @@ run: StageError: run refuses set!: it is for kernels, which offshore accepts; co
   in code generated at 22c-core.msp:24
 immutable: `(fn (x_1) (+ (* (+ (* (+ (* (+ (* 0 x_1) 3) x_1) 0) x_1) 2) x_1) 7))
   run poly(2) => 35   C poly(2) => 35
-long sum_squares(long n_1) {
-  long i_2 = 0;
-  long s_3 = 0;
+/*@ assigns \nothing;
+    exits \true; */
+int64_t sum_squares(int64_t n_1) {
+  int64_t i_2 = 0;
+  int64_t s_3 = 0;
+  /*@ loop assigns s_3, i_2; */
   while ((i_2 < n_1)) {
     s_3 = msp_add(s_3, msp_mul(i_2, i_2));
     i_2 = msp_add(i_2, 1);

@@ -13,23 +13,23 @@ void __CPROVER_assert(_Bool assertion, const char *description);
 #endif
 #define MSP_TRAP(w) __CPROVER_assume(0)
 #include "build/kernels.c"
-long nondet_long(void);
-static msp_slice_long ro(void) {
-  long n = nondet_long(); __CPROVER_assume(0 <= n && n <= N);
-  long *p = malloc(n * sizeof(long)); __CPROVER_assume(p != 0);  /* exactly n: any overrun is caught */
-  for (long i = 0; i < n; i++) p[i] = nondet_long();
-  return (msp_slice_long){p, n};
+int64_t nondet_i64(void);
+static msp_slice_i64 ro(void) {
+  int64_t n = nondet_i64(); __CPROVER_assume(0 <= n && n <= N);
+  int64_t *p = malloc(n * sizeof(int64_t)); __CPROVER_assume(p != 0);  /* exactly n: any overrun is caught */
+  for (int64_t i = 0; i < n; i++) p[i] = nondet_i64();
+  return (msp_slice_i64){p, n};
 }
-static msp_mslice_long rw(void) {
-  long n = nondet_long(); __CPROVER_assume(0 <= n && n <= N);
-  long *p = malloc(n * sizeof(long)); __CPROVER_assume(p != 0);
-  for (long i = 0; i < n; i++) p[i] = nondet_long();
-  return (msp_mslice_long){p, n};
+static msp_mslice_i64 rw(void) {
+  int64_t n = nondet_i64(); __CPROVER_assume(0 <= n && n <= N);
+  int64_t *p = malloc(n * sizeof(int64_t)); __CPROVER_assume(p != 0);
+  for (int64_t i = 0; i < n; i++) p[i] = nondet_i64();
+  return (msp_mslice_i64){p, n};
 }
-void h_dot(void)    { msp_slice_long a = ro(), b = ro(); dot_indices(a, b); }
-void h_conv(void)   { msp_slice_long w = ro(), x = ro(); conv3_proved(w, x); }
-void h_lookup(void) { msp_slice_long t = ro(); lookup_guarded(t, nondet_long()); }
-void h_smooth(void) { msp_slice_long a = ro(); msp_mslice_long o = rw(); smooth_guarded(a, o); }
-void h_add(void)    { msp_slice_long a = ro(), b = ro(); msp_mslice_long o = rw(); add_into(a, b, o); }
-void h_gather(void) { msp_slice_long a = ro(), p = ro(); msp_mslice_long o = rw(); gather(a, p, o); }
-void h_reverse(void){ msp_slice_long a = ro(); msp_mslice_long o = rw(); reverse_into(a, o); }
+void h_dot(void)    { msp_slice_i64 a = ro(), b = ro(); dot_indices(a, b); }
+void h_conv(void)   { msp_slice_i64 w = ro(), x = ro(); conv3_proved(w, x); }
+void h_lookup(void) { msp_slice_i64 t = ro(); lookup_guarded(t, nondet_i64()); }
+void h_smooth(void) { msp_slice_i64 a = ro(); msp_mslice_i64 o = rw(); smooth_guarded(a, o); }
+void h_add(void)    { msp_slice_i64 a = ro(), b = ro(); msp_mslice_i64 o = rw(); add_into(a, b, o); }
+void h_gather(void) { msp_slice_i64 a = ro(), p = ro(); msp_mslice_i64 o = rw(); gather(a, p, o); }
+void h_reverse(void){ msp_slice_i64 a = ro(); msp_mslice_i64 o = rw(); reverse_into(a, o); }

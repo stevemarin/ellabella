@@ -4,11 +4,11 @@
 
 #include "41-packet.h"
 
-static int32_t f_2(long m_3);
+static int32_t f_2(int64_t m_3);
 
-static int32_t f_2(long m_3) {
+static int32_t f_2(int64_t m_3) {
   #line 28 "../lib/format.eb"
-  long q_4 = msp_div(msp_add(m_3, 9), 10);
+  int64_t q_4 = msp_div(msp_add(m_3, 9), 10);
   #line 29 "../lib/format.eb"
   if ((q_4 < 0)) {
     #line 29 "../lib/format.eb"
@@ -18,7 +18,8 @@ static int32_t f_2(long m_3) {
   return putchar(msp_i32(msp_add(48, msp_sub(msp_mul(q_4, 10), m_3))));
 }
 
-long pkt_print(struct pkt p_1) {
+/*@ exits \true; */
+int64_t pkt_print(struct pkt p_1) {
   #line 86 "../lib/format.eb"
   (void)putchar(112);
   #line 86 "../lib/format.eb"
@@ -108,7 +109,7 @@ long pkt_print(struct pkt p_1) {
   #line 36 "../lib/format.eb"
   (void)putchar(61);
   #line 33 "../lib/format.eb"
-  long v_7 = p_1.len;
+  int64_t v_7 = p_1.len;
   #line 33 "../lib/format.eb"
   int32_t t3_;
   #line 34 "../lib/format.eb"
@@ -140,7 +141,7 @@ long pkt_print(struct pkt p_1) {
   #line 36 "../lib/format.eb"
   (void)putchar(61);
   #line 33 "../lib/format.eb"
-  long v_8 = (p_1.urgent ? 1 : 0);
+  int64_t v_8 = (p_1.urgent ? 1 : 0);
   #line 33 "../lib/format.eb"
   int32_t t4_;
   #line 34 "../lib/format.eb"
@@ -225,16 +226,17 @@ pkt{src_port=8080 dst_port=443 len=1500 urgent=1 note=...}
 === eb-build
 ('41-plan2.h' '41-plan2.c')
 functions in the .c:
-   static int32_t f_2(long m_3) {
-   long pkt_print(struct pkt p_1) {
+   static int32_t f_2(int64_t m_3) {
+   int64_t pkt_print(struct pkt p_1) {
    bool is_http_get(msp_str t_1) {
    bool is_get(msp_str s_1) {
-   long sum_squares(msp_slice_long xs_1) {
+   int64_t sum_squares(msp_slice_i64 xs_1) {
 declared in the .h:
-   long pkt_print(struct pkt p_1);
+   void msp_trap(const char *what);
+   int64_t pkt_print(struct pkt p_1);
    bool is_http_get(msp_str t_1);
    bool is_get(msp_str s_1);
-   long sum_squares(msp_slice_long xs_1);
+   int64_t sum_squares(msp_slice_i64 xs_1);
 
 === a C program built from it: cc 41-main.c build/41-plan2.c, nothing else
 pkt{src_port=8080 dst_port=443 len=1500 urgent=1 note=...}

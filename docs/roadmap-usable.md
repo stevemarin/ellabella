@@ -521,34 +521,51 @@ output for 40's and 42's kernels.
 
 | claim | tool | result |
 | --- | --- | --- |
-| the C is portable | clang for x86_64-windows | **no**: eb's i64 is `long`, 32 bits on 64-bit Windows; use `int64_t` |
-| inout means what stage 0 means | the emitted unit, from C | **no**: stage 0 copies an inout slice and C doesn't; a caller passing one array as both a slice and an inout slice gets `5 4 3 4 5` from a reverse (stage 0: `5 4 3 2 1`); nothing says not to |
+| the C is portable | clang for x86_64-windows | **no**: eb's i64 is `long`, 32 bits on 64-bit Windows; use `int64_t` (fixed: 1 below) |
+| inout means what stage 0 means | the emitted unit, from C | **no**: stage 0 copies an inout slice and C doesn't; a caller passing one array as both a slice and an inout slice gets `5 4 3 4 5` from a reverse (stage 0: `5 4 3 2 1`); nothing says not to (fixed: a precondition, 1 below) |
 | proved kernels are safe, bounded | CBMC, slices up to 16 | yes, 1–14 s per kernel; the gather through a `trust-index` proof fails with a counterexample, as it should |
 | proved kernels are safe, unbounded | Frama-C WP + RTE | yes for `dot_indices`, `conv3_proved`, `smooth_guarded`, `add_into` and the prelude's arithmetic, 1–3 s each, no proof steps by hand; gather's trusted read is the one goal left, and proves once the trust is a precondition (the C caller's obligation) |
 | kernels compute what stage 0 computes, unbounded | WP, the Core term as an ACSL logic function | yes for the dot product (the stage-0 sum over the shorter vector) and the stencil (every element written, and the rest unchanged) |
 | kernels trap exactly where stage 0 raises | CBMC with z3, slices up to 3 | yes for the stencil, dot product and lookup; CBMC's SAT backend times out (600 s) on 64-bit `*` and `/` |
 | random kernel Core agrees with `run` | `tests/verify/fuzz.msp` | 2,300 programs, 18,400 comparisons, 0 mismatches; 42% of outcomes are traps |
+| CGen's own contracts hold (after 1–4 and part of 5) | WP + RTE on `build/kernels.c` | the prelude and `lookup_guarded` prove whole; `reverse_into` (checked indexes) all but termination; the proved-index kernels 70–80% of goals, the rest being reads through proofs, loop assigns and termination, all of which need loop invariants or variants |
 
-What an annotating CGen needs, from the tests:
+What an annotating CGen needs, from the tests (1–4 done on 11 December 2026,
+5 in part; `tests/verify.py wp-cgen` runs WP on what it emits):
 
 1. **`int64_t`, and a precondition that slices don't overlap.** Say it in the
    header, as ACSL `\separated`, and check it under `MSP_CHECK_PROOFS`.
+   Done: i64 is `int64_t` everywhere (an i64 slice is `msp_slice_i64`), the
+   unit compiles for 64-bit Windows, and a kernel's contract requires each
+   inout slice separated from its other slices; a `MSP_CHECK_PROOFS` build
+   (`--check-proofs`) traps on an aliased call.
 2. **Structured loops.** WP refuses CGen's `goto` loops ("non-natural loop"),
    and a loop invariant attaches only to a `while` or `for`. Tail-recursive
-   `letrec`s become `while (1)`.
+   `letrec`s become `while (1)`. Done: a group of one function is a
+   `while (1)` whose tail calls `continue`; a group of several adds a
+   `switch` on which function is running. The entry and a call from a
+   nested loop jump forward. Timings (20) are unchanged.
 3. **A prelude without GCC's builtins** under a flag: Frama-C doesn't know
    `__builtin_*_overflow`. The portable version proves in about a second.
+   Done: `MSP_PORTABLE`, set for Frama-C and for compilers that aren't GCC
+   or Clang. Every prelude function has a contract, and all of them prove.
 4. **A trap is an exit.** Modelled as `abort()`, which Frama-C's libc says
    doesn't terminate, every termination goal fails; a declared `msp_trap`
-   with `terminates \true; exits \true; ensures \false;` fixes it.
+   with `terminates \true; exits \true; ensures \false;` fixes it. Done:
+   `MSP_TRAP` calls it unless it is defined first (c-load still raises).
 5. **Annotations from facts it has:** `\valid_read`/`\valid` for each slice,
    `exits \true`, a `loop invariant` from each proof's bound (`0 <= i <= a.n`
    for `fold-index`; the `s-guarded` test, for every offset), a `loop
    variant` from each range's end. For behaviour: the Core term as a logic
-   function, and an invariant tying each loop's state to it.
+   function, and an invariant tying each loop's state to it. Done: the
+   contracts (valid slices, separation, `assigns`, `exits`) and each loop's
+   `loop assigns`. Not done: invariants and variants, which need the proof
+   a guard made to reach the loop it guards. The library knows that bound
+   when it builds the loop (`fold-index`, `s-guarded`), so it could say it
+   in the code, for CGen to write it out.
 
-Proposed steps, in order: the two fixes in 1 (they are bugs); CGen emitting 2,
-3 and 5 for kernels, with WP run on every golden kernel; the random tester
+Proposed steps, in order: loop invariants and variants from the library's
+proofs (the rest of 5), with WP run on every golden kernel; the random tester
 with a sanitizer build (`c_build` needs a flags hook) in the test suite; then
 behaviour contracts for kernels with division and records (37–39). Not yet
 tried: Cerberus as a check for undefined behaviour, and checking the

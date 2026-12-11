@@ -14,6 +14,6 @@ int main(void) {
   for (int i = 0; i < 5; i++)
     printf("%-12s http-get? %d  get? %d\n", reqs[i], is_http_get(str(reqs[i])), is_get(str(reqs[i])));
   long xs[] = {1, 2, 3, 4, -5};
-  printf("sum of squares: %ld\n", sum_squares((msp_slice_long){xs, 5}));
+  printf("sum of squares: %ld\n", sum_squares((msp_slice_i64){xs, 5}));
   return 0;
 }

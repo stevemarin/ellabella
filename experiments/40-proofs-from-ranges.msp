@@ -100,12 +100,12 @@
 
 ;; ---------------------------------------- time them
 (def hand "
-long dot_hand(msp_slice_long a, msp_slice_long b) {
+long dot_hand(msp_slice_i64 a, msp_slice_i64 b) {
   long s = 0, n = a.n < b.n ? a.n : b.n;
   for (long i = 0; i < n; i++) s += a.p[i] * b.p[i];
   return s;
 }
-long conv5_hand(msp_slice_long w, msp_slice_long x) {
+long conv5_hand(msp_slice_i64 w, msp_slice_i64 x) {
   long s = 0;
   for (long i = 0; i + 4 < x.n; i++)
     for (long k = 0; k < 5; k++) s += w.p[k] * x.p[i + k];
@@ -122,9 +122,9 @@ static volatile long n = 1000, five = 5;")
 (def (time-c label call)
   (let r (c-time all-src setup call)
     (print label "=>" (car r) "  time:" (cdr r))))
-(def a "(msp_slice_long){A, n}")
-(def b "(msp_slice_long){B, n}")
-(def w "(msp_slice_long){W, five}")
+(def a "(msp_slice_i64){A, n}")
+(def b "(msp_slice_i64){B, n}")
+(def w "(msp_slice_i64){W, five}")
 (print "")
 (print "=== dot product of 1000")
 (time-c "range, checked   " (string-append "dot_range(" a ", " b ")"))

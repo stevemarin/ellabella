@@ -130,7 +130,7 @@
 (print "=== the checked dot product")
 (print (kernel-source dot))
 (def hand "
-long dot_hand(msp_slice_long a, msp_slice_long b) {
+long dot_hand(msp_slice_i64 a, msp_slice_i64 b) {
   long s = 0;
   for (long i = 0; i < a.n && i < b.n; i++) s += a.p[i] * b.p[i];
   return s;
@@ -145,8 +145,8 @@ static volatile long n = 1000;")
 (def (time-c label call)
   (let r (c-time all-src setup call)
     (print label "=>" (car r) "  time:" (cdr r))))
-(def a "(msp_slice_long){A, n}")
-(def b "(msp_slice_long){B, n}")
+(def a "(msp_slice_i64){A, n}")
+(def b "(msp_slice_i64){B, n}")
 (print "=== dot product of 1000")
 (time-c "checked (traps)  " (string-append "dot(" a ", " b ")"))
 (time-c "wrapping (+% *%) " (string-append "dot_wrapping(" a ", " b ")"))

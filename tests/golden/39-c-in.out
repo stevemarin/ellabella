@@ -5,21 +5,23 @@ at stage 0: 65 a digit
 === a kernel that calls C
 #include <ctype.h>
 
-long letters(msp_str s_1) {
+/*@ requires 0 <= s_1.n && \valid_read(s_1.p + (0 .. s_1.n - 1));
+    exits \true; */
+int64_t letters(msp_str s_1) {
   #line 48 "39-c-in.msp"
   {
     #line 48 "39-c-in.msp"
-    long i_3;
+    int64_t i_3;
     #line 48 "39-c-in.msp"
-    long n_4;
+    int64_t n_4;
     #line 51 "39-c-in.msp"
     i_3 = 0;
     #line 51 "39-c-in.msp"
     n_4 = 0;
     #line 51 "39-c-in.msp"
-    goto go_2;
+    /*@ loop assigns i_3, n_4; */
     #line 51 "39-c-in.msp"
-    go_2: {
+    while (1) {
       #line 49 "39-c-in.msp"
       if ((i_3 >= s_1.n)) {
         #line 49 "39-c-in.msp"
@@ -28,13 +30,13 @@ long letters(msp_str s_1) {
         #line 50 "39-c-in.msp"
         {
           #line 50 "39-c-in.msp"
-          long t1_ = msp_add(i_3, 1);
+          int64_t t2_ = msp_add(i_3, 1);
           #line 50 "39-c-in.msp"
           n_4 = msp_add(n_4, ((isalpha(msp_i32(((unsigned char)s_1.p[msp_idx(i_3, s_1.n)]))) == 0) ? 0 : 1));
           #line 50 "39-c-in.msp"
-          i_3 = t1_;
+          i_3 = t2_;
           #line 50 "39-c-in.msp"
-          goto go_2;
+          continue;
         }
       }
     }
@@ -77,10 +79,10 @@ at stage 0: LangError: sqrt: its parameter is C type (c 'double'), which no kern
 
 #ifndef MSP_SLICE_SHAPE
 #define MSP_SLICE_SHAPE
-typedef struct { const struct shape *p; long n; } msp_slice_shape;
+typedef struct { const struct shape *p; int64_t n; } msp_slice_shape;
 #endif
 
-long total_area(msp_slice_shape ss_1);
+int64_t total_area(msp_slice_shape ss_1);
 
 total area: 25 run: 25
 a bad kind, c:   LangError: total_area: not a shape kind

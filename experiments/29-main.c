@@ -9,7 +9,7 @@ int main(void) {
   tm_print(t);
   printf("tm_seconds: %ld\n", tm_seconds(*t));
   long xs[] = {3, -1, 4, 1, 50, 9, 2, 6};
-  printf("clamp_sum: %ld\n", clamp_sum((msp_slice_long){xs, 8}, 0, 5));
-  printf("sq_evens: %ld\n", sq_evens((msp_slice_long){xs, 8}));
+  printf("clamp_sum: %ld\n", clamp_sum((msp_slice_i64){xs, 8}, 0, 5));
+  printf("sq_evens: %ld\n", sq_evens((msp_slice_i64){xs, 8}));
   return 0;
 }

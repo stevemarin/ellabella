@@ -12,21 +12,24 @@
              (mod x_2 256))
            256))
        (error 'index out of range' j_3))))
-#ifndef MSP_SLICE_LONG
-#define MSP_SLICE_LONG
-typedef struct { const long *p; long n; } msp_slice_long;
+#ifndef MSP_SLICE_I64
+#define MSP_SLICE_I64
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
 #endif
 
-long lookup_guarded(msp_slice_long t_1, long x_2) {
+/*@ requires 0 <= t_1.n && \valid_read(t_1.p + (0 .. t_1.n - 1));
+    assigns \nothing;
+    exits \true; */
+int64_t lookup_guarded(msp_slice_i64 t_1, int64_t x_2) {
   #line 99 "../lib/slices.eb"
-  long j_3 = msp_div(x_2, 256);
+  int64_t j_3 = msp_div(x_2, 256);
   #line 100 "../lib/slices.eb"
   if (((0 <= j_3) && (msp_add(j_3, 2) <= t_1.n))) {
     #line 43 "42-proofs-users-make.msp"
     return msp_add(t_1.p[msp_proof(j_3, t_1.n)], msp_div(msp_mul(msp_sub(t_1.p[msp_proof((j_3 + 1), t_1.n)], t_1.p[msp_proof(j_3, t_1.n)]), msp_mod(x_2, 256)), 256));
   } else {
     #line 103 "../lib/slices.eb"
-    return (MSP_TRAP("index out of range"), (long){0});
+    return (MSP_TRAP("index out of range"), (int64_t){0});
   }
 }
 
@@ -54,37 +57,43 @@ long lookup_guarded(msp_slice_long t_1, long x_2) {
                           (unchecked-add x_7 1))))))
            (f_5 0 start_3))
          (error 'range out of bounds' start_3 end_4)))))
-#ifndef MSP_SLICE_LONG
-#define MSP_SLICE_LONG
-typedef struct { const long *p; long n; } msp_slice_long;
+#ifndef MSP_SLICE_I64
+#define MSP_SLICE_I64
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
 #endif
 
-#ifndef MSP_MSLICE_LONG
-#define MSP_MSLICE_LONG
-typedef struct { long *p; long n; } msp_mslice_long;
+#ifndef MSP_MSLICE_I64
+#define MSP_MSLICE_I64
+typedef struct { int64_t *p; int64_t n; } msp_mslice_i64;
 #endif
 
-long smooth_guarded(msp_slice_long a_1, msp_mslice_long out_2) {
+/*@ requires 0 <= a_1.n && \valid_read(a_1.p + (0 .. a_1.n - 1));
+    requires 0 <= out_2.n && \valid(out_2.p + (0 .. out_2.n - 1));
+    requires \separated(a_1.p + (0 .. a_1.n - 1), out_2.p + (0 .. out_2.n - 1));
+    assigns out_2.p[0 .. out_2.n - 1];
+    exits \true; */
+int64_t smooth_guarded(msp_slice_i64 a_1, msp_mslice_i64 out_2) {
+  MSP_SEPARATE(a_1, out_2);
   #line 57 "../lib/streams.eb"
-  long start_3 = 1;
+  int64_t start_3 = 1;
   #line 58 "../lib/streams.eb"
-  long end_4 = msp_sub(a_1.n, 1);
+  int64_t end_4 = msp_sub(a_1.n, 1);
   #line 59 "../lib/streams.eb"
   if (((start_3 >= end_4) || ((0 <= msp_add(start_3, (-1))) && ((msp_add(end_4, 1) <= a_1.n) && (msp_add(end_4, 1) <= out_2.n))))) {
     #line 62 "../lib/streams.eb"
     {
       #line 62 "../lib/streams.eb"
-      long x_6;
+      int64_t x_6;
       #line 62 "../lib/streams.eb"
-      long x_7;
+      int64_t x_7;
       #line 62 "../lib/streams.eb"
       x_6 = 0;
       #line 62 "../lib/streams.eb"
       x_7 = start_3;
       #line 62 "../lib/streams.eb"
-      goto f_5;
+      /*@ loop assigns x_6, x_7, out_2.p[0 .. out_2.n - 1]; */
       #line 62 "../lib/streams.eb"
-      f_5: {
+      while (1) {
         #line 63 "../lib/streams.eb"
         if ((x_7 >= end_4)) {
           #line 63 "../lib/streams.eb"
@@ -99,14 +108,14 @@ long smooth_guarded(msp_slice_long a_1, msp_mslice_long out_2) {
             #line 70 "42-proofs-users-make.msp"
             x_7 = (x_7 + 1);
             #line 70 "42-proofs-users-make.msp"
-            goto f_5;
+            continue;
           }
         }
       }
     }
   } else {
     #line 65 "../lib/streams.eb"
-    return (MSP_TRAP("range out of bounds"), (long){0});
+    return (MSP_TRAP("range out of bounds"), (int64_t){0});
   }
 }
 

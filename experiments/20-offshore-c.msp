@@ -9,7 +9,7 @@
 ;
 ; The generators are not touched. offshore translates the code they make,
 ; as BER MetaOCaml's "offshoring" does. Only a first-order subset translates:
-; integers (C long), booleans, characters and strings, let, if, and letrec
+; integers (C int64_t), booleans, characters and strings, let, if, and letrec
 ; groups of functions that are called directly. Types are inferred by
 ; unification, so the generated code needs no annotations. A letrec group
 ; whose functions only tail-call each other (06's search and star loops,

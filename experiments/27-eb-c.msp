@@ -8,7 +8,7 @@
 ; result types are given, as in a C prototype; everything inside is
 ; inferred, as offshore (20) did. The types:
 ;
-;   i64 bool str     long, bool, a (pointer, length) string
+;   i64 bool str     int64_t, bool, a (pointer, length) string
 ;   (slice t)        a C array and its length: a vector, in msp
 ;   point            a record name: a C struct, laid out from the record's
 ;                    descriptor (24), so records and structs are one thing
@@ -110,7 +110,7 @@
 
 ;; ---------------------------------------- against C written by hand
 (def hand "
-long dot_hand(msp_slice_long a, msp_slice_long b) {
+long dot_hand(msp_slice_i64 a, msp_slice_i64 b) {
   long s = 0, n = a.n < b.n ? a.n : b.n;
   for (long i = 0; i < n; i++) s += a.p[i] * b.p[i];
   return s;
@@ -126,5 +126,5 @@ static volatile long n = 1000;")
     (print label "=>" (car r) "  time:" (cdr r))))
 (print "")
 (print "=== dot product of 1000, generated vs hand-written")
-(time-c "generated C " "dot((msp_slice_long){A, n}, (msp_slice_long){B, n})")
-(time-c "hand C      " "dot_hand((msp_slice_long){A, n}, (msp_slice_long){B, n})")
+(time-c "generated C " "dot((msp_slice_i64){A, n}, (msp_slice_i64){B, n})")
+(time-c "hand C      " "dot_hand((msp_slice_i64){A, n}, (msp_slice_i64){B, n})")

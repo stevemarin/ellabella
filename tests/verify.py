@@ -5,8 +5,11 @@ of tests/verify/kernels.msp, and reports each against what was found then:
 
   emit             kernels.msp writes the kernels as one C unit, build/kernels.c
   alias            a C caller passing one array as a slice and an inout slice
-                   gets a result stage 0 doesn't (finding: no restriction)
-  llp64            on 64-bit Windows `long` is 32 bits (finding: i64 is long)
+                   gets a result stage 0 doesn't: the kernel's contract
+                   requires them separated, and a MSP_CHECK_PROOFS build
+                   traps instead
+  llp64            the unit compiles for 64-bit Windows, where `long` is 32
+                   bits, with i64 64 bits (it was long until 11 Dec 2026)
   cbmc-safety      CBMC: no undefined behaviour up to length N, in every
                    kernel but the trust-index gather, which has a
                    counterexample
@@ -18,15 +21,20 @@ of tests/verify/kernels.msp, and reports each against what was found then:
                    the one goal left, and proves as a precondition
   wp-behaviour     Frama-C WP: wp-beh.c's dot product and stencil compute the
                    stage-0 meaning, for any length
+  wp-cgen          Frama-C WP on the contracts CGen emits (build/kernels.c):
+                   the prelude proves; kernels prove all but the goals that
+                   need loop invariants and variants, which CGen doesn't
+                   emit yet
   fuzz             random kernel Core, run and C on edge cases: 0 mismatches
 
   python3 tests/verify.py [--fast] [check ...]    --fast: smaller CBMC bounds
 
 A result other than the recorded one is a change, printed as CHANGED, and
 the exit status is 1: either something broke, or a finding was fixed and
-EXPECT should be updated. wp.c and wp-beh.c are written by hand from
-build/kernels.c (CGen doesn't emit annotations yet), so a change to what
-CGen emits for these kernels should be copied into them.
+the expected results should be updated. wp.c and wp-beh.c are written by
+hand from build/kernels.c, adding the loop invariants CGen doesn't emit
+yet, so a change to what CGen emits for these kernels should be copied
+into them.
 
 Tools, each optional (a check whose tool is missing is skipped): gcc, clang,
 cbmc (6.x), frama-c (32.x) with Alt-Ergo, z3 and cvc5 registered with why3
@@ -61,6 +69,15 @@ BEHAVIOUR_OK = ["smooth", "dot", "lookup"]
 WP_ALL = ["dot_indices", "conv3_proved", "smooth_guarded", "add_into", "msp_add", "msp_sub", "msp_mul"]
 WP_ONE_LEFT = {"gather": "assert_rte_mem_access"}  # the trust-index read
 WP_BEHAVIOUR = ["dot_indices", "smooth_guarded"]
+# WP on what CGen emits: function -> (proved, total) goals. The goals left
+# need loop invariants (memory accesses through proofs, loop assigns) or
+# variants (terminates).
+WP_CGEN = {
+    "msp_add": (10, 10), "msp_sub": (10, 10), "msp_mul": (14, 14), "msp_div": (12, 12),
+    "msp_mod": (13, 13), "msp_idx": (5, 5), "msp_as_u8": (6, 6),
+    "lookup_guarded": (23, 23), "reverse_into": (18, 19), "dot_indices": (20, 23),
+    "conv3_proved": (34, 38), "smooth_guarded": (27, 35), "add_into": (15, 21), "gather": (14, 20),
+}  # fmt: skip
 
 Result = tuple[str, str]  # (status, detail): status is ok, CHANGED or skipped
 
@@ -115,10 +132,17 @@ def alias() -> Result:
         for m in re.finditer(r"^(\w+), (separate|out aliases \w+)[^:]*:\s+(.*)$", out, re.MULTILINE)
     }
     differs = [k for k in ("reverse", "smooth") if rows.get((k, True)) != rows.get((k, False))]
-    if differs == ["reverse", "smooth"]:
-        rev = " ".join(rows[("reverse", False)])
-        return "ok", f"finding present: aliased reverse gives {rev}, stage 0 5 4 3 2 1"
-    return "CHANGED", f"aliasing now differs only in {differs or 'nothing'}:\n{out}"
+    if differs != ["reverse", "smooth"]:
+        return "CHANGED", f"aliasing now differs only in {differs or 'nothing'}:\n{out}"
+    code, out2 = run([*cc, "-O2", "-DMSP_CHECK_PROOFS", "-I", VERIFY, "alias.c", "-o", exe + "-checked"])
+    if code != 0:
+        return "CHANGED", "doesn't compile with MSP_CHECK_PROOFS: " + out2.strip()[-300:]
+    _, out2 = run([exe + "-checked"])
+    lines = out2.splitlines()
+    if len(lines) != 2 or lines[1] != "trap: an inout slice shares memory with another argument":
+        return "CHANGED", f"with MSP_CHECK_PROOFS, expected the aliased call to trap:\n{out2}"
+    rev = " ".join(rows[("reverse", False)])
+    return "ok", f"aliased reverse gives {rev} (stage 0 5 4 3 2 1); with MSP_CHECK_PROOFS it traps"
 
 
 def llp64() -> Result:
@@ -128,11 +152,9 @@ def llp64() -> Result:
     code, out = run(
         [*clang, "--target=x86_64-pc-windows-msvc", "-ffreestanding", "-fsyntax-only", "-I", VERIFY, "llp64.c"]
     )
-    if code != 0 and "static assertion failed" in out:
-        return "ok", "finding present: long is 32 bits on x86_64-pc-windows-msvc"
     if code == 0:
-        return "CHANGED", "long is 64 bits on Windows now, or the unit no longer uses long"
-    return "CHANGED", "unexpected: " + out.strip()[-300:]
+        return "ok", "i64 and slice lengths are 64 bits on x86_64-pc-windows-msvc"
+    return "CHANGED", out.strip()[-300:]
 
 
 def cbmc_verdict(out: str) -> str:
@@ -230,6 +252,26 @@ def wp_behaviour() -> Result:
     return ("CHANGED", "\n".join(changed)) if changed else ("ok", ", ".join(shown))
 
 
+def wp_cgen() -> Result:
+    fc = tool("frama-c")
+    if fc is None:
+        return "skipped", "no frama-c"
+    changed, shown = [], []
+    for fn, want in WP_CGEN.items():
+        _, out = run(
+            [*fc, "kernels.c", "-wp", "-wp-rte", "-wp-fct", fn, "-wp-timeout", "20",
+             "-wp-par", "8", "-wp-prover", "alt-ergo,z3,cvc5"],
+            cwd=BUILD,
+        )  # fmt: skip
+        m = re.search(r"Proved goals:\s+(\d+) / (\d+)", out)
+        got = (int(m.group(1)), int(m.group(2))) if m else (-1, -1)
+        shown.append(f"{fn} {got[0]}/{got[1]}")
+        if got != want:
+            left = re.findall(r"\[(?:Timeout|Unknown|Failed)\] (\S+)", out)
+            changed.append(f"{fn}: {got[0]}/{got[1]}, was {want[0]}/{want[1]} " + " ".join(left))
+    return ("CHANGED", "\n".join(changed)) if changed else ("ok", ", ".join(shown))
+
+
 def fuzz() -> Result:
     _, out = run([*MSP, os.path.join(VERIFY, "fuzz.msp")], cwd=ROOT, timeout=1800)
     m = re.search(r"\(ok (\d+) no-kernel (\d+) mismatch (\d+)\)", out)
@@ -251,6 +293,7 @@ def main(argv: list[str]) -> int:
         ("cbmc-behaviour", lambda: cbmc_behaviour(2 if fast else 3)),
         ("wp", wp),
         ("wp-behaviour", wp_behaviour),
+        ("wp-cgen", wp_cgen),
         ("fuzz", fuzz),
     ]
     unknown = [o for o in only if o not in {name for name, _ in checks}]

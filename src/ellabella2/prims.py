@@ -1246,10 +1246,10 @@ def install_prims(I: Interp) -> None:
         )
 
     class MspStr(ctypes.Structure):
-        _fields_ = [("p", ctypes.c_char_p), ("n", ctypes.c_long)]
+        _fields_ = [("p", ctypes.c_char_p), ("n", ctypes.c_int64)]
 
     ctypes_of = {
-        "long": ctypes.c_long,
+        "long": ctypes.c_int64,
         "bool": ctypes.c_bool,
         "char": ctypes.c_char,
         "str": MspStr,
@@ -1298,7 +1298,7 @@ def install_prims(I: Interp) -> None:
         return out
 
     class KStr(ctypes.Structure):  # msp_str, read back by its length
-        _fields_ = [("p", ctypes.c_void_p), ("n", ctypes.c_long)]
+        _fields_ = [("p", ctypes.c_void_p), ("n", ctypes.c_int64)]
 
     ktypes: dict[str, Any] = {}
 
@@ -1320,7 +1320,7 @@ def install_prims(I: Interp) -> None:
                     {
                         "_fields_": [
                             ("p", ctypes.POINTER(kctype(t.cdr.car, env))),
-                            ("n", ctypes.c_long),
+                            ("n", ctypes.c_int64),
                         ]
                     },
                 )
@@ -1333,7 +1333,7 @@ def install_prims(I: Interp) -> None:
                     c_name(t.cdr.car), (ctypes.Structure,), {"_fields_": fs}
                 )
             elif t.car is S("variant"):
-                # a pointer to struct { long tag; union { case ... } u; } (37)
+                # a pointer to struct { int64_t tag; union { case ... } u; } (37)
                 if not isinstance(t.cdr.cdr, Pair):
                     assert env is not None
                     return kctype(env[t.cdr.car], env)
@@ -1357,7 +1357,7 @@ def install_prims(I: Interp) -> None:
                     for c in to_list(t.cdr.cdr.car)
                 ]
                 union = type("u", (ctypes.Union,), {"_fields_": cases})
-                node._fields_ = [("tag", ctypes.c_long), ("u", union)]
+                node._fields_ = [("tag", ctypes.c_int64), ("u", union)]
             else:
                 raise LangError(f"c-load: not a kernel type: {show(t)}")
         return ktypes[key]

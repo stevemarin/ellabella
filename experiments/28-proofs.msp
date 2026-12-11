@@ -88,12 +88,12 @@
 
 ;; ---------------------------------------- time both
 (def hand "
-long dot_hand(msp_slice_long a, msp_slice_long b) {
+long dot_hand(msp_slice_i64 a, msp_slice_i64 b) {
   long s = 0, n = a.n < b.n ? a.n : b.n;
   for (long i = 0; i < n; i++) s += a.p[i] * b.p[i];
   return s;
 }
-long sum_hand(msp_slice_long a) {
+long sum_hand(msp_slice_i64 a) {
   long s = 0;
   for (long i = 0; i < a.n; i++) s += a.p[i];
   return s;
@@ -109,8 +109,8 @@ static volatile long n = 1000;")
 (def (time-c label call)
   (let r (c-time all-src setup call)
     (print label "=>" (car r) "  time:" (cdr r))))
-(def a "(msp_slice_long){A, n}")
-(def b "(msp_slice_long){B, n}")
+(def a "(msp_slice_i64){A, n}")
+(def b "(msp_slice_i64){B, n}")
 (print "")
 (print "=== dot product of 1000")
 (time-c "fused, proved (no checks) " (string-append "dot(" a ", " b ")"))

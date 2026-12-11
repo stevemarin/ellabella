@@ -36,26 +36,29 @@ set! of xs:    OffshoreError: unchecked-ref through xs_1, which isn't a variable
 (sq_evens 'checked:' 0 'unchecked:' 1)
 (sum 'checked:' 0 'unchecked:' 1)
 (sum_while 'checked:' 1 'unchecked:' 0)
-#ifndef MSP_SLICE_LONG
-#define MSP_SLICE_LONG
-typedef struct { const long *p; long n; } msp_slice_long;
+#ifndef MSP_SLICE_I64
+#define MSP_SLICE_I64
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
 #endif
 
-long sum(msp_slice_long xs_1) {
+/*@ requires 0 <= xs_1.n && \valid_read(xs_1.p + (0 .. xs_1.n - 1));
+    assigns \nothing;
+    exits \true; */
+int64_t sum(msp_slice_i64 xs_1) {
   #line 54 "../lib/slices.eb"
   {
     #line 54 "../lib/slices.eb"
-    long i_3;
+    int64_t i_3;
     #line 54 "../lib/slices.eb"
-    long acc_4;
+    int64_t acc_4;
     #line 59 "../lib/slices.eb"
     i_3 = 0;
     #line 59 "../lib/slices.eb"
     acc_4 = 0;
     #line 59 "../lib/slices.eb"
-    goto loop_2;
+    /*@ loop assigns i_3, acc_4; */
     #line 59 "../lib/slices.eb"
-    loop_2: {
+    while (1) {
       #line 56 "../lib/slices.eb"
       if ((i_3 >= xs_1.n)) {
         #line 56 "../lib/slices.eb"
@@ -64,13 +67,13 @@ long sum(msp_slice_long xs_1) {
         #line 58 "../lib/slices.eb"
         {
           #line 58 "../lib/slices.eb"
-          long t1_ = msp_add(i_3, 1);
+          int64_t t2_ = msp_add(i_3, 1);
           #line 58 "../lib/slices.eb"
           acc_4 = msp_add(acc_4, xs_1.p[msp_proof(i_3, xs_1.n)]);
           #line 58 "../lib/slices.eb"
-          i_3 = t1_;
+          i_3 = t2_;
           #line 58 "../lib/slices.eb"
-          goto loop_2;
+          continue;
         }
       }
     }

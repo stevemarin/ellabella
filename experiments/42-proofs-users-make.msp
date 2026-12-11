@@ -179,7 +179,7 @@
 
 ;; ---------------------------------------- time them
 (def hand "
-long smooth_hand(msp_slice_long a, msp_mslice_long out) {
+long smooth_hand(msp_slice_i64 a, msp_mslice_i64 out) {
   long c = 0;
   for (long i = 1; i < a.n - 1; i++, c++) out.p[i] = a.p[i - 1] + a.p[i + 1] - 2 * a.p[i];
   return c;
@@ -195,7 +195,7 @@ static volatile long n = 1000;")
 (def (time-c label call)
   (let r (c-time all-src setup call)
     (print label "=>" (car r) "  time:" (cdr r))))
-(def args "((msp_slice_long){A, n}, (msp_mslice_long){OUT, n})")
+(def args "((msp_slice_i64){A, n}, (msp_mslice_i64){OUT, n})")
 (print "")
 (print "=== the stencil over 1000")
 (time-c "checked          " (string-append "smooth_checked" args))

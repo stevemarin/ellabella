@@ -20,20 +20,25 @@ void tm_print(const struct tm *p) {
 
 
 === a kernel's C says where each statement came from
-#ifndef MSP_SLICE_LONG
-#define MSP_SLICE_LONG
-typedef struct { const long *p; long n; } msp_slice_long;
+#ifndef MSP_SLICE_I64
+#define MSP_SLICE_I64
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
 #endif
 
-long clamp_sum(msp_slice_long xs_1, long lo_2, long hi_3) {
+/*@ requires 0 <= xs_1.n && \valid_read(xs_1.p + (0 .. xs_1.n - 1));
+    assigns \nothing;
+    exits \true; */
+int64_t clamp_sum(msp_slice_i64 xs_1, int64_t lo_2, int64_t hi_3) {
   #line 41 "29-c-tools.msp"
-  long s_4 = 0;
+  int64_t s_4 = 0;
   #line 42 "29-c-tools.msp"
-  long i_5 = 0;
+  int64_t i_5 = 0;
+  #line 43 "29-c-tools.msp"
+  /*@ loop assigns s_4, i_5; */
   #line 43 "29-c-tools.msp"
   while ((i_5 < xs_1.n)) {
     #line 44 "29-c-tools.msp"
-    long x_6 = xs_1.p[msp_idx(i_5, xs_1.n)];
+    int64_t x_6 = xs_1.p[msp_idx(i_5, xs_1.n)];
     #line 45 "29-c-tools.msp"
     s_4 = msp_add(s_4, ((x_6 < lo_2) ? lo_2 : ((x_6 > hi_3) ? hi_3 : x_6)));
     #line 45 "29-c-tools.msp"

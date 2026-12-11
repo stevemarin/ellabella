@@ -6,7 +6,7 @@
 ; the signature too.
 ;
 ;   a variant           in a signature, a read-only pointer to a tagged
-;                       union: struct expr { long tag; union { ... } u; }.
+;                       union: struct expr { int64_t tag; union { ... } u; }.
 ;                       A field of the variant's type points to another
 ;                       node, so a tree goes in as it is.
 ;   match               a chain of tag tests; a field is e->u.add.l. Without

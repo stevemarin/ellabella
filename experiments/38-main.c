@@ -6,7 +6,7 @@ int main(void) {
   struct point ps[] = {{0, 0}, {3, 4}, {3, 10}, {-5, 4}};
   msp_slice_point path = {ps, 4};
   long xs[] = {3, -1, 4, 1, 50, 9, 2, 6};
-  msp_slice_long v = {xs, 8};
+  msp_slice_i64 v = {xs, 8};
   printf("path_length2: %ld\n", path_length2(path));
   printf("last_gap: %ld\n", last_gap(v, path));
   printf("clamped_sum: %ld\n", clamped_sum(v, 0, 20));

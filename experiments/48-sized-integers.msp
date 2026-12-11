@@ -77,8 +77,7 @@
                             (loop (+ i 1)))))
        (loop 0))))
 (c-export brighten ((slice u8) (inout (slice u8)) i64) i64 brighten-code)
-(show-lines "uint8_t" (kernel-source brighten))
-(show-lines "msp_as_u8" (kernel-source brighten))
+(show-lines "_u8" (kernel-source brighten))
 (def img (vector 0 100 200 250 255))
 (def (c-brighten src k) (cadr ((c-load brighten) src (list->vector (map (fn (x) 0) (vector->list src))) k)))
 (def (run-brighten src k)          ; stage 0 writes no vector: the same code, a byte at a time

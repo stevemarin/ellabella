@@ -5,26 +5,26 @@
    nearest      2 agrees
 
 === last-gap alone: last at two types
-#ifndef MSP_SLICE_LONG
-#define MSP_SLICE_LONG
-typedef struct { const long *p; long n; } msp_slice_long;
+#ifndef MSP_SLICE_I64
+#define MSP_SLICE_I64
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
 #endif
 
 #ifndef MSP_STRUCT_point
 #define MSP_STRUCT_point
-struct point { long x; long y; };
+struct point { int64_t x; int64_t y; };
 #endif
 
 #ifndef MSP_SLICE_POINT
 #define MSP_SLICE_POINT
-typedef struct { const struct point *p; long n; } msp_slice_point;
+typedef struct { const struct point *p; int64_t n; } msp_slice_point;
 #endif
 
-static long last_gap__last__slice_i64(msp_slice_long v_1);
+static int64_t last_gap__last__slice_i64(msp_slice_i64 v_1);
 static struct point last_gap__last__slice_point(msp_slice_point v_1);
-static long last_gap__point_x(struct point r_1);
+static int64_t last_gap__point_x(struct point r_1);
 
-static long last_gap__last__slice_i64(msp_slice_long v_1) {
+static int64_t last_gap__last__slice_i64(msp_slice_i64 v_1) {
   #line 32 "38-one-unit.msp"
   return v_1.p[msp_idx(msp_sub(v_1.n, 1), v_1.n)];
 }
@@ -34,48 +34,52 @@ static struct point last_gap__last__slice_point(msp_slice_point v_1) {
   return v_1.p[msp_idx(msp_sub(v_1.n, 1), v_1.n)];
 }
 
-static long last_gap__point_x(struct point r_1) {
+static int64_t last_gap__point_x(struct point r_1) {
   #line 171 "../prelude.eb"
   return r_1.x;
 }
 
-long last_gap(msp_slice_long xs_1, msp_slice_point ps_2) {
+/*@ requires 0 <= xs_1.n && \valid_read(xs_1.p + (0 .. xs_1.n - 1));
+    requires 0 <= ps_2.n && \valid_read(ps_2.p + (0 .. ps_2.n - 1));
+    assigns \nothing;
+    exits \true; */
+int64_t last_gap(msp_slice_i64 xs_1, msp_slice_point ps_2) {
   #line 45 "38-one-unit.msp"
   return msp_sub(last_gap__last__slice_i64(xs_1), last_gap__point_x(last_gap__last__slice_point(ps_2)));
 }
 
 
-=== separately: 17 functions, 6470 bytes of C
-   static long path_length2__dist2(struct point p_1, struct point q_2) {
-   static long path_length2__point_x(struct point r_1) {
-   static long path_length2__sq(long x_1) {
-   static long path_length2__point_y(struct point r_1) {
-   long path_length2(msp_slice_point ps_1) {
-   static long last_gap__last__slice_i64(msp_slice_long v_1) {
+=== separately: 17 functions, 7242 bytes of C
+   static int64_t path_length2__dist2(struct point p_1, struct point q_2) {
+   static int64_t path_length2__point_x(struct point r_1) {
+   static int64_t path_length2__sq(int64_t x_1) {
+   static int64_t path_length2__point_y(struct point r_1) {
+   int64_t path_length2(msp_slice_point ps_1) {
+   static int64_t last_gap__last__slice_i64(msp_slice_i64 v_1) {
    static struct point last_gap__last__slice_point(msp_slice_point v_1) {
-   static long last_gap__point_x(struct point r_1) {
-   long last_gap(msp_slice_long xs_1, msp_slice_point ps_2) {
-   static long clamped_sum__sq(long x_1) {
-   static long clamped_sum__clamp(long lo_1, long hi_2, long x_3) {
-   long clamped_sum(msp_slice_long xs_1, long lo_2, long hi_3) {
-   static long nearest__dist2(struct point p_1, struct point q_2) {
-   static long nearest__point_x(struct point r_1) {
-   static long nearest__sq(long x_1) {
-   static long nearest__point_y(struct point r_1) {
-   long nearest(msp_slice_point ps_1, struct point q_2) {
+   static int64_t last_gap__point_x(struct point r_1) {
+   int64_t last_gap(msp_slice_i64 xs_1, msp_slice_point ps_2) {
+   static int64_t clamped_sum__sq(int64_t x_1) {
+   static int64_t clamped_sum__clamp(int64_t lo_1, int64_t hi_2, int64_t x_3) {
+   int64_t clamped_sum(msp_slice_i64 xs_1, int64_t lo_2, int64_t hi_3) {
+   static int64_t nearest__dist2(struct point p_1, struct point q_2) {
+   static int64_t nearest__point_x(struct point r_1) {
+   static int64_t nearest__sq(int64_t x_1) {
+   static int64_t nearest__point_y(struct point r_1) {
+   int64_t nearest(msp_slice_point ps_1, struct point q_2) {
 
-=== one unit: ('geometry.h' 'geometry.c') 11 functions, 4862 bytes of C
-   static long geometry__dist2(struct point p_1, struct point q_2) {
-   static long geometry__point_x(struct point r_1) {
-   static long geometry__sq(long x_1) {
-   static long geometry__point_y(struct point r_1) {
-   static long geometry__last__slice_i64(msp_slice_long v_1) {
+=== one unit: ('geometry.h' 'geometry.c') 11 functions, 5565 bytes of C
+   static int64_t geometry__dist2(struct point p_1, struct point q_2) {
+   static int64_t geometry__point_x(struct point r_1) {
+   static int64_t geometry__sq(int64_t x_1) {
+   static int64_t geometry__point_y(struct point r_1) {
+   static int64_t geometry__last__slice_i64(msp_slice_i64 v_1) {
    static struct point geometry__last__slice_point(msp_slice_point v_1) {
-   static long geometry__clamp(long lo_1, long hi_2, long x_3) {
-   long path_length2(msp_slice_point ps_1) {
-   long last_gap(msp_slice_long xs_1, msp_slice_point ps_2) {
-   long clamped_sum(msp_slice_long xs_1, long lo_2, long hi_3) {
-   long nearest(msp_slice_point ps_1, struct point q_2) {
+   static int64_t geometry__clamp(int64_t lo_1, int64_t hi_2, int64_t x_3) {
+   int64_t path_length2(msp_slice_point ps_1) {
+   int64_t last_gap(msp_slice_i64 xs_1, msp_slice_point ps_2) {
+   int64_t clamped_sum(msp_slice_i64 xs_1, int64_t lo_2, int64_t hi_3) {
+   int64_t nearest(msp_slice_point ps_1, struct point q_2) {
 
 === a C program built from the unit
 path_length2: 161

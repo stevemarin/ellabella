@@ -45,14 +45,18 @@ type Dest = tuple[Any, ...]  # ("ret",) or ("set", var, label): where a C value 
 # (offshore 'name code) translates a closed code value of the form
 # (fn (x ...) body) into a C function, for when generated code is to run
 # somewhere other than here: "offshoring", as BER MetaOCaml calls it. Only a
-# first-order subset translates: integers (C longs, no bignums), booleans,
+# first-order subset translates: integers (int64_t, no bignums), booleans,
 # characters and strings (ASCII), let, if/cond/and/or, the primitives in
 # _C_PRIMS, and letrec groups of functions that are called directly. Types
 # are inferred by unification, so generated code needs no annotations.
 #
-# A letrec group whose functions only tail-call each other becomes one block
-# of labels and gotos: a loop, as in the Python back end. Any other group is
-# lambda-lifted into static C functions. Hygiene makes every generated name
+# A letrec group whose functions only tail-call each other becomes one loop,
+# as in the Python back end: a while (1), with a switch when the group has
+# more than one function, so that the loop is a natural one (Frama-C's WP
+# needs that: roadmap §F, "Verifying the C back end"). Any other group is
+# lambda-lifted into static C functions. A kernel carries an ACSL contract
+# (valid slices, an inout slice separated from the others, what it assigns)
+# and each loop its loop assigns. Hygiene makes every generated name
 # unique, so binders map to C names one to one.
 
 
@@ -143,6 +147,21 @@ class Inst:
         return (self.g, tuple(tres(t) for t in self.pts), tres(self.rt))
 
 
+class LoopGroup:
+    """A letrec group emitted as one loop: while (1), with a switch on sel
+    when it has more than one function. Its entry jumps forward to enter;
+    a tail call from inside it continues, or, from a loop nested in it,
+    jumps forward to next, at the end of its body. No jump goes back but
+    the loop's own, so the loop is a natural one, as Frama-C's WP needs."""
+
+    __slots__ = ("enter", "enter_uses", "index", "next", "next_used", "sel")
+
+    def __init__(self, enter: str, nxt: str, sel: str | None, index: dict[Sym, int]) -> None:
+        self.enter, self.next, self.sel, self.index = enter, nxt, sel, index
+        self.next_used = False
+        self.enter_uses = 0
+
+
 def ctshow(t: CType) -> str:
     t = tfind(t)
     if isinstance(t, TVar):
@@ -187,7 +206,7 @@ def is_int(t: CType) -> bool:
     return t == "long" or sized(t) is not None
 
 
-_C_TYPES = {"long": "long", "bool": "bool", "char": "char", "str": "msp_str"} | {
+_C_TYPES = {"long": "int64_t", "bool": "bool", "char": "char", "str": "msp_str"} | {
     k: c for k, (c, _, _) in SIZED.items()
 }
 _C_PRIMS: dict[
@@ -286,75 +305,194 @@ C_PRELUDE = """\
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
-typedef struct { const char *p; long n; } msp_str;
+/* eb's i64 is int64_t: long is 32 bits on 64-bit Windows */
+typedef struct { const char *p; int64_t n; } msp_str;
 /* A trap (36): an integer overflow, a division by zero or an index out of
    range stops the program, where stage 0 raises an error. Define MSP_TRAP
-   before this to do something else (c-load does, to raise the error). */
-#ifndef MSP_TRAP
-#define MSP_TRAP(what) __builtin_trap()
+   before this to do something else (c-load does, to raise the error).
+   msp_trap's contract says a trap ends the program: it exits, it doesn't
+   return or hang (Frama-C reads abort as not terminating). */
+/*@ terminates \\true;
+    assigns \\nothing;
+    exits \\true;
+    ensures \\false; */
+#ifdef __FRAMAC__
+void msp_trap(const char *what);
+#else
+_Noreturn static inline void msp_trap(const char *what) {
+  (void)what;
+  __builtin_trap();
+}
 #endif
-/* integers are i64 and trap on overflow; +% -% *% wrap (36) */
-static inline long msp_add(long a, long b) {
-  long r;
+#ifndef MSP_TRAP
+#define MSP_TRAP(what) msp_trap(what)
+#endif
+/* integers are i64 and trap on overflow; +% -% *% wrap (36). GCC's and
+   Clang's builtins, or, under MSP_PORTABLE (and for Frama-C, which doesn't
+   know them), the same in standard C. */
+#if defined(__FRAMAC__) || !defined(__GNUC__)
+#define MSP_PORTABLE 1
+#endif
+#ifdef MSP_PORTABLE
+/*@ assigns \\nothing;
+    ensures \\result == a + b;
+    exits \\true; */
+static inline int64_t msp_add(int64_t a, int64_t b) {
+  if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b))
+    MSP_TRAP("integer overflow in +");
+  return a + b;
+}
+/*@ assigns \\nothing;
+    ensures \\result == a - b;
+    exits \\true; */
+static inline int64_t msp_sub(int64_t a, int64_t b) {
+  if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b))
+    MSP_TRAP("integer overflow in -");
+  return a - b;
+}
+/*@ assigns \\nothing;
+    ensures \\result == a * b;
+    exits \\true; */
+static inline int64_t msp_mul(int64_t a, int64_t b) {
+  if (a > 0) {
+    if (b > 0) {
+      if (a > INT64_MAX / b) MSP_TRAP("integer overflow in *");
+    } else if (b < INT64_MIN / a) MSP_TRAP("integer overflow in *");
+  } else if (a < 0) {
+    if (b > 0) {
+      if (a < INT64_MIN / b) MSP_TRAP("integer overflow in *");
+    } else if (b != 0 && a < INT64_MAX / b) MSP_TRAP("integer overflow in *");
+  }
+  return a * b;
+}
+#else
+static inline int64_t msp_add(int64_t a, int64_t b) {
+  int64_t r;
   if (__builtin_add_overflow(a, b, &r)) MSP_TRAP("integer overflow in +");
   return r;
 }
-static inline long msp_sub(long a, long b) {
-  long r;
+static inline int64_t msp_sub(int64_t a, int64_t b) {
+  int64_t r;
   if (__builtin_sub_overflow(a, b, &r)) MSP_TRAP("integer overflow in -");
   return r;
 }
-static inline long msp_mul(long a, long b) {
-  long r;
+static inline int64_t msp_mul(int64_t a, int64_t b) {
+  int64_t r;
   if (__builtin_mul_overflow(a, b, &r)) MSP_TRAP("integer overflow in *");
   return r;
 }
+#endif
 /* msp's / and mod round towards minus infinity; C's towards zero */
-static inline long msp_div(long a, long b) {
+/*@ assigns \\nothing;
+    exits \\true; */
+static inline int64_t msp_div(int64_t a, int64_t b) {
   if (b == 0) MSP_TRAP("division by zero");
-  if (a == LONG_MIN && b == -1) MSP_TRAP("integer overflow in /");
-  long q = a / b;
+  if (a == INT64_MIN && b == -1) MSP_TRAP("integer overflow in /");
+  int64_t q = a / b;
   return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
 }
-static inline long msp_mod(long a, long b) {
+/*@ assigns \\nothing;
+    exits \\true; */
+static inline int64_t msp_mod(int64_t a, int64_t b) {
   if (b == 0) MSP_TRAP("division by zero");
-  if (b == -1) return 0; /* LONG_MIN % -1 overflows in C */
-  long r = a % b;
+  if (b == -1) return 0; /* INT64_MIN % -1 overflows in C */
+  int64_t r = a % b;
   return (r != 0 && (r < 0) != (b < 0)) ? r + b : r;
 }
 /* sized integers (48): as-t narrows, checked; a u64 read is an i64 */
-#define MSP_AS(t, ct, lo, hi) \
-  static inline ct msp_as_##t(long x) { \
-    if (x < (lo) || x > (hi)) MSP_TRAP("as-" #t ": out of " #t " range"); \
-    return (ct)x; \
-  }
-MSP_AS(i8, int8_t, INT8_MIN, INT8_MAX)
-MSP_AS(i16, int16_t, INT16_MIN, INT16_MAX)
-MSP_AS(i32, int32_t, INT32_MIN, INT32_MAX)
-MSP_AS(u8, uint8_t, 0, UINT8_MAX)
-MSP_AS(u16, uint16_t, 0, UINT16_MAX)
-MSP_AS(u32, uint32_t, 0, (long)UINT32_MAX)
-MSP_AS(u64, uint64_t, 0, LONG_MAX)
-static inline long msp_from_u64(uint64_t x) {
-  if (x > (uint64_t)LONG_MAX) MSP_TRAP("a u64 out of i64 range");
-  return (long)x;
+/*@ assigns \\nothing;
+    ensures \\result == x;
+    exits \\true; */
+static inline int8_t msp_as_i8(int64_t x) {
+  if (x < INT8_MIN || x > INT8_MAX) MSP_TRAP("as-i8: out of i8 range");
+  return (int8_t)x;
+}
+/*@ assigns \\nothing;
+    ensures \\result == x;
+    exits \\true; */
+static inline int16_t msp_as_i16(int64_t x) {
+  if (x < INT16_MIN || x > INT16_MAX) MSP_TRAP("as-i16: out of i16 range");
+  return (int16_t)x;
+}
+/*@ assigns \\nothing;
+    ensures \\result == x;
+    exits \\true; */
+static inline int32_t msp_as_i32(int64_t x) {
+  if (x < INT32_MIN || x > INT32_MAX) MSP_TRAP("as-i32: out of i32 range");
+  return (int32_t)x;
+}
+/*@ assigns \\nothing;
+    ensures \\result == x;
+    exits \\true; */
+static inline uint8_t msp_as_u8(int64_t x) {
+  if (x < 0 || x > UINT8_MAX) MSP_TRAP("as-u8: out of u8 range");
+  return (uint8_t)x;
+}
+/*@ assigns \\nothing;
+    ensures \\result == x;
+    exits \\true; */
+static inline uint16_t msp_as_u16(int64_t x) {
+  if (x < 0 || x > UINT16_MAX) MSP_TRAP("as-u16: out of u16 range");
+  return (uint16_t)x;
+}
+/*@ assigns \\nothing;
+    ensures \\result == x;
+    exits \\true; */
+static inline uint32_t msp_as_u32(int64_t x) {
+  if (x < 0 || x > (int64_t)UINT32_MAX) MSP_TRAP("as-u32: out of u32 range");
+  return (uint32_t)x;
+}
+/*@ assigns \\nothing;
+    ensures \\result == x;
+    exits \\true; */
+static inline uint64_t msp_as_u64(int64_t x) {
+  if (x < 0 || x > INT64_MAX) MSP_TRAP("as-u64: out of u64 range");
+  return (uint64_t)x;
+}
+/*@ assigns \\nothing;
+    ensures \\result == x;
+    exits \\true; */
+static inline int64_t msp_from_u64(uint64_t x) {
+  if (x > (uint64_t)INT64_MAX) MSP_TRAP("a u64 out of i64 range");
+  return (int64_t)x;
 }
 /* a slice index, checked: out of range traps (unless proved: 28) */
-static inline long msp_idx(long i, long n) {
-  if ((unsigned long)i >= (unsigned long)n) MSP_TRAP("index out of range");
+/*@ assigns \\nothing;
+    ensures \\result == i && 0 <= i < n;
+    exits \\true; */
+static inline int64_t msp_idx(int64_t i, int64_t n) {
+  if (i < 0 || i >= n) MSP_TRAP("index out of range");
   return i;
 }
-/* a proved index: checked only in a debug build, where a false proof traps (42) */
+/* a proved index: checked only in a debug build, where a false proof traps
+   (42). So is a kernel's precondition that an inout slice shares no memory
+   with another slice argument: stage 0 copies, C doesn't. */
 #ifdef MSP_CHECK_PROOFS
-static inline long msp_proof(long i, long n) {
-  if ((unsigned long)i >= (unsigned long)n) MSP_TRAP("false proof: index out of range");
+/*@ assigns \\nothing;
+    ensures \\result == i && 0 <= i < n;
+    exits \\true; */
+static inline int64_t msp_proof(int64_t i, int64_t n) {
+  if (i < 0 || i >= n) MSP_TRAP("false proof: index out of range");
   return i;
 }
+/*@ assigns \\nothing;
+    exits \\true; */
+static inline void msp_separate(const void *p, int64_t n, const void *q, int64_t m) {
+  uintptr_t a = (uintptr_t)p, b = (uintptr_t)q;
+  if (n > 0 && m > 0 && a < b + (uintptr_t)m && b < a + (uintptr_t)n)
+    MSP_TRAP("an inout slice shares memory with another argument");
+}
+#define MSP_SEPARATE(x, y) \\
+  msp_separate((x).p, (x).n * (int64_t)sizeof *(x).p, (y).p, (y).n * (int64_t)sizeof *(y).p)
 #else
 #define msp_proof(i, n) (i)
+#define MSP_SEPARATE(x, y) ((void)0)
 #endif
 /* an i64 passed to a C int parameter (39) */
-static inline int msp_i32(long x) {
+/*@ assigns \\nothing;
+    ensures \\result == x;
+    exits \\true; */
+static inline int msp_i32(int64_t x) {
   if (x < INT_MIN || x > INT_MAX) MSP_TRAP("argument out of int range");
   return (int)x;
 }
@@ -370,7 +508,7 @@ SIZED_CTYPES: dict[str, Any] = {
     "u16": ctypes.c_uint16,
     "u32": ctypes.c_uint32,
     "u64": ctypes.c_uint64,
-    "i64": ctypes.c_long,
+    "i64": ctypes.c_int64,
     "bool": ctypes.c_bool,
 }
 
@@ -441,12 +579,12 @@ static double msp_now(void) {
   return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 int main(void) {
-  volatile long msp_sink = 0;
-  long msp_n = 1;
+  volatile long long msp_sink = 0;
+  long long msp_n = 1;
   double msp_dt, msp_best;
   for (;;) {
     double msp_t0 = msp_now();
-    for (long msp_k = 0; msp_k < msp_n; msp_k++) msp_sink += (long)(CALL);
+    for (long long msp_k = 0; msp_k < msp_n; msp_k++) msp_sink += (long long)(CALL);
     msp_dt = msp_now() - msp_t0;
     if (msp_dt >= 0.1) break;
     msp_n *= msp_dt > 0.01 ? 2 : 10;
@@ -454,11 +592,11 @@ int main(void) {
   msp_best = msp_dt;
   for (int msp_r = 0; msp_r < 2; msp_r++) {
     double msp_t0 = msp_now();
-    for (long msp_k = 0; msp_k < msp_n; msp_k++) msp_sink += (long)(CALL);
+    for (long long msp_k = 0; msp_k < msp_n; msp_k++) msp_sink += (long long)(CALL);
     msp_dt = msp_now() - msp_t0;
     if (msp_dt < msp_best) msp_best = msp_dt;
   }
-  printf("%ld %.9g\\n", (long)(CALL), msp_best / msp_n);
+  printf("%lld %.9g\\n", (long long)(CALL), msp_best / msp_n);
   return 0;
 }
 """
@@ -492,8 +630,9 @@ class CGen:
             Sym, tuple[list[TVar], TVar]
         ] = {}  # letrec function Sym -> (parameter types, result type)
         self.loops: dict[
-            Sym, tuple[str, list[Sym]]
-        ] = {}  # function of an enclosing loop group -> (label, params)
+            Sym, tuple[LoopGroup, list[Sym]]
+        ] = {}  # function of an enclosing loop group -> (its group, params)
+        self.loop_stack: list[LoopGroup] = []  # the loops being emitted, innermost last
         self.lifted: dict[
             Sym, list[Sym]
         ] = {}  # lifted function Sym -> extra (free) parameters
@@ -862,7 +1001,7 @@ class CGen:
             return "bool"
         if isinstance(e, int):
             if not -(2**63) <= e < 2**63:
-                raise OffshoreError(f"{e} doesn't fit in a C long")
+                raise OffshoreError(f"{e} doesn't fit in an i64")
             return "long"
         if isinstance(e, StrLit):
             return e.t
@@ -1093,7 +1232,7 @@ class CGen:
                         f"#ifndef {g}\n#define {g}",
                         f"enum {{ {tags} }};",
                         f"struct {c_name(v)} {{",
-                        "  long tag;",
+                        "  int64_t tag;",
                         "  union {",
                         *cases,
                         "  } u;",
@@ -1105,12 +1244,12 @@ class CGen:
             elt = self.ctype(t[1])
             writable = t[0] == "mslice"  # (inout (slice t)): vector-set! (36)
             name = ("msp_mslice_" if writable else "msp_slice_") + re.sub(
-                r"\W", "", elt.replace("struct ", "").replace("msp_", "")
-            )
+                r"\W", "", ctshow(t[1]) if is_int(t[1]) else elt.replace("struct ", "").replace("msp_", "")
+            )  # an integer element by its eb name: msp_slice_i64
             if name not in self.decls:
                 self.decls[name] = (
                     f"#ifndef {name.upper()}\n#define {name.upper()}\n"
-                    f"typedef struct {{ {'' if writable else 'const '}{elt} *p; long n; }}"
+                    f"typedef struct {{ {'' if writable else 'const '}{elt} *p; int64_t n; }}"
                     f" {name};\n#endif"
                 )
             return name
@@ -1310,13 +1449,15 @@ class CGen:
             body = []
             for x in e[2:]:
                 body += self.effect(x)
+            ann = self.loop_assigns(e[1:], [], [])
             if s:
                 return [
+                    *ann,
                     "for (;;) {",
                     *c_indent(s + [f"if (!{c}) break;"] + body),
                     "}",
                 ], "false"
-            return [f"while ({c}) {{", *c_indent(body), "}"], "false"
+            return [*ann, f"while ({c}) {{", *c_indent(body), "}"], "false"
         if h is LETREC:
             if self.loopable(e):
                 return self.via_tmp(e)
@@ -1361,7 +1502,7 @@ class CGen:
             return stmts, c
         if name in _C_WRAPPING:  # modulo 2^64, as unsigned arithmetic (36)
             op = _C_WRAPPING[name]
-            return stmts, f"(long)((unsigned long){args[0]} {op} (unsigned long){args[1]})"
+            return stmts, f"(int64_t)((uint64_t){args[0]} {op} (uint64_t){args[1]})"
         if name == "vector-set!":
             self.rep["bounds checks"] += 1
             return stmts, f"({args[0]}.p[msp_idx({args[1]}, {args[0]}.n)] = {args[2]})"
@@ -1524,20 +1665,98 @@ class CGen:
             label = self.tmp("done")
             dest = ("set", dest[1], label)
             end = [f"{label}:;"]
+        fns = e[1]
+        g = LoopGroup(
+            c_name(fns[0][0]),
+            self.tmp("next"),
+            self.tmp("at") if len(fns) > 1 else None,
+            {name: k for k, (name, _) in enumerate(fns)},
+        )
         decls = []
-        for name, rhs in e[1]:
-            self.loops[name] = (c_name(name), rhs[1])
+        params: list[Sym] = []
+        for name, rhs in fns:
+            self.loops[name] = (g, rhs[1])
+            params += rhs[1]
             decls += [f"{self.ctype(self.ty[p])} {c_name(p)};" for p in rhs[1]]
             self.rep["loops"].append(
                 (c_name(name), [ctshow(tres(self.ty[p])) for p in rhs[1]])
             )
-        body = decls + self.stmt(e[2], dest)
-        for name, rhs in e[1]:
-            body += [f"{c_name(name)}: {{", *c_indent(self.stmt(rhs[2], dest)), "}"]
-        return ["{", *c_indent(body), "}"] + end
+        if g.sel:
+            decls.append(f"int {g.sel} = 0;")
+        entry = self.stmt(e[2], dest)
+        if entry and entry[-1] == f"goto {g.enter};":  # it falls into the loop
+            entry.pop()
+            g.enter_uses -= 1
+        self.loop_stack.append(g)
+        try:
+            if g.sel is None:
+                body = self.stmt(fns[0][1][2], dest)
+            else:
+                body = [f"switch ({g.sel}) {{"]
+                for k, (_, rhs) in enumerate(fns):
+                    body += [f"case {k}: {{", *c_indent(self.stmt(rhs[2], dest)), "}"]
+                body.append("}")
+        finally:
+            self.loop_stack.pop()
+        if g.next_used:
+            body.append(f"{g.next}:;")
+        extra = [g.sel] if g.sel else []
+        if dest[0] == "set":
+            extra.append(dest[1])
+        loop = [
+            *([f"{g.enter}:;"] if g.enter_uses else []),
+            *self.loop_assigns([rhs[2] for _, rhs in fns], params, extra),
+            "while (1) {",
+            *c_indent(body),
+            "}",
+        ]
+        return ["{", *c_indent(decls + entry + loop), "}"] + end
+
+    def loop_assigns(self, bodies: list[Ast], params: list[Sym], extra: list[str]) -> list[str]:
+        """The ACSL loop assigns of a loop: its parameters, and what its
+        bodies may write that is declared outside it (variables set!, the
+        elements of the inout slices they reach)."""
+        sets: list[Sym] = []
+        bound: set[Sym] = set(params)
+        slices: list[Sym] = []
+
+        def mslice(v: Sym) -> bool:
+            t = tres(self.ty[v]) if v in self.ty else None
+            return isinstance(t, tuple) and t[0] == "mslice"
+
+        def walk(e: Ast) -> None:
+            if isinstance(e, Sym):
+                if mslice(e) and e not in slices:
+                    slices.append(e)
+                for v in self.lifted.get(e, ()):  # what a lifted call passes on
+                    walk(v)
+                return
+            if not isinstance(e, list) or not e:
+                return
+            h = e[0]
+            if h is LET:
+                bound.add(e[1])
+            elif h is FN:
+                bound.update(e[1])
+            elif h is LETREC:
+                for _, r in e[1]:
+                    bound.update(r[1])
+            elif h is SET and e[1] not in sets:
+                sets.append(e[1])
+            for x in e:
+                walk(x)
+
+        for b in bodies:
+            walk(b)
+        names = [c_name(p) for p in params] + extra
+        for v in sets:
+            if v not in bound:
+                names.append(f"*{c_name(v)}" if v in self.inout else c_name(v))
+        names += [f"{c_name(v)}.p[0 .. {c_name(v)}.n - 1]" for v in slices if v not in bound]
+        return [f"/*@ loop assigns {', '.join(names) or '\\nothing'}; */"]
 
     def tail_call(self, h: Sym, args: list[Any]) -> list[str]:
-        label, params = self.loops[h]
+        g, params = self.loops[h]
         if len(params) != len(args):
             raise OffshoreError(f"{h.name} takes {len(params)} arguments")
         stmts, new = [], []
@@ -1555,8 +1774,18 @@ class CGen:
                 late.append(f"{c_name(p)} = {t};")
             else:
                 direct.append(f"{c_name(p)} = {c};")
-        jump = stmts + direct + late + [f"goto {label};"]
-        return jump if not stmts else ["{", *c_indent(jump), "}"]
+        if g.sel:
+            late.append(f"{g.sel} = {g.index[h]};")
+        if self.loop_stack and self.loop_stack[-1] is g:
+            jump = "continue;"
+        elif g in self.loop_stack:  # from a loop nested in g's
+            g.next_used = True
+            jump = f"goto {g.next};"
+        else:  # from the group's entry: forward, into the loop
+            g.enter_uses += 1
+            jump = f"goto {g.enter};"
+        out = stmts + direct + late + [jump]
+        return out if not stmts else ["{", *c_indent(out), "}"]
 
     def lift_group(self, bs: list[Any]) -> None:
         names = {n for n, _ in bs}
@@ -1581,8 +1810,8 @@ class CGen:
         for n, _ in bs:
             self.lifted[n] = extra
             self.cnames[n] = self.static_name(c_name(n))
-        saved = self.loops
-        self.loops = {}
+        saved, saved_stack = self.loops, self.loop_stack
+        self.loops, self.loop_stack = {}, []
         try:
             for n, rhs in bs:
                 ps = list(rhs[1]) + extra
@@ -1601,7 +1830,7 @@ class CGen:
                     "\n".join([sig + " {", *c_indent(self.stmt(rhs[2], ("ret",))), "}"])
                 )
         finally:
-            self.loops = saved
+            self.loops, self.loop_stack = saved, saved_stack
 
     def static_name(self, base: str) -> str:
         """A C function name no other function of the unit has: a clash
@@ -1679,8 +1908,8 @@ class CGen:
                 names[k] = self.static_name(base)
         for inst in self.insts:
             inst.cname = names[inst.key()]
-        saved = self.loops, self.name
-        self.loops = {}
+        saved = self.loops, self.name, self.loop_stack
+        self.loops, self.loop_stack = {}, []
         try:
             for k, inst in first.items():
                 fn = inst.fn
@@ -1700,7 +1929,7 @@ class CGen:
                     "\n".join([sig + " {", *c_indent(self.stmt(fn[2], ("ret",))), "}"])
                 )
         finally:
-            self.loops, self.name = saved
+            self.loops, self.name, self.loop_stack = saved
 
     def emit_kernel(self, name: str, e: Ast, env: CEnv, rt: CType) -> tuple[str, str]:
         """-> (the kernel's prototype, its definition)"""
@@ -1711,8 +1940,43 @@ class CGen:
         ]
         proto = f"{self.ctype(rt)} {name}({', '.join(params) or 'void'})"
         self.at_line = None
-        body = self.stmt(e[2], ("ret",))
-        return proto, self.resync("\n".join([proto + " {", *c_indent(body), "}"]))
+        contract, separate = self.contract(e[1], env)
+        body = separate + self.stmt(e[2], ("ret",))
+        return proto, self.resync(
+            "\n".join([*contract, proto + " {", *c_indent(body), "}"])
+        )
+
+    def contract(self, params: list[Sym], env: CEnv) -> tuple[list[str], list[str]]:
+        """A kernel's ACSL contract: each slice is valid memory for its
+        length, what it writes shares memory with no other argument, it
+        assigns only that (unless it calls C functions, whose effects are
+        unknown), and it may exit (a trap). -> (the contract, statements
+        that check the separation in a debug build)."""
+        args: list[tuple[str, str, bool]] = []  # (C name, region, writable)
+        for p in params:
+            n, t = c_name(p), tres(env[p])
+            if p in self.inout:
+                args.append((n, n, True))
+            elif t == "str" or isinstance(t, tuple) and t[0] in ("slice", "mslice"):
+                args.append((n, f"{n}.p + (0 .. {n}.n - 1)", t[0] == "mslice"))
+        lines = []
+        for n, r, w in args:
+            if r == n:
+                lines.append(f"requires \\valid({n});")
+            else:
+                lines.append(f"requires 0 <= {n}.n && \\{'valid' if w else 'valid_read'}({r});")
+        separate = []
+        for k, (n, r, w) in enumerate(args):
+            for n2, r2, w2 in args[k + 1 :]:
+                if w or w2:
+                    lines.append(f"requires \\separated({r}, {r2});")
+                    if r != n and r2 != n2:
+                        separate.append(f"MSP_SEPARATE({n}, {n2});")
+        if not self.c_calls:
+            writes = [f"{n}.p[0 .. {n}.n - 1]" if r != n else f"*{n}" for n, r, w in args if w]
+            lines.append(f"assigns {', '.join(writes) or '\\nothing'};")
+        lines.append("exits \\true;")
+        return ["/*@ " + "\n    ".join(lines) + " */"], separate
 
     def assemble(self, kernels: list[str]) -> str:
         parts = [d for d in self.decls.values() if d]
