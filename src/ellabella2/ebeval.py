@@ -1,19 +1,21 @@
-"""The evaluator and the bracket builder in eb (roadmap Plan 5, S2;
-experiments 52 and 53).
+"""The evaluator, the bracket builder and placement in eb (roadmap Plan 5,
+S2; experiments 52–54).
 
 `lib/eval.eb` is `Interp.ev` and `Interp.apply` written in eb: every form of
 stage-0 Core, closures, and the rules of generation (R2 for a test that is
 code, R3 for code bound to a name, R6 for an effect). `lib/bracket.eb` is
-`Interp.build`: what a bracket makes of its body. `install` puts them in
+`Interp.build`: what a bracket makes of its body. `lib/place.eb` is where a
+genlet lands: `placement`'s `Acc`, `place` and `strip_slots` call it
+(`placement.EB`), and it is `Interp.guarded`. `install` puts them in
 their place, so every program evaluation (top-level forms, splices, the
 escapes of a bracket, `run`) and every bracket, the file's included, goes
 through them.
 
 What they don't do yet is the prototype's, reached through the primitives
 below (syntax.EVAL_PRIMS): `set!`/`while` (kernels only) and `run`'s checks
-(`Interp.ev` itself, given that one form); placing genlets (`Acc`,
-`guarded`, `settle`, `later`); what a name outside every binder means and a
-splice call (expansion); and the prototype's data, which eb sees through an
+(`Interp.ev` itself, given that one form); `later`'s genlets and staged
+functions; what a name outside every binder means and a splice call
+(expansion); and the prototype's data, which eb sees through an
 interface it can keep when they become eb data: a form is a vector of its
 items (`%items`) built from a frame (`%form`), an environment, a closure
 and a code value are opaque.
@@ -23,13 +25,32 @@ import os
 from collections.abc import Callable
 from typing import Any
 
-from .interp import HOST_ERRORS, Interp, clip, lift_value, locate
-from .later import assigns, bind, code_andor, code_if, effect_call, ev_do
-from .placement import Acc, Slot
+from . import placement
+from .interp import HOST_ERRORS, Interp, clip, lift_value, locate, package_reader
+from .later import (
+    assigns,
+    atomic,
+    bind,
+    code_andor,
+    code_if,
+    effect_call,
+    ev_do,
+    generated_effect,
+)
+from .placement import Acc, Slot, SlotKey
 from .printer import flat, show
 from .pygen import host_error
-from .reader import Form
-from .syntax import EVAL_PRIMS, STDLIB, GlobalRef, datum
+from .reader import Form, Statement, at, where
+from .syntax import (
+    CORE_KEYWORDS,
+    EFFECTS,
+    EVAL_PRIMS,
+    PRIVILEGED,
+    STDLIB,
+    GlobalRef,
+    Syntax,
+    datum,
+)
 from .values import (
     Ast,
     Builder,
@@ -39,6 +60,7 @@ from .values import (
     Gen,
     GSym,
     LangError,
+    Pair,
     S,
     StageError,
     Sym,
@@ -46,7 +68,7 @@ from .values import (
     Vector,
 )
 
-EVAL_EB, BRACKET_EB = "eval.eb", "bracket.eb"
+EVAL_EB, BRACKET_EB, PLACE_EB, NAMES_EB = "eval.eb", "bracket.eb", "place.eb", "names.eb"
 
 
 def install_eval_prims(I: Interp, installed: list[Any]) -> None:
@@ -193,10 +215,10 @@ def install_eval_prims(I: Interp, installed: list[Any]) -> None:
     g[S("%gen-sym")] = lambda v: v.sym
     g[S("%gsym?")] = lambda v: isinstance(v, GSym)
     g[S("%lift")] = lift_value
-    g[S("%global-name")] = I.global_name
+    g[S("%global-name")] = lambda e, n: I.global_name(e, n)  # names.eb's, once installed
     g[S("%splice?")] = lambda h: isinstance(h, Sym) and h in I.splices
     g[S("%splice-call")] = lambda e, env, n, acc: I.splice_call(e, env, n, acc)
-    g[S("%statement-check")] = I.check_statement
+    g[S("%statement-check")] = lambda e, h: I.check_statement(e, h)
     g[S("%src")] = lambda e: clip(flat(e), 60)
     g[S("%fresh")] = lambda x, src: I.fresh(x, src)
     g[S("%form")] = lambda fr: list(fr.data)
@@ -243,7 +265,7 @@ def install_eval_prims(I: Interp, installed: list[Any]) -> None:
 
     @p("%guarded")
     def _guarded(acc: Acc, parts: Builder) -> Builder:
-        return Builder("vector", I.guarded(acc, list(parts.data)), I.arena)
+        return Builder("vector", I.guarded(acc, list(parts.data)), I.arena)  # place.eb's
 
     g[S("%slot?")] = lambda a: isinstance(a, Slot)
 
@@ -266,6 +288,163 @@ def install_eval_prims(I: Interp, installed: list[Any]) -> None:
             return Form(r, (e.pos[0], e.pos[1], not I.module_build))
         return r
 
+    # ---- placement (54, lib/place.eb)
+    @p("%seq")
+    def _seq(xs: Any) -> Vector:
+        v = Vector.__new__(Vector)  # not Vector(): the meters count those (49)
+        v.items = tuple(xs.data if isinstance(xs, Builder) else xs)
+        return v
+
+    g[S("%vb-kind")] = lambda r: S(r.kind)
+    g[S("%vb-var")] = lambda r: r.var
+    g[S("%vb-ast")] = lambda r: r.ast
+    g[S("%vb-fv")] = lambda r: r.fv
+    g[S("%vb-locus")] = lambda r: r.locus
+    g[S("%acc-vb")] = lambda a: a.vb
+    g[S("%acc-fv")] = lambda a: a.fv
+    g[S("%acc-seen")] = lambda a: a.seen
+    g[S("%acc-cand")] = lambda a: a.cand
+
+    @p("%acc-set-vb!")
+    def _acc_set_vb(a: Acc, rs: Builder) -> None:
+        a.vb = list(rs.data)
+
+    g[S("%list-push!")] = lambda xs, x: xs.append(x)
+    g[S("%set-new")] = set
+    g[S("%set-copy")] = set
+    g[S("%set-has?")] = lambda s, x: x in s
+    g[S("%set-empty?")] = lambda s: not s
+    g[S("%set-size")] = len
+    g[S("%set-meets?")] = lambda a, b: not a.isdisjoint(b)
+    g[S("%union")] = lambda a, b: a | b
+    g[S("%frozen1")] = lambda x: frozenset([x])
+
+    @p("%set-add!")
+    def _set_add(s: set[Any], x: Any) -> set[Any]:
+        s.add(x)
+        return s
+
+    @p("%set-union!")
+    def _set_union(s: set[Any], t: Any) -> set[Any]:
+        s |= t
+        return s
+
+    @p("%set-minus!")
+    def _set_minus(s: set[Any], t: Any) -> set[Any]:
+        s -= t
+        return s
+
+    @p("%set-keep!")
+    def _set_keep(s: set[Any], t: Any) -> set[Any]:
+        s &= t
+        return s
+
+    g[S("%dict-new")] = dict
+    g[S("%dict-get")] = lambda d, k: d.get(k)
+    g[S("%dict-has?")] = lambda d, k: k in d
+    g[S("%dict-empty?")] = lambda d: not d
+    g[S("%dict-pop!")] = lambda d, k: d.pop(k, None)
+    g[S("%dict-only")] = lambda d, ks: {k: v for k, v in d.items() if k in ks}
+
+    @p("%dict-set!")
+    def _dict_set(d: dict[Any, Any], k: Any, v: Any) -> None:
+        d[k] = v
+
+    g[S("%slot-key")] = lambda a: a.key
+    g[S("%slot-ast")] = lambda a: a.ast
+    g[S("%make-slot")] = Slot
+    g[S("%slot-key-new")] = SlotKey
+    g[S("%at")] = lambda e, fr: at(e, list(fr.data))
+    g[S("%make-code")] = Code
+    g[S("%same?")] = lambda a, b: a is b
+
+    # ---- names and splices (55, lib/names.eb)
+    states = {"module_build", "ctx", "stage", "splices", "generating", "splice_body"}
+
+    @p("%state")
+    def _state(name: Sym) -> Value:
+        assert name.name in states
+        return getattr(I, name.name)
+
+    @p("%state-set!")
+    def _state_set(name: Sym, v: Value) -> None:
+        assert name.name in states
+        setattr(I, name.name, v)
+
+    @p("%protect")
+    def _protect(thunk: Callable[[], Value], after: Callable[[], Value]) -> Value:
+        try:
+            return thunk()
+        finally:
+            after()
+
+    g[S("%ctx-splices")] = lambda ctx: ctx.splices
+    g[S("%ctx-lookup")] = lambda ctx, stage, e: ctx.scope[stage].get(e)
+    g[S("%ctx-stdlib?")] = lambda ctx: ctx.stdlib
+    g[S("%ctx-program?")] = lambda ctx: ctx.program
+    g[S("%ctx-path")] = lambda ctx: ctx.path
+    g[S("%effect-name?")] = lambda e: e in EFFECTS
+    g[S("%privileged?")] = lambda e: e in PRIVILEGED
+    g[S("%global?")] = lambda e: e in I.glob
+    g[S("%defined?")] = lambda e: e in I.defined
+    g[S("%keyword?")] = lambda e: e in CORE_KEYWORDS
+
+    @p("%unbound-in-bracket")
+    def _unbound(e: Sym) -> None:
+        ex = LangError(f"unbound variable {e.name} in a bracket, when its code was built")
+        ex.unbound = True
+        raise ex
+
+    @p("%stage-error")
+    def _stage_error(msg: str) -> None:
+        raise StageError(msg)
+
+    @p("%lang-error")
+    def _lang_error(msg: str) -> None:
+        raise LangError(msg)
+
+    g[S("%package-reader")] = lambda ctx: package_reader(ctx.dir)
+    g[S("%generated-effect")] = lambda e, name: generated_effect(I, e, name)
+    g[S("%basename")] = os.path.basename
+    g[S("%statement?")] = lambda e: type(e) is Statement
+    g[S("%clip-flat")] = lambda e, n: clip(flat(e), n)
+    g[S("%splice-of")] = lambda h: I.splices[h]
+    g[S("%splice-fn")] = lambda sp: sp[0]
+    g[S("%splice-fixed")] = lambda sp: sp[1]
+    g[S("%here")] = lambda: (I.ctx, I.stage)
+
+    @p("%splice-located")
+    def _splice_located(e: list[Any], thunk: Callable[[], Value]) -> Value:
+        """A splice's error names the call too (Interp.splice_call)."""
+        try:
+            return thunk()
+        except StageError:
+            raise
+        except LangError as ex:
+            w = where(e)
+            if w and getattr(ex, "located", False):
+                ex.args = (f"{ex.args[0]}\n  expanding {clip(flat(e), 40)} {w}",)
+            raise locate(ex, e) from None
+
+    g[S("%syntax")] = Syntax
+    g[S("%syntax-env")] = lambda s: s.env
+    g[S("%syntax-datum")] = lambda s: s.datum
+    g[S("%syntax-n")] = lambda s: s.n
+    g[S("%syntax-module")] = lambda s: s.module
+    g[S("%nth")] = lambda t, i: t[i]
+
+    @p("%var-binding?")
+    def _var_binding(b: Value) -> bool:
+        return (
+            isinstance(b, Pair)
+            and isinstance(b.car, Sym)
+            and isinstance(b.cdr, Code)
+            and (isinstance(b.cdr.ast, GSym) or atomic(b.cdr.ast))
+        )
+
+    g[S("%acc-code")] = lambda acc, ast: acc.code(ast)
+    g[S("%build")] = lambda e, env, n, acc: I.build(e, env, n, acc)
+
     missing = {S(x) for x in EVAL_PRIMS} - g.keys()
     assert not missing, f"syntax.EVAL_PRIMS names {missing}, which aren't here"
 
@@ -286,22 +465,35 @@ def install(I: Interp) -> None:
     del I.instances[(path, -1)]  # the implementation's, not the program's (25 lists them)
     insts = {EVAL_EB: inst}
     fns = {}
-    for lib, name in ((EVAL_EB, "eb-ev"), (EVAL_EB, "eb-apply"), (BRACKET_EB, "eb-build")):
-        if lib == BRACKET_EB and BRACKET_EB not in insts:
+    names = {EVAL_EB: ("eb-ev", "eb-apply"), BRACKET_EB: ("eb-build",),
+             PLACE_EB: ("add-vb!", "settle!", "acc-code", "place", "strip-slots", "guarded"),
+             NAMES_EB: ("global-name", "effect", "check-statement", "splice-call", "code-of",
+                        "in-module")}  # fmt: skip
+    for lib, wanted in names.items():
+        if lib not in insts:
             I.compile_mode = True
-            path2 = os.path.join(STDLIB, "lib", BRACKET_EB)
+            path2 = os.path.join(STDLIB, "lib", lib)
             try:
-                insts[BRACKET_EB], _ = I.instantiate(path2, -1)
+                insts[lib], _ = I.instantiate(path2, -1)
             finally:
                 I.compile_mode = saved
             del I.instances[(path2, -1)]
-        _, q = insts[lib].own[S(name)]
-        f = I.glob[q]
-        if isinstance(f, Closure):  # it would evaluate itself, forever
-            raise LangError(f"{lib}: {name} didn't compile")
-        fns[name] = f
+        for name in wanted:
+            _, q = insts[lib].own[S(name)]
+            f = I.glob[q]
+            if isinstance(f, Closure):  # it would evaluate itself, forever
+                raise LangError(f"{lib}: {name} didn't compile")
+            fns[name] = f
     ev, apply = fns["eb-ev"], fns["eb-apply"]
     I.build = fns["eb-build"]  # type: ignore[method-assign]
+    for name in names[PLACE_EB]:
+        placement.EB[name] = fns[name]
+    for name in names[NAMES_EB]:  # Interp.global_name ... in_module
+        setattr(I, name.replace("-", "_"), fns[name])
+    guarded = fns["guarded"]
+    I.guarded = lambda acc, parts: list(  # type: ignore[method-assign,assignment]
+        guarded(acc, Builder("vector", list(parts), I.arena)).data
+    )
     I.compile_mode = False  # the program is interpreted, by eb
     I.ev = ev  # type: ignore[method-assign]
     installed[0] = lambda f, args: apply(f, Builder("vector", list(args), I.arena))

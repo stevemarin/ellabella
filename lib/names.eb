@@ -1,0 +1,127 @@
+;; names.eb — what a name means while building, and splice calls, in eb
+;; (roadmap Plan 5, S2; experiment 55).
+;;
+;; The part of expansion that bracket.eb leans on: what a name bound by no
+;; binder around it means (a module's own or imported name, an effect, a
+;; privileged name, or a module-level name read when the code runs); a
+;; statement (44) that isn't a splice; a splice call (23), which calls the
+;; splice on syntax closures of its arguments and puts the code it returns in
+;; place; code-of, which builds a syntax closure in its own scope (24); and
+;; the module scope a module's forms are built in (25), whose effects only
+;; the program has (26).
+;;
+;; ebeval.py installs these as Interp.global_name, effect, check_statement,
+;; splice_call, code_of and in_module, so the prototype's callers (the file
+;; as a bracket, the code-of primitives) reach them too. They read the
+;; interpreter's state (module_build, ctx, stage, splices, generating,
+;; splice_body: %state, %state-set!) and a module's scope (%ctx-*), and
+;; raise the prototype's errors (%stage-error, %lang-error).
+;;
+;; Like eval.eb it runs compiled, so it calls no prelude function and no case.
+
+(export global-name effect check-statement splice-call code-of in-module)
+
+;; ---------------------------------------------------------------- state
+(def (with-state name v thunk)     ; thunk(), with the interpreter's name set to v
+  (let saved (%state name)
+    (do (%state-set! name v)
+        (%protect thunk (fn () (%state-set! name saved))))))
+
+(def (in-module ctx stage thunk)   ; thunk(), with ctx's names and splices in scope at stage
+  (let* ((mb (%state 'module_build)) (c (%state 'ctx)) (st (%state 'stage)) (sp (%state 'splices)))
+    (do (%state-set! 'module_build #t)
+        (%state-set! 'ctx ctx)
+        (%state-set! 'stage stage)
+        (if (null? ctx) nil (%state-set! 'splices (%ctx-splices ctx)))
+        (%protect thunk (fn () (do (%state-set! 'module_build mb) (%state-set! 'ctx c)
+                                   (%state-set! 'stage st) (%state-set! 'splices sp)))))))
+
+;; ---------------------------------------------------------------- names
+(def (global-name e n)             ; code for e at stage n, bound by no binder around it
+  (let ctx (%state 'ctx)
+    (if (and (%state 'module_build) (not (null? ctx)))
+        (let q (%ctx-lookup ctx (%state 'stage) e)   ; a module's own or imported name
+          (cond (q q)
+                ((%effect-name? e) (effect e (- (+ (%state 'stage) n) 1)))
+                ((and (%privileged? e) (not (%ctx-stdlib? ctx)))
+                 (%stage-error (string-append (symbol->string e)
+                                              " is privileged: only the standard library (lib/) may use it. "
+                                              "Index with at, which drops the check given an index proof")))
+                (else e)))
+        (if (and (not (%state 'module_build)) (not (%global? e)) (not (%defined? e)) (not (%keyword? e)))
+            (%unbound-in-bracket e)
+            e))))                  ; a module-level name: its binding, read when the code runs
+
+(def (effect e stage)              ; an effect named in a module's source, in code that runs at stage
+  (let ctx (%state 'ctx)
+    (cond ((and (%ctx-program? ctx) (>= stage 0)) e)   ; main's own code, or code it generates
+          ((and (< stage 0) (eq? e 'read-file)) (%lift (%package-reader ctx)))   ; a build reads its package
+          ((and (< stage 0) (%state 'splice_body))
+           ;; a surface splice's body runs while generating, where an effect is
+           ;; generated (R6): the module needs the authority to name it
+           (%lift (%generated-effect e (effect e 0))))
+          ((< stage 0)
+           (%stage-error (string-append (symbol->string e) " is an effect, and stage -1 code has none: "
+                                        "a build must be deterministic (read-file reads only the package)")))
+          (else
+           (%stage-error (string-append (symbol->string e) " is an effect, and only the program has it: "
+                                        (%basename (%ctx-path ctx)) " must take it as an argument"))))))
+
+(def (check-statement e h)         ; a statement (44) must start with a splice or a Core form
+  (if (and (%statement? e) (not (%keyword? h)))
+      (let name (if (sym? h) (symbol->string h) (%clip-flat h 1000000))
+        (%stage-error (string-append name " isn't a splice, so `" (%clip-flat e 40)
+                                     "` isn't a statement: a call is written " name "(...)")))
+      nil))
+
+;; ---------------------------------------------------------------- splices
+;; (name arg ...), name a splice: call it on syntax closures of the arguments,
+;; at stage n-1, and put the code it returns in place.
+(def (splice-call e env n acc)
+  (let* ((f (%items e)) (sp (%splice-of (vector-ref f 0))) (fixed (%splice-fixed sp))
+         (here (if (%state 'module_build) (%here) nil))
+         (args (syntax-args f 1 env n here (%frame))))
+    (let c (%splice-located e (fn ()
+              (with-state 'module_build #f
+                (fn () (%call (%splice-fn sp) (if (null? fixed) args (rest-args args fixed e)))))))
+      (do (if (code? c) nil
+              (%lang-error (string-append "splice " (symbol->string (vector-ref f 0))
+                                          " must return code, got " (show c))))
+          (%check-splice-scope c e)
+          (%acc-add-code! acc c)
+          (%code-ast c)))))
+(def (syntax-args f i env n here fr)
+  (if (= i (vector-length f)) fr
+      (syntax-args f (+ i 1) env n here (push! fr (%syntax (vector-ref f i) env n here)))))
+(def (rest-args args fixed e)      ; (def~ (name a ... . rest) ...): the first fixed, then a list of the rest
+  (if (< (vector-length args) fixed)
+      (%lang-error (string-append "splice " (symbol->string (vector-ref (%items e) 0))
+                                  " needs at least " (show fixed) " arguments"))
+      (push! (copy-to args 0 fixed (%frame)) (list-from args fixed))))
+(def (copy-to v i j fr) (if (= i j) fr (copy-to v (+ i 1) j (push! fr (vector-ref v i)))))
+(def (list-from v i) (if (= i (vector-length v)) nil (cons (vector-ref v i) (list-from v (+ i 1)))))
+
+;; code-of: build syntax closure s in its own scope, plus binds, a sequence of
+;; (name . code of a variable or a constant) the expansion supplies; the
+;; first binding of a name wins.
+(def (code-of s binds)
+  (let* ((env (%env-copy (%syntax-env s))) (bs (%seq binds)))
+    (do (letrec go (fn (i)
+                     (if (< i 0) nil
+                         (let b (vector-ref bs i)
+                           (do (if (%var-binding? b) nil
+                                   (%lang-error (string-append "code-of: binds must be (name . code of a variable or a constant) pairs, got "
+                                                               (show b))))
+                               (%env-set! env (car b) (%gen (%code-ast (cdr b))))
+                               (go (- i 1))))))
+          (go (- (vector-length bs) 1)))
+        (let acc (%acc-new)
+          ;; building is never generating (43): a splice the syntax calls, or a
+          ;; ~ in it, runs as it does anywhere else
+          (%acc-code acc
+                     (with-state 'generating 0
+                       (fn () (let m (%syntax-module s)
+                                (if (null? m)
+                                    (with-state 'module_build #f (fn () (%build (%syntax-datum s) env (%syntax-n s) acc)))
+                                    (in-module (%nth m 0) (%nth m 1)
+                                               (fn () (%build (%syntax-datum s) env (%syntax-n s) acc))))))))))))

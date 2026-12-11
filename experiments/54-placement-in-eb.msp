@@ -1,0 +1,60 @@
+; 54 — where bindings land, in eb (roadmap Plan 5, S2: its third piece).
+;
+; 53 built brackets in eb but asked the prototype where a genlet lands.
+; Now lib/place.eb does it: the accumulator a bracket builds into (its free
+; variables, its virtual bindings, the candidates for slots), place, which
+; turns the bindings that must land somewhere into lets there, a slot's lets
+; for a binding only one conditional part uses, strip_slots, and the guarding
+; of if, cond, and and or. With --eval=eb every Acc, place and strip_slots
+; in the prototype, whoever calls them, run there (placement.EB): so does
+; closed_ast, what is printed and run.
+;
+; The acceptance test is tests/evaleb.py. This file exercises the corners
+; 13 and 53 don't; its golden is the prototype's.
+
+(def (expensive n) (* n n))
+(def (square c) (let t (genlet c) `(* ~t ~t)))
+
+;; ---------------------------------------- chains: the rest of a cond, and, or
+(print "=== chains")
+(print "cond, rest guarded:" `(fn (xs) (cond ((null? xs) 0)
+                                             ((pair? (car xs)) 1)
+                                             ((null? (cdr xs)) ~(square `(car xs)))
+                                             (else 2))))
+(print "cond, nothing local:" `(fn (xs) (cond ((null? xs) 0) ((pair? xs) 1) (else 2))))
+(print "and, 4 long:       " `(fn (xs) (and (pair? xs) (pair? (cdr xs)) (> ~(square `(cadr xs)) 3) 'yes)))
+(print "or, 3 long:        " `(fn (xs) (or (null? xs) (null? (cdr xs)) ~(square `(cadr xs)))))
+
+;; ---------------------------------------- one binding, many slots
+(print "")
+(print "=== one binding in several slots")
+(def (both c) (let t (genlet c)
+                `(fn (k) (cond ((= k 0) 0) ((= k 1) ~t) (else (+ ~t 1))))))
+(print "two branches:  " (both `(expensive 7)))
+(def nested `(fn (a b) ~(let t (genlet `(expensive a))
+                          `(if (> a 0) (if (> b 0) ~t 0) ~t))))
+(print "inner and outer:" nested)
+(print "  run:" (map (fn (p) ((run nested) (car p) (cdr p))) '((1 . 1) (1 . -1) (-1 . 1))))
+(def chain `(fn (x) ~(let* ((t (genlet `(expensive x))) (u (genlet `(+ ~t 1))))
+                       `(if (> x 0) ~u 0))))
+(print "a dependent:   " chain)
+(print "a branch and after:"
+  `(fn (x) ~(let t (genlet `(expensive x)) (let c `(if (< x 0) 0 ~t) `(+ ~c ~t)))))
+
+;; ---------------------------------------- loci
+(print "")
+(print "=== loci")
+(print "explicit:      " (with-locus (fn (l) `(fn (xs) (if (null? xs) 0 ~(genlet `(expensive 10) l))))))
+(print "inside a fn:   " `(fn (y) ~(with-locus (fn (l) `(+ y ~(genlet `(* y y) l))))))
+(def (sfib n a b) (if (= n 0) a (sfib (- n 1) b (genlet `(+ ~a ~b)))))
+(print "a chain of lets:" `(fn (a b) ~(sfib 5 `a `b)))
+
+(def (spow-gen m)                  ; genletrec: a function per exponent
+  (with-locus-rec (fn (l)
+    (let g (mkgenlet l)
+      (letrec gen (fn (n)
+                    (if (= n 0) `(fn (x) 1)
+                        `(fn (x) (* x (~(g gen (- n 1)) x)))))
+        `(fn (x) (~(g gen m) x)))))))
+(print "genletrec:     " (spow-gen 3))
+(print "  run:" ((run (spow-gen 3)) 2))

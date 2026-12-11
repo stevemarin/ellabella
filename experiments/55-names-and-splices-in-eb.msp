@@ -1,0 +1,46 @@
+; 55 — names and splice calls, in eb (roadmap Plan 5, S2: its fourth piece).
+;
+; 53 built brackets in eb, 54 placed their genlets; both still asked the
+; prototype what a name bound by no binder around it means, and how to call
+; a splice. Now lib/names.eb does: a module's own or imported name, an
+; effect (only the program has them, 26; a build has none but read-file of
+; its own package), a privileged name (28), a module-level name read when
+; the code runs, or an unbound one; a splice call (23), on syntax closures
+; of its arguments, with a rest list for (def~ (name a . rest) ...);
+; code-of (24), which builds a syntax closure in its own scope plus the
+; bindings a splice supplies; and the module scope forms are built in (25).
+; With --eval=eb they are Interp.global_name, effect, check_statement,
+; splice_call, code_of and in_module, for every caller.
+;
+; The acceptance test is tests/evaleb.py. This file exercises the corners
+; the others may not reach; its golden is the prototype's.
+
+(def (report label thunk)          ; a value, or an error's message
+  (let r (try thunk)
+    (print label (cdr r))))
+
+;; ---------------------------------------- splices: fixed arguments, then a rest list
+(print "=== splice calls")
+(def~ (swap-args f a b) `(~(code-of f) ~(code-of b) ~(code-of a)))
+(print (swap-args - 1 10))
+(def~ (sum-all . xs)               ; every argument, as a list of syntax
+  (letrec go (fn (xs) (if (null? xs) `0 `(+ ~(code-of (car xs)) ~(go (cdr xs)))))
+    (go xs)))
+(print (sum-all) (sum-all 1) (sum-all 1 2 3))
+(def~ (with-it v . body)           ; it = v, in the caller's body: a binding the splice supplies
+  `(let it ~(code-of v)
+     ~(code-of-body body (list (cons 'it `it)))))
+(print (with-it (* 6 7) (+ it 1)))
+(print `(fn (x) (with-it (* x x) (+ it x))))
+(def~ (twice-it e) `(+ ~(code-of e) ~(code-of e)))
+(print `(fn (y) (twice-it (swap-args - y 1))))   ; a splice inside a splice, in a bracket
+
+;; ---------------------------------------- what a name means
+(print "")
+(print "=== names")
+(def offset 100)
+(print `(+ offset 1))              ; a module-level name: read when the code runs
+(print ((run `(fn (x) (+ x offset))) 1))
+(report "unbound in a bracket:" (fn () `(+ 1 (unchecked nowhere))))
+(def (shout x) (print "shout:" x))  ; print is an effect: the program has it
+(shout 'hi)

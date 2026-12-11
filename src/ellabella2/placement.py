@@ -27,6 +27,10 @@ from .values import (
 lazy from .reader import at
 lazy from .syntax import hidden
 
+# Placement in eb (54, lib/place.eb): ellabella2 --eval=eb puts its
+# functions here, and Acc, place and strip_slots call them instead.
+EB: dict[str, Any] = {}
+
 
 class VB:
     """A virtual binding. kind "let" (genlet): var = ast, waiting to be placed.
@@ -93,6 +97,9 @@ class Acc:
         # A binding seen again collects the slots of both uses; one use
         # outside any slot means it runs whenever this code does, so it is
         # no longer a candidate.
+        if EB:
+            EB["add-vb!"](self, vbs, cand)
+            return
         for r in vbs:
             k = cand.get(r.var) if cand else None
             if r.var not in self.seen:
@@ -112,6 +119,8 @@ class Acc:
     def settle(self, ast: Ast, must: Must) -> Ast:
         """Place the bindings that must land here around ast (see place),
         keep the rest, and update the free variables to match."""
+        if EB:
+            return EB["settle!"](self, ast, must)
         ast, here, self.vb = place(self.vb, ast, must, self.cand)
         for b in here:
             self.fv |= b.fv
@@ -120,6 +129,9 @@ class Acc:
         return ast
 
     def code(self, ast: Ast) -> Code:
+        if EB:
+            c: Code = EB["acc-code"](self, ast)
+            return c
         fv = set(self.fv)
         for r in self.vb:
             fv |= r.fv
@@ -213,6 +225,9 @@ def place(
     slots (cand) goes into each of those slots instead, unless something
     landing outside them depends on it. Returns (new ast, placed bindings,
     the rest)."""
+    if EB:
+        r = EB["place"](vbs, ast, must, cand).data
+        return r[0], list(r[1].data), list(r[2].data)
     placed_vars: set[GSym] = set()
     here: list[VB] = []
     rest: list[VB] = []
@@ -282,6 +297,8 @@ def drop_rebinds(ast: Ast, vs: set[GSym], bound: frozenset[GSym]) -> Ast:
 def strip_slots(a: Ast) -> Ast:
     """Remove the Slot nodes. A branch that got no bindings and holds the rest
     of a cond, and or or (see build_cond) is merged back into its parent."""
+    if EB:
+        return EB["strip-slots"](a)
     if isinstance(a, Slot):
         return strip_slots(a.ast)
     if not isinstance(a, list):

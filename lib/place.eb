@@ -1,0 +1,272 @@
+;; place.eb — where generated bindings land, in eb (roadmap Plan 5, S2;
+;; experiment 54).
+;;
+;; The placement half of placement.py and Interp.guarded: a genlet makes a
+;; virtual binding (a VB: var = ast, waiting), carried by the code that
+;; uses it; it becomes a real let when it reaches a place it must land (the
+;; binder its right side mentions, its locus, or the top, closed_ast). A
+;; binding only a conditional part uses (a branch of an if, the rest of a
+;; cond, and or or) waits as a candidate for that part's slot, so it is never
+;; computed before the test that guards it, and a slot that lands it gets a
+;; let of its own.
+;;
+;; ebeval.py installs these in the prototype's place (placement.EB), so
+;; every Acc, place and strip_slots, whoever calls them, run here. As
+;; eval.eb and bracket.eb do, they read the prototype's data through
+;; primitives: a VB's fields (%vb-*), an Acc's (%acc-*), Python sets and
+;; dicts (%set-*, %dict-*: a set of variables, a slot's keys), a Slot
+;; (%slot-*); a sequence is read as a vector (%seq) and built as a frame.
+;;
+;; Like eval.eb it runs compiled, so it calls no prelude function and no case.
+
+(export add-vb! settle! acc-code place strip-slots guarded)
+
+;; ---------------------------------------------------------------- an Acc
+;; Acc.add_vb: an ordered union. Each sequence is in dependency order, and a
+;; binding new here comes after the ones it depends on. A binding seen again
+;; collects the slots of both uses; a use outside every slot means it runs
+;; whenever this code does, so it is no longer a candidate.
+(def (add-vb! acc vbs cand)
+  (let* ((rs (%seq vbs)) (seen (%acc-seen acc)) (mine (%acc-cand acc)))
+    (letrec go (fn (i)
+                 (if (= i (vector-length rs)) nil
+                     (let* ((r (vector-ref rs i)) (v (%vb-var r))
+                            (k (if cand (%dict-get cand v) nil)))
+                       (do (cond ((not (%set-has? seen v))
+                                  (do (%set-add! seen v)
+                                      (%list-push! (%acc-vb acc) r)
+                                      (if k (%dict-set! mine v k) nil)))
+                                 ((not k) (%dict-pop! mine v))
+                                 ((%dict-has? mine v) (%dict-set! mine v (%union (%dict-get mine v) k)))
+                                 (else nil))
+                           (go (+ i 1))))))
+      (go 0))))
+
+;; Acc.settle: the bindings that must land here go around ast; the rest wait.
+(def (settle! acc ast must)
+  (let* ((res (place (%acc-vb acc) ast must (%acc-cand acc))) (here (vector-ref res 1)))
+    (do (%acc-set-vb! acc (vector-ref res 2))
+        (letrec go (fn (i)
+                     (if (= i (vector-length here)) nil
+                         (let b (vector-ref here i)
+                           (do (%set-union! (%acc-fv acc) (%vb-fv b))
+                               (%dict-pop! (%acc-cand acc) (%vb-var b))
+                               (go (+ i 1))))))
+          (go 0))
+        (%set-minus! (%acc-fv acc) (vars-of here 0 (%set-new)))
+        (vector-ref res 0))))
+
+;; Acc.code: the code value; its free variables include its bindings', less
+;; the variables they bind.
+(def (acc-code acc ast)
+  (let* ((rs (%seq (%acc-vb acc))) (fv (%set-copy (%acc-fv acc))) (mine (vars-of rs 0 (%set-new))))
+    (do (letrec go (fn (i)
+                     (if (= i (vector-length rs)) nil
+                         (do (%set-union! fv (%vb-fv (vector-ref rs i))) (go (+ i 1)))))
+          (go 0))
+        (%set-minus! fv mine)
+        (%make-code ast fv (%acc-vb acc) (%dict-only (%acc-cand acc) mine)))))
+
+(def (vars-of rs i s)              ; the variables the bindings rs bind, into the set s
+  (if (= i (vector-length rs)) s (vars-of rs (+ i 1) (%set-add! s (%vb-var (vector-ref rs i))))))
+
+;; ---------------------------------------------------------------- place
+;; Turn the virtual bindings that must land here into lets around ast.
+;; (must r placed) says whether r has to, given the variables bound here so
+;; far. A candidate for slots goes into each of its slots instead, unless
+;; something landing outside them depends on it.
+;; -> a frame: the new ast, the bindings placed, the rest (frames).
+(def (place vbs ast must cand)
+  (let* ((rs (%seq vbs)) (placed (%set-new)) (here (%frame)) (rest (%frame)))
+    (do (letrec split (fn (i)
+                        (if (= i (vector-length rs)) nil
+                            (let r (vector-ref rs i)
+                              (do (if (and (eq? (%vb-kind r) 'let) (must r placed))
+                                      (do (push! here r) (%set-add! placed (%vb-var r)))
+                                      (push! rest r))
+                                  (split (+ i 1))))))
+          (split 0))
+        (let* ((dest (destinations here rest cand))
+               (top (%frame)) (keys (%frame)) (slots (%dict-new)))
+          (do (letrec go (fn (i)          ; each binding to the top, or to each of its slots
+                           (if (= i (vector-length here)) nil
+                               (let* ((r (vector-ref here i)) (d (%dict-get dest (%vb-var r))))
+                                 (do (if (null? d) (push! top r) (to-slots r (%seq d) 0 keys slots))
+                                     (go (+ i 1))))))
+                (go 0))
+              (let* ((ast2 (fill-slots ast keys 0 slots))
+                     (multi (multi-slot here 0 dest (%set-new)))
+                     ;; one slot may be inside another: bind once, in the outer one
+                     (ast3 (if (%set-empty? multi) ast2 (drop-rebinds ast2 multi (%set-new)))))
+                (push! (push! (push! (%frame) (wrap-lets top ast3)) here) rest)))))))
+
+;; Where each binding placed here goes: nil (here) or its slots. It goes
+;; where every binding that uses it goes, so a use outside its slots keeps
+;; it here.
+(def (destinations here rest cand)
+  (let dest (%dict-new)
+    (if (or (null? cand) (%dict-empty? cand)) dest
+        (let needs (%dict-new)                 ; var -> the destinations of its users
+          (do (letrec users (fn (i)
+                              (if (= i (vector-length rest)) nil
+                                  (do (need-all! needs (%seq (%vb-fv (vector-ref rest i))) 0 nil)
+                                      (users (+ i 1)))))
+                (users 0))
+              (letrec back (fn (i)              ; later bindings first: they use earlier ones
+                             (if (< i 0) dest
+                                 (let* ((r (vector-ref here i)) (v (%vb-var r))
+                                        (d (meet (%dict-get cand v) (%dict-get needs v))))
+                                   (do (%dict-set! dest v d)
+                                       (need-all! needs (%seq (%vb-fv r)) 0 d)
+                                       (back (- i 1))))))
+                (back (- (vector-length here) 1))))))))
+(def (need-all! needs vs i d)      ; d among the destinations of each user of vs (a frame each)
+  (if (= i (vector-length vs)) nil
+      (let v (vector-ref vs i)
+        (do (if (%dict-has? needs v) nil (%dict-set! needs v (%frame)))
+            (push! (%dict-get needs v) (if (null? d) 'here d))
+            (need-all! needs vs (+ i 1) d)))))
+(def (meet d nds)                  ; d, widened to every destination in the frame nds ('here: no slot)
+  (if (null? nds) d
+      (letrec go (fn (i d)
+                   (cond ((= i (vector-length nds)) d)
+                         ((or (null? d) (eq? (vector-ref nds i) 'here)) nil)
+                         (else (go (+ i 1) (%union d (vector-ref nds i))))))
+        (go 0 d))))
+
+(def (to-slots r ks i keys slots)  ; r into the list of each slot key in ks, in order
+  (if (= i (vector-length ks)) nil
+      (let k (vector-ref ks i)
+        (do (if (%dict-has? slots k) nil (do (push! keys k) (%dict-set! slots k (%frame))))
+            (push! (%dict-get slots k) r)
+            (to-slots r ks (+ i 1) keys slots)))))
+
+(def (fill-slots ast keys i slots)
+  (if (= i (vector-length keys)) ast
+      (let* ((k (vector-ref keys i)) (rs (%dict-get slots k)) (found (%frame))
+             (a (fill-slot ast k rs found)))
+        ;; the branch is not in this code: land here instead
+        (fill-slots (if (= (vector-length found) 0) (wrap-lets rs a) a) keys (+ i 1) slots))))
+
+(def (multi-slot here i dest s)    ; the variables bound in more than one slot
+  (if (= i (vector-length here)) s
+      (let* ((v (%vb-var (vector-ref here i))) (d (%dict-get dest v)))
+        (multi-slot here (+ i 1) dest (if (and d (> (%set-size d) 1)) (%set-add! s v) s)))))
+
+;; ---------------------------------------------------------------- ASTs
+(def (wrap-lets rs ast)            ; (let var rhs ...) for each binding, the first outermost
+  (letrec go (fn (i a)
+               (if (< i 0) a
+                   (let r (vector-ref rs i)
+                     (go (- i 1) (if (%same? a (%vb-var r)) (%vb-ast r)
+                                     (%form (push! (push! (push! (push! (%frame) 'let) (%vb-var r)) (%vb-ast r)) a)))))))
+    (go (- (vector-length rs) 1) ast)))
+
+(def (fill-slot ast key rs found)  ; ast with every slot key wrapped in rs's lets; found counts them
+  (cond ((%slot? ast)
+         (let inner (fill-slot (%slot-ast ast) key rs found)
+           (cond ((%same? (%slot-key ast) key) (do (push! found 1) (%make-slot key (wrap-lets rs inner))))
+                 ((%same? inner (%slot-ast ast)) ast)
+                 (else (%make-slot (%slot-key ast) inner)))))
+        ((eq? (%kind ast) 'form) (rebuilt ast (fn (x) (fill-slot x key rs found))))
+        (else ast)))
+
+;; ast without the lets of a variable in vs inside a let of the same
+;; variable: the same genlet request (names by content, 22a), the same value.
+(def (drop-rebinds ast vs bound)
+  (cond ((%slot? ast)
+         (let inner (drop-rebinds (%slot-ast ast) vs bound)
+           (if (%same? inner (%slot-ast ast)) ast (%make-slot (%slot-key ast) inner))))
+        ((not (eq? (%kind ast) 'form)) ast)
+        (else
+         (let f (%seq ast)
+           (cond ((= (vector-length f) 0) ast)
+                 ((and (eq? (vector-ref f 0) 'let) (%set-has? vs (vector-ref f 1)))
+                  (if (%set-has? bound (vector-ref f 1)) (drop-rebinds (vector-ref f 3) vs bound)
+                      (let* ((body (drop-rebinds (vector-ref f 3) vs (%set-add! (%set-copy bound) (vector-ref f 1))))
+                             (rhs (drop-rebinds (vector-ref f 2) vs bound)))
+                        (if (and (%same? body (vector-ref f 3)) (%same? rhs (vector-ref f 2))) ast
+                            (%at ast (push! (push! (push! (push! (%frame) 'let) (vector-ref f 1)) rhs) body))))))
+                 (else (rebuilt ast (fn (x) (drop-rebinds x vs bound)))))))))
+
+(def (rebuilt ast g)               ; ast with g applied to each item: ast itself if none changed
+  (let* ((f (%seq ast)) (new (%frame)))
+    (letrec go (fn (i same)
+                 (if (= i (vector-length f)) (if same ast (%at ast new))
+                     (let y (g (vector-ref f i))
+                       (do (push! new y) (go (+ i 1) (and same (%same? y (vector-ref f i))))))))
+      (go 0 #t))))
+
+;; Remove the slots. A branch that got no bindings and holds the rest of a
+;; cond, and or or (see bracket.eb) is merged back into its parent.
+(def (strip-slots a)
+  (cond ((%slot? a) (strip-slots (%slot-ast a)))
+        ((not (eq? (%kind a) 'form)) a)
+        (else
+         (let* ((f (%seq a)) (n (vector-length f)) (out (strip-all f 0 (%frame))))
+           (cond ((and (> n 1) (eq? (vector-ref f 0) 'cond) (rest-of-cond? (vector-ref f (- n 1))))
+                  ;; (cond ... (else <slot (cond c ...)>)) -> (cond ... c ...), as a plain list
+                  (%form (append-from (copy-to out 0 (- n 1) (%frame)) (%seq (vector-ref (%seq (vector-ref out (- n 1))) 1)) 1)))
+                 ((and (= n 3) (or (eq? (vector-ref f 0) 'and) (eq? (vector-ref f 0) 'or))
+                       (%slot? (vector-ref f 2)) (head-is? (%slot-ast (vector-ref f 2)) (vector-ref f 0)))
+                  (%form (append-from (copy-to out 0 2 (%frame)) (%seq (vector-ref out 2)) 1)))
+                 (else (%at a out)))))))
+(def (rest-of-cond? last)
+  (and (eq? (%kind last) 'form)
+       (let l (%seq last)
+         (and (= (vector-length l) 2) (eq? (vector-ref l 0) 'else)
+              (%slot? (vector-ref l 1)) (head-is? (%slot-ast (vector-ref l 1)) 'cond)))))
+(def (head-is? a h)
+  (and (eq? (%kind a) 'form) (let f (%seq a) (and (> (vector-length f) 0) (eq? (vector-ref f 0) h)))))
+(def (strip-all f i fr)
+  (if (= i (vector-length f)) fr (strip-all f (+ i 1) (push! fr (strip-slots (vector-ref f i))))))
+(def (copy-to v i j fr) (if (= i j) fr (copy-to v (+ i 1) j (push! fr (vector-ref v i)))))
+(def (append-from fr src i)
+  (if (= i (vector-length src)) fr (append-from (push! fr (vector-ref src i)) src (+ i 1))))
+
+;; ---------------------------------------------------------------- guarded
+;; Interp.guarded: build the conditional parts of a form (each a function of
+;; the Acc to build into), each into its own Acc. A genlet binding with no
+;; locus that a part uses becomes a candidate for a slot around that part,
+;; and so do bindings that depend on one. One every part uses directly runs
+;; on every path, so it isn't. -> a frame of the parts' ASTs.
+(def (guarded acc builders)
+  (let* ((bs (%seq builders)) (accs (%frame)) (asts (%frame)))
+    (do (letrec build (fn (i)
+                        (if (= i (vector-length bs)) nil
+                            (let a (%acc-new)
+                              (do (push! asts ((vector-ref bs i) a)) (push! accs a) (build (+ i 1))))))
+          (build 0))
+        (let* ((everywhere (if (> (vector-length accs) 1) (common accs 1 (direct (vector-ref accs 0))) (%set-new)))
+               (out (%frame)))
+          (letrec go (fn (i)
+                       (if (= i (vector-length accs)) out
+                           (let* ((a (vector-ref accs i)) (key (slot-for a everywhere)))
+                             (do (%set-union! (%acc-fv acc) (%acc-fv a))
+                                 (add-vb! acc (%acc-vb a) (%acc-cand a))
+                                 (push! out (if key (%make-slot key (vector-ref asts i)) (vector-ref asts i)))
+                                 (go (+ i 1))))))
+            (go 0))))))
+(def (direct a)                    ; the variables of a's bindings that aren't candidates
+  (let* ((rs (%seq (%acc-vb a))) (s (%set-new)))
+    (letrec go (fn (i)
+                 (if (= i (vector-length rs)) s
+                     (let v (%vb-var (vector-ref rs i))
+                       (do (if (%dict-has? (%acc-cand a) v) nil (%set-add! s v)) (go (+ i 1))))))
+      (go 0))))
+(def (common accs i s)
+  (if (= i (vector-length accs)) s (common accs (+ i 1) (%set-keep! s (direct (vector-ref accs i))))))
+(def (slot-for a everywhere)       ; a's slot key, if a binding only it uses wants one; marks them
+  (let* ((rs (%seq (%acc-vb a))) (mine (%set-new)))
+    (letrec go (fn (i key)
+                 (if (= i (vector-length rs)) key
+                     (let* ((r (vector-ref rs i)) (v (%vb-var r)))
+                       (if (or (not (eq? (%vb-kind r) 'let)) (%dict-has? (%acc-cand a) v) (%set-has? everywhere v))
+                           (go (+ i 1) key)
+                           (if (or (null? (%vb-locus r)) (%set-meets? (%vb-fv r) mine))
+                               (let k (if key key (%slot-key-new))
+                                 (do (%dict-set! (%acc-cand a) v (%frozen1 k))
+                                     (%set-add! mine v)
+                                     (go (+ i 1) k)))
+                               (go (+ i 1) key))))))
+      (go 0 nil))))

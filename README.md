@@ -450,8 +450,10 @@ of generation, and `ellabella2 --eval=eb` runs a program with it. Every
 experiment prints the same with it as with the prototype's evaluator, step
 counts and error positions included (`tests/evaleb.py`). Since 53
 `lib/bracket.eb` builds brackets too: binders renamed, escapes spliced,
-values persisted. It still asks the prototype where genlets land, what a
-module-level name means and how to call a splice; those are the next pieces.
+values persisted; since 54 `lib/place.eb` decides where genlets land, and
+since 55 `lib/names.eb` resolves names and calls splices. The module system
+is still the prototype's, and all of it works over the prototype's data;
+those are the next pieces.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
@@ -545,6 +547,8 @@ integer overflow (24).
 | 51  | whole programs in the hosted tier          | yes            | module-level functions and records in C: a variant evaluator agrees with `run`; self tail calls loop, collected each iteration (a million iterations peak at ~4,000 words); `hosted-exe` builds a standalone program |
 | 52  | the evaluator in eb (Plan 5, S2)           | yes            | `lib/eval.eb` evaluates Core, R2/R3/R6 included; with `--eval=eb` all 57 experiments print what the prototype prints; 5–8× slower; brackets and placement still the prototype's |
 | 53  | building code in eb (Plan 5, S2)           | yes            | `lib/bracket.eb` builds brackets and the file as a bracket under `--eval=eb`; every experiment prints what the prototype prints; placement, module names and splice calls still the prototype's |
+| 54  | placement in eb (Plan 5, S2)              | yes            | `lib/place.eb`: accumulators, `place`, slots and guarding for every caller under `--eval=eb`; every experiment prints what the prototype prints |
+| 55  | names and splice calls in eb (Plan 5, S2)  | yes            | `lib/names.eb`: module-scope names, effects, privileges, splice calls and code-of under `--eval=eb`; every experiment prints what the prototype prints |
 
 ### What plain MSP can do
 
@@ -926,8 +930,8 @@ that with the same machinery, by treating the file itself as a bracket.
   `x - x = 0`, at the cost of exposing sharing.
 - Self-hosting (roadmap Plan 5). S1, the hosted C tier with a heap and the
   arena runtime, is done (50, 51). S2 has begun: the evaluator (52) and
-  the bracket builder (53) are in eb. Placement is next, then expansion and
-  the forms as eb data.
+  the bracket builder (53), placement (54) and names and splices (55) are
+  in eb. The module system is next, then the forms as eb data.
 - Compile generators too, so the cost of generation can be measured on the same
   footing. That comes with self-hosting, since the Python back end is frozen.
   In 19, generating is still 5 ms for 16 functions, against 1 ms for Python to

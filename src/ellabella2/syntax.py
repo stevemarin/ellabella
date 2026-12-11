@@ -63,6 +63,21 @@ EVAL_PRIMS = (
     "%check-splice-scope", "%code-ast", "%acc-new", "%acc-fv!", "%acc-add-code!",
     "%acc-join!", "%settle", "%in-scope", "%guarded", "%slot?", "%build-located",
     "%positioned",
+    # placement (54, lib/place.eb)
+    "%seq", "%vb-kind", "%vb-var", "%vb-ast", "%vb-fv", "%vb-locus", "%acc-vb",
+    "%acc-fv", "%acc-seen", "%acc-cand", "%acc-set-vb!", "%list-push!", "%set-new",
+    "%set-copy", "%set-has?", "%set-empty?", "%set-size", "%set-meets?", "%union",
+    "%frozen1", "%set-add!", "%set-union!", "%set-minus!", "%set-keep!", "%dict-new",
+    "%dict-get", "%dict-has?", "%dict-empty?", "%dict-pop!", "%dict-only", "%dict-set!",
+    "%slot-key", "%slot-ast", "%make-slot", "%slot-key-new", "%at", "%make-code", "%same?",
+    # names and splices (55, lib/names.eb)
+    "%state", "%state-set!", "%protect", "%ctx-splices", "%ctx-lookup", "%ctx-stdlib?",
+    "%ctx-program?", "%ctx-path", "%effect-name?", "%privileged?", "%global?",
+    "%defined?", "%keyword?", "%unbound-in-bracket", "%stage-error", "%lang-error",
+    "%package-reader", "%generated-effect", "%basename", "%statement?", "%clip-flat",
+    "%splice-of", "%splice-fn", "%splice-fixed", "%here", "%splice-located", "%syntax",
+    "%syntax-env", "%syntax-datum", "%syntax-n", "%syntax-module", "%nth",
+    "%var-binding?", "%acc-code", "%build",
 )  # fmt: skip
 PRIVILEGED = frozenset(
     S(x) for x in ("unchecked-ref", "unchecked-set!", "index-proof", "unchecked-add")
