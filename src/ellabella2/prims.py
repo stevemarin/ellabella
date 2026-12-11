@@ -41,6 +41,7 @@ from .syntax import (
     CORE_KEYWORDS,
     DEF_SPLICE,
     EFFECTS,
+    STDLIB,
     WRITES_STATE,
     GlobalRef,
     Proof,
@@ -2571,6 +2572,176 @@ def install_prims(I: Interp) -> None:
         out = I.call_stdlib("surface-print.eb", "show-code", [ast_datum(ast), gens])
         assert isinstance(out, str)
         return out
+
+    # ---- the hosted tier (50): Core with a heap, as C over runtime/eb.c
+    def hosted_source(c: Value, who: str) -> str:
+        if not isinstance(c, Code):
+            raise LangError(f"{who} expects code, got {show(c)}")
+        I.check_scope(c, who)
+        if c.fv:
+            raise LangError(f"{who} needs closed code; free: " + ", ".join(v.name for v in c.fv))
+        ast, names = canonical(closed_ast(c))
+        gens = from_list([Pair(h, S(gsym.base)) for gsym, h in names.items()])
+        out = I.call_stdlib("hosted.eb", "hosted-unit", [ast_datum(ast), gens])
+        assert isinstance(out, str)
+        return out
+
+    @p("hosted-c")
+    def _hosted_c(c: Value) -> str:
+        """(hosted-c code) -> the C of code as a hosted unit (50): every
+        function lifted to a C function, values on runtime/eb.c's heap."""
+        return hosted_source(c, "hosted-c")
+
+    @p("hosted-load")
+    def _hosted_load(c: Value) -> Value:
+        """(hosted-load code) -> what code evaluates to, computed by its
+        hosted C (50). A function in it comes back as a stage-0 function
+        that calls the C; data comes back as data."""
+        unit = hosted_source(c, "hosted-load")
+        with open(os.path.join(STDLIB, "runtime", "eb.c")) as f:
+            runtime = f.read()
+        path = c_build(runtime + "\n" + unit, True, "#define _DEFAULT_SOURCE 1\n")
+        h = Hosted(path)
+        out = h.V()
+        what = h.lib.eb_host_run(ctypes.byref(out))
+        if what is not None:
+            raise LangError(f"hosted: {what.decode()}")
+        return h.from_host(out.value)
+
+    class Hosted:
+        """A loaded unit: its library, with a heap of its own, and the
+        conversions between its values and stage 0's."""
+
+        V = ctypes.c_uint64
+
+        def __init__(self, path: str) -> None:
+            if path not in I.c_libs:
+                I.c_libs[path] = ctypes.CDLL(path)
+            lib = self.lib = I.c_libs[path]
+            V = self.V
+            for name, args, res in [
+                ("eb_host_run", [ctypes.POINTER(V)], ctypes.c_char_p),
+                ("eb_host_call", [V, ctypes.c_long, ctypes.POINTER(V), ctypes.POINTER(V)], ctypes.c_char_p),
+                ("eb_tag", [V], ctypes.c_long),
+                ("eb_host_int", [V], ctypes.c_long),
+                ("eb_host_mkint", [ctypes.c_long], V),
+                ("eb_host_cons", [V, V], V),
+                ("eb_host_car", [V], V),
+                ("eb_host_cdr", [V], V),
+                ("eb_host_intern", [ctypes.c_char_p], V),
+                ("eb_host_sym_name", [V], ctypes.c_char_p),
+                ("eb_host_string", [ctypes.c_char_p, ctypes.c_long], V),
+                ("eb_host_str_len", [V], ctypes.c_long),
+                ("eb_host_str_bytes", [V], ctypes.c_void_p),
+                ("eb_host_vector", [ctypes.c_long, ctypes.POINTER(V)], V),
+                ("eb_host_vec_len", [V], ctypes.c_long),
+                ("eb_host_vec_ref", [V, ctypes.c_long], V),
+                ("eb_host_top", [], ctypes.c_void_p),
+                ("eb_host_reset", [ctypes.c_void_p], None),
+                ("eb_host_stats", [ctypes.POINTER(ctypes.c_long)], None),
+            ]:
+                f = getattr(lib, name)
+                f.argtypes, f.restype = args, res
+
+        def to_host(self, x: Value) -> int:
+            lib = self.lib
+            if x is None:
+                return 0x02
+            if x is True or x is False:
+                return 0x12 if x else 0x0A
+            if type(x) is int:
+                return int(lib.eb_host_mkint(x))
+            if isinstance(x, Sym) and not isinstance(x, GSym):
+                return int(lib.eb_host_intern(x.name.encode()))
+            if isinstance(x, str):
+                b = x.encode()
+                return int(lib.eb_host_string(b, len(b)))
+            if isinstance(x, Pair):
+                items, tail = [], x
+                while isinstance(tail, Pair):
+                    items.append(self.to_host(tail.car))
+                    tail = tail.cdr
+                r = self.to_host(tail)
+                for v in reversed(items):
+                    r = int(lib.eb_host_cons(v, r))
+                return r
+            if isinstance(x, Vector):
+                vs = (self.V * len(x.items))(*[self.to_host(y) for y in x.items])
+                return int(lib.eb_host_vector(len(x.items), vs))
+            if isinstance(x, HostedFn) and x.unit is self:
+                return x.v
+            raise LangError(f"hosted: can't pass {show(x)} to hosted code")
+
+        def from_host(self, v: int, made: list[bool] | None = None) -> Value:
+            lib = self.lib
+            tag = lib.eb_tag(v)
+            if tag == 0:
+                return None
+            if tag == 1:
+                return v == 0x12
+            if tag == 2:
+                return int(lib.eb_host_int(v))
+            if tag == 3:
+                return S(lib.eb_host_sym_name(v).decode())
+            if tag == 4:
+                items = []
+                while lib.eb_tag(v) == 4:
+                    items.append(self.from_host(lib.eb_host_car(v), made))
+                    v = lib.eb_host_cdr(v)
+                r = self.from_host(v, made)
+                for y in reversed(items):
+                    r = Pair(y, r)
+                return r
+            if tag == 6:
+                n = lib.eb_host_str_len(v)
+                return ctypes.string_at(lib.eb_host_str_bytes(v), n).decode()
+            if tag == 7:
+                if made is not None:
+                    made.append(True)
+                return HostedFn(self, v)
+            if tag == 8:
+                return Vector(
+                    self.from_host(lib.eb_host_vec_ref(v, i), made)
+                    for i in range(lib.eb_host_vec_len(v))
+                )
+            raise LangError(f"hosted: a value of unknown kind {tag}")
+
+    class HostedFn:
+        """A hosted closure, called from stage 0: the arguments are made
+        on its unit's heap, and what one call made is dropped once its
+        result is read back, unless the result holds a hosted function."""
+
+        msp_name = "hosted"
+
+        def __init__(self, unit: Hosted, v: int) -> None:
+            self.unit, self.v = unit, v
+
+        def __call__(self, *xs: Value) -> Value:
+            u, lib = self.unit, self.unit.lib
+            mark = lib.eb_host_top()
+            args = (u.V * max(1, len(xs)))(*[u.to_host(x) for x in xs])
+            out = u.V()
+            I.out.flush()
+            what = lib.eb_host_call(self.v, len(xs), args, ctypes.byref(out))
+            if what is not None:
+                lib.eb_host_reset(mark)
+                raise LangError(f"hosted: {what.decode()}")
+            made: list[bool] = []
+            r = u.from_host(out.value, made)
+            if not made:
+                lib.eb_host_reset(mark)
+            return r
+
+    @p("hosted-heap")
+    def _hosted_heap(f: Value) -> Value:
+        """(hosted-heap f) -> what f's unit's heap did since the last ask:
+        ((allocated . words) (collections . n) (copied . words) (peak . words))"""
+        if not isinstance(f, HostedFn):
+            raise LangError(f"hosted-heap expects a hosted function, got {show(f)}")
+        out = (ctypes.c_long * 4)()
+        f.unit.lib.eb_host_stats(out)
+        names = ("allocated", "collections", "copied", "peak")
+        return from_list([Pair(S(n), int(x)) for n, x in zip(names, out)])
 
     @p("source-code")
     def _source_code(src: Value, file: Value = "source.ella") -> Code:

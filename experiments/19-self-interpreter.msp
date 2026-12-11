@@ -15,63 +15,7 @@
 
 (print "mode:" (if (compiling?) "compiled (--compile)" "interpreted"))
 
-;; ---------- the object program, as data
-(def prog '(
-  (def (map f xs) (if (null? xs) '() (cons (f (car xs)) (map f (cdr xs)))))
-  (def (filter p xs)
-    (if (null? xs) '()
-        (if (p (car xs)) (cons (car xs) (filter p (cdr xs))) (filter p (cdr xs)))))
-  (def (append xs ys) (if (null? xs) ys (cons (car xs) (append (cdr xs) ys))))
-  (def (length xs) (if (null? xs) 0 (+ 1 (length (cdr xs)))))
-  (def (abs x) (if (< x 0) (- 0 x) x))
-
-  (def (fib n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2)))))
-
-  (def (qsort xs)
-    (if (null? xs) '()
-        (let p (car xs)
-          (append (qsort (filter (fn (x) (< x p)) (cdr xs)))
-                  (cons p (qsort (filter (fn (x) (not (< x p))) (cdr xs))))))))
-  (def (pseudo n seed)               ; n pseudo-random numbers below 1000
-    (if (= n 0) '() (cons (mod seed 1000) (pseudo (- n 1) (mod (+ (* seed 75) 74) 65537)))))
-  (def (sort-test n) (let xs (pseudo n 1) (length (qsort xs))))
-
-  (def (safe? q d qs)
-    (if (null? qs) #t
-        (and (not (= q (car qs))) (and (not (= (abs (- q (car qs))) d)) (safe? q (+ d 1) (cdr qs))))))
-  (def (queens k n qs)               ; how many ways to finish the board
-    (if (= k 0) 1 (try-col n k n qs)))
-  (def (try-col c k n qs)
-    (if (= c 0) 0
-        (+ (if (safe? c 1 qs) (queens (- k 1) n (cons c qs)) 0) (try-col (- c 1) k n qs))))
-  (def (queens-test n) (queens n n '()))
-
-  ;; an interpreter inside the interpreted language: a tower of two
-  (def (assq k al) (if (eq? k (car (car al))) (cdr (car al)) (assq k (cdr al))))
-  (def (calc e env)
-    (if (num? e) e
-        (if (sym? e) (assq e env)
-            (let op (car e)
-              (let a (calc (car (cdr e)) env)
-                (let b (calc (car (cdr (cdr e))) env)
-                  (if (eq? op '+) (+ a b) (if (eq? op '-) (- a b) (* a b)))))))))
-  (def (calc-test n)
-    (length (map (fn (x) (calc '(+ (* x x) (- (* 3 x) (+ y 1))) (list (cons 'x x) (cons 'y 7))))
-                 (pseudo n 3))))
-))
-
-;; ---------- primitives: name, host function, code for it, foldable?
-(def prims
-  (list (list '+ + `+ #t) (list '- - `- #t) (list '* * `* #t) (list 'mod mod `mod #t)
-        (list '< < `< #t) (list '= = `= #t) (list 'not not `not #t)
-        (list 'eq? eq? `eq? #t) (list 'num? num? `num? #t) (list 'sym? sym? `sym? #t)
-        (list 'null? null? `null? #t) (list 'pair? pair? `pair? #t)
-        (list 'car car `car #f) (list 'cdr cdr `cdr #f) (list 'cons cons `cons #f)
-        (list 'list list `list #f)))
-(def (prim? f env) (and (sym? f) (assoc f prims) (not (assoc f env))))
-(def (defs-of prog) (map (fn (d) (let* (((_ (name . params) body) d)) (list name params body))) prog))
-(def (bind ps vs env) (if (null? ps) env (cons (cons (car ps) (car vs)) (bind (cdr ps) (cdr vs) env))))
-(def (self-evaluating? e) (or (num? e) (or (str? e) (or (eq? e #t) (eq? e #f)))))
+(load "19/selfcomp.msp")              ; the object program and the compiler (cv, comp-prog)
 
 ;; ---------- the interpreter. Object functions are host functions of one
 ;; argument, the list of actual arguments. fenv maps a top-level name to one.
@@ -98,49 +42,6 @@
         (let* (((params body) (lookup name defs)))
           (fn (args) (ev body (bind params args nil) fenv))))
       fenv)))
-
-;; ---------- the same interpreter, staged. env maps names to CODE; fns gives
-;; code for a top-level function (genletrec, 13). Compared with ev: brackets
-;; around what happens at run time, gen-fn/gen-app for n-ary functions (14),
-;; gen-let so a let keeps its source name, and two optimisations that ask
-;; whether code is a constant (14): primitives on constants are folded, and
-;; an if on a constant test keeps one branch.
-(def (cv e env fns)
-  (cond
-    ((self-evaluating? e) (lift e))
-    ((sym? e) (let* ((p (assoc e env))) (if p (cdr p) (fns e))))
-    (else
-     (case (car e)
-       ((quote) (lift (cadr e)))
-       ((if) (let* (((_ c a b) e)) (s-if (cv c env fns) (fn () (cv a env fns)) (fn () (cv b env fns)))))
-       ((and) (let* (((_ a b) e)) (s-if (cv a env fns) (fn () (cv b env fns)) (fn () `#f))))
-       ((let) (let* (((_ x rhs body) e) (r (cv rhs env fns)))
-                (if (code-const? r)
-                    (cv body (cons (cons x r) env) fns)
-                    (gen-let x r (fn (v) (cv body (cons (cons x v) env) fns))))))
-       ((fn) (let* (((_ ps body) e)) (gen-fn ps (fn (xs) (cv body (bind ps xs env) fns)))))
-       (else
-        (let* (((f . args) e) (cs (map (fn (a) (cv a env fns)) args)))
-          (if (prim? f env)
-              (let* (((_ host code foldable) (assoc f prims)))
-                (if (and foldable (all-const? cs))
-                    (lift (apply host (map code-value cs)))
-                    (gen-app code cs)))
-              (gen-app (cv f env fns) cs))))))))
-(def (s-if c then else)
-  (if (code-const? c) (if (code-value c) (then) (else)) `(if ~c ~(then) ~(else))))
-(def (all-const? cs) (or (null? cs) (and (code-const? (car cs)) (all-const? (cdr cs)))))
-
-(def (comp-prog prog entries)        ; code for a list of the entry functions
-  (let* ((defs (defs-of prog)))
-    (with-locus-rec (fn (l)
-      (let* ((g (mkgenlet l)))
-        (letrec fns (fn (name)
-            (g (fn (name)
-                 (let* (((params body) (lookup name defs)))
-                   (gen-fn params (fn (xs) (cv body (bind params xs nil) fns)))))
-               name))
-          (gen-app `list (map fns entries))))))))
 
 ;; ---------- the same program, written by hand ("native")
 (def (n-filter p xs)

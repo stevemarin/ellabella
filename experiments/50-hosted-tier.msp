@@ -1,0 +1,117 @@
+; 50 — the hosted tier: generated code with a heap, as native C (Plan 5, S1).
+;
+; Kernels (27–48) are C without a heap: integers, slices, structs. Self-
+; hosting needs the other tier: any program stage 0 runs (lists, closures,
+; symbols, quoted data) compiled to C that allocates. This is its first
+; step:
+;
+;   runtime/eb.c      the runtime, in C: tagged values (63-bit fixnums, an
+;                     i64 box past that), pairs, closures, symbols, strings,
+;                     vectors, the primitives, printing, traps; and the arena
+;                     of roadmap §8
+;   lib/hosted.eb     Core to C, written in eb: every function lifted to a C
+;                     function of its parameters and free variables, so a
+;                     known call is a direct C call and a closure is a
+;                     wrapper plus captured values; expressions in A-normal
+;                     form, so C evaluates in eb's order
+;   (hosted-c code)   the C, as text
+;   (hosted-load code)  code's value, computed in C; a function in it comes
+;                     back as a stage-0 function that calls the C
+;   (hosted-heap f)   what f's heap did: words allocated, collections,
+;                     words copied, the most the arena held
+;
+; Memory is §8's, as 21d measured it: a bump-allocated arena, and a region
+; per call. When a call returns, its region keeps only what its result
+; reaches, by a Cheney copy that stops at anything older. Since no object
+; is ever written after it is made, the result is the only root: no stack
+; maps, no write barrier. A region is copied only when it holds more than
+; 4,096 words and at least twice what its callees copied into it.
+;
+; The acceptance test: experiment 19's compiler, the staged interpreter,
+; compiles its object program, and that code, run as native C with a heap,
+; gives what run gives, on every test; the heap stays small while allocating
+; much more; and traps and closures behave as at stage 0.
+
+(load "19/selfcomp.msp")              ; 19's object program and compiler
+
+(def (report label thunk)          ; a value, or an error's first line
+  (let r (try thunk)
+    (print label (if (car r) (cdr r) (first-line (cdr r) 0)))))
+(def (first-line s i)
+  (cond ((= i (string-length s)) s)
+        ((= (string-ref s i) 10) (substring s 0 i))
+        (else (first-line s (+ i 1)))))
+(def (filter-list p xs)
+  (cond ((null? xs) nil) ((p (car xs)) (cons (car xs) (filter-list p (cdr xs)))) (else (filter-list p (cdr xs)))))
+(def (pick names)                  ; 19's definitions of these functions
+  (filter-list (fn (d) (assoc (car (cadr d)) (map (fn (n) (cons n #t)) names))) prog))
+
+;; ---------------------------------------- 1. the C
+(print "=== 1. 19's compiler, then hosted-c: qsort and the functions it calls")
+(def qsort-code (comp-prog (pick '(filter append qsort)) '(qsort)))
+(print qsort-code)
+(print (hosted-c qsort-code))
+
+;; ---------------------------------------- 2. 19's program, native
+(print "")
+(print "=== 2. all of 19's program: run and hosted C agree")
+(def entries '(fib sort-test queens-test calc-test))
+(def code (comp-prog prog entries))
+(def at-stage-0 (bind entries (run code) nil))
+(def in-c (bind entries (hosted-load code) nil))
+(def (both name x)
+  (let* ((a ((lookup name at-stage-0) x)) (b ((lookup name in-c) x)))
+    (print "  " name x "->" b (if (equal? a b) "" (list "DIFFERS: run says" a)))))
+(both 'fib 15)
+(both 'fib 22)
+(both 'sort-test 50)
+(both 'sort-test 2000)
+(both 'queens-test 6)
+(both 'queens-test 8)
+(both 'calc-test 40)
+(both 'calc-test 3000)
+
+;; ---------------------------------------- 3. the heap
+(print "")
+(print "=== 3. the heap: regions collected at returns")
+(def (heap name x)
+  (do (hosted-heap (lookup name in-c))           ; from zero
+      ((lookup name in-c) x)
+      (print "  " name x (hosted-heap (lookup name in-c)))))
+(heap 'fib 22)
+(heap 'sort-test 2000)
+(heap 'queens-test 8)
+(heap 'calc-test 3000)
+;; fib allocates nothing: its integers are fixnums. sort-test 2000 allocates
+;; 143,002 words, filters and appends, but each call's garbage goes when it
+;; returns: the arena peaks at 37% of that. calc-test's peak is 85% of what
+;; it allocates, since most of that is its result, a list built up a deep
+;; recursion; copied exceeds allocated there because a growing result is
+;; copied again at some of the returns it passes (the 2x rule keeps that
+;; linear). The peak counts the arena's base too: the unit's closures.
+
+;; ---------------------------------------- 4. as at stage 0
+(print "")
+(print "=== 4. closures, data, integers and traps, as at stage 0")
+(def adder (hosted-load `(fn (k) (fn (x) (+ x k)))))
+(def add5 (adder 5))
+(print "a closure from C, called from stage 0:" add5 (add5 10))
+(def shapes `(fn (xs) (list (car xs) (cdr xs) 'sym "str" (vector 1 2) (and 1 2) (or #f nil) (not nil))))
+(print "data:   run:" ((run shapes) '(1 2 3)))
+(print "        C:  " ((hosted-load shapes) '(1 2 3)))
+(def big `(fn (x) (list (* x 2) (+ x x) (- 0 x))))
+(print "past 63 bits, still i64:" ((hosted-load big) 3458764513820540928))
+(report "i64 overflow, run:" (fn () ((run big) 9223372036854775807)))   ; --compile: no trap (PyGen is frozen)
+(report "i64 overflow, C:  " (fn () ((hosted-load big) 9223372036854775807)))
+(report "car of nil, C:    " (fn () ((hosted-load `(fn (x) (car x))) nil)))
+(report "error, C:         " (fn () ((hosted-load `(fn (x) (error "bad" x))) 7)))
+(print "map over a primitive:" ((hosted-load `(fn (xs) (letrec m (fn (f ys) (if (null? ys) nil (cons (f (car ys)) (m f (cdr ys)))))
+                                                   (m car xs))))
+                               '((1 2) (3 4))))
+
+;; ---------------------------------------- 5. not yet
+(print "")
+(print "=== 5. what the hosted tier doesn't compile yet")
+(def (twice x) (* 2 x))
+(report "a module-level function:" (fn () (hosted-c `(fn (x) (twice x)))))
+(report "staging inside it:      " (fn () (hosted-c `(fn (x) (run x)))))

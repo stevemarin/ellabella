@@ -1,0 +1,371 @@
+;; hosted.eb — Core to C for the hosted tier (roadmap Plan 5, S1; experiment 50).
+;;
+;; Kernels (27–48) are C without a heap. This is the other tier: any Core
+;; program a stage-0 run would accept (lists, closures, symbols, quoted data)
+;; as C over runtime/eb.c, whose arena collects each call's region when it
+;; returns (§8). The hosted-c primitive calls
+;;
+;;   (hosted-unit ast gens)   -> the C of a unit: the expression ast, as
+;;                               canonical Core data ((%const v) for a
+;;                               persisted value), and gens, which of its
+;;                               symbols are generated variables
+;;
+;; It compiles, in order:
+;;   - every function (a letrec's, or a fn) to a C function of its
+;;     parameters and then its free variables: lambda lifting. A known call
+;;     (to a letrec function in scope) is a direct C call. A function used as
+;;     a value is a closure: a wrapper C function and the free variables'
+;;     values.
+;;   - every expression in A-normal form: each call's value goes into a
+;;     temporary, so C evaluates in eb's order, left to right.
+;;   - quoted data and other constants once, at load.
+;;
+;; What it can't compile yet is an error that says so: a module-level
+;; function (only primitives are global here), set! and while (kernels
+;; only), run and code (staging inside the hosted tier is S5), and a call
+;; with more than 4 arguments to an unknown function.
+
+(import "build.eb")
+(export hosted-unit)
+
+;; ---------------------------------------------------------------- names
+(def (c-safe s)                    ; s with only C identifier characters
+  (let b (transient "")
+    (letrec go (fn (i)
+                 (if (= i (string-length s)) (freeze! b)
+                     (let c (string-ref s i)
+                       (do (cond ((or (and (>= c 97) (<= c 122)) (and (>= c 65) (<= c 90))
+                                      (and (>= c 48) (<= c 57)) (= c 95))
+                                  (push! b c))
+                                 ((= c 45) (push! b "_"))       ; -
+                                 ((= c 63) (push! b "_p"))      ; ?
+                                 ((= c 33) (push! b "_x"))      ; !
+                                 ((= c 62) (push! b "_to"))     ; >
+                                 ((= c 42) (push! b "_s"))      ; *
+                                 (else (push! b (string-append "_" (show c)))))
+                           (go (+ i 1))))))
+      (go 0))))
+(def (var-c x) (string-append "v_" (c-safe (symbol->string x))))
+
+;; The state of one unit: builders, written only while it is compiled.
+;;   (protos funs consts inits counter done)
+(def (new-state)
+  (list (transient (vector)) (transient (vector)) (transient (vector))
+        (transient (vector)) (transient (vector 0)) (transient empty-map)))
+(def (st-protos st) (car st))
+(def (st-funs st) (cadr st))
+(def (st-consts st) (caddr st))
+(def (st-inits st) (cadddr st))
+(def (st-counter st) (car (cddr (cddr st))))
+(def (st-done st) (cadr (cddr (cddr st))))
+
+(def (fresh st base)               ; a new C name: base, numbered
+  (let ctr (st-counter st)
+    (let n (+ 1 (vector-ref ctr 0))
+      (do (vector-set! ctr 0 n) (string-append base (show n) "_")))))
+
+;; ---------------------------------------------------------------- C text
+(def (comma xs) (string-join xs ", "))
+(def (indent lines) (map (fn (l) (string-append "  " l)) lines))
+(def (c-string s)                  ; a C string literal of s's bytes
+  (let b (transient "\"")
+    (letrec go (fn (i)
+                 (if (= i (string-length s)) (freeze! (push! b "\""))
+                     (let c (string-ref s i)
+                       (do (cond ((or (= c 34) (= c 92)) (do (push! b 92) (push! b c)))
+                                 ((and (>= c 32) (< c 127)) (push! b c))
+                                 (else (push! b (string-append "\\" (octal c)))))
+                           (go (+ i 1))))))
+      (go 0))))
+(def (octal c)
+  (string-append (show (/ c 64)) (show (mod (/ c 8) 8)) (show (mod c 8))))
+(def (c-long n)
+  (if (= n -9223372036854775808) "(-9223372036854775807L - 1)" (string-append (show n) "L")))
+
+;; ---------------------------------------------------------------- constants
+(def (datum-c d)                   ; C that builds datum d at load
+  (cond ((null? d) "EB_NIL")
+        ((eq? d #t) "EB_TRUE")
+        ((eq? d #f) "EB_FALSE")
+        ((int? d) (string-append "eb_int(" (c-long d) ")"))
+        ((str? d) (string-append "eb_string(" (c-string d) ", " (show (string-length d)) ")"))
+        ((sym? d) (string-append "eb_intern(" (c-string (symbol->string d)) ")"))
+        ((pair? d) (string-append "eb_cons(" (datum-c (car d)) ", " (datum-c (cdr d)) ")"))
+        ((vector? d)
+         (if (= (vector-length d) 0) "eb_vector(0, 0)"
+             (string-append "eb_vector(" (show (vector-length d)) ", (V[]){"
+                            (comma (map datum-c (vector->list d))) "})")))
+        (else (error "hosted: can't make a constant of" d))))
+
+(def (constant st d)               ; a static made once, at load
+  (let k (fresh st "k")
+    (do (push! (st-consts st) (string-append "static V " k ";"))
+        (push! (st-inits st) (string-append "  " k " = " (datum-c d) ";"))
+        k)))
+
+(def (fixnum? n) (and (>= n -4611686018427387904) (< n 4611686018427387904)))
+
+;; ---------------------------------------------------------------- free variables
+;; The generated variables e uses and doesn't bind. A known function stands
+;; for its own free variables: calling it passes them.
+(def (union xs ys)
+  (cond ((null? xs) ys) ((memq (car xs) ys) (union (cdr xs) ys)) (else (cons (car xs) (union (cdr xs) ys)))))
+(def (minus xs ys)
+  (cond ((null? xs) nil) ((memq (car xs) ys) (minus (cdr xs) ys)) (else (cons (car xs) (minus (cdr xs) ys)))))
+(def (free e gens known)
+  (cond ((sym? e)
+         (let k (assoc e known)
+           (cond (k (cadddr k))
+                 ((assoc e gens) (list e))
+                 (else nil))))
+        ((not (pair? e)) nil)
+        ((memq (car e) '(quote %const)) nil)
+        ((eq? (car e) 'fn) (minus (free (caddr e) gens known) (cadr e)))
+        ((eq? (car e) 'let)
+         (union (free (caddr e) gens known) (minus (free (cadddr e) gens known) (list (cadr e)))))
+        ((eq? (car e) 'letrec)
+         (let g (group e)
+           (minus (foldr (fn (b acc) (union (free (cadr b) gens known) acc))
+                         (free (letrec-body e) gens known) g)
+                  (map car g))))
+        (else (foldr (fn (x acc) (union (free x gens known) acc)) nil e))))
+
+(def (group e)                     ; a letrec's bindings, either shape: ((x e) ...)
+  (if (sym? (cadr e)) (list (list (cadr e) (caddr e))) (cadr e)))
+(def (letrec-body e) (if (sym? (cadr e)) (cadddr e) (caddr e)))
+
+;; ---------------------------------------------------------------- primitives
+;; name -> (fn (args) C expression). Each takes values already computed.
+(def (bin1 f) (fn (as) (string-append f "(" (car as) ")")))
+(def (bin f) (fn (as) (string-append f "(" (car as) ", " (cadr as) ")")))
+(def (bool f) (fn (as) (string-append "EB_BOOL(" f "(" (comma as) "))")))
+(def (fold f unit)
+  (fn (as)
+    (if (null? as) unit
+        (foldl (fn (acc a) (string-append f "(" acc ", " a ")")) (car as) (cdr as)))))
+(def (varargs f)
+  (fn (as) (if (null? as) (string-append f "(0, 0)")
+               (string-append f "(" (show (length as)) ", (V[]){" (comma as) "})"))))
+(def prims
+  (list (list '+ -1 (fold "eb_add" "EB_FIX(0)"))
+        (list '* -1 (fold "eb_mul" "EB_FIX(1)"))
+        (list '- -1 (fn (as) (if (null? (cdr as)) (string-append "eb_sub(EB_FIX(0), " (car as) ")")
+                                 ((fold "eb_sub" "") as))))
+        (list '/ 2 (bin "eb_div")) (list 'mod 2 (bin "eb_mod"))
+        (list '< 2 (bin "eb_lt")) (list '> 2 (bin "eb_gt")) (list '<= 2 (bin "eb_le"))
+        (list '>= 2 (bin "eb_ge")) (list '= 2 (bin "eb_num_eq"))
+        (list 'not 1 (fn (as) (string-append "EB_BOOL(!EB_TRUTHY(" (car as) "))")))
+        (list 'eq? 2 (bool "eb_eqv")) (list 'equal? 2 (bool "eb_equal"))
+        (list 'null? 1 (fn (as) (string-append "EB_BOOL(" (car as) " == EB_NIL)")))
+        (list 'pair? 1 (fn (as) (string-append "EB_BOOL(eb_kind_is(" (car as) ", K_PAIR))")))
+        (list 'num? 1 (bool "eb_isint")) (list 'int? 1 (bool "eb_isint"))
+        (list 'sym? 1 (bool "EB_ISSYM"))
+        (list 'str? 1 (fn (as) (string-append "EB_BOOL(eb_kind_is(" (car as) ", K_STR))")))
+        (list 'vector? 1 (fn (as) (string-append "EB_BOOL(eb_kind_is(" (car as) ", K_VEC))")))
+        (list 'car 1 (bin1 "eb_car")) (list 'cdr 1 (bin1 "eb_cdr")) (list 'cons 2 (bin "eb_cons"))
+        (list 'list -1 (fn (as) (foldr (fn (a acc) (string-append "eb_cons(" a ", " acc ")")) "EB_NIL" as)))
+        (list 'vector -1 (varargs "eb_vector"))
+        (list 'vector-ref 2 (bin "eb_vector_ref")) (list 'vector-length 1 (bin1 "eb_vector_length"))
+        (list 'print -1 (varargs "eb_print")) (list 'error -1 (varargs "eb_error"))))
+(def (prim-arity p) (cadr p))
+(def (prim-c p) (caddr p))
+
+;; ---------------------------------------------------------------- expressions
+;; (comp e k) -> (lines . atom): C statements, then a C expression for e's
+;; value that is a name or a constant, so using it twice costs nothing.
+;; k: (st gens known), known: ((name cfn arity free) ...)
+(def (k-st k) (car k))
+(def (k-gens k) (cadr k))
+(def (k-known k) (caddr k))
+(def (with-known k more) (list (k-st k) (k-gens k) (append more (k-known k))))
+
+(def (temp k c)                    ; (lines . t): c's value in a new temporary
+  (let t (fresh (k-st k) "t")
+    (cons (list (string-append "V " t " = " c ";")) t)))
+
+(def (comp e k)
+  (cond ((eq? e #t) (cons nil "EB_TRUE"))
+        ((eq? e #f) (cons nil "EB_FALSE"))
+        ((null? e) (cons nil "EB_NIL"))
+        ((int? e) (cons nil (if (fixnum? e) (string-append "EB_FIX(" (c-long e) ")")
+                                (constant (k-st k) e))))
+        ((str? e) (cons nil (constant (k-st k) e)))
+        ((sym? e) (comp-var e k))
+        ((not (pair? e)) (error "hosted: can't compile" e))
+        (else
+         (let h (car e)
+           (cond ((memq h '(quote %const)) (cons nil (constant (k-st k) (cadr e))))
+                 ((eq? h 'if) (comp-if (cadr e) (caddr e) (if (null? (cdr (cddr e))) nil (cadddr e)) k))
+                 ((eq? h 'cond) (comp (cond->if (cdr e)) k))
+                 ((eq? h 'and) (comp-and (cdr e) k))
+                 ((eq? h 'or) (comp-or (cdr e) k))
+                 ((eq? h 'do) (comp-do (cdr e) k))
+                 ((eq? h 'let) (comp-let (cadr e) (caddr e) (cadddr e) k))
+                 ((eq? h 'letrec) (comp-letrec (group e) (letrec-body e) k))
+                 ((eq? h 'fn) (comp-fn e k))
+                 ((memq h '(set! while)) (error "hosted:" h "is for kernels only"))
+                 ((memq h '(run code)) (error "hosted: staging inside the hosted tier is S5's:" h))
+                 (else (comp-call h (cdr e) k)))))))
+
+(def (comp-var x k)
+  (let kn (assoc x (k-known k))
+    (cond (kn (closure-of kn k))                       ; a known function as a value
+          ((assoc x (k-gens k)) (cons nil (var-c x)))
+          ((assoc x prims) (prim-closure x k))
+          (else (error "hosted: a module-level function can't be called from the hosted tier yet:" x)))))
+
+(def (seq parts)                   ; ((lines . atom) ...) -> (all lines . atoms)
+  (cons (foldr (fn (p acc) (append (car p) acc)) nil parts) (map cdr parts)))
+
+(def (comp-if c a b k)
+  (let* ((pc (comp c k)) (pa (comp a k)) (pb (comp b k)) (t (fresh (k-st k) "t")))
+    (cons (append (car pc)
+                  (append (list (string-append "V " t ";")
+                                (string-append "if (EB_TRUTHY(" (cdr pc) ")) {"))
+                          (append (indent (append (car pa) (list (string-append t " = " (cdr pa) ";"))))
+                                  (append (list "} else {")
+                                          (append (indent (append (car pb) (list (string-append t " = " (cdr pb) ";"))))
+                                                  (list "}"))))))
+          t)))
+
+(def (cond->if cs)
+  (cond ((null? cs) nil)
+        ((eq? (car (car cs)) 'else) (cadr (car cs)))
+        (else (list 'if (car (car cs)) (cadr (car cs)) (cond->if (cdr cs))))))
+
+(def (comp-and es k)               ; #f if any is false, else the last
+  (cond ((null? es) (cons nil "EB_TRUE"))
+        ((null? (cdr es))
+         (let p (comp (car es) k)
+           (cons (car p) (string-append "(EB_TRUTHY(" (cdr p) ") ? " (cdr p) " : EB_FALSE)"))))
+        (else (comp-if (car es) (cons 'and (cdr es)) #f k))))
+
+(def (comp-or es k)                ; the first that is true, else #f
+  (if (null? es) (cons nil "EB_FALSE")
+      (let* ((p (comp (car es) k)) (rest (comp-or (cdr es) k)) (t (fresh (k-st k) "t")))
+        (cons (append (car p)
+                      (append (list (string-append "V " t " = " (cdr p) ";")
+                                    (string-append "if (!EB_TRUTHY(" t ")) {"))
+                              (append (indent (append (car rest) (list (string-append t " = " (cdr rest) ";"))))
+                                      (list "}"))))
+              t))))
+
+(def (comp-do es k)
+  (let p (comp (car es) k)
+    (if (null? (cdr es)) p
+        (let rest (comp-do (cdr es) k)
+          (cons (append (car p) (append (list (string-append "(void)" (cdr p) ";")) (car rest)))
+                (cdr rest))))))
+
+(def (comp-let x e body k)
+  (let* ((pe (comp e k)) (pb (comp body k)))
+    (cons (append (car pe) (cons (string-append "V " (var-c x) " = " (cdr pe) ";") (car pb)))
+          (cdr pb))))
+
+;; ---------------------------------------------------------------- functions
+;; A letrec's functions all take the group's free variables, so a call
+;; inside the group passes them on unchanged.
+(def (comp-letrec bs body k)
+  (do (map (fn (b) (if (and (pair? (cadr b)) (eq? (car (cadr b)) 'fn)) #t
+                       (error "hosted: letrec binds something other than a function:" (car b))))
+           bs)
+      (let* ((names (map car bs))
+             (fv (minus (foldr (fn (b acc) (union (free (cadr b) (k-gens k) (k-known k)) acc)) nil bs)
+                        names))
+             (known (map (fn (b) (list (car b) (string-append "f_" (c-safe (symbol->string (car b))))
+                                       (length (cadr (cadr b))) fv))
+                         bs))
+             (k2 (with-known k known)))
+        (do (map (fn (kn) (let fn-e (cadr (assoc (car kn) bs))
+                            (lift (cadr kn) (cadr fn-e) fv (caddr fn-e) k2)))
+                 known)
+            (comp body k2)))))
+
+(def (comp-fn e k)                 ; an anonymous function: lifted, then a closure
+  (let* ((fv (free e (k-gens k) (k-known k)))
+         (kn (list '%fn (fresh (k-st k) "lam") (length (cadr e)) fv)))
+    (do (lift (cadr kn) (cadr e) fv (caddr e) k)
+        (closure-of kn k))))
+
+(def (lift cf params fv body k)    ; the C function cf: params, then fv
+  (let* ((ps (map (fn (x) (string-append "V " (var-c x))) (append params fv)))
+         (head (string-append "static V " cf "(" (if (null? ps) "void" (comma ps)) ")"))
+         (pb (comp body k)))
+    (do (push! (st-protos (k-st k)) (string-append head ";"))
+        (push! (st-funs (k-st k))
+               (string-join (append (list (string-append head " {") "  EB_ENTER;")
+                                    (append (indent (car pb))
+                                            (list (string-append "  return EB_LEAVE(" (cdr pb) ");") "}")))
+                            "\n")))))
+
+(def (closure-of kn k)             ; a known function as a value: its wrapper and free values
+  (let* ((cf (cadr kn)) (arity (caddr kn)) (fv (cadddr kn)) (st (k-st k))
+         (w (string-append cf "_clo")) (done (st-done st)))
+    (do (if (map-has? done w) #f
+            (let* ((xs (map (fn (i) (string-append "a" (show i))) (range 0 arity)))
+                   (head (string-append "static V " w "(" (comma (cons "V self" (map (fn (x) (string-append "V " x)) xs))) ")")))
+              (do (map-set! done w #t)
+                  (push! (st-protos st) (string-append head ";"))
+                  (push! (st-funs st)
+                         (string-append head " {\n  return " cf "("
+                                        (comma (append xs (map (fn (i) (string-append "EB_FIELD(self, " (show i) ")"))
+                                                               (range 0 (length fv)))))
+                                        ");\n}")))))
+        (temp k (string-append "eb_closure(" w ", " (show arity) ", " (show (length fv)) ", "
+                               (if (null? fv) "0" (string-append "(V[]){" (comma (map var-c fv)) "}"))
+                               ")")))))
+
+(def (prim-closure p k)            ; a primitive used as a value
+  (let* ((pr (assoc p prims)) (n (prim-arity pr)))
+    (if (< n 0) (error "hosted: a primitive of any number of arguments can't be a value yet:" p)
+        (let* ((st (k-st k)) (w (string-append "prim_" (c-safe (symbol->string p)) "_clo"))
+               (xs (map (fn (i) (string-append "a" (show i))) (range 0 n))))
+          (do (if (map-has? (st-done st) w) #f
+                  (do (map-set! (st-done st) w #t)
+                      (push! (st-funs st)
+                             (string-append "static V " w "(" (comma (cons "V self" (map (fn (x) (string-append "V " x)) xs)))
+                                            ") {\n  return " ((prim-c pr) xs) ";\n}"))))
+              (temp k (string-append "eb_closure(" w ", " (show n) ", 0, 0)")))))))
+
+;; ---------------------------------------------------------------- calls
+(def (comp-call h args k)
+  (let* ((kn (and (sym? h) (assoc h (k-known k))))
+         (pr (and (sym? h) (not kn) (not (assoc h (k-gens k))) (assoc h prims))))
+    (cond (kn
+           (let p (seq (map (fn (a) (comp a k)) args))
+             (if (= (length args) (caddr kn))
+                 (with-lines (car p) (temp k (string-append (cadr kn) "(" (comma (append (cdr p) (map var-c (cadddr kn)))) ")")))
+                 (error "hosted:" h "takes" (caddr kn) "arguments, called with" (length args)))))
+          (pr
+           (let p (seq (map (fn (a) (comp a k)) args))
+             (if (or (< (prim-arity pr) 0) (= (prim-arity pr) (length args)))
+                 (with-lines (car p) (temp k ((prim-c pr) (cdr p))))
+                 (error "hosted:" h "takes" (prim-arity pr) "arguments, called with" (length args)))))
+          ((> (length args) 4) (error "hosted: a call of an unknown function with more than 4 arguments"))
+          (else
+           (let* ((ph (comp h k)) (p (seq (map (fn (a) (comp a k)) args))))
+             (with-lines (append (car ph) (car p))
+                         (temp k (string-append "EB_CALL" (show (length args)) "(" (comma (cons (cdr ph) (cdr p))) ")"))))))))
+
+(def (with-lines ls p) (cons (append ls (car p)) (cdr p)))
+
+;; ---------------------------------------------------------------- a unit
+(def (hosted-unit ast gens)
+  (let* ((st (new-state))
+         (k (list st gens nil))
+         (main (comp ast k))
+         (consts (vector->list (freeze! (st-consts st))))
+         (inits (vector->list (freeze! (st-inits st))))
+         (protos (vector->list (freeze! (st-protos st))))
+         (funs (vector->list (freeze! (st-funs st)))))
+    (string-join
+      (append (list "/* a hosted unit (experiment 50): lib/hosted.eb's C, over runtime/eb.c */")
+        (append consts
+          (append protos
+            (append funs
+              (list (string-join (append (list "static void eb_unit_init(void) {") (append inits (list "}"))) "\n")
+                    (string-join (append (list "static V eb_unit_main(void) {" "  EB_ENTER;")
+                                         (append (indent (car main))
+                                                 (list (string-append "  return EB_LEAVE(" (cdr main) ");") "}")))
+                                 "\n"))))))
+      "\n")))

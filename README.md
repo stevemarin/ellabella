@@ -428,6 +428,16 @@ vector builder to write into. `lib/build.eb` builds with them (`build-vector`,
 `vector-map`, `list->map`, `string-join`...), and `(words thunk)` counts what
 building allocates.
 
+**The hosted tier** (50) is Plan 5's first step: Core with a heap, as C.
+`runtime/eb.c` is the runtime: tagged words (63-bit fixnums, boxed past
+that, so integers stay i64), pairs, closures, symbols, strings and vectors,
+and §8's arena, where each call's region keeps only what its result reaches
+when it returns. Immutability makes the result the only root, so there are no
+stack maps and no barrier. `lib/hosted.eb`, in eb, lifts every function to C
+with its free variables and keeps eb's evaluation order. `(hosted-load code)`
+runs it: experiment 19's compiler output, run this way, agrees with `run` on
+every test and is 5–50× faster than `--compile`.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -516,6 +526,7 @@ integer overflow (24).
 | 47  | what 44–46 found, fixed                    | yes            | a name is defined once (found 43's `q-gen2`); `vector->list`; `f[k](x)` compiled; `==` and one-armed `if` in C kernels; `if c: n = n + 1` assigns (it compared, silently); reader 3× faster           |
 | 48  | sized integers in kernels                  | yes            | `(slice u8)` is `uint8_t`, a record of four `u8` a 4-byte struct; `as-u8` checked, `wrap-u8` wraps, at stage 0 too: `run` and C agree and trap alike; c-import reads C's small integers at their sizes |
 | 49  | transients                                 | yes            | a vector of 1,000 in 1,000 words (`vector-set`: 1,001,000), a map of 1,000 in 1,919 (`map-set`: 47,240); a builder is written only in its own arena; a kernel writes into one; `lib/build.eb` |
+| 50  | the hosted tier (Plan 5, S1)               | yes            | 19's compiled program as native C with a heap: agrees with `run`, 5–50× faster than `--compile`; regions collected at returns; the C emitter is eb |
 
 ### What plain MSP can do
 
