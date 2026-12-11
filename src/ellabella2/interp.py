@@ -96,6 +96,7 @@ lazy from .check import CT
 lazy from .images import NotImageable, image_dumps, image_loads, prim_names
 lazy from .later import (
     assigns,
+    atomic,
     bind,
     code_andor,
     code_if,
@@ -103,10 +104,13 @@ lazy from .later import (
     code_while,
     effect_call,
     ev_do,
+    generated_effect,
     staged_def,
 )
 lazy from .prims import install_prims
 lazy from .pygen import compile_expr, compile_fn, host_error
+
+SPLICE_ARGS = S("splice-args")  # the body of a surface splice's def~ (45)
 
 
 class Interp:
@@ -180,6 +184,7 @@ class Interp:
         # Code values as later values (43, later.py):
         self.generating = 0  # > 0 inside a staged call or a branch on code
         self.branch_depth = 0  # branches on code being generated, nested
+        self.splice_body = False  # building a surface splice's body (45)
         self.staging: dict[Any, Any] = {}  # key being generated -> its Frame (R4)
         self.mutable: set[GSym] = set()  # a kernel's variables (set! assigns them)
         self.assigns_cache: dict[tuple[int, Sym], bool] = {}
@@ -563,8 +568,9 @@ class Interp:
             if e in env:
                 v = env[e]
                 if isinstance(v, Gen):
-                    acc.fv.add(v.sym)
-                    return v.sym
+                    if isinstance(v.sym, GSym):
+                        acc.fv.add(v.sym)
+                    return v.sym  # a variable, or a constant a block binds (45)
                 return lift_value(v)  # cross-stage persistence
             if (
                 self.module_build and self.ctx is not None
@@ -871,6 +877,11 @@ class Interp:
             return e  # main's own code, or code it generates
         if stage < 0 and e is READ_FILE:  # a build may read its own package
             return lift_value(package_reader(ctx.dir))
+        if stage < 0 and self.splice_body:
+            # A surface splice's body runs while generating, where an effect
+            # is generated, not performed (R6): the module needs the
+            # authority to name it in the code it generates.
+            return lift_value(generated_effect(self, e, self.effect(e, 0)))
         if stage < 0:
             raise StageError(
                 f"{e.name} is an effect, and stage -1 code has none: "
@@ -901,22 +912,29 @@ class Interp:
                 isinstance(b, Pair)
                 and isinstance(b.car, Sym)
                 and isinstance(b.cdr, Code)
-                and isinstance(b.cdr.ast, GSym)
+                and (isinstance(b.cdr.ast, GSym) or atomic(b.cdr.ast))
             ):
                 raise LangError(
-                    "code-of: binds must be (name . code of a variable) pairs, got "
-                    + show(b)
+                    "code-of: binds must be (name . code of a variable or a constant) "
+                    "pairs, got " + show(b)
                 )
             env[b.car] = Gen(b.cdr.ast)
         acc = Acc()
-        if s.module is None:
-            saved, self.module_build = self.module_build, False
-            try:
-                ast = self.build(s.datum, env, s.n, acc)
-            finally:
-                self.module_build = saved
-        else:
-            ast = self.in_module(*s.module, lambda: self.build(s.datum, env, s.n, acc))
+        # Building is never generating (43): a splice the syntax calls, or a
+        # ~ in it, runs as it does anywhere else, even when a surface
+        # splice's body (45) asked for the code.
+        saved_gen, self.generating = self.generating, 0
+        try:
+            if s.module is None:
+                saved, self.module_build = self.module_build, False
+                try:
+                    ast = self.build(s.datum, env, s.n, acc)
+                finally:
+                    self.module_build = saved
+            else:
+                ast = self.in_module(*s.module, lambda: self.build(s.datum, env, s.n, acc))
+        finally:
+            self.generating = saved_gen
         return acc.code(ast)
 
     def build_module(self, e: Ast, stage: int = 0) -> Ast:
@@ -946,8 +964,21 @@ class Interp:
                 if DOT in params:  # a rest parameter gets the remaining arguments
                     fixed = params.index(DOT)
                     params = params[:fixed] + params[fixed + 1 :]
-                fn = self.build_module([FN, params, body_of(form[2:])], -1)
-                f = self.ev(fn, {})
+                body = body_of(form[2:])
+                surface = isinstance(body, list) and bool(body) and body[0] is SPLICE_ARGS
+                saved_sb, self.splice_body = self.splice_body, surface
+                try:
+                    fn = self.build_module([FN, params, body], -1)
+                finally:
+                    self.splice_body = saved_sb
+                # A surface splice's body is interpreted while generating:
+                # its fn must have its source, so the def~ isn't compiled
+                # around it (--compile).
+                saved_cm, self.compile_mode = self.compile_mode, self.compile_mode and not surface
+                try:
+                    f = self.ev(fn, {})
+                finally:
+                    self.compile_mode = saved_cm
                 f.name = name.name
                 self.splices[name] = (f, fixed)
                 if ctx is not None:

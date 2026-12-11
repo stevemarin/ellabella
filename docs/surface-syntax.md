@@ -245,20 +245,22 @@ Each parameter of a splice has a kind:
 
 ```python
 splice unless(test, body: block):
-    if not test: nil
-    else: body
+    if not test: body else: nil
 
-splice for(x in xs, body: block(x)):     # in a kernel
-    var i = 0
-    while i < len(xs):
-        body(xs[i])
-        i = i + 1
+splice for(i in range(n), body: block(i)):     # in a kernel
+    var k = 0
+    limit = n
+    while k < limit:
+        body(k)
+        k = k + 1
 ```
 
 `unless` has no brackets: `test` is code, so `not test` is code (R1), and the
-`if` generates both branches (R2). `block(x)` is higher-order abstract syntax.
-The block arrives as a function, and calling it with code binds `x` to a
-`genlet` of that code (R3), keeping the user's name. Hygiene needs no `binds`
+`if` generates both branches (R2). `block(i)` is higher-order abstract syntax.
+The block arrives as a function, and calling it with code binds `i` to that
+code (R3), keeping the user's name: `i` is a parameter, so it means the name
+the caller wrote in `for j in range(n)`. A parameter can be a pattern, as
+`i in range(n)` is. Hygiene needs no `binds`
 list, because a block sees only the names its kind declares. That is today's
 `code-of s binds`, written as a type.
 
@@ -267,8 +269,10 @@ list, because a block sees only the names its kind declares. That is today's
 ([roadmap §1](roadmap-usable.md)).
 
 At the top level, `$e` is the escape of the bracket a file is: it runs `e`
-while the file is built. A decorator `@d` before a declaration is
-`$d(that declaration)`, and `import static` replaces `import~`.
+while the file is built. A decorator `@d(a)` before a declaration of `x` is
+the declaration followed by the splice call `d(a, x)`, made once `x` is
+declared, so `derive` can read its descriptor (45). `import static` is
+`import~`.
 
 ## 5. The surface syntax
 
@@ -310,7 +314,7 @@ variant term:
     add(a: term, b: term)
     mul(a: term, b: term)
 
-import "lib/streams.eb" (map, fold)
+import "lib/streams.eb" s_map s_fold
 export calc
 ```
 
@@ -562,6 +566,57 @@ that shows generated code in the surface syntax. Generated code still prints as
 S-expressions. A nested inline `if` without an `else` takes the next line's
 `else`, the dangling `else` Python avoids by not allowing one compound
 statement inside another on one line.
+
+## 12. Result of experiment 45
+
+[45-surface-splices.ella](../experiments/45-surface-splices.ella) defines
+splices in the surface syntax, in itself and in a module,
+[45/loops.ella](../experiments/45/loops.ella). `splice name(p, …): body` reads
+as `(def~ (name . %args) (splice-args 'name '(spec …) %args (fn (x …) body)))`.
+`splice-args`, in `prelude.eb`, matches the arguments to the parameters' kinds
+and patterns. One primitive, `splice-generate`, then runs the body while
+generating, with each parameter bound to its argument's code as it is. A genlet
+there would move an argument out of the branch that uses it, and a splice's
+arguments must stay lazy.
+
+- `unless` generates exactly the `if` written by hand.
+- `for i in range(n): …`, used in a staged kernel, is a `while` loop with the
+  bound read once, outside it. The kernel compiles to C and agrees with stage 0. A caller's `k` and `limit` stay its own, and nested `for`s get a counter
+  each.
+- `unroll` reads its count from the source (`syntax`) and recurses while the
+  file is built. `block(i)` given a constant puts it in place.
+- `sum_for` calls 17's streams, imported with `import static`, and builds 25's
+  fused loop. The streams run while generating, so R3 binds their code
+  parameters: the loop gains two `let`s, correct but noisier than 25's.
+- `trace` (a `syntax` parameter) and `ensure` (a `name` parameter) generate a
+  `print` and an `error` (R6). A splice body may name an effect it generates
+  only if its module could name that effect at stage 0 (26): a library
+  splice can't generate `print`.
+- `@derive(eq, show)` on a `record` and `@derive(eq, show, validate)` on a
+  `variant` work, and so does `match` over the variant.
+- Misuse is reported against the splice: a pattern that doesn't match, a
+  name that isn't one, the wrong number of arguments.
+
+Python gained about 150 lines: the two primitives, generated effects, and
+`code_of` building with generating off, so a prelude splice inside a block keeps
+its build-time meaning. A splice's `def~` isn't compiled under `--compile`, so
+its body keeps its source. `check` reads `.ella` source when given a `.ella`
+name. The reader gained `@`, `in`, `splice`, `import static`, and a local
+`def`, which is a `letrec` around the lines after it.
+
+Found on the way:
+
+- Defining a splice named after a primitive shadows it silently. The first
+  version of `ensure` was called `check` and captured the `check` primitive,
+  as 44's `exec` captured 18's. Redefinition should be an error.
+- Names containing `->` (`vector->list`, `string->symbol`) can't be written in
+  the surface syntax, because `->` is an operator. They need a rule, such as
+  `vector_to_list`, or aliases.
+- A splice library's `.ella` modules can't sit beside the experiments, which
+  the harnesses run, so they live in `experiments/45/`.
+
+Left for 46: a printer for the surface syntax. `trace` shows `(* a a)`, and
+generated code is still printed as S-expressions.
 
 ## References
 

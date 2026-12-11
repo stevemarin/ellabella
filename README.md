@@ -381,6 +381,15 @@ holds statements or clauses. 43's `power`, `calc`, statement interpreter,
 `map_into` and 18's query compiler, written this way, generate exactly the code
 43 does, which the experiment checks against 43's golden output.
 
+**Splices in the surface syntax** (45). `splice unless(test, body: block): if
+not test: body else: nil` defines a splice whose body runs while generating
+(43): its parameters are its arguments' code, so it needs no brackets, and it
+generates exactly the `if` written by hand. Parameters have kinds (`block`,
+`block(i)`, `name`, `syntax`) and may be patterns, as `for`'s `i in range(n)`
+is; a kernel written with that `for` compiles to C and agrees with stage 0.
+`@derive(eq, show)` before a `record` or `variant` derives after it is
+declared, and `import static` imports a module's stage -1 code.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -464,6 +473,7 @@ integer overflow (24).
 | 42  | proofs users make                          | yes            | `guard-range`, `s-guarded`, lemmas, `trust-index`: a user's stencil over `1 .. n-2` with 0 checks in its loop (1.8× faster); a false trusted proof traps in a debug build                             |
 | 43  | code values as later values                | yes            | no brackets: `power[13]`, `calc[t]` exactly the hand-staged code; a loop from a staged interpreter; 18 rewritten: its code but for one `let`, 38% fewer steps; 2 generators changed                   |
 | 44  | a surface syntax                           | yes            | `.ella` files, read by an eb reader: 43's programs written with indentation and infix generate exactly 43's code; errors at surface lines                                                             |
+| 45  | splices in the surface syntax              | yes            | `splice unless(test, body: block)`: bodies without brackets, run while generating; a `for` kernel compiles to C and agrees; `@derive` decorators; `import static`                                     |
 
 ### What plain MSP can do
 

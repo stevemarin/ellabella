@@ -164,8 +164,11 @@
                                  `(fn (r) (record-get r ~(lift n) ~(lift i)))))
                      fs 0))))))
 
-(def~ (record name . fields)
-  (record-defs (list 'record (syntax->datum name) (map syntax->datum fields) nil)))
+(def~ (record name . fields)       ; the surface syntax's record point(x: num): (record (point (x num)))
+  (let d (syntax->datum name)
+    (if (pair? d)
+        (record-defs (list 'record (car d) (cdr d) nil))
+        (record-defs (list 'record d (map syntax->datum fields) nil)))))
 
 (def~ (variant name . cases)
   (let* ((n (syntax->datum name))
@@ -337,3 +340,77 @@
                          (map-index (fn (f i) (valid-code (cadr f) (field-ref n i (car xs))))
                                     (desc-fields d) 0)))))
       (fn (d xs) (dispatch d "-valid?" xs `#f)))))
+
+;; ================================================================ splices (45)
+;; splice name(p, ...): block, in the surface syntax (lib/surface.eb), reads as
+;;
+;;   (def~ (name . %args) (splice-args 'name '(spec ...) %args (fn (x ...) block)))
+;;
+;; A spec is (x kind), kind one of code, block, name, syntax or (block y ...),
+;; or a pattern (%pat head spec ...): the argument must be written (head ...),
+;; as for's `i in range(n)` is (in i (range n)). The body runs while
+;; generating (splice-generate), so it is written without brackets: a code
+;; parameter is the argument's code, and an if on it generates an if.
+;;
+;;   code, block   the argument's code, built in the caller's scope
+;;   name          the name written, a symbol
+;;   syntax        the syntax closure, for syntax-parts and syntax-datum
+;;   block(y ...)  a function from values to the argument's code, with each
+;;                 y bound to one: y a name parameter means the name the
+;;                 caller wrote there, so a block sees only what it declares
+(def~ syntax-datum syntax->datum)
+
+(def~ splice-say (fn (who what) (string-append (symbol->string who) ": " what)))
+(def~ spec-shape                   ; a pattern spec as the source it wants
+  (fn (sp) (if (eq? (car sp) '%pat) (cons (cadr sp) (map spec-shape (cddr sp))) (car sp))))
+
+(def~ splice-match                 ; -> ((x kind arg) ...): each parameter and its argument
+  (fn (who sp a)
+    (if (eq? (car sp) '%pat)
+        (let d (syntax->datum a)
+          (if (and (pair? d) (eq? (car d) (cadr sp)) (= (length (cdr d)) (length (cddr sp))))
+              (splice-match-all who (cddr sp) (cdr (syntax-parts a)))
+              (error (splice-say who "expected") (spec-shape sp) "but got" d)))
+        (list (list (car sp) (cadr sp) a)))))
+(def~ splice-match-all
+  (fn (who sps as)
+    (if (null? sps) nil (append (splice-match who (car sps) (car as))
+                                (splice-match-all who (cdr sps) (cdr as))))))
+
+(def~ splice-name                  ; a name parameter's argument: the name written
+  (fn (who x a)
+    (let d (syntax->datum a)
+      (if (sym? d) d (error (splice-say who (string-append (symbol->string x) " must be a name, got")) d)))))
+
+(def~ splice-value                 ; a parameter's value, by its kind
+  (fn (who m names)
+    (let* (((x k a) m))
+      (cond ((or (eq? k 'code) (eq? k 'block)) (code-of a))
+            ((eq? k 'syntax) a)
+            ((eq? k 'name) (splice-name who x a))
+            (else (block-fn a (map (fn (y) (let n (assoc y names) (if n (cdr n) y))) (cdr k))))))))
+
+(def~ splice-args
+  (fn (who specs args f)
+    (if (not (= (length specs) (length args)))
+        (error (splice-say who "takes") (length specs) "arguments, got" (length args))
+        (let* ((ms (splice-match-all who specs args))
+               (names (foldr (fn (m rest) (if (eq? (cadr m) 'name)
+                                               (cons (cons (car m) (splice-name who (car m) (caddr m))) rest)
+                                               rest))
+                             nil ms)))
+          (splice-generate f (map (fn (m) (splice-value who m names)) ms))))))
+
+;; ------------------------------------------------------------------ decorators
+;; @derive(eq, show) before a declaration of point reads as the declaration,
+;; then derive(eq, show, point): a decorator is a splice given the name the
+;; declaration made, once it is declared.
+(def~ (derive . args)
+  (let* ((ds (map syntax->datum args))
+         (r (foldl (fn (acc x) (cons x acc)) nil ds))
+         (d (declared (car r))))
+    (gen-do (map (fn (k) (cond ((eq? k 'eq) (derive-eq d))
+                               ((eq? k 'show) (derive-show d))
+                               ((eq? k 'validate) (derive-validate d))
+                               (else (error "derive: no" k "- it derives eq, show and validate"))))
+                 (foldl (fn (acc x) (cons x acc)) nil (cdr r))))))

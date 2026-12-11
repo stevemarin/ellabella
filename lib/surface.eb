@@ -17,6 +17,13 @@
 ;;                       gets the lambda as its last argument
 ;;   a: b in ( )         (a b): a record's field, a pattern's clause
 ;;
+;; At the top of a file (45):
+;;
+;;   x = e               (def x e)
+;;   splice f(p, ...): b (def~ (f . %args) (splice-args 'f '(spec ...) %args (fn (x ...) b)))
+;;   @d(a) decl          decl, then (d a name), name what decl declares
+;;   import static "m" x (import~ "m" x)
+;;
 ;; Every list form comes back as (%at line item ...), which the command line
 ;; turns into a form with its position. Names map _ to -, so vector_ref is
 ;; vector-ref; `_` alone stays _.
@@ -134,6 +141,7 @@
         (let c (at s i)
           (let o (cond ((= c #\() 'lp) ((= c #\)) 'rp) ((= c #\[) 'lb) ((= c #\]) 'rb)
                        ((= c #\,) 'comma) ((= c #\:) 'colon) ((= c #\`) 'tick) ((= c #\$) 'dollar)
+                       ((= c #\@) 'atsign)
                        ((member? c (list #\= #\< #\> #\+ #\- #\* #\/ #\%)) (string->symbol (string c)))
                        (else (lex-error line (string-append "unexpected " (show (string c))))))
             (let depth (cond ((or (eq? o 'lp) (eq? o 'lb)) (+ depth 1))
@@ -204,12 +212,20 @@
       (if (eq? (kind p (+ i 1)) 'indent) (block p i) (fail p i "expected an indented block"))
       (group p i)))
 
-;; A group: one line (and its block).
+;; A group: one line (and its block). @d before a line decorates it.
 (def (group p i)
   (let line (lno p i)
-    (if (word? p i 'var)
+    (cond
+      ((op? p i 'atsign)
+       (let d (expr p (+ i 1))
+         (if (eq? (kind p (cdr d)) 'nl)
+             (let g (group p (+ (cdr d) 1))
+               (cons (mk line (list '%decorated (car d) (car g))) (cdr g)))
+             (fail p (cdr d) "a decorator is on a line of its own"))))
+      ((word? p i 'var)
         (let e (expr p (expect p (+ i 2) '= "="))
-          (cons (mk line (list 'var (val p (+ i 1)) (car e))) (cdr e)))
+          (cons (mk line (list 'var (val p (+ i 1)) (car e))) (cdr e))))
+      (else
         (let e (expr p i)
           (if (op? p (cdr e) '=)
               (let r (expr p (+ (cdr e) 1))
@@ -219,7 +235,7 @@
                   (if (op? p (cdr more) 'colon)
                       (let b (block-or-line p (+ (cdr more) 1))
                         (cons (with-block p i line parts (car b)) (cdr b)))
-                      (cons (juxt p i line parts) (cdr more))))))))))
+                      (cons (juxt p i line parts) (cdr more)))))))))))
 (def (starts-expr? p i)
   (let k (kind p i)
     (cond ((member? k '(num str quoted)) #t)
@@ -255,7 +271,7 @@
   (if (word? p i 'not)
       (let e (not-expr p (+ i 1)) (cons (mk (lno p i) (list 'not (car e))) (cdr e)))
       (comparison p i)))
-(def comparisons '((== equal?) (!= !=) (< <) (<= <=) (> >) (>= >=)))
+(def comparisons '((== equal?) (!= !=) (< <) (<= <=) (> >) (>= >=) (in in)))  ; x in s: (in x s)
 (def (comparison p i)
   (let l (sum p i)
     (let o (op-of p (cdr l) comparisons)
@@ -362,7 +378,8 @@
       (cons (mk (lno p i) (list 'fn (mk (lno p i) (car ps)) (car b))) (cdr b)))))
 
 ;; ------------------------------------------------------------------ var
-;; x = e assigns x if x is a var of an enclosing block: (set! x e).
+;; x = e assigns x if x is a var of an enclosing block: (set! x e). A def
+;; in a block is a letrec around the lines after it.
 (def (resolve f vars)
   (cond ((head? f '%block) (mk (cadr f) (cons '%block (resolve-lines (cdr (items f)) vars))))
         ((head? f 'quote) f)
@@ -373,14 +390,86 @@
       (let l (car ls)
         (cond ((head? l 'var)
                (cons (resolve l vars) (resolve-lines (cdr ls) (cons (cadr (items l)) vars))))
+              ((and (head? l 'def) (form? (cadr (items l))))   ; a local def f(x): (letrec f (fn (x) b) rest)
+               (if (null? (cdr ls))
+                   (error (string-append "line " (show (cadr l)) ": a block can't end with a def"))
+                   (let sig (items (cadr (items l)))
+                     (list (mk (cadr l)
+                               (list 'letrec (car sig)
+                                     (mk (cadr l) (list 'fn (mk (cadr l) (cdr sig)) (resolve (caddr (items l)) vars)))
+                                     (mk (cadr l) (cons '%block (resolve-lines (cdr ls) vars)))))))))
               ((and (head? l '=) (member? (cadr (items l)) vars))
                (cons (mk (cadr l) (list 'set! (cadr (items l)) (resolve (caddr (items l)) vars)))
                      (resolve-lines (cdr ls) vars)))
               (else (cons (resolve l vars) (resolve-lines (cdr ls) vars)))))))
 
+;; ------------------------------------------------------------------ splices (45)
+;; splice f(p, ...): body. A parameter is x (code), x: kind, kind one of code,
+;; block, name, syntax or block(y, ...), or a pattern such as i in range(n).
+;; A name a block(...) binds that is a parameter is a name parameter.
+(def kinds '(code block name syntax))
+(def (spec-of p line)
+  (cond ((sym? p) (list p 'code))
+        ((and (form? p) (= (length (items p)) 2) (sym? (car (items p)))
+              (let k (cadr (items p))
+                (or (member? k kinds) (head? k 'block))))
+         (let k (cadr (items p))
+           (list (car (items p)) (if (form? k) (items k) k))))
+        ((and (form? p) (sym? (car (items p))))
+         (cons '%pat (cons (car (items p)) (map (fn (q) (spec-of q line)) (cdr (items p))))))
+        (else (error (string-append "line " (show line) ": a splice parameter is a name, x: kind or a pattern, not")
+                     (unform p)))))
+(def (spec-names sp) (if (eq? (car sp) '%pat) (foldr append nil (map spec-names (cddr sp))) (list (car sp))))
+(def (spec-binds sp)                    ; the names its block(...) kinds bind
+  (cond ((eq? (car sp) '%pat) (foldr append nil (map spec-binds (cddr sp))))
+        ((pair? (cadr sp)) (cdr (cadr sp)))
+        (else nil)))
+(def (spec-fix sp bound)                ; a code parameter a block binds is a name
+  (cond ((eq? (car sp) '%pat) (cons '%pat (cons (cadr sp) (map (fn (q) (spec-fix q bound)) (cddr sp)))))
+        ((and (eq? (cadr sp) 'code) (member? (car sp) bound)) (list (car sp) 'name))
+        (else sp)))
+(def (unform f) (if (form? f) (map unform (items f)) f))
+
+(def dot-name (string->symbol "."))
+(def (splice-def f)
+  (let line (cadr f)
+    (let parts (items f)
+      (if (not (and (= (length parts) 3) (form? (cadr parts)) (sym? (car (items (cadr parts))))))
+          (error (string-append "line " (show line) ": a splice is written splice name(params): body"))
+          (let name (car (items (cadr parts)))
+            (let specs0 (map (fn (q) (spec-of q line)) (cdr (items (cadr parts))))
+              (let bound (foldr append nil (map spec-binds specs0))
+                (let specs (map (fn (sp) (spec-fix sp bound)) specs0)
+                  (mk line
+                      (list 'def~ (mk line (list name dot-name '%args))
+                            (mk line (list 'splice-args (mk line (list 'quote name)) (mk line (list 'quote specs))
+                                           '%args
+                                           (mk line (list 'fn (mk line (foldr append nil (map spec-names specs)))
+                                                          (caddr parts)))))))))))))))
+
 ;; ------------------------------------------------------------------ files
-;; A file is a block at indentation 0: x = e there is (def x e).
+;; A file is a block at indentation 0: x = e there is (def x e), and the
+;; forms above are rewritten. -> a list of forms
+(def (top f)
+  (cond ((head? f '%decorated)
+         (let d (cadr (items f))
+           (let decl (caddr (items f))
+             (append (top decl)
+                     (list (stmt (cadr f) (append (if (form? d) (items d) (list d))
+                                                  (list (declared-name decl)))))))))
+        ((head? f '=) (list (mk (cadr f) (cons 'def (cdr (items f))))))
+        ((head? f 'splice) (list (splice-def f)))
+        ((and (head? f 'import) (pair? (cdr (items f))) (eq? (cadr (items f)) 'static))
+         (list (stmt (cadr f) (cons 'import~ (cddr (items f))))))
+        (else (list f))))
+(def (declared-name decl)               ; def f(x), record point(...), variant t: f, point, t
+  (let a (if (and (form? decl) (pair? (cdr (items decl)))) (cadr (items decl)) #f)
+    (cond ((sym? a) a)
+          ((and (form? a) (sym? (car (items a)))) (car (items a)))
+          (else (error (string-append "line " (show (if (form? decl) (cadr decl) 0))
+                                      ": a decorator goes before a declaration"))))))
+
 (def (surface-read src)
   (let p (list->vector (lex src 0 1 0 (list 0) nil))
-    (map (fn (f) (resolve (if (head? f '=) (mk (cadr f) (cons 'def (cdr (items f)))) f) nil))
-         (car (groups p 0 'eof nil)))))
+    (map (fn (f) (resolve f nil))
+         (foldr append nil (map top (car (groups p 0 'eof nil)))))))

@@ -1,0 +1,7 @@
+# A library module whose splice prints, for 45's errors: only the program
+# may name print, even in code a splice generates (26).
+splice noisy(e):
+    print("noisy")
+    e
+
+x = noisy(1)

@@ -1,0 +1,37 @@
+# A module of splices written in the surface syntax, for experiment 45.
+# Each body runs while the caller's file is built, and while generating
+# (43): a parameter is its argument's code, and the body builds code without
+# brackets.
+
+export unless for unroll sum_for
+
+import static "../../lib/streams.eb" s_range s_map s_sum
+
+# test and body are code: not test is code (R1) and the if generates an if
+# (R2). body is used in one branch only: a splice's arguments are lazy.
+splice unless(test, body: block):
+    if not test: body else: nil
+
+# A kernel's loop. k is the splice's own variable: the caller's block sees
+# only i, which block(i) declares, bound to k's value.
+splice for(i in range(n), body: block(i)):
+    var k = 0
+    limit = n
+    while k < limit:
+        body(k)
+        k = k + 1
+
+# The count is read from the source now (syntax), so the loop is unrolled
+# by a loop that runs while the file is built.
+splice unroll(i in range(n: syntax), body: block(i)):
+    count = syntax_datum(n)
+    def go(k):
+        if k == count: nil
+        else:
+            body(k)
+            go(k + 1)
+    go(0)
+
+# A stage -1 library: 17's streams, imported static, fuse the loop.
+splice sum_for(i in range(n), body: block(i)):
+    s_sum(s_map(body, s_range(`(0), n)))

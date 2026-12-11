@@ -419,11 +419,12 @@ class Const:
 
 
 class Gen:
-    """Env entry for a variable bound at a future stage (inside a bracket)."""
+    """Env entry for a variable bound at a future stage (inside a bracket),
+    or a constant a splice's block binds a name to (45)."""
 
     __slots__ = ("sym",)
 
-    def __init__(self, sym: GSym) -> None:
+    def __init__(self, sym: Any) -> None:
         self.sym = sym
 
 

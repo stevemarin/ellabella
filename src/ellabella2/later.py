@@ -13,6 +13,12 @@ A code value stands for a value known later, and the evaluator acts on it:
   R5  values made code (to_code)
   R6  while generating, an effect is generated, not performed (effect_call)
 
+A splice written in the surface syntax (45) runs its body while generating,
+with its parameters bound to its arguments' code as they are: never a
+genlet, which would move an argument out of the branch that uses it
+(splice_generate). A block(x) parameter is a function from code to code
+(block_call).
+
 "Generating" means inside a staged call's body or a branch on code
 (Interp.generating > 0). R1 and R2 apply everywhere; R3 and R6 only while
 generating, so a generator written with brackets keeps its meaning.
@@ -23,7 +29,7 @@ from typing import Any
 from .interp import Interp, clip, lift_value
 from .placement import Acc, Slot, SlotKey, content_key
 from .printer import show
-from .syntax import EFFECTS
+from .syntax import EFFECTS, Syntax
 from .values import (
     DO,
     FN,
@@ -361,7 +367,7 @@ def ev_do(I: Interp, xs: list[Ast], env: dict[Any, Value], force: bool = False) 
     asts: list[Ast] = [DO]
     for c in [*stmts, to_code(I, v)]:
         acc.add_code(c)
-        asts.append(c.ast)
+        asts.extend(flat_do(c.ast))  # (do a (do b c)) is (do a b c)
     return acc.code(asts)
 
 
@@ -590,3 +596,74 @@ def index(I: Interp, x: Value, *ks: Value) -> Value:
     if isinstance(x, str):
         return I.glob[S("string-ref")](x, ks[0])
     return I.glob[S("vector-ref")](x, ks[0])
+
+
+# ------------------------------------------------------------------ splices (45)
+def splice_generate(I: Interp, f: Value, args: Value) -> Code:
+    """(splice-generate f args): a surface splice's body, f, applied to its
+    parameters' values while generating, as code. A parameter is bound to
+    its argument's code as it is, so an argument is used where the body
+    puts it, or not at all: arguments are lazy."""
+    if isinstance(f, Closure):
+        params, body, env = f.params, f.body, dict(f.env)
+    else:
+        src = I.fn_src.get(id(f))  # compiled by --compile: interpret its source
+        if src is None:
+            raise LangError("splice-generate: expected a function written in eb")
+        params, body, env = src[1], src[2], {}
+    xs = to_list(args)
+    if len(xs) != len(params):
+        raise LangError(f"splice-generate: {len(params)} parameters, {len(xs)} values")
+    env.update(zip(params, xs))
+    I.generating += 1
+    try:
+        v = I.ev(body, env)
+    finally:
+        I.generating -= 1
+    return to_code(I, v)
+
+
+def atomic(a: Ast) -> bool:
+    """Is a a variable or a constant: code a block may use as it is?"""
+    if isinstance(a, Slot):
+        return False
+    return not isinstance(a, list) or (bool(a) and a[0] is QUOTE)
+
+
+def block_call(I: Interp, s: Syntax, names: list[Sym], vs: list[Value]) -> Code:
+    """A block(x ...) parameter called with values: the block's code with
+    each x bound to its value (R3). A variable or a constant is used as it
+    is, even a kernel's variable: only the splice can assign its own
+    variables, and it can't do so inside the block's code."""
+    if len(vs) != len(names):
+        raise LangError(f"a block binds {len(names)} names, called with {len(vs)} values")
+    direct: list[tuple[Sym, Code]] = []
+    rest: list[tuple[Sym, Value]] = []
+    for n, v in zip(names, vs):
+        c = to_code(I, v)
+        if atomic(c.ast):
+            direct.append((n, c))
+        else:
+            rest.append((n, c))
+
+    def k(env: dict[Any, Value]) -> Value:
+        binds: list[Value] = [Pair(n, c) for n, c in direct]
+        binds += [Pair(n, to_code(I, env[n])) for n, _ in rest]
+        return I.code_of(s, binds)
+
+    return to_code(I, bind(I, rest, {}, k))
+
+
+def generated_effect(I: Interp, e: Sym, name: Ast) -> Callable[..., Code]:
+    """An effect named in a surface splice's body: called while generating,
+    the code of its call (R6); stage -1 code never performs one."""
+
+    def call(*args: Value) -> Code:
+        if not I.generating:
+            raise StageError(
+                f"{e.name} is an effect: in a splice's body it is generated, and "
+                "this call isn't part of the code the splice returns"
+            )
+        return build(I, name, args)
+
+    return call

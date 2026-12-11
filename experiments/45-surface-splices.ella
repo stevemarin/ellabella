@@ -1,0 +1,136 @@
+# 45 — splices in the surface syntax (docs/surface-syntax.md §4).
+#
+#   splice name(p, ...): body
+#
+# defines a splice, as (def~ (name . params) ...) does: a call of name is
+# replaced, while the file is built, by the code body returns. The body runs
+# while generating (43), so it is written without brackets: a parameter is
+# its argument's code, an if on code generates an if, and an effect is
+# generated. Each parameter has a kind:
+#
+#   x                the argument's code, built in the caller's scope
+#   x: block         the same, for a block after `:`
+#   x: name          the name written there, a symbol
+#   x: syntax        the syntax closure: syntax_datum, syntax_parts, code_of
+#   x: block(y, ...) a function from values to the block's code, with each y
+#                    bound to one; y a parameter means the name the caller
+#                    wrote there, so the block sees exactly the names it binds
+#   i in range(n)    a pattern: the argument must be written that way
+#
+# @d(a) before a declaration of x is the declaration, then the splice call
+# d(a, x); import static is import~, for a module's stage -1 code.
+#
+# The acceptance test: unless generates exactly the if written by hand; a
+# kernel loop written with for compiles to C and agrees with stage 0; the
+# splices are hygienic; @derive works on a record and a variant; and a
+# splice's misuse is an error naming the splice.
+
+import "45/loops.ella"                # unless, for, unroll, sum_for
+
+def report(label, thunk):             # a value, or an error's first line
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+# ---------------------------------------- unless: no brackets
+print("=== unless")
+def small(x): unless x > 3: print("  small:", x)
+small(1)
+small(5)
+by_splice = `(fn(x): unless x > 3: print("small", x))
+by_hand = `(fn(x): if not (x > 3): print("small", x) else: nil)
+print(by_splice)
+print("the if written by hand:", show(by_splice) == show(by_hand))
+
+# ---------------------------------------- for: a kernel's loop
+print("")
+print("=== for, in a kernel")
+def sum_sq[g](xs):
+    var acc = 0
+    for i in range(vector_length(xs)):
+        acc = acc + g(xs[i])
+    acc
+def sq(x): x * x
+print(generated(sum_sq, sq))
+sum_squares = c_load(kernel('sum_squares, '((slice i64)), 'i64, generated(sum_sq, sq)))
+def reference(xs):                    # at stage 0, by recursion
+    def go(i): if i == vector_length(xs): 0 else: xs[i] * xs[i] + go(i + 1)
+    go(0)
+def agree(xs):
+    print("  ", xs, "->", sum_squares(xs), if sum_squares(xs) == reference(xs): "agrees" else: "DIFFERS")
+agree(vector(1, 2, 3, 4))
+agree(vector(7, -2))
+agree(vector())
+
+# ---------------------------------------- hygiene
+# The caller's k and limit are its own: the splice's are other variables.
+# Nested, each for has its own k.
+print("")
+print("=== hygiene")
+print(`(fn(k, limit, out): for i in range(limit): vector_set!(out, i, k)))
+print(`(fn(n, m): for i in range(n): for j in range(m): print(i, j)))
+
+# ---------------------------------------- unrolled now, fused by streams
+print("")
+print("=== unroll, sum_for")
+print(`(fn(v): unroll j in range(3): print(j, v[j])))
+dot_self = `(fn(m, v): sum_for j in range(m): v[j] * v[j])
+print(dot_self)
+print("sum_for over 1 2 3:", run(dot_self)(3, vector(1, 2, 3)))
+
+# ---------------------------------------- syntax and name parameters
+# trace sees its argument as source and as code; print, an effect, is
+# generated (R6), so it runs when the code does, every time.
+print("")
+print("=== syntax and name")
+splice trace(e: syntax):
+    v = code_of(e)
+    print("  trace:", show(syntax_datum(e)), "=", v)
+    v
+def hyp2(a, b): trace(a * a) + trace(b * b)
+print("hyp2(3, 4) =", hyp2(3, 4))
+
+# ensure's label is a name: a symbol in the code. error is generated too.
+splice ensure(label: name, test):
+    if test: label else: error("ensure failed:", label)
+def positive(x): ensure positive x > 0
+print(`(fn(x): ensure positive x > 0))
+print(positive(2))
+report("positive(-1):", fn(): positive(-1))
+
+# ---------------------------------------- declarations and decorators
+print("")
+print("=== record, variant, @derive")
+@derive(eq, show)
+record point(x: num, y: num)
+
+@derive(eq, show, validate)
+variant shape:
+    circle(r: num)
+    rect(w: num, h: num)
+    dot()
+
+def area(s):
+    match s:
+        circle(r): 3 * r * r
+        rect(w, h): w * h
+        dot(): 0
+
+p = make_point(1, 2)
+print(point_show(p), point_eq?(p, make_point(1, 2)), point_eq?(p, make_point(2, 1)))
+shapes = [make_circle(2), make_rect(2, 3), make_dot()]
+print(map(shape_show, shapes), map(area, shapes))
+print("valid:", shape_valid?(make_rect(2, 3)), shape_valid?(make_point(1, 2)))
+
+# ---------------------------------------- errors name the splice
+print("")
+print("=== errors")
+def check_ella(src): fn(): check(src, "check.ella")
+report("a pattern that doesn't match:", check_ella("def f(v): for j in v: print(j)\n"))
+report("a name that isn't:           ", check_ella("def f(n): for 3 in range(n): nil\n"))
+report("too many arguments:          ", check_ella("def f(x): unless x x: x\n"))
+report("not a parameter:             ", check_ella("splice s(1 + 2): nil\n"))
+report("a decorator on an expression:", check_ella("@derive(eq)\n1 + 2\n"))
+report("a library splice and print:  ", check_ella("import \"45/noisy.ella\"\n"))

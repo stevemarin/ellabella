@@ -94,7 +94,8 @@ reader that avoids most of Rhombus's machinery: statements have one shape,
 grammar, and the reader knows a dozen words. Experiment 44 implemented it, as
 an eb program (`lib/surface.eb`) that reads `.ella` files into the same
 S-expressions; 43's staged programs written in it generate exactly 43's code.
-Splices written in the surface syntax (45) and a printer for it (46) are next.
+Experiment 45 added splices written in it, without brackets; a printer for it
+(46) is next.
 
 ### A. A file is a bracket (stage −1 needs no new machinery)
 
@@ -899,12 +900,12 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 42  | proofs users make (done)                      | a user's stencil over `1 .. n-2` via `s-guarded`: 4 checks per element → 0 and one test, 1.8× faster, within a few % of hand C with wrapping arithmetic; lemmas carry proofs across vectors; a false `trust-index` proof traps in a debug build                                                |
 | 43  | code values as later values (I) (done)        | no brackets: `power[13]` and `calc[t]` generate 01's and the hand-staged code exactly; an interpreter's loop becomes a `letrec` loop; 36's `squares-into` but for one `let`; 18 rewritten: its code but for one `let`, 38% fewer steps unoptimised; 0 erasure mismatches; 2 generators changed |
 | 44  | a surface syntax (done)                       | `.ella` files read by an eb reader: 43's `power`, `calc`, interpreter, `map_into` and 18's rewrite generate exactly 43's code; same output in both modes; 0 erasure mismatches; errors at surface lines                                                                                        |
-| 45  | splices in the surface syntax                 | `splice` with parameter kinds `block`, `block(x)`, `name`, `syntax`; decorators `@d`; `import static`; `record`/`variant` declarations                                                                                                                                                         |
+| 45  | splices in the surface syntax (done)          | `splice f(test, body: block)` without brackets: `unless` is the hand-written `if`; a `for` kernel compiles to C and agrees; `block(i)`, `name`, `syntax`, patterns; `@derive` on records and variants; `import static`; library splices can't generate effects                                 |
 | 46  | a surface printer                             | generated code and values printed in the surface syntax; `generated power 13` reads like the hand-written function                                                                                                                                                                             |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–29 and 31–44 are done too. What they left for later:
+(§8). Steps 22–29 and 31–45 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an integer,

@@ -78,10 +78,12 @@ lazy from .later import (
     LIFTING,
     Key,
     Staged,
+    block_call,
     entry_code,
     index,
     lifting,
     make_staged,
+    splice_generate,
 )
 lazy from .memory import (
     code_report,
@@ -954,16 +956,16 @@ def install_prims(I: Interp) -> None:
             return Pair(False, f"LangError: {host_error(ex)}")
 
     @p("check")
-    def _check(src: Value) -> Value:
-        """(check "source") -> list of level-check errors (nil if it passes)"""
+    def _check(src: Value, file: Value = "check") -> Value:
+        """(check "source" ["file"]) -> list of level-check errors (nil if it
+        passes); a file name ending .ella reads the surface syntax (45)"""
+        if not isinstance(src, str) or not isinstance(file, str):
+            raise LangError("check: expected source and a file name, as strings")
         gtypes = dict(getattr(I, "gtypes", {})) or {name: UNK for name in g}
         ctx = I.ctx or I.program or I.program_ctx(os.path.join(I.file_dir, "check"))
         ctx = ctx.child()  # sees the module's names and splices, defines nothing in it
-        return from_list(
-            Checker(gtypes).check_forms(
-                I.expand_forms(parse(tokenize(src), "check"), ctx)
-            )
-        )
+        forms = I.read_forms(src, file) if file.endswith(".ella") else parse(tokenize(src), file)
+        return from_list(Checker(gtypes).check_forms(I.expand_forms(forms, ctx)))
 
     @p("compiling?")
     def _compilingp() -> bool:
@@ -2342,6 +2344,27 @@ def install_prims(I: Interp) -> None:
     def _index(x: Value, *ks: Value) -> Value:
         """(index x k): x[k] in the surface syntax (44)."""
         return index(I, x, *ks)
+
+    @p("splice-generate")
+    def _splice_generate(f: Value, args: Value) -> Code:
+        """(splice-generate f args) -> a surface splice's body f applied to
+        args while generating (43), as code; what splice in the surface
+        syntax defines (45)"""
+        return splice_generate(I, f, args)
+
+    @p("block-fn")
+    def _block_fn(s: Value, names: Value) -> Value:
+        """(block-fn s '(x ...)) -> a block(x ...) parameter: a function from
+        code to the code of syntax s with each x bound to it (45)"""
+        syn = syntax(s, "block-fn")
+        ns = to_list(names)
+        if not all(isinstance(n, Sym) for n in ns):
+            raise LangError("block-fn: expected names, got " + show(names))
+
+        def call(*vs: Value) -> Code:
+            return block_call(I, syn, ns, list(vs))
+
+        return call
 
     @p("generated")
     def _generated(f: Value, *key: Value) -> Code:

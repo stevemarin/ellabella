@@ -14,10 +14,10 @@ expr-eq?: #t #f
      ((record-of? e_1 'add) (let a_3 (record-get e_1 'add 0) a_3))
      (else 0)))
 LangError: match: no clause for (var mul)
-  at prelude.eb:216
+  at prelude.eb:219
   expanding (match e ((lit n) n) ((add a b) 0)) at check:1
 LangError: match: (lit n m) binds 2 fields, but lit has 1
-  at prelude.eb:187
+  at prelude.eb:190
   expanding (match e ((lit n m) n) (else 0)) at check:1
 #(1 2 3) 2 #(1 20 3) #(1 2 3)
 #{and 1, dog 1, saw 1, the 3, ran 1, cat 2}
