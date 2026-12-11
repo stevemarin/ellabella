@@ -20,7 +20,7 @@ squares: (3 #(1 4 9))
 out too short:    LangError: prefix_sums: index out of range
 a read-only slice: OffshoreError: vector-set! writes only a slice the kernel was given as (inout (slice t))
   at 36-kernels-that-write.msp:73
-at stage 0:       LangError: vector-set! writes in place, which only a kernel may do, to an (inout (slice t)) parameter: stage 0 is immutable (use vector-set)
+at stage 0:       LangError: vector-set! writes in place, which only a kernel may do, to an (inout (slice t)) parameter, or stage 0 to a builder (transient v): stage 0 is immutable (use vector-set)
 
 === overflow and division
    fact (19) -> 121645100408832000 (agrees)

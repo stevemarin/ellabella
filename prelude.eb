@@ -132,12 +132,19 @@
 ;;       while the file is built.
 ;;   ~(derive-eq point)  ~(derive-show point)  ~(derive-validate point)
 ;;       define point-eq?, point-show and point-valid? by reading the
-;;       descriptor. Field types: num str sym bool any (list t) (vector t)
-;;       and declared record or variant names.
+;;       descriptor. Field types: num str sym bool any (list t) (vector t),
+;;       the sized integers i8 i16 i32 u8 u16 u32 u64 (48: a num in its
+;;       range, a C type when exported) and declared record or variant names.
 ;;
 ;; A descriptor is plain data, read at stage -1 with (declared 'name). That
 ;; is the whole of reflection: no program text is inspected, only what the
 ;; declaration recorded.
+
+(def~ sized-types '(i8 i16 i32 u8 u16 u32 u64))
+(def~ sized-range                  ; (least greatest) of a sized integer type (48)
+  (fn (t) (cadr (assoc t '((i8 (-128 127)) (i16 (-32768 32767)) (i32 (-2147483648 2147483647))
+                          (u8 (0 255)) (u16 (0 65535)) (u32 (0 4294967295))
+                          (u64 (0 9223372036854775807)))))))
 
 (def~ desc-kind car)
 (def~ desc-name cadr)
@@ -260,7 +267,7 @@
 ;; eq: field by field
 (def~ eq-code
   (fn (t a b)
-    (cond ((eq? t 'num) `(= ~a ~b))
+    (cond ((memq t (cons 'num sized-types)) `(= ~a ~b))
           ((memq t '(str sym bool)) `(eq? ~a ~b))
           ((and (pair? t) (eq? (car t) 'list))
            `(letrec same (fn (xs ys)
@@ -288,7 +295,7 @@
 ;; show: (point x: 1 y: 2)
 (def~ show-code
   (fn (t x)
-    (cond ((memq t '(num str sym bool any)) `(show ~x))
+    (cond ((memq t (append '(num str sym bool any) sized-types)) `(show ~x))
           ((and (pair? t) (memq (car t) '(list vector)))
            (let xs (if (eq? (car t) 'list) x `(vector->list ~x))
              `(string-append ~(lift (if (eq? (car t) 'list) "(" "#("))
@@ -320,6 +327,9 @@
 (def~ valid-code
   (fn (t x)
     (cond ((eq? t 'num) `(num? ~x))
+          ((memq t sized-types)
+           (let r (sized-range t)
+             `(and (int? ~x) (<= ~(lift (car r)) ~x) (<= ~x ~(lift (cadr r))))))
           ((eq? t 'str) `(str? ~x))
           ((eq? t 'sym) `(sym? ~x))
           ((eq? t 'bool) `(or (eq? ~x #t) (eq? ~x #f)))

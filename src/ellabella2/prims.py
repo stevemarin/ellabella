@@ -18,7 +18,17 @@ import warnings
 from collections.abc import Callable
 from typing import Any, NoReturn
 
-from .cgen import C_PRELUDE, C_TIMER, CFunction, CGen, OffshoreError, c_name
+from .cgen import (
+    C_PRELUDE,
+    C_TIMER,
+    SIZED,
+    SIZED_CTYPES,
+    WRAPS,
+    CFunction,
+    CGen,
+    OffshoreError,
+    c_name,
+)
 from .core import check_core, map_items
 from .fork import fork_dumps, fork_loads
 from .images import image_dumps, image_loads, image_scan
@@ -45,6 +55,7 @@ from .values import (
     DO,
     ELSE,
     FN,
+    GROWN,
     LET,
     LETREC,
     OR,
@@ -53,6 +64,7 @@ from .values import (
     SQUARE,
     TRACKED,
     Ast,
+    Builder,
     Closure,
     Code,
     Const,
@@ -71,6 +83,8 @@ from .values import (
     Value,
     Vector,
     from_list,
+    hamt_tset,
+    key_hash,
     to_list,
 )
 lazy from .check import UNK, Checker
@@ -147,6 +161,37 @@ def install_prims(I: Interp) -> None:
     g[S("+%")] = wrapping("+%", lambda a, b: a + b)
     g[S("-%")] = wrapping("-%", lambda a, b: a - b)
     g[S("*%")] = wrapping("*%", lambda a, b: a * b)
+
+    # Sized integers (48): as-t narrows an integer to t or is an error;
+    # wrap-t takes it modulo 2^bits, into t's range. Both return an i64, so
+    # stage 0 means what a kernel's C does. A u64 is limited to the i64
+    # range, so there is no wrap-u64.
+    def narrow(t: str) -> Prim:
+        lo, hi = SIZED[t][1:]
+
+        def as_t(x: Value) -> int:
+            if type(x) is not int:
+                raise LangError(f"as-{t} expects an integer, got {show(x)}")
+            if not lo <= x <= hi:
+                raise LangError(f"as-{t}: {x} is out of {t} range")
+            return x
+
+        return as_t
+
+    def wrapper(t: str) -> Prim:
+        lo, hi = SIZED[t][1:]
+
+        def wrap_t(x: Value) -> int:
+            if type(x) is not int:
+                raise LangError(f"wrap-{t} expects an integer, got {show(x)}")
+            return (x - lo) % (hi - lo + 1) + lo
+
+        return wrap_t
+
+    for t in SIZED:
+        g[S(f"as-{t}")] = narrow(t)
+    for t in WRAPS:
+        g[S(f"wrap-{t}")] = wrapper(t)
     g[S("mod")] = lambda a, b: a % b
     g[S("=")] = lambda a, b: a == b
     g[S("<")] = lambda a, b: a < b
@@ -187,6 +232,8 @@ def install_prims(I: Interp) -> None:
             )
         if isinstance(a, (Closure, Code)) or callable(a):
             raise LangError("equal?: functions and code have no equality")
+        if isinstance(a, Builder) or isinstance(b, Builder):  # (49)
+            raise LangError("equal?: a builder has no equality: freeze it first")
         return g[S("eq?")](a, b)
 
     g[S("equal?")] = equal
@@ -208,6 +255,7 @@ def install_prims(I: Interp) -> None:
     g[S("pair?")] = lambda x: isinstance(x, Pair)
     g[S("sym?")] = lambda x: isinstance(x, Sym)
     g[S("num?")] = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+    g[S("int?")] = lambda x: type(x) is int  # (48)
     g[S("str?")] = lambda x: isinstance(x, str)
     g[S("list")] = lambda *xs: from_list(list(xs))
 
@@ -599,11 +647,16 @@ def install_prims(I: Interp) -> None:
 
     @p("vector-length")
     def _vector_length(v: Value) -> int:
+        if isinstance(v, Builder) and v.kind == "vector":  # (49)
+            return len(v.data)
         return len(vec(v, "vector-length"))
 
     @p("vector-ref")
     def _vector_ref(v: Value, i: Value) -> Value:
-        items = vec(v, "vector-ref")
+        if isinstance(v, Builder) and v.kind == "vector":  # (49)
+            items = v.data
+        else:
+            items = vec(v, "vector-ref")
         if not (isinstance(i, int) and 0 <= i < len(items)):
             raise LangError(
                 f"vector-ref: index {show(i)} out of range for length {len(items)}"
@@ -611,13 +664,23 @@ def install_prims(I: Interp) -> None:
         return items[i]
 
     @p("vector-set!")
-    def _vector_set_bang(v: Value, i: Value, x: Value) -> NoReturn:
-        """(vector-set! v i x) writes a slice in place: kernels only, on an
-        (inout (slice t)) parameter (36). Stage 0 is immutable."""
-        raise LangError(
-            "vector-set! writes in place, which only a kernel may do, to an "
-            "(inout (slice t)) parameter: stage 0 is immutable (use vector-set)"
-        )
+    def _vector_set_bang(v: Value, i: Value, x: Value) -> Value:
+        """(vector-set! v i x) writes in place: a kernel's (inout (slice t))
+        parameter (36), or at stage 0 a vector builder in the current arena
+        (49). Every other stage-0 value is immutable."""
+        if not isinstance(v, Builder):
+            raise LangError(
+                "vector-set! writes in place, which only a kernel may do, to an "
+                "(inout (slice t)) parameter, or stage 0 to a builder (transient v): "
+                "stage 0 is immutable (use vector-set)"
+            )
+        items = writable(v, "vector", "vector-set!")
+        if not (type(i) is int and 0 <= i < len(items)):
+            raise LangError(
+                f"vector-set!: index {show(i)} out of range for length {len(items)}"
+            )
+        items[i] = x
+        return x
 
     @p("vector-set")
     def _vector_set(v: Value, i: Value, x: Value) -> Vector:
@@ -661,14 +724,20 @@ def install_prims(I: Interp) -> None:
         """(map-set m k v) -> a new map, with k bound to v"""
         return pmap(m, "map-set").set(map_key(k, "map-set"), v)
 
+    def readable_map(m: Value, who: str) -> PMap:
+        """A map, or a map builder's map so far (49)."""
+        if isinstance(m, Builder) and m.kind == "map":
+            return PMap(m.data, m.size)
+        return pmap(m, who)
+
     @p("map-get")
     def _map_get(m: Value, k: Value, default: Value = None) -> Value:
         """(map-get m k [default]) -> k's value, or default (nil)"""
-        return pmap(m, "map-get").get(map_key(k, "map-get"), default)
+        return readable_map(m, "map-get").get(map_key(k, "map-get"), default)
 
     @p("map-has?")
     def _map_has(m: Value, k: Value) -> bool:
-        return pmap(m, "map-has?").has(map_key(k, "map-has?"))
+        return readable_map(m, "map-has?").has(map_key(k, "map-has?"))
 
     @p("map-remove")
     def _map_remove(m: Value, k: Value) -> PMap:
@@ -676,13 +745,113 @@ def install_prims(I: Interp) -> None:
 
     @p("map-size")
     def _map_size(m: Value) -> int:
-        return pmap(m, "map-size").size
+        return readable_map(m, "map-size").size
 
     @p("map-keys")
     def _map_keys(m: Value) -> Value:
         """(map-keys m) -> the keys, in content-hash order"""
         pmap(m, "map-keys")
         return from_list([k for k, _ in map_items(m)])
+
+    # ---- transients (49): the one stage-0 write (decision 11)
+    #
+    #   (transient v)     a builder holding vector, map or string v
+    #   (push! b x)       a vector builder: x at the end; a string builder:
+    #                     x's bytes, x a byte or a string
+    #   (vector-set! b i x) (map-set! b k v) (map-remove! b k)
+    #   (freeze! b)       the value built, in O(1); b is dead after it
+    #   (with-arena thunk) thunk's value, computed in a new arena
+    #
+    # A builder may be written only in the arena it was made in: each
+    # top-level form is one, and so is with-arena. In the native runtime
+    # that is the p >= mark test the arena makes anyway, and it is what
+    # keeps every pointer from newer to older: nothing older can be
+    # written. vector-ref, vector-length, map-get, map-has? and map-size
+    # read a builder as what it holds so far.
+    def writable(b: Value, kind: str, who: str) -> Any:
+        if not (isinstance(b, Builder) and b.kind == kind):
+            raise LangError(f"{who}: not a {kind} builder: {show(b)}")
+        if b.edit is None:
+            raise LangError(f"{who}: the builder was frozen")
+        if b.arena is not I.arena:
+            raise LangError(
+                f"{who}: the builder was made in another arena ({b.arena.what}; "
+                f"this is {I.arena.what}): only the current arena's builders can "
+                "be written"
+            )
+        return b.data
+
+    @p("transient")
+    def _transient(v: Value) -> Builder:
+        """(transient v) -> a builder starting from vector, map or string v.
+        A map's trie is shared, copied a node at a time as it is written."""
+        if isinstance(v, Vector):
+            return Builder("vector", list(v.items), I.arena)
+        if isinstance(v, PMap):
+            return Builder("map", v.root, I.arena, v.size)
+        if isinstance(v, str):
+            return Builder("string", bytearray(v.encode()), I.arena)
+        raise LangError(f"transient: expected a vector, map or string, got {show(v)}")
+
+    @p("transient?")
+    def _transientp(v: Value) -> bool:
+        return isinstance(v, Builder)
+
+    @p("push!")
+    def _push(b: Value, x: Value) -> Value:
+        """(push! b x) -> b, with x at its end"""
+        kind = b.kind if isinstance(b, Builder) and b.kind != "map" else "vector"
+        data = writable(b, kind, "push!")
+        if kind == "vector" or type(x) is int and 0 <= x < 256:
+            data.append(x)
+        elif isinstance(x, str):
+            data.extend(x.encode())
+        else:
+            raise LangError(f"push!: a string builder takes a byte or a string, got {show(x)}")
+        return b
+
+    @p("map-set!")
+    def _map_set_bang(b: Value, k: Value, v: Value) -> Value:
+        """(map-set! b k v) -> b, with k bound to v"""
+        root = writable(b, "map", "map-set!")
+        assert isinstance(b, Builder) and b.edit is not None
+        key = map_key(k, "map-set!")
+        b.data, added = hamt_tset(root, 0, key_hash(key), key, v, b.edit)
+        b.size += added
+        return b
+
+    @p("map-remove!")
+    def _map_remove_bang(b: Value, k: Value) -> Value:
+        """(map-remove! b k) -> b, without k"""
+        writable(b, "map", "map-remove!")
+        assert isinstance(b, Builder)
+        m = PMap(b.data, b.size).remove(map_key(k, "map-remove!"))
+        b.data, b.size = m.root, m.size
+        return b
+
+    @p("freeze!")
+    def _freeze(b: Value) -> Value:
+        """(freeze! b) -> the vector, map or string b built. b is dead after
+        it: the value is immutable, so nothing may write it."""
+        if not isinstance(b, Builder):
+            raise LangError(f"freeze!: not a builder: {show(b)}")
+        data = writable(b, b.kind, "freeze!")
+        b.edit = None
+        if b.kind == "vector":
+            return Vector(data)
+        if b.kind == "map":
+            return PMap(data, b.size)
+        try:
+            return bytes(data).decode()
+        except UnicodeDecodeError:
+            raise LangError("freeze!: the string built isn't UTF-8") from None
+
+    @p("with-arena")
+    def _with_arena(thunk: Value) -> Value:
+        """(with-arena thunk) -> (thunk), run in a new arena: copying its
+        result out is invisible, so only a builder can tell (49)."""
+        with I.in_arena("a with-arena"):
+            return I.apply(thunk, [])
 
     # ---- generating definitions and n-ary forms (24)
     def gen_seq(head: Sym, codes: list[Value], who: str) -> Code:
@@ -1134,14 +1303,10 @@ def install_prims(I: Interp) -> None:
     def kctype(t: Value, env: dict[Sym, Value] | None = None) -> Any:
         """The ctypes type for a kernel type given as data (27). env: the
         variants' layouts, for (variant name) inside one (37)."""
-        if t is S("i64"):
-            return ctypes.c_long
-        if t is S("bool"):
-            return ctypes.c_bool
+        if isinstance(t, Sym) and t.name in SIZED_CTYPES:  # i64 bool, sized (48)
+            return SIZED_CTYPES[t.name]
         if t is S("str"):
             return KStr
-        if t is S("i32"):
-            return ctypes.c_int
         if t is S("cstr"):
             return ctypes.c_char_p
         key = flat(t)
@@ -1207,6 +1372,10 @@ def install_prims(I: Interp) -> None:
 
     def to_c(x: Value, t: Value, k: KCall) -> Any:
         keep = k.keep
+        if isinstance(t, Sym) and t.name in SIZED:  # what C would truncate (48)
+            if type(x) is not int or not SIZED[t.name][1] <= x <= SIZED[t.name][2]:
+                raise LangError(f"{show(x)} is out of {t.name} range")
+            return x
         if t is S("cstr"):
             b = x.encode()
             keep.append(b)
@@ -1267,6 +1436,8 @@ def install_prims(I: Interp) -> None:
         if isinstance(t, Pair) and t.car is S("variant"):
             # A kernel can't build a node, so it returns one it was given
             return k.came[ctypes.addressof(v.contents)]
+        if t is S("u64") and v > SIZED["u64"][2]:
+            raise LangError(f"a u64 out of i64 range: {v}")
         return bool(v) if t is S("bool") else v
 
     def variants_in(t: Value, out: dict[Sym, Value]) -> dict[Sym, Value]:
@@ -1352,7 +1523,11 @@ def install_prims(I: Interp) -> None:
             k = KCall(env)
             cs: list[Any] = []
             cells: list[tuple[Any, Value]] = []
+            into: list[tuple[int, Builder]] = []  # vector builders, written in place (49)
             for x, t, io, p in zip(xs, base, inout, by_ptr):
+                if io and isinstance(x, Builder):
+                    into.append((len(cells), x))
+                    x = Vector(writable(x, "vector", name.name))
                 c = to_c(x, t, k)
                 if io:
                     cells.append((c, t))
@@ -1366,7 +1541,10 @@ def install_prims(I: Interp) -> None:
             if what is not None:
                 raise LangError(f"{name.name}: {what.decode()}")
             r = from_c(out.value if isinstance(out, ctypes._SimpleCData) else out, res, k)
-            return from_list([r, *(from_c(c, t, k) for c, t in cells)]) if cells else r
+            news = [from_c(c, t, k) for c, t in cells]
+            for i, b in into:  # the native runtime passes the builder's own memory (L7)
+                b.data[:] = news[i].items
+            return from_list([r, *news]) if cells else r
 
         return call
 
@@ -1479,6 +1657,34 @@ def install_prims(I: Interp) -> None:
             for cls, init in inits.items():
                 cls.__init__ = init  # type: ignore[method-assign]
         return from_list([r, made[Pair], made[Closure], made[Code]])
+
+    @p("words")
+    def _words(thunk: Value) -> Value:
+        """(words thunk) -> (result . words allocated for vectors and map
+        nodes): a vector of n is n words, a trie node one per slot and one
+        for its bitmap (49). A vector builder's buffer is counted when it is
+        frozen, as the n words it holds, and a slot a map builder adds to a
+        node it owns as one word; a write in place allocates nothing."""
+        n = [0]
+        grown = GROWN[0]
+        vinit, hinit = Vector.__init__, HNode.__init__
+
+        def vcount(self: Vector, items: Any) -> None:
+            vinit(self, items)
+            n[0] += len(self.items)
+
+        def hcount(self: HNode, bitmap: int, slots: tuple[Any, ...]) -> None:
+            hinit(self, bitmap, slots)
+            n[0] += len(slots) + 1
+
+        Vector.__init__ = vcount  # type: ignore[method-assign]
+        HNode.__init__ = hcount  # type: ignore[method-assign]
+        try:
+            r = I.apply(thunk, [])
+        finally:
+            Vector.__init__ = vinit  # type: ignore[method-assign]
+            HNode.__init__ = hinit  # type: ignore[method-assign]
+        return Pair(r, n[0] + GROWN[0] - grown)
 
     @p("live-peak")
     def _live_peak(thunk: Value) -> Value:
@@ -1692,6 +1898,23 @@ def install_prims(I: Interp) -> None:
     # headers with the same flags c-exe builds with.
     c_std = "-std=gnu11"
 
+    C_INTS = {
+        **dict.fromkeys(["int", "signed int", "signed", "int32_t"], "i32"),
+        **dict.fromkeys(["unsigned int", "unsigned", "uint32_t"], "u32"),
+        **dict.fromkeys(["short", "short int", "signed short", "int16_t"], "i16"),
+        **dict.fromkeys(["unsigned short", "unsigned short int", "uint16_t"], "u16"),
+        **dict.fromkeys(["signed char", "char", "int8_t"], "i8"),  # char is signed here
+        **dict.fromkeys(["unsigned char", "uint8_t"], "u8"),
+        **dict.fromkeys(
+            ["long", "long int", "long long", "signed long", "ssize_t", "int64_t", "time_t"],
+            "i64",
+        ),
+        **dict.fromkeys(
+            ["unsigned long", "unsigned long int", "unsigned long long", "size_t", "uint64_t"],
+            "u64",
+        ),
+    }
+
     def c_field(qt: str) -> Value:
         """A C field type, as clang spells it, as data."""
         qt = re.sub(r"\s+", " ", qt.strip())
@@ -1703,26 +1926,8 @@ def install_prims(I: Interp) -> None:
                 else c_field(m.group(1))
             )
             return from_list([S("array"), elt, int(m.group(2))])
-        if qt in (
-            "int",
-            "signed int",
-            "short",
-            "unsigned short",
-            "signed char",
-            "unsigned char",
-            "char",
-        ):
-            return S("i32")
-        if qt in (
-            "long",
-            "long int",
-            "long long",
-            "signed long",
-            "ssize_t",
-            "int64_t",
-            "time_t",
-        ):
-            return S("i64")
+        if qt in C_INTS:  # each C integer type as the sized one it is (48)
+            return S(C_INTS[qt])
         if qt in ("_Bool", "bool"):
             return S("bool")
         if qt.startswith("enum "):  # an enum is an int in C (39)

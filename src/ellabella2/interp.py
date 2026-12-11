@@ -8,7 +8,7 @@ import os
 import pickle
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import partial
 from typing import Any
 
@@ -67,6 +67,7 @@ from .values import (
     SET,
     UNCHECKED,
     WHILE,
+    Arena,
     Ast,
     Canon,
     Closure,
@@ -186,6 +187,7 @@ class Interp:
         self.branch_depth = 0  # branches on code being generated, nested
         self.splice_body = False  # building a surface splice's body (45)
         self.erasing = 0  # > 0 inside a staged function's erasure (47)
+        self.arena = Arena("the setup")  # where builders may be written (49)
         self.staging: dict[Any, Any] = {}  # key being generated -> its Frame (R4)
         self.mutable: set[GSym] = set()  # a kernel's variables (set! assigns them)
         self.assigns_cache: dict[tuple[int, Sym], bool] = {}
@@ -1128,7 +1130,7 @@ class Interp:
             for f in forms:
                 ns = form_namespace(module, f, seen)
                 try:
-                    with SERIAL.within((ns,)):
+                    with SERIAL.within((ns,)), self.in_arena(f"the top-level form {where(f)}"):
                         made = self.expand(f)
                 except (LangError, StageError) as ex:
                     raise locate(ex, f) from None
@@ -1519,6 +1521,15 @@ class Interp:
         trace and print(f"cache: {name.name}: stored", file=sys.stderr)
         return v
 
+    @contextlib.contextmanager
+    def in_arena(self, what: str) -> Iterator[None]:
+        """Run in a new arena (49): each top-level form, and with-arena."""
+        saved, self.arena = self.arena, Arena(what)
+        try:
+            yield
+        finally:
+            self.arena = saved
+
     def run_forms(self, forms: list[Any]) -> Value:
         """Run forms that expand made."""
         result = None
@@ -1531,7 +1542,10 @@ class Interp:
                         self._def_hash.clear()
         for form in forms:
             place = self.form_place.pop(id(form), None)
-            with SERIAL.within(place) if place else contextlib.nullcontext():
+            with (
+                SERIAL.within(place) if place else contextlib.nullcontext(),
+                self.in_arena(f"the top-level form {where(form)}"),
+            ):
                 if isinstance(form, list) and form and form[0] is DEF:
                     if self.cache is not None:
                         name = form[1][0] if isinstance(form[1], list) else form[1]

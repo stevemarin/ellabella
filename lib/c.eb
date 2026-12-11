@@ -3,10 +3,16 @@
 ;;   (c-export name (type ...) type code)
 ;;       defines name as a c-kernel: code, a (fn (x ...) body), as the C
 ;;       function name, with these parameter and result types, as in a C
-;;       prototype; the types inside are inferred. Types: i64 bool str
-;;       (slice t), (inout t) for a parameter, and record names, which
-;;       become C structs laid out from their descriptors, and variant
-;;       names, read-only pointers to a tagged union (37).
+;;       prototype; the types inside are inferred. Types: i64 bool str,
+;;       the sized integers i8 i16 i32 u8 u16 u32 u64 (48), (slice t),
+;;       (inout t) for a parameter, and record names, which become C
+;;       structs laid out from their descriptors, and variant names,
+;;       read-only pointers to a tagged union (37).
+;;
+;; A sized integer is storage (48): read, it is an i64; stored (into a
+;; slice, a field, a result), it must be narrowed with as-t (checked) or
+;; wrap-t (modulo 2^bits), or be a constant that fits. Stage 0 means the
+;; same, so the code runs with run too.
 ;;   (c-type t), at stage -1
 ;;       the kernel type, as data, that c-export makes of t: a record's
 ;;       layout, or a variant's, cases and all (37).
@@ -36,7 +42,7 @@
 (def~ c-field-type                 ; a record field's declared type -> a C type
   (fn (t seen)                     ; seen: the variants being laid out (37)
     (cond ((eq? t 'num) 'i64)
-          ((memq t '(str bool)) t)
+          ((memq t (cons 'str (cons 'bool sized-types))) t)
           ((and (pair? t) (eq? (car t) 'vector)) (list 'slice (c-field-type (cadr t) seen)))
           ((sym? t) (c-struct t seen))
           (else (error "c-export: no C type for a field of type" t)))))
@@ -59,7 +65,7 @@
 
 (def~ c-type
   (fn (t)
-    (cond ((memq t '(i64 bool str)) t)
+    (cond ((memq t (cons 'i64 (cons 'bool (cons 'str sized-types)))) t)
           ((and (pair? t) (memq (car t) '(slice inout))) (list (car t) (c-type (cadr t))))
           ((sym? t) (c-struct t nil))
           (else (error "c-export: not a kernel type:" t)))))
@@ -90,7 +96,9 @@
 (def (c-string s) (string-append "\"" s "\""))   ; a C string literal (s: no quotes)
 
 (def (c-format t)                  ; -> (printf format . how to pass the field)
-  (cond ((eq? t 'i32) '("%d" . plain))
+  (cond ((memq t '(i8 i16 i32 u8 u16)) '("%d" . plain))
+        ((eq? t 'u32) '("%u" . plain))
+        ((eq? t 'u64) '("%lu" . plain))
         ((eq? t 'i64) '("%ld" . plain))
         ((eq? t 'bool) '("%d" . plain))
         ((eq? t 'cstr) '("%s" . cstr))

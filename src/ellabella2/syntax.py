@@ -80,6 +80,7 @@ EFFECTS = frozenset(
         "compiling?",
         "steps",
         "allocs",
+        "words",
         "live-peak",
         "regions",
         "trace-regions",

@@ -287,6 +287,89 @@ def hamt_set(node: HNode, lvl: int, h: int, k: MapKey, v: Value) -> tuple[HNode,
     return HNode(node.bitmap, (*sl[:pos], child, *sl[pos + 1 :])), added
 
 
+class EditNode(HNode):
+    """A node a transient map owns (49): it is written in place while its
+    edit token is the builder's, as Clojure's transients do [CljT]. Frozen,
+    it is an ordinary node; a later transient copies it before writing."""
+
+    __slots__ = ("edit",)
+
+    def __init__(self, bitmap: int, slots: tuple[Any, ...], edit: object) -> None:
+        super().__init__(bitmap, slots)
+        self.edit = edit
+
+
+GROWN = [0]  # slots a transient added to nodes it owns, for (words thunk) (49)
+
+
+def hamt_tset(
+    node: HNode, lvl: int, h: int, k: MapKey, v: Value, edit: object
+) -> tuple[HNode, int]:
+    """hamt_set for a transient (49): a node owned by edit is written in
+    place, any other copied once into one it owns. -> (node, 1 if k is new)"""
+    if not (isinstance(node, EditNode) and node.edit is edit):
+        node = EditNode(node.bitmap, node.slots, edit)
+    if lvl == MAP_LEVELS:
+        for i, e in enumerate(node.slots):
+            if e[1] == k:
+                node.slots = (*node.slots[:i], (h, k, v), *node.slots[i + 1 :])
+                return node, 0
+        node.slots = (*node.slots, (h, k, v))
+        GROWN[0] += 1
+        return node, 1
+    bit = 1 << ((h >> (MAP_TOP - MAP_BITS * lvl)) & 31)
+    pos = (node.bitmap & (bit - 1)).bit_count()
+    sl = node.slots
+    if not node.bitmap & bit:
+        node.bitmap |= bit
+        node.slots = (*sl[:pos], (h, k, v), *sl[pos:])
+        GROWN[0] += 1  # natively a node grows as a vector builder does
+        return node, 1
+    x = sl[pos]
+    child: HNode | tuple[int, MapKey, Value]
+    if isinstance(x, HNode):
+        child, added = hamt_tset(x, lvl + 1, h, k, v, edit)
+        if child is x:
+            return node, added  # written in place: nothing above changes
+    elif x[1] == k:
+        child, added = (h, k, v), 0
+    else:
+        child, _ = hamt_tset(HNode(0, ()), lvl + 1, x[0], x[1], x[2], edit)
+        child, added = hamt_tset(child, lvl + 1, h, k, v, edit)
+    node.slots = (*sl[:pos], child, *sl[pos + 1 :])
+    return node, added
+
+
+class Arena:
+    """Where stage 0 allocates (decision 11). In the prototype it is only a
+    name: each top-level form runs in a new one, and so does (with-arena
+    thunk). Copying out is invisible, so an arena is observable only
+    through a builder, which may be written only in the arena it was made
+    in (49)."""
+
+    __slots__ = ("what",)
+
+    def __init__(self, what: str) -> None:
+        self.what = what
+
+
+class Builder:
+    """A transient (49): a vector, map or string being built, the one
+    mutable value of stage 0. It is written in place while it is in the
+    current arena, read like what it builds, and frozen, in O(1), into an
+    immutable value; after that it is dead. In the native runtime freezing
+    clears a header bit; here a vector's list becomes a tuple."""
+
+    __slots__ = ("arena", "data", "edit", "kind", "size")
+
+    def __init__(self, kind: str, data: Any, arena: Arena, size: int = 0) -> None:
+        self.kind, self.data, self.arena, self.size = kind, data, arena, size
+        self.edit: object | None = object()  # None once frozen
+
+    def __getstate__(self) -> dict[str, Any]:
+        raise TypeError("a builder can't be saved: freeze it first")
+
+
 def hamt_remove(node: HNode, lvl: int, h: int, k: MapKey) -> HNode:
     """node without k, which it holds"""
     if lvl == MAP_LEVELS:

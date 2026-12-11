@@ -35,7 +35,7 @@ static struct point last_gap__last__slice_point(msp_slice_point v_1) {
 }
 
 static long last_gap__point_x(struct point r_1) {
-  #line 164 "../prelude.eb"
+  #line 171 "../prelude.eb"
   return r_1.x;
 }
 

@@ -69,7 +69,7 @@
         (gen-do (append (format-parts putc digits f 0 0 args) (list `0))))))))
 
 ;; ---------------------------------------- printers derived from descriptors
-(def (printable? t) (memq t '(i32 i64 bool)))
+(def (printable? t) (memq t '(i8 i16 i32 u8 u16 u32 u64 i64 bool)))
 (def (field-format fs first)         ; the format for fields fs
   (if (null? fs) ""
       (string-append (if first "" " ") (symbol->string (car (car fs)))

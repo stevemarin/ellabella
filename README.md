@@ -406,6 +406,28 @@ bug in 43. `vector->list` reads in the surface syntax; `f[k](x)` calls the
 compiled `f[k]`; `==` and an `if` without `else` compile in C kernels; and
 `if c: n = n + 1`, which read as a comparison, assigns.
 
+**Sized integers** (48). A kernel's parameters, slice elements, struct fields
+and result may be `i8 i16 i32 u8 u16 u32 u64`: storage, never arithmetic. A
+value keeps its type, any integer widens where an i64 is needed, and a sized
+place takes a narrower type, a constant that fits, or a value narrowed by
+`as-u8` (checked: an error at stage 0, a trap in C) or `wrap-u8` (modulo 2^8).
+Both are stage-0 primitives too, so `run` and C agree. A u64 is limited to the
+i64 range. `c-load` refuses an argument out of range rather than truncate it,
+and `c-import` reads `short`, `unsigned char`, `size_t` and the rest as what
+they are.
+
+**Transients** (49) are the one stage-0 write (decision 11). `(transient v)`
+makes a builder from a vector, map or string; `push!`, `vector-set!`,
+`map-set!` and `map-remove!` write it in place, the readers read it as what it
+holds so far, and `(freeze! b)` returns the immutable value in O(1) and kills
+the builder. A map builder owns the trie nodes it copies (Clojure's edit
+token), so each is copied once. A builder may be written only in the arena it
+was made in: each top-level form is one, and so is `(with-arena thunk)`, so
+nothing older is ever written. A kernel's `(inout (slice t))` may be given a
+vector builder to write into. `lib/build.eb` builds with them (`build-vector`,
+`vector-map`, `list->map`, `string-join`...), and `(words thunk)` counts what
+building allocates.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -492,6 +514,8 @@ integer overflow (24).
 | 45  | splices in the surface syntax              | yes            | `splice unless(test, body: block)`: bodies without brackets, run while generating; a `for` kernel compiles to C and agrees; `@derive` decorators; `import static`                                     |
 | 46  | a surface printer                          | yes            | `surface_show`, in eb: twelve programs from 43–45 print in the surface syntax; eleven read back as themselves and compute the same, one is refused (`lib/` authority)                                 |
 | 47  | what 44–46 found, fixed                    | yes            | a name is defined once (found 43's `q-gen2`); `vector->list`; `f[k](x)` compiled; `==` and one-armed `if` in C kernels; `if c: n = n + 1` assigns (it compared, silently); reader 3× faster           |
+| 48  | sized integers in kernels                  | yes            | `(slice u8)` is `uint8_t`, a record of four `u8` a 4-byte struct; `as-u8` checked, `wrap-u8` wraps, at stage 0 too: `run` and C agree and trap alike; c-import reads C's small integers at their sizes |
+| 49  | transients                                 | yes            | a vector of 1,000 in 1,000 words (`vector-set`: 1,001,000), a map of 1,000 in 1,919 (`map-set`: 47,240); a builder is written only in its own arena; a kernel writes into one; `lib/build.eb` |
 
 ### What plain MSP can do
 

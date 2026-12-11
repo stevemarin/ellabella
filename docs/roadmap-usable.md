@@ -903,17 +903,18 @@ Each step has one measurable acceptance test, in the style of 01–20.
 | 45  | splices in the surface syntax (done)          | `splice f(test, body: block)` without brackets: `unless` is the hand-written `if`; a `for` kernel compiles to C and agrees; `block(i)`, `name`, `syntax`, patterns; `@derive` on records and variants; `import static`; library splices can't generate effects                                 |
 | 46  | a surface printer (done)                      | `surface_show`, in eb: 43–45's eleven generated programs print in the surface syntax, read back as themselves, and compute the same (stage 0, C, 18's rows); `power[13]` is four lines; printed text loses its authority (`unchecked_add`)                                                     |
 | 47  | what 44–46 found, fixed (done)                | a name defined twice in a program's source is an error (found 43's `q-gen2`); `vector->list` reads; `f[k](x)` is the compiled call; `==` and one-armed `if` in C kernels; a silent `if c: n = n + 1` bug; reader 3× faster                                                                     |
+| 48  | sized integers in kernels (done)              | `i8`–`u64` as storage: a `(slice u8)` is C's `uint8_t`, a record of four `u8` a 4-byte struct; arithmetic widens, a sized place takes `as-u8` (checked) or `wrap-u8`, the same at stage 0, so `run` and C agree and trap alike; c-import reads `short`, `unsigned char`, `size_t` at their sizes |
+| 49  | transients (done)                             | `transient`, `push!`, `map-set!`, `freeze!`: a vector of 1,000 in 1,000 words where `vector-set` takes 1,001,000, a map of 1,000 in 1,919 words where `map-set` takes 47,240; a builder written only in its own arena (each top-level form, `with-arena`); a kernel writes into one; `lib/build.eb` |
 
 Steps 21–21d are done: they measured what staging says about run-time memory,
 simulated collecting at returns and at tail calls, and ran that policy in C
-(§8). Steps 22–29 and 31–47 are done too. What they left for later:
+(§8). Steps 22–29 and 31–49 are done too. What they left for later:
 
 - **Values, partly.** 24 added records, immutable vectors and persistent maps,
   and the value rules: strings are UTF-8 bytes (`string-ref` returns an integer,
-  `#\a` is 97) and `i64` arithmetic traps on overflow. Still to do: transients
-  (§7.11), so a vector or map can be built in O(n) (maps are HAMTs since 34, so
-  `map-set` shares all but a path); floats printing as the shortest string that
-  reads back. Wrapping operators (`+% -% *%`) exist since 36. Compiled Python
+  `#\a` is 97) and `i64` arithmetic traps on overflow. Transients (49, §7.11)
+  build a vector, map or string in O(n). Still to do: floats printing as the
+  shortest string that reads back. Wrapping operators (`+% -% *%`) exist since 36. Compiled Python
   code doesn't trap on overflow, since PyGen is frozen; it does inline
   `+% -% *%` and the library's `unchecked-add`, so fused loops stay fast.
 - **Kernels, as 27 left them.** `(c-export name (type ...) type code)` in
@@ -1095,7 +1096,8 @@ features. New features go into the semantics, `prelude.eb` and the C back end.
 6. **Virtual memory** is used only inside the runtime: one reserved range for
    the arenas and one for copying. It is never part of the semantics.
 7. **Integers** are `i64` and trap on overflow, in both tiers, with explicit
-   wrapping operators (`+%`, `*%`) and sized types in kernels.
+   wrapping operators (`+%`, `*%`) and sized types in kernels (48: `i8`–`u64`
+   are storage, never arithmetic; `as-t` narrows checked, `wrap-t` modulo 2^bits).
 8. **Bytes and strings.** A byte is an integer (`#\a` is 97), and strings are
    immutable UTF-8 bytes, in both tiers.
 9. **Maps.** Stage 0 uses persistent hash maps, not mutable tables.
@@ -1371,8 +1373,9 @@ unobservable, so the prototype's behaviour is the specification.
 returns and measure the ideal (21b); `(trace-regions thunk T tail)` replays a
 recorded call collecting at tail calls as well (21c). Still to do: `eq?` refuses
 non-atoms, `ast_key` uses content hashes in place of `id()`, generated names
-come from content (22a), `shift`/`reset` go (22b), and transients replace any
-other stage-0 mutation.
+come from content (22a), and `shift`/`reset` go (22b). Transients (49) are the
+one stage-0 write: each top-level form and each `with-arena` is an arena in
+name only, and a builder may be written only in the one it was made in.
 
 ---
 

@@ -1,0 +1,57 @@
+;; build.eb — vectors, maps and strings built in O(n), with transients (49).
+;;
+;; Each function makes a builder, writes it and freezes it inside one call,
+;; so the builder never leaves the arena it was made in, and what it returns
+;; is an ordinary immutable value.
+;;
+;;   (build-vector n f)        #((f 0) ... (f n-1))
+;;   (vector-map f v)          #((f x) ...) for each x of v
+;;   (vector-filter p v)       the x of v for which (p x), in order
+;;   (vector-append a b)       a's elements, then b's
+;;   (list->map kvs)           a map of the pairs (k . v) in kvs; a later
+;;                             pair wins
+;;   (map-map f m)             m with each value x replaced by (f k x)
+;;   (string-join strs sep)    the strings of list strs, sep between them
+
+(export build-vector vector-map vector-filter vector-append list->map map-map string-join)
+
+(def (build-vector n f)
+  (let b (transient (vector))
+    (letrec go (fn (i) (if (= i n) (freeze! b) (do (push! b (f i)) (go (+ i 1)))))
+      (go 0))))
+
+(def (vector-map f v) (build-vector (vector-length v) (fn (i) (f (vector-ref v i)))))
+
+(def (vector-filter p v)
+  (let b (transient (vector))
+    (letrec go (fn (i)
+                 (cond ((= i (vector-length v)) (freeze! b))
+                       ((p (vector-ref v i)) (do (push! b (vector-ref v i)) (go (+ i 1))))
+                       (else (go (+ i 1)))))
+      (go 0))))
+
+(def (vector-append a b)
+  (let t (transient a)
+    (letrec go (fn (i) (if (= i (vector-length b)) (freeze! t)
+                           (do (push! t (vector-ref b i)) (go (+ i 1)))))
+      (go 0))))
+
+(def (list->map kvs)
+  (let b (transient empty-map)
+    (letrec go (fn (xs) (if (null? xs) (freeze! b)
+                            (do (map-set! b (car (car xs)) (cdr (car xs))) (go (cdr xs)))))
+      (go kvs))))
+
+(def (map-map f m)                 ; the same keys: the builder starts from m's trie
+  (let b (transient m)
+    (letrec go (fn (ks) (if (null? ks) (freeze! b)
+                            (do (map-set! b (car ks) (f (car ks) (map-get m (car ks))))
+                                (go (cdr ks)))))
+      (go (map-keys m)))))
+
+(def (string-join strs sep)
+  (let b (transient "")
+    (letrec go (fn (xs first)
+                 (if (null? xs) (freeze! b)
+                     (do (if first #f (push! b sep)) (push! b (car xs)) (go (cdr xs) #f))))
+      (go strs #t))))

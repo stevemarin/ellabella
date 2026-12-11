@@ -1,0 +1,46 @@
+=== 1. as- and wrap- at stage 0
+as-u8 200: 200   wrap-u8 300: 44   wrap-i8 200: -56   wrap-u16 -1: 65535   wrap-i32 2^31: -2147483648
+as-u8 300:    LangError: as-u8: 300 is out of u8 range
+as-i16 -40000: LangError: as-i16: -40000 is out of i16 range
+as-u64 -1:    LangError: as-u64: -1 is out of u64 range
+as-u64 2^63-1: 9223372036854775807
+
+=== 2. brighten: (slice u8) in, (inout (slice u8)) out
+   typedef struct { const uint8_t *p; long n; } msp_slice_uint8_t;
+   typedef struct { uint8_t *p; long n; } msp_mslice_uint8_t;
+   long brighten(msp_slice_uint8_t src_1, msp_mslice_uint8_t dst_2, long k_3) {
+           (void)(dst_2.p[msp_idx(i_5, dst_2.n)] = msp_as_u8(((x_6 > 255) ? 255 : x_6)));
+C:   #(10 110 210 255 255)
+run: #(10 110 210 255 255)
+C,   k = -105: LangError: brighten: as-u8: out of u8 range
+run, k = -105: LangError: as-u8: -105 is out of u8 range
+C,   a 300 in the slice: LangError: 300 is out of u8 range
+sum8 C: 118   run: 118   i64 sum: 630
+
+=== 3. a record of u8 fields is a 4-byte C struct
+c-type: (struct rgba ((r u8) (g u8) (b u8) (a u8)))
+   struct rgba { uint8_t r; uint8_t g; uint8_t b; uint8_t a; };
+C:   #<rgba 124 124 124 255>
+run: #<rgba 124 124 124 255>
+valid (1 2 3 4): #t   valid (1 2 300 4): #f
+C, a 300 field: LangError: 300 is out of u8 range
+
+=== 4. sized results, u64
+low_byte 4660: 52   half 2^63-1: 4611686018427387903
+half -2: LangError: -2 is out of u64 range
+   uint64_t half(uint64_t x_1) {
+
+=== 5. a C header's fields at their sizes
+(struct sample ((level u8) (delta i16) (id u32) (count u64) (tiny i8)) '48/pixels.h')
+     return ((struct sample){msp_as_u8(msp_add(s_1.level, 1)), msp_as_i16(msp_sub(s_1.delta, 1)), s_1.id, msp_as_u64(msp_add(msp_from_u64(s_1.count), 1)), ((int8_t)msp_mul(s_1.tiny, 2))});
+C:   #<sample 255 -32768 4000000000 42 -56>
+C, level 255: LangError: bump: as-u8: out of u8 range
+
+=== 6. a long is never stored into a sized place silently
+vector-set! of an i64:  OffshoreError: the value vector-set! writes: i64 where u8 is needed
+a constant too big:     OffshoreError: the value vector-set! writes: 300 doesn't fit in u8
+an i64 result as u16:   OffshoreError: the result of k: i64 where u16 is needed
+an i16 into a u8 field: OffshoreError: field level of sample: i16 where u8 is needed
+an i8 into a u64 field: OffshoreError: field count of sample: i8 where u64 is needed
+a u8 into an i16 field, inside its range: k
+a constant that fits:   k

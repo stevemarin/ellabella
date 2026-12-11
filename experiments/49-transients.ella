@@ -1,0 +1,131 @@
+# 49 — transients: the one stage-0 write (decision 11, S2).
+#
+# Stage 0 is immutable, so building a vector one element at a time with
+# vector_set copies it each time: O(n^2). A map's map_set copies the path to
+# its key. Clojure's answer is a transient: a builder that is written in
+# place, then frozen, in O(1), into the immutable value. Here:
+#
+#   transient(v)            a builder starting from vector, map or string v
+#   push!(b, x)             x at the end (for a string: a byte or a string)
+#   vector_set!(b, i, x)    map_set!(b, k, v)    map_remove!(b, k)
+#   freeze!(b)              the value; b is dead after it
+#   with_arena(thunk)       thunk's value, computed in a new arena
+#
+# vector_ref, vector_length, map_get, map_has? and map_size read a builder as
+# what it holds so far. lib/build.eb builds with them: build_vector,
+# vector_map, vector_filter, vector_append, list->map, map_map, string_join.
+#
+# The rule that keeps memory one-directional (newer objects point to older
+# ones, never the reverse) is that a builder may be written only in the
+# arena it was made in. Each top-level form is an arena, and so is
+# with_arena. In the native runtime this is the p >= mark test arenas make
+# anyway. A map builder owns the trie nodes it copies (an edit token, as
+# in Clojure), so each node is copied at most once and freezing just drops
+# the token.
+#
+# A kernel's (inout (slice t)) parameter may be given a vector builder: the
+# kernel writes into it, and stage 0 freezes it afterwards (L7: no copy in
+# the native runtime).
+#
+# The acceptance test: vectors and maps built in O(n) words where
+# vector_set and map_set take O(n^2) and O(n log n); the same values; writes
+# after freezing, from a later form, and across with_arena refused; a
+# kernel writing into a builder.
+
+import "../lib/build.eb"
+import "../lib/c.eb"
+
+def report(label, thunk):             # a value, or an error's first line
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+# ---------------------------------------- 1. vectors in O(n)
+print("=== 1. a vector of n squares: words allocated")
+def by_vector_set(n):                 # each vector_set copies the vector
+    def go(v, i):
+        if i == n: v
+        else: go(vector_set(v, i, i * i), i + 1)
+    go(list->vector(zeros(n)), 0)
+def zeros(n):
+    if n == 0: nil else: cons(0, zeros(n - 1))
+def by_builder(n): build_vector(n, fn(i): i * i)
+def compare(n):
+    slow = words(fn(): by_vector_set(n))
+    fast = words(fn(): by_builder(n))
+    print("  n =", n, " vector_set:", cdr(slow), " builder:", cdr(fast),
+          " same:", equal?(car(slow), car(fast)))
+compare(10)
+compare(100)
+compare(1000)
+print("vector_map:", vector_map(fn(x): x + 1, vector(1, 2, 3)),
+      " vector_filter:", vector_filter(fn(x): x > 1, vector(3, 1, 2)),
+      " vector_append:", vector_append(vector(1, 2), vector(3)))
+
+# ---------------------------------------- 2. maps
+print("")
+print("=== 2. a map of n keys: words allocated")
+def pairs(n, i):
+    if i == n: nil else: cons(cons(i, i * i), pairs(n, i + 1))
+def by_map_set(kvs, m):
+    if null?(kvs): m else: by_map_set(cdr(kvs), map_set(m, car(car(kvs)), cdr(car(kvs))))
+def compare_maps(n):
+    kvs = pairs(n, 0)
+    slow = words(fn(): by_map_set(kvs, empty_map))
+    fast = words(fn(): list->map(kvs))
+    print("  n =", n, " map_set:", cdr(slow), " builder:", cdr(fast),
+          " same:", equal?(car(slow), car(fast)))
+compare_maps(100)
+compare_maps(1000)
+m = list->map(pairs(5, 0))
+print("map_map:", map_map(fn(k, x): x + k, m), "  m unchanged:", m)
+print("string_join:", string_join(list("a", "bc", "d"), ", "))
+
+# ---------------------------------------- 3. a builder's life
+print("")
+print("=== 3. read while building, then frozen")
+def life():
+    b = transient(vector(1, 2))
+    push!(b, 3)
+    vector_set!(b, 0, 10)
+    print("  so far:", b, " length", vector_length(b), " b[0] =", vector_ref(b, 0))
+    v = freeze!(b)
+    print("  frozen:", v, " the builder:", b)
+    report("  a write after freeze!:", fn(): push!(b, 4))
+    report("  freeze! again:        ", fn(): freeze!(b))
+    report("  equal? on a builder:  ", fn(): equal?(transient(v), v))
+life()
+
+# ---------------------------------------- 4. the arena rule
+print("")
+print("=== 4. only the current arena's builders are written")
+kept = transient(vector())            # made in this top-level form, its arena
+report("from a later form:   ", fn(): push!(kept, 1))
+def across():
+    outer = transient(vector())
+    report("  inside with_arena, a builder made outside:",
+           fn(): with_arena(fn(): push!(outer, 1)))
+    inner = with_arena(fn(): push!(transient(vector()), 1))
+    report("  after with_arena, a builder made inside:  ", fn(): push!(inner, 2))
+    print("  made and frozen inside, the value is fine:",
+          with_arena(fn(): freeze!(push!(transient(vector()), 1))))
+    print("  and outer is still writable here:", freeze!(push!(outer, 9)))
+across()
+
+# ---------------------------------------- 5. a kernel writes into a builder
+print("")
+print("=== 5. a kernel's (inout (slice i64)) given a builder")
+def fill[](out, k):                   # out[i] = k * i, in C
+    var i = 0
+    while i < vector_length(out):
+        vector_set!(out, i, k * i)
+        i = i + 1
+    i
+fill_c = c_load(kernel('fill, '((inout (slice i64)) i64), 'i64, generated(fill)))
+def in_c():
+    b = transient(build_vector(5, fn(i): 0))
+    fill_c(b, 7)
+    freeze!(b)
+print("written in C, frozen at stage 0:", in_c())

@@ -14,6 +14,7 @@ from .values import (
     LETREC,
     QUOTE,
     Ast,
+    Builder,
     Closure,
     Code,
     Const,
@@ -54,6 +55,11 @@ def show(v: Value) -> str:
         return "#(" + " ".join(map(show, v.items)) + ")"
     if isinstance(v, PMap):
         return "#{" + ", ".join(f"{show(k)} {show(x)}" for k, x in map_items(v)) + "}"
+    if isinstance(v, Builder):  # (49)
+        if v.edit is None:
+            return f"#<frozen {v.kind} builder>"
+        n = v.size if v.kind == "map" else len(v.data)
+        return f"#<{v.kind} builder, {n} so far>"
     if isinstance(v, Proof):
         vs = " ".join(flat(closed_ast(a)) for a in v.vectors())
         at = "" if (v.lo, v.hi) == (0, 1) else f" {v.lo:+}..{v.hi - 1:+}"

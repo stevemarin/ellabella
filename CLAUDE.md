@@ -61,4 +61,9 @@ Run all three harnesses and mypy before calling a change done.
 - A module defines each name once (47): an experiment can't redefine a name it
   defined or one a file it loads defined; a later `load` may redefine an
   earlier load's. Use a new name.
+- Stage 0 is immutable but for builders (49): `transient`/`push!`/`freeze!`,
+  written only in the arena they were made in (each top-level form, each
+  `with-arena`). Build vectors and maps with them (`lib/build.eb`), not with
+  repeated `vector-set`. Kernel sized integers (48) are storage: narrow with
+  `as-t`/`wrap-t`.
 - Commit only when asked. Work happens on `extend-to-general-purpose`.

@@ -4,9 +4,9 @@
 
 #include "41-packet.h"
 
-static long f_2(long m_3);
+static int32_t f_2(long m_3);
 
-static long f_2(long m_3) {
+static int32_t f_2(long m_3) {
   #line 28 "../lib/format.eb"
   long q_4 = msp_div(msp_add(m_3, 9), 10);
   #line 29 "../lib/format.eb"
@@ -46,9 +46,9 @@ long pkt_print(struct pkt p_1) {
   #line 86 "../lib/format.eb"
   (void)putchar(61);
   #line 33 "../lib/format.eb"
-  long v_5 = p_1.src_port;
+  int32_t v_5 = p_1.src_port;
   #line 33 "../lib/format.eb"
-  long t1_;
+  int32_t t1_;
   #line 34 "../lib/format.eb"
   if ((v_5 < 0)) {
     #line 35 "../lib/format.eb"
@@ -82,9 +82,9 @@ long pkt_print(struct pkt p_1) {
   #line 36 "../lib/format.eb"
   (void)putchar(61);
   #line 33 "../lib/format.eb"
-  long v_6 = p_1.dst_port;
+  int32_t v_6 = p_1.dst_port;
   #line 33 "../lib/format.eb"
-  long t2_;
+  int32_t t2_;
   #line 34 "../lib/format.eb"
   if ((v_6 < 0)) {
     #line 35 "../lib/format.eb"
@@ -110,7 +110,7 @@ long pkt_print(struct pkt p_1) {
   #line 33 "../lib/format.eb"
   long v_7 = p_1.len;
   #line 33 "../lib/format.eb"
-  long t3_;
+  int32_t t3_;
   #line 34 "../lib/format.eb"
   if ((v_7 < 0)) {
     #line 35 "../lib/format.eb"
@@ -142,7 +142,7 @@ long pkt_print(struct pkt p_1) {
   #line 33 "../lib/format.eb"
   long v_8 = (p_1.urgent ? 1 : 0);
   #line 33 "../lib/format.eb"
-  long t4_;
+  int32_t t4_;
   #line 34 "../lib/format.eb"
   if ((v_8 < 0)) {
     #line 35 "../lib/format.eb"
@@ -225,7 +225,7 @@ pkt{src_port=8080 dst_port=443 len=1500 urgent=1 note=...}
 === eb-build
 ('41-plan2.h' '41-plan2.c')
 functions in the .c:
-   static long f_2(long m_3) {
+   static int32_t f_2(long m_3) {
    long pkt_print(struct pkt p_1) {
    bool is_http_get(msp_str t_1) {
    bool is_get(msp_str s_1) {

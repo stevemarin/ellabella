@@ -158,7 +158,38 @@ def ctshow(t: CType) -> str:
     return {"long": "i64"}.get(t, t)
 
 
-_C_TYPES = {"long": "long", "bool": "bool", "char": "char", "str": "msp_str"}
+# Sized integers (48): types of storage (parameters, slice elements, struct
+# fields, results, variables), never of arithmetic. Any integer will do
+# where an i64 is needed: it widens. A sized place takes a value of its own
+# type, narrowed by as-t (checked: out of range is an error, a trap in C) or
+# wrap-t (modulo 2^bits), or a constant that fits. A u64 is limited to the
+# i64 range, at stage 0 and when C reads one.
+SIZED: dict[str, tuple[str, int, int]] = {  # name -> (C type, least, greatest)
+    "i8": ("int8_t", -(2**7), 2**7 - 1),
+    "i16": ("int16_t", -(2**15), 2**15 - 1),
+    "i32": ("int32_t", -(2**31), 2**31 - 1),
+    "u8": ("uint8_t", 0, 2**8 - 1),
+    "u16": ("uint16_t", 0, 2**16 - 1),
+    "u32": ("uint32_t", 0, 2**32 - 1),
+    "u64": ("uint64_t", 0, 2**63 - 1),
+}
+WRAPS = ("i8", "i16", "i32", "u8", "u16", "u32")  # wrap-u64 would leave the i64 range
+
+
+def sized(t: CType) -> str | None:
+    """The sized integer type t is, if it is one."""
+    t = tfind(t)
+    return t if isinstance(t, str) and t in SIZED else None
+
+
+def is_int(t: CType) -> bool:
+    t = tfind(t)
+    return t == "long" or sized(t) is not None
+
+
+_C_TYPES = {"long": "long", "bool": "bool", "char": "char", "str": "msp_str"} | {
+    k: c for k, (c, _, _) in SIZED.items()
+}
 _C_PRIMS: dict[
     str, tuple[Any, str | None]
 ] = {  # name -> (argument types, or "n" for any number of longs; result)
@@ -187,6 +218,8 @@ _C_PRIMS: dict[
     "unchecked-ref": ("slice", None),  # 28: only the standard library emits it
     "unchecked-set!": ("slice", "set"),  # 42: the same
     "unchecked-add": (("long", "long"), "long"),  # 36: the same
+    **{f"as-{t}": (("long",), t) for t in SIZED},  # narrowing (48)
+    **{f"wrap-{t}": (("long",), t) for t in WRAPS},
 }
 _C_CHECKED = {"+": "msp_add", "-": "msp_sub", "*": "msp_mul"}
 _C_WRAPPING = {"+%": "+", "-%": "-", "*%": "*"}
@@ -252,6 +285,7 @@ C_PRELUDE = """\
 #define MSP_C_PRELUDE
 #include <limits.h>
 #include <stdbool.h>
+#include <stdint.h>
 typedef struct { const char *p; long n; } msp_str;
 /* A trap (36): an integer overflow, a division by zero or an index out of
    range stops the program, where stage 0 raises an error. Define MSP_TRAP
@@ -288,6 +322,23 @@ static inline long msp_mod(long a, long b) {
   long r = a % b;
   return (r != 0 && (r < 0) != (b < 0)) ? r + b : r;
 }
+/* sized integers (48): as-t narrows, checked; a u64 read is an i64 */
+#define MSP_AS(t, ct, lo, hi) \
+  static inline ct msp_as_##t(long x) { \
+    if (x < (lo) || x > (hi)) MSP_TRAP("as-" #t ": out of " #t " range"); \
+    return (ct)x; \
+  }
+MSP_AS(i8, int8_t, INT8_MIN, INT8_MAX)
+MSP_AS(i16, int16_t, INT16_MIN, INT16_MAX)
+MSP_AS(i32, int32_t, INT32_MIN, INT32_MAX)
+MSP_AS(u8, uint8_t, 0, UINT8_MAX)
+MSP_AS(u16, uint16_t, 0, UINT16_MAX)
+MSP_AS(u32, uint32_t, 0, (long)UINT32_MAX)
+MSP_AS(u64, uint64_t, 0, LONG_MAX)
+static inline long msp_from_u64(uint64_t x) {
+  if (x > (uint64_t)LONG_MAX) MSP_TRAP("a u64 out of i64 range");
+  return (long)x;
+}
 /* a slice index, checked: out of range traps (unless proved: 28) */
 static inline long msp_idx(long i, long n) {
   if ((unsigned long)i >= (unsigned long)n) MSP_TRAP("index out of range");
@@ -311,6 +362,19 @@ static inline int msp_i32(long x) {
 """
 
 
+SIZED_CTYPES: dict[str, Any] = {
+    "i8": ctypes.c_int8,
+    "i16": ctypes.c_int16,
+    "i32": ctypes.c_int32,
+    "u8": ctypes.c_uint8,
+    "u16": ctypes.c_uint16,
+    "u32": ctypes.c_uint32,
+    "u64": ctypes.c_uint64,
+    "i64": ctypes.c_long,
+    "bool": ctypes.c_bool,
+}
+
+
 def include_line(header: str, file_dir: str) -> str:
     """#include a header: one next to the program by its path, with
     quotes; any other from the system's (39)."""
@@ -319,7 +383,7 @@ def include_line(header: str, file_dir: str) -> str:
     return f"#include <{header}>"
 
 
-_CF_TYPES = {"i32": "long", "i64": "long", "bool": "bool"}  # C type -> kernel type
+_CF_TYPES = {"i64": "long", "bool": "bool"} | {t: t for t in SIZED}  # C type -> kernel type
 
 
 class CFunction:
@@ -356,14 +420,16 @@ class CFunction:
             f = next((getattr(lib, self.name) for lib in libs if hasattr(lib, self.name)), None)
             if f is None:
                 raise LangError(f"{self.name}: no library loaded here defines it")
-            ct = {"i32": ctypes.c_int, "i64": ctypes.c_long, "bool": ctypes.c_bool}
-            f.argtypes = [ct[t.name] for t in self.params]
-            f.restype = ct[self.result.name]
+            f.argtypes = [SIZED_CTYPES[t.name] for t in self.params]
+            f.restype = SIZED_CTYPES[self.result.name]
             self._f = f
-        for x, t in zip(xs, self.params):
-            if t is S("i32") and not -(2**31) <= x < 2**31:
-                raise LangError(f"{self.name}: argument out of int range")
+        for x, t in zip(xs, self.params):  # an argument narrows, checked (48)
+            if t.name in SIZED and not SIZED[t.name][1] <= x <= SIZED[t.name][2]:
+                kind = "int" if t is S("i32") else t.name
+                raise LangError(f"{self.name}: argument out of {kind} range")
         r = self._f(*xs)
+        if self.result is S("u64") and r > SIZED["u64"][2]:
+            raise LangError(f"{self.name}: a u64 out of i64 range")
         return bool(r) if self.result is S("bool") else r
 
 
@@ -473,6 +539,8 @@ class CGen:
         self.cnames: dict[Sym, str] = {}  # a lifted function -> its C name
         self.statics: set[str] = set()  # the C unit's function names
         self.c_calls: dict[int, CFunction] = {}  # id(call node) -> the C function (39)
+        self.u64_reads: set[int] = set()  # nodes reading a u64, checked in C (48)
+        self.ints: list[tuple[CType, str]] = []  # types to end integers (48)
 
     # ---- preparation: a fresh tree, cond as nested if, literals unwrapped
     def prep(self, e: Ast) -> Ast:
@@ -581,9 +649,10 @@ class CGen:
         return self.case_of[case]
 
     def sig_type(self, t: Value, top: bool = False) -> CType:
-        """A type of the signature, as data: i64 bool str (slice t)
-        (struct name ((field t) ...)) and, for a parameter, (inout t)."""
-        if t in (S("i64"), S("bool"), S("str")):
+        """A type of the signature, as data: i64 bool str, a sized integer
+        (48), (slice t) (struct name ((field t) ...)) and, for a parameter,
+        (inout t)."""
+        if t in (S("i64"), S("bool"), S("str")) or isinstance(t, Sym) and t.name in SIZED:
             name: str = t.name
             return {"i64": "long"}.get(name, name)
         if isinstance(t, Pair) and t.car is S("slice"):
@@ -627,15 +696,17 @@ class CGen:
         raise OffshoreError(f"not a kernel type: {show(t)}")
 
     def field_type(self, t: Value, tag: Sym) -> CType:
-        if tag in self.headers:  # a C header's types: a C int reads as an i64
-            if t is S("i32"):
-                return "long"
-            if t is S("cstr") or not (
+        if tag in self.headers and (  # a C header's types
+            t is S("cstr")
+            or not (
                 t in (S("i64"), S("bool"))
+                or isinstance(t, Sym)
+                and t.name in SIZED
                 or isinstance(t, Pair)
                 and t.car is S("struct")
-            ):
-                return ("opaque", flat(t))  # kept, passed along, never computed with
+            )
+        ):
+            return ("opaque", flat(t))  # kept, passed along, never computed with
         return self.sig_type(t)
 
     def c_function(self, h: Ast, env: CEnv) -> CFunction | None:
@@ -708,6 +779,61 @@ class CGen:
         )
 
     # ---- type inference
+    def want_long(self, t: CType, where: str) -> None:
+        """t, where an i64 is needed: any integer, which widens (48). A
+        type still unknown stays so, to be learnt elsewhere, but must end
+        an integer."""
+        if isinstance(tfind(t), TVar):
+            self.ints.append((t, where))
+        elif not is_int(t):
+            tunify(t, "long", where)
+
+    def store(self, e: Ast, t: CType, want: CType, where: str) -> None:
+        """e, of type t, stored where a want is: a sized place takes a type
+        whose range is inside its own, or a constant that fits; an i64 one
+        takes any integer (48)."""
+        w, v = sized(want), sized(t)
+        if w and isinstance(e, int) and not isinstance(e, bool):
+            if not SIZED[w][1] <= e <= SIZED[w][2]:
+                raise OffshoreError(f"{where}: {e} doesn't fit in {w}")
+            return
+        if v and (
+            tfind(want) == "long"
+            or w
+            and SIZED[w][1] <= SIZED[v][1]
+            and SIZED[v][2] <= SIZED[w][2]
+        ):
+            return
+        tunify(t, want, where)
+
+    def join(self, a: Ast, ta: CType, b: Ast, tb: CType, where: str) -> CType:
+        """The type of a value that is a's or b's: two integer types meet
+        at i64, unless one is a constant fitting the other (48)."""
+        x, y = tfind(ta), tfind(tb)
+        if sized(x) or sized(y):
+            for e, t, other in ((b, y, x), (a, x, y)):
+                w = sized(other)
+                if (
+                    w
+                    and isinstance(e, int)
+                    and not isinstance(e, bool)
+                    and SIZED[w][1] <= e <= SIZED[w][2]
+                ):
+                    return other
+            if x == y:
+                return x
+            if is_int(x) and is_int(y):
+                return "long"
+        tunify(ta, tb, where)
+        return ta
+
+    def read(self, e: Ast, t: CType) -> CType:
+        """The type of node e, which reads a value of type t: C checks a
+        u64 fits an i64 (48)."""
+        if sized(t) == "u64":
+            self.u64_reads.add(id(e))
+        return t
+
     def infer(self, e: Ast, env: CEnv) -> CType:
         t = self._infer(e, env)
         if isinstance(e, list):
@@ -758,8 +884,7 @@ class CGen:
                 raise OffshoreError("an if without an else can't be offshored")
             tunify(self.infer(e[1], env), "bool", "the test of an if")
             t = self.infer(e[2], env)
-            tunify(t, self.infer(e[3], env), "the branches of an if")
-            return t
+            return self.join(e[2], t, e[3], self.infer(e[3], env), "the branches of an if")
         if h is AND or h is OR:
             for x in e[1:]:
                 tunify(self.infer(x, env), "bool", f"an operand of {h.name}")
@@ -778,7 +903,7 @@ class CGen:
             if self.owner.get(x, False) != self.cur:
                 raise OffshoreError(f"set! of {x.name} from inside another function")
             self.assigned.add(x)
-            tunify(self.infer(e[2], env), env[x], f"the value assigned to {x.name}")
+            self.store(e[2], self.infer(e[2], env), env[x], f"the value assigned to {x.name}")
             return env[x]
         if h is WHILE:
             tunify(self.infer(e[1], env), "bool", "the test of a while")
@@ -804,7 +929,7 @@ class CGen:
                 for p, t in zip(rhs[1], pts):
                     self.ty[p] = env2[p] = t
                     self.owner[p] = name
-                tunify(self.infer(rhs[2], env2), rt, f"the result of {name.name}")
+                self.store(rhs[2], self.infer(rhs[2], env2), rt, f"the result of {name.name}")
             self.cur = saved
             return self.infer(e[2], env)
         if h is FN:
@@ -819,7 +944,7 @@ class CGen:
                 ("variant", self.case_of[e[2]]) if case else ("struct", e[2]),
                 f"the record of {e[2].name}-{fs[e[3]][0].name}",
             )
-            return fs[e[3]][1]
+            return self.read(e, fs[e[3]][1])
         if h is C_IS:
             v = self.variant_of(e[2])
             tunify(self.infer(e[1], env), ("variant", v), f"the {v.name} tested for {e[2].name}")
@@ -838,18 +963,22 @@ class CGen:
             if len(fs) != len(e) - 2:
                 raise OffshoreError(f"make-{e[1].name} takes {len(fs)} fields")
             for (f, t), a in zip(fs, e[2:]):
-                tunify(self.infer(a, env), t, f"field {f.name} of {e[1].name}")
+                self.store(a, self.infer(a, env), t, f"field {f.name} of {e[1].name}")
             return ("struct", e[1])
         cf = self.c_function(h, env)
         if cf is not None:
             cpts, crt = cf.kernel_types()
             if len(cpts) != len(e) - 1:
                 raise OffshoreError(f"{cf.name} takes {len(cpts)} arguments, called with {len(e) - 1}")
-            for a, t in zip(e[1:], cpts):
-                tunify(self.infer(a, env), t, f"an argument of {cf.name}")
+            for a, t in zip(e[1:], cpts):  # a sized parameter narrows, checked
+                ta = self.infer(a, env)
+                if sized(t):
+                    self.want_long(ta, f"an argument of {cf.name}")
+                else:
+                    tunify(ta, t, f"an argument of {cf.name}")
             self.c_calls[id(e)] = cf
             self.decls.setdefault(("include", cf.header), include_line(cf.header, self.I.file_dir))
-            return crt
+            return self.read(e, crt)
         if isinstance(h, Sym) and h not in env and h not in self.funs and self.is_module_fn(h):
             ts = [self.infer(a, env) for a in e[1:]]
             inst = self.instance(h, ts)
@@ -862,7 +991,7 @@ class CGen:
                     f"{h.name} takes {len(pts)} arguments, called with {len(e) - 1}"
                 )
             for a, t in zip(e[1:], pts):
-                tunify(self.infer(a, env), t, f"an argument of {h.name}")
+                self.store(a, self.infer(a, env), t, f"an argument of {h.name}")
             return rt
         if self.is_prim(h, env):
             args, res = _C_PRIMS[h.name]
@@ -880,14 +1009,14 @@ class CGen:
                             "(inout (slice t))"
                         )
                     tunify(s, ("mslice", elt), f"the vector of {h.name}")
-                    tunify(ts[1], "long", "an index")
-                    tunify(ts[2], elt, f"the value {h.name} writes")
+                    self.want_long(ts[1], "an index")
+                    self.store(e[3], ts[2], elt, f"the value {h.name} writes")
                     return elt
                 kind = s[0] if isinstance(s, tuple) and s[0] == "mslice" else "slice"
                 tunify(ts[0], (kind, elt), f"the vector of {h.name}")
                 if res is None:
-                    tunify(ts[1], "long", "an index")
-                    return elt
+                    self.want_long(ts[1], "an index")
+                    return self.read(e, elt)
                 return res
             assert res is not None  # None only for vector-ref: the element's type
             if args == "n":
@@ -897,13 +1026,19 @@ class CGen:
             elif args is None:  # eq?, equal?
                 if len(ts) != 2:
                     raise OffshoreError(f"{h.name} takes two arguments")
+                if is_int(ts[0]) and is_int(ts[1]):  # any two integers (48)
+                    self.ty[(h.name, id(e))] = "long"
+                    return res
                 tunify(ts[0], ts[1], f"the arguments of {h.name}")
                 self.ty[(h.name, id(e))] = ts[0]
                 return res
             if len(ts) != len(args):
                 raise OffshoreError(f"{h.name} takes {len(args)} arguments")
             for t, want in zip(ts, args):
-                tunify(t, want, f"an argument of {h.name}")
+                if want == "long":
+                    self.want_long(t, f"an argument of {h.name}")
+                else:
+                    tunify(t, want, f"an argument of {h.name}")
             return res
         raise OffshoreError(
             f"can't offshore a call to {clip(flat(h), 40)}: only C primitives and letrec functions"
@@ -1116,6 +1251,12 @@ class CGen:
         return self._expr(e)
 
     def _expr(self, e: Ast) -> tuple[list[str], str]:
+        s, c = self._expr1(e)
+        if id(e) in self.u64_reads or isinstance(e, Sym) and sized(self.ty.get(e, "")) == "u64":
+            return s, f"msp_from_u64({c})"  # a u64 reads as an i64, checked (48)
+        return s, c
+
+    def _expr1(self, e: Ast) -> tuple[list[str], str]:
         if not isinstance(e, list):
             return [], self.atom(e)
         h = e[0]
@@ -1194,9 +1335,13 @@ class CGen:
             cf = self.c_calls[id(e)]
             args = [
                 a
-                if t is not S("i32") or re.fullmatch(r"\(?-?\d{1,9}\)?", a)  # fits an int
+                if t.name not in SIZED
+                or isinstance(x, int)
+                and SIZED[t.name][1] <= x <= SIZED[t.name][2]  # a constant that fits
                 else f"msp_i32({a})"
-                for a, t in zip(args, cf.params)
+                if t is S("i32")
+                else f"msp_as_{t.name}({a})"  # (48)
+                for a, t, x in zip(args, cf.params, e[1:])
             ]
             return stmts, f"{cf.name}({', '.join(args)})"
         if h in self.lifted:
@@ -1220,6 +1365,10 @@ class CGen:
         if name == "vector-set!":
             self.rep["bounds checks"] += 1
             return stmts, f"({args[0]}.p[msp_idx({args[1]}, {args[0]}.n)] = {args[2]})"
+        if name.startswith("as-"):  # narrowing, checked (48)
+            return stmts, f"msp_as_{name[3:]}({args[0]})"
+        if name.startswith("wrap-"):  # modulo 2^bits, as C's conversion is
+            return stmts, f"(({SIZED[name[5:]][0]}){args[0]})"
         if name == "not":
             return stmts, f"(!{args[0]})"
         if name == "string-ref":
@@ -1259,7 +1408,7 @@ class CGen:
             return stmts, f"{args[0]}.n"
         if name == "eq?" and tres(self.ty[("eq?", id(e))]) == "str":
             raise OffshoreError("eq? on strings can't be offshored")
-        if name == "equal?" and tres(self.ty[("equal?", id(e))]) not in ("long", "bool", "char"):
+        if name == "equal?" and tres(self.ty[("equal?", id(e))]) not in ("long", "bool", "char", *SIZED):
             raise OffshoreError("equal? can be offshored only on integers, bools and bytes")
         if len(args) == 1:
             return stmts, args[0]
@@ -1502,7 +1651,10 @@ class CGen:
         self.cur = None
         rt = self.infer(e[2], env)
         if rtype is not None:
-            tunify(rt, rtype, f"the result of {self.name}")
+            self.store(e[2], rt, rtype, f"the result of {self.name}")
+        for t, where in self.ints:
+            if not isinstance(tfind(t), TVar) and not is_int(t):
+                tunify(t, "long", where)
         return self.name, e, env, rt
 
     def emit_instances(self) -> None:

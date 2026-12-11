@@ -1,0 +1,168 @@
+; 48 — sized integers in kernels: i8 i16 i32 u8 u16 u32 u64.
+;
+; Decision 7 says integers are i64, trapping on overflow, with sized types in
+; kernels. Until now a kernel knew i64, bool and str: a byte buffer was a
+; slice of longs, eight times its size, and c-import read a header's short or
+; unsigned char as an int, which only worked because C converted it.
+;
+; A sized integer is a type of storage, never of arithmetic: a kernel's
+; parameters, a slice's elements, a struct's fields, its result, a variable.
+;
+;   A value keeps its type: a byte read from a (slice u8) is a u8.
+;   Where an i64 is needed (arithmetic, comparison, an index, an i64 place)
+;     any integer will do: it widens, so arithmetic stays i64 and still
+;     traps on overflow.
+;   A sized place takes a type whose range is inside its own (a u8 into an
+;     i16), a constant that fits, or a value narrowed to it:
+;       (as-u8 x)    checked: out of range is an error at stage 0, a trap in C
+;       (wrap-u8 x)  x modulo 2^8, into u8's range (there is no wrap-u64)
+;
+; Both are primitives at stage 0 too, meaning the same, so a kernel's code
+; still runs with run and agrees with C. A u64 is limited to the i64 range:
+; as-u64 of a negative number is an error, and C reading a u64 above it traps.
+; c-load checks what it hands C (a 300 for a u8 parameter is an error, where
+; ctypes would truncate it), and c-import reads each C integer type as the
+; sized type it is. Records may declare sized fields: a C layout when
+; exported, and derive-validate checks the range.
+;
+; The acceptance test: a byte kernel over (slice u8) with C's uint8_t, the
+; same answers from run and from C, traps the same in both, a 4-byte struct,
+; a header's small fields read and written at their sizes, and the type
+; errors that keep a long from being stored silently into a byte.
+
+(import "../lib/c.eb")
+
+(def (report label thunk)          ; a value, or an error's first line
+  (let r (try thunk)
+    (print label (if (car r) (cdr r) (first-line (cdr r) 0)))))
+(def (first-line s i)
+  (cond ((= i (string-length s)) s)
+        ((= (string-ref s i) 10) (substring s 0 i))
+        (else (first-line s (+ i 1)))))
+(def (lines-with word s)           ; the lines of s that contain word
+  (keep-lines word s 0 0))
+(def (keep-lines word s start i)
+  (cond ((= i (string-length s)) nil)
+        ((= (string-ref s i) 10)
+         (let l (substring s start i)
+           (if (contains? word l 0)
+               (cons l (keep-lines word s (+ i 1) (+ i 1)))
+               (keep-lines word s (+ i 1) (+ i 1)))))
+        (else (keep-lines word s start (+ i 1)))))
+(def (contains? w s i)
+  (cond ((> (+ i (string-length w)) (string-length s)) #f)
+        ((equal? (substring s i (+ i (string-length w))) w) #t)
+        (else (contains? w s (+ i 1)))))
+(def (show-lines word s) (map (fn (l) (print "  " l)) (lines-with word s)))
+
+;; ---------------------------------------- 1. narrowing at stage 0
+(print "=== 1. as- and wrap- at stage 0")
+(print "as-u8 200:" (as-u8 200) "  wrap-u8 300:" (wrap-u8 300) "  wrap-i8 200:" (wrap-i8 200)
+       "  wrap-u16 -1:" (wrap-u16 -1) "  wrap-i32 2^31:" (wrap-i32 2147483648))
+(report "as-u8 300:   " (fn () (as-u8 300)))
+(report "as-i16 -40000:" (fn () (as-i16 -40000)))
+(report "as-u64 -1:   " (fn () (as-u64 -1)))
+(print "as-u64 2^63-1:" (as-u64 9223372036854775807))
+
+;; ---------------------------------------- 2. a byte kernel
+(print "")
+(print "=== 2. brighten: (slice u8) in, (inout (slice u8)) out")
+;; Saturating: the sum is an i64, so it can't wrap; as-u8 checks the clamp.
+(def (bright v k) `(as-u8 (let x (+ ~v ~k) (if (> x 255) 255 x))))
+(def brighten-code
+  `(fn (src dst k)
+     (letrec loop (fn (i)
+                    (if (= i (vector-length src)) i
+                        (do (vector-set! dst i ~(bright `(vector-ref src i) `k))
+                            (loop (+ i 1)))))
+       (loop 0))))
+(c-export brighten ((slice u8) (inout (slice u8)) i64) i64 brighten-code)
+(show-lines "uint8_t" (kernel-source brighten))
+(show-lines "msp_as_u8" (kernel-source brighten))
+(def img (vector 0 100 200 250 255))
+(def (c-brighten src k) (cadr ((c-load brighten) src (list->vector (map (fn (x) 0) (vector->list src))) k)))
+(def (run-brighten src k)          ; stage 0 writes no vector: the same code, a byte at a time
+  (let f (run `(fn (v k) ~(bright `v `k)))
+    (list->vector (map (fn (v) (f v k)) (vector->list src)))))
+(print "C:  " (c-brighten img 10))
+(print "run:" (run-brighten img 10))
+; A negative k: as-u8 meets -5 and fails in both tiers.
+(report "C,   k = -105:" (fn () (c-brighten img -105)))
+(report "run, k = -105:" (fn () (run-brighten img -105)))
+(report "C,   a 300 in the slice:" (fn () (c-brighten (vector 1 300) 0)))
+
+;; wrap-u8: a checksum modulo 256, the same both ways
+(def sum8-code
+  `(fn (xs)
+     (letrec loop (fn (i acc)
+                    (if (= i (vector-length xs)) acc
+                        (loop (+ i 1) (wrap-u8 (+ acc (vector-ref xs i))))))
+       (loop 0 0))))
+(c-export sum8 ((slice u8)) u8 sum8-code)
+(def bytes (vector 200 100 50 25 255))
+(print "sum8 C:" ((c-load sum8) bytes) "  run:" ((run sum8-code) bytes) "  i64 sum:" 630)
+
+;; ---------------------------------------- 3. a struct of bytes
+(print "")
+(print "=== 3. a record of u8 fields is a 4-byte C struct")
+(record rgba (r u8) (g u8) (b u8) (a u8))
+~(derive-validate rgba)
+~`(print "c-type:" ~(lift (c-type 'rgba)))
+(def gray-code
+  `(fn (p)                         ; luma, then a gray pixel of the same alpha
+     (let y (/ (+ (* 77 (rgba-r p)) (* 150 (rgba-g p)) (* 29 (rgba-b p))) 256)
+       (make-rgba (as-u8 y) (as-u8 y) (as-u8 y) (rgba-a p)))))
+(c-export gray (rgba) rgba gray-code)
+(show-lines "struct rgba {" (kernel-header gray))
+(print "C:  " ((c-load gray) (make-rgba 200 100 50 255)))
+(print "run:" ((run gray-code) (make-rgba 200 100 50 255)))
+(print "valid (1 2 3 4):" (rgba-valid? (make-rgba 1 2 3 4))
+       "  valid (1 2 300 4):" (rgba-valid? (make-rgba 1 2 300 4)))
+(report "C, a 300 field:" (fn () ((c-load gray) (make-rgba 1 2 300 4))))
+
+;; ---------------------------------------- 4. results and u64
+(print "")
+(print "=== 4. sized results, u64")
+(c-export low-byte (i64) u8 `(fn (x) (wrap-u8 x)))
+(c-export half (u64) u64 `(fn (x) (as-u64 (/ x 2))))
+(print "low_byte 4660:" ((c-load low-byte) 4660) "  half 2^63-1:" ((c-load half) 9223372036854775807))
+(report "half -2:" (fn () ((c-load half) -2)))
+(show-lines "half(" (kernel-source half))
+
+;; ---------------------------------------- 5. a C header's small integers
+(print "")
+(print "=== 5. a C header's fields at their sizes")
+(def sample (car (c-import "48/pixels.h" 'sample)))
+(print sample)
+(def (field s f) (c-field sample s f))
+(def (make-sample a b c d e) `(make-record 'sample ~a ~b ~c ~d ~e))
+(def bump-code
+  `(fn (s)                         ; a sample one step on: arithmetic is i64, then narrowed
+     ~(make-sample `(as-u8 (+ ~(field `s 'level) 1)) `(as-i16 (- ~(field `s 'delta) 1))
+                   (field `s 'id)  ; a u32 read is a u32: stored back as it is
+                   `(as-u64 (+ ~(field `s 'count) 1)) `(wrap-i8 (* ~(field `s 'tiny) 2)))))
+(def bump (kernel 'bump (list sample) sample bump-code))
+(show-lines "return" (kernel-source bump))
+(print "C:  " ((c-load bump) (make-record 'sample 254 -32767 4000000000 41 100)))
+(report "C, level 255:" (fn () ((c-load bump) (make-record 'sample 255 0 0 0 0))))
+
+;; ---------------------------------------- 6. what inference refuses
+(print "")
+(print "=== 6. a long is never stored into a sized place silently")
+(report "vector-set! of an i64: "
+        (fn () (kernel 'k '((inout (slice u8))) 'i64 `(fn (d) (do (vector-set! d 0 (+ 1 2)) 0)))))
+(report "a constant too big:    "
+        (fn () (kernel 'k '((inout (slice u8))) 'i64 `(fn (d) (do (vector-set! d 0 300) 0)))))
+(report "an i64 result as u16:  "
+        (fn () (kernel 'k '(i64) 'u16 `(fn (x) (+ x 1)))))
+(report "an i16 into a u8 field:"
+        (fn () (kernel 'k (list sample) sample
+                       `(fn (s) ~(make-sample (field `s 'delta) `0 `0 `0 `0)))))
+(report "an i8 into a u64 field:"
+        (fn () (kernel 'k (list sample) sample
+                       `(fn (s) ~(make-sample `0 `0 `0 (field `s 'tiny) `0)))))
+(print "a u8 into an i16 field, inside its range:"
+       (kernel-name (kernel 'k (list sample) sample
+                            `(fn (s) ~(make-sample `0 (field `s 'level) `0 `0 `0)))))
+(print "a constant that fits:  " (kernel-name (kernel 'k '((inout (slice u8))) 'i64
+                                                     `(fn (d) (do (vector-set! d 0 255) 0)))))
