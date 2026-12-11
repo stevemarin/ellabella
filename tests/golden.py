@@ -19,6 +19,12 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXP = os.path.join(ROOT, "experiments")
 GOLD = os.path.join(ROOT, "tests", "golden")
+
+
+def experiment(name: str) -> str:
+    """The source of experiment name: .msp, or .ella in the surface syntax (44)."""
+    path = os.path.join(EXP, name + ".msp")
+    return path if os.path.exists(path) else os.path.join(EXP, name + ".ella")
 # The interpreter: the package in src/, installed or not.
 MSP = [sys.executable, "-m", "ellabella2"]
 ENV = {**os.environ, "PYTHONPATH": os.path.join(ROOT, "src")}
@@ -45,7 +51,7 @@ def run(name: str, mode: str) -> tuple[str, str, str]:
         [
             *MSP,
             *MODES[mode],
-            os.path.join(EXP, name + ".msp"),
+            experiment(name),
         ],
         capture_output=True,
         text=True,
@@ -61,9 +67,9 @@ def main(argv: list[str]) -> int:
     update = "--update" in argv
     only = [a for a in argv[1:] if not a.startswith("--")]
     names = sorted(
-        f[:-4]
+        os.path.splitext(f)[0]
         for f in os.listdir(EXP)
-        if f.endswith(".msp") and (not only or any(f.startswith(o) for o in only))
+        if f.endswith((".msp", ".ella")) and (not only or any(f.startswith(o) for o in only))
     )
     jobs = [(n, m) for n in names for m in MODES]
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:

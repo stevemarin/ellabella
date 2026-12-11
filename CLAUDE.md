@@ -20,6 +20,9 @@ bootstrap compiler; the end state is a self-hosted ellabella
   between them are broken. Keep to that rule when adding imports.
 - `prelude.eb`, `lib/`: the standard library. It stays at the repo root
   (`syntax.STDLIB`); experiments import it by relative path (`"../lib/streams.eb"`).
+- `lib/surface.eb` (44): the surface-syntax reader, in eb. A `.ella` file is
+  read with it (`Interp.read_forms`) into the same S-expressions; the harnesses
+  run `.ella` experiments too. docs/surface-syntax.md §5.1 has the mapping.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with
   an acceptance test; README.md and docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes.

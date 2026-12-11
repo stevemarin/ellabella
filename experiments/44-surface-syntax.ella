@@ -1,0 +1,182 @@
+# 44 — the surface syntax (docs/surface-syntax.md §5).
+#
+# This file is 43 again, in the surface syntax: Python-shaped, with
+# indentation, infix operators and calls written f(x). lib/surface.eb, an
+# eb program, reads it into the S-expressions 43 is written in, so
+# everything after reading is shared. The mapping is one rule for every
+# statement (h a: block is (h a (%block line ...))), a fixed precedence
+# table, and x = e for let.
+#
+# The acceptance test: each function below generates exactly the code its
+# S-expression twin in 43 generates (checked against 43's golden output),
+# and an error names the line of the surface syntax.
+
+load "18-query-compiler.msp"          # its data, plans and compiled queries
+import "../lib/surface.eb"            # surface_read, for the errors at the end
+
+golden = read_file("../tests/golden/43-code-as-later-values.out")
+
+def occurs?(s, t, i):                 # does t occur in s at i or after?
+    if i + string_length(t) > string_length(s): false
+    elif substring(s, i, i + string_length(t)) == t: true
+    else: occurs?(s, t, i + 1)
+
+def same_as_43(code): occurs?(golden, show(code), 0)
+
+# ---------------------------------------- unrolling: 01
+def power[n](x):
+    if n == 0: 1
+    elif n % 2 == 0:
+        y = power[n / 2](x)
+        y * y
+    else: x * power[n - 1](x)
+
+print("=== power[13]")
+print(generated(power, 13))
+print("43's code:", same_as_43(generated(power, 13)))
+power13 = power[13]
+print("power[13](2) =", power13(2), "  power(13, 2) =", power(13, 2))
+
+# ---------------------------------------- an interpreter becomes a compiler: 02
+def calc[t](x):
+    case car(t):
+        lit: cadr(t)
+        arg: x
+        add: calc[cadr(t)](x) + calc[caddr(t)](x)
+        mul: calc[cadr(t)](x) * calc[caddr(t)](x)
+
+x_squared_plus_1 = '(add (mul (arg) (arg)) (lit 1))
+print("")
+print("=== calc[x * x + 1]")
+print(generated(calc, x_squared_plus_1))
+print("43's code:", same_as_43(generated(calc, x_squared_plus_1)))
+
+# ---------------------------------------- loops in generated code
+def env_ref(env, i): if i == 0: car(env) else: env_ref(cdr(env), i - 1)
+def env_set(env, i, v):
+    if i == 0: cons(v, cdr(env))
+    else: cons(car(env), env_set(cdr(env), i - 1, v))
+
+def value(e, vars, env):
+    if num?(e): e
+    elif sym?(e): env_ref(env, index_of(e, vars))
+    else:
+        f = lookup(car(e), [cons('+, (+)), cons('-, (-)), cons('<, (<))])
+        f(value(cadr(e), vars, env), value(caddr(e), vars, env))
+
+def exec_stmt[s, vars](env):
+    case car(s):
+        assign: env_set(env, index_of(cadr(s), vars), value(caddr(s), vars, env))
+        seq: exec_stmt[caddr(s), vars](exec_stmt[cadr(s), vars](env))
+        loop:
+            if value(cadr(s), vars, env): exec_stmt[s, vars](exec_stmt[caddr(s), vars](env))
+            else: env
+
+sum_to_n = '(seq (assign acc 0) (seq (assign i 0) (loop (< i n) (seq (assign i (+ i 1)) (assign acc (+ acc i))))))
+print("")
+print("=== exec-stmt[sum-to-n]")
+print(generated(exec_stmt, sum_to_n, '(i acc n)))
+print("43's code:", same_as_43(generated(exec_stmt, sum_to_n, '(i acc n))))
+print("exec-stmt[s](0 0 10) =", exec_stmt[sum_to_n, '(i acc n)]([0, 0, 10]))
+
+# ---------------------------------------- effects happen at run time
+def noisy[n](x):
+    print("  noisy runs, n =", n)
+    x * n
+
+print("")
+print("=== a print in a staged function")
+triple = noisy[3]
+print("generated, nothing printed yet:", generated(noisy, 3))
+print("triple(5) =", triple(5))
+
+# ---------------------------------------- kernels: 36
+# var i is a kernel's variable: i = i + 1 assigns it.
+def map_into[f](xs, out):
+    var i = 0
+    while i < vector_length(xs):
+        vector_set!(out, i, f(xs[i]))
+        i = i + 1
+    i
+
+def square(x): x * x
+print("")
+print("=== map-into[square]")
+print(generated(map_into, square))
+print("43's code:", same_as_43(generated(map_into, square)))
+
+# ---------------------------------------- 18's query compiler
+def loop[cols, k](rows, acc):
+    if null?(rows): acc
+    else: loop[cols, k](cdr(rows), k(bind_row(cols, car(rows)), acc))
+
+def r_expr(e, row):
+    if sym?(e): get(row, e)
+    elif num?(e): e
+    elif car(e) == 'quote: cadr(e)
+    elif car(e) == 'and: if r_expr(cadr(e), row): r_expr(caddr(e), row) else: false
+    else:
+        f = lookup(car(e), [cons('=, (=)), cons('<, (<)), cons('>, (>)), cons('+, (+))])
+        apply(f, map(fn(x): r_expr(x, row), cdr(e)))
+
+def r_pred(p, row): if pair?(p): r_expr(p, row) else: p(row)
+
+def r_exec(p, tables, acc, k):
+    args = cdr(p)
+    case car(p):
+        scan: loop[cadr(args), k](lookup(car(args), tables), acc)
+        filter:
+            pred = car(args)
+            r_exec(cadr(args), tables, acc) fn(row, a):
+                if r_pred(pred, row): k(row, a) else: a
+        project:
+            cols = car(args)
+            r_exec(cadr(args), tables, acc) fn(row, a):
+                k(map(fn(c): cons(c, get(row, c)), cols), a)
+        join:
+            pred = car(args)
+            r_exec(cadr(args), tables, acc) fn(lrow, a):
+                r_exec(caddr(args), tables, a) fn(rrow, a2):
+                    lr = append(lrow, rrow)
+                    if r_pred(pred, lr): k(lr, a2) else: a2
+        ijoin:
+            lcol = car(args)
+            rcol = cadr(args)
+            r = cadddr(args)
+            base = base_scan(r)
+            idx = `(build_index($lookup(cadr(base), tables), $lift(index_of(rcol, caddr(base)))))
+            r_exec(caddr(args), tables, acc) fn(lrow, a):
+                found = cons(cadr(base), `(lookup_all($get(lrow, lcol), $idx)))
+                r_exec(r, cons(found, tables), a) fn(rrow, a2):
+                    k(append(lrow, rrow), a2)
+
+def query[p](orders, customers):
+    tables = [cons('orders, orders), cons('customers, customers)]
+    r_exec(p, tables, nil) fn(row, a):
+        cons(map(cdr, row), a)
+
+print("")
+print("=== 18 rewritten, the optimised query")
+print(generated(query, optimise(q)))
+print("43's code:", same_as_43(generated(query, optimise(q))))
+q_opt = query[optimise(q)]            # compiled; query[k](orders, customers) is the erasure
+print("agrees with 18:", same?(q_opt(orders, customers), expected))
+
+# ---------------------------------------- errors name a line of this syntax
+print("")
+print("=== errors")
+def report(label, thunk):            # a value, or an error's first line
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+report("a [] argument that is code:", fn(): generated(power, `(3)))
+def slen[](xs): if null?(xs): 0 else: 1 + slen[](cdr(xs))
+print("slen[]:", generated(slen))
+report("an open bracket:", fn(): surface_read("x = 1\ny = (1 +\n"))
+report("a bad dedent:   ", fn(): surface_read("def f(x):\n    a = 1\n  a\n"))
+# print x reads as a statement, which is an error when it is built: print
+# isn't a splice, and juxtaposition never means a call
+report("print x reads as:", fn(): surface_read("print x\n"))
+report("a tab:          ", fn(): surface_read("def f(x):\n\tx\n"))

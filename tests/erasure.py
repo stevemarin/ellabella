@@ -16,7 +16,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from golden import ENV, EXP, MSP, ROOT
+from golden import ENV, EXP, MSP, ROOT, experiment
 
 # runs erased, not erasable, calls compared, mismatches, staging errors
 type Counts = tuple[int, int, int, int, int]
@@ -34,7 +34,7 @@ def run(name: str) -> tuple[str, Counts | None, list[str], bool]:
         [
             *MSP,
             "--erase-check",
-            os.path.join(EXP, name + ".msp"),
+            experiment(name),
         ],
         capture_output=True,
         text=True,
@@ -56,9 +56,9 @@ def run(name: str) -> tuple[str, Counts | None, list[str], bool]:
 def main(argv: list[str]) -> int:
     only = argv[1:]
     names = sorted(
-        f[:-4]
+        os.path.splitext(f)[0]
         for f in os.listdir(EXP)
-        if f.endswith(".msp") and (not only or any(f.startswith(o) for o in only))
+        if f.endswith((".msp", ".ella")) and (not only or any(f.startswith(o) for o in only))
     )
     with ThreadPoolExecutor(max_workers=os.cpu_count()) as ex:
         results = list(ex.map(run, names))

@@ -24,7 +24,7 @@ from .placement import (
     printed_name,
 )
 from .printer import flat, show
-from .reader import Form, at, parse, source, tokenize, where
+from .reader import Form, Statement, at, forms_of, parse, source, tokenize, where
 from .syntax import (
     CORE_KEYWORDS,
     DEF_SPLICE,
@@ -37,6 +37,7 @@ from .syntax import (
     PRIVILEGED,
     QUIET,
     READ_FILE,
+    STDLIB,
     WRITES_STATE,
     GlobalRef,
     Syntax,
@@ -89,6 +90,7 @@ from .values import (
     Value,
     Vector,
     from_list,
+    to_list,
 )
 lazy from .check import CT
 lazy from .images import NotImageable, image_dumps, image_loads, prim_names
@@ -595,6 +597,12 @@ class Interp:
         h = e[0]
         if isinstance(h, Sym) and h in self.splices:
             return self.splice_call(e, env, n, acc)
+        if type(e) is Statement and h not in CORE_KEYWORDS:
+            name = h.name if isinstance(h, Sym) else flat(h)
+            raise StageError(
+                f"{name} isn't a splice, so `{clip(flat(e), 40)}` isn't a statement: "
+                f"a call is written {name}(...)"
+            )
         if h in (FN, LET, LETREC):
             src = clip(flat(e), 60)
         if h is FN:
@@ -1083,7 +1091,7 @@ class Interp:
             raise LangError('load: expected (load "file")')
         path = os.path.normpath(os.path.join(ctx.dir, form[1]))
         with open(path) as f:
-            forms = parse(tokenize(f.read()), source(path))
+            forms = self.read_forms(f.read(), path)
         return [[QUIET, True], *self.expand_forms(forms, ctx), [QUIET, False]]
 
     def program_ctx(self, path: str) -> ModCtx:
@@ -1167,7 +1175,7 @@ class Interp:
             with open(path) as f:
                 src = f.read()
             ctx = ModCtx(path, phase, {0, -1}, self.prelude_splices)
-            forms = self.expand_forms(parse(tokenize(src), source(path)), ctx)
+            forms = self.expand_forms(self.read_forms(src, path), ctx)
         finally:
             self.loading.discard(key)
         self.instances[key] = ctx
@@ -1175,6 +1183,24 @@ class Interp:
             self.run_forms(forms)
             return ctx, []
         return ctx, forms
+
+    # -------- reading
+    def read_forms(self, src: str, path: str) -> list[Any]:
+        """A file's forms: a .ella file in the surface syntax, read by
+        lib/surface.eb (44), anything else as S-expressions."""
+        if not path.endswith(".ella"):
+            return parse(tokenize(src), source(path))
+        reader = os.path.join(STDLIB, "lib", "surface.eb")
+        inst, _ = self.instantiate(reader, -1)
+        _, q = inst.own[S("surface-read")]
+        saved = self.ctx, self.splices, self.module_build
+        try:
+            d = self.apply(self.glob[q], [src])
+        except LangError as ex:
+            raise LangError(f"{os.path.basename(path)}: {ex}") from None
+        finally:
+            self.ctx, self.splices, self.module_build = saved
+        return [forms_of(x, source(path)) for x in to_list(d)]
 
     # -------- top level
     def run_src(self, src: str, file: str = "prelude") -> Value:

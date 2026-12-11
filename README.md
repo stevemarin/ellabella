@@ -372,6 +372,15 @@ Two generators asked a generic predicate whether a value was code and had to
 ask `code?` instead. Calls meant for run time still need a bracket
 (docs/surface-syntax.md §10).
 
+**A surface syntax** (44). A `.ella` file is read by `lib/surface.eb`, a
+reader written in eb, into the S-expressions every other file is. Statements
+are `name args: block`, every statement form is a splice, and expressions have
+a fixed precedence grammar: `def power[n](x): if n == 0: 1 else: x * power[n - 1](x)`.
+A block stays one `%block` node and the splice receiving it decides whether it
+holds statements or clauses. 43's `power`, `calc`, statement interpreter,
+`map_into` and 18's query compiler, written this way, generate exactly the code
+43 does, which the experiment checks against 43's golden output.
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -454,6 +463,7 @@ integer overflow (24).
 | 41  | `eb build`: Plan 2 end to end              | yes            | a header's struct, a derived printer, a regex and a fused sum, built to `.c`/`.h`; a C program linked with them prints what `run` gave; regex, format, strings in eb                                  |
 | 42  | proofs users make                          | yes            | `guard-range`, `s-guarded`, lemmas, `trust-index`: a user's stencil over `1 .. n-2` with 0 checks in its loop (1.8× faster); a false trusted proof traps in a debug build                             |
 | 43  | code values as later values                | yes            | no brackets: `power[13]`, `calc[t]` exactly the hand-staged code; a loop from a staged interpreter; 18 rewritten: its code but for one `let`, 38% fewer steps; 2 generators changed                   |
+| 44  | a surface syntax                           | yes            | `.ella` files, read by an eb reader: 43's programs written with indentation and infix generate exactly 43's code; errors at surface lines                                                             |
 
 ### What plain MSP can do
 

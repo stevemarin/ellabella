@@ -65,6 +65,36 @@
 
 (def~ (let* bindings . body) (bind-all (syntax-parts bindings) nil body))
 
+;; ------------------------------------------------------------------ blocks (44)
+;; (%block line ...): a block of the surface syntax (lib/surface.eb) as an
+;; expression. (= x e) and (var x e) bind x for the lines after it (the
+;; reader has made an assignment to a var a set!); the last line is the
+;; value. A name bound twice in one block is an error.
+(def~ (%block . lines) (block-lines lines nil))
+
+(def~ block-lines
+  (fn (ls binds)
+    (let d (syntax->datum (car ls))
+      (cond ((and (pair? d) (or (eq? (car d) '=) (eq? (car d) 'var)))
+             (let* ((p (syntax-parts (car ls)))
+                    (x (syntax->datum (cadr p))))
+               (cond ((null? (cdr ls)) (error "a block can't end with a binding:" (syntax->datum (car ls))))
+                     ((not (sym? x)) (error "= binds a name, not" x))
+                     ((assoc x binds) (error x "is bound twice in one block: use another name"))
+                     (else (gen-let x (code-of (caddr p) binds)
+                             (fn (v) (block-lines (cdr ls) (cons (cons x v) binds))))))))
+            ((null? (cdr ls)) (code-of (car ls) binds))
+            (else `(do ~(code-of (car ls) binds) ~(block-lines (cdr ls) binds)))))))
+
+;; A splice that takes clauses gets them as a block from the surface syntax:
+;; (case e (%block clause ...)).
+(def~ clauses-of
+  (fn (cs)
+    (if (and (pair? cs) (null? (cdr cs))
+             (let d (syntax->datum (car cs)) (and (pair? d) (eq? (car d) '%block))))
+        (cdr (syntax-parts (car cs)))
+        cs)))
+
 ;; ------------------------------------------------------------------ case
 (def~ case-test
   (fn (t keys)
@@ -77,14 +107,16 @@
       (map (fn (c)
              (let parts (syntax-parts c)
                (let keys (syntax->datum (car parts))
-                 (cons (if (eq? keys 'else) 'else (case-test t keys))
+                 (cons (cond ((eq? keys 'else) 'else)
+                             ((pair? keys) (case-test t keys))
+                             (else (case-test t (list keys))))   ; a key alone (44)
                        (code-of-body (cdr parts))))))
            clauses))))
 
 (def~ (case key . clauses)
   (if (sym? (syntax->datum key))
-      (case-clauses (code-of key) clauses)
-      (gen-let 'key (code-of key) (fn (t) (case-clauses t clauses)))))
+      (case-clauses (code-of key) (clauses-of clauses))
+      (gen-let 'key (code-of key) (fn (t) (case-clauses t (clauses-of clauses))))))
 
 ;; ================================================================ records (24)
 ;;
@@ -137,7 +169,7 @@
 
 (def~ (variant name . cases)
   (let* ((n (syntax->datum name))
-         (cs (map syntax->datum cases))
+         (cs (map syntax->datum (clauses-of cases)))
          (names (map car cs)))
     (gen-do
       (cons (gen-def~ n (lift (list 'variant n names)))
@@ -186,8 +218,8 @@
 
 (def~ (match key . clauses)
   (if (sym? (syntax->datum key))
-      (match-clauses (code-of key) clauses)
-      (gen-let 'v (code-of key) (fn (t) (match-clauses t clauses)))))
+      (match-clauses (code-of key) (clauses-of clauses))
+      (gen-let 'v (code-of key) (fn (t) (match-clauses t (clauses-of clauses))))))
 
 ;; ------------------------------------------------------------------ derive
 ;; Each derive reads a descriptor and returns the code of a definition; for a

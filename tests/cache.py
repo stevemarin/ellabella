@@ -24,7 +24,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from golden import ENV, EXP, GOLD, MSP, ROOT, mask
+from golden import ENV, EXP, GOLD, MSP, ROOT, experiment, mask
 
 STATS = re.compile(
     r"cache: (\d+) hits, (\d+) stored, (\d+) with effects, (\d+) not imageable"
@@ -51,7 +51,7 @@ EDITS: dict[str, tuple[str, str, list[str]]] = {
 
 
 def run_once(name: str, mode: list[str], cache: str) -> Run:
-    return run_file(os.path.join(EXP, name + ".msp"), mode, cache, ROOT)[0]
+    return run_file(experiment(name), mode, cache, ROOT)[0]
 
 
 def run_file(path: str, mode: list[str], cache: str, cwd: str) -> tuple[Run, list[str]]:
@@ -93,7 +93,7 @@ def run_edit(name: str, mode: list[str]) -> tuple[list[str], list[str], bool]:
         os.makedirs(os.path.join(tree, "experiments"))
         os.symlink(os.path.join(ROOT, "lib"), os.path.join(tree, "lib"))
         path = os.path.join(tree, "experiments", name + ".msp")
-        with open(os.path.join(EXP, name + ".msp")) as f:
+        with open(experiment(name)) as f:
             src = f.read()
         assert src.count(old) == 1, f"{name}: the edit's text isn't there once"
         with open(path, "w") as f:
@@ -122,9 +122,9 @@ def main(argv: list[str]) -> int:
     mode = ["--compile"] if "--compile" in argv else []
     only = [a for a in argv[1:] if not a.startswith("--")]
     names = sorted(
-        f[:-4]
+        os.path.splitext(f)[0]
         for f in os.listdir(EXP)
-        if f.endswith(".msp") and (not only or any(f.startswith(o) for o in only))
+        if f.endswith((".msp", ".ella")) and (not only or any(f.startswith(o) for o in only))
     )
     with ThreadPoolExecutor(max_workers=os.cpu_count()) as ex:
         results = list(ex.map(lambda n: run(n, mode), names))

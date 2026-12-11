@@ -53,28 +53,40 @@ and the rest) see a code value as code.
 **R2. Branches.** `if`, `and`, `or` and `match` on code generate every branch.
 Each branch's result is made code by R5.
 
-**R3. Names.** A name bound to code, by `=` or as a parameter, is a `genlet`.
-Work is never duplicated. Unused bindings vanish, and branch-aware placement
-(13) decides where each binding lands.
+**R3. Names.** While generating, a name bound to code, by `=` or as a
+parameter, is a `genlet` named after it. Work is never duplicated. Unused
+bindings vanish, and branch-aware placement (13) decides where each binding
+lands. Code that has an effect, or reads a kernel's variable, is bound by a
+`let` where it is instead, since a `genlet` would move it. A `var`, a kernel's
+variable, is always code.
 
-**R4. Calls.** A call is **staged** if one of its arguments is code, or if the
-function captures code (one of its free variables held code when it was made).
-Any other call is evaluated, as now. A staged call `f[k](args)` calls **the
-generated function for `(f, k)`**, which is made the first time that key is met
-in the current generation. Inside it, the `[]` parameters are the values `k`
-and the `()` parameters are code (values made code by R5). A generated function
-used in only one place is inlined there.
+**R4. Calls.** A function with a `[]` group in its signature,
+`def power[n](x)`, is a **staged function** (the group may be empty:
+`def len[](xs)`). A call of one is **staged** if one of its `()` arguments is
+code; any other call is evaluated, as now. A staged call `f[k](args)` calls
+**the generated function for `(f, k)`**, made where the key is first met.
+Inside it, the `[]` parameters are the values `k` and the `()` parameters are
+code (values made code by R5). A call that meets its key again while it is
+being generated is recursion in the generated code; a generated function that
+isn't recursive is inlined. A function without `[]` parameters, given code, is
+evaluated, with R1 and R2 inside it: it is inlined.
 
 **R5. Values made code.** Numbers, strings, symbols and booleans become
-literals. Lists, vectors and records are converted element by element. A
-function that captures code, or one used in a kernel, becomes its generated
-function, which is R4 with every parameter code. Any other value is persisted,
-as now.
+literals. Lists and vectors are converted element by element, a list as
+`(list …)`. Any other value is persisted, as now; a function that captures code
+can't be made code yet (§10).
 
-**R6. Purity.** While generating, a capability (`print`, `read-file`, the
-clocks) is not performed: a call to it is generated. `run` may be called while
+**R6. Purity.** While generating, an effect (`print`, `read-file`, `error`, the
+clocks) is not performed: a call to it is generated, and a `do` keeps the code
+of each line before the last as a statement. `run` may be called while
 generating only on code that holds no capability, which `code-authority` (26)
-can check.
+can check (not implemented).
+
+"While generating" means inside a staged call or a branch on code. R1, R2 and
+R5 apply everywhere; R3 and R6 only while generating, so a generator written
+with brackets keeps its meaning. Experiment 43 found that §2's first version,
+which staged every call with a code argument, made the `()` parameters of
+every hand-written generator code (§10).
 
 There are also two entry points and one error:
 
@@ -99,8 +111,10 @@ There are also two entry points and one error:
   function's `[]` arguments take finitely many values, and if the computation on
   values in every branch terminates. That includes branches the program would
   never take. This is the guarantee Zig and C++ templates give.
-- **Code size is linear in the number of keys**, because a key generates one
-  function, shared by every call that uses it.
+- **Code size is linear in the number of keys along one path.** A key met
+  again while it is being generated reuses its function. A key met twice in
+  separate places is generated twice, since a generated function is placed
+  where it is first met, inside the scope of the code it captures (§10).
 - **Memoising is sound** because generation is pure (R6): a key determines the
   generated function.
 
@@ -300,6 +314,73 @@ import "lib/streams.eb" (map, fold)
 export calc
 ```
 
+### 5.1 The reader (44)
+
+The reader is an eb program, [lib/surface.eb](../lib/surface.eb). The command
+line reads a `.ella` file with it, and everything after reading is shared with
+S-expression files. It has three layers:
+
+1. **Tokens.** Indentation becomes INDENT and DEDENT tokens, as in Python, and
+   line breaks inside `(` and `[` don't count. A tab is an error.
+2. **Groups and blocks.** A line is a group, `:` at its end opens a block,
+   and `elif`/`else` continue an `if`. This is shrubbery's layer [FAA+23]
+   without its alternatives.
+3. **Expressions** with a fixed precedence table, parsed completely, as Elixir
+   and Julia do. There is no enforestation.
+
+Every statement maps to an S-expression the same way:
+
+| surface                               | S-expression                          |
+| ------------------------------------- | ------------------------------------- |
+| `h a b`                               | `(h a b)`, `h` a splice or Core form  |
+| `h a: block`                          | `(h a (%block line …))`               |
+| `h a: e` (one line)                   | `(h a e)`                             |
+| `e: block`, `e` one expression        | `(e (%block …))`: a clause            |
+| `f(a, b)`, `f[k](x)`, `e[k]`          | `(f a b)`, `(f [k] x)`, `(index e k)` |
+| `x = e`, `var x = e`                  | `(= x e)`, `(var x e)`                |
+| `x = e`, `x` a `var` of a block above | `(set! x e)`                          |
+| `if c: a elif d: b else: e`           | `(if c a (if d b e))`                 |
+| `fn(x): e`; `f(a) fn(x):` + block     | `(fn (x) e)`; `(f a (fn (x) …))`      |
+| `a: b` in parentheses                 | `(a b)`: a field, a pattern           |
+| `` `(e) ``, `quote:`, `$e`            | `` `e ``, `` `(do …) ``, `~e`         |
+| `'x`, `'+`, `'(a b)`, `[a, b]`        | `'x`, `'+`, `'(a b)`, `(list a b)`    |
+| `(+)`, `(=)`                          | the functions `+` and `=`             |
+| `x = e` at the top of a file          | `(def x e)`                           |
+
+**Blocks** need care. The reader can't tell a block of statements, such as
+the body of `def` or `if`, from a block of clauses, such as the arms of
+`case`. Rhombus has `|` alternatives for this [FAA+23]. Here a block stays one
+node, `%block`, and whatever receives it decides:
+
+- In expression position, `%block` is a splice in `prelude.eb`. `x = e` and
+  `var x = e` become nested `let`s, the last line is the value, and a name
+  bound twice in one block is an error.
+- A splice that takes clauses unwraps the block with `clauses-of`: `case`,
+  `match` and `variant` do. `case` also accepts a key alone, `scan: …`.
+- Whether `x = e` assigns a `var` is lexical, and a `while` body is a block
+  of its own. So the reader resolves it in one pass, turning `x = e` into
+  `(set! x e)` where `x` is a `var` of an enclosing block.
+
+**A statement can't be a call.** `h a b` is read as a statement and marked as
+one. Building it is an error unless `h` is a splice or a Core form: "print
+isn't a splice … a call is written print(...)".
+
+**The words** the reader knows are `if`, `elif`, `else`, `fn`, `var`,
+`quote`, `and`, `or`, `not`, `true`, `false` and `nil`. The first version of
+this section claimed only `elif` and `else`: the expression grammar needs the
+others.
+
+**Names** map `_` to `-`, so `vector_ref` is `vector-ref` and modules in
+either syntax import each other; `?` and `!` may end a name. `==` is
+`equal?`. eb's numeric `=` is written `(=)` as a function and has no infix
+form. A trailing lambda, `f(a) fn(x):` followed by a block, is the last
+argument of the call, as in Kotlin and Scala 3 [SIP-44]. A lambda anywhere
+else is on one line, or is a local `def`.
+
+`f[k](values)` is the erasure (§2). It is not `f[k]` called with those
+values, which is the compiled specialisation. To call that, name it first:
+`q = query[p]`, then `q(orders, customers)`.
+
 ## 6. Why this fits ellabella
 
 - **Immutable stage 0** ([roadmap §8](roadmap-usable.md)) makes R2 sound:
@@ -456,6 +537,32 @@ instead, and PyGen is unchanged. A compiled function that is handed code inside
 a list by a generator written with brackets behaves as before. The level
 checker accepts `set!` and `while` in a function with `[]` parameters.
 
+## 11. Result of experiment 44
+
+[44-surface-syntax.ella](../experiments/44-surface-syntax.ella) is 43 in the
+surface syntax: `power`, `calc`, the statement interpreter, `map_into` and 18's
+rewritten query compiler. Each generates exactly the code its S-expression twin
+in 43 does, which the experiment checks against 43's golden output. Errors
+name the surface line: an unclosed bracket, an indentation that matches no
+block, a tab, and a statement whose head isn't a splice.
+
+The reader is about 390 lines of eb. It reads 44's 7 KB in 0.9 s interpreted
+and 0.23 s with `--compile`, about 130 µs a byte. That is fine for programs of
+this size; the generation cache (32) could keep reads too.
+
+What the S-expression side needed: `%block` and `clauses-of` in `prelude.eb`,
+`case` keys written alone, an `index` primitive for `e[k]`, a `Statement` form,
+`.ella` dispatch in `read_forms`, and the test harnesses finding `.ella` files.
+
+Left for 45 and 46: splices written in the surface syntax with §4's parameter
+kinds, decorators and `import static`; `record` and `variant` declarations
+(`record point(x: num, y: num)` reads as `(record (point (x num) (y num)))`,
+which `record` doesn't accept yet); destructuring with `=`; and a printer
+that shows generated code in the surface syntax. Generated code still prints as
+S-expressions. A nested inline `if` without an `else` takes the next line's
+`else`, the dangling `else` Python avoids by not allowing one compound
+statement inside another on one line.
+
 ## References
 
 - **[AR18]** Nada Amin and Tiark Rompf. Collapsing Towers of Interpreters.
@@ -484,6 +591,8 @@ checker accepts `set!` and `while` in a function with `[]` parameters.
 - **[Nim]** Nim manual, Templates and Macros. https://nim-lang.org/docs/manual.html
 - **[ORP17]** Georg Ofenbeck, Tiark Rompf, Markus Püschel. Staging for Generic
   Programming in Space and Time. GPCE 2017.
+- **[SIP-44]** Martin Odersky. SIP-44: Fewer Braces. Scala Improvement
+  Process, 2022. https://docs.scala-lang.org/sips/44.html
 - **[Tra05]** Laurence Tratt. Compile-time Meta-programming in a Dynamically
   Typed OO Language. DLS 2005, 49–64. (Converge.)
 - **[Triton]** Triton documentation, `triton.language`.

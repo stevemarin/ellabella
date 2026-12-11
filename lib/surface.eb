@@ -1,0 +1,386 @@
+;; surface.eb — the surface syntax's reader (experiment 44,
+;; docs/surface-syntax.md §5). The command line reads a .ella file with
+;; (surface-read source): the file's forms, the S-expressions the reader of
+;; .eb and .msp files makes, so everything after reading is shared.
+;;
+;; Three layers: bytes -> tokens, with INDENT and DEDENT as Python's; tokens
+;; -> groups and blocks (a line is a group, `:` opens a block); terms with a
+;; fixed precedence table. The mapping is the same for every statement:
+;;
+;;   h a b               (h a b)          h a name: a splice or a Core form
+;;   h a: block          (h a (%block line ...)), or (h a line) if inline
+;;   f(a, b)  f[k](x)    (f a b)  (f [k] x)
+;;   e[k]                (index e k)      a vector's element, or f[k]
+;;   x = e   var x = e   (= x e)  (var x e); x = e on a var is (set! x e)
+;;   if c: a elif d: b else: e     (if c a (if d b e))
+;;   fn(x): e            (fn (x) e); a call followed by fn(x): and a block
+;;                       gets the lambda as its last argument
+;;   a: b in ( )         (a b): a record's field, a pattern's clause
+;;
+;; Every list form comes back as (%at line item ...), which the command line
+;; turns into a form with its position. Names map _ to -, so vector_ref is
+;; vector-ref; `_` alone stays _.
+
+(export surface-read)
+
+(def (rev xs) (foldl (fn (acc x) (cons x acc)) nil xs))
+(def square-name (string->symbol "[]"))
+(def nil-name (string->symbol "nil"))       ; 'nil reads as the empty list
+
+;; ------------------------------------------------------------------ bytes
+(def (at s i) (if (< i (string-length s)) (string-ref s i) -1))
+(def (digit? c) (and (>= c #\0) (<= c #\9)))
+(def (letter? c) (or (and (>= c #\a) (<= c #\z)) (and (>= c #\A) (<= c #\Z)) (= c #\_)))
+(def (name-byte? c) (or (letter? c) (digit? c)))
+
+(def (lex-error line msg) (error (string-append "line " (show line) ": " msg)))
+
+(def (tok kind val line) (list kind val line))
+
+;; ------------------------------------------------------------------ tokens
+;; (lex s i line depth stack out): depth counts open ( and [, inside which
+;; line breaks don't count; stack holds the indentation of the open blocks;
+;; out is the tokens so far, last first.
+(def (lex s i line depth stack out)
+  (let c (at s i)
+    (cond ((= c -1) (if (> depth 0) (lex-error line "a bracket isn't closed") (finish line stack out)))
+          ((= c #\space) (lex s (+ i 1) line depth stack out))
+          ((= c #\tab) (lex-error line "a tab: indent with spaces"))
+          ((= c #\#) (lex s (end-of-line s i) line depth stack out))
+          ((= c #\newline)
+           (if (> depth 0)
+               (lex s (+ i 1) (+ line 1) depth stack out)
+               (line-start s (+ i 1) (+ line 1) stack out)))
+          ((digit? c)
+           (let j (digits-end s i)
+             (if (and (= (at s j) #\.) (digit? (at s (+ j 1))))
+                 (lex-error line "no decimal numbers yet")
+                 (lex s j line depth stack (cons (tok 'num (number s i j 0) line) out)))))
+          ((letter? c)
+           (let j (name-end s i)
+             (lex s j line depth stack (cons (tok 'name (name s i j) line) out))))
+          ((= c #\") (lex-string s (+ i 1) line depth stack out nil))
+          ((= c #\')
+           (cond ((letter? (at s (+ i 1)))
+                  (let j (name-end s (+ i 1))
+                    (lex s j line depth stack (cons (tok 'quoted (name s (+ i 1) j) line) out))))
+                 ((op-byte? (at s (+ i 1)))           ; '+, '<=: an operator's name
+                  (let j (op-end s (+ i 1))
+                    (lex s j line depth stack
+                         (cons (tok 'quoted (string->symbol (substring s (+ i 1) j)) line) out))))
+                 ((= (at s (+ i 1)) #\()
+                  (let r (sx s (+ i 1) line)           ; (datum next-i next-line)
+                    (lex s (cadr r) (caddr r) depth stack (cons (tok 'quoted (car r) line) out))))
+                 (else (lex-error line "' quotes a name or an S-expression: 'x, '(a b)"))))
+          (else (lex-op s i line depth stack out)))))
+
+(def (op-byte? c) (member? c (list #\+ #\- #\* #\/ #\% #\< #\> #\= #\!)))
+(def (op-end s i) (if (op-byte? (at s i)) (op-end s (+ i 1)) i))
+(def (end-of-line s i) (if (or (= (at s i) -1) (= (at s i) #\newline)) i (end-of-line s (+ i 1))))
+(def (digits-end s i) (if (digit? (at s i)) (digits-end s (+ i 1)) i))
+(def (number s i j acc) (if (= i j) acc (number s (+ i 1) j (+ (* acc 10) (- (string-ref s i) #\0)))))
+(def (name-end s i)
+  (cond ((name-byte? (at s i)) (name-end s (+ i 1)))
+        ((or (= (at s i) #\?) (= (at s i) #\!)) (+ i 1))
+        (else i)))
+(def (name s i j)                       ; _ -> -, except _ alone
+  (if (= (- j i) 1)
+      (string->symbol (substring s i j))
+      (string->symbol (apply string (map (fn (b) (if (= b #\_) #\- b))
+                                         (map (fn (k) (string-ref s k)) (range i j)))))))
+
+(def (lex-string s i line depth stack out acc)
+  (let c (at s i)
+    (cond ((= c -1) (lex-error line "a string isn't closed"))
+          ((= c #\") (lex s (+ i 1) line depth stack (cons (tok 'str (apply string (rev acc)) line) out)))
+          ((= c #\\)
+           (let e (at s (+ i 1))
+             (lex-string s (+ i 2) line depth stack out
+                         (cons (cond ((= e #\n) #\newline) ((= e #\t) #\tab) (else e)) acc))))
+          (else (lex-string s (+ i 1) (if (= c #\newline) (+ line 1) line) depth stack out (cons c acc))))))
+
+;; A logical line starts: skip blank and comment lines, then compare the
+;; indentation with the open blocks'.
+(def (line-start s i line stack out)
+  (let j (spaces-end s i)
+    (let c (at s j)
+      (cond ((= c #\tab) (lex-error line "a tab: indent with spaces"))
+            ((= c #\newline) (line-start s (+ j 1) (+ line 1) stack out))
+            ((= c #\#) (line-start s (+ (end-of-line s j) 1) (+ line 1) stack out))
+            ((= c -1) (finish line stack out))
+            (else (indent s j line (- j i) stack (newline line out)))))))
+(def (spaces-end s i) (if (= (at s i) #\space) (spaces-end s (+ i 1)) i))
+(def (newline line out)
+  (if (or (null? out) (eq? (car (car out)) 'nl) (eq? (car (car out)) 'indent))
+      out
+      (cons (tok 'nl nil line) out)))
+(def (indent s j line w stack out)
+  (cond ((> w (car stack)) (lex s j line 0 (cons w stack) (cons (tok 'indent nil line) out)))
+        ((= w (car stack)) (lex s j line 0 stack out))
+        ((and (pair? (cdr stack)) (<= w (cadr stack)))
+         (indent s j line w (cdr stack) (cons (tok 'dedent nil line) out)))
+        (else (lex-error line "the indentation matches no enclosing block"))))
+(def (finish line stack out)
+  (let out (newline line out)
+    (rev (cons (tok 'eof nil line)
+               (foldl (fn (o w) (cons (tok 'dedent nil line) o)) out (cdr stack))))))
+
+;; Operators: two bytes first. ( ) [ ] , : ` $ get names of their own.
+(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->"))
+(def (lex-op s i line depth stack out)
+  (let two (if (< (+ i 1) (string-length s)) (substring s i (+ i 2)) "")
+    (if (member? two two-byte-ops)
+        (lex s (+ i 2) line depth stack (cons (tok 'op (string->symbol two) line) out))
+        (let c (at s i)
+          (let o (cond ((= c #\() 'lp) ((= c #\)) 'rp) ((= c #\[) 'lb) ((= c #\]) 'rb)
+                       ((= c #\,) 'comma) ((= c #\:) 'colon) ((= c #\`) 'tick) ((= c #\$) 'dollar)
+                       ((member? c (list #\= #\< #\> #\+ #\- #\* #\/ #\%)) (string->symbol (string c)))
+                       (else (lex-error line (string-append "unexpected " (show (string c))))))
+            (let depth (cond ((or (eq? o 'lp) (eq? o 'lb)) (+ depth 1))
+                             ((or (eq? o 'rp) (eq? o 'rb)) (- depth 1))
+                             (else depth))
+              (lex s (+ i 1) line depth stack (cons (tok 'op o line) out))))))))
+(def (member? x xs) (and (pair? xs) (or (equal? x (car xs)) (member? x (cdr xs)))))
+
+;; '( ... ): an S-expression datum. -> (datum next-i next-line)
+(def (sx s i line)
+  (let c (at s i)
+    (cond ((= c -1) (lex-error line "a '( isn't closed"))
+          ((= c #\newline) (sx s (+ i 1) (+ line 1)))
+          ((or (= c #\space) (= c #\tab)) (sx s (+ i 1) line))
+          ((= c #\() (sx-list s (+ i 1) line nil))
+          ((= c #\") (let r (sx-string s (+ i 1) nil) (list (car r) (cdr r) line)))
+          (else
+           (let j (atom-end s i)
+             (let text (substring s i j)
+               (list (cond ((equal? text "#t") #t) ((equal? text "#f") #f) ((equal? text "nil") nil)
+                           ((all-digits? s (if (= c #\-) (+ i 1) i) j)
+                            (if (= c #\-) (- 0 (number s (+ i 1) j 0)) (number s i j 0)))
+                           (else (string->symbol text)))
+                     j line)))))))
+(def (sx-list s i line acc)
+  (let j (spaces-end s i)
+    (cond ((= (at s j) #\newline) (sx-list s (+ j 1) (+ line 1) acc))
+          ((= (at s j) #\)) (list (rev acc) (+ j 1) line))
+          (else (let r (sx s j line) (sx-list s (cadr r) (caddr r) (cons (car r) acc)))))))
+(def (sx-string s i acc)
+  (if (= (at s i) #\") (cons (apply string (rev acc)) (+ i 1)) (sx-string s (+ i 1) (cons (at s i) acc))))
+(def (atom-end s i)
+  (let c (at s i)
+    (if (or (= c -1) (= c #\space) (= c #\newline) (= c #\() (= c #\)) (= c #\")) i (atom-end s (+ i 1)))))
+(def (all-digits? s i j) (and (< i j) (all-digits-from? s i j)))
+(def (all-digits-from? s i j) (or (= i j) (and (digit? (string-ref s i)) (all-digits-from? s (+ i 1) j))))
+
+;; ------------------------------------------------------------------ parsing
+;; p is the token vector, i an index. Each parser returns (form next-i).
+(def (kind p i) (car (vector-ref p i)))
+(def (val p i) (cadr (vector-ref p i)))
+(def (lno p i) (caddr (vector-ref p i)))
+(def (op? p i o) (and (eq? (kind p i) 'op) (eq? (val p i) o)))
+(def (word? p i w) (and (eq? (kind p i) 'name) (eq? (val p i) w)))
+(def (fail p i msg)
+  (error (string-append "line " (show (lno p i)) ": " msg ", at "
+                        (if (null? (val p i)) (symbol->string (kind p i)) (show (val p i))))))
+(def (expect p i o what) (if (op? p i o) (+ i 1) (fail p i (string-append "expected " what))))
+
+(def (mk line items) (cons '%at (cons line items)))
+(def (stmt line items) (cons '%stmt (cons line items)))     ; h a b: h a splice
+(def (form? f) (and (pair? f) (or (eq? (car f) '%at) (eq? (car f) '%stmt))))
+(def (items f) (cddr f))
+(def (head? f h) (and (form? f) (pair? (items f)) (eq? (car (items f)) h)))
+
+;; A block: the lines after `:`, one more level in. -> ((%block g ...) . i)
+(def (block p i)
+  (let line (lno p i)
+    (let r (groups p (+ i 2) 'dedent nil)
+      (cons (mk line (cons '%block (car r))) (+ (cdr r) 1)))))
+(def (groups p i end acc)
+  (cond ((eq? (kind p i) end) (cons (rev acc) i))
+        ((eq? (kind p i) 'nl) (groups p (+ i 1) end acc))
+        ((eq? (kind p i) 'eof) (fail p i "unexpected end of file"))
+        (else (let g (group p i) (groups p (cdr g) end (cons (car g) acc))))))
+(def (block-or-line p i)              ; after `:`: a block, or the rest of the line
+  (if (eq? (kind p i) 'nl)
+      (if (eq? (kind p (+ i 1)) 'indent) (block p i) (fail p i "expected an indented block"))
+      (group p i)))
+
+;; A group: one line (and its block).
+(def (group p i)
+  (let line (lno p i)
+    (if (word? p i 'var)
+        (let e (expr p (expect p (+ i 2) '= "="))
+          (cons (mk line (list 'var (val p (+ i 1)) (car e))) (cdr e)))
+        (let e (expr p i)
+          (if (op? p (cdr e) '=)
+              (let r (expr p (+ (cdr e) 1))
+                (cons (mk line (list '= (car e) (car r))) (cdr r)))
+              (let more (juxtaposed p (cdr e) nil)
+                (let parts (cons (car e) (car more))
+                  (if (op? p (cdr more) 'colon)
+                      (let b (block-or-line p (+ (cdr more) 1))
+                        (cons (with-block p i line parts (car b)) (cdr b)))
+                      (cons (juxt p i line parts) (cdr more))))))))))
+(def (starts-expr? p i)
+  (let k (kind p i)
+    (cond ((member? k '(num str quoted)) #t)
+          ((eq? k 'name) (not (member? (val p i) '(else elif))))
+          ((eq? k 'op) (member? (val p i) '(lp lb tick dollar)))
+          (else #f))))
+(def (juxtaposed p i acc)
+  (if (starts-expr? p i)
+      (let e (expr p i) (juxtaposed p (cdr e) (cons (car e) acc)))
+      (cons (rev acc) i)))
+;; e1 e2 ...: a statement, (e1 e2 ...), when e1 is a name; a call followed
+;; by lambdas takes them as its last arguments.
+(def (juxt p i line parts)
+  (cond ((null? (cdr parts)) (car parts))
+        ((sym? (car parts)) (stmt line parts))
+        ((and (form? (car parts)) (all? (fn (x) (head? x 'fn)) (cdr parts)))
+         (mk line (append (items (car parts)) (cdr parts))))
+        (else (fail p i "two expressions side by side: a call is f(x)"))))
+;; e1 e2 ...: b. A statement takes the block as its last argument; a single
+;; expression and a block are a clause, (e b): match's circle(r): ...
+(def (with-block p i line parts b)
+  (cond ((sym? (car parts)) (stmt line (append parts (list b))))
+        ((null? (cdr parts)) (mk line (list (car parts) b)))
+        (else (fail p i "two expressions before a `:`"))))
+(def (all? f xs) (or (null? xs) (and (f (car xs)) (all? f (cdr xs)))))
+
+;; ------------------------------------------------------------------ expressions
+;; Lowest first: or, and, not, comparison, + -, * / %, unary - and $, then
+;; calls and indexes.
+(def (expr p i) (binary p i and-expr '((or or))))
+(def (and-expr p i) (binary p i not-expr '((and and))))
+(def (not-expr p i)
+  (if (word? p i 'not)
+      (let e (not-expr p (+ i 1)) (cons (mk (lno p i) (list 'not (car e))) (cdr e)))
+      (comparison p i)))
+(def comparisons '((== equal?) (!= !=) (< <) (<= <=) (> >) (>= >=)))
+(def (comparison p i)
+  (let l (sum p i)
+    (let o (op-of p (cdr l) comparisons)
+      (if (not o) l
+          (let r (sum p (+ (cdr l) 1))
+            (if (op-of p (cdr r) comparisons)
+                (fail p (cdr r) "comparisons don't chain: write a < b and b < c")
+                (cons (mk (lno p (cdr l))
+                          (if (eq? o '!=) (list 'not (mk (lno p (cdr l)) (list 'equal? (car l) (car r))))
+                              (list o (car l) (car r))))
+                      (cdr r))))))))
+(def (sum p i) (binary p i term '((+ +) (- -) (+% +%) (-% -%))))
+(def (term p i) (binary p i unary '((* *) (/ /) (% mod) (*% *%))))
+(def (op-of p i table)              ; the eb name of the operator at i, or #f
+  (and (or (eq? (kind p i) 'op) (eq? (kind p i) 'name))
+       (let a (assoc (val p i) table) (if a (cadr a) #f))))
+(def (binary p i sub table) (binary-rest p (sub p i) sub table))
+(def (binary-rest p l sub table)
+  (let o (op-of p (cdr l) table)
+    (if (not o) l
+        (let r (sub p (+ (cdr l) 1))
+          (binary-rest p (cons (mk (lno p (cdr l)) (list o (car l) (car r))) (cdr r)) sub table)))))
+(def (unary p i)
+  (cond ((op? p i '-)
+         (let e (unary p (+ i 1))
+           (cons (if (num? (car e)) (- 0 (car e)) (mk (lno p i) (list '- (car e)))) (cdr e))))
+        ((op? p i 'dollar)
+         (let e (unary p (+ i 1)) (cons (mk (lno p i) (list 'esc (car e))) (cdr e))))
+        (else (postfix p (primary p i)))))
+
+;; f(a, b), f[k], f[k](a)
+(def (postfix p r)
+  (let i (cdr r)
+    (cond ((op? p i 'lp)
+           (let a (args p (+ i 1) 'rp nil)
+             (postfix p (cons (mk (lno p i) (cons (car r) (car a))) (cdr a)))))
+          ((op? p i 'lb)
+           (let k (args p (+ i 1) 'rb nil)
+             (let key (mk (lno p i) (cons square-name (car k)))
+               (if (op? p (cdr k) 'lp)
+                   (let a (args p (+ (cdr k) 1) 'rp nil)
+                     (postfix p (cons (mk (lno p i) (cons (car r) (cons key (car a)))) (cdr a))))
+                   (postfix p (cons (mk (lno p i) (cons 'index (cons (car r) (car k)))) (cdr k)))))))
+          (else r))))
+;; a, b, ... up to close; an argument x: e is (x e)
+(def (args p i close acc)
+  (if (op? p i close)
+      (cons (rev acc) (+ i 1))
+      (let e (expr p i)
+        (let a (if (op? p (cdr e) 'colon)
+                   (let v (expr p (+ (cdr e) 1)) (cons (mk (lno p i) (list (car e) (car v))) (cdr v)))
+                   e)
+          (cond ((op? p (cdr a) 'comma) (args p (+ (cdr a) 1) close (cons (car a) acc)))
+                ((op? p (cdr a) close) (cons (rev (cons (car a) acc)) (+ (cdr a) 1)))
+                (else (fail p (cdr a) "expected , or a closing bracket")))))))
+
+(def operator-names
+  '((+ +) (- -) (* *) (/ /) (% mod) (+% +%) (-% -%) (*% *%)
+    (== equal?) (< <) (<= <=) (> >) (>= >=) (= =)))     ; (=): eb's numeric =
+(def (primary p i)
+  (let k (kind p i)
+    (cond ((or (eq? k 'num) (eq? k 'str)) (cons (val p i) (+ i 1)))
+          ((eq? k 'quoted) (cons (mk (lno p i) (list 'quote (val p i))) (+ i 1)))
+          ((word? p i nil-name) (cons nil (+ i 1)))
+          ((eq? k 'name)
+           (case (val p i)
+             ((true) (cons #t (+ i 1)))
+             ((false) (cons #f (+ i 1)))
+             ((if) (if-expr p i))
+             ((fn) (fn-expr p i))
+             ((quote) (let b (block-or-line p (expect p (+ i 1) 'colon ":"))
+                        (cons (mk (lno p i) (list 'code (car b))) (cdr b))))
+             (else (cons (val p i) (+ i 1)))))
+          ((op? p i 'lp)
+           (let o (op-of p (+ i 1) operator-names)
+             (if (and o (op? p (+ i 2) 'rp))
+                 (cons o (+ i 3))                         ; (+): the function
+                 (let e (expr p (+ i 1)) (cons (car e) (expect p (cdr e) 'rp ")"))))))
+          ((op? p i 'lb)
+           (let a (args p (+ i 1) 'rb nil) (cons (mk (lno p i) (cons 'list (car a))) (cdr a))))
+          ((op? p i 'tick)
+           (let e (expr p (expect p (+ i 1) 'lp "( after `"))
+             (cons (mk (lno p i) (list 'code (car e))) (expect p (cdr e) 'rp ")"))))
+          (else (fail p i "expected an expression")))))
+
+;; if c: a elif d: b else: e, on one line or with blocks
+(def (if-expr p i)
+  (let c (expr p (+ i 1))
+    (let a (block-or-line p (expect p (cdr c) 'colon ":"))
+      (let j (continues p (cdr a))
+        (let e (cond ((not j) (cons nil (cdr a)))
+                     ((word? p j 'elif) (if-expr p j))
+                     (else (block-or-line p (expect p (+ j 1) 'colon ":"))))
+          (cons (mk (lno p i) (list 'if (car c) (car a) (car e))) (cdr e)))))))
+(def (continues p i)                  ; the elif or else that continues an if, or #f
+  (cond ((or (word? p i 'elif) (word? p i 'else)) i)
+        ((and (eq? (kind p i) 'nl) (or (word? p (+ i 1) 'elif) (word? p (+ i 1) 'else))) (+ i 1))
+        (else #f)))
+
+;; fn(x, y): e
+(def (fn-expr p i)
+  (let ps (args p (expect p (+ i 1) 'lp "( after fn") 'rp nil)
+    (let b (block-or-line p (expect p (cdr ps) 'colon ":"))
+      (cons (mk (lno p i) (list 'fn (mk (lno p i) (car ps)) (car b))) (cdr b)))))
+
+;; ------------------------------------------------------------------ var
+;; x = e assigns x if x is a var of an enclosing block: (set! x e).
+(def (resolve f vars)
+  (cond ((head? f '%block) (mk (cadr f) (cons '%block (resolve-lines (cdr (items f)) vars))))
+        ((head? f 'quote) f)
+        ((form? f) (cons (car f) (cons (cadr f) (map (fn (x) (resolve x vars)) (items f)))))
+        (else f)))
+(def (resolve-lines ls vars)
+  (if (null? ls) nil
+      (let l (car ls)
+        (cond ((head? l 'var)
+               (cons (resolve l vars) (resolve-lines (cdr ls) (cons (cadr (items l)) vars))))
+              ((and (head? l '=) (member? (cadr (items l)) vars))
+               (cons (mk (cadr l) (list 'set! (cadr (items l)) (resolve (caddr (items l)) vars)))
+                     (resolve-lines (cdr ls) vars)))
+              (else (cons (resolve l vars) (resolve-lines (cdr ls) vars)))))))
+
+;; ------------------------------------------------------------------ files
+;; A file is a block at indentation 0: x = e there is (def x e).
+(def (surface-read src)
+  (let p (list->vector (lex src 0 1 0 (list 0) nil))
+    (map (fn (f) (resolve (if (head? f '=) (mk (cadr f) (cons 'def (cdr (items f)))) f) nil))
+         (car (groups p 0 'eof nil)))))

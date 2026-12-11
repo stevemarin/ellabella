@@ -4,7 +4,7 @@ import os
 from collections.abc import Iterable
 from typing import Any
 
-from .values import CODE, ESC, QUOTE, SQUARE, Ast, LangError, Pos, S
+from .values import CODE, ESC, QUOTE, SQUARE, Ast, LangError, Pair, Pos, S, to_list
 
 SOURCES: dict[
     str, str
@@ -30,6 +30,13 @@ class Form(list[Any]):
     def __init__(self, items: Iterable[Any] = (), pos: Pos | None = None) -> None:
         super().__init__(items)
         self.pos = pos
+
+
+class Statement(Form):
+    """A form the surface syntax wrote as a statement, h a b (44): h must
+    be a splice or a Core form, since juxtaposition never means a call."""
+
+    __slots__ = ()
 
 
 def at(e: Ast, items: list[Any]) -> list[Any]:
@@ -158,3 +165,18 @@ def parse(toks: list[Any], file: str = "?") -> list[Any]:
     while pos < len(toks):
         out.append(read())
     return out
+
+
+AT, STMT = S("%at"), S("%stmt")
+
+
+def forms_of(d: Any, file: str) -> Any:
+    """The surface reader's data (lib/surface.eb, 44) as forms: each list
+    (%at line item ...) is a form at that line; any other list is data."""
+    if isinstance(d, Pair):
+        xs = to_list(d)
+        if xs and (xs[0] is AT or xs[0] is STMT):
+            kind = Form if xs[0] is AT else Statement
+            return kind([forms_of(x, file) for x in xs[2:]], (file, xs[1], False))
+        return [forms_of(x, file) for x in xs]
+    return d

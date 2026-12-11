@@ -334,9 +334,14 @@ def code_while(I: Interp, test: Code, body: list[Ast], env: dict[Any, Value]) ->
     acc = Acc()
     acc.add_code(test)
     parts = branches(I, acc, [lambda: ev_do(I, body, env, force=True)])
-    b = parts[0]
-    stmts = b[1:] if isinstance(b, list) and b and b[0] is DO else [b]
-    return acc.code([WHILE, test.ast, *stmts])
+    return acc.code([WHILE, test.ast, *flat_do(parts[0])])
+
+
+def flat_do(a: Ast) -> list[Ast]:
+    """The statements of a, with nested (do ...) spliced in."""
+    if isinstance(a, list) and a and a[0] is DO:
+        return [s for x in a[1:] for s in flat_do(x)]
+    return [a]
 
 
 def ev_do(I: Interp, xs: list[Ast], env: dict[Any, Value], force: bool = False) -> Value:
@@ -570,3 +575,18 @@ def staged_def(name: Sym, params: list[Any], body: Ast) -> Ast | None:
         return None
     flat, mask = sp
     return [STAGED_FN, [QUOTE, name], [QUOTE, mask], [FN, flat, body]]
+
+
+def index(I: Interp, x: Value, *ks: Value) -> Value:
+    """(index x k ...), the surface syntax's x[k] (44): f[k] for a function
+    with [] parameters, else an element of a vector or a string. Given code,
+    the code of (vector-ref x k)."""
+    if isinstance(x, Staged):
+        return entry(I, x, list(ks))
+    if len(ks) != 1:
+        raise LangError(f"index: {clip(show(x), 30)}[...] takes one index")
+    if type(x) is Code or type(ks[0]) is Code:
+        return build(I, S("vector-ref"), [x, ks[0]])
+    if isinstance(x, str):
+        return I.glob[S("string-ref")](x, ks[0])
+    return I.glob[S("vector-ref")](x, ks[0])

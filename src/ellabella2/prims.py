@@ -79,6 +79,7 @@ lazy from .later import (
     Key,
     Staged,
     entry_code,
+    index,
     lifting,
     make_staged,
 )
@@ -2336,6 +2337,11 @@ def install_prims(I: Interp) -> None:
     def _staged_fn(name: Value, mask: Value, f: Value) -> Value:
         """What (def (name [k ...] x ...) body) defines (43)."""
         return make_staged(I, name, mask, f)
+
+    @p("index")
+    def _index(x: Value, *ks: Value) -> Value:
+        """(index x k): x[k] in the surface syntax (44)."""
+        return index(I, x, *ks)
 
     @p("generated")
     def _generated(f: Value, *key: Value) -> Code:

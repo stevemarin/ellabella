@@ -88,7 +88,7 @@ def main(argv: list[str]) -> None:
         I.file_dir = os.path.dirname(os.path.abspath(path))
         try:
             I.program = I.program_ctx(path)
-            forms = I.expand_forms(parse(tokenize(src), source(path)), I.program)
+            forms = I.expand_forms(I.read_forms(src, path), I.program)
         except (LangError, StageError) as ex:
             print(f"!! {type(ex).__name__}: {ex}")
             sys.exit(1)

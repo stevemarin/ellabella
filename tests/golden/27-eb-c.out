@@ -95,17 +95,17 @@ static long accumulate__max2(long a_1, long b_2);
 static struct stats accumulate__make_stats(long n_1, long sum_2, long hi_3);
 
 static long accumulate__stats_n(struct stats r_1) {
-  #line 132 "../prelude.eb"
+  #line 164 "../prelude.eb"
   return r_1.n;
 }
 
 static long accumulate__stats_sum(struct stats r_1) {
-  #line 132 "../prelude.eb"
+  #line 164 "../prelude.eb"
   return r_1.sum;
 }
 
 static long accumulate__stats_hi(struct stats r_1) {
-  #line 132 "../prelude.eb"
+  #line 164 "../prelude.eb"
   return r_1.hi;
 }
 
