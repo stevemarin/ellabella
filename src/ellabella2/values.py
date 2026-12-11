@@ -472,6 +472,8 @@ FN, LET, LETREC, IF, QUOTE, CODE, ESC, RUN, DEF, DO, COND, AND, OR, ELSE = map(
 )
 UNCHECKED = S("unchecked")
 SET, WHILE = S("set!"), S("while")  # Core forms only kernels accept (22c)
+SQUARE = S("[]")  # [a b] reads as ([] a b): [] parameters and keys (43)
+STAGED_FN = S("staged-fn")  # what (def (f [k] x) ...) calls (43)
 
 
 def from_list(xs: Sequence[Value], tail: Value = None) -> Value:

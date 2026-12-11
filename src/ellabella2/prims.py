@@ -49,6 +49,7 @@ from .values import (
     OR,
     QUOTE,
     SERIAL,
+    SQUARE,
     TRACKED,
     Ast,
     Closure,
@@ -72,6 +73,15 @@ from .values import (
     to_list,
 )
 lazy from .check import UNK, Checker
+lazy from .later import (
+    GENERATED_EFFECTS,
+    LIFTING,
+    Key,
+    Staged,
+    entry_code,
+    lifting,
+    make_staged,
+)
 lazy from .memory import (
     code_report,
     record_trace,
@@ -79,6 +89,8 @@ lazy from .memory import (
     replay_trace,
     tracked_children,
 )
+
+GENLET_NAME = S("t")  # what genlet names its variable, unless R3 names it (43)
 
 
 def install_prims(I: Interp) -> None:
@@ -245,8 +257,15 @@ def install_prims(I: Interp) -> None:
     g[S("symbol->string")] = lambda x: x.name
 
     # ---- let(rec)-insertion without effects (Kiselyov & Yallop; MetaOCaml N111)
+    def genlet_named(c: Code, locus: Value, name: Sym) -> Code:
+        r = _genlet(c, locus, name)
+        assert isinstance(r, Code)
+        return r
+
+    I.genlet = genlet_named
+
     @p("genlet")
-    def _genlet(c: Value, locus: Value = None) -> Code:
+    def _genlet(c: Value, locus: Value = None, name: Sym = GENLET_NAME) -> Code:
         """(genlet c [locus]) -> code for a fresh variable t, carrying the
         virtual binding t = c. It lands at the narrowest of: the locus (the
         top of the final code if none is given) and the binder of any variable
@@ -272,7 +291,7 @@ def install_prims(I: Interp) -> None:
         # unique, so equal ASTs mean the same binders, hence the same value:
         # genlet already assumes the expression is pure when it moves it.
         key = ("let", content_key(c.ast), locus.n if locus else None)
-        t = I.content_name(S("t"), key, "genlet " + clip(show(c), 60))
+        t = I.content_name(name, key, "genlet " + clip(show(c), 60))
         deps = set(c.fv) | {r.var for r in c.vb}
         vb = VB("let", t, c.ast, frozenset(deps), locus)
         acc = Acc()
@@ -2306,5 +2325,27 @@ def install_prims(I: Interp) -> None:
         v = I.apply(thunk, [])
         dt = time.perf_counter() - t0
         return Pair(v, f"{dt * 1000:.3g} ms" if dt < 1 else f"{dt:.3g} s")
+
+    # ---- code values as later values (43, later.py)
+    for name in LIFTING:  # R1
+        if S(name) in g:
+            g[S(name)] = lifting(I, name, g[S(name)])
+    g[SQUARE] = lambda *xs: Key(list(xs))
+
+    @p("staged-fn")
+    def _staged_fn(name: Value, mask: Value, f: Value) -> Value:
+        """What (def (name [k ...] x ...) body) defines (43)."""
+        return make_staged(I, name, mask, f)
+
+    @p("generated")
+    def _generated(f: Value, *key: Value) -> Code:
+        """(generated f k ...) -> the code of f[k ...]: (f [k ...]) is it, run."""
+        if not isinstance(f, Staged):
+            raise LangError("generated: expected a function with [] parameters")
+        return entry_code(I, f, list(key))
+
+    for e in GENERATED_EFFECTS:  # R6
+        if e in g:
+            I.effect_names[id(g[e])] = e
 
     I.orig = dict(g)  # the primitives as installed, for the compiler to inline

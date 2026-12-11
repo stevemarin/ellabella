@@ -89,7 +89,7 @@
        ~(f (index-proof `0 a n))))
 
 ;; ---------------------------------------- proofs users make (42)
-(def (vector-list vs) (if (pair? vs) vs (list vs)))
+(def (vector-list vs) (if (or (code? vs) (not (pair? vs))) (list vs) vs))
 
 (def (all-of tests)             ; code for (and t ...), built inside brackets
   (if (null? (cdr tests)) (car tests) `(and ~(car tests) ~(all-of (cdr tests)))))

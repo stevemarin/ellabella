@@ -1,0 +1,227 @@
+; 43 — code values as later values (roadmap idea I, docs/surface-syntax.md).
+;
+; A code value stands for a value known later, and the language acts on it
+; (λ↑↓'s rules, with values converted to code automatically):
+;
+;   R1  a pure primitive given code builds code: (* x 2), x code
+;   R2  if, cond, and, or on code generate every branch
+;   R3  a name bound to code while generating is a genlet, named after it,
+;       or a let where it is if the code has an effect or reads a kernel's
+;       variable (a genlet would move it)
+;   R4  a function with [] parameters, (def (power [n] x) ...), called with
+;       code in a () parameter, is staged: the generated function for its []
+;       arguments, made where it is first met. Met again while it is being
+;       generated, the call is recursion: a loop. Used once, it is inlined.
+;       (power [13]) is the entry point, power[13]: the generated function,
+;       compiled and memoised; (generated power 13) is its code; (power 13 2)
+;       is the erasure, an ordinary call.
+;   R5  values become code: literals, lists as (list ...), anything else
+;       persisted
+;   R6  while generating, an effect (print, error, ...) is generated, not
+;       performed
+;
+; The acceptance test: power[13] generates 01's code; calc[t] matches a
+; hand-staged calc; an interpreter's loop becomes a loop; map-into with
+; (fn (x) (* x x)) generates 36's squares-into, and so does an ordinary
+; square; 18's query compiler rewritten with [] parameters generates its
+; code; --erase-check passes; a print in a staged function runs at run
+; time; every existing experiment still passes, with the generators that
+; had to change counted (README, 43).
+
+(load "18-query-compiler.msp")       ; its data, plans and compiled queries
+(import "../lib/c.eb")
+
+(def (report label x) (print label (cdr (try x))))
+
+;; ---------------------------------------- unrolling: 01
+(def (spower n x)                    ; 01's, written with brackets
+  (cond ((= n 0) `1)
+        ((= (mod n 2) 0) `(let y ~(spower (/ n 2) x) (* y y)))
+        (else `(* ~x ~(spower (- n 1) x)))))
+
+(def (power [n] x)                   ; the same, with no brackets
+  (cond ((= n 0) 1)
+        ((= (mod n 2) 0) (let y (power (/ n 2) x) (* y y)))
+        (else (* x (power (- n 1) x)))))
+
+(print "=== power[13]")
+(print (generated power 13))
+(print "01's code:" (equal? (show (generated power 13)) (show `(fn (x) ~(spower 13 `x)))))
+(def power13 (power [13]))
+(print "power[13](2) =" (power13 2) "  power(13, 2) =" (power 13 2))
+;; n is known now, so cond picks a branch. x is code, so each power call
+;; is staged (R4): keys 13, 12, 6, 3, 2, 1 and 0, each used once and
+;; inlined. y is a genlet (R3), placed where 01 put its let.
+
+;; ---------------------------------------- an interpreter becomes a compiler: 02
+(def (calc [t] x)
+  (case (car t)
+    ((lit) (cadr t))
+    ((arg) x)
+    ((add) (+ (calc (cadr t) x) (calc (caddr t) x)))
+    ((mul) (* (calc (cadr t) x) (calc (caddr t) x)))))
+(def (scalc t x)                     ; by hand
+  (case (car t)
+    ((lit) (lift (cadr t)))
+    ((arg) x)
+    ((add) `(+ ~(scalc (cadr t) x) ~(scalc (caddr t) x)))
+    ((mul) `(* ~(scalc (cadr t) x) ~(scalc (caddr t) x)))))
+(def x*x+1 '(add (mul (arg) (arg)) (lit 1)))
+(print "")
+(print "=== calc[x * x + 1]")
+(print (generated calc x*x+1))
+(print "the hand-staged code:"
+       (equal? (show (generated calc x*x+1)) (show `(fn (x) ~(scalc x*x+1 `x)))))
+(print "calc[t](5) =" ((calc [x*x+1]) 5) "  calc(t, 5) =" (calc x*x+1 5))
+
+;; ---------------------------------------- loops in generated code
+;; A small imperative language: (assign v e), (seq a b), (loop test body).
+;; The environment is a list of values, one per variable; vars, the names,
+;; is known now. value and the list helpers are ordinary functions: they
+;; recurse on what is known now, so given code they are simply inlined.
+(def (env-ref env i) (if (= i 0) (car env) (env-ref (cdr env) (- i 1))))
+(def (env-set env i v) (if (= i 0) (cons v (cdr env)) (cons (car env) (env-set (cdr env) (- i 1) v))))
+(def (value e vars env)
+  (cond ((num? e) e)
+        ((sym? e) (env-ref env (index-of e vars)))
+        (else (apply (lookup (car e) (list (cons '+ +) (cons '- -) (cons '< <)))
+                     (list (value (cadr e) vars env) (value (caddr e) vars env))))))
+(def (exec-stmt [s vars] env)
+  (case (car s)
+    ((assign) (env-set env (index-of (cadr s) vars) (value (caddr s) vars env)))
+    ((seq) (exec-stmt (caddr s) vars (exec-stmt (cadr s) vars env)))
+    ((loop) (if (value (cadr s) vars env)
+                (exec-stmt s vars (exec-stmt (caddr s) vars env))
+                env))))
+(def sum-to-n
+  '(seq (assign acc 0)
+     (seq (assign i 0)
+       (loop (< i n) (seq (assign i (+ i 1)) (assign acc (+ acc i)))))))
+(print "")
+(print "=== exec-stmt[sum-to-n]: the loop's test is code, so if generates both")
+(print "    branches (R2); exec-stmt meets its own key again, so it is recursion")
+(print (generated exec-stmt sum-to-n '(i acc n)))
+(print "exec-stmt[s](0 0 10) =" ((exec-stmt [sum-to-n '(i acc n)]) (list 0 0 10))
+       "  exec-stmt(s, (0 0 10)) =" (exec-stmt sum-to-n '(i acc n) (list 0 0 10)))
+;; Static structure is lost at the () parameter (docs/surface-syntax.md
+;; §3.5): the environment is a list of three values at every step, but the
+;; generated function takes it as one value, so each step takes it apart.
+
+;; ---------------------------------------- effects happen at run time (R6)
+(def (noisy [n] x) (do (print "  noisy runs, n =" n) (* x n)))
+(print "")
+(print "=== a print in a staged function")
+(def triple (noisy [3]))
+(print "generated, nothing printed yet:" (generated noisy 3))
+(print "triple(5) =" (triple 5))
+
+;; ---------------------------------------- kernels: 36
+(def (smap-into f)                   ; 36's map-into, with brackets
+  `(fn (xs out)
+     (let i 0
+       (do (while (< i (vector-length xs))
+             (vector-set! out i ~(f `(vector-ref xs i)))
+             (set! i (+ i 1)))
+           i))))
+(def (map-into [f] xs out)           ; the same: i is assigned, so it is code
+  (let i 0
+    (do (while (< i (vector-length xs))
+          (vector-set! out i (f (vector-ref xs i)))
+          (set! i (+ i 1)))
+        i)))
+(def (square x) (* x x))
+(print "")
+(print "=== map-into[fn(x): x * x]")
+(print (generated map-into (fn (x) (* x x))))
+(print "36's squares-into:" (smap-into (fn (x) `(* ~x ~x))))
+(print "map-into[square] is the same:"
+       (equal? (show (generated map-into square)) (show (generated map-into (fn (x) (* x x))))))
+;; The only difference from 36 is R3's let: x reads i, a kernel's variable,
+;; so it is bound where it is, and the element is read once instead of twice.
+(c-export squares-36 ((slice i64) (inout (slice i64))) i64 (smap-into (fn (x) `(* ~x ~x))))
+(c-export squares-43 ((slice i64) (inout (slice i64))) i64 (generated map-into square))
+(print "in C, 36:" ((c-load squares-36) (vector 1 2 -3) (vector 0 0 0))
+       " 43:" ((c-load squares-43) (vector 1 2 -3) (vector 0 0 0)))
+
+;; ---------------------------------------- 18's query compiler
+;; Rewritten: the brackets go, except for calls of run-time functions.
+;; r-exec and the predicates recurse on the plan, which is known now, so
+;; they are ordinary functions. Only the scan loop
+;; recurses on a later value, the rows; its [] parameters are the columns
+;; and the continuation. A continuation is a closure that captures code, so
+;; each one is a different key, and its loop is generated where it is used.
+;; The brackets left call run-time functions (build-index and lookup-all
+;; here, nth in 18's bind-row, reused): given code, an ordinary function is
+;; inlined, so a call that should happen at run time needs a bracket.
+(def (loop [cols k] rows acc)
+  (if (null? rows) acc (loop cols k (cdr rows) (k (bind-row cols (car rows)) acc))))
+(def (r-expr e row)
+  (cond ((sym? e) (get row e))
+        ((num? e) e)
+        ((eq? (car e) 'quote) (cadr e))
+        ((eq? (car e) 'and) (if (r-expr (cadr e) row) (r-expr (caddr e) row) #f))
+        (else (apply (lookup (car e) (list (cons '= =) (cons '< <) (cons '> >) (cons '+ +)))
+                     (map (fn (x) (r-expr x row)) (cdr e))))))
+(def (r-pred p row) (if (pair? p) (r-expr p row) (p row)))
+(def (r-exec p tables acc k)
+  (let* (((op . args) p))
+    (case op
+      ((scan) (let* (((table cols) args)) (loop cols k (lookup table tables) acc)))
+      ((filter)
+       (let* (((pred sub) args))
+         (r-exec sub tables acc (fn (row a) (if (r-pred pred row) (k row a) a)))))
+      ((project)
+       (let* (((cols sub) args))
+         (r-exec sub tables acc (fn (row a) (k (map (fn (c) (cons c (get row c))) cols) a)))))
+      ((join)
+       (let* (((pred l r) args))
+         (r-exec l tables acc (fn (lrow a)
+           (r-exec r tables a (fn (rrow a2)
+             (let* ((lr (append lrow rrow))) (if (r-pred pred lr) (k lr a2) a2))))))))
+      ((ijoin)
+       (let* (((lcol rcol l r) args) ((_ table cols) (base-scan r)))
+         (let idx `(build-index ~(lookup table tables) ~(lift (index-of rcol cols)))
+           (r-exec l tables acc (fn (lrow a)
+             (r-exec r (cons (cons table `(lookup-all ~(get lrow lcol) ~idx)) tables) a
+               (fn (rrow a2) (k (append lrow rrow) a2)))))))))))
+(def (query [p] orders customers)
+  (let tables (list (cons 'orders orders) (cons 'customers customers))
+    (r-exec p tables nil (fn (row a) (cons (map cdr row) a)))))
+
+(print "")
+(print "=== 18 rewritten, the optimised query")
+(print (generated query (optimise q)))
+;; 18's code, but for one let: bind-row's parameter r is code, so R3 binds
+;; it, and (car rows) is computed once per row rather than once per column.
+;; idx is a genlet. Its only use is inside the loop, in a branch, but it
+;; doesn't depend on the loop's parameters, so it lands around the letrec
+;; (as 18's explicit let put it), not in the branch.
+(def q-plain (query [q]))
+(def q-opt (query [(optimise q)]))
+(def q-gen2 (query [(optimise q-gen2)]))
+(print "agrees with 18:"
+       (all? (fn (r) (same? r expected))
+             (list (q-plain orders customers) (q-opt orders customers) (q-gen2 orders customers))))
+;; For the unoptimised plan and the generator filters, the code differs
+;; more: 18 reads the outer row's columns inside the inner loop, once per
+;; inner row, since a genlet used only in a branch lands in that branch.
+;; Here a genlet that doesn't depend on a loop's parameters lands outside
+;; that loop. So the rewrite takes fewer steps:
+(bench "18, compiled                 " (fn () (length (f-plain orders customers))))
+(bench "43, compiled                 " (fn () (length (q-plain orders customers))))
+(bench "18, compiled, generator filters" (fn () (length (f-gen2 orders customers))))
+(bench "43, compiled, generator filters" (fn () (length (q-gen2 orders customers))))
+
+;; ---------------------------------------- what is an error
+(def (len xs) (if (null? xs) 0 (+ 1 (len (cdr xs)))))
+(def (len-of [] xs) (len xs))       ; calls len on code
+(def (slen [] xs) (if (null? xs) 0 (+ 1 (slen (cdr xs)))))
+(print "")
+(print "=== errors")
+(report "a [] argument that is code: " (fn () (generated power `3)))
+(report "recursion on code, no []:   " (fn () (generated len-of)))
+(print "the same, with []:          " (generated slen))
+(print "slen[]((1 2 3)) =" ((slen []) '(1 2 3)))
+;; len given code: (null? xs) is code, so both branches are generated, and
+;; the else branch calls len on (cdr xs), code again, without end. With an
+;; empty [] group, slen meets its own key and the recursion is generated.

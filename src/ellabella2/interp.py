@@ -9,6 +9,7 @@ import pickle
 import sys
 import time
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from .core import check_core, defines
@@ -91,6 +92,17 @@ from .values import (
 )
 lazy from .check import CT
 lazy from .images import NotImageable, image_dumps, image_loads, prim_names
+lazy from .later import (
+    assigns,
+    bind,
+    code_andor,
+    code_if,
+    code_set,
+    code_while,
+    effect_call,
+    ev_do,
+    staged_def,
+)
 lazy from .prims import install_prims
 lazy from .pygen import compile_expr, compile_fn, host_error
 
@@ -100,6 +112,7 @@ class Interp:
     const_of: Callable[[Code], tuple[bool, Value]]
     equal: Callable[[Value, Value], Value]
     orig: dict[Sym, Value]  # the primitives as installed
+    genlet: Callable[[Code, Any, Sym], Code]  # (genlet c locus), named (R3)
     gtypes: dict[Sym, CT]  # the level checker's types of the globals
     par_stats: dict[str, int]  # the last par-map's
     _prim_names: dict[int, str]
@@ -162,6 +175,14 @@ class Interp:
             Sym, Ast
         ] = {}  # module-level function name -> its (fn ...) Core, for kernels (27)
         self.program: ModCtx | None = None
+        # Code values as later values (43, later.py):
+        self.generating = 0  # > 0 inside a staged call or a branch on code
+        self.branch_depth = 0  # branches on code being generated, nested
+        self.staging: dict[Any, Any] = {}  # key being generated -> its Frame (R4)
+        self.mutable: set[GSym] = set()  # a kernel's variables (set! assigns them)
+        self.assigns_cache: dict[tuple[int, Sym], bool] = {}
+        self.fn_src: dict[int, Ast] = {}  # --compile: id(compiled fn) -> its fn form
+        self.effect_names: dict[int, Sym] = {}  # id(effect primitive) -> its name (R6)
         Closure.interp = self
         install_prims(self)
 
@@ -238,6 +259,10 @@ class Interp:
         h = e[0]
         if h is IF:
             c = self.ev(e[1], env)
+            if c.__class__ is Code:  # R2: both branches
+                return code_if(
+                    self, c, lambda: self.ev(e[2], env), lambda: self.ev(e[3], env)
+                )
             return self.ev(e[2] if c is not False and c is not None else e[3], env)
         if h is FN:
             if self.compile_mode:
@@ -247,7 +272,10 @@ class Interp:
             return Closure(e[1], e[2], env)
         if h is LET:
             env2 = dict(env)
-            env2[e[1]] = self.ev(e[2], env)
+            v = self.ev(e[2], env)
+            if self.generating and (v.__class__ is Code or assigns(self, e[3], e[1])):
+                return bind(self, [(e[1], v)], env2, lambda en: self.ev(e[3], en), e[3])
+            env2[e[1]] = v
             return self.ev(e[3], env2)
         if h is LETREC and isinstance(e[1], list):  # (letrec ((f e) ...) body)
             env2 = dict(env)
@@ -287,6 +315,14 @@ class Interp:
             if self.builder == "eval":
                 return self.erased(self.ev(e[1], env))
             raise StageError("escape (~) outside of any bracket")
+        if h is SET and self.generating and e[1] in env:
+            var = env[e[1]]
+            if var.__class__ is Code and var.ast in self.mutable:
+                return code_set(self, var, self.ev(e[2], env))
+        if h is WHILE and self.generating:
+            t = self.ev(e[1], env)
+            if t.__class__ is Code:
+                return code_while(self, t, e[2:], env)
         if h is SET or h is WHILE:
             raise StageError(
                 f"{h.name} is only for kernels (code that is offshored): stage 0 is immutable"
@@ -303,31 +339,28 @@ class Interp:
                 return self.check_erasure(c, self.run_code(c))
             return self.run_code(c)
         if h is DO:
+            if self.generating:  # R6: code before the last is a statement
+                return ev_do(self, e[1:], env)
             v = None
             for x in e[1:]:
                 v = self.ev(x, env)
             return v
-        if h is AND:
-            v = True
-            for x in e[1:]:
-                v = self.ev(x, env)
-                if v is False or v is None:
-                    return False
-            return v
-        if h is OR:
-            for x in e[1:]:
-                v = self.ev(x, env)
-                if v is not False and v is not None:
-                    return v
-            return False
+        if h is AND or h is OR:
+            v = h is AND
+            for i in range(1, len(e)):
+                v = self.ev(e[i], env)
+                if v.__class__ is Code and i < len(e) - 1:  # R2: the rest
+                    return code_andor(self, h, v, partial(self.ev, [h, *e[i + 1 :]], env))
+                if (v is False or v is None) == (h is AND):
+                    return False if h is AND else v
+            return v if h is AND else False
         if h is COND:
-            for clause in e[1:]:
-                if clause[0] is ELSE or truthy(self.ev(clause[0], env)):
-                    return self.ev(clause[1], env)
-            return None
+            return self.ev_cond(e, 1, env)
         try:
             f = self.ev(h, env)
             args = [self.ev(x, env) for x in e[1:]]
+            if self.generating and id(f) in self.effect_names:
+                return effect_call(self, f, args)  # R6
             return self.apply(f, args)
         except StageError:
             raise
@@ -335,6 +368,21 @@ class Interp:
             raise locate(ex, e) from None
         except HOST_ERRORS as ex:
             raise locate(host_error(ex), e) from ex
+
+    def ev_cond(self, e: Ast, i: int, env: Env) -> Value:
+        """(cond clause ...) from clause i: R2 for a test that is code."""
+        for j in range(i, len(e)):
+            clause = e[j]
+            if clause[0] is ELSE:
+                return self.ev(clause[1], env)
+            t = self.ev(clause[0], env)
+            if t.__class__ is Code:
+                return code_if(
+                    self, t, partial(self.ev, clause[1], env), partial(self.ev_cond, e, j + 1, env)
+                )
+            if t is not False and t is not None:
+                return self.ev(clause[1], env)
+        return None
 
     def compiled_fn(
         self, e: Ast, env: Env, name: str | None = None
@@ -345,6 +393,8 @@ class Interp:
         if hit is None:
             f, free = compile_fn(self, e[1], e[2], name)
             hit = self.fn_cache[id(e)] = (e, f, free)
+            if f is not None:
+                self.fn_src[id(f)] = e
         _, f, free = hit
         if f is None or free is None or any(v in env for v in free):
             return None
@@ -357,10 +407,24 @@ class Interp:
                     f"arity: {show(f)} wants {len(f.params)} got {len(args)}"
                 )
             env2 = dict(f.env)
+            if self.generating and any(a.__class__ is Code for a in args):
+                body = f.body  # R3: a parameter bound to code is a genlet
+                return bind(
+                    self, list(zip(f.params, args)), env2, lambda en: self.ev(body, en)
+                )
             for p, a in zip(f.params, args):
                 env2[p] = a
             return self.ev(f.body, env2)
         if callable(f):
+            # Compiled by --compile: given code, or while generating, it
+            # runs interpreted, where the rules of 43 apply.
+            if (
+                self.compile_mode
+                and id(f) in self.fn_src
+                and (self.generating or any(a.__class__ is Code for a in args))
+            ):
+                src = self.fn_src[id(f)]
+                return self.apply(Closure(src[1], src[2], {}), args)
             return f(*args)
         raise LangError("not a function: " + show(f))
 
@@ -908,6 +972,9 @@ class Interp:
                 )
         if h is DEF and isinstance(form[1], list):  # (def (f x ...) body ...)
             q = ctx.define(form[1][0], 0) if ctx is not None else form[1][0]
+            sd = staged_def(form[1][0], form[1][1:], body_of(form[2:]))
+            if sd is not None:  # (def (f [k] x) ...): a staged function (43)
+                return [at(form, [DEF, q, self.build_module(at(form, sd))])]
             fn = self.build_module(at(form, [FN, form[1][1:], body_of(form[2:])]))
             return [at(form, [DEF, [q, *fn[1]], fn[2]])]
         if h is DEF and len(form) == 3 and isinstance(form[1], Sym):

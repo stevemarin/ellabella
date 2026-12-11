@@ -21,6 +21,7 @@ from .values import (
     QUOTE,
     RUN,
     SET,
+    STAGED_FN,
     UNCHECKED,
     WHILE,
     Ast,
@@ -99,6 +100,7 @@ class Checker:
         self.ctx = ""
         self.n_ids = 0
         self.names: dict[int, str] = {}
+        self.staged = 0  # > 0 in a function with [] parameters: a kernel's set! is code (43)
 
     def err(self, msg: str, e: Ast) -> None:
         where = flat(e)
@@ -246,7 +248,7 @@ class Checker:
                 M |= Mc
             return (tj or UNK), M
         if h is SET or h is WHILE:
-            if n == 0:
+            if n == 0 and not self.staged:
                 self.err(
                     f"{h.name} is only for kernels (code that is offshored): stage 0 is immutable",
                     e,
@@ -267,10 +269,15 @@ class Checker:
             return UNK, E0
         # application
         ts, M = [], E0
-        for x in e:
-            t, Mx = self.chk(x, env, n)
-            ts.append(t)
-            M |= Mx
+        staged = h is STAGED_FN
+        self.staged += staged
+        try:
+            for x in e:
+                t, Mx = self.chk(x, env, n)
+                ts.append(t)
+                M |= Mx
+        finally:
+            self.staged -= staged
         if isinstance(h, Sym) and h not in env:
             if h in NUMERIC_ARGS:
                 for x, t in zip(e[1:], ts[1:]):

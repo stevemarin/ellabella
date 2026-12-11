@@ -20,8 +20,10 @@
 
 ;; (d) Code is opaque: no equality, no inspection.
 (report "are `1 and `1 equal?" (try (fn () (eq? `1 `1))))
-;; -> #f. You cannot tell two code values apart, ask if one is a constant,
-;;    count its size, find its free variables, or rewrite it.
+;; -> `(eq? 1 1). You cannot tell two code values apart, ask if one is a
+;;    constant, count its size, find its free variables, or rewrite it.
+;;    Since 43, eq? given code builds the code that asks later, as any
+;;    primitive does: a code value stands for a later value.
 
 ;; (e) Binding shape is fixed by bracket syntax: you cannot write a bracket
 ;;     that binds a *computed* number of variables, or a variable whose *name*

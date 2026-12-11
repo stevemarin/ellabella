@@ -4,7 +4,7 @@ import os
 from collections.abc import Iterable
 from typing import Any
 
-from .values import CODE, ESC, QUOTE, Ast, LangError, Pos, S
+from .values import CODE, ESC, QUOTE, SQUARE, Ast, LangError, Pos, S
 
 SOURCES: dict[
     str, str
@@ -67,7 +67,7 @@ def tokenize(src: str) -> Toks:
         elif c == ";":
             while i < n and src[i] != "\n":
                 i += 1
-        elif c in "()`~'":
+        elif c in "()[]`~'":
             add(c)
             i += 1
         elif src.startswith("#\\", i):  # #\a is the byte 97; #\space, #\newline, #\tab
@@ -101,7 +101,7 @@ def tokenize(src: str) -> Toks:
         else:
             j = i
             # ~ starts an escape, but inside a name it is a letter (def~)
-            while j < n and not src[j].isspace() and src[j] not in "()`';\"":
+            while j < n and not src[j].isspace() and src[j] not in "()[]`';\"":
                 j += 1
             add(src[i:j])
             i = j
@@ -122,6 +122,12 @@ def parse(toks: list[Any], file: str = "?") -> list[Any]:
         if t == "(":
             xs = Form(pos=here)
             while toks[pos] != ")":
+                xs.append(read())
+            pos += 1
+            return xs
+        if t == "[":  # [a b] reads as ([] a b): [] parameters and keys (43)
+            xs = Form([SQUARE], pos=here)
+            while toks[pos] != "]":
                 xs.append(read())
             pos += 1
             return xs

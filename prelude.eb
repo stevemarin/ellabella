@@ -69,7 +69,7 @@
 (def~ case-test
   (fn (t keys)
     (let tests (map (fn (k) `(eq? ~t ~(lift k))) keys)
-      (foldr (fn (a b) (if (null? b) a `(or ~a ~b))) nil tests))))
+      (foldr (fn (a b) (if (code? b) `(or ~a ~b) a)) nil tests))))
 
 (def~ case-clauses
   (fn (t clauses)

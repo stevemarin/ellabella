@@ -11,7 +11,8 @@ bootstrap compiler; the end state is a self-hosted ellabella
   Modules in layer order, lowest first:
   `values` (data, errors, symbols) → `placement` (genlet placement, names by
   content) → `core` (Core grammar) → `reader` → `syntax` (splices, module
-  scope, authority) → `printer` → `interp` (the evaluator, cache) → `images` →
+  scope, authority) → `printer` → `interp` (the evaluator, cache) → `later`
+  (code values as later values: staged functions, 43) → `images` →
   `fork` → `pygen` (`--compile`) → `cgen` (offshore to C) → `prims` →
   `memory` → `check` (level checker) → `cli`.
   An import from a lower module is a plain `from .x import`; one from a higher

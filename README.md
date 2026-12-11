@@ -353,6 +353,25 @@ into a third vector and a gather through a trusted permutation have no checks.
 All agree with `run` or a stage-0 reference; a bad permutation traps in the
 debug build.
 
+**Code values as later values** (43, roadmap idea I). A code value now behaves
+like the value it stands for, so staged functions are written without brackets:
+`(def (power [n] x) …)`, `n` known now and `x` later, is 01's `power` with its
+stages in the signature. A primitive given code builds code, an `if` on code
+generates both branches, and a name bound to code while generating is a
+`genlet`. A call of such a function with code is staged: the generated function
+for its `[]` arguments, inlined if used once, and recursion if met again while
+being generated, which is how an interpreter's loop becomes a loop. While
+generating, an effect is generated, not performed. `(power [13])` is the
+compiled `power[13]`, `(generated power 13)` its code, and `(power 13 2)` the
+erasure. `power[13]` and `calc[t]` generate exactly 01's and a hand-staged
+calculator's code; `map-into[square]` generates 36's `squares-into` but for one
+`let`; 18's query compiler, rewritten, generates its code but for one `let`, and
+for the unoptimised plan takes 38% fewer steps, since a binding that doesn't
+depend on a loop's parameters now lands outside the loop. Erasure checks pass.
+Two generators asked a generic predicate whether a value was code and had to
+ask `code?` instead. Calls meant for run time still need a bracket
+(docs/surface-syntax.md §10).
+
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
 characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -434,6 +453,7 @@ integer overflow (24).
 | 40  | proofs from ranges and constants           | yes            | `s-indices`, `s-windows`, `with-length`: a dot product over two vectors and a 5-tap convolution compile with no checks in their loops, as fast as hand C                                              |
 | 41  | `eb build`: Plan 2 end to end              | yes            | a header's struct, a derived printer, a regex and a fused sum, built to `.c`/`.h`; a C program linked with them prints what `run` gave; regex, format, strings in eb                                  |
 | 42  | proofs users make                          | yes            | `guard-range`, `s-guarded`, lemmas, `trust-index`: a user's stencil over `1 .. n-2` with 0 checks in its loop (1.8× faster); a false trusted proof traps in a debug build                             |
+| 43  | code values as later values                | yes            | no brackets: `power[13]`, `calc[t]` exactly the hand-staged code; a loop from a staged interpreter; 18 rewritten: its code but for one `let`, 38% fewer steps; 2 generators changed                   |
 
 ### What plain MSP can do
 

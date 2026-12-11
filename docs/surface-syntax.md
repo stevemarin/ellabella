@@ -11,7 +11,7 @@ questions:
    C/Python-style syntax?
 
 The answers are separable. The first is a change to the semantics of code
-values (§2–4), which can be tried now in S-expressions (§9). The second is a
+values (§2–4), tried in S-expressions by experiment 43 (§9–10). The second is a
 reader (§5), which the roadmap leaves for last
 ([roadmap §4](roadmap-usable.md), "a later, optional bet").
 
@@ -391,6 +391,70 @@ Implement R1 to R6 in the interpreter, with `[]` parameters written as
   runs at run time, not while generating.
 - Every existing experiment still passes, with a count of the generators that
   had to change their tests to `code?`.
+
+## 10. Result of experiment 43
+
+Implemented in [later.py](../src/ellabella2/later.py), in S-expressions:
+`(def (power [n] x) …)` defines a staged function. `[a b]` reads as `([] a b)`,
+so `(power [13])` is `power[13]`, and `(generated power 13)` is its code. Every
+acceptance test passes, with no brackets in the staged functions:
+
+| test                           | result                                                                                                |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `power[13]`                    | 01's code, exactly                                                                                    |
+| `calc[x * x + 1]`              | the hand-staged code, exactly                                                                         |
+| `exec[s]` of a loop (§3.3)     | a `letrec` loop                                                                                       |
+| `map_into[fn(x): x * x]`       | 36's `squares-into` but for one `let` (the element is read once); a plain `square` gives the same     |
+| 18 rewritten                   | the optimised query: its code but for one `let`; unoptimised: 38% fewer steps (see below)             |
+| `--erase-check`                | 17 runs, 21 calls compared, 0 mismatches                                                              |
+| a `print` in a staged function | generated: it runs when the function is called                                                        |
+| existing experiments           | all pass; 2 generators changed to `code?`, found by logging R1 and R2 outside generation in every run |
+
+The two generators: `prelude.eb`'s `case-test` (correct, but its code had
+become exponential in the number of keys) and `lib/slices.eb`'s `vector-list`
+(it diverged). Experiment 09's demonstration that `eq?` can't compare code now
+builds code instead.
+
+The rules as implemented differ from §2 in five ways:
+
+- **R4 applies only to functions with a `[]` group.** The group may be empty:
+  `(def (len [] xs) …)`. Applied to every call with a code argument, as §2 has
+  it, R4 makes the `()` parameters code. Then `spower`'s `n` is code, and every
+  generator written with brackets breaks: the risk §8 missed. An ordinary
+  function given code is evaluated, i.e. inlined, with R1 and R2 applying
+  inside it, so §2.2's `square` still works. One that recurses on code doesn't
+  end. Generation stops after 150 nested branches on code with a message asking
+  for `[]`.
+- **A generated function is made where its key is first met.** There is no
+  table for the whole generation: in 18, a continuation captures the outer
+  loop's row, so the inner loop's function must be inside the outer one. A call
+  that meets its key again while it is being generated is recursion; a function
+  that turns out not to be recursive is inlined. A key met twice, not nested,
+  is generated twice, so §2.1's linear bound holds only along one path.
+- **R3 has exceptions.** Code that has an effect, or reads a kernel's variable,
+  is bound by a `let` where it is, since a `genlet` would move it (out of a
+  `while` loop, for example). A `let` whose body `set!`s the name binds a
+  kernel's variable, which is always code. R3 and R6 apply only while
+  generating, inside a staged call or a branch on code. Elsewhere a
+  generator's `let` and `print` mean what they did. `error` counts as an effect.
+- **Loop-invariant bindings.** A binding used only inside a recursive generated
+  function, and not depending on its parameters, lands around its `letrec`, not
+  in a branch inside the loop. Branch-aware placement (13) would otherwise put
+  18's index build inside the scan loop. The rule also moves 18's reads of the
+  outer row out of the inner loop, which 18's hand-staged code repeats per
+  inner row: 254,592 steps fall to 156,907 for the unoptimised query, and 71,334
+  to 65,854 with generator filters.
+- **A call meant for run time still needs a bracket.** Given code, an ordinary
+  function is inlined, so `` `(build-index ~rows ~i) `` stays a bracket in 18's
+  rewrite. A form for "call this later" is the obvious addition. None was
+  needed for the other tests.
+
+R5 turns a list holding code into `(list …)`. R6's restriction on `run` during
+generation is not implemented. Under `--compile` the rules run interpreted: a
+compiled function given code, or called while generating, runs its source
+instead, and PyGen is unchanged. A compiled function that is handed code inside
+a list by a generator written with brackets behaves as before. The level
+checker accepts `set!` and `while` in a function with `[]` parameters.
 
 ## References
 
