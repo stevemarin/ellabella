@@ -1,0 +1,61 @@
+;; tests/verify: differential testing of the C back end. Random kernel Core
+;; over x, y (i64) and a slice a: checked and wrapping arithmetic, floor
+;; division and mod, if, let, vector reads and a loop, from a fixed seed. Each
+;; program runs at stage 0 (run) and as a C kernel (c-load) on edge-case
+;; inputs: both must give the same value, or both raise. Prints
+;; (ok N no-kernel N mismatch N) and the first mismatches.
+(def (rng s) (mod (+ (* s 1103515245) 12345) 2147483648))
+;; -> code; each child gets its own seed, split from s
+(def (nth xs n) (if (= n 0) (car xs) (nth (cdr xs) (- n 1))))
+(def (pick s xs) (nth xs (mod (/ s 7) (length xs))))
+(def lits (list 0 1 -1 2 3 -7 255 256 4294967296 9223372036854775807 (- -9223372036854775807 1)))
+(def (child s j) (rng (+ s (* 7919 j))))
+(def (gen d s vs a)
+  (let k (if (<= d 0) (mod s 3) (mod s 17))
+    (let l (fn (j) (gen (- d 1) (child s j) vs a))
+      (cond ((= k 0) (lift (pick s lits)))
+            ((< k 3) (pick s vs))
+            ((= k 3) `(+ ~(l 1) ~(l 2)))  ((= k 4) `(- ~(l 1) ~(l 2)))
+            ((= k 5) `(* ~(l 1) ~(l 2)))  ((= k 6) `(/ ~(l 1) ~(l 2)))
+            ((= k 7) `(mod ~(l 1) ~(l 2))) ((= k 8) `(+% ~(l 1) ~(l 2)))
+            ((= k 9) `(*% ~(l 1) ~(l 2))) ((= k 10) `(-% ~(l 1) ~(l 2)))
+            ((= k 11) `(if (< ~(l 1) ~(l 2)) ~(l 3) ~(l 4)))
+            ((= k 12) `(if (= ~(l 1) 0) ~(l 2) ~(l 3)))
+            ((= k 13) `(let z ~(l 1) ~(gen (- d 1) (child s 2) (cons `z vs) a)))
+            ((= k 14) `(vector-ref ~a ~(l 1)))
+            ((= k 15) `(vector-length ~a))
+            (else                                  ; a loop over a's indices
+             `(letrec loop (fn (i acc)
+                             (if (>= i (vector-length ~a)) acc
+                                 (loop (+ i 1) ~(gen (- d 2) (child s 1) (cons `i (cons `acc vs)) a))))
+                (loop 0 0)))))))
+(def (outcome thunk) (let r (try thunk) (if (car r) (cdr r) 'error)))
+(def inputs
+  (list (list 0 0 (vector)) (list 1 -1 (vector 5)) (list 7 3 (vector 1 2 3))
+        (list -9 4 (vector -1 0 1 2)) (list 9223372036854775807 2 (vector 3 -3))
+        (list (- -9223372036854775807 1) -1 (vector 0 0 0 0 0 0 0))
+        (list 256 255 (vector 9223372036854775807 1)) (list 3 0 (vector 2))))
+(def (test-one n seed)
+  (let code `(fn (x y a) ~(gen 4 seed (list `x `y) `a))
+    (let k (outcome (fn () (kernel 'fz '(i64 i64 (slice i64)) 'i64 code)))
+      (if (eq? k 'error)
+          (list 'no-kernel seed)
+          (let f (c-load k)
+            (let r (run code)
+              (letrec go (fn (ins bad)
+                           (if (null? ins) bad
+                               (let c (outcome (fn () (apply f (car ins))))
+                                 (let s (outcome (fn () (apply r (car ins))))
+                                   (go (cdr ins)
+                                       (if (equal? c s) bad
+                                           (cons (list 'seed seed 'in (car ins) 'c c 'run s) bad)))))))
+                (let bad (go inputs nil)
+                  (if (null? bad) 'ok (list 'mismatch (car bad) code))))))))))
+(def (loop-tests n seed ok nok mism shown)
+  (if (= n 0) (list 'ok ok 'no-kernel nok 'mismatch mism)
+      (let r (test-one n seed)
+        (cond ((eq? r 'ok) (loop-tests (- n 1) (rng (+ seed 7919)) (+ ok 1) nok mism shown))
+              ((eq? (car r) 'no-kernel) (loop-tests (- n 1) (rng (+ seed 7919)) ok (+ nok 1) mism shown))
+              (else (do (if (< shown 5) (print r) nil)
+                        (loop-tests (- n 1) (rng (+ seed 7919)) ok nok (+ mism 1) (+ shown 1))))))))
+(print (loop-tests 300 42 0 0 0 0))

@@ -7,3 +7,6 @@ __pycache__/
 
 # C files experiments emit (29)
 experiments/build/
+
+# what tests/verify.py builds
+tests/verify/build/

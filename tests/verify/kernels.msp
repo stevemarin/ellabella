@@ -1,0 +1,46 @@
+;; tests/verify: the kernels the C back end is verified on (see tests/verify.py).
+;; 40's and 42's proved kernels, a gather through a trust-index proof, and
+;; reverse-into, which shows what an aliased inout slice does. Written as one
+;; C unit to build/kernels.{h,c}.
+(import "../../lib/streams.eb")
+(import "../../lib/slices.eb")
+(import "../../lib/c.eb")
+;; 40
+(c-export dot-indices ((slice i64) (slice i64)) i64
+  `(fn (a b) ~(s-sum (s-map (fn (i) `(* ~(at `a i) ~(at `b i))) (s-indices (list `a `b))))))
+(def (taps n f) (if (= n 0) `0 `(+ ~(f (- n 1)) ~(taps (- n 1) f))))
+(c-export conv3-proved ((slice i64) (slice i64)) i64
+  `(fn (w x) ~(with-length `w 3 (fn (wp)
+      (s-sum (s-map (fn (i) (taps 3 (fn (k) `(* ~(at+ `w wp k) ~(at+ `x i k)))))
+                    (s-windows 3 (list `x))))))))
+;; 42
+(def (lerp t f) `(+ ~(t 0) (/ (* (- ~(t 1) ~(t 0)) ~f) 256)))
+(c-export lookup-guarded ((slice i64) i64) i64
+  `(fn (t x) ~(guard-range `(/ x 256) `t 0 2 (fn (p) (lerp (fn (k) (at+ `t p k)) `(mod x 256))))))
+(c-export smooth-guarded ((slice i64) (inout (slice i64))) i64
+  `(fn (a out)
+     ~(s-guarded `1 `(- (vector-length a) 1) (list `a `out) -1 2 (fn (is)
+        (s-fold (fn (acc i) `(do ~(set-at! `out i `(- (+ ~(at+ `a i -1) ~(at+ `a i 1)) (* 2 ~(at `a i))))
+                                 (+ ~acc 1))) `0 is)))))
+(c-export add-into ((slice i64) (slice i64) (inout (slice i64))) i64
+  `(fn (a b out)
+     ~(guard-longer `b `a (fn (to-b)
+        (guard-longer `out `a (fn (to-out)
+          (fold-index `a `0 (fn (acc p)
+            (let q (proof-join (to-b p) (to-out p))
+              `(do ~(set-at! `out q `(+ ~(at `a p) ~(at `b q))) (+ ~acc 1)))))))))))
+(c-export gather ((slice i64) (slice i64) (inout (slice i64))) i64
+  `(fn (a perm out)
+     ~(guard-longer `out `perm (fn (to-out)
+        (fold-index `perm `0 (fn (acc p)
+          `(let j ~(at `perm p)
+             (do ~(set-at! `out (to-out p) (at `a (trust-index `j `a))) (+ ~acc 1)))))))))
+;; aliasing probe: out[i] = xs[n-1-i], checked
+(c-export reverse-into ((slice i64) (inout (slice i64))) i64
+  `(fn (xs out)
+     (let i 0
+       (do (while (< i (vector-length xs))
+             (vector-set! out i (vector-ref xs (- (- (vector-length xs) 1) i)))
+             (set! i (+ i 1)))
+           i))))
+(print (c-emit "build/kernels" (list dot-indices conv3-proved lookup-guarded smooth-guarded add-into gather reverse-into)))

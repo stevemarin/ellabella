@@ -55,6 +55,10 @@ bootstrap compiler; the end state is a self-hosted ellabella
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with
   an acceptance test; README.md and docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes.
+- `tests/verify/`: the C back end verified (roadmap §F, "Verifying the C back
+  end"): kernels emitted by `kernels.msp`, CBMC harnesses, the same kernels
+  annotated in ACSL by hand for Frama-C WP (`wp.c`, `wp-beh.c`; keep them in
+  step with what CGen emits), and a random-program tester (`fuzz.msp`).
 
 ## Commands
 
@@ -67,12 +71,15 @@ python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders 
 python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
 python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52–55); ~7 min
 python3 tests/reader.py               # lib/read.eb, native, reads every source as the prototype (56)
+python3 tests/verify.py [--fast]      # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional
 uv run mypy                           # strict, src/ and tests/
 uv run ruff check src tests
 ```
 
 Run all three harnesses and mypy before calling a change done; run
-tests/evaleb.py too after a change to the evaluator or to what it calls.
+tests/evaleb.py too after a change to the evaluator or to what it calls, and
+tests/verify.py after a change to `cgen.py`, the C prelude or the proof
+library (`lib/slices.eb`, `lib/streams.eb`).
 15-wall-clock's erasure counts vary from run to run (they follow the clock).
 
 ## Conventions

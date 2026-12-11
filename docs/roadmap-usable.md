@@ -495,6 +495,57 @@ they pay off:
 Which comes first depends on the user: calling eb from existing C code bases
 wants 1 and 3; the native compiler wants 2.
 
+**Verifying the C back end (tested 11 December 2026, proposed).** Rather than
+prove CGen correct once (a CompCert-style verified compiler: person-years, and
+CGen is moving into eb), prove each kernel as it is generated. CGen already
+holds the facts a prover needs: the loop bounds, the proofs (28–42) and the
+inferred types. It would write them as ACSL annotations beside the C, and an
+independent tool would check every kernel. Cogent generates a refinement
+proof per program the same way, and copilot-verifier checks Copilot's
+generated C per program [Cogent, CopilotV]. The proofs of §F would then be
+certificates something else checks, not values the library is trusted for.
+
+`python3 tests/verify.py` reruns every check below on `tests/verify/`, and
+prints any result that differs from these. Tools are optional: CBMC 6.11,
+Frama-C 32.1 with Alt-Ergo, z3 and cvc5. The annotated C in
+`tests/verify/wp.c` is written by hand, as CGen would emit it, from CGen's own
+output for 40's and 42's kernels.
+
+| claim | tool | result |
+| --- | --- | --- |
+| the C is portable | clang for x86_64-windows | **no**: eb's i64 is `long`, 32 bits on 64-bit Windows; use `int64_t` |
+| inout means what stage 0 means | the emitted unit, from C | **no**: stage 0 copies an inout slice and C doesn't; a caller passing one array as both a slice a
+| proved kernels are safe, bounded | CBMC, slices up to 16 | yes, 1–14 s per kernel; the gather through a `trust-index` proof fails with a counterexample, as i
+| proved kernels are safe, unbounded | Frama-C WP + RTE | yes for `dot_indices`, `conv3_proved`, `smooth_guarded`, `add_into` and the prelude's arithmetic, 1–3
+| kernels compute what stage 0 computes, unbounded | WP, the Core term as an ACSL logic function | yes for the dot product (the stage-0 sum over the shorter ve
+| kernels trap exactly where stage 0 raises | CBMC with z3, slices up to 3 | yes for the stencil, dot product and lookup; CBMC's SAT backend times out (600 s) 
+| random kernel Core agrees with `run` | `tests/verify/fuzz.msp` | 2,300 programs, 18,400 comparisons, 0 mismatches; 42% of outcomes are traps |
+
+What an annotating CGen needs, from the tests:
+
+1. **`int64_t`, and a precondition that slices don't overlap.** Say it in the
+   header, as ACSL `\separated`, and check it under `MSP_CHECK_PROOFS`.
+2. **Structured loops.** WP refuses CGen's `goto` loops ("non-natural loop"),
+   and a loop invariant attaches only to a `while` or `for`. Tail-recursive
+   `letrec`s become `while (1)`.
+3. **A prelude without GCC's builtins** under a flag: Frama-C doesn't know
+   `__builtin_*_overflow`. The portable version proves in about a second.
+4. **A trap is an exit.** Modelled as `abort()`, which Frama-C's libc says
+   doesn't terminate, every termination goal fails; a declared `msp_trap`
+   with `terminates \true; exits \true; ensures \false;` fixes it.
+5. **Annotations from facts it has:** `\valid_read`/`\valid` for each slice,
+   `exits \true`, a `loop invariant` from each proof's bound (`0 <= i <= a.n`
+   for `fold-index`; the `s-guarded` test, for every offset), a `loop
+   variant` from each range's end. For behaviour: the Core term as a logic
+   function, and an invariant tying each loop's state to it.
+
+Proposed steps, in order: the two fixes in 1 (they are bugs); CGen emitting 2,
+3 and 5 for kernels, with WP run on every golden kernel; the random tester
+with a sanitizer build (`c_build` needs a flags hook) in the test suite; then
+behaviour contracts for kernels with division and records (37–39). Not yet
+tried: Cerberus as a check for undefined behaviour, and checking the
+logic models against `lib/eval.eb` instead of writing them by hand.
+
 ### H. Generated code carries its memory facts
 
 Experiment 21 measured what staging does to run-time memory, with two prototype
@@ -1516,6 +1567,12 @@ New in this document (the design report's list covers the rest: [Fla02], [KY22],
   <https://digitalmars.com/d/archives/digitalmars/D/DMD_memory_management_265888.html>
 - **[CljT]** Clojure. Transient data structures.
   <https://clojure.org/reference/transients>
+- **[Cogent]** Liam O'Connor et al. Cogent: uniqueness types and certifying
+  compilation. Journal of Functional Programming 31, e25, 2021.
+  doi:10.1017/S095679682100023X
+- **[CopilotV]** Ryan G. Scott et al. Trustworthy Runtime Verification via
+  Bisimulation (Experience Report). ICFP 2023. copilot-verifier:
+  <https://hackage.haskell.org/package/copilot-verifier>
 - **[ErlGC]** Erlang garbage collector documentation.
   <https://www.erlang.org/doc/apps/erts/garbagecollection>
 - **[FAA+23]** Matthew Flatt et al. Rhombus: A New Spin on Macros without All
