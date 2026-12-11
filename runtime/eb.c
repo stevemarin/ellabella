@@ -28,6 +28,9 @@
    can survive, which costs nothing (57). */
 
 #pragma GCC diagnostic ignored "-Wunused-function"
+#ifdef __clang__ /* eb_unit_init and eb_unit_main: the unit after this file defines them */
+#pragma clang diagnostic ignored "-Wundefined-internal"
+#endif
 #pragma GCC diagnostic ignored "-Wunused-label"
 #include <limits.h>
 #include <setjmp.h>
@@ -94,7 +97,7 @@ static void eb_init_arena(void) {
     exit(71);
   }
   eb_top = eb_base;
-  eb_end = eb_base + EB_RESERVE / sizeof(V);
+  eb_end = (V *)((char *)eb_base + EB_RESERVE);
   eb_root.mark = eb_base;
 }
 

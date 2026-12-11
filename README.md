@@ -368,43 +368,45 @@ calculator's code; `map-into[square]` generates 36's `squares-into` but for one
 `let`; 18's query compiler, rewritten, generates its code but for one `let`, and
 for the unoptimised plan takes 38% fewer steps, since a binding that doesn't
 depend on a loop's parameters now lands outside the loop. Erasure checks pass.
-Two generators asked a generic predicate whether a value was code and had to
-ask `code?` instead. Calls meant for run time still need a bracket
+Two generators asked a generic predicate whether a value was code and had to ask
+`code?` instead. Calls meant for run time still need a bracket
 (docs/surface-syntax.md §10).
 
-**A surface syntax** (44). A `.ella` file is read by `lib/surface.eb`, a
-reader written in eb, into the S-expressions every other file is. Statements
-are `name args: block`, every statement form is a splice, and expressions have
-a fixed precedence grammar: `def power[n](x): if n == 0: 1 else: x * power[n - 1](x)`.
-A block stays one `%block` node and the splice receiving it decides whether it
-holds statements or clauses. 43's `power`, `calc`, statement interpreter,
-`map_into` and 18's query compiler, written this way, generate exactly the code
-43 does, which the experiment checks against 43's golden output.
+**A surface syntax** (44). A `.ella` file is read by `lib/surface.eb`, a reader
+written in eb, into the S-expressions every other file is. Statements are
+`name args: block`, every statement form is a splice, and expressions have a
+fixed precedence grammar:
+`def power[n](x): if n == 0: 1 else: x * power[n - 1](x)`. A block stays one
+`%block` node and the splice receiving it decides whether it holds statements or
+clauses. 43's `power`, `calc`, statement interpreter, `map_into` and 18's query
+compiler, written this way, generate exactly the code 43 does, which the
+experiment checks against 43's golden output.
 
-**Splices in the surface syntax** (45). `splice unless(test, body: block): if
-not test: body else: nil` defines a splice whose body runs while generating
-(43): its parameters are its arguments' code, so it needs no brackets, and it
-generates exactly the `if` written by hand. Parameters have kinds (`block`,
-`block(i)`, `name`, `syntax`) and may be patterns, as `for`'s `i in range(n)`
-is; a kernel written with that `for` compiles to C and agrees with stage 0.
-`@derive(eq, show)` before a `record` or `variant` derives after it is
-declared, and `import static` imports a module's stage -1 code.
+**Splices in the surface syntax** (45).
+`splice unless(test, body: block): if not test: body else: nil` defines a splice
+whose body runs while generating (43): its parameters are its arguments' code,
+so it needs no brackets, and it generates exactly the `if` written by hand.
+Parameters have kinds (`block`, `block(i)`, `name`, `syntax`) and may be
+patterns, as `for`'s `i in range(n)` is; a kernel written with that `for`
+compiles to C and agrees with stage 0. `@derive(eq, show)` before a `record` or
+`variant` derives after it is declared, and `import static` imports a module's
+stage -1 code.
 
 **A surface printer** (46). `surface_show(c)` prints generated code as the
 surface syntax reads it: `power[13]` is `fn(x):` and four lines, `y = x * 1` to
-`x * (y3 * y3)`. A `let` inside an expression is printed as a line before
-it, binding any operand it moves past to a temporary so the order of
-evaluation stays, and generated names print as the names they came from. The
-printer is eb, and returns only text, so code stays opaque. Each of the eleven
-programs 43–45 generate reads back as itself and computes the same, at stage
-0, in C, and against 18's rows.
+`x * (y3 * y3)`. A `let` inside an expression is printed as a line before it,
+binding any operand it moves past to a temporary so the order of evaluation
+stays, and generated names print as the names they came from. The printer is eb,
+and returns only text, so code stays opaque. Each of the eleven programs 43–45
+generate reads back as itself and computes the same, at stage 0, in C, and
+against 18's rows.
 
-**Fixes** (47). A module defines a name once: a second definition in a
-program's own source, or a splice named after a visible function, is an error
-(a later `load` may still redefine an earlier one's names). It found a latent
-bug in 43. `vector->list` reads in the surface syntax; `f[k](x)` calls the
-compiled `f[k]`; `==` and an `if` without `else` compile in C kernels; and
-`if c: n = n + 1`, which read as a comparison, assigns.
+**Fixes** (47). A module defines a name once: a second definition in a program's
+own source, or a splice named after a visible function, is an error (a later
+`load` may still redefine an earlier one's names). It found a latent bug in 43.
+`vector->list` reads in the surface syntax; `f[k](x)` calls the compiled `f[k]`;
+`==` and an `if` without `else` compile in C kernels; and `if c: n = n + 1`,
+which read as a comparison, assigns.
 
 **Sized integers** (48). A kernel's parameters, slice elements, struct fields
 and result may be `i8 i16 i32 u8 u16 u32 u64`: storage, never arithmetic. A
@@ -417,50 +419,48 @@ and `c-import` reads `short`, `unsigned char`, `size_t` and the rest as what
 they are.
 
 **Transients** (49) are the one stage-0 write (decision 11). `(transient v)`
-makes a builder from a vector, map or string; `push!`, `vector-set!`,
-`map-set!` and `map-remove!` write it in place, the readers read it as what it
-holds so far, and `(freeze! b)` returns the immutable value in O(1) and kills
-the builder. A map builder owns the trie nodes it copies (Clojure's edit
-token), so each is copied once. A builder may be written only in the arena it
-was made in: each top-level form is one, and so is `(with-arena thunk)`, so
-nothing older is ever written. A kernel's `(inout (slice t))` may be given a
-vector builder to write into. `lib/build.eb` builds with them (`build-vector`,
-`vector-map`, `list->map`, `string-join`...), and `(words thunk)` counts what
-building allocates.
+makes a builder from a vector, map or string; `push!`, `vector-set!`, `map-set!`
+and `map-remove!` write it in place, the readers read it as what it holds so
+far, and `(freeze! b)` returns the immutable value in O(1) and kills the
+builder. A map builder owns the trie nodes it copies (Clojure's edit token), so
+each is copied once. A builder may be written only in the arena it was made in:
+each top-level form is one, and so is `(with-arena thunk)`, so nothing older is
+ever written. A kernel's `(inout (slice t))` may be given a vector builder to
+write into. `lib/build.eb` builds with them (`build-vector`, `vector-map`,
+`list->map`, `string-join`...), and `(words thunk)` counts what building
+allocates.
 
 **The hosted tier** (50) is Plan 5's first step: Core with a heap, as C.
-`runtime/eb.c` is the runtime: tagged words (63-bit fixnums, boxed past
-that, so integers stay i64), pairs, closures, symbols, strings and vectors,
-and §8's arena, where each call's region keeps only what its result reaches
-when it returns. Immutability makes the result the only root, so there are no
-stack maps and no barrier. `lib/hosted.eb`, in eb, lifts every function to C
-with its free variables and keeps eb's evaluation order. `(hosted-load code)`
-runs it: experiment 19's compiler output, run this way, agrees with `run` on
-every test and is 5–50× faster than `--compile`. Since 51 a unit takes whole
-programs: the module-level functions its code reaches (the prelude's `map`
-and `assoc` too) become C functions, records and variants live on the heap,
-and a function calling itself in tail position is a loop whose region is
-collected at each iteration, so a million iterations that allocate 9 million
-words peak at about 4,000. `(hosted-exe code)` builds a standalone program
-from the same C.
+`runtime/eb.c` is the runtime: tagged words (63-bit fixnums, boxed past that, so
+integers stay i64), pairs, closures, symbols, strings and vectors, and §8's
+arena, where each call's region keeps only what its result reaches when it
+returns. Immutability makes the result the only root, so there are no stack maps
+and no barrier. `lib/hosted.eb`, in eb, lifts every function to C with its free
+variables and keeps eb's evaluation order. `(hosted-load code)` runs it:
+experiment 19's compiler output, run this way, agrees with `run` on every test
+and is 5–50× faster than `--compile`. Since 51 a unit takes whole programs: the
+module-level functions its code reaches (the prelude's `map` and `assoc` too)
+become C functions, records and variants live on the heap, and a function
+calling itself in tail position is a loop whose region is collected at each
+iteration, so a million iterations that allocate 9 million words peak at about
+4,000. `(hosted-exe code)` builds a standalone program from the same C.
 
 **The evaluator in eb** (52) is Plan 5's S2 begun: `lib/eval.eb` is the
-prototype's `Interp.ev` and `Interp.apply`, all of stage-0 Core and the rules
-of generation, and `ellabella2 --eval=eb` runs a program with it. Every
-experiment prints the same with it as with the prototype's evaluator, step
-counts and error positions included (`tests/evaleb.py`). Since 53
-`lib/bracket.eb` builds brackets too: binders renamed, escapes spliced,
-values persisted; since 54 `lib/place.eb` decides where genlets land, and
-since 55 `lib/names.eb` resolves names and calls splices. The module system
-is still the prototype's, and all of it works over the prototype's data.
-Since 56 the implementation moves onto eb data and runs natively instead,
-and the Python consumers retire: `lib/read.eb`, the first piece, is compiled
-by the hosted tier and reads every source file as the prototype does, 765×
-faster than at stage 0. In 57 the runtime gained the state the rest needs:
-builders (`transient`, `push!`, `map-set!`, `freeze!`), maps and `try`. A
-builder may be written by any function its maker calls, so it can point into
-a younger region; a registry of live builders makes them roots of every
-collection, and frees the dead ones.
+prototype's `Interp.ev` and `Interp.apply`, all of stage-0 Core and the rules of
+generation, and `ellabella2 --eval=eb` runs a program with it. Every experiment
+prints the same with it as with the prototype's evaluator, step counts and error
+positions included (`tests/evaleb.py`). Since 53 `lib/bracket.eb` builds
+brackets too: binders renamed, escapes spliced, values persisted; since 54
+`lib/place.eb` decides where genlets land, and since 55 `lib/names.eb` resolves
+names and calls splices. The module system is still the prototype's, and all of
+it works over the prototype's data. Since 56 the implementation moves onto eb
+data and runs natively instead, and the Python consumers retire: `lib/read.eb`,
+the first piece, is compiled by the hosted tier and reads every source file as
+the prototype does, 765× faster than at stage 0. In 57 the runtime gained the
+state the rest needs: builders (`transient`, `push!`, `map-set!`, `freeze!`),
+maps and `try`. A builder may be written by any function its maker calls, so it
+can point into a younger region; a registry of live builders makes them roots of
+every collection, and frees the dead ones.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
@@ -493,70 +493,70 @@ integer overflow (24).
 
 ## Results
 
-| #   | experiment                                 | works?         | result                                                                                                                                                                                                |
-| --- | ------------------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps. Compiled: 0.43 → 0.11 µs                                                                                                                                                              |
-| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs; hand-written: 47 µs                                                                                                           |
-| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                                                                                                |
-| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                                                                                                |
-| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                                                                                                     |
-| 05b | the same, after `shift/reset` (CPS)        | yes            | was direct style with `shift`; now explicit CPS (22b), same code. The misplaced `reset` that extruded scope can no longer be written                                                                  |
-| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps. Compiled: 32 → 11 µs                                                                                                                                                             |
-| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                                                                                                    |
-| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                                                                                                    |
-| 08b | autodiff with sharing, in CPS              | yes            | was direct style with `shift`; now CPS (22b), same code, but the user's `f` must be rewritten in CPS. 13 keeps `f` unchanged                                                                          |
-| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                                                                                                      |
-| 10  | "deriving" validators from a declaration   | yes            | since 24, from `(record person ...)` itself, with no separate schema; derived validators compose through field types                                                                                  |
-| 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter                                                                                                          |
-| 12  | dynamic scope-extrusion check              | yes            | eager, as BER MetaOCaml. Without `shift` (22b), the extrusions left are a persisted closure and `run` of open code; both are caught                                                                   |
-| 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b in direct style with no control effects: no `reset` to misplace, no dead bindings. Ackermann, n mutually recursive functions                                                              |
-| 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                                                                                            |
-| 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400                                                                                      |
-| 16  | if-insertion ("the trick")                 | yes            | with `k` explicit (22b), same code as with multi-shot `shift`; a DFA compiles to one function per state                                                                                               |
-| 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged                                                                       |
-| 18  | staged query compiler + optimiser          | yes            | pushdown and index joins for data or tagless-final predicates; bracket generators only get pushdown (by probing). 75× over interpreting                                                               |
-| 19  | staged interpreter for a subset of msp     | yes            | 16 functions: within 1% of hand-written in steps, 0–22% faster with `--compile`, 400–750× over the meta-interpreter. Scales linearly                                                                  |
-| 20  | the generators of 01, 06, 17 emitting C    | yes            | generators unchanged. Regex 6× faster than Kernighan–Pike's C; fused streams as fast as hand-written loops; `power` no better than `cc`                                                               |
-| 21  | what staging says about run-time memory    | yes            | compiled code allocates only what the program needs (02: 5,963 pairs → 0; 18: 71,469 → 45, the output). Fused loops allocate nothing                                                                  |
-| 21b | collecting at returns (simulated)          | yes            | peaks 7–12× lower for 0–4% copying (19 sort: 17,233 → 2,273); the doubling rule is needed (17: copying 4,456% → 66%); no escapes                                                                      |
-| 21c | collecting at tail calls too (simulated)   | yes            | 18: peak 18,742 → 527; a stream loop 7,539 → 261 with no `loop-carry`; use-after-free 0 in every run                                                                                                  |
-| 21d | the arena runtime in C, on replayed traces | yes            | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; copying 4–19 ns per object copied; a region per call costs 0.3–0.5 ns                                                                    |
-| 22  | golden outputs; source positions           | yes            | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it                                                                                     |
-| 22a | generated names by content                 | yes            | `genlet`'s memo and `genletrec`'s table deleted; the same code up to renaming everywhere; printing numbers names per code value                                                                       |
-| 22c | Core and its two consumers                 | yes            | [docs/core.md](docs/core.md), checked on every bracket; `offshore` compiles `set!`/`while` to C, `run` refuses them naming the bracket                                                                |
-| 23  | a file is a bracket; syntax closures       | yes            | `def~` splices; `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate the same code in the same steps                                                                  |
-| 24  | records, variants, `match`, `derive-*`     | yes            | all in `prelude.eb`; `match` over a variant checked for missing cases at load; bytes as integers, `#\a`, `i64` overflow traps                                                                         |
-| 25  | modules with phases                        | yes            | 17's streams are `lib/streams.eb`, imported at stage 0 and stage −1 in one program: two instances; a name used at the wrong stage is unbound                                                          |
-| 26  | lexical authority                          | yes            | 07's bug is an error naming the helper's bracket; a library that prints can't be imported; stage −1 reads only its package; all experiments pass                                                      |
-| 27  | eb/C kernels: structs, slices, `inout`     | yes            | 17's pipelines over C slices agree with `run`; records round-trip as structs; a memory report per export; bounds checks cost ~10% in `dot`                                                            |
-| 28  | proofs as values                           | yes            | fused pipelines keep 0 checks, a hand-written loop 1 per access; the proved `dot` runs as fast as hand-written C; proofs can't be forged                                                              |
-| 29  | `import-c`, `#line`, `emit`                | yes            | `struct tm` read from `<time.h>`; a derived printer runs in a hand-written C program; gdb steps through the `.msp` and `.eb` lines that generated each statement                                      |
-| 31  | builders: `eval` and `datum`               | yes            | the others agree with their erasure (7,321 runs, 7,380 calls in one run; most are 15's timing loop, which varies); 31's swapped constant fold is caught; 18's bracketed predicates get the index join |
-| 32  | images; a generation cache                 | yes            | data and code saved and loaded; every experiment's second run takes all its defs from the cache with the same output; 18's defs: 285 ms to generate, 2 ms to load                                     |
-| 33  | parallel generation                        | yes            | 19's 16 bodies are independent tasks; the same code with 1–16 workers; 256 functions 351 → 92 ms with 8 workers (compiled 84 → 34)                                                                    |
-| 34  | a long-running stage-0 program             | yes            | a form at a time, linear to 1024 functions (comp-prog: 45× for 16×); tail-call collection bounds the peak but copies 89%; tenuring: 9%, no barrier; hashing ≈ 4%                                      |
-| 35  | names by place                             | yes            | an edit to 18's data misses 2 of 18 defs, not 15; output as with an empty cache; images and joins renumber nothing                                                                                    |
-| 36  | kernels that write, and trap               | yes            | an `(inout (slice t))` is written with `vector-set!`; C traps where stage 0 raises (12% on a dot product); `+% -% *%` wrap                                                                            |
-| 37  | kernels that match                         | yes            | variants as tagged unions, `match` as tag tests; an evaluator over expression trees agrees with `run` and traps where it raises; records a kernel builds for itself                                   |
-| 38  | one C unit                                 | yes            | `c-emit` infers its kernels together: each module function once per set of types (17 → 11 functions for four kernels); a C program built from it agrees with `c-load`                                 |
-| 39  | C in: enums, prototypes, capabilities      | yes            | C functions are values a generator is handed; `<ctype.h>` kernels agree with `run`; an enum from a header drives a kernel over its structs                                                            |
-| 40  | proofs from ranges and constants           | yes            | `s-indices`, `s-windows`, `with-length`: a dot product over two vectors and a 5-tap convolution compile with no checks in their loops, as fast as hand C                                              |
-| 41  | `eb build`: Plan 2 end to end              | yes            | a header's struct, a derived printer, a regex and a fused sum, built to `.c`/`.h`; a C program linked with them prints what `run` gave; regex, format, strings in eb                                  |
-| 42  | proofs users make                          | yes            | `guard-range`, `s-guarded`, lemmas, `trust-index`: a user's stencil over `1 .. n-2` with 0 checks in its loop (1.8× faster); a false trusted proof traps in a debug build                             |
-| 43  | code values as later values                | yes            | no brackets: `power[13]`, `calc[t]` exactly the hand-staged code; a loop from a staged interpreter; 18 rewritten: its code but for one `let`, 38% fewer steps; 2 generators changed                   |
-| 44  | a surface syntax                           | yes            | `.ella` files, read by an eb reader: 43's programs written with indentation and infix generate exactly 43's code; errors at surface lines                                                             |
-| 45  | splices in the surface syntax              | yes            | `splice unless(test, body: block)`: bodies without brackets, run while generating; a `for` kernel compiles to C and agrees; `@derive` decorators; `import static`                                     |
-| 46  | a surface printer                          | yes            | `surface_show`, in eb: twelve programs from 43–45 print in the surface syntax; eleven read back as themselves and compute the same, one is refused (`lib/` authority)                                 |
-| 47  | what 44–46 found, fixed                    | yes            | a name is defined once (found 43's `q-gen2`); `vector->list`; `f[k](x)` compiled; `==` and one-armed `if` in C kernels; `if c: n = n + 1` assigns (it compared, silently); reader 3× faster           |
-| 48  | sized integers in kernels                  | yes            | `(slice u8)` is `uint8_t`, a record of four `u8` a 4-byte struct; `as-u8` checked, `wrap-u8` wraps, at stage 0 too: `run` and C agree and trap alike; c-import reads C's small integers at their sizes |
-| 49  | transients                                 | yes            | a vector of 1,000 in 1,000 words (`vector-set`: 1,001,000), a map of 1,000 in 1,919 (`map-set`: 47,240); a builder is written only in its own arena; a kernel writes into one; `lib/build.eb` |
-| 50  | the hosted tier (Plan 5, S1)               | yes            | 19's compiled program as native C with a heap: agrees with `run`, 5–50× faster than `--compile`; regions collected at returns; the C emitter is eb |
-| 51  | whole programs in the hosted tier          | yes            | module-level functions and records in C: a variant evaluator agrees with `run`; self tail calls loop, collected each iteration (a million iterations peak at ~4,000 words); `hosted-exe` builds a standalone program |
-| 52  | the evaluator in eb (Plan 5, S2)           | yes            | `lib/eval.eb` evaluates Core, R2/R3/R6 included; with `--eval=eb` all 57 experiments print what the prototype prints; 5–8× slower; brackets and placement still the prototype's |
-| 53  | building code in eb (Plan 5, S2)           | yes            | `lib/bracket.eb` builds brackets and the file as a bracket under `--eval=eb`; every experiment prints what the prototype prints; placement, module names and splice calls still the prototype's |
-| 54  | placement in eb (Plan 5, S2)              | yes            | `lib/place.eb`: accumulators, `place`, slots and guarding for every caller under `--eval=eb`; every experiment prints what the prototype prints |
-| 55  | names and splice calls in eb (Plan 5, S2)  | yes            | `lib/names.eb`: module-scope names, effects, privileges, splice calls and code-of under `--eval=eb`; every experiment prints what the prototype prints |
-| 56  | the reader in eb, native                   | yes            | `lib/read.eb` as native C reads all 77 source files as the prototype does (`tests/reader.py`); 765× faster than at stage 0 |
+| #   | experiment                                 | works?         | result                                                                                                                                                                                                                                           |
+| --- | ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 01  | specialise `power` on `n`                  | yes            | 148 → 28 steps. Compiled: 0.43 → 0.11 µs                                                                                                                                                                                                         |
+| 02  | staged interpreter → compiler (Futamura 1) | yes            | 878,756 → 24,761 steps; hand-written: 24,749. Compiled: 7.9 ms → 35 µs; hand-written: 47 µs                                                                                                                                                      |
+| 03  | macros as code→code functions              | partly         | control flow, unrolling and hygiene work. Anything that inspects its argument does not                                                                                                                                                           |
+| 04  | remove abstraction overhead and simplify   | yes, with work | needs "partially static" values, because generated code can't be simplified afterwards                                                                                                                                                           |
+| 05  | avoid duplicated computation               | yes, with work | let-insertion requires the generator to be in CPS                                                                                                                                                                                                |
+| 05b | the same, after `shift/reset` (CPS)        | yes            | was direct style with `shift`; now explicit CPS (22b), same code. The misplaced `reset` that extruded scope can no longer be written                                                                                                             |
+| 06  | regex matcher → specialised matcher        | yes            | 5,130 → 1,757 steps. Compiled: 32 → 11 µs                                                                                                                                                                                                        |
+| 07  | three stages (degree → coefficients → x)   | yes            | first try was wrong in a way the language didn't catch (see below)                                                                                                                                                                               |
+| 08  | automatic differentiation                  | yes            | through staged dual numbers, not by rewriting code                                                                                                                                                                                               |
+| 08b | autodiff with sharing, in CPS              | yes            | was direct style with `shift`; now CPS (22b), same code, but the user's `f` must be rewritten in CPS. 13 keeps `f` unchanged                                                                                                                     |
+| 09  | edge cases                                 | —              | stage errors, running open code, code equality, mutual recursion                                                                                                                                                                                 |
+| 10  | "deriving" validators from a declaration   | yes            | since 24, from `(record person ...)` itself, with no separate schema; derived validators compose through field types                                                                                                                             |
+| 11  | static level checker                       | mostly         | catches 09a, 09b, 09h, the 07 bug, missing `~`. Misses anything through a function parameter                                                                                                                                                     |
+| 12  | dynamic scope-extrusion check              | yes            | eager, as BER MetaOCaml. Without `shift` (22b), the extrusions left are a persisted closure and `run` of open code; both are caught                                                                                                              |
+| 13  | `genlet` / `genletrec`                     | yes            | 05b and 08b in direct style with no control effects: no `reset` to misplace, no dead bindings. Ackermann, n mutually recursive functions                                                                                                         |
+| 14  | computed binders, constants in code        | yes            | 02's compiler emits real n-ary, mutually recursive functions. 04 and 08b lose their static/dynamic tagging                                                                                                                                       |
+| 15  | wall-clock time with `--compile`           | yes            | staging gains differ from step counts in both directions. Compiling `run` moves break-even from ~4 calls to ~400                                                                                                                                 |
+| 16  | if-insertion ("the trick")                 | yes            | with `k` explicit (22b), same code as with multi-shot `shift`; a DFA compiles to one function per state                                                                                                                                          |
+| 17  | staged stream library (strymonas-style)    | yes            | full fusion incl. zip of two nested streams (6 state functions). Steps within 4–21% of hand-written; 2.5–7× fewer than unstaged                                                                                                                  |
+| 18  | staged query compiler + optimiser          | yes            | pushdown and index joins for data or tagless-final predicates; bracket generators only get pushdown (by probing). 75× over interpreting                                                                                                          |
+| 19  | staged interpreter for a subset of msp     | yes            | 16 functions: within 1% of hand-written in steps, 0–22% faster with `--compile`, 400–750× over the meta-interpreter. Scales linearly                                                                                                             |
+| 20  | the generators of 01, 06, 17 emitting C    | yes            | generators unchanged. Regex 6× faster than Kernighan–Pike's C; fused streams as fast as hand-written loops; `power` no better than `cc`                                                                                                          |
+| 21  | what staging says about run-time memory    | yes            | compiled code allocates only what the program needs (02: 5,963 pairs → 0; 18: 71,469 → 45, the output). Fused loops allocate nothing                                                                                                             |
+| 21b | collecting at returns (simulated)          | yes            | peaks 7–12× lower for 0–4% copying (19 sort: 17,233 → 2,273); the doubling rule is needed (17: copying 4,456% → 66%); no escapes                                                                                                                 |
+| 21c | collecting at tail calls too (simulated)   | yes            | 18: peak 18,742 → 527; a stream loop 7,539 → 261 with no `loop-carry`; use-after-free 0 in every run                                                                                                                                             |
+| 21d | the arena runtime in C, on replayed traces | yes            | bump allocation 3.5–3.8 ns per object vs 22–31 for `malloc`; copying 4–19 ns per object copied; a region per call costs 0.3–0.5 ns                                                                                                               |
+| 22  | golden outputs; source positions           | yes            | every experiment in both modes against `tests/golden/`; an error in generated code names the bracket that made it                                                                                                                                |
+| 22a | generated names by content                 | yes            | `genlet`'s memo and `genletrec`'s table deleted; the same code up to renaming everywhere; printing numbers names per code value                                                                                                                  |
+| 22c | Core and its two consumers                 | yes            | [docs/core.md](docs/core.md), checked on every bracket; `offshore` compiles `set!`/`while` to C, `run` refuses them naming the bracket                                                                                                           |
+| 23  | a file is a bracket; syntax closures       | yes            | `def~` splices; `desugar` deleted; `let*` and `case` are splices in `prelude.eb`; 18 and 19 generate the same code in the same steps                                                                                                             |
+| 24  | records, variants, `match`, `derive-*`     | yes            | all in `prelude.eb`; `match` over a variant checked for missing cases at load; bytes as integers, `#\a`, `i64` overflow traps                                                                                                                    |
+| 25  | modules with phases                        | yes            | 17's streams are `lib/streams.eb`, imported at stage 0 and stage −1 in one program: two instances; a name used at the wrong stage is unbound                                                                                                     |
+| 26  | lexical authority                          | yes            | 07's bug is an error naming the helper's bracket; a library that prints can't be imported; stage −1 reads only its package; all experiments pass                                                                                                 |
+| 27  | eb/C kernels: structs, slices, `inout`     | yes            | 17's pipelines over C slices agree with `run`; records round-trip as structs; a memory report per export; bounds checks cost ~10% in `dot`                                                                                                       |
+| 28  | proofs as values                           | yes            | fused pipelines keep 0 checks, a hand-written loop 1 per access; the proved `dot` runs as fast as hand-written C; proofs can't be forged                                                                                                         |
+| 29  | `import-c`, `#line`, `emit`                | yes            | `struct tm` read from `<time.h>`; a derived printer runs in a hand-written C program; gdb steps through the `.msp` and `.eb` lines that generated each statement                                                                                 |
+| 31  | builders: `eval` and `datum`               | yes            | the others agree with their erasure (7,321 runs, 7,380 calls in one run; most are 15's timing loop, which varies); 31's swapped constant fold is caught; 18's bracketed predicates get the index join                                            |
+| 32  | images; a generation cache                 | yes            | data and code saved and loaded; every experiment's second run takes all its defs from the cache with the same output; 18's defs: 285 ms to generate, 2 ms to load                                                                                |
+| 33  | parallel generation                        | yes            | 19's 16 bodies are independent tasks; the same code with 1–16 workers; 256 functions 351 → 92 ms with 8 workers (compiled 84 → 34)                                                                                                               |
+| 34  | a long-running stage-0 program             | yes            | a form at a time, linear to 1024 functions (comp-prog: 45× for 16×); tail-call collection bounds the peak but copies 89%; tenuring: 9%, no barrier; hashing ≈ 4%                                                                                 |
+| 35  | names by place                             | yes            | an edit to 18's data misses 2 of 18 defs, not 15; output as with an empty cache; images and joins renumber nothing                                                                                                                               |
+| 36  | kernels that write, and trap               | yes            | an `(inout (slice t))` is written with `vector-set!`; C traps where stage 0 raises (12% on a dot product); `+% -% *%` wrap                                                                                                                       |
+| 37  | kernels that match                         | yes            | variants as tagged unions, `match` as tag tests; an evaluator over expression trees agrees with `run` and traps where it raises; records a kernel builds for itself                                                                              |
+| 38  | one C unit                                 | yes            | `c-emit` infers its kernels together: each module function once per set of types (17 → 11 functions for four kernels); a C program built from it agrees with `c-load`                                                                            |
+| 39  | C in: enums, prototypes, capabilities      | yes            | C functions are values a generator is handed; `<ctype.h>` kernels agree with `run`; an enum from a header drives a kernel over its structs                                                                                                       |
+| 40  | proofs from ranges and constants           | yes            | `s-indices`, `s-windows`, `with-length`: a dot product over two vectors and a 5-tap convolution compile with no checks in their loops, as fast as hand C                                                                                         |
+| 41  | `eb build`: Plan 2 end to end              | yes            | a header's struct, a derived printer, a regex and a fused sum, built to `.c`/`.h`; a C program linked with them prints what `run` gave; regex, format, strings in eb                                                                             |
+| 42  | proofs users make                          | yes            | `guard-range`, `s-guarded`, lemmas, `trust-index`: a user's stencil over `1 .. n-2` with 0 checks in its loop (1.8× faster); a false trusted proof traps in a debug build                                                                        |
+| 43  | code values as later values                | yes            | no brackets: `power[13]`, `calc[t]` exactly the hand-staged code; a loop from a staged interpreter; 18 rewritten: its code but for one `let`, 38% fewer steps; 2 generators changed                                                              |
+| 44  | a surface syntax                           | yes            | `.ella` files, read by an eb reader: 43's programs written with indentation and infix generate exactly 43's code; errors at surface lines                                                                                                        |
+| 45  | splices in the surface syntax              | yes            | `splice unless(test, body: block)`: bodies without brackets, run while generating; a `for` kernel compiles to C and agrees; `@derive` decorators; `import static`                                                                                |
+| 46  | a surface printer                          | yes            | `surface_show`, in eb: twelve programs from 43–45 print in the surface syntax; eleven read back as themselves and compute the same, one is refused (`lib/` authority)                                                                            |
+| 47  | what 44–46 found, fixed                    | yes            | a name is defined once (found 43's `q-gen2`); `vector->list`; `f[k](x)` compiled; `==` and one-armed `if` in C kernels; `if c: n = n + 1` assigns (it compared, silently); reader 3× faster                                                      |
+| 48  | sized integers in kernels                  | yes            | `(slice u8)` is `uint8_t`, a record of four `u8` a 4-byte struct; `as-u8` checked, `wrap-u8` wraps, at stage 0 too: `run` and C agree and trap alike; c-import reads C's small integers at their sizes                                           |
+| 49  | transients                                 | yes            | a vector of 1,000 in 1,000 words (`vector-set`: 1,001,000), a map of 1,000 in 1,919 (`map-set`: 47,240); a builder is written only in its own arena; a kernel writes into one; `lib/build.eb`                                                    |
+| 50  | the hosted tier (Plan 5, S1)               | yes            | 19's compiled program as native C with a heap: agrees with `run`, 5–50× faster than `--compile`; regions collected at returns; the C emitter is eb                                                                                               |
+| 51  | whole programs in the hosted tier          | yes            | module-level functions and records in C: a variant evaluator agrees with `run`; self tail calls loop, collected each iteration (a million iterations peak at ~4,000 words); `hosted-exe` builds a standalone program                             |
+| 52  | the evaluator in eb (Plan 5, S2)           | yes            | `lib/eval.eb` evaluates Core, R2/R3/R6 included; with `--eval=eb` all 57 experiments print what the prototype prints; 5–8× slower; brackets and placement still the prototype's                                                                  |
+| 53  | building code in eb (Plan 5, S2)           | yes            | `lib/bracket.eb` builds brackets and the file as a bracket under `--eval=eb`; every experiment prints what the prototype prints; placement, module names and splice calls still the prototype's                                                  |
+| 54  | placement in eb (Plan 5, S2)               | yes            | `lib/place.eb`: accumulators, `place`, slots and guarding for every caller under `--eval=eb`; every experiment prints what the prototype prints                                                                                                  |
+| 55  | names and splice calls in eb (Plan 5, S2)  | yes            | `lib/names.eb`: module-scope names, effects, privileges, splice calls and code-of under `--eval=eb`; every experiment prints what the prototype prints                                                                                           |
+| 56  | the reader in eb, native                   | yes            | `lib/read.eb` as native C reads all 77 source files as the prototype does (`tests/reader.py`); 765× faster than at stage 0                                                                                                                       |
 | 57  | state in the native runtime                | yes            | builders as roots of the collector, maps and `try` in `runtime/eb.c`: programs keeping their state in builders and maps across collected regions, and trapping, agree with stage 0, natively and as standalone programs; dead builders are freed |
 
 ### What plain MSP can do
@@ -937,13 +937,13 @@ that with the same machinery, by treating the file itself as a bracket.
 - Go one step past constants: reveal whether code is a variable, and test two
   variables for equality. That would allow algebraic simplification such as
   `x - x = 0`, at the cost of exposing sharing.
-- Self-hosting (roadmap Plan 5). S1, the hosted C tier with a heap and the
-  arena runtime, is done (50, 51). S2 has begun: the evaluator (52) and
-  the bracket builder (53), placement (54) and names and splices (55) are
-  in eb, over the prototype's data. Since 56 the implementation moves onto
-  eb data and runs natively (roadmap Plan 5, "S2 on eb data"); the reader is
-  done, the runtime's maps, errors and state are next.
+- Self-hosting (roadmap Plan 5). S1, the hosted C tier with a heap and the arena
+  runtime, is done (50, 51). S2 has begun: the evaluator (52) and the bracket
+  builder (53), placement (54) and names and splices (55) are in eb, over the
+  prototype's data. Since 56 the implementation moves onto eb data and runs
+  natively (roadmap Plan 5, "S2 on eb data"); the reader is done, the runtime's
+  maps, errors and state are next.
 - Compile generators too, so the cost of generation can be measured on the same
-  footing. That comes with self-hosting, since the Python back end is frozen.
-  In 19, generating is still 5 ms for 16 functions, against 1 ms for Python to
+  footing. That comes with self-hosting, since the Python back end is frozen. In
+  19, generating is still 5 ms for 16 functions, against 1 ms for Python to
   compile the result.
