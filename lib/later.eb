@@ -22,7 +22,8 @@
 (export to-code build-code generating? later-code-if later-code-andor later-bind later-ev-do later-effect-call later-assigns?
         genlet with-locus mkgenlet with-locus-rec lifting effect-names
         gen-fn gen-let gen-app gen-cond gen-seq code-const? code-const-value
-        later-ev-py make-key make-staged staged? staged-index generated code-set code-while mutable)
+        later-ev-py make-key make-staged staged? staged-index generated code-set code-while mutable
+        builder erased erased-deep)
 
 (def (generating?) (> (st 4) 0))
 
@@ -155,14 +156,18 @@
 (def (later-ev-py e env)
   (let* ((f (core-items e)) (h (vector-ref f 0)))
     (do (tick!)
-        (cond ((eq? h 'code)
+        (cond ((and (eq? h 'code) (eq? (builder) 'eval)) (eb-ev (vector-ref f 1) env))   ; erased: its body
+              ((and (eq? h 'code) (eq? (builder) 'datum)) (datum-of (vector-ref f 1) env))
+              ((eq? h 'code)
                (let* ((acc (cv-acc-new)) (c (acc-code acc (eb-build (vector-ref f 1) env 1 acc))))
                  (do (check-scope c (string-append "bracket " (clip (flat e) 50))) c)))
+              ((and (eq? h 'esc) (eq? (builder) 'eval)) (erased (eb-ev (vector-ref f 1) env)))
               ((eq? h 'esc) (stage-error "escape (~) outside of any bracket"))
               ((eq? h 'run)
                (let c (eb-ev (vector-ref f 1) env)
-                 (if (code-value? c) (run-code c env)
-                     (error (string-append "run: not a code value: " (show-value c))))))
+                 (cond ((eq? (builder) 'eval) (erased c))   ; erased code is already its value
+                       ((code-value? c) (run-code c env))
+                       (else (error (string-append "run: not a code value: " (show-value c)))))))
               ((and (eq? h 'set!) (generating?) (core-bound? env (vector-ref f 1))
                     (let var (core-env-ref env (vector-ref f 1))
                       (and (code-value? var) (set-has? (mutable) (code-ast var)))))
@@ -174,6 +179,31 @@
 (def (kernel-only h)
   (stage-error (string-append (symbol-name h) " is only for kernels (code that is offshored): "
                               "stage 0 is immutable")))
+
+;; ---------------------------------------------------------------- builders (31)
+;; Brackets build with the current builder, state 26 (expand.eb makes it):
+;; 'code, as always; under 'eval they erase, giving the unstaged program's
+;; value; under 'datum they build s-expressions. Without --erase-check
+;; (not native) only a constant's code has an erasure.
+(def (builder) (st 26))
+(def (erased v)
+  (cond ((not (code-value? v)) v)
+        ((code-const? v) (code-const-value v))
+        (else (error (string-append "not erasable: code built without --erase-check, or open code: "
+                                    (clip (show-value v) 50))))))
+(def (erased-deep v) (if (pair? v) (cons (erased-deep (car v)) (erased-deep (cdr v))) (erased v)))
+(def (datum-of a env)              ; a bracket's body as data, each escape's value in its place
+  (cond ((sym? a) (string->symbol (symbol-name a)))
+        ((const? a) (const-value a))
+        ((and (core? a) (> (vector-length (core-items a)) 0))
+         (let* ((f (core-items a)) (h (vector-ref f 0)))
+           (cond ((eq? h 'esc)
+                  (let v (eb-ev (vector-ref f 1) env)
+                    (if (code-value? v) (error "datum builder: an escape returned code, not data") v)))
+                 ((eq? h 'quote) (list 'quote (core-datum (vector-ref f 1))))
+                 ((eq? h 'code) (error "datum builder: nested brackets aren't supported"))
+                 (else (map (fn (x) (datum-of x env)) (vec->list f))))))
+        (else a)))
 
 ;; ---------------------------------------------------------------- kernels
 (def (code-set var v)              ; (set! x v) while generating, x a kernel's variable

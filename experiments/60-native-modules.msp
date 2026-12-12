@@ -1,0 +1,78 @@
+; 60 — names, splices and modules on eb data, native (roadmap Plan 5, S2
+; on eb data).
+;
+; Until 59 the prototype expanded a program and handed the native program
+; its Core. lib/expand.eb is the expansion, over eb data: the native
+; program reads a file (lib/read.eb, or lib/surface.eb for .ella), builds
+; its forms as one bracket (bracket.eb, with names.eb's names and splice
+; calls), and runs what that makes. It is the module system of 25 and 26:
+;
+;   a module's scope   a builder: its names at stage 0 and -1, its splices,
+;                      what it defined and exports
+;   a module's name    name·qN, N numbering (file, phase): one binding per
+;                      instance, which no source text can write
+;   (def~ ...)         a splice, or a stage -1 value; ~e runs e now and puts
+;                      the code it returns in place, definitions included
+;   (import ...)       an instance for the phase the importer's code runs
+;                      at, made once; (load "file") a program's forms, quiet
+;
+; A splice gets syntax closures (syntax->datum, syntax-parts, code-of,
+; code-of-body) and may return definitions (gen-def, gen-global): record,
+; variant, match and derive are the prelude's, expanded natively too. So
+; are the surface syntax's splices (45): splice-generate and block-fn.
+; Brackets build with the current builder (31): with-builder 'eval erases
+; them, 'datum reads them as data.
+;
+; The acceptance test: every experiment that uses no retired consumer (the
+; C back end, check, the meters, images) prints its golden natively, with
+; no Python (tests/native.py). This file is one more, with modules at both
+; phases, splices that define, and a load.
+
+(import "60/shapes.eb" make-circle make-rect area describe twice (square-of square))
+(load "60/loaded.msp")
+
+;; ---------------------------------------- a module's names are its own
+(print "=== modules")
+(def (helper x) (+ x 1))           ; shapes.eb's helper is another binding
+(print "areas:        " (area (make-circle 2)) (area (make-rect 3 4)))
+(print "described:    " (describe (make-rect 3 4)) "  helper here:" (helper 1))
+(print "a splice:     " (twice (+ 1 2)) `(fn (x) (twice x)))
+(print "renamed, from stage -1's table:" (square 5) `(+ 1 (square 4)))
+(print "loaded:       " loaded-cube (cube 2))
+(print "instances:    " (module-instances))
+
+;; ---------------------------------------- splices that define
+(print "")
+(print "=== splices")
+(def~ (backwards f . args)          ; a rest parameter: the arguments as a list
+  (gen-app (code-of f) (reverse-codes args)))
+(def~ reverse-codes (fn (ss) (foldl (fn (acc s) (cons (code-of s) acc)) nil ss)))
+(print "a rest parameter:" (backwards list 1 2 3) `(fn (x) (backwards - x 1)))
+(def~ (defs-of . names)            ; one definition per name
+  (gen-do (map (fn (s) (let n (syntax->datum s)
+                         (gen-def n (gen-fn '(x) (fn (xs) `(list ~(lift n) ~(car xs)))))))
+               names)))
+(defs-of left right)
+(print "defined by a splice:" (left 1) (right 2))
+(def~ (parts e) (lift (map syntax->datum (syntax-parts e))))
+(print "syntax-parts: " (parts (a (b c) 3)))
+(def~ (both a b) (code-of-body (list a b)))
+(print "code-of-body: " `(fn (x) (both (print x) (+ x 1))))
+
+;; a top-level ~ returns definitions: a table of functions, computed now
+~(gen-do (map (fn (k) (gen-def (symbol-append 'times- (show k)) `(fn (x) (* x ~(lift k)))))
+              (list 2 3)))
+(print "made by ~:    " (times-2 5) (times-3 5))
+
+;; record and derive: the prelude's splices, which define with gen-global
+(record point (x num) (y num))
+~(derive-eq point)
+~(derive-show point)
+(print "derived:      " (point-eq? (make-point 1 2) (make-point 1 2)) (point-show (make-point 1 2)))
+
+;; ---------------------------------------- builders (31)
+(print "")
+(print "=== builders")
+(def (power n x) (if (= n 0) `1 `(* ~x ~(power (- n 1) x))))
+(print "code, datum, eval:" (gen-fn '(x) (fn (xs) (power 2 (car xs))))
+       (with-builder 'datum (fn () (power 2 'x))) (with-builder 'eval (fn () (power 2 5))))

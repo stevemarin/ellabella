@@ -40,8 +40,8 @@
         make-vb make-rec-vb vb-kind vb-var vb-fv vb-locus vb-gen vb-key vb-n refuse-kernel-forms make-locus locus? locus-rec? locus-n
         gen? gen-sym content-name content closed-ast check-scope check-closed
         cv-kind-items cv-bound-names keywords
-        cv-gen cv-gen? cv-gen-sym cv-gsym? cv-lift cv-global-name cv-splice? cv-splice-call
-        cv-statement-check cv-src cv-fresh cv-form cv-form-cat cv-module-build?
+        cv-gen cv-gen? cv-gen-sym cv-gsym? cv-lift
+        cv-src cv-fresh cv-form cv-form-cat
         cv-not-code-error cv-check-splice-scope cv-code-ast cv-acc-new cv-acc-fv!
         cv-acc-add-code! cv-acc-join! cv-settle cv-in-scope cv-slot? cv-build-located
         cv-positioned cv-buf cv-seq cv-vb-kind cv-vb-var cv-vb-ast cv-vb-fv cv-vb-locus
@@ -84,11 +84,13 @@
 ;; (program-state): 0 the serial counter, 1 binder descriptions (name ->
 ;; text), 2 content names (text -> name), 3 the scope (a list of names), 4
 ;; generating, 5 branches on code nested, 6 the global environment, 7 the
-;; scope check's mode
+;; scope check's mode, 8 staged functions' generated entries, 9 erasing, 10
+;; a kernel's variables (later.eb's); from 11, expansion's (expand.eb)
 (def (code-init! genv)
   (let s (program-state)
     (do (push! s 0) (push! s (transient empty-map)) (push! s (transient empty-map))
         (push! s nil) (push! s 0) (push! s 0) (push! s genv) (push! s 'eager)
+        (push! s (transient empty-map)) (push! s 0) (push! s (mset-new))
         nil)))
 (def (st i) (vector-ref (program-state) i))
 (def (st-set! i v) (do (vector-set! (program-state) i v) nil))
@@ -191,6 +193,7 @@
         ((core? x) (core-items x))
         ((or (record-of? x 'set) (mset? x)) (set-items x))
         ((null? x) (vector))
+        ((pair? x) (list->vector x))
         (else (error "native: %seq of " (show-value x)))))
 (def (cv-same? a b) (eq? a b))
 
@@ -367,10 +370,6 @@
         (else (make-const v))))
 (def keywords '(fn let letrec if quote code esc run def do cond and or else unchecked set! while
                 def~ import import~ export))
-(def (cv-global-name e n)          ; a name no binder around it binds, at run time
-  (if (or (map-has? (record-get (st 6) 'genv 0) e) (>= (dot-at (symbol->string e) 0) 0) (in-list? e keywords))
-      e
-      (error (string-append "unbound variable " (symbol-name e) " in a bracket, when its code was built"))))
 (def (cv-build-located e thunk)    ; an unbound name is reported at the innermost form
   (let r (try thunk)
     (if (car r) (cdr r)
@@ -381,14 +380,11 @@
               (rethrow (cdr r)))))))
 (def (cv-positioned r e)           ; what is built from a source form keeps its position
   (if (and (core? r) (= (string-length (core-where r)) 0) (> (string-length (core-where e)) 0))
-      (core (core-items r) (let w (core-where e)
-                             (if (equal? (substring w 0 3) "at ") (string-append "in code generated " w) w)))
+      (core (core-items r) (let* ((w (core-where e))   ; generated, unless it is a module's own form
+                                  (here (if (equal? (substring w 0 3) "at ") w (substring w 18 (string-length w)))))
+                             (if (st 11) here (string-append "in code generated " here))))
       r))
 (def (cv-src e) (clip (flat e) 60))
-(def (cv-splice? h) #f)            ; splices ran when the program was expanded (60)
-(def (cv-splice-call e env n acc) (error "native: a splice call isn't native yet (60)"))
-(def (cv-statement-check e h) nil)
-(def (cv-module-build?) #f)
 (def (cv-not-code-error c) (error (string-append "~ expects a code value, got " (show-value c))))
 (def (cv-kind-items e) (core-items e))
 (def (cv-bound-names) nil)
@@ -397,7 +393,8 @@
 ;; As printer.show and print: a string alone is its bytes; inside a value
 ;; it is quoted as Python's repr quotes it.
 (def (show-int n)
-  (cond ((< n 0) (string-append "-" (show-nat (- 0 n))))
+  (cond ((= n -9223372036854775808) "-9223372036854775808")   ; its negation doesn't fit
+        ((< n 0) (string-append "-" (show-nat (- 0 n))))
         (else (show-nat n))))
 (def (show-nat n)
   (let b (transient "")

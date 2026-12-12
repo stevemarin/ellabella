@@ -15,7 +15,7 @@ bootstrap compiler; the end state is a self-hosted ellabella
   (code values as later values: staged functions, 43) → `images` →
   `fork` → `pygen` (`--compile`) → `cgen` (offshore to C) → `prims` →
   `memory` → `check` (level checker) → `ebeval` (the evaluator in eb's
-  primitives, 52–55) → `native` (`--native`'s Core dump and build, 58) → `cli`.
+  primitives, 52–55) → `native` (building and running `--native`'s program, 58–60) → `cli`.
   An import from a lower module is a plain `from .x import`; one from a higher
   module is `lazy from .x import` (Python 3.15), which is how the cycles
   between them are broken. Keep to that rule when adding imports.
@@ -55,10 +55,11 @@ bootstrap compiler; the end state is a self-hosted ellabella
 - Since 58 the evaluator runs natively: `lib/core.eb` is eval.eb's `%`
   interface over eb data, and `lib/native.eb` links them (`hosted-exe`'s links:
   each `%` name compiled as a core.eb function) with the primitives and the
-  top-level loop. `ellabella2 --native` still expands in the prototype and
-  hands the native program the Core as text (`native.py`); the evaluator is
-  built once into `build/native/`, keyed by its sources. A library has no
-  effects, so `native-main` is handed `print` and `read-file`. Keep eval.eb's
+  top-level loop. The native program is built once into `build/native/`,
+  keyed by its sources (`native.py`). A library has no effects, so
+  `native-main` is handed `print` and `read-file`, and a configuration (the
+  Python prelude's source, EFFECTS, PRIVILEGED, the prototype's primitive
+  names, the standard library's directory). Keep eval.eb's
   interface the same on both sides: a change to it goes into ebeval.py and
   core.eb.
 - Since 59 brackets, code values and placement run natively too:
@@ -72,6 +73,15 @@ bootstrap compiler; the end state is a self-hosted ellabella
   `later-`), and a name the prelude defines as a splice (`memq`, `record`,
   ...) can't be a library's function. A change to bracket.eb's or place.eb's
   interface goes into ebeval.py and code.eb.
+- Since 60 expansion runs natively too, so `--native` runs a program with no
+  Python: `lib/expand.eb` is Interp.expand_forms, the module system (ModCtx
+  as a builder, a module's names as symbols `name·qN`), load and names.eb's
+  `%` interface over eb data; `lib/surface.eb` is compiled in for `.ella`
+  files. Its state is `(program-state)` from slot 11 (expand.eb's header says
+  which). A parameter mustn't share a name with a module-level function it
+  calls (`config`, `st`), and a module-level value can't hold closures (the
+  hosted tier makes it a constant): make it a function. A change to
+  names.eb's interface goes into ebeval.py and expand.eb.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with
   an acceptance test; README.md and docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes.
@@ -91,7 +101,7 @@ python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders 
 python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
 python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52–55); ~7 min
 python3 tests/reader.py               # lib/read.eb, native, reads every source as the prototype (56)
-python3 tests/native.py [-v] [NN ...] # every experiment with --native vs its golden (58): how many agree
+python3 tests/native.py [-v] [NN ...] # every experiment with --native vs its golden (58-60): how many agree
 python3 tests/verify.py [--fast]      # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~7 min, --fast skips WP on every experiment
 uv run mypy                           # strict, src/ and tests/
 uv run ruff check src tests
@@ -99,8 +109,8 @@ uv run ruff check src tests
 
 Run all three harnesses and mypy before calling a change done; run
 tests/evaleb.py too after a change to the evaluator or to what it calls,
-tests/native.py after one to eval.eb, bracket.eb, place.eb, core.eb, code.eb,
-later.eb, native.eb or runtime/eb.c, and
+tests/native.py after one to eval.eb, bracket.eb, place.eb, names.eb, core.eb, code.eb,
+later.eb, expand.eb, surface.eb, native.eb or runtime/eb.c, and
 tests/verify.py after a change to `cgen.py`, the C prelude or the proof
 library (`lib/slices.eb`, `lib/streams.eb`).
 15-wall-clock's erasure counts vary from run to run (they follow the clock).

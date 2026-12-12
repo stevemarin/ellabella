@@ -1,0 +1,16 @@
+;; A library for experiment 60: records, a splice, a private helper, and a
+;; stage -1 table its splice reads, built by a module it imports for stage -1.
+(import~ "table.eb" squares)
+(export make-circle make-rect area describe twice square-of)
+
+(variant shape (circle (r num)) (rect (w num) (h num)))
+(def (helper x) (* 3 x))           ; its own: the program's helper is another
+(def (area s)
+  (match s
+    ((circle r) (helper (* r r)))   ; pi is about 3
+    ((rect w h) (* w h))))
+(def (describe s) (match s ((circle r) (list 'circle r)) ((rect w h) (list 'rect w h))))
+
+(def~ (twice e) `(let v ~(code-of e) (+ v v)))
+(def~ table (squares 6))           ; stage -1: from table.eb's stage -1 instance
+(def~ (square-of n) (let k (syntax->datum n) (lift (cdr (assoc k table)))))

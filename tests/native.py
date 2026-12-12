@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""The native evaluator (58) against the goldens: every experiment run with
-`ellabella2 --native`, its output compared with the interpreted golden
-output. The prototype still expands each program (names, splices and
-modules are 60); lib/native.eb, compiled to C, evaluates what it expands
-to, brackets, placement and generation included (59). An experiment stops
-where it first calls what isn't native: a retired consumer (the C back end,
-check, the meters, images) or what 60 brings.
+"""The native implementation (58-60) against the goldens: every experiment
+run with `ellabella2 --native`, its output compared with the interpreted
+golden output. lib/native.eb, compiled to C, reads the program, expands it
+(names, splices and modules, 60) and evaluates it, brackets, placement and
+generation included (59), with no Python. An experiment stops where it
+first calls what isn't native: a retired consumer (the C back end, check,
+the meters, images, the hosted tier's Python side) or what is still to come
+(the eb surface printer, map-keys).
 
   python3 tests/native.py [-v] [NN ...]   -v: the first difference of each
 
@@ -22,15 +23,16 @@ from concurrent.futures import ThreadPoolExecutor
 
 from golden import ENV, EXP, GOLD, MSP, ROOT, experiment, mask
 
-# what agrees whole, as of experiment 59
+# what agrees whole, as of experiment 60
 NATIVE = [
     *("01-power", "02-interpreter-to-compiler", "03-macros", "04-partially-static"),
     *("05-let-insertion", "05b-let-insertion-cps", "06-regex", "07-three-stages"),
     *("08-autodiff", "08b-autodiff-cps", "09-limits", "10-deriving", "12-scope-check"),
     *("13-genlet", "14-binders-and-constants", "16-the-trick", "17-streams"),
-    *("18-query-compiler", "19-self-interpreter", "22a-names-by-content", "44-surface-syntax"),
-    *("52-evaluator-in-eb", "53-building-in-eb", "54-placement-in-eb"),
+    *("18-query-compiler", "19-self-interpreter", "22a-names-by-content", "31-builders"),
+    *("44-surface-syntax", "52-evaluator-in-eb", "53-building-in-eb", "54-placement-in-eb"),
     *("55-names-and-splices-in-eb", "58-native-evaluator", "59-native-staging"),
+    "60-native-modules",
 ]
 
 

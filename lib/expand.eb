@@ -1,0 +1,650 @@
+;; expand.eb — names, splices and modules on eb data: expansion, native
+;; (roadmap Plan 5, S2 on eb data; experiment 60).
+;;
+;; What Interp.expand_forms and the module system do in the prototype (23,
+;; 25, 26), over eb data, so that the native program expands a program
+;; itself: it reads the file (read.eb), expands each top-level form, and
+;; runs what that makes. The forms of a file are built as one bracket
+;; (bracket.eb, with names.eb's names and splice calls); a (def~ ...) defines
+;; at stage -1 (a splice, or a value for splices), ~e runs e now, (import
+;; "file" ...) instantiates a module for a phase, (load "file") includes a
+;; program's forms, and (export ...) says what a module exports. It is also
+;; names.eb's % interface over eb data (linked as ex-*, lib/native.eb).
+;;
+;; A source form is Core, (core items where), where "at f.msp:3": the
+;; reader's forms are made Core as they are read (src->core).
+;;
+;; A module's scope (ModCtx) is a vector builder:
+;;   0 path (absolute), 1 base (the phase its stage-0 code runs at),
+;;   2 qualify? (its definitions get instance names; not the prelude's),
+;;   3 program? (main's scope, the only one with effects), 4 stdlib?, 5 dir,
+;;   6 scope at stage 0 and 7 at stage -1 (name -> binding, maps),
+;;   8 its splices (a box: a one-slot builder holding a map name -> (fn .
+;;   fixed)), 9 own (name -> (stage . binding)), 10 own names, newest first,
+;;   11 own splices, newest first, 12 and 13 what it defined at stage 0 and
+;;   -1 (name -> (file . where)), 14 the file of its own source, if not
+;;   path's, 15 exports ('all, or a list).
+;; A module's name, defined at stage s of an instance for phase p, is the
+;; symbol name·qN, N numbering (path, p): no source text can write it, and
+;; it prints as name.
+;;
+;; (program-state) from slot 11 (code.eb has 0-10): 11 building a module's
+;; forms?, 12 the module (ctx), 13 the stage being built, 14 the splices in
+;; scope (a box), 15 building a surface splice's body?, 16 the prelude's
+;; splices (a map), 17 module instances ("path|phase" -> ctx), 18 the
+;; instances being made (keys), 19 what modules defined (a set), 20
+;; instance numbers, 21 the configuration native.py hands in (effects,
+;; privileged names, the Python prelude's source, the standard library's
+;; directory), 22 the instances made, newest first, ((path . phase) ...),
+;; 23 read-file, 24 the prototype's primitives (a set), 25 the effects a
+;; call of generates while generating (R6: the effects, and error), 26 the
+;; builder brackets build with (31, later.eb's).
+
+(import "read.eb")
+(import "code.eb")
+(import "place.eb")
+(import "eval.eb")
+(import "bracket.eb")
+(import "names.eb")
+(import "core.eb")
+(import "later.eb")
+(import "surface.eb")
+(export ex-init! run-program ex-run-forms ex-prims src->core
+        ex-state ex-state-set! ex-protect ex-ctx-splices ex-ctx-lookup ex-ctx-stdlib? ex-ctx-program?
+        ex-ctx-path ex-effect-name? ex-privileged? ex-global? ex-defined? ex-keyword?
+        ex-unbound-in-bracket ex-stage-error ex-lang-error ex-package-reader ex-generated-effect
+        ex-basename ex-statement? ex-clip-flat ex-splice-of ex-splice-fn ex-splice-fixed ex-here
+        ex-splice-located ex-syntax ex-syntax-env ex-syntax-datum ex-syntax-n ex-syntax-module
+        ex-nth ex-var-binding? ex-splice? ex-module-build?)
+
+;; ---------------------------------------------------------------- state
+(def (ex-init! cfg read)
+  (let s (program-state)
+    (do (push! s #f) (push! s nil) (push! s 0) (push! s (splice-box empty-map)) (push! s #f)
+        (push! s empty-map) (push! s (transient empty-map)) (push! s nil) (push! s (transient empty-map))
+        (push! s (transient empty-map)) (push! s cfg) (push! s nil) (push! s read)
+        (push! s (set-of-list (config 'prims)))
+        (push! s (set-of-list (cons 'error (config 'effects))))
+        (push! s 'code)
+        nil)))
+(def (set-of-list xs)
+  (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
+(def (config k) (cdr (assoc k (st 21))))
+(def (with-slot i v thunk)         ; thunk(), with state i set to v
+  (let saved (st i)
+    (do (st-set! i v) (protect thunk (fn () (st-set! i saved))))))
+
+(def (splice-box m) (transient (vector m)))
+(def (box-map b) (vector-ref b 0))
+(def (box-set! b k v) (vector-set! b 0 (map-set (vector-ref b 0) k v)))
+(def (splices-here) (box-map (st 14)))
+
+;; ---------------------------------------------------------------- lists, strings, paths
+(def (ex-each f xs) (if (null? xs) nil (do (f (car xs)) (ex-each f (cdr xs)))))
+(def (ex-any? f xs) (and (pair? xs) (or (f (car xs)) (ex-any? f (cdr xs)))))
+(def (rev xs) (letrec go (fn (xs acc) (if (null? xs) acc (go (cdr xs) (cons (car xs) acc)))) (go xs nil)))
+(def (vec-from v i) (if (>= i (vector-length v)) nil (cons (vector-ref v i) (vec-from v (+ i 1)))))
+(def (vmap f v)
+  (let b (transient (vector))
+    (letrec go (fn (i) (if (= i (vector-length v)) (freeze! b) (do (push! b (f (vector-ref v i))) (go (+ i 1)))))
+      (go 0))))
+(def (flat-map f xs) (if (null? xs) nil (append (f (car xs)) (flat-map f (cdr xs)))))
+(def (remove-str s xs) (cond ((null? xs) nil) ((equal? (car xs) s) (cdr xs)) (else (cons (car xs) (remove-str s (cdr xs))))))
+(def (starts-with? s t)
+  (and (>= (string-length s) (string-length t)) (equal? (substring s 0 (string-length t)) t)))
+(def (ends-with? s t)
+  (and (>= (string-length s) (string-length t))
+       (equal? (substring s (- (string-length s) (string-length t)) (string-length s)) t)))
+(def (str<? a b i)                 ; Python's < on strings (bytes, here)
+  (cond ((= i (string-length a)) (< i (string-length b)))
+        ((= i (string-length b)) #f)
+        ((< (string-ref a i) (string-ref b i)) #t)
+        ((> (string-ref a i) (string-ref b i)) #f)
+        (else (str<? a b (+ i 1)))))
+
+(def (last-slash s i) (cond ((< i 0) -1) ((= (string-ref s i) 47) i) (else (last-slash s (- i 1)))))
+(def (basename p) (substring p (+ 1 (last-slash p (- (string-length p) 1))) (string-length p)))
+(def (dirname p)
+  (let i (last-slash p (- (string-length p) 1))
+    (cond ((< i 0) "") ((= i 0) "/") (else (substring p 0 i)))))
+(def (absolute? p) (and (> (string-length p) 0) (= (string-ref p 0) 47)))
+(def (path-join d rel) (normpath (if (absolute? rel) rel (string-append d "/" rel))))
+(def (normpath p)                  ; os.path.normpath
+  (let segs (norm (split-slash p 0 0 nil) nil (absolute? p))
+    (cond ((absolute? p) (string-append "/" (join-slash segs)))
+          ((null? segs) ".")
+          (else (join-slash segs)))))
+(def (split-slash s i j acc)       ; s's parts between /s, in order
+  (cond ((= j (string-length s)) (rev (cons (substring s i j) acc)))
+        ((= (string-ref s j) 47) (split-slash s (+ j 1) (+ j 1) (cons (substring s i j) acc)))
+        (else (split-slash s i (+ j 1) acc))))
+(def (norm segs out abs)           ; out: newest first
+  (cond ((null? segs) (rev out))
+        ((or (equal? (car segs) "") (equal? (car segs) ".")) (norm (cdr segs) out abs))
+        ((equal? (car segs) "..")
+         (cond ((and (pair? out) (not (equal? (car out) ".."))) (norm (cdr segs) (cdr out) abs))
+               (abs (norm (cdr segs) out abs))
+               (else (norm (cdr segs) (cons ".." out) abs))))
+        (else (norm (cdr segs) (cons (car segs) out) abs))))
+(def (join-slash xs)
+  (cond ((null? xs) "") ((null? (cdr xs)) (car xs)) (else (string-append (car xs) "/" (join-slash (cdr xs))))))
+
+(def (read-text path) ((st 23) path))
+
+;; ---------------------------------------------------------------- source forms
+(def (src->core x)                 ; what read.eb read -> Core, each list form at its line
+  (if (form? x)
+      (core (vmap src->core (form-items x)) (string-append "at " (form-file x) ":" (show-int (form-line x))))
+      x))
+(def (source-forms text path)      ; a file's forms: a .ella file in the surface syntax (44)
+  (if (ends-with? path ".ella")
+      (let r (try (fn () (surface-read text)))
+        (if (car r) (map (fn (d) (surface->core d (basename path))) (cdr r))
+            (lang-error (string-append (basename path) ": " (error-message (cdr r))))))
+      (map src->core (read-forms text (basename path)))))
+;; The surface reader's data as Core: each list (%at line item ...) is a
+;; form at that line, (%stmt line item ...) a statement (a third field
+;; marks it); any other list is data.
+(def (surface->core d file)
+  (if (pair? d)
+      (if (or (eq? (car d) '%at) (eq? (car d) '%stmt))
+          (let* ((items (list->vector (map (fn (x) (surface->core x file)) (cddr d))))
+                 (w (string-append "at " file ":" (show-int (cadr d)))))
+            (if (eq? (car d) '%at) (core items w) (make-record 'core items w #t)))
+          (core (list->vector (map (fn (x) (surface->core x file)) d)) ""))
+      d))
+
+(def (at e x)                      ; x with e's position, if e has one
+  (if (and (core? x) (> (string-length (core-where e)) 0)) (core (core-items x) (core-where e)) x))
+(def (head? x h) (and (core? x) (> (vector-length (core-items x)) 0) (eq? (vector-ref (core-items x) 0) h)))
+(def (body-of f i)                 ; forms i... of f as one: (do ...) if there are several
+  (if (= (- (vector-length f) i) 1) (vector-ref f i)
+      (core (list->vector (cons 'do (vec-from f i))) "")))
+(def (where-file w)                ; the file a position names
+  (let* ((a (if (starts-with? w "in code generated ") (substring w 18 (string-length w)) w))
+         (b (if (starts-with? a "at ") (substring a 3 (string-length a)) a))
+         (i (colon-at b (- (string-length b) 1))))
+    (if (< i 0) b (substring b 0 i))))
+(def (colon-at s i) (cond ((< i 0) -1) ((= (string-ref s i) 58) i) (else (colon-at s (- i 1)))))
+
+;; An error in a top-level form gets its position, if it has none yet.
+(def (located-at e thunk)
+  (let w (core-where e)
+    (if (= (string-length w) 0) (thunk)
+        (let r (try thunk)
+          (if (car r) (cdr r)
+              (let msg (error-message (cdr r))
+                (error (if (contains? msg "\n  " 0) msg (string-append msg "\n  " w)))))))))
+
+;; ---------------------------------------------------------------- modules
+(def (cx c i) (vector-ref c i))
+(def (cx! c i v) (vector-set! c i v))
+(def (scope-slot stage) (if (= stage 0) 6 7))
+
+(def (new-ctx path base qualify splices program)
+  (let* ((c (transient (vector))) (stdlib (config 'stdlib)))
+    (do (push! c path) (push! c base) (push! c qualify) (push! c program)
+        (push! c (or (equal? path (string-append stdlib "/prelude.eb"))
+                     (equal? (dirname path) (string-append stdlib "/lib"))))
+        (push! c (if (absolute? path) (dirname path) "."))
+        (push! c empty-map) (push! c empty-map) (push! c (splice-box splices))
+        (push! c empty-map) (push! c nil) (push! c nil) (push! c empty-map) (push! c empty-map)
+        (push! c #f) (push! c 'all)
+        c)))
+
+(def (inst-key path phase) (string-append path "|" (show-int phase)))
+(def (qname name path phase)       ; the instance name of name
+  (let* ((k (inst-key path phase)) (ids (st 20))
+         (id (if (map-has? ids k) (map-get ids k) (let n (map-size ids) (do (map-set! ids k n) n)))))
+    (string->symbol (string-append (symbol->string name) "·q" (show-int id)))))
+(def (own-binding c name) (let o (map-get (cx c 9) name #f) (if o (cdr o) #f)))
+
+(def (ctx-define c name stage)     ; ModCtx.define
+  (let* ((i (scope-slot stage)) (prev (map-get (cx c i) name #f)))
+    (do (if (and prev (not (eq? (own-binding c name) prev)))
+            (stage-error (string-append (symbol-name name) " is imported here: rename the import or the definition"))
+            nil)
+        (let q (if (cx c 2) (qname name (cx c 0) (+ (cx c 1) stage)) name)
+          (do (if (eq? q name) nil (cx! c i (map-set (cx c i) name q)))
+              (if (map-has? (cx c 9) name) nil (cx! c 10 (cons name (cx c 10))))
+              (cx! c 9 (map-set (cx c 9) name (cons stage q)))
+              q)))))
+
+;; Define name in the current module, once. One exception: a program a
+;; program loads may redefine what an earlier load defined (21 loads 02 and
+;; then 19, which both define prog).
+(def (define-here name stage form)
+  (let c (st 12)
+    (if (null? c) name
+        (let* ((w (core-where form)) (file (if (= (string-length w) 0) "" (where-file w)))
+               (i (if (= stage 0) 12 13)) (prev (map-get (cx c i) name #f)))
+          (do (if prev
+                  (let* ((own (if (cx c 14) (cx c 14) (basename (cx c 0))))
+                         (loads (and (not (equal? (car prev) "")) (not (equal? (car prev) own))
+                                     (not (equal? file "")) (not (equal? file own))
+                                     (not (equal? (car prev) file)))))
+                    (if loads nil
+                        (stage-error (string-append (symbol-name name) " is defined twice"
+                                                    (if (equal? (cdr prev) "") ""
+                                                        (string-append " (first " (cdr prev) ")"))
+                                                    ": rename one of them"))))
+                  nil)
+              (cx! c i (map-set (cx c i) name (cons file w)))
+              (ctx-define c name stage))))))
+
+;; A splice can't take the name of a function the module can see: a call
+;; of it would silently become a splice call.
+(def (check-splice-name name)
+  (let c (st 12)
+    (if (or (null? c) (cx c 4)) nil
+        (let own (map-has? (cx c 9) name)
+          (if (or own (map-has? (cx c 6) name)
+                  (and (map-has? (genv-globals (st 6)) name) (not (map-has? (splices-here) name))))
+              (stage-error (string-append (symbol-name name) " is " (if own "defined here" "a function here")
+                                          ", so a splice can't take its name: rename the splice"))
+              nil)))))
+
+;; ---------------------------------------------------------------- expansion
+;; A form of the current module built as code at level 1 (the file is a
+;; bracket): its stage-0 code, or with stage -1 a def~ body or a top-level ~.
+(def (build-module e stage)
+  (closed-ast (in-module (st 12) stage
+                         (fn () (let acc (cv-acc-new) (acc-code acc (eb-build e (st 6) 1 acc)))))))
+(def (ev-now ast) (eb-ev ast (st 6)))
+(def (define-global! q v) (map-set! (genv-globals (st 6)) q v))
+
+;; A file's forms, expanded in module c (none: the Python prelude's).
+(def (expand-forms forms c)
+  (let* ((saved-ctx (st 12)) (saved-sp (st 14)))
+    (do (st-set! 12 c)
+        (if (null? c) nil (st-set! 14 (cx c 8)))
+        (protect (fn () (do (if (null? c) nil (ex-each (fn (f) (predefine! c f)) forms))
+                            (flat-map (fn (f) (located-at f (fn () (expand f)))) forms)))
+                 (fn () (do (st-set! 12 saved-ctx) (st-set! 14 saved-sp)
+                            (if (null? c) nil
+                                (ex-each (fn (x) (map-set! (st 19) (own-binding c x) #t)) (cx c 10)))))))))
+(def (predefine! c f)              ; module scope is letrec*: forward references are fine
+  (if (core? f)
+      (let fs (core-items f)
+        (cond ((and (>= (vector-length fs) 3) (eq? (vector-ref fs 0) 'def))
+               (let* ((x (vector-ref fs 1))
+                      (name (if (and (core? x) (> (vector-length (core-items x)) 0)) (vector-ref (core-items x) 0) x)))
+                 (if (sym? name) (ctx-define c name 0) nil)))
+              ((and (= (vector-length fs) 3) (eq? (vector-ref fs 0) 'def~) (sym? (vector-ref fs 1)))
+               (ctx-define c (vector-ref fs 1) -1))
+              (else nil)))
+      nil))
+
+;; A top-level form -> the Core forms it stands for (none if it only acts
+;; at stage -1).
+(def (expand form)
+  (if (not (and (core? form) (> (vector-length (core-items form)) 0))) (list form)
+      (let* ((c (st 12)) (f (core-items form)) (h (vector-ref f 0)))
+        (cond ((eq? h 'def~) (expand-def-splice form f))
+              ((or (eq? h 'import) (eq? h 'import~)) (import-module f (if (eq? h 'import) 0 -1)))
+              ((eq? h 'load) (include f))
+              ((eq? h 'export)
+               (do (if (or (null? c) (ex-any? (fn (x) (not (sym? x))) (vec-from f 1)))
+                       (lang-error "export: expected (export name ...) in a module") nil)
+                   (cx! c 15 (append (if (eq? (cx c 15) 'all) nil (cx c 15)) (vec-from f 1)))
+                   nil))
+              ((eq? h 'esc)
+               (let v (ev-now (build-module (vector-ref f 1) -1))
+                 (do (if (code-value? v) nil
+                         (lang-error (string-append "a top-level ~ must return code, got " (show-value v))))
+                     (check-closed v)
+                     (top-forms (at form (closed-ast v))))))
+              ((eq? h 'def) (expand-def form f))
+              ((and (sym? h) (map-has? (splices-here) h)) (top-forms (build-module form 0)))
+              (else (list (build-module form 0)))))))
+
+(def (expand-def-splice form f)    ; (def~ (name . params) body ...) or (def~ name e)
+  (if (core? (vector-ref f 1))
+      (let* ((head (core-items (vector-ref f 1))) (name (vector-ref head 0)) (ps (vec-from head 1))
+             (dot (dot-index ps 0)) (params (if (< dot 0) ps (remove-dot ps)))
+             (body (body-of f 2)) (surface (head? body 'splice-args)))
+        (do (check-splice-name name)
+            (let* ((fn-ast (with-slot 15 surface
+                                      (fn () (build-module (core (vector 'fn (core (list->vector params) "") body) "") -1))))
+                   (v (ev-now fn-ast))
+                   (named (if (core-closure? v)
+                              (make-closure (core-closure-params v) (core-closure-body v) (core-closure-env v) name)
+                              v)))
+              (do (box-set! (st 14) name (cons named (if (< dot 0) nil dot)))
+                  (let c (st 12)
+                    (if (or (null? c) (in-list? name (cx c 11))) nil (cx! c 11 (cons name (cx c 11)))))
+                  nil))))
+      (let q (define-here (vector-ref f 1) -1 form)
+        (do (define-global! q (ev-now (build-module (vector-ref f 2) -1))) nil))))
+(def (dot-index xs i) (cond ((null? xs) -1) ((eq? (car xs) '.) i) (else (dot-index (cdr xs) (+ i 1)))))
+(def (remove-dot xs) (cond ((null? xs) nil) ((eq? (car xs) '.) (cdr xs)) (else (cons (car xs) (remove-dot (cdr xs))))))
+
+(def (expand-def form f)
+  (let* ((x (vector-ref f 1))
+         (name (if (and (core? x) (> (vector-length (core-items x)) 0)) (vector-ref (core-items x) 0) x)))
+    (do (if (and (sym? name) (map-has? (splices-here) name))
+            (stage-error (string-append (symbol-name name) " is a splice, so it can't be defined with def: rename it"))
+            nil)
+        (cond ((and (core? x) (> (vector-length (core-items x)) 0))   ; (def (f x ...) body ...)
+               (let* ((xs (core-items x)) (q (define-here name 0 form))
+                      (params (vec-from xs 1)) (body (body-of f 2))
+                      (sd (staged-def name params body)))
+                 (if sd
+                     (list (at form (core (vector 'def q (build-module (at form sd) 0)) "")))
+                     (let* ((fn-ast (build-module (at form (core (vector 'fn (core (list->vector params) "") body) "")) 0))
+                            (parts (core-items fn-ast)))
+                       (list (at form (core (vector 'def (core (list->vector (cons q (vec->list (cv-seq (vector-ref parts 1))))) "")
+                                                    (vector-ref parts 2))
+                                            "")))))))
+              ((and (= (vector-length f) 3) (sym? x))
+               (let q (define-here x 0 form)
+                 (list (at form (core (vector 'def q (build-module (vector-ref f 2) 0)) "")))))
+              (else (list form))))))
+
+;; (def (name [k] x) body) as (staged-fn 'name '(mask) (fn (k x) body)) (43)
+(def square-sym (string->symbol "[]"))
+(def (square-group? p) (head? p square-sym))
+(def (staged-def name params body)
+  (if (not (ex-any? square-group? params)) #f
+      (let* ((flat-ps (flat-map (fn (p) (if (square-group? p) (vec-from (core-items p) 1) (list p))) params))
+             (mask (flat-map (fn (p) (if (square-group? p) (map (fn (x) #t) (vec-from (core-items p) 1)) (list #f)))
+                             params)))
+        (core (vector 'staged-fn (core (vector 'quote name) "") (core (vector 'quote (core (list->vector mask) "")) "")
+                      (core (vector 'fn (core (list->vector flat-ps) "") body) ""))
+              ""))))
+
+;; Code a top-level splice call or ~ returned, as top-level forms: a do
+;; whose parts include definitions is split up, and a (def~ name e) takes
+;; effect at once. The names it defines become the module's, and those
+;; gen-global computed are resolved in it.
+(def (defines? a)
+  (or (head? a 'def) (head? a 'def~) (and (head? a 'do) (ex-any? defines? (vec-from (core-items a) 1)))))
+(def (top-forms a)
+  (let c (st 12)
+    (cond ((head? a 'def~)
+           (let q (define-here (vector-ref (core-items a) 1) -1 a)
+             (do (define-global! q (ev-now (vector-ref (core-items a) 2))) nil)))
+          ((and (head? a 'do) (ex-any? defines? (vec-from (core-items a) 1)))
+           (let parts (vec-from (core-items a) 1)
+             (do (ex-each (fn (x) (if (and (head? x 'def) (not (null? c))) (ctx-define c (vector-ref (core-items x) 1) 0) nil))
+                          parts)
+                 (flat-map top-forms parts))))
+          ((head? a 'def)
+           (let q (define-here (vector-ref (core-items a) 1) 0 a)
+             (list (at a (core (vector 'def q (resolve-names (vector-ref (core-items a) 2))) "")))))
+          (else (list (resolve-names a))))))
+(def (resolve-names a)
+  (cond ((record-of? a 'globalref)
+         (let* ((c (st 12)) (name (record-get a 'globalref 0)) (own (if (null? c) #f (map-get (cx c 9) name #f))))
+           (if (and own (= (car own) 0)) (cdr own)
+               (stage-error (string-append "gen-global: " (symbol-name name) " isn't defined in this module, and a splice "
+                                           "can name only the calling module's own definitions")))))
+        ((cv-slot? a) (cv-make-slot (cv-slot-key a) (resolve-names (cv-slot-ast a))))
+        ((and (core? a) (> (vector-length (core-items a)) 0) (not (eq? (vector-ref (core-items a) 0) 'quote)))
+         (core (vmap resolve-names (core-items a)) (core-where a)))
+        (else a)))
+
+;; (load "file") in a program: the file's forms, expanded in the program's
+;; own scope as if written here, and run silently.
+(def (include f)
+  (let c (st 12)
+    (do (if (or (null? c) (not (cx c 3)))
+            (stage-error "load is an effect, and only the program has it: import a library instead") nil)
+        (if (or (not (= (vector-length f) 2)) (not (str? (vector-ref f 1)))) (lang-error "load: expected (load \"file\")") nil)
+        (let path (path-join (cx c 5) (vector-ref f 1))
+          (append (list (core (vector '%quiet #t) ""))
+                  (append (expand-forms (source-forms (read-text path) path) c)
+                          (list (core (vector '%quiet #f) ""))))))))
+
+;; (import "file" spec ...) or (import~ ...): instantiate the module for the
+;; phase the importer's stage-`stage` code runs at, and make its exports
+;; visible to that code -> the forms to run (an instance's own, the first
+;; time it is made, if they run with the importer's).
+(def (import-module f stage)
+  (let* ((c (st 12)) (who (symbol-name (vector-ref f 0))))
+    (do (if (or (null? c) (< (vector-length f) 2) (not (str? (vector-ref f 1))))
+            (lang-error (string-append who ": expected (" who " \"file\" name ...)")) nil)
+        (let* ((path (path-join (cx c 5) (vector-ref f 1)))
+               (r (instantiate path (+ (cx c 1) stage))) (inst (car r))
+               (exported (if (eq? (cx inst 15) 'all) (append (rev (cx inst 10)) (rev (cx inst 11))) (cx inst 15)))
+               (specs (if (> (vector-length f) 2) (vec-from f 2) exported)))
+          (do (ex-each (fn (spec) (import-spec c inst exported spec stage f)) specs)
+              (cdr r))))))
+(def (import-spec c inst exported spec stage f)
+  (let* ((two (and (core? spec) (= (vector-length (core-items spec)) 2)))
+         (old (if two (vector-ref (core-items spec) 0) spec))
+         (new (if two (vector-ref (core-items spec) 1) spec))
+         (who (symbol-name (vector-ref f 0))))
+    (do (if (and (sym? old) (sym? new)) nil (lang-error (string-append who ": bad spec " (flat spec))))
+        (if (in-list? old exported) nil (lang-error (string-append (vector-ref f 1) " doesn't export " (symbol-name old))))
+        (if (and (map-has? (box-map (cx inst 8)) old) (not (map-has? (cx inst 9) old)))
+            (if (= stage 0)         ; import~ brings values for stage -1 code, not splices
+                (let* ((mine (box-map (cx c 8))) (theirs (map-get (box-map (cx inst 8)) old)))
+                  (do (if (and (map-has? mine new) (not (eq? (map-get mine new) theirs)))
+                          (stage-error (string-append (symbol-name new) " is already a splice here: rename it on import, ("
+                                                      (symbol-name old) " other)"))
+                          nil)
+                      (box-set! (cx c 8) new theirs)))
+                nil)
+            (let* ((o (map-get (cx inst 9) old #f))
+                   (at-stage (if o (car o) 0))
+                   (q (if o (cdr o) (map-get (cx inst 6) old old)))
+                   (to (+ stage at-stage)))   ; its stage-0 names to the importing stage; its -1 names one below
+              (if (or (= to 0) (= to -1))
+                  (let prev (map-get (cx c (scope-slot to)) new #f)
+                    (do (if (and prev (not (eq? prev q)))
+                            (stage-error (string-append (symbol-name new) " is imported twice: rename one, ("
+                                                        (symbol-name old) " other)"))
+                            nil)
+                        (if (and (= to 0) (let mo (map-get (cx c 9) new #f) (and mo (= (car mo) 0))))
+                            (stage-error (string-append (symbol-name new) " is defined here and imported from "
+                                                        (vector-ref f 1) ": rename the import"))
+                            nil)
+                        (cx! c (scope-slot to) (map-set (cx c (scope-slot to)) new q))))
+                  nil))))))
+
+;; The instance of module path for phase, made the first time: its forms
+;; expanded in a scope of its own -> (ctx . the forms still to run).
+(def (instantiate path phase)
+  (let* ((k (inst-key path phase)) (insts (st 17)))
+    (if (map-has? insts k) (cons (map-get insts k) nil)
+        (do (if (in-list? k (st 18)) (lang-error (string-append "import cycle through " (basename path))) nil)
+            (let* ((r (try (fn () (read-text path))))
+                   (text (if (car r) (cdr r) (lang-error (string-append "import: no module " path)))))
+              (do (st-set! 18 (cons k (st 18)))
+                  (let* ((c (new-ctx path phase #t (st 16) #f))
+                         (forms (protect (fn () (expand-forms (source-forms text path) c))
+                                         (fn () (st-set! 18 (remove-str k (st 18)))))))
+                    (do (map-set! insts k c)
+                        (st-set! 22 (cons (cons path phase) (st 22)))
+                        (if (< phase 0)    ; needed while the importer is built: run it now
+                            (do (ex-run-forms forms) (cons c nil))
+                            (cons c forms))))))))))
+
+;; ---------------------------------------------------------------- running
+;; As Interp.run_forms: a definition binds a module-level name (a function
+;; it defines is named after it); any other form is evaluated.
+(def (run-form c)
+  (let* ((genv (st 6)) (items (if (core? c) (core-items c) (vector))))
+    (if (and (> (vector-length items) 2) (eq? (vector-ref items 0) 'def))
+        (let x (vector-ref items 1)
+          (if (core? x)              ; (def (f x ...) body ...)
+              (let* ((xs (core-items x))
+                     (body (if (= (vector-length items) 3) (vector-ref items 2)
+                               (core (list->vector (cons 'do (vec-from items 2))) ""))))
+                (define-global! (vector-ref xs 0)
+                  (make-closure (core (list->vector (vec-from xs 1)) "") body genv (vector-ref xs 0))))
+              (let v (eb-ev (vector-ref items 2) genv)
+                (define-global! x (if (and (core-closure? v) (not (record-get v 'closure 3)))
+                                      (make-closure (core-closure-params v) (core-closure-body v) (core-closure-env v) x)
+                                      v)))))
+        (eb-ev c genv))))
+(def (ex-run-forms forms) (ex-each run-form forms))
+
+;; The Python prelude, prelude.eb, then the program: each expanded, then run.
+(def (run-program file)
+  (do (ex-run-forms (expand-forms (source-forms (config 'prelude) "prelude") nil))
+      (let* ((pp (string-append (config 'stdlib) "/prelude.eb"))
+             (pc (new-ctx pp 0 #f (splices-here) #f)))
+        (do (ex-run-forms (expand-forms (source-forms (read-text pp) pp) pc))
+            (st-set! 16 (box-map (cx pc 8)))))
+      (ex-run-forms (expand-forms (source-forms (read-text file) file) (new-ctx file 0 #t (st 16) #t)))))
+
+;; ---------------------------------------------------------------- names.eb's interface
+(def (state-slot name)
+  (cond ((eq? name 'module_build) 11) ((eq? name 'ctx) 12) ((eq? name 'stage) 13)
+        ((eq? name 'splices) 14) ((eq? name 'generating) 4) ((eq? name 'splice_body) 15)
+        (else (error (string-append "native: no state " (symbol->string name))))))
+(def (ex-state name) (st (state-slot name)))
+(def (ex-state-set! name v) (st-set! (state-slot name) v))
+(def (ex-protect thunk after) (protect thunk after))
+(def (ex-ctx-splices c) (cx c 8))
+(def (ex-ctx-lookup c stage e) (map-get (cx c (scope-slot stage)) e #f))
+(def (ex-ctx-stdlib? c) (cx c 4))
+(def (ex-ctx-program? c) (cx c 3))
+(def (ex-ctx-path c) (cx c 0))
+(def (ex-effect-name? e) (in-list? e (config 'effects)))
+(def (ex-privileged? e) (in-list? e (config 'privileged)))
+(def (ex-global? e)                ; the prototype's primitives too: one the native program
+  (or (map-has? (genv-globals (st 6)) e) (map-has? (st 24) e)))   ; lacks fails where it's called
+(def (ex-defined? e) (map-has? (st 19) e))
+(def (ex-keyword? e) (in-list? e keywords))
+(def (ex-unbound-in-bracket e)
+  (error (string-append "unbound variable " (symbol-name e) " in a bracket, when its code was built")))
+(def (ex-stage-error msg) (stage-error msg))
+(def (ex-lang-error msg) (lang-error msg))
+(def (ex-package-reader c)         ; read-file for stage -1 code: files under the module's directory only (26)
+  (let d (cx c 5)
+    (make-prim 'read-file
+               (fn (a) (let* ((p (vector-ref a 0)) (full (path-join d p)))
+                         (if (starts-with? full (string-append d "/")) (read-text full)
+                             (lang-error (string-append "read-file at stage -1: " p " is outside the package")))))
+               1)))
+(def (ex-generated-effect e name)  ; an effect named in a surface splice's body: generated (R6)
+  (make-prim e (fn (a) (if (generating?) (build-code name (vec->list a))
+                           (stage-error (string-append (symbol-name e) " is an effect: in a splice's body it is generated, and "
+                                                       "this call isn't part of the code the splice returns"))))
+             -1))
+(def (ex-basename p) (basename p))
+(def (ex-statement? e) (and (core? e) (= (length (record-fields e)) 3)))   ; surface->core's
+(def (ex-clip-flat e n) (clip (flat e) n))
+(def (ex-splice? h) (and (sym? h) (map-has? (splices-here) h)))
+(def (ex-splice-of h) (map-get (splices-here) h))
+(def (ex-splice-fn sp) (car sp))
+(def (ex-splice-fixed sp) (cdr sp))
+(def (ex-module-build?) (st 11))
+(def (ex-here) (vector (st 12) (st 13)))
+(def (ex-splice-located e thunk)   ; a splice's error names the call too (Interp.splice_call)
+  (let r (try thunk)
+    (if (car r) (cdr r)
+        (let msg (cdr r)
+          (if (stage-error? msg) (error msg)
+              (let* ((m (error-message msg)) (w (core-where e))
+                     (m2 (if (and (> (string-length w) 0) (contains? m "\n  " 0))
+                             (string-append m "\n  expanding " (clip (flat e) 40) " " w)
+                             m)))
+                (error (if (and (> (string-length w) 0) (not (contains? m2 "\n  " 0))) (string-append m2 "\n  " w) m2))))))))
+(def (stage-error? msg) (starts-with? msg "StageError: "))
+(def (ex-syntax d env n m) (make-record 'syntax d env n m))
+(def (syn? s) (record-of? s 'syntax))
+(def (ex-syntax-datum s) (record-get s 'syntax 0))
+(def (ex-syntax-env s) (record-get s 'syntax 1))
+(def (ex-syntax-n s) (record-get s 'syntax 2))
+(def (ex-syntax-module s) (record-get s 'syntax 3))
+(def (ex-nth t i) (vector-ref t i))
+(def (ex-var-binding? b)
+  (and (pair? b) (sym? (car b)) (code-value? (cdr b))
+       (let a (code-ast (cdr b)) (or (cv-gsym? a) (atomic-ast? a)))))
+(def (atomic-ast? a)
+  (cond ((cv-slot? a) #f)
+        ((core? a) (let f (core-items a) (and (> (vector-length f) 0) (eq? (vector-ref f 0) 'quote))))
+        (else #t)))
+
+;; ---------------------------------------------------------------- primitives
+;; Syntax closures, what a splice receives (23), and the module's names.
+(def (syntax-of s who)
+  (if (syn? s) s (lang-error (string-append who ": expected a splice argument (syntax), got " (show-value s)))))
+(def (ex-code-of-body ss binds)       ; code for a body of forms, (do s ...) if there is more than one
+  (do (ex-each (fn (s) (syntax-of s "code-of-body")) ss)
+      (cond ((null? ss) (lang-error "code-of-body: no forms"))
+            ((null? (cdr ss)) (code-of (car ss) binds))
+            (else
+             (let s0 (car ss)
+               (do (if (ex-any? (fn (s) (or (not (eq? (ex-syntax-env s) (ex-syntax-env s0)))
+                                            (not (= (ex-syntax-n s) (ex-syntax-n s0)))))
+                                ss)
+                       (lang-error "code-of-body: the forms come from different scopes") nil)
+                   (code-of (ex-syntax (at (ex-syntax-datum s0) (core (list->vector (cons 'do (map ex-syntax-datum ss))) ""))
+                                       (ex-syntax-env s0) (ex-syntax-n s0) (ex-syntax-module s0))
+                            binds)))))))
+(def (gen-definition head name c who)
+  (do (if (or (not (sym? name)) (cv-gsym? name) (in-list? name keywords))
+          (lang-error (string-append who ": the name must be a symbol, got " (show-value name))) nil)
+      (if (code-value? c) nil (lang-error (string-append who " expects code, got " (show-value c))))
+      (let acc (cv-acc-new)
+        (do (cv-acc-add-code! acc c) (acc-code acc (core (vector head name (code-ast c)) ""))))))
+;; A surface splice's body, f, applied to its parameters' values while
+;; generating, as code (45); a block(x ...) parameter, a function from code
+;; to the code of syntax s with each x bound to it.
+(def (splice-generate f args)
+  (if (core-closure? f)
+      (let* ((ps (core-closure-params f)) (xs (list->vector args)))
+        (do (if (= (vector-length (core-items ps)) (vector-length xs)) nil
+                (lang-error (string-append "splice-generate: " (show-int (vector-length (core-items ps))) " parameters, "
+                                           (show-int (vector-length xs)) " values")))
+            (st-set! 4 (+ (st 4) 1))
+            (to-code (protect (fn () (eb-ev (core-closure-body f) (core-extend (core-closure-env f) ps xs)))
+                              (fn () (st-set! 4 (- (st 4) 1)))))))
+      (lang-error "splice-generate: expected a function written in eb")))
+(def (block-call s names vs)       ; a variable or a constant is used as it is
+  (do (if (= (length vs) (length names)) nil
+          (lang-error (string-append "a block binds " (show-int (length names)) " names, called with "
+                                     (show-int (length vs)) " values")))
+      (let* ((cs (map to-code vs))
+             (pairs (map2 cons names cs))
+             (direct (keep (fn (p) (atomic-ast? (code-ast (cdr p)))) pairs))
+             (rest (keep (fn (p) (not (atomic-ast? (code-ast (cdr p))))) pairs)))
+        (to-code (later-bind (core (list->vector (map car rest)) "") (list->vector (map cdr rest)) (st 6) nil
+                             (fn (env) (code-of s (append direct (map (fn (p) (cons (car p) (to-code (core-env-ref env (car p)))))
+                                                                     rest)))))))))
+(def (map2 f xs ys) (if (null? xs) nil (cons (f (car xs) (car ys)) (map2 f (cdr xs) (cdr ys)))))
+(def (block-fn s names)
+  (do (syntax-of s "block-fn")
+      (if (ex-any? (fn (n) (not (sym? n))) names) (lang-error (string-append "block-fn: expected names, got " (show-value names))) nil)
+      (make-prim 'block (fn (a) (block-call s names (vec->list a))) -1)))
+
+(def (plain-code ast) (make-code ast empty-set (vector) empty-map))
+(def (ex-gen-global name)
+  (do (if (or (not (sym? name)) (cv-gsym? name) (in-list? name keywords))
+          (lang-error (string-append "gen-global: expected a name, got " (show-value name))) nil)
+      (let* ((c (st 12)) (own (if (null? c) #f (map-get (cx c 9) name #f))))
+        (if (and own (= (car own) 0)) (plain-code (cdr own))
+            (plain-code (make-record 'globalref name))))))   ; maybe defined by the same splice: see top-forms
+(def (ex-declared name)
+  (let* ((c (st 12)) (q (if (null? c) #f (map-get (cx c 7) name #f))) (g (genv-globals (st 6))))
+    (if (and q (map-has? g q)) (map-get g q) (lang-error (string-append (show-value name) " is not declared")))))
+(def (inst<? x y)
+  (or (str<? (car x) (car y) 0) (and (equal? (car x) (car y)) (< (cdr x) (cdr y)))))
+(def (insert-inst x xs) (cond ((null? xs) (list x)) ((inst<? x (car xs)) (cons x xs)) (else (cons (car xs) (insert-inst x (cdr xs))))))
+(def (sort-insts xs) (if (null? xs) nil (insert-inst (car xs) (sort-insts (cdr xs)))))
+
+;; (name arity f), as native.eb's: f takes the frame of the arguments
+(def (opt a i) (if (> (vector-length a) i) (vector-ref a i) nil))
+(def (ex-prims)
+  (list
+   (list 'syntax? 1 (fn (a) (syn? (vector-ref a 0))))
+   (list 'syntax->datum 1 (fn (a) (core-datum (ex-syntax-datum (syntax-of (vector-ref a 0) "syntax->datum")))))
+   (list 'syntax-parts 1 (fn (a) (let s (syntax-of (vector-ref a 0) "syntax-parts")
+                                   (if (core? (ex-syntax-datum s))
+                                       (map (fn (x) (ex-syntax x (ex-syntax-env s) (ex-syntax-n s) (ex-syntax-module s)))
+                                            (vec->list (core-items (ex-syntax-datum s))))
+                                       (lang-error (string-append "syntax-parts: not a list form: " (flat (ex-syntax-datum s))))))))
+   (list 'code-of -1 (fn (a) (code-of (syntax-of (vector-ref a 0) "code-of") (opt a 1))))
+   (list 'code-of-body -1 (fn (a) (ex-code-of-body (vector-ref a 0) (opt a 1))))
+   (list 'gen-def 2 (fn (a) (gen-definition 'def (vector-ref a 0) (vector-ref a 1) "gen-def")))
+   (list 'gen-def~ 2 (fn (a) (gen-definition 'def~ (vector-ref a 0) (vector-ref a 1) "gen-def~")))
+   (list 'gen-global 1 (fn (a) (ex-gen-global (vector-ref a 0))))
+   (list 'declared 1 (fn (a) (ex-declared (vector-ref a 0))))
+   (list 'splice-generate 2 (fn (a) (splice-generate (vector-ref a 0) (vector-ref a 1))))
+   (list 'block-fn 2 (fn (a) (block-fn (vector-ref a 0) (vector-ref a 1))))
+   (list 'module-instances 0 (fn (a) (map (fn (x) (list (basename (car x)) (cdr x))) (sort-insts (st 22)))))))

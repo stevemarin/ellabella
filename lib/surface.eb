@@ -30,6 +30,11 @@
 
 (export surface-read)
 
+(def (bytes-string bs)            ; the string of a list of bytes
+  (let b (transient "")
+    (letrec go (fn (bs) (if (null? bs) (freeze! b) (do (push! b (car bs)) (go (cdr bs)))))
+      (go bs))))
+
 (def (rev xs) (foldl (fn (acc x) (cons x acc)) nil xs))
 (def square-name (string->symbol "[]"))
 (def nil-name (string->symbol "nil"))       ; 'nil reads as the empty list
@@ -94,13 +99,13 @@
 (def (name s i j)                       ; _ -> -, except _ alone
   (if (= (- j i) 1)
       (string->symbol (substring s i j))
-      (string->symbol (apply string (map (fn (b) (if (= b #\_) #\- b))
+      (string->symbol (bytes-string (map (fn (b) (if (= b #\_) #\- b))
                                          (map (fn (k) (string-ref s k)) (range i j)))))))
 
 (def (lex-string s i line depth stack out acc)
   (let c (at s i)
     (cond ((= c -1) (lex-error line "a string isn't closed"))
-          ((= c #\") (lex s (+ i 1) line depth stack (cons (tok 'str (apply string (rev acc)) line) out)))
+          ((= c #\") (lex s (+ i 1) line depth stack (cons (tok 'str (bytes-string (rev acc)) line) out)))
           ((= c #\\)
            (let e (at s (+ i 1))
              (lex-string s (+ i 2) line depth stack out
@@ -143,8 +148,8 @@
           (let o (cond ((= c #\() 'lp) ((= c #\)) 'rp) ((= c #\[) 'lb) ((= c #\]) 'rb)
                        ((= c #\,) 'comma) ((= c #\:) 'colon) ((= c #\`) 'tick) ((= c #\$) 'dollar)
                        ((= c #\@) 'atsign)
-                       ((member? c (list #\= #\< #\> #\+ #\- #\* #\/ #\%)) (string->symbol (string c)))
-                       (else (lex-error line (string-append "unexpected " (show (string c))))))
+                       ((member? c (list #\= #\< #\> #\+ #\- #\* #\/ #\%)) (string->symbol (substring s i (+ i 1))))
+                       (else (lex-error line (string-append "unexpected " (show (substring s i (+ i 1)))))))
             (let depth (cond ((or (eq? o 'lp) (eq? o 'lb)) (+ depth 1))
                              ((or (eq? o 'rp) (eq? o 'rb)) (- depth 1))
                              (else depth))
@@ -173,7 +178,7 @@
           ((= (at s j) #\)) (list (rev acc) (+ j 1) line))
           (else (let r (sx s j line) (sx-list s (cadr r) (caddr r) (cons (car r) acc)))))))
 (def (sx-string s i acc)
-  (if (= (at s i) #\") (cons (apply string (rev acc)) (+ i 1)) (sx-string s (+ i 1) (cons (at s i) acc))))
+  (if (= (at s i) #\") (cons (bytes-string (rev acc)) (+ i 1)) (sx-string s (+ i 1) (cons (at s i) acc))))
 (def (atom-end s i)
   (let c (at s i)
     (if (or (= c -1) (= c #\space) (= c #\newline) (= c #\() (= c #\)) (= c #\")) i (atom-end s (+ i 1)))))

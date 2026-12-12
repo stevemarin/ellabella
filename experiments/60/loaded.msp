@@ -1,0 +1,4 @@
+;; For experiment 60: a program experiment 60 loads. Its prints are quiet.
+(def (cube x) (* x x x))
+(print "loaded.msp prints this, but it is loaded quietly")
+(def loaded-cube (cube 3))

@@ -38,6 +38,15 @@ PRELUDE = r"""
 """
 
 
+def native_main(exe: str, argv: list[str]) -> int:
+    """--native: each file run by the native implementation (60)."""
+    for path in [a for a in argv[1:] if not a.startswith("--")]:
+        status = native.run(exe, path)
+        if status:
+            return status
+    return 0
+
+
 def main(argv: list[str]) -> None:
     I = Interp()
     I.compile_mode = "--compile" in argv
@@ -67,21 +76,16 @@ def main(argv: list[str]) -> None:
             "mismatches": [],
         }
         atexit.register(report_erasure, I.erase_check)
-    native_mode = "--native" in argv  # the native evaluator runs the program (58)
-    prelude: list[Any] = []  # the preludes' forms, which it runs first
-    run_forms = I.run_forms
-    if native_mode:
-        def recording(forms: list[Any]) -> Any:
-            prelude.extend(forms)
-            return run_forms(forms)
-
-        I.run_forms = recording  # type: ignore[method-assign]
+    native_mode = "--native" in argv  # the native implementation runs the program (58-60)
+    if native_mode and os.path.exists(native.exe_path()):
+        sys.exit(native_main(native.exe_path(), argv))
     I.run_src(PRELUDE)
     with open(PRELUDE_EB) as f:  # a library like any other: no effects (26)
         pctx = ModCtx(PRELUDE_EB, 0, set(), I.splices)
         I.run_forms(I.expand_forms(parse(tokenize(f.read()), source(PRELUDE_EB)), pctx))
-    I.run_forms = run_forms  # type: ignore[method-assign]
     I.prelude_splices = dict(pctx.splices)
+    if native_mode:  # built first
+        sys.exit(native_main(native.build(I), argv))
     if "--eval=eb" in argv:  # the evaluator in eb evaluates the program (52)
         ebeval.install(I)
         sys.setrecursionlimit(4_000_000)  # it takes about four frames for each of Interp.ev's
@@ -113,8 +117,6 @@ def main(argv: list[str]) -> None:
                 for msg in errors:
                     print("  - " + msg)
                 sys.exit(1)
-        if native_mode:
-            sys.exit(native.run(I, prelude, forms, path))
         try:
             I.run_forms(forms)
         except (LangError, StageError) as ex:

@@ -1,0 +1,3 @@
+;; For experiment 60: a module shapes.eb imports for stage -1 only.
+(export squares)
+(def (squares n) (if (= n 0) nil (cons (cons n (* n n)) (squares (- n 1)))))

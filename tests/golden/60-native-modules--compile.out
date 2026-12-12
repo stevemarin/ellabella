@@ -1,0 +1,18 @@
+=== modules
+areas:         12 12
+described:     (rect 3 4)   helper here: 2
+a splice:      6 `(fn (x_1) (let v_2 x_1 (+ v_2 v_2)))
+renamed, from stage -1's table: 25 `(+ 1 16)
+loaded:        27 8
+instances:     (('shapes.eb' 0) ('table.eb' -1))
+
+=== splices
+a rest parameter: (3 2 1) `(fn (x_1) (- 1 x_1))
+defined by a splice: (left 1) (right 2)
+syntax-parts:  (a (b c) 3)
+code-of-body:  `(fn (x_1) (do (print x_1) (+ x_1 1)))
+made by ~:     10 15
+derived:       #t (point x: 1 y: 2)
+
+=== builders
+code, datum, eval: `(fn (x_1) (* x_1 (* x_1 1))) (* x (* x 1)) 25
