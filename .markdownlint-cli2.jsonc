@@ -1,0 +1,10 @@
+// markdownlint-cli2 (and the VS Code markdownlint extension) for the repo's
+// Markdown. Prettier wraps prose at 119 columns and aligns the tables
+// (.prettierrc.json); lines in tables and code blocks may run past it.
+{
+  "config": {
+    "MD013": { "tables": false, "code_blocks": false, "line_length": 119 }
+  },
+  "globs": ["**/*.md"],
+  "ignores": [".venv/**", "build/**", "node_modules/**"]
+}

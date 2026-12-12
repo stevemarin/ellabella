@@ -2,132 +2,100 @@
 
 # Staging with fewer brackets, and a surface syntax
 
-Design note, 10 December 2026. A hypothesis, not a decision. It asks two
-questions:
+Design note, 10 December 2026. A hypothesis, not a decision. It asks two questions:
 
-1. Staged code written with brackets and escapes is hard to write and to read.
-   How much of it can be written without them?
-2. What could user-facing ellabella code look like, with a whitespace-delimited,
-   C/Python-style syntax?
+1. Staged code written with brackets and escapes is hard to write and to read. How much of it can be written without
+   them?
+2. What could user-facing ellabella code look like, with a whitespace-delimited, C/Python-style syntax?
 
-The answers are separable. The first is a change to the semantics of code
-values (§2–4), tried in S-expressions by experiment 43 (§9–10). The second is a
-reader (§5), which the roadmap leaves for last
-([roadmap §4](roadmap-usable.md), "a later, optional bet").
+The answers are separable. The first is a change to the semantics of code values (§2–4), tried in S-expressions by
+experiment 43 (§9–10). The second is a reader (§5), which the roadmap leaves for last ([roadmap §4](roadmap-usable.md),
+"a later, optional bet").
 
 ## 1. Summary
 
-- **A code value behaves like the value it stands for.** A primitive given code
-  builds code, an `if` on code generates both branches, and a name bound to
-  code is a `genlet`. These are the rules of λ↑↓ [AR18], with values converted
-  to code automatically.
-- **A function's signature says what is known when.** Parameters in square
-  brackets are known now; parameters in parentheses are known later:
-  `def power[n](x):`. A staged call produces one generated function for each
-  distinct value of the bracketed arguments, as Zig instantiates a function
-  once for each distinct set of `comptime` arguments [Zig]. That one rule gives
-  unrolling, loops in generated code and termination.
-- **Generation is pure.** A capability called while generating is generated,
-  not performed. That makes memoising on the bracketed arguments sound, and it
-  makes a staged program's effects happen when the unstaged program's would.
-- **Splices are written the same way.** A splice receives its arguments as code
-  and returns code, with no brackets needed for most of them.
-- **Brackets remain**, as `` `(e) ``, `quote:` and `$e`, for the cases the rules
-  don't cover (§3.5).
-- **The surface syntax** is Python-shaped. Statements have one shape,
-  `name args: block`, and each statement form is a splice. Expressions have a
-  fixed grammar, and the only words the reader knows are `elif` and `else`.
+- **A code value behaves like the value it stands for.** A primitive given code builds code, an `if` on code generates
+  both branches, and a name bound to code is a `genlet`. These are the rules of λ↑↓ [AR18], with values converted to
+  code automatically.
+- **A function's signature says what is known when.** Parameters in square brackets are known now; parameters in
+  parentheses are known later: `def power[n](x):`. A staged call produces one generated function for each distinct
+  value of the bracketed arguments, as Zig instantiates a function once for each distinct set of `comptime` arguments
+  [Zig]. That one rule gives unrolling, loops in generated code and termination.
+- **Generation is pure.** A capability called while generating is generated, not performed. That makes memoising on the
+  bracketed arguments sound, and it makes a staged program's effects happen when the unstaged program's would.
+- **Splices are written the same way.** A splice receives its arguments as code and returns code, with no brackets
+  needed for most of them.
+- **Brackets remain**, as `` `(e) ``, `quote:` and `$e`, for the cases the rules don't cover (§3.5).
+- **The surface syntax** is Python-shaped. Statements have one shape, `name args: block`, and each statement form is a
+  splice. Expressions have a fixed grammar, and the only words the reader knows are `elif` and `else`.
 
 ## 2. Values and code: six rules
 
-Today a code value is opaque data: most primitives reject it. The proposal is
-that **a code value stands for a value known later**, and the language acts on
-it accordingly.
+Today a code value is opaque data: most primitives reject it. The proposal is that **a code value stands for a value
+known later**, and the language acts on it accordingly.
 
-**R1. Operations.** A pure primitive given any code operand builds code. Values
-among its operands are made code by R5. This applies to arithmetic,
-comparisons, predicates (`null?`, `pair?`), accessors and so on. Only `code?`,
-`run`, `show`, `print` (outside generation) and the code primitives (`genlet`
-and the rest) see a code value as code.
+**R1. Operations.** A pure primitive given any code operand builds code. Values among its operands are made code by R5.
+This applies to arithmetic, comparisons, predicates (`null?`, `pair?`), accessors and so on. Only `code?`, `run`,
+`show`, `print` (outside generation) and the code primitives (`genlet` and the rest) see a code value as code.
 
-**R2. Branches.** `if`, `and`, `or` and `match` on code generate every branch.
-Each branch's result is made code by R5.
+**R2. Branches.** `if`, `and`, `or` and `match` on code generate every branch. Each branch's result is made code by R5.
 
-**R3. Names.** While generating, a name bound to code, by `=` or as a
-parameter, is a `genlet` named after it. Work is never duplicated. Unused
-bindings vanish, and branch-aware placement (13) decides where each binding
-lands. Code that has an effect, or reads a kernel's variable, is bound by a
-`let` where it is instead, since a `genlet` would move it. A `var`, a kernel's
-variable, is always code.
+**R3. Names.** While generating, a name bound to code, by `=` or as a parameter, is a `genlet` named after it. Work is
+never duplicated. Unused bindings vanish, and branch-aware placement (13) decides where each binding lands. Code that
+has an effect, or reads a kernel's variable, is bound by a `let` where it is instead, since a `genlet` would move it. A
+`var`, a kernel's variable, is always code.
 
-**R4. Calls.** A function with a `[]` group in its signature,
-`def power[n](x)`, is a **staged function** (the group may be empty:
-`def len[](xs)`). A call of one is **staged** if one of its `()` arguments is
-code; any other call is evaluated, as now. A staged call `f[k](args)` calls
-**the generated function for `(f, k)`**, made where the key is first met.
-Inside it, the `[]` parameters are the values `k` and the `()` parameters are
-code (values made code by R5). A call that meets its key again while it is
-being generated is recursion in the generated code; a generated function that
-isn't recursive is inlined. A function without `[]` parameters, given code, is
-evaluated, with R1 and R2 inside it: it is inlined.
+**R4. Calls.** A function with a `[]` group in its signature, `def power[n](x)`, is a **staged function** (the group
+may be empty: `def len[](xs)`). A call of one is **staged** if one of its `()` arguments is code; any other call is
+evaluated, as now. A staged call `f[k](args)` calls **the generated function for `(f, k)`**, made where the key is
+first met. Inside it, the `[]` parameters are the values `k` and the `()` parameters are code (values made code by R5).
+A call that meets its key again while it is being generated is recursion in the generated code; a generated function
+that isn't recursive is inlined. A function without `[]` parameters, given code, is evaluated, with R1 and R2 inside
+it: it is inlined.
 
-**R5. Values made code.** Numbers, strings, symbols and booleans become
-literals. Lists and vectors are converted element by element, a list as
-`(list …)`. Any other value is persisted, as now; a function that captures code
-can't be made code yet (§10).
+**R5. Values made code.** Numbers, strings, symbols and booleans become literals. Lists and vectors are converted
+element by element, a list as `(list …)`. Any other value is persisted, as now; a function that captures code can't be
+made code yet (§10).
 
-**R6. Purity.** While generating, an effect (`print`, `read-file`, `error`, the
-clocks) is not performed: a call to it is generated, and a `do` keeps the code
-of each line before the last as a statement. `run` may be called while
-generating only on code that holds no capability, which `code-authority` (26)
-can check (not implemented).
+**R6. Purity.** While generating, an effect (`print`, `read-file`, `error`, the clocks) is not performed: a call to it
+is generated, and a `do` keeps the code of each line before the last as a statement. `run` may be called while
+generating only on code that holds no capability, which `code-authority` (26) can check (not implemented).
 
-"While generating" means inside a staged call or a branch on code. R1, R2 and
-R5 apply everywhere; R3 and R6 only while generating, so a generator written
-with brackets keeps its meaning. Experiment 43 found that §2's first version,
-which staged every call with a code argument, made the `()` parameters of
-every hand-written generator code (§10).
+"While generating" means inside a staged call or a branch on code. R1, R2 and R5 apply everywhere; R3 and R6 only while
+generating, so a generator written with brackets keeps its meaning. Experiment 43 found that §2's first version, which
+staged every call with a code argument, made the `()` parameters of every hand-written generator code (§10).
 
 There are also two entry points and one error:
 
-- `f[k]`, with no parentheses, is the generated function for `(f, k)`, compiled.
-  It is memoised, and across runs it can be cached (32).
-- `f[k](values)`, with no code anywhere, calls `f[k]`, compiled (47). Inside
-  `f`'s own erasure, and while generating, it is the erasure, so
-  `power(13, 2)` runs no generated code at all.
-- A `[]` argument that is itself code is an error naming the parameter: "n
-  must be known now". A `[]` argument may be data or a function that contains
-  or captures code. Such keys are compared by identity.
+- `f[k]`, with no parentheses, is the generated function for `(f, k)`, compiled. It is memoised, and across runs it can
+  be cached (32).
+- `f[k](values)`, with no code anywhere, calls `f[k]`, compiled (47). Inside `f`'s own erasure, and while generating,
+  it is the erasure, so `power(13, 2)` runs no generated code at all.
+- A `[]` argument that is itself code is an error naming the parameter: "n must be known now". A `[]` argument may be
+  data or a function that contains or captures code. Such keys are compared by identity.
 
 ### 2.1 What the rules guarantee
 
-- **The erasure is the specification.** Moving the `[]` arguments into the
-  parentheses gives the unstaged program. Generated code computes what it
-  computes, and by R6 its effects happen at the same time, at run time. The
-  `eval` builder (31) is the erasure, and `--erase-check` compares the two on
-  every `run`. The one difference is the one `genlet` already has: a binding
-  nothing uses is dropped, so a trap the unstaged program would hit in dead
-  code doesn't happen.
-- **Termination.** Each key is generated once, and a call that meets its own key
-  again becomes recursion in the generated code. Generation terminates if each
-  function's `[]` arguments take finitely many values, and if the computation on
-  values in every branch terminates. That includes branches the program would
-  never take. This is the guarantee Zig and C++ templates give.
-- **Code size is linear in the number of keys along one path.** A key met
-  again while it is being generated reuses its function. A key met twice in
-  separate places is generated twice, since a generated function is placed
-  where it is first met, inside the scope of the code it captures (§10).
-- **Memoising is sound** because generation is pure (R6): a key determines the
-  generated function.
+- **The erasure is the specification.** Moving the `[]` arguments into the parentheses gives the unstaged program.
+  Generated code computes what it computes, and by R6 its effects happen at the same time, at run time. The `eval`
+  builder (31) is the erasure, and `--erase-check` compares the two on every `run`. The one difference is the one
+  `genlet` already has: a binding nothing uses is dropped, so a trap the unstaged program would hit in dead code
+  doesn't happen.
+- **Termination.** Each key is generated once, and a call that meets its own key again becomes recursion in the
+  generated code. Generation terminates if each function's `[]` arguments take finitely many values, and if the
+  computation on values in every branch terminates. That includes branches the program would never take. This is the
+  guarantee Zig and C++ templates give.
+- **Code size is linear in the number of keys along one path.** A key met again while it is being generated reuses its
+  function. A key met twice in separate places is generated twice, since a generated function is placed where it is
+  first met, inside the scope of the code it captures (§10).
+- **Memoising is sound** because generation is pure (R6): a key determines the generated function.
 
 ### 2.2 Why the rules apply everywhere
 
-R1 and R2 could be limited to staged functions, for example by compiling their
-bodies differently. That would split functions into two kinds. A helper
-written as an ordinary function, such as `square = fn(x): x * x` passed to a
-generator, would fail when given code, and libraries would need two versions of
-everything. This is the "function colouring" problem of `async`. Applying the
-rules everywhere avoids it, at a cost listed in §8.
+R1 and R2 could be limited to staged functions, for example by compiling their bodies differently. That would split
+functions into two kinds. A helper written as an ordinary function, such as `square = fn(x): x * x` passed to a
+generator, would fail when given code, and libraries would need two versions of everything. This is the "function
+colouring" problem of `async`. Applying the rules everywhere avoids it, at a cost listed in §8.
 
 ## 3. Examples
 
@@ -147,9 +115,8 @@ cube(5)             # 125
 power(3, 5)         # the erasure, also 125
 ```
 
-`n` is a value, so `if` picks a branch (R2 doesn't apply). `x` is code, so each
-`power[…](x)` is a staged call (R4). Each key, 13, 12, 6 and so on, is used
-once and inlined. `y` is a `genlet` (R3), and `x * …` builds code (R1). The
+`n` is a value, so `if` picks a branch (R2 doesn't apply). `x` is code, so each `power[…](x)` is a staged call (R4).
+Each key, 13, 12, 6 and so on, is used once and inlined. `y` is a `genlet` (R3), and `x * …` builds code (R1). The
 result is the code 01's `spower` generates.
 
 ### 3.2 An interpreter becomes a compiler: experiment 02
@@ -179,10 +146,9 @@ def exec[s](env):
             else: env
 ```
 
-`value[test](env)` is code, so the `if` generates both branches (R2).
-`exec[s]` then meets its own key `(exec, s)` (R4), so the generated function
-for `s` is recursive: a loop. This is what Similix achieves with
-specialisation points [Bon91]. Here it is the same rule as unrolling.
+`value[test](env)` is code, so the `if` generates both branches (R2). `exec[s]` then meets its own key `(exec, s)`
+(R4), so the generated function for `s` is recursive: a loop. This is what Similix achieves with specialisation points
+[Bon91]. Here it is the same rule as unrolling.
 
 ### 3.4 Kernels: experiment 36
 
@@ -197,10 +163,9 @@ kernel map_into[f](xs: slice[i64], out: inout slice[i64]) -> i64:
 squares_into = map_into[fn(x): x * x]
 ```
 
-In a kernel, a `var` is always code: it is a variable of the kernel, not of the
-generator. `f(xs[i])` is a staged call of the lambda, used once, so it is
-inlined: `t = xs[i]` then `out[i] = t * t`. An ordinary function `square` would
-work as well as the lambda (§2.2).
+In a kernel, a `var` is always code: it is a variable of the kernel, not of the generator. `f(xs[i])` is a staged call
+of the lambda, used once, so it is inlined: `t = xs[i]` then `out[i] = t * t`. An ordinary function `square` would work
+as well as the lambda (§2.2).
 
 ### 3.5 What still needs brackets
 
@@ -209,12 +174,10 @@ The rules leave four things to explicit brackets:
 - **Code from values without computing them**: `` `(e) ``, or `lift(v)`.
 - **Choosing where bindings land**: `with_locus` (13).
 - **More than two stages**: nested brackets (07).
-- **Partially static data across a join or a recursive call.** R2 and R4
-  convert values to code where branches meet and at `()` parameters, so static
-  structure in data is lost there. Carry it in `[]` parameters instead. For
-  example, experiment 18's continuations become `fn[row](acc): …`, with the row
-  of column codes known now. Where that doesn't fit, use 04's explicit
-  partially static domain.
+- **Partially static data across a join or a recursive call.** R2 and R4 convert values to code where branches meet and
+  at `()` parameters, so static structure in data is lost there. Carry it in `[]` parameters instead. For example,
+  experiment 18's continuations become `fn[row](acc): …`, with the row of column codes known now. Where that doesn't
+  fit, use 04's explicit partially static domain.
 
 | form           | meaning                                   | today         |
 | -------------- | ----------------------------------------- | ------------- |
@@ -223,16 +186,14 @@ The rules leave four things to explicit brackets:
 | `$e`, `$(e)`   | escape: run now, splice the code returned | `~e`          |
 | `run(c)`       | execute a code value                      | `(run c)`     |
 
-`$` replaces `~` because it already means "insert here" to most programmers:
-shell, JavaScript template literals, Julia [Julia]. Under R1,
-`` `($x * $y) `` and `x * y` build the same code when `x` and `y` are code, so
-brackets are rarely needed for arithmetic.
+`$` replaces `~` because it already means "insert here" to most programmers: shell, JavaScript template literals, Julia
+[Julia]. Under R1, `` `($x * $y) `` and `x * y` build the same code when `x` and `y` are code, so brackets are rarely
+needed for arithmetic.
 
 ## 4. Splices
 
-A splice runs while the file is built (stage −1). It receives its arguments as
-code and returns code, which replaces the call. Unlike a staged function, it is
-always expanded in place and never shared: that is what makes its arguments
+A splice runs while the file is built (stage −1). It receives its arguments as code and returns code, which replaces
+the call. Unlike a staged function, it is always expanded in place and never shared: that is what makes its arguments
 lazy. Its body follows R1 to R6 like any other code.
 
 Each parameter of a splice has a kind:
@@ -257,53 +218,40 @@ splice for(i in range(n), body: block(i)):     # in a kernel
         k = k + 1
 ```
 
-`unless` has no brackets: `test` is code, so `not test` is code (R1), and the
-`if` generates both branches (R2). `block(i)` is higher-order abstract syntax.
-The block arrives as a function, and calling it with code binds `i` to that
-code (R3), keeping the user's name: `i` is a parameter, so it means the name
-the caller wrote in `for j in range(n)`. A parameter can be a pattern, as
-`i in range(n)` is. Hygiene needs no `binds`
-list, because a block sees only the names its kind declares. That is today's
-`code-of s binds`, written as a type.
+`unless` has no brackets: `test` is code, so `not test` is code (R1), and the `if` generates both branches (R2).
+`block(i)` is higher-order abstract syntax. The block arrives as a function, and calling it with code binds `i` to that
+code (R3), keeping the user's name: `i` is a parameter, so it means the name the caller wrote in `for j in range(n)`. A
+parameter can be a pattern, as `i in range(n)` is. Hygiene needs no `binds` list, because a block sees only the names
+its kind declares. That is today's `code-of s binds`, written as a type.
 
-`let*`, `case`, `record` and `match` inspect patterns and keys, so they take
-`syntax` parameters and use `syntax-parts` as now
-([roadmap §1](roadmap-usable.md)).
+`let*`, `case`, `record` and `match` inspect patterns and keys, so they take `syntax` parameters and use `syntax-parts`
+as now ([roadmap §1](roadmap-usable.md)).
 
-At the top level, `$e` is the escape of the bracket a file is: it runs `e`
-while the file is built. A decorator `@d(a)` before a declaration of `x` is
-the declaration followed by the splice call `d(a, x)`, made once `x` is
-declared, so `derive` can read its descriptor (45). `import static` is
-`import~`.
+At the top level, `$e` is the escape of the bracket a file is: it runs `e` while the file is built. A decorator `@d(a)`
+before a declaration of `x` is the declaration followed by the splice call `d(a, x)`, made once `x` is declared, so
+`derive` can read its descriptor (45). `import static` is `import~`.
 
 ## 5. The surface syntax
 
-**Statements** have one shape: `name expr … [: block]`. A statement whose
-first word is a splice name is a splice call. The reader needs no keyword list,
-because a splice name can't be rebound as a variable where it is visible
-([roadmap §7](roadmap-usable.md)). The exceptions are `elif` and `else`: a line
-starting with one of them continues the statement before it. Rhombus uses `|`
-alternatives for this instead [FAA+23]. Two fixed words are simpler, and they
-are the words Python programmers expect.
+**Statements** have one shape: `name expr … [: block]`. A statement whose first word is a splice name is a splice call.
+The reader needs no keyword list, because a splice name can't be rebound as a variable where it is visible
+([roadmap §7](roadmap-usable.md)). The exceptions are `elif` and `else`: a line starting with one of them continues the
+statement before it. Rhombus uses `|` alternatives for this instead [FAA+23]. Two fixed words are simpler, and they are
+the words Python programmers expect.
 
-**Expressions** have a fixed grammar, with Python's precedence table:
-`+ - * / % == != < <= > >= and or not in ..`, plus `+% -% *%` and
-`a: b` (an annotation, in parameter lists). Users can't define operators, so
-the reader parses expressions completely and splices receive them parsed. This
-avoids Rhombus's enforestation step.
+**Expressions** have a fixed grammar, with Python's precedence table: `+ - * / % == != < <= > >= and or not in ..`,
+plus `+% -% *%` and `a: b` (an annotation, in parameter lists). Users can't define operators, so the reader parses
+expressions completely and splices receive them parsed. This avoids Rhombus's enforestation step.
 
 **The other rules:**
 
-- `f(x)` is a call. Juxtaposition never means application: it only separates
-  a statement's arguments.
-- `x = e` binds a new immutable name for the rest of the block. Binding the
-  same name twice in one block is an error, so `=` never looks like mutation.
-  In a kernel, `x = e` on a `var` is assignment.
+- `f(x)` is a call. Juxtaposition never means application: it only separates a statement's arguments.
+- `x = e` binds a new immutable name for the rest of the block. Binding the same name twice in one block is an error,
+  so `=` never looks like mutation. In a kernel, `x = e` on a `var` is assignment.
 - Blocks are expressions, and the last line is the value. There is no `return`.
 - `fn(x): e` is a lambda, on one line. A multi-line function is a local `def`.
-- `xs[i]` and `power[3]` share a notation, and the value decides: a vector is
-  indexed and a staged function is specialised. Python does the same with
-  `xs[0]` and `list[int]`.
+- `xs[i]` and `power[3]` share a notation, and the value decides: a vector is indexed and a staged function is
+  specialised. Python does the same with `xs[0]` and `list[int]`.
 - `#` starts a comment, `'oslo` is a symbol, `[1, 2]` a list.
 
 ```python
@@ -322,18 +270,14 @@ export calc
 
 ### 5.1 The reader (44)
 
-The reader is an eb program, [lib/surface.eb](../lib/surface.eb). The command
-line reads a `.ella` file with it, and everything after reading is shared with
-S-expression files. It has three layers:
+The reader is an eb program, [lib/surface.eb](../lib/surface.eb). The command line reads a `.ella` file with it, and
+everything after reading is shared with S-expression files. It has three layers:
 
-1. **Tokens.** Indentation becomes INDENT and DEDENT tokens, as in Python, and
-   line breaks inside `(` and `[` don't count, except in a block there (47b,
-   below). A tab is an error.
-2. **Groups and blocks.** A line is a group, `:` at its end opens a block,
-   and `elif`/`else` continue an `if`. This is shrubbery's layer [FAA+23]
-   without its alternatives.
-3. **Expressions** with a fixed precedence table, parsed completely, as Elixir
-   and Julia do. There is no enforestation.
+1. **Tokens.** Indentation becomes INDENT and DEDENT tokens, as in Python, and line breaks inside `(` and `[` don't
+   count, except in a block there (47b, below). A tab is an error.
+2. **Groups and blocks.** A line is a group, `:` at its end opens a block, and `elif`/`else` continue an `if`. This is
+   shrubbery's layer [FAA+23] without its alternatives.
+3. **Expressions** with a fixed precedence table, parsed completely, as Elixir and Julia do. There is no enforestation.
 
 Every statement maps to an S-expression the same way:
 
@@ -354,42 +298,32 @@ Every statement maps to an S-expression the same way:
 | `(+)`, `(=)`                          | the functions `+` and `=`             |
 | `x = e` at the top of a file          | `(def x e)`                           |
 
-**Blocks** need care. The reader can't tell a block of statements, such as
-the body of `def` or `if`, from a block of clauses, such as the arms of
-`case`. Rhombus has `|` alternatives for this [FAA+23]. Here a block stays one
-node, `%block`, and whatever receives it decides:
+**Blocks** need care. The reader can't tell a block of statements, such as the body of `def` or `if`, from a block of
+clauses, such as the arms of `case`. Rhombus has `|` alternatives for this [FAA+23]. Here a block stays one node,
+`%block`, and whatever receives it decides:
 
-- In expression position, `%block` is a splice in `prelude.eb`. `x = e` and
-  `var x = e` become nested `let`s, the last line is the value, and a name
-  bound twice in one block is an error.
-- A splice that takes clauses unwraps the block with `clauses-of`: `case`,
-  `match` and `variant` do. `case` also accepts a key alone, `scan: …`.
-- Whether `x = e` assigns a `var` is lexical, and a `while` body is a block
-  of its own. So the reader resolves it in one pass, turning `x = e` into
-  `(set! x e)` where `x` is a `var` of an enclosing block.
+- In expression position, `%block` is a splice in `prelude.eb`. `x = e` and `var x = e` become nested `let`s, the last
+  line is the value, and a name bound twice in one block is an error.
+- A splice that takes clauses unwraps the block with `clauses-of`: `case`, `match` and `variant` do. `case` also
+  accepts a key alone, `scan: …`.
+- Whether `x = e` assigns a `var` is lexical, and a `while` body is a block of its own. So the reader resolves it in
+  one pass, turning `x = e` into `(set! x e)` where `x` is a `var` of an enclosing block.
 
-**A statement can't be a call.** `h a b` is read as a statement and marked as
-one. Building it is an error unless `h` is a splice or a Core form: "print
-isn't a splice … a call is written print(...)".
+**A statement can't be a call.** `h a b` is read as a statement and marked as one. Building it is an error unless `h`
+is a splice or a Core form: "print isn't a splice … a call is written print(...)".
 
-**The words** the reader knows are `if`, `elif`, `else`, `fn`, `var`,
-`quote`, `and`, `or`, `not`, `true`, `false` and `nil`. The first version of
-this section claimed only `elif` and `else`: the expression grammar needs the
-others.
+**The words** the reader knows are `if`, `elif`, `else`, `fn`, `var`, `quote`, `and`, `or`, `not`, `true`, `false` and
+`nil`. The first version of this section claimed only `elif` and `else`: the expression grammar needs the others.
 
-**Names** map `_` to `-`, so `vector_ref` is `vector-ref` and modules in
-either syntax import each other; `?` and `!` may end a name. `==` is
-`equal?`. eb's numeric `=` is written `(=)` as a function and has no infix
-form. A trailing lambda, `f(a) fn(x):` followed by a block, is the last
-argument of the call, as in Kotlin and Scala 3 [SIP-44]. So is the call's in
-`$f(a) fn(x):` (47b).
+**Names** map `_` to `-`, so `vector_ref` is `vector-ref` and modules in either syntax import each other; `?` and `!`
+may end a name. `==` is `equal?`. eb's numeric `=` is written `(=)` as a function and has no infix form. A trailing
+lambda, `f(a) fn(x):` followed by a block, is the last argument of the call, as in Kotlin and Scala 3 [SIP-44]. So is
+the call's in `$f(a) fn(x):` (47b).
 
-**A block in brackets** (47b). A line inside `(` or `[` that ends with `:`,
-followed by a line indented past the enclosing block, opens a block, as it
-would outside brackets: a lambda passed in the middle of a call, a bracket
-of several lines, or a trailing lambda inside either. Inside it, line breaks
-count again. It ends at a line dedented past it, or at the `)`, `]` or `,`
-that ends the brackets' item, and then line breaks don't count again:
+**A block in brackets** (47b). A line inside `(` or `[` that ends with `:`, followed by a line indented past the
+enclosing block, opens a block, as it would outside brackets: a lambda passed in the middle of a call, a bracket of
+several lines, or a trailing lambda inside either. Inside it, line breaks count again. It ends at a line dedented past
+it, or at the `)`, `]` or `,` that ends the brackets' item, and then line breaks don't count again:
 
 ```python
 add_code = `(fn(a, b, out):
@@ -403,145 +337,115 @@ s_fold(fn(acc, i):
     , `(0), is)
 ```
 
-A `:` at the end of a line in brackets followed by a line no further in is
-what it was, and the brackets go on. Until 47b, a lambda anywhere but last in
-a call was on one line or a local `def`, and the lines of a block in brackets
-ran together.
+A `:` at the end of a line in brackets followed by a line no further in is what it was, and the brackets go on. Until
+47b, a lambda anywhere but last in a call was on one line or a local `def`, and the lines of a block in brackets ran
+together.
 
-`f[k](values)` calls the compiled `f[k]` (§2, since 47). In 44 it was the
-erasure, so 44 names the compiled query first: `q = query[p]`.
+`f[k](values)` calls the compiled `f[k]` (§2, since 47). In 44 it was the erasure, so 44 names the compiled query
+first: `q = query[p]`.
 
-Since 47: a binding is `(%= x e)`, so `(=)(a, b)`, eb's numeric `=` called as a
-function, is never read as one. `x = e` on a branch's one line, as in
-`if c: n = n + 1`, assigns the var `n`, and is an error if `n` isn't a var.
+Since 47: a binding is `(%= x e)`, so `(=)(a, b)`, eb's numeric `=` called as a function, is never read as one. `x = e`
+on a branch's one line, as in `if c: n = n + 1`, assigns the var `n`, and is an error if `n` isn't a var.
 `vector->list` is a name, since `->` followed by a letter continues one.
 
-Since 47b, no name the standard library exports needs a spelling the reader
-lacks: `at+`, `set-at+!` and `str=?` are `at-offset`, `set-at-offset!` and
-`str-equal?`.
+Since 47b, no name the standard library exports needs a spelling the reader lacks: `at+`, `set-at+!` and `str=?` are
+`at-offset`, `set-at-offset!` and `str-equal?`. A quoted name may start with `%`, as `'%block` (the printer prints such
+a symbol so); until then `'%` was an operator's name.
 
 ### 5.2 The printer (46)
 
-`surface_show(v)` prints a value as the reader reads it. It prints code as the
-surface syntax and other values as expressions that make them
-(`[1, 'a, "s"]`, `vector(…)`, `make_point(1, 2)`). The printer is an eb
-program, [lib/surface-print.eb](../lib/surface-print.eb). Only its text comes
-back to the program: the primitive passes it the code's canonical form, so code
-stays opaque, and `code?` is still the only question a program can ask of it.
-It has three passes:
+`surface_show(v)` prints a value as the reader reads it. It prints code as the surface syntax and other values as
+expressions that make them (`[1, 'a, "s"]`, `vector(…)`, `make_point(1, 2)`). The printer is an eb program,
+[lib/surface-print.eb](../lib/surface-print.eb). Only its text comes back to the program: the primitive passes it the
+code's canonical form, so code stays opaque, and `code?` is still the only question a program can ask of it. It has
+three passes:
 
-1. **Blocks.** Generated code nests `let`s inside expressions, as in
-   `(* x (let y … ))`, and the surface syntax has no inline `let`. Such a
-   `let` becomes statements before the expression. Any operand it would move
-   past, unless that operand is a variable or a constant, is bound to a
-   temporary first, so everything runs in the order it did. An `if` or `fn`
-   that needs lines of its own, as an operand, is bound to a temporary too.
-2. **Names.** A generated name prints as the name it was generated from:
-   `x`, not `x_1`. When several share one, they print as `y`, `y2`, `y3` in
-   the order they are printed. The reader drops a hint's digits, so text read
-   back numbers the same way.
-3. **Lines.** Each statement goes on its own line, with blocks after `:`.
-   An `if`, `fn` or `def` stays on one line when it fits in 78 columns. A
-   `let` whose body assigns its name prints as `var`. A `cond` prints as
-   `if`/`elif`/`else`.
+1. **Blocks.** Generated code nests `let`s inside expressions, as in `(* x (let y … ))`, and the surface syntax has no
+   inline `let`. Such a `let` becomes statements before the expression. Any operand it would move past, unless that
+   operand is a variable or a constant, is bound to a temporary first, so everything runs in the order it did. An `if`
+   or `fn` that needs lines of its own, as an operand, is bound to a temporary too.
+2. **Names.** A generated name prints as the name it was generated from: `x`, not `x_1`. When several share one, they
+   print as `y`, `y2`, `y3` in the order they are printed. The reader drops a hint's digits, so text read back numbers
+   the same way.
+3. **Lines.** Each statement goes on its own line, with blocks after `:`. An `if`, `fn` or `def` stays on one line when
+   it fits in 78 columns. A `let` whose body assigns its name prints as `var`. A `cond` prints as `if`/`elif`/`else`.
 
 ## 6. Why this fits ellabella
 
-- **Immutable stage 0** ([roadmap §8](roadmap-usable.md)) makes R2 sound:
-  generating both branches changes nothing.
-- **`genlet` with branch-aware placement** (13) makes R3 safe and gives R4 its
-  generated functions (`mkgenlet`, already memoised on a key).
+- **Immutable stage 0** ([roadmap §8](roadmap-usable.md)) makes R2 sound: generating both branches changes nothing.
+- **`genlet` with branch-aware placement** (13) makes R3 safe and gives R4 its generated functions (`mkgenlet`, already
+  memoised on a key).
 - **Cross-stage persistence** makes R5 total.
 - **The erasure** (31) is the specification, and is already tested.
-- **Deterministic stage −1** ([roadmap idea D](roadmap-usable.md)) is R6 applied to
-  the file's build; R6 extends it to all generation.
+- **Deterministic stage −1** ([roadmap idea D](roadmap-usable.md)) is R6 applied to the file's build; R6 extends it to
+  all generation.
 
 ## 7. Prior art, and what is new
 
-- **λ↑↓ and Pink** [AR18] are the closest. Their elimination forms are
-  overloaded, deciding "based on whether their arguments are code values or
-  not". `If` on code reifies both branches, and `Lift` of a function makes a
-  λ-abstraction by two-level η-expansion. λ↑↓ needs no type system. It treats
-  mixed code and values as an error, noting that automatic conversion "would be
-  conceivable". R1 to R3 and R5 are λ↑↓ with that conversion, and with
-  `genlet` placement instead of let-insertion in A-normal form. Ofenbeck et al.
-  call writing one function for both stages _stage polymorphism_ [ORP17].
-- **Signatures that fix binding times.** Zig's `comptime` parameters: a
-  function is instantiated once for each distinct set of comptime arguments,
-  which is R4 [Zig]. Mojo writes compile-time parameters in square brackets,
-  `def multiplier[factor: Int](x: Int) -> Int` [Mojo]. Triton's `tl.constexpr`
-  compiles one kernel for each set of constant values [Triton]. JAX has
-  `static_argnums` [JAX], and AnyDSL has `@(?n)` filters [LBH+18].
+- **λ↑↓ and Pink** [AR18] are the closest. Their elimination forms are overloaded, deciding "based on whether their
+  arguments are code values or not". `If` on code reifies both branches, and `Lift` of a function makes a λ-abstraction
+  by two-level η-expansion. λ↑↓ needs no type system. It treats mixed code and values as an error, noting that
+  automatic conversion "would be conceivable". R1 to R3 and R5 are λ↑↓ with that conversion, and with `genlet`
+  placement instead of let-insertion in A-normal form. Ofenbeck et al. call writing one function for both stages _stage
+  polymorphism_ [ORP17].
+- **Signatures that fix binding times.** Zig's `comptime` parameters: a function is instantiated once for each distinct
+  set of comptime arguments, which is R4 [Zig]. Mojo writes compile-time parameters in square brackets,
+  `def multiplier[factor: Int](x: Int) -> Int` [Mojo]. Triton's `tl.constexpr` compiles one kernel for each set of
+  constant values [Triton]. JAX has `static_argnums` [JAX], and AnyDSL has `@(?n)` filters [LBH+18].
 - **Specialisation with memoisation, without types.** Similix [Bon91].
-- **Both branches of an `if` on a later value, in a dynamic language.**
-  AutoGraph rewrites Python control flow on tensors into graph operations
-  [MDV+19]. BuildIt does the same for `dyn_var` conditions in C++ [BA21].
-- **Quotation in a non-Lisp syntax.** Converge, with Python-like syntax and
-  compile-time splices [Tra05]; Julia [Julia]; Terra [DHA+13]; Nim [Nim].
+- **Both branches of an `if` on a later value, in a dynamic language.** AutoGraph rewrites Python control flow on
+  tensors into graph operations [MDV+19]. BuildIt does the same for `dyn_var` conditions in C++ [BA21].
+- **Quotation in a non-Lisp syntax.** Converge, with Python-like syntax and compile-time splices [Tra05]; Julia
+  [Julia]; Terra [DHA+13]; Nim [Nim].
 - **The reader.** Rhombus's shrubbery notation [FAA+23].
 
-Little of the mechanism is new. What is new is the combination: λ↑↓'s rules
-with Zig's signatures in a dynamically typed language, hygienic placement
-instead of ANF, generation made pure by the capability rule, and the same code
-going to C kernels.
+Little of the mechanism is new. What is new is the combination: λ↑↓'s rules with Zig's signatures in a dynamically
+typed language, hygienic placement instead of ANF, generation made pure by the capability rule, and the same code going
+to C kernels.
 
 ## 8. Costs, risks and open questions
 
-- **R1 changes what existing generators mean.** A generator that tests "code
-  or nil" with a generic predicate now builds code instead. For example, in
-  ``(if (null? b) a `(or ~a ~b))`` ([prelude.eb:72](../prelude.eb#L72)), `b` is
-  nil or code. Under R1, when `b` is code the test becomes part of the
-  generated code. The result is still correct but worse. Such tests become
-  `code?`. Experiment 43 should count them.
-- **`--compile` and the frozen Python back end.** R1 can be added to `Code`
-  through Python's operator methods, but R2 can't: a compiled `if` is a Python
-  `if`. Either `pygen` compiles `if` with one extra check, against the freeze,
-  or the new semantics run interpreted only. This needs a decision.
-- **Binding times are dynamic.** `check`'s levels describe brackets, not R1, so
-  they can't shade "later" expressions. A small dataflow analysis from the `()`
-  parameters of each staged function can, conservatively.
-- **Generation runs every branch** that depends on code, including ones the
-  program never takes. A computation on values that diverges in such a branch
-  makes generation diverge.
-- **Static structure is lost at joins and `()` parameters** (§3.5). An
-  alternative was considered: let `()` arguments keep their values and convert
-  them only when a function meets its own key. That keeps more static
-  information in calls such as `nth(xs, 2)`. But it makes binding times depend
-  on the caller, and it unrolls one iteration of every recursive function. The
-  signature rule is simpler to explain.
-- **Inlining "used in one place"** is new work in placement. `genlet` already
-  drops bindings used nowhere.
-- **Speed of generation.** R1 sits on the slow path of each primitive, where it
-  would otherwise raise a type error, so it costs nothing on values. R2 adds a
-  check to each `if`. Kernels contain no code values, so they don't pay it.
-- **The reader is real work.** Rhombus took years. Splices written with
-  `syntax-parts` carry over; those that match on `syntax->datum` don't.
+- **R1 changes what existing generators mean.** A generator that tests "code or nil" with a generic predicate now
+  builds code instead. For example, in ``(if (null? b) a `(or ~a ~b))`` ([prelude.eb:72](../prelude.eb#L72)), `b` is
+  nil or code. Under R1, when `b` is code the test becomes part of the generated code. The result is still correct but
+  worse. Such tests become `code?`. Experiment 43 should count them.
+- **`--compile` and the frozen Python back end.** R1 can be added to `Code` through Python's operator methods, but R2
+  can't: a compiled `if` is a Python `if`. Either `pygen` compiles `if` with one extra check, against the freeze, or
+  the new semantics run interpreted only. This needs a decision.
+- **Binding times are dynamic.** `check`'s levels describe brackets, not R1, so they can't shade "later" expressions. A
+  small dataflow analysis from the `()` parameters of each staged function can, conservatively.
+- **Generation runs every branch** that depends on code, including ones the program never takes. A computation on
+  values that diverges in such a branch makes generation diverge.
+- **Static structure is lost at joins and `()` parameters** (§3.5). An alternative was considered: let `()` arguments
+  keep their values and convert them only when a function meets its own key. That keeps more static information in
+  calls such as `nth(xs, 2)`. But it makes binding times depend on the caller, and it unrolls one iteration of every
+  recursive function. The signature rule is simpler to explain.
+- **Inlining "used in one place"** is new work in placement. `genlet` already drops bindings used nowhere.
+- **Speed of generation.** R1 sits on the slow path of each primitive, where it would otherwise raise a type error, so
+  it costs nothing on values. R2 adds a check to each `if`. Kernels contain no code values, so they don't pay it.
+- **The reader is real work.** Rhombus took years. Splices written with `syntax-parts` carry over; those that match on
+  `syntax->datum` don't.
 
 ## 9. Next step: experiment 43
 
-Implement R1 to R6 in the interpreter, with `[]` parameters written as
-`(def (power [n] x) …)` or similar. This is a semantic change, so it belongs in
-`interp` and `prims`, with `mkgenlet` for R4.
+Implement R1 to R6 in the interpreter, with `[]` parameters written as `(def (power [n] x) …)` or similar. This is a
+semantic change, so it belongs in `interp` and `prims`, with `mkgenlet` for R4.
 
 **Acceptance test:**
 
 - `power[13]` generates 01's code, up to where the lets are placed.
 - `calc[t]` matches a hand-staged `calc`.
 - The `exec` of §3.3, specialised to a program with a loop, generates a loop.
-- `map_into[(fn (x) (* x x))]` generates 36's `squares-into`. An ordinary
-  `square` function passed instead gives the same kernel.
-- 18's query compiler, rewritten with `[]` parameters, generates the same code
-  as the hand-staged version.
-- `--erase-check` passes on all of them, and a `print` inside a staged function
-  runs at run time, not while generating.
-- Every existing experiment still passes, with a count of the generators that
-  had to change their tests to `code?`.
+- `map_into[(fn (x) (* x x))]` generates 36's `squares-into`. An ordinary `square` function passed instead gives the
+  same kernel.
+- 18's query compiler, rewritten with `[]` parameters, generates the same code as the hand-staged version.
+- `--erase-check` passes on all of them, and a `print` inside a staged function runs at run time, not while generating.
+- Every existing experiment still passes, with a count of the generators that had to change their tests to `code?`.
 
 ## 10. Result of experiment 43
 
-Implemented in [later.py](../src/ellabella2/later.py), in S-expressions:
-`(def (power [n] x) …)` defines a staged function. `[a b]` reads as `([] a b)`,
-so `(power [13])` is `power[13]`, and `(generated power 13)` is its code. Every
+Implemented in [later.py](../src/ellabella2/later.py), in S-expressions: `(def (power [n] x) …)` defines a staged
+function. `[a b]` reads as `([] a b)`, so `(power [13])` is `power[13]`, and `(generated power 13)` is its code. Every
 acceptance test passes, with no brackets in the staged functions:
 
 | test                           | result                                                                                                |
@@ -555,137 +459,108 @@ acceptance test passes, with no brackets in the staged functions:
 | a `print` in a staged function | generated: it runs when the function is called                                                        |
 | existing experiments           | all pass; 2 generators changed to `code?`, found by logging R1 and R2 outside generation in every run |
 
-The two generators: `prelude.eb`'s `case-test` (correct, but its code had
-become exponential in the number of keys) and `lib/slices.eb`'s `vector-list`
-(it diverged). Experiment 09's demonstration that `eq?` can't compare code now
-builds code instead.
+The two generators: `prelude.eb`'s `case-test` (correct, but its code had become exponential in the number of keys) and
+`lib/slices.eb`'s `vector-list` (it diverged). Experiment 09's demonstration that `eq?` can't compare code now builds
+code instead.
 
 The rules as implemented differ from §2 in five ways:
 
-- **R4 applies only to functions with a `[]` group.** The group may be empty:
-  `(def (len [] xs) …)`. Applied to every call with a code argument, as §2 has
-  it, R4 makes the `()` parameters code. Then `spower`'s `n` is code, and every
-  generator written with brackets breaks: the risk §8 missed. An ordinary
-  function given code is evaluated, i.e. inlined, with R1 and R2 applying
-  inside it, so §2.2's `square` still works. One that recurses on code doesn't
-  end. Generation stops after 150 nested branches on code with a message asking
-  for `[]`.
-- **A generated function is made where its key is first met.** There is no
-  table for the whole generation: in 18, a continuation captures the outer
-  loop's row, so the inner loop's function must be inside the outer one. A call
-  that meets its key again while it is being generated is recursion; a function
-  that turns out not to be recursive is inlined. A key met twice, not nested,
-  is generated twice, so §2.1's linear bound holds only along one path.
-- **R3 has exceptions.** Code that has an effect, or reads a kernel's variable,
-  is bound by a `let` where it is, since a `genlet` would move it (out of a
-  `while` loop, for example). A `let` whose body `set!`s the name binds a
-  kernel's variable, which is always code. R3 and R6 apply only while
-  generating, inside a staged call or a branch on code. Elsewhere a
-  generator's `let` and `print` mean what they did. `error` counts as an effect.
-- **Loop-invariant bindings.** A binding used only inside a recursive generated
-  function, and not depending on its parameters, lands around its `letrec`, not
-  in a branch inside the loop. Branch-aware placement (13) would otherwise put
-  18's index build inside the scan loop. The rule also moves 18's reads of the
-  outer row out of the inner loop, which 18's hand-staged code repeats per
-  inner row: 254,592 steps fall to 156,907 for the unoptimised query, and 71,334
-  to 65,854 with generator filters.
-- **A call meant for run time still needs a bracket.** Given code, an ordinary
-  function is inlined, so `` `(build-index ~rows ~i) `` stays a bracket in 18's
-  rewrite. A form for "call this later" is the obvious addition. None was
-  needed for the other tests.
+- **R4 applies only to functions with a `[]` group.** The group may be empty: `(def (len [] xs) …)`. Applied to every
+  call with a code argument, as §2 has it, R4 makes the `()` parameters code. Then `spower`'s `n` is code, and every
+  generator written with brackets breaks: the risk §8 missed. An ordinary function given code is evaluated, i.e.
+  inlined, with R1 and R2 applying inside it, so §2.2's `square` still works. One that recurses on code doesn't end.
+  Generation stops after 150 nested branches on code with a message asking for `[]`.
+- **A generated function is made where its key is first met.** There is no table for the whole generation: in 18, a
+  continuation captures the outer loop's row, so the inner loop's function must be inside the outer one. A call that
+  meets its key again while it is being generated is recursion; a function that turns out not to be recursive is
+  inlined. A key met twice, not nested, is generated twice, so §2.1's linear bound holds only along one path.
+- **R3 has exceptions.** Code that has an effect, or reads a kernel's variable, is bound by a `let` where it is, since
+  a `genlet` would move it (out of a `while` loop, for example). A `let` whose body `set!`s the name binds a kernel's
+  variable, which is always code. R3 and R6 apply only while generating, inside a staged call or a branch on code.
+  Elsewhere a generator's `let` and `print` mean what they did. `error` counts as an effect.
+- **Loop-invariant bindings.** A binding used only inside a recursive generated function, and not depending on its
+  parameters, lands around its `letrec`, not in a branch inside the loop. Branch-aware placement (13) would otherwise
+  put 18's index build inside the scan loop. The rule also moves 18's reads of the outer row out of the inner loop,
+  which 18's hand-staged code repeats per inner row: 254,592 steps fall to 156,907 for the unoptimised query, and
+  71,334 to 65,854 with generator filters.
+- **A call meant for run time still needs a bracket.** Given code, an ordinary function is inlined, so
+  `` `(build-index ~rows ~i) `` stays a bracket in 18's rewrite. A form for "call this later" is the obvious addition.
+  None was needed for the other tests.
 
-R5 turns a list holding code into `(list …)`. R6's restriction on `run` during
-generation is not implemented. Under `--compile` the rules run interpreted: a
-compiled function given code, or called while generating, runs its source
-instead, and PyGen is unchanged. A compiled function that is handed code inside
-a list by a generator written with brackets behaves as before. The level
-checker accepts `set!` and `while` in a function with `[]` parameters.
+R5 turns a list holding code into `(list …)`. R6's restriction on `run` during generation is not implemented. Under
+`--compile` the rules run interpreted: a compiled function given code, or called while generating, runs its source
+instead, and PyGen is unchanged. A compiled function that is handed code inside a list by a generator written with
+brackets behaves as before. The level checker accepts `set!` and `while` in a function with `[]` parameters.
 
 ## 11. Result of experiment 44
 
-[44-surface-syntax.ella](../experiments/44-surface-syntax.ella) is 43 in the
-surface syntax: `power`, `calc`, the statement interpreter, `map_into` and 18's
-rewritten query compiler. Each generates exactly the code its S-expression twin
-in 43 does, which the experiment checks against 43's golden output. Errors
-name the surface line: an unclosed bracket, an indentation that matches no
-block, a tab, and a statement whose head isn't a splice.
+[44-surface-syntax.ella](../experiments/44-surface-syntax.ella) is 43 in the surface syntax: `power`, `calc`, the
+statement interpreter, `map_into` and 18's rewritten query compiler. Each generates exactly the code its S-expression
+twin in 43 does, which the experiment checks against 43's golden output. Errors name the surface line: an unclosed
+bracket, an indentation that matches no block, a tab, and a statement whose head isn't a splice.
 
-The reader is about 390 lines of eb. It reads 44's 7 KB in 0.9 s interpreted
-and 0.23 s with `--compile`, about 130 µs a byte. That is fine for programs of
-this size; the generation cache (32) could keep reads too.
+The reader is about 390 lines of eb. It reads 44's 7 KB in 0.9 s interpreted and 0.23 s with `--compile`, about 130 µs
+a byte. That is fine for programs of this size; the generation cache (32) could keep reads too.
 
-What the S-expression side needed: `%block` and `clauses-of` in `prelude.eb`,
-`case` keys written alone, an `index` primitive for `e[k]`, a `Statement` form,
-`.ella` dispatch in `read_forms`, and the test harnesses finding `.ella` files.
+What the S-expression side needed: `%block` and `clauses-of` in `prelude.eb`, `case` keys written alone, an `index`
+primitive for `e[k]`, a `Statement` form, `.ella` dispatch in `read_forms`, and the test harnesses finding `.ella`
+files.
 
-Left for 45 and 46 (both done: §12, §13): splices written in the surface syntax with §4's parameter
-kinds, decorators and `import static`; `record` and `variant` declarations
-(`record point(x: num, y: num)` reads as `(record (point (x num) (y num)))`,
-which `record` doesn't accept yet); destructuring with `=`; and a printer
-that shows generated code in the surface syntax. Generated code still prints as
-S-expressions. A nested inline `if` without an `else` takes the next line's
-`else`, the dangling `else` Python avoids by not allowing one compound
-statement inside another on one line.
+Left for 45 and 46 (both done: §12, §13): splices written in the surface syntax with §4's parameter kinds, decorators
+and `import static`; `record` and `variant` declarations (`record point(x: num, y: num)` reads as
+`(record (point (x num) (y num)))`, which `record` doesn't accept yet); destructuring with `=`; and a printer that
+shows generated code in the surface syntax. Generated code still prints as S-expressions. A nested inline `if` without
+an `else` takes the next line's `else`, the dangling `else` Python avoids by not allowing one compound statement inside
+another on one line.
 
 ## 12. Result of experiment 45
 
-[45-surface-splices.ella](../experiments/45-surface-splices.ella) defines
-splices in the surface syntax, in itself and in a module,
-[45/loops.ella](../experiments/45/loops.ella). `splice name(p, …): body` reads
-as `(def~ (name . %args) (splice-args 'name '(spec …) %args (fn (x …) body)))`.
-`splice-args`, in `prelude.eb`, matches the arguments to the parameters' kinds
-and patterns. One primitive, `splice-generate`, then runs the body while
-generating, with each parameter bound to its argument's code as it is. A genlet
-there would move an argument out of the branch that uses it, and a splice's
-arguments must stay lazy.
+[45-surface-splices.ella](../experiments/45-surface-splices.ella) defines splices in the surface syntax, in itself and
+in a module, [45/loops.ella](../experiments/45/loops.ella). `splice name(p, …): body` reads as
+`(def~ (name . %args) (splice-args 'name '(spec …) %args (fn (x …) body)))`. `splice-args`, in `prelude.eb`, matches
+the arguments to the parameters' kinds and patterns. One primitive, `splice-generate`, then runs the body while
+generating, with each parameter bound to its argument's code as it is. A genlet there would move an argument out of the
+branch that uses it, and a splice's arguments must stay lazy.
 
 - `unless` generates exactly the `if` written by hand.
-- `for i in range(n): …`, used in a staged kernel, is a `while` loop with the
-  bound read once, outside it. The kernel compiles to C and agrees with stage 0. A caller's `k` and `limit` stay its own, and nested `for`s get a counter
-  each.
-- `unroll` reads its count from the source (`syntax`) and recurses while the
-  file is built. `block(i)` given a constant puts it in place.
-- `sum_for` calls 17's streams, imported with `import static`, and builds 25's
-  fused loop. The streams run while generating, so R3 binds their code
-  parameters: the loop gains two `let`s, correct but noisier than 25's.
-- `trace` (a `syntax` parameter) and `ensure` (a `name` parameter) generate a
-  `print` and an `error` (R6). A splice body may name an effect it generates
-  only if its module could name that effect at stage 0 (26): a library
-  splice can't generate `print`.
-- `@derive(eq, show)` on a `record` and `@derive(eq, show, validate)` on a
-  `variant` work, and so does `match` over the variant.
-- Misuse is reported against the splice: a pattern that doesn't match, a
-  name that isn't one, the wrong number of arguments.
+- `for i in range(n): …`, used in a staged kernel, is a `while` loop with the bound read once, outside it. The kernel
+  compiles to C and agrees with stage 0. A caller's `k` and `limit` stay its own, and nested `for`s get a counter each.
+- `unroll` reads its count from the source (`syntax`) and recurses while the file is built. `block(i)` given a constant
+  puts it in place.
+- `sum_for` calls 17's streams, imported with `import static`, and builds 25's fused loop. The streams run while
+  generating, so R3 binds their code parameters: the loop gains two `let`s, correct but noisier than 25's.
+- `trace` (a `syntax` parameter) and `ensure` (a `name` parameter) generate a `print` and an `error` (R6). A splice
+  body may name an effect it generates only if its module could name that effect at stage 0 (26): a library splice
+  can't generate `print`.
+- `@derive(eq, show)` on a `record` and `@derive(eq, show, validate)` on a `variant` work, and so does `match` over the
+  variant.
+- Misuse is reported against the splice: a pattern that doesn't match, a name that isn't one, the wrong number of
+  arguments.
 
-Python gained about 150 lines: the two primitives, generated effects, and
-`code_of` building with generating off, so a prelude splice inside a block keeps
-its build-time meaning. A splice's `def~` isn't compiled under `--compile`, so
-its body keeps its source. `check` reads `.ella` source when given a `.ella`
-name. The reader gained `@`, `in`, `splice`, `import static`, and a local
-`def`, which is a `letrec` around the lines after it.
+Python gained about 150 lines: the two primitives, generated effects, and `code_of` building with generating off, so a
+prelude splice inside a block keeps its build-time meaning. A splice's `def~` isn't compiled under `--compile`, so its
+body keeps its source. `check` reads `.ella` source when given a `.ella` name. The reader gained `@`, `in`, `splice`,
+`import static`, and a local `def`, which is a `letrec` around the lines after it.
 
 Found on the way:
 
-- Defining a splice named after a primitive shadows it silently. The first
-  version of `ensure` was called `check` and captured the `check` primitive,
-  as 44's `exec` captured 18's. Redefinition should be an error (fixed in 47).
-- Names containing `->` (`vector->list`, `string->symbol`) can't be written in
-  the surface syntax, because `->` is an operator. They need a rule, such as
-  `vector_to_list`, or aliases. (Fixed in 47.)
-- A splice library's `.ella` modules can't sit beside the experiments, which
-  the harnesses run, so they live in `experiments/45/`.
+- Defining a splice named after a primitive shadows it silently. The first version of `ensure` was called `check` and
+  captured the `check` primitive, as 44's `exec` captured 18's. Redefinition should be an error (fixed in 47).
+- Names containing `->` (`vector->list`, `string->symbol`) can't be written in the surface syntax, because `->` is an
+  operator. They need a rule, such as `vector_to_list`, or aliases. (Fixed in 47.)
+- A splice library's `.ella` modules can't sit beside the experiments, which the harnesses run, so they live in
+  `experiments/45/`.
 
-Left for 46: a printer for the surface syntax. `trace` shows `(* a a)`, and
-generated code is still printed as S-expressions.
+Left for 46: a printer for the surface syntax. `trace` shows `(* a a)`, and generated code is still printed as
+S-expressions.
 
 ## 13. Result of experiment 46
 
-[46-surface-printer.ella](../experiments/46-surface-printer.ella) prints twelve
-programs that 43 to 45 generate in the surface syntax, reads each text back with
-`source_code` (a bracket built from source), and prints it again. Eleven of
-them print the same text again (the twelfth is refused; see below), and all compute the same as the code they
-were printed from: run at stage 0, compiled to C for the kernels, and checked
-against 18's expected rows for the queries. `power[13]` is:
+[46-surface-printer.ella](../experiments/46-surface-printer.ella) prints twelve programs that 43 to 45 generate in the
+surface syntax, reads each text back with `source_code` (a bracket built from source), and prints it again. Eleven of
+them print the same text again (the twelfth is refused; see below), and all compute the same as the code they were
+printed from: run at stage 0, compiled to C for the kernels, and checked against 18's expected rows for the queries.
+`power[13]` is:
 
 ```python
 fn(x):
@@ -695,100 +570,76 @@ fn(x):
     x * (y3 * y3)
 ```
 
-The interpreter loop prints as a local `def`, the kernels as `var` and
-`while`, and the optimised query as two nested `def`s with the index built
-once, outside them. The printer is about 380 lines of eb, and the experiment
-runs in 5 s.
+The interpreter loop prints as a local `def`, the kernels as `var` and `while`, and the optimised query as two nested
+`def`s with the index built once, outside them. The printer is about 380 lines of eb, and the experiment runs in 5 s.
 
 What printing showed:
 
-- **Printed code doesn't carry its authority.** `sum_for` generates a call of
-  `unchecked_add`, which only `lib/` may name (42). The text prints, but reading
-  it back in the program is refused. A generated program is trusted because of
+- **Printed code doesn't carry its authority.** `sum_for` generates a call of `unchecked_add`, which only `lib/` may
+  name (42). The text prints, but reading it back in the program is refused. A generated program is trusted because of
   where it came from, and text doesn't record that.
-- **Reading back isn't the identity on Core.** Temporaries add `let`s, and a
-  `cond` comes back as nested `if`s. Printing again gives the same text, and the
-  code computes the same, but the comparison is of text, not of Core.
-- **eb's `=` has no infix form**, so numeric equality prints as `(=)(t, t3)`
-  (since 47, as `t == t3`).
-  Making `==` mean `=` on numbers would read better.
+- **Reading back isn't the identity on Core.** Temporaries add `let`s, and a `cond` comes back as nested `if`s.
+  Printing again gives the same text, and the code computes the same, but the comparison is of text, not of Core.
+- **eb's `=` has no infix form**, so numeric equality prints as `(=)(t, t3)` (since 47, as `t == t3`). Making `==` mean
+  `=` on numbers would read better.
 - **Functions don't print as expressions:** `(+)` prints as `#<prim>`.
-- **Not every program can be printed yet.** A `while` test or the second
-  operand of `and`/`or` that binds a name can't be: hoisting it would change
-  when it runs. None of 43 to 45's programs has one.
+- **Not every program can be printed yet.** A `while` test or the second operand of `and`/`or` that binds a name can't
+  be: hoisting it would change when it runs. None of 43 to 45's programs has one.
 
 ## 14. Result of experiment 47
 
-[47-surface-fixes.ella](../experiments/47-surface-fixes.ella) fixes what 44 to
-46 found.
+[47-surface-fixes.ella](../experiments/47-surface-fixes.ella) fixes what 44 to 46 found.
 
-- **A module defines a name once.** A second definition in a program's own
-  source is an error naming the first, and so is a splice named after a
-  function the module can see. An experiment a program loads may still
-  redefine what an earlier load defined, since each is a whole program loaded
-  to reuse it: 21 loads 02 and then 19, which both define `prog`. The check
-  found two more cases. 43 defined `q-gen2` as the query compiled from 18's
-  plan of the same name, which worked only because of evaluation order. 22
-  redefined `field` on purpose, to show a fix. Both now use new names.
-  `check` is still a sandbox: its source may define the module's names over.
+- **A module defines a name once.** A second definition in a program's own source is an error naming the first, and so
+  is a splice named after a function the module can see. An experiment a program loads may still redefine what an
+  earlier load defined, since each is a whole program loaded to reuse it: 21 loads 02 and then 19, which both define
+  `prog`. The check found two more cases. 43 defined `q-gen2` as the query compiled from 18's plan of the same name,
+  which worked only because of evaluation order. 22 redefined `field` on purpose, to show a fix. Both now use new
+  names. `check` is still a sandbox: its source may define the module's names over.
 - **`vector->list` is a name** in the surface syntax, and prints as one.
-- **`f[k](x)` calls the compiled `f[k]`.** 44 had to write
-  `q = query[p]` first; `query[q](orders, customers)` now works and agrees
-  with 18.
-- **`==` works in a kernel.** The C back end compiles `equal?` on integers,
-  bools and bytes to C's `==`. An `if` used as a statement there is C's `if`,
-  so its branches need no common type and one may be `nil`: `if xs[i] == 0:
-n = n + 1` compiles. 41's formatting kernel changes from `?:` to an `if`,
-  and computes the same.
-- **A silent bug, found on the way.** `if c: n = n + 1` read as
-  `(if c (= n (+ n 1)))`, a numeric comparison, because only a block's own
-  lines resolved `x = e`. A binding is now `(%= x e)`, which nothing else
-  makes, and the reader resolves it wherever it is.
-- **The printer shows numeric `=` as `==`.** Read back, it is `equal?`. That is
-  the same on numbers and in C, so printing stays a fixed point.
-- **The reader and printer always run compiled** (PyGen), as data-in,
-  data-out programs. Reading 44's 7 KB takes 0.29 s, down from 0.9 s, about
-  40 µs a byte.
+- **`f[k](x)` calls the compiled `f[k]`.** 44 had to write `q = query[p]` first; `query[q](orders, customers)` now
+  works and agrees with 18.
+- **`==` works in a kernel.** The C back end compiles `equal?` on integers, bools and bytes to C's `==`. An `if` used
+  as a statement there is C's `if`, so its branches need no common type and one may be `nil`:
+  `if xs[i] == 0: n = n + 1` compiles. 41's formatting kernel changes from `?:` to an `if`, and computes the same.
+- **A silent bug, found on the way.** `if c: n = n + 1` read as `(if c (= n (+ n 1)))`, a numeric comparison, because
+  only a block's own lines resolved `x = e`. A binding is now `(%= x e)`, which nothing else makes, and the reader
+  resolves it wherever it is.
+- **The printer shows numeric `=` as `==`.** Read back, it is `equal?`. That is the same on numbers and in C, so
+  printing stays a fixed point.
+- **The reader and printer always run compiled** (PyGen), as data-in, data-out programs. Reading 44's 7 KB takes 0.29
+  s, down from 0.9 s, about 40 µs a byte.
 
-One finding stays as it is, by design: **printed code doesn't carry its
-authority.** Text records no provenance, so code read from it has the
-authority of the module that reads it. A program that reads back a library's
-generated text can't name what only the library may name (`unchecked_add`).
-That is the rule working.
+One finding stays as it is, by design: **printed code doesn't carry its authority.** Text records no provenance, so
+code read from it has the authority of the module that reads it. A program that reads back a library's generated text
+can't name what only the library may name (`unchecked_add`). That is the rule working.
 
 ## References
 
-- **[AR18]** Nada Amin and Tiark Rompf. Collapsing Towers of Interpreters.
-  Proc. ACM Program. Lang. 2, POPL, Article 33, 2018.
-  https://www.cs.purdue.edu/~rompf/papers/amin-popl18.pdf
-- **[BA21]** Ajay Brahmakshatriya and Saman Amarasinghe. BuildIt: A Type-Based
-  Multi-stage Programming Framework for Code Generation in C++. CGO 2021.
-  https://commit.csail.mit.edu/papers/2021/ajay-cgo21-buildit.pdf
-- **[Bon91]** Anders Bondorf. Automatic Autoprojection of Higher Order
-  Recursive Equations. Science of Computer Programming 17(1–3):3–34, 1991.
-  (Similix; first at ESOP 1990.)
-- **[DHA+13]** Zachary DeVito, James Hegarty, Alex Aiken, Pat Hanrahan, Jan
-  Vitek. Terra: A Multi-Stage Language for High-Performance Computing. PLDI 2013.
-- **[FAA+23]** Matthew Flatt et al. Rhombus: A New Spin on Macros without All
-  the Parentheses. OOPSLA 2023. doi:10.1145/3622818
-- **[JAX]** JAX documentation, `jax.jit`, `static_argnums`.
-  https://docs.jax.dev/en/latest/_autosummary/jax.jit.html
-- **[Julia]** Julia manual, Metaprogramming.
-  https://docs.julialang.org/en/v1/manual/metaprogramming/
-- **[LBH+18]** Roland Leißa et al. AnyDSL: A Partial Evaluation Framework for
-  Programming High-Performance Libraries. OOPSLA 2018.
-- **[MDV+19]** Dan Moldovan et al. AutoGraph: Imperative-style Coding with
-  Graph-based Performance. SysML 2019. https://arxiv.org/abs/1810.08061
+- **[AR18]** Nada Amin and Tiark Rompf. Collapsing Towers of Interpreters. Proc. ACM Program. Lang. 2, POPL, Article
+  33, 2018. https://www.cs.purdue.edu/~rompf/papers/amin-popl18.pdf
+- **[BA21]** Ajay Brahmakshatriya and Saman Amarasinghe. BuildIt: A Type-Based Multi-stage Programming Framework for
+  Code Generation in C++. CGO 2021. https://commit.csail.mit.edu/papers/2021/ajay-cgo21-buildit.pdf
+- **[Bon91]** Anders Bondorf. Automatic Autoprojection of Higher Order Recursive Equations. Science of Computer
+  Programming 17(1–3):3–34, 1991. (Similix; first at ESOP 1990.)
+- **[DHA+13]** Zachary DeVito, James Hegarty, Alex Aiken, Pat Hanrahan, Jan Vitek. Terra: A Multi-Stage Language for
+  High-Performance Computing. PLDI 2013.
+- **[FAA+23]** Matthew Flatt et al. Rhombus: A New Spin on Macros without All the Parentheses. OOPSLA 2023.
+  doi:10.1145/3622818
+- **[JAX]** JAX documentation, `jax.jit`, `static_argnums`. https://docs.jax.dev/en/latest/_autosummary/jax.jit.html
+- **[Julia]** Julia manual, Metaprogramming. https://docs.julialang.org/en/v1/manual/metaprogramming/
+- **[LBH+18]** Roland Leißa et al. AnyDSL: A Partial Evaluation Framework for Programming High-Performance Libraries.
+  OOPSLA 2018.
+- **[MDV+19]** Dan Moldovan et al. AutoGraph: Imperative-style Coding with Graph-based Performance. SysML 2019.
+  https://arxiv.org/abs/1810.08061
 - **[Mojo]** Mojo manual, Parameterization: compile-time metaprogramming.
   https://docs.modular.com/mojo/manual/parameters/
 - **[Nim]** Nim manual, Templates and Macros. https://nim-lang.org/docs/manual.html
-- **[ORP17]** Georg Ofenbeck, Tiark Rompf, Markus Püschel. Staging for Generic
-  Programming in Space and Time. GPCE 2017.
-- **[SIP-44]** Martin Odersky. SIP-44: Fewer Braces. Scala Improvement
-  Process, 2022. https://docs.scala-lang.org/sips/44.html
-- **[Tra05]** Laurence Tratt. Compile-time Meta-programming in a Dynamically
-  Typed OO Language. DLS 2005, 49–64. (Converge.)
-- **[Triton]** Triton documentation, `triton.language`.
-  https://triton-lang.org/main/python-api/triton.language.html
-- **[Zig]** Zig language reference, comptime.
-  https://ziglang.org/documentation/master/#comptime
+- **[ORP17]** Georg Ofenbeck, Tiark Rompf, Markus Püschel. Staging for Generic Programming in Space and Time.
+  GPCE 2017.
+- **[SIP-44]** Martin Odersky. SIP-44: Fewer Braces. Scala Improvement Process, 2022.
+  https://docs.scala-lang.org/sips/44.html
+- **[Tra05]** Laurence Tratt. Compile-time Meta-programming in a Dynamically Typed OO Language. DLS 2005, 49–64.
+  (Converge.)
+- **[Triton]** Triton documentation, `triton.language`. https://triton-lang.org/main/python-api/triton.language.html
+- **[Zig]** Zig language reference, comptime. https://ziglang.org/documentation/master/#comptime

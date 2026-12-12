@@ -1,109 +1,76 @@
 # ellabella2
 
-A staged Lisp (MetaML-style brackets `` ` `` and escapes `~`, files as
-brackets, splices). The Python implementation is the prototype and future
-bootstrap compiler; the end state is a self-hosted ellabella
-(docs/roadmap-usable.md, Plan 5).
+A staged Lisp (MetaML-style brackets `` ` `` and escapes `~`, files as brackets, splices). The Python implementation is
+the prototype and future bootstrap compiler; the end state is a self-hosted ellabella (docs/roadmap-usable.md, Plan 5).
 
 ## Layout
 
-- `src/ellabella2/`: the implementation (was `msp.py` until experiment 34).
-  Modules in layer order, lowest first:
-  `values` (data, errors, symbols) → `placement` (genlet placement, names by
-  content) → `core` (Core grammar) → `reader` → `syntax` (splices, module
-  scope, authority) → `printer` → `interp` (the evaluator, cache) → `later`
-  (code values as later values: staged functions, 43) → `images` →
-  `fork` → `pygen` (`--compile`) → `cgen` (offshore to C) → `prims` →
-  `memory` → `check` (level checker) → `ebeval` (the evaluator in eb's
-  primitives, 52–55) → `native` (building and running `--native`'s program, 58–62) → `cli`.
-  An import from a lower module is a plain `from .x import`; one from a higher
-  module is `lazy from .x import` (Python 3.15), which is how the cycles
-  between them are broken. Keep to that rule when adding imports.
-- `prelude.eb`, `lib/`: the standard library. It stays at the repo root
-  (`syntax.STDLIB`); experiments import it by relative path (`"../lib/streams.eb"`).
-- `lib/surface.eb` (44): the surface-syntax reader, in eb. A `.ella` file is
-  read with it (`Interp.read_forms`) into the same S-expressions; the harnesses
-  run `.ella` experiments too. docs/surface-syntax.md §5.1 has the mapping.
-  Surface splices (45) expand through `splice-args` in `prelude.eb` and run
-  while generating (`later.splice_generate`). A module an experiment only
-  imports goes in `experiments/NN/`, which the harnesses don't scan.
-  `lib/surface-print.eb` (46) prints code in the surface syntax; the
-  `surface-show` primitive calls it with the canonical form and returns text.
-- `runtime/eb.c` (50): the hosted tier's C runtime (values, §8's arena,
-  primitives). `lib/hosted.eb` compiles Core to C over it; `hosted-c` and
-  `hosted-load` call it like `surface-show` does; `hosted-exe` (51) builds a
-  standalone program. Experiment 19's program and
-  compiler are in `experiments/19/selfcomp.msp`, loaded by 19 and 50.
-- `lib/eval.eb` (52), `lib/bracket.eb` (53), `lib/place.eb` (54) and
-  `lib/names.eb` (55): the evaluator, the bracket builder, placement, and
-  names and splice calls in eb (Plan 5, S2), installed by `--eval=eb` in
-  place of `Interp.ev`/`apply`/`build`/`guarded`/`global_name`/`effect`/
-  `check_statement`/`splice_call`/`code_of`/`in_module` and `placement`'s
-  `Acc`/`place`/`strip_slots` (through `placement.EB`). A `%` primitive that
-  calls an `Interp` method must look it up when called (a lambda), not when
-  installed, or it keeps calling the prototype's. It reaches the prototype's
-  data and its bracket builder through `%` primitives (`ebeval.py`,
-  `syntax.EVAL_PRIMS`, privileged). It runs compiled, so it may not call
-  prelude functions or `case`.
-- Since 56 the implementation moves onto eb data and runs as native C (the
-  Python consumers retire; roadmap Plan 5, "S2 on eb data"). `lib/read.eb`
-  is the reader, written to compile with the hosted tier. Since 57 the
-  runtime has builders (malloc'd, registered as the collector's roots), maps
-  and `try`, so eb code there may keep its state in builders (and `map-keys`
-  since 61). Hosted code resolves relative paths against the file being
-  run, as stage 0 does. `%` primitives aren't added any more.
-- Since 58 the evaluator runs natively: `lib/core.eb` is eval.eb's `%`
-  interface over eb data, and `lib/native.eb` links them (`hosted-exe`'s links:
-  each `%` name compiled as a core.eb function) with the primitives and the
-  top-level loop. The native program is built once into `build/native/`,
-  keyed by its sources (`native.py`). A library has no effects, so
-  `native-main` is handed `print` and `read-file`, and a configuration (the
-  Python prelude's source, EFFECTS, PRIVILEGED, the prototype's primitive
-  names, the standard library's directory). Keep eval.eb's
-  interface the same on both sides: a change to it goes into ebeval.py and
-  core.eb.
-- Since 59 brackets, code values and placement run natively too:
-  `lib/code.eb` is bracket.eb's and place.eb's `%` interface over eb data
-  (code values, generated names as symbols, sets, Accs, printing code, the
-  scope checks), and `lib/later.eb` is later.py (R1–R6, staged functions,
-  genlet, genletrec, the computed binders). Their frames are `(%buf)`, a
-  builder on both sides; eval.eb's `%frame` is a vector natively. What Interp
-  keeps is in the native program's `(program-state)`. A link target's name
-  must be unique among the unit's module-level functions (hence `cv-`,
-  `later-`), and a name the prelude defines as a splice (`memq`, `record`,
-  ...) can't be a library's function. A change to bracket.eb's or place.eb's
-  interface goes into ebeval.py and code.eb.
-- Since 60 expansion runs natively too, so `--native` runs a program with no
-  Python: `lib/expand.eb` is Interp.expand_forms, the module system (ModCtx
-  as a builder, a module's names as symbols `name·qN`), load and names.eb's
-  `%` interface over eb data; `lib/surface.eb` is compiled in for `.ella`
-  files. Its state is `(program-state)` from slot 11 (expand.eb's header says
-  which). A parameter mustn't share a name with a module-level function it
-  calls (`config`, `st`), and a module-level value can't hold closures (the
-  hosted tier makes it a constant): make it a function. A change to
-  names.eb's interface goes into ebeval.py and expand.eb.
-- Since 61 the native program prints what printer.py prints (maps in stage
-  0's order: runtime/eb.c's `map-keys`, by blake2b content digests as
-  values.key_hash), and `lib/surface-print.eb` is compiled in
-  (`surface-show`). A primitive a native library calls must be one the
-  hosted tier has (hosted.eb's table, runtime/eb.c) and one the prototype has
-  too, since the prototype expands the libraries (`builder-info`). Natively a
-  string's byte i may be inside a character: test prefixes with code.eb's
-  `bytes-at?`, not `substring`, which refuses to split one.
-- Since 62 `lib/hosted.eb` is compiled in too: `hosted-c`, `hosted-exe` and
-  `hosted-load` are native (runtime/eb.c's `c-compile`, `c-exec` and
-  `c-hosted-run`, handed to `native-main` as effects; `dlopen` for a unit).
-  The prototype has the runtime's names as stubs, so native.eb expands there.
-  `--native-self` runs a program with eb1, the native program built by the
-  native program (`native.self_build`).
-- `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with
-  an acceptance test; README.md and docs/roadmap-usable.md §6 record results.
-- `tests/golden/`: expected output of every experiment in both modes, and
-  natively where that differs (`NN--native.out`, 61).
-- `tests/verify/`: the C back end verified (roadmap §F, "Verifying the C back
-  end"): kernels emitted by `kernels.msp`, CBMC harnesses, the same kernels
-  annotated in ACSL by hand for Frama-C WP (`wp.c`, `wp-beh.c`; keep them in
-  step with what CGen emits), and a random-program tester (`fuzz.msp`).
+- `src/ellabella2/`: the implementation (was `msp.py` until experiment 34). Modules in layer order, lowest first:
+  `values` (data, errors, symbols) → `placement` (genlet placement, names by content) → `core` (Core grammar) →
+  `reader` → `syntax` (splices, module scope, authority) → `printer` → `interp` (the evaluator, cache) → `later` (code
+  values as later values: staged functions, 43) → `images` → `fork` → `pygen` (`--compile`) → `cgen` (offshore to C) →
+  `prims` → `memory` → `check` (level checker) → `ebeval` (the evaluator in eb's primitives, 52–55) → `native`
+  (building and running `--native`'s program, 58–62) → `cli`. An import from a lower module is a plain
+  `from .x import`; one from a higher module is `lazy from .x import` (Python 3.15), which is how the cycles between
+  them are broken. Keep to that rule when adding imports.
+- `prelude.eb`, `lib/`: the standard library. It stays at the repo root (`syntax.STDLIB`); experiments import it by
+  relative path (`"../lib/streams.eb"`).
+- `lib/surface.eb` (44): the surface-syntax reader, in eb. A `.ella` file is read with it (`Interp.read_forms`) into
+  the same S-expressions; the harnesses run `.ella` experiments too. docs/surface-syntax.md §5.1 has the mapping.
+  Surface splices (45) expand through `splice-args` in `prelude.eb` and run while generating (`later.splice_generate`).
+  A module an experiment only imports goes in `experiments/NN/`, which the harnesses don't scan. `lib/surface-print.eb`
+  (46) prints code in the surface syntax; the `surface-show` primitive calls it with the canonical form and returns
+  text.
+- `runtime/eb.c` (50): the hosted tier's C runtime (values, §8's arena, primitives). `lib/hosted.eb` compiles Core to C
+  over it; `hosted-c` and `hosted-load` call it like `surface-show` does; `hosted-exe` (51) builds a standalone
+  program. Experiment 19's program and compiler are in `experiments/19/selfcomp.msp`, loaded by 19 and 50.
+- `lib/eval.eb` (52), `lib/bracket.eb` (53), `lib/place.eb` (54) and `lib/names.eb` (55): the evaluator, the bracket
+  builder, placement, and names and splice calls in eb (Plan 5, S2), installed by `--eval=eb` in place of
+  `Interp.ev`/`apply`/`build`/`guarded`/`global_name`/`effect`/ `check_statement`/`splice_call`/`code_of`/`in_module`
+  and `placement`'s `Acc`/`place`/`strip_slots` (through `placement.EB`). A `%` primitive that calls an `Interp` method
+  must look it up when called (a lambda), not when installed, or it keeps calling the prototype's. It reaches the
+  prototype's data and its bracket builder through `%` primitives (`ebeval.py`, `syntax.EVAL_PRIMS`, privileged). It
+  runs compiled, so it may not call prelude functions or `case`.
+- Since 56 the implementation moves onto eb data and runs as native C (the Python consumers retire; roadmap Plan 5, "S2
+  on eb data"). `lib/read.eb` is the reader, written to compile with the hosted tier. Since 57 the runtime has builders
+  (malloc'd, registered as the collector's roots), maps and `try`, so eb code there may keep its state in builders (and
+  `map-keys` since 61). Hosted code resolves relative paths against the file being run, as stage 0 does. `%` primitives
+  aren't added any more.
+- Since 58 the evaluator runs natively: `lib/core.eb` is eval.eb's `%` interface over eb data, and `lib/native.eb`
+  links them (`hosted-exe`'s links: each `%` name compiled as a core.eb function) with the primitives and the top-level
+  loop. The native program is built once into `build/native/`, keyed by its sources (`native.py`). A library has no
+  effects, so `native-main` is handed `print` and `read-file`, and a configuration (the Python prelude's source,
+  EFFECTS, PRIVILEGED, the prototype's primitive names, the standard library's directory). Keep eval.eb's interface the
+  same on both sides: a change to it goes into ebeval.py and core.eb.
+- Since 59 brackets, code values and placement run natively too: `lib/code.eb` is bracket.eb's and place.eb's `%`
+  interface over eb data (code values, generated names as symbols, sets, Accs, printing code, the scope checks), and
+  `lib/later.eb` is later.py (R1–R6, staged functions, genlet, genletrec, the computed binders). Their frames are
+  `(%buf)`, a builder on both sides; eval.eb's `%frame` is a vector natively. What Interp keeps is in the native
+  program's `(program-state)`. A link target's name must be unique among the unit's module-level functions (hence
+  `cv-`, `later-`), and a name the prelude defines as a splice (`memq`, `record`, ...) can't be a library's function. A
+  change to bracket.eb's or place.eb's interface goes into ebeval.py and code.eb.
+- Since 60 expansion runs natively too, so `--native` runs a program with no Python: `lib/expand.eb` is
+  Interp.expand_forms, the module system (ModCtx as a builder, a module's names as symbols `name·qN`), load and
+  names.eb's `%` interface over eb data; `lib/surface.eb` is compiled in for `.ella` files. Its state is
+  `(program-state)` from slot 11 (expand.eb's header says which). A parameter mustn't share a name with a module-level
+  function it calls (`config`, `st`), and a module-level value can't hold closures (the hosted tier makes it a
+  constant): make it a function. A change to names.eb's interface goes into ebeval.py and expand.eb.
+- Since 61 the native program prints what printer.py prints (maps in stage 0's order: runtime/eb.c's `map-keys`, by
+  blake2b content digests as values.key_hash), and `lib/surface-print.eb` is compiled in (`surface-show`). A primitive
+  a native library calls must be one the hosted tier has (hosted.eb's table, runtime/eb.c) and one the prototype has
+  too, since the prototype expands the libraries (`builder-info`). Natively a string's byte i may be inside a
+  character: test prefixes with code.eb's `bytes-at?`, not `substring`, which refuses to split one.
+- Since 62 `lib/hosted.eb` is compiled in too: `hosted-c`, `hosted-exe` and `hosted-load` are native (runtime/eb.c's
+  `c-compile`, `c-exec` and `c-hosted-run`, handed to `native-main` as effects; `dlopen` for a unit). The prototype has
+  the runtime's names as stubs, so native.eb expands there. `--native-self` runs a program with eb1, the native program
+  built by the native program (`native.self_build`).
+- `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
+  docs/roadmap-usable.md §6 record results.
+- `tests/golden/`: expected output of every experiment in both modes, and natively where that differs
+  (`NN--native.out`, 61).
+- `tests/verify/`: the C back end verified (roadmap §F, "Verifying the C back end"): kernels emitted by `kernels.msp`,
+  CBMC harnesses, the same kernels annotated in ACSL by hand for Frama-C WP (`wp.c`, `wp-beh.c`; keep them in step with
+  what CGen emits), and a random-program tester (`fuzz.msp`).
 
 ## Commands
 
@@ -121,32 +88,26 @@ python3 tests/native.py [-v] [NN ...] # every experiment with --native vs native
 python3 tests/verify.py [--fast]      # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~7 min, --fast skips WP on every experiment
 uv run mypy                           # strict, src/ and tests/
 uv run ruff check src tests
+npx prettier --write '**/*.md'        # Markdown: prose wrapped at 119, tables aligned (.prettierrc.json)
+npx markdownlint-cli2                 # Markdown lint (.markdownlint-cli2.jsonc)
 ```
 
-Run all three harnesses and mypy before calling a change done; run
-tests/evaleb.py too after a change to the evaluator or to what it calls,
-tests/native.py after one to eval.eb, bracket.eb, place.eb, names.eb, core.eb, code.eb,
-later.eb, expand.eb, surface.eb, surface-print.eb, native.eb, hosted.eb or runtime/eb.c, and
-tests/verify.py after a change to `cgen.py`, the C prelude or the proof
-library (`lib/slices.eb`, `lib/streams.eb`).
-15-wall-clock's erasure counts vary from run to run (they follow the clock).
+Run all three harnesses, mypy, ruff, Prettier and markdownlint before calling a change done; run tests/evaleb.py too
+after a change to the evaluator or to what it calls, tests/native.py after one to eval.eb, bracket.eb, place.eb,
+names.eb, core.eb, code.eb, later.eb, expand.eb, surface.eb, surface-print.eb, native.eb, hosted.eb or runtime/eb.c,
+and tests/verify.py after a change to `cgen.py`, the C prelude or the proof library (`lib/slices.eb`,
+`lib/streams.eb`). 15-wall-clock's erasure counts vary from run to run (they follow the clock).
 
 ## Conventions
 
-- The Python back end (`pygen`) is frozen: new features go into the
-  semantics, `prelude.eb`/`lib/` and the C back end. It may inline a new
-  primitive (as it does `+%` and `unchecked-add`, 36) so `--compile` timings
-  stay comparable.
-- Write as much as possible in eb rather than Python; it carries over to the
-  self-hosted version.
-- Image and fork byte counts in goldens (32, 33) include pickled module names,
-  so renaming or moving a class changes them.
-- A module defines each name once (47): an experiment can't redefine a name it
-  defined or one a file it loads defined; a later `load` may redefine an
-  earlier load's. Use a new name.
-- Stage 0 is immutable but for builders (49): `transient`/`push!`/`freeze!`,
-  written only in the arena they were made in (each top-level form, each
-  `with-arena`). Build vectors and maps with them (`lib/build.eb`), not with
-  repeated `vector-set`. Kernel sized integers (48) are storage: narrow with
-  `as-t`/`wrap-t`.
+- The Python back end (`pygen`) is frozen: new features go into the semantics, `prelude.eb`/`lib/` and the C back end.
+  It may inline a new primitive (as it does `+%` and `unchecked-add`, 36) so `--compile` timings stay comparable.
+- Write as much as possible in eb rather than Python; it carries over to the self-hosted version.
+- Image and fork byte counts in goldens (32, 33) include pickled module names, so renaming or moving a class changes
+  them.
+- A module defines each name once (47): an experiment can't redefine a name it defined or one a file it loads defined;
+  a later `load` may redefine an earlier load's. Use a new name.
+- Stage 0 is immutable but for builders (49): `transient`/`push!`/`freeze!`, written only in the arena they were made
+  in (each top-level form, each `with-arena`). Build vectors and maps with them (`lib/build.eb`), not with repeated
+  `vector-set`. Kernel sized integers (48) are storage: narrow with `as-t`/`wrap-t`.
 - Commit only when asked. Work happens on `extend-to-general-purpose`.

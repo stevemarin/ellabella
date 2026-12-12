@@ -84,6 +84,9 @@
            (cond ((letter? (at s (+ i 1)))
                   (let j (name-end s (+ i 1))
                     (lex s j line depth stack (cons (tok 'quoted (name s (+ i 1) j) line) out))))
+                 ((and (= (at s (+ i 1)) #\%) (letter? (at s (+ i 2))))   ; '%block: a name % starts
+                  (let j (name-end s (+ i 2))
+                    (lex s j line depth stack (cons (tok 'quoted (name s (+ i 1) j) line) out))))
                  ((op-byte? (at s (+ i 1)))           ; '+, '<=: an operator's name
                   (let j (op-end s (+ i 1))
                     (lex s j line depth stack

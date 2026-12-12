@@ -1,13 +1,11 @@
 # Core
 
-Core is what `build` makes from a bracket, and what every consumer of code
-reads: `run` (the interpreter, and PyGen under `--compile`), `offshore` (C
-kernels), `code-report`, content hashes and, later, images. A self-hosted msp
-must produce exactly this language. Experiment 22c wrote it down.
+Core is what `build` makes from a bracket, and what every consumer of code reads: `run` (the interpreter, and PyGen
+under `--compile`), `offshore` (C kernels), `code-report`, content hashes and, later, images. A self-hosted msp must
+produce exactly this language. Experiment 22c wrote it down.
 
-`check_core` in `src/ellabella2/core.py` checks this grammar. `run` and
-`offshore` call it on every program they are given. With `MSP_CHECK_CORE=1`,
-which `tests/golden.py` sets, the result of every bracket is checked too.
+`check_core` in `src/ellabella2/core.py` checks this grammar. `run` and `offshore` call it on every program they are
+given. With `MSP_CHECK_CORE=1`, which `tests/golden.py` sets, the result of every bracket is checked too.
 
 ## Grammar
 
@@ -38,23 +36,18 @@ top ::= (def x e) | (def~ x e) | (do top ...) | e
         what a top-level splice call or ~ may return (24)
 ```
 
-- **Definitions** (`top`) appear only at the top of code that a top-level splice
-  call or `~` returns, and define module-level (source) names. The loader turns
-  them into top-level forms; `run` and `offshore` refuse them.
-- **Binders** (`x` in `fn`, `let`, `letrec`, `set!`) are always generated
-  variables, never source names. Hygiene is a property of the grammar: no Core
-  program can capture a name.
-- **Keywords** (`fn`, `let`, `def`, `case`, `unchecked`, `else`, and the rest)
-  are never variables, and `def`, `case`, `unchecked` and `else` outside `cond`
-  are not forms. The sugar (`let` with patterns, `case`, `def`) does not reach
+- **Definitions** (`top`) appear only at the top of code that a top-level splice call or `~` returns, and define
+  module-level (source) names. The loader turns them into top-level forms; `run` and `offshore` refuse them.
+- **Binders** (`x` in `fn`, `let`, `letrec`, `set!`) are always generated variables, never source names. Hygiene is a
+  property of the grammar: no Core program can capture a name.
+- **Keywords** (`fn`, `let`, `def`, `case`, `unchecked`, `else`, and the rest) are never variables, and `def`, `case`,
+  `unchecked` and `else` outside `cond` are not forms. The sugar (`let` with patterns, `case`, `def`) does not reach
   Core; nor does `unchecked`, which only tells the level checker to look away.
-- **Persisted values**: a number or boolean used inside a bracket becomes a
-  literal. Anything else (a list, a closure) is embedded by reference as
-  `(% v)`. `offshore` accepts `(% v)` only for strings.
-- **Inside `build`**, before let-insertion has placed its bindings, a code value
-  may also hold slots (one per conditional branch, `Slot` in
-  `src/ellabella2/placement.py`). They are not Core. `closed_ast` removes them
-  before any consumer sees the code, and the checker looks through them.
+- **Persisted values**: a number or boolean used inside a bracket becomes a literal. Anything else (a list, a closure)
+  is embedded by reference as `(% v)`. `offshore` accepts `(% v)` only for strings.
+- **Inside `build`**, before let-insertion has placed its bindings, a code value may also hold slots (one per
+  conditional branch, `Slot` in `src/ellabella2/placement.py`). They are not Core. `closed_ast` removes them before any
+  consumer sees the code, and the checker looks through them.
 
 ## The two consumers
 
@@ -71,9 +64,8 @@ top ::= (def x e) | (def~ x e) | (do top ...) | e
 | `unchecked-ref` (standard library only) | yes, checked                | no check; its variables may not be assigned (28)         |
 | a module-level function                 | yes                         | in a kernel, a static C function of its own (27)         |
 
-A code value never records which consumer it is for: the same generator can make
-a kernel for `offshore` and a function for `run`, and only the consumer decides
-whether its forms are legal (roadmap decision 13).
+A code value never records which consumer it is for: the same generator can make a kernel for `offshore` and a function
+for `run`, and only the consumer decides whether its forms are legal (roadmap decision 13).
 
-At stage 0, `set!` and `while` do not exist. The level checker rejects them
-before a file runs, and the interpreter refuses them if `unchecked` hides them.
+At stage 0, `set!` and `while` do not exist. The level checker rejects them before a file runs, and the interpreter
+refuses them if `unchecked` hides them.

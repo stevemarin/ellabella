@@ -1,6 +1,6 @@
 # 47b — proofs users make (42), in the surface syntax.
 #
-# Writing 42's kernels as .ella found three gaps:
+# Writing 42's kernels as .ella found four gaps:
 #
 #   1. Three of the standard library's names had no surface spelling: at+,
 #      set-at+! and str=? (the reader reads + and = as operators). They are
@@ -21,6 +21,8 @@
 #      in is what it was: the brackets go on.
 #   3. $f(a) fn(x): and a block passes the lambda to f, as f(a) fn(x): does.
 #      It was the escape's argument: (esc (f a) (fn (x) ...)).
+#   4. '%block quotes the name %block, as the printer prints it. It was the
+#      operator % and then the name block.
 #
 # The acceptance test: 42's guarded stencil, its lemmas and its trusted
 # gather, written with blocks in brackets and trailing lambdas nested in
@@ -126,7 +128,7 @@ print("debug, bad perm: ", writes(gather, true, [vector(10, 11, 12, 13), vector(
 # a block at the top of a file is, and one line is the line alone.
 print("")
 print("=== blocks in brackets")
-positioned = [string->symbol("%at"), string->symbol("%stmt")]
+positioned = ['%at, '%stmt]
 def plain(f):                         # a form without its positions
     if pair?(f) and memq(car(f), positioned): map(plain, cddr(f))
     elif pair?(f): map(plain, f)
@@ -144,3 +146,5 @@ reads("nested:          ", "f(fn(a):\n    g(a) fn(b):\n        a + b)\n")
 reads("in a block:      ", "def h(a):\n    f(fn(b):\n        b + a)\n")
 reads("not a block:     ", "f(fn(x):\nx * x)\n")
 reads("not closed:      ", "f(fn(x):\n    x * x\n")
+reads("'%block:         ", "x = ['%block, '%at_line, '%, '%=]")
+reads("printed, read back:", surface_show('%block))
