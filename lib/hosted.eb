@@ -28,9 +28,9 @@
 ;;
 ;; What it can't compile is an error that says so: set! and while (kernels
 ;; only), run and code (staging inside the hosted tier is S5), a primitive
-;; runtime/eb.c doesn't have (map-keys, 57: stage 0 lists keys in the order
-;; of their content digests), and a call with more than 4 arguments to an
-;; unknown function. Builders, maps and try are the runtime's since 57.
+;; runtime/eb.c doesn't have, and a call with more than 4 arguments to an
+;; unknown function. Builders, maps and try are the runtime's since 57, and
+;; map-keys since 61 (in stage 0's order, that of the keys' content digests).
 
 (import "build.eb")
 (export hosted-unit)
@@ -198,7 +198,7 @@
         (list 'string-length 1 (bin1 "eb_string_length")) (list 'string-ref 2 (bin "eb_string_ref"))
         (list 'string-append -1 (varargs "eb_string_append")) (list 'substring 3 (bin "eb_substring"))
         (list 'symbol->string 1 (bin1 "eb_symbol_string")) (list 'string->symbol 1 (bin1 "eb_string_symbol"))
-        (list 'list->vector 1 (bin1 "eb_list_to_vector")) (list 'read-file 1 (bin1 "eb_read_file"))
+        (list 'list->vector 1 (bin1 "eb_list_to_vector")) (list 'vector->list 1 (bin1 "eb_vector_to_list")) (list 'read-file 1 (bin1 "eb_read_file"))
         (list 'string-concat 1 (bin1 "eb_string_concat"))
         ;; records (51): a tag, then the fields
         (list 'make-record -1 (varargs "eb_make_record"))
@@ -211,12 +211,12 @@
         (list 'map? 1 (fn (as) (string-append "EB_BOOL(eb_kind_is(" (car as) ", K_MAP))")))
         (list 'map-get -1 (varargs "eb_map_get")) (list 'map-has? 2 (bin "eb_map_has"))
         (list 'map-size 1 (bin1 "eb_map_size")) (list 'map-set 3 (bin "eb_map_set"))
-        (list 'map-remove 2 (bin "eb_map_remove"))
+        (list 'map-remove 2 (bin "eb_map_remove")) (list 'map-keys 1 (bin1 "eb_map_keys"))
         (list 'transient 1 (bin1 "eb_transient"))
         (list 'transient? 1 (fn (as) (string-append "EB_BOOL(eb_kind_is(" (car as) ", K_BLD))")))
         (list 'push! 2 (bin "eb_push")) (list 'vector-set! 3 (bin "eb_vector_set_x"))
         (list 'map-set! 3 (bin "eb_map_set_x")) (list 'map-remove! 2 (bin "eb_map_remove_x"))
-        (list 'freeze! 1 (bin1 "eb_freeze"))
+        (list 'freeze! 1 (bin1 "eb_freeze")) (list 'builder-info 1 (bin1 "eb_builder_info"))
         (list 'try 1 (bin1 "eb_try"))
         (list 'print -1 (varargs "eb_print")) (list 'error -1 (varargs "eb_error"))
         ;; for the native evaluator (58)

@@ -159,7 +159,7 @@
                 (error (if (or (contains? msg "\n  " 0) (stage-error? msg)) msg
                            (string-append msg "\n  " w)))))))))
 (def (stage-error? msg)
-  (and (>= (string-length msg) 12) (equal? (substring msg 0 12) "StageError: ")))
+  (bytes-at? msg "StageError: " 0))
 
 ;; ---------------------------------------------------------------- the rest
 (def (core-step!) (tick!))

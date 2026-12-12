@@ -1,0 +1,5 @@
+=== 07's bug
+LangError: unbound variable x in a bracket, when its code was built
+  at 26-lexical-authority.msp:29
+!! LangError: unbound variable check
+  at 26-lexical-authority.msp:32

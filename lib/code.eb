@@ -34,11 +34,11 @@
 (import "place.eb")
 (export core core? core-items core-where core-datum make-const const? const-value
         show-value show-print error-message contains? symbol-name show-int clip flat
-        code-init! in-list? keep vec->list mset-remove! each-item st st-set! serial! stage-error lang-error protect rethrow buf->vector
+        code-init! in-list? bytes-at? keep vec->list mset-remove! each-item st st-set! serial! stage-error lang-error protect rethrow buf->vector
         make-code code-ast code-fv code-vb code-cand code-value? empty-set
         set-items set-has? set-size set-meets? set-of mset-new mset-add! set-union! set-freeze
         make-vb make-rec-vb vb-kind vb-var vb-fv vb-locus vb-gen vb-key vb-n refuse-kernel-forms make-locus locus? locus-rec? locus-n
-        gen? gen-sym content-name content closed-ast check-scope check-closed
+        gen? gen-sym content-name content closed-ast canonical check-scope check-closed
         cv-kind-items cv-bound-names keywords
         cv-gen cv-gen? cv-gen-sym cv-gsym? cv-lift
         cv-src cv-fresh cv-form cv-form-cat
@@ -100,7 +100,7 @@
 (def (stage-error msg) (error (string-append "StageError: " msg)))
 (def (lang-error msg) (error msg))
 (def (error-message s)             ; try's message, less its "LangError: "
-  (if (and (>= (string-length s) 11) (equal? (substring s 0 11) "LangError: "))
+  (if (bytes-at? s "LangError: " 0)
       (substring s 11 (string-length s)) s))
 (def (rethrow msg) (error (error-message msg)))
 (def (protect thunk after)         ; thunk(), then after(), even if thunk fails
@@ -108,8 +108,13 @@
     (do (after) (if (car r) (cdr r) (rethrow (cdr r))))))
 (def (contains? s t i)
   (cond ((> (+ i (string-length t)) (string-length s)) #f)
-        ((equal? (substring s i (+ i (string-length t))) t) #t)
+        ((bytes-at? s t i) #t)
         (else (contains? s t (+ i 1)))))
+(def (bytes-at? s t i)             ; is t in s at byte i? (no substring: i may be inside a character)
+  (and (<= (+ i (string-length t)) (string-length s))
+       (letrec go (fn (k) (or (= k (string-length t))
+                              (and (= (string-ref s (+ i k)) (string-ref t k)) (go (+ k 1)))))
+         (go 0))))
 
 ;; ---------------------------------------------------------------- lists
 (def (vec->list v)
@@ -381,7 +386,7 @@
 (def (cv-positioned r e)           ; what is built from a source form keeps its position
   (if (and (core? r) (= (string-length (core-where r)) 0) (> (string-length (core-where e)) 0))
       (core (core-items r) (let* ((w (core-where e))   ; generated, unless it is a module's own form
-                                  (here (if (equal? (substring w 0 3) "at ") w (substring w 18 (string-length w)))))
+                                  (here (if (bytes-at? w "at " 0) w (substring w 18 (string-length w)))))
                              (if (st 11) here (string-append "in code generated " here))))
       r))
 (def (cv-src e) (clip (flat e) 60))
@@ -450,8 +455,20 @@
                           (if (null? fs) (push! b ">")
                               (do (push! b " ") (show! b (car fs)) (go (cdr fs)))))
                (go (record-fields v)))))
-        ((map? v) (error "native: printing a map needs its keys in stage 0's order (map-keys, 57)"))
-        ((transient? v) (error "native: printing a builder isn't native yet"))
+        ((map? v)                    ; in stage 0's order (61)
+         (do (push! b "#{")
+             (letrec go (fn (ks first)
+                          (if (null? ks) (push! b "}")
+                              (do (if first nil (push! b ", "))
+                                  (show! b (car ks)) (push! b " ") (show! b (map-get v (car ks)))
+                                  (go (cdr ks) #f))))
+               (go (map-keys v) #t))))
+        ((transient? v)
+         (let info (builder-info v)
+           (if (null? (cdr info))
+               (do (push! b "#<frozen ") (push! b (symbol-name (car info))) (push! b " builder>"))
+               (do (push! b "#<") (push! b (symbol-name (car info))) (push! b " builder, ")
+                   (push! b (show-int (cdr info))) (push! b " so far>")))))
         (else (push! b "#<?>"))))
 
 ;; Python's repr: single quotes, unless the string has one and no double.

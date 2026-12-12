@@ -1,0 +1,3 @@
+=== 1. a vector of n squares: words allocated
+!! LangError: unbound variable words
+  at 49-transients.ella:56

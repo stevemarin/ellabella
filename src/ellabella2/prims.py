@@ -831,6 +831,16 @@ def install_prims(I: Interp) -> None:
         b.data, b.size = m.root, m.size
         return b
 
+    @p("builder-info")
+    def _builder_info(b: Value) -> Value:
+        """(builder-info b) -> (kind . count) of a live builder, (kind) of a
+        frozen one: what show prints of it, for the native printer (61)"""
+        if not isinstance(b, Builder):
+            raise LangError(f"builder-info: not a builder: {show(b)}")
+        if b.edit is None:
+            return Pair(S(b.kind), None)
+        return Pair(S(b.kind), b.size if b.kind == "map" else len(b.data))
+
     @p("freeze!")
     def _freeze(b: Value) -> Value:
         """(freeze! b) -> the vector, map or string b built. b is dead after
@@ -2595,7 +2605,7 @@ def install_prims(I: Interp) -> None:
         reader reads it, a value as an expression that makes it. Only text
         comes back: code stays opaque."""
         if not isinstance(v, Code):
-            return str(I.call_stdlib("surface-print.eb", "show-value", [v]))
+            return str(I.call_stdlib("surface-print.eb", "show-data", [v]))
         ast, names = canonical(closed_ast(v))
         gens = from_list([Pair(h, S(gsym.base)) for gsym, h in names.items()])
         out = I.call_stdlib("surface-print.eb", "show-code", [ast_datum(ast), gens])

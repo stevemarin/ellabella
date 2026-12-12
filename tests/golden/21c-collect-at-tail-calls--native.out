@@ -1,0 +1,2 @@
+!! LangError: unbound variable live-peak
+  at 21c-collect-at-tail-calls.msp:36

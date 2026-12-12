@@ -38,7 +38,7 @@
 ;; directory), 22 the instances made, newest first, ((path . phase) ...),
 ;; 23 read-file, 24 the prototype's primitives (a set), 25 the effects a
 ;; call of generates while generating (R6: the effects, and error), 26 the
-;; builder brackets build with (31, later.eb's).
+;; builder brackets build with (31, later.eb's), 27 the program's module.
 
 (import "read.eb")
 (import "code.eb")
@@ -65,7 +65,7 @@
         (push! s (transient empty-map)) (push! s cfg) (push! s nil) (push! s read)
         (push! s (set-of-list (config 'prims)))
         (push! s (set-of-list (cons 'error (config 'effects))))
-        (push! s 'code)
+        (push! s 'code) (push! s nil)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -91,10 +91,10 @@
 (def (flat-map f xs) (if (null? xs) nil (append (f (car xs)) (flat-map f (cdr xs)))))
 (def (remove-str s xs) (cond ((null? xs) nil) ((equal? (car xs) s) (cdr xs)) (else (cons (car xs) (remove-str s (cdr xs))))))
 (def (starts-with? s t)
-  (and (>= (string-length s) (string-length t)) (equal? (substring s 0 (string-length t)) t)))
+  (bytes-at? s t 0))
 (def (ends-with? s t)
   (and (>= (string-length s) (string-length t))
-       (equal? (substring s (- (string-length s) (string-length t)) (string-length s)) t)))
+       (bytes-at? s t (- (string-length s) (string-length t)))))
 (def (str<? a b i)                 ; Python's < on strings (bytes, here)
   (cond ((= i (string-length a)) (< i (string-length b)))
         ((= i (string-length b)) #f)
@@ -488,7 +488,29 @@
              (pc (new-ctx pp 0 #f (splices-here) #f)))
         (do (ex-run-forms (expand-forms (source-forms (read-text pp) pp) pc))
             (st-set! 16 (box-map (cx pc 8)))))
-      (ex-run-forms (expand-forms (source-forms (read-text file) file) (new-ctx file 0 #t (st 16) #t)))))
+      (let pc (new-ctx file 0 #t (st 16) #t)
+        (do (st-set! 27 pc)
+            (ex-run-forms (expand-forms (source-forms (read-text file) file) pc))))))
+
+;; (source-code "e" [file]) (46): the code of expression e, as a bracket in
+;; this module builds it, in a copy of its scope that defines nothing
+(def (source-code src file)
+  (if (not (and (str? src) (str? file)))
+      (lang-error "source-code: expected source and a file name, as strings")
+      (let forms (source-forms src file)
+        (if (not (= (length forms) 1))
+            (lang-error (string-append "source-code: expected one expression, got "
+                                       (show-int (length forms)) " forms"))
+            (let* ((c (or (st 12) (st 27)))
+                   (cs (expand-forms (list (core (vector 'code (car forms)) "")) (ctx-child c))))
+              (eb-ev (car cs) (st 6)))))))
+(def (ctx-child c)                 ; ModCtx.child: its scope, splices and names copied, made empty
+  (let d (transient (vector))
+    (do (letrec go (fn (i) (if (= i (vector-length c)) nil (do (push! d (vector-ref c i)) (go (+ i 1)))))
+          (go 0))
+        (cx! d 8 (splice-box (box-map (cx c 8))))
+        (cx! d 12 empty-map) (cx! d 13 empty-map)
+        d)))
 
 ;; ---------------------------------------------------------------- names.eb's interface
 (def (state-slot name)
@@ -647,4 +669,5 @@
    (list 'declared 1 (fn (a) (ex-declared (vector-ref a 0))))
    (list 'splice-generate 2 (fn (a) (splice-generate (vector-ref a 0) (vector-ref a 1))))
    (list 'block-fn 2 (fn (a) (block-fn (vector-ref a 0) (vector-ref a 1))))
+   (list 'source-code -1 (fn (a) (source-code (vector-ref a 0) (if (> (vector-length a) 1) (vector-ref a 1) "source.ella"))))
    (list 'module-instances 0 (fn (a) (map (fn (x) (list (basename (car x)) (cdr x))) (sort-insts (st 22)))))))

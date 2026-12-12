@@ -1,0 +1,3 @@
+=== caught statically
+!! LangError: unbound variable check
+  at 11-level-check.msp:8

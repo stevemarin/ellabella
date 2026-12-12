@@ -1,0 +1,5 @@
+mode: interpreted
+
+=== the price of compiling generated code
+!! LangError: unbound variable time-per-call
+  at 15-wall-clock.msp:26

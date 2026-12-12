@@ -1,0 +1,52 @@
+=== power[13]
+fn(x):
+    y = x * 1
+    y2 = x * (y * y)
+    y3 = y2 * y2
+    x * (y3 * y3)
+reads back as itself: #t
+agrees: #t 8192
+
+=== calc[x * x + 1]
+fn(x): x * x + 1
+reads back as itself: #t
+agrees: #t
+
+=== exec-stmt[sum-to-n], a loop
+fn(env):
+    env2 = cdr(env)
+    env3 = cons(car(env), cons(0, cdr(env2)))
+    def exec_stmt(env4):
+        env5 = cdr(env4)
+        env6 = cdr(env5)
+        if car(env4) < car(env6):
+            v = car(env4) + 1
+            env7 = cons(v, cdr(env4))
+            env8 = cdr(env7)
+            v2 = car(env8) + car(env7)
+            exec_stmt(cons(car(env7), cons(v2, cdr(env8))))
+        else:
+            env4
+    exec_stmt(cons(0, cdr(env3)))
+reads back as itself: #t
+agrees: #t (10 55 10)
+
+=== noisy[3], an effect
+fn(x):
+    print("  noisy runs, n =", 3)
+    x * 3
+reads back as itself: #t
+  noisy runs, n = 3
+agrees: #t
+
+=== map-into[square], a kernel
+fn(xs, out):
+    var i = 0
+    while i < vector_length(xs):
+        x = vector_ref(xs, i)
+        vector_set!(out, i, x * x)
+        i = i + 1
+    i
+reads back as itself: #t
+!! LangError: unbound variable c-load
+  at 46-surface-printer.ella:94

@@ -1,0 +1,3 @@
+=== 02: interpreter -> compiler, main 15
+!! LangError: unbound variable allocs
+  at 21-runtime-memory.msp:33

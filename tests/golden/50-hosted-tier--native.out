@@ -1,0 +1,27 @@
+=== 1. 19's compiler, then hosted-c: qsort and the functions it calls
+`(letrec ((qsort_1
+            (fn (xs_2)
+              (if (null? xs_2)
+                nil
+                (let p_3 (car xs_2)
+                  (append_4
+                    (qsort_1 (filter_5 (fn (x_6) (< x_6 p_3)) (cdr xs_2)))
+                    (cons
+                      p_3
+                      (qsort_1
+                        (filter_5 (fn (x_7) (not (< x_7 p_3))) (cdr xs_2)))))))))
+          (filter_5
+            (fn (p_8 xs_9)
+              (if (null? xs_9)
+                nil
+                (if (p_8 (car xs_9))
+                  (cons (car xs_9) (filter_5 p_8 (cdr xs_9)))
+                  (filter_5 p_8 (cdr xs_9))))))
+          (append_4
+            (fn (xs_10 ys_11)
+              (if (null? xs_10)
+                ys_11
+                (cons (car xs_10) (append_4 (cdr xs_10) ys_11))))))
+   (list qsort_1))
+!! LangError: unbound variable hosted-c
+  at 50-hosted-tier.msp:53

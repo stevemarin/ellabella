@@ -1,0 +1,4 @@
+=== an image of data and code
+value: (tag 'text' #<point 1 2> #(1 2 3) #{a 1} `(fn (x_1) (* x_1 (* x_1 (* x_1 1)))))
+!! LangError: unbound variable image-info
+  at 32-images-and-cache.msp:37

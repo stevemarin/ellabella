@@ -1,7 +1,9 @@
 ;; surface-print.eb — the surface syntax's printer (experiment 46,
 ;; docs/surface-syntax.md §5.2). (show-code datum gens) prints a code value
-;; as the surface syntax lib/surface.eb reads; (show-value v) prints a value
-;; as an expression that makes it. The primitive surface-show calls them, so
+;; as the surface syntax lib/surface.eb reads; (surface-value v opaque) prints
+;; a value as an expression that makes it, and what isn't data (a function, a
+;; map) as (opaque x) does, when that isn't #f (61: the native program's
+;; closures are records); (show-data v) is (surface-value v) with none. The primitive surface-show calls them, so
 ;; a program gets only text: the code itself stays opaque (code? is the one
 ;; question a program may ask of it).
 ;;
@@ -20,7 +22,7 @@
 ;;   print    statements one to a line and blocks after `:`, as the
 ;;            reader reads them; an if, fn or def on one line when it fits
 
-(export show-code show-value)
+(export show-code show-data surface-value)
 
 (def (rev xs) (foldl (fn (acc x) (cons x acc)) nil xs))
 (def (member? x xs) (and (pair? xs) (or (equal? x (car xs)) (member? x (cdr xs)))))
@@ -65,7 +67,7 @@
                     (cons (cons (cons (car g) n) (car st)) (cons n (cdr st)))))
                 (cons nil nil) gens))))
 (def (pick base k used)                ; base, or base2, base3 ...: the first free one
-  (let s (if (= k 1) base (symbol-append base (show k)))
+  (let s (if (= k 1) base (string->symbol (string-append (symbol->string base) (show k))))
     (if (member? s used) (pick base (+ k 1) used) s)))
 
 (def (subst d m)
@@ -187,9 +189,13 @@
            (list (cons (list '= (temp-sym k) (car vs)) (car r)) (cons (temp-sym k) (cadr r)) (caddr r))))))
 
 ;; ------------------------------------------------------------------ print
+(def (byte-text bs)                    ; the string of a list of bytes
+  (let b (transient "")
+    (letrec go (fn (bs) (if (null? bs) (freeze! b) (do (push! b (car bs)) (go (cdr bs)))))
+      (go bs))))
 (def (name-str s)                      ; vector-ref -> vector_ref; vector->list stays
   (let t (symbol->string s)
-    (apply string (map (fn (i) (let b (string-ref t i)
+    (byte-text (map (fn (i) (let b (string-ref t i)
                                  (if (and (= b #\-) (not (and (< (+ i 1) (string-length t))
                                                               (= (string-ref t (+ i 1)) #\>))))
                                      #\_ b)))
@@ -197,7 +203,7 @@
 
 (def (quote-str s)                     ; "..." with \ escapes
   (string-append "\""
-    (apply string (concat (map (fn (i) (let b (string-ref s i)
+    (byte-text (concat (map (fn (i) (let b (string-ref s i)
                                          (cond ((= b #\") (list #\\ #\"))
                                                ((= b #\\) (list #\\ #\\))
                                                ((= b #\newline) (list #\\ #\n))
@@ -371,14 +377,18 @@
           (join "\n" (if (head? e 'fn) (bind-lines "" e 0) (block e 0))))))))
 
 ;; A value as an expression that makes it
-(def (show-value v)
-  (cond ((code? v) (error "show-value: code goes to show-code"))
-        ((record? v) (string-append "make_" (name-str (record-tag v)) "("
-                                    (join ", " (map show-value (record-fields v))) ")"))
-        ((vector? v) (string-append "vector(" (join ", " (map show-value (vector->list v))) ")"))
-        ((and (pair? v) (proper? v)) (string-append "[" (join ", " (map show-value v)) "]"))
-        ((pair? v) (string-append "cons(" (show-value (car v)) ", " (show-value (cdr v)) ")"))
-        ((sym? v) (quoted v))
-        ((or (num? v) (str? v) (null? v) (eq? v #t) (eq? v #f)) (ex v 0))
-        (else (show v))))
+(def (show-data v) (surface-value v (fn (x) #f)))
+(def (surface-value v opaque)
+  (let o (opaque v)
+    (if o o
+        (let sv (fn (x) (surface-value x opaque))
+          (cond ((code? v) (error "show-data: code goes to show-code"))
+                ((record? v) (string-append "make_" (name-str (record-tag v)) "("
+                                            (join ", " (map sv (record-fields v))) ")"))
+                ((vector? v) (string-append "vector(" (join ", " (map sv (vector->list v))) ")"))
+                ((and (pair? v) (proper? v)) (string-append "[" (join ", " (map sv v)) "]"))
+                ((pair? v) (string-append "cons(" (sv (car v)) ", " (sv (cdr v)) ")"))
+                ((sym? v) (quoted v))
+                ((or (num? v) (str? v) (null? v) (eq? v #t) (eq? v #f)) (ex v 0))
+                (else (show v)))))))
 (def (proper? v) (or (null? v) (and (pair? v) (proper? (cdr v)))))

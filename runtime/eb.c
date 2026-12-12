@@ -132,7 +132,7 @@ static V eb_copy(V v) {
 }
 
 /* Builders (57): the one write stage 0 has (49). A builder is a header
-   in the arena (K_BLD) whose raw word points to its storage, which is
+   in the arena (K_BLD) whose raw words are its kind and its storage, which is
    malloc'd and doesn't move. A builder may be written by any function its
    arena's code calls, so an older builder's slots can point into a younger
    region: the registry of live builders makes them roots. A collection
@@ -259,33 +259,43 @@ static long eb_ival(V v, const char *who) {
   return 0;
 }
 /* +, - and * on two fixnums stay fixnums unless 63 bits overflow; then
-   they are computed as i64, which traps on overflow as stage 0 does. */
+   they are computed as i64, which traps on overflow as stage 0 does, with
+   the result that doesn't fit. */
+static void eb_overflow(const char *op, __int128 r) {
+  char d[48], m[96];
+  int i = sizeof d - 1, neg = r < 0;
+  unsigned __int128 u = neg ? -(unsigned __int128)r : (unsigned __int128)r;
+  d[i] = 0;
+  do d[--i] = (char)('0' + (int)(u % 10)), u /= 10; while (u);
+  if (neg) d[--i] = '-';
+  snprintf(m, sizeof m, "integer overflow in %s: %s doesn't fit in 64 bits", op, d + i);
+  eb_trap(m);
+}
 static V eb_add(V a, V b) {
   long r;
   if (EB_ISFIX(a) && EB_ISFIX(b) && !__builtin_add_overflow((long)a, (long)b - 1, &r))
     return (V)r;
-  if (__builtin_add_overflow(eb_ival(a, "+"), eb_ival(b, "+"), &r))
-    eb_trap("integer overflow in +");
+  long x = eb_ival(a, "+"), y = eb_ival(b, "+");
+  if (__builtin_add_overflow(x, y, &r)) eb_overflow("+", (__int128)x + y);
   return eb_int(r);
 }
 static V eb_sub(V a, V b) {
   long r;
   if (EB_ISFIX(a) && EB_ISFIX(b) && !__builtin_sub_overflow((long)a, (long)b - 1, &r))
     return (V)r;
-  if (__builtin_sub_overflow(eb_ival(a, "-"), eb_ival(b, "-"), &r))
-    eb_trap("integer overflow in -");
+  long x = eb_ival(a, "-"), y = eb_ival(b, "-");
+  if (__builtin_sub_overflow(x, y, &r)) eb_overflow("-", (__int128)x - y);
   return eb_int(r);
 }
 static V eb_mul(V a, V b) {
-  long r;
-  if (__builtin_mul_overflow(eb_ival(a, "*"), eb_ival(b, "*"), &r))
-    eb_trap("integer overflow in *");
+  long r, x = eb_ival(a, "*"), y = eb_ival(b, "*");
+  if (__builtin_mul_overflow(x, y, &r)) eb_overflow("*", (__int128)x * y);
   return eb_int(r);
 }
 static V eb_div(V a, V b) { /* rounds towards minus infinity, as msp's / */
   long x = eb_ival(a, "/"), y = eb_ival(b, "/");
   if (y == 0) eb_trap("division by zero");
-  if (x == LONG_MIN && y == -1) eb_trap("integer overflow in /");
+  if (x == LONG_MIN && y == -1) eb_overflow("/", -(__int128)x);
   long q = x / y;
   return eb_int((x % y != 0 && (x < 0) != (y < 0)) ? q - 1 : q);
 }
@@ -427,8 +437,17 @@ static V eb_string_append(long n, const V *xs) {
 }
 static V eb_substring(V s, V a, V z) {
   if (!eb_kind_is(s, K_STR)) eb_trap("substring: not a string");
-  long i = eb_ival(a, "substring"), j = eb_ival(z, "substring");
-  if (i < 0 || i > j || j > EB_STR_LEN(s)) eb_trap("substring: out of range");
+  long i = eb_ival(a, "substring"), j = eb_ival(z, "substring"), n = EB_STR_LEN(s);
+  const unsigned char *b = (const unsigned char *)EB_STR_BYTES(s);
+  char m[128];
+  if (i < 0 || i > j || j > n) {
+    snprintf(m, sizeof m, "substring: %ld..%ld out of range for length %ld", i, j, n);
+    eb_trap(m);
+  }
+  if ((i < n && (b[i] & 0xc0) == 0x80) || (j < n && (b[j] & 0xc0) == 0x80)) { /* as stage 0 refuses */
+    snprintf(m, sizeof m, "substring: %ld..%ld splits a UTF-8 character", i, j);
+    eb_trap(m);
+  }
   return eb_string(EB_STR_BYTES(s) + i, j - i);
 }
 static V eb_string_concat(V xs) { /* the strings of list xs, joined */
@@ -454,6 +473,13 @@ static V eb_list_to_vector(V xs) {
   long i = 1;
   for (V p = xs; p != EB_NIL; p = EB_OBJ(p)[2]) v[i++] = EB_OBJ(p)[1];
   return (V)v;
+}
+static V eb_vector_to_list(V v) {
+  long n;
+  const V *xs = eb_vec_view(v, &n, "vector->list");
+  V r = EB_NIL;
+  for (long i = n - 1; i >= 0; i--) r = eb_cons(xs[i], r);
+  return r;
 }
 static V eb_read_file(V path) { /* a file's bytes, as a string */
   if (!eb_kind_is(path, K_STR)) eb_trap("read-file: not a string");
@@ -716,8 +742,8 @@ static V eb_bld_new(long kind) {
   eb_bld *b = calloc(1, sizeof *b);
   if (!b) eb_trap("out of memory");
   b->kind = kind;
-  V *h = eb_alloc(K_BLD, 1, 0);
-  h[1] = (V)b;
+  V *h = eb_alloc(K_BLD, 2, 0);
+  h[1] = (V)b, h[2] = (V)kind; /* its storage (0 once frozen), its kind */
   b->hdr = h;
   if (eb_nblds == eb_capblds) {
     eb_capblds = eb_capblds ? 2 * eb_capblds : 64;
@@ -740,6 +766,118 @@ static void *eb_grow(void *p, long *cap, long need, long size) {
   *cap = c;
   return p;
 }
+/* map-keys (61): the keys in the prototype's order, that of their content
+   digests: blake2b, 6 bytes, of the text of Python's repr of (type name,
+   atom), so ('Sym', 'x'), ('str', 'x'), ('int', 5), ('bool', True),
+   ('NoneType', None). The same on every run. BLAKE2b is RFC 7693's. */
+static const uint64_t eb_b2_iv[8] = {
+  0x6a09e667f3bcc908ULL, 0xbb67ae8584caa73bULL, 0x3c6ef372fe94f82bULL, 0xa54ff53a5f1d36f1ULL,
+  0x510e527fade682d1ULL, 0x9b05688c2b3e6c1fULL, 0x1f83d9abfb41bd6bULL, 0x5be0cd19137e2179ULL};
+static const unsigned char eb_b2_sigma[12][16] = {
+  {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, {14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3},
+  {11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4}, {7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8},
+  {9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13}, {2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9},
+  {12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11}, {13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10},
+  {6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5}, {10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0},
+  {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, {14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3}};
+#define EB_ROTR64(x, n) (((x) >> (n)) | ((x) << (64 - (n))))
+#define EB_B2G(a, b, c, d, x, y)                                         \
+  (v[a] += v[b] + (x), v[d] = EB_ROTR64(v[d] ^ v[a], 32), v[c] += v[d], \
+   v[b] = EB_ROTR64(v[b] ^ v[c], 24), v[a] += v[b] + (y),               \
+   v[d] = EB_ROTR64(v[d] ^ v[a], 16), v[c] += v[d], v[b] = EB_ROTR64(v[b] ^ v[c], 63))
+static void eb_b2_compress(uint64_t h[8], const unsigned char *blk, uint64_t t, int last) {
+  uint64_t v[16], m[16];
+  for (int i = 0; i < 16; i++) {
+    m[i] = 0;
+    for (int j = 7; j >= 0; j--) m[i] = (m[i] << 8) | blk[8 * i + j];
+  }
+  for (int i = 0; i < 8; i++) v[i] = h[i], v[i + 8] = eb_b2_iv[i];
+  v[12] ^= t;
+  if (last) v[14] = ~v[14];
+  for (int r = 0; r < 12; r++) {
+    const unsigned char *s = eb_b2_sigma[r];
+    EB_B2G(0, 4, 8, 12, m[s[0]], m[s[1]]), EB_B2G(1, 5, 9, 13, m[s[2]], m[s[3]]);
+    EB_B2G(2, 6, 10, 14, m[s[4]], m[s[5]]), EB_B2G(3, 7, 11, 15, m[s[6]], m[s[7]]);
+    EB_B2G(0, 5, 10, 15, m[s[8]], m[s[9]]), EB_B2G(1, 6, 11, 12, m[s[10]], m[s[11]]);
+    EB_B2G(2, 7, 8, 13, m[s[12]], m[s[13]]), EB_B2G(3, 4, 9, 14, m[s[14]], m[s[15]]);
+  }
+  for (int i = 0; i < 8; i++) h[i] ^= v[i] ^ v[i + 8];
+}
+static uint64_t eb_digest48(const unsigned char *p, long n) { /* blake2b, 6 bytes, big-endian */
+  uint64_t h[8];
+  unsigned char blk[128];
+  for (int i = 0; i < 8; i++) h[i] = eb_b2_iv[i];
+  h[0] ^= 0x01010000ULL ^ 6;
+  long t = 0;
+  while (n - t > 128) {
+    t += 128;
+    eb_b2_compress(h, p + t - 128, (uint64_t)t, 0);
+  }
+  memset(blk, 0, sizeof blk);
+  memcpy(blk, p + t, (size_t)(n - t));
+  eb_b2_compress(h, blk, (uint64_t)n, 1);
+  uint64_t d = 0;
+  for (int i = 0; i < 6; i++) d = (d << 8) | ((h[0] >> (8 * i)) & 0xff);
+  return d;
+}
+typedef struct { char *s; long n, cap; } eb_text;
+static void eb_text_put(eb_text *t, const char *s, long n) {
+  t->s = eb_grow(t->s, &t->cap, t->n + n + 1, 1);
+  memcpy(t->s + t->n, s, (size_t)n);
+  t->n += n;
+}
+static void eb_text_repr(eb_text *t, const char *s, long n) { /* Python's repr of a str */
+  int q = memchr(s, '\'', (size_t)n) && !memchr(s, '"', (size_t)n) ? '"' : '\'';
+  char c = (char)q, e[5];
+  eb_text_put(t, &c, 1);
+  for (long i = 0; i < n; i++) {
+    unsigned char b = (unsigned char)s[i];
+    if (b == '\\') eb_text_put(t, "\\\\", 2);
+    else if (b == q) e[0] = '\\', e[1] = (char)q, eb_text_put(t, e, 2);
+    else if (b == '\n') eb_text_put(t, "\\n", 2);
+    else if (b == '\t') eb_text_put(t, "\\t", 2);
+    else if (b == '\r') eb_text_put(t, "\\r", 2);
+    else if (b < 32 || b == 127) snprintf(e, sizeof e, "\\x%02x", b), eb_text_put(t, e, 4);
+    else eb_text_put(t, (const char *)&s[i], 1);
+  }
+  eb_text_put(t, &c, 1);
+}
+static uint64_t eb_key_digest(V k, eb_text *t) {
+  char num[32];
+  t->n = 0;
+  if (EB_ISSYM(k)) {
+    const char *s = eb_sym_name(k);
+    eb_text_put(t, "('Sym', ", 8), eb_text_repr(t, s, (long)strlen(s));
+  } else if (eb_kind_is(k, K_STR)) eb_text_put(t, "('str', ", 8), eb_text_repr(t, EB_STR_BYTES(k), EB_STR_LEN(k));
+  else if (eb_isint(k)) eb_text_put(t, "('int', ", 8), eb_text_put(t, num, snprintf(num, sizeof num, "%ld", eb_ival(k, "map-keys")));
+  else if (k == EB_TRUE) eb_text_put(t, "('bool', True", 13);
+  else if (k == EB_FALSE) eb_text_put(t, "('bool', False", 14);
+  else eb_text_put(t, "('NoneType', None", 17);
+  eb_text_put(t, ")", 1);
+  return eb_digest48((const unsigned char *)t->s, t->n);
+}
+typedef struct { uint64_t d; V k; } eb_keyd;
+static int eb_keyd_cmp(const void *a, const void *b) {
+  uint64_t x = ((const eb_keyd *)a)->d, y = ((const eb_keyd *)b)->d;
+  return x < y ? -1 : x > y;
+}
+static V eb_map_keys(V m) {
+  const V *tab;
+  long cap, n, j = 0;
+  eb_map_view(m, &tab, &cap, &n, "map-keys");
+  if (!n) return EB_NIL;
+  eb_keyd *ks = malloc((size_t)n * sizeof *ks);
+  eb_text t = {0, 0, 0};
+  if (!ks) eb_trap("out of memory");
+  for (long i = 0; i < cap; i++)
+    if (tab[2 * i] != EB_UNSET) ks[j].k = tab[2 * i], ks[j].d = eb_key_digest(tab[2 * i], &t), j++;
+  qsort(ks, (size_t)n, sizeof *ks, eb_keyd_cmp);
+  V r = EB_NIL;
+  for (long i = n - 1; i >= 0; i--) r = eb_cons(ks[i].k, r);
+  free(ks), free(t.s);
+  return r;
+}
+
 static V eb_transient(V v) { /* a builder starting from vector, map or string v */
   if (eb_kind_is(v, K_VEC)) {
     V h = eb_bld_new(B_VEC);
@@ -844,6 +982,15 @@ static V eb_map_remove_x(V h, V k) {
   long i = eb_find(b->slots, b->cap, k, "map-remove!");
   if (i >= 0) eb_tab_remove(b->slots, b->cap, i), b->n--;
   return h;
+}
+/* (builder-info b) -> (kind . count) of a live builder, (kind) of a frozen
+   one: what printing one shows (61) */
+static V eb_builder_info(V h) {
+  if (!eb_kind_is(h, K_BLD)) eb_trap("builder-info: not a builder");
+  long kind = (long)EB_OBJ(h)[2];
+  eb_bld *b = eb_bld_of(h);
+  V k = eb_intern(kind == B_VEC ? "vector" : kind == B_MAP ? "map" : "string");
+  return eb_cons(k, b ? EB_FIX(b->n) : EB_NIL);
 }
 static void eb_state_init(void) { eb_state = eb_bld_new(B_VEC); }
 static V eb_freeze(V h) { /* the value built; the builder is dead after it */

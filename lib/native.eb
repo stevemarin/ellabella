@@ -31,7 +31,28 @@
 (import "core.eb")
 (import "names.eb")
 (import "expand.eb")
+(import "surface-print.eb")
 (export native-main native-links)
+
+;; ---------------------------------------------------------------- surface-show
+;; (surface-show v) (46, 61): code in the surface syntax, from its canonical
+;; form as data, with its generated names' bases; a value as an expression
+;; that makes it, and what isn't data (a function, a map, a builder) as
+;; show prints it.
+(def (surface-show v)
+  (if (code-value? v)
+      (let* ((c (canonical (closed-ast v))) (names (cadr c)) (order (vector->list (cddr c))))
+        (show-code (ast->datum (car c))
+                   (map (fn (g) (cons (map-get names g) (string->symbol (symbol-name g)))) order)))
+      (surface-value v (fn (x) (cond ((code-value? x) (error "show-data: code goes to show-code"))
+                                     ((or (record-of? x 'closure) (record-of? x 'prim) (map? x) (transient? x))
+                                      (show-value x))
+                                     (else #f))))))
+(def (ast->datum a)                ; prims.py's ast_datum: a list a list, a constant (%const v),
+  (cond ((core? a) (map ast->datum (vector->list (core-items a))))   ; a module's name name·qN
+        ((const? a) (list '%const (const-value a)))                  ; its name
+        ((sym? a) (string->symbol (symbol-name a)))
+        (else a)))
 
 ;; ---------------------------------------------------------------- linking
 ;; eval.eb's interface -> core.eb's functions
@@ -96,7 +117,6 @@
     (letrec go (fn (j) (if (= j (vector-length v)) (freeze! b)
                            (do (push! b (if (= j i) x (vector-ref v j))) (go (+ j 1)))))
       (go 0))))
-(def (vector->list-from v i) (if (= i (vector-length v)) nil (cons (vector-ref v i) (vector->list-from v (+ i 1)))))
 (def (bytes->string a)
   (let b (transient "")
     (letrec go (fn (i) (if (= i (vector-length a)) (freeze! b) (do (push! b (vector-ref a i)) (go (+ i 1)))))
@@ -175,7 +195,7 @@
    (list 'vector -1 (fn (a) (list->vector (frame->list a 0))))
    (list 'vector-ref 2 (fn (a) (vector-ref (a0 a) (in-range "vector-ref" (a1 a) (vector-length (a0 a))))))
    (list 'vector-length 1 (fn (a) (vector-length (a0 a))))
-   (list 'vector->list 1 (fn (a) (vector->list-from (a0 a) 0)))
+   (list 'vector->list 1 (fn (a) (vector->list (a0 a))))
    (list 'list->vector 1 (fn (a) (list->vector (a0 a))))
    (list 'vector-set 3 (fn (a) (vector-copy-set (a0 a) (a1 a) (a2 a))))
    (list 'string-length 1 (fn (a) (string-length (a0 a))))
@@ -200,16 +220,19 @@
    (list 'map-has? 2 (fn (a) (map-has? (a0 a) (a1 a))))
    (list 'map-remove 2 (fn (a) (map-remove (a0 a) (a1 a))))
    (list 'map-size 1 (fn (a) (map-size (a0 a))))
+   (list 'map-keys 1 (fn (a) (map-keys (a0 a))))
    (list 'transient 1 (fn (a) (transient (a0 a))))
    (list 'push! 2 (fn (a) (push! (a0 a) (a1 a))))
    (list 'vector-set! 3 (fn (a) (vector-set! (a0 a) (a1 a) (a2 a))))
    (list 'map-set! 3 (fn (a) (map-set! (a0 a) (a1 a) (a2 a))))
    (list 'map-remove! 2 (fn (a) (map-remove! (a0 a) (a1 a))))
    (list 'freeze! 1 (fn (a) (freeze! (a0 a))))
+   (list 'builder-info 1 (fn (a) (builder-info (a0 a))))
    (list 'unchecked-add 2 (fn (a) (+ (a0 a) (a1 a))))
    (list 'print -1 (fn (a) (do (if (= (vector-ref quiet 0) 0) (out (message a)) nil) nil)))
    (list '%quiet 1 (fn (a) (do (vector-set! quiet 0 (+ (vector-ref quiet 0) (if (a0 a) 1 -1))) nil)))
    (list 'show 1 (fn (a) (do (if (code-value? (a0 a)) (check-scope (a0 a) "show") nil) (show-value (a0 a)))))
+   (list 'surface-show 1 (fn (a) (surface-show (a0 a))))
    (list 'error -1 (fn (a) (error (message a))))
    (list 'try 1 (fn (a) (let f (a0 a) (try (fn () (call-value f nil))))))
    (list 'apply 2 (fn (a) (call-value (a0 a) (a1 a))))

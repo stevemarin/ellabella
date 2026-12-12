@@ -491,7 +491,16 @@ natively, and brackets build with the current builder (`with-builder`, 31).
 28 of 64 experiments print their goldens natively, with no Python at all:
 every one that uses no retired consumer (the C back end, `check`, the meters,
 images, the hosted tier's Python side). Expansion included, 18 runs 2.8× and 19
-3.3× faster than on the prototype.
+3.3× faster than on the prototype. In 61 the native program prints what the
+prototype's printer prints: maps with their keys in stage 0's order (that of
+their content digests: the runtime has blake2b and `map-keys`, so hosted code
+has `map-keys` too), builders, and 46's surface syntax (`surface-show`, with
+`lib/surface-print.eb` compiled in, and `source-code` to read it back); an
+overflow names the result that didn't fit, and a substring may not split a
+UTF-8 character. `tests/native.py` is the native implementation's golden
+harness: every experiment's output is compared with the interpreted golden, or,
+where native stops at a retired consumer, with its own
+(`tests/golden/NN--native.out`, which records where). 30 of 66 run whole.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
@@ -592,6 +601,7 @@ integer overflow (24).
 | 58  | the evaluator on eb data, native           | yes            | `eval.eb` over `lib/core.eb`'s eb data, compiled to one native program: `--native` runs a program's expanded Core with no Python; 58 and 10 print their goldens (`tests/native.py`); 3× faster than the prototype's evaluator                    |
 | 59  | brackets and placement on eb data, native  | yes            | `bracket.eb` and `place.eb` over `lib/code.eb`'s eb data, generation's rules in `lib/later.eb`: 27 of 64 experiments print their goldens natively, every staging one needing no retired consumer and nothing of 60's                             |
 | 60  | names, splices and modules on eb data, native | yes         | `lib/expand.eb`: the module system, `def~`, top-level `~`, `load` and `names.eb`'s interface over eb data; `--native` expands natively too: 28 of 64 experiments print their goldens, every one that uses no retired consumer                     |
+| 61  | the printer in eb, native                  | yes            | maps in stage 0's order (blake2b and `map-keys` in the runtime), builders, `surface-show` and `source-code` natively; a golden harness for the native implementation: 66 of 66 match their native goldens, 30 run whole                 |
 
 ### What plain MSP can do
 
@@ -976,9 +986,10 @@ that with the same machinery, by treating the file itself as a bracket.
   builder (53), placement (54) and names and splices (55) are in eb, over the
   prototype's data. Since 56 the implementation moves onto eb data and runs
   natively (roadmap Plan 5, "S2 on eb data"); the reader, the runtime's state,
-  the evaluator, brackets and placement, and names, splices and modules are
-  done (56–60): a program runs natively with no Python. The printer in eb (61)
-  is next.
+  the evaluator, brackets and placement, names, splices and modules, and the
+  printer are done (56–61): a program runs natively with no Python and prints
+  what the prototype prints, checked by a golden harness of its own. S3 is
+  next: the implementation, compiled by the hosted tier, is the compiler.
 - Compile generators too, so the cost of generation can be measured on the same
   footing. That comes with self-hosting, since the Python back end is frozen. In
   19, generating is still 5 ms for 16 functions, against 1 ms for Python to

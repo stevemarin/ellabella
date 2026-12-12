@@ -1,0 +1,3 @@
+=== par-map is map
+!! LangError: unbound variable par-map
+  at 33-parallel-generation.msp:29

@@ -1,0 +1,2 @@
+!! LangError: unbound variable dump-trace
+  at 21d-arena-runtime-in-c.msp:37

@@ -1,0 +1,11 @@
+kernel: `(fn (x_1)
+   (let acc_2 0
+     (do
+       (set! acc_2 (+ (* acc_2 x_1) 3))
+       (do
+         (set! acc_2 (+ (* acc_2 x_1) 0))
+         (do
+           (set! acc_2 (+ (* acc_2 x_1) 2))
+           (do (set! acc_2 (+ (* acc_2 x_1) 7)) acc_2))))))
+!! LangError: unbound variable offshore
+  at 22c-core.msp:28

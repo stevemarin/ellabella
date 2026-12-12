@@ -1,0 +1,2 @@
+!! LangError: unbound variable live-peak
+  at 21b-collect-at-returns.msp:35
