@@ -1,0 +1,19 @@
+compiling? #f
+=== module-level functions
+fib 25:           75025
+sum-to 100000:    5000050000
+twice:            63
+adder:            7
+given a builder:  #(3 2 1)
+data across:      #{b 1, a 3, 'c' 1}
+=== run
+power5 3:         243 #<fn power5>
+given code:       `(fn (y_1) (* y_1 (* y_1 1)))
+a value:          56
+=== errors, as interpreted
+(#f . 'LangError: car of 10\n  at 63-native-compiler.msp:58')
+(#f . 'LangError: expected a point, got 7\n  at 63-native-compiler.msp:59')
+(#f . 'LangError: vector-ref: index 3 out of range for length 2\n  at 63-native-compiler.msp:62')
+(#f . 'LangError: ZeroDivisionError: division by zero\n  at 63-native-compiler.msp:63')
+=== speed
+fib 20, one call: #time

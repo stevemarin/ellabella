@@ -91,7 +91,7 @@ evaluate, in C:
   depth 10 seed 2 -> (size value) (2047 595304) 
   depth 14 seed 3 -> (size value) (32767 1264289) 
   records cross both ways: (7 #<add #<ref x> #<lit 4>>)
-  an unbound ref, in C:   LangError: hosted: cdr of a non-pair
+  an unbound ref, in C:   LangError: hosted: cdr of #f
   and at stage 0:         LangError: cdr of #f
   heap, depth 14: ((allocated . 251336) (collections . 38) (copied . 120136) (peak . 134578) (builders . 0))
 

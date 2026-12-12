@@ -68,17 +68,27 @@
       (if (= (set-size (code-fv c)) 0) nil
           (lang-error (string-append who " needs closed code; free: "
                                      (comma-names (vec->list (set-items (code-fv c)))))))
-      (let* ((fns (ex-fn-asts))
-             (linked (map (fn (pr) (link-of pr fns who)) links))
-             (globals (genv-globals (st 6))))
-        (hosted-unit (ast->datum-q (car (canonical (closed-ast c))))
-                     (fn (name)
-                       (let n (let l (assoc name linked) (if l (cdr l) name))
-                         (cond ((not (sym? n)) #f)
-                               ((not (map-has? globals n)) #f)
-                               ((let v (map-get globals n) (and (prim? v) (= (length (record-fields v)) 3))) #f)
-                               ((map-has? fns n) (cons 'fn (ast->datum-q (car (canonical (map-get fns n))))))
-                               (else (cons 'value (map-get globals n))))))))))
+      (let fns (ex-fn-asts)
+        (unit-text (car (canonical (closed-ast c))) (map (fn (pr) (link-of pr fns who)) links) #f))))
+;; A unit's C for Core ast (canonical), each name in linked compiled as the
+;; function it is linked to. strict (--compile, 63): a module-level value
+;; must be data the unit can have (unit-data?), not a builder, a closure, code.
+(def (unit-text ast linked strict)
+  (let* ((fns (ex-fn-asts)) (globals (genv-globals (st 6))))
+    (hosted-unit (ast->datum-q ast)
+                 (fn (name)
+                   (let n (let l (assoc name linked) (if l (cdr l) name))
+                     (cond ((not (sym? n)) #f)
+                           ((not (map-has? globals n)) #f)
+                           ((let v (map-get globals n) (and (prim? v) (= (length (record-fields v)) 3))) #f)
+                           ((map-has? fns n)
+                            (let d (ast->datum-q (car (canonical (map-get fns n))))
+                              (if (and strict (not (escape-free? (caddr d) fns)))
+                                  (error (string-append "compile: " (symbol-name n) " makes closures that escape"))
+                                  (cons 'fn d))))
+                           ((and strict (not (unit-data? (map-get globals n))))
+                            (error (string-append "compile: " (symbol-name n) " isn't data")))
+                           (else (cons 'value (map-get globals n)))))))))
 (def (comma-names xs)
   (if (null? xs) "" (string-concat (cons (symbol-name (car xs)) (map (fn (x) (string-append ", " (symbol-name x))) (cdr xs))))))
 (def (link-of pr fns who)          ; (name . to) -> (name . the module-level function to names)
@@ -333,7 +343,6 @@
    (list 'apply 2 (fn (a) (call-value (a0 a) (a1 a))))
    (list 'steps 1 (fn (a) (let* ((f (a0 a)) (before (ticks)) (r (call-value f nil)))
                             (cons r (- (ticks) before)))))
-   (list 'compiling? 0 (fn (a) #f))
    (list 'read-file 1 (fn (a) (read (a0 a))))))
 
 (def (install-prims! g ps)
@@ -408,16 +417,25 @@
 ;; Python prelude, as was) and runtime/prelude.h (the C prelude).
 ;;
 ;;   eb-native file.msp      runs the program
+;;   eb-native --compile f   runs it compiled (63): each module-level
+;;                           function, and what run runs, compiled to C by
+;;                           the hosted tier and loaded, as --compile does
 ;;   eb-native --build       builds the native program from its sources, as
 ;;                           the prototype builds it (native.py's BUILD),
 ;;                           and prints its path: eb1 from eb0, eb2 from eb1
-(def (native-main out read args stdlib compile-c run-c load-c)
-  (let file (car (args))
-    (let g (install-prims! (transient empty-map) (append (native-prims out read (transient (vector 0)))
-                                                         (append (ex-prims) (hosted-prims read compile-c run-c load-c))))
+(def (native-main out read args stdlib compile-c run-c load-c clock)
+  (let* ((flags (keep (fn (a) (bytes-at? a "--" 0)) (args)))
+         (file (let fs (keep (fn (a) (not (bytes-at? a "--" 0))) (args)) (if (null? fs) (car flags) (car fs))))
+         (compiling (in-list? "--compile" flags)))
+    (let g (install-prims! (transient empty-map)
+                           (append (native-prims out read (transient (vector 0)))
+                                   (append (list (list 'compiling? 0 (fn (a) compiling))
+                                                 (list 'time-per-call 1 (fn (a) (time-per-call (a0 a) clock))))
+                                           (append (ex-prims) (hosted-prims read compile-c run-c load-c)))))
       (do (map-set! g 'empty-map empty-map)
           (code-init! (make-genv g))
           (ex-init! (native-config read stdlib) read)
+          (if compiling (st-set! 29 (compiler read compile-c load-c)) nil)
           (let r (try (fn () (if (equal? file "--build")
                                  (out (run-source (path-join stdlib "lib/native-build") (build-source stdlib)))
                                  (run-program file))))
@@ -441,7 +459,7 @@
          "(hosted-exe `(native-main (fn (s) (print s)) (fn (p) (read-file p)) (fn () (command-line)) "
          (string-lit stdlib) "\n"
          "                         (fn (src shared) (c-compile src shared)) (fn (exe args) (c-exec exe args))\n"
-         "                         (fn (path) (c-hosted-run path)))\n"
+         "                         (fn (path) (c-hosted-run path)) (fn () (clock-ns)))\n"
          "            native-links)\n")))
 (def (string-lit s) (string-concat (list "\"" (lit-escaped s 0 0) "\"")))  ; as read.eb reads it
 (def (lit-escaped s i j)           ; s from j, scanned to i: " and \ escaped
@@ -449,3 +467,140 @@
         ((or (= (string-ref s i) 34) (= (string-ref s i) 92))
          (string-concat (list (substring s j i) "\\" (substring s i (+ i 1)) (lit-escaped s (+ i 1) (+ i 1)))))
         (else (lit-escaped s (+ i 1) j))))
+
+;; ---------------------------------------------------------------- the compiler
+;; --compile (63), as the prototype's does in Python (pygen): what run runs,
+;; and each module-level function, compiled by the hosted tier to a unit,
+;; loaded with dlopen. A module-level function is compiled when it is first
+;; called with what a unit can take (unit-data?), and its calls with
+;; anything else (a closure, code, a builder), or while generating, are the
+;; interpreted function's, so R1-R6 and builders hold. What the hosted tier
+;; can't compile (code, run, a module-level closure) is interpreted.
+(def (compiler read compile-c load-c)
+  (let lib (fn (ast) (let r (try (fn () (compile-c (string-append (hosted-head)
+                                                                  (read (path-join (ex-config 'stdlib) "runtime/eb.c"))
+                                                                  "\n" (unit-text ast nil #t))
+                                                   #t)))
+                       (if (car r) (cdr r) #f)))
+    (cons (fn (ast genv) (compiled-run ast genv lib load-c))
+          (fn (name) (compiled-def name lib load-c)))))
+(def (compiled-run ast genv lib load-c)
+  (let path (let d (ast->datum-q (car (canonical ast)))
+              (if (escape-free? (if (and (pair? d) (eq? (car d) 'fn)) (caddr d) d) (ex-fn-asts))
+                  (lib (car (canonical ast)))
+                  #f))
+    (if (not path) (eb-ev ast genv)
+        (let r (unit-call (fn () (load-c path)))
+          (let v (from-unit (cadr r) (cddr r))
+            (if (and (hosted-prim? v) (core? ast) (eq? (vector-ref (core-items ast) 0) 'fn))
+                (compiled-fn v (eb-ev ast genv))
+                v))))))
+(def (compiled-def name lib load-c)
+  (let* ((globals (genv-globals (st 6))) (f (map-get globals name)) (unit (transient (vector))))
+    (map-set! globals name
+              (make-record 'prim (prim-or-closure-name f)
+                           (fn (args) (compiled-call name f unit args lib load-c)) -1 (make-record 'compiled f)))))
+(def (prim-or-closure-name f) (if (core-closure? f) (record-get f 'closure 3) 'compiled))
+(def (compiled-call name f unit args lib load-c)
+  (let xs (vec->list args)
+    (if (or (core-generating?) (not (all-unit-data? xs)) (not (arity-fits? f xs)))
+        (call-value f xs)
+        (let hf (compiled-unit name unit lib load-c)
+          (if hf (unit-call (fn () (hosted-call hf xs))) (call-value f xs))))))
+(def (compiled-unit name unit lib load-c)  ; -> name's hosted-fn, compiled once; #f: it isn't compilable
+  (do (if (= (vector-length unit) 0)
+          (let path (lib name)
+            (push! unit (if path (let r (load-c path) (if (record-of? (cddr r) 'hosted-fn) (cddr r) #f)) #f)))
+          nil)
+      (vector-ref unit 0)))
+(def (arity-fits? f xs)
+  (or (not (core-closure? f)) (= (vector-length (core-items (core-closure-params f))) (length xs))))
+(def (compiled-fn hosted interpreted)  ; hosted's calls, those it can't take interpreted's;
+  (make-record 'prim 'compiled         ; a primitive, as a compiled function is at stage 0
+               (fn (args) (let xs (vec->list args)
+                            (if (or (core-generating?) (not (all-unit-data? xs)))
+                                (call-value interpreted xs)
+                                (unit-call (fn () (hosted-call (record-get hosted 'prim 3) xs))))))
+               -1))
+(def (hosted-prim? v)
+  (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'hosted-fn)))
+(def (unit-call thunk)             ; a unit's error as the interpreter's: no "hosted: "
+  (let r (try thunk)
+    (if (car r) (cdr r)
+        (let m (error-message (cdr r))
+          (rethrow (if (bytes-at? m "hosted: " 0) (substring m 8 (string-length m)) (cdr r)))))))
+
+;; A unit can't call the native program back, so what it returns may hold no
+;; function but the one compiled (and those can't be given closures): its
+;; Core's lambdas must be local functions, only called ((let f (fn ...) ...),
+;; letrec too), and a module-level function may be named only where it is
+;; called. What isn't so is interpreted.
+(def (escape-free? d fns)
+  (cond ((pair? d)
+         (let h (car d)
+           (cond ((or (eq? h 'quote) (eq? h '%const)) #t)
+                 ((eq? h 'fn) #f)
+                 ((and (or (eq? h 'let) (eq? h 'letrec)) (= (length d) 4) (sym? (cadr d)) (fn-form? (caddr d)))
+                  (and (escape-free? (caddr (caddr d)) fns) (only-called? (cadr d) (cadddr d))
+                       (only-called? (cadr d) (caddr d)) (escape-free? (cadddr d) fns)))
+                 ((and (eq? h 'letrec) (= (length d) 3) (pair? (cadr d)))
+                  (let bs (cadr d)
+                    (and (every? (fn (b) (and (pair? b) (sym? (car b)) (fn-form? (cadr b))
+                                            (escape-free? (caddr (cadr b)) fns)
+                                            (every? (fn (b2) (only-called? (car b) (cadr b2))) bs)
+                                            (only-called? (car b) (caddr d))))
+                              bs)
+                         (escape-free? (caddr d) fns))))
+                 (else (and (or (sym? h) (escape-free? h fns)) (every? (fn (x) (escape-free? x fns)) (cdr d)))))))
+        ((sym? d) (not (map-has? fns d)))
+        (else #t)))
+(def (fn-form? d) (and (pair? d) (eq? (car d) 'fn) (= (length d) 3)))
+(def (only-called? x d)            ; x is only ever the head of a call in d
+  (cond ((pair? d)
+         (or (eq? (car d) 'quote) (eq? (car d) '%const)
+             (and (or (eq? (car d) x) (only-called? x (car d))) (every? (fn (y) (only-called? x y)) (cdr d)))))
+        (else (not (eq? d x)))))
+(def (every? f xs) (or (null? xs) (and (f (car xs)) (every? f (cdr xs)))))
+
+;; What a unit can be given (to-unit): data, not the implementation's own
+(def (unit-data? x)
+  (cond ((transient? x) #f)
+        ((pair? x) (and (unit-data? (car x)) (unit-data? (cdr x))))
+        ((vector? x) (all-unit-data? (vec->list x)))
+        ((map? x) (and (all-unit-data? (map-keys x)) (all-unit-data? (map (fn (k) (map-get x k)) (map-keys x)))))
+        ((record? x) (and (not (in-list? (record-tag x) (internal-tags))) (all-unit-data? (record-fields x))))
+        ((sym? x) (not (cv-gsym? x)))
+        (else #t)))
+(def (all-unit-data? xs) (or (null? xs) (and (unit-data? (car xs)) (all-unit-data? (cdr xs)))))
+(def (internal-tags)
+  '(prim closure code vb set env renv genv core const syntax staged slot mset locus key globalref gen form
+    c-kernel tok hosted-fn compiled))
+
+;; (time-per-call thunk) (35): one call's wall-clock time, as prims.py's:
+;; calls in batches until a batch takes 0.1 s, best of 3; the serial counter
+;; then stands where one call left it, so what follows doesn't depend on the
+;; clock (32).
+(def (time-per-call f clock)
+  (do (call-value f nil)
+      (let* ((after (st 0)) (b (timing-batch f 1 clock)) (n (car b))
+             (t1 (timed f n clock)) (t2 (timed f n clock))
+             (best (if (< t1 (cdr b)) (if (< t2 t1) t2 t1) (if (< t2 (cdr b)) t2 (cdr b)))))
+        (do (st-set! 0 after)
+            (let ns (/ best n)
+              (if (< ns 1000000) (string-append (sig3 ns 1000) " µs")
+                  (string-append (sig3 ns 1000000) " ms")))))))
+(def (timing-batch f n clock)      ; -> (n . its time), n doubling or ten-folding until it takes 0.1 s
+  (let dt (timed f n clock)
+    (if (>= dt 100000000) (cons n dt) (timing-batch f (* n (if (> dt 10000000) 2 10)) clock))))
+(def (timed f n clock) (let t0 (clock) (do (call-times f n) (- (clock) t0))))
+(def (call-times f n) (if (= n 0) nil (do (call-value f nil) (call-times f (- n 1)))))
+(def (sig3 v scale)                ; v/scale to three significant digits, about as %.3g
+  (cond ((>= v (* 100 scale)) (show-int (/ (+ v (/ scale 2)) scale)))
+        ((>= v (* 10 scale)) (decimals v scale 1))
+        ((>= v scale) (decimals v scale 2))
+        (else (decimals v scale 3))))
+(def (decimals v scale k)
+  (let* ((p (if (= k 1) 10 (if (= k 2) 100 1000))) (r (/ (+ (* v p) (/ scale 2)) scale))
+         (frac (show-int (mod r p))))
+    (string-concat (list (show-int (/ r p)) "."
+                         (substring "000" 0 (- k (string-length frac))) frac))))

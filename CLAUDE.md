@@ -69,6 +69,10 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   `runtime/prelude.h` (cgen's C prelude). A new primitive in prims.py goes into `builtins.eb`'s `prims` too
   (`tests/native.py` checks). `build/native/eb file.msp` runs a program; `build/native/eb --build` builds the native
   program with no Python (eb1 from eb0, eb2 from eb1: the same C, S4's fixed point).
+- Since 63 `--native --compile` compiles: native.eb's compiler (program state slot 29) compiles what `run` runs and
+  each module-level function, when first called, to a hosted unit (`dlopen`). Only data crosses into a unit
+  (`unit-data?`), and only code whose closures don't escape is compiled (`escape-free?`); the rest stays interpreted.
+  The runtime's error messages are stage 0's, since a compiled program's errors must read as the interpreter's.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and natively where that differs
@@ -90,7 +94,7 @@ python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders 
 python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
 python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52–55); ~7 min
 python3 tests/reader.py               # lib/read.eb, native, reads every source as the prototype (56)
-python3 tests/native.py [-v] [NN ...] # every experiment with --native vs native's golden (61); --update records them; --self: with eb1 (62)
+python3 tests/native.py [-v] [NN ...] # every experiment with --native vs native's golden (61); --update records them; --self: with eb1 (62); --compile: compiled (63)
 python3 tests/verify.py [--fast]      # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~7 min, --fast skips WP on every experiment
 uv run mypy                           # strict, src/ and tests/
 uv run ruff check src tests

@@ -1,0 +1,13 @@
+=== 19's program, compiled a form at a time
+fib: `(fn (tbl_1)
+   (fn (n_2)
+     (if (< n_2 2)
+       n_2
+       (+
+         ((map-get (tbl_1) 'fib) (- n_2 1))
+         ((map-get (tbl_1) 'fib) (- n_2 2))))))
+runs: fib 15 610  queens 6 4  calc 40 40
+
+=== a large module: 19's program k times over
+!! LangError: unbound variable wall-time
+  at 34-long-running.msp:53

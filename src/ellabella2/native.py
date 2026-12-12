@@ -50,13 +50,13 @@ def sources_key() -> str:
 # A library has no effects (26): the program that builds the native
 # implementation hands it print, read-file and command-line, where the
 # standard library is (what it needs to know it reads there: builtins.eb,
-# base.eb and the C prelude, 62b), and c-compile, c-exec and c-hosted-run
-# (62). native.eb's build-source is the same program: `eb-native --build`
+# base.eb and the C prelude, 62b), c-compile, c-exec and c-hosted-run (62),
+# and clock-ns (time-per-call's, 63). native.eb's build-source is the same program: `eb-native --build`
 # builds the native program with no Python and prints its path.
 BUILD = """(import {} native-main native-links)
 (hosted-exe `(native-main (fn (s) (print s)) (fn (p) (read-file p)) (fn () (command-line)) {}
                          (fn (src shared) (c-compile src shared)) (fn (exe args) (c-exec exe args))
-                         (fn (path) (c-hosted-run path)))
+                         (fn (path) (c-hosted-run path)) (fn () (clock-ns)))
             native-links)
 """
 
@@ -130,11 +130,12 @@ def big_stack() -> None:
     resource.setrlimit(resource.RLIMIT_STACK, (hard, hard))
 
 
-def run(exe: str, path: str) -> int:
-    """Run the program natively: -> its exit status."""
+def run(exe: str, path: str, flags: list[str]) -> int:
+    """Run the program natively, with flags (--compile, 63): -> its exit
+    status."""
     path = os.path.abspath(path)
     sys.stdout.flush()
-    r = subprocess.run([exe, path], cwd=os.path.dirname(path), preexec_fn=big_stack, check=False)
+    r = subprocess.run([exe, *flags, path], cwd=os.path.dirname(path), preexec_fn=big_stack, check=False)
     if r.returncode not in (0, 1):
         print(f"!! native: the native program exited with status {r.returncode}")
     return r.returncode

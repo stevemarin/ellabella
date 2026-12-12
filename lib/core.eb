@@ -174,7 +174,8 @@
       (each-rec (code-vb c))
       (let ast (closed-ast c)
         (do (refuse-kernel-forms ast)
-            (eb-ev ast (genv-of env))))))
+            (let c (st 29)               ; --compile (63): the compiler's, which may interpret it
+              (if c ((car c) ast (genv-of env)) (eb-ev ast (genv-of env))))))))
 (def (each-rec vbs)
   (letrec go (fn (i)
                (cond ((= i (vector-length vbs)) nil)

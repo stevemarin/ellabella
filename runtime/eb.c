@@ -44,6 +44,7 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 typedef uintptr_t V;
@@ -301,14 +302,14 @@ static V eb_mul(V a, V b) {
 }
 static V eb_div(V a, V b) { /* rounds towards minus infinity, as msp's / */
   long x = eb_ival(a, "/"), y = eb_ival(b, "/");
-  if (y == 0) eb_trap("division by zero");
+  if (y == 0) eb_trap("ZeroDivisionError: division by zero");
   if (x == LONG_MIN && y == -1) eb_overflow("/", -(__int128)x);
   long q = x / y;
   return eb_int((x % y != 0 && (x < 0) != (y < 0)) ? q - 1 : q);
 }
 static V eb_mod(V a, V b) {
   long x = eb_ival(a, "mod"), y = eb_ival(b, "mod");
-  if (y == 0) eb_trap("division by zero");
+  if (y == 0) eb_trap("ZeroDivisionError: division by zero");
   if (y == -1) return EB_FIX(0);
   long r = x % y;
   return eb_int((r != 0 && (r < 0) != (y < 0)) ? r + y : r);
@@ -322,7 +323,10 @@ static inline long eb_cmp(V a, V b, const char *who) {
 #define eb_gt(a, b) EB_BOOL(eb_cmp((a), (b), ">") > 0)
 #define eb_le(a, b) EB_BOOL(eb_cmp((a), (b), "<=") <= 0)
 #define eb_ge(a, b) EB_BOOL(eb_cmp((a), (b), ">=") >= 0)
-#define eb_num_eq(a, b) EB_BOOL(eb_cmp((a), (b), "=") == 0)
+static int eb_eqv(V a, V b);
+/* =: integers by value, anything else as eq? does, as the native
+   evaluator's = (Python's ==, 63) */
+static inline V eb_num_eq(V a, V b) { return EB_BOOL(EB_ISFIX(a) && EB_ISFIX(b) ? a == b : eb_eqv(a, b)); }
 
 /* ------------------------------------------------------------- symbols */
 static char **eb_sym_names;
@@ -366,12 +370,22 @@ static inline V eb_cons(V a, V d) {
   p[1] = a, p[2] = d;
   return (V)p;
 }
+/* A trap that names the value, in stage 0's words ("car of 10", 63) */
+static void eb_show(FILE *o, V v, int top);
+static void eb_trap_of(const char *what, V v, const char *after) {
+  char m[512];
+  FILE *o = fmemopen(m, sizeof m - 1, "w");
+  if (!o) eb_trap(what);
+  fputs(what, o), eb_show(o, v, 0), fputs(after, o);
+  fclose(o);
+  eb_trap(m);
+}
 static inline V eb_car(V p) {
-  if (!eb_kind_is(p, K_PAIR)) eb_trap("car of a non-pair");
+  if (!eb_kind_is(p, K_PAIR)) eb_trap_of("car of ", p, "");
   return EB_OBJ(p)[1];
 }
 static inline V eb_cdr(V p) {
-  if (!eb_kind_is(p, K_PAIR)) eb_trap("cdr of a non-pair");
+  if (!eb_kind_is(p, K_PAIR)) eb_trap_of("cdr of ", p, "");
   return EB_OBJ(p)[2];
 }
 static V eb_string(const char *s, long n) {
@@ -403,11 +417,16 @@ static const V *eb_vec_view(V v, long *n, const char *who) {
   eb_trap(m);
   return 0;
 }
+static void eb_index_trap(const char *who, long k, long n) {
+  char m[160];
+  snprintf(m, sizeof m, "%s: index %ld out of range for length %ld", who, k, n);
+  eb_trap(m);
+}
 static V eb_vector_ref(V v, V i) {
   long n;
   const V *xs = eb_vec_view(v, &n, "vector-ref");
   long k = eb_ival(i, "vector-ref");
-  if (k < 0 || k >= n) eb_trap("vector-ref: index out of range");
+  if (k < 0 || k >= n) eb_index_trap("vector-ref", k, n);
   return xs[k];
 }
 static V eb_vector_length(V v) {
@@ -423,7 +442,7 @@ static V eb_string_length(V s) {
 static V eb_string_ref(V s, V i) {
   if (!eb_kind_is(s, K_STR)) eb_trap("string-ref: not a string");
   long k = eb_ival(i, "string-ref");
-  if (k < 0 || k >= EB_STR_LEN(s)) eb_trap("string-ref: index out of range");
+  if (k < 0 || k >= EB_STR_LEN(s)) eb_index_trap("string-ref", k, EB_STR_LEN(s));
   return EB_FIX((unsigned char)EB_STR_BYTES(s)[k]);
 }
 static V eb_string_append(long n, const V *xs) {
@@ -523,6 +542,12 @@ static V eb_command_line(void) {
 static long eb_ticks;
 static V eb_tick(void) { eb_ticks++; return EB_NIL; }
 static V eb_tick_count(void) { return EB_FIX(eb_ticks); }
+/* (clock-ns) (63): a monotonic clock, in nanoseconds: time-per-call's */
+static V eb_clock_ns(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return eb_int((long)t.tv_sec * 1000000000L + t.tv_nsec);
+}
 /* The program's own state (59): a vector builder a program's main makes
    (eb_state_init) before anything else, at the arena's base, so no
    collection frees it. The native evaluator keeps there what the
@@ -582,8 +607,8 @@ static int eb_record_of(V v, V tag) { return eb_kind_is(v, K_REC) && EB_OBJ(v)[1
 static V eb_record_get(V r, V tag, V i) {
   if (!eb_record_of(r, tag)) {
     char m[160];
-    snprintf(m, sizeof m, "expected a %s", EB_ISSYM(tag) ? eb_sym_name(tag) : "record");
-    eb_trap(m);
+    snprintf(m, sizeof m, "expected a %s, got ", EB_ISSYM(tag) ? eb_sym_name(tag) : "record");
+    eb_trap_of(m, r, "");
   }
   long k = eb_ival(i, "record-get");
   if (k < 0 || k >= EB_NFIELDS(EB_OBJ(r)) - 1) eb_trap("record-get: no such field");
@@ -616,7 +641,6 @@ static V eb_apply_list(V f, V xs) {
 }
 
 /* ------------------------------------------------------------- maps */
-static int eb_eqv(V a, V b);
 /* A map (57): its keys are atoms (nil, a boolean, an integer, a string, a
    symbol), compared by value. An immutable map is K_MAP: a raw word, the
    count, then a table of cap (key, value) pairs, open addressing with
@@ -1050,13 +1074,21 @@ static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
   V src = xs[0];
   int shared = nargs == 2 && xs[1] != EB_FALSE && xs[1] != EB_NIL;
   const char *tmp = getenv("TMPDIR");
-  char dir[512], out[600], path[620], err[620];
+  char dir[512], own[540], name[64], out[600], path[640], err[640], part[640], cpath[620];
   snprintf(dir, sizeof dir, "%s/eb-c-%ld", tmp && *tmp ? tmp : "/tmp", (long)getuid());
   mkdir(dir, 0700);
   uint64_t d = eb_digest48((const unsigned char *)EB_STR_BYTES(src), EB_STR_LEN(src));
-  snprintf(out, sizeof out, "%s/%012llx-%ld%s", dir, (unsigned long long)d, EB_STR_LEN(src), shared ? ".so" : "");
-  snprintf(path, sizeof path, "%s.c", out);
-  snprintf(err, sizeof err, "%s.err", out);
+  snprintf(name, sizeof name, "%012llx-%ld%s", (unsigned long long)d, EB_STR_LEN(src), shared ? ".so" : "");
+  snprintf(out, sizeof out, "%s/%s", dir, name);
+  /* built in a directory of this process's, then renamed: another process
+     building the same C at once (63) never sees half a file. The same
+     names inside it, since the program records its source's name. */
+  snprintf(own, sizeof own, "%s/%ld", dir, (long)getpid());
+  mkdir(own, 0700);
+  snprintf(part, sizeof part, "%s/%s", own, name);
+  snprintf(path, sizeof path, "%s.c", part);
+  snprintf(err, sizeof err, "%s.err", part);
+  snprintf(cpath, sizeof cpath, "%s.c", out);
   if (access(out, R_OK) != 0) {
     FILE *f = fopen(path, "wb");
     if (!f || fwrite(EB_STR_BYTES(src), 1, (size_t)EB_STR_LEN(src), f) != (size_t)EB_STR_LEN(src))
@@ -1066,7 +1098,7 @@ static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
     eb_text_puts(&cmd, "cc -O2 -std=c11 -D_POSIX_C_SOURCE=199309L -Wall ");
     if (shared) eb_text_puts(&cmd, "-shared -fPIC -Wl,-Bsymbolic "); /* a call inside the unit stays in it */
     eb_text_puts(&cmd, "-I . -o ");
-    eb_text_quote(&cmd, out), eb_text_puts(&cmd, " "), eb_text_quote(&cmd, path);
+    eb_text_quote(&cmd, part), eb_text_puts(&cmd, " "), eb_text_quote(&cmd, path);
     eb_text_puts(&cmd, " 2> "), eb_text_quote(&cmd, err), eb_text_put(&cmd, "", 1);
     int rc = system(cmd.s);
     free(cmd.s);
@@ -1076,8 +1108,12 @@ static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
       eb_text_file(&e, err);
       while (e.n && (e.s[e.n - 1] == '\n' || e.s[e.n - 1] == ' ')) e.n--;
       eb_text_put(&e, "", 1);
+      remove(path), remove(err), rmdir(own);
       eb_trap(e.s);
     }
+    remove(err);
+    if (rename(path, cpath) != 0 || rename(part, out) != 0) eb_trap("c-compile: can't rename what it built");
+    rmdir(own);
   }
   return eb_string(out, (long)strlen(out));
 }

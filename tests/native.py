@@ -16,17 +16,25 @@ tier's Python side): it stops there, and its golden records where.
   python3 tests/native.py -v           and each one's first difference from
                                        the interpreted golden
   python3 tests/native.py 06 17        only the experiments whose names start so
+  python3 tests/native.py --compile    with --compile (63): what run runs and the
+                                       module-level functions compiled to C;
+                                       against the prototype's --compile golden,
+                                       or tests/golden/NN--native-compile.out
   python3 tests/native.py --self       run by eb1, the native program the native
                                        program builds itself (62), not by eb0,
                                        which the prototype builds; and eb1
                                        builds eb2, the same (S4, 62b)
 
 The summary counts the experiments native runs whole: their golden is the
-interpreted one.
+interpreted one. With --compile it also counts those that print what the
+native program prints interpreted, but for what compiling changes: timings
+and step counts (compiled code doesn't count steps), and where an error was
+(compiled code doesn't know where generated code came from).
 """
 
 import difflib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -39,6 +47,14 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 from ellabella2 import native
 
 MODE = ["--native"]
+SUFFIX = ["", "--native"]  # the golden native is compared with, and its own
+
+
+def as_interpreted(text: str) -> str:
+    """text less what compiling changes (63): timings, step counts and error
+    locations."""
+    text = re.sub(r"(steps|time): (#time|\d+)", "#cost", text)
+    return "\n".join(line for line in text.splitlines() if not re.match(r"\s+(at|in code generated at) ", line))
 
 
 def run(name: str) -> tuple[str, str]:
@@ -123,6 +139,9 @@ def main(argv: list[str]) -> int:
     verbose = "-v" in argv
     if "--self" in argv:
         MODE[:] = ["--native-self"]
+    if "--compile" in argv:
+        MODE.append("--compile")
+        SUFFIX[:] = ["--compile", "--native-compile"]
     only = [a for a in argv[1:] if not a.startswith("-")]
     names = sorted(
         os.path.splitext(f)[0]
@@ -139,15 +158,24 @@ def main(argv: list[str]) -> int:
     if stale:
         print("FAIL " + stale)
         failed += 1
-    if MODE == ["--native-self"]:
+    if MODE[0] == "--native-self":
         for differs in (same_c_for_itself(), fixed_point()):
             if differs:
                 print("FAIL " + differs)
                 failed += 1
+    as_native = 0
     for name, out in results:
-        interpreted = read(os.path.join(GOLD, name + ".out"))
-        own = os.path.join(GOLD, name + "--native.out")
+        interpreted = read(os.path.join(GOLD, name + SUFFIX[0] + ".out"))
+        own = os.path.join(GOLD, name + SUFFIX[1] + ".out")
         whole += out == interpreted
+        if SUFFIX[0]:  # compiled: what native prints interpreted, but for what compiling changes
+            nat = os.path.join(GOLD, name + "--native.out")
+            native = read(nat) if os.path.exists(nat) else read(os.path.join(GOLD, name + ".out"))
+            same = as_interpreted(out) == as_interpreted(native)
+            as_native += same
+            if verbose and not same:
+                n, w, g = first_difference(as_interpreted(native), as_interpreted(out))
+                print(f"{name:34} compiled differs from interpreted at line {n + 1}: {g[:60]}  (interpreted: {w[:60]})")
         if update:
             if out == interpreted:
                 if os.path.exists(own):
@@ -163,13 +191,16 @@ def main(argv: list[str]) -> int:
                 diff = difflib.unified_diff(want.splitlines(True), out.splitlines(True), "golden", "now", n=1)
                 sys.stdout.writelines(list(diff)[:40])
                 continue
-        if verbose:
+        if verbose and not SUFFIX[0]:
             n, w, g = first_difference(interpreted, out)
             total = len(interpreted.splitlines())
             print(f"{name:34} " + ("whole" if out == interpreted else f"{n}/{total} lines, then  native: {g[:80]}"))
             if out != interpreted:
                 print(f"{'':34}   golden: {w[:80]}")
-    print(f"{whole}/{len(results)} experiments run whole natively")
+    print(f"{whole}/{len(results)} experiments run whole natively" + (" (their --compile golden)" if SUFFIX[0] else ""))
+    if SUFFIX[0]:
+        print(f"{as_native}/{len(results)} print what the native program prints interpreted, timings, step counts"
+              " and error locations aside")
     if update:
         print(f"recorded {len(results)} native outputs, {len(results) - whole} of them their own")
     else:

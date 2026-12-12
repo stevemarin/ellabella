@@ -1,0 +1,3 @@
+=== at, with and without a proof
+!! LangError: unbound variable index-proof
+  at slices.eb:58

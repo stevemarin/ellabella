@@ -9,8 +9,8 @@
 ;; may do, but they are pure: libraries that generate C use them, 27.) bench
 ;; is a base.eb function built from them.
 (effects
-  %quiet allocs bench c-compile c-debug c-emit c-exe c-exec c-hosted-run c-import c-load c-run
-  c-time check command-line compiling? dump-trace eb-build hosted-exe hosted-heap hosted-load
+  %quiet allocs bench c-compile clock-ns c-debug c-emit c-exe c-exec c-hosted-run c-import c-load
+  c-run c-time check command-line compiling? dump-trace eb-build hosted-exe hosted-heap hosted-load
   image-load image-save live-peak load module-instances par-stats print read-file regions steps
   time-per-call trace-regions trust-index wall-time words)
 
@@ -61,13 +61,13 @@
 (prims
   %quiet * *% + +% - -% / < <= = > >= allocs apply as-i16 as-i32 as-i8 as-u16 as-u32 as-u64 as-u8
   block-fn builder-info c-compile c-debug c-emit c-exe c-exec c-hosted-call c-hosted-run
-  c-hosted-stats c-import c-load c-prelude c-run c-time car cdr check code-authority code-const?
-  code-of code-of-body code-report code-value code? command-line compiling? cons content-hash
-  declared dump-trace eb-build empty-map eq? equal? error freeze! gen-and gen-app gen-cond gen-def
-  gen-do gen-fn gen-global gen-let gen-or generated genlet heap-objects hosted-c hosted-exe
-  hosted-heap hosted-load image-info image-load image-save index index-proof int? kernel lift list
-  list->vector live-peak make-record map-get map-has? map-keys map-remove map-remove! map-set
-  map-set! map-size map? mkgenlet mod module-instances not null? num? offshore pair? par-map
+  c-hosted-stats c-import c-load c-prelude c-run c-time car cdr check clock-ns code-authority
+  code-const? code-of code-of-body code-report code-value code? command-line compiling? cons
+  content-hash declared dump-trace eb-build empty-map eq? equal? error freeze! gen-and gen-app
+  gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or generated genlet heap-objects hosted-c
+  hosted-exe hosted-heap hosted-load image-info image-load image-save index index-proof int? kernel
+  lift list list->vector live-peak make-record map-get map-has? map-keys map-remove map-remove!
+  map-set map-set! map-size map? mkgenlet mod module-instances not null? num? offshore pair? par-map
   par-stats print program-state proof-for? proof-hi proof-index proof-lo proof-trusted?
   proof-vectors proof? push! read-file record-fields record-get record-in? record-of? record-tag
   record? regions same-code? scope-check show source-code splice-generate staged-fn steps str?

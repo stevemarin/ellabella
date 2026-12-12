@@ -24,7 +24,7 @@ with open(os.path.join(STDLIB, "base.eb")) as _f:
 def native_main(exe: str, argv: list[str]) -> int:
     """--native: each file run by the native implementation (60)."""
     for path in [a for a in argv[1:] if not a.startswith("--")]:
-        status = native.run(exe, path)
+        status = native.run(exe, path, [a for a in argv if a == "--compile"])
         if status:
             return status
     return 0

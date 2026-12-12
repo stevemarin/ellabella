@@ -1653,6 +1653,12 @@ def install_prims(I: Interp) -> None:
 
     g[S("ticks")] = lambda: ticks[0]
 
+    @p("clock-ns")
+    def _clock_ns() -> int:
+        """(clock-ns) -> a monotonic clock, in nanoseconds (63): what
+        time-per-call reads natively"""
+        return time.perf_counter_ns()
+
     @p("program-state")
     def _program_state() -> Value:
         """(program-state) -> the native program's own state, a vector

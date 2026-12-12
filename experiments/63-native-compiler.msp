@@ -1,0 +1,66 @@
+; 63 — the compiler, native (roadmap Plan 5, S3).
+;
+; Since 62 the native program compiles closed code to C with the hosted tier
+; when a program asks (hosted-c, hosted-load); a program itself was still
+; interpreted. With --compile it is compiled, as the prototype's --compile
+; compiles to Python (pygen):
+;
+;   run             the generated code compiled to a unit (lib/hosted.eb's
+;                   C over runtime/eb.c, built with cc and loaded with
+;                   dlopen) and run there; a function comes back as one
+;   a module-level  compiled when first called, all it calls compiled into
+;   function        its unit; later calls go to the unit
+;
+; A unit has a heap of its own and can't call the native program back, so
+; what crosses is data. A call given a closure, code or a builder, or made
+; while generating (R1-R6), is the interpreted function's; so is all of a
+; function whose Core lets a closure escape (a local function may only be
+; called, a module-level one only named where it is called), and what the
+; hosted tier doesn't compile (brackets, run, a module-level closure).
+; A unit's error reads as the interpreter's (the runtime now says what
+; stage 0 says: "car of 10", "expected a point, got 7").
+;
+; The acceptance test: tests/native.py --compile, every experiment natively
+; compiled, against the prototype's --compile golden or its own
+; (tests/golden/NN--native-compile.out); and what each prints is what the
+; native program prints interpreted, timings, step counts and error
+; locations aside. This file under all four (interpreted, --compile,
+; --native, --native --compile).
+
+(print "compiling?" (compiling?))
+
+(print "=== module-level functions")
+(def (fib n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2)))))
+(print "fib 25:          " (fib 25))
+(def (sum-to n)                    ; a local loop: compiled with it
+  (letrec go (fn (i acc) (if (> i n) acc (go (+ i 1) (+ acc i))))
+    (go 0 0)))
+(print "sum-to 100000:   " (sum-to 100000))
+(def (twice f x) (f (f x)))        ; given a closure: interpreted
+(print "twice:           " (twice (fn (x) (* x 3)) 7))
+(def (adder n) (fn (x) (+ x n)))   ; makes a closure that escapes: interpreted
+(print "adder:           " ((adder 3) 4))
+(def (fill! b n) (if (= n 0) b (do (push! b n) (fill! b (- n 1)))))
+(print "given a builder: " (freeze! (fill! (transient (vector)) 3)))
+(def (count-by xs)                 ; data in and out: maps, records, strings, symbols
+  (if (null? xs) empty-map
+      (let m (count-by (cdr xs)) (map-set m (car xs) (+ 1 (map-get m (car xs) 0))))))
+(print "data across:     " (count-by '(a b a "c" a)))
+
+(print "=== run")
+(def (spower n x) (if (= n 0) `1 `(* ~x ~(spower (- n 1) x))))
+(def power5 (run `(fn (x) ~(spower 5 `x))))
+(print "power5 3:        " (power5 3) power5)
+(print "given code:      " `(fn (y) ~(spower 2 `y)))   ; spower interpreted: it is given code
+(print "a value:         " (run `(+ 1 ~(lift (sum-to 10)))))
+
+(print "=== errors, as interpreted")
+(def (bad-car x) (car x))
+(def (field2 p) (record-get p 'point 1))
+(print (try (fn () (bad-car 10))))
+(print (try (fn () (field2 7))))
+(print (try (fn () (vector-ref (vector 1 2) (sum-to 2)))))
+(print (try (fn () (/ 1 (- (sum-to 1) 1)))))
+
+(print "=== speed")
+(print "fib 20, one call:" (time-per-call (fn () (fib 20))))

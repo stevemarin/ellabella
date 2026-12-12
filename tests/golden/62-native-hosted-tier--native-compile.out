@@ -1,0 +1,27 @@
+=== 1. hosted-c and hosted-exe
+lines of C: 74   its functions:
+   static V g_abs(V v_n_1);
+   static V g_point_x(V v_r_1);
+   static V g_point_y(V v_r_1_8);
+   static V g_norm1(V v_p_1);
+   static V g_make_point(V v_x_1, V v_y_2);
+   static V g_walk(V v_n_1_13, V v_p_2);
+the program prints: 8000   run: 8000
+with arguments:     ('one' 'two words')
+a failing program:  LangError: the program failed (70):
+not code:           LangError: hosted-c expects code, got 42
+=== 2. hosted-load
+a function back:    #<fn hosted>   called: 10 0
+a closure back:     #<fn hosted> 15 0
+data both ways:     ('b' 2)
+a closure of ours:   LangError: hosted: can't pass #<fn> to hosted code
+a trap in the unit:  LangError: hosted: + expects integers
+its heap:           10000 (allocated collections copied peak builders)
+=== 3. lib/native.eb, compiled
+bytes of C: 1106543
+first: /* a hosted unit (experiments 50, 51): lib/hosted.eb's C, over runtime/eb.c */
+last:
+         V t_15833 = eb_closure(lam_15831_clo, 0, 0, 0);
+         V t_15834 = g_native_main(t_15811, t_15815, t_15818, k_15819, t_15823, t_15827, t_15830, t_15833);
+         return EB_LEAVE(t_15834);
+       }
