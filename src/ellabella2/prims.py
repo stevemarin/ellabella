@@ -1624,6 +1624,22 @@ def install_prims(I: Interp) -> None:
         with open(os.path.join(I.file_dir, path)) as f:
             return f.read()
 
+    # ---- for the native evaluator (58), which hosted-exe builds: what
+    # runtime/eb.c gives it, here too so that its source runs at stage 0
+    @p("command-line")
+    def _command_line() -> Value:
+        """(command-line) -> the program's arguments: none at stage 0"""
+        return None
+
+    ticks = [0]
+
+    @p("tick!")
+    def _tick() -> None:
+        """(tick!): count one; (ticks) -> how many so far"""
+        ticks[0] += 1
+
+    g[S("ticks")] = lambda: ticks[0]
+
     @p("steps")
     def _steps(thunk: Value) -> Pair:
         """(steps thunk) -> (result . number-of-evaluator-steps)"""
@@ -2580,7 +2596,20 @@ def install_prims(I: Interp) -> None:
         return out
 
     # ---- the hosted tier (50): Core with a heap, as C over runtime/eb.c
-    def hosted_source(c: Value, who: str) -> str:
+    def hosted_source(c: Value, who: str, links: Value = None) -> str:
+        """links: ((name . to) ...), each name compiled as the module-level
+        function to: an interface linked to an implementation (58: eval.eb's
+        % primitives, to lib/core.eb's functions on eb data)."""
+        link = {}
+        for pr in to_list(links):
+            if not (isinstance(pr, Pair) and isinstance(pr.car, Sym) and isinstance(pr.cdr, Sym)):
+                raise LangError(f"{who}: a link is (name . to), got {show(pr)}")
+            to = [k for k in I.fn_asts if k is pr.cdr or k.name == pr.cdr.name]  # a module's
+            if len(to) != 1:
+                raise LangError(
+                    f"{who}: {pr.cdr.name}, linked to, isn't one module-level function"
+                )
+            link[pr.car] = to[0]
         if not isinstance(c, Code):
             raise LangError(f"{who} expects code, got {show(c)}")
         I.check_scope(c, who)
@@ -2591,6 +2620,8 @@ def install_prims(I: Interp) -> None:
         def global_(name: Value) -> Value:
             """What module-level name is, for hosted.eb (51): (fn . its
             Core), (value . v), or #f for a primitive or an unbound name."""
+            if isinstance(name, Sym) and name in link:
+                name = link[name]
             if not isinstance(name, Sym) or name not in I.glob:
                 return False
             v = I.glob[name]
@@ -2790,16 +2821,18 @@ def install_prims(I: Interp) -> None:
             return r
 
     @p("hosted-exe")
-    def _hosted_exe(c: Value) -> str:
-        """(hosted-exe code) -> a native program, built with cc -O2, that
-        evaluates code and prints its value, as print would (51). Only C:
-        no Python, no library but libc. c-exec runs it."""
+    def _hosted_exe(c: Value, links: Value = None) -> str:
+        """(hosted-exe code [links]) -> a native program, built with cc -O2,
+        that evaluates code and prints its value, as print would (51). Only
+        C: no Python, no library but libc. c-exec runs it. links, as
+        hosted_source takes them (58); (command-line) is its arguments."""
         main = (
-            "int main(void) {\n  eb_init_arena();\n  eb_unit_init();\n"
+            "int main(int argc, char **argv) {\n  eb_argc = argc, eb_argv = argv;\n"
+            "  eb_init_arena();\n  eb_unit_init();\n"
             "  V r = eb_unit_main();\n  if (r != EB_NIL) eb_print(1, &r);\n  return 0;\n}\n"
         )
         return c_build(
-            runtime_c() + "\n" + hosted_source(c, "hosted-exe") + "\n" + main,
+            runtime_c() + "\n" + hosted_source(c, "hosted-exe", links) + "\n" + main,
             False,
             "#define _DEFAULT_SOURCE 1\n",
         )

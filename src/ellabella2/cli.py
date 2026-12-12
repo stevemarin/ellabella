@@ -6,7 +6,7 @@ import sys
 import threading
 from typing import Any
 
-from . import ebeval
+from . import ebeval, native
 from .check import UNK, Checker
 from .interp import Interp
 from .pygen import host_error
@@ -67,10 +67,20 @@ def main(argv: list[str]) -> None:
             "mismatches": [],
         }
         atexit.register(report_erasure, I.erase_check)
+    native_mode = "--native" in argv  # the native evaluator runs the program (58)
+    prelude: list[Any] = []  # the preludes' forms, which it runs first
+    run_forms = I.run_forms
+    if native_mode:
+        def recording(forms: list[Any]) -> Any:
+            prelude.extend(forms)
+            return run_forms(forms)
+
+        I.run_forms = recording  # type: ignore[method-assign]
     I.run_src(PRELUDE)
     with open(PRELUDE_EB) as f:  # a library like any other: no effects (26)
         pctx = ModCtx(PRELUDE_EB, 0, set(), I.splices)
         I.run_forms(I.expand_forms(parse(tokenize(f.read()), source(PRELUDE_EB)), pctx))
+    I.run_forms = run_forms  # type: ignore[method-assign]
     I.prelude_splices = dict(pctx.splices)
     if "--eval=eb" in argv:  # the evaluator in eb evaluates the program (52)
         ebeval.install(I)
@@ -103,6 +113,8 @@ def main(argv: list[str]) -> None:
                 for msg in errors:
                     print("  - " + msg)
                 sys.exit(1)
+        if native_mode:
+            sys.exit(native.run(I, prelude, forms, path))
         try:
             I.run_forms(forms)
         except (LangError, StageError) as ex:

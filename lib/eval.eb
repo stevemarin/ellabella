@@ -12,8 +12,9 @@
 ;;   - an environment is opaque: (%var x env), (%extend env xs vs),
 ;;     (%env-copy env), (%env-set! env x v);
 ;;   - a closure is (%closure params body env), with its parts;
-;;   - a call's arguments are a frame: a vector builder (%frame), never
-;;     frozen, so what the program allocates is all the meters count.
+;;   - a call's arguments are a frame: (%frame), with one more argument
+;;     (%frame-push fr v); here a vector builder, never frozen, so what the
+;;     program allocates is all the meters count.
 ;; and it hands the prototype what isn't here yet: a bracket, an escape
 ;; outside one, set! and while, and run (%ev-py, one form); where a genlet
 ;; goes (%bind, %code-if, %code-andor, %ev-do, %effect-call); and the
@@ -61,8 +62,8 @@
 (def (ev-let f env)                ; R3: code bound to a name is a genlet
   (let* ((x (vector-ref f 1)) (v (eb-ev (vector-ref f 2) env)) (body (vector-ref f 3)))
     (if (and (%generating?) (or (code? v) (%assigns? body x)))
-        (%bind x (push! (%frame) v) env body (fn (en) (eb-ev body en)))
-        (eb-ev body (%extend env x (push! (%frame) v))))))
+        (%bind x (%frame-push (%frame) v) env body (fn (en) (eb-ev body en)))
+        (eb-ev body (%extend env x (%frame-push (%frame) v))))))
 
 (def (ev-letrec f env)             ; the closures see the environment they're put in
   (let env2 (%env-copy env)
@@ -120,7 +121,7 @@
           (else (eb-apply g args)))))
 (def (ev-args f i env fr)          ; left to right, into the frame fr
   (if (= i (vector-length f)) fr
-      (ev-args f (+ i 1) env (push! fr (eb-ev (vector-ref f i) env)))))
+      (ev-args f (+ i 1) env (%frame-push fr (eb-ev (vector-ref f i) env)))))
 
 ;; ---------------------------------------------------------------- apply
 (def (eb-apply g args)            ; args: a frame

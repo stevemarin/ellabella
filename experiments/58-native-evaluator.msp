@@ -1,0 +1,150 @@
+; 58 — the evaluator on eb data, native (roadmap Plan 5, S2 on eb data).
+;
+; 52 wrote the evaluator in eb, lib/eval.eb, over the prototype's data: a
+; form was a Python list, an environment a dict, a closure a Python object,
+; reached through % primitives (ebeval.py). lib/core.eb is that interface
+; written in eb, over eb's own data:
+;
+;   a form          (core items where): items a vector, where its position
+;   an environment  a chain of frames: (env names values parent), a letrec's
+;                   (renv names parent), and the module's names, a map builder
+;   a closure       (closure params body env name)
+;   a primitive     (prim name f arity): f is native code
+;
+; and lib/native.eb links eval.eb to it (hosted-exe's links: each % name
+; compiled as core.eb's function), adds the primitives a stage-0 program
+; calls and Interp.run_forms' top-level loop, and the hosted tier compiles
+; the lot to one native program, with no Python in it:
+;
+;   ellabella2 --native file.msp
+;
+; expands the program as before, writes its Core (the preludes' and the
+; imports' forms first) as text lib/read.eb reads, and the native program
+; evaluates it. Expansion (names, splices, modules) is still the
+; prototype's: that is 60. Brackets are 59: code isn't native yet.
+;
+; The acceptance test: stage-0 programs run natively with the goldens'
+; output. This file is one, and its golden output is the prototype's;
+; tests/native.py runs every experiment natively and compares it with its
+; golden, so the count grows as 59 and 60 land.
+
+(def (report label thunk)          ; a value, or an error's message
+  (let r (try thunk)
+    (print label (cdr r))))
+
+;; ---------------------------------------- stage-0 Core, form by form
+(print "=== the forms")
+(print "if:     " (if #t 'a 'b) (if nil 'a 'b) (if 0 'a 'b))
+(print "cond:   " (cond (#f 1) ((= 1 1) 2) (else 3)) (cond (#f 1)))
+(print "and/or: " (and) (and 1 2) (and 1 #f 3) (or) (or #f nil 3) (or #f nil))
+(print "do:     " (do 1 2 3))
+(print "let:    " (let x 1 (let x (+ x 1) x)))
+(print "let*:   " (let* ((a 1) (b (+ a 1)) (c (* b 10))) (list a b c)))
+(print "letrec: " (letrec loop (fn (n acc) (if (= n 0) acc (loop (- n 1) (+ acc n)))) (loop 100 0)))
+(def (parity n)
+  (letrec ((ev? (fn (n) (if (= n 0) #t (od? (- n 1)))))
+           (od? (fn (n) (if (= n 0) #f (ev? (- n 1))))))
+    (list (ev? n) (od? n))))
+(print "group:  " (parity 7))
+(print "case:   " (map (fn (x) (case x ((1 2) 'low) ((3) 'three) (else 'high))) '(1 3 9)))
+(print "quote:  " '(a (b . c) "s" 1 #t nil) (car '((x . 3))))
+(print "closure:" ((fn (f) (f (f 3))) (fn (x) (* x x))))
+(def (adder n) (fn (x) (+ x n)))
+(print "named:  " (adder 1) parity car)
+(print "steps:  " (steps (fn () (parity 10))))
+
+;; ---------------------------------------- values, as the prototype prints them
+(print "")
+(print "=== values")
+(print "strings:" "plain" (list "it's" "say \"hi\"" "tab\there" "a\\b" "line\nbreak"))
+(print "bytes:  " (string 104 105) (string-length "héllo") (string-ref "abc" 1) (substring "staging" 0 5))
+(print "symbols:" (symbol-append 'make- "point") (string->symbol "x") (symbol->string 'abc))
+(print "vectors:" (vector 1 (vector 2) '(3)) (vector-set (vector 1 2 3) 1 'b) (vector->list (vector 4 5)))
+(print "numbers:" (/ 7 2) (/ -7 2) (mod -7 2) (* 3 -4) (- 5) (+ 1 2 3 4))
+(print "apply:  " (apply + '(1 2 3)) (apply (fn (a b) (list b a)) '(x y)))
+(print "equal?: " (equal? '(1 (2 #(3))) '(1 (2 #(3)))) (eq? 'a 'a) (eq? "s" "s") (equal? (vector 1) (vector 1)))
+
+;; ---------------------------------------- records, variants, match
+(print "")
+(print "=== records and variants")
+(record point (x num) (y num))
+(variant shape (circle (r num)) (rect (w num) (h num)) (tri (a num) (b num) (c num)))
+(def (area s)
+  (match s
+    ((circle r) (* 3 (* r r)))
+    ((rect w h) (* w h))
+    ((tri a b c) (let p (/ (+ a b c) 2) (* p 1)))))
+(def p (make-point 3 4))
+(print "point:  " p (point-x p) (point? p) (point? 7))
+(print "areas:  " (map area (list (make-circle 2) (make-rect 3 5) (make-tri 3 4 5))))
+(report "a bad field:" (fn () (point-x 7)))
+
+;; ---------------------------------------- builders and maps
+(print "")
+(print "=== builders and maps")
+(def (squares n)
+  (let b (transient (vector))
+    (letrec go (fn (i) (if (= i n) (freeze! b) (do (push! b (* i i)) (go (+ i 1)))))
+      (go 0))))
+(print "squares:" (squares 10))
+(def (sieve n)
+  (let b (transient (vector))
+    (do (letrec init (fn (i) (if (= i n) #t (do (push! b #t) (init (+ i 1))))) (init 0))
+        (letrec cross (fn (p q) (if (>= q n) #t (do (vector-set! b q #f) (cross p (+ q p)))))
+          (letrec go (fn (p)
+                       (cond ((> (* p p) n) #t)
+                             ((vector-ref b p) (do (cross p (* p p)) (go (+ p 1))))
+                             (else (go (+ p 1)))))
+            (go 2)))
+        (letrec count (fn (i acc) (if (= i n) acc (count (+ i 1) (if (vector-ref b i) (+ acc 1) acc))))
+          (count 2 0)))))
+(print "primes below 10000:" (sieve 10000))
+(def (words s)
+  (letrec go (fn (i j acc)
+               (cond ((= j (string-length s)) (reverse (if (< i j) (cons (substring s i j) acc) acc)))
+                     ((= (string-ref s j) 32) (go (+ j 1) (+ j 1) (if (< i j) (cons (substring s i j) acc) acc)))
+                     (else (go i (+ j 1) acc))))
+    (go 0 0 nil)))
+(def (reverse xs) (foldl (fn (acc x) (cons x acc)) nil xs))
+(def (tally ws)
+  (let m (transient empty-map)
+    (do (map (fn (w) (map-set! m w (+ 1 (map-get m w 0)))) ws)
+        (freeze! m))))
+(def counts (tally (words "the cat and the hat and the bat sat on the mat")))
+(print "tally:  " (map (fn (w) (list w (map-get counts w))) '("the" "and" "cat" "dog")) (map-size counts))
+(def m2 (map-set (map-set empty-map 'x 1) "y" 2))
+(print "maps:   " (map-get m2 'x) (map-get (map-remove m2 'x) 'x 'gone) (map-has? m2 "y") (map? m2))
+
+;; ---------------------------------------- deep recursion and a longer program
+(print "")
+(print "=== programs")
+(print "length of 50000:" (length (range 0 50000)))
+(def (queens n)                    ; how many ways to place n queens
+  (letrec ((ok? (fn (q d qs) (cond ((null? qs) #t)
+                                   ((or (= q (car qs)) (= (+ q d) (car qs)) (= (- q d) (car qs))) #f)
+                                   (else (ok? q (+ d 1) (cdr qs))))))
+           (place (fn (k qs) (if (= k n) 1
+                                 (foldl (fn (acc q) (if (ok? q 1 qs) (+ acc (place (+ k 1) (cons q qs))) acc))
+                                        0 (range 0 n))))))
+    (place 0 nil)))
+(print "queens 6:" (queens 6) " queens 7:" (queens 7))
+(variant expr (num (n num)) (add (l expr) (r expr)) (mul (l expr) (r expr)) (neg (x expr)))
+(def (ev e)
+  (match e ((num n) n) ((add l r) (+ (ev l) (ev r))) ((mul l r) (* (ev l) (ev r))) ((neg x) (- 0 (ev x)))))
+(def (tree d) (if (= d 0) (make-num d) (make-add (make-mul (tree (- d 1)) (make-num 2)) (make-neg (make-num d)))))
+(print "an evaluator over a tree of depth 12:" (ev (tree 12)))
+(print "steps:" (cdr (steps (fn () (ev (tree 8))))))
+
+;; ---------------------------------------- errors, and where they are
+(print "")
+(print "=== errors")
+(report "unbound:      " (fn () (car (unchecked (undefined-thing 1)))))
+(report "arity:        " (fn () ((adder 1) 1 2)))
+(report "not a fn:     " (fn () (let f 5 (f 1))))
+(report "a primitive's:" (fn () (car 5)))
+(report "inner first:  " (fn () (+ 1 (parity (car 'x)))))
+(report "error:        " (fn () ((fn () (error "raised" 'here 42 "and" '(a "b"))))))
+(report "division:     " (fn () (/ 1 0)))
+(report "index:        " (fn () (vector-ref (vector 1 2) 5)))
+(report "in a try:     " (fn () (try (fn () (car nil)))))
+(print "done")

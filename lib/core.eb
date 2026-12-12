@@ -1,0 +1,271 @@
+;; core.eb — Core on eb data: eval.eb's % interface, in eb (roadmap Plan 5,
+;; S2 on eb data; experiment 58).
+;;
+;; eval.eb is written over an interface (%kind, %items, %var, %extend,
+;; %closure, ...) that ebeval.py gives it over the prototype's data. This is
+;; the same interface over eb's own data, so that eval.eb runs natively: the
+;; native evaluator (lib/native.eb) is eval.eb compiled by the hosted tier
+;; with each % name linked to the function here (hosted-exe's links).
+;;
+;; Core, as eb data:
+;;   - a form is (core items where): items a vector, where the position an
+;;     error in it is reported at ("at f.msp:3", or "" if none). (core-of x)
+;;     makes one from what read.eb reads of the prototype's Core dump, where
+;;     (%at "where" form) gives a form its position;
+;;   - a symbol, an integer, a string, #t, #f and nil are themselves;
+;;   - (%const d) is a value the expansion computed, and (quote d) a datum:
+;;     d is a list form, with . before a dotted tail, (%vector x ...) a vector.
+;; An environment is (genv globals), the module's names in a map builder;
+;; (env names values parent), a frame: names a vector of symbols, or one
+;; symbol (a let); or (renv names parent), a letrec's map builder. A
+;; closure is (closure params body env name), and a primitive (prim name f
+;; arity), f taking the frame of the arguments.
+;;
+;; While generating, eval.eb asks for what is in lib/bracket.eb and
+;; lib/place.eb (59); here nothing generates, so those parts aren't reached.
+
+(import "read.eb")
+(export core-of core-where core-kind core-items core-var core-const-value core-literal
+        core-step! core-generating? core-datum core-ev-py core-extend core-env-copy
+        core-env-set! core-name! core-closure core-closure? core-closure-params
+        core-closure-body core-closure-env core-callable? core-call core-arity-error
+        core-not-a-function core-located core-frame core-frame-push core-code? core-false0 core-false1
+        core-never1 core-never2 core-never3 core-never4 core-never5
+        make-genv genv-globals make-prim prim? prim-name make-closure
+        show-value show-print error-message contains? symbol-name core show-int)
+
+;; ---------------------------------------------------------------- forms
+(def (core items where) (make-record 'core items where))
+(def (core? x) (record-of? x 'core))
+(def (core-items x) (record-get x 'core 0))
+(def (core-where x) (if (core? x) (record-get x 'core 1) ""))
+
+(def (core-of x)                   ; what read.eb read -> Core
+  (if (form? x)
+      (let items (form-items x)
+        (if (and (= (vector-length items) 3) (eq? (vector-ref items 0) '%at))
+            (let inner (core-of (vector-ref items 2))
+              (if (core? inner) (core (core-items inner) (vector-ref items 1)) inner))
+            (core (vector-map core-of items) "")))
+      x))
+(def (vector-map f v)
+  (let b (transient (vector))
+    (letrec go (fn (i) (if (= i (vector-length v)) (freeze! b) (do (push! b (f (vector-ref v i))) (go (+ i 1)))))
+      (go 0))))
+
+(def (core-kind e)
+  (cond ((core? e)
+         (let items (core-items e)
+           (if (and (> (vector-length items) 0) (eq? (vector-ref items 0) '%const)) 'const 'form)))
+        ((sym? e) 'sym)
+        (else 'literal)))
+
+(def (core-literal e) e)
+(def (core-const-value e) (core-datum (vector-ref (core-items e) 1)))
+
+(def (core-datum d)                ; a datum: lists, dotted pairs, (%vector ...)
+  (if (core? d)
+      (let items (core-items d)
+        (cond ((and (> (vector-length items) 0) (eq? (vector-ref items 0) '%vector))
+               (let b (transient (vector))
+                 (letrec go (fn (i) (if (= i (vector-length items)) (freeze! b)
+                                        (do (push! b (core-datum (vector-ref items i))) (go (+ i 1)))))
+                   (go 1))))
+              (else (datum-list items 0))))
+      d))
+(def (datum-list items i)
+  (let n (vector-length items)
+    (cond ((= i n) nil)
+          ((and (= i (- n 2)) (eq? (vector-ref items i) '.)) (core-datum (vector-ref items (+ i 1))))
+          (else (cons (core-datum (vector-ref items i)) (datum-list items (+ i 1)))))))
+
+;; ---------------------------------------------------------------- environments
+(def (make-genv globals) (make-record 'genv globals))
+(def (genv-globals e) (record-get e 'genv 0))
+
+(def (core-extend env xs vs)       ; xs: a symbol (let) or a parameter list
+  (make-record 'env (if (sym? xs) xs (core-items xs)) vs env))
+(def (core-env-copy env) (make-record 'renv (transient empty-map) env))
+(def (core-env-set! env x v)       ; with core-name!'s name: see core-name!
+  (map-set! (record-get env 'renv 0) x (named v x)))
+(def (core-name! v x) nil)
+
+;; A closure is immutable here, so naming one is a copy: eval.eb's letrec
+;; names a value just before it puts it in the environment, so
+;; core-env-set! puts the named copy there. (The prototype names the
+;; closure itself, which another reference to it would see too.)
+(def (named v x)
+  (if (and (core-closure? v) (not (record-get v 'closure 3)))
+      (make-closure (record-get v 'closure 0) (record-get v 'closure 1) (record-get v 'closure 2) x)
+      v))
+
+(def (core-var x env)
+  (cond ((record-of? env 'env)
+         (let names (record-get env 'env 0)
+           (if (sym? names)
+               (if (eq? names x) (vector-ref (record-get env 'env 1) 0) (core-var x (record-get env 'env 2)))
+               (let i (index-of names x 0)
+                 (if (< i 0) (core-var x (record-get env 'env 2)) (vector-ref (record-get env 'env 1) i))))))
+        ((record-of? env 'renv)
+         (let m (record-get env 'renv 0)
+           (if (map-has? m x) (map-get m x) (core-var x (record-get env 'renv 1)))))
+        (else
+         (let g (genv-globals env)
+           (if (map-has? g x) (map-get g x)
+               (error (string-append "unbound variable " (symbol-name x))))))))
+(def (index-of v x i)
+  (cond ((= i (vector-length v)) -1) ((eq? (vector-ref v i) x) i) (else (index-of v x (+ i 1)))))
+
+;; ---------------------------------------------------------------- functions
+(def (make-closure params body env name) (make-record 'closure params body env name))
+(def (core-closure params body env) (make-closure params body env #f))
+(def (core-closure? x) (record-of? x 'closure))
+(def (core-closure-params c) (record-get c 'closure 0))
+(def (core-closure-body c) (record-get c 'closure 1))
+(def (core-closure-env c) (record-get c 'closure 2))
+(def (make-prim name f arity) (make-record 'prim name f arity))
+(def (prim? x) (record-of? x 'prim))
+(def (prim-name p) (record-get p 'prim 0))
+(def (core-callable? g) (prim? g))
+(def (core-call g args)            ; a primitive's arity is checked here
+  (let n (record-get g 'prim 2)
+    (if (or (< n 0) (= n (vector-length args))) ((record-get g 'prim 1) args)
+        (error (string-append (symbol-name (prim-name g)) "() takes " (show-int n)
+                              " positional argument" (if (= n 1) "" "s") " but "
+                              (show-int (vector-length args)) (if (= (vector-length args) 1) " was" " were")
+                              " given")))))
+(def (core-frame) (vector))       ; a frame is a vector: a builder would be a root
+(def (core-frame-push fr v)        ; of the collector's for as long as the call lasts
+  (list->vector (frame-items fr 0 (list v))))
+(def (frame-items fr i tail)
+  (if (= i (vector-length fr)) tail (cons (vector-ref fr i) (frame-items fr (+ i 1) tail))))
+
+(def (core-arity-error g n)
+  (error (string-append "arity: " (show-value g) " wants "
+                        (show-int (vector-length (core-items (core-closure-params g))))
+                        " got " (show-int n))))
+(def (core-not-a-function g) (error (string-append "not a function: " (show-value g))))
+
+;; An error gets the position of the innermost form that has one, as
+;; Interp.ev gives it: a message that has a position already keeps it.
+(def (core-located e thunk)
+  (let w (core-where e)
+    (if (= (string-length w) 0) (thunk)
+        (let r (try thunk)
+          (if (car r) (cdr r)
+              (let msg (error-message (cdr r))
+                (error (if (contains? msg "\n  " 0) msg (string-append msg "\n  " w)))))))))
+(def (error-message s)             ; try's message, less its "LangError: "
+  (if (and (>= (string-length s) 11) (equal? (substring s 0 11) "LangError: "))
+      (substring s 11 (string-length s)) s))
+(def (contains? s t i)
+  (cond ((> (+ i (string-length t)) (string-length s)) #f)
+        ((equal? (substring s i (+ i (string-length t))) t) #t)
+        (else (contains? s t (+ i 1)))))
+
+;; ---------------------------------------------------------------- the rest
+(def (core-step!) (tick!))
+(def (core-generating?) #f)
+(def (core-code? x) #f)            ; nothing here is code: brackets are 59
+(def (core-false0) #f)
+(def (core-false1 x) #f)
+(def (core-ev-py e env)            ; the forms eval.eb leaves to the prototype
+  (let h (vector-ref (core-items e) 0)
+    (cond ((or (eq? h 'set!) (eq? h 'while))
+           (error (string-append (symbol-name h) " is for kernels, which offshore accepts; stage 0 is immutable")))
+          (else (error (string-append "native: " (symbol-name h) " isn't native yet: brackets are 59"))))))
+(def (core-never1 a) (error "native: not reached without code (59)"))
+(def (core-never2 a b) (core-never1 a))
+(def (core-never3 a b c) (core-never1 a))
+(def (core-never4 a b c d) (core-never1 a))
+(def (core-never5 a b c d e) (core-never1 a))
+
+;; ---------------------------------------------------------------- printing
+;; As printer.show and print: a string alone is its bytes; inside a value
+;; it is quoted as Python's repr quotes it.
+(def (symbol-name x)               ; a module's or a generated name prints as its source name
+  (let s (symbol->string x)
+    (let i (dot-at s 0)
+      (if (< i 0) s (substring s 0 i)))))
+(def (dot-at s i)                  ; where the dump's ·N suffix starts (UTF-8 C2 B7)
+  (cond ((>= (+ i 1) (string-length s)) -1)
+        ((and (= (string-ref s i) 194) (= (string-ref s (+ i 1)) 183)) i)
+        (else (dot-at s (+ i 1)))))
+
+(def (show-int n)
+  (cond ((< n 0) (string-append "-" (show-nat (- 0 n))))
+        (else (show-nat n))))
+(def (show-nat n)
+  (let b (transient "")
+    (do (digits! b n) (freeze! b))))
+(def (digits! b n)
+  (do (if (>= n 10) (digits! b (/ n 10)) nil)
+      (push! b (+ 48 (mod n 10)))))
+
+(def (show-value v)
+  (let b (transient "")
+    (do (show! b v) (freeze! b))))
+(def (show-print xs)               ; print's line: strings as they are
+  (let b (transient "")
+    (letrec go (fn (xs first)
+                 (if (null? xs) (freeze! b)
+                     (do (if first nil (push! b " "))
+                         (if (str? (car xs)) (push! b (car xs)) (show! b (car xs)))
+                         (go (cdr xs) #f))))
+      (go xs #t))))
+
+(def (show! b v)
+  (cond ((null? v) (push! b "nil"))
+        ((eq? v #t) (push! b "#t"))
+        ((eq? v #f) (push! b "#f"))
+        ((int? v) (push! b (show-int v)))
+        ((sym? v) (push! b (symbol-name v)))
+        ((str? v) (show-str! b v))
+        ((pair? v)
+         (do (push! b "(")
+             (show! b (car v))
+             (letrec go (fn (v)
+                          (cond ((pair? v) (do (push! b " ") (show! b (car v)) (go (cdr v))))
+                                ((null? v) (push! b ")"))
+                                (else (do (push! b " . ") (show! b v) (push! b ")")))))
+               (go (cdr v)))))
+        ((vector? v)
+         (do (push! b "#(")
+             (letrec go (fn (i)
+                          (if (= i (vector-length v)) (push! b ")")
+                              (do (if (> i 0) (push! b " ") nil) (show! b (vector-ref v i)) (go (+ i 1)))))
+               (go 0))))
+        ((core-closure? v)
+         (let name (record-get v 'closure 3)
+           (if name (do (push! b "#<fn ") (push! b (symbol-name name)) (push! b ">")) (push! b "#<fn>"))))
+        ((prim? v) (push! b "#<prim>"))
+        ((record? v)
+         (do (push! b "#<")
+             (push! b (symbol-name (record-tag v)))
+             (letrec go (fn (fs)
+                          (if (null? fs) (push! b ">")
+                              (do (push! b " ") (show! b (car fs)) (go (cdr fs)))))
+               (go (record-fields v)))))
+        ((map? v) (error "native: printing a map needs its keys in stage 0's order (map-keys, 57)"))
+        ((transient? v) (error "native: printing a builder isn't native yet"))
+        (else (push! b "#<?>"))))
+
+;; Python's repr: single quotes, unless the string has one and no double.
+(def (show-str! b s)
+  (let q (if (and (contains? s "'" 0) (not (contains? s "\"" 0))) 34 39)
+    (do (push! b q)
+        (letrec go (fn (i)
+                     (if (= i (string-length s)) (push! b q)
+                         (let c (string-ref s i)
+                           (do (cond ((= c 92) (push! b "\\\\"))
+                                     ((= c q) (do (push! b 92) (push! b q)))
+                                     ((= c 10) (push! b "\\n"))
+                                     ((= c 9) (push! b "\\t"))
+                                     ((= c 13) (push! b "\\r"))
+                                     ((or (< c 32) (= c 127)) (push! b (hex-escape c)))
+                                     (else (push! b c)))
+                               (go (+ i 1))))))
+          (go 0)))))
+(def (hex-escape c)
+  (let digits "0123456789abcdef"
+    (string-append "\\x" (substring digits (/ c 16) (+ (/ c 16) 1)) (substring digits (mod c 16) (+ (mod c 16) 1)))))

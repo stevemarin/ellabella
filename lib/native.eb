@@ -1,0 +1,202 @@
+;; native.eb — the native evaluator (roadmap Plan 5, S2 on eb data;
+;; experiment 58).
+;;
+;; eval.eb, linked against core.eb's % interface on eb data, with the
+;; primitives a stage-0 program calls and the top-level loop of
+;; Interp.run_forms, compiled by the hosted tier to one native program:
+;;
+;;   eb-native file.core     evaluates the Core in file.core, printing what
+;;                           the program prints
+;;
+;; file.core is what `ellabella2 --native` writes: a program's top-level
+;; forms after expansion, the preludes' and its imports' first, as text
+;; read.eb reads (core.eb says how). Expansion (names, splices, modules)
+;; is still the prototype's: that is 60. Brackets are 59.
+;;
+;; A library has no effects (26), so the program that builds it hands it
+;; its output, its input and its arguments (native.py):
+;;
+;;   (hosted-exe `(native-main (fn (s) (print s)) (fn (p) (read-file p))
+;;                             (fn () (command-line)))
+;;               native-links)
+
+(import "read.eb")
+(import "eval.eb")
+(import "core.eb")
+(export native-main native-links)
+
+;; ---------------------------------------------------------------- linking
+;; eval.eb's interface -> core.eb's functions
+(def native-links
+  '((%kind . core-kind) (%items . core-items) (%var . core-var)
+    (%const-value . core-const-value) (%literal . core-literal) (%step! . core-step!)
+    (%generating? . core-generating?) (%datum . core-datum) (%ev-py . core-ev-py)
+    (%extend . core-extend) (%env-copy . core-env-copy) (%env-set! . core-env-set!)
+    (%name! . core-name!) (%closure . core-closure) (%closure? . core-closure?)
+    (%closure-params . core-closure-params) (%closure-body . core-closure-body)
+    (%closure-env . core-closure-env) (%callable? . core-callable?) (%call . core-call)
+    (%arity-error . core-arity-error) (%not-a-function . core-not-a-function)
+    (%located . core-located) (%frame . core-frame) (%frame-push . core-frame-push) (code? . core-code?)
+    (%hooked? . core-false0) (%effect? . core-false1) (%assigns? . core-never2)
+    (%bind . core-never5) (%code-if . core-never3) (%code-andor . core-never4)
+    (%ev-do . core-never2) (%effect-call . core-never2) (%hook-apply . core-never2)))
+
+
+;; ---------------------------------------------------------------- primitives
+;; (name arity f): f takes the frame of the arguments; arity -1 is any.
+(def (a0 a) (vector-ref a 0))
+(def (a1 a) (vector-ref a 1))
+(def (a2 a) (vector-ref a 2))
+(def (frame->list a i) (if (= i (vector-length a)) nil (cons (vector-ref a i) (frame->list a (+ i 1)))))
+(def (list->frame xs fr) (list->vector xs))
+(def (call-value f xs) (eb-apply f (list->frame xs (core-frame))))
+
+(def (fold-args f z a i) (if (= i (vector-length a)) z (fold-args f (f z (vector-ref a i)) a (+ i 1))))
+(def (message a)                   ; error's and print's arguments, joined
+  (show-print (frame->list a 0)))
+;; The prototype's messages, where they are the program's
+(def (nonzero b) (if (= b 0) (error "ZeroDivisionError: division by zero") b))
+(def (in-range who i n)
+  (if (and (int? i) (>= i 0) (< i n)) i
+      (error (string-append who ": index " (show-value i) " out of range for length " (show-int n)))))
+(def (pair-of who x) (if (pair? x) x (error (string-append who " of " (show-value x)))))
+(def (vector-copy-set v i x)
+  (let b (transient (vector))
+    (letrec go (fn (j) (if (= j (vector-length v)) (freeze! b)
+                           (do (push! b (if (= j i) x (vector-ref v j))) (go (+ j 1)))))
+      (go 0))))
+(def (vector->list-from v i) (if (= i (vector-length v)) nil (cons (vector-ref v i) (vector->list-from v (+ i 1)))))
+(def (bytes->string a)
+  (let b (transient "")
+    (letrec go (fn (i) (if (= i (vector-length a)) (freeze! b) (do (push! b (vector-ref a i)) (go (+ i 1)))))
+      (go 0))))
+(def (name-text x) (if (sym? x) (symbol->string x) x))
+(def (record-from a)               ; make-record's arguments: a tag and up to 8 fields
+  (let n (vector-length a)
+    (cond ((= n 1) (make-record (a0 a)))
+          ((= n 2) (make-record (a0 a) (a1 a)))
+          ((= n 3) (make-record (a0 a) (a1 a) (a2 a)))
+          ((= n 4) (make-record (a0 a) (a1 a) (a2 a) (vector-ref a 3)))
+          ((= n 5) (make-record (a0 a) (a1 a) (a2 a) (vector-ref a 3) (vector-ref a 4)))
+          ((= n 6) (make-record (a0 a) (a1 a) (a2 a) (vector-ref a 3) (vector-ref a 4) (vector-ref a 5)))
+          ((= n 7) (make-record (a0 a) (a1 a) (a2 a) (vector-ref a 3) (vector-ref a 4) (vector-ref a 5)
+                                (vector-ref a 6)))
+          ((= n 8) (make-record (a0 a) (a1 a) (a2 a) (vector-ref a 3) (vector-ref a 4) (vector-ref a 5)
+                                (vector-ref a 6) (vector-ref a 7)))
+          ((= n 9) (make-record (a0 a) (a1 a) (a2 a) (vector-ref a 3) (vector-ref a 4) (vector-ref a 5)
+                                (vector-ref a 6) (vector-ref a 7) (vector-ref a 8)))
+          (else (error "native: make-record with more than 8 fields")))))
+
+(def (native-prims out read quiet) ; out, read: print's and read-file's, handed in;
+                                   ; quiet: (%quiet) depth, in a builder
+  (list
+   (list '+ -1 (fn (a) (fold-args (fn (x y) (+ x y)) 0 a 0)))
+   (list '* -1 (fn (a) (fold-args (fn (x y) (* x y)) 1 a 0)))
+   (list '- -1 (fn (a) (if (= (vector-length a) 1) (- 0 (a0 a))
+                           (fold-args (fn (x y) (- x y)) (a0 a) a 1))))
+   (list '/ 2 (fn (a) (/ (a0 a) (nonzero (a1 a)))))
+   (list 'mod 2 (fn (a) (mod (a0 a) (nonzero (a1 a)))))
+   (list '< 2 (fn (a) (< (a0 a) (a1 a)))) (list '> 2 (fn (a) (> (a0 a) (a1 a))))
+   (list '<= 2 (fn (a) (<= (a0 a) (a1 a)))) (list '>= 2 (fn (a) (>= (a0 a) (a1 a))))
+   (list '= 2 (fn (a) (= (a0 a) (a1 a))))
+   (list 'not 1 (fn (a) (not (a0 a))))
+   (list 'eq? 2 (fn (a) (eq? (a0 a) (a1 a))))
+   (list 'equal? 2 (fn (a) (equal? (a0 a) (a1 a))))
+   (list 'null? 1 (fn (a) (null? (a0 a)))) (list 'pair? 1 (fn (a) (pair? (a0 a))))
+   (list 'sym? 1 (fn (a) (sym? (a0 a)))) (list 'num? 1 (fn (a) (num? (a0 a))))
+   (list 'int? 1 (fn (a) (int? (a0 a)))) (list 'str? 1 (fn (a) (str? (a0 a))))
+   (list 'vector? 1 (fn (a) (vector? (a0 a)))) (list 'map? 1 (fn (a) (map? (a0 a))))
+   (list 'record? 1 (fn (a) (and (record? (a0 a)) (not (core-closure? (a0 a))) (not (prim? (a0 a))))))
+   (list 'transient? 1 (fn (a) (transient? (a0 a))))
+   (list 'car 1 (fn (a) (car (pair-of "car" (a0 a)))))
+   (list 'cdr 1 (fn (a) (cdr (pair-of "cdr" (a0 a)))))
+   (list 'cons 2 (fn (a) (cons (a0 a) (a1 a))))
+   (list 'list -1 (fn (a) (frame->list a 0)))
+   (list 'vector -1 (fn (a) (list->vector (frame->list a 0))))
+   (list 'vector-ref 2 (fn (a) (vector-ref (a0 a) (in-range "vector-ref" (a1 a) (vector-length (a0 a))))))
+   (list 'vector-length 1 (fn (a) (vector-length (a0 a))))
+   (list 'vector->list 1 (fn (a) (vector->list-from (a0 a) 0)))
+   (list 'list->vector 1 (fn (a) (list->vector (a0 a))))
+   (list 'vector-set 3 (fn (a) (vector-copy-set (a0 a) (a1 a) (a2 a))))
+   (list 'string-length 1 (fn (a) (string-length (a0 a))))
+   (list 'string-ref 2 (fn (a) (string-ref (a0 a) (in-range "string-ref" (a1 a) (string-length (a0 a))))))
+   (list 'string-append -1 (fn (a) (string-concat (frame->list a 0))))
+   (list 'string-concat 1 (fn (a) (string-concat (a0 a))))
+   (list 'substring 3 (fn (a) (substring (a0 a) (a1 a) (a2 a))))
+   (list 'string -1 bytes->string)
+   (list 'symbol->string 1 (fn (a) (symbol-name (a0 a))))
+   (list 'string->symbol 1 (fn (a) (string->symbol (a0 a))))
+   (list 'symbol-append -1 (fn (a) (string->symbol (string-concat (map name-text (frame->list a 0))))))
+   (list 'make-record -1 record-from)
+   (list 'record-get 3 (fn (a) (if (record-of? (a0 a) (a1 a)) (record-get (a0 a) (a1 a) (a2 a))
+                                   (error (string-append "expected a " (symbol-name (a1 a)) ", got "
+                                                         (show-value (a0 a)))))))
+   (list 'record-of? 2 (fn (a) (record-of? (a0 a) (a1 a))))
+   (list 'record-in? 2 (fn (a) (record-in? (a0 a) (a1 a))))
+   (list 'record-tag 1 (fn (a) (record-tag (a0 a))))
+   (list 'record-fields 1 (fn (a) (record-fields (a0 a))))
+   (list 'map-get -1 (fn (a) (if (= (vector-length a) 2) (map-get (a0 a) (a1 a)) (map-get (a0 a) (a1 a) (a2 a)))))
+   (list 'map-set 3 (fn (a) (map-set (a0 a) (a1 a) (a2 a))))
+   (list 'map-has? 2 (fn (a) (map-has? (a0 a) (a1 a))))
+   (list 'map-remove 2 (fn (a) (map-remove (a0 a) (a1 a))))
+   (list 'map-size 1 (fn (a) (map-size (a0 a))))
+   (list 'transient 1 (fn (a) (transient (a0 a))))
+   (list 'push! 2 (fn (a) (push! (a0 a) (a1 a))))
+   (list 'vector-set! 3 (fn (a) (vector-set! (a0 a) (a1 a) (a2 a))))
+   (list 'map-set! 3 (fn (a) (map-set! (a0 a) (a1 a) (a2 a))))
+   (list 'map-remove! 2 (fn (a) (map-remove! (a0 a) (a1 a))))
+   (list 'freeze! 1 (fn (a) (freeze! (a0 a))))
+   (list 'unchecked-add 2 (fn (a) (+ (a0 a) (a1 a))))
+   (list 'print -1 (fn (a) (do (if (= (vector-ref quiet 0) 0) (out (message a)) nil) nil)))
+   (list '%quiet 1 (fn (a) (do (vector-set! quiet 0 (+ (vector-ref quiet 0) (if (a0 a) 1 -1))) nil)))
+   (list 'show 1 (fn (a) (show-value (a0 a))))
+   (list 'error -1 (fn (a) (error (message a))))
+   (list 'try 1 (fn (a) (let f (a0 a) (try (fn () (call-value f nil))))))
+   (list 'apply 2 (fn (a) (call-value (a0 a) (a1 a))))
+   (list 'steps 1 (fn (a) (let* ((f (a0 a)) (before (ticks)) (r (call-value f nil)))
+                            (cons r (- (ticks) before)))))
+   (list 'compiling? 0 (fn (a) #f))
+   (list 'read-file 1 (fn (a) (read (a0 a))))))
+
+(def (install-prims! g ps)
+  (if (null? ps) g
+      (let p (car ps)
+        (do (map-set! g (car p) (make-prim (car p) (caddr p) (cadr p)))
+            (install-prims! g (cdr ps))))))
+
+;; ---------------------------------------------------------------- top level
+;; As Interp.run_forms: a definition binds a module-level name (a function
+;; it defines is named after it); any other form is evaluated. An error
+;; stops the program, as the command line does.
+(def (sub-vector v i)
+  (let b (transient (vector))
+    (letrec go (fn (j) (if (= j (vector-length v)) (freeze! b) (do (push! b (vector-ref v j)) (go (+ j 1)))))
+      (go i))))
+(def (run-form c genv)
+  (let items (if (record-of? c 'core) (core-items c) (vector))
+    (if (and (> (vector-length items) 2) (eq? (vector-ref items 0) 'def))
+        (let x (vector-ref items 1)
+          (if (record-of? x 'core)  ; (def (f x ...) body ...)
+              (let* ((xs (core-items x))
+                     (body (if (= (vector-length items) 3) (vector-ref items 2)
+                               (core (list->vector (cons 'do (vector->list-from items 2))) ""))))
+                (map-set! (genv-globals genv) (vector-ref xs 0)
+                          (make-closure (core (sub-vector xs 1) "") body genv (vector-ref xs 0))))
+              (let v (eb-ev (vector-ref items 2) genv)
+                (map-set! (genv-globals genv) x
+                          (if (and (core-closure? v) (not (record-get v 'closure 3)))
+                              (make-closure (core-closure-params v) (core-closure-body v) (core-closure-env v) x)
+                              v)))))
+        (eb-ev c genv))))
+(def (run-forms forms genv out)
+  (if (null? forms) nil
+      (let r (try (fn () (run-form (core-of (car forms)) genv)))
+        (if (car r) (run-forms (cdr forms) genv out)
+            (out (string-append "!! " (cdr r)))))))
+
+(def (native-main out read args)
+  (let file (car (args))
+    (let g (install-prims! (transient empty-map) (native-prims out read (transient (vector 0))))
+      (do (map-set! g 'empty-map empty-map)
+          (run-forms (read-forms (read file) file) (make-genv g) out)
+          nil))))

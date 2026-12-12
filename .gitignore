@@ -10,3 +10,4 @@ experiments/build/
 
 # what tests/verify.py builds
 tests/verify/build/
+build/

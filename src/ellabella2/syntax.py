@@ -55,7 +55,7 @@ EVAL_PRIMS = (
     "%closure-env", "%name!", "%env-copy", "%env-set!", "%extend", "%assigns?",
     "%bind", "%code-if", "%code-andor", "%ev-do", "%effect?", "%effect-call",
     "%located", "%callable?", "%call", "%arity-error", "%not-a-function",
-    "%frame", "%hooked?", "%hook-apply",
+    "%frame", "%frame-push", "%hooked?", "%hook-apply",
     # building code (53, lib/bracket.eb)
     "%bound?", "%env-ref", "%gen", "%gen?", "%gen-sym", "%gsym?", "%lift",
     "%global-name", "%splice?", "%splice-call", "%statement-check", "%src", "%fresh",
@@ -96,6 +96,7 @@ EFFECTS = frozenset(
     for x in (
         "print",
         "read-file",
+        "command-line",
         "load",
         "check",
         "c-load",

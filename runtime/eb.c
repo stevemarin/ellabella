@@ -59,7 +59,7 @@ enum { K_PAIR = 1, K_BOX, K_STR, K_CLO, K_VEC, K_REC, K_BLD, K_MAP };
 /* A trap: stage 0 raises an error. Loaded (hosted-load), a guard around
    the call returns what trapped; a program prints it and exits. */
 static jmp_buf *eb_trap_to;
-static char eb_trap_msg[256];
+static char eb_trap_msg[4096];
 static void eb_trap(const char *what) {
   snprintf(eb_trap_msg, sizeof eb_trap_msg, "%s", what);
   if (eb_trap_to) longjmp(*eb_trap_to, 1);
@@ -469,6 +469,18 @@ static V eb_read_file(V path) { /* a file's bytes, as a string */
   fclose(f);
   return (V)p;
 }
+/* The program's arguments (58): main sets them. */
+static int eb_argc;
+static char **eb_argv;
+static V eb_command_line(void) {
+  V r = EB_NIL;
+  for (int i = eb_argc - 1; i >= 1; i--) r = eb_cons(eb_string(eb_argv[i], (long)strlen(eb_argv[i])), r);
+  return r;
+}
+/* A counter (58): the native evaluator's steps. */
+static long eb_ticks;
+static V eb_tick(void) { eb_ticks++; return EB_NIL; }
+static V eb_tick_count(void) { return EB_FIX(eb_ticks); }
 static V eb_symbol_string(V x) {
   if (!EB_ISSYM(x)) eb_trap("symbol->string: not a symbol");
   return eb_string(eb_sym_name(x), (long)strlen(eb_sym_name(x)));
@@ -531,6 +543,12 @@ static int eb_record_in(V v, V tags) {
   for (; eb_kind_is(tags, K_PAIR); tags = EB_OBJ(tags)[2])
     if (EB_OBJ(tags)[1] == EB_OBJ(v)[1]) return 1;
   return 0;
+}
+static V eb_record_fields(V r) { /* (58) */
+  if (!eb_kind_is(r, K_REC)) eb_trap("record-fields: not a record");
+  V out = EB_NIL;
+  for (long k = EB_NFIELDS(EB_OBJ(r)) - 1; k >= 1; k--) out = eb_cons(EB_OBJ(r)[1 + k], out);
+  return out;
 }
 static V eb_record_tag(V r) {
   if (!eb_kind_is(r, K_REC)) eb_trap("record-tag: not a record");
@@ -956,7 +974,7 @@ static V eb_print(long n, const V *xs) {
   return EB_NIL;
 }
 static V eb_error(long n, const V *xs) {
-  static char buf[256];
+  static char buf[4096];
   FILE *o = fmemopen(buf, sizeof buf - 1, "w");
   for (long i = 0; i < n; i++) {
     if (i) fputc(' ', o);
