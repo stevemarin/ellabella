@@ -1,0 +1,146 @@
+# 47b — proofs users make (42), in the surface syntax.
+#
+# Writing 42's kernels as .ella found three gaps:
+#
+#   1. Three of the standard library's names had no surface spelling: at+,
+#      set-at+! and str=? (the reader reads + and = as operators). They are
+#      at-offset, set-at-offset! and str-equal? now, at_offset and so on.
+#   2. A block in brackets. Inside ( and [ line breaks don't count, so the
+#      lines of a block written in a bracket, `(fn(a): and lines below, ran
+#      together, and so did a trailing lambda's block. Now a line in
+#      brackets that ends with `:`, followed by a line indented past the
+#      enclosing block, opens a block, as at the top of a file. It ends
+#      where a line is dedented past it, or at the bracket or comma that
+#      ends the brackets' item:
+#
+#          f(fn(x):            g(fn(x):               `(fn(a):
+#              y = x + 1           x * x, 2)              a + 1
+#              y * y)                                 )
+#
+#      A `:` at the end of a line in brackets followed by a line no further
+#      in is what it was: the brackets go on.
+#   3. $f(a) fn(x): and a block passes the lambda to f, as f(a) fn(x): does.
+#      It was the escape's argument: (esc (f a) (fn (x) ...)).
+#
+# The acceptance test: 42's guarded stencil, its lemmas and its trusted
+# gather, written with blocks in brackets and trailing lambdas nested in
+# them, have no checks in their loops and the same answers as stage 0; a
+# false trusted proof traps in the debug build; and each of the reader's new
+# cases reads as the same form written on one line, a block's lines in a
+# %block.
+
+import "../lib/streams.eb"
+import "../lib/slices.eb"
+import "../lib/c.eb"
+import "../lib/build.eb"              # build_vector
+import "../lib/surface.eb"            # surface_read, for 2
+
+def report(label, thunk):             # a value, or an error's first line
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+def checks(k):
+    [kernel_name(k), "checked:", cdr(assoc('bounds_checks, kernel_report(k))),
+     "unchecked:", cdr(assoc('unchecked, kernel_report(k)))]
+
+# ---------------------------------------- a stencil over 1 .. n-2
+# out[i] = a[i-1] - 2a[i] + a[i+1]: one test before the loop, for offsets
+# -1 .. 1, in a and out.
+print("=== a stencil: s_guarded, at_offset")
+smooth_code = `(fn(a, out):
+    $s_guarded(`(1), `(vector_length(a) - 1), [`(a), `(out)], -1, 2) fn(is):
+        s_fold(fn(acc, i):
+                left = at_offset(`(a), i, -1)
+                right = at_offset(`(a), i, 1)
+                `(do($set_at!(`(out), i, `($left + $right - 2 * $at(`(a), i))),
+                     $acc + 1))
+            , `(0), is)
+)
+print(surface_show(smooth_code))
+smooth = kernel('smooth, '((slice i64) (inout (slice i64))), 'i64, smooth_code)
+print(checks(smooth))
+
+# ---------------------------------------- lemmas
+# out[i] = a[i] + b[i] over a's indexes: one length test for b and one for
+# out, and guard_longer's lemmas carry a's proofs over to them.
+print("")
+print("=== lemmas: guard_longer, proof_join")
+add_code = `(fn(a, b, out):
+    $guard_longer(`(b), `(a)) fn(to_b):
+        guard_longer(`(out), `(a)) fn(to_out):
+            fold_index(`(a), `(0)) fn(acc, p):
+                q = proof_join(to_b(p), to_out(p))
+                `(do($set_at!(`(out), q, `($at(`(a), p) + $at(`(b), q))), $acc + 1)))
+print(surface_show(add_code))
+add_into = kernel('add_into, '((slice i64) (slice i64) (inout (slice i64))), 'i64, add_code)
+print(checks(add_into))
+
+# ---------------------------------------- trust
+# out[i] = a[perm[i]]: that perm holds indexes of a is a fact about the
+# data. The program holds trust_index and hands it to the generator.
+print("")
+print("=== trust: trust_index, passed on")
+def gather_code(trust):
+    `(fn(a, perm, out):
+        $guard_longer(`(out), `(perm)) fn(to_out):
+            fold_index(`(perm), `(0)) fn(acc, p):
+                quote:
+                    j = $at(`(perm), p)
+                    $set_at!(`(out), to_out(p), at(`(a), trust(`(j), `(a))))
+                    $acc + 1)
+print(surface_show(gather_code(trust_index)))
+gather = kernel('gather, '((slice i64) (slice i64) (inout (slice i64))), 'i64, gather_code(trust_index))
+print(checks(gather))
+
+# ---------------------------------------- the same answers
+print("")
+print("=== the same answers")
+def zeros(n): build_vector(n, fn(i): 0)
+def smooth_ref(v):
+    n = vector_length(v)
+    build_vector(n) fn(i):
+        if i == 0 or i == n - 1: 0
+        else: v[i - 1] + v[i + 1] - 2 * v[i]
+def writes(k, debug, args, n):        # the kernel's result and what it wrote
+    f = if debug: c_load(k, 'check_proofs) else: c_load(k)
+    r = try(fn(): apply(f, append(args, [zeros(n)])))
+    if car(r): cdr(r) else: first_line(cdr(r), 0)
+v = list->vector(map(fn(x): x * x * 37 % 101, range(0, 12)))
+print("smooth:", writes(smooth, false, [v], 12), " stage 0:", smooth_ref(v))
+print("  short out:", writes(smooth, false, [v], 5))
+print("add:   ", writes(add_into, false, [vector(1, 2, 3), vector(10, 20, 30, 40)], 3))
+print("  b short:", writes(add_into, false, [vector(1, 2, 3), vector(10)], 3))
+perm = vector(3, 0, 2, 1)
+print("gather:", writes(gather, false, [vector(10, 11, 12, 13), perm], 4))
+
+# ---------------------------------------- a false proof, in a debug build
+print("")
+print("=== a false trusted proof")
+print("debug, good perm:", writes(gather, true, [vector(10, 11, 12, 13), perm], 4))
+print("debug, bad perm: ", writes(gather, true, [vector(10, 11, 12, 13), vector(3, 0, 9, 1)], 4))
+
+# ---------------------------------------- the reader's new cases
+# What each reads as, positions dropped: a block in brackets is a %block, as
+# a block at the top of a file is, and one line is the line alone.
+print("")
+print("=== blocks in brackets")
+positioned = [string->symbol("%at"), string->symbol("%stmt")]
+def plain(f):                         # a form without its positions
+    if pair?(f) and memq(car(f), positioned): map(plain, cddr(f))
+    elif pair?(f): map(plain, f)
+    else: f
+def reads(label, src):
+    r = try(fn(): map(plain, surface_read(src)))
+    print(label, if car(r): car(cdr(r)) else: first_line(cdr(r), 0))
+reads("one line:        ", "f(fn(x): x * x, 2)")
+reads("closed by ):     ", "f(fn(x):\n    y = x + 1\n    y * y)\n")
+reads("closed by a line:", "f(fn(x):\n    x * x\n)\n")
+reads("closed by ,:     ", "f(fn(x):\n    x * x, 2)\n")
+reads("dedented past:   ", "f(fn(x):\n        x * x\n    , 2)\n")
+reads("if, elif, else:  ", "f(if c:\n        a\n    elif d: b\n    else: e)\n")
+reads("nested:          ", "f(fn(a):\n    g(a) fn(b):\n        a + b)\n")
+reads("in a block:      ", "def h(a):\n    f(fn(b):\n        b + a)\n")
+reads("not a block:     ", "f(fn(x):\nx * x)\n")
+reads("not closed:      ", "f(fn(x):\n    x * x\n")

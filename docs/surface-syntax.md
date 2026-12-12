@@ -327,7 +327,8 @@ line reads a `.ella` file with it, and everything after reading is shared with
 S-expression files. It has three layers:
 
 1. **Tokens.** Indentation becomes INDENT and DEDENT tokens, as in Python, and
-   line breaks inside `(` and `[` don't count. A tab is an error.
+   line breaks inside `(` and `[` don't count, except in a block there (47b,
+   below). A tab is an error.
 2. **Groups and blocks.** A line is a group, `:` at its end opens a block,
    and `elif`/`else` continue an `if`. This is shrubbery's layer [FAA+23]
    without its alternatives.
@@ -380,8 +381,32 @@ others.
 either syntax import each other; `?` and `!` may end a name. `==` is
 `equal?`. eb's numeric `=` is written `(=)` as a function and has no infix
 form. A trailing lambda, `f(a) fn(x):` followed by a block, is the last
-argument of the call, as in Kotlin and Scala 3 [SIP-44]. A lambda anywhere
-else is on one line, or is a local `def`.
+argument of the call, as in Kotlin and Scala 3 [SIP-44]. So is the call's in
+`$f(a) fn(x):` (47b).
+
+**A block in brackets** (47b). A line inside `(` or `[` that ends with `:`,
+followed by a line indented past the enclosing block, opens a block, as it
+would outside brackets: a lambda passed in the middle of a call, a bracket
+of several lines, or a trailing lambda inside either. Inside it, line breaks
+count again. It ends at a line dedented past it, or at the `)`, `]` or `,`
+that ends the brackets' item, and then line breaks don't count again:
+
+```python
+add_code = `(fn(a, b, out):
+    $guard_longer(`(b), `(a)) fn(to_b):
+        fold_index(`(a), `(0)) fn(acc, p):
+            `($acc + $at(`(b), to_b(p))))
+
+s_fold(fn(acc, i):
+        left = at_offset(`(a), i, -1)
+        `($acc + $left)
+    , `(0), is)
+```
+
+A `:` at the end of a line in brackets followed by a line no further in is
+what it was, and the brackets go on. Until 47b, a lambda anywhere but last in
+a call was on one line or a local `def`, and the lines of a block in brackets
+ran together.
 
 `f[k](values)` calls the compiled `f[k]` (§2, since 47). In 44 it was the
 erasure, so 44 names the compiled query first: `q = query[p]`.
@@ -390,6 +415,10 @@ Since 47: a binding is `(%= x e)`, so `(=)(a, b)`, eb's numeric `=` called as a
 function, is never read as one. `x = e` on a branch's one line, as in
 `if c: n = n + 1`, assigns the var `n`, and is an error if `n` isn't a var.
 `vector->list` is a name, since `->` followed by a letter continues one.
+
+Since 47b, no name the standard library exports needs a spelling the reader
+lacks: `at+`, `set-at+!` and `str=?` are `at-offset`, `set-at-offset!` and
+`str-equal?`.
 
 ### 5.2 The printer (46)
 

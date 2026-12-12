@@ -21,7 +21,7 @@
 ;                    one putc per literal byte and a digit loop; and
 ;                    (derive-print d putc), a printer kernel from a struct
 ;                    descriptor, replacing 29's c-printer text
-;   lib/strings.eb   str=?, str-prefix? (unrolled against a literal),
+;   lib/strings.eb   str-equal?, str-prefix? (unrolled against a literal),
 ;                    str-index
 ;
 ; Output is an effect, so the program hands putchar, from c-import, to

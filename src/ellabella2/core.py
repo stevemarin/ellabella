@@ -35,11 +35,17 @@ lazy from .reader import where
 lazy from .syntax import CORE_KEYWORDS, DEF_SPLICE, GlobalRef
 
 
-def check_core(a: Ast, kernel: bool, level: int = 1, top: bool = False) -> None:
+def check_core(
+    a: Ast, kernel: bool, level: int = 1, top: bool = False, inner: bool = False
+) -> None:
     """Raise StageError unless a is Core at the given level. kernel: may it
     use the forms only kernels accept (set!, while)? top: may it be
     definitions, (def x e), (def~ x e) or a do of them, as code that becomes
-    top-level forms (a splice call or ~ at top level) may?"""
+    top-level forms (a splice call or ~ at top level) may? inner: may an
+    escape be left at level 1 (47b)? A bracket evaluates its own escapes, so
+    one is left only in code built from a syntax closure inside a user's
+    bracket, by a splice the bracket calls, which is the inside of that
+    bracket: a bracket's result is checked so, and code that runs, never."""
     if isinstance(a, Sym):
         if a in CORE_KEYWORDS:
             raise core_error(f"{a.name} is a keyword, not a variable", a)
@@ -47,7 +53,7 @@ def check_core(a: Ast, kernel: bool, level: int = 1, top: bool = False) -> None:
     if a is None or isinstance(a, (bool, int, float, str, Const, GlobalRef)) or a == []:
         return
     if isinstance(a, Slot):  # a branch not yet placed: only inside a bracket
-        return check_core(a.ast, kernel, level)
+        return check_core(a.ast, kernel, level, inner=inner)
     if not isinstance(a, list):
         raise core_error(f"{clip(flat(a), 40)} is not a Core expression", a)
     h, n = a[0], len(a)
@@ -60,7 +66,7 @@ def check_core(a: Ast, kernel: bool, level: int = 1, top: bool = False) -> None:
 
     def sub(*xs: Ast, lv: int = level) -> None:
         for x in xs:
-            check_core(x, kernel, lv)
+            check_core(x, kernel, lv, inner=inner)
 
     if h is QUOTE:
         if n != 2:
@@ -112,7 +118,7 @@ def check_core(a: Ast, kernel: bool, level: int = 1, top: bool = False) -> None:
         if n < 2:
             raise core_error("(do) needs at least one expression", a)
         for x in a[1:]:
-            check_core(x, kernel, level, top)
+            check_core(x, kernel, level, top, inner)
     elif (h is DEF or h is DEF_SPLICE) and top:
         if n != 3 or not isinstance(a[1], Sym) or isinstance(a[1], GSym):
             raise core_error(f"expected ({h.name} name e)", a)
@@ -143,9 +149,9 @@ def check_core(a: Ast, kernel: bool, level: int = 1, top: bool = False) -> None:
             raise core_error("expected (code e)", a)
         sub(a[1], lv=level + 1)
     elif h is ESC:
-        if n != 2 or level < 2:
+        if n != 2 or (level < 2 and not inner):
             raise core_error("an escape (~) left in Core", a)
-        sub(a[1], lv=level - 1)
+        sub(a[1], lv=max(level - 1, 1))
     elif isinstance(h, Sym) and h in CORE_KEYWORDS:
         raise core_error(f"{h.name} is not a Core form", a)
     else:

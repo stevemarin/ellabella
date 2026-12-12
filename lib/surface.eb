@@ -53,6 +53,14 @@
 ;; (lex s i line depth stack out): depth counts open ( and [, inside which
 ;; line breaks don't count; stack holds the indentation of the open blocks;
 ;; out is the tokens so far, last first.
+;;
+;; A block in brackets (47b): inside ( or [, a line that ends with `:`
+;; followed by a line indented past the enclosing block opens a block, as
+;; at the top: f(x) fn(a): and lines below. Its base goes on stack above a
+;; marker, (depth), the depth of the brackets around it, and inside it depth
+;; starts again at 0. It ends where a line is dedented past its base, or at
+;; the bracket or comma that ends the brackets' item; then the brackets go
+;; on, with line breaks not counting again.
 (def (lex s i line depth stack out)
   (let c (at s i)
     (cond ((= c -1) (if (> depth 0) (lex-error line "a bracket isn't closed") (finish line stack out)))
@@ -60,9 +68,9 @@
           ((= c #\tab) (lex-error line "a tab: indent with spaces"))
           ((= c #\#) (lex s (end-of-line s i) line depth stack out))
           ((= c #\newline)
-           (if (> depth 0)
-               (lex s (+ i 1) (+ line 1) depth stack out)
-               (line-start s (+ i 1) (+ line 1) stack out)))
+           (cond ((and (> depth 0) (after-colon? out)) (block-in-brackets s (+ i 1) (+ line 1) depth stack out))
+                 ((> depth 0) (lex s (+ i 1) (+ line 1) depth stack out))
+                 (else (line-start s (+ i 1) (+ line 1) stack out))))
           ((digit? c)
            (let j (digits-end s i)
              (if (and (= (at s j) #\.) (digit? (at s (+ j 1))))
@@ -112,6 +120,27 @@
                          (cons (cond ((= e #\n) #\newline) ((= e #\t) #\tab) (else e)) acc))))
           (else (lex-string s (+ i 1) (if (= c #\newline) (+ line 1) line) depth stack out (cons c acc))))))
 
+;; Inside brackets, a line ended with `:`: a block if the next line is
+;; indented past the enclosing block, else the brackets go on.
+(def (after-colon? out) (and (pair? out) (eq? (car (car out)) 'op) (eq? (cadr (car out)) 'colon)))
+(def (block-in-brackets s i line depth stack out)
+  (let j (spaces-end s i)
+    (let c (at s j)
+      (cond ((= c #\tab) (lex-error line "a tab: indent with spaces"))
+            ((= c #\newline) (block-in-brackets s (+ j 1) (+ line 1) depth stack out))
+            ((= c #\#) (block-in-brackets s (+ (end-of-line s j) 1) (+ line 1) depth stack out))
+            ((= c -1) (lex-error line "a bracket isn't closed"))
+            ((> (- j i) (car stack))
+             (lex s j line 0 (cons (- j i) (cons (list depth) stack))
+                  (cons (tok 'indent nil line) (newline line out))))
+            (else (lex s j line depth stack out))))))
+(def (in-brackets? stack)               ; is a block in brackets open?
+  (and (pair? stack) (or (pair? (car stack)) (in-brackets? (cdr stack)))))
+(def (close-blocks line stack out)      ; to the innermost marker: (depth stack out)
+  (if (pair? (cadr stack))
+      (list (car (cadr stack)) (cddr stack) (cons (tok 'dedent nil line) out))
+      (close-blocks line (cdr stack) (cons (tok 'dedent nil line) out))))
+
 ;; A logical line starts: skip blank and comment lines, then compare the
 ;; indentation with the open blocks'.
 (def (line-start s i line stack out)
@@ -130,11 +159,13 @@
 (def (indent s j line w stack out)
   (cond ((> w (car stack)) (lex s j line 0 (cons w stack) (cons (tok 'indent nil line) out)))
         ((= w (car stack)) (lex s j line 0 stack out))
+        ((and (pair? (cdr stack)) (pair? (cadr stack)))    ; past a block in brackets: the brackets go on
+         (lex s j line (car (cadr stack)) (cddr stack) (cons (tok 'dedent nil line) out)))
         ((and (pair? (cdr stack)) (<= w (cadr stack)))
          (indent s j line w (cdr stack) (cons (tok 'dedent nil line) out)))
         (else (lex-error line "the indentation matches no enclosing block"))))
 (def (finish line stack out)
-  (let out (newline line out)
+  (let out (if (in-brackets? stack) (lex-error line "a bracket isn't closed") (newline line out))
     (rev (cons (tok 'eof nil line)
                (foldl (fn (o w) (cons (tok 'dedent nil line) o)) out (cdr stack))))))
 
@@ -150,10 +181,14 @@
                        ((= c #\@) 'atsign)
                        ((member? c (list #\= #\< #\> #\+ #\- #\* #\/ #\%)) (string->symbol (substring s i (+ i 1))))
                        (else (lex-error line (string-append "unexpected " (show (substring s i (+ i 1)))))))
-            (let depth (cond ((or (eq? o 'lp) (eq? o 'lb)) (+ depth 1))
-                             ((or (eq? o 'rp) (eq? o 'rb)) (- depth 1))
-                             (else depth))
-              (lex s (+ i 1) line depth stack (cons (tok 'op o line) out))))))))
+            (if (and (= depth 0) (member? o '(rp rb comma)) (in-brackets? stack))
+                (let r (close-blocks line stack (newline line out))     ; ends a block in brackets
+                  (lex s (+ i 1) line (if (eq? o 'comma) (car r) (- (car r) 1)) (cadr r)
+                       (cons (tok 'op o line) (caddr r))))
+                (let depth (cond ((or (eq? o 'lp) (eq? o 'lb)) (+ depth 1))
+                                 ((or (eq? o 'rp) (eq? o 'rb)) (- depth 1))
+                                 (else depth))
+                  (lex s (+ i 1) line depth stack (cons (tok 'op o line) out)))))))))
 (def (member? x xs) (and (pair? xs) (or (equal? x (car xs)) (member? x (cdr xs)))))
 
 ;; '( ... ): an S-expression datum. -> (datum next-i next-line)
@@ -253,13 +288,18 @@
       (let e (expr p i) (juxtaposed p (cdr e) (cons (car e) acc)))
       (cons (rev acc) i)))
 ;; e1 e2 ...: a statement, (e1 e2 ...), when e1 is a name; a call followed
-;; by lambdas takes them as its last arguments.
+;; by lambdas takes them as its last arguments, and so does the call in
+;; $f(a) fn(x): (47b).
 (def (juxt p i line parts)
   (cond ((null? (cdr parts)) (car parts))
         ((sym? (car parts)) (stmt line parts))
         ((and (form? (car parts)) (all? (fn (x) (head? x 'fn)) (cdr parts)))
-         (mk line (append (items (car parts)) (cdr parts))))
+         (with-lambdas line (car parts) (cdr parts)))
         (else (fail p i "two expressions side by side: a call is f(x)"))))
+(def (with-lambdas line f ls)
+  (if (and (head? f 'esc) (form? (cadr (items f))))
+      (mk (cadr f) (list 'esc (with-lambdas line (cadr (items f)) ls)))
+      (mk line (append (items f) ls))))
 ;; e1 e2 ...: b. A statement takes the block as its last argument; a single
 ;; expression and a block are a clause, (e b): match's circle(r): ...
 (def (with-block p i line parts b)

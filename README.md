@@ -305,8 +305,9 @@ Varargs functions and parameters of types kernels lack (`double`) are refused.
 the least of several vectors' lengths, each a proof for all of them; `s-windows`
 streams window starts whose proofs cover `i + k` for every `k` below the width;
 `with-length` checks a vector's length once and proves every constant index
-below it; `at+` reads `a[i + k]` unchecked when a proof covers it. The library
-still makes every proof, where its own code tests the bound. 28's hand-indexed
+below it; `at-offset` reads `a[i + k]` unchecked when a proof covers it (`at+`
+until 47b, a name the surface syntax couldn't write). The library still makes
+every proof, where its own code tests the bound. 28's hand-indexed
 dot product goes from 2 checks per element to 0 and runs as fast as hand-written
 C (244 against 265 ns; the checked range version takes 382); a 5-tap convolution
 goes from 10 checks per window to 0 inside the loop and 1 before it, and beats
@@ -321,7 +322,7 @@ in eb, run at generation time: `lib/regex.eb` compiles a pattern (classes,
 `* + ?`, anchors) to code with no pattern left in it, `lib/format.eb` compiles a
 format string to one `putc` per literal byte and a shared digit loop, and
 derives a printer kernel from a struct descriptor (replacing 29's `c-printer`
-text), and `lib/strings.eb` has `str=?`, `str-prefix?` (unrolled against a
+text), and `lib/strings.eb` has `str-equal?`, `str-prefix?` (unrolled against a
 literal) and `str-index`. The program imports `struct pkt` from a header, hands
 `putchar` to the printer as a capability, and exports a printer, an HTTP-request
 regex, a prefix test and a fused sum of squares; its kernels agree with `run`,
@@ -594,6 +595,7 @@ integer overflow (24).
 | 45  | splices in the surface syntax              | yes            | `splice unless(test, body: block)`: bodies without brackets, run while generating; a `for` kernel compiles to C and agrees; `@derive` decorators; `import static`                                                                                |
 | 46  | a surface printer                          | yes            | `surface_show`, in eb: twelve programs from 43–45 print in the surface syntax; eleven read back as themselves and compute the same, one is refused (`lib/` authority)                                                                            |
 | 47  | what 44–46 found, fixed                    | yes            | a name is defined once (found 43's `q-gen2`); `vector->list`; `f[k](x)` compiled; `==` and one-armed `if` in C kernels; `if c: n = n + 1` assigns (it compared, silently); reader 3× faster                                                      |
+| 47b | 42's proofs in the surface syntax          | yes            | `at+`, `set-at+!`, `str=?` renamed `at-offset`, `set-at-offset!`, `str-equal?` (no surface spelling); a block in brackets (`` `(fn(a): `` and lines below, a lambda mid-call ended by `,`); `$f(a) fn(x):` passes the lambda to `f`; the stencil, lemmas and gather with 0 checks in their loops |
 | 48  | sized integers in kernels                  | yes            | `(slice u8)` is `uint8_t`, a record of four `u8` a 4-byte struct; `as-u8` checked, `wrap-u8` wraps, at stage 0 too: `run` and C agree and trap alike; c-import reads C's small integers at their sizes                                           |
 | 49  | transients                                 | yes            | a vector of 1,000 in 1,000 words (`vector-set`: 1,001,000), a map of 1,000 in 1,919 (`map-set`: 47,240); a builder is written only in its own arena; a kernel writes into one; `lib/build.eb`                                                    |
 | 50  | the hosted tier (Plan 5, S1)               | yes            | 19's compiled program as native C with a heap: agrees with `run`, 5–50× faster than `--compile`; regions collected at returns; the C emitter is eb                                                                                               |

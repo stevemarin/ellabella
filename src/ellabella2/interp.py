@@ -317,7 +317,7 @@ class Interp:
             c = acc.code(self.build(e[1], env, 1, acc))
             self.check_scope(c, "bracket " + clip(flat(e), 50))
             if CHECK_CORE:
-                check_core(c.ast, kernel=True, top=True)
+                check_core(c.ast, kernel=True, top=True, inner=True)
             if self.erase_check is not None:
                 c.erase = (e[1], env)
             return c

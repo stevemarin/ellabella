@@ -9,14 +9,14 @@
 ;;                          by fold-index: no bounds check. Anything else,
 ;;                          plain code for an index or a proof about another
 ;;                          vector: checked.
-;;   (at+ a i k)            element i + k, k a number: unchecked when i is a
+;;   (at-offset a i k)      element i + k, k a number: unchecked when i is a
 ;;                          proof for a that covers i + k (40)
 ;;   (set-at! a i x)        (vector-set! a i x), unchecked as at is (42)
-;;   (set-at+! a i k x)     the same for element i + k (42)
+;;   (set-at-offset! a i k x) the same for element i + k (42)
 ;;   (with-length a n f)    code that checks once that a has at least n
 ;;                          elements, then runs (f p): p is a proof for the
 ;;                          constant index 0 that covers 0 .. n-1, so
-;;                          (at+ a p k) is a[k] unchecked (40)
+;;                          (at-offset a p k) is a[k] unchecked (40)
 ;;
 ;; Proofs users make (42). A proof covers offsets lo .. hi-1: i + k is in
 ;; bounds for each of its vectors.
@@ -47,7 +47,7 @@
 ;; The C back end also refuses an unchecked access through a variable that
 ;; set! assigns.
 
-(export fold-index at at+ set-at! set-at+! with-length
+(export fold-index at at-offset set-at! set-at-offset! with-length
         guard-range guard-index guard-longer proof-join proof-shift)
 
 (def (fold-index a z f)
@@ -67,21 +67,21 @@
 (def (covers? p a k)            ; is proof p about a, for offset k?
   (and (proof-for? p a) (<= (proof-lo p) k) (< k (proof-hi p))))
 
-(def (at+ a i k)                ; element i + k of a, k a number (40)
+(def (at-offset a i k)                ; element i + k of a, k a number (40)
   (cond ((and (proof? i) (covers? i a k))
          `(unchecked-ref ~a ~(plus (proof-index i) k #t)))
         ((proof? i) `(vector-ref ~a ~(plus (proof-index i) k #f)))   ; not covered
         (else `(vector-ref ~a ~(plus i k #f)))))
 
-(def (at a i) (at+ a i 0))
+(def (at a i) (at-offset a i 0))
 
-(def (set-at+! a i k x)         ; a[i + k] = x (42)
+(def (set-at-offset! a i k x)         ; a[i + k] = x (42)
   (cond ((and (proof? i) (covers? i a k))
          `(unchecked-set! ~a ~(plus (proof-index i) k #t) ~x))
         ((proof? i) `(vector-set! ~a ~(plus (proof-index i) k #f) ~x))
         (else `(vector-set! ~a ~(plus i k #f) ~x))))
 
-(def (set-at! a i x) (set-at+! a i 0 x))
+(def (set-at! a i x) (set-at-offset! a i 0 x))
 
 (def (with-length a n f)        ; one check that a has n elements (40)
   `(if (< (vector-length ~a) ~(lift n))

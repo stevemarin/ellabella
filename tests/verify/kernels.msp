@@ -11,16 +11,16 @@
 (def (taps n f) (if (= n 0) `0 `(+ ~(f (- n 1)) ~(taps (- n 1) f))))
 (c-export conv3-proved ((slice i64) (slice i64)) i64
   `(fn (w x) ~(with-length `w 3 (fn (wp)
-      (s-sum (s-map (fn (i) (taps 3 (fn (k) `(* ~(at+ `w wp k) ~(at+ `x i k)))))
+      (s-sum (s-map (fn (i) (taps 3 (fn (k) `(* ~(at-offset `w wp k) ~(at-offset `x i k)))))
                     (s-windows 3 (list `x))))))))
 ;; 42
 (def (lerp t f) `(+ ~(t 0) (/ (* (- ~(t 1) ~(t 0)) ~f) 256)))
 (c-export lookup-guarded ((slice i64) i64) i64
-  `(fn (t x) ~(guard-range `(/ x 256) `t 0 2 (fn (p) (lerp (fn (k) (at+ `t p k)) `(mod x 256))))))
+  `(fn (t x) ~(guard-range `(/ x 256) `t 0 2 (fn (p) (lerp (fn (k) (at-offset `t p k)) `(mod x 256))))))
 (c-export smooth-guarded ((slice i64) (inout (slice i64))) i64
   `(fn (a out)
      ~(s-guarded `1 `(- (vector-length a) 1) (list `a `out) -1 2 (fn (is)
-        (s-fold (fn (acc i) `(do ~(set-at! `out i `(- (+ ~(at+ `a i -1) ~(at+ `a i 1)) (* 2 ~(at `a i))))
+        (s-fold (fn (acc i) `(do ~(set-at! `out i `(- (+ ~(at-offset `a i -1) ~(at-offset `a i 1)) (* 2 ~(at `a i))))
                                  (+ ~acc 1))) `0 is)))))
 (c-export add-into ((slice i64) (slice i64) (inout (slice i64))) i64
   `(fn (a b out)

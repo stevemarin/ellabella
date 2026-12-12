@@ -1,17 +1,17 @@
 ;; strings.eb — string code for kernels (experiment 41). Strings are byte
 ;; strings (24): string-ref is a byte, string-length a count of bytes.
 ;;
-;;   (str=? a b)            code: do strings a and b hold the same bytes?
+;;   (str-equal? a b)       code: do strings a and b hold the same bytes?
 ;;   (str-prefix? s "lit")  code: does s start with lit, a string known now?
 ;;                          One comparison per byte of lit, no loop.
 ;;   (str-index s b)        code: the index of the first byte b in s, or -1
 ;;
 ;; a, b and s are code. Every function returns code that runs with run and
-;; offshores to C; eq? on strings doesn't offshore (20), str=? does.
+;; offshores to C; eq? on strings doesn't offshore (20), str-equal? does.
 
-(export str=? str-prefix? str-index)
+(export str-equal? str-prefix? str-index)
 
-(def (str=? a b)
+(def (str-equal? a b)
   `(let a ~a
      (let b ~b
        (and (= (string-length a) (string-length b))

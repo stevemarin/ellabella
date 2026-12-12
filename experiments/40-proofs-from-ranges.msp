@@ -14,7 +14,7 @@
 ;   (with-length `w n f)      code that checks once that w has n elements,
 ;                             and hands f a proof for the constant indexes
 ;                             0 .. n-1
-;   (at+ a p k)               element i + k: unchecked when proof p covers
+;   (at-offset a p k)         element i + k: unchecked when proof p covers
 ;                             it, checked otherwise
 ;
 ; The library still makes every proof, where its own code tests the bound:
@@ -58,7 +58,7 @@
                             (s-range `0 `(- (vector-length x) ~(lift (- n 1))))))))
 (def (conv-proved n)
   `(fn (w x) ~(with-length `w n (fn (wp)
-                (s-sum (s-map (fn (i) (taps n (fn (k) `(* ~(at+ `w wp k) ~(at+ `x i k)))))
+                (s-sum (s-map (fn (i) (taps n (fn (k) `(* ~(at-offset `w wp k) ~(at-offset `x i k)))))
                               (s-windows n (list `x))))))))
 (print "")
 (print "=== a window and its weights")
@@ -93,8 +93,8 @@
 ;; ---------------------------------------- what a proof doesn't cover
 (print "")
 (print "=== outside a proof: checked")
-(print `(fn (x) ~(s-sum (s-map (fn (i) (at+ `x i 1)) (s-indices (list `x))))))      ; i + 1: past the end
-(print `(fn (x) ~(s-sum (s-map (fn (i) (at+ `x i 2)) (s-windows 2 (list `x))))))    ; width 2 covers 0, 1
+(print `(fn (x) ~(s-sum (s-map (fn (i) (at-offset `x i 1)) (s-indices (list `x))))))      ; i + 1: past the end
+(print `(fn (x) ~(s-sum (s-map (fn (i) (at-offset `x i 2)) (s-windows 2 (list `x))))))    ; width 2 covers 0, 1
 (print `(fn (x y) ~(s-sum (s-map (fn (i) (at `y i)) (s-indices (list `x))))))       ; another vector
 (report "forging:     " (fn () (check "(def (f) (index-proof `0 `w 9))")))
 

@@ -42,10 +42,10 @@
 ;; and t[i+1]. Checked, each read tests i; guarded, one test covers both.
 (def (lerp t i f) `(+ ~(t 0) (/ (* (- ~(t 1) ~(t 0)) ~f) 256)))
 (def lookup-checked-code
-  `(fn (t x) (let i (/ x 256) ~(lerp (fn (k) (at+ `t `i k)) `i `(mod x 256)))))
+  `(fn (t x) (let i (/ x 256) ~(lerp (fn (k) (at-offset `t `i k)) `i `(mod x 256)))))
 (def lookup-guarded-code
   `(fn (t x) ~(guard-range `(/ x 256) `t 0 2 (fn (p)
-                (lerp (fn (k) (at+ `t p k)) (proof-index p) `(mod x 256))))))
+                (lerp (fn (k) (at-offset `t p k)) (proof-index p) `(mod x 256))))))
 (print "=== a lookup: one test for two reads")
 (print lookup-guarded-code)
 (c-export lookup-checked ((slice i64) i64) i64 lookup-checked-code)
@@ -57,9 +57,9 @@
 ;; a[i+1] for i from 1 to n-2. The range isn't one the library chose, so 40's proofs don't
 ;; apply; s-guarded tests it once against a and out, for offsets -1 .. 1.
 (def (smooth-at a out i)
-  (set-at! out i `(- (+ ~(at+ a i -1) ~(at+ a i 1)) (* 2 ~(at a i)))))
+  (set-at! out i `(- (+ ~(at-offset a i -1) ~(at-offset a i 1)) (* 2 ~(at a i)))))
 (def (smooth-wrapping-at a out i)     ; modulo 2^64, as C's own arithmetic (36)
-  (set-at! out i `(-% (+% ~(at+ a i -1) ~(at+ a i 1)) (*% 2 ~(at a i)))))
+  (set-at! out i `(-% (+% ~(at-offset a i -1) ~(at-offset a i 1)) (*% 2 ~(at a i)))))
 (def smooth-checked-code
   `(fn (a out)
      ~(s-fold (fn (acc i) `(do ~(smooth-at `a `out i) (+ ~acc 1)))
@@ -99,7 +99,7 @@
 ;; proof-shift: a proof for i covering 0 .. 2 is one for j = i + 1
 ;; covering -1 .. 1, so a centred window reads from j.
 (def shift-code
-  `(fn (x) ~(s-sum (s-map (fn (i) (proof-shift i 1 (fn (j) `(- ~(at+ `x j 1) ~(at+ `x j -1)))))
+  `(fn (x) ~(s-sum (s-map (fn (i) (proof-shift i 1 (fn (j) `(- ~(at-offset `x j 1) ~(at-offset `x j -1)))))
                           (s-windows 3 (list `x))))))
 (print shift-code)
 (c-export spread ((slice i64)) i64 shift-code)
