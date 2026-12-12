@@ -16,6 +16,9 @@ tier's Python side): it stops there, and its golden records where.
   python3 tests/native.py -v           and each one's first difference from
                                        the interpreted golden
   python3 tests/native.py 06 17        only the experiments whose names start so
+  python3 tests/native.py --self       run by eb1, the native program the native
+                                       program builds itself (62), not by eb0,
+                                       which the prototype builds
 
 The summary counts the experiments native runs whole: their golden is the
 interpreted one.
@@ -29,10 +32,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 from golden import ENV, EXP, GOLD, MSP, ROOT, experiment, mask
 
+MODE = ["--native"]
+
 
 def run(name: str) -> tuple[str, str]:
     r = subprocess.run(
-        [*MSP, "--native", experiment(name)],
+        [*MSP, *MODE, experiment(name)],
         capture_output=True,
         text=True,
         cwd=ROOT,
@@ -59,9 +64,31 @@ def first_difference(want: str, got: str) -> tuple[int, str, str]:
     return n, w[n] if n < len(w) else "(end)", g[n] if n < len(g) else "(end)"
 
 
+def same_c_for_itself() -> str | None:
+    """With --self: the C eb0 writes for the native program, natively, and
+    the C the prototype writes for it, from the same program, compared byte
+    for byte. -> what differs, or None"""
+    build = os.path.join(ROOT, "build", "native", "self-build.msp")
+    path = os.path.join(ROOT, "build", "native", "self-c.msp")
+    with open(build) as f:
+        src = f.read().replace("(print (hosted-exe", "(print (hosted-c", 1)
+    with open(path, "w") as f:
+        f.write(src)
+    outs = []
+    for mode in (["--unchecked"], ["--native"]):
+        r = subprocess.run([*MSP, *mode, path], capture_output=True, cwd=ROOT, timeout=1800, check=False, env=ENV)
+        outs.append(r.stdout + r.stderr)
+    if outs[0] != outs[1]:
+        return f"eb0's C for itself differs from the prototype's ({len(outs[1])} bytes, against {len(outs[0])})"
+    print(f"eb0's C for itself: {len(outs[0])} bytes, the prototype's byte for byte")
+    return None
+
+
 def main(argv: list[str]) -> int:
     update = "--update" in argv
     verbose = "-v" in argv
+    if "--self" in argv:
+        MODE[:] = ["--native-self"]
     only = [a for a in argv[1:] if not a.startswith("-")]
     names = sorted(
         os.path.splitext(f)[0]
@@ -70,10 +97,15 @@ def main(argv: list[str]) -> int:
     )
     if not names:
         return 0
-    first = [run(names[0])]  # builds the native program, once
+    first = [run(names[0])]  # builds the native program (and with --self, eb1), once
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
         results = first + list(pool.map(run, names[1:]))
     whole, failed = 0, 0
+    if MODE == ["--native-self"]:
+        differs = same_c_for_itself()
+        if differs:
+            print("FAIL " + differs)
+            failed += 1
     for name, out in results:
         interpreted = read(os.path.join(GOLD, name + ".out"))
         own = os.path.join(GOLD, name + "--native.out")

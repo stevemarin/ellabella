@@ -52,13 +52,22 @@
                                  (else (push! b (string-append "_" (show c)))))
                            (go (+ i 1))))))
       (go 0))))
-(def (sym-c x) (c-safe (symbol->string x)))
+(def (sym-c x) (c-safe (sym-text x)))
+(def (one-of? x xs) (and (pair? xs) (or (eq? x (car xs)) (one-of? x (cdr xs)))))   ; memq is a splice (62)
+(def (sym-text x)                  ; a module's name name·qN natively (60) is name, as at stage 0
+  (let s (symbol->string x)
+    (letrec go (fn (i) (cond ((>= (+ i 1) (string-length s)) s)
+                             ((and (= (string-ref s i) 194) (= (string-ref s (+ i 1)) 183)) (substring s 0 i))
+                             (else (go (+ i 1)))))
+      (go 0))))
 
-;; The state of one unit: builders, written only while it is compiled.
-;;   (protos funs consts inits counter done globals)
+;; The state of one unit: builders, written only while it is compiled, and
+;; the primitives' table.
+;;   (protos funs consts inits counter done globals prims)
 (def (new-state)
   (list (transient (vector)) (transient (vector)) (transient (vector))
-        (transient (vector)) (transient (vector 0)) (transient empty-map) (transient empty-map)))
+        (transient (vector)) (transient (vector 0)) (transient empty-map) (transient empty-map)
+        (prim-table)))
 (def (st-protos st) (car st))
 (def (st-funs st) (cadr st))
 (def (st-consts st) (caddr st))
@@ -66,6 +75,7 @@
 (def (st-counter st) (nth st 4))
 (def (st-done st) (nth st 5))
 (def (st-globals st) (nth st 6))
+(def (st-prims st) (nth st 7))
 
 (def (fresh st base)               ; a new C name: base, numbered, used nowhere else in the unit
   (let* ((ctr (st-counter st)) (n (+ 1 (vector-ref ctr 0))) (name (string-append base "_" (show n))))
@@ -151,7 +161,7 @@
                  ((eq? (cadr b) 'fn) (nth b 4))
                  (else nil))))
         ((not (pair? e)) nil)
-        ((memq (car e) '(quote %const)) nil)
+        ((one-of? (car e) '(quote %const)) nil)
         ((eq? (car e) 'fn) (free (caddr e) (bind-inner (cadr e) env)))
         ((eq? (car e) 'let)
          (union (free (caddr e) env) (free (cadddr e) (bind-inner (list (cadr e)) env))))
@@ -175,7 +185,7 @@
     (if (null? as) unit
         (foldl (fn (acc a) (string-append f "(" acc ", " a ")")) (car as) (cdr as)))))
 (def (varargs f) (fn (as) (string-append f "(" (show (length as)) ", " (c-array as) ")")))
-(def prims
+(def (prim-table)                  ; a function: a module-level value can't hold closures natively (62)
   (list (list '+ -1 (fold "eb_add" "EB_FIX(0)"))
         (list '* -1 (fold "eb_mul" "EB_FIX(1)"))
         (list '- -1 (fn (as) (if (null? (cdr as)) (string-append "eb_sub(EB_FIX(0), " (car as) ")")
@@ -221,6 +231,10 @@
         (list 'print -1 (varargs "eb_print")) (list 'error -1 (varargs "eb_error"))
         ;; for the native evaluator (58)
         (list 'command-line 0 (fn (as) "eb_command_line()"))
+        ;; for the native hosted tier (62): building and running C programs
+        (list 'c-compile -1 (varargs "eb_c_compile")) (list 'c-exec -1 (varargs "eb_c_exec"))
+        (list 'c-hosted-run 1 (bin1 "eb_c_hosted_run")) (list 'c-hosted-call 3 (bin "eb_c_hosted_call"))
+        (list 'c-hosted-stats 1 (bin1 "eb_c_hosted_stats"))
         (list 'tick! 0 (fn (as) "eb_tick()")) (list 'ticks 0 (fn (as) "eb_tick_count()"))
         (list 'program-state 0 (fn (as) "eb_program_state()"))))
 
@@ -250,7 +264,7 @@
         ((not (pair? e)) (error "hosted: can't compile" e))
         (else
          (let h (car e)
-           (cond ((memq h '(quote %const)) (cons nil (constant (k-st k) (cadr e))))
+           (cond ((one-of? h '(quote %const)) (cons nil (constant (k-st k) (cadr e))))
                  ((eq? h 'if) (comp-if (cadr e) (caddr e) (if (null? (cdr (cddr e))) nil (cadddr e)) k env tl))
                  ((eq? h 'cond) (comp (cond->if (cdr e)) k env tl))
                  ((eq? h 'and) (comp-and (cdr e) k env))
@@ -259,8 +273,8 @@
                  ((eq? h 'let) (comp-let (cadr e) (caddr e) (cadddr e) k env tl))
                  ((eq? h 'letrec) (comp-letrec (group e) (letrec-body e) k env tl))
                  ((eq? h 'fn) (comp-fn e k env))
-                 ((memq h '(set! while)) (error "hosted:" h "is for kernels only"))
-                 ((memq h '(run code)) (error "hosted: staging inside the hosted tier is S5's:" h))
+                 ((one-of? h '(set! while)) (error "hosted:" h "is for kernels only"))
+                 ((one-of? h '(run code)) (error "hosted: staging inside the hosted tier is S5's:" h))
                  (else (comp-call h (cdr e) k env tl)))))))
 
 (def (comp-var x k env)
@@ -281,7 +295,7 @@
   (let* ((st (k-st k)) (gs (st-globals st)))
     (if (map-has? gs x) (map-get gs x)
         (let g ((k-global k) x)
-          (cond ((and (not (and g (eq? (car g) 'fn))) (assoc x prims))
+          (cond ((and (not (and g (eq? (car g) 'fn))) (assoc x (st-prims st)))
                  (do (map-set! gs x (list 'prim)) (list 'prim)))
                 ((and (not g) (eq? x 'empty-map))
                  (let entry (list 'const (constant st empty-map))
@@ -406,7 +420,7 @@
         (temp k (string-append "eb_closure(" w ", " (show arity) ", " (show (length fv)) ", " (c-array fv) ")")))))
 
 (def (prim-closure p k)            ; a primitive used as a value
-  (let* ((pr (assoc p prims)) (n (prim-arity pr)))
+  (let* ((pr (assoc p (st-prims (k-st k)))) (n (prim-arity pr)))
     (if (< n 0) (error "hosted: a primitive of any number of arguments can't be a value yet:" p)
         (let* ((st (k-st k)) (w (string-append "prim_" (sym-c p) "_clo"))
                (xs (map (fn (i) (string-append "a" (show i))) (range 0 n))))
@@ -437,7 +451,7 @@
                           "EB_NIL"))
                    (else (with-lines (car p) (temp k (string-append (cadr entry) "(" (comma (append (cdr p) (cadddr entry))) ")")))))))
           ((and entry (eq? (car entry) 'prim))
-           (let* ((pr (assoc h prims)) (p (seq (map (fn (a) (comp a k env #f)) args))))
+           (let* ((pr (assoc h (st-prims (k-st k)))) (p (seq (map (fn (a) (comp a k env #f)) args))))
              (if (or (< (prim-arity pr) 0) (= (prim-arity pr) (length args)))
                  (with-lines (car p) (temp k ((prim-c pr) (cdr p))))
                  (error "hosted:" h "takes" (prim-arity pr) "arguments, called with" (length args)))))

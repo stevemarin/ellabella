@@ -5,6 +5,7 @@ from typing import Any
 
 from .printer import flat, show
 from .reader import Form
+from .syntax import EVAL_PRIMS
 from .values import (
     AND,
     CODE,
@@ -161,6 +162,8 @@ class Checker:
                 return t, (frozenset([i]) if m >= 1 else E0)
             if e in self.g:
                 return self.g[e], E0
+            if e.name in EVAL_PRIMS:  # the eb implementation's interface: linked natively (58-62)
+                return UNK, E0
             self.err(f"unbound variable {e.name}", e)
             return UNK, E0
         if isinstance(e, bool):

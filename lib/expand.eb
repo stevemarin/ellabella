@@ -38,7 +38,9 @@
 ;; directory), 22 the instances made, newest first, ((path . phase) ...),
 ;; 23 read-file, 24 the prototype's primitives (a set), 25 the effects a
 ;; call of generates while generating (R6: the effects, and error), 26 the
-;; builder brackets build with (31, later.eb's), 27 the program's module.
+;; builder brackets build with (31, later.eb's), 27 the program's module, 28
+;; each module-level function's Core, (fn params body): Interp.fn_asts, what
+;; the hosted tier compiles (62).
 
 (import "read.eb")
 (import "code.eb")
@@ -55,7 +57,7 @@
         ex-unbound-in-bracket ex-stage-error ex-lang-error ex-package-reader ex-generated-effect
         ex-basename ex-statement? ex-clip-flat ex-splice-of ex-splice-fn ex-splice-fixed ex-here
         ex-splice-located ex-syntax ex-syntax-env ex-syntax-datum ex-syntax-n ex-syntax-module
-        ex-nth ex-var-binding? ex-splice? ex-module-build?)
+        ex-nth ex-var-binding? ex-splice? ex-module-build? ex-config ex-fn-asts path-join)
 
 ;; ---------------------------------------------------------------- state
 (def (ex-init! cfg read)
@@ -65,11 +67,13 @@
         (push! s (transient empty-map)) (push! s cfg) (push! s nil) (push! s read)
         (push! s (set-of-list (config 'prims)))
         (push! s (set-of-list (cons 'error (config 'effects))))
-        (push! s 'code) (push! s nil)
+        (push! s 'code) (push! s nil) (push! s (transient empty-map))
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
 (def (config k) (cdr (assoc k (st 21))))
+(def (ex-config k) (config k))
+(def (ex-fn-asts) (st 28))
 (def (with-slot i v thunk)         ; thunk(), with state i set to v
   (let saved (st i)
     (do (st-set! i v) (protect thunk (fn () (st-set! i saved))))))
@@ -472,12 +476,17 @@
               (let* ((xs (core-items x))
                      (body (if (= (vector-length items) 3) (vector-ref items 2)
                                (core (list->vector (cons 'do (vec-from items 2))) ""))))
-                (define-global! (vector-ref xs 0)
-                  (make-closure (core (list->vector (vec-from xs 1)) "") body genv (vector-ref xs 0))))
-              (let v (eb-ev (vector-ref items 2) genv)
-                (define-global! x (if (and (core-closure? v) (not (record-get v 'closure 3)))
-                                      (make-closure (core-closure-params v) (core-closure-body v) (core-closure-env v) x)
-                                      v)))))
+                (let params (core (list->vector (vec-from xs 1)) "")
+                  (do (map-set! (st 28) (vector-ref xs 0) (core (vector 'fn params body) ""))
+                      (define-global! (vector-ref xs 0) (make-closure params body genv (vector-ref xs 0))))))
+              (let e (vector-ref items 2)
+                (do (if (and (core? e) (> (vector-length (core-items e)) 0) (eq? (vector-ref (core-items e) 0) 'fn))
+                        (map-set! (st 28) x e)
+                        (map-remove! (st 28) x))
+                    (let v (eb-ev e genv)
+                      (define-global! x (if (and (core-closure? v) (not (record-get v 'closure 3)))
+                                            (make-closure (core-closure-params v) (core-closure-body v) (core-closure-env v) x)
+                                            v)))))))
         (eb-ev c genv))))
 (def (ex-run-forms forms) (ex-each run-form forms))
 

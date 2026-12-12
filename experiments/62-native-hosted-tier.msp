@@ -1,0 +1,102 @@
+; 62 — the hosted tier, native (roadmap Plan 5, S3's first step).
+;
+; Since 61 a program runs natively with no Python and prints what stage 0
+; prints; compiling to C did not: hosted-c, hosted-exe and hosted-load were
+; the prototype's, which handed lib/hosted.eb a module's functions and
+; built and loaded what it wrote. Now the native program has them:
+;
+;   hosted.eb       compiled in; what it asks of a module-level name (its
+;                   Core, a value, or a primitive) the native program answers
+;                   from what it recorded running each definition (fn_asts)
+;   c-compile       C text to a program, or a shared library, with cc -O2,
+;                   named by the text's content; c-exec runs a program, with
+;                   arguments. Effects, handed to the native program as
+;                   print and read-file are
+;   hosted-load     dlopen: a unit with a heap of its own, its values copied
+;                   onto the native program's through its eb_host_*
+;                   functions; a function comes back as a function
+;
+; So the native program compiles itself: lib/native.eb, with the links that
+; make eval.eb's % interface core.eb's functions, is the same C natively as
+; at stage 0, byte for byte, and the program built from it (eb1, built by
+; eb0, which the prototype built) runs every experiment as eb0 does.
+;
+; The acceptance test: tests/native.py --self (eb1 against native's goldens,
+; and eb0's C for itself against the prototype's), and this file natively:
+; 50, 51 and 57, the hosted tier's own experiments, run whole natively too.
+
+(import "../lib/native.eb" native-main native-links)
+
+(def (report label thunk)          ; a value, or an error's first line
+  (let r (try thunk)
+    (print label (if (car r) (cdr r) (first-line (cdr r) 0)))))
+(def (first-line s i)
+  (cond ((= i (string-length s)) s)
+        ((= (string-ref s i) 10) (substring s 0 i))
+        (else (first-line s (+ i 1)))))
+(def (lines-of s)                  ; s's lines, as a vector
+  (let b (transient (vector))
+    (letrec go (fn (i start)
+                 (cond ((= i (string-length s))
+                        (do (if (< start i) (push! b (substring s start i)) nil) (freeze! b)))
+                       ((= (string-ref s i) 10) (do (push! b (substring s start i)) (go (+ i 1) (+ i 1))))
+                       (else (go (+ i 1) start))))
+      (go 0 0))))
+
+;; ---------------------------------------- C from a program, natively
+(print "=== 1. hosted-c and hosted-exe")
+(record point (x num) (y num))
+(def (norm1 p) (+ (abs (point-x p)) (abs (point-y p))))
+(def (abs n) (if (< n 0) (- 0 n) n))
+(def (walk n p) (if (= n 0) p (walk (- n 1) (make-point (+ (point-x p) 3) (- (point-y p) 5)))))
+(def c1 (hosted-c `(norm1 (walk 1000 (make-point 0 0)))))
+(let ls (lines-of c1)
+  (do (print "lines of C:" (vector-length ls) "  its functions:")
+      (letrec go (fn (i) (if (= i (vector-length ls)) nil
+                             (let l (vector-ref ls i)
+                               (do (if (and (> (string-length l) 9) (equal? (substring l 0 9) "static V ")
+                                            (equal? (substring l (- (string-length l) 1) (string-length l)) ";")
+                                            (> (string-length l) 11) (equal? (substring l 9 11) "g_"))
+                                       (print "  " l) nil)
+                                   (go (+ i 1))))))
+        (go 0))))
+(def exe (hosted-exe `(norm1 (walk 1000 (make-point 0 0)))))
+(print "the program prints:" (c-exec exe) "  run:" (norm1 (walk 1000 (make-point 0 0))))
+(def args-exe (hosted-exe `(command-line)))
+(print "with arguments:    " (c-exec args-exe '("one" "two words")))
+(report "a failing program: " (fn () (c-exec (hosted-exe `(car '())))))
+(report "not code:          " (fn () (hosted-c 42)))
+
+;; ---------------------------------------- hosted-load: a unit in this program
+(print "=== 2. hosted-load")
+(def (counter-step acc x) (if (null? x) acc (counter-step (+ acc (car x)) (cdr x))))
+(def sum (hosted-load `(fn (xs) (counter-step 0 xs))))
+(print "a function back:   " sum "  called:" (sum '(1 2 3 4)) (sum '()))
+(def pair-up (hosted-load `(fn (f) (cons (f 3) f))))
+(def adder (hosted-load `(fn (n) (fn (m) (+ n m)))))
+(def add10 (adder 10))
+(print "a closure back:    " add10 (add10 5) (add10 -10))
+(print "data both ways:    " ((hosted-load `(fn (v) (list (vector-ref v 1) (point-y (vector-ref v 2)))))
+                              (vector 'a "b" (make-point 1 2))))
+(report "a closure of ours:  " (fn () (sum (list (fn (x) x)))))
+(report "a trap in the unit: " (fn () (sum '(1 a))))
+(def grow (hosted-load `(fn (n) (letrec go (fn (i acc) (if (= i n) (length acc) (go (+ i 1) (cons i acc)))) (go 0 nil)))))
+(print "its heap:          " (grow 10000) (map car (hosted-heap grow)))
+
+;; ---------------------------------------- the native program compiles itself
+(print "=== 3. lib/native.eb, compiled")
+(def self (hosted-c `(native-main (fn (s) (print s)) (fn (p) (read-file p)) (fn () (command-line)) '((stdlib . "lib"))
+                                  (fn (src shared) (c-compile src shared)) (fn (exe args) (c-exec exe args))
+                                  (fn (path) (c-hosted-run path)))
+                    native-links))
+(def (line-start s i)              ; where the line ending before i starts
+  (cond ((= i 0) 0) ((= (string-ref s (- i 1)) 10) i) (else (line-start s (- i 1)))))
+(def (last-lines s end n)          ; the last n lines of s, the last ending at end
+  (if (= n 0) nil
+      (let a (line-start s end)
+        (append (last-lines s (- a 1) (- n 1)) (list (substring s a end))))))
+(def (text-end s i) (if (and (> i 0) (= (string-ref s (- i 1)) 10)) (text-end s (- i 1)) i))
+(print "bytes of C:" (string-length self))
+(print "first:" (first-line self 0))
+(print "last:")
+(map (fn (l) (print "      " l)) (last-lines self (text-end self (string-length self)) 4))

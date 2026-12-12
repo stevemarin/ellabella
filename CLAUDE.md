@@ -15,7 +15,7 @@ bootstrap compiler; the end state is a self-hosted ellabella
   (code values as later values: staged functions, 43) → `images` →
   `fork` → `pygen` (`--compile`) → `cgen` (offshore to C) → `prims` →
   `memory` → `check` (level checker) → `ebeval` (the evaluator in eb's
-  primitives, 52–55) → `native` (building and running `--native`'s program, 58–60) → `cli`.
+  primitives, 52–55) → `native` (building and running `--native`'s program, 58–62) → `cli`.
   An import from a lower module is a plain `from .x import`; one from a higher
   module is `lazy from .x import` (Python 3.15), which is how the cycles
   between them are broken. Keep to that rule when adding imports.
@@ -49,8 +49,8 @@ bootstrap compiler; the end state is a self-hosted ellabella
   Python consumers retire; roadmap Plan 5, "S2 on eb data"). `lib/read.eb`
   is the reader, written to compile with the hosted tier. Since 57 the
   runtime has builders (malloc'd, registered as the collector's roots), maps
-  and `try`, so eb code there may keep its state in builders; not yet
-  `map-keys`. Hosted code resolves relative paths against the file being
+  and `try`, so eb code there may keep its state in builders (and `map-keys`
+  since 61). Hosted code resolves relative paths against the file being
   run, as stage 0 does. `%` primitives aren't added any more.
 - Since 58 the evaluator runs natively: `lib/core.eb` is eval.eb's `%`
   interface over eb data, and `lib/native.eb` links them (`hosted-exe`'s links:
@@ -90,6 +90,12 @@ bootstrap compiler; the end state is a self-hosted ellabella
   too, since the prototype expands the libraries (`builder-info`). Natively a
   string's byte i may be inside a character: test prefixes with code.eb's
   `bytes-at?`, not `substring`, which refuses to split one.
+- Since 62 `lib/hosted.eb` is compiled in too: `hosted-c`, `hosted-exe` and
+  `hosted-load` are native (runtime/eb.c's `c-compile`, `c-exec` and
+  `c-hosted-run`, handed to `native-main` as effects; `dlopen` for a unit).
+  The prototype has the runtime's names as stubs, so native.eb expands there.
+  `--native-self` runs a program with eb1, the native program built by the
+  native program (`native.self_build`).
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with
   an acceptance test; README.md and docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and
@@ -103,6 +109,7 @@ bootstrap compiler; the end state is a self-hosted ellabella
 
 ```bash
 uv run ellabella2 [--compile] [--cache=DIR] [--erase-check] [--eval=eb] file.msp
+uv run ellabella2 --native file.msp           # the native program runs it (58-62); --native-self: eb1 does (62)
 uv run ellabella2 build file.msp [dir/name]   # run it, then write its kernels as C (41)
 uv run ellabella2 --check-proofs file.msp     # C with proved indexes checked anyway (42)
 python3 tests/golden.py [NN ...]      # both modes vs tests/golden/; --update rewrites
@@ -110,7 +117,7 @@ python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders 
 python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
 python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52–55); ~7 min
 python3 tests/reader.py               # lib/read.eb, native, reads every source as the prototype (56)
-python3 tests/native.py [-v] [NN ...] # every experiment with --native vs native's golden (61); --update records them
+python3 tests/native.py [-v] [NN ...] # every experiment with --native vs native's golden (61); --update records them; --self: with eb1 (62)
 python3 tests/verify.py [--fast]      # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~7 min, --fast skips WP on every experiment
 uv run mypy                           # strict, src/ and tests/
 uv run ruff check src tests

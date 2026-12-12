@@ -501,6 +501,12 @@ UTF-8 character. `tests/native.py` is the native implementation's golden
 harness: every experiment's output is compared with the interpreted golden, or,
 where native stops at a retired consumer, with its own
 (`tests/golden/NN--native.out`, which records where). 30 of 66 run whole.
+In 62 the hosted tier runs natively too: `lib/hosted.eb` is compiled into the
+native program, which builds C programs (`c-compile`, `c-exec`) and loads
+units with `dlopen` (`hosted-load`), so 50, 51 and 57 run whole natively. The
+native program compiles `lib/native.eb` to the same C as the prototype, byte
+for byte (about a megabyte), and the program built from that C (`eb1`, run with
+`--native-self`) runs every experiment as the first does. 34 of 67 run whole.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
@@ -602,6 +608,7 @@ integer overflow (24).
 | 59  | brackets and placement on eb data, native  | yes            | `bracket.eb` and `place.eb` over `lib/code.eb`'s eb data, generation's rules in `lib/later.eb`: 27 of 64 experiments print their goldens natively, every staging one needing no retired consumer and nothing of 60's                             |
 | 60  | names, splices and modules on eb data, native | yes         | `lib/expand.eb`: the module system, `def~`, top-level `~`, `load` and `names.eb`'s interface over eb data; `--native` expands natively too: 28 of 64 experiments print their goldens, every one that uses no retired consumer                     |
 | 61  | the printer in eb, native                  | yes            | maps in stage 0's order (blake2b and `map-keys` in the runtime), builders, `surface-show` and `source-code` natively; a golden harness for the native implementation: 66 of 66 match their native goldens, 30 run whole                 |
+| 62  | the hosted tier, native                    | yes            | `hosted-c`, `hosted-exe` and `hosted-load` natively (`c-compile`, `c-exec`, `dlopen`); the native program compiles itself to C byte-identical to the prototype's, and the program that builds (eb1) runs all 67 experiments as eb0 does |
 
 ### What plain MSP can do
 
@@ -988,8 +995,10 @@ that with the same machinery, by treating the file itself as a bracket.
   natively (roadmap Plan 5, "S2 on eb data"); the reader, the runtime's state,
   the evaluator, brackets and placement, names, splices and modules, and the
   printer are done (56–61): a program runs natively with no Python and prints
-  what the prototype prints, checked by a golden harness of its own. S3 is
-  next: the implementation, compiled by the hosted tier, is the compiler.
+  what the prototype prints, checked by a golden harness of its own. S3 has
+  begun: the hosted tier runs natively (62), so the native program compiles
+  itself, to the prototype's C. Next, 63: the compiler, a program's forms
+  compiled to hosted-tier C.
 - Compile generators too, so the cost of generation can be measured on the same
   footing. That comes with self-hosting, since the Python back end is frozen. In
   19, generating is still 5 ms for 16 functions, against 1 ms for Python to

@@ -11,8 +11,9 @@
      ...000   a pointer to an object in the arena (never 0)
 
    An object is a header word, then its raw words (never scanned), then its
-   fields (values). Header: fields << 24 | raw words << 8 | kind << 1;
-   copying replaces it with the new address | 1.
+   fields (values). Header: fields << 36 | raw words << 8 | kind << 1, 28
+   bits each (62: a string's bytes are raw words, and a megabyte of C is
+   more than 16 bits of them); copying replaces it with the new address | 1.
 
    Memory (§8, measured in 21d): one reserved range, bump-allocated, so
    address order is age. Every function call records the top as its mark;
@@ -33,12 +34,16 @@
 #endif
 #pragma GCC diagnostic ignored "-Wunused-label"
 #include <limits.h>
+#include <dlfcn.h>
 #include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 typedef uintptr_t V;
 
@@ -101,18 +106,19 @@ static void eb_init_arena(void) {
   eb_root.mark = eb_base;
 }
 
+#define EB_HDR_MAX 0xfffffffL
 static inline V *eb_alloc(long kind, long raw, long fields) {
   long n = 1 + raw + fields;
   V *p = eb_top;
-  if (p + n > eb_end) eb_trap("out of memory");
+  if (p + n > eb_end || raw > EB_HDR_MAX || fields > EB_HDR_MAX) eb_trap("out of memory");
   eb_top = p + n;
   eb_allocated += n;
-  p[0] = ((V)fields << 24) | ((V)raw << 8) | ((V)kind << 1);
+  p[0] = ((V)fields << 36) | ((V)raw << 8) | ((V)kind << 1);
   return p;
 }
 #define EB_KIND(p) ((long)((p)[0] >> 1) & 0x7f)
-#define EB_RAW(p) ((long)((p)[0] >> 8) & 0xffff)
-#define EB_NFIELDS(p) ((long)((p)[0] >> 24))
+#define EB_RAW(p) ((long)((p)[0] >> 8) & EB_HDR_MAX)
+#define EB_NFIELDS(p) ((long)((p)[0] >> 36))
 #define EB_OBJ(v) ((V *)(v))
 #define EB_FIELD(v, i) (EB_OBJ(v)[1 + EB_RAW(EB_OBJ(v)) + (i)])
 
@@ -1002,6 +1008,315 @@ static V eb_freeze(V h) { /* the value built; the builder is dead after it */
   else r = eb_string(b->bytes ? b->bytes : "", b->n);
   EB_OBJ(h)[1] = 0;
   eb_bld_free(b);
+  return r;
+}
+
+/* ------------------------------------------------------------- C programs */
+/* (c-compile src [shared]) -> the path of the program (or with shared, the
+   library) cc -O2 builds from C text src (62), in a directory of its own,
+   named by src's content: built once.
+   (c-exec exe [args]) -> what it prints, its last newline dropped; it fails
+   with what it wrote to stderr. The native program builds and runs hosted
+   programs with them (hosted-exe, 51), as stage 0 does with c_build. */
+static void eb_text_puts(eb_text *t, const char *s) { eb_text_put(t, s, (long)strlen(s)); }
+static void eb_text_file(eb_text *t, const char *path) { /* t: path's bytes, or empty */
+  t->n = 0;
+  FILE *f = fopen(path, "rb");
+  if (!f) return;
+  char buf[4096];
+  size_t k;
+  while ((k = fread(buf, 1, sizeof buf, f)) > 0) eb_text_put(t, buf, (long)k);
+  fclose(f);
+}
+static void eb_text_quote(eb_text *t, const char *s) { /* s for sh, in '' */
+  eb_text_put(t, "'", 1);
+  for (; *s; s++)
+    if (*s == '\'') eb_text_put(t, "'\\''", 4);
+    else eb_text_put(t, s, 1);
+  eb_text_put(t, "'", 1);
+}
+static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
+  if (nargs < 1 || nargs > 2 || !eb_kind_is(xs[0], K_STR)) eb_trap("c-compile: expected C source, as a string");
+  V src = xs[0];
+  int shared = nargs == 2 && xs[1] != EB_FALSE && xs[1] != EB_NIL;
+  const char *tmp = getenv("TMPDIR");
+  char dir[512], out[600], path[620], err[620];
+  snprintf(dir, sizeof dir, "%s/eb-c-%ld", tmp && *tmp ? tmp : "/tmp", (long)getuid());
+  mkdir(dir, 0700);
+  uint64_t d = eb_digest48((const unsigned char *)EB_STR_BYTES(src), EB_STR_LEN(src));
+  snprintf(out, sizeof out, "%s/%012llx-%ld%s", dir, (unsigned long long)d, EB_STR_LEN(src), shared ? ".so" : "");
+  snprintf(path, sizeof path, "%s.c", out);
+  snprintf(err, sizeof err, "%s.err", out);
+  if (access(out, R_OK) != 0) {
+    FILE *f = fopen(path, "wb");
+    if (!f || fwrite(EB_STR_BYTES(src), 1, (size_t)EB_STR_LEN(src), f) != (size_t)EB_STR_LEN(src))
+      eb_trap("c-compile: can't write the C");
+    fclose(f);
+    eb_text cmd = {0, 0, 0};
+    eb_text_puts(&cmd, "cc -O2 -std=c11 -D_POSIX_C_SOURCE=199309L -Wall ");
+    if (shared) eb_text_puts(&cmd, "-shared -fPIC -Wl,-Bsymbolic "); /* a call inside the unit stays in it */
+    eb_text_puts(&cmd, "-I . -o ");
+    eb_text_quote(&cmd, out), eb_text_puts(&cmd, " "), eb_text_quote(&cmd, path);
+    eb_text_puts(&cmd, " 2> "), eb_text_quote(&cmd, err), eb_text_put(&cmd, "", 1);
+    int rc = system(cmd.s);
+    free(cmd.s);
+    if (rc != 0) {
+      eb_text e = {0, 0, 0};
+      eb_text_puts(&e, "C compiler failed:\n");
+      eb_text_file(&e, err);
+      while (e.n && (e.s[e.n - 1] == '\n' || e.s[e.n - 1] == ' ')) e.n--;
+      eb_text_put(&e, "", 1);
+      eb_trap(e.s);
+    }
+  }
+  return eb_string(out, (long)strlen(out));
+}
+static V eb_c_exec(long n, const V *xs) { /* (c-exec exe [args]) */
+  if (n < 1 || n > 2 || !eb_kind_is(xs[0], K_STR)) eb_trap("c-exec: expected a program's path, and a list of arguments");
+  const char *tmp = getenv("TMPDIR");
+  char err[600];
+  snprintf(err, sizeof err, "%s/eb-c-exec-%ld-%ld.err", tmp && *tmp ? tmp : "/tmp", (long)getuid(), (long)getpid());
+  eb_text cmd = {0, 0, 0}, o = {0, 0, 0};
+  eb_text_quote(&cmd, EB_STR_BYTES(xs[0]));
+  for (V p = n == 2 ? xs[1] : EB_NIL; p != EB_NIL; p = eb_cdr(p)) {
+    if (!eb_kind_is(eb_car(p), K_STR)) eb_trap("c-exec: an argument must be a string");
+    eb_text_puts(&cmd, " "), eb_text_quote(&cmd, EB_STR_BYTES(eb_car(p)));
+  }
+  eb_text_puts(&cmd, " 2> "), eb_text_quote(&cmd, err), eb_text_put(&cmd, "", 1);
+  fflush(stdout);
+  FILE *f = popen(cmd.s, "r");
+  free(cmd.s);
+  if (!f) eb_trap("c-exec: can't run the program");
+  char buf[4096];
+  size_t k;
+  while ((k = fread(buf, 1, sizeof buf, f)) > 0) eb_text_put(&o, buf, (long)k);
+  int rc = pclose(f);
+  if (rc != 0) {
+    eb_text e = {0, 0, 0};
+    char m[64];
+    eb_text_put(&e, m, snprintf(m, sizeof m, "the program failed (%d):\n", WIFEXITED(rc) ? WEXITSTATUS(rc) : -1));
+    eb_text s = {0, 0, 0};
+    eb_text_file(&s, err);
+    long a = 0, z = s.n;   /* stripped, as Python's strip() */
+    while (a < z && (s.s[a] == '\n' || s.s[a] == ' ' || s.s[a] == '\t')) a++;
+    while (z > a && (s.s[z - 1] == '\n' || s.s[z - 1] == ' ' || s.s[z - 1] == '\t')) z--;
+    eb_text_put(&e, s.s ? s.s + a : "", z - a), eb_text_put(&e, "", 1);
+    remove(err);
+    eb_trap(e.s);
+  }
+  remove(err);
+  while (o.n && o.s[o.n - 1] == '\n') o.n--;
+  V r = eb_string(o.s ? o.s : "", o.n);
+  free(o.s);
+  return r;
+}
+
+/* ------------------------------------------------------------- hosted units */
+/* hosted-load, natively (62): a unit built as a shared library, loaded with
+   dlopen, with a heap of its own. What it returns is copied onto this heap
+   through its eb_host_* functions, as prims.py's Hosted does with ctypes; a
+   function in it comes back as (hosted-fn unit v), which native.eb makes a
+   primitive. What one call made is dropped once its result is read back,
+   unless the result holds a function. */
+typedef struct {
+  long (*tag)(V);
+  long (*int_)(V);
+  V (*mkint)(long);
+  V (*cons)(V, V);
+  V (*car)(V);
+  V (*cdr)(V);
+  V (*intern)(const char *);
+  const char *(*sym_name)(V);
+  V (*string)(const char *, long);
+  long (*str_len)(V);
+  const char *(*str_bytes)(V);
+  V (*vector)(long, const V *);
+  long (*vec_len)(V);
+  V (*vec_ref)(V, long);
+  V (*record)(long, const V *);
+  V (*empty_map)(void);
+  V (*map_set)(V, V, V);
+  long (*map_cap)(V);
+  V (*map_slot)(V, long);
+  V *(*top)(void);
+  void (*reset)(V *);
+  void (*stats)(long *);
+  const char *(*run)(V *);
+  const char *(*call)(V, long, const V *, V *);
+  void *handle;
+} eb_unit_lib;
+static eb_unit_lib *eb_units;
+static long eb_nunits, eb_capunits;
+static void eb_hosted_fail(const char *msg) {
+  char m[1024];
+  snprintf(m, sizeof m, "hosted: %s", msg);
+  eb_trap(m);
+}
+static eb_unit_lib *eb_unit_of(V u) {
+  long i = EB_ISFIX(u) ? EB_UNFIX(u) : -1;
+  if (i < 0 || i >= eb_nunits) eb_trap("hosted: not a loaded unit");
+  return &eb_units[i];
+}
+static V eb_from_unit(eb_unit_lib *L, long u, V v, int *made) {
+  long tag = L->tag(v);
+  switch (tag) {
+  case 0: return EB_NIL;
+  case 1: return v == EB_TRUE ? EB_TRUE : EB_FALSE;
+  case 2: return eb_int(L->int_(v));
+  case 3: return eb_intern(L->sym_name(v));
+  case 4: {
+    long n = 0;
+    for (V p = v; L->tag(p) == 4; p = L->cdr(p)) n++;
+    V *xs = malloc((size_t)(n ? n : 1) * sizeof(V)), p = v;
+    if (!xs) eb_trap("out of memory");
+    for (long i = 0; i < n; i++, p = L->cdr(p)) xs[i] = eb_from_unit(L, u, L->car(p), made);
+    V r = eb_from_unit(L, u, p, made);
+    for (long i = n - 1; i >= 0; i--) r = eb_cons(xs[i], r);
+    free(xs);
+    return r;
+  }
+  case 6: return eb_string(L->str_bytes(v), L->str_len(v));
+  case 7: {
+    *made = 1;
+    V f[3] = {eb_intern("hosted-fn"), EB_FIX(u), eb_int((long)v)};
+    return eb_make_record(3, f);
+  }
+  case 8: case 9: {
+    long n = L->vec_len(v);
+    V *xs = malloc((size_t)(n ? n : 1) * sizeof(V));
+    if (!xs) eb_trap("out of memory");
+    for (long i = 0; i < n; i++) xs[i] = eb_from_unit(L, u, L->vec_ref(v, i), made);
+    V r = tag == 8 ? eb_vector(n, xs) : eb_make_record(n, xs);
+    free(xs);
+    return r;
+  }
+  case 10: eb_trap("hosted: a builder can't leave hosted code: freeze! it");
+  case 11: {
+    V m = eb_empty_map();
+    for (long i = 0, cap = L->map_cap(v); i < cap; i++) {
+      V k = L->map_slot(v, 2 * i);
+      if (k != EB_UNSET) m = eb_map_set(m, eb_from_unit(L, u, k, made), eb_from_unit(L, u, L->map_slot(v, 2 * i + 1), made));
+    }
+    return m;
+  }
+  default: {
+    char m[64];
+    snprintf(m, sizeof m, "hosted: a value of unknown kind %ld", tag);
+    eb_trap(m);
+    return EB_NIL;
+  }
+  }
+}
+static V eb_to_unit(eb_unit_lib *L, long u, V x) {
+  if (x == EB_NIL || x == EB_TRUE || x == EB_FALSE) return x;
+  if (eb_isint(x)) return L->mkint(eb_ival(x, "hosted"));
+  if (EB_ISSYM(x)) return L->intern(eb_sym_name(x));
+  if (eb_kind_is(x, K_STR)) return L->string(EB_STR_BYTES(x), EB_STR_LEN(x));
+  if (eb_kind_is(x, K_PAIR)) {
+    long n = 0;
+    V p = x;
+    for (; eb_kind_is(p, K_PAIR); p = EB_OBJ(p)[2]) n++;
+    V *xs = malloc((size_t)(n ? n : 1) * sizeof(V));
+    if (!xs) eb_trap("out of memory");
+    p = x;
+    for (long i = 0; i < n; i++, p = EB_OBJ(p)[2]) xs[i] = eb_to_unit(L, u, EB_OBJ(p)[1]);
+    V r = eb_to_unit(L, u, p);
+    for (long i = n - 1; i >= 0; i--) r = L->cons(xs[i], r);
+    free(xs);
+    return r;
+  }
+  if (eb_kind_is(x, K_VEC) || eb_kind_is(x, K_REC)) {
+    long n = EB_NFIELDS(EB_OBJ(x));
+    if (eb_kind_is(x, K_REC) && EB_OBJ(x)[1] == eb_intern("hosted-fn")) {
+      if (EB_OBJ(x)[2] != EB_FIX(u)) eb_trap("hosted: can't pass a function of another unit to hosted code");
+      return (V)eb_ival(EB_OBJ(x)[3], "hosted");
+    }
+    V *xs = malloc((size_t)(n ? n : 1) * sizeof(V));
+    if (!xs) eb_trap("out of memory");
+    for (long i = 0; i < n; i++) xs[i] = eb_to_unit(L, u, EB_OBJ(x)[1 + i]);
+    V r = eb_kind_is(x, K_VEC) ? L->vector(n, xs) : L->record(n, xs);
+    free(xs);
+    return r;
+  }
+  if (eb_kind_is(x, K_MAP)) {
+    V m = L->empty_map();
+    for (V ks = eb_map_keys(x); ks != EB_NIL; ks = EB_OBJ(ks)[2]) {
+      V k = EB_OBJ(ks)[1];
+      V kv[2] = {x, k};
+      m = L->map_set(m, eb_to_unit(L, u, k), eb_to_unit(L, u, eb_map_get(2, kv)));
+    }
+    return m;
+  }
+  eb_trap("hosted: can't pass that to hosted code");
+  return EB_NIL;
+}
+/* (c-hosted-run path) -> (unit made? . value): load the unit, run it */
+static V eb_c_hosted_run(V path) {
+  if (!eb_kind_is(path, K_STR)) eb_trap("c-hosted-run: expected a shared library's path");
+  void *h = dlopen(EB_STR_BYTES(path), RTLD_NOW | RTLD_LOCAL);
+  if (!h) eb_hosted_fail(dlerror());
+  long u = -1;
+  for (long i = 0; i < eb_nunits; i++)
+    if (eb_units[i].handle == h) u = i;
+  if (u < 0) {
+    if (eb_nunits == eb_capunits) {
+      eb_capunits = eb_capunits ? 2 * eb_capunits : 8;
+      eb_units = realloc(eb_units, (size_t)eb_capunits * sizeof *eb_units);
+      if (!eb_units) eb_trap("out of memory");
+    }
+    eb_unit_lib *L = &eb_units[eb_nunits];
+    L->handle = h;
+#define EB_SYM(f, name) if (!(*(void **)&L->f = dlsym(h, name))) eb_hosted_fail("a unit without " name)
+    EB_SYM(tag, "eb_tag"); EB_SYM(int_, "eb_host_int"); EB_SYM(mkint, "eb_host_mkint");
+    EB_SYM(cons, "eb_host_cons"); EB_SYM(car, "eb_host_car"); EB_SYM(cdr, "eb_host_cdr");
+    EB_SYM(intern, "eb_host_intern"); EB_SYM(sym_name, "eb_host_sym_name"); EB_SYM(string, "eb_host_string");
+    EB_SYM(str_len, "eb_host_str_len"); EB_SYM(str_bytes, "eb_host_str_bytes"); EB_SYM(vector, "eb_host_vector");
+    EB_SYM(vec_len, "eb_host_vec_len"); EB_SYM(vec_ref, "eb_host_vec_ref"); EB_SYM(record, "eb_host_record");
+    EB_SYM(empty_map, "eb_host_empty_map"); EB_SYM(map_set, "eb_host_map_set"); EB_SYM(map_cap, "eb_host_map_cap");
+    EB_SYM(map_slot, "eb_host_map_slot"); EB_SYM(top, "eb_host_top"); EB_SYM(reset, "eb_host_reset");
+    EB_SYM(stats, "eb_host_stats"); EB_SYM(run, "eb_host_run"); EB_SYM(call, "eb_host_call");
+#undef EB_SYM
+    u = eb_nunits++;
+  }
+  eb_unit_lib *L = &eb_units[u];
+  V out = 0;
+  fflush(stdout);
+  const char *what = L->run(&out);
+  if (what) eb_hosted_fail(what);
+  int made = 0;
+  V r = eb_from_unit(L, u, out, &made);
+  return eb_cons(EB_FIX(u), eb_cons(EB_BOOL(made), r));
+}
+/* (c-hosted-call unit v args) -> (made? . value): hosted function v of unit, called */
+static V eb_c_hosted_call(V unit, V fv, V args) {
+  eb_unit_lib *L = eb_unit_of(unit);
+  long u = EB_UNFIX(unit), n = 0;
+  V *mark = L->top();
+  for (V p = args; p != EB_NIL; p = eb_cdr(p)) n++;
+  V *xs = malloc((size_t)(n ? n : 1) * sizeof(V)), p = args;
+  if (!xs) eb_trap("out of memory");
+  for (long i = 0; i < n; i++, p = EB_OBJ(p)[2]) xs[i] = eb_to_unit(L, u, EB_OBJ(p)[1]);
+  V out = 0;
+  fflush(stdout);
+  const char *what = L->call((V)eb_ival(fv, "hosted"), n, xs, &out);
+  free(xs);
+  if (what) {
+    char m[1024];
+    snprintf(m, sizeof m, "%s", what);
+    L->reset(mark);
+    eb_hosted_fail(m);
+  }
+  int made = 0;
+  V r = eb_from_unit(L, u, out, &made);
+  if (!made) L->reset(mark);
+  return eb_cons(EB_BOOL(made), r);
+}
+/* (c-hosted-stats unit) -> (allocated collections copied peak builders), since the last ask */
+static V eb_c_hosted_stats(V unit) {
+  long s[5];
+  eb_unit_of(unit)->stats(s);
+  V r = EB_NIL;
+  for (int i = 4; i >= 0; i--) r = eb_cons(eb_int(s[i]), r);
   return r;
 }
 

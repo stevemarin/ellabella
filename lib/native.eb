@@ -32,6 +32,7 @@
 (import "names.eb")
 (import "expand.eb")
 (import "surface-print.eb")
+(import "hosted.eb")
 (export native-main native-links)
 
 ;; ---------------------------------------------------------------- surface-show
@@ -53,6 +54,100 @@
         ((const? a) (list '%const (const-value a)))                  ; its name
         ((sym? a) (string->symbol (symbol-name a)))
         (else a)))
+
+;; ---------------------------------------------------------------- the hosted tier
+;; (62): hosted.eb compiled in, so the native program compiles code to C
+;; (hosted-c) and builds programs (hosted-exe) as stage 0 does. What hosted.eb
+;; asks of a module-level name is what prims.py's hosted_source answers: (fn .
+;; its Core) from what run-form recorded (Interp.fn_asts), (value . v), or #f
+;; for a primitive or an unbound name. compile-c and run-c are c-compile and
+;; c-exec, handed in: a library has no effects.
+(def (hosted-text c who links)
+  (do (if (code-value? c) nil (lang-error (string-append who " expects code, got " (show-value c))))
+      (check-scope c who)
+      (if (= (set-size (code-fv c)) 0) nil
+          (lang-error (string-append who " needs closed code; free: "
+                                     (comma-names (vec->list (set-items (code-fv c)))))))
+      (let* ((fns (ex-fn-asts))
+             (linked (map (fn (pr) (link-of pr fns who)) links))
+             (globals (genv-globals (st 6))))
+        (hosted-unit (ast->datum-q (car (canonical (closed-ast c))))
+                     (fn (name)
+                       (let n (let l (assoc name linked) (if l (cdr l) name))
+                         (cond ((not (sym? n)) #f)
+                               ((not (map-has? globals n)) #f)
+                               ((let v (map-get globals n) (and (prim? v) (= (length (record-fields v)) 3))) #f)
+                               ((map-has? fns n) (cons 'fn (ast->datum-q (car (canonical (map-get fns n))))))
+                               (else (cons 'value (map-get globals n))))))))))
+(def (comma-names xs)
+  (if (null? xs) "" (string-concat (cons (symbol-name (car xs)) (map (fn (x) (string-append ", " (symbol-name x))) (cdr xs))))))
+(def (link-of pr fns who)          ; (name . to) -> (name . the module-level function to names)
+  (if (not (and (pair? pr) (sym? (car pr)) (sym? (cdr pr))))
+      (lang-error (string-append who ": a link is (name . to), got " (show-value pr)))
+      (let to (keep (fn (k) (or (eq? k (cdr pr)) (equal? (symbol-name k) (symbol-name (cdr pr))))) (map-keys fns))
+        (if (= (length to) 1) (cons (car pr) (car to))
+            (lang-error (string-append who ": " (symbol-name (cdr pr)) ", linked to, isn't one module-level function"))))))
+(def (ast->datum-q a)              ; ast_datum(a, quoted=True): quoted data the data it reads as
+  (cond ((core? a)
+         (let fs (core-items a)
+           (if (and (= (vector-length fs) 2) (eq? (vector-ref fs 0) 'quote))
+               (list 'quote (core-datum (vector-ref fs 1)))
+               (map ast->datum-q (vector->list fs)))))
+        ((const? a) (list '%const (const-value a)))
+        (else a)))
+(def (hosted-main)                 ; prims.py's hosted-exe main
+  (string-append "int main(int argc, char **argv) {\n  eb_argc = argc, eb_argv = argv;\n"
+                 "  eb_init_arena();\n  eb_state_init();\n  eb_unit_init();\n"
+                 "  V r = eb_unit_main();\n  if (r != EB_NIL) eb_print(1, &r);\n  return 0;\n}\n"))
+(def (hosted-head) (string-append "#define _DEFAULT_SOURCE 1\n" (ex-config 'c-prelude)))
+(def (hosted-prims read compile-c run-c load-c)
+  (let runtime (fn () (read (path-join (ex-config 'stdlib) "runtime/eb.c")))
+    (list
+     (list 'hosted-c -1 (fn (a) (hosted-text (a0 a) "hosted-c" (if (> (vector-length a) 1) (a1 a) nil))))
+     (list 'hosted-exe -1
+           (fn (a) (let unit (hosted-text (a0 a) "hosted-exe" (if (> (vector-length a) 1) (a1 a) nil))
+                     (compile-c (string-append (hosted-head) (runtime) "\n" unit "\n" (hosted-main)) #f))))
+     (list 'hosted-load 1
+           (fn (a) (let* ((unit (hosted-text (a0 a) "hosted-load" nil))
+                          (r (load-c (compile-c (string-append (hosted-head) (runtime) "\n" unit) #t))))
+                     (from-unit (cadr r) (cddr r)))))
+     (list 'hosted-heap 1
+           (fn (a) (let u (hosted-unit-of (a0 a))
+                     (map (fn (kv) (cons (car kv) (cdr kv)))
+                          (zip-names '(allocated collections copied peak builders) (c-hosted-stats u))))))
+     (list 'c-compile -1 (fn (a) (compile-c (a0 a) (if (> (vector-length a) 1) (a1 a) #f))))
+     (list 'c-exec -1 (fn (a) (run-c (a0 a) (if (> (vector-length a) 1) (a1 a) nil)))))))
+(def (zip-names ns vs) (if (null? ns) nil (cons (cons (car ns) (car vs)) (zip-names (cdr ns) (cdr vs)))))
+
+;; What a unit gives back, with each (hosted-fn unit v) a function: a
+;; primitive whose fourth field is that record, so it can go back to its unit.
+(def (from-unit made v) (if made (hosted-fns v) v))
+(def (hosted-fns v)
+  (cond ((pair? v) (cons (hosted-fns (car v)) (hosted-fns (cdr v))))
+        ((vector? v) (list->vector (map hosted-fns (vec->list v))))
+        ((record-of? v 'hosted-fn)
+         (make-record 'prim 'hosted (fn (args) (hosted-call v (vec->list args))) -1 v))
+        ((and (record? v) (not (core? v)))
+         (record-from (list->vector (cons (record-tag v) (map hosted-fns (record-fields v))))))
+        ((map? v) (foldl (fn (m k) (map-set m k (hosted-fns (map-get v k)))) empty-map (map-keys v)))
+        (else v)))
+(def (hosted-unit-of f)
+  (if (and (record-of? f 'prim) (= (length (record-fields f)) 4) (record-of? (record-get f 'prim 3) 'hosted-fn))
+      (record-get (record-get f 'prim 3) 'hosted-fn 0)
+      (lang-error (string-append "hosted-heap expects a hosted function, got " (show-value f)))))
+(def (hosted-call hf args)
+  (let r (c-hosted-call (record-get hf 'hosted-fn 0) (record-get hf 'hosted-fn 1) (map to-unit args))
+    (from-unit (car r) (cdr r))))
+(def (to-unit x)                   ; what may be passed: data, and a unit's own functions
+  (cond ((pair? x) (cons (to-unit (car x)) (to-unit (cdr x))))
+        ((vector? x) (list->vector (map to-unit (vec->list x))))
+        ((and (record-of? x 'prim) (= (length (record-fields x)) 4) (record-of? (record-get x 'prim 3) 'hosted-fn))
+         (record-get x 'prim 3))
+        ((or (record-of? x 'closure) (record-of? x 'prim) (code-value? x) (transient? x) (cv-gsym? x))
+         (lang-error (string-append "hosted: can't pass " (show-value x) " to hosted code")))
+        ((record? x) (record-from (list->vector (cons (record-tag x) (map to-unit (record-fields x))))))
+        ((map? x) (foldl (fn (m k) (map-set m k (to-unit (map-get x k)))) empty-map (map-keys x)))
+        (else x)))
 
 ;; ---------------------------------------------------------------- linking
 ;; eval.eb's interface -> core.eb's functions
@@ -309,9 +404,10 @@
 ;; ---------------------------------------------------------------- top level
 ;; The program is expanded and run by expand.eb; an error stops it, as the
 ;; command line does.
-(def (native-main out read args config)
+(def (native-main out read args config compile-c run-c load-c)
   (let file (car (args))
-    (let g (install-prims! (transient empty-map) (append (native-prims out read (transient (vector 0))) (ex-prims)))
+    (let g (install-prims! (transient empty-map) (append (native-prims out read (transient (vector 0)))
+                                                         (append (ex-prims) (hosted-prims read compile-c run-c load-c))))
       (do (map-set! g 'empty-map empty-map)
           (code-init! (make-genv g))
           (ex-init! config read)

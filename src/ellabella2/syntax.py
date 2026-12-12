@@ -111,6 +111,8 @@ EFFECTS = frozenset(
         "trust-index",
         "c-exe",
         "c-exec",
+        "c-compile",
+        "c-hosted-run",
         "c-debug",
         "time-per-call",
         "%quiet",

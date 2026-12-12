@@ -1271,12 +1271,15 @@ def install_prims(I: Interp) -> None:
     def c_build(src: str, shared: bool, head: str = "") -> str:
         """Compile C source with cc -O2; cached by content. head goes before
         the C prelude. -> output path"""
+        if I.check_proofs:  # a debug build: proved indexes are checked too (42)
+            head = "#define MSP_CHECK_PROOFS 1\n" + head
+        return c_compile_text(head + C_PRELUDE + src, shared)
+
+    def c_compile_text(src: str, shared: bool) -> str:
+        """Compile C text src as it is with cc -O2; cached by content. -> its path"""
         if I.c_dir is None:
             I.c_dir = tempfile.mkdtemp(prefix="msp-c-")
             atexit.register(shutil.rmtree, I.c_dir, True)
-        if I.check_proofs:  # a debug build: proved indexes are checked too (42)
-            head = "#define MSP_CHECK_PROOFS 1\n" + head
-        src = head + C_PRELUDE + src
         key = hashlib.sha1((src + str(shared)).encode()).hexdigest()[:16]
         out = os.path.join(I.c_dir, key + (".so" if shared else ""))
         if not os.path.exists(out):
@@ -2185,11 +2188,33 @@ def install_prims(I: Interp) -> None:
                 raise LangError("C compiler failed:\n" + r.stderr.strip())
         return exe
 
+    @p("c-compile")
+    def _c_compile(src: Value, shared: Value = False) -> str:
+        """(c-compile src [shared]) -> the program (or library) cc -O2 builds
+        from C text src, as it is (62): what the native hosted tier builds
+        programs with"""
+        if not isinstance(src, str):
+            raise LangError("c-compile: expected C source, as a string")
+        return c_compile_text(src, truthy(shared))
+
+    def native_runtime(name: str) -> Prim:
+        def f(*_: Value) -> Value:
+            raise LangError(f"{name} is the native runtime's: stage 0 loads hosted units with ctypes")
+        return f
+
+    # what native.eb's hosted-load calls (62): runtime/eb.c's, here so that
+    # its source runs at stage 0, as program-state is
+    for name in ("c-hosted-run", "c-hosted-call", "c-hosted-stats"):
+        g[S(name)] = native_runtime(name)
+
     @p("c-exec")
-    def _c_exec(exe: Value) -> str:
-        """(c-exec exe) -> what it prints. It runs in the directory of the
+    def _c_exec(exe: Value, args: Value = None) -> str:
+        """(c-exec exe [args]) -> what it prints. It runs in the directory of the
         file being run, so a relative path means what read-file takes it to"""
-        r = subprocess.run([exe], capture_output=True, text=True, check=False, cwd=I.file_dir)
+        argv = to_list(args)
+        if not isinstance(exe, str) or not all(isinstance(a, str) for a in argv):
+            raise LangError("c-exec: expected a program's path, and a list of arguments")
+        r = subprocess.run([exe, *argv], capture_output=True, text=True, check=False, cwd=I.file_dir)
         if r.returncode != 0:
             raise LangError(f"the program failed ({r.returncode}):\n{r.stderr.strip()}")
         return r.stdout.rstrip("\n")
@@ -2622,6 +2647,8 @@ def install_prims(I: Interp) -> None:
             if not (isinstance(pr, Pair) and isinstance(pr.car, Sym) and isinstance(pr.cdr, Sym)):
                 raise LangError(f"{who}: a link is (name . to), got {show(pr)}")
             to = [k for k in I.fn_asts if k is pr.cdr or k.name == pr.cdr.name]  # a module's
+            if len(to) > 1:  # the implementation's own (--eval=eb, at phase -1) aren't the program's (62)
+                to = [k for k in to if getattr(k, "phase", 0) >= 0]
             if len(to) != 1:
                 raise LangError(
                     f"{who}: {pr.cdr.name}, linked to, isn't one module-level function"
@@ -2657,10 +2684,11 @@ def install_prims(I: Interp) -> None:
             return f.read()
 
     @p("hosted-c")
-    def _hosted_c(c: Value) -> str:
-        """(hosted-c code) -> the C of code as a hosted unit (50): every
-        function lifted to a C function, values on runtime/eb.c's heap."""
-        return hosted_source(c, "hosted-c")
+    def _hosted_c(c: Value, links: Value = None) -> str:
+        """(hosted-c code [links]) -> the C of code as a hosted unit (50):
+        every function lifted to a C function, values on runtime/eb.c's
+        heap; links as hosted-exe takes them (62)"""
+        return hosted_source(c, "hosted-c", links)
 
     @p("hosted-load")
     def _hosted_load(c: Value) -> Value:
