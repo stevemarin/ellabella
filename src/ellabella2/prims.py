@@ -2872,7 +2872,7 @@ def install_prims(I: Interp) -> None:
         C: no Python, no library but libc. c-exec runs it. links, as
         hosted_source takes them (58); (command-line) is its arguments."""
         main = (
-            "int main(int argc, char **argv) {\n  eb_argc = argc, eb_argv = argv;\n"
+            "int main(int argc, char **argv) {\n  eb_big_stack(argv);\n  eb_argc = argc, eb_argv = argv;\n"
             "  eb_init_arena();\n  eb_state_init();\n  eb_unit_init();\n"
             "  V r = eb_unit_main();\n  if (r != EB_NIL) eb_print(1, &r);\n  return 0;\n}\n"
         )

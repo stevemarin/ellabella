@@ -41,6 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -500,6 +501,15 @@ static V eb_read_file(V path) { /* a file's bytes, as a string */
   ((char *)(p + 2))[n] = 0;
   fclose(f);
   return (V)p;
+}
+/* A program's stack (62b): the native evaluator recurses as the program
+   does, so main raises the stack's limit to the hard limit, as native.py's
+   big_stack does, and starts the program again under it. */
+static void eb_big_stack(char **argv) {
+  struct rlimit r;
+  if (getrlimit(RLIMIT_STACK, &r) != 0 || r.rlim_cur == r.rlim_max) return;
+  r.rlim_cur = r.rlim_max;
+  if (setrlimit(RLIMIT_STACK, &r) == 0) execv("/proc/self/exe", argv);
 }
 /* The program's arguments (58): main sets them. */
 static int eb_argc;

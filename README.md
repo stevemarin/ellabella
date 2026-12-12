@@ -367,7 +367,11 @@ compared with the interpreted golden, or, where native stops at a retired consum
 `lib/hosted.eb` is compiled into the native program, which builds C programs (`c-compile`, `c-exec`) and loads units
 with `dlopen` (`hosted-load`), so 50, 51 and 57 run whole natively. The native program compiles `lib/native.eb` to the
 same C as the prototype, byte for byte (about a megabyte), and the program built from that C (`eb1`, run with
-`--native-self`) runs every experiment as the first does. 34 of 67 run whole.
+`--native-self`) runs every experiment as the first does. 34 of 67 run whole. In 62b the bootstrap loop closes: what
+the native program needs to know is in files it reads itself (`builtins.eb`, the names the language gives: effects,
+privileged names and primitives; `base.eb`, the prelude that was a string in the CLI; `runtime/prelude.h`, the C
+prelude), so `build/native/eb --build` builds the native program with no Python. eb1 builds eb2 from C identical to its
+own, byte for byte, and the same binary: roadmap S4's fixed point.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -462,6 +466,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 60  | names, splices and modules on eb data, native | yes            | `lib/expand.eb`: the module system, `def~`, top-level `~`, `load` and `names.eb`'s interface over eb data; `--native` expands natively too: 28 of 64 experiments print their goldens, every one that uses no retired consumer                    |
 | 61  | the printer in eb, native                     | yes            | maps in stage 0's order (blake2b and `map-keys` in the runtime), builders, `surface-show` and `source-code` natively; a golden harness for the native implementation: 66 of 66 match their native goldens, 30 run whole                          |
 | 62  | the hosted tier, native                       | yes            | `hosted-c`, `hosted-exe` and `hosted-load` natively (`c-compile`, `c-exec`, `dlopen`); the native program compiles itself to C byte-identical to the prototype's, and the program that builds (eb1) runs all 67 experiments as eb0 does          |
+| 62b | closing the loop                              | yes            | the native program's configuration in files (`builtins.eb`, `base.eb`, `runtime/prelude.h`); `eb --build` builds the native program with no Python, and eb1 builds eb2 from byte-identical C (S4's fixed point)                                  |
 
 ### What plain MSP can do
 

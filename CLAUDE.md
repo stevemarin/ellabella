@@ -64,6 +64,11 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   `c-compile`, `c-exec` and `c-hosted-run`, handed to `native-main` as effects; `dlopen` for a unit). The prototype has
   the runtime's names as stubs, so native.eb expands there. `--native-self` runs a program with eb1, the native program
   built by the native program (`native.self_build`).
+- Since 62b the native program reads what it needs to know itself: `builtins.eb` (effects, privileged names, eval.eb's
+  `%` interface, the prototype's primitive names; syntax.py reads it too), `base.eb` (the Python prelude) and
+  `runtime/prelude.h` (cgen's C prelude). A new primitive in prims.py goes into `builtins.eb`'s `prims` too
+  (`tests/native.py` checks). `build/native/eb file.msp` runs a program; `build/native/eb --build` builds the native
+  program with no Python (eb1 from eb0, eb2 from eb1: the same C, S4's fixed point).
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and natively where that differs
@@ -77,6 +82,7 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
 ```bash
 uv run ellabella2 [--compile] [--cache=DIR] [--erase-check] [--eval=eb] file.msp
 uv run ellabella2 --native file.msp           # the native program runs it (58-62); --native-self: eb1 does (62)
+build/native/eb file.msp                      # the native program itself (62b); --build: it builds itself
 uv run ellabella2 build file.msp [dir/name]   # run it, then write its kernels as C (41)
 uv run ellabella2 --check-proofs file.msp     # C with proved indexes checked anyway (42)
 python3 tests/golden.py [NN ...]      # both modes vs tests/golden/; --update rewrites

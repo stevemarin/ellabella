@@ -25,7 +25,7 @@ from ellabella2.values import Sym
 
 def sources() -> list[str]:
     pats = ["experiments/*.msp", "experiments/*.eb", "experiments/*/*.msp", "experiments/*/*.eb",
-            "prelude.eb", "lib/*.eb"]  # fmt: skip
+            "prelude.eb", "base.eb", "builtins.eb", "lib/*.eb"]  # fmt: skip
     return sorted({os.path.join(ROOT, p) for pat in pats for p in glob.glob(os.path.join(ROOT, pat))})
 
 

@@ -4,6 +4,7 @@ privileged names and effects.
 import os
 from typing import Any
 
+from .reader import parse, tokenize
 from .values import (
     AND,
     CODE,
@@ -41,97 +42,31 @@ from .values import (
 DEF_SPLICE, DOT = S("def~"), S(".")
 IMPORT, IMPORT_SPLICE, EXPORT = S("import"), S("import~"), S("export")
 READ_FILE, LOAD, QUIET = S("read-file"), S("load"), S("%quiet")
+# The standard library (prelude.eb and lib/) is at the root of the checkout,
+# two levels above this package (src/ellabella2).
+STDLIB = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def names_file() -> dict[str, tuple[str, ...]]:
+    """builtins.eb (62b): the names the language gives, as data the native
+    program reads too: each form (key name ...)."""
+    with open(os.path.join(STDLIB, "builtins.eb")) as f:
+        forms = parse(tokenize(f.read()), "builtins.eb")
+    return {f[0].name: tuple(x.name for x in f[1:]) for f in forms}
+
+
+NAMES = names_file()
 # Privileged (28): what only the standard library (lib/ and the prelude) may
 # name, as only Rust's std may use unsafe. An index proof says an index is in
 # bounds; unchecked-ref trusts one. unchecked-add is + where the library knows
 # the sum fits, as a loop counter below a length does (36). unchecked-set! is
-# vector-set! given a proof (42).
-# The primitives of the evaluator and builder in eb (52, 53: lib/eval.eb,
-# lib/bracket.eb, ebeval.py) reach
-# the implementation's own data, so they are privileged too.
-EVAL_PRIMS = (
-    "%kind", "%items", "%var", "%const-value", "%literal", "%step!", "%generating?",
-    "%datum", "%ev-py", "%closure", "%closure?", "%closure-params", "%closure-body",
-    "%closure-env", "%name!", "%env-copy", "%env-set!", "%extend", "%assigns?",
-    "%bind", "%code-if", "%code-andor", "%ev-do", "%effect?", "%effect-call",
-    "%located", "%callable?", "%call", "%arity-error", "%not-a-function",
-    "%frame", "%frame-push", "%buf", "%hooked?", "%hook-apply",
-    # building code (53, lib/bracket.eb)
-    "%bound?", "%env-ref", "%gen", "%gen?", "%gen-sym", "%gsym?", "%lift",
-    "%global-name", "%splice?", "%splice-call", "%statement-check", "%src", "%fresh",
-    "%form", "%form-cat", "%module-build?", "%ev", "%not-code-error",
-    "%check-splice-scope", "%code-ast", "%acc-new", "%acc-fv!", "%acc-add-code!",
-    "%acc-join!", "%settle", "%in-scope", "%guarded", "%slot?", "%build-located",
-    "%positioned",
-    # placement (54, lib/place.eb)
-    "%seq", "%vb-kind", "%vb-var", "%vb-ast", "%vb-fv", "%vb-locus", "%acc-vb",
-    "%acc-fv", "%acc-seen", "%acc-cand", "%acc-set-vb!", "%list-push!", "%set-new",
-    "%set-copy", "%set-has?", "%set-empty?", "%set-size", "%set-meets?", "%union",
-    "%frozen1", "%set-add!", "%set-union!", "%set-minus!", "%set-keep!", "%dict-new",
-    "%dict-get", "%dict-has?", "%dict-empty?", "%dict-pop!", "%dict-only", "%dict-set!",
-    "%slot-key", "%slot-ast", "%make-slot", "%slot-key-new", "%at", "%make-code", "%same?",
-    # names and splices (55, lib/names.eb)
-    "%state", "%state-set!", "%protect", "%ctx-splices", "%ctx-lookup", "%ctx-stdlib?",
-    "%ctx-program?", "%ctx-path", "%effect-name?", "%privileged?", "%global?",
-    "%defined?", "%keyword?", "%unbound-in-bracket", "%stage-error", "%lang-error",
-    "%package-reader", "%generated-effect", "%basename", "%statement?", "%clip-flat",
-    "%splice-of", "%splice-fn", "%splice-fixed", "%here", "%splice-located", "%syntax",
-    "%syntax-env", "%syntax-datum", "%syntax-n", "%syntax-module", "%nth",
-    "%var-binding?", "%acc-code", "%build",
-)  # fmt: skip
-PRIVILEGED = frozenset(
-    S(x) for x in ("unchecked-ref", "unchecked-set!", "index-proof", "unchecked-add")
-) | frozenset(S(x) for x in EVAL_PRIMS)
-# The standard library (prelude.eb and lib/) is at the root of the checkout,
-# two levels above this package (src/ellabella2).
-STDLIB = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# Effects (26): the root capability. (offshore, kernel, code-report and
-# code-authority read code, which only the implementation may do, but they
-# are pure: libraries that generate C use them, 27.) Only the program's stage-0 code (main's
-# scope) can name them; a library gets one only as an argument, and stage -1
-# gets none, except read-file restricted to the package. bench is a
-# Python-prelude function built from them.
-EFFECTS = frozenset(
-    S(x)
-    for x in (
-        "print",
-        "read-file",
-        "command-line",
-        "load",
-        "check",
-        "c-load",
-        "hosted-load",
-        "hosted-heap",
-        "hosted-exe",
-        "c-time",
-        "c-run",
-        "c-import",
-        "c-emit",
-        "eb-build",
-        "trust-index",
-        "c-exe",
-        "c-exec",
-        "c-compile",
-        "c-hosted-run",
-        "c-debug",
-        "time-per-call",
-        "%quiet",
-        "compiling?",
-        "steps",
-        "allocs",
-        "words",
-        "live-peak",
-        "regions",
-        "trace-regions",
-        "dump-trace",
-        "module-instances",
-        "bench",
-        "image-save",
-        "image-load",
-        "par-stats",
-        "wall-time",
-    )
-)
+# vector-set! given a proof (42). The primitives of the evaluator and builder
+# in eb (52-55: lib/eval.eb, lib/bracket.eb, ebeval.py) reach the
+# implementation's own data, so they are privileged too.
+EVAL_PRIMS = NAMES["eval-prims"]
+PRIVILEGED = frozenset(S(x) for x in NAMES["privileged"] + EVAL_PRIMS)
+# Effects (26): the root capability (builtins.eb says more).
+EFFECTS = frozenset(S(x) for x in NAMES["effects"])
 
 
 # Primitives that are not effects but leave something in the interpreter

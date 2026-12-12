@@ -15,11 +15,11 @@
 ;; system (60): `ellabella2 --native` hands this program only the path.
 ;;
 ;; A library has no effects (26), so the program that builds it hands it
-;; its output, its input and its arguments, and what it needs to know
-;; (native.py's config):
+;; its output, its input and its arguments, and where the standard library
+;; is (build-source below, and native.py's BUILD):
 ;;
 ;;   (hosted-exe `(native-main (fn (s) (print s)) (fn (p) (read-file p))
-;;                             (fn () (command-line)) 'config)
+;;                             (fn () (command-line)) "stdlib" ...)
 ;;               native-links)
 
 (import "read.eb")
@@ -96,7 +96,7 @@
         ((const? a) (list '%const (const-value a)))
         (else a)))
 (def (hosted-main)                 ; prims.py's hosted-exe main
-  (string-append "int main(int argc, char **argv) {\n  eb_argc = argc, eb_argv = argv;\n"
+  (string-append "int main(int argc, char **argv) {\n  eb_big_stack(argv);\n  eb_argc = argc, eb_argv = argv;\n"
                  "  eb_init_arena();\n  eb_state_init();\n  eb_unit_init();\n"
                  "  V r = eb_unit_main();\n  if (r != EB_NIL) eb_print(1, &r);\n  return 0;\n}\n"))
 (def (hosted-head) (string-append "#define _DEFAULT_SOURCE 1\n" (ex-config 'c-prelude)))
@@ -403,14 +403,49 @@
 
 ;; ---------------------------------------------------------------- top level
 ;; The program is expanded and run by expand.eb; an error stops it, as the
-;; command line does.
-(def (native-main out read args config compile-c run-c load-c)
+;; command line does. What it needs to know it reads from the standard
+;; library (62b): builtins.eb (the names the language gives), base.eb (the
+;; Python prelude, as was) and runtime/prelude.h (the C prelude).
+;;
+;;   eb-native file.msp      runs the program
+;;   eb-native --build       builds the native program from its sources, as
+;;                           the prototype builds it (native.py's BUILD),
+;;                           and prints its path: eb1 from eb0, eb2 from eb1
+(def (native-main out read args stdlib compile-c run-c load-c)
   (let file (car (args))
     (let g (install-prims! (transient empty-map) (append (native-prims out read (transient (vector 0)))
                                                          (append (ex-prims) (hosted-prims read compile-c run-c load-c))))
       (do (map-set! g 'empty-map empty-map)
           (code-init! (make-genv g))
-          (ex-init! config read)
-          (let r (try (fn () (run-program file)))
+          (ex-init! (native-config read stdlib) read)
+          (let r (try (fn () (if (equal? file "--build")
+                                 (out (run-source (path-join stdlib "lib/native-build") (build-source stdlib)))
+                                 (run-program file))))
             (if (car r) nil (out (string-append "!! " (cdr r)))))
           nil))))
+(def (native-config read stdlib)   ; what native.py handed in before 62b
+  (let* ((names (map form->datum (read-forms (read (path-join stdlib "builtins.eb")) "builtins.eb")))
+         (names-of (fn (k) (cdr (assoc k names)))))
+    (list (cons 'effects (names-of 'effects))
+          (cons 'privileged (append (names-of 'privileged) (names-of 'eval-prims)))
+          (cons 'prims (names-of 'prims))
+          (cons 'prelude (read (path-join stdlib "base.eb")))
+          (cons 'c-prelude (read (path-join stdlib "runtime/prelude.h")))
+          (cons 'stdlib stdlib))))
+(def (form->datum f) (if (form? f) (map form->datum (vector->list (form-items f))) f))
+;; The program that builds the native program (native.py's BUILD, printing
+;; what it built): its effects handed in, as a library has none.
+(def (build-source stdlib)
+  (string-concat
+   (list "(import " (string-lit (path-join stdlib "lib/native.eb")) " native-main native-links)\n"
+         "(hosted-exe `(native-main (fn (s) (print s)) (fn (p) (read-file p)) (fn () (command-line)) "
+         (string-lit stdlib) "\n"
+         "                         (fn (src shared) (c-compile src shared)) (fn (exe args) (c-exec exe args))\n"
+         "                         (fn (path) (c-hosted-run path)))\n"
+         "            native-links)\n")))
+(def (string-lit s) (string-concat (list "\"" (lit-escaped s 0 0) "\"")))  ; as read.eb reads it
+(def (lit-escaped s i j)           ; s from j, scanned to i: " and \ escaped
+  (cond ((= i (string-length s)) (substring s j i))
+        ((or (= (string-ref s i) 34) (= (string-ref s i) 92))
+         (string-concat (list (substring s j i) "\\" (substring s i (+ i 1)) (lit-escaped s (+ i 1) (+ i 1)))))
+        (else (lit-escaped s (+ i 1) j))))

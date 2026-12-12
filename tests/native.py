@@ -18,7 +18,8 @@ tier's Python side): it stops there, and its golden records where.
   python3 tests/native.py 06 17        only the experiments whose names start so
   python3 tests/native.py --self       run by eb1, the native program the native
                                        program builds itself (62), not by eb0,
-                                       which the prototype builds
+                                       which the prototype builds; and eb1
+                                       builds eb2, the same (S4, 62b)
 
 The summary counts the experiments native runs whole: their golden is the
 interpreted one.
@@ -28,9 +29,14 @@ import difflib
 import os
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 from golden import ENV, EXP, GOLD, MSP, ROOT, experiment, mask
+
+sys.path.insert(0, os.path.join(ROOT, "src"))
+
+from ellabella2 import native
 
 MODE = ["--native"]
 
@@ -68,12 +74,9 @@ def same_c_for_itself() -> str | None:
     """With --self: the C eb0 writes for the native program, natively, and
     the C the prototype writes for it, from the same program, compared byte
     for byte. -> what differs, or None"""
-    build = os.path.join(ROOT, "build", "native", "self-build.msp")
     path = os.path.join(ROOT, "build", "native", "self-c.msp")
-    with open(build) as f:
-        src = f.read().replace("(print (hosted-exe", "(print (hosted-c", 1)
     with open(path, "w") as f:
-        f.write(src)
+        f.write(native.build_source().replace("\n(hosted-exe", "\n(print (hosted-c", 1).rstrip() + ")\n")
     outs = []
     for mode in (["--unchecked"], ["--native"]):
         r = subprocess.run([*MSP, *mode, path], capture_output=True, cwd=ROOT, timeout=1800, check=False, env=ENV)
@@ -82,6 +85,37 @@ def same_c_for_itself() -> str | None:
         return f"eb0's C for itself differs from the prototype's ({len(outs[1])} bytes, against {len(outs[0])})"
     print(f"eb0's C for itself: {len(outs[0])} bytes, the prototype's byte for byte")
     return None
+
+
+def fixed_point() -> str | None:
+    """With --self (S4, 62b): eb1 builds eb2 with `--build`, as eb0 built
+    eb1, compiling it afresh in an empty directory: eb2's C is eb1's, and
+    the program the same. -> what differs, or None"""
+    eb1 = native.rebuild(native.exe_path())[-1]  # eb0's: c-compile names it by its C's digest
+    with tempfile.TemporaryDirectory() as tmp:
+        eb2 = native.rebuild(native.self_path(), tmp)[-1]
+        if os.path.basename(eb2) != os.path.basename(eb1):
+            return f"eb2's C isn't eb1's: {os.path.basename(eb2)}, eb1 {os.path.basename(eb1)}"
+        for a, b in ((eb1 + ".c", eb2 + ".c"), (eb1, eb2)):
+            with open(a, "rb") as f, open(b, "rb") as g:
+                if f.read() != g.read():
+                    return f"eb2 isn't eb1: {os.path.basename(b)} differs"
+    print(f"eb1 builds eb2: its C eb1's byte for byte ({os.path.basename(eb2)}.c), and the same program")
+    return None
+
+
+def builtins_current() -> str | None:
+    """builtins.eb's prims are the prototype's primitives (62b), those a
+    datum can write. -> what differs, or None"""
+    from ellabella2.interp import Interp
+    from ellabella2.syntax import NAMES
+
+    have = {x.name for x in Interp().orig if not set(x.name) & set("()[]`~'\";")}
+    listed = set(NAMES["prims"])
+    if have == listed:
+        return None
+    return ("builtins.eb's prims aren't the prototype's: missing " + " ".join(sorted(have - listed))
+            + "; extra " + " ".join(sorted(listed - have)))  # fmt: skip
 
 
 def main(argv: list[str]) -> int:
@@ -101,11 +135,15 @@ def main(argv: list[str]) -> int:
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
         results = first + list(pool.map(run, names[1:]))
     whole, failed = 0, 0
+    stale = builtins_current()
+    if stale:
+        print("FAIL " + stale)
+        failed += 1
     if MODE == ["--native-self"]:
-        differs = same_c_for_itself()
-        if differs:
-            print("FAIL " + differs)
-            failed += 1
+        for differs in (same_c_for_itself(), fixed_point()):
+            if differs:
+                print("FAIL " + differs)
+                failed += 1
     for name, out in results:
         interpreted = read(os.path.join(GOLD, name + ".out"))
         own = os.path.join(GOLD, name + "--native.out")

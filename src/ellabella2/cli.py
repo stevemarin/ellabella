@@ -15,27 +15,10 @@ from .syntax import STDLIB
 from .values import LangError, ModCtx, S, StageError, to_list
 
 PRELUDE_EB = os.path.join(STDLIB, "prelude.eb")
-PRELUDE = r"""
-(def (map f xs) (if (null? xs) nil (cons (f (car xs)) (map f (cdr xs)))))
-(def (foldr f z xs) (if (null? xs) z (f (car xs) (foldr f z (cdr xs)))))
-(def (foldl f z xs) (if (null? xs) z (foldl f (f z (car xs)) (cdr xs))))
-(def (length xs) (if (null? xs) 0 (+ 1 (length (cdr xs)))))
-(def (nth xs i) (if (= i 0) (car xs) (nth (cdr xs) (- i 1))))
-(def (range a b) (if (>= a b) nil (cons a (range (+ a 1) b))))
-(def (assoc k al) (cond ((null? al) #f) ((eq? k (car (car al))) (car al)) (else (assoc k (cdr al)))))
-(def (cadr x) (car (cdr x)))
-(def (caddr x) (car (cdr (cdr x))))
-(def (cadddr x) (car (cdr (cdr (cdr x)))))
-(def (cddr x) (cdr (cdr x)))
-(def (lookup k al) (let p (assoc k al) (if p (cdr p) (error "unbound" k))))
-(def (append xs ys) (if (null? xs) ys (cons (car xs) (append (cdr xs) ys))))
-(def (bench label thunk)
-  (let r (steps thunk)
-    (do (if (compiling?)
-            (print label "=>" (car r) "  time:" (time-per-call thunk))
-            (print label "=>" (car r) "  steps:" (cdr r)))
-        (car r))))
-"""
+# The Python prelude, as it was (62b: a file, so the native program reads it
+# too): the functions every program has before prelude.eb.
+with open(os.path.join(STDLIB, "base.eb")) as _f:
+    PRELUDE = _f.read()
 
 
 def native_main(exe: str, argv: list[str]) -> int:
