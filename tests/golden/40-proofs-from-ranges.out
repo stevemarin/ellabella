@@ -57,7 +57,7 @@ int64_t conv5_proved(msp_slice_i64 w_1, msp_slice_i64 x_2) {
       #line 89 "../lib/slices.eb"
       x_5 = 0;
       #line 89 "../lib/slices.eb"
-      /*@ loop assigns x_4, x_5; */
+      /*@ loop invariant 0 <= x_5; loop assigns x_4, x_5; loop variant (x_2.n - 4) - x_5; */
       #line 89 "../lib/slices.eb"
       while (1) {
         #line 47 "../lib/streams.eb"

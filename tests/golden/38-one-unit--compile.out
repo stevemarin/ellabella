@@ -24,16 +24,24 @@ static int64_t last_gap__last__slice_i64(msp_slice_i64 v_1);
 static struct point last_gap__last__slice_point(msp_slice_point v_1);
 static int64_t last_gap__point_x(struct point r_1);
 
+/*@ requires 0 <= v_1.n && \valid_read(v_1.p + (0 .. v_1.n - 1));
+    assigns \nothing;
+    exits \true; */
 static int64_t last_gap__last__slice_i64(msp_slice_i64 v_1) {
   #line 32 "38-one-unit.msp"
   return v_1.p[msp_idx(msp_sub(v_1.n, 1), v_1.n)];
 }
 
+/*@ requires 0 <= v_1.n && \valid_read(v_1.p + (0 .. v_1.n - 1));
+    assigns \nothing;
+    exits \true; */
 static struct point last_gap__last__slice_point(msp_slice_point v_1) {
   #line 32 "38-one-unit.msp"
   return v_1.p[msp_idx(msp_sub(v_1.n, 1), v_1.n)];
 }
 
+/*@ assigns \nothing;
+    exits \true; */
 static int64_t last_gap__point_x(struct point r_1) {
   #line 171 "../prelude.eb"
   return r_1.x;
@@ -49,7 +57,7 @@ int64_t last_gap(msp_slice_i64 xs_1, msp_slice_point ps_2) {
 }
 
 
-=== separately: 17 functions, 7242 bytes of C
+=== separately: 17 functions, 8076 bytes of C
    static int64_t path_length2__dist2(struct point p_1, struct point q_2) {
    static int64_t path_length2__point_x(struct point r_1) {
    static int64_t path_length2__sq(int64_t x_1) {
@@ -68,7 +76,7 @@ int64_t last_gap(msp_slice_i64 xs_1, msp_slice_point ps_2) {
    static int64_t nearest__point_y(struct point r_1) {
    int64_t nearest(msp_slice_point ps_1, struct point q_2) {
 
-=== one unit: ('geometry.h' 'geometry.c') 11 functions, 5565 bytes of C
+=== one unit: ('geometry.h' 'geometry.c') 11 functions, 6147 bytes of C
    static int64_t geometry__dist2(struct point p_1, struct point q_2) {
    static int64_t geometry__point_x(struct point r_1) {
    static int64_t geometry__sq(int64_t x_1) {

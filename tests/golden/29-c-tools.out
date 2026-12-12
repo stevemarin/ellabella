@@ -34,7 +34,7 @@ int64_t clamp_sum(msp_slice_i64 xs_1, int64_t lo_2, int64_t hi_3) {
   #line 42 "29-c-tools.msp"
   int64_t i_5 = 0;
   #line 43 "29-c-tools.msp"
-  /*@ loop assigns s_4, i_5; */
+  /*@ loop assigns s_4, i_5; loop variant xs_1.n - i_5; */
   #line 43 "29-c-tools.msp"
   while ((i_5 < xs_1.n)) {
     #line 44 "29-c-tools.msp"

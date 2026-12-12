@@ -55,7 +55,7 @@ int64_t sum(msp_slice_i64 xs_1) {
     #line 59 "../lib/slices.eb"
     acc_4 = 0;
     #line 59 "../lib/slices.eb"
-    /*@ loop assigns i_3, acc_4; */
+    /*@ loop invariant 0 <= i_3; loop assigns i_3, acc_4; loop variant xs_1.n - i_3; */
     #line 59 "../lib/slices.eb"
     while (1) {
       #line 56 "../lib/slices.eb"

@@ -21,10 +21,12 @@ of tests/verify/kernels.msp, and reports each against what was found then:
                    the one goal left, and proves as a precondition
   wp-behaviour     Frama-C WP: wp-beh.c's dot product and stencil compute the
                    stage-0 meaning, for any length
-  wp-cgen          Frama-C WP on the contracts CGen emits (build/kernels.c):
-                   the prelude proves; kernels prove all but the goals that
-                   need loop invariants and variants, which CGen doesn't
-                   emit yet
+  wp-cgen          Frama-C WP on what CGen emits (build/kernels.c): its
+                   contracts and the loop invariants and variants it infers
+                   prove, for any length, all but gather's trusted read
+  wp-experiments   Frama-C WP on every experiment's kernels, as `ellabella2
+                   build` writes them: proved / total goals per experiment,
+                   and the goals left (WP_EXPERIMENTS); not with --fast
   fuzz             random kernel Core, run and C on edge cases: 0 mismatches
 
   python3 tests/verify.py [--fast] [check ...]    --fast: smaller CBMC bounds
@@ -32,9 +34,10 @@ of tests/verify/kernels.msp, and reports each against what was found then:
 A result other than the recorded one is a change, printed as CHANGED, and
 the exit status is 1: either something broke, or a finding was fixed and
 the expected results should be updated. wp.c and wp-beh.c are written by
-hand from build/kernels.c, adding the loop invariants CGen doesn't emit
-yet, so a change to what CGen emits for these kernels should be copied
-into them.
+hand from build/kernels.c: wp.c with the invariants first written by hand
+(CGen now infers its own, which wp-cgen checks), wp-beh.c with behaviour,
+which CGen doesn't state. A change to what CGen emits for these kernels
+should be copied into them.
 
 Tools, each optional (a check whose tool is missing is skipped): gcc, clang,
 cbmc (6.x), frama-c (32.x) with Alt-Ergo, z3 and cvc5 registered with why3
@@ -69,15 +72,37 @@ BEHAVIOUR_OK = ["smooth", "dot", "lookup"]
 WP_ALL = ["dot_indices", "conv3_proved", "smooth_guarded", "add_into", "msp_add", "msp_sub", "msp_mul"]
 WP_ONE_LEFT = {"gather": "assert_rte_mem_access"}  # the trust-index read
 WP_BEHAVIOUR = ["dot_indices", "smooth_guarded"]
-# WP on what CGen emits: function -> (proved, total) goals. The goals left
-# need loop invariants (memory accesses through proofs, loop assigns) or
-# variants (terminates).
+# WP on what CGen emits, its contracts and loop facts: function -> (proved,
+# total) goals. All prove but gather's read through trust-index, the one goal
+# a C caller must discharge (WP_CGEN_LEFT).
 WP_CGEN = {
     "msp_add": (10, 10), "msp_sub": (10, 10), "msp_mul": (14, 14), "msp_div": (12, 12),
     "msp_mod": (13, 13), "msp_idx": (5, 5), "msp_as_u8": (6, 6),
-    "lookup_guarded": (23, 23), "reverse_into": (18, 19), "dot_indices": (20, 23),
-    "conv3_proved": (34, 38), "smooth_guarded": (27, 35), "add_into": (15, 21), "gather": (14, 20),
+    "lookup_guarded": (23, 23), "reverse_into": (20, 20), "dot_indices": (26, 26),
+    "conv3_proved": (41, 41), "smooth_guarded": (38, 38), "add_into": (24, 24), "gather": (22, 23),
 }  # fmt: skip
+WP_CGEN_LEFT = {"gather": "assert_rte_mem_access_3"}
+# WP on every experiment that makes kernels: name -> (proved, total, goals
+# left). What is left: loops whose termination isn't a counted range (27,
+# 41), 29's hand-written C (c-printer's tm_print), 37's recursion over
+# pointers to variants (their validity and termination aren't stated),
+# 39's isalpha given an int that may be out of unsigned char range, and
+# 42's gather, through trust-index.
+WP_EXPERIMENTS: dict[str, tuple[int, int, list[str]]] = {
+    "27-eb-c": (324, 326, ["accumulate_terminates_part2", "inversions_terminates_part2"]),
+    "28-proofs": (226, 226, []),
+    "29-c-tools": (187, 199, ["tm_print_assert_rte_mem_access", "tm_print_assert_rte_mem_access_10", "tm_print_assert_rte_mem_access_11", "tm_print_assert_rte_mem_access_2", "tm_print_assert_rte_mem_access_3", "tm_print_assert_rte_mem_access_4", "tm_print_assert_rte_mem_access_5", "tm_print_assert_rte_mem_access_6", "tm_print_assert_rte_mem_access_7", "tm_print_assert_rte_mem_access_8", "tm_print_assert_rte_mem_access_9", "tm_print_call_printf_va_12_requires"]),
+    "36-kernels-that-write": (247, 247, []),
+    "37-kernels-that-match": (263, 304, ["ev_3_assert_rte_mem_access", "ev_3_assert_rte_mem_access_10", "ev_3_assert_rte_mem_access_11", "ev_3_assert_rte_mem_access_13", "ev_3_assert_rte_mem_access_14", "ev_3_assert_rte_mem_access_16", "ev_3_assert_rte_mem_access_2", "ev_3_assert_rte_mem_access_4", "ev_3_assert_rte_mem_access_7", "ev_3_assert_rte_mem_access_8", "ev_3_terminates_part2", "ev_3_terminates_part3", "ev_3_terminates_part4", "ev_3_terminates_part5", "ev_3_terminates_part6", "ev_3_terminates_part7", "ev_3_terminates_part8", "leftmost_assert_rte_mem_access", "leftmost_assert_rte_mem_access_2", "leftmost_assert_rte_mem_access_3", "leftmost_assert_rte_mem_access_5", "leftmost_assert_rte_mem_access_6", "leftmost_assert_rte_mem_access_8", "leftmost_assert_rte_mem_access_9", "leftmost_terminates", "sp_3_assert_rte_mem_access", "sp_3_assert_rte_mem_access_11", "sp_3_assert_rte_mem_access_12", "sp_3_assert_rte_mem_access_14", "sp_3_assert_rte_mem_access_2", "sp_3_assert_rte_mem_access_5", "sp_3_assert_rte_mem_access_6", "sp_3_assert_rte_mem_access_8", "sp_3_assert_rte_mem_access_9", "sp_3_terminates_part2", "sp_3_terminates_part3", "sp_3_terminates_part4", "sp_3_terminates_part5", "sp_3_terminates_part6", "sp_3_terminates_part7", "sp_3_terminates_part8"]),
+    "38-one-unit": (260, 260, []),
+    "39-c-in": (195, 196, ["is_alpha_call_isalpha_requires_c_uchar_or_eof"]),
+    "40-proofs-from-ranges": (309, 309, []),
+    "41-plan2": (157, 159, ["f_2_terminates_part2", "is_http_get_terminates_part2"]),
+    "42-proofs-users-make": (350, 351, ["gather_assert_rte_mem_access_3"]),
+    "43-code-as-later-values": (153, 153, []),
+    "47-surface-fixes": (130, 130, []),
+    "48-sized-integers": (247, 247, []),
+}
 
 Result = tuple[str, str]  # (status, detail): status is ok, CHANGED or skipped
 
@@ -266,9 +291,41 @@ def wp_cgen() -> Result:
         m = re.search(r"Proved goals:\s+(\d+) / (\d+)", out)
         got = (int(m.group(1)), int(m.group(2))) if m else (-1, -1)
         shown.append(f"{fn} {got[0]}/{got[1]}")
+        left_now = re.findall(r"\[(?:Timeout|Unknown|Failed)\] typed_\w+?_(assert\S+|\w+)", out)
+        if fn in WP_CGEN_LEFT and left_now != [WP_CGEN_LEFT[fn]]:
+            changed.append(f"{fn}: left {left_now}, expected only {WP_CGEN_LEFT[fn]}")
         if got != want:
             left = re.findall(r"\[(?:Timeout|Unknown|Failed)\] (\S+)", out)
             changed.append(f"{fn}: {got[0]}/{got[1]}, was {want[0]}/{want[1]} " + " ".join(left))
+    return ("CHANGED", "\n".join(changed)) if changed else ("ok", ", ".join(shown))
+
+
+def wp_experiments() -> Result:
+    fc = tool("frama-c")
+    if fc is None:
+        return "skipped", "no frama-c"
+    out_dir = os.path.join(BUILD, "experiments")
+    os.makedirs(out_dir, exist_ok=True)
+    exps = os.path.join(ROOT, "experiments")
+    changed, shown = [], []
+    for name, want in WP_EXPERIMENTS.items():
+        src = next(f for f in os.listdir(exps) if f.startswith(name + ".") and f.endswith((".msp", ".ella")))
+        unit = os.path.join(out_dir, name)
+        code, out = run([*MSP, "build", os.path.join(exps, src), unit], cwd=ROOT, timeout=600)
+        if code != 0 or not os.path.exists(unit + ".c"):
+            changed.append(f"{name}: build failed: {out.strip()[-200:]}")
+            continue
+        _, out = run(
+            [*fc, unit + ".c", f"-cpp-extra-args=-I{out_dir} -I{exps}", "-wp", "-wp-rte",
+             "-wp-timeout", "20", "-wp-par", "8", "-wp-prover", "alt-ergo,z3,cvc5"],
+            cwd=out_dir,
+        )  # fmt: skip
+        m = re.search(r"Proved goals:\s+(\d+) / (\d+)", out)
+        got = (int(m.group(1)), int(m.group(2))) if m else (-1, -1)
+        left = sorted(re.findall(r"\[(?:Timeout|Unknown|Failed)\] typed_(\S+)", out))
+        shown.append(f"{name.split('-')[0]} {got[0]}/{got[1]}")
+        if got != want[:2] or left != sorted(want[2]):
+            changed.append(f"{name}: {got[0]}/{got[1]}, was {want[0]}/{want[1]}; left {' '.join(left)}")
     return ("CHANGED", "\n".join(changed)) if changed else ("ok", ", ".join(shown))
 
 
@@ -294,6 +351,7 @@ def main(argv: list[str]) -> int:
         ("wp", wp),
         ("wp-behaviour", wp_behaviour),
         ("wp-cgen", wp_cgen),
+        ("wp-experiments", lambda: ("skipped", "--fast") if fast else wp_experiments()),
         ("fuzz", fuzz),
     ]
     unknown = [o for o in only if o not in {name for name, _ in checks}]

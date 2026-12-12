@@ -1449,7 +1449,7 @@ class CGen:
             body = []
             for x in e[2:]:
                 body += self.effect(x)
-            ann = self.loop_assigns(e[1:], [], [])
+            ann = self.loop_assigns(e[1:], [], [], self.while_variant(e))
             if s:
                 return [
                     *ann,
@@ -1705,17 +1705,20 @@ class CGen:
             extra.append(dest[1])
         loop = [
             *([f"{g.enter}:;"] if g.enter_uses else []),
-            *self.loop_assigns([rhs[2] for _, rhs in fns], params, extra),
+            *self.loop_assigns([rhs[2] for _, rhs in fns], params, extra, self.counter_facts(e)),
             "while (1) {",
             *c_indent(body),
             "}",
         ]
         return ["{", *c_indent(decls + entry + loop), "}"] + end
 
-    def loop_assigns(self, bodies: list[Ast], params: list[Sym], extra: list[str]) -> list[str]:
-        """The ACSL loop assigns of a loop: its parameters, and what its
-        bodies may write that is declared outside it (variables set!, the
-        elements of the inout slices they reach)."""
+    def loop_assigns(
+        self, bodies: list[Ast], params: list[Sym], extra: list[str], facts: list[str]
+    ) -> list[str]:
+        """A loop's ACSL annotation: facts (its invariants and variant, if
+        known) and its loop assigns: its parameters, and what its bodies may
+        write that is declared outside it (variables set!, the elements of
+        the inout slices they reach)."""
         sets: list[Sym] = []
         bound: set[Sym] = set(params)
         slices: list[Sym] = []
@@ -1753,7 +1756,168 @@ class CGen:
             if v not in bound:
                 names.append(f"*{c_name(v)}" if v in self.inout else c_name(v))
         names += [f"{c_name(v)}.p[0 .. {c_name(v)}.n - 1]" for v in slices if v not in bound]
-        return [f"/*@ loop assigns {', '.join(names) or '\\nothing'}; */"]
+        clauses = [f"loop invariant {f};" for f in facts if not f.startswith("variant ")]
+        clauses.append(f"loop assigns {', '.join(names) or '\\nothing'};")
+        clauses += [f"loop {f};" for f in facts if f.startswith("variant ")]
+        return [f"/*@ {' '.join(clauses)} */"]
+
+    # ---- loop facts (ACSL), from the loop's shape: a counter that starts
+    # at a value and steps by one, tested against a bound, neither of which
+    # the loop assigns. That is what the library's proofs build (fold-index,
+    # s-indices, s-windows, s-guarded: 28, 40, 42), and what a guard before
+    # the loop proved about the bound stays known, since the loop doesn't
+    # assign what it is about. So the counter's least value is an invariant
+    # and its distance to the bound a variant.
+    def acsl(self, e: Ast, env: dict[Sym, tuple[str, set[Sym]] | None]) -> tuple[str, set[Sym]] | None:
+        """e, a pure integer or boolean expression, as an ACSL term, and
+        the variables it reads; None if it isn't one."""
+        if isinstance(e, bool):
+            return ("\\true" if e else "\\false"), set()
+        if isinstance(e, int):
+            return (str(e) if e >= 0 else f"({e})"), set()
+        if isinstance(e, Sym):
+            if e in env:
+                return env[e]
+            if e in self.funs or e not in self.ty or e in self.inout:
+                return None
+            return c_name(e), {e}
+        if not isinstance(e, list) or not e:
+            return None
+        h = e[0]
+        if h is LET:
+            x = self.acsl(e[2], env)
+            return self.acsl(e[3], {**env, e[1]: x})
+        parts = [self.acsl(a, env) for a in e[1:]]
+        if any(x is None for x in parts):
+            return None
+        cs = [x[0] for x in parts if x is not None]
+        used = set().union(*(x[1] for x in parts if x is not None))
+        if h is IF and len(cs) == 3:
+            return f"({cs[0]} ? {cs[1]} : {cs[2]})", used
+        if h is AND or h is OR:
+            return "(" + (" && " if h is AND else " || ").join(cs) + ")", used
+        if not isinstance(h, Sym) or h in self.ty or h in self.funs:
+            return None
+        ops = {"+": "+", "unchecked-add": "+", "-": "-", "*": "*", "<": "<",
+               "<=": "<=", ">": ">", ">=": ">=", "=": "=="}  # fmt: skip
+        if h.name in ("vector-length", "string-length") and self.orig_prim(h, h.name):
+            if isinstance(e[1], Sym) and e[1] not in env:
+                return f"{cs[0]}.n", used
+            return None
+        if h.name == "not" and self.orig_prim(h, "not") and len(cs) == 1:
+            return f"!{cs[0]}", used
+        if h.name in ops and self.orig_prim(h, h.name) and cs:
+            if h.name == "-" and len(cs) == 1:
+                return f"(-{cs[0]})", used
+            if len(cs) == 1:
+                return cs[0], used
+            if h.name in ("+", "unchecked-add", "-", "*") or len(cs) == 2:
+                return "(" + f" {ops[h.name]} ".join(cs) + ")", used
+        return None
+
+    def step(self, p: Sym, a: Ast) -> int | None:
+        """How a tail call's argument a moves p: 0 (it is p), 1 (p + 1)."""
+        if a is p:
+            return 0
+        if (
+            isinstance(a, list)
+            and len(a) == 3
+            and (self.orig_prim(a[0], "+") or self.orig_prim(a[0], "unchecked-add"))
+            and (a[1] is p and a[2] == 1 or a[2] is p and a[1] == 1)
+            and not isinstance(a[1], bool)
+            and not isinstance(a[2], bool)
+        ):
+            return 1
+        return None
+
+    def tests(
+        self, body: Ast, ps: list[Sym], name: Sym
+    ) -> list[tuple[Sym, tuple[str, set[Sym]], bool]]:
+        """The loop body's tests that stop it, first, of a counter against
+        a bound, after the lets before them: (if (>= i bound) stop ...), or
+        (if (< i bound) ... stop), > and <= the same, or (if (= i bound)
+        stop ...), in a chain of ifs. -> [(counter, bound, exact)]: exact
+        if it stops only at the bound, so that i <= bound must be an
+        invariant for the variant to hold."""
+        env: dict[Sym, tuple[str, set[Sym]] | None] = {}
+        while isinstance(body, list) and body and body[0] is LET:
+            env[body[1]] = self.acsl(body[2], env)
+            body = body[3]
+        out = []
+        while isinstance(body, list) and len(body) == 4 and body[0] is IF:
+            t = body[1]
+            if not (isinstance(t, list) and len(t) == 3 and t[1] in ps):
+                break
+            exact = self.orig_prim(t[0], "=") or self.orig_prim(t[0], "equal?")
+            if self.orig_prim(t[0], ">=") or self.orig_prim(t[0], ">") or exact:
+                stop, go = body[2], body[3]
+            elif self.orig_prim(t[0], "<") or self.orig_prim(t[0], "<="):
+                go, stop = body[2], body[3]
+            else:
+                break
+            b = self.acsl(t[2], env)
+            if name in self.free_vars(stop, set()) or b is None:
+                break  # the branch that stops calls the loop
+            out.append((t[1], b, exact))
+            body = go
+        return out
+
+    def calls_to(self, name: Sym, e: Ast) -> list[list[Any]]:
+        if not isinstance(e, list) or not e:
+            return []
+        out = [e] if e[0] is name else []
+        for x in e:
+            out += self.calls_to(name, x)
+        return out
+
+    def counter_facts(self, e: Ast) -> list[str]:
+        """A loop group's invariants and variant, if it is one function
+        entered by a call: each integer parameter that starts at a value
+        the loop doesn't assign and never decreases is at least that value;
+        a test that stops the loop, first, of one that always steps by one
+        against a bound the loop doesn't assign gives the variant."""
+        if len(e[1]) != 1:
+            return []
+        name, rhs = e[1][0]
+        ps, entry = list(rhs[1]), e[2]
+        if not (isinstance(entry, list) and entry and entry[0] is name and len(entry) == len(ps) + 1):
+            return []
+        fixed = self.assigned | set(ps)  # what the loop may assign
+        calls = self.calls_to(name, rhs[2])
+        steps = {p: [self.step(p, c[1 + k]) for c in calls] for k, p in enumerate(ps)}
+        facts = []
+        for k, p in enumerate(ps):
+            start = self.acsl(entry[1 + k], {})
+            if (
+                tres(self.ty[p]) == "long"
+                and start is not None
+                and not start[1] & fixed
+                and None not in steps[p]
+                and any(steps[p])
+            ):
+                facts.append(f"{start[0]} <= {c_name(p)}")
+        for p, (bound, bvars), exact in self.tests(rhs[2], ps, name):
+            if steps[p] and all(x == 1 for x in steps[p]) and not bvars & fixed:
+                if exact:  # holds if the start is at most the bound
+                    facts.append(f"{c_name(p)} <= {bound}")
+                facts.append(f"variant {bound} - {c_name(p)}")
+                break
+        return facts
+
+    def while_variant(self, e: Ast) -> list[str]:
+        """A while loop's variant: (while (< v bound) ... (set! v (+ v 1))),
+        the set! at the top of the body and the only one of v."""
+        t = e[1]
+        if not (isinstance(t, list) and len(t) == 3 and self.orig_prim(t[0], "<") and isinstance(t[1], Sym)):
+            return []
+        v = t[1]
+        b = self.acsl(t[2], {})
+        sets = [x for x in e[2:] if isinstance(x, list) and x and x[0] is SET and x[1] is v]
+        if b is None or b[1] & self.assigned or len(sets) != 1 or self.step(v, sets[0][2]) != 1:
+            return []
+        if sum(1 for x in self.calls_to(SET, [*e[2:]]) if x[1] is v) != 1:
+            return []
+        return [f"variant {b[0]} - {c_name(v)}"]
 
     def tail_call(self, h: Sym, args: list[Any]) -> list[str]:
         g, params = self.loops[h]
@@ -1826,8 +1990,9 @@ class CGen:
                 self.protos.append(sig + ";")
                 self.rep["static functions"].append(self.cnames[n])
                 self.at_line = None  # C counts a function's lines from its own #line
+                contract, _ = self.contract(ps, self.ty, kernel=False)
                 self.defs.append(
-                    "\n".join([sig + " {", *c_indent(self.stmt(rhs[2], ("ret",))), "}"])
+                    "\n".join([*contract, sig + " {", *c_indent(self.stmt(rhs[2], ("ret",))), "}"])
                 )
         finally:
             self.loops, self.loop_stack = saved, saved_stack
@@ -1925,8 +2090,9 @@ class CGen:
                 self.rep["static functions"].append(inst.cname)
                 self.name = inst.cname  # a clash inside takes its name
                 self.at_line = None
+                contract, _ = self.contract(fn[1], self.ty, kernel=False)
                 self.defs.append(
-                    "\n".join([sig + " {", *c_indent(self.stmt(fn[2], ("ret",))), "}"])
+                    "\n".join([*contract, sig + " {", *c_indent(self.stmt(fn[2], ("ret",))), "}"])
                 )
         finally:
             self.loops, self.name, self.loop_stack = saved
@@ -1946,9 +2112,12 @@ class CGen:
             "\n".join([*contract, proto + " {", *c_indent(body), "}"])
         )
 
-    def contract(self, params: list[Sym], env: CEnv) -> tuple[list[str], list[str]]:
-        """A kernel's ACSL contract: each slice is valid memory for its
-        length, what it writes shares memory with no other argument, it
+    def contract(
+        self, params: list[Sym], env: CEnv, kernel: bool = True
+    ) -> tuple[list[str], list[str]]:
+        """A function's ACSL contract: each slice is valid memory for its
+        length, what a kernel writes shares memory with no other argument
+        (inside a kernel, eb code may pass one slice twice), it
         assigns only that (unless it calls C functions, whose effects are
         unknown), and it may exit (a trap). -> (the contract, statements
         that check the separation in a debug build)."""
@@ -1968,7 +2137,7 @@ class CGen:
         separate = []
         for k, (n, r, w) in enumerate(args):
             for n2, r2, w2 in args[k + 1 :]:
-                if w or w2:
+                if (w or w2) and kernel:
                     lines.append(f"requires \\separated({r}, {r2});")
                     if r != n and r2 != n2:
                         separate.append(f"MSP_SEPARATE({n}, {n2});")

@@ -19,7 +19,7 @@ int64_t letters(msp_str s_1) {
     #line 51 "39-c-in.msp"
     n_4 = 0;
     #line 51 "39-c-in.msp"
-    /*@ loop assigns i_3, n_4; */
+    /*@ loop invariant 0 <= i_3; loop assigns i_3, n_4; loop variant s_1.n - i_3; */
     #line 51 "39-c-in.msp"
     while (1) {
       #line 49 "39-c-in.msp"

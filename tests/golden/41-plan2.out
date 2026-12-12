@@ -6,6 +6,7 @@
 
 static int32_t f_2(int64_t m_3);
 
+/*@ exits \true; */
 static int32_t f_2(int64_t m_3) {
   #line 28 "../lib/format.eb"
   int64_t q_4 = msp_div(msp_add(m_3, 9), 10);

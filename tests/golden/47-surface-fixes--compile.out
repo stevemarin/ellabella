@@ -34,7 +34,7 @@ typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
 int64_t count_zeros(msp_slice_i64 xs_1) {
   int64_t n_2 = 0;
   int64_t i_3 = 0;
-  /*@ loop assigns n_2, i_3; */
+  /*@ loop assigns n_2, i_3; loop variant xs_1.n - i_3; */
   while ((i_3 < xs_1.n)) {
     if ((xs_1.p[msp_idx(i_3, xs_1.n)] == 0)) {
       n_2 = msp_add(n_2, 1);

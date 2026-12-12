@@ -52,6 +52,9 @@ typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
 
 static int64_t ev_3(const struct expr * e_4, msp_slice_i64 env_2);
 
+/*@ requires 0 <= env_2.n && \valid_read(env_2.p + (0 .. env_2.n - 1));
+    assigns \nothing;
+    exits \true; */
 static int64_t ev_3(const struct expr * e_4, msp_slice_i64 env_2) {
   #line 45 "37-kernels-that-match.msp"
   if ((e_4->tag == expr_num)) {

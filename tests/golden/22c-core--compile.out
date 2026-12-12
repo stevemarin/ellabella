@@ -29,7 +29,7 @@ immutable: `(fn (x_1) (+ (* (+ (* (+ (* (+ (* 0 x_1) 3) x_1) 0) x_1) 2) x_1) 7))
 int64_t sum_squares(int64_t n_1) {
   int64_t i_2 = 0;
   int64_t s_3 = 0;
-  /*@ loop assigns s_3, i_2; */
+  /*@ loop assigns s_3, i_2; loop variant n_1 - i_2; */
   while ((i_2 < n_1)) {
     s_3 = msp_add(s_3, msp_mul(i_2, i_2));
     i_2 = msp_add(i_2, 1);

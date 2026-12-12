@@ -528,10 +528,11 @@ output for 40's and 42's kernels.
 | kernels compute what stage 0 computes, unbounded | WP, the Core term as an ACSL logic function | yes for the dot product (the stage-0 sum over the shorter vector) and the stencil (every element written, and the rest unchanged) |
 | kernels trap exactly where stage 0 raises | CBMC with z3, slices up to 3 | yes for the stencil, dot product and lookup; CBMC's SAT backend times out (600 s) on 64-bit `*` and `/` |
 | random kernel Core agrees with `run` | `tests/verify/fuzz.msp` | 2,300 programs, 18,400 comparisons, 0 mismatches; 42% of outcomes are traps |
-| CGen's own contracts hold (after 1–4 and part of 5) | WP + RTE on `build/kernels.c` | the prelude and `lookup_guarded` prove whole; `reverse_into` (checked indexes) all but termination; the proved-index kernels 70–80% of goals, the rest being reads through proofs, loop assigns and termination, all of which need loop invariants or variants |
+| CGen's own contracts and loop facts hold (1–5) | WP + RTE on `build/kernels.c` | every goal of every kernel, for any length, but gather's read through `trust-index`; about 35 s |
+| the same, for every experiment's kernels | WP + RTE on `ellabella2 build`'s units | 13 experiments, 3,048 of 3,107 goals; 7 prove whole, and 42 all but gather's trusted read |
 
-What an annotating CGen needs, from the tests (1–4 done on 11 December 2026,
-5 in part; `tests/verify.py wp-cgen` runs WP on what it emits):
+What an annotating CGen needs, from the tests (all done on 11 December 2026;
+`tests/verify.py wp-cgen` and `wp-experiments` run WP on what it emits):
 
 1. **`int64_t`, and a precondition that slices don't overlap.** Say it in the
    header, as ACSL `\separated`, and check it under `MSP_CHECK_PROOFS`.
@@ -559,13 +560,31 @@ What an annotating CGen needs, from the tests (1–4 done on 11 December 2026,
    variant` from each range's end. For behaviour: the Core term as a logic
    function, and an invariant tying each loop's state to it. Done: the
    contracts (valid slices, separation, `assigns`, `exits`) and each loop's
-   `loop assigns`. Not done: invariants and variants, which need the proof
-   a guard made to reach the loop it guards. The library knows that bound
-   when it builds the loop (`fold-index`, `s-guarded`), so it could say it
-   in the code, for CGen to write it out.
+   `loop assigns`, and invariants and variants, inferred from the loop's
+   shape: a parameter that starts at a value the loop doesn't assign and
+   steps by 0 or 1 is at least that value, and a test that stops the loop
+   (`>=`, `>`, `=`, or `<`, `<=` going on), of a counter that always steps
+   by one against a bound the loop doesn't assign, gives the variant (and,
+   for `=`, the invariant that the counter stays below the bound). That is
+   the shape the library's proofs build (`s-indices`, `s-windows`,
+   `s-guarded`, `fold-index`), and what a guard proved before the loop
+   needs no invariant, since the loop doesn't assign what it is about. The
+   library didn't have to say anything. A static function (a module
+   function's instance, a lifted one) has the same contract less the
+   separation, since eb code may pass one slice twice.
 
-Proposed steps, in order: loop invariants and variants from the library's
-proofs (the rest of 5), with WP run on every golden kernel; the random tester
+   What WP leaves, over all the experiments: termination of loops that
+   aren't counted ranges (a `switch` loop, a recursion: 27, 41); 29's
+   hand-written C; 37's recursion over pointers to variants, whose validity
+   and termination nothing states yet (an inductive `valid` predicate per
+   variant, and a measure); gather's trusted read (42), the C caller's
+   obligation; and one finding: 39 passes `isalpha` an `int` that eb only
+   narrowed to int's range, where C requires an `unsigned char` value or
+   `EOF`. A C function's preconditions are part of its type; `c-import`
+   reads only the prototype.
+
+Proposed steps, in order: contracts for variants (37) and for C functions
+c-import reads (39); the random tester
 with a sanitizer build (`c_build` needs a flags hook) in the test suite; then
 behaviour contracts for kernels with division and records (37–39). Not yet
 tried: Cerberus as a check for undefined behaviour, and checking the

@@ -91,7 +91,7 @@ int64_t smooth_guarded(msp_slice_i64 a_1, msp_mslice_i64 out_2) {
       #line 62 "../lib/streams.eb"
       x_7 = start_3;
       #line 62 "../lib/streams.eb"
-      /*@ loop assigns x_6, x_7, out_2.p[0 .. out_2.n - 1]; */
+      /*@ loop invariant start_3 <= x_7; loop assigns x_6, x_7, out_2.p[0 .. out_2.n - 1]; loop variant end_4 - x_7; */
       #line 62 "../lib/streams.eb"
       while (1) {
         #line 63 "../lib/streams.eb"

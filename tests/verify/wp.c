@@ -1,10 +1,8 @@
 /* tests/verify: five kernels of kernels.msp as CGen emits them in
    build/kernels.c, with its contracts (keep them in step), and by hand
-   what CGen doesn't emit yet:
-     - loops: invariants from the facts the library's proof already holds,
-       and variants, so that the memory accesses through proofs and
-       termination prove;
-     - the prelude: its portable arithmetic, standing alone.
+   loop invariants and variants written by hand, as they were before CGen
+   inferred its own (wp-cgen checks those), and the prelude's portable
+   arithmetic standing alone.
    tests/verify.py runs frama-c -wp -wp-rte on it. */
 #include <stdint.h>
 

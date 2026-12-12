@@ -71,7 +71,7 @@ int64_t dot(msp_slice_i64 a_1, msp_slice_i64 b_2) {
     #line 125 "36-kernels-that-write.msp"
     x_6 = 0;
     #line 125 "36-kernels-that-write.msp"
-    /*@ loop assigns x_4, x_5, x_6; */
+    /*@ loop invariant 0 <= x_5; loop invariant 0 <= x_6; loop assigns x_4, x_5, x_6; loop variant a_1.n - x_5; */
     #line 125 "36-kernels-that-write.msp"
     while (1) {
       #line 73 "../lib/streams.eb"

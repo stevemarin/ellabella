@@ -24,7 +24,7 @@ int64_t dot(msp_slice_i64 a_1, msp_slice_i64 b_2) {
     #line 41 "27-eb-c.msp"
     x_6 = 0;
     #line 41 "27-eb-c.msp"
-    /*@ loop assigns x_4, x_5, x_6; */
+    /*@ loop invariant 0 <= x_5; loop invariant 0 <= x_6; loop assigns x_4, x_5, x_6; loop variant a_1.n - x_5; */
     #line 41 "27-eb-c.msp"
     while (1) {
       #line 73 "../lib/streams.eb"
@@ -98,21 +98,29 @@ static int64_t accumulate__stats_hi(struct stats r_1);
 static int64_t accumulate__max2(int64_t a_1, int64_t b_2);
 static struct stats accumulate__make_stats(int64_t n_1, int64_t sum_2, int64_t hi_3);
 
+/*@ assigns \nothing;
+    exits \true; */
 static int64_t accumulate__stats_n(struct stats r_1) {
   #line 171 "../prelude.eb"
   return r_1.n;
 }
 
+/*@ assigns \nothing;
+    exits \true; */
 static int64_t accumulate__stats_sum(struct stats r_1) {
   #line 171 "../prelude.eb"
   return r_1.sum;
 }
 
+/*@ assigns \nothing;
+    exits \true; */
 static int64_t accumulate__stats_hi(struct stats r_1) {
   #line 171 "../prelude.eb"
   return r_1.hi;
 }
 
+/*@ assigns \nothing;
+    exits \true; */
 static int64_t accumulate__max2(int64_t a_1, int64_t b_2) {
   #line 65 "27-eb-c.msp"
   if ((a_1 < b_2)) {
@@ -124,6 +132,8 @@ static int64_t accumulate__max2(int64_t a_1, int64_t b_2) {
   }
 }
 
+/*@ assigns \nothing;
+    exits \true; */
 static struct stats accumulate__make_stats(int64_t n_1, int64_t sum_2, int64_t hi_3) {
   return ((struct stats){n_1, sum_2, hi_3});
 }
