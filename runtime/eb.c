@@ -481,6 +481,15 @@ static V eb_command_line(void) {
 static long eb_ticks;
 static V eb_tick(void) { eb_ticks++; return EB_NIL; }
 static V eb_tick_count(void) { return EB_FIX(eb_ticks); }
+/* The program's own state (59): a vector builder a program's main makes
+   (eb_state_init) before anything else, at the arena's base, so no
+   collection frees it. The native evaluator keeps there what the
+   prototype keeps in Interp. A unit hosted-load loads has none. */
+static V eb_state;
+static V eb_program_state(void) {
+  if (!eb_state) eb_trap("program-state: only a program (hosted-exe) has state");
+  return eb_state;
+}
 static V eb_symbol_string(V x) {
   if (!EB_ISSYM(x)) eb_trap("symbol->string: not a symbol");
   return eb_string(eb_sym_name(x), (long)strlen(eb_sym_name(x)));
@@ -836,6 +845,7 @@ static V eb_map_remove_x(V h, V k) {
   if (i >= 0) eb_tab_remove(b->slots, b->cap, i), b->n--;
   return h;
 }
+static void eb_state_init(void) { eb_state = eb_bld_new(B_VEC); }
 static V eb_freeze(V h) { /* the value built; the builder is dead after it */
   if (!eb_kind_is(h, K_BLD)) eb_trap("freeze!: not a builder");
   eb_bld *b = eb_writable(h, eb_bld_of(h) ? eb_bld_of(h)->kind : B_VEC, "freeze!");
@@ -860,11 +870,12 @@ static V eb_try(V thunk) {
   if (setjmp(jb)) {
     eb_trap_to = saved;
     eb_fp = fp;
-    long n = (long)strlen(eb_trap_msg);
-    V *p = eb_alloc(K_STR, 1 + (n + 19) / 8, 0);
-    p[1] = (V)(n + 11);
-    memcpy((char *)(p + 2), "LangError: ", 11);
-    memcpy((char *)(p + 2) + 11, eb_trap_msg, n + 1);
+    /* a message that names its class (59: "StageError: ...") keeps it */
+    long n = (long)strlen(eb_trap_msg), k = strncmp(eb_trap_msg, "StageError: ", 12) ? 11 : 0;
+    V *p = eb_alloc(K_STR, 1 + (n + k + 8) / 8, 0);
+    p[1] = (V)(n + k);
+    memcpy((char *)(p + 2), "LangError: ", k);
+    memcpy((char *)(p + 2) + k, eb_trap_msg, n + 1);
     return eb_cons(EB_FALSE, (V)p);
   }
   V r = EB_CALL0(thunk);

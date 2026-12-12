@@ -105,6 +105,7 @@ def install_eval_prims(I: Interp, installed: list[Any]) -> None:
 
     g[S("%frame")] = lambda: Builder("vector", [], I.arena)
     g[S("%frame-push")] = lambda fr, v: g[S("push!")](fr, v)  # looked up when called
+    g[S("%buf")] = lambda: Builder("vector", [], I.arena)  # bracket.eb's and place.eb's (59)
 
     @p("%var")
     def _var(e: Sym, env: dict[Any, Value]) -> Value:

@@ -10,7 +10,8 @@ lib/read.eb reads.
 The dump's Core: a form with a position is (%at "at f.msp:3" form); a
 value expansion computed is (%const datum); a quoted datum is written as
 it reads back, a vector as (%vector x ...). A module's or a generated name
-(QSym, GSym) gets a suffix ·N, unique in the dump, which printing drops.
+(QSym, GSym) gets a suffix ·N, unique in the dump, which printing drops;
+the symbol [] (43's keys) is %square.
 What has no text yet (a float, a code value, a closure in a constant) is
 NotNative, and the program isn't run.
 """
@@ -27,7 +28,7 @@ from typing import Any
 
 from .reader import Form, parse, tokenize, where
 from .syntax import STDLIB
-from .values import QUOTE, Const, GSym, Pair, QSym, Record, Sym, Value, Vector
+from .values import QUOTE, SQUARE, Const, GSym, Pair, QSym, Record, Sym, Value, Vector
 
 CACHE = os.path.join(STDLIB, "build", "native")
 
@@ -48,6 +49,8 @@ class Dump:
                 got = self.names[id(x)] = f"{x.name if isinstance(x, QSym) else x.base}\u00b7{len(self.names)}"
                 self.keep.append(x)
             return got
+        if x is SQUARE:  # [k] reads as ([] k): the symbol itself has no text read.eb reads
+            return "%square"
         return x.name
 
     def form(self, e: Any) -> str:

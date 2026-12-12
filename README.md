@@ -469,7 +469,17 @@ and the native program evaluates its Core, with no Python. Experiment 58 and 10
 print their goldens natively, step counts and error positions included
 (`tests/native.py`), and the rest run until their first bracket (59) or a
 primitive that isn't native; 9 queens (10 million steps) is 3× faster than the prototype's
-evaluator and 24× faster than `--eval=eb`.
+evaluator and 24× faster than `--eval=eb`. In 59 brackets, code values and
+placement run natively too: `lib/code.eb` is the interface `bracket.eb` and
+`place.eb` were written over, now over eb data (a code value is a record with
+its free names as a set, its waiting bindings and their slots; a generated
+name is a symbol no source text can write), and it prints code as the goldens
+show it. `lib/later.eb` carries generation's rules (R1–R6, staged functions,
+genlet and with-locus, genletrec, `gen-fn` and the other computed binders).
+27 of 64 experiments print their goldens natively, among them every staging
+experiment that calls no retired consumer (the C back end, `check`, the
+meters) and nothing 60 brings (modules, `map-keys`); 19's self-interpreter
+runs 3× faster than on the prototype.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER
 MetaOCaml's offshoring does: a first-order subset (integers, booleans,
@@ -568,6 +578,7 @@ integer overflow (24).
 | 56  | the reader in eb, native                   | yes            | `lib/read.eb` as native C reads all 77 source files as the prototype does (`tests/reader.py`); 765× faster than at stage 0                                                                                                                       |
 | 57  | state in the native runtime                | yes            | builders as roots of the collector, maps and `try` in `runtime/eb.c`: programs keeping their state in builders and maps across collected regions, and trapping, agree with stage 0, natively and as standalone programs; dead builders are freed |
 | 58  | the evaluator on eb data, native           | yes            | `eval.eb` over `lib/core.eb`'s eb data, compiled to one native program: `--native` runs a program's expanded Core with no Python; 58 and 10 print their goldens (`tests/native.py`); 3× faster than the prototype's evaluator                    |
+| 59  | brackets and placement on eb data, native  | yes            | `bracket.eb` and `place.eb` over `lib/code.eb`'s eb data, generation's rules in `lib/later.eb`: 27 of 64 experiments print their goldens natively, every staging one needing no retired consumer and nothing of 60's                             |
 
 ### What plain MSP can do
 
@@ -951,8 +962,9 @@ that with the same machinery, by treating the file itself as a bracket.
   runtime, is done (50, 51). S2 has begun: the evaluator (52) and the bracket
   builder (53), placement (54) and names and splices (55) are in eb, over the
   prototype's data. Since 56 the implementation moves onto eb data and runs
-  natively (roadmap Plan 5, "S2 on eb data"); the reader, the runtime's state
-  and the evaluator are done (56–58); brackets and placement are next (59).
+  natively (roadmap Plan 5, "S2 on eb data"); the reader, the runtime's state,
+  the evaluator, and brackets and placement are done (56–59); names, splices
+  and modules are next (60).
 - Compile generators too, so the cost of generation can be measured on the same
   footing. That comes with self-hosting, since the Python back end is frozen. In
   19, generating is still 5 ms for 16 functions, against 1 ms for Python to

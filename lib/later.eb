@@ -1,0 +1,560 @@
+;; later.eb — generation's rules on eb data (roadmap Plan 5, S2 on eb data;
+;; experiment 59).
+;;
+;; What later.py does for eval.eb in the prototype (43): a primitive given
+;; code builds code (R1), a test that is code makes an if of both branches
+;; (R2), code bound to a name is a genlet (R3), data holding code is code
+;; (R5), and an effect while generating is generated (R6); with genlet and
+;; with-locus, the let insertion they rest on. The native evaluator's % names
+;; for them (%bind, %code-if, %code-andor, %ev-do, %effect-call, %assigns?)
+;; are linked here (lib/native.eb).
+;;
+;; With staged functions (R4: (def (f [k] x) ...), a call with code in a ()
+;; parameter generates a function for k), genletrec and with-locus-rec, and
+;; the computed binders (gen-fn, gen-app, ...), and kernels' set! and while
+;; while generating (36: a let whose body assigns its name is a variable).
+
+(import "code.eb")
+(import "place.eb")
+(import "eval.eb")
+(import "core.eb")
+(import "bracket.eb")
+(export to-code build-code generating? later-code-if later-code-andor later-bind later-ev-do later-effect-call later-assigns?
+        genlet with-locus mkgenlet with-locus-rec lifting effect-names
+        gen-fn gen-let gen-app gen-cond gen-seq code-const? code-const-value
+        later-ev-py make-key make-staged staged? staged-index generated code-set code-while mutable)
+
+(def (generating?) (> (st 4) 0))
+
+;; ---------------------------------------------------------------- R5
+(def (has-code? v)
+  (cond ((code-value? v) #t)
+        ((pair? v) (or (has-code? (car v)) (has-code? (cdr v))))
+        ((vector? v) (letrec go (fn (i) (cond ((= i (vector-length v)) #f) ((has-code? (vector-ref v i)) #t)
+                                              (else (go (+ i 1)))))
+                       (go 0)))
+        (else #f)))
+(def (to-code v)                   ; v as code
+  (cond ((code-value? v) v)
+        ((and (pair? v) (has-code? v))
+         (letrec go (fn (v items)
+                      (if (pair? v) (go (cdr v) (cons (car v) items))
+                          (if (null? v) (build-code 'list (reverse items))
+                              (foldl (fn (c x) (build-code 'cons (list x c))) (to-code v) items))))
+           (go v nil)))
+        ((and (vector? v) (has-code? v)) (build-code 'vector (vec->list v)))
+        ((and (record-of? v 'closure) (captures-code? (record-get v 'closure 2)))
+         (stage-error (string-append (show-value v) " captures code, and making such a function code (R5) is "
+                                     "not implemented: call it instead, or pass it as a [] argument")))
+        (else (make-code (cv-lift v) empty-set (vector) empty-map))))
+(def (reverse xs) (foldl (fn (acc x) (cons x acc)) nil xs))
+(def (captures-code? env)          ; does an environment's own frames hold code?
+  (cond ((record-of? env 'env)
+         (let vs (record-get env 'env 1)
+           (or (letrec go (fn (i) (cond ((= i (vector-length vs)) #f) ((code-value? (vector-ref vs i)) #t)
+                                        (else (go (+ i 1)))))
+                 (go 0))
+               (captures-code? (record-get env 'env 2)))))
+        ((record-of? env 'renv) (captures-code? (record-get env 'renv 1)))
+        (else #f)))
+
+(def (build-code head args)        ; code for (head arg ...), each argument made code
+  (let* ((acc (cv-acc-new)) (asts (transient (vector))))
+    (do (push! asts head)
+        (map (fn (a) (let c (to-code a) (do (cv-acc-add-code! acc c) (push! asts (code-ast c))))) args)
+        (acc-code acc (cv-form asts)))))
+
+;; ---------------------------------------------------------------- R1
+(def lifting
+  '(+ - * / mod +% -% *% = < > <= >= not eq? equal? null? pair? sym? num? str? car cdr
+    vector-ref vector-length vector-set! string-length string-ref string-append))
+
+;; ---------------------------------------------------------------- R2
+(def (branches acc thunks)         ; each thunk's code, built as a conditional part
+  (let parts (transient (vector))
+    (do (map (fn (th) (push! parts (fn (a) (branch th a)))) thunks)
+        (guarded acc parts))))
+(def (branch th a)
+  (let c (do (st-set! 4 (+ (st 4) 1)) (st-set! 5 (+ (st 5) 1))
+             (protect (fn () (if (> (st 5) 150)
+                                 (stage-error (string-append "generation nests more than 150 branches on code: "
+                                                             "a function that recurses on a later value doesn't end "
+                                                             "unless it has [] parameters (R4), (def (f [k] x) ...)"))
+                                 (to-code (th))))
+                      (fn () (do (st-set! 4 (- (st 4) 1)) (st-set! 5 (- (st 5) 1))))))
+    (do (cv-acc-add-code! a c) (code-ast c))))
+(def (later-code-if test then else)
+  (let acc (cv-acc-new)
+    (do (cv-acc-add-code! acc test)
+        (let bs (branches acc (list then else))
+          (acc-code acc (core (vector 'if (code-ast test) (vector-ref bs 0) (vector-ref bs 1)) ""))))))
+(def (later-code-andor e i first env)    ; (and a b ...) whose item i is code: the rest guarded by it
+  (let* ((f (core-items e)) (h (vector-ref f 0)) (acc (cv-acc-new))
+         (rest (core (list->vector (cons h (drop (vec->list f) (+ i 1)))) "")))
+    (do (cv-acc-add-code! acc first)
+        (let bs (branches acc (list (fn () (eb-ev rest env))))
+          (acc-code acc (core (vector h (code-ast first) (vector-ref bs 0)) ""))))))
+(def (drop xs n) (if (= n 0) xs (drop (cdr xs) (- n 1))))
+
+;; ---------------------------------------------------------------- R3
+(def effect-names '(print read-file command-line load check c-load hosted-load hosted-heap hosted-exe
+                    c-time c-run c-import c-emit eb-build trust-index error))
+(def (mentions? a names)
+  (cond ((sym? a) (in-list? a names))
+        ((cv-slot? a) (mentions? (cv-slot-ast a) names))
+        ((core? a) (letrec go (fn (i) (cond ((= i (vector-length (core-items a))) #f)
+                                            ((mentions? (vector-ref (core-items a) i) names) #t)
+                                            (else (go (+ i 1)))))
+                     (go 0)))
+        (else #f)))
+(def (later-assigns? body x)             ; does body (set! x ...)? Then x is a kernel's variable
+  (and (core? body)
+       (let f (core-items body)
+         (or (and (> (vector-length f) 1) (eq? (vector-ref f 0) 'set!) (eq? (vector-ref f 1) x))
+             (letrec go (fn (i) (cond ((= i (vector-length f)) #f) ((later-assigns? (vector-ref f i) x) #t)
+                                      (else (go (+ i 1)))))
+               (go 0))))))
+
+;; later-bind: each name to its value, then (k env). Code becomes a genlet named
+;; after its name, or a let where it is if it has an effect (needs_let).
+(def (later-bind xs vs env body k)
+  (letrec go (fn (i env)
+               (if (= i (vector-length vs)) (k env)
+                   (let* ((p (if (sym? xs) xs (vector-ref (core-items xs) i))) (v (vector-ref vs i)))
+                     (if (and (not (null? body)) (later-assigns? body p))
+                         (let-here p (to-code v) #t (fn (e2) (go (+ i 1) e2)) env)   ; a kernel's variable
+                         (if (code-value? v)
+                             (if (needs-let? v)
+                                 (let-here p v #f (fn (e2) (go (+ i 1) e2)) env)
+                                 (go (+ i 1) (one env p (genlet-named v nil p))))
+                             (go (+ i 1) (one env p v)))))))
+    (go 0 env)))
+(def (one env x v) (make-record 'env x (vector v) env))
+(def (mutable)                     ; a kernel's variables (set! assigns them): state 10
+  (do (st-staging) (if (< (vector-length (program-state)) 11) (push! (program-state) (mset-new)) nil) (st 10)))
+(def (needs-let? c)                ; an effect, or a kernel's variable read: a genlet would move it
+  (or (set-meets? (code-fv c) (mutable)) (mentions? (code-ast c) effect-names)))
+(def (let-here name rhs mut k env) ; code for (let q rhs body), the body k's with name bound to q
+  (let* ((q (cv-fresh name (string-append "let " (clip (show-value rhs) 40))))
+         (env2 (one env name (make-code q (set-of (vector q)) (vector) empty-map)))
+         (saved (st 3))
+         (bc (do (if mut (mset-add! (mutable) q) nil)   ; a kernel's variable
+                 (st-set! 3 (cons q saved)) (protect (fn () (to-code (k env2))) (fn () (st-set! 3 saved)))))
+         (inner (cv-acc-new)))
+    (do (cv-acc-add-code! inner bc)
+        (let ast (settle! inner (code-ast bc) (fn (b placed) (or (set-has? (vb-fv b) q) (set-meets? (vb-fv b) placed))))
+          (let acc (cv-acc-new)
+            (do (cv-set-minus! (cv-acc-fv inner) (set-of (vector q)))
+                (cv-acc-add-code! acc rhs)
+                (set-union! (cv-acc-fv acc) (cv-acc-fv inner))
+                (add-vb! acc (cv-acc-vb inner) (cv-acc-cand inner))
+                (acc-code acc (core (vector 'let q (code-ast rhs) ast) ""))))))))
+
+;; The forms eval.eb leaves to the prototype: a bracket, an escape outside
+;; one, run, and set! and while (kernels only)
+(def (later-ev-py e env)
+  (let* ((f (core-items e)) (h (vector-ref f 0)))
+    (do (tick!)
+        (cond ((eq? h 'code)
+               (let* ((acc (cv-acc-new)) (c (acc-code acc (eb-build (vector-ref f 1) env 1 acc))))
+                 (do (check-scope c (string-append "bracket " (clip (flat e) 50))) c)))
+              ((eq? h 'esc) (stage-error "escape (~) outside of any bracket"))
+              ((eq? h 'run)
+               (let c (eb-ev (vector-ref f 1) env)
+                 (if (code-value? c) (run-code c env)
+                     (error (string-append "run: not a code value: " (show-value c))))))
+              ((and (eq? h 'set!) (generating?) (core-bound? env (vector-ref f 1))
+                    (let var (core-env-ref env (vector-ref f 1))
+                      (and (code-value? var) (set-has? (mutable) (code-ast var)))))
+               (code-set (core-env-ref env (vector-ref f 1)) (eb-ev (vector-ref f 2) env)))
+              ((and (eq? h 'while) (generating?))
+               (let t (eb-ev (vector-ref f 1) env)
+                 (if (code-value? t) (code-while t (cddr (vec->list f)) env) (kernel-only h))))
+              (else (kernel-only h))))))
+(def (kernel-only h)
+  (stage-error (string-append (symbol-name h) " is only for kernels (code that is offshored): "
+                              "stage 0 is immutable")))
+
+;; ---------------------------------------------------------------- kernels
+(def (code-set var v)              ; (set! x v) while generating, x a kernel's variable
+  (let* ((c (to-code v)) (acc (cv-acc-new)))
+    (do (cv-acc-add-code! acc var) (cv-acc-add-code! acc c)
+        (acc-code acc (core (vector 'set! (code-ast var) (code-ast c)) "")))))
+(def (code-while test body env)    ; (while test e ...), test code: the body generated once
+  (let acc (cv-acc-new)
+    (do (cv-acc-add-code! acc test)
+        (let parts (branches acc (list (fn () (ev-do-items body env #t))))
+          (acc-code acc (core (list->vector (cons 'while (cons (code-ast test) (flat-do (vector-ref parts 0))))) ""))))))
+
+;; ---------------------------------------------------------------- R6
+(def (flat-do a)                   ; the statements of a, nested do's spliced in
+  (if (and (core? a) (> (vector-length (core-items a)) 0) (eq? (vector-ref (core-items a) 0) 'do))
+      (foldr append nil (map flat-do (cdr (vec->list (core-items a)))))
+      (list a)))
+(def (later-ev-do e env)           ; (do x ...) while generating: code before the last is a statement
+  (ev-do-items (cdr (vec->list (core-items e))) env #f))
+(def (ev-do-items xs env force)
+  (let* ((r (foldl (fn (sv x) (let v (eb-ev x env) (cons (if (code-value? v) (cons v (car sv)) (car sv)) v)))
+                   (cons nil nil) xs))
+         (v (cdr r))
+         (stmts (let s (car r) (if (and (pair? s) (eq? (car s) v)) (reverse (cdr s)) (reverse s)))))
+    (if (and (null? stmts) (not force)) v
+        (let* ((acc (cv-acc-new)) (asts (transient (vector))))
+          (do (push! asts 'do)
+              (map (fn (c) (do (cv-acc-add-code! acc c) (map (fn (a) (push! asts a)) (flat-do (code-ast c)))))
+                   (append stmts (list (to-code v))))
+              (acc-code acc (cv-form asts)))))))
+(def (later-effect-call g args) (build-code (record-get g 'prim 0) (vec->list args)))
+
+;; ---------------------------------------------------------------- genlet
+;; (genlet c [locus]) -> code for a variable t carrying the virtual binding
+;; t = c, which lands at the narrowest of the locus (the top if none) and
+;; the binder of a variable c mentions. Code that is a variable or a
+;; constant is returned as it is. The same request (the same code, for the
+;; same locus) gets the same name, so it is bound once.
+(def (genlet c locus) (genlet-named c locus 't))
+(def (genlet-named c locus name)
+  (cond ((not (code-value? c)) (error (string-append "genlet expects code, got " (show-value c))))
+        ((and (not (null? locus)) (or (not (locus? locus)) (locus-rec? locus)))
+         (error "genlet: the locus must come from with-locus"))
+        ((let a (code-ast c) (or (not (core? a)) (= (vector-length (core-items a)) 0)
+                                 (eq? (vector-ref (core-items a) 0) 'quote)))
+         c)
+        (else
+         (let* ((c2 (if (= (map-size (code-cand c)) 0) c
+                        (let a (cv-acc-new)       ; branch-local bindings of c stay in their branches
+                          (do (cv-acc-add-code! a c)
+                              (acc-code a (settle! a (code-ast c)
+                                                   (fn (r placed) (or (map-has? (cv-acc-cand a) (vb-var r))
+                                                                      (set-meets? (vb-fv r) placed)))))))))
+                (key (string-append "let " (if (null? locus) "-" (show-int (locus-n locus))) " " (content (code-ast c2))))
+                (t (content-name name key (string-append "genlet " (clip (show-value c2) 60))))
+                (deps (let s (cv-set-copy (code-fv c2))
+                        (do (each-vb (fn (r) (mset-add! s (vb-var r))) (code-vb c2)) (set-freeze s))))
+                (vb (make-vb 'let t (code-ast c2) deps locus))
+                (acc (cv-acc-new)))
+           (do (add-vb! acc (code-vb c2) nil)
+               (add-vb! acc (vector vb) nil)
+               (acc-code acc t))))))
+(def (each-vb f v) (letrec go (fn (i) (if (= i (vector-length v)) nil (do (f (vector-ref v i)) (go (+ i 1))))) (go 0)))
+
+;; (with-locus (fn (l) ...)) -> the code f returns, with the bindings genlet
+;; made for l (and any that depend on them) placed on top
+(def (with-locus f)
+  (let* ((l (make-locus #f)) (c (eb-apply f (vector l))))
+    (if (not (code-value? c)) (error (string-append "with-locus: body must return code, got " (show-value c)))
+        (let* ((res (place (code-vb c) (code-ast c)
+                           (fn (r placed) (or (and (locus? (vb-locus r)) (= (locus-n (vb-locus r)) (locus-n l)))
+                                              (set-meets? (vb-fv r) placed)))
+                           (code-cand c)))
+               (here (vector-ref res 1)) (acc (cv-acc-new)) (fv (cv-acc-fv acc)))
+          (do (set-union! fv (code-fv c))
+              (each-vb (fn (r) (set-union! fv (vb-fv r))) (cv-seq here))
+              (each-vb (fn (r) (mset-remove! fv (vb-var r))) (cv-seq here))
+              (add-vb! acc (vector-ref res 2) (code-cand c))
+              (acc-code acc (vector-ref res 0)))))))
+;; ---------------------------------------------------------------- genletrec
+;; (mkgenlet l) -> g; (g gen key) is code for the function (gen key)
+;; generates, bound in the letrec l's with-locus-rec makes. The same key
+;; (by content) is the same function, so recursion ties the knot.
+(def (mkgenlet l)
+  (if (not (and (locus? l) (locus-rec? l))) (error "mkgenlet: the locus must come from with-locus-rec")
+      (fn (gen key)
+        (let* ((name (cond ((sym? key) (symbol-name key)) ((int? key) (string-append "f" (show-int key))) (else "f")))
+               (var (content-name (string->symbol name) (string-append "rec " (show-int (locus-n l)) " " (content key))
+                                  (string-append "genletrec for key " (show-value key)))))
+          (make-code var empty-set (vector (make-rec-vb var l gen key)) empty-map)))))
+
+;; (with-locus-rec (fn (l) ...)) -> the code f returns, inside one letrec
+;; binding every function requested through (mkgenlet l); each generator
+;; runs once, until no new keys appear
+(def (with-locus-rec f)
+  (let* ((l (make-locus #t)) (c (eb-apply f (vector l))))
+    (if (not (code-value? c)) (error (string-append "with-locus-rec: body must return code, got " (show-value c)))
+        (let* ((acc (cv-acc-new)) (fns (transient empty-map)) (order (transient (vector))))
+          (do (cv-acc-add-code! acc c)
+              (letrec more (fn ()
+                             (let first (requests (cv-seq (cv-acc-vb acc)) l fns)
+                               (if (null? first) nil
+                                   (do (map (fn (r)
+                                              (let rhs (eb-apply (vb-gen r) (vector (vb-key r)))
+                                                (if (not (code-value? rhs))
+                                                    (error (string-append "genletrec generator must return code, got " (show-value rhs)))
+                                                    (do (map-set! fns (vb-var r) rhs) (push! order (cons (vb-n r) (vb-var r)))
+                                                        (cv-acc-add-code! acc rhs)))))
+                                            first)
+                                       (more)))))
+                (more))
+              (let* ((made (map cdr (sort-by-car (vec->list (buf->vector order)))))
+                     (rest (keep (fn (r) (not (map-has? fns (vb-var r)))) (vec->list (cv-seq (cv-acc-vb acc)))))
+                     (out (cv-acc-new)))
+                (do (map (fn (r) (if (set-meets? (vb-fv r) (set-of (list->vector made)))
+                                     (stage-error (string-append "a genlet binding (" (symbol->string (vb-var r))
+                                                                 ") depends on a function made by genletrec and cannot float above its letrec; "
+                                                                 "put a with-locus inside the function"))
+                                     nil))
+                         rest)
+                    (set-union! (cv-acc-fv out) (cv-acc-fv acc))
+                    (add-vb! out (list->vector rest) (cv-acc-cand acc))
+                    (acc-code out (if (null? made) (code-ast c)
+                                      (core (vector 'letrec (core (list->vector (map (fn (v) (core (vector v (code-ast (map-get fns v))) ""))
+                                                                                       made)) "")
+                                                    (code-ast c)) ""))))))))))
+(def (requests vbs l fns)          ; the rec bindings for l not made yet, each once, oldest first
+  (let seen (transient empty-map)
+    (sort-by-n
+     (keep (fn (r) (if (and (eq? (vb-kind r) 'rec) (locus? (vb-locus r)) (= (locus-n (vb-locus r)) (locus-n l))
+                            (not (map-has? fns (vb-var r))))
+                       (if (map-has? seen (vb-var r))
+                           (do (if (< (vb-n r) (vb-n (map-get seen (vb-var r)))) (map-set! seen (vb-var r) r) nil) #f)
+                           (do (map-set! seen (vb-var r) r) #t))
+                       #f))
+           (vec->list vbs))
+     seen)))
+(def (sort-by-n rs seen)           ; each var's oldest request, by n
+  (map cdr (sort-by-car (map (fn (r) (let o (map-get seen (vb-var r)) (cons (vb-n o) o))) rs))))
+(def (sort-by-car ps)              ; insertion sort: the lists are short
+  (foldl (fn (acc p) (insert-by-car p acc)) nil ps))
+(def (insert-by-car p ps)
+  (cond ((null? ps) (list p)) ((< (car p) (car (car ps))) (cons p ps)) (else (cons (car ps) (insert-by-car p (cdr ps))))))
+;; ---------------------------------------------------------------- computed binders
+;; A parameter list whose length (and name hints) are stage-0 data, and a
+;; call with a computed number of arguments.
+(def (computed-binders names src f) ; -> (qs acc . ast): fresh qs, passed to f as code
+  (let* ((qs (map (fn (x) (cv-fresh x src)) names)) (saved (st 3))
+         (c (do (st-set! 3 (append qs saved))
+                (protect (fn () (let c (f (map (fn (q) (make-code q (set-of (vector q)) (vector) empty-map)) qs))
+                                  (if (not (code-value? c))
+                                      (error (string-append (first-word src) ": body must return code, got " (show-value c)))
+                                      (do (check-scope c src) c))))
+                         (fn () (st-set! 3 saved)))))
+         (acc (cv-acc-new)) (bound (set-of (list->vector qs))))
+    (do (cv-acc-add-code! acc c)
+        (let ast (settle! acc (code-ast c) (fn (b placed) (or (set-meets? (vb-fv b) bound) (set-meets? (vb-fv b) placed))))
+          (do (cv-set-minus! (cv-acc-fv acc) bound)
+              (cons qs (cons acc ast)))))))
+(def (first-word s)
+  (letrec go (fn (i) (if (or (= i (string-length s)) (= (string-ref s i) 32)) (substring s 0 i) (go (+ i 1)))) (go 0)))
+(def (hint x who)
+  (cond ((str? x) (string->symbol x)) ((sym? x) x)
+        (else (error (string-append who ": expected a name, got " (show-value x))))))
+(def (repeat x n) (if (= n 0) nil (cons x (repeat x (- n 1)))))
+
+(def (gen-fn spec f)               ; code for (fn (q ...) (f (list `q ...)))
+  (let* ((names (if (int? spec) (repeat 'x spec) (map (fn (x) (hint x "gen-fn")) spec)))
+         (r (computed-binders names (string-append "gen-fn " (clip (show-value spec) 40))
+                              (fn (cs) (eb-apply f (vector cs))))))
+    (acc-code (cadr r) (core (vector 'fn (core (list->vector (car r)) "") (cddr r)) ""))))
+(def (gen-let name rhs f)          ; code for (let q rhs (f `q))
+  (if (not (code-value? rhs)) (error (string-append "gen-let expects code for the bound expression, got " (show-value rhs)))
+      (let* ((x (hint name "gen-let"))
+             (r (computed-binders (list x) (string-append "gen-let " (symbol-name x))
+                                  (fn (cs) (eb-apply f (vector (car cs))))))
+             (acc (cadr r)))
+        (do (cv-acc-add-code! acc rhs)
+            (acc-code acc (core (vector 'let (car (car r)) (code-ast rhs) (cddr r)) ""))))))
+(def (gen-app f args)              ; code for (f a b ...)
+  (gen-seq-of (cons f args) "gen-app"))
+(def (gen-seq-of cs who)
+  (let acc (cv-acc-new)
+    (do (map (fn (c) (if (code-value? c) (cv-acc-add-code! acc c)
+                         (error (string-append who " expects code, got " (show-value c)))))
+             cs)
+        (acc-code acc (core (list->vector (map code-ast cs)) "")))))
+(def (gen-seq head cs who)         ; gen-do, gen-and, gen-or: one is itself
+  (cond ((and (null? cs) (eq? head 'do)) (error "gen-do: no code"))
+        ((and (pair? cs) (null? (cdr cs))) (car cs))
+        (else (let c (gen-seq-of cs who)
+                (make-code (core (list->vector (cons head (vec->list (core-items (code-ast c))))) "")
+                           (code-fv c) (code-vb c) (code-cand c))))))
+(def (gen-cond clauses)            ; code for (cond (test body) ...), from (test . body) pairs
+  (let* ((acc (cv-acc-new))
+         (parts (map (fn (cl)
+                       (if (not (and (pair? cl) (code-value? (cdr cl))))
+                           (error (string-append "gen-cond: a clause must be (test . code), got " (show-value cl)))
+                           (let test (cond ((eq? (car cl) 'else) 'else)
+                                           ((code-value? (car cl)) (do (cv-acc-add-code! acc (car cl)) (code-ast (car cl))))
+                                           (else (error (string-append "gen-cond: a test must be code or 'else, got "
+                                                                       (show-value (car cl))))))
+                             (do (cv-acc-add-code! acc (cdr cl)) (core (vector test (code-ast (cdr cl))) "")))))
+                     clauses)))
+    (acc-code acc (core (list->vector (cons 'cond parts)) ""))))
+
+;; the one thing code may reveal: that it is a constant, and which
+(def (const-of c)                  ; -> (constant? . value)
+  (let a (code-ast c)
+    (cond ((or (null? a) (eq? a #t) (eq? a #f) (int? a) (str? a)) (cons #t a))
+          ((and (core? a) (= (vector-length (core-items a)) 2) (eq? (vector-ref (core-items a) 0) 'quote))
+           (cons #t (core-datum (vector-ref (core-items a) 1))))
+          ((const? a) (cons #t (const-value a)))
+          (else (cons #f nil)))))
+(def (code-const? c)
+  (if (code-value? c) (car (const-of c)) (error (string-append "code-const? expects code, got " (show-value c)))))
+(def (code-const-value c)
+  (if (not (code-value? c)) (error (string-append "code-value expects code, got " (show-value c)))
+      (let r (const-of c)
+        (if (car r) (cdr r) (error (string-append "code-value: not a constant: " (clip (show-value c) 60)))))))
+;; ---------------------------------------------------------------- R4
+;; A function with [] parameters, (def (f [k ...] x ...) body), is
+;; (staged-fn 'f '(#t ... #f ...) (fn (k ... x ...) body)): a primitive
+;; record (prim name f -1 sf) whose sf is (staged name mask params body env
+;; entries codes uid). Called with values it is the function (the
+;; erasure); with code in a () parameter the call is staged; called with a
+;; key alone, f[k], it is the generated function for k, run and kept.
+;; The keys being generated (I.staging) are in state 8: key -> a vector
+;; builder (var recursive); state 9 counts erasures being run.
+(def (make-key vals) (make-record 'key vals))
+(def (key? x) (record-of? x 'key))
+(def (staged? x) (and (record-of? x 'prim) (= (length (record-fields x)) 4)))
+(def (make-staged name mask f)
+  (if (not (record-of? f 'closure)) (error "staged-fn: expected a function written in eb")
+      (let params (core-closure-params f)
+        (if (not (= (length mask) (vector-length (core-items params))))
+            (error "staged-fn: the mask doesn't match the parameters")
+            (let sf (make-record 'staged (symbol-name name) mask params (core-closure-body f) (core-closure-env f)
+                                 (transient empty-map) (transient empty-map) (serial!))
+              (make-record 'prim name (fn (args) (staged-apply sf (vec->list args))) -1 sf))))))
+(def (sname sf) (record-get sf 'staged 0))
+(def (smask sf) (record-get sf 'staged 1))
+(def (sparams sf) (record-get sf 'staged 2))
+(def (sbody sf) (record-get sf 'staged 3))
+(def (senv sf) (record-get sf 'staged 4))
+(def (st-staging) (if (< (vector-length (program-state)) 9)
+                      (do (push! (program-state) (transient empty-map)) (push! (program-state) 0) (st 8))
+                      (st 8)))
+
+(def (any? f xs) (and (pair? xs) (or (f (car xs)) (any? f (cdr xs)))))
+(def (staged-apply sf args)
+  (if (and (pair? args) (key? (car args)))
+      (let* ((key (record-get (car args) 'key 0)) (rest (cdr args)))
+        (cond ((null? rest) (entry sf key))
+              ((not (or (generating?) (> (erasing) 0) (any? (fn (x) (has-code? x)) rest)))
+               (eb-apply (entry sf key) (list->vector rest)))
+              (else (staged-apply2 sf (merge-args sf (smask sf) key rest)))))
+      (staged-apply2 sf args)))
+(def (erasing) (do (st-staging) (st 9)))
+(def (merge-args sf mask ks rs)    ; the [] arguments and the () ones, in the parameters' order
+  (cond ((null? mask) nil)
+        ((car mask) (if (null? ks) (arity-wants sf) (cons (car ks) (merge-args sf (cdr mask) (cdr ks) rs))))
+        (else (if (null? rs) (arity-wants sf) (cons (car rs) (merge-args sf (cdr mask) ks (cdr rs)))))))
+(def (arity-wants sf) (error (string-append "arity: " (sname sf) " wants " (show-int (length (smask sf))) " arguments")))
+(def (pick xs mask want)           ; the xs whose mask is want
+  (cond ((null? xs) nil)
+        ((eq? (car mask) want) (cons (car xs) (pick (cdr xs) (cdr mask) want)))
+        (else (pick (cdr xs) (cdr mask) want))))
+(def (staged-apply2 sf args)
+  (if (not (= (length args) (length (smask sf))))
+      (error (string-append "arity: " (sname sf) " wants " (show-int (length (smask sf))) " got " (show-int (length args))))
+      (let* ((static (pick args (smask sf) #t)) (dyn (pick args (smask sf) #f)))
+        (if (and (not (any? (fn (x) (has-code? x)) dyn)) (not (any? (fn (x) (code-value? x)) static)))
+            (let env (core-extend (senv sf) (sparams sf) (list->vector args))   ; the erasure: an ordinary call
+              (do (st-staging) (st-set! 9 (+ (st 9) 1))
+                  (protect (fn () (eb-ev (sbody sf) env)) (fn () (st-set! 9 (- (st 9) 1))))))
+            (staged-call sf static dyn)))))
+
+(def (staged-call sf static dyn)   ; R4: code for the call, with the function generated for static
+  (let* ((ps (vec->list (core-items (sparams sf)))) (mask (smask sf)))
+    (do (map (fn (pa) (if (code-value? (cdr pa))
+                          (stage-error (string-append (sname sf) ": " (symbol-name (car pa)) " must be known now, but it is code: "
+                                                      (clip (show-value (cdr pa)) 40)))
+                          nil))
+             (zip (pick ps mask #t) static))
+        (let* ((key (string-append (show-int (record-get sf 'staged 7)) " " (content static)))
+               (args (map to-code dyn)) (acc (cv-acc-new)) (staging (st-staging)))
+          (do (map (fn (c) (cv-acc-add-code! acc c)) args)
+              (if (map-has? staging key)
+                  (let frame (map-get staging key)   ; met again while generating it: recursion
+                    (do (vector-set! frame 1 #t)
+                        (cv-acc-fv! acc (vector-ref frame 0))
+                        (acc-code acc (core (list->vector (cons (vector-ref frame 0) (map code-ast args))) ""))))
+                  (generate sf static ps mask key args acc staging)))))))
+(def (generate sf static ps mask key args acc staging)
+  (let* ((shown (join-words (map (fn (v) (clip (show-value v) 20)) static)))
+         (where (string-append (sname sf) "[" shown "]"))
+         (var (cv-fresh (string->symbol (sname sf)) where))
+         (frame (transient (vector var #f)))
+         (qs (map (fn (p) (cv-fresh p where)) (pick ps mask #f)))
+         (vals (fill mask static (map (fn (q) (make-code q (set-of (vector q)) (vector) empty-map)) qs)))
+         (env (core-extend (senv sf) (sparams sf) (list->vector vals)))
+         (saved (st 3))
+         (body (do (map-set! staging key frame)
+                   (st-set! 3 (cons var (append qs saved)))
+                   (st-set! 4 (+ (st 4) 1))
+                   (protect (fn () (to-code (eb-ev (sbody sf) env)))
+                            (fn () (do (st-set! 4 (- (st 4) 1)) (st-set! 3 saved) (map-remove! staging key))))))
+         (inner (cv-acc-new)) (bound (set-of (list->vector (cons var qs)))))
+    (do (cv-acc-add-code! inner body)
+        (let* ((ast (settle! inner (code-ast body) (fn (b placed) (or (set-meets? (vb-fv b) bound) (set-meets? (vb-fv b) placed)))))
+               (rec? (vector-ref frame 1))
+               ;; a binding only branches of a recursive function use, not
+               ;; depending on its parameters, lands around the letrec, not
+               ;; inside the loop
+               (loop (if rec? (loop-slot inner) nil)))
+          (do (cv-set-minus! (cv-acc-fv inner) bound)
+              (set-union! (cv-acc-fv acc) (cv-acc-fv inner))
+              (add-vb! acc (cv-acc-vb inner) (cv-acc-cand inner))
+              (if rec?
+                  (let r (core (vector 'letrec var (core (vector 'fn (core (list->vector qs) "") ast) "")
+                                       (core (list->vector (cons var (map code-ast args))) "")) "")
+                    (acc-code acc (if (null? loop) r (cv-make-slot loop r))))
+                  (acc-code acc (inline qs args ast))))))))
+(def (loop-slot inner)
+  (let* ((cand (cv-acc-cand inner)) (loop (transient (vector))))
+    (do (map (fn (r) (if (and (eq? (vb-kind r) 'let) (map-has? cand (vb-var r)))
+                         (do (if (= (vector-length loop) 0) (push! loop (cv-slot-key-new)) nil)
+                             (map-set! cand (vb-var r) (set-of (vector (vector-ref loop 0)))))
+                         nil))
+             (vec->list (cv-seq (cv-acc-vb inner))))
+        (if (= (vector-length loop) 0) nil (vector-ref loop 0)))))
+(def (fill mask static dyn)        ; the parameters' values, in order
+  (cond ((null? mask) nil)
+        ((car mask) (cons (car static) (fill (cdr mask) (cdr static) dyn)))
+        (else (cons (car dyn) (fill (cdr mask) static (cdr dyn))))))
+(def (zip xs ys) (if (or (null? xs) (null? ys)) nil (cons (cons (car xs) (car ys)) (zip (cdr xs) (cdr ys)))))
+(def (join-words xs)
+  (if (null? xs) "" (foldl (fn (acc x) (string-append acc " " x)) (car xs) (cdr xs))))
+
+(def (inline qs args body)         ; a function used once: its parameters bound, or replaced
+  (let* ((sub (transient empty-map))
+         (lets (keep (fn (qa) (let a (code-ast (cdr qa))
+                                (if (or (cv-gsym? a) (null? a) (eq? a #t) (eq? a #f) (int? a) (str? a) (const? a)
+                                        (and (core? a) (= (vector-length (core-items a)) 2) (eq? (vector-ref (core-items a) 0) 'quote)))
+                                    (do (map-set! sub (car qa) a) #f)
+                                    #t)))
+                     (zip qs args)))
+         (out (if (= (map-size sub) 0) body (substitute body sub))))
+    (foldr (fn (qa out) (core (vector 'let (car qa) (code-ast (cdr qa)) out) "")) out lets)))
+(def (substitute a sub)
+  (cond ((cv-gsym? a) (map-get sub a a))
+        ((cv-slot? a) (cv-make-slot (cv-slot-key a) (substitute (cv-slot-ast a) sub)))
+        ((core? a) (if (and (> (vector-length (core-items a)) 0) (eq? (vector-ref (core-items a) 0) 'quote)) a
+                       (core (list->vector (map (fn (x) (substitute x sub)) (vec->list (core-items a)))) "")))
+        (else a)))
+
+(def (entry-code sf static)        ; f[k] as code: (fn (x ...) <the staged call>)
+  (let* ((codes (record-get sf 'staged 6)) (ck (content static)))
+    (if (map-has? codes ck) (map-get codes ck)
+        (let* ((qs (map (fn (p) (cv-fresh p (string-append (sname sf) "[...]")))
+                        (pick (vec->list (core-items (sparams sf))) (smask sf) #f)))
+               (saved (st 3))
+               (body (do (st-set! 3 (append qs saved))
+                         (protect (fn () (staged-call sf static (map (fn (q) (make-code q (set-of (vector q)) (vector) empty-map)) qs)))
+                                  (fn () (st-set! 3 saved)))))
+               (acc (cv-acc-new)) (bound (set-of (list->vector qs))))
+          (do (cv-acc-add-code! acc body)
+              (let ast (settle! acc (code-ast body) (fn (b placed) (or (set-meets? (vb-fv b) bound) (set-meets? (vb-fv b) placed))))
+                (do (cv-set-minus! (cv-acc-fv acc) bound)
+                    (let c (acc-code acc (core (vector 'fn (core (list->vector qs) "") ast) ""))
+                      (do (map-set! codes ck c) c)))))))))
+(def (entry sf static)             ; f[k]: the generated function for k, run, kept
+  (let* ((entries (record-get sf 'staged 5)) (ck (content static)))
+    (if (map-has? entries ck) (map-get entries ck)
+        (let f (run-code (entry-code sf static) (st 6))
+          (do (map-set! entries ck f) f)))))
+
+(def (staged-index x ks)           ; (index x k): x[k] in the surface syntax
+  (cond ((staged? x) (entry (record-get x 'prim 3) ks))
+        ((not (= (length ks) 1)) (error (string-append "index: " (clip (show-value x) 30) "[...] takes one index")))
+        ((or (code-value? x) (code-value? (car ks))) (build-code 'vector-ref (list x (car ks))))
+        (else #f)))
+(def (generated f key) (entry-code (record-get f 'prim 3) key))   ; (generated f k ...): f[k]'s code

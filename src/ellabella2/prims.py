@@ -1640,6 +1640,13 @@ def install_prims(I: Interp) -> None:
 
     g[S("ticks")] = lambda: ticks[0]
 
+    @p("program-state")
+    def _program_state() -> Value:
+        """(program-state) -> the native program's own state, a vector
+        builder (59): the native evaluator keeps its fresh names, scope and
+        tables there. Stage 0 keeps them in Interp."""
+        raise LangError("program-state is the hosted tier's: stage 0 has no program state")
+
     @p("steps")
     def _steps(thunk: Value) -> Pair:
         """(steps thunk) -> (result . number-of-evaluator-steps)"""
@@ -2828,7 +2835,7 @@ def install_prims(I: Interp) -> None:
         hosted_source takes them (58); (command-line) is its arguments."""
         main = (
             "int main(int argc, char **argv) {\n  eb_argc = argc, eb_argv = argv;\n"
-            "  eb_init_arena();\n  eb_unit_init();\n"
+            "  eb_init_arena();\n  eb_state_init();\n  eb_unit_init();\n"
             "  V r = eb_unit_main();\n  if (r != EB_NIL) eb_print(1, &r);\n  return 0;\n}\n"
         )
         return c_build(

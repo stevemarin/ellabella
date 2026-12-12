@@ -1,0 +1,585 @@
+;; code.eb — code values on eb data (roadmap Plan 5, S2 on eb data;
+;; experiment 59).
+;;
+;; bracket.eb and place.eb are written over an interface (%acc-new, %fresh,
+;; %vb-fv, %set-add!, ...) that ebeval.py gives them over the prototype's
+;; data. This is the same interface over eb's own data, for the native
+;; implementation (lib/native.eb links each % name to a cv- function here),
+;; and what it rests on: Core forms, printing values and code, generated
+;; names and the scope checks.
+;;
+;; Code, as eb data (core.eb has the rest of Core):
+;;   - a form is (core items where): items a vector, where the position an
+;;     error in it is reported at ("at f.msp:3", "in code generated at
+;;     f.msp:3", or "" if none); (const v) is a value persisted into code
+;;     (Const);
+;;   - a generated name (GSym) is a symbol, base·gN for a binder's and
+;;     base·cN for a genlet's, which no source text can write; the base is
+;;     what prints. Names by content (22a) come from a table: the same
+;;     request text, the same name;
+;;   - a code value is (code ast fv vb cand uid): fv a set of generated
+;;     names, vb a vector of virtual bindings (vb kind var ast fv locus),
+;;     cand a map from a binding's name to the set of its slots;
+;;   - an Acc is a vector builder: fv, vb (a vector builder), seen, cand (a
+;;     map builder); a slot (slot key ast), its key a number; a locus
+;;     (locus rec n); a later-stage variable in an environment (gen sym).
+;;   - a set is (set items members), or (mset items members) while it is
+;;     written: items a vector (a builder, with removed items marked) and
+;;     members a map. Only the native program writes them, so they are
+;;     builders made where they are used.
+;; What the prototype keeps in Interp (the fresh-name counter, the binders'
+;; descriptions, the content names, the scope, generating) is in the
+;; program's state, (program-state), set up by code-init!.
+
+(import "place.eb")
+(export core core? core-items core-where core-datum make-const const? const-value
+        show-value show-print error-message contains? symbol-name show-int clip flat
+        code-init! in-list? keep vec->list mset-remove! each-item st st-set! serial! stage-error lang-error protect rethrow buf->vector
+        make-code code-ast code-fv code-vb code-cand code-value? empty-set
+        set-items set-has? set-size set-meets? set-of mset-new mset-add! set-union! set-freeze
+        make-vb make-rec-vb vb-kind vb-var vb-fv vb-locus vb-gen vb-key vb-n refuse-kernel-forms make-locus locus? locus-rec? locus-n
+        gen? gen-sym content-name content closed-ast check-scope check-closed
+        cv-kind-items cv-bound-names keywords
+        cv-gen cv-gen? cv-gen-sym cv-gsym? cv-lift cv-global-name cv-splice? cv-splice-call
+        cv-statement-check cv-src cv-fresh cv-form cv-form-cat cv-module-build?
+        cv-not-code-error cv-check-splice-scope cv-code-ast cv-acc-new cv-acc-fv!
+        cv-acc-add-code! cv-acc-join! cv-settle cv-in-scope cv-slot? cv-build-located
+        cv-positioned cv-buf cv-seq cv-vb-kind cv-vb-var cv-vb-ast cv-vb-fv cv-vb-locus
+        cv-acc-vb cv-acc-fv cv-acc-seen cv-acc-cand cv-acc-set-vb! cv-list-push! cv-set-new
+        cv-set-copy cv-set-has? cv-set-empty? cv-set-size cv-set-meets? cv-union cv-frozen1
+        cv-set-add! cv-set-union! cv-set-minus! cv-set-keep! cv-dict-new cv-dict-get
+        cv-dict-has? cv-dict-empty? cv-dict-pop! cv-dict-only cv-dict-set! cv-slot-key
+        cv-slot-ast cv-make-slot cv-slot-key-new cv-at cv-make-code cv-same?)
+
+;; ---------------------------------------------------------------- forms
+(def (core items where) (make-record 'core items where))
+(def (core? x) (record-of? x 'core))
+(def (core-items x) (record-get x 'core 0))
+(def (core-where x) (if (core? x) (record-get x 'core 1) ""))
+(def (make-const v) (make-record 'const v))
+(def (const? x) (record-of? x 'const))
+(def (const-value x) (record-get x 'const 0))
+
+(def (core-datum d)                ; a quoted datum: lists, dotted pairs, (%vector ...)
+  (if (core? d)
+      (let items (core-items d)
+        (cond ((and (> (vector-length items) 0) (eq? (vector-ref items 0) '%vector))
+               (let b (transient (vector))
+                 (letrec go (fn (i) (if (= i (vector-length items)) (freeze! b)
+                                        (do (push! b (core-datum (vector-ref items i))) (go (+ i 1)))))
+                   (go 1))))
+              (else (datum-list items 0))))
+      d))
+(def (datum-list items i)
+  (let n (vector-length items)
+    (cond ((= i n) nil)
+          ((and (= i (- n 2)) (eq? (vector-ref items i) '.)) (core-datum (vector-ref items (+ i 1))))
+          (else (cons (core-datum (vector-ref items i)) (datum-list items (+ i 1)))))))
+
+(def (buf->vector b)               ; a vector builder's items so far, as a vector
+  (letrec go (fn (i acc) (if (< i 0) (list->vector acc) (go (- i 1) (cons (vector-ref b i) acc))))
+    (go (- (vector-length b) 1) nil)))
+
+;; ---------------------------------------------------------------- state
+;; (program-state): 0 the serial counter, 1 binder descriptions (name ->
+;; text), 2 content names (text -> name), 3 the scope (a list of names), 4
+;; generating, 5 branches on code nested, 6 the global environment, 7 the
+;; scope check's mode
+(def (code-init! genv)
+  (let s (program-state)
+    (do (push! s 0) (push! s (transient empty-map)) (push! s (transient empty-map))
+        (push! s nil) (push! s 0) (push! s 0) (push! s genv) (push! s 'eager)
+        nil)))
+(def (st i) (vector-ref (program-state) i))
+(def (st-set! i v) (do (vector-set! (program-state) i v) nil))
+(def (serial!) (let n (+ 1 (st 0)) (do (st-set! 0 n) n)))
+
+;; ---------------------------------------------------------------- errors
+(def (stage-error msg) (error (string-append "StageError: " msg)))
+(def (lang-error msg) (error msg))
+(def (error-message s)             ; try's message, less its "LangError: "
+  (if (and (>= (string-length s) 11) (equal? (substring s 0 11) "LangError: "))
+      (substring s 11 (string-length s)) s))
+(def (rethrow msg) (error (error-message msg)))
+(def (protect thunk after)         ; thunk(), then after(), even if thunk fails
+  (let r (try thunk)
+    (do (after) (if (car r) (cdr r) (rethrow (cdr r))))))
+(def (contains? s t i)
+  (cond ((> (+ i (string-length t)) (string-length s)) #f)
+        ((equal? (substring s i (+ i (string-length t))) t) #t)
+        (else (contains? s t (+ i 1)))))
+
+;; ---------------------------------------------------------------- lists
+(def (vec->list v)
+  (letrec go (fn (i acc) (if (< i 0) acc (go (- i 1) (cons (vector-ref v i) acc)))) (go (- (vector-length v) 1) nil)))
+(def (in-list? x xs) (and (pair? xs) (or (eq? x (car xs)) (in-list? x (cdr xs)))))
+(def (keep f xs) (cond ((null? xs) nil) ((f (car xs)) (cons (car xs) (keep f (cdr xs)))) (else (keep f (cdr xs)))))
+
+;; ---------------------------------------------------------------- sets
+(def empty-set (make-record 'set (vector) empty-map))
+(def (mset-new) (make-record 'mset (transient (vector)) (transient empty-map)))
+(def (mset? s) (record-of? s 'mset))
+(def (members s) (if (mset? s) (record-get s 'mset 1) (record-get s 'set 1)))
+(def (set-has? s x) (map-has? (members s) x))
+(def (set-size s) (map-size (members s)))
+(def (set-items s)                 ; a vector
+  (if (mset? s)
+      (let b (record-get s 'mset 0)
+        (letrec go (fn (i acc)
+                     (if (< i 0) (list->vector acc)
+                         (let x (vector-ref b i) (go (- i 1) (if (eq? x '%removed) acc (cons x acc))))))
+          (go (- (vector-length b) 1) nil)))
+      (record-get s 'set 0)))
+(def (mset-add! s x)
+  (let m (record-get s 'mset 1)
+    (if (map-has? m x) s
+        (let b (record-get s 'mset 0)
+          (do (map-set! m x (vector-length b)) (push! b x) s)))))
+(def (mset-remove! s x)
+  (let m (record-get s 'mset 1)
+    (if (map-has? m x)
+        (do (vector-set! (record-get s 'mset 0) (map-get m x) '%removed) (map-remove! m x) s)
+        s)))
+(def (each-item f v)               ; f on each item of vector v
+  (letrec go (fn (i) (if (= i (vector-length v)) nil (do (f (vector-ref v i)) (go (+ i 1)))))
+    (go 0)))
+(def (set-union! s t) (do (each-item (fn (x) (mset-add! s x)) (set-items t)) s))
+(def (set-freeze s)                ; a set that is no longer written
+  (if (mset? s)
+      (let* ((items (set-items s)) (m (transient empty-map)))
+        (do (each-item (fn (x) (map-set! m x #t)) items)
+            (make-record 'set items (freeze! m))))
+      s))
+(def (set-of v)                    ; the items of vector v, as a set
+  (let s (mset-new) (do (each-item (fn (x) (mset-add! s x)) v) (set-freeze s))))
+(def (set-meets? a b)
+  (let items (set-items a)
+    (letrec go (fn (i) (cond ((= i (vector-length items)) #f)
+                             ((set-has? b (vector-ref items i)) #t)
+                             (else (go (+ i 1)))))
+      (go 0))))
+
+;; place.eb's sets and dicts (Python's set, frozenset and dict)
+(def (cv-set-new) (mset-new))
+(def (cv-set-copy s) (set-union! (mset-new) s))
+(def (cv-set-has? s x) (set-has? s x))
+(def (cv-set-empty? s) (= (set-size s) 0))
+(def (cv-set-size s) (set-size s))
+(def (cv-set-meets? a b) (set-meets? a b))
+(def (cv-union a b) (set-freeze (set-union! (set-union! (mset-new) a) b)))
+(def (cv-frozen1 x) (set-of (vector x)))
+(def (cv-set-add! s x) (mset-add! s x))
+(def (cv-set-union! s t) (set-union! s t))
+(def (cv-set-minus! s t) (do (each-item (fn (x) (mset-remove! s x)) (set-items t)) s))
+(def (cv-set-keep! s t)
+  (do (each-item (fn (x) (if (set-has? t x) nil (mset-remove! s x))) (set-items s)) s))
+(def (cv-dict-new) (transient empty-map))
+(def (cv-dict-get d k) (map-get d k nil))
+(def (cv-dict-has? d k) (map-has? d k))
+(def (cv-dict-empty? d) (= (map-size d) 0))
+(def (cv-dict-pop! d k) (do (if (map-has? d k) (map-remove! d k) nil) nil))
+(def (cv-dict-set! d k v) (do (map-set! d k v) nil))
+(def (cv-dict-only d ks)           ; d's entries for the keys in set ks, as a map
+  (let m (transient empty-map)
+    (do (each-item (fn (k) (if (map-has? d k) (map-set! m k (map-get d k)) nil)) (set-items ks))
+        (freeze! m))))
+(def (cv-list-push! b x) (do (push! b x) nil))
+(def (cv-buf) (transient (vector)))  ; bracket.eb's and place.eb's frames: builders
+(def (cv-seq x)                    ; a sequence, read as a vector
+  (cond ((transient? x) (buf->vector x))
+        ((vector? x) x)
+        ((core? x) (core-items x))
+        ((or (record-of? x 'set) (mset? x)) (set-items x))
+        ((null? x) (vector))
+        (else (error "native: %seq of " (show-value x)))))
+(def (cv-same? a b) (eq? a b))
+
+;; ---------------------------------------------------------------- code values
+(def (make-code ast fv vb cand) (make-record 'code ast fv vb cand (serial!)))
+(def (code-value? x) (record-of? x 'code))
+(def (code-ast c) (record-get c 'code 0))
+(def (code-fv c) (record-get c 'code 1))
+(def (code-vb c) (record-get c 'code 2))
+(def (code-cand c) (record-get c 'code 3))
+(def (cv-make-code ast fv vb cand)
+  (make-code ast (set-freeze fv) (if (transient? vb) (buf->vector vb) vb) cand))
+(def (cv-code-ast c) (code-ast c))
+
+;; a virtual binding: kind let (genlet: var = ast, waiting) or rec
+;; (genletrec: var, bound by its locus's letrec to what (gen key) makes); n
+;; orders requests by when they were made
+(def (make-vb kind var ast fv locus) (make-record 'vb kind var ast fv locus nil nil (serial!)))
+(def (make-rec-vb var locus gen key) (make-record 'vb 'rec var nil empty-set locus gen key (serial!)))
+(def (vb-gen r) (record-get r 'vb 5))
+(def (vb-key r) (record-get r 'vb 6))
+(def (vb-n r) (record-get r 'vb 7))
+(def (vb-kind r) (record-get r 'vb 0))
+(def (vb-var r) (record-get r 'vb 1))
+(def (vb-fv r) (record-get r 'vb 3))
+(def (vb-locus r) (record-get r 'vb 4))
+(def (cv-vb-kind r) (vb-kind r))
+(def (cv-vb-var r) (vb-var r))
+(def (cv-vb-ast r) (record-get r 'vb 2))
+(def (cv-vb-fv r) (vb-fv r))
+(def (cv-vb-locus r) (vb-locus r))
+(def (make-locus rec) (make-record 'locus rec (serial!)))
+(def (locus? x) (record-of? x 'locus))
+(def (locus-rec? l) (record-get l 'locus 0))
+(def (locus-n l) (record-get l 'locus 1))
+
+;; an Acc: (fv vb seen cand)
+(def (cv-acc-new)
+  (let a (transient (vector))
+    (do (push! a (mset-new)) (push! a (transient (vector))) (push! a (mset-new))
+        (push! a (transient empty-map)) a)))
+(def (cv-acc-fv a) (vector-ref a 0))
+(def (cv-acc-vb a) (vector-ref a 1))
+(def (cv-acc-seen a) (vector-ref a 2))
+(def (cv-acc-cand a) (vector-ref a 3))
+(def (cv-acc-set-vb! a rs) (do (vector-set! a 1 rs) nil))
+(def (cv-acc-fv! a x) (do (mset-add! (vector-ref a 0) x) nil))
+(def (cv-acc-add-code! a c)
+  (do (set-union! (vector-ref a 0) (code-fv c)) (add-vb! a (code-vb c) (code-cand c)) nil))
+(def (cv-acc-join! a inner qs)     ; inner's, less the binders qs, into a
+  (let fv (cv-set-copy (vector-ref inner 0))
+    (do (each-item (fn (q) (mset-remove! fv q)) (buf->vector qs))
+        (set-union! (vector-ref a 0) fv)
+        (add-vb! a (vector-ref inner 1) (vector-ref inner 3))
+        nil)))
+(def (cv-settle inner r qs)        ; a binding that mentions a binder in qs lands here
+  (if (= (vector-length (vector-ref inner 1)) 0) r
+      (let bound (set-of (buf->vector qs))
+        (settle! inner r (fn (b placed) (or (set-meets? (vb-fv b) bound) (set-meets? (vb-fv b) placed)))))))
+
+(def (cv-slot? a) (record-of? a 'slot))
+(def (cv-slot-key a) (record-get a 'slot 0))
+(def (cv-slot-ast a) (record-get a 'slot 1))
+(def (cv-make-slot k ast) (make-record 'slot k ast))
+(def (cv-slot-key-new) (serial!))
+(def (cv-at e fr) (core (cv-seq fr) (core-where e)))
+(def (cv-form fr) (core (buf->vector fr) ""))
+(def (cv-form-cat a b) (core (list->vector (append (vec->list (cv-seq a)) (vec->list (cv-seq b)))) ""))
+
+;; the code where the bindings still waiting are placed at the top: what
+;; is printed and what is run
+(def (closed-ast c)
+  (strip-slots (vector-ref (place (code-vb c) (code-ast c) (fn (r placed) #t) (code-cand c)) 0)))
+
+;; ---------------------------------------------------------------- names
+(def (cv-gen q) (make-record 'gen q))
+(def (gen? v) (record-of? v 'gen))
+(def (gen-sym v) (record-get v 'gen 0))
+(def (cv-gen? v) (gen? v))
+(def (cv-gen-sym v) (gen-sym v))
+
+(def (dot-at s i)                  ; where a name's · starts (UTF-8 C2 B7), or -1
+  (cond ((>= (+ i 1) (string-length s)) -1)
+        ((and (= (string-ref s i) 194) (= (string-ref s (+ i 1)) 183)) i)
+        (else (dot-at s (+ i 1)))))
+(def (symbol-name x)               ; a module's or a generated name prints as its source name
+  (let* ((s (symbol->string x)) (i (dot-at s 0)))
+    (if (< i 0) s (substring s 0 i))))
+(def (cv-gsym? x)                  ; base·gN or base·cN
+  (and (sym? x)
+       (let* ((s (symbol->string x)) (i (dot-at s 0)))
+         (and (>= i 0) (< (+ i 2) (string-length s))
+              (let c (string-ref s (+ i 2)) (or (= c 103) (= c 99)))))))
+(def (base-name x)                 ; x for x, x_12 or x2
+  (let* ((s (symbol-name x))
+         (n (letrec go (fn (n) (if (and (> n 0) (let c (string-ref s (- n 1)) (or (= c 95) (and (>= c 48) (<= c 57)))))
+                                    (go (- n 1)) n))
+              (go (string-length s)))))
+    (if (= n 0) "v" (substring s 0 n))))
+
+(def (cv-fresh x src)              ; a binder's new name; src describes the binder
+  (let g (string->symbol (string-append (base-name x) "·g" (show-int (serial!))))
+    (do (map-set! (st 1) g src) g)))
+(def (content-name x key binder)   ; the name of the request whose content is key
+  (let* ((base (base-name x)) (k (string-append base " " key)) (tab (st 2)))
+    (if (map-has? tab k) (map-get tab k)
+        (let g (string->symbol (string-append base "·c" (show-int (serial!))))
+          (do (map-set! tab k g) (map-set! (st 1) g binder) g)))))
+(def (binder-of v) (map-get (st 1) v "?"))
+
+;; content_key, as text: what a request is, from its content alone
+(def (content a)
+  (let b (transient "") (do (content! b a) (freeze! b))))
+(def (content! b a)
+  (cond ((core? a)
+         (do (push! b "(")
+             (each-item (fn (x) (do (content! b x) (push! b " "))) (core-items a))
+             (push! b ")")))
+        ((cv-slot? a) (do (push! b "<slot ") (push! b (show-int (cv-slot-key a))) (push! b " ")
+                          (content! b (cv-slot-ast a)) (push! b ">")))
+        ((const? a) (do (push! b "(% ") (content! b (const-value a)) (push! b ")")))
+        ((cv-gsym? a) (do (push! b "<gen ") (push! b (symbol->string a)) (push! b ">")))
+        ((sym? a) (push! b (symbol-name a)))
+        ((pair? a) (do (push! b "<list ") (content! b (car a)) (push! b " . ") (content! b (cdr a)) (push! b ">")))
+        ((vector? a) (do (push! b "#(") (each-item (fn (x) (do (content! b x) (push! b " "))) a) (push! b ")")))
+        ((code-value? a) (do (push! b "<code ") (push! b (show-int (record-get a 'code 4))) (push! b ">")))
+        ((locus? a) (do (push! b "<locus ") (push! b (show-int (locus-n a))) (push! b ">")))
+        (else (show! b a))))
+
+;; ---------------------------------------------------------------- the scope check
+;; Every generated name free in code c must be in scope: its binder's body
+;; is being built (Interp.check_scope; eager, as BER MetaOCaml's, unless
+;; (scope-check 'off): state 7).
+(def (check-scope c where)
+  (if (eq? (st 7) 'off) nil (check-scope1 c where)))
+(def (check-scope1 c where)
+  (let out (keep (fn (v) (not (in-list? v (st 3)))) (vec->list (set-items (code-fv c))))
+    (if (null? out) nil
+        (let v (first-printed c out)
+          (stage-error (string-append "scope extrusion at " where ": the code\n    " (clip (show-value c) 200)
+                                      "\n  mentions " (printed-name c v) ", bound by\n    "
+                                      (clip (binder-of v) 200)
+                                      "\n  but that binder's body is no longer being built here"))))))
+(def (check-closed c)
+  (let fv (vec->list (set-items (code-fv c)))
+    (if (null? fv) nil
+        (let v (first-printed c fv)
+          (stage-error (string-append "run of open code: " (printed-name c v) " is free in\n    "
+                                      (clip (show-value c) 200) "\n  (bound by " (clip (binder-of v) 200) ")"))))))
+(def (cv-check-splice-scope c e) (check-scope c (string-append "splice " (clip (flat e) 50))))
+(def (cv-in-scope qs thunk)        ; thunk(), with the binders qs in scope
+  (let saved (st 3)
+    (do (st-set! 3 (append (vec->list (buf->vector qs)) saved))
+        (protect thunk (fn () (st-set! 3 saved))))))
+
+;; run refuses set! and while: they are for kernels (core.check_core's
+;; rule; the rest of it holds of what bracket.eb builds)
+(def (refuse-kernel-forms a)
+  (if (and (core? a) (> (vector-length (core-items a)) 0))
+      (let h (vector-ref (core-items a) 0)
+        (cond ((eq? h 'quote) nil)
+              ((or (eq? h 'set!) (eq? h 'while))
+               (stage-error (string-append "run refuses " (symbol-name h)
+                                           ": it is for kernels, which offshore accepts; code that is run is immutable\n    "
+                                           (clip (flat a) 70)
+                                           (if (> (string-length (core-where a)) 0) (string-append "\n  " (core-where a)) ""))))
+              (else (each-item refuse-kernel-forms (core-items a)))))
+      nil))
+
+;; ---------------------------------------------------------------- building's other needs
+(def (cv-lift v)                   ; a stage-0 value in code: cross-stage persistence
+  (cond ((or (null? v) (eq? v #t) (eq? v #f) (int? v) (str? v)) v)
+        ((sym? v) (core (vector 'quote v) ""))
+        (else (make-const v))))
+(def keywords '(fn let letrec if quote code esc run def do cond and or else unchecked set! while
+                def~ import import~ export))
+(def (cv-global-name e n)          ; a name no binder around it binds, at run time
+  (if (or (map-has? (record-get (st 6) 'genv 0) e) (>= (dot-at (symbol->string e) 0) 0) (in-list? e keywords))
+      e
+      (error (string-append "unbound variable " (symbol-name e) " in a bracket, when its code was built"))))
+(def (cv-build-located e thunk)    ; an unbound name is reported at the innermost form
+  (let r (try thunk)
+    (if (car r) (cdr r)
+        (let msg (error-message (cdr r))
+          (if (and (contains? msg " in a bracket, when its code was built" 0) (not (contains? msg "\n  " 0))
+                   (> (string-length (core-where e)) 0))
+              (error (string-append msg "\n  " (core-where e)))
+              (rethrow (cdr r)))))))
+(def (cv-positioned r e)           ; what is built from a source form keeps its position
+  (if (and (core? r) (= (string-length (core-where r)) 0) (> (string-length (core-where e)) 0))
+      (core (core-items r) (let w (core-where e)
+                             (if (equal? (substring w 0 3) "at ") (string-append "in code generated " w) w)))
+      r))
+(def (cv-src e) (clip (flat e) 60))
+(def (cv-splice? h) #f)            ; splices ran when the program was expanded (60)
+(def (cv-splice-call e env n acc) (error "native: a splice call isn't native yet (60)"))
+(def (cv-statement-check e h) nil)
+(def (cv-module-build?) #f)
+(def (cv-not-code-error c) (error (string-append "~ expects a code value, got " (show-value c))))
+(def (cv-kind-items e) (core-items e))
+(def (cv-bound-names) nil)
+
+;; ---------------------------------------------------------------- printing
+;; As printer.show and print: a string alone is its bytes; inside a value
+;; it is quoted as Python's repr quotes it.
+(def (show-int n)
+  (cond ((< n 0) (string-append "-" (show-nat (- 0 n))))
+        (else (show-nat n))))
+(def (show-nat n)
+  (let b (transient "")
+    (do (digits! b n) (freeze! b))))
+(def (digits! b n)
+  (do (if (>= n 10) (digits! b (/ n 10)) nil)
+      (push! b (+ 48 (mod n 10)))))
+
+(def (show-value v)
+  (let b (transient "")
+    (do (show! b v) (freeze! b))))
+(def (show-print xs)               ; print's line: strings as they are
+  (let b (transient "")
+    (letrec go (fn (xs first)
+                 (if (null? xs) (freeze! b)
+                     (do (if first nil (push! b " "))
+                         (if (str? (car xs)) (push! b (car xs)) (show! b (car xs)))
+                         (go (cdr xs) #f))))
+      (go xs #t))))
+
+(def (show! b v)
+  (cond ((null? v) (push! b "nil"))
+        ((eq? v #t) (push! b "#t"))
+        ((eq? v #f) (push! b "#f"))
+        ((int? v) (push! b (show-int v)))
+        ((sym? v) (push! b (symbol-name v)))
+        ((str? v) (show-str! b v))
+        ((pair? v)
+         (do (push! b "(")
+             (show! b (car v))
+             (letrec go (fn (v)
+                          (cond ((pair? v) (do (push! b " ") (show! b (car v)) (go (cdr v))))
+                                ((null? v) (push! b ")"))
+                                (else (do (push! b " . ") (show! b v) (push! b ")")))))
+               (go (cdr v)))))
+        ((vector? v)
+         (do (push! b "#(")
+             (letrec go (fn (i)
+                          (if (= i (vector-length v)) (push! b ")")
+                              (do (if (> i 0) (push! b " ") nil) (show! b (vector-ref v i)) (go (+ i 1)))))
+               (go 0))))
+        ((record-of? v 'closure)
+         (let name (record-get v 'closure 3)
+           (if name (do (push! b "#<fn ") (push! b (symbol-name name)) (push! b ">")) (push! b "#<fn>"))))
+        ((record-of? v 'prim)        ; a staged function (43) prints as a function
+         (if (= (length (record-fields v)) 4) (do (push! b "#<fn ") (push! b (symbol-name (record-get v 'prim 0))) (push! b ">"))
+             (push! b "#<prim>")))
+        ((code-value? v) (push! b (pretty (canonical-ast (closed-ast v)) 0 "`" 78)))
+        ((record? v)
+         (do (push! b "#<")
+             (push! b (symbol-name (record-tag v)))
+             (letrec go (fn (fs)
+                          (if (null? fs) (push! b ">")
+                              (do (push! b " ") (show! b (car fs)) (go (cdr fs)))))
+               (go (record-fields v)))))
+        ((map? v) (error "native: printing a map needs its keys in stage 0's order (map-keys, 57)"))
+        ((transient? v) (error "native: printing a builder isn't native yet"))
+        (else (push! b "#<?>"))))
+
+;; Python's repr: single quotes, unless the string has one and no double.
+(def (show-str! b s)
+  (let q (if (and (contains? s "'" 0) (not (contains? s "\"" 0))) 34 39)
+    (do (push! b q)
+        (letrec go (fn (i)
+                     (if (= i (string-length s)) (push! b q)
+                         (let c (string-ref s i)
+                           (do (cond ((= c 92) (push! b "\\\\"))
+                                     ((= c q) (do (push! b 92) (push! b q)))
+                                     ((= c 10) (push! b "\\n"))
+                                     ((= c 9) (push! b "\\t"))
+                                     ((= c 13) (push! b "\\r"))
+                                     ((or (< c 32) (= c 127)) (push! b (hex-escape c)))
+                                     (else (push! b c)))
+                               (go (+ i 1))))))
+          (go 0)))))
+(def (hex-escape c)
+  (let digits "0123456789abcdef"
+    (string-append "\\x" (substring digits (/ c 16) (+ (/ c 16) 1)) (substring digits (mod c 16) (+ (mod c 16) 1)))))
+
+;; clip: whitespace runs made one space, and at most n characters
+(def (clip s n)
+  (let* ((b (transient "")) (len (string-length s)))
+    (do (letrec go (fn (i space started)
+                     (if (= i len) nil
+                         (let c (string-ref s i)
+                           (if (or (= c 32) (= c 10) (= c 9) (= c 13))
+                               (go (+ i 1) #t started)
+                               (do (if (and space started) (push! b " ") nil)
+                                   (push! b c)
+                                   (go (+ i 1) #f #t))))))
+          (go 0 #f #f))
+        (let t (freeze! b)
+          (if (<= (chars t) n) t (string-append (prefix-chars t (- n 1)) "…"))))))
+(def (chars s)                     ; UTF-8 characters in s
+  (letrec go (fn (i n) (if (= i (string-length s)) n
+                           (go (+ i 1) (if (= (/ (string-ref s i) 64) 2) n (+ n 1)))))
+    (go 0 0)))
+(def (prefix-chars s k)            ; s's first k characters
+  (letrec go (fn (i n) (cond ((= i (string-length s)) s)
+                             ((and (= n k) (not (= (/ (string-ref s i) 64) 2))) (substring s 0 i))
+                             (else (go (+ i 1) (if (= (/ (string-ref s i) 64) 2) n (+ n 1))))))
+    (go 0 0)))
+
+;; printer.flat and printer.pretty: code as the goldens show it
+(def (flat a)
+  (cond ((core? a)
+         (let* ((f (core-items a)) (n (vector-length f)))
+           (cond ((and (= n 2) (eq? (vector-ref f 0) 'code)) (string-append "`" (flat (vector-ref f 1))))
+                 ((and (= n 2) (eq? (vector-ref f 0) 'esc)) (string-append "~" (flat (vector-ref f 1))))
+                 ((and (= n 2) (eq? (vector-ref f 0) 'quote))
+                  (string-append "'" (show-value (core-datum (vector-ref f 1)))))
+                 (else (let b (transient "")
+                         (do (push! b "(")
+                             (letrec go (fn (i) (if (= i n) nil
+                                                    (do (if (> i 0) (push! b " ") nil)
+                                                        (push! b (flat (vector-ref f i))) (go (+ i 1)))))
+                               (go 0))
+                             (push! b ")")
+                             (freeze! b)))))))
+        ((const? a) (string-append "(% " (show-value (const-value a)) ")"))
+        (else (show-value a))))
+
+(def (spaces n) (let b (transient "") (letrec go (fn (i) (if (= i n) (freeze! b) (do (push! b " ") (go (+ i 1))))) (go 0))))
+(def (lstrip s)
+  (letrec go (fn (i) (if (and (< i (string-length s)) (= (string-ref s i) 32)) (go (+ i 1)) (substring s i (string-length s))))
+    (go 0)))
+(def (pretty a indent prefix width)
+  (let s (string-append prefix (flat a))
+    (if (or (<= (+ (chars s) indent) width) (not (core? a)) (< (vector-length (core-items a)) 2)) s
+        (let* ((f (core-items a)) (h (vector-ref f 0)))
+          (cond ((eq? h 'code) (pretty (vector-ref f 1) indent (string-append prefix "`") width))
+                ((eq? h 'esc) (pretty (vector-ref f 1) indent (string-append prefix "~") width))
+                (else (pretty-form f indent prefix width)))))))
+(def (pretty-form f indent prefix width)
+  (let* ((n (vector-length f)) (h (vector-ref f 0)) (p (chars prefix)) (pad (spaces (+ indent p 2))))
+    (if (and (eq? h 'letrec) (= n 3) (core? (vector-ref f 1)))
+        (let* ((ind (+ indent p 9))
+               (bs (map (fn (b) (pretty b ind "" width)) (vec->list (core-items (vector-ref f 1))))))
+          (string-append prefix "(letrec (" (join bs (string-append "\n" (spaces ind))) ")"
+                         "\n" pad (pretty (vector-ref f 2) (+ indent p 2) "" width) ")"))
+        (let* ((head (string-append prefix "(" (flat h)))
+               (two (and (in-list? h '(fn let letrec def def~)) (> n 1)))
+               (head1 (if (or two (and (eq? h 'if) (> n 1))) (string-append head " " (flat (vector-ref f 1))) head))
+               (i1 (if (or two (and (eq? h 'if) (> n 1))) 2 1))
+               (three (and two (in-list? h '(let letrec)) (> n 2)
+                           (< (+ (chars head1) (chars (flat (vector-ref f 2))) indent) (- width 4))))
+               (head2 (if three (string-append head1 " " (flat (vector-ref f 2))) head1))
+               (i2 (if three 3 i1))
+               (lines (letrec go (fn (i) (if (= i n) nil
+                                             (cons (string-append pad (lstrip (pretty (vector-ref f i) (+ indent p 2) "" width)))
+                                                   (go (+ i 1)))))
+                        (go i2))))
+          (string-append (join (cons head2 lines) "\n") ")")))))
+(def (join xs sep)
+  (if (null? xs) "" (string-concat (cons (car xs) (letrec go (fn (xs) (if (null? xs) nil (cons sep (cons (car xs) (go (cdr xs))))))
+                                                    (go (cdr xs)))))))
+
+;; placement.canonical: generated names renamed x_1, x_2, ... in order of
+;; appearance -> (ast . the names in that order)
+(def (canonical ast)
+  (let* ((names (transient empty-map)) (order (transient (vector))))
+    (letrec walk (fn (a)
+                   (cond ((cv-gsym? a)
+                          (if (map-has? names a) (map-get names a)
+                              (let q (string->symbol (string-append (symbol-name a) "_" (show-int (+ 1 (vector-length order)))))
+                                (do (map-set! names a q) (push! order a) q))))
+                         ((cv-slot? a) (cv-make-slot (cv-slot-key a) (walk (cv-slot-ast a))))
+                         ((and (core? a) (not (and (> (vector-length (core-items a)) 0) (eq? (vector-ref (core-items a) 0) 'quote))))
+                          (core (vector-map walk (core-items a)) (core-where a)))
+                         (else a)))
+      (let r (walk ast) (cons r (cons names (buf->vector order)))))))
+(def (canonical-ast ast) (car (canonical ast)))
+(def (vector-map f v)
+  (let b (transient (vector))
+    (letrec go (fn (i) (if (= i (vector-length v)) (freeze! b) (do (push! b (f (vector-ref v i))) (go (+ i 1)))))
+      (go 0))))
+(def (printed-name c v)            ; v's name as c prints it
+  (let m (cadr (canonical (closed-ast c)))
+    (if (map-has? m v) (symbol->string (map-get m v)) (symbol-name v))))
+(def (first-printed c vs)          ; of vs, the name c prints first
+  (let order (cddr (canonical (closed-ast c)))
+    (letrec go (fn (i) (cond ((= i (vector-length order)) (car vs))
+                             ((in-list? (vector-ref order i) vs) (vector-ref order i))
+                             (else (go (+ i 1)))))
+      (go 0))))

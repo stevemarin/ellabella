@@ -61,6 +61,17 @@ bootstrap compiler; the end state is a self-hosted ellabella
   effects, so `native-main` is handed `print` and `read-file`. Keep eval.eb's
   interface the same on both sides: a change to it goes into ebeval.py and
   core.eb.
+- Since 59 brackets, code values and placement run natively too:
+  `lib/code.eb` is bracket.eb's and place.eb's `%` interface over eb data
+  (code values, generated names as symbols, sets, Accs, printing code, the
+  scope checks), and `lib/later.eb` is later.py (R1–R6, staged functions,
+  genlet, genletrec, the computed binders). Their frames are `(%buf)`, a
+  builder on both sides; eval.eb's `%frame` is a vector natively. What Interp
+  keeps is in the native program's `(program-state)`. A link target's name
+  must be unique among the unit's module-level functions (hence `cv-`,
+  `later-`), and a name the prelude defines as a splice (`memq`, `record`,
+  ...) can't be a library's function. A change to bracket.eb's or place.eb's
+  interface goes into ebeval.py and code.eb.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with
   an acceptance test; README.md and docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes.
@@ -88,7 +99,8 @@ uv run ruff check src tests
 
 Run all three harnesses and mypy before calling a change done; run
 tests/evaleb.py too after a change to the evaluator or to what it calls,
-tests/native.py after one to eval.eb, core.eb, native.eb or runtime/eb.c, and
+tests/native.py after one to eval.eb, bracket.eb, place.eb, core.eb, code.eb,
+later.eb, native.eb or runtime/eb.c, and
 tests/verify.py after a change to `cgen.py`, the C prelude or the proof
 library (`lib/slices.eb`, `lib/streams.eb`).
 15-wall-clock's erasure counts vary from run to run (they follow the clock).

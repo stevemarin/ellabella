@@ -3,7 +3,9 @@
 `ellabella2 --native`, its output compared with the interpreted golden
 output. The prototype still expands each program (names, splices and
 modules are 60); lib/native.eb, compiled to C, evaluates what it expands
-to. Brackets are 59, so an experiment that builds code stops there.
+to, brackets, placement and generation included (59). An experiment stops
+where it first calls what isn't native: a retired consumer (the C back end,
+check, the meters, images) or what 60 brings.
 
   python3 tests/native.py [-v] [NN ...]   -v: the first difference of each
 
@@ -20,8 +22,16 @@ from concurrent.futures import ThreadPoolExecutor
 
 from golden import ENV, EXP, GOLD, MSP, ROOT, experiment, mask
 
-# what agrees whole, as of experiment 58
-NATIVE = ["10-deriving", "58-native-evaluator"]
+# what agrees whole, as of experiment 59
+NATIVE = [
+    *("01-power", "02-interpreter-to-compiler", "03-macros", "04-partially-static"),
+    *("05-let-insertion", "05b-let-insertion-cps", "06-regex", "07-three-stages"),
+    *("08-autodiff", "08b-autodiff-cps", "09-limits", "10-deriving", "12-scope-check"),
+    *("13-genlet", "14-binders-and-constants", "16-the-trick", "17-streams"),
+    *("18-query-compiler", "19-self-interpreter", "22a-names-by-content", "44-surface-syntax"),
+    *("52-evaluator-in-eb", "53-building-in-eb", "54-placement-in-eb"),
+    *("55-names-and-splices-in-eb", "58-native-evaluator", "59-native-staging"),
+]
 
 
 def run(name: str) -> tuple[str, str]:

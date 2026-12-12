@@ -77,7 +77,7 @@
 ;; something landing outside them depends on it.
 ;; -> a frame: the new ast, the bindings placed, the rest (frames).
 (def (place vbs ast must cand)
-  (let* ((rs (%seq vbs)) (placed (%set-new)) (here (%frame)) (rest (%frame)))
+  (let* ((rs (%seq vbs)) (placed (%set-new)) (here (%buf)) (rest (%buf)))
     (do (letrec split (fn (i)
                         (if (= i (vector-length rs)) nil
                             (let r (vector-ref rs i)
@@ -87,7 +87,7 @@
                                   (split (+ i 1))))))
           (split 0))
         (let* ((dest (destinations here rest cand))
-               (top (%frame)) (keys (%frame)) (slots (%dict-new)))
+               (top (%buf)) (keys (%buf)) (slots (%dict-new)))
           (do (letrec go (fn (i)          ; each binding to the top, or to each of its slots
                            (if (= i (vector-length here)) nil
                                (let* ((r (vector-ref here i)) (d (%dict-get dest (%vb-var r))))
@@ -98,7 +98,7 @@
                      (multi (multi-slot here 0 dest (%set-new)))
                      ;; one slot may be inside another: bind once, in the outer one
                      (ast3 (if (%set-empty? multi) ast2 (drop-rebinds ast2 multi (%set-new)))))
-                (push! (push! (push! (%frame) (wrap-lets top ast3)) here) rest)))))))
+                (push! (push! (push! (%buf) (wrap-lets top ast3)) here) rest)))))))
 
 ;; Where each binding placed here goes: nil (here) or its slots. It goes
 ;; where every binding that uses it goes, so a use outside its slots keeps
@@ -123,7 +123,7 @@
 (def (need-all! needs vs i d)      ; d among the destinations of each user of vs (a frame each)
   (if (= i (vector-length vs)) nil
       (let v (vector-ref vs i)
-        (do (if (%dict-has? needs v) nil (%dict-set! needs v (%frame)))
+        (do (if (%dict-has? needs v) nil (%dict-set! needs v (%buf)))
             (push! (%dict-get needs v) (if (null? d) 'here d))
             (need-all! needs vs (+ i 1) d)))))
 (def (meet d nds)                  ; d, widened to every destination in the frame nds ('here: no slot)
@@ -137,13 +137,13 @@
 (def (to-slots r ks i keys slots)  ; r into the list of each slot key in ks, in order
   (if (= i (vector-length ks)) nil
       (let k (vector-ref ks i)
-        (do (if (%dict-has? slots k) nil (do (push! keys k) (%dict-set! slots k (%frame))))
+        (do (if (%dict-has? slots k) nil (do (push! keys k) (%dict-set! slots k (%buf))))
             (push! (%dict-get slots k) r)
             (to-slots r ks (+ i 1) keys slots)))))
 
 (def (fill-slots ast keys i slots)
   (if (= i (vector-length keys)) ast
-      (let* ((k (vector-ref keys i)) (rs (%dict-get slots k)) (found (%frame))
+      (let* ((k (vector-ref keys i)) (rs (%dict-get slots k)) (found (%buf))
              (a (fill-slot ast k rs found)))
         ;; the branch is not in this code: land here instead
         (fill-slots (if (= (vector-length found) 0) (wrap-lets rs a) a) keys (+ i 1) slots))))
@@ -159,7 +159,7 @@
                (if (< i 0) a
                    (let r (vector-ref rs i)
                      (go (- i 1) (if (%same? a (%vb-var r)) (%vb-ast r)
-                                     (%form (push! (push! (push! (push! (%frame) 'let) (%vb-var r)) (%vb-ast r)) a)))))))
+                                     (%form (push! (push! (push! (push! (%buf) 'let) (%vb-var r)) (%vb-ast r)) a)))))))
     (go (- (vector-length rs) 1) ast)))
 
 (def (fill-slot ast key rs found)  ; ast with every slot key wrapped in rs's lets; found counts them
@@ -186,11 +186,11 @@
                       (let* ((body (drop-rebinds (vector-ref f 3) vs (%set-add! (%set-copy bound) (vector-ref f 1))))
                              (rhs (drop-rebinds (vector-ref f 2) vs bound)))
                         (if (and (%same? body (vector-ref f 3)) (%same? rhs (vector-ref f 2))) ast
-                            (%at ast (push! (push! (push! (push! (%frame) 'let) (vector-ref f 1)) rhs) body))))))
+                            (%at ast (push! (push! (push! (push! (%buf) 'let) (vector-ref f 1)) rhs) body))))))
                  (else (rebuilt ast (fn (x) (drop-rebinds x vs bound)))))))))
 
 (def (rebuilt ast g)               ; ast with g applied to each item: ast itself if none changed
-  (let* ((f (%seq ast)) (new (%frame)))
+  (let* ((f (%seq ast)) (new (%buf)))
     (letrec go (fn (i same)
                  (if (= i (vector-length f)) (if same ast (%at ast new))
                      (let y (g (vector-ref f i))
@@ -203,13 +203,13 @@
   (cond ((%slot? a) (strip-slots (%slot-ast a)))
         ((not (eq? (%kind a) 'form)) a)
         (else
-         (let* ((f (%seq a)) (n (vector-length f)) (out (strip-all f 0 (%frame))))
+         (let* ((f (%seq a)) (n (vector-length f)) (out (strip-all f 0 (%buf))))
            (cond ((and (> n 1) (eq? (vector-ref f 0) 'cond) (rest-of-cond? (vector-ref f (- n 1))))
                   ;; (cond ... (else <slot (cond c ...)>)) -> (cond ... c ...), as a plain list
-                  (%form (append-from (copy-to out 0 (- n 1) (%frame)) (%seq (vector-ref (%seq (vector-ref out (- n 1))) 1)) 1)))
+                  (%form (append-from (copy-to out 0 (- n 1) (%buf)) (%seq (vector-ref (%seq (vector-ref out (- n 1))) 1)) 1)))
                  ((and (= n 3) (or (eq? (vector-ref f 0) 'and) (eq? (vector-ref f 0) 'or))
                        (%slot? (vector-ref f 2)) (head-is? (%slot-ast (vector-ref f 2)) (vector-ref f 0)))
-                  (%form (append-from (copy-to out 0 2 (%frame)) (%seq (vector-ref out 2)) 1)))
+                  (%form (append-from (copy-to out 0 2 (%buf)) (%seq (vector-ref out 2)) 1)))
                  (else (%at a out)))))))
 (def (rest-of-cond? last)
   (and (eq? (%kind last) 'form)
@@ -231,14 +231,14 @@
 ;; and so do bindings that depend on one. One every part uses directly runs
 ;; on every path, so it isn't. -> a frame of the parts' ASTs.
 (def (guarded acc builders)
-  (let* ((bs (%seq builders)) (accs (%frame)) (asts (%frame)))
+  (let* ((bs (%seq builders)) (accs (%buf)) (asts (%buf)))
     (do (letrec build (fn (i)
                         (if (= i (vector-length bs)) nil
                             (let a (%acc-new)
                               (do (push! asts ((vector-ref bs i) a)) (push! accs a) (build (+ i 1))))))
           (build 0))
         (let* ((everywhere (if (> (vector-length accs) 1) (common accs 1 (direct (vector-ref accs 0))) (%set-new)))
-               (out (%frame)))
+               (out (%buf)))
           (letrec go (fn (i)
                        (if (= i (vector-length accs)) out
                            (let* ((a (vector-ref accs i)) (key (slot-for a everywhere)))

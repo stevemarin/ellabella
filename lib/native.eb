@@ -11,7 +11,9 @@
 ;; file.core is what `ellabella2 --native` writes: a program's top-level
 ;; forms after expansion, the preludes' and its imports' first, as text
 ;; read.eb reads (core.eb says how). Expansion (names, splices, modules)
-;; is still the prototype's: that is 60. Brackets are 59.
+;; is still the prototype's: that is 60. Brackets, code values and
+;; placement (59) are bracket.eb and place.eb, linked against code.eb's
+;; interface on eb data, and generation's rules later.eb's.
 ;;
 ;; A library has no effects (26), so the program that builds it hands it
 ;; its output, its input and its arguments (native.py):
@@ -22,24 +24,40 @@
 
 (import "read.eb")
 (import "eval.eb")
+(import "bracket.eb")
+(import "place.eb")
+(import "code.eb")
+(import "later.eb")
 (import "core.eb")
 (export native-main native-links)
 
 ;; ---------------------------------------------------------------- linking
 ;; eval.eb's interface -> core.eb's functions
 (def native-links
-  '((%kind . core-kind) (%items . core-items) (%var . core-var)
-    (%const-value . core-const-value) (%literal . core-literal) (%step! . core-step!)
-    (%generating? . core-generating?) (%datum . core-datum) (%ev-py . core-ev-py)
-    (%extend . core-extend) (%env-copy . core-env-copy) (%env-set! . core-env-set!)
-    (%name! . core-name!) (%closure . core-closure) (%closure? . core-closure?)
-    (%closure-params . core-closure-params) (%closure-body . core-closure-body)
-    (%closure-env . core-closure-env) (%callable? . core-callable?) (%call . core-call)
-    (%arity-error . core-arity-error) (%not-a-function . core-not-a-function)
-    (%located . core-located) (%frame . core-frame) (%frame-push . core-frame-push) (code? . core-code?)
-    (%hooked? . core-false0) (%effect? . core-false1) (%assigns? . core-never2)
-    (%bind . core-never5) (%code-if . core-never3) (%code-andor . core-never4)
-    (%ev-do . core-never2) (%effect-call . core-never2) (%hook-apply . core-never2)))
+  (append
+   ;; eval.eb's interface -> core.eb's and later.eb's functions
+   '((%kind . core-kind) (%items . core-items) (%var . core-var)
+     (%const-value . core-const-value) (%literal . core-literal) (%step! . core-step!)
+     (%generating? . core-generating?) (%datum . core-datum) (%ev-py . later-ev-py)
+     (%extend . core-extend) (%env-copy . core-env-copy) (%env-set! . core-env-set!)
+     (%name! . core-name!) (%closure . core-closure) (%closure? . core-closure?)
+     (%closure-params . core-closure-params) (%closure-body . core-closure-body)
+     (%closure-env . core-closure-env) (%callable? . core-callable?) (%call . core-call)
+     (%arity-error . core-arity-error) (%not-a-function . core-not-a-function)
+     (%located . core-located) (%frame . core-frame) (%frame-push . core-frame-push) (code? . core-code?)
+     (%hooked? . core-false0) (%effect? . core-effect?) (%assigns? . later-assigns?)
+     (%bind . later-bind) (%code-if . later-code-if) (%code-andor . later-code-andor)
+     (%ev-do . later-ev-do) (%effect-call . later-effect-call) (%hook-apply . core-never2)
+     ;; bracket.eb's and place.eb's -> code.eb's
+     (%bound? . core-bound?) (%env-ref . core-env-ref) (%ev . eb-ev) (%guarded . guarded))
+   (map (fn (x) (cons (symbol-append '% x) (symbol-append 'cv- x)))
+        '(gen gen? gen-sym gsym? lift global-name splice? splice-call statement-check src fresh
+          form form-cat module-build? not-code-error check-splice-scope code-ast acc-new acc-fv!
+          acc-add-code! acc-join! settle in-scope slot? build-located positioned buf seq vb-kind
+          vb-var vb-ast vb-fv vb-locus acc-vb acc-fv acc-seen acc-cand acc-set-vb! list-push!
+          set-new set-copy set-has? set-empty? set-size set-meets? union frozen1 set-add!
+          set-union! set-minus! set-keep! dict-new dict-get dict-has? dict-empty? dict-pop!
+          dict-only dict-set! slot-key slot-ast make-slot slot-key-new at make-code same?))))
 
 
 ;; ---------------------------------------------------------------- primitives
@@ -98,7 +116,7 @@
    (list 'mod 2 (fn (a) (mod (a0 a) (nonzero (a1 a)))))
    (list '< 2 (fn (a) (< (a0 a) (a1 a)))) (list '> 2 (fn (a) (> (a0 a) (a1 a))))
    (list '<= 2 (fn (a) (<= (a0 a) (a1 a)))) (list '>= 2 (fn (a) (>= (a0 a) (a1 a))))
-   (list '= 2 (fn (a) (= (a0 a) (a1 a))))
+   (list '= 2 (fn (a) (if (and (int? (a0 a)) (int? (a1 a))) (= (a0 a) (a1 a)) (eq? (a0 a) (a1 a)))))   ; Python's ==
    (list 'not 1 (fn (a) (not (a0 a))))
    (list 'eq? 2 (fn (a) (eq? (a0 a) (a1 a))))
    (list 'equal? 2 (fn (a) (equal? (a0 a) (a1 a))))
@@ -106,7 +124,33 @@
    (list 'sym? 1 (fn (a) (sym? (a0 a)))) (list 'num? 1 (fn (a) (num? (a0 a))))
    (list 'int? 1 (fn (a) (int? (a0 a)))) (list 'str? 1 (fn (a) (str? (a0 a))))
    (list 'vector? 1 (fn (a) (vector? (a0 a)))) (list 'map? 1 (fn (a) (map? (a0 a))))
-   (list 'record? 1 (fn (a) (and (record? (a0 a)) (not (core-closure? (a0 a))) (not (prim? (a0 a))))))
+   (list 'record? 1 (fn (a) (and (record? (a0 a)) (not (record-in? (a0 a) '(closure prim code locus))))))
+   (list 'code? 1 (fn (a) (code-value? (a0 a))))
+   (list 'genlet -1 (fn (a) (if (= (vector-length a) 1) (genlet (a0 a) nil) (genlet (a0 a) (a1 a)))))
+   (list 'with-locus 1 (fn (a) (with-locus (a0 a))))
+   (list 'with-locus-rec 1 (fn (a) (with-locus-rec (a0 a))))
+   (list 'mkgenlet 1 (fn (a) (let g (mkgenlet (a0 a)) (make-prim 'genletrec (fn (b) (g (a0 b) (a1 b))) 2))))
+   (list 'lift 1 (fn (a) (to-code-lift (a0 a))))
+   (list 'gen-fn 2 (fn (a) (gen-fn (a0 a) (a1 a))))
+   (list 'gen-let 3 (fn (a) (gen-let (a0 a) (a1 a) (a2 a))))
+   (list 'gen-app 2 (fn (a) (gen-app (a0 a) (a1 a))))
+   (list 'gen-cond 1 (fn (a) (gen-cond (a0 a))))
+   (list 'gen-do 1 (fn (a) (gen-seq 'do (a0 a) "gen-do")))
+   (list 'gen-and 1 (fn (a) (gen-seq 'and (a0 a) "gen-and")))
+   (list 'gen-or 1 (fn (a) (gen-seq 'or (a0 a) "gen-or")))
+   (list 'code-const? 1 (fn (a) (code-const? (a0 a))))
+   (list (string->symbol "[]") -1 (fn (a) (make-key (frame->list a 0))))   ; [k] reads as ([] k)
+   (list 'generated -1 (fn (a) (if (staged? (a0 a)) (generated (a0 a) (frame->list a 1))
+                                   (error "generated: expected a function with [] parameters"))))
+   (list 'staged-fn 3 (fn (a) (make-staged (a0 a) (a1 a) (a2 a))))
+   (list 'index -1 (fn (a) (let r (staged-index (a0 a) (frame->list a 1))
+                             (cond (r r)
+                                   ((str? (a0 a)) (string-ref (a0 a) (in-range "string-ref" (a1 a) (string-length (a0 a)))))
+                                   (else (vector-ref (a0 a) (in-range "vector-ref" (a1 a) (vector-length (a0 a)))))))))
+   (list 'code-value 1 (fn (a) (code-const-value (a0 a))))
+   (list 'scope-check 1 (fn (a) (if (in-list? (a0 a) '(eager off))
+                                    (let old (st 7) (do (st-set! 7 (a0 a)) old))
+                                    (error "scope-check: expected 'eager or 'off"))))
    (list 'transient? 1 (fn (a) (transient? (a0 a))))
    (list 'car 1 (fn (a) (car (pair-of "car" (a0 a)))))
    (list 'cdr 1 (fn (a) (cdr (pair-of "cdr" (a0 a)))))
@@ -149,7 +193,7 @@
    (list 'unchecked-add 2 (fn (a) (+ (a0 a) (a1 a))))
    (list 'print -1 (fn (a) (do (if (= (vector-ref quiet 0) 0) (out (message a)) nil) nil)))
    (list '%quiet 1 (fn (a) (do (vector-set! quiet 0 (+ (vector-ref quiet 0) (if (a0 a) 1 -1))) nil)))
-   (list 'show 1 (fn (a) (show-value (a0 a))))
+   (list 'show 1 (fn (a) (do (if (code-value? (a0 a)) (check-scope (a0 a) "show") nil) (show-value (a0 a)))))
    (list 'error -1 (fn (a) (error (message a))))
    (list 'try 1 (fn (a) (let f (a0 a) (try (fn () (call-value f nil))))))
    (list 'apply 2 (fn (a) (call-value (a0 a) (a1 a))))
@@ -161,8 +205,14 @@
 (def (install-prims! g ps)
   (if (null? ps) g
       (let p (car ps)
-        (do (map-set! g (car p) (make-prim (car p) (caddr p) (cadr p)))
+        (do (map-set! g (car p) (make-prim (car p) (if (in-list? (car p) lifting) (lifted (car p) (caddr p)) (caddr p))
+                                           (cadr p)))
             (install-prims! g (cdr ps))))))
+(def (to-code-lift v) (make-code (cv-lift v) empty-set (vector) empty-map))
+(def (lifted name f)               ; R1: given code, the primitive builds code
+  (fn (a) (if (any-code? a 0) (build-code name (frame->list a 0)) (f a))))
+(def (any-code? a i)
+  (cond ((= i (vector-length a)) #f) ((code-value? (vector-ref a i)) #t) (else (any-code? a (+ i 1)))))
 
 ;; ---------------------------------------------------------------- top level
 ;; As Interp.run_forms: a definition binds a module-level name (a function
@@ -198,5 +248,6 @@
   (let file (car (args))
     (let g (install-prims! (transient empty-map) (native-prims out read (transient (vector 0))))
       (do (map-set! g 'empty-map empty-map)
-          (run-forms (read-forms (read file) file) (make-genv g) out)
+          (code-init! (make-genv g))
+          (run-forms (read-forms (read file) file) (st 6) out)
           nil))))

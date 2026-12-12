@@ -221,7 +221,8 @@
         (list 'print -1 (varargs "eb_print")) (list 'error -1 (varargs "eb_error"))
         ;; for the native evaluator (58)
         (list 'command-line 0 (fn (as) "eb_command_line()"))
-        (list 'tick! 0 (fn (as) "eb_tick()")) (list 'ticks 0 (fn (as) "eb_tick_count()"))))
+        (list 'tick! 0 (fn (as) "eb_tick()")) (list 'ticks 0 (fn (as) "eb_tick_count()"))
+        (list 'program-state 0 (fn (as) "eb_program_state()"))))
 
 (def (prim-arity p) (cadr p))
 (def (prim-c p) (caddr p))

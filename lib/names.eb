@@ -80,7 +80,7 @@
 (def (splice-call e env n acc)
   (let* ((f (%items e)) (sp (%splice-of (vector-ref f 0))) (fixed (%splice-fixed sp))
          (here (if (%state 'module_build) (%here) nil))
-         (args (syntax-args f 1 env n here (%frame))))
+         (args (syntax-args f 1 env n here (%buf))))
     (let c (%splice-located e (fn ()
               (with-state 'module_build #f
                 (fn () (%call (%splice-fn sp) (if (null? fixed) args (rest-args args fixed e)))))))
@@ -97,7 +97,7 @@
   (if (< (vector-length args) fixed)
       (%lang-error (string-append "splice " (symbol->string (vector-ref (%items e) 0))
                                   " needs at least " (show fixed) " arguments"))
-      (push! (copy-to args 0 fixed (%frame)) (list-from args fixed))))
+      (push! (copy-to args 0 fixed (%buf)) (list-from args fixed))))
 (def (copy-to v i j fr) (if (= i j) fr (copy-to v (+ i 1) j (push! fr (vector-ref v i)))))
 (def (list-from v i) (if (= i (vector-length v)) nil (cons (vector-ref v i) (list-from v (+ i 1)))))
 
