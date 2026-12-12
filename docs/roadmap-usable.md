@@ -529,7 +529,7 @@ output for 40's and 42's kernels.
 | kernels trap exactly where stage 0 raises | CBMC with z3, slices up to 3 | yes for the stencil, dot product and lookup; CBMC's SAT backend times out (600 s) on 64-bit `*` and `/` |
 | random kernel Core agrees with `run` | `tests/verify/fuzz.msp` | 2,300 programs, 18,400 comparisons, 0 mismatches; 42% of outcomes are traps |
 | CGen's own contracts and loop facts hold (1–5) | WP + RTE on `build/kernels.c` | every goal of every kernel, for any length, but gather's read through `trust-index`; about 35 s |
-| the same, for every experiment's kernels | WP + RTE on `ellabella2 build`'s units | 13 experiments, 3,048 of 3,107 goals; 7 prove whole, and 42 all but gather's trusted read |
+| the same, for every experiment's kernels | WP + RTE on `ellabella2 build`'s units | 13 experiments, 3,117 of 3,134 goals; 9 prove whole, and 42 all but gather's trusted read |
 
 What an annotating CGen needs, from the tests (all done on 11 December 2026;
 `tests/verify.py wp-cgen` and `wp-experiments` run WP on what it emits):
@@ -573,18 +573,35 @@ What an annotating CGen needs, from the tests (all done on 11 December 2026;
    function's instance, a lifted one) has the same contract less the
    separation, since eb code may pass one slice twice.
 
+   Variants (37, done): CGen states each variant's logic. `msp_ok_V`, a
+   recursive definition, says a node is valid memory and so are its parts;
+   `msp_size_V`, a measure, has an axiom that each part has less of it
+   (the tree's height satisfies it, so the axiom is consistent; the
+   predicate is defined, not an axiom, because WP leaves the allocation out
+   of an axiomatic predicate's memory and would quantify `\valid` over every
+   state). A variant parameter requires `msp_ok_V`, a variant result
+   ensures it, a recursion that goes on with a part of a parameter
+   `decreases` its size, and a loop over one has it as invariant and
+   its size as variant. 37 proves whole. That a C caller passes a finite
+   tree is the caller's obligation. Variants that point to each other
+   get nothing yet, because ACSL can't define one before the other. Until
+   it can, their validity stays unproved.
+
+   C functions' preconditions (39, done): WP found that 39 passed `isalpha`
+   an `int` that eb only narrowed to int's range, where C requires an
+   `unsigned char` value or `EOF` (C 7.4p1). A C function's preconditions
+   are part of its type now: `c-import` adds what the C standard requires
+   of the functions it can call (a table, `C_PRECONDITIONS`: `<ctype.h>`'s
+   `is*` and `to*`), and both tiers check it before the call, as they check
+   that an i64 fits an int. A byte from `string-ref` meets it as it is, so
+   the byte classifiers don't check.
+
    What WP leaves, over all the experiments: termination of loops that
    aren't counted ranges (a `switch` loop, a recursion: 27, 41); 29's
-   hand-written C; 37's recursion over pointers to variants, whose validity
-   and termination nothing states yet (an inductive `valid` predicate per
-   variant, and a measure); gather's trusted read (42), the C caller's
-   obligation; and one finding: 39 passes `isalpha` an `int` that eb only
-   narrowed to int's range, where C requires an `unsigned char` value or
-   `EOF`. A C function's preconditions are part of its type; `c-import`
-   reads only the prototype.
+   hand-written C; and gather's trusted read (42), the C caller's
+   obligation.
 
-Proposed steps, in order: contracts for variants (37) and for C functions
-c-import reads (39); the random tester
+Proposed steps, in order: the random tester
 with a sanitizer build (`c_build` needs a flags hook) in the test suite; then
 behaviour contracts for kernels with division and records (37–39). Not yet
 tried: Cerberus as a check for undefined behaviour, and checking the

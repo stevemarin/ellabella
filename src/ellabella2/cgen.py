@@ -55,8 +55,9 @@ type Dest = tuple[Any, ...]  # ("ret",) or ("set", var, label): where a C value 
 # more than one function, so that the loop is a natural one (Frama-C's WP
 # needs that: roadmap §F, "Verifying the C back end"). Any other group is
 # lambda-lifted into static C functions. A kernel carries an ACSL contract
-# (valid slices, an inout slice separated from the others, what it assigns)
-# and each loop its loop assigns. Hygiene makes every generated name
+# (valid slices, an inout slice separated from the others, what it assigns,
+# variants as trees of valid nodes) and each loop its loop assigns and the
+# invariants and variant its shape gives. Hygiene makes every generated name
 # unique, so binders map to C names one to one.
 
 
@@ -523,6 +524,39 @@ def include_line(header: str, file_dir: str) -> str:
 
 _CF_TYPES = {"i64": "long", "bool": "bool"} | {t: t for t in SIZED}  # C type -> kernel type
 
+# What a C function requires of its arguments beyond their C types: part
+# of its type, so both tiers check it before the call, as they check that
+# an i64 fits a C int. The C standard's, for the functions c-import can
+# call (scalar arguments): <ctype.h>'s want an unsigned char's value or EOF
+# (7.4p1), which Frama-C's libc states as c_uchar_or_eof.
+EOF_VALUE = -1  # EOF in every C library c-import has met (glibc, musl, MSVC)
+CTYPE_FUNCTIONS = [
+    "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower",
+    "isprint", "ispunct", "isspace", "isupper", "isxdigit", "tolower", "toupper",
+]  # fmt: skip
+C_PRECONDITIONS: dict[str, dict[str, tuple[str | None, ...]]] = {
+    "ctype.h": {f: ("uchar_or_eof",) for f in CTYPE_FUNCTIONS},
+}
+C_PRE_CHECKS = {  # name -> (stage 0's test, the error, C's check function)
+    "uchar_or_eof": (
+        lambda x: 0 <= x <= 255 or x == EOF_VALUE,
+        "argument not an unsigned char or EOF",
+        """#include <stdio.h>
+#ifndef MSP_UCHAR_OR_EOF
+#define MSP_UCHAR_OR_EOF
+/* an argument a C function wants as an unsigned char's value or EOF (39) */
+/*@ assigns \\nothing;
+    ensures \\result == x && (0 <= \\result <= UCHAR_MAX || \\result == EOF);
+    exits \\true; */
+static inline int msp_uchar_or_eof(int64_t x) {
+  if (x < INT_MIN || x > INT_MAX) MSP_TRAP("argument out of int range");  /* as stage 0 */
+  if (!(0 <= x && x <= UCHAR_MAX) && x != EOF) MSP_TRAP("argument not an unsigned char or EOF");
+  return (int)x;
+}
+#endif""",
+    ),
+}
+
 
 class CFunction:
     """A C function, from c-import's reading of its prototype (39). It is
@@ -532,9 +566,11 @@ class CFunction:
     a kernel it is a call in C."""
 
     c_signature = True
+    pre: tuple[str | None, ...] = ()  # what each argument must be, beyond its C type
 
     def __init__(self, name: str, params: list[Value], result: Value, header: str) -> None:
         self.name, self.params, self.result, self.header = name, params, result, header
+        self.pre = C_PRECONDITIONS.get(header, {}).get(name, ())
         self._f: Any = None
 
     def __getstate__(self) -> dict[str, Any]:
@@ -565,6 +601,9 @@ class CFunction:
             if t.name in SIZED and not SIZED[t.name][1] <= x <= SIZED[t.name][2]:
                 kind = "int" if t is S("i32") else t.name
                 raise LangError(f"{self.name}: argument out of {kind} range")
+        for x, pre in zip(xs, self.pre):
+            if pre is not None and not C_PRE_CHECKS[pre][0](x):
+                raise LangError(f"{self.name}: {C_PRE_CHECKS[pre][1]}")
         r = self._f(*xs)
         if self.result is S("u64") and r > SIZED["u64"][2]:
             raise LangError(f"{self.name}: a u64 out of i64 range")
@@ -648,6 +687,7 @@ class CGen:
         # variant -> its cases; a case -> its variant (37). A case's fields
         # are in structs, under the case's name.
         self.variants: dict[Sym, list[Sym]] = {}
+        self.stated_: set[Sym] | None = None  # variants whose logic is stated (37)
         self.case_of: dict[Sym, Sym] = {}
         # a record built inside the kernel, not in its signature -> how many
         # fields make-record gave it; its fields' types are inferred (37)
@@ -1474,15 +1514,21 @@ class CGen:
             return stmts, f"{self.calls[id(e)].cname}({', '.join(args)})"
         if id(e) in self.c_calls:
             cf = self.c_calls[id(e)]
+            pres = list(cf.pre) + [None] * (len(args) - len(cf.pre))
+            for pre, x in zip(pres, e[1:]):
+                if pre is not None and not self.meets(pre, x):
+                    self.decls.setdefault(("pre", pre), C_PRE_CHECKS[pre][2])
             args = [
-                a
+                f"msp_{pre}({a})"  # it checks the C type's range too
+                if pre is not None and not self.meets(pre, x)
+                else a
                 if t.name not in SIZED
                 or isinstance(x, int)
                 and SIZED[t.name][1] <= x <= SIZED[t.name][2]  # a constant that fits
                 else f"msp_i32({a})"
                 if t is S("i32")
                 else f"msp_as_{t.name}({a})"  # (48)
-                for a, t, x in zip(args, cf.params, e[1:])
+                for a, t, x, pre in zip(args, cf.params, e[1:], pres)
             ]
             return stmts, f"{cf.name}({', '.join(args)})"
         if h in self.lifted:
@@ -1554,6 +1600,13 @@ class CGen:
         if len(args) == 1:
             return stmts, args[0]
         return stmts, "(" + f" {_C_INFIX[name]} ".join(args) + ")"
+
+    def meets(self, pre: str, x: Ast) -> bool:
+        """An argument that meets a C function's precondition as it is: a
+        constant that does, or for uchar_or_eof a byte, from string-ref."""
+        if isinstance(x, int) and not isinstance(x, bool):
+            return bool(C_PRE_CHECKS[pre][0](x))
+        return pre == "uchar_or_eof" and isinstance(x, list) and bool(x) and self.orig_prim(x[0], "string-ref")
 
     def effect(self, e: Ast) -> list[str]:
         """Statements that evaluate e for its effect only."""
@@ -1902,6 +1955,12 @@ class CGen:
                     facts.append(f"{c_name(p)} <= {bound}")
                 facts.append(f"variant {bound} - {c_name(p)}")
                 break
+        for p in ps:  # every variant value in a kernel is a tree (37)
+            if self.tree(p):
+                facts.append(f"msp_ok_{self.tree(p)}({c_name(p)})")
+        tree = self.shrinks(name, ps, rhs[2])
+        if tree is not None and not any(f.startswith("variant ") for f in facts):
+            facts.append(f"variant msp_size_{self.tree(tree)}({c_name(tree)})")
         return facts
 
     def while_variant(self, e: Ast) -> list[str]:
@@ -1918,6 +1977,149 @@ class CGen:
         if sum(1 for x in self.calls_to(SET, [*e[2:]]) if x[1] is v) != 1:
             return []
         return [f"variant {b[0]} - {c_name(v)}"]
+
+    # ---- variants (37): a variant a kernel is given is a finite tree of
+    # valid nodes. msp_ok_V says so of a node, and so of its parts; each part
+    # has less of the measure msp_size_V (its height). A loop or recursion
+    # that goes on only with a part of a variant ends.
+    def tree(self, p: Sym) -> str | None:
+        """p's variant's C name, if p is a variant whose logic is stated."""
+        t = tres(self.ty[p]) if p in self.ty else None
+        if isinstance(t, tuple) and t[0] == "variant" and self.stated(t[1]):
+            return c_name(t[1])
+        return None
+
+    def lets(self, e: Ast) -> dict[Sym, Ast]:
+        out: dict[Sym, Ast] = {}
+        if isinstance(e, list) and e:
+            if e[0] is LET:
+                out[e[1]] = e[2]
+            for x in e:
+                out.update(self.lets(x))
+        return out
+
+    def part_of(self, p: Sym, a: Ast, lets: dict[Sym, Ast]) -> bool:
+        """a is a field of p of p's variant: one of p's parts, which has
+        less of p's measure."""
+        while isinstance(a, Sym) and a in lets and a not in self.assigned:
+            a = lets[a]
+        if not (isinstance(a, list) and len(a) == 4 and a[0] is C_GET and a[1] is p):
+            return False
+        return tres(self.fields(a[2])[a[3]][1]) == tres(self.ty[p])
+
+    def shrinks(self, name: Sym, ps: list[Sym], body: Ast) -> Sym | None:
+        """The variant parameter every call to name, in body, passes a part
+        of; None if there is no call or no such parameter."""
+        calls = [c for c in self.calls_to(name, body) if len(c) == len(ps) + 1]
+        if not calls:
+            return None
+        lets = self.lets(body)
+        for k, p in enumerate(ps):
+            if self.tree(p) and all(self.part_of(p, c[1 + k], lets) for c in calls):
+                return p
+        return None
+
+    def measure(self, name: Sym, ps: list[Sym], body: Ast) -> str | None:
+        """A recursive function's decreases clause, if it recurses on a
+        part of a variant."""
+        p = self.shrinks(name, ps, body)
+        return f"msp_size_{self.tree(p)}({c_name(p)})" if p else None
+
+    def variant_parts(self, v: Sym) -> list[tuple[Sym, Sym, Sym]]:
+        """v's fields that are variants: [(case, field, its variant)]."""
+        out = []
+        for c in self.variants[v]:
+            for f, ft in self.fields(c):
+                t = tres(ft)
+                if isinstance(t, tuple) and t[0] == "variant":
+                    out.append((c, f, t[1]))
+        return out
+
+    def stated(self, v: Sym) -> bool:
+        """Whether CGen states v's logic: not for variants that point to
+        each other, which ACSL can't define one before the other (only as
+        axioms, which WP reads without the allocation \\valid needs)."""
+        if self.stated_ is None:
+            graph = {w: [x for _, _, x in self.variant_parts(w)] for w in self.variants}
+            self.stated_ = {g[0] for g in self.sccs(list(self.variants), graph) if len(g) == 1}
+        return v in self.stated_
+
+    def variant_logic(self) -> list[str]:
+        """The ACSL logic of the variants declared, each after those it
+        points to: msp_ok_V, defined, says a node is valid memory and so
+        are its parts; msp_size_V, a measure, has an axiom that a part has
+        less of it. The axiom holds of every finite tree, with its height;
+        that a C caller passes one is the caller's obligation."""
+        declared = [k for k in self.decls if isinstance(k, Sym) and k in self.variants]
+        graph = {v: [w for _, _, w in self.variant_parts(v)] for v in declared}
+        out = []
+        for group in self.sccs(declared, graph):
+            if len(group) > 1 or not self.stated(group[0]):
+                continue
+            v = group[0]
+            n, parts = c_name(v), [(c, f, w) for c, f, w in self.variant_parts(v) if self.stated(w)]
+            cases: dict[Sym, list[tuple[str, str]]] = {}
+            for c, f, w in parts:
+                cases.setdefault(c, []).append((f"x->u.{c_name(c)}.{c_name(f)}", c_name(w)))
+            ok = f"predicate msp_ok_{n}{{L}}(struct {n} *x) =\n  \\valid_read(x)" + "".join(
+                f"\n  && (x->tag == {self.tag_name(c)} ==> "
+                + " && ".join(f"msp_ok_{w}({x})" for x, w in xs) + ")"
+                for c, xs in cases.items()
+            ) + ";"  # ACSL types have no const
+            lines = ok.split("\n")
+            if parts:
+                reads = ", ".join(["x->tag", *dict.fromkeys(x for xs in cases.values() for x, _ in xs)])
+                size = [
+                    f"axiomatic msp_{n}_size {{",
+                    f"  logic integer msp_size_{n}{{L}}(struct {n} *x) reads {reads};",
+                    f"  axiom msp_size_{n}_parts{{L}}: \\forall struct {n} *x; msp_ok_{n}(x) ==>",
+                    f"    0 <= msp_size_{n}(x)",
+                    *(
+                        f"    && (x->tag == {self.tag_name(c)} ==> "
+                        + " && ".join(f"msp_size_{w}({x}) < msp_size_{n}(x)" for x, w in xs) + ")"
+                        for c, xs in cases.items()
+                    ),
+                    "    ;",
+                    "}",
+                ]
+                lines += size
+            g = f"MSP_LOGIC_{n}"
+            body = "\n".join("    " + ln for ln in lines)
+            out.append(f"#ifndef {g}\n#define {g}\n/*@\n{body}\n*/\n#endif")
+        return out
+
+    @staticmethod
+    def sccs(vs: list[Sym], edges: dict[Sym, list[Sym]]) -> list[list[Sym]]:
+        """The strongly connected components of the graph, each after those
+        it has edges to (Tarjan's)."""
+        index: dict[Sym, int] = {}
+        low: dict[Sym, int] = {}
+        stack: list[Sym] = []
+        out: list[list[Sym]] = []
+
+        def visit(v: Sym) -> None:
+            index[v] = low[v] = len(index)
+            stack.append(v)
+            for w in edges.get(v, []):
+                if w not in edges:
+                    continue
+                if w not in index:
+                    visit(w)
+                    low[v] = min(low[v], low[w])
+                elif w in stack:
+                    low[v] = min(low[v], index[w])
+            if low[v] == index[v]:
+                group = []
+                while True:
+                    w = stack.pop()
+                    group.append(w)
+                    if w is v:
+                        break
+                out.append(sorted(group, key=vs.index))
+        for v in vs:
+            if v not in index:
+                visit(v)
+        return out
 
     def tail_call(self, h: Sym, args: list[Any]) -> list[str]:
         g, params = self.loops[h]
@@ -1990,7 +2192,10 @@ class CGen:
                 self.protos.append(sig + ";")
                 self.rep["static functions"].append(self.cnames[n])
                 self.at_line = None  # C counts a function's lines from its own #line
-                contract, _ = self.contract(ps, self.ty, kernel=False)
+                contract, _ = self.contract(
+                    ps, self.ty, kernel=False, rt=self.funs[n][1],
+                    decreases=self.measure(n, list(rhs[1]), rhs[2]),
+                )  # fmt: skip
                 self.defs.append(
                     "\n".join([*contract, sig + " {", *c_indent(self.stmt(rhs[2], ("ret",))), "}"])
                 )
@@ -2090,7 +2295,10 @@ class CGen:
                 self.rep["static functions"].append(inst.cname)
                 self.name = inst.cname  # a clash inside takes its name
                 self.at_line = None
-                contract, _ = self.contract(fn[1], self.ty, kernel=False)
+                contract, _ = self.contract(
+                    fn[1], self.ty, kernel=False, rt=inst.rt,
+                    decreases=self.measure(inst.g, list(fn[1]), fn[2]),
+                )  # fmt: skip
                 self.defs.append(
                     "\n".join([*contract, sig + " {", *c_indent(self.stmt(fn[2], ("ret",))), "}"])
                 )
@@ -2106,24 +2314,34 @@ class CGen:
         ]
         proto = f"{self.ctype(rt)} {name}({', '.join(params) or 'void'})"
         self.at_line = None
-        contract, separate = self.contract(e[1], env)
+        contract, separate = self.contract(e[1], env, rt=rt)
         body = separate + self.stmt(e[2], ("ret",))
         return proto, self.resync(
             "\n".join([*contract, proto + " {", *c_indent(body), "}"])
         )
 
     def contract(
-        self, params: list[Sym], env: CEnv, kernel: bool = True
+        self,
+        params: list[Sym],
+        env: CEnv,
+        kernel: bool = True,
+        rt: CType | None = None,
+        decreases: str | None = None,
     ) -> tuple[list[str], list[str]]:
         """A function's ACSL contract: each slice is valid memory for its
-        length, what a kernel writes shares memory with no other argument
-        (inside a kernel, eb code may pass one slice twice), it
-        assigns only that (unless it calls C functions, whose effects are
-        unknown), and it may exit (a trap). -> (the contract, statements
-        that check the separation in a debug build)."""
+        length, each variant a tree of valid nodes (msp_ok_V), what a
+        kernel writes shares memory with no other argument (inside a
+        kernel, eb code may pass one slice twice), it assigns only that
+        (unless it calls C functions, whose effects are unknown), a
+        variant it returns is a tree too, and it may exit (a trap). A
+        recursion over a variant decreases its size. -> (the contract,
+        statements that check the separation in a debug build)."""
         args: list[tuple[str, str, bool]] = []  # (C name, region, writable)
+        trees = []
         for p in params:
             n, t = c_name(p), tres(env[p])
+            if isinstance(t, tuple) and t[0] == "variant" and self.stated(t[1]):
+                trees.append(f"requires msp_ok_{c_name(t[1])}({n});")
             if p in self.inout:
                 args.append((n, n, True))
             elif t == "str" or isinstance(t, tuple) and t[0] in ("slice", "mslice"):
@@ -2141,14 +2359,20 @@ class CGen:
                     lines.append(f"requires \\separated({r}, {r2});")
                     if r != n and r2 != n2:
                         separate.append(f"MSP_SEPARATE({n}, {n2});")
+        lines += trees
+        if decreases:
+            lines.append(f"decreases {decreases};")
         if not self.c_calls:
             writes = [f"{n}.p[0 .. {n}.n - 1]" if r != n else f"*{n}" for n, r, w in args if w]
             lines.append(f"assigns {', '.join(writes) or '\\nothing'};")
+        rtr = tres(rt) if rt is not None else None
+        if isinstance(rtr, tuple) and rtr[0] == "variant" and self.stated(rtr[1]):
+            lines.append(f"ensures msp_ok_{c_name(rtr[1])}(\\result);")
         lines.append("exits \\true;")
         return ["/*@ " + "\n    ".join(lines) + " */"], separate
 
     def assemble(self, kernels: list[str]) -> str:
-        parts = [d for d in self.decls.values() if d]
+        parts = [d for d in self.decls.values() if d] + self.variant_logic()
         if self.protos:
             parts.append("\n".join(self.protos))
         parts += [self.resync(d) for d in self.defs]
@@ -2161,6 +2385,7 @@ class CGen:
             "\n\n".join(
                 [
                     *(d for k, d in self.decls.items() if d and k not in self.built),
+                    *self.variant_logic(),
                     *(p + ";" for p in protos),
                 ]
             )

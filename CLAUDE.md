@@ -71,7 +71,7 @@ python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders 
 python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
 python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52–55); ~7 min
 python3 tests/reader.py               # lib/read.eb, native, reads every source as the prototype (56)
-python3 tests/verify.py [--fast]      # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~14 min, --fast skips WP on every experiment
+python3 tests/verify.py [--fast]      # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~7 min, --fast skips WP on every experiment
 uv run mypy                           # strict, src/ and tests/
 uv run ruff check src tests
 ```

@@ -12,7 +12,8 @@
 ;                          libraries the process has loaded; in a kernel it
 ;                          is a call in C, and the kernel includes the
 ;                          header. An i64 passed to a C int traps outside
-;                          int's range, in both tiers.
+;                          int's range, in both tiers, and one passed to a
+;                          <ctype.h> function outside unsigned char and EOF.
 ;   a header next to the program is read from there, and included by its
 ;   path.
 ;
@@ -97,6 +98,13 @@
 (c-export is-alpha (i64) i64 `(fn (b) (isalpha b)))
 (report "c:   " (fn () ((c-load is-alpha) 4294967296)))
 (report "run: " (fn () ((run `(fn (b) (~(lift isalpha) b))) 4294967296)))
+;; An int isn't enough: <ctype.h>'s functions want an unsigned char's value
+;; or EOF (C 7.4p1), and another int is undefined behaviour, which Frama-C's
+;; WP found here. That is part of a C function's type too, so both tiers
+;; trap on one. A byte from string-ref is one, so the kernels above don't check.
+(report "c:   " (fn () ((c-load is-alpha) 300)))
+(report "run: " (fn () ((run `(fn (b) (~(lift isalpha) b))) 300)))
+(print "EOF:" ((c-load is-alpha) -1) ((run `(fn (b) (~(lift isalpha) b))) -1))
 
 (print "")
 (print "=== what can't be called")

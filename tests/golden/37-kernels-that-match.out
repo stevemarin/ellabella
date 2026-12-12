@@ -23,6 +23,28 @@ struct expr {
 typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
 #endif
 
+#ifndef MSP_LOGIC_expr
+#define MSP_LOGIC_expr
+/*@
+    predicate msp_ok_expr{L}(struct expr *x) =
+      \valid_read(x)
+      && (x->tag == expr_add ==> msp_ok_expr(x->u.add.l) && msp_ok_expr(x->u.add.r))
+      && (x->tag == expr_mul ==> msp_ok_expr(x->u.mul.l) && msp_ok_expr(x->u.mul.r))
+      && (x->tag == expr_div ==> msp_ok_expr(x->u.div.l) && msp_ok_expr(x->u.div.r))
+      && (x->tag == expr_neg ==> msp_ok_expr(x->u.neg.x));
+    axiomatic msp_expr_size {
+      logic integer msp_size_expr{L}(struct expr *x) reads x->tag, x->u.add.l, x->u.add.r, x->u.mul.l, x->u.mul.r, x->u.div.l, x->u.div.r, x->u.neg.x;
+      axiom msp_size_expr_parts{L}: \forall struct expr *x; msp_ok_expr(x) ==>
+        0 <= msp_size_expr(x)
+        && (x->tag == expr_add ==> msp_size_expr(x->u.add.l) < msp_size_expr(x) && msp_size_expr(x->u.add.r) < msp_size_expr(x))
+        && (x->tag == expr_mul ==> msp_size_expr(x->u.mul.l) < msp_size_expr(x) && msp_size_expr(x->u.mul.r) < msp_size_expr(x))
+        && (x->tag == expr_div ==> msp_size_expr(x->u.div.l) < msp_size_expr(x) && msp_size_expr(x->u.div.r) < msp_size_expr(x))
+        && (x->tag == expr_neg ==> msp_size_expr(x->u.neg.x) < msp_size_expr(x))
+        ;
+    }
+*/
+#endif
+
 int64_t eval_expr(const struct expr * e_1, msp_slice_i64 env_2);
 
 === match in C
@@ -50,9 +72,33 @@ struct expr {
 typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
 #endif
 
+#ifndef MSP_LOGIC_expr
+#define MSP_LOGIC_expr
+/*@
+    predicate msp_ok_expr{L}(struct expr *x) =
+      \valid_read(x)
+      && (x->tag == expr_add ==> msp_ok_expr(x->u.add.l) && msp_ok_expr(x->u.add.r))
+      && (x->tag == expr_mul ==> msp_ok_expr(x->u.mul.l) && msp_ok_expr(x->u.mul.r))
+      && (x->tag == expr_div ==> msp_ok_expr(x->u.div.l) && msp_ok_expr(x->u.div.r))
+      && (x->tag == expr_neg ==> msp_ok_expr(x->u.neg.x));
+    axiomatic msp_expr_size {
+      logic integer msp_size_expr{L}(struct expr *x) reads x->tag, x->u.add.l, x->u.add.r, x->u.mul.l, x->u.mul.r, x->u.div.l, x->u.div.r, x->u.neg.x;
+      axiom msp_size_expr_parts{L}: \forall struct expr *x; msp_ok_expr(x) ==>
+        0 <= msp_size_expr(x)
+        && (x->tag == expr_add ==> msp_size_expr(x->u.add.l) < msp_size_expr(x) && msp_size_expr(x->u.add.r) < msp_size_expr(x))
+        && (x->tag == expr_mul ==> msp_size_expr(x->u.mul.l) < msp_size_expr(x) && msp_size_expr(x->u.mul.r) < msp_size_expr(x))
+        && (x->tag == expr_div ==> msp_size_expr(x->u.div.l) < msp_size_expr(x) && msp_size_expr(x->u.div.r) < msp_size_expr(x))
+        && (x->tag == expr_neg ==> msp_size_expr(x->u.neg.x) < msp_size_expr(x))
+        ;
+    }
+*/
+#endif
+
 static int64_t ev_3(const struct expr * e_4, msp_slice_i64 env_2);
 
 /*@ requires 0 <= env_2.n && \valid_read(env_2.p + (0 .. env_2.n - 1));
+    requires msp_ok_expr(e_4);
+    decreases msp_size_expr(e_4);
     assigns \nothing;
     exits \true; */
 static int64_t ev_3(const struct expr * e_4, msp_slice_i64 env_2) {
@@ -109,6 +155,7 @@ static int64_t ev_3(const struct expr * e_4, msp_slice_i64 env_2) {
 }
 
 /*@ requires 0 <= env_2.n && \valid_read(env_2.p + (0 .. env_2.n - 1));
+    requires msp_ok_expr(e_1);
     assigns \nothing;
     exits \true; */
 int64_t eval_expr(const struct expr * e_1, msp_slice_i64 env_2) {
@@ -158,6 +205,28 @@ struct expr {
 #ifndef MSP_SLICE_I64
 #define MSP_SLICE_I64
 typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
+#endif
+
+#ifndef MSP_LOGIC_expr
+#define MSP_LOGIC_expr
+/*@
+    predicate msp_ok_expr{L}(struct expr *x) =
+      \valid_read(x)
+      && (x->tag == expr_add ==> msp_ok_expr(x->u.add.l) && msp_ok_expr(x->u.add.r))
+      && (x->tag == expr_mul ==> msp_ok_expr(x->u.mul.l) && msp_ok_expr(x->u.mul.r))
+      && (x->tag == expr_div ==> msp_ok_expr(x->u.div.l) && msp_ok_expr(x->u.div.r))
+      && (x->tag == expr_neg ==> msp_ok_expr(x->u.neg.x));
+    axiomatic msp_expr_size {
+      logic integer msp_size_expr{L}(struct expr *x) reads x->tag, x->u.add.l, x->u.add.r, x->u.mul.l, x->u.mul.r, x->u.div.l, x->u.div.r, x->u.neg.x;
+      axiom msp_size_expr_parts{L}: \forall struct expr *x; msp_ok_expr(x) ==>
+        0 <= msp_size_expr(x)
+        && (x->tag == expr_add ==> msp_size_expr(x->u.add.l) < msp_size_expr(x) && msp_size_expr(x->u.add.r) < msp_size_expr(x))
+        && (x->tag == expr_mul ==> msp_size_expr(x->u.mul.l) < msp_size_expr(x) && msp_size_expr(x->u.mul.r) < msp_size_expr(x))
+        && (x->tag == expr_div ==> msp_size_expr(x->u.div.l) < msp_size_expr(x) && msp_size_expr(x->u.div.r) < msp_size_expr(x))
+        && (x->tag == expr_neg ==> msp_size_expr(x->u.neg.x) < msp_size_expr(x))
+        ;
+    }
+*/
 #endif
 
 int64_t input_range(const struct expr * e_1, msp_slice_i64 env_2);

@@ -84,18 +84,17 @@ WP_CGEN = {
 WP_CGEN_LEFT = {"gather": "assert_rte_mem_access_3"}
 # WP on every experiment that makes kernels: name -> (proved, total, goals
 # left). What is left: loops whose termination isn't a counted range (27,
-# 41), 29's hand-written C (c-printer's tm_print), 37's recursion over
-# pointers to variants (their validity and termination aren't stated),
-# 39's isalpha given an int that may be out of unsigned char range, and
-# 42's gather, through trust-index.
+# 41), 29's hand-written C (c-printer's tm_print), and 42's gather, through
+# trust-index. 37's variants prove through msp_ok_V and msp_size_V, and 39's
+# <ctype.h> calls through msp_uchar_or_eof.
 WP_EXPERIMENTS: dict[str, tuple[int, int, list[str]]] = {
     "27-eb-c": (324, 326, ["accumulate_terminates_part2", "inversions_terminates_part2"]),
     "28-proofs": (226, 226, []),
     "29-c-tools": (187, 199, ["tm_print_assert_rte_mem_access", "tm_print_assert_rte_mem_access_10", "tm_print_assert_rte_mem_access_11", "tm_print_assert_rte_mem_access_2", "tm_print_assert_rte_mem_access_3", "tm_print_assert_rte_mem_access_4", "tm_print_assert_rte_mem_access_5", "tm_print_assert_rte_mem_access_6", "tm_print_assert_rte_mem_access_7", "tm_print_assert_rte_mem_access_8", "tm_print_assert_rte_mem_access_9", "tm_print_call_printf_va_12_requires"]),
     "36-kernels-that-write": (247, 247, []),
-    "37-kernels-that-match": (263, 304, ["ev_3_assert_rte_mem_access", "ev_3_assert_rte_mem_access_10", "ev_3_assert_rte_mem_access_11", "ev_3_assert_rte_mem_access_13", "ev_3_assert_rte_mem_access_14", "ev_3_assert_rte_mem_access_16", "ev_3_assert_rte_mem_access_2", "ev_3_assert_rte_mem_access_4", "ev_3_assert_rte_mem_access_7", "ev_3_assert_rte_mem_access_8", "ev_3_terminates_part2", "ev_3_terminates_part3", "ev_3_terminates_part4", "ev_3_terminates_part5", "ev_3_terminates_part6", "ev_3_terminates_part7", "ev_3_terminates_part8", "leftmost_assert_rte_mem_access", "leftmost_assert_rte_mem_access_2", "leftmost_assert_rte_mem_access_3", "leftmost_assert_rte_mem_access_5", "leftmost_assert_rte_mem_access_6", "leftmost_assert_rte_mem_access_8", "leftmost_assert_rte_mem_access_9", "leftmost_terminates", "sp_3_assert_rte_mem_access", "sp_3_assert_rte_mem_access_11", "sp_3_assert_rte_mem_access_12", "sp_3_assert_rte_mem_access_14", "sp_3_assert_rte_mem_access_2", "sp_3_assert_rte_mem_access_5", "sp_3_assert_rte_mem_access_6", "sp_3_assert_rte_mem_access_8", "sp_3_assert_rte_mem_access_9", "sp_3_terminates_part2", "sp_3_terminates_part3", "sp_3_terminates_part4", "sp_3_terminates_part5", "sp_3_terminates_part6", "sp_3_terminates_part7", "sp_3_terminates_part8"]),
+    "37-kernels-that-match": (325, 325, []),
     "38-one-unit": (260, 260, []),
-    "39-c-in": (195, 196, ["is_alpha_call_isalpha_requires_c_uchar_or_eof"]),
+    "39-c-in": (202, 202, []),
     "40-proofs-from-ranges": (309, 309, []),
     "41-plan2": (157, 159, ["f_2_terminates_part2", "is_http_get_terminates_part2"]),
     "42-proofs-users-make": (350, 351, ["gather_assert_rte_mem_access_3"]),
