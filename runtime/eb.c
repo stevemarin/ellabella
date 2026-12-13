@@ -1058,7 +1058,8 @@ static V eb_freeze(V h) { /* the value built; the builder is dead after it */
 /* ------------------------------------------------------------- C programs */
 /* (c-compile src [shared]) -> the path of the program (or with shared, the
    library) cc -O2 builds from C text src (62), in a directory of its own,
-   named by src's content: built once.
+   named by src's content: built once. (c-compile src 'probe) -> the library's
+   path if it is built already, else #f, building nothing (65).
    (c-exec exe [args]) -> what it prints, its last newline dropped; it fails
    with what it wrote to stderr. The native program builds and runs hosted
    programs with them (hosted-exe, 51), as stage 0 does with c_build. */
@@ -1083,6 +1084,7 @@ static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
   if (nargs < 1 || nargs > 2 || !eb_kind_is(xs[0], K_STR)) eb_trap("c-compile: expected C source, as a string");
   V src = xs[0];
   int shared = nargs == 2 && xs[1] != EB_FALSE && xs[1] != EB_NIL;
+  int probe = nargs == 2 && EB_ISSYM(xs[1]) && strcmp(eb_sym_name(xs[1]), "probe") == 0;
   const char *tmp = getenv("TMPDIR");
   char dir[512], own[540], name[64], out[600], path[640], err[640], part[640], cpath[620];
   snprintf(dir, sizeof dir, "%s/eb-c-%ld", tmp && *tmp ? tmp : "/tmp", (long)getuid());
@@ -1090,6 +1092,7 @@ static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
   uint64_t d = eb_digest48((const unsigned char *)EB_STR_BYTES(src), EB_STR_LEN(src));
   snprintf(name, sizeof name, "%012llx-%ld%s", (unsigned long long)d, EB_STR_LEN(src), shared ? ".so" : "");
   snprintf(out, sizeof out, "%s/%s", dir, name);
+  if (probe) return access(out, R_OK) == 0 ? eb_string(out, (long)strlen(out)) : EB_FALSE;
   /* built in a directory of this process's, then renamed: another process
      building the same C at once (63) never sees half a file. The same
      names inside it, since the program records its source's name. */

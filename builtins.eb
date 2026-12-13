@@ -10,7 +10,7 @@
 ;; is a base.eb function built from them.
 (effects
   %quiet allocs bench c-call c-compile c-write clock-ns c-debug c-emit c-exe c-exec c-hosted-run c-import c-load
-  c-run c-time check command-line compiling? dump-trace eb-build hosted-exe hosted-heap hosted-load
+  c-run c-time check command-line compiled? compiling? dump-trace eb-build hosted-exe hosted-heap hosted-load
   image-load image-save live-peak load module-instances par-stats print read-file regions steps
   time-per-call trace-regions trust-index wall-time words)
 
@@ -62,7 +62,7 @@
   %quiet * *% + +% - -% / < <= = > >= allocs apply as-i16 as-i32 as-i8 as-u16 as-u32 as-u64 as-u8
   block-fn builder-info c-call c-compile c-debug c-emit c-exe c-exec c-hosted-call c-hosted-run
   c-hosted-stats c-import c-load c-prelude c-run c-time c-write car cdr check clock-ns code-authority
-  code-const? code-of code-of-body code-report code-value code? command-line compiling? cons
+  code-const? code-of code-of-body code-report code-value code? command-line compiled? compiling? cons
   content-hash declared dump-trace eb-build empty-map eq? equal? error freeze! gen-and gen-app
   gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or generated genlet heap-objects hosted-c
   hosted-exe hosted-heap hosted-load image-info image-load image-save index index-proof int? kernel

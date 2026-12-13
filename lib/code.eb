@@ -511,8 +511,8 @@
            (if name (do (push! b "#<fn ") (push! b (symbol-name name)) (push! b ">")) (push! b "#<fn>"))))
         ((and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'c-function))
          (do (push! b "#<c-function ") (push! b (record-get (record-get v 'prim 3) 'c-function 0)) (push! b ">")))   ; (39)
-        ((record-of? v 'prim)        ; a staged function (43) prints as a function
-         (if (= (length (record-fields v)) 4) (do (push! b "#<fn ") (push! b (symbol-name (record-get v 'prim 0))) (push! b ">"))
+        ((record-of? v 'prim)        ; a staged function (43) prints as a function; what run returns compiled, a prim (65)
+         (if (and (= (length (record-fields v)) 4) (not (eq? (record-get v 'prim 0) 'compiled))) (do (push! b "#<fn ") (push! b (symbol-name (record-get v 'prim 0))) (push! b ">"))
              (push! b "#<prim>")))
         ((code-value? v) (push! b (pretty (canonical-ast (closed-ast v)) 0 "`" 78)))
         ((record-of? v 'proof)       ; #<proof i +lo..+hi in a b>, as printer.py's

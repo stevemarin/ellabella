@@ -2,8 +2,8 @@ average of nothing: LangError: ZeroDivisionError: division by zero
   at 22-golden-and-positions.msp:29
 `(fn (r_1) (+ 1 (cdr (cdr (car r_1)))))
 read field 2: LangError: cdr of 10
-  at 22-golden-and-positions.msp:44
+  in code generated at 22-golden-and-positions.msp:37
 fixed: (ok 31)
 scale by 0: LangError: ZeroDivisionError: division by zero
-  at 22-golden-and-positions.msp:61
+  in code generated at 22-golden-and-positions.msp:59
 ('def g: * expects numbers, but an argument has type code(?) (forgot a ~ ?)\n      in: `y')

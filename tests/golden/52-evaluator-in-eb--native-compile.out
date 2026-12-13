@@ -9,7 +9,7 @@ group:   (#f #t)
 quote:   (a (b . c) 's' 1) (x . 3)
 closure: 81
 named:   #<fn> #<fn parity>
-steps:   ((#t #f) . 3)
+steps:   ((#t #f) . 246)
 
 === errors
 unbound:       LangError: unbound variable undefined-thing

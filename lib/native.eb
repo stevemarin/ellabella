@@ -470,6 +470,9 @@
     (let g (install-prims! (transient empty-map)
                            (append (native-prims out read (transient (vector 0)))
                                    (append (list (list 'compiling? 0 (fn (a) compiling))
+                                                 (list 'compiled? 1 (fn (a) (compiled-value? (a0 a))))
+                                                 (list 'wall-time 1 (fn (a) (wall-time (a0 a) clock)))
+                                                 (list 'clock-ns 0 (fn (a) (clock)))
                                                  (list 'time-per-call 1 (fn (a) (time-per-call (a0 a) clock))))
                                            (append (ex-prims)
                                                    (append (append (proof-prims) (hosted-prims read compile-c run-c load-c))
@@ -478,7 +481,7 @@
           (code-init! (make-genv g))
           (ex-init! (native-config read stdlib) read)
           (map-set! g 'c-prelude (off-c-prelude))
-          (if compiling (st-set! 29 (compiler read compile-c load-c)) nil)
+          (if compiling (st-set! 29 (compiler read compile-c load-c clock)) nil)
           (let r (try (fn () (if (equal? file "--build")
                                  (out (run-source (path-join stdlib "lib/native-build") (build-source stdlib)))
                                  (do (run-program file)
@@ -1084,57 +1087,131 @@
 ;; ---------------------------------------------------------------- the compiler
 ;; --compile (63), as the prototype's does in Python (pygen): what run runs,
 ;; and each module-level function, compiled by the hosted tier to a unit,
-;; loaded with dlopen. A module-level function is compiled when it is first
-;; called with what a unit can take (unit-data?), and its calls with
-;; anything else (a closure, code, a builder), or while generating, are the
-;; interpreted function's, so R1-R6 and builders hold. What the hosted tier
-;; can't compile (code, run, a module-level closure) is interpreted.
-(def (compiler read compile-c load-c)
-  (let lib (fn (ast) (let r (try (fn () (compile-c (string-append (hosted-head)
-                                                                  (read (path-join (ex-config 'stdlib) "runtime/eb.c"))
-                                                                  "\n" (unit-text ast nil #t))
-                                                   #t)))
-                       (if (car r) (cdr r) #f)))
-    (cons (fn (ast genv) (compiled-run ast genv lib load-c))
-          (fn (name) (compiled-def name lib load-c)))))
-(def (compiled-run ast genv lib load-c)
-  (let path (let d (ast->datum-q (car (canonical ast)))
-              (if (escape-free? (if (and (pair? d) (eq? (car d) 'fn)) (caddr d) d) (ex-fn-asts))
-                  (lib (car (canonical ast)))
-                  #f))
-    (if (not path) (eb-ev ast genv)
-        (let r (unit-call (fn () (load-c path)))
-          (let v (from-unit (cadr r) (cddr r))
-            (if (and (hosted-prim? v) (core? ast) (eq? (vector-ref (core-items ast) 0) 'fn))
-                (compiled-fn v (eb-ev ast genv))
-                v))))))
-(def (compiled-def name lib load-c)
-  (let* ((globals (genv-globals (st 6))) (f (map-get globals name)) (unit (transient (vector))))
+;; loaded with dlopen. A call with anything a unit can't take (unit-data?: a
+;; closure, code, a builder), or made while generating, is the interpreted
+;; function's, so R1-R6 and builders hold. What the hosted tier can't compile
+;; (code, run, a module-level closure) is interpreted.
+;;
+;; Since 65 (S5) compiling is tiered. Code run once (what run runs, but for
+;; a function) is interpreted. A function, the value of what run runs or a
+;; module-level one, starts interpreted, and is compiled when its calls have
+;; spent as long interpreted as compiling it costs: ski rental, so a
+;; function's calls and its compiling take at most about twice what they
+;; would had it been known how often it is called. Two steps: after
+;; tier-probe of interpreting, the unit's C is made and looked up in
+;; c-compile's cache, and a unit built before (this process or another) is
+;; loaded at once; otherwise compiling waits for the cost of a cold compile,
+;; the last one measured (tier-cold at first).
+(def (tier-probe) 1000000)         ; ns: about what making a unit's C and probing for it take
+(def (tier-cold) 300000000)        ; ns: a cold compile, until one is measured (cc -O2 on the runtime and a unit)
+(def (compiler read compile-c load-c clock)
+  (let* ((runtime (read (path-join (ex-config 'stdlib) "runtime/eb.c")))
+         (cost (transient (vector (tier-cold))))         ; the last cold compile's ns
+         (memo (transient empty-map))                     ; unit key -> hosted-fn, or 'no
+         (lib (fn (text probe)                            ; text's unit's path, or #f; probe: only if built
+                (if probe (compile-c (string-append (hosted-head) runtime "\n" text) 'probe)
+                    (let* ((t0 (clock))
+                           (r (try (fn () (compile-c (string-append (hosted-head) runtime "\n" text) #t)))))
+                      (do (vector-set! cost 0 (- (clock) t0))
+                          (if (car r) (cdr r) #f))))))
+         (c (vector lib load-c clock cost memo)))
+    (cons (fn (ast genv) (compiled-run ast genv c))
+          (fn (name) (compiled-def name c)))))
+(def (cc-lib c) (vector-ref c 0))
+(def (cc-load c) (vector-ref c 1))
+(def (cc-clock c) (vector-ref c 2))
+(def (cc-cost c) (vector-ref (vector-ref c 3) 0))
+(def (cc-memo c) (vector-ref c 4))
+
+;; A tier: (spent stage fast timing): ns spent interpreted, the stage (0
+;; interpreted, 1 probed and not built, 2 compiled, 3 not compilable), the
+;; hosted-fn once compiled, and whether an outer call is being timed (a
+;; recursive call's time is its caller's).
+(def (tier-new) (transient (vector 0 0 #f #f)))
+(def (tier-compiled? tier) (= (vector-ref tier 1) 2))
+(def (tier-call tier slow fast get-fast c)
+  (let stage (vector-ref tier 1)
+    (cond ((= stage 2) (fast (vector-ref tier 2)))
+          ((or (= stage 3) (vector-ref tier 3)) (slow))
+          (else
+           (let* ((t0 (do (vector-set! tier 3 #t) ((cc-clock c))))
+                  (r (try slow))
+                  (spent (+ (vector-ref tier 0) (- ((cc-clock c)) t0))))
+             (do (vector-set! tier 3 #f)
+                 (vector-set! tier 0 spent)
+                 (if (car r) nil (rethrow (cdr r)))
+                 (cond ((and (= stage 0) (>= spent (tier-probe))) (tier-up! tier (get-fast #t)))
+                       ((and (= stage 1) (>= spent (cc-cost c))) (tier-up! tier (get-fast #f)))
+                       (else nil))
+                 (cdr r)))))))
+(def (tier-up! tier fast)          ; fast: a hosted-fn, #f (not built yet) or 'no
+  (cond ((record? fast) (do (vector-set! tier 2 fast) (vector-set! tier 1 2)))
+        ((eq? fast 'no) (vector-set! tier 1 3))
+        (else (vector-set! tier 1 1))))
+(def (unit-fast c key text-of load probe)  ; -> key's hosted-fn, #f (probe, and not built) or 'no
+  (let m (cc-memo c)
+    (if (map-has? m key) (map-get m key)
+        (let text (try text-of)
+          (if (not (car text)) (do (map-set! m key 'no) 'no)
+              (let path ((cc-lib c) (cdr text) probe)
+                (if (and probe (not path)) #f
+                    (let fast (if path (let r (try (fn () (load path))) (if (car r) (cdr r) 'no)) 'no)
+                      (do (map-set! m key fast) fast)))))))))
+
+(def (compiled-run ast genv c)     ; run: code run once is interpreted; a function is tiered
+  (let* ((d (car (canonical ast))) (q (ast->datum-q d)))
+    (if (not (fn-valued? q)) (eb-ev ast genv)
+        (let v (eb-ev ast genv)
+          (if (not (and (core-closure? v) (escape-free-fn? q (ex-fn-asts)))) v
+              (let* ((tier (tier-new))
+                     (get-fast (fn (probe)
+                                 (unit-fast c (show-value q) (fn () (unit-text d nil #t))
+                                            (fn (path) (let r (unit-call (fn () ((cc-load c) path)))
+                                                         (let f (from-unit (cadr r) (cddr r))
+                                                           (if (hosted-prim? f) (record-get f 'prim 3) 'no))))
+                                            probe))))
+                (make-record 'prim 'compiled     ; a primitive, as a compiled function is at stage 0
+                             (fn (args) (let xs (vec->list args)
+                                          (if (or (core-generating?) (not (all-unit-data? xs))) (call-value v xs)
+                                              (tier-call tier (fn () (call-value v xs))
+                                                         (fn (hf) (unit-call (fn () (hosted-call hf xs))))
+                                                         get-fast c))))
+                             -1 (make-record 'compiled v tier))))))))
+(def (fn-valued? d)                ; (fn ...), or a letrec whose value is one of its functions
+  (and (pair? d)
+       (or (fn-form? d)
+           (and (eq? (car d) 'letrec) (= (length d) 4) (sym? (cadr d)) (fn-form? (caddr d)) (eq? (cadddr d) (cadr d)))
+           (and (eq? (car d) 'letrec) (= (length d) 3) (pair? (cadr d)) (sym? (caddr d))
+                (every? (fn (b) (and (pair? b) (sym? (car b)) (fn-form? (cadr b)))) (cadr d))
+                (in-list? (caddr d) (map car (cadr d)))))))
+(def (escape-free-fn? d fns)       ; a function a unit may hand back: only its own calls in it
+  (cond ((fn-form? d) (escape-free? (caddr d) fns))
+        ((= (length d) 4) (and (escape-free? (caddr (caddr d)) fns) (only-called? (cadr d) (caddr d))))
+        (else (let bs (cadr d)
+                (every? (fn (b) (and (escape-free? (caddr (cadr b)) fns)
+                                     (every? (fn (b2) (only-called? (car b) (cadr b2))) bs)))
+                        bs)))))
+(def (compiled-def name c)         ; a module-level function, tiered
+  (let* ((globals (genv-globals (st 6))) (f (map-get globals name)) (tier (tier-new))
+         (get-fast (fn (probe) (unit-fast c name (fn () (unit-text name nil #t))
+                                          (fn (path) (let r ((cc-load c) path)
+                                                       (if (record-of? (cddr r) 'hosted-fn) (cddr r) 'no)))
+                                          probe))))
     (map-set! globals name
               (make-record 'prim (prim-or-closure-name f)
-                           (fn (args) (compiled-call name f unit args lib load-c)) -1 (make-record 'compiled f)))))
+                           (fn (args) (let xs (vec->list args)
+                                        (if (or (core-generating?) (not (all-unit-data? xs)) (not (arity-fits? f xs)))
+                                            (call-value f xs)
+                                            (tier-call tier (fn () (call-value f xs))
+                                                       (fn (hf) (unit-call (fn () (hosted-call hf xs))))
+                                                       get-fast c))))
+                           -1 (make-record 'compiled f tier)))))
 (def (prim-or-closure-name f) (if (core-closure? f) (record-get f 'closure 3) 'compiled))
-(def (compiled-call name f unit args lib load-c)
-  (let xs (vec->list args)
-    (if (or (core-generating?) (not (all-unit-data? xs)) (not (arity-fits? f xs)))
-        (call-value f xs)
-        (let hf (compiled-unit name unit lib load-c)
-          (if hf (unit-call (fn () (hosted-call hf xs))) (call-value f xs))))))
-(def (compiled-unit name unit lib load-c)  ; -> name's hosted-fn, compiled once; #f: it isn't compilable
-  (do (if (= (vector-length unit) 0)
-          (let path (lib name)
-            (push! unit (if path (let r (load-c path) (if (record-of? (cddr r) 'hosted-fn) (cddr r) #f)) #f)))
-          nil)
-      (vector-ref unit 0)))
 (def (arity-fits? f xs)
   (or (not (core-closure? f)) (= (vector-length (core-items (core-closure-params f))) (length xs))))
-(def (compiled-fn hosted interpreted)  ; hosted's calls, those it can't take interpreted's;
-  (make-record 'prim 'compiled         ; a primitive, as a compiled function is at stage 0
-               (fn (args) (let xs (vec->list args)
-                            (if (or (core-generating?) (not (all-unit-data? xs)))
-                                (call-value interpreted xs)
-                                (unit-call (fn () (hosted-call (record-get hosted 'prim 3) xs))))))
-               -1))
+(def (compiled-value? v)           ; (compiled? f) (65): is f, at this moment, compiled code?
+  (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled)
+       (tier-compiled? (record-get (record-get v 'prim 3) 'compiled 1))))
 (def (hosted-prim? v)
   (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'hosted-fn)))
 (def (unit-call thunk)             ; a unit's error as the interpreter's: no "hosted: "
@@ -1202,6 +1279,9 @@
             (let ns (/ best n)
               (if (< ns 1000000) (string-append (sig3 ns 1000) " µs")
                   (string-append (sig3 ns 1000000) " ms")))))))
+(def (wall-time f clock)           ; (wall-time thunk) -> (value . "time"): one call, timed (prims.py's)
+  (let* ((t0 (clock)) (v (call-value f nil)) (dt (- (clock) t0)))
+    (cons v (if (< dt 1000000000) (string-append (sig3 dt 1000000) " ms") (string-append (sig3 dt 1000000000) " s")))))
 (def (timing-batch f n clock)      ; -> (n . its time), n doubling or ten-folding until it takes 0.1 s
   (let dt (timed f n clock)
     (if (>= dt 100000000) (cons n dt) (timing-batch f (* n (if (> dt 10000000) 2 10)) clock))))

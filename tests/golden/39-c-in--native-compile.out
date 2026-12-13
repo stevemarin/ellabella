@@ -93,4 +93,4 @@ total area: 25 run: 25
 a bad kind, c:   LangError: total_area: not a shape kind
   at 39-c-in.msp:149
 a bad kind, run: LangError: not a shape kind
-  at 39-c-in.msp:150
+  in code generated at 39-c-in.msp:141

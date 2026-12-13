@@ -78,6 +78,10 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   `lib/check.eb` is check.py (`check`). native.eb's offshore section is prims.py's C primitives: a kernel is loaded
   through generated C glue (`eb_kglue_NAME`, converting values through runtime/eb.c's `eb_kh` table) with the `c-call`
   effect, and a file written with `c-write`. The glue declares no libc header, since a kernel may be called `div`.
+- Since 65 (S5) `--native --compile` is tiered: code `run` runs once is interpreted, and a function (what `run`
+  returns, a module-level one) is compiled when its interpreted calls have spent what compiling it costs (ski rental:
+  `tier-probe`, then the last cold compile's time); `(c-compile src 'probe)` finds a unit already built. A call doesn't
+  change tier while it runs. `(compiled? f)` says whether f is compiled now.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and natively where that differs

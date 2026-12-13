@@ -15,7 +15,7 @@ main 10 = 3628801   main 7 = 5040
        r_3
        (error 'bad record' r_3))))
 ok: ('ann' 41)   bad: LangError: bad record (41 'ann')
-  at 14-binders-and-constants.msp:77
+  in code generated at 14-binders-and-constants.msp:73
 
 === 04 again: partially static values without the tagging
 dot: `(fn (v_1) (+ (nth v_1 0) (* 2 (nth v_1 3))))

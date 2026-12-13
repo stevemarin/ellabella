@@ -2,7 +2,7 @@
 (point x: 3 y: 4) #t #f
 #t #f
 LangError: expected a point, got 7
-  at 24-records-and-match.msp:28
+  in code generated at prelude.eb:171
 (add a: (mul a: (lit n: 3) b: (mul a: (var name: x) b: (var name: x))) b: (lit n: 7))
 interpreted at x=2: 19
 `(fn (x_1) (+ (* 3 (* x_1 x_1)) 7))

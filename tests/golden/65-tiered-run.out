@@ -1,0 +1,17 @@
+mode: interpreted
+
+=== run is cheap: what it runs once is interpreted
+run the code: #time
+(run `(+ 1 2)): 3
+
+=== a function from run is compiled when it is hot
+before a call:     compiled? #f
+1 calls: #time result 8192 compiled? #f
+100 calls: #time result 8192 compiled? #f
+10000 calls: #time result 8192 compiled? #f
+(a million calls only when compiling)
+
+=== a module-level function, the same
+before a call: compiled? #f
+fib 25, three times: #time
+then compiled? #f  fib 25: #time

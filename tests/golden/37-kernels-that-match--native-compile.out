@@ -177,10 +177,10 @@ int64_t eval_expr(const struct expr * e_1, msp_slice_i64 env_2) {
 c:   LangError: eval_expr: a hole has no value
   at 37-kernels-that-match.msp:89
 run: LangError: a hole has no value
-  at 37-kernels-that-match.msp:90
+  in code generated at 37-kernels-that-match.msp:52
 
 === a node back
-leftmost of big: #<num 1> the same record: #f
+leftmost of big: #<num 1> the same record: #t
 
 === a record of its own
 struct expr;

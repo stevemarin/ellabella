@@ -9,5 +9,15 @@ fib: `(fn (tbl_1)
 runs: fib 15 610  queens 6 4  calc 40 40
 
 === a large module: 19's program k times over
-!! LangError: unbound variable wall-time
-  at 34-long-running.msp:53
+64 functions: a form at a time #time    comp-prog #time
+256 functions: a form at a time #time    comp-prog #time
+1024 functions: a form at a time #time    comp-prog #time
+
+=== memory: allocated, the result, the ideal peak, and three policies
+64 functions: trace-regions sees interpreted calls only
+256 functions: trace-regions sees interpreted calls only
+1024 functions: trace-regions sees interpreted calls only
+
+=== content hashing
+!! LangError: unbound variable content-hash
+  at 34-long-running.msp:108

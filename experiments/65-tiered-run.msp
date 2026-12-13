@@ -1,0 +1,55 @@
+; 65 — run while a native program runs (roadmap Plan 5, S5): compiling, tiered.
+;
+;   uv run ellabella2 --native --compile experiments/65-tiered-run.msp
+;
+; Since 63 the native program's --compile compiled everything run ran, and
+; every module-level function at its first call, with cc: about a second for
+; each new unit. Now code run once is interpreted, and a function (what run
+; returns, or a module-level one) starts interpreted and is compiled when its
+; calls have spent as long interpreted as compiling it would cost (ski
+; rental: at most about twice what knowing in advance would cost). A unit
+; built before, in this process or another, costs only loading it, so it is
+; loaded after a millisecond. (compiled? f) says whether f is compiled now.
+; The prototype's --compile compiles everything to Python at once, and
+; interpreted, nothing is compiled.
+
+(print "mode:" (if (compiling?) "compiled (--compile)" "interpreted"))
+
+(def (spower n x)
+  (cond ((= n 0) `1)
+        ((= (mod n 2) 0) `(let y ~(spower (/ n 2) x) (* y y)))
+        (else `(* ~x ~(spower (- n 1) x)))))
+
+(print "")
+(print "=== run is cheap: what it runs once is interpreted")
+(def code `(fn (x) ~(spower 13 `x)))
+(print "run the code:" (time-per-call (fn () (run code))))
+(print "(run `(+ 1 2)):" (run `(+ 1 2)))
+
+;; A constant of this run's in the code, so no run before built its unit:
+;; the compile is cold.
+(print "")
+(print "=== a function from run is compiled when it is hot")
+(def salt (clock-ns))
+(def hot (run `(fn (x) (if (= x ~(lift salt)) 0 ~(spower 13 `x)))))
+(def (calls1 f n) (if (= n 1) (f 2) (do (f 2) (calls1 f (- n 1)))))
+(def (calls f n)                   ; n calls, in rounds of at most 1000 (Python's recursion)
+  (if (<= n 1000) (calls1 f n) (do (calls1 f 1000) (calls f (- n 1000)))))
+(print "before a call:     compiled?" (compiled? hot))
+(def (try-calls k) (let r (wall-time (fn () (calls hot k)))
+                     (print (string-append (show k) " calls:") (cdr r) "result" (car r) "compiled?" (compiled? hot))))
+(try-calls 1)
+(try-calls 100)
+(try-calls 10000)
+;; Interpreted, a million calls take a while, and nothing would change.
+(if (compiling?) (try-calls 1000000) (print "(a million calls only when compiling)"))
+
+(print "")
+(print "=== a module-level function, the same")
+(def (fib n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2)))))
+(print "before a call: compiled?" (compiled? fib))
+(print "fib 25, three times:" (cdr (wall-time (fn () (do (fib 25) (fib 25) (fib 25))))))
+(print "then compiled?" (compiled? fib) " fib 25:" (cdr (wall-time (fn () (fib 25)))))
+;; One call isn't switched over while it runs (there is no on-stack
+;; replacement): fib's first calls are interpreted to the end, and compiling
+;; begins with a later call.

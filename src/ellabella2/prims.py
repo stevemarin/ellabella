@@ -1157,6 +1157,13 @@ def install_prims(I: Interp) -> None:
         forms = I.read_forms(src, file) if file.endswith(".ella") else parse(tokenize(src), file)
         return from_list(Checker(gtypes).check_forms(I.expand_forms(forms, ctx)))
 
+    @p("compiled?")
+    def _compiled(f: Value) -> bool:
+        """(compiled? f) -> is f, at this moment, compiled code (65)? Here a
+        function --compile made Python: what run returns, a definition"""
+        code = getattr(f, "__code__", None)
+        return hasattr(f, "msp_name") or (code is not None and code.co_filename == "<msp>")
+
     @p("compiling?")
     def _compilingp() -> bool:
         """(compiling?) -> was msp started with --compile?"""
@@ -2195,12 +2202,17 @@ def install_prims(I: Interp) -> None:
         return exe
 
     @p("c-compile")
-    def _c_compile(src: Value, shared: Value = False) -> str:
+    def _c_compile(src: Value, shared: Value = False) -> str | bool:
         """(c-compile src [shared]) -> the program (or library) cc -O2 builds
         from C text src, as it is (62): what the native hosted tier builds
-        programs with"""
+        programs with. (c-compile src 'probe) -> the library's path if it is
+        built already, else #f, building nothing (65)"""
         if not isinstance(src, str):
             raise LangError("c-compile: expected C source, as a string")
+        if shared == S("probe"):
+            key = hashlib.sha1((src + "True").encode()).hexdigest()[:16]
+            out = os.path.join(I.c_dir, key + ".so") if I.c_dir else ""
+            return out if out and os.path.exists(out) else False
         return c_compile_text(src, truthy(shared))
 
     def native_runtime(name: str) -> Prim:
