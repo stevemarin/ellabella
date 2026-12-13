@@ -73,21 +73,33 @@
       (let fns (ex-fn-asts)
         (unit-text (car (canonical (closed-ast c))) (map (fn (pr) (link-of pr fns who)) links) #f))))
 ;; A unit's C for Core ast (canonical), each name in linked compiled as the
-;; function it is linked to. strict (--compile, 63): a module-level value
-;; must be data a constant can be (unit-data?), not a builder, a closure, code.
-(def (unit-text ast linked strict)
+;; function it is linked to. key (--compile, 63; 69): the unit is on this
+;; program's heap, named key: its functions' Core has its islands (below),
+;; and a module-level name the hosted tier can't compile (a primitive only
+;; the evaluator has, a value no constant can be, a function that isn't a
+;; plain closure) is looked up when used (dyn).
+(def (unit-text ast linked key)
   (let* ((fns (ex-fn-asts)) (globals (genv-globals (st 6))))
     (hosted-unit (ast->datum-q ast)
                  (fn (name)
                    (let n (let l (assoc name linked) (if l (cdr l) name))
-                     (cond ((not (sym? n)) #f)
+                     (cond ((eq? n '%shared-unit) (if key (cons 'shared #t) #f))
+                           ((not (sym? n)) #f)
                            ((not (map-has? globals n)) #f)
-                           ((let v (map-get globals n) (and (prim? v) (= (length (record-fields v)) 3))) #f)
-                           ((map-has? fns n)
-                            (cons 'fn (ast->datum-q (car (canonical (map-get fns n))))))
-                           ((and strict (not (unit-data? (map-get globals n))))
-                            (error (string-append "compile: " (symbol-name n) " isn't data")))
+                           ((let v (map-get globals n) (and (prim? v) (= (length (record-fields v)) 3)))
+                            (if key (list (if (in-list? n (evaluators-own)) 'dyn! 'dyn)) #f))
+                           ((and (map-has? fns n) (or (not key) (plain-fn? (map-get globals n))))
+                            (cons 'fn (ast->datum-q (car (canonical (if key (islands (map-get fns n) key) (map-get fns n)))))))
+                           ((and key (or (map-has? fns n) (not (unit-data? (map-get globals n))))) (list 'dyn))
                            (else (cons 'value (map-get globals n)))))))))
+;; What compiled code calls the evaluator's primitive for even where the
+;; hosted tier has its own: print (a load is quiet), error (values shown as
+;; the evaluator shows them), and builders' writes (their arena, 49).
+(def (evaluators-own) '(print error transient push! vector-set! map-set! map-remove! freeze!))
+(def (plain-fn? v)                 ; a closure, or one the compiler has tiered (compiled-def)
+  (or (core-closure? v)
+      (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled)
+           (core-closure? (record-get (record-get v 'prim 3) 'compiled 0)))))
 (def (comma-names xs)
   (if (null? xs) "" (string-concat (cons (symbol-name (car xs)) (map (fn (x) (string-append ", " (symbol-name x))) (cdr xs))))))
 (def (link-of pr fns who)          ; (name . to) -> (name . the module-level function to names)
@@ -491,7 +503,8 @@
           (ex-init! (native-config read stdlib) read)
           (map-set! g 'c-prelude (off-c-prelude))
           (if compiling (do (st-set! 29 (compiler read compile-c load-c clock))
-                            (st-set! 36 (fn (f args) (call-value f args))))   ; compiled code calling back (68)
+                            (st-set! 36 (fn (f args) (call-value f args)))    ; compiled code calling back (68)
+                            (st-set! 37 (fn (op a b c) (unit-service op a b c))))   ; and asking (69)
               nil)
           (let r (try (fn () (if (equal? file "--build")
                                  (out (run-source (path-join stdlib "lib/native-build") (build-source stdlib) #f))
@@ -1544,7 +1557,9 @@
           (if (not (core-closure? v)) v
               (let* ((tier (tier-new))
                      (get-fast (fn (probe)
-                                 (unit-fast c (show-value q) (fn () (unit-text d nil #t)) (fn (path) (shared-fn c path))
+                                 (unit-fast c (show-value q) (fn () (do (islands-start! (show-value q))
+                                                          (unit-text (car (canonical (islands ast (show-value q)))) nil (show-value q))))
+                                            (fn (path) (shared-fn c path))
                                             probe))))
                 (make-record 'prim 'compiled     ; a primitive, as a compiled function is at stage 0
                              (fn (args) (let xs (vec->list args)
@@ -1576,7 +1591,8 @@
                 (in-list? (caddr d) (map car (cadr d)))))))
 (def (compiled-def name c)         ; a module-level function, tiered
   (let* ((globals (genv-globals (st 6))) (f (map-get globals name)) (tier (tier-new))
-         (get-fast (fn (probe) (unit-fast c name (fn () (unit-text name nil #t)) (fn (path) (shared-fn c path)) probe))))
+         (get-fast (fn (probe) (unit-fast c name (fn () (do (islands-start! (symbol->string name)) (unit-text name nil (symbol->string name)))) (fn (path) (shared-fn c path)) probe))))
+    (if (not (core-closure? f)) nil       ; a staged function (43) is the evaluator's
     (map-set! globals name
               (make-record 'prim (prim-or-closure-name f)
                            (fn (args) (let xs (vec->list args)
@@ -1585,7 +1601,7 @@
                                             (tier-call tier (fn () (call-value f xs))
                                                        (fn (hf) (unit-call (fn () (apply hf xs))))
                                                        get-fast c))))
-                           -1 (make-record 'compiled f tier)))))
+                           -1 (make-record 'compiled f tier))))))
 (def (prim-or-closure-name f) (if (core-closure? f) (record-get f 'closure 3) 'compiled))
 (def (arity-fits? f xs)
   (or (not (core-closure? f)) (= (vector-length (core-items (core-closure-params f))) (length xs))))
@@ -1600,6 +1616,111 @@
 
 (def (fn-form? d) (and (pair? d) (eq? (car d) 'fn) (= (length d) 3)))
 (def (every? f xs) (or (null? xs) (and (f (car xs)) (every? f (cdr xs)))))
+
+;; ---------------------------------------------------------------- islands (69)
+;; Code on this program's heap keeps the evaluator's rules for code (R1-R6,
+;; 43). R1 is the hosted tier's (a lifting primitive given code hands the
+;; call to the evaluator's); the rest is here, a rewriting of a function's
+;; Core before it is compiled: what the evaluator must run is an island,
+;; (%island key i v ...), the evaluator running island i of unit key with
+;; the values of the variables v it names.
+;;   - a bracket, run, an escape, set! and while are islands;
+;;   - a test that is code (if, cond, and, or) makes the form an island
+;;     then, the test already evaluated (R2);
+;;   - a function called while generating, or while a meter runs (%deopt?),
+;;     is an island: ((fn ps body) p ...), so the evaluator binds code
+;;     parameters (R3), generates effects (R6), and counts what it makes.
+;; A form an island holds is the original, which the evaluator runs.
+(def (islands e key)                ; a function of unit key (after islands-start!)
+  (do (if (map-has? (st 38) key) nil (map-set! (st 38) key (transient (vector))))
+      (isl e nil key)))
+;; Unit key's registry and serial start afresh with each text made, so the
+;; text depends on its functions alone (a probe's and a compile's are the
+;; same C, in this process or the next: c-compile's cache finds it).
+(def (islands-start! key) (do (map-set! (st 38) key (transient (vector))) (st-set! 39 0)))
+(def (isl e scope key)
+  (if (not (core? e)) e
+      (let f (core-items e)
+        (if (= (vector-length f) 0) e
+            (let h (vector-ref f 0)
+              (cond ((eq? h 'quote) e)
+                    ((in-list? h '(code esc run set! while)) (isl-add e scope key))
+                    ((and (eq? h 'fn) (= (vector-length f) 3))
+                     (let* ((ps (vector->list (core-items (vector-ref f 1)))) (sc (append ps scope)))
+                       (re e (vector 'fn (vector-ref f 1)
+                                     (re e (vector 'if (re e (vector '%deopt?))
+                                                   (isl-add (re e (list->vector (cons e ps))) sc key)
+                                                   (isl (vector-ref f 2) sc key)))))))
+                    ((and (eq? h 'let) (= (vector-length f) 4))
+                     (re e (vector 'let (vector-ref f 1) (isl (vector-ref f 2) scope key)
+                                   (isl (vector-ref f 3) (cons (vector-ref f 1) scope) key))))
+                    ((and (eq? h 'letrec) (= (vector-length f) 4))
+                     (let sc (cons (vector-ref f 1) scope)
+                       (re e (vector 'letrec (vector-ref f 1) (isl (vector-ref f 2) sc key) (isl (vector-ref f 3) sc key)))))
+                    ((and (eq? h 'letrec) (= (vector-length f) 3))
+                     (let* ((bs (vector->list (core-items (vector-ref f 1))))
+                            (sc (append (map (fn (b) (vector-ref (core-items b) 0)) bs) scope)))
+                       (re e (vector 'letrec
+                                     (re (vector-ref f 1)
+                                         (list->vector (map (fn (b) (re b (vector (vector-ref (core-items b) 0)
+                                                                                  (isl (vector-ref (core-items b) 1) sc key))))
+                                                            bs)))
+                                     (isl (vector-ref f 2) sc key)))))
+                    ((and (eq? h 'if) (>= (vector-length f) 3))
+                     (isl-test e (vector-ref f 1) (fn (t) (list->vector (cons 'if (cons t (cddr (vector->list f))))))
+                               (fn (t) (re e (list->vector (cons 'if (cons t (map (fn (x) (isl x (cons t scope) key))
+                                                                                  (cddr (vector->list f))))))))
+                               scope key))
+                    ((eq? h 'cond) (isl (cond-ifs e (cdr (vector->list f))) scope key))
+                    ((and (or (eq? h 'and) (eq? h 'or)) (>= (vector-length f) 3))
+                     (let rest (re e (list->vector (cons h (cddr (vector->list f)))))
+                       (isl-test e (vector-ref f 1) (fn (t) (list->vector (cons h (cons t (cddr (vector->list f))))))
+                                 (fn (t) (re e (if (eq? h 'and) (vector 'if t (isl rest (cons t scope) key) #f)
+                                                   (vector 'if t t (isl rest (cons t scope) key)))))
+                                 scope key)))
+                    (else (re e (list->vector (map (fn (x) (isl x scope key)) (vector->list f)))))))))))
+(def (re e items) (core items (core-where e)))
+;; (let t c (if (%code? t) island-of-it (then t))): the test once, then
+;; the form as the evaluator would run it if it is code
+(def (isl-test e c form-of then scope key)
+  (cond ((sym? c)                  ; a name: tested as it is
+         (re e (vector 'if (re e (vector '%code? c)) (isl-add (re e (form-of c)) scope key) (then c))))
+        ((not (core? c)) (then c))       ; a literal isn't code
+        (else
+      (let* ((t (string->symbol (string-append "%t" (show-int (vector-length (map-get (st 38) key))) "_"
+                                               (show-int (isl-serial!)))))
+             (sc (cons t scope)))
+        (re e (vector 'let t (isl c scope key)
+                      (re e (vector 'if (re e (vector '%code? t)) (isl-add (re e (form-of t)) sc key) (then t)))))))))
+(def (isl-serial!) (let n (st 39) (do (st-set! 39 (+ n 1)) n)))
+(def (cond-ifs e cls)              ; cond as ifs: R2 the same, clause by clause
+  (cond ((null? cls) nil)
+        ((eq? (vector-ref (core-items (car cls)) 0) 'else) (vector-ref (core-items (car cls)) 1))
+        (else (re e (vector 'if (vector-ref (core-items (car cls)) 0) (vector-ref (core-items (car cls)) 1)
+                            (cond-ifs e (cdr cls)))))))
+(def (isl-add form scope key)      ; island form, which names the variables of scope it uses
+  (let* ((reg (map-get (st 38) key)) (vs (keep (fn (x) (and (sym? x) (occurs? x form))) (dedup scope nil))))
+    (do (push! reg (cons form (list->vector vs)))
+        (re form (list->vector (append (list '%island key (- (vector-length reg) 1)) vs))))))
+(def (dedup xs seen)
+  (cond ((null? xs) nil) ((in-list? (car xs) seen) (dedup (cdr xs) seen))
+        (else (cons (car xs) (dedup (cdr xs) (cons (car xs) seen))))))
+(def (occurs? x e)
+  (cond ((eq? x e) #t)
+        ((core? e) (let f (core-items e)
+                     (letrec go (fn (i) (cond ((= i (vector-length f)) #f) ((occurs? x (vector-ref f i)) #t) (else (go (+ i 1)))))
+                       (go 0))))
+        ((cv-slot? e) (occurs? x (cv-slot-ast e)))
+        (else #f)))
+;; What a unit asks (runtime/eb.c's eb_service, program state 37)
+(def (unit-service op a b c)
+  (cond ((eq? op 'global)
+         (let g (genv-globals (st 6))
+           (if (map-has? g a) (map-get g a) (error (string-append "unbound variable " (symbol-name a))))))
+        ((eq? op 'island)
+         (let i (vector-ref (map-get (st 38) a) b)
+           (eb-ev (car i) (make-record 'env (cdr i) (list->vector c) (st 6)))))
+        (else (error "hosted: a unit asked for" op))))
 
 ;; What a unit can be given (to-unit): data, not the implementation's own
 (def (unit-data? x)

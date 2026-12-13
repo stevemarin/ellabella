@@ -1443,6 +1443,43 @@ static V eb_apply_hook(V f, long n, const V *xs) {
   V hook = b->slots[EB_APPLY_SLOT];
   return EB_CALL2(hook, f, args);
 }
+/* What a unit on the program's heap asks its evaluator (69): the function
+   (op a b c) in program state slot EB_SERVICE_SLOT (native.eb's): 'global
+   a, a module-level name's value; 'island a b c, form b of unit a's run by
+   the evaluator with c, the values of the unit's variables it names. */
+#define EB_SERVICE_SLOT 37
+static V eb_service(const char *op, V a, V b, V c) {
+  eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
+  if (!s || s->n <= EB_SERVICE_SLOT || !eb_kind_is(s->slots[EB_SERVICE_SLOT], K_CLO)) eb_trap("hosted: no evaluator to ask");
+  V f = s->slots[EB_SERVICE_SLOT];
+  return EB_CALL4(f, eb_intern(op), a, b, c);
+}
+static V eb_global_ref(V name) { return eb_service("global", name, EB_NIL, EB_NIL); }
+static V eb_island(long n, const V *xs) { /* (%island unit-key index value ...) */
+  V vs = EB_NIL;
+  for (long i = n - 1; i >= 2; i--) vs = eb_cons(xs[i], vs);
+  return eb_service("island", xs[0], xs[1], vs);
+}
+static int eb_is_code(V x) {
+  static V code;
+  if (!code) code = eb_intern("code");
+  return eb_kind_is(x, K_REC) && EB_OBJ(x)[1] == code;
+}
+static int eb_any_code(long n, const V *xs) {
+  for (long i = 0; i < n; i++)
+    if (eb_is_code(xs[i])) return 1;
+  return 0;
+}
+/* (%deopt?): is the program generating (program state 4), or is a meter
+   running (31)? Then compiled code hands its call to the evaluator. */
+static int eb_deopt(void) {
+  eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
+  if (!s || s->n <= 31) return 0;
+  return (EB_ISFIX(s->slots[4]) && EB_UNFIX(s->slots[4]) > 0) || EB_TRUTHY(s->slots[31]);
+}
+static V eb_r1(const char *name, long n, const V *xs) { /* R1: the evaluator's primitive builds the code */
+  return eb_apply_hook(eb_global_ref(eb_intern(name)), n, xs);
+}
 static V eb_freeze(V h) { /* the value built; the builder is dead after it */
   if (!eb_kind_is(h, K_BLD)) eb_trap("freeze!: not a builder");
   eb_bld *b = eb_writable(h, eb_bld_of(h) ? eb_bld_of(h)->kind : B_VEC, "freeze!");

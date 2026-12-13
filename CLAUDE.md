@@ -102,6 +102,13 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   anything else through the evaluator's hook (program state 36, `EB_APPLY_SLOT`). Calls while generating, while a meter
   runs, with a builder or with more than 4 arguments stay interpreted. `hosted-load`'s units still have heaps of their
   own.
+- Since 69 generators compile: native.eb's "islands" rewrites a function's Core before it is compiled, so what only the
+  evaluator can do (a bracket, an escape, `run`, `set!`, `while`, a test that is code) is `(%island key i vars...)`,
+  run by the evaluator through the unit's service hook (program state 37; the registry 38, key → (form . vars)). Each
+  function body checks `%deopt?` (generating, or a meter running) and is then an island (R3–R6 are the evaluator's). R1
+  is hosted.eb's `r1-guard`: a lifting primitive given code calls the evaluator's. A name the hosted tier can't compile
+  is looked up when used (`dyn`); `evaluators-own` (print, error, builders' writes) is always the evaluator's. A unit's
+  text must depend on its functions alone (`islands-start!`), or `c-compile`'s cache never finds it.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and natively where that differs

@@ -50,7 +50,9 @@
 ;; builder of descriptions); a builder it makes is written only there, 35
 ;; the last par-map's (workers . bytes) (native.eb's, 33), 36 how compiled
 ;; code calls a function that isn't compiled, (f args) (native.eb's; 68:
-;; runtime/eb.c's EB_APPLY_SLOT), or #f.
+;; runtime/eb.c's EB_APPLY_SLOT), or #f, 37 what it asks the evaluator,
+;; (op a b c) (EB_SERVICE_SLOT, 69), 38 its islands by unit (native.eb's),
+;; 39 a counter for their names.
 
 (import "read.eb")
 (import "code.eb")
@@ -83,6 +85,7 @@
         (push! s 1) (push! s (transient (vector "any arena" "the setup")))  ; 33, 34: arenas (49, natively 66)
         (push! s (cons 0 0))               ; 35: the last par-map's workers and bytes copied in (33)
         (push! s #f)                       ; 36: compiled code's calls back (68)
+        (push! s #f) (push! s (transient empty-map)) (push! s 0)   ; 37-39: what compiled code asks, its islands (69)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))

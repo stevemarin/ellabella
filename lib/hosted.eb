@@ -218,6 +218,9 @@
         (list 'record? 1 (fn (as) (string-append "EB_BOOL(eb_record_p(" (car as) "))")))
         (list 'record-tag 1 (bin1 "eb_record_tag")) (list 'record-fields 1 (bin1 "eb_record_fields"))
         (list 'apply 2 (bin "eb_apply_list"))
+        ;; a unit on the native program's heap (69): a form its evaluator runs, and R2's test
+        (list '%island -1 (varargs "eb_island")) (list '%code? 1 (bool "eb_is_code"))
+        (list '%deopt? 0 (fn (as) "EB_BOOL(eb_deopt())"))
         ;; maps, builders and try (57)
         (list 'map? 1 (fn (as) (string-append "EB_BOOL(eb_kind_is(" (car as) ", K_MAP))")))
         (list 'map-get -1 (varargs "eb_map_get")) (list 'map-has? 2 (bin "eb_map_has"))
@@ -298,21 +301,29 @@
 (def (comp-global x k)             ; a module-level name: a primitive, a function, or data
   (let g (global-entry x k)
     (cond ((eq? (car g) 'prim) (prim-closure x k))
+          ((eq? (car g) 'dyn) (temp k (string-append "eb_global_ref(" (cadr g) ")")))   ; looked up when used (69)
           ((eq? (car g) 'fn) (closure-of g k))
           (else (cons nil (cadr g))))))
 
 ;; A module-level name's entry, made once: (prim), (fn cfn arity ()) with
-;; its function lifted, or (const k). Recursion finds the entry made first.
+;; its function lifted, (const k), or (dyn k): in a unit on the native
+;; program's heap (69), a name it has but the hosted tier doesn't compile,
+;; looked up in its globals when used (k the symbol), and called through its
+;; evaluator; the resolver's (dyn!) makes it so even for a primitive the
+;; hosted tier has. Recursion finds the entry made first.
 (def (global-entry x k)
   (let* ((st (k-st k)) (gs (st-globals st)))
     (if (map-has? gs x) (map-get gs x)
         (let g ((k-global k) x)
-          (cond ((and (not (and g (eq? (car g) 'fn))) (assoc x (st-prims st)))
+          (cond ((and (not (and g (one-of? (car g) '(fn dyn!)))) (assoc x (st-prims st)))
                  (do (map-set! gs x (list 'prim)) (list 'prim)))
                 ((and (not g) (eq? x 'empty-map))
                  (let entry (list 'const (constant st empty-map))
                    (do (map-set! gs x entry) entry)))
                 ((not g) (error "hosted: unbound, or a primitive runtime/eb.c doesn't have:" x))
+                ((one-of? (car g) '(dyn dyn!))    ; dyn!: even a primitive the hosted tier has
+                 (let entry (list 'dyn (constant st x))
+                   (do (map-set! gs x entry) entry)))
                 ((eq? (car g) 'fn)
                  (let* ((f (cdr g)) (entry (list 'fn (unique st (string-append "g_" (sym-c x))) (length (cadr f)) nil)))
                    (do (map-set! gs x entry)
@@ -465,13 +476,27 @@
           ((and entry (eq? (car entry) 'prim))
            (let* ((pr (assoc h (st-prims (k-st k)))) (p (seq (map (fn (a) (comp a k env #f)) args))))
              (if (or (< (prim-arity pr) 0) (= (prim-arity pr) (length args)))
-                 (with-lines (car p) (temp k ((prim-c pr) (cdr p))))
+                 (with-lines (car p) (temp k (r1-guard h (cdr p) ((prim-c pr) (cdr p)) k)))
                  (error "hosted:" h "takes" (prim-arity pr) "arguments, called with" (length args)))))
           ((> (length args) 4) (error "hosted: a call of an unknown function with more than 4 arguments"))
           (else
            (let* ((ph (comp h k env #f)) (p (seq (map (fn (a) (comp a k env #f)) args))))
              (with-lines (append (car ph) (car p))
                          (temp k (string-append "EB_CALL" (show (length args)) "(" (comma (cons (cdr ph) (cdr p))) ")"))))))))
+
+;; R1 (43) in a unit on the native program's heap (69): a primitive given
+;; code builds code, so a lifting primitive's call checks its arguments and
+;; hands the call to the evaluator's primitive if one is code. The resolver
+;; says whether the unit is one ((global '%shared-unit)).
+(def (r1-guard h as c k)
+  (if (and (pair? as) (member? h (hosted-lifting)) ((k-global k) '%shared-unit))
+      (let xs (string-append "(V[]){" (comma as) "}")
+        (string-append "(eb_any_code(" (show (length as)) ", " xs ") ? eb_r1(" (c-string (symbol->string h)) ", "
+                       (show (length as)) ", " xs ") : " c ")"))
+      c))
+(def (hosted-lifting)              ; later.eb's lifting
+  '(+ - * / mod +% -% *% = < > <= >= not eq? equal? null? pair? sym? num? str? car cdr
+    vector-ref vector-length vector-set! string-length string-ref string-append))
 
 ;; ---------------------------------------------------------------- a unit
 (def (hosted-unit ast global)

@@ -419,7 +419,14 @@ state (arena, symbols, builders, trap handlers), so values cross with no copying
 compiled function calls one that isn't compiled through the evaluator (a hook in program state), and the evaluator
 calls a compiled closure directly, so a function that takes or returns closures is compiled now, and a call costs what
 it does rather than what it is given (a call with a list of 200,000: 14.2 ms → 1.63 µs, as with a list of 10). What is
-called while generating is still interpreted.
+called while generating is still interpreted. In 69 generators compile: before compiling a function the compiler
+rewrites its Core so that what only the evaluator can do is an island, handed to it with the values of the variables it
+uses: a bracket, an escape, `run`, `set!` and `while`, and an `if`, `cond`, `and` or `or` whose test turns out to be
+code (R2). A primitive that lifts, given code, calls the evaluator's (R1), and a function called while code is being
+generated, or while a meter runs, runs as the interpreter would (R3–R6). So a generator's own work, walking its input
+and choosing what to emit, is compiled, and it builds the code the interpreter builds. 19's compiler generating 16
+functions takes 3.1 ms compiled, against 11.2 ms interpreted natively (22.6 ms in the prototype, 7.4 ms under its
+`--compile`).
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -521,6 +528,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 66  | the native gaps closed                              | yes            | the meters on a trace of the native heap, images, `par-map` (byte-identical to `map`), builders' arenas and the whole-program level check natively; every experiment runs to its end, 63 of 71 whole                                                               |
 | 67  | persistent maps, native                             | yes            | the prototype's trie in runtime/eb.c, hashed by content digest: `map-set` copies a path, and words match the prototype (1,000 keys: 2.7M → 47,240); 64 of 72 whole                                                                                                 |
 | 68  | compiled code on the native heap                    | yes            | units share the native program's runtime state: no copying, closures cross both ways (compiled code calls back into the evaluator); a call with 200,000 items 14.2 ms → 1.63 µs                                                                                    |
+| 69  | generators compiled                                 | yes            | what only the evaluator can do (brackets, escapes, R1–R6) becomes islands it runs; generators compile and build the interpreter's code; 19's generation 11.2 → 3.1 ms                                                                                              |
 
 ### What plain MSP can do
 

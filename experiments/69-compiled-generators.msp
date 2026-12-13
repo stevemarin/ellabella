@@ -1,0 +1,72 @@
+; 69 — generators compiled.
+;
+;   uv run ellabella2 --native --compile experiments/69-compiled-generators.msp
+;
+; The second step of compiling generators (P6). Since 68 compiled code is on
+; the native program's heap, but a call made while generating stayed
+; interpreted, since R1-R6 were the evaluator's. Now the compiler rewrites
+; a function's Core before compiling it (native.eb's "islands"): a bracket,
+; an escape, run, set! and while become islands, which the compiled code
+; hands to the evaluator with the values of the variables they use; an if,
+; cond, and or or whose test is code when it runs becomes one too (R2); a
+; primitive that lifts (+, *, car, ...) given code calls the evaluator's
+; (R1, hosted.eb's r1-guard); and each function body checks, when called,
+; whether code is being generated or a meter runs, and if so runs as the
+; interpreter would (R3-R6: genlet, placement, the scope checks). So a
+; generator's own work -- walking its input, choosing what to emit --
+; runs compiled, and only the code it builds is the evaluator's.
+;
+; The acceptance test: generators compile (compiled? is #t) and build the
+; code the interpreter builds, R1 and R2 included; and 19's compiler of 16
+; functions, compiled, generates faster than interpreted (each printed
+; twice: in any mode the code is the same; the timings show the
+; difference).
+
+(print "=== R1 and R2 in compiled code")
+;; Each does some work of its own (a loop of its own: a module-level
+;; one would be compiled first, and then the function would cost too
+;; little to compile), so tiering compiles it soon (65).
+(def (sq x) (letrec c (fn (n a) (if (= n 0) a (c (- n 1) a))) (* (c 3000 x) x)))
+(def (pick t a b) (letrec c (fn (n a) (if (= n 0) a (c (- n 1) a))) (if (c 3000 t) a b)))
+(def (warm k) (if (= k 0) 'warm (do (sq k) (pick #t 1 2) (warm (- k 1)))))
+(print (warm 2000))
+(print "given data:" (sq 5) (pick #f 1 2))
+(print "given code:" `(fn (y) ~(sq `y)) `(fn (z) ~(pick `z `1 `2)))
+
+(print "")
+(print "=== brackets in compiled code")
+(def (power n x) (letrec c (fn (k a) (if (= k 0) a (c (- k 1) a)))
+                   (if (= (c 1000 n) 0) `1 `(* ~x ~(power (- n 1) x)))))
+(def (sum-gen xs) (letrec c (fn (k a) (if (= k 0) a (c (- k 1) a)))
+                    (if (null? (c 1000 xs)) `0 `(+ ~(lift (car xs)) ~(sum-gen (cdr xs))))))
+(def (warm2 k) (if (= k 0) 'warm (do (power 3 `2) (sum-gen '(1 2 3)) (warm2 (- k 1)))))
+(print (warm2 3000))
+(print `(fn (y) ~(power 4 `y)))
+(print ((run `(fn (y) ~(power 5 `y))) 2))
+(print (sum-gen '(1 2 3)) (run (sum-gen '(4 5))))
+
+(print "")
+(print "=== called while generating: R3-R6 as the interpreter's")
+;; let-shared lifts its argument with genlet, which places it at the
+;; nearest binder it may land at: the evaluator's work, so the body runs
+;; interpreted while code is being generated.
+(def (let-shared e) (letrec c (fn (k a) (if (= k 0) a (c (- k 1) a))) (let t (genlet (c 3000 e)) `(+ ~t ~t))))
+(def (warm3 k) (if (= k 0) 'warm (do (let-shared `1) (warm3 (- k 1)))))
+(print (warm3 2000))
+(print `(fn (x) ~(let-shared `(* x x))))
+
+(print "")
+(print "compiled now:" (if (compiling?)
+                           (list (compiled? sq) (compiled? pick) (compiled? power) (compiled? sum-gen)
+                                 (compiled? let-shared))
+                           "(not compiling)"))
+
+(print "")
+(print "=== 19's compiler, generating 16 functions")
+(load "19/selfcomp.msp")
+(def es '(fib sort-test queens-test calc-test))
+(def (warm4 k) (if (= k 0) 'warm (do (comp-prog prog es) (warm4 (- k 1)))))
+(print (warm4 200))
+(print "the same code each time:" (equal? (show (comp-prog prog es)) (show (comp-prog prog es))))
+(print "compiled:" (if (compiling?) (list (compiled? comp-prog) (compiled? cv)) "(not compiling)"))
+(print "generate:" (time-per-call (fn () (comp-prog prog es))))
