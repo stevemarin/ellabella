@@ -102,15 +102,23 @@ the output with `tests/golden/`, with times masked; it also checks the result of
 grammar. `python3 tests/erasure.py` runs every experiment with `--erase-check` and reports where staged code and the
 unstaged program disagree (31). `python3 tests/cache.py` checks the generation cache (32).
 
+Since 71 a program is run by the native program (`lib/native.eb` compiled to C, built into `build/native/` the first
+time, and again when its sources change), which compiles as it runs: code run once is interpreted, and a function is
+compiled to C once it is hot. The Python prototype runs it with `--proto`; it is the bootstrap and the reference the
+goldens come from.
+
 ```bash
 uv sync                                         # install the package (and mypy, ruff) into .venv
 uv run ellabella2 experiments/02-interpreter-to-compiler.msp
 for f in experiments/*.msp; do echo "== $f"; uv run ellabella2 "$f"; done
+build/native/eb some-file.msp                   # the native program itself, with no Python
+uv run ellabella2 --interpret some-file.msp     # natively, but interpreted: nothing compiled
 uv run ellabella2 --unchecked some-file.msp     # skip the level checker
-uv run ellabella2 --compile some-file.msp       # compile to Python; benchmarks report time
-uv run ellabella2 --cache=/tmp/eb some-file.msp # take defs from the generation cache
 uv run ellabella2 build experiments/41-plan2.msp # run it, then write its kernels as build/41-plan2.{h,c}
-uv run ellabella2 --check-proofs some-file.msp  # C built with proved indexes checked: a false proof traps
+uv run ellabella2 --proto some-file.msp         # the prototype runs it
+uv run ellabella2 --proto --compile some-file.msp       # the prototype, compiling to Python; benchmarks report time
+uv run ellabella2 --proto --cache=/tmp/eb some-file.msp # take defs from the generation cache (the prototype's)
+uv run ellabella2 --proto --check-proofs some-file.msp  # C built with proved indexes checked: a false proof traps
 python3 tests/golden.py                         # every experiment, both modes, vs tests/golden/
 python3 tests/erasure.py                        # every experiment's staged code vs its erasure
 python3 tests/cache.py                          # every experiment twice with --cache: all hits, same output
@@ -536,6 +544,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 68  | compiled code on the native heap                    | yes            | units share the native program's runtime state: no copying, closures cross both ways (compiled code calls back into the evaluator); a call with 200,000 items 14.2 ms → 1.63 µs                                                                                    |
 | 69  | generators compiled                                 | yes            | what only the evaluator can do (brackets, escapes, R1–R6) becomes islands it runs; generators compile and build the interpreter's code; 19's generation 11.2 → 3.1 ms                                                                                              |
 | 70  | compiled while generating                           | yes            | a second body for generating, R3 and R6 compiled in (bindings by the evaluator's rules, a compiled continuation); a staged generator's helpers 9.2 → 0.77 ms                                                                                                       |
+| 71  | the native program by default                       | yes            | `ellabella2 file` runs the native program, compiling as it runs; the prototype with `--proto`, still the goldens' reference                                                                                                                                        |
 
 ### What plain MSP can do
 

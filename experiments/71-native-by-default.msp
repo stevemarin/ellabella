@@ -1,0 +1,32 @@
+; 71 — the native program runs a program, by default.
+;
+;   uv run ellabella2 experiments/71-native-by-default.msp
+;   build/native/eb experiments/71-native-by-default.msp
+;
+; The end of Plan 5's S-steps (roadmap §3): every experiment runs to its end
+; natively (66), compiled or not (63-70), and the native program builds
+; itself (62b). So `ellabella2 file` now runs the native program, which
+; compiles as it runs (65's tiers: code run once interpreted, a function
+; compiled once it is hot), as `build/native/eb file` does; --interpret
+; turns compiling off. The prototype runs a program only with --proto, and
+; what only it has (--cache, --erase-check, --eval=eb, --check-proofs)
+; needs --proto. The prototype stays the bootstrap (it builds eb0 when the
+; native program's sources change) and the reference: the goldens are its
+; output, and the native program's own goldens (NN--native.out) are for what
+; measures the implementation (the meters, image and fork bytes).
+;
+; The acceptance test: with no flags, a program is compiled as it runs (so
+; this file's golden is the prototype's --compile golden, natively), and
+; every experiment prints its golden that way (tests/native.py --compile
+; runs what a plain run runs); the prototype only with --proto.
+
+(print "compiling, with no flags:" (compiling?))
+
+(def (collatz n k) (cond ((= n 1) k) ((= (mod n 2) 0) (collatz (/ n 2) (+ k 1))) (else (collatz (+ (* 3 n) 1) (+ k 1)))))
+(def (longest n best at)            ; the start below n with the longest Collatz chain
+  (if (= n 1) (cons at best)
+      (let k (collatz n 0) (if (> k best) (longest (- n 1) k n) (longest (- n 1) best at)))))
+(print "the longest chain below 10000:" (longest 10000 0 0))
+;; collatz is called 10,000 times, so it is compiled; longest is one call,
+;; which doesn't change tier while it runs (65: no on-stack replacement).
+(print "compiled, once hot:" (if (compiling?) (list (compiled? collatz) (compiled? longest)) "(not compiling)"))

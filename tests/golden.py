@@ -25,8 +25,10 @@ def experiment(name: str) -> str:
     """The source of experiment name: .msp, or .ella in the surface syntax (44)."""
     path = os.path.join(EXP, name + ".msp")
     return path if os.path.exists(path) else os.path.join(EXP, name + ".ella")
-# The interpreter: the package in src/, installed or not.
-MSP = [sys.executable, "-m", "ellabella2"]
+# The command, the package in src/, installed or not: ELLA runs the native
+# program (71), MSP the prototype, whose output the goldens are.
+ELLA = [sys.executable, "-m", "ellabella2"]
+MSP = [*ELLA, "--proto"]
 ENV = {**os.environ, "PYTHONPATH": os.path.join(ROOT, "src")}
 MODES = {"": [], "--compile": ["--compile"]}
 

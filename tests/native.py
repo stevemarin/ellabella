@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The native implementation's golden harness (61): every experiment run
-with `ellabella2 --native`, what it prints compared with native's golden.
+with `ellabella2 --interpret`, the native program interpreting it, what it prints compared with native's golden.
 lib/native.eb, compiled to C, reads the program, expands it (names,
 splices and modules, 60), evaluates it, brackets, placement and generation
 included (59), and prints values and code (61), with no Python.
@@ -42,13 +42,13 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from golden import ENV, EXP, GOLD, MSP, ROOT, experiment, mask
+from golden import ELLA, ENV, EXP, GOLD, MSP, ROOT, experiment, mask
 
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from ellabella2 import native
 
-MODE = ["--native"]
+MODE = ["--interpret"]  # the native program, interpreting
 SUFFIX = ["", "--native"]  # the golden native is compared with, and its own
 
 
@@ -61,7 +61,7 @@ def as_interpreted(text: str) -> str:
 
 def run(name: str) -> tuple[str, str]:
     r = subprocess.run(
-        [*MSP, *MODE, experiment(name)],
+        [*ELLA, *MODE, experiment(name)],
         capture_output=True,
         text=True,
         cwd=ROOT,
@@ -96,8 +96,8 @@ def same_c_for_itself() -> str | None:
     with open(path, "w") as f:
         f.write(native.build_source().replace("\n(hosted-exe", "\n(print (hosted-c", 1).rstrip() + ")\n")
     outs = []
-    for mode in (["--unchecked"], ["--native"]):
-        r = subprocess.run([*MSP, *mode, path], capture_output=True, cwd=ROOT, timeout=1800, check=False, env=ENV)
+    for cmd in ([*MSP, "--unchecked"], [*ELLA, "--interpret"]):
+        r = subprocess.run([*cmd, path], capture_output=True, cwd=ROOT, timeout=1800, check=False, env=ENV)
         outs.append(r.stdout + r.stderr)
     if outs[0] != outs[1]:
         return f"eb0's C for itself differs from the prototype's ({len(outs[1])} bytes, against {len(outs[0])})"
@@ -148,9 +148,9 @@ def main(argv: list[str]) -> int:
     update = "--update" in argv
     verbose = "-v" in argv
     if "--self" in argv:
-        MODE[:] = ["--native-self"]
+        MODE[:] = ["--native-self", "--interpret"]
     if "--compile" in argv:
-        MODE.append("--compile")
+        MODE[-1] = "--compile"
         SUFFIX[:] = ["--compile", "--native-compile"]
     only = [a for a in argv[1:] if not a.startswith("-")]
     names = sorted(

@@ -18,5 +18,5 @@ compiled now: (#t #t #f #f #f)
 === 19's compiler, generating 16 functions
 warm
 the same code each time: #t
-compiled: (#f #f)
+compiled: #f
 generate: #time

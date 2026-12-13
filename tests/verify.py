@@ -59,7 +59,7 @@ import sys
 import time
 from collections.abc import Callable
 
-from golden import ENV, ROOT
+from golden import ELLA, ENV, ROOT
 from golden import MSP as PROTOTYPE
 
 MSP = list(PROTOTYPE)  # with --native, the native program (64)
@@ -347,7 +347,7 @@ def fuzz() -> Result:
 def main(argv: list[str]) -> int:
     fast = "--fast" in argv
     if "--native" in argv:
-        MSP.append("--native")
+        MSP[:] = [*ELLA, "--interpret"]
     only = [a for a in argv if not a.startswith("--")]
     checks: list[tuple[str, Callable[[], Result]]] = [
         ("emit", emit),

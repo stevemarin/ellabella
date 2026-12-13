@@ -116,6 +116,9 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   calls an unknown function with more than 4 arguments through `eb_apply_hook`, and a varargs primitive as a value is
   the evaluator's (`eb_global_ref`). A unit that fails to build leaves its function interpreted, silently (unit-fast's
   `'no`): surface the error when a function that should compile doesn't.
+- Since 71 `ellabella2 file` runs the native program, compiling (`build/native/eb` too; `--interpret`: not), and
+  `--proto` the prototype, which the harnesses run through golden.py's `MSP` (`ELLA` is the native command). The
+  prototype's own flags (`PROTO_ONLY` in cli.py) need `--proto`. The goldens are still the prototype's output.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and natively where that differs
@@ -127,17 +130,17 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
 ## Commands
 
 ```bash
-uv run ellabella2 [--compile] [--cache=DIR] [--erase-check] [--eval=eb] file.msp
-uv run ellabella2 --native file.msp           # the native program runs it (58-62); --native-self: eb1 does (62)
-build/native/eb file.msp                      # the native program itself (62b); --build: it builds itself
-uv run ellabella2 [--native] build file.msp [dir/name]  # run it, then write its kernels as C (41; natively, 64)
-uv run ellabella2 --check-proofs file.msp     # C with proved indexes checked anyway (42)
-python3 tests/golden.py [NN ...]      # both modes vs tests/golden/; --update rewrites
+uv run ellabella2 [--interpret] file.msp      # the native program runs it, compiling as it runs (71); --native-self: eb1 does (62)
+build/native/eb [--interpret] file.msp        # the native program itself (62b); --build: it builds itself
+uv run ellabella2 --proto [--compile] [--cache=DIR] [--erase-check] [--eval=eb] file.msp   # the prototype runs it
+uv run ellabella2 [--proto] build file.msp [dir/name]  # run it, then write its kernels as C (41; natively, 64)
+uv run ellabella2 --proto --check-proofs file.msp     # C with proved indexes checked anyway (42)
+python3 tests/golden.py [NN ...]      # the prototype, both modes, vs tests/golden/; --update rewrites
 python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders has 1 expected mismatch)
 python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
 python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52–55); ~7 min
 python3 tests/reader.py               # lib/read.eb, native, reads every source as the prototype (56)
-python3 tests/native.py [-v] [NN ...] # every experiment with --native vs native's golden (61); --update records them; --self: with eb1 (62); --compile: compiled (63)
+python3 tests/native.py [-v] [NN ...] # every experiment natively, --interpret, vs native's golden (61); --update records them; --self: with eb1 (62); --compile: compiled, as a plain run (63, 71)
 python3 tests/verify.py [--fast] [--native]  # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~7 min, --fast skips WP on every experiment; --native: on the native program's C (64)
 uv run mypy                           # strict, src/ and tests/
 uv run ruff check src tests

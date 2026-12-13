@@ -68,5 +68,7 @@
 (def (warm4 k) (if (= k 0) 'warm (do (comp-prog prog es) (warm4 (- k 1)))))
 (print (warm4 200))
 (print "the same code each time:" (equal? (show (comp-prog prog es)) (show (comp-prog prog es))))
-(print "compiled:" (if (compiling?) (list (compiled? comp-prog) (compiled? cv)) "(not compiling)"))
+;; cv runs compiled inside comp-prog's unit (70); whether its own tier has
+;; compiled it depends on what c-compile's cache holds from earlier runs.
+(print "compiled:" (if (compiling?) (compiled? comp-prog) "(not compiling)"))
 (print "generate:" (time-per-call (fn () (comp-prog prog es))))

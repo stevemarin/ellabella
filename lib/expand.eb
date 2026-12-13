@@ -212,7 +212,7 @@
     (do (push! c path) (push! c base) (push! c qualify) (push! c program)
         (push! c (or (equal? path (string-append stdlib "/prelude.eb"))
                      (equal? (dirname path) (string-append stdlib "/lib"))))
-        (push! c (if (absolute? path) (dirname path) "."))
+        (push! c (let d (dirname path) (if (equal? d "") "." d)))   ; a relative path's against the cwd (71)
         (push! c empty-map) (push! c empty-map) (push! c (splice-box splices))
         (push! c empty-map) (push! c nil) (push! c nil) (push! c empty-map) (push! c empty-map)
         (push! c #f) (push! c 'all)

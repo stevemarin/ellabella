@@ -21,11 +21,16 @@ with open(os.path.join(STDLIB, "base.eb")) as _f:
     PRELUDE = _f.read()
 
 
+# What only the prototype does: with one of these, a run needs --proto (71).
+PROTO_ONLY = ("--cache=", "--erase-check", "--eval=eb", "--check-proofs")
+
+
 def native_main(exe: str, argv: list[str]) -> int:
-    """--native: each file run by the native implementation (60); `build
-    file [dir/name]` runs it, then has it write its kernels as C (41, 64)."""
+    """Each file run by the native implementation (60; since 71 the
+    default), compiling as it runs (65) unless --interpret; `build file
+    [dir/name]` runs it, then has it write its kernels as C (41, 64)."""
     args = [a for a in argv[1:] if not a.startswith("--")]
-    flags = [a for a in argv if a == "--compile"]
+    flags = [a for a in argv if a in ("--interpret", "--unchecked")]
     if args and args[0] == "build":
         if len(args) not in (2, 3):
             print("usage: ellabella2 build file [dir/name]")
@@ -46,6 +51,12 @@ def native_main(exe: str, argv: list[str]) -> int:
 
 
 def main(argv: list[str]) -> None:
+    proto = "--proto" in argv  # the prototype runs it (71: the native program, by default)
+    if not proto:
+        only = [a for a in argv[1:] if a.startswith(PROTO_ONLY)]
+        if only:
+            print(f"!! {only[0].split('=')[0]} is the prototype's: run with --proto")
+            sys.exit(2)
     I = Interp()
     I.compile_mode = "--compile" in argv
     for a in argv:
@@ -74,10 +85,10 @@ def main(argv: list[str]) -> None:
             "mismatches": [],
         }
         atexit.register(report_erasure, I.erase_check)
-    native_mode = "--native" in argv  # the native implementation runs the program (58-60)
+    self_mode = not proto and "--native-self" in argv  # the native program it built itself runs it (62)
+    native_mode = not proto and not self_mode  # the native implementation runs the program (58-60, 71)
     if native_mode and os.path.exists(native.exe_path()):
         sys.exit(native_main(native.exe_path(), argv))
-    self_mode = "--native-self" in argv  # the native program it built itself runs it (62)
     if self_mode and os.path.exists(native.self_path()):
         sys.exit(native_main(native.self_path(), argv))
     I.run_src(PRELUDE)
@@ -174,6 +185,18 @@ def run() -> None:
     evaluator recurses as deeply as the programs it runs."""
     sys.setrecursionlimit(1_000_000)
     threading.stack_size(1 << 29)
-    t = threading.Thread(target=main, args=(sys.argv,))
+    status = [0]
+
+    def go() -> None:  # sys.exit on a thread ends only the thread: its status, the process's (71)
+        try:
+            main(sys.argv)
+        except SystemExit as ex:
+            status[0] = ex.code if isinstance(ex.code, int) else 0 if ex.code is None else 1
+        except BaseException:
+            status[0] = 1
+            raise
+
+    t = threading.Thread(target=go)
     t.start()
     t.join()
+    sys.exit(status[0])

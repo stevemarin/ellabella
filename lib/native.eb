@@ -477,17 +477,18 @@
 ;; library (62b): builtins.eb (the names the language gives), base.eb (the
 ;; Python prelude, as was) and runtime/prelude.h (the C prelude).
 ;;
-;;   eb-native file.msp      runs the program
-;;   eb-native --compile f   runs it compiled (63): each module-level
-;;                           function, and what run runs, compiled to C by
-;;                           the hosted tier and loaded, as --compile does
+;;   eb-native file.msp      runs the program, compiling (63, 65; since
+;;                           71 by default): code run once interpreted, each
+;;                           function, module-level or from run, compiled to
+;;                           C by the hosted tier and loaded once it is hot
+;;   eb-native --interpret f runs it interpreted (--compile: the default)
 ;;   eb-native --build       builds the native program from its sources, as
 ;;                           the prototype builds it (native.py's BUILD),
 ;;                           and prints its path: eb1 from eb0, eb2 from eb1
 (def (native-main out read args stdlib compile-c run-c load-c clock call-c write-c)
   (let* ((flags (keep (fn (a) (bytes-at? a "--" 0)) (args)))
          (file (let fs (keep (fn (a) (not (bytes-at? a "--" 0))) (args)) (if (null? fs) (car flags) (car fs))))
-         (compiling (in-list? "--compile" flags)))
+         (compiling (not (or (in-list? "--interpret" flags) (equal? file "--build")))))
     (let g (install-prims! (transient empty-map)
                            (append (native-prims out read (transient (vector 0)))
                                    (append (list (list 'compiling? 0 (fn (a) compiling))
