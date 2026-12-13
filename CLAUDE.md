@@ -109,6 +109,13 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   is hosted.eb's `r1-guard`: a lifting primitive given code calls the evaluator's. A name the hosted tier can't compile
   is looked up when used (`dyn`); `evaluators-own` (print, error, builders' writes) is always the evaluator's. A unit's
   text must depend on its functions alone (`islands-start!`), or `c-compile`'s cache never finds it.
+- Since 70 a compiled function has two bodies: `(if (%generating?) GEN NORMAL)`. In GEN a name bound to code (a
+  parameter, a `let`) is bound by `later-bind` through the service (`%gen-bind key i k v...`: op `bind`, the registry
+  entry (names . body)), the rest of the body a compiled continuation k; a `do` is `%gen-do` (`later-do-values`); an
+  effect called through the hook (`unit-apply`) is generated. `%deopt?` is a meter only. A unit on the native heap
+  calls an unknown function with more than 4 arguments through `eb_apply_hook`, and a varargs primitive as a value is
+  the evaluator's (`eb_global_ref`). A unit that fails to build leaves its function interpreted, silently (unit-fast's
+  `'no`): surface the error when a function that should compile doesn't.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and natively where that differs

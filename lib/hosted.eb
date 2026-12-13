@@ -221,6 +221,9 @@
         ;; a unit on the native program's heap (69): a form its evaluator runs, and R2's test
         (list '%island -1 (varargs "eb_island")) (list '%code? 1 (bool "eb_is_code"))
         (list '%deopt? 0 (fn (as) "EB_BOOL(eb_deopt())"))
+        ;; and while generating (70): a binding by the evaluator's rules, a do's statements
+        (list '%generating? 0 (fn (as) "EB_BOOL(eb_generating())"))
+        (list '%gen-bind -1 (varargs "eb_gen_bind")) (list '%gen-do -1 (varargs "eb_gen_do"))
         ;; maps, builders and try (57)
         (list 'map? 1 (fn (as) (string-append "EB_BOOL(eb_kind_is(" (car as) ", K_MAP))")))
         (list 'map-get -1 (varargs "eb_map_get")) (list 'map-has? 2 (bin "eb_map_has"))
@@ -444,7 +447,10 @@
 
 (def (prim-closure p k)            ; a primitive used as a value
   (let* ((pr (assoc p (st-prims (k-st k)))) (n (prim-arity pr)))
-    (if (< n 0) (error "hosted: a primitive of any number of arguments can't be a value yet:" p)
+    (cond ((and (< n 0) ((k-global k) '%shared-unit))   ; the evaluator's, on its heap (70)
+           (temp k (string-append "eb_global_ref(" (constant (k-st k) p) ")")))
+          ((< n 0) (error "hosted: a primitive of any number of arguments can't be a value yet:" p))
+          (else
         (let* ((st (k-st k)) (w (string-append "prim_" (sym-c p) "_clo"))
                (xs (map (fn (i) (string-append "a" (show i))) (range 0 n))))
           (do (if (map-has? (st-done st) w) #f
@@ -452,7 +458,7 @@
                       (push! (st-funs st)
                              (string-append "static V " w "(" (comma (cons "V self" (map (fn (x) (string-append "V " x)) xs)))
                                             ") {\n  return " ((prim-c pr) xs) ";\n}"))))
-              (temp k (string-append "eb_closure(" w ", " (show n) ", 0, 0)")))))))
+              (temp k (string-append "eb_closure(" w ", " (show n) ", 0, 0)"))))))))
 
 ;; ---------------------------------------------------------------- calls
 (def (comp-call h args k env tl)
@@ -478,6 +484,10 @@
              (if (or (< (prim-arity pr) 0) (= (prim-arity pr) (length args)))
                  (with-lines (car p) (temp k (r1-guard h (cdr p) ((prim-c pr) (cdr p)) k)))
                  (error "hosted:" h "takes" (prim-arity pr) "arguments, called with" (length args)))))
+          ((and (> (length args) 4) ((k-global k) '%shared-unit))   ; through the evaluator (70)
+           (let* ((ph (comp h k env #f)) (p (seq (map (fn (a) (comp a k env #f)) args))))
+             (with-lines (append (car ph) (car p))
+                         (temp k (string-append "eb_apply_hook(" (cdr ph) ", " (show (length args)) ", " (c-array (cdr p)) ")")))))
           ((> (length args) 4) (error "hosted: a call of an unknown function with more than 4 arguments"))
           (else
            (let* ((ph (comp h k env #f)) (p (seq (map (fn (a) (comp a k env #f)) args))))

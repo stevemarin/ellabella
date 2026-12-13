@@ -1,0 +1,70 @@
+; 70 — compiled code while generating.
+;
+;   uv run ellabella2 --native --compile experiments/70-compiled-while-generating.msp
+;
+; The last step of compiling generators (P6). In 69 a function called while
+; generating (inside a staged call, R4, or a branch on code, R2) ran as
+; the interpreter runs it, since the evaluator binds names to code then
+; (R3) and generates a do's code and an effect (R6). Now a compiled
+; function has two bodies, chosen when it is called: the one it runs, and
+; the one it runs while generating, where those rules are compiled in. A
+; name bound to code, a let's or a parameter's, is bound by the evaluator's
+; rules (a genlet, or a let where it is), the rest of the body a compiled
+; continuation given what it is bound to; a do's code before its last is
+; statements; and an effect called is generated. So a helper a staged
+; function calls runs compiled, and builds the code the interpreter
+; builds.
+;
+; Also: in a unit on the native program's heap, a call of an unknown
+; function with more than 4 arguments, and a primitive of any number of
+; arguments used as a value (+ given to foldl), go through the evaluator
+; instead of keeping the function from compiling.
+;
+; The acceptance test: helpers called while generating compile and build
+; the interpreter's code, R3 and R6 included, and a staged function whose
+; helpers do work of their own generates faster compiled than interpreted
+; (each printed twice: in any mode the code is the same; the timings show
+; the difference).
+
+(print "=== R3 and R6 in compiled code, while generating")
+(load "70/helpers.msp")            ; twice-let, square-of, noisy and pick, warmed up
+(def (use-all [k] x y)               ; staged: x and y are code
+  (if (= k 0) (+ (twice-let x) (square-of (+ y 1)))
+      (+ (noisy x) (pick (< x y) x y))))
+
+(print (generated use-all 0))
+(print (generated use-all 1))
+(print "use-all[1](2, 5) =" ((use-all [1]) 2 5) "  use-all(1, 2, 5) =" (use-all 1 2 5))
+(print "compiled now:" (if (compiling?)
+                           (list (compiled? twice-let) (compiled? square-of) (compiled? noisy) (compiled? pick))
+                           "(not compiling)"))
+
+(print "")
+(print "=== a staged function whose helpers work while generating")
+;; poly[cs] is a polynomial's code by Horner's rule; each coefficient is
+;; found while generating by a helper that does some arithmetic of its own
+;; (the binomial coefficient, by Pascal's rule, and its sum over a row).
+(def (binom n k) (if (or (= k 0) (= k n)) 1 (+ (binom (- n 1) (- k 1)) (binom (- n 1) k))))
+(def (coef i) (let row (+ i 6) (mod (+ (binom row 3) (binom row 4)) 97)))
+(def (horner [cs] x)
+  (if (null? cs) 0 (+ (coef (car cs)) (* x (horner (cdr cs) x)))))
+(def degree (range 0 8))
+;; A staged call inside a bracket is generated where it is met, each time
+;; (generated memoises f[k]).
+(def (horner-code) `(fn (x) ~(horner degree `x)))
+(def (warm2 k) (if (= k 0) 'warm (do (horner-code) (warm2 (- k 1)))))
+(print (warm2 20))
+(print (horner-code))
+(print "horner[cs](2) =" ((horner [degree]) 2) "  horner(cs, 2) =" (horner degree 2))
+(print "compiled now:" (if (compiling?) (list (compiled? coef) (compiled? binom)) "(not compiling)"))
+(print "generate:" (time-per-call horner-code))
+
+(print "")
+(print "=== no longer kept from compiling")
+(def (five a b c d e) (list a b c d e))
+(def (call-five f) (letrec c (fn (n a) (if (= n 0) a (c (- n 1) a))) (f (c 2000 1) 2 3 4 5)))
+(def (sum xs) (letrec c (fn (n a) (if (= n 0) a (c (- n 1) a))) (foldl + (c 2000 0) xs)))
+(def (warm3 k) (if (= k 0) 'warm (do (call-five five) (sum (list 1 2 3)) (warm3 (- k 1)))))
+(print (warm3 2000))
+(print "a call with 5 arguments:" (call-five five) "  + as a value:" (sum (list 1 2 3 4)))
+(print "compiled now:" (if (compiling?) (list (compiled? call-five) (compiled? sum)) "(not compiling)"))

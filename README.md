@@ -426,7 +426,13 @@ code (R2). A primitive that lifts, given code, calls the evaluator's (R1), and a
 generated, or while a meter runs, runs as the interpreter would (R3–R6). So a generator's own work, walking its input
 and choosing what to emit, is compiled, and it builds the code the interpreter builds. 19's compiler generating 16
 functions takes 3.1 ms compiled, against 11.2 ms interpreted natively (22.6 ms in the prototype, 7.4 ms under its
-`--compile`).
+`--compile`). In 70 a function called while generating (inside a staged call or a branch on code) runs compiled too: it
+has a second body for then, chosen when it is called, in which a name bound to code (a parameter, a `let`) is bound by
+the evaluator's rules (a genlet, or a `let` where it is), the rest of the body a compiled continuation, a `do`'s code
+is statements, and an effect is generated. A staged Horner's rule whose coefficients are computed while generating
+takes 0.77 ms compiled against 9.2 ms interpreted (9.7 ms under 69's compiler, which interpreted its helpers). In a
+unit on the native heap a call with more than 4 arguments, and `+` used as a value, go through the evaluator rather
+than keep the function from compiling.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -529,6 +535,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 67  | persistent maps, native                             | yes            | the prototype's trie in runtime/eb.c, hashed by content digest: `map-set` copies a path, and words match the prototype (1,000 keys: 2.7M → 47,240); 64 of 72 whole                                                                                                 |
 | 68  | compiled code on the native heap                    | yes            | units share the native program's runtime state: no copying, closures cross both ways (compiled code calls back into the evaluator); a call with 200,000 items 14.2 ms → 1.63 µs                                                                                    |
 | 69  | generators compiled                                 | yes            | what only the evaluator can do (brackets, escapes, R1–R6) becomes islands it runs; generators compile and build the interpreter's code; 19's generation 11.2 → 3.1 ms                                                                                              |
+| 70  | compiled while generating                           | yes            | a second body for generating, R3 and R6 compiled in (bindings by the evaluator's rules, a compiled continuation); a staged generator's helpers 9.2 → 0.77 ms                                                                                                       |
 
 ### What plain MSP can do
 

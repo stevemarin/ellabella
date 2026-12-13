@@ -1,0 +1,18 @@
+; 70's helpers, loaded so that warming them up is quiet (noisy prints).
+; Each does some work of its own (a loop of its own), so tiering compiles
+; it soon (65); 70 calls each from a staged function, so its calls there
+; are made while generating.
+(def (twice-let x)                   ; R3: y is bound to code, so it is a genlet
+  (letrec c (fn (n a) (if (= n 0) a (c (- n 1) a)))
+    (let y (* (c 2000 x) 3) (+ y y))))
+(def (square-of y)                   ; R3: a parameter bound to code
+  (letrec c (fn (n a) (if (= n 0) a (c (- n 1) a)))
+    (* (c 2000 y) y)))
+(def (noisy x)                       ; R6: the print is generated, and the do's code is a statement
+  (letrec c (fn (n a) (if (= n 0) a (c (- n 1) a)))
+    (do (print "noisy:" x) (+ (c 2000 x) 1))))
+(def (pick t a b)                    ; R2, and the branches' code
+  (letrec c (fn (n a) (if (= n 0) a (c (- n 1) a)))
+    (if (c 2000 t) (square-of a) (twice-let b))))
+(def (warm k) (if (= k 0) 'warm (do (twice-let k) (square-of k) (noisy k) (pick #t 1 2) (warm (- k 1)))))
+(print (warm 2000))

@@ -19,7 +19,7 @@
 (import "eval.eb")
 (import "core.eb")
 (import "bracket.eb")
-(export to-code build-code generating? later-code-if later-code-andor later-bind later-ev-do later-effect-call later-assigns?
+(export to-code build-code generating? later-code-if later-code-andor later-bind later-ev-do later-do-values later-effect-call later-assigns?
         genlet with-locus mkgenlet with-locus-rec lifting effect-names
         gen-fn gen-let gen-app gen-cond gen-seq code-const? code-const-value
         later-ev-py make-key make-staged staged? staged-index generated code-set code-while mutable
@@ -224,8 +224,9 @@
 (def (later-ev-do e env)           ; (do x ...) while generating: code before the last is a statement
   (ev-do-items (cdr (vec->list (core-items e))) env #f))
 (def (ev-do-items xs env force)
-  (let* ((r (foldl (fn (sv x) (let v (eb-ev x env) (cons (if (code-value? v) (cons v (car sv)) (car sv)) v)))
-                   (cons nil nil) xs))
+  (later-do-values (foldl (fn (vs x) (cons (eb-ev x env) vs)) nil xs) force))
+(def (later-do-values rvs force)   ; the do of values rvs, last first (compiled code's too, 70)
+  (let* ((r (foldl (fn (sv v) (cons (if (code-value? v) (cons v (car sv)) (car sv)) v)) (cons nil nil) (reverse rvs)))
          (v (cdr r))
          (stmts (let s (car r) (if (and (pair? s) (eq? (car s) v)) (reverse (cdr s)) (reverse s)))))
     (if (and (null? stmts) (not force)) v

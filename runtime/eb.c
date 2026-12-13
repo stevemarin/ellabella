@@ -1470,12 +1470,33 @@ static int eb_any_code(long n, const V *xs) {
     if (eb_is_code(xs[i])) return 1;
   return 0;
 }
-/* (%deopt?): is the program generating (program state 4), or is a meter
-   running (31)? Then compiled code hands its call to the evaluator. */
+/* (%deopt?): is a meter running (program state 31)? Then compiled code
+   hands its call to the evaluator, which counts what it makes. */
 static int eb_deopt(void) {
   eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
-  if (!s || s->n <= 31) return 0;
-  return (EB_ISFIX(s->slots[4]) && EB_UNFIX(s->slots[4]) > 0) || EB_TRUTHY(s->slots[31]);
+  return s && s->n > 31 && EB_TRUTHY(s->slots[31]);
+}
+/* (%generating?): is the program generating (program state 4, 70)? Then a
+   function runs its body for generating: names bound to code are bound by
+   the evaluator's rules (R3), and a do's code is statements (R6). */
+static int eb_generating(void) {
+  eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
+  return s && s->n > 4 && EB_ISFIX(s->slots[4]) && EB_UNFIX(s->slots[4]) > 0;
+}
+/* (%gen-bind unit-key index k value ...): the names of binding index of
+   unit key bound to the values as the evaluator binds them while
+   generating (later-bind), then k called with what each name is bound to */
+static V eb_gen_bind(long n, const V *xs) {
+  V vs = EB_NIL;
+  for (long i = n - 1; i >= 2; i--) vs = eb_cons(xs[i], vs);
+  return eb_service("bind", xs[0], xs[1], vs);
+}
+/* (%gen-do value ...): a do's values while generating: the code before the
+   last made statements (later-do-values) */
+static V eb_gen_do(long n, const V *xs) {
+  V vs = EB_NIL;
+  for (long i = 0; i < n; i++) vs = eb_cons(xs[i], vs);
+  return eb_service("do", vs, EB_NIL, EB_NIL);
 }
 static V eb_r1(const char *name, long n, const V *xs) { /* R1: the evaluator's primitive builds the code */
   return eb_apply_hook(eb_global_ref(eb_intern(name)), n, xs);

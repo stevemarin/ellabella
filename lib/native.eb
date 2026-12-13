@@ -95,7 +95,8 @@
 ;; What compiled code calls the evaluator's primitive for even where the
 ;; hosted tier has its own: print (a load is quiet), error (values shown as
 ;; the evaluator shows them), and builders' writes (their arena, 49).
-(def (evaluators-own) '(print error transient push! vector-set! map-set! map-remove! freeze!))
+(def (evaluators-own)              ; and the effects, generated while generating (R6, 70)
+  (append '(print error transient push! vector-set! map-set! map-remove! freeze!) effect-names))
 (def (plain-fn? v)                 ; a closure, or one the compiler has tiered (compiled-def)
   (or (core-closure? v)
       (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled)
@@ -503,7 +504,7 @@
           (ex-init! (native-config read stdlib) read)
           (map-set! g 'c-prelude (off-c-prelude))
           (if compiling (do (st-set! 29 (compiler read compile-c load-c clock))
-                            (st-set! 36 (fn (f args) (call-value f args)))    ; compiled code calling back (68)
+                            (st-set! 36 (fn (f args) (unit-apply f args)))    ; compiled code calling back (68)
                             (st-set! 37 (fn (op a b c) (unit-service op a b c))))   ; and asking (69)
               nil)
           (let r (try (fn () (if (equal? file "--build")
@@ -1570,17 +1571,16 @@
                              -1 (make-record 'compiled v tier))))))))
 ;; A unit shares this program's heap (68), so its value is the compiled
 ;; function itself, a C closure, and a call passes its arguments as they
-;; are. What is called while generating is interpreted (R1-R6 are the
-;; evaluator's), or while a meter runs (66: it counts what the evaluator
-;; makes, so what it counts doesn't follow the clock), and so is a call with
-;; more arguments than a C closure is
-;; called with (4), or with a builder, which is written only in its arena
-;; (49), a check compiled code doesn't make.
+;; are. What is called while a meter runs is interpreted (66: it counts what
+;; the evaluator makes, so what it counts doesn't follow the clock), and so
+;; is a call with more arguments than a C closure is called with (4), or
+;; with a builder, which is written only in its arena (49), a check compiled
+;; code doesn't make. A call while generating is compiled (70: islands).
 (def (shared-fn c path)
   (let r (unit-call (fn () ((cc-load c) path)))
     (if (and (eq? (cadr r) 'shared) (host-fn? (cddr r))) (cddr r) 'no)))
 (def (compilable-call? xs)          ; and not while a meter runs: it counts what the evaluator makes
-  (and (not (core-generating?)) (not (st 31)) (<= (length xs) 4) (not (any-builder? xs))))
+  (and (not (st 31)) (<= (length xs) 4) (not (any-builder? xs))))
 (def (any-builder? xs) (and (pair? xs) (or (transient? (car xs)) (any-builder? (cdr xs)))))
 (def (fn-valued? d)                ; (fn ...), or a letrec whose value is one of its functions
   (and (pair? d)
@@ -1627,18 +1627,26 @@
 ;;   - a bracket, run, an escape, set! and while are islands;
 ;;   - a test that is code (if, cond, and, or) makes the form an island
 ;;     then, the test already evaluated (R2);
-;;   - a function called while generating, or while a meter runs (%deopt?),
-;;     is an island: ((fn ps body) p ...), so the evaluator binds code
-;;     parameters (R3), generates effects (R6), and counts what it makes.
+;;   - a function called while a meter runs (%deopt?) is an island,
+;;     ((fn ps body) p ...), so the evaluator counts what it makes.
 ;; A form an island holds is the original, which the evaluator runs.
+;;
+;; A function has two bodies (70): the one it runs, and the one it runs
+;; while generating (%generating?, g below), where what the evaluator does
+;; then is done too. A name bound to code (a parameter, a let), or one its
+;; body assigns, is bound by the evaluator's rules (%gen-bind: a genlet, or
+;; a let where it is, R3), the rest of the body a compiled continuation
+;; given what the names are bound to; a do's code before its last is
+;; statements (%gen-do, R6); and an effect called through the evaluator's
+;; hook is generated (R6, native-main's hook).
 (def (islands e key)                ; a function of unit key (after islands-start!)
   (do (if (map-has? (st 38) key) nil (map-set! (st 38) key (transient (vector))))
-      (isl e nil key)))
+      (isl e nil key #f)))
 ;; Unit key's registry and serial start afresh with each text made, so the
 ;; text depends on its functions alone (a probe's and a compile's are the
 ;; same C, in this process or the next: c-compile's cache finds it).
 (def (islands-start! key) (do (map-set! (st 38) key (transient (vector))) (st-set! 39 0)))
-(def (isl e scope key)
+(def (isl e scope key g)
   (if (not (core? e)) e
       (let f (core-items e)
         (if (= (vector-length f) 0) e
@@ -1650,47 +1658,79 @@
                        (re e (vector 'fn (vector-ref f 1)
                                      (re e (vector 'if (re e (vector '%deopt?))
                                                    (isl-add (re e (list->vector (cons e ps))) sc key)
-                                                   (isl (vector-ref f 2) sc key)))))))
+                                                   (re e (vector 'if (re e (vector '%generating?))
+                                                                 (if (> (length ps) 4)   ; k can't be called with them
+                                                                     (isl-add (re e (list->vector (cons e ps))) sc key)
+                                                                     (isl-bind e (vector-ref f 1) ps (vector-ref f 2)
+                                                                               (isl (vector-ref f 2) sc key #t) key))
+                                                                 (isl (vector-ref f 2) sc key #f)))))))))
                     ((and (eq? h 'let) (= (vector-length f) 4))
-                     (re e (vector 'let (vector-ref f 1) (isl (vector-ref f 2) scope key)
-                                   (isl (vector-ref f 3) (cons (vector-ref f 1) scope) key))))
+                     (let* ((x (vector-ref f 1)) (rhs (isl (vector-ref f 2) scope key g))
+                            (body (isl (vector-ref f 3) (cons x scope) key g)))
+                       (re e (vector 'let x rhs (if g (isl-bind e x (list x) (vector-ref f 3) body key) body)))))
+                    ((and (eq? h 'do) g (> (vector-length f) 2)) (isl-do e (cdr (vector->list f)) nil scope key))
                     ((and (eq? h 'letrec) (= (vector-length f) 4))
                      (let sc (cons (vector-ref f 1) scope)
-                       (re e (vector 'letrec (vector-ref f 1) (isl (vector-ref f 2) sc key) (isl (vector-ref f 3) sc key)))))
+                       (re e (vector 'letrec (vector-ref f 1) (isl (vector-ref f 2) sc key g) (isl (vector-ref f 3) sc key g)))))
                     ((and (eq? h 'letrec) (= (vector-length f) 3))
                      (let* ((bs (vector->list (core-items (vector-ref f 1))))
                             (sc (append (map (fn (b) (vector-ref (core-items b) 0)) bs) scope)))
                        (re e (vector 'letrec
                                      (re (vector-ref f 1)
                                          (list->vector (map (fn (b) (re b (vector (vector-ref (core-items b) 0)
-                                                                                  (isl (vector-ref (core-items b) 1) sc key))))
+                                                                                  (isl (vector-ref (core-items b) 1) sc key g))))
                                                             bs)))
-                                     (isl (vector-ref f 2) sc key)))))
+                                     (isl (vector-ref f 2) sc key g)))))
                     ((and (eq? h 'if) (>= (vector-length f) 3))
                      (isl-test e (vector-ref f 1) (fn (t) (list->vector (cons 'if (cons t (cddr (vector->list f))))))
-                               (fn (t) (re e (list->vector (cons 'if (cons t (map (fn (x) (isl x (cons t scope) key))
+                               (fn (t) (re e (list->vector (cons 'if (cons t (map (fn (x) (isl x (cons t scope) key g))
                                                                                   (cddr (vector->list f))))))))
-                               scope key))
-                    ((eq? h 'cond) (isl (cond-ifs e (cdr (vector->list f))) scope key))
+                               scope key g))
+                    ((eq? h 'cond) (isl (cond-ifs e (cdr (vector->list f))) scope key g))
                     ((and (or (eq? h 'and) (eq? h 'or)) (>= (vector-length f) 3))
                      (let rest (re e (list->vector (cons h (cddr (vector->list f)))))
                        (isl-test e (vector-ref f 1) (fn (t) (list->vector (cons h (cons t (cddr (vector->list f))))))
-                                 (fn (t) (re e (if (eq? h 'and) (vector 'if t (isl rest (cons t scope) key) #f)
-                                                   (vector 'if t t (isl rest (cons t scope) key)))))
-                                 scope key)))
-                    (else (re e (list->vector (map (fn (x) (isl x scope key)) (vector->list f)))))))))))
+                                 (fn (t) (re e (if (eq? h 'and) (vector 'if t (isl rest (cons t scope) key g) #f)
+                                                   (vector 'if t t (isl rest (cons t scope) key g)))))
+                                 scope key g)))
+                    (else (re e (list->vector (map (fn (x) (isl x scope key g)) (vector->list f)))))))))))
+;; Names xs (a parameter list's Core, or a let's name), their values in
+;; variables ps, bound while generating before body' (body, rewritten):
+;;   (let k (fn ps body') (if (or (%code? p) ...) (%gen-bind key i k p ...) (k p ...)))
+;; and %gen-bind always if body assigns one of them.
+(def (isl-bind e xs ps body body2 key)
+  (if (null? ps) body2
+      (let* ((reg (map-get (st 38) key))
+             (i (do (push! reg (cons xs body)) (- (vector-length reg) 1)))
+             (k (isl-temp "%k" key))
+             (pc (if (sym? xs) (re e (vector xs)) xs))
+             (bind (re e (list->vector (append (list '%gen-bind key i k) ps))))
+             (test (if (pair? (keep (fn (p) (later-assigns? body p)) ps)) #t
+                       (let tests (map (fn (p) (re e (vector '%code? p))) ps)
+                         (if (null? (cdr tests)) (car tests) (re e (list->vector (cons 'or tests))))))))
+        (re e (vector 'let k (re e (vector 'fn pc body2))
+                      (if (eq? test #t) bind (re e (vector 'if test bind (re e (list->vector (cons k ps)))))))))))
+;; (do x ...) while generating: (let t x ... (if (or (%code? t) ...) (%gen-do t ...) t_last))
+(def (isl-do e xs ts scope key)
+  (if (null? xs)
+      (let* ((rts (foldl (fn (acc t) (cons t acc)) nil ts)) (tests (map (fn (t) (re e (vector '%code? t))) (cdr ts))))
+        (re e (vector 'if (if (null? (cdr tests)) (car tests) (re e (list->vector (cons 'or tests))))
+                      (re e (list->vector (cons '%gen-do rts))) (car ts))))
+      (let t (isl-temp "%d" key)
+        (re e (vector 'let t (isl (car xs) scope key #t) (isl-do e (cdr xs) (cons t ts) scope key))))))
+(def (isl-temp prefix key)
+  (string->symbol (string-append prefix (show-int (vector-length (map-get (st 38) key))) "_" (show-int (isl-serial!)))))
 (def (re e items) (core items (core-where e)))
 ;; (let t c (if (%code? t) island-of-it (then t))): the test once, then
 ;; the form as the evaluator would run it if it is code
-(def (isl-test e c form-of then scope key)
+(def (isl-test e c form-of then scope key g)
   (cond ((sym? c)                  ; a name: tested as it is
          (re e (vector 'if (re e (vector '%code? c)) (isl-add (re e (form-of c)) scope key) (then c))))
         ((not (core? c)) (then c))       ; a literal isn't code
         (else
-      (let* ((t (string->symbol (string-append "%t" (show-int (vector-length (map-get (st 38) key))) "_"
-                                               (show-int (isl-serial!)))))
+      (let* ((t (isl-temp "%t" key))
              (sc (cons t scope)))
-        (re e (vector 'let t (isl c scope key)
+        (re e (vector 'let t (isl c scope key g)
                       (re e (vector 'if (re e (vector '%code? t)) (isl-add (re e (form-of t)) sc key) (then t)))))))))
 (def (isl-serial!) (let n (st 39) (do (st-set! 39 (+ n 1)) n)))
 (def (cond-ifs e cls)              ; cond as ifs: R2 the same, clause by clause
@@ -1713,6 +1753,8 @@
         ((cv-slot? e) (occurs? x (cv-slot-ast e)))
         (else #f)))
 ;; What a unit asks (runtime/eb.c's eb_service, program state 37)
+(def (unit-apply f args)            ; compiled code's call of f: an effect, while generating, is generated (R6)
+  (if (and (core-generating?) (core-effect? f)) (later-effect-call f (list->vector args)) (call-value f args)))
 (def (unit-service op a b c)
   (cond ((eq? op 'global)
          (let g (genv-globals (st 6))
@@ -1720,6 +1762,12 @@
         ((eq? op 'island)
          (let i (vector-ref (map-get (st 38) a) b)
            (eb-ev (car i) (make-record 'env (cdr i) (list->vector c) (st 6)))))
+        ((eq? op 'bind)                  ; (70) binding b of unit a, c: (k value ...)
+         (let* ((i (vector-ref (map-get (st 38) a) b))
+                (names (if (sym? (car i)) (list (car i)) (vec->list (core-items (car i))))))
+           (later-bind (car i) (list->vector (cdr c)) (st 6) (cdr i)
+                       (fn (env) (call-value (car c) (map (fn (n) (core-env-ref env n)) names))))))
+        ((eq? op 'do) (later-do-values a #f))   ; a: a do's values, last first
         (else (error "hosted: a unit asked for" op))))
 
 ;; What a unit can be given (to-unit): data, not the implementation's own
