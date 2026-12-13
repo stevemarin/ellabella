@@ -395,7 +395,19 @@ cost. A unit built before, in this process or another, is found by its content (
 after a millisecond. `run` costs 11 µs again (142 µs in 63, which compiled everything it ran), so 15's break-even
 natively is about 16 calls, as interpreted, instead of about 2,100; a generated `letrec` that hands back its function
 is compiled now (15's `fib`, 2.1 ms → 6.2 µs). `(compiled? f)` says whether f is compiled yet. A call doesn't change
-tier while it runs: there is no on-stack replacement.
+tier while it runs: there is no on-stack replacement. In 66 the last gaps close, so every experiment runs to its end
+natively: the memory meters (`allocs`, `words`, `heap-objects`, `code-report`, and `live-peak`, `regions`,
+`trace-regions` and `dump-trace` on a trace of one call, which runtime/eb.c records by numbering each traced object in
+a field of its own and walking what it points to), images (`image-info`, `image-save`, `image-load`, `content-hash`:
+runtime/eb.c's text, sharing and cycles kept), `par-map` (forked workers, their results joined as images whose pointers
+into the parent stay pointers, and their names by content unified with the parent's, so the code is byte-identical to
+`map`'s for 1 to 16 workers, 4.5× faster with 16), builders kept to their arena (49), and the level check of the whole
+program before it runs. The meters measure the native program: what the object program allocates agrees with the
+prototype (19's sort: 11,342 pairs and 5,891 closures in both; the 02 interpreter's trace: 7,940 objects against 7,943,
+the quoted constant made once), and what depends on the Python heap doesn't (maps are one object, not a trie's nodes;
+the "ideal peak" is a collection at every return and tail call). They found one: natively `map-set` copies the map's
+hash table, so building a map by `map-set` is quadratic (49: 2.7M words for 1,000 keys, against 47,240 in the
+prototype's trie).
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -494,6 +506,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 63  | the compiler, native                                | yes            | `--native --compile`: what `run` runs and the module-level functions compiled to hosted-tier C and loaded; every experiment runs compiled, 59 of 69 printing what they print interpreted (timings, steps and locations aside); fib 20 280× faster than interpreted |
 | 64  | the C back end, native                              | yes            | `lib/cgen.eb` and `lib/check.eb`: offshore, kernels, their glue, contracts and proofs natively; the same C as the prototype for every verified experiment, and `tests/verify.py --native` as recorded; 61 of 69 experiments run whole natively                     |
 | 65  | `run` while a native program runs: tiered compiling | yes            | code run once interpreted, a hot function compiled by ski rental, units found by content; `run` 11 µs (142 in 63), 15's break-even natively ~16 calls (~2,100 compiling eagerly)                                                                                   |
+| 66  | the native gaps closed                              | yes            | the meters on a trace of the native heap, images, `par-map` (byte-identical to `map`), builders' arenas and the whole-program level check natively; every experiment runs to its end, 63 of 71 whole                                                               |
 
 ### What plain MSP can do
 
@@ -769,7 +782,7 @@ file itself as a bracket.
   harness of its own. The hosted tier runs natively (62), so the native program compiles itself, to the prototype's C,
   and builds itself with no Python, reaching S4's fixed point (62b); it compiles programs too, `--native --compile`
   (63), and the C back end, kernels and their proofs, is native (64). It compiles generated code when it is hot (65,
-  S5).
+  S5), and since 66 nothing an experiment uses is missing natively.
 - Compile generators too, so the cost of generation can be measured on the same footing. That comes with self-hosting,
   since the Python back end is frozen. In 19, generating is still 5 ms for 16 functions, against 1 ms for Python to
   compile the result.

@@ -1,4 +1,17 @@
 === an image of data and code
 value: (tag 'text' #<point 1 2> #(1 2 3) #{a 1} `(fn (x_1) (* x_1 (* x_1 (* x_1 1)))))
-!! LangError: unbound variable image-info
-  at 32-images-and-cache.msp:37
+image: ((objects . 25) (bytes . 532) (symbols . 8) (module-names . 0) (primitives . 0) (generated-names . 1))
+bytes written: 532
+loaded: (tag 'text' #<point 1 2> #(1 2 3) #{a 1} `(fn (x_1) (* x_1 (* x_1 (* x_1 1)))))
+data equal: #t
+the loaded code runs: 64
+
+=== content, not identity
+same hash: #t   loaded too: #t
+power 4 differs: #f
+data: #t
+
+=== what isn't an image
+a C function: NotImageable: not imageable: #<prim> is a host function (compiled code), a resource
+  at 32-images-and-cache.msp:64
+a closure: #t

@@ -36,8 +36,8 @@
         core-env-set! core-name! core-closure core-closure? core-closure-params
         core-closure-body core-closure-env core-callable? core-call core-arity-error
         core-not-a-function core-located core-frame core-frame-push core-code? core-false0 core-false1
-        core-effect? core-bound? core-env-ref core-never2 core-never4
-        make-genv genv-globals make-prim prim? prim-name make-closure run-code)
+        core-effect? core-bound? core-env-ref core-never2 core-never4 core-hooked? core-hook-apply m-call
+        make-genv genv-globals make-prim prim? prim-name make-closure closure-named run-code)
 
 ;; ---------------------------------------------------------------- forms
 
@@ -84,8 +84,10 @@
 ;; closure itself, which another reference to it would see too.)
 (def (named v x)
   (if (and (core-closure? v) (not (record-get v 'closure 3)))
-      (make-closure (record-get v 'closure 0) (record-get v 'closure 1) (record-get v 'closure 2) x)
+      (closure-named v x)
       v))
+(def (closure-named v x)           ; a copy of closure v named x (traced as v is, 66)
+  (m-traced-as v (make-closure (record-get v 'closure 0) (record-get v 'closure 1) (record-get v 'closure 2) x)))
 
 (def (core-var x env)               ; x's value; a later-stage variable is an error now
   (let v (core-env-ref env x)
@@ -119,7 +121,7 @@
 
 ;; ---------------------------------------------------------------- functions
 (def (make-closure params body env name) (make-record 'closure params body env name))
-(def (core-closure params body env) (make-closure params body env #f))
+(def (core-closure params body env) (m-new! (make-closure params body env #f) 1))
 (def (core-closure? x) (record-of? x 'closure))
 (def (core-closure-params c) (record-get c 'closure 0))
 (def (core-closure-body c) (record-get c 'closure 1))
@@ -188,5 +190,17 @@
   (cond ((record-of? env 'env) (genv-of (record-get env 'env 2)))
         ((record-of? env 'renv) (genv-of (record-get env 'renv 1)))
         (else env)))
-(def (core-never2 a b) (error "native: kernels and meters aren't native"))
+(def (core-never2 a b) (error "native: kernels aren't native"))
+;; A trace (66) records each closure call eval.eb makes: (1 n roots) as it
+;; is entered, roots the traced objects the closure and its arguments reach,
+;; and (2 n results value) as it returns (code.eb's meters).
+(def (core-hooked?) (let m (st 31) (if m (if (vector-ref m 4) #t #f) #f)))
+(def (core-hook-apply g args)
+  (if (core-closure? g) (m-call g args (fn () (eb-apply g args))) (eb-apply g args)))
+(def (m-call g args thunk)
+  (let* ((m (st 31)) (tr (vector-ref m 4)) (n (vector-ref m 6)))
+    (do (vector-set! m 6 (+ n 1))
+        (push! tr (vector 1 n (trace-reach (vector g args) #f)))
+        (let r (thunk)
+          (do (push! tr (vector 2 n (trace-reach r #f) r)) r)))))
 (def (core-never4 a b c d) (core-never2 a b))

@@ -49,7 +49,38 @@
         cv-set-copy cv-set-has? cv-set-empty? cv-set-size cv-set-meets? cv-union cv-frozen1
         cv-set-add! cv-set-union! cv-set-minus! cv-set-keep! cv-dict-new cv-dict-get
         cv-dict-has? cv-dict-empty? cv-dict-pop! cv-dict-only cv-dict-set! cv-slot-key
-        cv-slot-ast cv-make-slot cv-slot-key-new cv-at cv-make-code cv-same?)
+        cv-slot-ast cv-make-slot cv-slot-key-new cv-at cv-make-code cv-same?
+        m-new! m-words! m-relist m-traced-as dot-at)
+
+;; ---------------------------------------------------------------- the meters (66)
+;; What the object program allocates, counted while a meter runs (native.eb's
+;; allocs, words, live-peak, ...): (st 31) is the meter then, else #f. The
+;; meter is a vector builder: 0 pairs, 1 closures, 2 code values, 3 words of
+;; vectors and maps, 4 the trace (a builder of events) or #f, 5 the objects
+;; traced so far, 6 the calls, 7 maps. Traced, an object made is a copy with
+;; its number (trace-mark), and the event (0 number kids kind) records the
+;; traced objects it points to (trace-reach).
+(def (m-new! x kind)               ; x, just made: counted, and traced if a trace runs
+  (let m (st 31) (if m (m-count! m x kind) x)))
+(def (m-count! m x kind)
+  (do (vector-set! m kind (+ (vector-ref m kind) 1))
+      (let tr (vector-ref m 4)
+        (if tr
+            (let* ((n (vector-ref m 5)) (y (trace-mark x n)))
+              (do (vector-set! m 5 (+ n 1))
+                  (push! tr (vector 0 n (trace-reach y #t) kind))
+                  y))
+            x))))
+(def (m-words! x)                  ; x, a vector or map just made: its words counted
+  (let m (st 31)
+    (if m (do (vector-set! m 3 (+ (vector-ref m 3) (object-words x))) x) x)))
+(def (m-relist xs)                 ; a list a primitive made, made again counted
+  (if (st 31)
+      (letrec go (fn (xs) (if (null? xs) nil (m-new! (cons (car xs) (go (cdr xs))) 0)))
+        (go xs))
+      xs))
+(def (m-traced-as v x)             ; x, a renamed copy of v: traced as v is
+  (if (st 31) (let n (trace-id v) (if n (trace-mark x n) x)) x))
 
 ;; ---------------------------------------------------------------- forms
 (def (core items where) (make-record 'core items where))
@@ -203,7 +234,7 @@
 (def (cv-same? a b) (eq? a b))
 
 ;; ---------------------------------------------------------------- code values
-(def (make-code ast fv vb cand) (make-record 'code ast fv vb cand (serial!)))
+(def (make-code ast fv vb cand) (m-new! (make-record 'code ast fv vb cand (serial!)) 2))
 (def (code-value? x) (record-of? x 'code))
 (def (code-ast c) (record-get c 'code 0))
 (def (code-fv c) (record-get c 'code 1))

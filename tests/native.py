@@ -7,9 +7,11 @@ included (59), and prints values and code (61), with no Python.
 
 Native's golden is the interpreted golden, tests/golden/NN.out, unless
 native prints something else: then it is tests/golden/NN--native.out. An
-experiment prints something else when it calls what isn't native, a
-retired consumer (the C back end, check, the meters, images, the hosted
-tier's Python side): it stops there, and its golden records where.
+experiment prints something else where it measures the implementation (the
+meters count the native heap, images are its text, timings) and where the
+native program does differ (a quoted constant is made once, maps are hash
+tables). Since 66 none stops early: the summary counts those whose output
+ends in an error their interpreted golden doesn't (66's acceptance test).
 
   python3 tests/native.py              compare; exit 1 on any difference
   python3 tests/native.py --update     record the current outputs
@@ -134,6 +136,14 @@ def builtins_current() -> str | None:
             + "; extra " + " ".join(sorted(listed - have)))  # fmt: skip
 
 
+def ends_in_error(text: str) -> bool:
+    """Does the output end in an error ("!! ..." and where it was)?"""
+    tail = [ln for ln in text.splitlines() if ln.strip()][-4:]
+    return any(ln.startswith("!! ") for ln in tail) and all(
+        ln.startswith(("!! ", "  ")) for ln in tail[next(i for i, ln in enumerate(tail) if ln.startswith("!! ")):]
+    )
+
+
 def main(argv: list[str]) -> int:
     update = "--update" in argv
     verbose = "-v" in argv
@@ -163,11 +173,13 @@ def main(argv: list[str]) -> int:
             if differs:
                 print("FAIL " + differs)
                 failed += 1
-    as_native = 0
+    as_native, stopped = 0, []
     for name, out in results:
         interpreted = read(os.path.join(GOLD, name + SUFFIX[0] + ".out"))
         own = os.path.join(GOLD, name + SUFFIX[1] + ".out")
         whole += out == interpreted
+        if ends_in_error(out) and not ends_in_error(interpreted):
+            stopped.append(name)
         if SUFFIX[0]:  # compiled: what native prints interpreted, but for what compiling changes
             nat = os.path.join(GOLD, name + "--native.out")
             native = read(nat) if os.path.exists(nat) else read(os.path.join(GOLD, name + ".out"))
@@ -198,6 +210,7 @@ def main(argv: list[str]) -> int:
             if out != interpreted:
                 print(f"{'':34}   golden: {w[:80]}")
     print(f"{whole}/{len(results)} experiments run whole natively" + (" (their --compile golden)" if SUFFIX[0] else ""))
+    print(f"{len(stopped)} stop early, on an error their golden doesn't have" + (": " + " ".join(stopped) if stopped else ""))
     if SUFFIX[0]:
         print(f"{as_native}/{len(results)} print what the native program prints interpreted, timings, step counts"
               " and error locations aside")

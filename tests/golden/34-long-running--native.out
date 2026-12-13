@@ -14,5 +14,20 @@ runs: fib 15 610  queens 6 4  calc 40 40
 1024 functions: a form at a time #time    comp-prog #time
 
 === memory: allocated, the result, the ideal peak, and three policies
-!! LangError: unbound variable live-peak
-  at 34-long-running.msp:76
+64 functions: allocated 3676  result 65  ideal peak 168
+    returns              peak 3676  copied 500 (13%)  use-after-free 0
+    returns, tail calls  peak 355  copied 531 (14%)  use-after-free 0
+    and tenuring         peak 375  copied 136 (3%)  use-after-free 0
+256 functions: allocated 14704  result 257  ideal peak 552
+    returns              peak 14704  copied 8904 (60%)  use-after-free 0
+    returns, tail calls  peak 556  copied 8811 (59%)  use-after-free 0
+    and tenuring         peak 565  copied 520 (3%)  use-after-free 0
+1024 functions: allocated 58816  result 1025  ideal peak 2088
+    returns              peak 58816  copied 50482 (85%)  use-after-free 0
+    returns, tail calls  peak 2022  copied 50527 (85%)  use-after-free 0
+    and tenuring         peak 1375  copied 2594 (4%)  use-after-free 0
+
+=== content hashing
+64 functions: compile #time   hash the module #time   hash each form #time
+256 functions: compile #time   hash the module #time   hash each form #time
+1024 functions: compile #time   hash the module #time   hash each form #time

@@ -82,6 +82,14 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   returns, a module-level one) is compiled when its interpreted calls have spent what compiling it costs (ski rental:
   `tier-probe`, then the last cold compile's time); `(c-compile src 'probe)` finds a unit already built. A call doesn't
   change tier while it runs. `(compiled? f)` says whether f is compiled now.
+- Since 66 nothing an experiment uses is missing natively. The meters (native.eb's "the memory meters") count what the
+  object program allocates (code.eb's `m-new!`, `m-words!`, `m-relist`: a primitive that makes a pair, a closure, a
+  code value, a vector or a map calls one) while a meter runs (program state 31, the meter 32), and trace one call:
+  runtime/eb.c's `trace-mark` copies an object with its number in a hidden last field (header bit 7; `EB_NSHOWN` is the
+  fields it shows), and `trace-reach` lists the traced objects a value reaches. A renamed copy of a closure keeps its
+  number (`closure-named`). Images and `par-map` are runtime/eb.c's `c-image-dump`, `c-image-load` and `c-fork-join`. A
+  builder the object program makes has its arena (`builder-arena`, state 33 and 34), checked by the writes. The level
+  check runs on the whole program before it does (`--unchecked`: not).
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and natively where that differs

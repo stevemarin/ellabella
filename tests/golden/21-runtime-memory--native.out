@@ -1,3 +1,49 @@
 === 02: interpreter -> compiler, main 15
-!! LangError: unbound variable allocs
-  at 21-runtime-memory.msp:33
+  interpreted    pairs: 5960  closures: 1980
+  compiled       pairs: 0  closures: 6
+  hand-written   pairs: 0  closures: 0
+  generated: ((functions . 3) (local . 0) (escaping . 1) (constants . 0) (sites) (state 1 1 1) (nodes . 57))
+
+=== 17: stream pipelines (n = 200; zz: n = 30, m = 20)
+  sq-evens  lists              pairs: 400  closures: 2
+            unstaged streams   pairs: 3  closures: 1011
+            fused              pairs: 0  closures: 1
+            hand-written       pairs: 0  closures: 1
+  tri-sum   lists              pairs: 59900  closures: 201
+            unstaged streams   pairs: 121404  closures: 202609
+            fused              pairs: 0  closures: 2
+            hand-written       pairs: 0  closures: 201
+  zz        lists              pairs: 1550  closures: 2
+            unstaged streams   pairs: 3369  closures: 4170
+            fused              pairs: 0  closures: 6
+  sq-evens: ((functions . 1) (local . 0) (escaping . 0) (constants . 0) (sites) (state 2) (nodes . 47))
+  tri-sum:  ((functions . 2) (local . 0) (escaping . 0) (constants . 0) (sites) (state 2 4) (nodes . 53))
+  zz:       ((functions . 6) (local . 0) (escaping . 0) (constants . 0) (sites) (state 3 5 8 6 7 5) (nodes . 194))
+
+=== 18: the query (200 orders x 20 customers, 15 result rows)
+  interpreted            pairs: 71469  closures: 420
+  interpreted, optim.    pairs: 3701  closures: 143
+  compiled               pairs: 45  closures: 201
+  compiled, optimised    pairs: 125  closures: 42
+  compiled, tagless      pairs: 125  closures: 42
+  compiled:           ((functions . 2) (local . 0) (escaping . 0) (constants . 0) (sites (cons . 1) (list . 1)) (state 2 2) (nodes . 117))
+  compiled, optim.:   ((functions . 2) (local . 0) (escaping . 0) (constants . 0) (sites (cons . 1) (list . 1)) (state 2 2) (nodes . 102))
+
+=== 19: a subset of msp, interpreted vs compiled vs written by hand
+  fib 12     interpreted   pairs: 3717  closures: 2090
+             compiled      pairs: 0  closures: 0
+             native        pairs: 0  closures: 0
+  sort 40    interpreted   pairs: 11342  closures: 5891
+             compiled      pairs: 385  closures: 80
+             native        pairs: 385  closures: 80
+  queens 5   interpreted   pairs: 14558  closures: 6097
+             compiled      pairs: 53  closures: 0
+             native        pairs: 53  closures: 0
+  calc 40    interpreted   pairs: 11382  closures: 5731
+             compiled      pairs: 240  closures: 1
+             native        pairs: 240  closures: 1
+  generated: ((functions . 16) (local . 3) (escaping . 0) (constants . 1) (sites (cons . 8) (list . 2)) (state 1 1 1 1 2 1 1 3 2 2 2 2 4 2 3 1) (nodes . 429))
+
+=== generation is a phase: what the generator makes vs what it keeps
+  19, 16 functions   made: pairs 320  closures 211  code values 266   kept: 1 code value of 429 nodes
+  17 zz              made: pairs 569  closures 86  code values 99   kept: 1 code value of 194 nodes

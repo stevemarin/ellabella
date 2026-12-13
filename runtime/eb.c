@@ -118,7 +118,12 @@ static inline V *eb_alloc(long kind, long raw, long fields) {
   p[0] = ((V)fields << 36) | ((V)raw << 8) | ((V)kind << 1);
   return p;
 }
-#define EB_KIND(p) ((long)((p)[0] >> 1) & 0x7f)
+#define EB_KIND(p) ((long)((p)[0] >> 1) & 0x3f)
+/* A traced object (66, the memory meters) has header bit 7 set and one
+   more field than it shows, last: its number in the trace, a fixnum. */
+#define EB_TRACED_BIT ((V)1 << 7)
+#define EB_TRACED(p) (((p)[0] & EB_TRACED_BIT) != 0)
+#define EB_NSHOWN(p) (EB_NFIELDS(p) - EB_TRACED(p)) /* the fields it shows */
 #define EB_RAW(p) ((long)((p)[0] >> 8) & EB_HDR_MAX)
 #define EB_NFIELDS(p) ((long)((p)[0] >> 36))
 #define EB_OBJ(v) ((V *)(v))
@@ -156,6 +161,7 @@ typedef struct eb_bld {
   V *hdr; /* its header, in the arena */
   V hi;   /* the newest pointer stored in it since it was last scanned */
   long idx; /* its place in the registry */
+  long arena; /* the object program's arena it was made in (49, natively 66); 0: any */
 } eb_bld;
 static eb_bld **eb_blds;
 static long eb_nblds, eb_capblds;
@@ -561,6 +567,153 @@ static V eb_program_state(void) {
   if (!eb_state) eb_trap("program-state: only a program (hosted-exe) has state");
   return eb_state;
 }
+
+/* The memory meters (66): what the object program allocates, traced.
+   native.eb gives each object it traces (a pair, a closure, a code value,
+   a map) a number, kept in the object (trace-mark), and records which
+   traced objects each new object and each call reaches (trace-reach). The
+   walk looks through what isn't traced (environments, vectors, builders)
+   and stops at what is, and at anything older than the trace (trace-floor!:
+   nothing written since then but a builder can point into it), and at the
+   global environment. A walk allocates nothing until it is done, so
+   addresses stay put while it runs. */
+static V *eb_trace_floor;
+static V eb_trace_floor_set(void) {
+  eb_trace_floor = eb_top;
+  return EB_NIL;
+}
+static V eb_trace_mark(V x, V n) { /* a copy of x, numbered n */
+  if (!EB_ISPTR(x)) return x;
+  V *p = EB_OBJ(x);
+  long raw = EB_RAW(p), nf = EB_NSHOWN(p);
+  V *q = eb_alloc(EB_KIND(p), raw, nf + 1);
+  memcpy(q + 1, p + 1, (size_t)(raw + nf) * sizeof(V));
+  q[1 + raw + nf] = n;
+  q[0] |= EB_TRACED_BIT;
+  return (V)q;
+}
+static V eb_trace_id(V x) {
+  if (!EB_ISPTR(x) || !EB_TRACED(EB_OBJ(x))) return EB_FALSE;
+  V *p = EB_OBJ(x);
+  return p[EB_RAW(p) + EB_NFIELDS(p)];
+}
+typedef struct { V *keys; long cap, n; V *todo; long ntodo, captodo; } eb_walk;
+static int eb_walk_seen(eb_walk *w, V v) { /* v seen before? (and now it is) */
+  if (2 * (w->n + 1) > w->cap) {
+    long cap = w->cap ? 2 * w->cap : 1024;
+    V *k = calloc((size_t)cap, sizeof(V));
+    if (!k) eb_trap("out of memory");
+    for (long i = 0; i < w->cap; i++)
+      if (w->keys[i]) {
+        long j = (long)((w->keys[i] >> 3) * 0x9e3779b97f4a7c15UL >> 20) & (cap - 1);
+        while (k[j]) j = (j + 1) & (cap - 1);
+        k[j] = w->keys[i];
+      }
+    free(w->keys);
+    w->keys = k, w->cap = cap;
+  }
+  long j = (long)((v >> 3) * 0x9e3779b97f4a7c15UL >> 20) & (w->cap - 1);
+  while (w->keys[j]) {
+    if (w->keys[j] == v) return 1;
+    j = (j + 1) & (w->cap - 1);
+  }
+  w->keys[j] = v, w->n++;
+  return 0;
+}
+static void eb_walk_push(eb_walk *w, V v) {
+  if (!EB_ISPTR(v)) return;
+  if (w->ntodo == w->captodo) {
+    w->captodo = w->captodo ? 2 * w->captodo : 256;
+    w->todo = realloc(w->todo, (size_t)w->captodo * sizeof(V));
+    if (!w->todo) eb_trap("out of memory");
+  }
+  w->todo[w->ntodo++] = v;
+}
+static void eb_walk_fields(eb_walk *w, V v) {
+  V *p = EB_OBJ(v);
+  long kind = EB_KIND(p);
+  if (kind == K_STR || kind == K_BOX) return;
+  if (kind == K_BLD) {
+    eb_bld *b = (eb_bld *)p[1];
+    if (b)
+      for (long i = 0, n = eb_bld_nslots(b); i < n; i++) eb_walk_push(w, b->slots[i]);
+    return;
+  }
+  long raw = EB_RAW(p), nf = EB_NSHOWN(p);
+  for (long i = 0; i < nf; i++) eb_walk_push(w, p[1 + raw + i]);
+}
+static void eb_walk_free(eb_walk *w) { free(w->keys), free(w->todo); }
+/* (trace-reach x fields?) -> the numbers of the traced objects x reaches
+   (with fields?, x's fields do: what a new object points to) */
+static V eb_trace_reach(V x, V fields) {
+  eb_walk w = {0};
+  V genv = eb_intern("genv");
+  long *ids = 0, nids = 0, capids = 0;
+  if (EB_TRUTHY(fields)) {
+    if (EB_ISPTR(x)) eb_walk_fields(&w, x);
+  } else
+    eb_walk_push(&w, x);
+  while (w.ntodo) {
+    V v = w.todo[--w.ntodo];
+    V *p = EB_OBJ(v);
+    if (eb_walk_seen(&w, v)) continue;
+    if (EB_TRACED(p)) {
+      if (nids == capids) {
+        capids = capids ? 2 * capids : 16;
+        ids = realloc(ids, (size_t)capids * sizeof(long));
+        if (!ids) eb_trap("out of memory");
+      }
+      ids[nids++] = EB_UNFIX(eb_trace_id(v));
+      continue;
+    }
+    if (p < eb_trace_floor && EB_KIND(p) != K_BLD) continue;
+    if (EB_KIND(p) == K_REC && p[1] == genv) continue;
+    eb_walk_fields(&w, v);
+  }
+  eb_walk_free(&w);
+  V r = EB_NIL;
+  for (long i = nids - 1; i >= 0; i--) r = eb_cons(EB_FIX(ids[i]), r);
+  free(ids);
+  return r;
+}
+/* (heap-reach v) -> how many pairs, maps, closures and code values v
+   reaches (34's heap-objects): what copying v out would copy. A code value
+   is one object, its syntax not looked into; nor is the global environment. */
+static V eb_heap_reach(V x) {
+  eb_walk w = {0};
+  V genv = eb_intern("genv"), clo = eb_intern("closure"), code = eb_intern("code");
+  long n = 0;
+  eb_walk_push(&w, x);
+  while (w.ntodo) {
+    V v = w.todo[--w.ntodo];
+    V *p = EB_OBJ(v);
+    if (eb_walk_seen(&w, v)) continue;
+    long kind = EB_KIND(p);
+    if (kind == K_REC && p[1] == genv) continue;
+    if (kind == K_PAIR || kind == K_MAP || (kind == K_REC && (p[1] == clo || p[1] == code))) n++;
+    if (kind == K_REC && p[1] == code) continue;
+    eb_walk_fields(&w, v);
+  }
+  eb_walk_free(&w);
+  return EB_FIX(n);
+}
+/* (object-words x) -> the words of x's slots: a vector's items, a map's
+   table (49's words, natively; as the prototype, no header) */
+static V eb_object_words(V x) {
+  if (!EB_ISPTR(x)) return EB_FIX(0);
+  return EB_FIX(EB_NSHOWN(EB_OBJ(x)));
+}
+/* (c-temp-path suffix) -> a new file's path in the C cache's directory */
+static long eb_temps;
+static V eb_c_temp_path(V suffix) {
+  if (!eb_kind_is(suffix, K_STR)) eb_trap("c-temp-path: expected a string");
+  const char *tmp = getenv("TMPDIR");
+  char dir[512], path[700];
+  snprintf(dir, sizeof dir, "%s/eb-c-%ld", tmp && *tmp ? tmp : "/tmp", (long)getuid());
+  mkdir(dir, 0700);
+  snprintf(path, sizeof path, "%s/%ld-%ld%s", dir, (long)getpid(), eb_temps++, EB_STR_BYTES(suffix));
+  return eb_string(path, (long)strlen(path));
+}
 static V eb_symbol_string(V x) {
   if (!EB_ISSYM(x)) eb_trap("symbol->string: not a symbol");
   return eb_string(eb_sym_name(x), (long)strlen(eb_sym_name(x)));
@@ -615,7 +768,7 @@ static V eb_record_get(V r, V tag, V i) {
     eb_trap_of(m, r, "");
   }
   long k = eb_ival(i, "record-get");
-  if (k < 0 || k >= EB_NFIELDS(EB_OBJ(r)) - 1) eb_trap("record-get: no such field");
+  if (k < 0 || k >= EB_NSHOWN(EB_OBJ(r)) - 1) eb_trap("record-get: no such field");
   return EB_OBJ(r)[2 + k];
 }
 static int eb_record_in(V v, V tags) {
@@ -627,7 +780,7 @@ static int eb_record_in(V v, V tags) {
 static V eb_record_fields(V r) { /* (58) */
   if (!eb_kind_is(r, K_REC)) eb_trap("record-fields: not a record");
   V out = EB_NIL;
-  for (long k = EB_NFIELDS(EB_OBJ(r)) - 1; k >= 1; k--) out = eb_cons(EB_OBJ(r)[1 + k], out);
+  for (long k = EB_NSHOWN(EB_OBJ(r)) - 1; k >= 1; k--) out = eb_cons(EB_OBJ(r)[1 + k], out);
   return out;
 }
 static V eb_record_tag(V r) {
@@ -1042,6 +1195,18 @@ static V eb_builder_info(V h) {
   V k = eb_intern(kind == B_VEC ? "vector" : kind == B_MAP ? "map" : "string");
   return eb_cons(k, b ? EB_FIX(b->n) : EB_NIL);
 }
+/* (builder-arena b) -> the arena a live builder was made in (native.eb's
+   numbers), #f once frozen; (builder-arena! b n) -> b, made in arena n */
+static V eb_builder_arena(V h) {
+  if (!eb_kind_is(h, K_BLD)) eb_trap("builder-arena: not a builder");
+  eb_bld *b = eb_bld_of(h);
+  return b ? EB_FIX(b->arena) : EB_FALSE;
+}
+static V eb_builder_arena_set(V h, V n) {
+  eb_bld *b = eb_bld_of(h);
+  if (b) b->arena = eb_ival(n, "builder-arena!");
+  return h;
+}
 static void eb_state_init(void) { eb_state = eb_bld_new(B_VEC); }
 static V eb_freeze(V h) { /* the value built; the builder is dead after it */
   if (!eb_kind_is(h, K_BLD)) eb_trap("freeze!: not a builder");
@@ -1285,7 +1450,7 @@ static V eb_to_unit(eb_unit_lib *L, long u, V x) {
     return r;
   }
   if (eb_kind_is(x, K_VEC) || eb_kind_is(x, K_REC)) {
-    long n = EB_NFIELDS(EB_OBJ(x));
+    long n = EB_NSHOWN(EB_OBJ(x));
     if (eb_kind_is(x, K_REC) && EB_OBJ(x)[1] == eb_intern("hosted-fn")) {
       if (EB_OBJ(x)[2] != EB_FIX(u)) eb_trap("hosted: can't pass a function of another unit to hosted code");
       return (V)eb_ival(EB_OBJ(x)[3], "hosted");
@@ -1527,9 +1692,12 @@ static V eb_try(V thunk) {
     eb_trap_to = saved;
     eb_fp = fp;
     /* a message that names its class (59: "StageError: ...", 64:
-       "OffshoreError: ...") keeps it */
+       "OffshoreError: ...", 66: "NotImageable: ...") keeps it */
     long n = (long)strlen(eb_trap_msg),
-         k = strncmp(eb_trap_msg, "StageError: ", 12) && strncmp(eb_trap_msg, "OffshoreError: ", 15) ? 11 : 0;
+         k = strncmp(eb_trap_msg, "StageError: ", 12) && strncmp(eb_trap_msg, "OffshoreError: ", 15) &&
+                     strncmp(eb_trap_msg, "NotImageable: ", 14)
+                 ? 11
+                 : 0;
     V *p = eb_alloc(K_STR, 1 + (n + k + 8) / 8, 0);
     p[1] = (V)(n + k);
     memcpy((char *)(p + 2), "LangError: ", k);
@@ -1539,6 +1707,384 @@ static V eb_try(V thunk) {
   V r = EB_CALL0(thunk);
   eb_trap_to = saved;
   return eb_cons(EB_TRUE, r);
+}
+
+/* ------------------------------------------------------------- images */
+/* An image (32, natively 66): a value written out as text, every object it
+   reaches numbered, so sharing and cycles (a letrec's environment, a
+   builder that holds its closures) survive. "ebimage1 N\n", the root, then
+   N objects: P a d (a pair), V n x.. (a vector), R n x.. (a record, its
+   tag first), M n k v.. (a map), BV n x.. and BM n k v.. (builders). An
+   item: i<n>, n, t, f, s<len>:<name> (a symbol), "<len>:<bytes> (a string),
+   @k (object k), p<len>:<name> (a primitive of prims, by name), G (the
+   global environment), and with fork?, o<address in 16 hex digits>: an object older than
+   the fork (par-map, 33), alive in the parent, which waits for the child.
+   A host function (K_CLO, or a primitive prims doesn't have) is a resource:
+   (c-image-dump v prims fork?) -> (#f . it); else (#t . #(text objects
+   symbols module-names primitives generated-names)). */
+static V *eb_fork_top;
+typedef struct { V *keys; long *vals; long cap, n; } eb_idmap;
+static long *eb_idmap_slot(eb_idmap *m, V k) { /* k's value's place; 0 if absent and full */
+  if (2 * (m->n + 1) > m->cap) {
+    long cap = m->cap ? 2 * m->cap : 256;
+    V *ks = calloc((size_t)cap, sizeof(V));
+    long *vs = calloc((size_t)cap, sizeof(long));
+    if (!ks || !vs) eb_trap("out of memory");
+    for (long i = 0; i < m->cap; i++)
+      if (m->keys[i]) {
+        long j = (long)((m->keys[i] >> 3) * 0x9e3779b97f4a7c15UL >> 20) & (cap - 1);
+        while (ks[j]) j = (j + 1) & (cap - 1);
+        ks[j] = m->keys[i], vs[j] = m->vals[i];
+      }
+    free(m->keys), free(m->vals);
+    m->keys = ks, m->vals = vs, m->cap = cap;
+  }
+  long j = (long)((k >> 3) * 0x9e3779b97f4a7c15UL >> 20) & (m->cap - 1);
+  while (m->keys[j] && m->keys[j] != k) j = (j + 1) & (m->cap - 1);
+  if (!m->keys[j]) m->keys[j] = k, m->vals[j] = -1, m->n++;
+  return &m->vals[j];
+}
+typedef struct {
+  eb_text t;
+  eb_idmap ids, syms;
+  V *objs;
+  long nobjs, capobjs, nsyms, nnames, nprims, ngens;
+  V prims, bad, genv, prim;
+  int fork;
+} eb_imager;
+static void eb_img_bytes(eb_text *t, const char *tag, const char *s, long n) {
+  char num[32];
+  eb_text_puts(t, tag);
+  eb_text_put(t, num, snprintf(num, sizeof num, "%ld:", n));
+  eb_text_put(t, s, n);
+}
+static int eb_sym_has(const char *s, const char *part, int digits) { /* s has part, then (digits?) only digits */
+  const char *p = strstr(s, part);
+  if (!p) return 0;
+  if (!digits) return 1;
+  p += strlen(part);
+  if (!*p) return 0;
+  for (; *p; p++)
+    if (*p < '0' || *p > '9') return 0;
+  return 1;
+}
+static void eb_img_item(eb_imager *w, V v) {
+  char num[40];
+  eb_text *t = &w->t;
+  if (w->bad) return;
+  if (v == EB_NIL) eb_text_puts(t, " n");
+  else if (v == EB_TRUE) eb_text_puts(t, " t");
+  else if (v == EB_FALSE) eb_text_puts(t, " f");
+  else if (eb_isint(v)) eb_text_put(t, num, snprintf(num, sizeof num, " i%ld", eb_ival(v, "image")));
+  else if (EB_ISSYM(v)) {
+    const char *s = eb_sym_name(v);
+    long *seen = eb_idmap_slot(&w->syms, v);
+    if (*seen < 0) {
+      *seen = 1;
+      if (eb_sym_has(s, "\xc2\xb7q", 0)) w->nnames++;
+      else if (eb_sym_has(s, "\xc2\xb7g", 1)) w->ngens++;
+      else w->nsyms++;
+    }
+    eb_img_bytes(t, " s", s, (long)strlen(s));
+  } else if (w->fork && EB_OBJ(v) < eb_fork_top)
+    eb_text_put(t, num, snprintf(num, sizeof num, " o%016lx", (unsigned long)v)); /* fixed width: sizes don't follow ASLR */
+  else if (eb_kind_is(v, K_STR)) eb_img_bytes(t, " \"", EB_STR_BYTES(v), EB_STR_LEN(v));
+  else if (eb_kind_is(v, K_CLO)) w->bad = v;
+  else if (eb_kind_is(v, K_REC) && EB_OBJ(v)[1] == w->genv) eb_text_puts(t, " G");
+  else if (eb_kind_is(v, K_REC) && EB_OBJ(v)[1] == w->prim) {
+    V name = EB_NSHOWN(EB_OBJ(v)) > 1 ? EB_OBJ(v)[2] : EB_NIL;
+    const V *tab;
+    long cap, n;
+    eb_map_view(w->prims, &tab, &cap, &n, "image");
+    long i = EB_ISSYM(name) ? eb_find(tab, cap, name, "image") : -1;
+    if (i < 0 || tab[2 * i + 1] != v) {
+      w->bad = v;
+      return;
+    }
+    long *seen = eb_idmap_slot(&w->syms, v);
+    if (*seen < 0) *seen = 1, w->nprims++;
+    eb_img_bytes(t, " p", eb_sym_name(name), (long)strlen(eb_sym_name(name)));
+  } else if (eb_kind_is(v, K_BLD) && !eb_bld_of(v)) w->bad = v; /* a frozen builder: nothing to write */
+  else {
+    long *k = eb_idmap_slot(&w->ids, v);
+    if (*k < 0) {
+      if (w->nobjs == w->capobjs) {
+        w->capobjs = w->capobjs ? 2 * w->capobjs : 256;
+        w->objs = realloc(w->objs, (size_t)w->capobjs * sizeof(V));
+        if (!w->objs) eb_trap("out of memory");
+      }
+      *k = w->nobjs;
+      w->objs[w->nobjs++] = v;
+    }
+    eb_text_put(t, num, snprintf(num, sizeof num, " @%ld", *k));
+  }
+}
+static void eb_img_table(eb_imager *w, const V *tab, long cap, long n, const char *tag) {
+  char num[40];
+  eb_text_put(&w->t, num, snprintf(num, sizeof num, "%s %ld", tag, n));
+  for (long i = 0; i < cap; i++)
+    if (tab[2 * i] != EB_UNSET) eb_img_item(w, tab[2 * i]), eb_img_item(w, tab[2 * i + 1]);
+}
+static V eb_image_dump(V v, V prims, V fork) {
+  eb_imager w = {0};
+  w.prims = prims, w.fork = EB_TRUTHY(fork);
+  w.genv = eb_intern("genv"), w.prim = eb_intern("prim");
+  eb_text body = {0};
+  eb_img_item(&w, v); /* the root */
+  for (long k = 0; k < w.nobjs && !w.bad; k++) {
+    eb_text_puts(&w.t, "\n");
+    V x = w.objs[k];
+    V *p = EB_OBJ(x);
+    char num[40];
+    long kind = EB_KIND(p);
+    if (kind == K_PAIR) eb_text_puts(&w.t, "P"), eb_img_item(&w, p[1]), eb_img_item(&w, p[2]);
+    else if (kind == K_VEC || kind == K_REC) {
+      long n = EB_NSHOWN(p);
+      eb_text_put(&w.t, num, snprintf(num, sizeof num, "%c %ld", kind == K_VEC ? 'V' : 'R', n));
+      for (long i = 0; i < n; i++) eb_img_item(&w, p[1 + EB_RAW(p) + i]);
+    } else if (kind == K_MAP) eb_img_table(&w, EB_MAP_TAB(x), EB_MAP_CAP(x), EB_MAP_N(x), "M");
+    else if (kind == K_BLD) {
+      eb_bld *b = eb_bld_of(x);
+      if (b->kind == B_VEC) {
+        eb_text_put(&w.t, num, snprintf(num, sizeof num, "BV %ld", b->n));
+        for (long i = 0; i < b->n; i++) eb_img_item(&w, b->slots[i]);
+      } else if (b->kind == B_MAP) eb_img_table(&w, b->slots, b->cap, b->n, "BM");
+      else {
+        eb_text_puts(&w.t, "BS");
+        eb_img_bytes(&w.t, " \"", b->bytes, b->n);
+      }
+    } else w.bad = x;
+  }
+  free(w.ids.keys), free(w.ids.vals), free(w.syms.keys), free(w.syms.vals), free(w.objs);
+  if (w.bad) {
+    free(w.t.s);
+    return eb_cons(EB_FALSE, w.bad);
+  }
+  char head[64];
+  eb_text_put(&body, head, snprintf(head, sizeof head, "ebimage1 %ld\n", w.nobjs));
+  eb_text_put(&body, w.t.s, w.t.n);
+  eb_text_puts(&body, "\n");
+  free(w.t.s);
+  V s = eb_string(body.s, body.n);
+  free(body.s);
+  V counts[6] = {s, EB_FIX(w.nobjs), EB_FIX(w.nsyms), EB_FIX(w.nnames), EB_FIX(w.nprims), EB_FIX(w.ngens)};
+  return eb_cons(EB_TRUE, eb_vector(6, counts));
+}
+/* (c-image-load text prims genv fork? offset renames) -> (value . the
+   largest name number ·gN it renamed): an image read back, its objects
+   made anew, its generated names x·gN renamed x·g(N + offset), so it can't
+   capture a name of this process, and a symbol renames maps given its name
+   there (#f: none) */
+typedef struct { const char *s; long i, n; V prims, genv; V *objs; long offset, top; V renames; } eb_unimager;
+static void eb_unimg_bad(void) { eb_trap("image-load: not an image, or an image of another format"); }
+static long eb_unimg_num(eb_unimager *r) {
+  long sign = 1, n = 0;
+  if (r->i < r->n && r->s[r->i] == '-') sign = -1, r->i++;
+  if (r->i >= r->n || r->s[r->i] < '0' || r->s[r->i] > '9') eb_unimg_bad();
+  while (r->i < r->n && r->s[r->i] >= '0' && r->s[r->i] <= '9') n = 10 * n + (r->s[r->i++] - '0');
+  return sign * n;
+}
+static const char *eb_unimg_bytes(eb_unimager *r, long *len) {
+  *len = eb_unimg_num(r);
+  if (r->i >= r->n || r->s[r->i] != ':' || r->i + 1 + *len > r->n) eb_unimg_bad();
+  const char *p = r->s + r->i + 1;
+  r->i += 1 + *len;
+  return p;
+}
+static V eb_unimg_item(eb_unimager *r) {
+  if (r->i >= r->n || r->s[r->i] != ' ') eb_unimg_bad();
+  char c = r->s[++r->i];
+  r->i++;
+  long len;
+  const char *p;
+  switch (c) {
+  case 'n': return EB_NIL;
+  case 't': return EB_TRUE;
+  case 'f': return EB_FALSE;
+  case 'G': return r->genv;
+  case 'i': return eb_int(eb_unimg_num(r));
+  case 'o': {
+    if (r->i + 16 > r->n) eb_unimg_bad();
+    char hex[17];
+    memcpy(hex, r->s + r->i, 16), hex[16] = 0;
+    r->i += 16;
+    return (V)strtoul(hex, 0, 16);
+  }
+  case '@': {
+    long k = eb_unimg_num(r);
+    if (!r->objs || k < 0) eb_unimg_bad();
+    return r->objs[k];
+  }
+  case '"': p = eb_unimg_bytes(r, &len); return eb_string(p, len);
+  case 'p': {
+    p = eb_unimg_bytes(r, &len);
+    char name[512];
+    snprintf(name, sizeof name, "%.*s", (int)len, p);
+    const V *tab;
+    long cap, n;
+    eb_map_view(r->prims, &tab, &cap, &n, "image-load");
+    long i = eb_find(tab, cap, eb_intern(name), "image-load");
+    if (i < 0) eb_trap("image-load: the image names a primitive this program doesn't have");
+    return tab[2 * i + 1];
+  }
+  case 's': {
+    p = eb_unimg_bytes(r, &len);
+    char *name = malloc((size_t)len + 40);
+    if (!name) eb_trap("out of memory");
+    memcpy(name, p, (size_t)len), name[len] = 0;
+    if (eb_sym_has(name, "\xc2\xb7g", 1)) { /* renamed: base·g(N + offset) */
+      char *d = strstr(name, "\xc2\xb7g") + 3;
+      long k = strtol(d, 0, 10);
+      if (k > r->top) r->top = k;
+      snprintf(d, 32, "%ld", k + r->offset);
+    }
+    V s = eb_intern(name);
+    free(name);
+    if (r->renames != EB_FALSE) { /* a name the parent has under another (par-map's content names) */
+      const V *tab;
+      long cap, n;
+      eb_map_view(r->renames, &tab, &cap, &n, "image-load");
+      long i = eb_find(tab, cap, s, "image-load");
+      if (i >= 0) s = tab[2 * i + 1];
+    }
+    return s;
+  }
+  default: eb_unimg_bad();
+  }
+  return EB_NIL;
+}
+static V eb_image_load(long nargs, const V *xs) {
+  if (nargs != 6 || !eb_kind_is(xs[0], K_STR))
+    eb_trap("c-image-load: expected (c-image-load text prims genv fork? offset renames)");
+  eb_unimager r = {EB_STR_BYTES(xs[0]), 0, EB_STR_LEN(xs[0]), xs[1], xs[2], 0, eb_ival(xs[4], "c-image-load"), 0, xs[5]};
+  if (r.n < 9 || memcmp(r.s, "ebimage1 ", 9) != 0) eb_unimg_bad();
+  r.i = 9;
+  long n = eb_unimg_num(&r);
+  if (n < 0 || r.i >= r.n || r.s[r.i] != '\n') eb_unimg_bad();
+  long root = ++r.i;
+  while (r.i < r.n && r.s[r.i] != '\n') r.i++; /* the root's line, read last */
+  long *at = malloc((size_t)(n ? n : 1) * sizeof(long));
+  r.objs = calloc((size_t)(n ? n : 1), sizeof(V));
+  if (!at || !r.objs) eb_trap("out of memory");
+  /* first: every object made, its items not yet read (a later object may be named first) */
+  for (long k = 0; k < n; k++) {
+    if (r.i >= r.n || r.s[r.i] != '\n') eb_unimg_bad();
+    r.i++;
+    at[k] = r.i;
+    char c0 = r.s[r.i], c1 = r.i + 1 < r.n ? r.s[r.i + 1] : 0;
+    if (c0 == 'P') r.objs[k] = eb_cons(EB_NIL, EB_NIL);
+    else if (c0 == 'B' && c1 == 'S') r.objs[k] = eb_bld_new(B_STR);
+    else {
+      r.i += c0 == 'B' ? 2 : 1;
+      if (r.i >= r.n || r.s[r.i] != ' ') eb_unimg_bad();
+      r.i++;
+      long m = eb_unimg_num(&r);
+      if (m < 0) eb_unimg_bad();
+      if (c0 == 'V' || c0 == 'R') {
+        V *p = eb_alloc(c0 == 'V' ? K_VEC : K_REC, 0, m);
+        for (long i = 0; i < m; i++) p[1 + i] = EB_NIL;
+        r.objs[k] = (V)p;
+      } else if (c0 == 'M') r.objs[k] = eb_map_alloc(m, eb_cap_for(m));
+      else if (c0 == 'B' && c1 == 'V') r.objs[k] = eb_bld_new(B_VEC);
+      else if (c0 == 'B' && c1 == 'M') r.objs[k] = eb_bld_new(B_MAP);
+      else eb_unimg_bad();
+    }
+    while (r.i < r.n && r.s[r.i] != '\n') r.i++;
+  }
+  /* then their items */
+  for (long k = 0; k < n; k++) {
+    r.i = at[k];
+    char c0 = r.s[r.i], c1 = r.s[r.i + 1];
+    V o = r.objs[k];
+    if (c0 == 'P') {
+      r.i++;
+      EB_OBJ(o)[1] = eb_unimg_item(&r);
+      EB_OBJ(o)[2] = eb_unimg_item(&r);
+      continue;
+    }
+    if (c0 == 'B' && c1 == 'S') {
+      r.i += 2;
+      if (r.i + 1 >= r.n || r.s[r.i] != ' ' || r.s[r.i + 1] != '"') eb_unimg_bad();
+      r.i += 2;
+      long len;
+      const char *p = eb_unimg_bytes(&r, &len);
+      eb_push(o, eb_string(p, len));
+      continue;
+    }
+    r.i += c0 == 'B' ? 3 : 2;
+    long m = eb_unimg_num(&r);
+    for (long i = 0; i < m; i++) {
+      if (c0 == 'V' || c0 == 'R') EB_OBJ(o)[1 + i] = eb_unimg_item(&r);
+      else if (c0 == 'B' && c1 == 'V') eb_push(o, eb_unimg_item(&r));
+      else {
+        V key = eb_unimg_item(&r), val = eb_unimg_item(&r);
+        if (c0 == 'M') eb_tab_put(EB_MAP_TAB(o), EB_MAP_CAP(o), key, val);
+        else eb_map_set_x(o, key, val);
+      }
+    }
+  }
+  r.i = root; /* the root: one item, on its own line */
+  V v = eb_unimg_item(&r);
+  free(at), free(r.objs);
+  return eb_cons(v, EB_FIX(r.top));
+}
+/* (content-digest s) -> 12 hex digits, s's blake2b digest (content-hash's) */
+static V eb_content_digest(V s) {
+  if (!eb_kind_is(s, K_STR)) eb_trap("content-digest: expected a string");
+  char hex[16];
+  snprintf(hex, sizeof hex, "%012llx", (unsigned long long)eb_digest48((const unsigned char *)EB_STR_BYTES(s), EB_STR_LEN(s)));
+  return eb_string(hex, 12);
+}
+/* (c-fork-join n task) -> (what task 0 returned ... what task n-1 did): each
+   (task i), a string, computed in a child process forked from this one
+   (par-map, 33); a child's own heap is the copy fork gives it, so what it
+   returns is an image (fork? above) */
+static V eb_fork_join(V nv, V task) {
+  long n = eb_ival(nv, "c-fork-join");
+  if (n < 1 || n > 1024) eb_trap("c-fork-join: between 1 and 1024 workers");
+  fflush(stdout), fflush(stderr);
+  eb_fork_top = eb_top;
+  int *fds = malloc((size_t)n * sizeof(int));
+  pid_t *pids = malloc((size_t)n * sizeof(pid_t));
+  if (!fds || !pids) eb_trap("out of memory");
+  for (long i = 0; i < n; i++) {
+    int p[2];
+    if (pipe(p) != 0) eb_trap("c-fork-join: can't make a pipe");
+    pid_t pid = fork();
+    if (pid < 0) eb_trap("c-fork-join: can't fork");
+    if (pid == 0) { /* the worker: whatever happens, it ends here */
+      close(p[0]);
+      for (long j = 0; j < i; j++) close(fds[j]);
+      V s = EB_CALL1(task, EB_FIX(i));
+      long len = eb_kind_is(s, K_STR) ? EB_STR_LEN(s) : 0;
+      const char *b = len ? EB_STR_BYTES(s) : "";
+      for (long k = 0; k < len;) {
+        ssize_t w = write(p[1], b + k, (size_t)(len - k));
+        if (w <= 0) break;
+        k += w;
+      }
+      _exit(0);
+    }
+    close(p[1]);
+    fds[i] = p[0], pids[i] = pid;
+  }
+  V *outs = malloc((size_t)n * sizeof(V));
+  if (!outs) eb_trap("out of memory");
+  eb_text t = {0};
+  for (long i = 0; i < n; i++) {
+    char buf[65536];
+    ssize_t k;
+    t.n = 0;
+    while ((k = read(fds[i], buf, sizeof buf)) > 0) eb_text_put(&t, buf, k);
+    close(fds[i]);
+    waitpid(pids[i], 0, 0);
+    outs[i] = eb_string(t.s ? t.s : "", t.n);
+  }
+  free(t.s);
+  V r = EB_NIL;
+  for (long i = n - 1; i >= 0; i--) r = eb_cons(outs[i], r);
+  free(outs), free(fds), free(pids);
+  return r;
 }
 
 /* ------------------------------------------------------------- equality */
@@ -1563,8 +2109,8 @@ static int eb_equal(V a, V b) {
     return 1;
   }
   if (eb_kind_is(a, K_REC) && eb_kind_is(b, K_REC)) {
-    long n = EB_NFIELDS(EB_OBJ(a));
-    if (n != EB_NFIELDS(EB_OBJ(b))) return 0;
+    long n = EB_NSHOWN(EB_OBJ(a));
+    if (n != EB_NSHOWN(EB_OBJ(b))) return 0;
     for (long i = 0; i < n; i++)
       if (!eb_equal(EB_OBJ(a)[1 + i], EB_OBJ(b)[1 + i])) return 0;
     return 1;
@@ -1624,7 +2170,7 @@ static void eb_show(FILE *o, V v, int top) {
     fputc(')', o);
   } else if (eb_kind_is(v, K_REC)) {
     fputs("#<", o);
-    for (long i = 0; i < EB_NFIELDS(EB_OBJ(v)); i++) {
+    for (long i = 0; i < EB_NSHOWN(EB_OBJ(v)); i++) {
       if (i) fputc(' ', o);
       eb_show(o, EB_OBJ(v)[1 + i], 0);
     }

@@ -60,19 +60,22 @@
 ;; that it is the prototype's.
 (prims
   %quiet * *% + +% - -% / < <= = > >= allocs apply as-i16 as-i32 as-i8 as-u16 as-u32 as-u64 as-u8
-  block-fn builder-info c-call c-compile c-debug c-emit c-exe c-exec c-hosted-call c-hosted-run
-  c-hosted-stats c-import c-load c-prelude c-run c-time c-write car cdr check clock-ns code-authority
-  code-const? code-of code-of-body code-report code-value code? command-line compiled? compiling? cons
-  content-hash declared dump-trace eb-build empty-map eq? equal? error freeze! gen-and gen-app
-  gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or generated genlet heap-objects hosted-c
-  hosted-exe hosted-heap hosted-load image-info image-load image-save index index-proof int? kernel
-  lift list list->vector live-peak make-record map-get map-has? map-keys map-remove map-remove!
-  map-set map-set! map-size map? mkgenlet mod module-instances not null? num? offshore pair? par-map
-  par-stats print program-state proof-for? proof-hi proof-index proof-lo proof-trusted?
-  proof-vectors proof? push! read-file record-fields record-get record-in? record-of? record-tag
-  record? regions same-code? scope-check show source-code splice-generate staged-fn steps str?
-  string string->symbol string-append string-concat string-length string-ref substring surface-show
-  sym? symbol->string symbol-append syntax->datum syntax-parts syntax? tick! ticks time-per-call
-  trace-regions transient transient? trust-index try unchecked-add unchecked-ref unchecked-set!
-  vector vector->list vector-length vector-ref vector-set vector-set! vector? wall-time with-arena
-  with-builder with-locus with-locus-rec words wrap-i16 wrap-i32 wrap-i8 wrap-u16 wrap-u32 wrap-u8)
+  block-fn builder-arena builder-arena! builder-info c-call c-compile c-debug c-emit c-exe c-exec
+  c-fork-join c-hosted-call c-hosted-run c-hosted-stats c-image-dump c-image-load c-import c-load
+  c-prelude c-run c-temp-path c-time c-write car cdr check clock-ns code-authority code-const?
+  code-of code-of-body code-report code-value code? command-line compiled? compiling? cons
+  content-digest content-hash declared dump-trace eb-build empty-map eq? equal? error freeze!
+  gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or generated genlet
+  heap-objects heap-reach hosted-c hosted-exe hosted-heap hosted-load image-info image-load
+  image-save index index-proof int? kernel lift list list->vector live-peak make-record map-get
+  map-has? map-keys map-remove map-remove! map-set map-set! map-size map? mkgenlet mod
+  module-instances not null? num? object-words offshore pair? par-map par-stats print program-state
+  proof-for? proof-hi proof-index proof-lo proof-trusted? proof-vectors proof? push! read-file
+  record-fields record-get record-in? record-of? record-tag record? regions same-code? scope-check
+  show source-code splice-generate staged-fn steps str? string string->symbol string-append
+  string-concat string-length string-ref substring surface-show sym? symbol->string symbol-append
+  syntax->datum syntax-parts syntax? tick! ticks time-per-call trace-floor! trace-id trace-mark
+  trace-reach trace-regions transient transient? trust-index try unchecked-add unchecked-ref
+  unchecked-set! vector vector->list vector-length vector-ref vector-set vector-set! vector?
+  wall-time with-arena with-builder with-locus with-locus-rec words wrap-i16 wrap-i32 wrap-i8
+  wrap-u16 wrap-u32 wrap-u8)

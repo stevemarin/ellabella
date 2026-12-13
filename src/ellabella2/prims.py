@@ -2222,7 +2222,10 @@ def install_prims(I: Interp) -> None:
 
     # what native.eb's hosted-load (62) and c-load (64) call: runtime/eb.c's,
     # here so that its source runs at stage 0, as program-state is
-    for name in ("c-hosted-run", "c-hosted-call", "c-hosted-stats", "c-call", "c-write"):
+    for name in ("c-hosted-run", "c-hosted-call", "c-hosted-stats", "c-call", "c-write",
+                 "trace-floor!", "trace-mark", "trace-id", "trace-reach", "heap-reach",
+                 "object-words", "c-temp-path", "builder-arena", "builder-arena!",
+                 "c-image-dump", "c-image-load", "c-fork-join", "content-digest"):  # and 66's
         g[S(name)] = native_runtime(name)
 
     @p("c-exec")

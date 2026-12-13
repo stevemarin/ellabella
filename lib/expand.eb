@@ -44,7 +44,11 @@
 ;; or (run . def), run taking (run c)'s Core and the module's globals, def
 ;; a module-level function's name once it is defined (native.eb's), 30 each
 ;; source file's path by its base name, as positions give it (reader.py's
-;; SOURCES: a kernel's #line directives name it, 64).
+;; SOURCES: a kernel's #line directives name it, 64), 31 the meter while one
+;; runs, else #f, and 32 the meter (code.eb's m-new!, 66), 33 the arena
+;; the object program runs in (49): a number, what each one is in 34 (a
+;; builder of descriptions); a builder it makes is written only there, 35
+;; the last par-map's (workers . bytes) (native.eb's, 33).
 
 (import "read.eb")
 (import "code.eb")
@@ -55,7 +59,7 @@
 (import "core.eb")
 (import "later.eb")
 (import "surface.eb")
-(export basename ex-init! run-program run-source ex-run-forms ex-prims src->core
+(export basename ex-init! in-arena arena-what run-program run-source ex-run-forms ex-prims src->core
         ex-state ex-state-set! ex-protect ex-ctx-splices ex-ctx-lookup ex-ctx-stdlib? ex-ctx-program?
         ex-ctx-path ex-effect-name? ex-privileged? ex-global? ex-defined? ex-keyword?
         ex-unbound-in-bracket ex-stage-error ex-lang-error ex-package-reader ex-generated-effect
@@ -73,6 +77,9 @@
         (push! s (set-of-list (cons 'error (config 'effects))))
         (push! s 'code) (push! s nil) (push! s (transient empty-map)) (push! s #f)
         (push! s (transient empty-map))
+        (push! s #f) (push! s (transient (vector 0 0 0 0 #f 0 0 0)))   ; 31, 32: the meters (code.eb, 66)
+        (push! s 1) (push! s (transient (vector "any arena" "the setup")))  ; 33, 34: arenas (49, natively 66)
+        (push! s (cons 0 0))               ; 35: the last par-map's workers and bytes copied in (33)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -321,7 +328,7 @@
                                       (fn () (build-module (core (vector 'fn (core (list->vector params) "") body) "") -1))))
                    (v (ev-now fn-ast))
                    (named (if (core-closure? v)
-                              (make-closure (core-closure-params v) (core-closure-body v) (core-closure-env v) name)
+                              (closure-named v name)
                               v)))
               (do (box-set! (st 14) name (cons named (if (< dot 0) nil dot)))
                   (let c (st 12)
@@ -477,7 +484,17 @@
 ;; ---------------------------------------------------------------- running
 ;; As Interp.run_forms: a definition binds a module-level name (a function
 ;; it defines is named after it); any other form is evaluated.
+;; Each top-level form runs in an arena of its own (49), with-arena too.
+(def (new-arena! what)             ; -> the arena it was in
+  (let* ((ds (st 34)) (saved (st 33)))
+    (do (st-set! 33 (vector-length ds)) (push! ds what) saved)))
+(def (in-arena what thunk)
+  (let saved (new-arena! what) (protect thunk (fn () (st-set! 33 saved)))))
+(def (arena-what n) (vector-ref (st 34) n))
 (def (run-form c)
+  (let* ((saved (new-arena! (string-append "the top-level form " (core-where c)))) (v (run-form-here c)))
+    (do (st-set! 33 saved) v)))
+(def (run-form-here c)
   (let* ((genv (st 6)) (items (if (core? c) (core-items c) (vector))))
     (if (and (> (vector-length items) 2) (eq? (vector-ref items 0) 'def))
         (let x (vector-ref items 1)
@@ -495,7 +512,7 @@
                         (map-remove! (st 28) x))
                     (let v (eb-ev e genv)
                       (do (define-global! x (if (and (core-closure? v) (not (record-get v 'closure 3)))
-                                                (make-closure (core-closure-params v) (core-closure-body v) (core-closure-env v) x)
+                                                (closure-named v x)
                                                 v))
                           (if (map-has? (st 28) x) (compiled-def! x) nil)))))))
         (eb-ev c genv))))
@@ -517,8 +534,11 @@
         (cx! child 12 empty-map) (cx! child 13 empty-map)
         (cx! child 14 file)        ; check's source is the program's own: it may not redefine
         (expand-forms (source-forms src file) child))))
-(def (run-program file) (run-source file (read-text file)))
-(def (run-source file text)        ; a program, given its text and where it is
+(def (run-program file checked) (run-source file (read-text file) checked))
+;; A program, given its text and where it is. checked: #f, or (checked
+;; forms) -> #t to run them: the level check of the whole program, once it
+;; is expanded (cli.py's, check.eb's check-forms).
+(def (run-source file text checked)
   (do (ex-run-forms (expand-forms (source-forms (config 'prelude) "prelude") nil))
       (let* ((pp (string-append (config 'stdlib) "/prelude.eb"))
              (pc (new-ctx pp 0 #f (splices-here) #f)))
@@ -526,7 +546,8 @@
             (st-set! 16 (box-map (cx pc 8)))))
       (let pc (new-ctx file 0 #t (st 16) #t)
         (do (st-set! 27 pc)
-            (ex-run-forms (expand-forms (source-forms text file) pc))))))
+            (let forms (expand-forms (source-forms text file) pc)
+              (if (or (not checked) (checked forms)) (ex-run-forms forms) nil))))))
 
 ;; (source-code "e" [file]) (46): the code of expression e, as a bracket in
 ;; this module builds it, in a copy of its scope that defines nothing

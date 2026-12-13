@@ -1,0 +1,70 @@
+; 66 — the native gaps closed: meters, images, par-map, arenas, the check.
+;
+;   uv run ellabella2 --native experiments/66-native-tools.msp
+;
+; Until 65 eight experiments stopped natively on a primitive the native
+; program lacked: the memory meters of 21-21d, 34 and 49 (allocs, words,
+; live-peak, regions, trace-regions, dump-trace, heap-objects, code-report),
+; images (image-info, image-save, image-load, content-hash, 32) and par-map
+; (33). Builders weren't kept to their arena (49), and the level check of a
+; whole program didn't run before it. Now all of it is native, so every
+; experiment runs to its end with no Python.
+;
+; The meters measure the implementation running them. Natively they count
+; what the object program makes (pairs, closures, code values, maps) and
+; trace one call: each object made with the traced objects it points to,
+; each closure call with what its closure and arguments reach, each return
+; with what its result reaches (runtime/eb.c numbers a traced object in a
+; field of its own). Where the prototype's numbers come from its Python heap
+; (a quote made anew each time it is evaluated, maps as tries, what Python's
+; frames keep alive), the native numbers differ; what the object program
+; itself allocates is the same. This file prints only what both agree on.
+
+(print "=== what a call allocates: the same in both")
+(def (build n) (if (= n 0) nil (cons n (build (- n 1)))))
+(print "build 100:   " (cdr (allocs (fn () (build 100)))))
+(print "map + list:  " (cdr (allocs (fn () (map (fn (x) (* x x)) (list 1 2 3 4))))))
+(print "a closure:   " (cdr (allocs (fn () (fn (y) y)))))
+(print "code values: " (nth (allocs (fn () `(+ 1 ~(lift 2)))) 3))
+(print "words, a vector of 100 by a builder:"
+       (cdr (words (fn () (let b (transient (vector))
+                            (letrec go (fn (i) (if (= i 100) (freeze! b) (do (push! b i) (go (+ i 1)))))
+                              (go 0)))))))
+(print "heap objects of (1 2 (3)):" (heap-objects (list 1 2 (list 3))))
+(print "code-report:" (code-report `(fn (n) (letrec loop (fn (i acc) (if (= i n) acc (loop (+ i 1) (cons i acc))))
+                                           (loop 0 nil)))))
+
+(print "")
+(print "=== collection simulated on a trace: nothing dropped is used again")
+(def (sum-squares n) (if (= n 0) 0 (+ (* n n) (sum-squares (- n 1)))))
+(def (squares n) (map (fn (i) (* i i)) (build n)))
+(let r (trace-regions (fn () (squares 300)) 64 #t)
+  (print "squares 300: allocated" (nth r 1) " use-after-free" (nth r 6)))
+(let r (regions (fn () (squares 300)) 64 #t)
+  (print "             escapes" (nth r 5) " result" (length (car r))))
+
+(print "")
+(print "=== images: data and code copied out and back")
+(def (power n x) (if (= n 0) `1 `(* ~x ~(power (- n 1) x))))
+(def v (list 'a "text" (vector 1 2) (map-set empty-map 'k 1) (gen-fn '(x) (fn (xs) (power 3 (car xs))))))
+(image-save v "build/66-v.img")
+(def w (image-load "build/66-v.img"))
+(print "loaded:" w)
+(print "the loaded code runs:" ((run (nth w 4)) 5))
+(print "same content:" (equal? (content-hash (nth v 4)) (content-hash (nth w 4))))
+(print "a closure is an image:" (car (try (fn () (image-info (fn (x) x))))))
+
+(print "")
+(print "=== par-map is map")
+(def (gen-power n) (gen-fn '(x) (fn (xs) (power n (car xs)))))
+(print "same code, 1 to 4 workers:"
+       (map (fn (k) (equal? (show (map gen-power '(1 2 3 4 5))) (show (par-map gen-power '(1 2 3 4 5) k)))) '(1 2 3 4)))
+(print "workers:" (cdr (assoc 'workers (par-stats))))
+(print "a task has no effects:" (car (try (fn () (par-map (fn (x) (print x)) '(1 2) 2)))))
+
+(print "")
+(print "=== a builder is written only in its arena")
+(def outer (transient (vector)))
+(print "from a with-arena:" (car (try (fn () (with-arena (fn () (push! outer 1)))))))
+(print "in its own:       " (with-arena (fn () (let b (transient (vector)) (do (push! b 1) (freeze! b))))))
+(print "equal? on a builder:" (car (try (fn () (equal? outer outer)))))
