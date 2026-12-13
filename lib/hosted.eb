@@ -191,6 +191,7 @@
         (list '- -1 (fn (as) (if (null? (cdr as)) (string-append "eb_sub(EB_FIX(0), " (car as) ")")
                                  ((fold "eb_sub" "") as))))
         (list '/ 2 (bin "eb_div")) (list 'mod 2 (bin "eb_mod"))
+        (list '+% 2 (bin "eb_add_wrap")) (list '-% 2 (bin "eb_sub_wrap")) (list '*% 2 (bin "eb_mul_wrap"))
         (list '< 2 (bin "eb_lt")) (list '> 2 (bin "eb_gt")) (list '<= 2 (bin "eb_le"))
         (list '>= 2 (bin "eb_ge")) (list '= 2 (bin "eb_num_eq"))
         (list 'not 1 (fn (as) (string-append "EB_BOOL(!EB_TRUTHY(" (car as) "))")))
@@ -234,7 +235,8 @@
         ;; for the native hosted tier (62): building and running C programs
         (list 'c-compile -1 (varargs "eb_c_compile")) (list 'c-exec -1 (varargs "eb_c_exec"))
         (list 'c-hosted-run 1 (bin1 "eb_c_hosted_run")) (list 'c-hosted-call 3 (bin "eb_c_hosted_call"))
-        (list 'c-hosted-stats 1 (bin1 "eb_c_hosted_stats"))
+        (list 'c-hosted-stats 1 (bin1 "eb_c_hosted_stats")) (list 'c-call 3 (bin "eb_c_call"))
+        (list 'c-write 2 (bin "eb_c_write"))
         (list 'tick! 0 (fn (as) "eb_tick()")) (list 'ticks 0 (fn (as) "eb_tick_count()"))
         (list 'clock-ns 0 (fn (as) "eb_clock_ns()"))
         (list 'program-state 0 (fn (as) "eb_program_state()"))))

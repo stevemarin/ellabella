@@ -37,7 +37,7 @@
         code-init! in-list? bytes-at? keep vec->list mset-remove! each-item st st-set! serial! stage-error lang-error protect rethrow buf->vector
         make-code code-ast code-fv code-vb code-cand code-value? empty-set
         set-items set-has? set-size set-meets? set-of mset-new mset-add! set-union! set-freeze
-        make-vb make-rec-vb vb-kind vb-var vb-fv vb-locus vb-gen vb-key vb-n refuse-kernel-forms make-locus locus? locus-rec? locus-n
+        make-vb make-rec-vb vb-kind vb-var vb-fv vb-locus vb-gen vb-key vb-n refuse-kernel-forms check-core make-locus locus? locus-rec? locus-n
         gen? gen-sym content-name content closed-ast canonical check-scope check-closed
         cv-kind-items cv-bound-names keywords
         cv-gen cv-gen? cv-gen-sym cv-gsym? cv-lift
@@ -300,8 +300,15 @@
     (if (= n 0) "v" (substring s 0 n))))
 
 (def (cv-fresh x src)              ; a binder's new name; src describes the binder
-  (let g (string->symbol (string-append (base-name x) "·g" (show-int (serial!))))
-    (do (map-set! (st 1) g src) g)))
+  (do (if (splice-in-scope? x)       ; Interp.fresh's rule: a splice's name is never a variable
+          (stage-error (string-append (symbol-name x) " is a splice, so it can't be bound as a variable: rename the variable"
+                                      (if (str? src) (string-append "\n    " src) "")))
+          nil)
+      (let g (string->symbol (string-append (base-name x) "·g" (show-int (serial!))))
+        (do (map-set! (st 1) g src) g))))
+(def (splice-in-scope? x)          ; is x a splice where code is built? (expand.eb's state 14: a box)
+  (and (sym? x) (> (vector-length (program-state)) 14)
+       (let b (st 14) (and (transient? b) (map-has? (vector-ref b 0) x)))))
 (def (content-name x key binder)   ; the name of the request whose content is key
   (let* ((base (base-name x)) (k (string-append base " " key)) (tab (st 2)))
     (if (map-has? tab k) (map-get tab k)
@@ -354,19 +361,76 @@
     (do (st-set! 3 (append (vec->list (buf->vector qs)) saved))
         (protect thunk (fn () (st-set! 3 saved))))))
 
-;; run refuses set! and while: they are for kernels (core.check_core's
-;; rule; the rest of it holds of what bracket.eb builds)
-(def (refuse-kernel-forms a)
-  (if (and (core? a) (> (vector-length (core-items a)) 0))
-      (let h (vector-ref (core-items a) 0)
-        (cond ((eq? h 'quote) nil)
-              ((or (eq? h 'set!) (eq? h 'while))
-               (stage-error (string-append "run refuses " (symbol-name h)
-                                           ": it is for kernels, which offshore accepts; code that is run is immutable\n    "
-                                           (clip (flat a) 70)
-                                           (if (> (string-length (core-where a)) 0) (string-append "\n  " (core-where a)) ""))))
-              (else (each-item refuse-kernel-forms (core-items a)))))
-      nil))
+;; core.py's check_core: a StageError unless a is Core at level. kernel:
+;; may it use set! and while (offshore's, kernel's)? run's code may not.
+;; top: may it be definitions (a splice's)? inner: may an escape be left at
+;; level 1 (47b)? (refuse-kernel-forms a) is what run checks.
+(def (refuse-kernel-forms a) (check-core a #f 1 #f #f))
+(def (core-error msg a prefix)
+  (let w (if (core? a) (core-where a) "")
+    (stage-error (string-concat (list prefix msg "\n    " (clip (flat a) 70) (if (> (string-length w) 0) (string-append "\n  " w) ""))))))
+(def (check-core a kernel level top inner)
+  (cond ((sym? a) (if (in-list? a keywords) (core-error (string-append (symbol-name a) " is a keyword, not a variable") a "not Core: ") nil))
+        ((cv-slot? a) (check-core (cv-slot-ast a) kernel level #f inner))
+        ((not (core? a)) nil)      ; literals, persisted values, global references
+        ((= (vector-length (core-items a)) 0) nil)
+        (else (check-core-form a (core-items a) (vector-ref (core-items a) 0) (vector-length (core-items a)) kernel level top inner))))
+(def (check-core-form a f h n kernel level top inner)
+  (let* ((bad (fn (msg) (core-error msg a "not Core: ")))
+         (binder (fn (x) (if (cv-gsym? x) nil (bad (string-concat (list (symbol-name h) " binds " (clip (flat x) 30) ", not a generated variable"))))))
+         (sub (fn (x) (check-core x kernel level #f inner)))
+         (subs (fn (i) (letrec go (fn (k) (if (>= k n) nil (do (sub (vector-ref f k)) (go (+ k 1))))) (go i)))))
+    (cond ((eq? h 'quote) (if (= n 2) nil (bad "quote takes one datum")))
+          ((eq? h 'fn)
+           (if (not (and (= n 3) (core? (vector-ref f 1)))) (bad "expected (fn (x ...) e)")
+               (let ps (vec->list (core-items (vector-ref f 1)))
+                 (do (each-of binder ps)
+                     (if (dup? ps) (bad "fn binds a variable twice") nil)
+                     (sub (vector-ref f 2))))))
+          ((eq? h 'let) (if (= n 4) (do (binder (vector-ref f 1)) (subs 2)) (bad "expected (let x e e)")))
+          ((and (eq? h 'letrec) (= n 3))
+           (if (not (core? (vector-ref f 1))) (bad "expected (letrec ((x e) ...) e)")
+               (do (each-of (fn (b) (if (and (core? b) (= (vector-length (core-items b)) 2))
+                                        (do (binder (vector-ref (core-items b) 0)) (sub (vector-ref (core-items b) 1)))
+                                        (bad "expected (letrec ((x e) ...) e)")))
+                            (vec->list (core-items (vector-ref f 1))))
+                   (sub (vector-ref f 2)))))
+          ((eq? h 'letrec) (if (= n 4) (do (binder (vector-ref f 1)) (subs 2)) (bad "expected (letrec x e e) or (letrec ((x e) ...) e)")))
+          ((eq? h 'if) (if (or (= n 3) (= n 4)) (subs 1) (bad "expected (if e e) or (if e e e)")))
+          ((eq? h 'cond)
+           (letrec go (fn (i)
+                        (if (>= i n) nil
+                            (let c (vector-ref f i)
+                              (do (if (and (core? c) (= (vector-length (core-items c)) 2)) nil (bad "expected (cond (e e) ... [(else e)])"))
+                                  (if (eq? (vector-ref (core-items c) 0) 'else)
+                                      (if (= i (- n 1)) nil (bad "else must be the last cond clause"))
+                                      (sub (vector-ref (core-items c) 0)))
+                                  (sub (vector-ref (core-items c) 1))
+                                  (go (+ i 1))))))
+             (go 1)))
+          ((or (eq? h 'and) (eq? h 'or)) (subs 1))
+          ((eq? h 'do)
+           (if (< n 2) (bad "(do) needs at least one expression")
+               (letrec go (fn (k) (if (>= k n) nil (do (check-core (vector-ref f k) kernel level top inner) (go (+ k 1))))) (go 1))))
+          ((and (or (eq? h 'def) (eq? h 'def~)) top)
+           (if (and (= n 3) (sym? (vector-ref f 1)) (not (cv-gsym? (vector-ref f 1)))) (sub (vector-ref f 2))
+               (bad (string-concat (list "expected (" (symbol-name h) " name e)")))))
+          ((or (eq? h 'set!) (eq? h 'while))
+           (cond ((not kernel)
+                  (core-error (string-append "run refuses " (symbol-name h)
+                                             ": it is for kernels, which offshore accepts; code that is run is immutable")
+                              a ""))
+                 ((eq? h 'set!) (if (= n 3) (do (binder (vector-ref f 1)) (sub (vector-ref f 2))) (bad "expected (set! x e)")))
+                 (else (if (>= n 3) (subs 1) (bad "expected (while test e ...)")))))
+          ((eq? h 'run) (if (= n 2) (sub (vector-ref f 1)) (bad "expected (run e)")))
+          ((eq? h 'code) (if (= n 2) (check-core (vector-ref f 1) kernel (+ level 1) #f inner) (bad "expected (code e)")))
+          ((eq? h 'esc)
+           (if (or (not (= n 2)) (and (< level 2) (not inner))) (bad "an escape (~) left in Core")
+               (check-core (vector-ref f 1) kernel (if (> level 2) (- level 1) 1) #f inner)))
+          ((and (sym? h) (in-list? h keywords)) (bad (string-append (symbol-name h) " is not a Core form")))
+          (else (subs 0)))))
+(def (each-of f xs) (if (null? xs) nil (do (f (car xs)) (each-of f (cdr xs)))))
+(def (dup? xs) (and (pair? xs) (or (in-list? (car xs) (cdr xs)) (dup? (cdr xs)))))
 
 ;; ---------------------------------------------------------------- building's other needs
 (def (cv-lift v)                   ; a stage-0 value in code: cross-stage persistence
@@ -408,6 +472,7 @@
   (do (if (>= n 10) (digits! b (/ n 10)) nil)
       (push! b (+ 48 (mod n 10)))))
 
+(def (signed n) (if (< n 0) (show-int n) (string-append "+" (show-int n))))
 (def (show-value v)
   (let b (transient "")
     (do (show! b v) (freeze! b))))
@@ -444,10 +509,23 @@
         ((record-of? v 'closure)
          (let name (record-get v 'closure 3)
            (if name (do (push! b "#<fn ") (push! b (symbol-name name)) (push! b ">")) (push! b "#<fn>"))))
+        ((and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'c-function))
+         (do (push! b "#<c-function ") (push! b (record-get (record-get v 'prim 3) 'c-function 0)) (push! b ">")))   ; (39)
         ((record-of? v 'prim)        ; a staged function (43) prints as a function
          (if (= (length (record-fields v)) 4) (do (push! b "#<fn ") (push! b (symbol-name (record-get v 'prim 0))) (push! b ">"))
              (push! b "#<prim>")))
         ((code-value? v) (push! b (pretty (canonical-ast (closed-ast v)) 0 "`" 78)))
+        ((record-of? v 'proof)       ; #<proof i +lo..+hi in a b>, as printer.py's
+         (let* ((lo (record-get v 'proof 2)) (hi (record-get v 'proof 3)))
+           (do (push! b (if (record-get v 'proof 4) "#<trusted proof " "#<proof "))
+               (push! b (flat (closed-ast (record-get v 'proof 0))))
+               (if (and (= lo 0) (= hi 1)) nil
+                   (do (push! b " ") (push! b (signed lo)) (push! b "..") (push! b (signed (- hi 1)))))
+               (push! b " in ")
+               (letrec go (fn (vs first) (if (null? vs) nil
+                                             (do (if first nil (push! b " ")) (push! b (flat (closed-ast (car vs)))) (go (cdr vs) #f))))
+                 (go (record-get v 'proof 1) #t))
+               (push! b ">"))))
         ((record? v)
          (do (push! b "#<")
              (push! b (symbol-name (record-tag v)))

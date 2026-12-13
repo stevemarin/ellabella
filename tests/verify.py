@@ -29,7 +29,10 @@ of tests/verify/kernels.msp, and reports each against what was found then:
                    and the goals left (WP_EXPERIMENTS); not with --fast
   fuzz             random kernel Core, run and C on edge cases: 0 mismatches
 
-  python3 tests/verify.py [--fast] [check ...]    --fast: smaller CBMC bounds
+  python3 tests/verify.py [--fast] [--native] [check ...]
+                                     --fast: smaller CBMC bounds; --native: the
+                                     C the native program emits (64), not the
+                                     prototype's
 
 A result other than the recorded one is a change, printed as CHANGED, and
 the exit status is 1: either something broke, or a finding was fixed and
@@ -56,7 +59,10 @@ import sys
 import time
 from collections.abc import Callable
 
-from golden import ENV, MSP, ROOT
+from golden import ENV, ROOT
+from golden import MSP as PROTOTYPE
+
+MSP = list(PROTOTYPE)  # with --native, the native program (64)
 
 VERIFY = os.path.join(ROOT, "tests", "verify")
 BUILD = os.path.join(VERIFY, "build")
@@ -340,6 +346,8 @@ def fuzz() -> Result:
 
 def main(argv: list[str]) -> int:
     fast = "--fast" in argv
+    if "--native" in argv:
+        MSP.append("--native")
     only = [a for a in argv if not a.startswith("--")]
     checks: list[tuple[str, Callable[[], Result]]] = [
         ("emit", emit),

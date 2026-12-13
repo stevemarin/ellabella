@@ -1,2 +1,207 @@
-!! LangError: unbound variable proof?
-  at slices.eb:71
+=== a lookup: one test for two reads
+`(fn (t_1 x_2)
+   (let j_3 (/ x_2 256)
+     (if (and (<= 0 j_3) (<= (+ j_3 2) (vector-length t_1)))
+       (+
+         (unchecked-ref t_1 j_3)
+         (/
+           (*
+             (-
+               (unchecked-ref t_1 (unchecked-add j_3 1))
+               (unchecked-ref t_1 j_3))
+             (mod x_2 256))
+           256))
+       (error 'index out of range' j_3))))
+#ifndef MSP_SLICE_I64
+#define MSP_SLICE_I64
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
+#endif
+
+/*@ requires 0 <= t_1.n && \valid_read(t_1.p + (0 .. t_1.n - 1));
+    assigns \nothing;
+    exits \true; */
+int64_t lookup_guarded(msp_slice_i64 t_1, int64_t x_2) {
+  #line 99 "../lib/slices.eb"
+  int64_t j_3 = msp_div(x_2, 256);
+  #line 100 "../lib/slices.eb"
+  if (((0 <= j_3) && (msp_add(j_3, 2) <= t_1.n))) {
+    #line 43 "42-proofs-users-make.msp"
+    return msp_add(t_1.p[msp_proof(j_3, t_1.n)], msp_div(msp_mul(msp_sub(t_1.p[msp_proof((j_3 + 1), t_1.n)], t_1.p[msp_proof(j_3, t_1.n)]), msp_mod(x_2, 256)), 256));
+  } else {
+    #line 103 "../lib/slices.eb"
+    return (MSP_TRAP("index out of range"), (int64_t){0});
+  }
+}
+
+
+=== a stencil over 1 .. n-2: one test before the loop
+`(fn (a_1 out_2)
+   (let start_3 1
+     (let end_4 (- (vector-length a_1) 1)
+       (if (or (>= start_3 end_4) (and (<= 0 (+ start_3 -1)) (and (<= (+ end_4 1) (vector-length a_1)) (<= (+ end_4 1) (vector-length out_2)))))
+         (letrec ((f_5
+                    (fn (x_6 x_7)
+                      (if (>= x_7 end_4)
+                        x_6
+                        (f_5
+                          (do
+                            (unchecked-set!
+                              out_2
+                              x_7
+                              (-
+                                (+
+                                  (unchecked-ref a_1 (unchecked-add x_7 -1))
+                                  (unchecked-ref a_1 (unchecked-add x_7 1)))
+                                (* 2 (unchecked-ref a_1 x_7))))
+                            (+ x_6 1))
+                          (unchecked-add x_7 1))))))
+           (f_5 0 start_3))
+         (error 'range out of bounds' start_3 end_4)))))
+#ifndef MSP_SLICE_I64
+#define MSP_SLICE_I64
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
+#endif
+
+#ifndef MSP_MSLICE_I64
+#define MSP_MSLICE_I64
+typedef struct { int64_t *p; int64_t n; } msp_mslice_i64;
+#endif
+
+/*@ requires 0 <= a_1.n && \valid_read(a_1.p + (0 .. a_1.n - 1));
+    requires 0 <= out_2.n && \valid(out_2.p + (0 .. out_2.n - 1));
+    requires \separated(a_1.p + (0 .. a_1.n - 1), out_2.p + (0 .. out_2.n - 1));
+    assigns out_2.p[0 .. out_2.n - 1];
+    exits \true; */
+int64_t smooth_guarded(msp_slice_i64 a_1, msp_mslice_i64 out_2) {
+  MSP_SEPARATE(a_1, out_2);
+  #line 57 "../lib/streams.eb"
+  int64_t start_3 = 1;
+  #line 58 "../lib/streams.eb"
+  int64_t end_4 = msp_sub(a_1.n, 1);
+  #line 59 "../lib/streams.eb"
+  if (((start_3 >= end_4) || ((0 <= msp_add(start_3, (-1))) && ((msp_add(end_4, 1) <= a_1.n) && (msp_add(end_4, 1) <= out_2.n))))) {
+    #line 62 "../lib/streams.eb"
+    {
+      #line 62 "../lib/streams.eb"
+      int64_t x_6;
+      #line 62 "../lib/streams.eb"
+      int64_t x_7;
+      #line 62 "../lib/streams.eb"
+      x_6 = 0;
+      #line 62 "../lib/streams.eb"
+      x_7 = start_3;
+      #line 62 "../lib/streams.eb"
+      /*@ loop invariant start_3 <= x_7; loop assigns x_6, x_7, out_2.p[0 .. out_2.n - 1]; loop variant end_4 - x_7; */
+      #line 62 "../lib/streams.eb"
+      while (1) {
+        #line 63 "../lib/streams.eb"
+        if ((x_7 >= end_4)) {
+          #line 63 "../lib/streams.eb"
+          return x_6;
+        } else {
+          #line 64 "../lib/streams.eb"
+          {
+            #line 70 "42-proofs-users-make.msp"
+            (void)(out_2.p[msp_proof(x_7, out_2.n)] = msp_sub(msp_add(a_1.p[msp_proof((x_7 + (-1)), a_1.n)], a_1.p[msp_proof((x_7 + 1), a_1.n)]), msp_mul(2, a_1.p[msp_proof(x_7, a_1.n)])));
+            #line 70 "42-proofs-users-make.msp"
+            x_6 = msp_add(x_6, 1);
+            #line 70 "42-proofs-users-make.msp"
+            x_7 = (x_7 + 1);
+            #line 70 "42-proofs-users-make.msp"
+            continue;
+          }
+        }
+      }
+    }
+  } else {
+    #line 65 "../lib/streams.eb"
+    return (MSP_TRAP("range out of bounds"), (int64_t){0});
+  }
+}
+
+
+=== lemmas: a's index, for b and out
+`(fn (a_1 b_2 out_3)
+   (if (< (vector-length b_2) (vector-length a_1))
+     (error 'vector shorter than another')
+     (if (< (vector-length out_3) (vector-length a_1))
+       (error 'vector shorter than another')
+       (letrec loop_4
+         (fn (i_5 acc_6)
+           (if (>= i_5 (vector-length a_1))
+             acc_6
+             (loop_4
+               (+ i_5 1)
+               (do
+                 (unchecked-set!
+                   out_3
+                   i_5
+                   (+ (unchecked-ref a_1 i_5) (unchecked-ref b_2 i_5)))
+                 (+ acc_6 1)))))
+         (loop_4 0 0)))))
+`(fn (x_1)
+   (letrec ((f_2
+              (fn (x_3 x_4)
+                (if (>= x_4 (- (vector-length x_1) 2))
+                  x_3
+                  (let t_5
+                    (let j_6 (unchecked-add x_4 1)
+                      (-
+                        (unchecked-ref x_1 (unchecked-add j_6 1))
+                        (unchecked-ref x_1 (unchecked-add j_6 -1))))
+                    (f_2 (+ x_3 t_5) (unchecked-add x_4 1)))))))
+     (f_2 0 0)))
+
+=== trust: a capability main passes on
+`(fn (a_1 perm_2 out_3)
+   (if (< (vector-length out_3) (vector-length perm_2))
+     (error 'vector shorter than another')
+     (letrec loop_4
+       (fn (i_5 acc_6)
+         (if (>= i_5 (vector-length perm_2))
+           acc_6
+           (loop_4
+             (+ i_5 1)
+             (let j_7 (unchecked-ref perm_2 i_5)
+               (do
+                 (unchecked-set! out_3 i_5 (unchecked-ref a_1 j_7))
+                 (+ acc_6 1))))))
+       (loop_4 0 0))))
+a library can't: StageError: trust-index is an effect, and only the program has it: 42-forger.eb must take it as an argument
+  at 42-forger.eb:5
+
+=== bounds checks per kernel
+(lookup_checked 'checked:' 3 'unchecked:' 0)
+(lookup_guarded 'checked:' 0 'unchecked:' 3)
+(smooth_checked 'checked:' 4 'unchecked:' 0)
+(smooth_guarded 'checked:' 0 'unchecked:' 4)
+(smooth_wrapping 'checked:' 0 'unchecked:' 4)
+(add_into 'checked:' 0 'unchecked:' 3)
+(spread 'checked:' 0 'unchecked:' 2)
+(gather 'checked:' 0 'unchecked:' 3)
+
+=== the same answers
+lookup: (571 'agrees') (571 'agrees')
+  past the end: (error 'agrees') (error 'agrees')
+  negative:     (error 'agrees')
+smooth: ((10 #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0)) 'agrees')
+        ((10 #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0)) 'agrees')
+        ((10 #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0)) 'agrees')
+  short out: error error
+  tiny:      ((0 #(0)) 'agrees')
+add:    ((3 #(11 22 33)) 'agrees')
+  b short: error
+spread: (60 'agrees')
+gather: ((4 #(13 10 12 11)) 'agrees')
+
+=== a false trusted proof
+debug, good perm: (4 #(13 10 12 11))
+debug, bad perm:  LangError: gather: false proof: index out of range
+  at 42-proofs-users-make.msp:176
+debug build of a library proof: (10 #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0))
+
+=== the stencil over 1000
+checked           => 998   time: #time
+guarded           => 998   time: #time
+guarded, wrapping => 998   time: #time
+hand-written C    => 998   time: #time

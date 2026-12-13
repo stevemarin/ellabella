@@ -1,2 +1,133 @@
-!! LangError: unbound variable index-proof
-  at streams.eb:47
+=== an index for two vectors
+`(fn (a_1 b_2)
+   (letrec ((f_3
+              (fn (x_4 x_5)
+                (if (>= x_5 (let n_6 (vector-length b_2) (if (< (vector-length a_1) n_6) (vector-length a_1) n_6)))
+                  x_4
+                  (let t_7
+                    (* (unchecked-ref a_1 x_5) (unchecked-ref b_2 x_5))
+                    (f_3 (+ x_4 t_7) (unchecked-add x_5 1)))))))
+     (f_3 0 0)))
+
+=== a window and its weights
+`(fn (w_1 x_2)
+   (if (< (vector-length w_1) 3)
+     (error 'vector shorter than' 3)
+     (letrec ((f_3
+                (fn (x_4 x_5)
+                  (if (>= x_5 (- (vector-length x_2) 2))
+                    x_4
+                    (let t_6
+                      (+
+                        (*
+                          (unchecked-ref w_1 2)
+                          (unchecked-ref x_2 (unchecked-add x_5 2)))
+                        (+
+                          (*
+                            (unchecked-ref w_1 1)
+                            (unchecked-ref x_2 (unchecked-add x_5 1)))
+                          (+
+                            (* (unchecked-ref w_1 0) (unchecked-ref x_2 x_5))
+                            0)))
+                      (f_3 (+ x_4 t_6) (unchecked-add x_5 1)))))))
+       (f_3 0 0))))
+#ifndef MSP_SLICE_I64
+#define MSP_SLICE_I64
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
+#endif
+
+/*@ requires 0 <= w_1.n && \valid_read(w_1.p + (0 .. w_1.n - 1));
+    requires 0 <= x_2.n && \valid_read(x_2.p + (0 .. x_2.n - 1));
+    assigns \nothing;
+    exits \true; */
+int64_t conv5_proved(msp_slice_i64 w_1, msp_slice_i64 x_2) {
+  #line 87 "../lib/slices.eb"
+  if ((w_1.n < 5)) {
+    #line 88 "../lib/slices.eb"
+    return (MSP_TRAP("vector shorter than"), (int64_t){0});
+  } else {
+    #line 89 "../lib/slices.eb"
+    {
+      #line 89 "../lib/slices.eb"
+      int64_t x_4;
+      #line 89 "../lib/slices.eb"
+      int64_t x_5;
+      #line 89 "../lib/slices.eb"
+      x_4 = 0;
+      #line 89 "../lib/slices.eb"
+      x_5 = 0;
+      #line 89 "../lib/slices.eb"
+      /*@ loop invariant 0 <= x_5; loop assigns x_4, x_5; loop variant (x_2.n - 4) - x_5; */
+      #line 89 "../lib/slices.eb"
+      while (1) {
+        #line 47 "../lib/streams.eb"
+        if ((x_5 >= msp_sub(x_2.n, 4))) {
+          #line 47 "../lib/streams.eb"
+          return x_4;
+        } else {
+          #line 47 "../lib/streams.eb"
+          int64_t t_6 = msp_add(msp_mul(w_1.p[msp_proof(4, w_1.n)], x_2.p[msp_proof((x_5 + 4), x_2.n)]), msp_add(msp_mul(w_1.p[msp_proof(3, w_1.n)], x_2.p[msp_proof((x_5 + 3), x_2.n)]), msp_add(msp_mul(w_1.p[msp_proof(2, w_1.n)], x_2.p[msp_proof((x_5 + 2), x_2.n)]), msp_add(msp_mul(w_1.p[msp_proof(1, w_1.n)], x_2.p[msp_proof((x_5 + 1), x_2.n)]), msp_add(msp_mul(w_1.p[msp_proof(0, w_1.n)], x_2.p[msp_proof(x_5, x_2.n)]), 0)))));
+          #line 47 "../lib/streams.eb"
+          x_4 = msp_add(x_4, t_6);
+          #line 47 "../lib/streams.eb"
+          x_5 = (x_5 + 1);
+          #line 47 "../lib/streams.eb"
+          continue;
+        }
+      }
+    }
+  }
+}
+
+
+=== bounds checks per kernel
+(dot_range 'checked:' 2 'unchecked:' 0)
+(dot_indices 'checked:' 0 'unchecked:' 2)
+(conv5_checked 'checked:' 10 'unchecked:' 0)
+(conv5_proved 'checked:' 0 'unchecked:' 10)
+
+=== the same answers
+dot, range:   (549 'agrees')
+dot, indices: (549 'agrees') (0 'agrees')
+conv:         (152 'agrees') (152 'agrees')
+x too short:  (0 'agrees')
+w too short:  (error 'agrees') (error 'agrees')
+the trap:     LangError: conv5_proved: vector shorter than
+  at 40-proofs-from-ranges.msp:91
+
+=== outside a proof: checked
+`(fn (x_1)
+   (letrec ((f_2
+              (fn (x_3 x_4)
+                (if (>= x_4 (vector-length x_1))
+                  x_3
+                  (let t_5 (vector-ref x_1 (+ x_4 1))
+                    (f_2 (+ x_3 t_5) (unchecked-add x_4 1)))))))
+     (f_2 0 0)))
+`(fn (x_1)
+   (letrec ((f_2
+              (fn (x_3 x_4)
+                (if (>= x_4 (- (vector-length x_1) 1))
+                  x_3
+                  (let t_5 (vector-ref x_1 (+ x_4 2))
+                    (f_2 (+ x_3 t_5) (unchecked-add x_4 1)))))))
+     (f_2 0 0)))
+`(fn (x_1 y_2)
+   (letrec ((f_3
+              (fn (x_4 x_5)
+                (if (>= x_5 (vector-length x_1))
+                  x_4
+                  (let t_6 (vector-ref y_2 x_5)
+                    (f_3 (+ x_4 t_6) (unchecked-add x_5 1)))))))
+     (f_3 0 0)))
+forging:      StageError: index-proof is privileged: only the standard library (lib/) may use it. Index with at, which drops the check given an index proof
+  at check:1
+
+=== dot product of 1000
+range, checked    => 5999   time: #time
+indices, proved   => 5999   time: #time
+hand-written C    => 5999   time: #time
+=== convolution of 1000 by 5
+checked           => 2987   time: #time
+proved            => 2987   time: #time
+hand-written C    => 2987   time: #time

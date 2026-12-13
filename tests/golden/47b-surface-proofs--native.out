@@ -1,3 +1,0 @@
-=== a stencil: s_guarded, at_offset
-!! LangError: unbound variable index-proof
-  at streams.eb:64

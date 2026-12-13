@@ -51,12 +51,14 @@ def sources_key() -> str:
 # implementation hands it print, read-file and command-line, where the
 # standard library is (what it needs to know it reads there: builtins.eb,
 # base.eb and the C prelude, 62b), c-compile, c-exec and c-hosted-run (62),
-# and clock-ns (time-per-call's, 63). native.eb's build-source is the same program: `eb-native --build`
-# builds the native program with no Python and prints its path.
+# clock-ns (time-per-call's, 63), c-call (c-load's) and c-write (c-emit's, 64). native.eb's
+# build-source is the same program: `eb-native --build` builds the native
+# program with no Python and prints its path.
 BUILD = """(import {} native-main native-links)
 (hosted-exe `(native-main (fn (s) (print s)) (fn (p) (read-file p)) (fn () (command-line)) {}
                          (fn (src shared) (c-compile src shared)) (fn (exe args) (c-exec exe args))
-                         (fn (path) (c-hosted-run path)) (fn () (clock-ns)))
+                         (fn (path) (c-hosted-run path)) (fn () (clock-ns))
+                         (fn (path name args) (c-call path name args)) (fn (path text) (c-write path text)))
             native-links)
 """
 

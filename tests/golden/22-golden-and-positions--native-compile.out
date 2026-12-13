@@ -6,5 +6,4 @@ read field 2: LangError: cdr of 10
 fixed: (ok 31)
 scale by 0: LangError: ZeroDivisionError: division by zero
   at 22-golden-and-positions.msp:61
-!! LangError: unbound variable check
-  at 22-golden-and-positions.msp:64
+('def g: * expects numbers, but an argument has type code(?) (forgot a ~ ?)\n      in: `y')

@@ -300,6 +300,10 @@ static V eb_mul(V a, V b) {
   if (__builtin_mul_overflow(x, y, &r)) eb_overflow("*", (__int128)x * y);
   return eb_int(r);
 }
+/* +% -% *% (36): the i64 result modulo 2^64, as C's unsigned arithmetic gives it */
+static V eb_add_wrap(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "+%") + (uint64_t)eb_ival(b, "+%"))); }
+static V eb_sub_wrap(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "-%") - (uint64_t)eb_ival(b, "-%"))); }
+static V eb_mul_wrap(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "*%") * (uint64_t)eb_ival(b, "*%"))); }
 static V eb_div(V a, V b) { /* rounds towards minus infinity, as msp's / */
   long x = eb_ival(a, "/"), y = eb_ival(b, "/");
   if (y == 0) eb_trap("ZeroDivisionError: division by zero");
@@ -986,10 +990,16 @@ static V eb_push(V h, V x) { /* (push! b x) -> b, with x at its end */
   return h;
 }
 static V eb_vector_set_x(V h, V i, V x) {
-  if (!eb_kind_is(h, K_BLD)) eb_trap("vector-set!: stage 0 writes only a builder (transient v)");
+  if (!eb_kind_is(h, K_BLD))
+    eb_trap("vector-set! writes in place, which only a kernel may do, to an (inout (slice t)) parameter, "
+            "or stage 0 to a builder (transient v): stage 0 is immutable (use vector-set)");
   eb_bld *b = eb_writable(h, B_VEC, "vector-set!");
   long k = EB_ISFIX(i) ? EB_UNFIX(i) : -1;
-  if (k < 0 || k >= b->n) eb_trap("vector-set!: index out of range");
+  if (k < 0 || k >= b->n) {
+    char m[64];
+    snprintf(m, sizeof m, " out of range for length %ld", b->n);
+    eb_trap_of("vector-set!: index ", i, m);
+  }
   b->slots[k] = x;
   eb_bld_note(b, x);
   return x;
@@ -1357,6 +1367,141 @@ static V eb_c_hosted_call(V unit, V fv, V args) {
   if (!made) L->reset(mark);
   return eb_cons(EB_BOOL(made), r);
 }
+/* (c-write path text) -> path: text written to path, whole or not at all
+   (another process may be compiling the last one), its directories made as
+   needed: what c-emit writes (64) */
+static V eb_c_write(V path, V text) {
+  if (!eb_kind_is(path, K_STR) || !eb_kind_is(text, K_STR)) eb_trap("c-write: expected a path and a string");
+  char dir[1024], tmp[1100];
+  snprintf(dir, sizeof dir, "%s", EB_STR_BYTES(path));
+  for (char *p = dir + 1; *p; p++)
+    if (*p == '/') *p = 0, mkdir(dir, 0777), *p = '/';
+  snprintf(tmp, sizeof tmp, "%s.%ld.tmp", EB_STR_BYTES(path), (long)getpid());
+  FILE *f = fopen(tmp, "wb");
+  if (!f || fwrite(EB_STR_BYTES(text), 1, (size_t)EB_STR_LEN(text), f) != (size_t)EB_STR_LEN(text)) {
+    char m[1200];
+    snprintf(m, sizeof m, "c-write: can't write %s", EB_STR_BYTES(path));
+    eb_trap(m);
+  }
+  fclose(f);
+  if (rename(tmp, EB_STR_BYTES(path)) != 0) eb_trap("c-write: can't rename into place");
+  return path;
+}
+/* (c-call path name args) -> an integer: name, a glue function of the
+   shared library at path, int64_t name(const int64_t *a), called on args
+   (64): an integer is one word, a boolean 0 or 1, a string two, its bytes'
+   address and its length. The glue (native.eb's c-load) calls the C.
+   (c-call path name #(arg ...)) calls a kernel's glue: -> its value. */
+static struct { char *path; void *h; } *eb_c_libs;
+static long eb_n_c_libs;
+/* A kernel's glue (64, cgen.eb's kernel-glue) converts values to its C
+   types and back through this table: const char *glue(const eb_kh *h,
+   const V *xs, V *out) returns what failed, or 0 and the result in *out.
+   Allocating never collects, so what the glue holds stays where it is. */
+typedef struct {
+  long (*kind)(V);                          /* 1 bool, 2 integer, 6 string, 8 vector, 9 record, 0 else */
+  int64_t (*ival)(V);
+  V (*mkint)(int64_t);
+  V (*boolean)(int);
+  const char *(*sbytes)(V);
+  int64_t (*slen)(V);
+  V (*string)(const char *, int64_t);
+  int64_t (*vlen)(V);
+  V (*vref)(V, int64_t);
+  V (*vector)(int64_t, const V *);
+  const char *(*rtag)(V);
+  int64_t (*rlen)(V);
+  V (*rfield)(V, int64_t);
+  V (*record)(const char *, int64_t, const V *);
+  V (*cons)(V, V);
+  const char *(*show)(V);
+  V (*nil)(void);
+} eb_kh;
+static long eb_kh_kind(V v) {
+  if (v == EB_TRUE || v == EB_FALSE) return 1;
+  if (eb_isint(v)) return 2;
+  if (eb_kind_is(v, K_STR)) return 6;
+  if (eb_kind_is(v, K_VEC) || (eb_kind_is(v, K_BLD) && EB_OBJ(v)[1] && ((eb_bld *)EB_OBJ(v)[1])->kind == B_VEC)) return 8;
+  if (eb_kind_is(v, K_REC)) return 9;
+  return 0;
+}
+static int64_t eb_kh_ival(V v) { return eb_ival(v, "kernel"); }
+static V eb_kh_mkint(int64_t n) { return eb_int(n); }
+static V eb_kh_boolean(int b) { return EB_BOOL(b); }
+static const char *eb_kh_sbytes(V v) { return EB_STR_BYTES(v); }
+static int64_t eb_kh_slen(V v) { return EB_STR_LEN(v); }
+static V eb_kh_string(const char *s, int64_t n) { return eb_string(s, n); }
+static int64_t eb_kh_vlen(V v) { long n; eb_vec_view(v, &n, "kernel"); return n; }
+static V eb_kh_vref(V v, int64_t i) { long n; return eb_vec_view(v, &n, "kernel")[i]; }
+static V eb_kh_vector(int64_t n, const V *xs) { return eb_vector(n, xs); }
+static const char *eb_kh_rtag(V v) { return eb_sym_name(EB_OBJ(v)[1]); }
+static int64_t eb_kh_rlen(V v) { return EB_NFIELDS(EB_OBJ(v)) - 1; }
+static V eb_kh_rfield(V v, int64_t i) { return EB_OBJ(v)[2 + i]; }
+static V eb_kh_record(const char *tag, int64_t n, const V *fs) {
+  V *xs = malloc((size_t)(n + 1) * sizeof(V));
+  if (!xs) eb_trap("out of memory");
+  xs[0] = eb_intern(tag);
+  memcpy(xs + 1, fs, (size_t)n * sizeof(V));
+  V r = eb_make_record(n + 1, xs);
+  free(xs);
+  return r;
+}
+static V eb_kh_cons(V a, V d) { return eb_cons(a, d); }
+static const char *eb_kh_show(V v) {
+  static char m[512];
+  FILE *o = fmemopen(m, sizeof m - 1, "w");
+  if (!o) return "?";
+  eb_show(o, v, 0);
+  fclose(o);
+  return m;
+}
+static V eb_kh_nil(void) { return EB_NIL; }
+static const eb_kh eb_kh_table = {
+  eb_kh_kind, eb_kh_ival, eb_kh_mkint, eb_kh_boolean, eb_kh_sbytes, eb_kh_slen, eb_kh_string,
+  eb_kh_vlen, eb_kh_vref, eb_kh_vector, eb_kh_rtag, eb_kh_rlen, eb_kh_rfield, eb_kh_record,
+  eb_kh_cons, eb_kh_show, eb_kh_nil};
+static V eb_c_call(V path, V name, V args) {
+  if (!eb_kind_is(path, K_STR) || !eb_kind_is(name, K_STR)) eb_trap("c-call: expected a library's path and a function's name");
+  void *h = 0;
+  for (long i = 0; i < eb_n_c_libs; i++)
+    if (strcmp(eb_c_libs[i].path, EB_STR_BYTES(path)) == 0) h = eb_c_libs[i].h;
+  if (!h) {
+    if (!(h = dlopen(EB_STR_BYTES(path), RTLD_NOW | RTLD_LOCAL))) eb_trap(dlerror());
+    eb_c_libs = realloc(eb_c_libs, (size_t)(eb_n_c_libs + 1) * sizeof *eb_c_libs);
+    if (!eb_c_libs) eb_trap("out of memory");
+    eb_c_libs[eb_n_c_libs].path = strdup(EB_STR_BYTES(path));
+    eb_c_libs[eb_n_c_libs++].h = h;
+  }
+  void *sym = dlsym(h, EB_STR_BYTES(name));
+  if (!sym) eb_trap(dlerror());
+  if (eb_kind_is(args, K_VEC)) { /* a kernel's glue: its arguments as values */
+    const char *(*g)(const eb_kh *, const V *, V *);
+    *(void **)&g = sym;
+    V out = EB_NIL;
+    fflush(stdout);
+    const char *what = g(&eb_kh_table, EB_OBJ(args) + 1, &out);
+    fflush(0);
+    if (what) eb_trap(what);
+    return out;
+  }
+  int64_t (*f)(const int64_t *);
+  *(void **)&f = sym;
+  long n = 0;
+  for (V p = args; p != EB_NIL; p = eb_cdr(p)) n += eb_kind_is(eb_car(p), K_STR) ? 2 : 1;
+  int64_t *a = malloc((size_t)(n ? n : 1) * sizeof *a);
+  if (!a) eb_trap("out of memory");
+  long k = 0;
+  for (V p = args; p != EB_NIL; p = eb_cdr(p)) {
+    V x = eb_car(p);
+    if (x == EB_TRUE || x == EB_FALSE) a[k++] = x == EB_TRUE;
+    else if (eb_kind_is(x, K_STR)) a[k++] = (int64_t)(intptr_t)EB_STR_BYTES(x), a[k++] = EB_STR_LEN(x);
+    else a[k++] = eb_ival(x, "c-call");
+  }
+  fflush(stdout);
+  int64_t r = f(a);
+  free(a);
+  return eb_int(r);
+}
 /* (c-hosted-stats unit) -> (allocated collections copied peak builders), since the last ask */
 static V eb_c_hosted_stats(V unit) {
   long s[5];
@@ -1378,8 +1523,10 @@ static V eb_try(V thunk) {
   if (setjmp(jb)) {
     eb_trap_to = saved;
     eb_fp = fp;
-    /* a message that names its class (59: "StageError: ...") keeps it */
-    long n = (long)strlen(eb_trap_msg), k = strncmp(eb_trap_msg, "StageError: ", 12) ? 11 : 0;
+    /* a message that names its class (59: "StageError: ...", 64:
+       "OffshoreError: ...") keeps it */
+    long n = (long)strlen(eb_trap_msg),
+         k = strncmp(eb_trap_msg, "StageError: ", 12) && strncmp(eb_trap_msg, "OffshoreError: ", 15) ? 11 : 0;
     V *p = eb_alloc(K_STR, 1 + (n + k + 8) / 8, 0);
     p[1] = (V)(n + k);
     memcpy((char *)(p + 2), "LangError: ", k);

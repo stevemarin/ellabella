@@ -1,2 +1,111 @@
-!! LangError: unbound variable kernel
-  in code generated at c.eb:75
+=== a kernel that writes
+#ifndef MSP_SLICE_I64
+#define MSP_SLICE_I64
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
+#endif
+
+#ifndef MSP_MSLICE_I64
+#define MSP_MSLICE_I64
+typedef struct { int64_t *p; int64_t n; } msp_mslice_i64;
+#endif
+
+int64_t prefix_sums(msp_slice_i64 xs_1, msp_mslice_i64 out_2);
+
+   #(1 2 3 4) -> #(1 3 6 10) total 10 agrees
+   #(5 -5 7) -> #(5 0 7) total 7 agrees
+   #() -> #() total 0 agrees
+squares: (3 #(1 4 9))
+
+=== what can't write
+out too short:    LangError: prefix_sums: index out of range
+  at 36-kernels-that-write.msp:72
+a read-only slice: OffshoreError: vector-set! writes only a slice the kernel was given as (inout (slice t))
+  at 36-kernels-that-write.msp:73
+at stage 0:       LangError: vector-set! writes in place, which only a kernel may do, to an (inout (slice t)) parameter, or stage 0 to a builder (transient v): stage 0 is immutable (use vector-set)
+  at 36-kernels-that-write.msp:74
+
+=== overflow and division
+   fact (19) -> 121645100408832000 (agrees)
+   fact (20) -> 2432902008176640000 (agrees)
+   fact (21) -> error (agrees)
+   fact (22) -> error (agrees)
+   div  (7 2) -> 3 (agrees)
+   div  (-7 2) -> -4 (agrees)
+   div  (1 0) -> error (agrees)
+   div  (-9223372036854775808 -1) -> error (agrees)
+   div  (-9223372036854775808 1) -> -9223372036854775808 (agrees)
+   mod  (-7 2) -> 1 (agrees)
+   mod  (7 -2) -> -1 (agrees)
+   mod  (1 0) -> error (agrees)
+   mod  (-9223372036854775808 -1) -> 0 (agrees)
+the error: LangError: fact: integer overflow in *
+  at 36-kernels-that-write.msp:103
+
+=== wrapping
+   hash ('') -> 7 (agrees)
+   hash ('a') -> 314 (agrees)
+   hash ('staging') -> 298064958036 (agrees)
+   hash ('a string long enough to wrap around several times') -> -8384756366739160299 (agrees)
+-9223372036854775808 -9223372036854775808 9223372036854775807
+
+=== the checked dot product
+#ifndef MSP_SLICE_I64
+#define MSP_SLICE_I64
+typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
+#endif
+
+/*@ requires 0 <= a_1.n && \valid_read(a_1.p + (0 .. a_1.n - 1));
+    requires 0 <= b_2.n && \valid_read(b_2.p + (0 .. b_2.n - 1));
+    assigns \nothing;
+    exits \true; */
+int64_t dot(msp_slice_i64 a_1, msp_slice_i64 b_2) {
+  #line 125 "36-kernels-that-write.msp"
+  {
+    #line 125 "36-kernels-that-write.msp"
+    int64_t x_4;
+    #line 125 "36-kernels-that-write.msp"
+    int64_t x_5;
+    #line 125 "36-kernels-that-write.msp"
+    int64_t x_6;
+    #line 125 "36-kernels-that-write.msp"
+    x_4 = 0;
+    #line 125 "36-kernels-that-write.msp"
+    x_5 = 0;
+    #line 125 "36-kernels-that-write.msp"
+    x_6 = 0;
+    #line 125 "36-kernels-that-write.msp"
+    /*@ loop invariant 0 <= x_5; loop invariant 0 <= x_6; loop assigns x_4, x_5, x_6; loop variant a_1.n - x_5; */
+    #line 125 "36-kernels-that-write.msp"
+    while (1) {
+      #line 73 "../lib/streams.eb"
+      if ((x_5 >= a_1.n)) {
+        #line 73 "../lib/streams.eb"
+        return x_4;
+      #line 73 "../lib/streams.eb"
+      } else if ((x_6 >= b_2.n)) {
+        #line 73 "../lib/streams.eb"
+        return x_4;
+      } else {
+        #line 73 "../lib/streams.eb"
+        int64_t t_7 = a_1.p[msp_proof(x_5, a_1.n)];
+        #line 73 "../lib/streams.eb"
+        int64_t t_8 = b_2.p[msp_proof(x_6, b_2.n)];
+        #line 73 "../lib/streams.eb"
+        int64_t t_9 = msp_mul(t_7, t_8);
+        #line 73 "../lib/streams.eb"
+        x_4 = msp_add(x_4, t_9);
+        #line 73 "../lib/streams.eb"
+        x_5 = (x_5 + 1);
+        #line 73 "../lib/streams.eb"
+        x_6 = (x_6 + 1);
+        #line 73 "../lib/streams.eb"
+        continue;
+      }
+    }
+  }
+}
+
+=== dot product of 1000
+checked (traps)   => 5999   time: #time
+wrapping (+% *%)  => 5999   time: #time
+hand-written C    => 5999   time: #time

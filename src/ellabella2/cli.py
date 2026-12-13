@@ -22,9 +22,24 @@ with open(os.path.join(STDLIB, "base.eb")) as _f:
 
 
 def native_main(exe: str, argv: list[str]) -> int:
-    """--native: each file run by the native implementation (60)."""
-    for path in [a for a in argv[1:] if not a.startswith("--")]:
-        status = native.run(exe, path, [a for a in argv if a == "--compile"])
+    """--native: each file run by the native implementation (60); `build
+    file [dir/name]` runs it, then has it write its kernels as C (41, 64)."""
+    args = [a for a in argv[1:] if not a.startswith("--")]
+    flags = [a for a in argv if a == "--compile"]
+    if args and args[0] == "build":
+        if len(args) not in (2, 3):
+            print("usage: ellabella2 build file [dir/name]")
+            return 2
+        stem = os.path.splitext(os.path.basename(args[1]))[0]
+        build = args[2] if len(args) == 3 else os.path.join("build", stem)
+        status = native.run(exe, args[1], [*flags, "--emit=" + build])
+        if status == 0:
+            out = os.path.join(os.path.dirname(os.path.abspath(args[1])), build)
+            for ext in (".h", ".c"):
+                print(os.path.relpath(out + ext))
+        return status
+    for path in args:
+        status = native.run(exe, path, flags)
         if status:
             return status
     return 0

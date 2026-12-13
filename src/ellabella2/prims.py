@@ -2208,9 +2208,9 @@ def install_prims(I: Interp) -> None:
             raise LangError(f"{name} is the native runtime's: stage 0 loads hosted units with ctypes")
         return f
 
-    # what native.eb's hosted-load calls (62): runtime/eb.c's, here so that
-    # its source runs at stage 0, as program-state is
-    for name in ("c-hosted-run", "c-hosted-call", "c-hosted-stats"):
+    # what native.eb's hosted-load (62) and c-load (64) call: runtime/eb.c's,
+    # here so that its source runs at stage 0, as program-state is
+    for name in ("c-hosted-run", "c-hosted-call", "c-hosted-stats", "c-call", "c-write"):
         g[S(name)] = native_runtime(name)
 
     @p("c-exec")

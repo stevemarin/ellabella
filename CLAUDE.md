@@ -73,6 +73,11 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   each module-level function, when first called, to a hosted unit (`dlopen`). Only data crosses into a unit
   (`unit-data?`), and only code whose closures don't escape is compiled (`escape-free?`); the rest stays interpreted.
   The runtime's error messages are stage 0's, since a compiled program's errors must read as the interpreter's.
+- Since 64 the C back end is native: `lib/cgen.eb` is cgen.py (offshore, kernels, inference, ACSL, units; it must emit
+  the prototype's C byte for byte, which `ellabella2 --native build` and `tests/verify.py --native` check), and
+  `lib/check.eb` is check.py (`check`). native.eb's offshore section is prims.py's C primitives: a kernel is loaded
+  through generated C glue (`eb_kglue_NAME`, converting values through runtime/eb.c's `eb_kh` table) with the `c-call`
+  effect, and a file written with `c-write`. The glue declares no libc header, since a kernel may be called `div`.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and natively where that differs
@@ -87,7 +92,7 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
 uv run ellabella2 [--compile] [--cache=DIR] [--erase-check] [--eval=eb] file.msp
 uv run ellabella2 --native file.msp           # the native program runs it (58-62); --native-self: eb1 does (62)
 build/native/eb file.msp                      # the native program itself (62b); --build: it builds itself
-uv run ellabella2 build file.msp [dir/name]   # run it, then write its kernels as C (41)
+uv run ellabella2 [--native] build file.msp [dir/name]  # run it, then write its kernels as C (41; natively, 64)
 uv run ellabella2 --check-proofs file.msp     # C with proved indexes checked anyway (42)
 python3 tests/golden.py [NN ...]      # both modes vs tests/golden/; --update rewrites
 python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders has 1 expected mismatch)
@@ -95,7 +100,7 @@ python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same ou
 python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52–55); ~7 min
 python3 tests/reader.py               # lib/read.eb, native, reads every source as the prototype (56)
 python3 tests/native.py [-v] [NN ...] # every experiment with --native vs native's golden (61); --update records them; --self: with eb1 (62); --compile: compiled (63)
-python3 tests/verify.py [--fast]      # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~7 min, --fast skips WP on every experiment
+python3 tests/verify.py [--fast] [--native]  # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~7 min, --fast skips WP on every experiment; --native: on the native program's C (64)
 uv run mypy                           # strict, src/ and tests/
 uv run ruff check src tests
 npx prettier --write '**/*.md'        # Markdown: prose wrapped at 119, tables aligned (.prettierrc.json)
@@ -104,9 +109,10 @@ npx markdownlint-cli2                 # Markdown lint (.markdownlint-cli2.jsonc)
 
 Run all three harnesses, mypy, ruff, Prettier and markdownlint before calling a change done; run tests/evaleb.py too
 after a change to the evaluator or to what it calls, tests/native.py after one to eval.eb, bracket.eb, place.eb,
-names.eb, core.eb, code.eb, later.eb, expand.eb, surface.eb, surface-print.eb, native.eb, hosted.eb or runtime/eb.c,
-and tests/verify.py after a change to `cgen.py`, the C prelude or the proof library (`lib/slices.eb`,
-`lib/streams.eb`). 15-wall-clock's erasure counts vary from run to run (they follow the clock).
+names.eb, core.eb, code.eb, later.eb, expand.eb, surface.eb, surface-print.eb, native.eb, hosted.eb, cgen.eb, check.eb
+or runtime/eb.c, and tests/verify.py (and with --native) after a change to `cgen.py`, `cgen.eb`, the C prelude or the
+proof library (`lib/slices.eb`, `lib/streams.eb`). 15-wall-clock's erasure counts vary from run to run (they follow the
+clock).
 
 ## Conventions
 

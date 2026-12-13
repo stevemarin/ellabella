@@ -378,7 +378,16 @@ code or a builder, or made while generating, stays interpreted, and so does code
 can't call back). fib 20 compiled takes 70 µs, against 19.5 ms interpreted natively and 482 µs under the prototype's
 `--compile`. Every experiment runs compiled; 59 of 69 print what the native interpreter prints, timings, step counts
 and error locations aside, and the other 10 print what depends on the mode. `time-per-call` is native now, so 37 of 69
-run whole interpreted.
+run whole interpreted. In 64 the C back end is native: `lib/cgen.eb` is cgen.py in eb (offshore, kernels, type
+inference over records and variants, loops and lifted functions, ACSL contracts with inferred invariants and variants,
+proofs, units), and `lib/check.eb` is the level checker. Kernels are loaded through C glue the back end writes for each
+one, which converts values through a table of the runtime's accessors and traps as stage 0 raises; `c-time`, `c-import`
+(clang's AST), `c-emit`, `eb-build`, `c-exe`, `c-run` and `c-debug` (gdb) are native too. The native program emits the
+prototype's C byte for byte: `ellabella2 --native build` writes the same unit for each of the 13 experiments
+`tests/verify.py` proves, and `tests/verify.py --native` finds what it found on the prototype's. 61 of 69 experiments
+run whole natively; the 8 left use the meters, images, `par-map`, `wall-time` or `words`. Compiled
+(`--native --compile`), 57 of 69 print what they print interpreted; one more than in 63 is the C back end's 37, since a
+record a unit returns is a copy, not the one `eq?` compares it with.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -475,6 +484,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 62  | the hosted tier, native                       | yes            | `hosted-c`, `hosted-exe` and `hosted-load` natively (`c-compile`, `c-exec`, `dlopen`); the native program compiles itself to C byte-identical to the prototype's, and the program that builds (eb1) runs all 67 experiments as eb0 does                            |
 | 62b | closing the loop                              | yes            | the native program's configuration in files (`builtins.eb`, `base.eb`, `runtime/prelude.h`); `eb --build` builds the native program with no Python, and eb1 builds eb2 from byte-identical C (S4's fixed point)                                                    |
 | 63  | the compiler, native                          | yes            | `--native --compile`: what `run` runs and the module-level functions compiled to hosted-tier C and loaded; every experiment runs compiled, 59 of 69 printing what they print interpreted (timings, steps and locations aside); fib 20 280× faster than interpreted |
+| 64  | the C back end, native                        | yes            | `lib/cgen.eb` and `lib/check.eb`: offshore, kernels, their glue, contracts and proofs natively; the same C as the prototype for every verified experiment, and `tests/verify.py --native` as recorded; 61 of 69 experiments run whole natively                     |
 
 ### What plain MSP can do
 
@@ -749,7 +759,7 @@ file itself as a bracket.
   are done (56–61): a program runs natively with no Python and prints what the prototype prints, checked by a golden
   harness of its own. The hosted tier runs natively (62), so the native program compiles itself, to the prototype's C,
   and builds itself with no Python, reaching S4's fixed point (62b); it compiles programs too, `--native --compile`
-  (63). Next, 64: kernels, the C back end (`cgen`), in eb.
+  (63), and the C back end, kernels and their proofs, is native (64).
 - Compile generators too, so the cost of generation can be measured on the same footing. That comes with self-hosting,
   since the Python back end is frozen. In 19, generating is still 5 ms for 16 functions, against 1 ms for Python to
   compile the result.
