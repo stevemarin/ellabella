@@ -22,7 +22,7 @@
 
 === 18: the query (200 orders x 20 customers, 15 result rows)
   interpreted            pairs: 34269
-  interpreted, optim.    pairs: 2213
+  interpreted, optim.    pairs: 2218
   compiled               pairs: 0
   compiled, optimised    pairs: 125
   compiled, tagless      pairs: 125

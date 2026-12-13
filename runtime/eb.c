@@ -60,7 +60,7 @@ typedef uintptr_t V;
 #define EB_BOOL(c) ((c) ? EB_TRUE : EB_FALSE)
 #define EB_TRUTHY(v) ((v) != EB_FALSE && (v) != EB_NIL)
 
-enum { K_PAIR = 1, K_BOX, K_STR, K_CLO, K_VEC, K_REC, K_BLD, K_MAP };
+enum { K_PAIR = 1, K_BOX, K_STR, K_CLO, K_VEC, K_REC, K_BLD, K_MAP, K_HNODE }; /* K_HNODE: a map's trie node (67) */
 
 /* ------------------------------------------------------------- traps */
 /* A trap: stage 0 raises an error. Loaded (hosted-load), a guard around
@@ -799,10 +799,16 @@ static V eb_apply_list(V f, V xs) {
 
 /* ------------------------------------------------------------- maps */
 /* A map (57): its keys are atoms (nil, a boolean, an integer, a string, a
-   symbol), compared by value. An immutable map is K_MAP: a raw word, the
-   count, then a table of cap (key, value) pairs, open addressing with
-   linear probing, at most half full; an empty slot's key is EB_UNSET.
-   map-set copies it. A map builder has the same table, malloc'd. */
+   symbol), compared by value. An immutable map (67) is K_MAP: a raw word,
+   the count, and a field, its trie's root: values.py's HAMT, the same
+   shape. A node (K_HNODE) is a raw word, a 32-bit bitmap of the slots in
+   use, then two fields a slot: an entry (key, value), or (EB_UNSET, a node
+   one level down). A key's hash is its content's digest (map-keys' order,
+   below), 48 bits shifted to 50, its top five bits first; at the tenth
+   level a node lists the entries whose hashes are equal. So map-set copies
+   a path, and the keys come out in the prototype's order. A map builder is
+   a hash table, malloc'd: open addressing with linear probing, at most half
+   full, an empty slot's key EB_UNSET; freeze! builds the trie from it. */
 static unsigned long eb_mix(unsigned long x) {
   x ^= x >> 33, x *= 0xff51afd7ed558ccdUL, x ^= x >> 33, x *= 0xc4ceb9fe1a85ec53UL;
   return x ^ (x >> 33);
@@ -859,80 +865,205 @@ static long eb_cap_for(long n) { /* a table's capacity for n keys */
   if (n) for (cap = 4; cap < 2 * n; cap *= 2) {}
   return cap;
 }
+
+/* the trie */
+#define EB_MAP_LEVELS 10
 #define EB_MAP_N(m) ((long)EB_OBJ(m)[1])
-#define EB_MAP_CAP(m) (EB_NFIELDS(EB_OBJ(m)) / 2)
-#define EB_MAP_TAB(m) (EB_OBJ(m) + 2)
-static V eb_map_alloc(long n, long cap) {
-  V *p = eb_alloc(K_MAP, 1, 2 * cap);
-  p[1] = (V)n;
-  eb_tab_clear(p + 2, cap);
+#define EB_MAP_ROOT(m) (EB_OBJ(m)[2])
+#define EB_HN_NS(p) (EB_NFIELDS(p) / 2)        /* a node's slots */
+#define EB_HN_SLOT(p, i) ((p) + 2 + 2 * (i))   /* its slot i: key (or EB_UNSET), value (or node) */
+static uint64_t eb_trie_hash(V k, const char *who); /* below, with the digests */
+static void *eb_grow(void *p, long *cap, long need, long size);
+/* the words of the trie nodes made so far, as values.py's (words thunk)
+   counts them: a word a slot and one for the bitmap (49; natively 67) */
+static long eb_map_words;
+static V *eb_hnode(V bits, long ns) {
+  V *p = eb_alloc(K_HNODE, 1, 2 * ns);
+  p[1] = bits;
+  eb_map_words += ns + 1;
+  return p;
+}
+static V eb_map_make(long n, V root) {
+  V *p = eb_alloc(K_MAP, 1, 1);
+  p[1] = (V)n, p[2] = root;
   return (V)p;
 }
-static V eb_map_from(const V *tab, long cap, long n, long newcap) { /* rehashed */
-  V m = eb_map_alloc(n, newcap);
-  for (long i = 0; i < cap; i++)
-    if (tab[2 * i] != EB_UNSET) eb_tab_put(EB_MAP_TAB(m), newcap, tab[2 * i], tab[2 * i + 1]);
+static V eb_empty_map(void) {
+  V *root = eb_alloc(K_HNODE, 1, 0); /* not counted: values.py's is a constant */
+  root[1] = 0;
+  return eb_map_make(0, (V)root);
+}
+static inline long eb_trie_at(uint64_t h, int lvl) {
+  return (long)((h >> (5 * (EB_MAP_LEVELS - 1 - lvl))) & 31);
+}
+static V *eb_trie_find(V root, uint64_t h, V k) { /* k's value's place, or 0 */
+  V *p = EB_OBJ(root);
+  for (int lvl = 0;; lvl++) {
+    if (lvl == EB_MAP_LEVELS) {
+      for (long i = 0, ns = EB_HN_NS(p); i < ns; i++)
+        if (eb_eqv(EB_HN_SLOT(p, i)[0], k)) return EB_HN_SLOT(p, i) + 1;
+      return 0;
+    }
+    V bit = (V)1 << eb_trie_at(h, lvl);
+    if (!(p[1] & bit)) return 0;
+    V *s = EB_HN_SLOT(p, __builtin_popcountl(p[1] & (bit - 1)));
+    if (s[0] != EB_UNSET) return eb_eqv(s[0], k) ? s + 1 : 0;
+    p = EB_OBJ(s[1]);
+  }
+}
+/* node p, copied with ns slots: slot pos (from) dropped if drop, a new one
+   (k, v) at pos if add, else slot pos set to (k, v) */
+static V *eb_hn_copy(V *p, V bits, long pos, int mode, V k, V v) { /* mode: 0 set, 1 add, -1 drop */
+  long ns = EB_HN_NS(p), m = ns + (mode > 0) - (mode < 0);
+  V *q = eb_hnode(bits, m);
+  V *from = EB_HN_SLOT(p, 0), *to = EB_HN_SLOT(q, 0);
+  memcpy(to, from, (size_t)(2 * pos) * sizeof(V));
+  if (mode >= 0) to[2 * pos] = k, to[2 * pos + 1] = v;
+  long rest = ns - pos - (mode <= 0);
+  memcpy(to + 2 * (pos + (mode >= 0)), from + 2 * (pos + (mode <= 0)), (size_t)(2 * rest) * sizeof(V));
+  return q;
+}
+static V eb_trie_set(V node, int lvl, uint64_t h, V k, V v, int *added) {
+  V *p = EB_OBJ(node);
+  if (lvl == EB_MAP_LEVELS) {
+    long ns = EB_HN_NS(p);
+    for (long i = 0; i < ns; i++)
+      if (eb_eqv(EB_HN_SLOT(p, i)[0], k)) return *added = 0, (V)eb_hn_copy(p, 0, i, 0, k, v);
+    return *added = 1, (V)eb_hn_copy(p, 0, ns, 1, k, v);
+  }
+  V bit = (V)1 << eb_trie_at(h, lvl);
+  long pos = __builtin_popcountl(p[1] & (bit - 1));
+  if (!(p[1] & bit)) return *added = 1, (V)eb_hn_copy(p, p[1] | bit, pos, 1, k, v);
+  V *s = EB_HN_SLOT(p, pos), child;
+  if (s[0] == EB_UNSET) child = eb_trie_set(s[1], lvl + 1, h, k, v, added);
+  else if (eb_eqv(s[0], k)) return *added = 0, (V)eb_hn_copy(p, p[1], pos, 0, k, v);
+  else { /* two keys share this slot: a node one level down holds both */
+    int one;
+    child = eb_trie_set((V)eb_hnode(0, 0), lvl + 1, eb_trie_hash(s[0], "map"), s[0], s[1], &one);
+    child = eb_trie_set(child, lvl + 1, h, k, v, added);
+  }
+  return (V)eb_hn_copy(p, p[1], pos, 0, EB_UNSET, child);
+}
+static V eb_trie_remove(V node, int lvl, uint64_t h, V k) { /* node without k, which it holds */
+  V *p = EB_OBJ(node);
+  if (lvl == EB_MAP_LEVELS) {
+    for (long i = 0, ns = EB_HN_NS(p); i < ns; i++)
+      if (eb_eqv(EB_HN_SLOT(p, i)[0], k)) return (V)eb_hn_copy(p, 0, i, -1, 0, 0);
+    return node;
+  }
+  V bit = (V)1 << eb_trie_at(h, lvl);
+  long pos = __builtin_popcountl(p[1] & (bit - 1));
+  V *s = EB_HN_SLOT(p, pos);
+  if (s[0] == EB_UNSET) {
+    V child = eb_trie_remove(s[1], lvl + 1, h, k);
+    if (EB_HN_NS(EB_OBJ(child))) return (V)eb_hn_copy(p, p[1], pos, 0, EB_UNSET, child);
+  }
+  return (V)eb_hn_copy(p, p[1] & ~bit, pos, -1, 0, 0);
+}
+/* entries, in the trie's order (their hashes'); built into one, sorted */
+typedef struct { uint64_t h; V k, v; } eb_ent;
+typedef struct { eb_ent *e; long n, cap; } eb_ents;
+static void eb_ents_put(eb_ents *es, uint64_t h, V k, V v) {
+  es->e = eb_grow(es->e, &es->cap, es->n + 1, sizeof(eb_ent));
+  es->e[es->n].h = h, es->e[es->n].k = k, es->e[es->n].v = v, es->n++;
+}
+static void eb_trie_each(V node, int lvl, eb_ents *es) {
+  V *p = EB_OBJ(node);
+  for (long i = 0, ns = EB_HN_NS(p); i < ns; i++) {
+    V *s = EB_HN_SLOT(p, i);
+    if (s[0] == EB_UNSET) eb_trie_each(s[1], lvl + 1, es);
+    else eb_ents_put(es, 0, s[0], s[1]);
+  }
+}
+static int eb_ent_cmp(const void *a, const void *b) {
+  uint64_t x = ((const eb_ent *)a)->h, y = ((const eb_ent *)b)->h;
+  return x < y ? -1 : x > y;
+}
+static V eb_trie_build(const eb_ent *e, long n, int lvl) { /* e sorted by hash */
+  if (lvl == EB_MAP_LEVELS) {
+    V *q = eb_hnode(0, n);
+    for (long i = 0; i < n; i++) EB_HN_SLOT(q, i)[0] = e[i].k, EB_HN_SLOT(q, i)[1] = e[i].v;
+    return (V)q;
+  }
+  V bits = 0;
+  long ns = 0;
+  for (long i = 0; i < n; i++)
+    if (!(bits & ((V)1 << eb_trie_at(e[i].h, lvl)))) bits |= (V)1 << eb_trie_at(e[i].h, lvl), ns++;
+  V *q = eb_hnode(bits, ns);
+  for (long i = 0, j = 0, s = 0; i < n; i = j, s++) {
+    long at = eb_trie_at(e[i].h, lvl);
+    for (j = i + 1; j < n && eb_trie_at(e[j].h, lvl) == at; j++) {}
+    V *slot = EB_HN_SLOT(q, s);
+    if (j - i == 1) slot[0] = e[i].k, slot[1] = e[i].v;
+    else slot[0] = EB_UNSET, slot[1] = eb_trie_build(e + i, j - i, lvl + 1);
+  }
+  return (V)q;
+}
+static V eb_map_of(eb_ents *es) { /* a map of es's entries, whose keys differ; frees es */
+  for (long i = 0; i < es->n; i++) es->e[i].h = eb_trie_hash(es->e[i].k, "map");
+  qsort(es->e, (size_t)es->n, sizeof(eb_ent), eb_ent_cmp);
+  V m = es->n ? eb_map_make(es->n, eb_trie_build(es->e, es->n, 0)) : eb_empty_map();
+  free(es->e);
   return m;
 }
-static V eb_empty_map(void) { return eb_map_alloc(0, 0); }
 
 static eb_bld *eb_bld_of(V b) { /* b's storage, or 0 */
   return eb_kind_is(b, K_BLD) ? (eb_bld *)EB_OBJ(b)[1] : 0;
 }
-/* a map, or a map builder, read: its table */
-static int eb_map_view(V m, const V **tab, long *cap, long *n, const char *who) {
-  if (eb_kind_is(m, K_MAP)) {
-    *tab = EB_MAP_TAB(m), *cap = EB_MAP_CAP(m), *n = EB_MAP_N(m);
-    return 1;
-  }
-  eb_bld *b = eb_bld_of(m);
-  if (b && b->kind == B_MAP) {
-    *tab = b->slots, *cap = b->cap, *n = b->n;
-    return 1;
-  }
+static void eb_not_a_map(const char *who) {
   char msg[96];
   snprintf(msg, sizeof msg, "%s: not a map", who);
   eb_trap(msg);
-  return 0;
+}
+/* a map builder's table */
+static eb_bld *eb_map_bld(V m, const char *who) {
+  eb_bld *b = eb_bld_of(m);
+  if (!b || b->kind != B_MAP) eb_not_a_map(who);
+  return b;
+}
+/* k's value's place in a map or a map builder, or 0 */
+static V *eb_map_place(V m, V k, const char *who) {
+  if (eb_kind_is(m, K_MAP)) return eb_trie_find(EB_MAP_ROOT(m), eb_trie_hash(k, who), k);
+  eb_bld *b = eb_map_bld(m, who);
+  long i = eb_find(b->slots, b->cap, k, who);
+  return i < 0 ? 0 : &b->slots[2 * i + 1];
+}
+static long eb_map_count(V m, const char *who) {
+  return eb_kind_is(m, K_MAP) ? EB_MAP_N(m) : eb_map_bld(m, who)->n;
+}
+/* a map's or a map builder's entries, in the order of their keys' digests */
+static eb_ents eb_map_entries(V m, const char *who) {
+  eb_ents es = {0, 0, 0};
+  if (eb_kind_is(m, K_MAP)) {
+    eb_trie_each(EB_MAP_ROOT(m), 0, &es);
+    return es;
+  }
+  eb_bld *b = eb_map_bld(m, who);
+  for (long i = 0; i < b->cap; i++)
+    if (b->slots[2 * i] != EB_UNSET) eb_ents_put(&es, eb_trie_hash(b->slots[2 * i], who), b->slots[2 * i], b->slots[2 * i + 1]);
+  qsort(es.e, (size_t)es.n, sizeof(eb_ent), eb_ent_cmp);
+  return es;
 }
 static V eb_map_get(long n, const V *xs) { /* (map-get m k [default]) */
   if (n < 2 || n > 3) eb_trap("map-get takes 2 or 3 arguments");
-  const V *tab;
-  long cap, cnt;
-  eb_map_view(xs[0], &tab, &cap, &cnt, "map-get");
-  long i = eb_find(tab, cap, xs[1], "map-get");
-  return i >= 0 ? tab[2 * i + 1] : n == 3 ? xs[2] : EB_NIL;
+  V *at = eb_map_place(xs[0], xs[1], "map-get");
+  return at ? *at : n == 3 ? xs[2] : EB_NIL;
 }
-static V eb_map_has(V m, V k) {
-  const V *tab;
-  long cap, n;
-  eb_map_view(m, &tab, &cap, &n, "map-has?");
-  return EB_BOOL(eb_find(tab, cap, k, "map-has?") >= 0);
-}
-static V eb_map_size(V m) {
-  const V *tab;
-  long cap, n;
-  eb_map_view(m, &tab, &cap, &n, "map-size");
-  return EB_FIX(n);
-}
+static V eb_map_has(V m, V k) { return EB_BOOL(eb_map_place(m, k, "map-has?") != 0); }
+static V eb_map_size(V m) { return EB_FIX(eb_map_count(m, "map-size")); }
 static V eb_map_set(V m, V k, V v) {
   if (!eb_kind_is(m, K_MAP)) eb_trap("map-set: not a map");
-  long cap = EB_MAP_CAP(m), n = EB_MAP_N(m);
-  long i = eb_find(EB_MAP_TAB(m), cap, k, "map-set");
-  V r = eb_map_from(EB_MAP_TAB(m), cap, n + (i < 0), eb_cap_for(n + (i < 0)));
-  long j = eb_probe(EB_MAP_TAB(r), EB_MAP_CAP(r), k, "map-set");
-  EB_MAP_TAB(r)[2 * j] = k, EB_MAP_TAB(r)[2 * j + 1] = v;
-  return r;
+  int added;
+  V root = eb_trie_set(EB_MAP_ROOT(m), 0, eb_trie_hash(k, "map-set"), k, v, &added);
+  return eb_map_make(EB_MAP_N(m) + added, root);
 }
 static V eb_map_remove(V m, V k) {
   if (!eb_kind_is(m, K_MAP)) eb_trap("map-remove: not a map");
-  long cap = EB_MAP_CAP(m), n = EB_MAP_N(m);
-  if (eb_find(EB_MAP_TAB(m), cap, k, "map-remove") < 0) return m;
-  V r = eb_map_from(EB_MAP_TAB(m), cap, n, cap);
-  eb_tab_remove(EB_MAP_TAB(r), cap, eb_probe(EB_MAP_TAB(r), cap, k, "map-remove"));
-  EB_OBJ(r)[1] = (V)(n - 1);
-  return r;
+  uint64_t h = eb_trie_hash(k, "map-remove");
+  if (!eb_trie_find(EB_MAP_ROOT(m), h, k)) return m;
+  return eb_map_make(EB_MAP_N(m) - 1, eb_trie_remove(EB_MAP_ROOT(m), 0, h, k));
 }
+static V eb_map_words_now(void) { return EB_FIX(eb_map_words); } /* (map-words) */
 
 /* ------------------------------------------------------------- builders */
 static V eb_bld_new(long kind) {
@@ -1053,25 +1184,40 @@ static uint64_t eb_key_digest(V k, eb_text *t) {
   eb_text_put(t, ")", 1);
   return eb_digest48((const unsigned char *)t->s, t->n);
 }
-typedef struct { uint64_t d; V k; } eb_keyd;
-static int eb_keyd_cmp(const void *a, const void *b) {
-  uint64_t x = ((const eb_keyd *)a)->d, y = ((const eb_keyd *)b)->d;
-  return x < y ? -1 : x > y;
+/* a key's hash in the trie: its digest, shifted as values.key_hash does.
+   A symbol's is kept, and a small integer's. */
+static uint64_t *eb_sym_digests;
+static long eb_sym_ndigests;
+static uint64_t eb_int_digests[4096][2]; /* (fixnum, digest + 1) */
+static eb_text eb_digest_text;
+static uint64_t eb_trie_hash(V k, const char *who) {
+  if (EB_ISSYM(k)) {
+    long i = (long)(k >> 3);
+    if (i >= eb_sym_ndigests) {
+      long n = eb_sym_ndigests ? eb_sym_ndigests : 256;
+      while (n <= i) n *= 2;
+      eb_sym_digests = realloc(eb_sym_digests, (size_t)n * sizeof(uint64_t));
+      if (!eb_sym_digests) eb_trap("out of memory");
+      memset(eb_sym_digests + eb_sym_ndigests, 0, (size_t)(n - eb_sym_ndigests) * sizeof(uint64_t));
+      eb_sym_ndigests = n;
+    }
+    if (!eb_sym_digests[i]) eb_sym_digests[i] = eb_key_digest(k, &eb_digest_text) + 1;
+    return (eb_sym_digests[i] - 1) << 2;
+  }
+  if (EB_ISFIX(k)) {
+    uint64_t *c = eb_int_digests[(k >> 1) & 4095];
+    if (c[1] && c[0] == k) return (c[1] - 1) << 2;
+    c[0] = k, c[1] = eb_key_digest(k, &eb_digest_text) + 1;
+    return (c[1] - 1) << 2;
+  }
+  eb_key_hash(k, who); /* an atom, or a trap */
+  return eb_key_digest(k, &eb_digest_text) << 2;
 }
 static V eb_map_keys(V m) {
-  const V *tab;
-  long cap, n, j = 0;
-  eb_map_view(m, &tab, &cap, &n, "map-keys");
-  if (!n) return EB_NIL;
-  eb_keyd *ks = malloc((size_t)n * sizeof *ks);
-  eb_text t = {0, 0, 0};
-  if (!ks) eb_trap("out of memory");
-  for (long i = 0; i < cap; i++)
-    if (tab[2 * i] != EB_UNSET) ks[j].k = tab[2 * i], ks[j].d = eb_key_digest(tab[2 * i], &t), j++;
-  qsort(ks, (size_t)n, sizeof *ks, eb_keyd_cmp);
+  eb_ents es = eb_map_entries(m, "map-keys");
   V r = EB_NIL;
-  for (long i = n - 1; i >= 0; i--) r = eb_cons(ks[i].k, r);
-  free(ks), free(t.s);
+  for (long i = es.n - 1; i >= 0; i--) r = eb_cons(es.e[i].k, r);
+  free(es.e);
   return r;
 }
 
@@ -1089,12 +1235,15 @@ static V eb_transient(V v) { /* a builder starting from vector, map or string v 
   if (eb_kind_is(v, K_MAP)) {
     V h = eb_bld_new(B_MAP);
     eb_bld *b = eb_bld_of(h);
-    long cap = EB_MAP_CAP(v);
+    long cap = eb_cap_for(EB_MAP_N(v));
     b->cap = cap, b->n = EB_MAP_N(v);
     if (cap) {
       b->slots = malloc(2 * cap * sizeof(V));
       if (!b->slots) eb_trap("out of memory");
-      memcpy(b->slots, EB_MAP_TAB(v), 2 * cap * sizeof(V));
+      eb_tab_clear(b->slots, cap);
+      eb_ents es = eb_map_entries(v, "transient");
+      for (long i = 0; i < es.n; i++) eb_tab_put(b->slots, cap, es.e[i].k, es.e[i].v);
+      free(es.e);
       for (long i = 0; i < 2 * cap; i++) eb_bld_note(b, b->slots[i]);
     }
     return h;
@@ -1213,7 +1362,12 @@ static V eb_freeze(V h) { /* the value built; the builder is dead after it */
   eb_bld *b = eb_writable(h, eb_bld_of(h) ? eb_bld_of(h)->kind : B_VEC, "freeze!");
   V r;
   if (b->kind == B_VEC) r = eb_vector(b->n, b->slots);
-  else if (b->kind == B_MAP) r = eb_map_from(b->slots, b->cap, b->n, eb_cap_for(b->n));
+  else if (b->kind == B_MAP) {
+    eb_ents es = {0, 0, 0};
+    for (long i = 0; i < b->cap; i++)
+      if (b->slots[2 * i] != EB_UNSET) eb_ents_put(&es, 0, b->slots[2 * i], b->slots[2 * i + 1]);
+    r = eb_map_of(&es);
+  }
   else r = eb_string(b->bytes ? b->bytes : "", b->n);
   EB_OBJ(h)[1] = 0;
   eb_bld_free(b);
@@ -1360,8 +1514,8 @@ typedef struct {
   V (*record)(long, const V *);
   V (*empty_map)(void);
   V (*map_set)(V, V, V);
-  long (*map_cap)(V);
-  V (*map_slot)(V, long);
+  long (*map_size)(V);
+  void (*map_fill)(V, V *);
   V *(*top)(void);
   void (*reset)(V *);
   void (*stats)(long *);
@@ -1416,12 +1570,14 @@ static V eb_from_unit(eb_unit_lib *L, long u, V v, int *made) {
   }
   case 10: eb_trap("hosted: a builder can't leave hosted code: freeze! it");
   case 11: {
-    V m = eb_empty_map();
-    for (long i = 0, cap = L->map_cap(v); i < cap; i++) {
-      V k = L->map_slot(v, 2 * i);
-      if (k != EB_UNSET) m = eb_map_set(m, eb_from_unit(L, u, k, made), eb_from_unit(L, u, L->map_slot(v, 2 * i + 1), made));
-    }
-    return m;
+    long n = L->map_size(v);
+    V *kv = malloc((size_t)(2 * n + 1) * sizeof(V));
+    if (!kv) eb_trap("out of memory");
+    L->map_fill(v, kv);
+    eb_ents es = {0, 0, 0};
+    for (long i = 0; i < n; i++) eb_ents_put(&es, 0, eb_from_unit(L, u, kv[2 * i], made), eb_from_unit(L, u, kv[2 * i + 1], made));
+    free(kv);
+    return eb_map_of(&es);
   }
   default: {
     char m[64];
@@ -1496,8 +1652,8 @@ static V eb_c_hosted_run(V path) {
     EB_SYM(intern, "eb_host_intern"); EB_SYM(sym_name, "eb_host_sym_name"); EB_SYM(string, "eb_host_string");
     EB_SYM(str_len, "eb_host_str_len"); EB_SYM(str_bytes, "eb_host_str_bytes"); EB_SYM(vector, "eb_host_vector");
     EB_SYM(vec_len, "eb_host_vec_len"); EB_SYM(vec_ref, "eb_host_vec_ref"); EB_SYM(record, "eb_host_record");
-    EB_SYM(empty_map, "eb_host_empty_map"); EB_SYM(map_set, "eb_host_map_set"); EB_SYM(map_cap, "eb_host_map_cap");
-    EB_SYM(map_slot, "eb_host_map_slot"); EB_SYM(top, "eb_host_top"); EB_SYM(reset, "eb_host_reset");
+    EB_SYM(empty_map, "eb_host_empty_map"); EB_SYM(map_set, "eb_host_map_set"); EB_SYM(map_size, "eb_host_map_size");
+    EB_SYM(map_fill, "eb_host_map_fill"); EB_SYM(top, "eb_host_top"); EB_SYM(reset, "eb_host_reset");
     EB_SYM(stats, "eb_host_stats"); EB_SYM(run, "eb_host_run"); EB_SYM(call, "eb_host_call");
 #undef EB_SYM
     u = eb_nunits++;
@@ -1793,11 +1949,8 @@ static void eb_img_item(eb_imager *w, V v) {
   else if (eb_kind_is(v, K_REC) && EB_OBJ(v)[1] == w->genv) eb_text_puts(t, " G");
   else if (eb_kind_is(v, K_REC) && EB_OBJ(v)[1] == w->prim) {
     V name = EB_NSHOWN(EB_OBJ(v)) > 1 ? EB_OBJ(v)[2] : EB_NIL;
-    const V *tab;
-    long cap, n;
-    eb_map_view(w->prims, &tab, &cap, &n, "image");
-    long i = EB_ISSYM(name) ? eb_find(tab, cap, name, "image") : -1;
-    if (i < 0 || tab[2 * i + 1] != v) {
+    V *at = EB_ISSYM(name) ? eb_map_place(w->prims, name, "image") : 0;
+    if (!at || *at != v) {
       w->bad = v;
       return;
     }
@@ -1819,11 +1972,12 @@ static void eb_img_item(eb_imager *w, V v) {
     eb_text_put(t, num, snprintf(num, sizeof num, " @%ld", *k));
   }
 }
-static void eb_img_table(eb_imager *w, const V *tab, long cap, long n, const char *tag) {
+static void eb_img_table(eb_imager *w, V m, const char *tag) { /* a map's entries, in its keys' order */
   char num[40];
-  eb_text_put(&w->t, num, snprintf(num, sizeof num, "%s %ld", tag, n));
-  for (long i = 0; i < cap; i++)
-    if (tab[2 * i] != EB_UNSET) eb_img_item(w, tab[2 * i]), eb_img_item(w, tab[2 * i + 1]);
+  eb_ents es = eb_map_entries(m, "image");
+  eb_text_put(&w->t, num, snprintf(num, sizeof num, "%s %ld", tag, es.n));
+  for (long i = 0; i < es.n; i++) eb_img_item(w, es.e[i].k), eb_img_item(w, es.e[i].v);
+  free(es.e);
 }
 static V eb_image_dump(V v, V prims, V fork) {
   eb_imager w = {0};
@@ -1842,13 +1996,13 @@ static V eb_image_dump(V v, V prims, V fork) {
       long n = EB_NSHOWN(p);
       eb_text_put(&w.t, num, snprintf(num, sizeof num, "%c %ld", kind == K_VEC ? 'V' : 'R', n));
       for (long i = 0; i < n; i++) eb_img_item(&w, p[1 + EB_RAW(p) + i]);
-    } else if (kind == K_MAP) eb_img_table(&w, EB_MAP_TAB(x), EB_MAP_CAP(x), EB_MAP_N(x), "M");
+    } else if (kind == K_MAP) eb_img_table(&w, x, "M");
     else if (kind == K_BLD) {
       eb_bld *b = eb_bld_of(x);
       if (b->kind == B_VEC) {
         eb_text_put(&w.t, num, snprintf(num, sizeof num, "BV %ld", b->n));
         for (long i = 0; i < b->n; i++) eb_img_item(&w, b->slots[i]);
-      } else if (b->kind == B_MAP) eb_img_table(&w, b->slots, b->cap, b->n, "BM");
+      } else if (b->kind == B_MAP) eb_img_table(&w, x, "BM");
       else {
         eb_text_puts(&w.t, "BS");
         eb_img_bytes(&w.t, " \"", b->bytes, b->n);
@@ -1920,12 +2074,9 @@ static V eb_unimg_item(eb_unimager *r) {
     p = eb_unimg_bytes(r, &len);
     char name[512];
     snprintf(name, sizeof name, "%.*s", (int)len, p);
-    const V *tab;
-    long cap, n;
-    eb_map_view(r->prims, &tab, &cap, &n, "image-load");
-    long i = eb_find(tab, cap, eb_intern(name), "image-load");
-    if (i < 0) eb_trap("image-load: the image names a primitive this program doesn't have");
-    return tab[2 * i + 1];
+    V *at = eb_map_place(r->prims, eb_intern(name), "image-load");
+    if (!at) eb_trap("image-load: the image names a primitive this program doesn't have");
+    return *at;
   }
   case 's': {
     p = eb_unimg_bytes(r, &len);
@@ -1941,11 +2092,8 @@ static V eb_unimg_item(eb_unimager *r) {
     V s = eb_intern(name);
     free(name);
     if (r->renames != EB_FALSE) { /* a name the parent has under another (par-map's content names) */
-      const V *tab;
-      long cap, n;
-      eb_map_view(r->renames, &tab, &cap, &n, "image-load");
-      long i = eb_find(tab, cap, s, "image-load");
-      if (i >= 0) s = tab[2 * i + 1];
+      V *at = eb_map_place(r->renames, s, "image-load");
+      if (at) s = *at;
     }
     return s;
   }
@@ -1984,7 +2132,7 @@ static V eb_image_load(long nargs, const V *xs) {
         V *p = eb_alloc(c0 == 'V' ? K_VEC : K_REC, 0, m);
         for (long i = 0; i < m; i++) p[1 + i] = EB_NIL;
         r.objs[k] = (V)p;
-      } else if (c0 == 'M') r.objs[k] = eb_map_alloc(m, eb_cap_for(m));
+      } else if (c0 == 'M') r.objs[k] = eb_empty_map(); /* its trie made once its entries are read */
       else if (c0 == 'B' && c1 == 'V') r.objs[k] = eb_bld_new(B_VEC);
       else if (c0 == 'B' && c1 == 'M') r.objs[k] = eb_bld_new(B_MAP);
       else eb_unimg_bad();
@@ -2013,14 +2161,19 @@ static V eb_image_load(long nargs, const V *xs) {
     }
     r.i += c0 == 'B' ? 3 : 2;
     long m = eb_unimg_num(&r);
+    eb_ents es = {0, 0, 0};
     for (long i = 0; i < m; i++) {
       if (c0 == 'V' || c0 == 'R') EB_OBJ(o)[1 + i] = eb_unimg_item(&r);
       else if (c0 == 'B' && c1 == 'V') eb_push(o, eb_unimg_item(&r));
       else {
         V key = eb_unimg_item(&r), val = eb_unimg_item(&r);
-        if (c0 == 'M') eb_tab_put(EB_MAP_TAB(o), EB_MAP_CAP(o), key, val);
+        if (c0 == 'M') eb_ents_put(&es, 0, key, val);
         else eb_map_set_x(o, key, val);
       }
+    }
+    if (c0 == 'M') {
+      V made = eb_map_of(&es);
+      EB_OBJ(o)[1] = EB_OBJ(made)[1], EB_OBJ(o)[2] = EB_OBJ(made)[2];
     }
   }
   r.i = root; /* the root: one item, on its own line */
@@ -2117,13 +2270,14 @@ static int eb_equal(V a, V b) {
   }
   if (eb_kind_is(a, K_MAP) && eb_kind_is(b, K_MAP)) {
     if (EB_MAP_N(a) != EB_MAP_N(b)) return 0;
-    for (long i = 0; i < EB_MAP_CAP(a); i++) {
-      V k = EB_MAP_TAB(a)[2 * i];
-      if (k == EB_UNSET) continue;
-      long j = eb_find(EB_MAP_TAB(b), EB_MAP_CAP(b), k, "equal?");
-      if (j < 0 || !eb_equal(EB_MAP_TAB(a)[2 * i + 1], EB_MAP_TAB(b)[2 * j + 1])) return 0;
+    eb_ents es = eb_map_entries(a, "equal?");
+    int same = 1;
+    for (long i = 0; i < es.n && same; i++) {
+      V *at = eb_map_place(b, es.e[i].k, "equal?");
+      same = at && eb_equal(es.e[i].v, *at);
     }
-    return 1;
+    free(es.e);
+    return same;
   }
   if (eb_kind_is(a, K_CLO) || eb_kind_is(b, K_CLO)) eb_trap("equal?: functions have no equality");
   return eb_eqv(a, b);
@@ -2227,8 +2381,12 @@ V eb_host_vec_ref(V v, long i) { return EB_OBJ(v)[1 + i]; }
 V eb_host_record(long n, const V *xs) { return eb_make_record(n, xs); }
 V eb_host_empty_map(void) { return eb_empty_map(); }
 V eb_host_map_set(V m, V k, V v) { return eb_map_set(m, k, v); }
-long eb_host_map_cap(V m) { return EB_MAP_CAP(m); }
-V eb_host_map_slot(V m, long i) { return EB_MAP_TAB(m)[i]; } /* 2i: a key, or 0x1a; 2i+1 its value */
+long eb_host_map_size(V m) { return EB_MAP_N(m); }
+void eb_host_map_fill(V m, V *kv) { /* its keys and values, alternating */
+  eb_ents es = eb_map_entries(m, "hosted");
+  for (long i = 0; i < es.n; i++) kv[2 * i] = es.e[i].k, kv[2 * i + 1] = es.e[i].v;
+  free(es.e);
+}
 V *eb_host_top(void) { return eb_top; }
 void eb_host_reset(V *mark) { /* what one call made is dropped */
   for (long i = 0; i < eb_nblds; i++)

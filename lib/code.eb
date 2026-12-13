@@ -50,7 +50,7 @@
         cv-set-add! cv-set-union! cv-set-minus! cv-set-keep! cv-dict-new cv-dict-get
         cv-dict-has? cv-dict-empty? cv-dict-pop! cv-dict-only cv-dict-set! cv-slot-key
         cv-slot-ast cv-make-slot cv-slot-key-new cv-at cv-make-code cv-same?
-        m-new! m-words! m-relist m-traced-as dot-at)
+        m-new! m-words! m-trie! m-relist m-traced-as dot-at)
 
 ;; ---------------------------------------------------------------- the meters (66)
 ;; What the object program allocates, counted while a meter runs (native.eb's
@@ -71,9 +71,12 @@
                   (push! tr (vector 0 n (trace-reach y #t) kind))
                   y))
             x))))
-(def (m-words! x)                  ; x, a vector or map just made: its words counted
+(def (m-words! x)                  ; x, a vector just made: its words counted
   (let m (st 31)
     (if m (do (vector-set! m 3 (+ (vector-ref m 3) (object-words x))) x) x)))
+(def (m-trie! x w0)                ; x, a map just made: the words of the trie nodes made since (map-words) was w0
+  (let m (st 31)
+    (if m (do (vector-set! m 3 (+ (vector-ref m 3) (- (map-words) w0))) x) x)))
 (def (m-relist xs)                 ; a list a primitive made, made again counted
   (if (st 31)
       (letrec go (fn (xs) (if (null? xs) nil (m-new! (cons (car xs) (go (cdr xs))) 0)))

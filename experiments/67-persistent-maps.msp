@@ -1,0 +1,57 @@
+; 67 — persistent maps in the native runtime.
+;
+;   uv run ellabella2 --native experiments/67-persistent-maps.msp
+;
+; Until 66 a native map was a hash table, and map-set copied all of it, so a
+; map built one key at a time took quadratic time and space (49: 2.7M words
+; for 1,000 keys). A long-running compiler that keeps its tables in maps (34,
+; and the native program's own module tables) paid for that at every step.
+; Now a map is the prototype's trie (values.py's HAMT), in runtime/eb.c: a
+; node has a 32-bit bitmap and its slots, an entry or a node one level down;
+; a key's hash is its content's digest, so map-set copies one path (about
+; log32 n nodes) and keeps the rest, and the keys come out in the order of
+; their digests, as map-keys has always listed them. The trie has the
+; prototype's shape, so (words thunk) counts what the prototype counts: a
+; word a slot and one a node. A map builder is still a hash table, which
+; freeze! turns into a trie at once, so builder counts differ (49).
+;
+; The acceptance test: words per key grow as log n, not as n, and are the
+; prototype's; this file prints the same in both implementations.
+
+(def (keys-to n) (range 0 n))
+(def (by-sets n) (foldl (fn (m i) (map-set m i (* i i))) empty-map (keys-to n)))
+
+(print "=== words to build a map of n keys, one map-set at a time")
+(map (fn (n) (let w (cdr (words (fn () (by-sets n))))
+               (print "  n =" n " words:" w " per key:" (/ w n))))
+     (list 10 100 1000 10000))
+
+(print "")
+(print "=== one more key: a path copied, the rest shared")
+(def big (by-sets 10000))
+(print "map-set into 10000 keys:   " (cdr (words (fn () (map-set big 'new 1)))))
+(print "map-set of a key it has:   " (cdr (words (fn () (map-set big 77 0)))))
+(print "map-remove from 10000 keys:" (cdr (words (fn () (map-remove big 4321)))))
+(def big2 (map-set big 77 0))
+(print "the old map unchanged:" (map-get big 77) " the new:" (map-get big2 77)
+       " sizes:" (map-size big) (map-size big2))
+
+(print "")
+(print "=== keys of every kind, in their digests' order")
+(def mixed (foldl (fn (m k) (map-set m k (show k))) empty-map
+                  (list 'b 'a "x" "a" 1 -5 1000000000000 #t #f nil)))
+(print (map-keys mixed))
+(print mixed)
+(print "removed down to empty:" (foldl (fn (m k) (map-remove m k)) mixed (map-keys mixed)))
+
+(print "")
+(print "=== the same map however it was built")
+(def up (by-sets 300))
+(def down (foldl (fn (m i) (map-set m i (* i i))) empty-map (map (fn (i) (- 299 i)) (keys-to 300))))
+(def churned (foldl (fn (m i) (map-remove m i)) (by-sets 600) (range 300 600)))
+(def frozen (let b (transient empty-map) (do (map (fn (i) (map-set! b i (* i i))) (keys-to 300)) (freeze! b))))
+(print "equal?:" (equal? up down) (equal? up churned) (equal? up frozen))
+(print "same keys, same order:" (equal? (map-keys up) (map-keys down)) (equal? (map-keys up) (map-keys churned))
+       (equal? (map-keys up) (map-keys frozen)))
+(print "a transient of a map, then frozen:"
+       (let b (transient up) (do (map-set! b 'extra 1) (map-remove! b 0) (map-size (freeze! b)))) (map-size up))

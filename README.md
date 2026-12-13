@@ -407,7 +407,12 @@ prototype (19's sort: 11,342 pairs and 5,891 closures in both; the 02 interprete
 the quoted constant made once), and what depends on the Python heap doesn't (maps are one object, not a trie's nodes;
 the "ideal peak" is a collection at every return and tail call). They found one: natively `map-set` copies the map's
 hash table, so building a map by `map-set` is quadratic (49: 2.7M words for 1,000 keys, against 47,240 in the
-prototype's trie).
+prototype's trie). In 67 a native map is the prototype's trie, in runtime/eb.c: a node is a 32-bit bitmap and its
+slots, an entry or a node one level down, and a key's hash is its content's digest, so `map-set` copies one path and
+shares the rest, the trie has the prototype's shape, and the keys come out in `map-keys`' order without sorting.
+`(words thunk)` counts what the prototype counts, so building a map by `map-set` costs the same in both (1,000 keys:
+47,240 words; 10,000: 698,369, about 70 a key), and `map-set` on 500 keys is twice as fast as it was. A map builder is
+still a hash table, which `freeze!` makes a trie, so its counts differ (49: 1,613 words for 1,000 keys against 1,919).
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -507,6 +512,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 64  | the C back end, native                              | yes            | `lib/cgen.eb` and `lib/check.eb`: offshore, kernels, their glue, contracts and proofs natively; the same C as the prototype for every verified experiment, and `tests/verify.py --native` as recorded; 61 of 69 experiments run whole natively                     |
 | 65  | `run` while a native program runs: tiered compiling | yes            | code run once interpreted, a hot function compiled by ski rental, units found by content; `run` 11 µs (142 in 63), 15's break-even natively ~16 calls (~2,100 compiling eagerly)                                                                                   |
 | 66  | the native gaps closed                              | yes            | the meters on a trace of the native heap, images, `par-map` (byte-identical to `map`), builders' arenas and the whole-program level check natively; every experiment runs to its end, 63 of 71 whole                                                               |
+| 67  | persistent maps, native                             | yes            | the prototype's trie in runtime/eb.c, hashed by content digest: `map-set` copies a path, and words match the prototype (1,000 keys: 2.7M → 47,240); 64 of 72 whole                                                                                                 |
 
 ### What plain MSP can do
 
@@ -782,7 +788,7 @@ file itself as a bracket.
   harness of its own. The hosted tier runs natively (62), so the native program compiles itself, to the prototype's C,
   and builds itself with no Python, reaching S4's fixed point (62b); it compiles programs too, `--native --compile`
   (63), and the C back end, kernels and their proofs, is native (64). It compiles generated code when it is hot (65,
-  S5), and since 66 nothing an experiment uses is missing natively.
+  S5), and since 66 nothing an experiment uses is missing natively; since 67 its maps are persistent tries.
 - Compile generators too, so the cost of generation can be measured on the same footing. That comes with self-hosting,
   since the Python back end is frozen. In 19, generating is still 5 ms for 16 functions, against 1 ms for Python to
   compile the result.

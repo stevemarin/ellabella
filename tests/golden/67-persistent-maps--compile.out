@@ -1,0 +1,21 @@
+=== words to build a map of n keys, one map-set at a time
+  n = 10  words: 68  per key: 6
+  n = 100  words: 2588  per key: 25
+  n = 1000  words: 47240  per key: 47
+  n = 10000  words: 698369  per key: 69
+
+=== one more key: a path copied, the rest shared
+map-set into 10000 keys:    78
+map-set of a key it has:    80
+map-remove from 10000 keys: 73
+the old map unchanged: 5929  the new: 0  sizes: 10000 10000
+
+=== keys of every kind, in their digests' order
+(1 nil 'a' #t 'x' 1000000000000 -5 b a #f)
+#{1 '1', nil 'nil', 'a' "'a'", #t '#t', 'x' "'x'", 1000000000000 '1000000000000', -5 '-5', b 'b', a 'a', #f '#f'}
+removed down to empty: #{}
+
+=== the same map however it was built
+equal?: #t #t #t
+same keys, same order: #t #t #t
+a transient of a map, then frozen: 300 300

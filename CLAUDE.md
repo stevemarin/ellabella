@@ -90,6 +90,11 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   number (`closure-named`). Images and `par-map` are runtime/eb.c's `c-image-dump`, `c-image-load` and `c-fork-join`. A
   builder the object program makes has its arena (`builder-arena`, state 33 and 34), checked by the writes. The level
   check runs on the whole program before it does (`--unchecked`: not).
+- Since 67 a native map is the prototype's trie (runtime/eb.c's "maps": `K_MAP` a count and a root, `K_HNODE` a bitmap
+  and slots), hashed by content digest (`eb_trie_hash`), so it has the prototype's shape and `map-keys`' order; a map
+  builder is a hash table until `freeze!`. The meters count a map's words as `(map-words)`'s growth (code.eb's
+  `m-trie!`). Code that reads a map's entries uses `eb_map_entries`, not a table; a unit hands them over with
+  `eb_host_map_fill`.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and natively where that differs

@@ -5,8 +5,8 @@
 vector_map: #(2 3 4)  vector_filter: #(3 2)  vector_append: #(1 2 3)
 
 === 2. a map of n keys: words allocated
-  n = 100  map_set: 29360  builder: 512  same: #t
-  n = 1000  map_set: 2697904  builder: 4096  same: #t
+  n = 100  map_set: 2588  builder: 159  same: #t
+  n = 1000  map_set: 47240  builder: 1613  same: #t
 map_map: #{1 2, 0 0, 2 6, 4 20, 3 12}   m unchanged: #{1 1, 0 0, 2 4, 4 16, 3 9}
 string_join: a, bc, d
 

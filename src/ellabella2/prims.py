@@ -2225,7 +2225,8 @@ def install_prims(I: Interp) -> None:
     for name in ("c-hosted-run", "c-hosted-call", "c-hosted-stats", "c-call", "c-write",
                  "trace-floor!", "trace-mark", "trace-id", "trace-reach", "heap-reach",
                  "object-words", "c-temp-path", "builder-arena", "builder-arena!",
-                 "c-image-dump", "c-image-load", "c-fork-join", "content-digest"):  # and 66's
+                 "c-image-dump", "c-image-load", "c-fork-join", "content-digest",  # and 66's
+                 "map-words"):  # and 67's
         g[S(name)] = native_runtime(name)
 
     @p("c-exec")
@@ -2768,8 +2769,8 @@ def install_prims(I: Interp) -> None:
                 ("eb_host_record", [ctypes.c_long, ctypes.POINTER(V)], V),
                 ("eb_host_empty_map", [], V),
                 ("eb_host_map_set", [V, V, V], V),
-                ("eb_host_map_cap", [V], ctypes.c_long),
-                ("eb_host_map_slot", [V, ctypes.c_long], V),
+                ("eb_host_map_size", [V], ctypes.c_long),
+                ("eb_host_map_fill", [V, ctypes.POINTER(V)], None),
                 ("eb_host_top", [], ctypes.c_void_p),
                 ("eb_host_reset", [ctypes.c_void_p], None),
                 ("eb_host_stats", [ctypes.POINTER(ctypes.c_long)], None),
@@ -2847,13 +2848,13 @@ def install_prims(I: Interp) -> None:
                     for i in range(lib.eb_host_vec_len(v))
                 ]
                 return Vector(xs) if tag == 8 else Record(xs[0], tuple(xs[1:]))
-            if tag == 11:  # a map (57): its table's filled slots
+            if tag == 11:  # a map (57): its keys and values, alternating (67)
                 m = PMap(HNode(0, ()), 0)
-                for i in range(lib.eb_host_map_cap(v)):
-                    k = lib.eb_host_map_slot(v, 2 * i)
-                    if k != 0x1A:
-                        key = self.from_host(k, made)
-                        m = m.set(map_key(key, "hosted"), self.from_host(lib.eb_host_map_slot(v, 2 * i + 1), made))
+                kv = (self.V * (2 * lib.eb_host_map_size(v) + 1))()
+                lib.eb_host_map_fill(v, kv)
+                for i in range(lib.eb_host_map_size(v)):
+                    key = self.from_host(kv[2 * i], made)
+                    m = m.set(map_key(key, "hosted"), self.from_host(kv[2 * i + 1], made))
                 return m
             if tag == 10:
                 raise LangError("hosted: a builder can't leave hosted code: freeze! it")

@@ -68,7 +68,7 @@
   gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or generated genlet
   heap-objects heap-reach hosted-c hosted-exe hosted-heap hosted-load image-info image-load
   image-save index index-proof int? kernel lift list list->vector live-peak make-record map-get
-  map-has? map-keys map-remove map-remove! map-set map-set! map-size map? mkgenlet mod
+  map-has? map-keys map-remove map-remove! map-set map-set! map-size map-words map? mkgenlet mod
   module-instances not null? num? object-words offshore pair? par-map par-stats print program-state
   proof-for? proof-hi proof-index proof-lo proof-trusted? proof-vectors proof? push! read-file
   record-fields record-get record-in? record-of? record-tag record? regions same-code? scope-check
