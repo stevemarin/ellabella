@@ -1,0 +1,51 @@
+; 68 — compiled code on the native program's heap.
+;
+;   uv run ellabella2 --native --compile experiments/68-shared-heap.msp
+;
+; The first step of compiling generators (P6). Until 67 a unit the compiler
+; loaded had a heap of its own: each call copied its arguments in and its
+; result out, so a call cost as much as its data, and only data could cross.
+; A function given a closure, or one that made closures that escaped, was
+; interpreted. Now the compiler's units are runtime/eb.c compiled again
+; with EB_SHARED_UNIT: every function of the runtime is the unit's own, but
+; its state (the arena, the symbols, the builders, the trap handlers) is the
+; native program's. So values cross as they are. A compiled function calls
+; a function that isn't compiled through the evaluator (a hook in program
+; state), and the evaluator calls a compiled closure directly. Calls made
+; while generating stay interpreted, since R1-R6 are the evaluator's: that
+; is the next step.
+;
+; The acceptance test: functions that take or return closures compile and
+; give what the interpreter gives, and a call with a long list costs the
+; same as one with a short list (each printed twice: in any mode the values
+; are the same; the timings show the difference).
+
+(def (spin n a) (if (= n 0) a (spin (- n 1) (+ a 1))))
+
+(print "=== closures in and out of compiled code")
+;; Each does some work of its own, so tiering compiles it soon (65).
+(def (twice f x) (letrec c (fn (n a) (if (= n 0) a (c (- n 1) (+ a 1)))) (f (f (+ x (- (c 2000 0) 2000))))))
+(def (adder n) (letrec c (fn (k a) (if (= k 0) a (c (- k 1) a))) (let k (c 2000 n) (fn (x) (+ x k)))))
+(def (compose f g) (letrec c (fn (n a) (if (= n 0) a (c (- n 1) a))) (do (c 2000 0) (fn (x) (f (g x))))))
+(def (mapv f xs) (letrec go (fn (xs) (if (null? xs) nil (cons (f (car xs)) (go (cdr xs))))) (go xs)))
+(def (warm k) (if (= k 0) 'warm
+                  (do (twice (fn (x) (* x 2)) k) (adder k) (compose car cdr) (mapv (fn (x) x) (range 0 200))
+                      (warm (- k 1)))))
+(print (warm 2000))
+(print "given an interpreted closure:" (twice (fn (x) (* x 3)) 1) (mapv (fn (x) (* x x)) (list 1 2 3)))
+(print "returning one:" ((adder 10) 5) (adder 10) (map (adder 1) (list 1 2 3)))
+(print "both:" ((compose (adder 1) (adder 2)) 0) ((compose car cdr) (list 1 2 3)) (twice (adder 5) 0))
+(print "a compiled closure into compiled code:" (mapv (adder 100) (list 1 2)) (twice (compose (adder 1) (adder 1)) 0))
+(print "record? of a closure:" (record? (adder 1)) (record? (fn (x) x)))
+(print "compiled now:" (if (compiling?) (list (compiled? twice) (compiled? adder) (compiled? compose) (compiled? mapv))
+                           "(not compiling)"))
+
+(print "")
+(print "=== no copying: a call costs what it does, not what it is given")
+(def (head xs) (letrec c (fn (n a) (if (= n 0) a (c (- n 1) a))) (car (c 2000 xs))))
+(def (warm2 k xs) (if (= k 0) 'warm (do (head xs) (warm2 (- k 1) xs))))
+(def short (range 0 10))
+(def long (range 0 200000))
+(print (warm2 2000 short))
+(print "head of 10:     " (head short) (time-per-call (fn () (head short))))
+(print "head of 200000: " (head long) (time-per-call (fn () (head long))))

@@ -74,7 +74,7 @@
         (unit-text (car (canonical (closed-ast c))) (map (fn (pr) (link-of pr fns who)) links) #f))))
 ;; A unit's C for Core ast (canonical), each name in linked compiled as the
 ;; function it is linked to. strict (--compile, 63): a module-level value
-;; must be data the unit can have (unit-data?), not a builder, a closure, code.
+;; must be data a constant can be (unit-data?), not a builder, a closure, code.
 (def (unit-text ast linked strict)
   (let* ((fns (ex-fn-asts)) (globals (genv-globals (st 6))))
     (hosted-unit (ast->datum-q ast)
@@ -84,10 +84,7 @@
                            ((not (map-has? globals n)) #f)
                            ((let v (map-get globals n) (and (prim? v) (= (length (record-fields v)) 3))) #f)
                            ((map-has? fns n)
-                            (let d (ast->datum-q (car (canonical (map-get fns n))))
-                              (if (and strict (not (escape-free? (caddr d) fns)))
-                                  (error (string-append "compile: " (symbol-name n) " makes closures that escape"))
-                                  (cons 'fn d))))
+                            (cons 'fn (ast->datum-q (car (canonical (map-get fns n))))))
                            ((and strict (not (unit-data? (map-get globals n))))
                             (error (string-append "compile: " (symbol-name n) " isn't data")))
                            (else (cons 'value (map-get globals n)))))))))
@@ -493,7 +490,9 @@
           (code-init! (make-genv g))
           (ex-init! (native-config read stdlib) read)
           (map-set! g 'c-prelude (off-c-prelude))
-          (if compiling (st-set! 29 (compiler read compile-c load-c clock)) nil)
+          (if compiling (do (st-set! 29 (compiler read compile-c load-c clock))
+                            (st-set! 36 (fn (f args) (call-value f args))))   ; compiled code calling back (68)
+              nil)
           (let r (try (fn () (if (equal? file "--build")
                                  (out (run-source (path-join stdlib "lib/native-build") (build-source stdlib) #f))
                                  (do (run-program file (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out))))
@@ -1464,10 +1463,12 @@
 ;; ---------------------------------------------------------------- the compiler
 ;; --compile (63), as the prototype's does in Python (pygen): what run runs,
 ;; and each module-level function, compiled by the hosted tier to a unit,
-;; loaded with dlopen. A call with anything a unit can't take (unit-data?: a
-;; closure, code, a builder), or made while generating, is the interpreted
-;; function's, so R1-R6 and builders hold. What the hosted tier can't compile
-;; (code, run, a module-level closure) is interpreted.
+;; loaded with dlopen. Since 68 a unit is on this program's heap, so values
+;; cross as they are, closures both ways (a call compiled code makes of a
+;; function that isn't compiled comes back to the evaluator, program state
+;; 36). A call made while generating, or with a builder, is the interpreted
+;; function's, so R1-R6 and builders' arenas hold. What the hosted tier can't
+;; compile (code, run, a module-level closure) is interpreted.
 ;;
 ;; Since 65 (S5) compiling is tiered. Code run once (what run runs, but for
 ;; a function) is interpreted. A function, the value of what run runs or a
@@ -1486,14 +1487,15 @@
          (cost (transient (vector (tier-cold))))         ; the last cold compile's ns
          (memo (transient empty-map))                     ; unit key -> hosted-fn, or 'no
          (lib (fn (text probe)                            ; text's unit's path, or #f; probe: only if built
-                (if probe (compile-c (string-append (hosted-head) runtime "\n" text) 'probe)
+                (if probe (compile-c (string-append (shared-head) runtime "\n" text) 'probe)
                     (let* ((t0 (clock))
-                           (r (try (fn () (compile-c (string-append (hosted-head) runtime "\n" text) #t)))))
+                           (r (try (fn () (compile-c (string-append (shared-head) runtime "\n" text) #t)))))
                       (do (vector-set! cost 0 (- (clock) t0))
                           (if (car r) (cdr r) #f))))))
          (c (vector lib load-c clock cost memo)))
     (cons (fn (ast genv) (compiled-run ast genv c))
           (fn (name) (compiled-def name c)))))
+(def (shared-head) (string-append "#define EB_SHARED_UNIT 1\n" (hosted-head)))   ; on this program's heap (68)
 (def (cc-lib c) (vector-ref c 0))
 (def (cc-load c) (vector-ref c 1))
 (def (cc-clock c) (vector-ref c 2))
@@ -1521,8 +1523,8 @@
                        ((and (= stage 1) (>= spent (cc-cost c))) (tier-up! tier (get-fast #f)))
                        (else nil))
                  (cdr r)))))))
-(def (tier-up! tier fast)          ; fast: a hosted-fn, #f (not built yet) or 'no
-  (cond ((record? fast) (do (vector-set! tier 2 fast) (vector-set! tier 1 2)))
+(def (tier-up! tier fast)          ; fast: a C closure, #f (not built yet) or 'no
+  (cond ((host-fn? fast) (do (vector-set! tier 2 fast) (vector-set! tier 1 2)))
         ((eq? fast 'no) (vector-set! tier 1 3))
         (else (vector-set! tier 1 1))))
 (def (unit-fast c key text-of load probe)  ; -> key's hosted-fn, #f (probe, and not built) or 'no
@@ -1539,21 +1541,32 @@
   (let* ((d (car (canonical ast))) (q (ast->datum-q d)))
     (if (not (fn-valued? q)) (eb-ev ast genv)
         (let v (eb-ev ast genv)
-          (if (not (and (core-closure? v) (escape-free-fn? q (ex-fn-asts)))) v
+          (if (not (core-closure? v)) v
               (let* ((tier (tier-new))
                      (get-fast (fn (probe)
-                                 (unit-fast c (show-value q) (fn () (unit-text d nil #t))
-                                            (fn (path) (let r (unit-call (fn () ((cc-load c) path)))
-                                                         (let f (from-unit (cadr r) (cddr r))
-                                                           (if (hosted-prim? f) (record-get f 'prim 3) 'no))))
+                                 (unit-fast c (show-value q) (fn () (unit-text d nil #t)) (fn (path) (shared-fn c path))
                                             probe))))
                 (make-record 'prim 'compiled     ; a primitive, as a compiled function is at stage 0
                              (fn (args) (let xs (vec->list args)
-                                          (if (or (core-generating?) (not (all-unit-data? xs))) (call-value v xs)
+                                          (if (not (compilable-call? xs)) (call-value v xs)
                                               (tier-call tier (fn () (call-value v xs))
-                                                         (fn (hf) (unit-call (fn () (hosted-call hf xs))))
+                                                         (fn (f) (unit-call (fn () (apply f xs))))
                                                          get-fast c))))
                              -1 (make-record 'compiled v tier))))))))
+;; A unit shares this program's heap (68), so its value is the compiled
+;; function itself, a C closure, and a call passes its arguments as they
+;; are. What is called while generating is interpreted (R1-R6 are the
+;; evaluator's), or while a meter runs (66: it counts what the evaluator
+;; makes, so what it counts doesn't follow the clock), and so is a call with
+;; more arguments than a C closure is
+;; called with (4), or with a builder, which is written only in its arena
+;; (49), a check compiled code doesn't make.
+(def (shared-fn c path)
+  (let r (unit-call (fn () ((cc-load c) path)))
+    (if (and (eq? (cadr r) 'shared) (host-fn? (cddr r))) (cddr r) 'no)))
+(def (compilable-call? xs)          ; and not while a meter runs: it counts what the evaluator makes
+  (and (not (core-generating?)) (not (st 31)) (<= (length xs) 4) (not (any-builder? xs))))
+(def (any-builder? xs) (and (pair? xs) (or (transient? (car xs)) (any-builder? (cdr xs)))))
 (def (fn-valued? d)                ; (fn ...), or a letrec whose value is one of its functions
   (and (pair? d)
        (or (fn-form? d)
@@ -1561,26 +1574,16 @@
            (and (eq? (car d) 'letrec) (= (length d) 3) (pair? (cadr d)) (sym? (caddr d))
                 (every? (fn (b) (and (pair? b) (sym? (car b)) (fn-form? (cadr b)))) (cadr d))
                 (in-list? (caddr d) (map car (cadr d)))))))
-(def (escape-free-fn? d fns)       ; a function a unit may hand back: only its own calls in it
-  (cond ((fn-form? d) (escape-free? (caddr d) fns))
-        ((= (length d) 4) (and (escape-free? (caddr (caddr d)) fns) (only-called? (cadr d) (caddr d))))
-        (else (let bs (cadr d)
-                (every? (fn (b) (and (escape-free? (caddr (cadr b)) fns)
-                                     (every? (fn (b2) (only-called? (car b) (cadr b2))) bs)))
-                        bs)))))
 (def (compiled-def name c)         ; a module-level function, tiered
   (let* ((globals (genv-globals (st 6))) (f (map-get globals name)) (tier (tier-new))
-         (get-fast (fn (probe) (unit-fast c name (fn () (unit-text name nil #t))
-                                          (fn (path) (let r ((cc-load c) path)
-                                                       (if (record-of? (cddr r) 'hosted-fn) (cddr r) 'no)))
-                                          probe))))
+         (get-fast (fn (probe) (unit-fast c name (fn () (unit-text name nil #t)) (fn (path) (shared-fn c path)) probe))))
     (map-set! globals name
               (make-record 'prim (prim-or-closure-name f)
                            (fn (args) (let xs (vec->list args)
-                                        (if (or (core-generating?) (not (all-unit-data? xs)) (not (arity-fits? f xs)))
+                                        (if (or (not (compilable-call? xs)) (not (arity-fits? f xs)))
                                             (call-value f xs)
                                             (tier-call tier (fn () (call-value f xs))
-                                                       (fn (hf) (unit-call (fn () (hosted-call hf xs))))
+                                                       (fn (hf) (unit-call (fn () (apply hf xs))))
                                                        get-fast c))))
                            -1 (make-record 'compiled f tier)))))
 (def (prim-or-closure-name f) (if (core-closure? f) (record-get f 'closure 3) 'compiled))
@@ -1589,44 +1592,13 @@
 (def (compiled-value? v)           ; (compiled? f) (65): is f, at this moment, compiled code?
   (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled)
        (tier-compiled? (record-get (record-get v 'prim 3) 'compiled 1))))
-(def (hosted-prim? v)
-  (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'hosted-fn)))
 (def (unit-call thunk)             ; a unit's error as the interpreter's: no "hosted: "
   (let r (try thunk)
     (if (car r) (cdr r)
         (let m (error-message (cdr r))
           (rethrow (if (bytes-at? m "hosted: " 0) (substring m 8 (string-length m)) (cdr r)))))))
 
-;; A unit can't call the native program back, so what it returns may hold no
-;; function but the one compiled (and those can't be given closures): its
-;; Core's lambdas must be local functions, only called ((let f (fn ...) ...),
-;; letrec too), and a module-level function may be named only where it is
-;; called. What isn't so is interpreted.
-(def (escape-free? d fns)
-  (cond ((pair? d)
-         (let h (car d)
-           (cond ((or (eq? h 'quote) (eq? h '%const)) #t)
-                 ((eq? h 'fn) #f)
-                 ((and (or (eq? h 'let) (eq? h 'letrec)) (= (length d) 4) (sym? (cadr d)) (fn-form? (caddr d)))
-                  (and (escape-free? (caddr (caddr d)) fns) (only-called? (cadr d) (cadddr d))
-                       (only-called? (cadr d) (caddr d)) (escape-free? (cadddr d) fns)))
-                 ((and (eq? h 'letrec) (= (length d) 3) (pair? (cadr d)))
-                  (let bs (cadr d)
-                    (and (every? (fn (b) (and (pair? b) (sym? (car b)) (fn-form? (cadr b))
-                                            (escape-free? (caddr (cadr b)) fns)
-                                            (every? (fn (b2) (only-called? (car b) (cadr b2))) bs)
-                                            (only-called? (car b) (caddr d))))
-                              bs)
-                         (escape-free? (caddr d) fns))))
-                 (else (and (or (sym? h) (escape-free? h fns)) (every? (fn (x) (escape-free? x fns)) (cdr d)))))))
-        ((sym? d) (not (map-has? fns d)))
-        (else #t)))
 (def (fn-form? d) (and (pair? d) (eq? (car d) 'fn) (= (length d) 3)))
-(def (only-called? x d)            ; x is only ever the head of a call in d
-  (cond ((pair? d)
-         (or (eq? (car d) 'quote) (eq? (car d) '%const)
-             (and (or (eq? (car d) x) (only-called? x (car d))) (every? (fn (y) (only-called? x y)) (cdr d)))))
-        (else (not (eq? d x)))))
 (def (every? f xs) (or (null? xs) (and (f (car xs)) (every? f (cdr xs)))))
 
 ;; What a unit can be given (to-unit): data, not the implementation's own

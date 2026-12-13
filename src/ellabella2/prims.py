@@ -2226,7 +2226,8 @@ def install_prims(I: Interp) -> None:
                  "trace-floor!", "trace-mark", "trace-id", "trace-reach", "heap-reach",
                  "object-words", "c-temp-path", "builder-arena", "builder-arena!",
                  "c-image-dump", "c-image-load", "c-fork-join", "content-digest",  # and 66's
-                 "map-words"):  # and 67's
+                 "map-words",  # and 67's
+                 "host-fn?"):  # and 68's
         g[S(name)] = native_runtime(name)
 
     @p("c-exec")

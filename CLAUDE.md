@@ -95,6 +95,13 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   builder is a hash table until `freeze!`. The meters count a map's words as `(map-words)`'s growth (code.eb's
   `m-trie!`). Code that reads a map's entries uses `eb_map_entries`, not a table; a unit hands them over with
   `eb_host_map_fill`.
+- Since 68 the compiler's units share the native program's heap: runtime/eb.c's state is one struct (`eb_shared`,
+  reached through macros: `eb_top` is `EB_SH.top`), and a unit built with `EB_SHARED_UNIT` points at the program's
+  (`eb_shared_run`). New runtime state goes in that struct, or a shared unit gets its own copy. Values cross as they
+  are: a compiled function is a C closure (`host-fn?`), which the evaluator calls directly, and compiled code calls
+  anything else through the evaluator's hook (program state 36, `EB_APPLY_SLOT`). Calls while generating, while a meter
+  runs, with a builder or with more than 4 arguments stay interpreted. `hosted-load`'s units still have heaps of their
+  own.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and natively where that differs

@@ -17,7 +17,7 @@ the same as comp-prog's code: #f
 
 === scale: 19's program 16 times over, 256 functions
 map #time
-par-map 2 #time  same: #t  copied in: 331189 bytes
-par-map 4 #time  same: #t  copied in: 328853 bytes
-par-map 8 #time  same: #t  copied in: 324185 bytes
-par-map 16 #time  same: #t  copied in: 323233 bytes
+par-map 2 #time  same: #t  copied in: 328581 bytes
+par-map 4 #time  same: #t  copied in: 326245 bytes
+par-map 8 #time  same: #t  copied in: 321577 bytes
+par-map 16 #time  same: #t  copied in: 320865 bytes

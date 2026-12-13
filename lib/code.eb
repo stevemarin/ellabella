@@ -549,6 +549,7 @@
          (if (and (= (length (record-fields v)) 4) (not (eq? (record-get v 'prim 0) 'compiled))) (do (push! b "#<fn ") (push! b (symbol-name (record-get v 'prim 0))) (push! b ">"))
              (push! b "#<prim>")))
         ((code-value? v) (push! b (pretty (canonical-ast (closed-ast v)) 0 "`" 78)))
+        ((host-fn? v) (push! b "#<fn>"))   ; compiled code's function (68)
         ((record-of? v 'proof)       ; #<proof i +lo..+hi in a b>, as printer.py's
          (let* ((lo (record-get v 'proof 2)) (hi (record-get v 'proof 3)))
            (do (push! b (if (record-get v 'proof 4) "#<trusted proof " "#<proof "))

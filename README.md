@@ -413,6 +413,13 @@ shares the rest, the trie has the prototype's shape, and the keys come out in `m
 `(words thunk)` counts what the prototype counts, so building a map by `map-set` costs the same in both (1,000 keys:
 47,240 words; 10,000: 698,369, about 70 a key), and `map-set` on 500 keys is twice as fast as it was. A map builder is
 still a hash table, which `freeze!` makes a trie, so its counts differ (49: 1,613 words for 1,000 keys against 1,919).
+In 68 compiled code runs on the native program's heap, the first step of compiling generators: a unit the compiler
+builds is runtime/eb.c compiled again with `EB_SHARED_UNIT`, its own copy of every function but sharing the program's
+state (arena, symbols, builders, trap handlers), so values cross with no copying and closures cross both ways. A
+compiled function calls one that isn't compiled through the evaluator (a hook in program state), and the evaluator
+calls a compiled closure directly, so a function that takes or returns closures is compiled now, and a call costs what
+it does rather than what it is given (a call with a list of 200,000: 14.2 ms → 1.63 µs, as with a list of 10). What is
+called while generating is still interpreted.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -513,6 +520,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 65  | `run` while a native program runs: tiered compiling | yes            | code run once interpreted, a hot function compiled by ski rental, units found by content; `run` 11 µs (142 in 63), 15's break-even natively ~16 calls (~2,100 compiling eagerly)                                                                                   |
 | 66  | the native gaps closed                              | yes            | the meters on a trace of the native heap, images, `par-map` (byte-identical to `map`), builders' arenas and the whole-program level check natively; every experiment runs to its end, 63 of 71 whole                                                               |
 | 67  | persistent maps, native                             | yes            | the prototype's trie in runtime/eb.c, hashed by content digest: `map-set` copies a path, and words match the prototype (1,000 keys: 2.7M → 47,240); 64 of 72 whole                                                                                                 |
+| 68  | compiled code on the native heap                    | yes            | units share the native program's runtime state: no copying, closures cross both ways (compiled code calls back into the evaluator); a call with 200,000 items 14.2 ms → 1.63 µs                                                                                    |
 
 ### What plain MSP can do
 
@@ -788,7 +796,9 @@ file itself as a bracket.
   harness of its own. The hosted tier runs natively (62), so the native program compiles itself, to the prototype's C,
   and builds itself with no Python, reaching S4's fixed point (62b); it compiles programs too, `--native --compile`
   (63), and the C back end, kernels and their proofs, is native (64). It compiles generated code when it is hot (65,
-  S5), and since 66 nothing an experiment uses is missing natively; since 67 its maps are persistent tries.
+  S5), and since 66 nothing an experiment uses is missing natively; since 67 its maps are persistent tries, and since
+  68 compiled code shares its heap.
 - Compile generators too, so the cost of generation can be measured on the same footing. That comes with self-hosting,
   since the Python back end is frozen. In 19, generating is still 5 ms for 16 functions, against 1 ms for Python to
-  compile the result.
+  compile the result. 68 is the first step (compiled code on the native heap); the next compiles code that runs while
+  generating, with R1–R6 compiled in.

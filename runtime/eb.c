@@ -49,6 +49,74 @@
 
 typedef uintptr_t V;
 
+/* ------------------------------------------------------------- shared state */
+/* What the runtime keeps between calls, in one struct (68): a unit the
+   native program's compiler builds (EB_SHARED_UNIT) is this file compiled
+   again, with its own copy of every function but the program's state, so
+   it allocates in the program's arena, interns in its symbol table and
+   traps to its handlers: values cross with no copying, closures included.
+   Caches and scratch buffers aren't shared; they are only faster. */
+typedef struct eb_frame {
+  V *mark;
+  long kept; /* words its callees copied into its region */
+  struct eb_frame *up;
+} eb_frame;
+typedef struct {
+  jmp_buf *trap_to;
+  char trap_msg[4096];
+  V *base, *top, *end, *scratch;
+  eb_frame root, *fp;
+  long allocated, collections, copied, peak;
+  struct eb_bld **blds;
+  long nblds, capblds;
+  char **sym_names;
+  long nsyms, sym_cap, *sym_table, sym_slots;
+  int argc;
+  char **argv;
+  long ticks;
+  V state;
+  V *trace_floor;
+  long temps, map_words;
+  V *fork_top;
+  V **pins; /* shared units' constants: each one's (low, high), 2 a unit */
+  long npins, cappins, fork_pins;
+} eb_shared;
+#ifdef EB_SHARED_UNIT
+static eb_shared *eb_shp; /* the program's: eb_shared_run sets it */
+#define EB_SH (*eb_shp)
+#else
+static eb_shared eb_sh_own = {.fp = &eb_sh_own.root};
+#define EB_SH eb_sh_own
+#endif
+#define eb_trap_to (EB_SH.trap_to)
+#define eb_trap_msg (EB_SH.trap_msg)
+#define eb_base (EB_SH.base)
+#define eb_top (EB_SH.top)
+#define eb_end (EB_SH.end)
+#define eb_scratch (EB_SH.scratch)
+#define eb_root (EB_SH.root)
+#define eb_fp (EB_SH.fp)
+#define eb_allocated (EB_SH.allocated)
+#define eb_collections (EB_SH.collections)
+#define eb_copied (EB_SH.copied)
+#define eb_peak (EB_SH.peak)
+#define eb_blds (EB_SH.blds)
+#define eb_nblds (EB_SH.nblds)
+#define eb_capblds (EB_SH.capblds)
+#define eb_sym_names (EB_SH.sym_names)
+#define eb_nsyms (EB_SH.nsyms)
+#define eb_sym_cap (EB_SH.sym_cap)
+#define eb_sym_table (EB_SH.sym_table)
+#define eb_sym_slots (EB_SH.sym_slots)
+#define eb_argc (EB_SH.argc)
+#define eb_argv (EB_SH.argv)
+#define eb_ticks (EB_SH.ticks)
+#define eb_state (EB_SH.state)
+#define eb_trace_floor (EB_SH.trace_floor)
+#define eb_temps (EB_SH.temps)
+#define eb_map_words (EB_SH.map_words)
+#define eb_fork_top (EB_SH.fork_top)
+
 #define EB_NIL ((V)0x02)
 #define EB_FALSE ((V)0x0a)
 #define EB_TRUE ((V)0x12)
@@ -65,8 +133,6 @@ enum { K_PAIR = 1, K_BOX, K_STR, K_CLO, K_VEC, K_REC, K_BLD, K_MAP, K_HNODE }; /
 /* ------------------------------------------------------------- traps */
 /* A trap: stage 0 raises an error. Loaded (hosted-load), a guard around
    the call returns what trapped; a program prints it and exits. */
-static jmp_buf *eb_trap_to;
-static char eb_trap_msg[4096];
 static void eb_trap(const char *what) {
   snprintf(eb_trap_msg, sizeof eb_trap_msg, "%s", what);
   if (eb_trap_to) longjmp(*eb_trap_to, 1);
@@ -77,22 +143,12 @@ static void eb_trap(const char *what) {
 
 /* ------------------------------------------------------------- arena */
 #define EB_RESERVE ((size_t)1 << 34) /* address space only */
-static V *eb_base, *eb_top, *eb_end, *eb_scratch;
-
-typedef struct eb_frame {
-  V *mark;
-  long kept; /* words its callees copied into its region */
-  struct eb_frame *up;
-} eb_frame;
-static eb_frame eb_root = {0, 0, 0};
-static eb_frame *eb_fp = &eb_root;
 
 #ifndef EB_T
 #define EB_T 4096
 #endif
 /* what a unit's heap did: words allocated, collections, words copied,
    the most words the arena held */
-static long eb_allocated, eb_collections, eb_copied, eb_peak;
 
 static void eb_init_arena(void) {
   if (eb_base) return;
@@ -163,8 +219,6 @@ typedef struct eb_bld {
   long idx; /* its place in the registry */
   long arena; /* the object program's arena it was made in (49, natively 66); 0: any */
 } eb_bld;
-static eb_bld **eb_blds;
-static long eb_nblds, eb_capblds;
 enum { B_VEC, B_MAP, B_STR };
 #define EB_UNSET ((V)0x1a) /* an empty slot of a map's table: no value is it */
 
@@ -339,9 +393,6 @@ static int eb_eqv(V a, V b);
 static inline V eb_num_eq(V a, V b) { return EB_BOOL(EB_ISFIX(a) && EB_ISFIX(b) ? a == b : eb_eqv(a, b)); }
 
 /* ------------------------------------------------------------- symbols */
-static char **eb_sym_names;
-static long eb_nsyms, eb_sym_cap;
-static long *eb_sym_table, eb_sym_slots; /* open addressing: symbol number + 1, or 0 */
 static unsigned long eb_hash(const char *s) {
   unsigned long h = 14695981039346656037UL; /* FNV-1a */
   for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211UL;
@@ -541,15 +592,12 @@ static void eb_big_stack(char **argv) {
   if (setrlimit(RLIMIT_STACK, &r) == 0) execv("/proc/self/exe", argv);
 }
 /* The program's arguments (58): main sets them. */
-static int eb_argc;
-static char **eb_argv;
 static V eb_command_line(void) {
   V r = EB_NIL;
   for (int i = eb_argc - 1; i >= 1; i--) r = eb_cons(eb_string(eb_argv[i], (long)strlen(eb_argv[i])), r);
   return r;
 }
 /* A counter (58): the native evaluator's steps. */
-static long eb_ticks;
 static V eb_tick(void) { eb_ticks++; return EB_NIL; }
 static V eb_tick_count(void) { return EB_FIX(eb_ticks); }
 /* (clock-ns) (63): a monotonic clock, in nanoseconds: time-per-call's */
@@ -562,7 +610,6 @@ static V eb_clock_ns(void) {
    (eb_state_init) before anything else, at the arena's base, so no
    collection frees it. The native evaluator keeps there what the
    prototype keeps in Interp. A unit hosted-load loads has none. */
-static V eb_state;
 static V eb_program_state(void) {
   if (!eb_state) eb_trap("program-state: only a program (hosted-exe) has state");
   return eb_state;
@@ -577,7 +624,6 @@ static V eb_program_state(void) {
    nothing written since then but a builder can point into it), and at the
    global environment. A walk allocates nothing until it is done, so
    addresses stay put while it runs. */
-static V *eb_trace_floor;
 static V eb_trace_floor_set(void) {
   eb_trace_floor = eb_top;
   return EB_NIL;
@@ -704,7 +750,6 @@ static V eb_object_words(V x) {
   return EB_FIX(EB_NSHOWN(EB_OBJ(x)));
 }
 /* (c-temp-path suffix) -> a new file's path in the C cache's directory */
-static long eb_temps;
 static V eb_c_temp_path(V suffix) {
   if (!eb_kind_is(suffix, K_STR)) eb_trap("c-temp-path: expected a string");
   const char *tmp = getenv("TMPDIR");
@@ -731,8 +776,9 @@ static V eb_closure(void *code, long arity, long n, const V *fv) {
   memcpy(p + 3, fv, n * sizeof(V));
   return (V)p;
 }
+static void *eb_code_other(V f, long arity); /* below: a function of the native program's evaluator */
 static inline void *eb_code(V f, long arity) {
-  if (!eb_kind_is(f, K_CLO)) eb_trap("not a function");
+  if (!eb_kind_is(f, K_CLO)) return eb_code_other(f, arity);
   if ((long)EB_OBJ(f)[2] != arity) eb_trap("arity: wrong number of arguments");
   return (void *)EB_OBJ(f)[1];
 }
@@ -876,7 +922,6 @@ static uint64_t eb_trie_hash(V k, const char *who); /* below, with the digests *
 static void *eb_grow(void *p, long *cap, long need, long size);
 /* the words of the trie nodes made so far, as values.py's (words thunk)
    counts them: a word a slot and one for the bitmap (49; natively 67) */
-static long eb_map_words;
 static V *eb_hnode(V bits, long ns) {
   V *p = eb_alloc(K_HNODE, 1, 2 * ns);
   p[1] = bits;
@@ -1064,6 +1109,39 @@ static V eb_map_remove(V m, V k) {
   return eb_map_make(EB_MAP_N(m) - 1, eb_trie_remove(EB_MAP_ROOT(m), 0, h, k));
 }
 static V eb_map_words_now(void) { return EB_FIX(eb_map_words); } /* (map-words) */
+
+/* A value compiled code calls that isn't a C closure (68): an interpreted
+   closure or a primitive record, called through the evaluator's hook, the
+   function (f args) in program state slot EB_APPLY_SLOT (native.eb's). */
+#define EB_APPLY_SLOT 36
+static V eb_apply_hook(V f, long n, const V *xs);
+static V eb_tramp0(V f) { return eb_apply_hook(f, 0, 0); }
+static V eb_tramp1(V f, V a) { return eb_apply_hook(f, 1, (V[]){a}); }
+static V eb_tramp2(V f, V a, V b) { return eb_apply_hook(f, 2, (V[]){a, b}); }
+static V eb_tramp3(V f, V a, V b, V c) { return eb_apply_hook(f, 3, (V[]){a, b, c}); }
+static V eb_tramp4(V f, V a, V b, V c, V d) { return eb_apply_hook(f, 4, (V[]){a, b, c, d}); }
+static void *eb_code_other(V f, long arity) {
+  if (!eb_kind_is(f, K_REC)) eb_trap("not a function");
+  void *t[5] = {(void *)eb_tramp0, (void *)eb_tramp1, (void *)eb_tramp2, (void *)eb_tramp3, (void *)eb_tramp4};
+  return t[arity];
+}
+/* (host-fn? x): is x a C closure (compiled code's function)? */
+static V eb_host_fn_p(V x) { return EB_BOOL(eb_kind_is(x, K_CLO)); }
+/* record?: in a unit the compiler builds, not the evaluator's own records,
+   as the native program's record? */
+static int eb_record_p(V x) {
+  if (!eb_kind_is(x, K_REC)) return 0;
+#ifdef EB_SHARED_UNIT
+  static V hidden[6];
+  if (!hidden[0]) {
+    const char *names[] = {"closure", "prim", "code", "locus", "syntax", "globalref"};
+    for (int i = 0; i < 6; i++) hidden[i] = eb_intern(names[i]);
+  }
+  for (int i = 0; i < 6; i++)
+    if (EB_OBJ(x)[1] == hidden[i]) return 0;
+#endif
+  return 1;
+}
 
 /* ------------------------------------------------------------- builders */
 static V eb_bld_new(long kind) {
@@ -1357,6 +1435,14 @@ static V eb_builder_arena_set(V h, V n) {
   return h;
 }
 static void eb_state_init(void) { eb_state = eb_bld_new(B_VEC); }
+static V eb_apply_hook(V f, long n, const V *xs) {
+  eb_bld *b = eb_state ? eb_bld_of(eb_state) : 0;
+  if (!b || b->n <= EB_APPLY_SLOT || !eb_kind_is(b->slots[EB_APPLY_SLOT], K_CLO)) eb_trap("not a function");
+  V args = EB_NIL;
+  for (long i = n - 1; i >= 0; i--) args = eb_cons(xs[i], args);
+  V hook = b->slots[EB_APPLY_SLOT];
+  return EB_CALL2(hook, f, args);
+}
 static V eb_freeze(V h) { /* the value built; the builder is dead after it */
   if (!eb_kind_is(h, K_BLD)) eb_trap("freeze!: not a builder");
   eb_bld *b = eb_writable(h, eb_bld_of(h) ? eb_bld_of(h)->kind : B_VEC, "freeze!");
@@ -1635,6 +1721,11 @@ static V eb_c_hosted_run(V path) {
   if (!eb_kind_is(path, K_STR)) eb_trap("c-hosted-run: expected a shared library's path");
   void *h = dlopen(EB_STR_BYTES(path), RTLD_NOW | RTLD_LOCAL);
   if (!h) eb_hosted_fail(dlerror());
+  void *shared = dlsym(h, "eb_shared_run");
+  if (shared) { /* a unit on this program's heap (68): its value as it is */
+    V v = ((V(*)(eb_shared *))shared)(&EB_SH);
+    return eb_cons(EB_FALSE, eb_cons(eb_intern("shared"), v));
+  }
   long u = -1;
   for (long i = 0; i < eb_nunits; i++)
     if (eb_units[i].handle == h) u = i;
@@ -1878,7 +1969,12 @@ static V eb_try(V thunk) {
    A host function (K_CLO, or a primitive prims doesn't have) is a resource:
    (c-image-dump v prims fork?) -> (#f . it); else (#t . #(text objects
    symbols module-names primitives generated-names)). */
-static V *eb_fork_top;
+static int eb_before_fork(V *p) { /* in the arena below the fork's top, or a unit's constants loaded before it */
+  if (p >= eb_base && p < eb_fork_top) return 1;
+  for (long i = 0; i < EB_SH.fork_pins; i += 2)
+    if (p >= EB_SH.pins[i] && p < EB_SH.pins[i + 1]) return 1;
+  return 0;
+}
 typedef struct { V *keys; long *vals; long cap, n; } eb_idmap;
 static long *eb_idmap_slot(eb_idmap *m, V k) { /* k's value's place; 0 if absent and full */
   if (2 * (m->n + 1) > m->cap) {
@@ -1942,7 +2038,7 @@ static void eb_img_item(eb_imager *w, V v) {
       else w->nsyms++;
     }
     eb_img_bytes(t, " s", s, (long)strlen(s));
-  } else if (w->fork && EB_OBJ(v) < eb_fork_top)
+  } else if (w->fork && eb_before_fork(EB_OBJ(v)))
     eb_text_put(t, num, snprintf(num, sizeof num, " o%016lx", (unsigned long)v)); /* fixed width: sizes don't follow ASLR */
   else if (eb_kind_is(v, K_STR)) eb_img_bytes(t, " \"", EB_STR_BYTES(v), EB_STR_LEN(v));
   else if (eb_kind_is(v, K_CLO)) w->bad = v;
@@ -2196,7 +2292,7 @@ static V eb_fork_join(V nv, V task) {
   long n = eb_ival(nv, "c-fork-join");
   if (n < 1 || n > 1024) eb_trap("c-fork-join: between 1 and 1024 workers");
   fflush(stdout), fflush(stderr);
-  eb_fork_top = eb_top;
+  eb_fork_top = eb_top, EB_SH.fork_pins = EB_SH.npins;
   int *fds = malloc((size_t)n * sizeof(int));
   pid_t *pids = malloc((size_t)n * sizeof(pid_t));
   if (!fds || !pids) eb_trap("out of memory");
@@ -2417,6 +2513,28 @@ const char *eb_host_call(V f, long n, const V *args, V *out) {
 /* A unit defines these: its constants, made at load, and its expression. */
 static void eb_unit_init(void);
 static V eb_unit_main(void);
+#ifdef EB_SHARED_UNIT
+/* A unit on the program's heap (68): its constants made where no
+   collection reaches (address space of its own, never freed: a constant
+   points only at constants), then its expression run as a call. */
+V eb_shared_run(eb_shared *h) {
+  eb_shp = h;
+  size_t words = (size_t)1 << 25;
+  V *p = mmap(0, words * sizeof(V), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (p == MAP_FAILED) eb_trap("out of memory");
+  V *top = eb_top, *end = eb_end;
+  eb_top = p, eb_end = p + words;
+  eb_unit_init();
+  if (EB_SH.npins + 2 > EB_SH.cappins) {
+    EB_SH.cappins = EB_SH.cappins ? 2 * EB_SH.cappins : 64;
+    EB_SH.pins = realloc(EB_SH.pins, (size_t)EB_SH.cappins * sizeof(V *));
+    if (!EB_SH.pins) eb_trap("out of memory");
+  }
+  EB_SH.pins[EB_SH.npins++] = p, EB_SH.pins[EB_SH.npins++] = eb_top;
+  eb_top = top, eb_end = end;
+  return eb_unit_main();
+}
+#endif
 const char *eb_host_run(V *out) {
   eb_init_arena();
   jmp_buf jb;

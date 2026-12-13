@@ -129,15 +129,16 @@
 (def (make-prim name f arity) (make-record 'prim name f arity))
 (def (prim? x) (record-of? x 'prim))
 (def (prim-name p) (record-get p 'prim 0))
-(def (core-callable? g) (prim? g))
+(def (core-callable? g) (or (prim? g) (host-fn? g)))   ; a C closure: compiled code's function (68)
 (def (core-call g args)            ; a primitive's arity is checked here; names.eb calls splices
   (if (core-closure? g) (eb-apply g (cv-seq args))
+  (if (host-fn? g) (apply g (vec->list args))
   (let n (record-get g 'prim 2)
     (if (or (< n 0) (= n (vector-length args))) ((record-get g 'prim 1) args)
         (error (string-append (symbol-name (prim-name g)) "() takes " (show-int n)
                               " positional argument" (if (= n 1) "" "s") " but "
                               (show-int (vector-length args)) (if (= (vector-length args) 1) " was" " were")
-                              " given"))))))
+                              " given")))))))
 (def (core-frame) (vector))       ; a frame is a vector: a builder would be a root
 (def (core-frame-push fr v)        ; of the collector's for as long as the call lasts
   (list->vector (frame-items fr 0 (list v))))

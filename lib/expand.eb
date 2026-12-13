@@ -48,7 +48,9 @@
 ;; runs, else #f, and 32 the meter (code.eb's m-new!, 66), 33 the arena
 ;; the object program runs in (49): a number, what each one is in 34 (a
 ;; builder of descriptions); a builder it makes is written only there, 35
-;; the last par-map's (workers . bytes) (native.eb's, 33).
+;; the last par-map's (workers . bytes) (native.eb's, 33), 36 how compiled
+;; code calls a function that isn't compiled, (f args) (native.eb's; 68:
+;; runtime/eb.c's EB_APPLY_SLOT), or #f.
 
 (import "read.eb")
 (import "code.eb")
@@ -80,6 +82,7 @@
         (push! s #f) (push! s (transient (vector 0 0 0 0 #f 0 0 0)))   ; 31, 32: the meters (code.eb, 66)
         (push! s 1) (push! s (transient (vector "any arena" "the setup")))  ; 33, 34: arenas (49, natively 66)
         (push! s (cons 0 0))               ; 35: the last par-map's workers and bytes copied in (33)
+        (push! s #f)                       ; 36: compiled code's calls back (68)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
