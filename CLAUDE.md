@@ -139,6 +139,12 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
 - Since 79 the C prelude (`runtime/prelude.h`, so every emitted header) has `MSP_SLICE(T, array)`, a slice counted by
   `sizeof` that refuses a pointer at compile time, and `(c-exe files flags)` takes compiler flags (prims.py and
   native.eb's `c-exe-of`, the flags in the cache key): a debug build is `-DMSP_CHECK_PROOFS -fsanitize=address`.
+- Since 80 there are floats, IEEE doubles in both tiers (runtime/eb.c's `K_FLT`, a box): a literal has a `.` or an
+  exponent, or is `+inf.0`/`-inf.0`/`+nan.0` (values.py's `float_of_text`, eb.c's `eb_float_syntax`); one prints as the
+  shortest text that reads back, as Python's `repr` (`show_float`, eb.c's `eb_float_text`, which must agree). Integers
+  and floats never mix in arithmetic or comparisons (an error naming the pair, so `+` folds pairwise on both sides).
+  `sqrt`, `exp`, ... are libm's on both sides (prims.py through ctypes), and C is linked with `-lm`. A float isn't a
+  map key. A check for a literal atom (`int?`, then `str?`) needs `float?` too. Kernels refuse floats.
 - A string inside a value prints in double quotes, as the readers read it (`\\ \" \n \t` escaped): printer.py's
   `show_str`, code.eb's `show-str!` and runtime/eb.c's `eb_show` must agree. runtime/eb.c's `eb_text_repr` stays
   Python's `repr`: map keys' content digests are of that text.

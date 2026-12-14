@@ -3,7 +3,9 @@ closures and code values, and the errors.
 """
 import contextlib
 import copy
+import math
 import os
+import re
 import weakref
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any, ClassVar, final
@@ -577,3 +579,28 @@ def to_list(p: Value) -> list[Value]:
         out.append(p.car)
         p = p.cdr
     return out
+
+
+# Floats (80): IEEE 754 doubles. A literal has a '.' or an exponent, or is
+# one of the three that name what has no digits; it prints as the shortest
+# text that reads back to it (Python's repr, the rule runtime/eb.c's
+# eb_float_text follows), the infinities and NaN as Scheme writes them.
+_FLOAT = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?")
+_FLOAT_NAMED = {"+inf.0": math.inf, "-inf.0": -math.inf, "+nan.0": math.nan}
+
+
+def float_of_text(t: str) -> float | None:
+    """t's float, if t is a float literal; else None."""
+    if t in _FLOAT_NAMED:
+        return _FLOAT_NAMED[t]
+    if _FLOAT.fullmatch(t) and ("." in t or "e" in t):
+        return float(t)
+    return None
+
+
+def show_float(x: float) -> str:
+    if math.isnan(x):
+        return "+nan.0"
+    if math.isinf(x):
+        return "+inf.0" if x > 0 else "-inf.0"
+    return repr(x)

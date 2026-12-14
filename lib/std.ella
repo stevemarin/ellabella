@@ -21,6 +21,7 @@
 # Numbers:
 #   sum(xs)  abs(n)  min(a, b)  max(a, b)
 #   minimum(xs)  maximum(xs)    the least and greatest of xs; an error for nil
+#   (integers or floats, but not both at once: 1 + 1.5 is an error, 80)
 # Strings (bytes, 24: string_ref is a byte, lengths count bytes):
 #   split(s, sep)          the pieces of s between occurrences of sep
 #   split_spaces(s)        the words of s: runs of anything but whitespace
@@ -31,8 +32,8 @@
 #   string_index(s, t)     the index where t first occurs in s, or -1
 #   repeat_string(s, n)    s, n times over
 #   upcase(s)  downcase(s) with ASCII letters changed, other bytes as they are
-#   string->number(s)      the integer s spells ("-42"), or false
-#   number->string(n)      n's digits
+#   string->number(s)      the integer ("-42") or float ("2.5e-3") s spells, or false
+#   number->string(n)      n's digits; a float's, the shortest that read back
 # Maps:
 #   map_entries(m)         [cons(k, v), ...] in map_keys's order
 #   map_values(m)          the values, in the same order
@@ -119,8 +120,8 @@ def sort(less?, xs):
     go(xs, length(xs))
 
 # ---------------------------------------------------------------- numbers
-def sum(xs): foldl((+), 0, xs)
-def abs(n): if n < 0: 0 - n else: n
+def sum(xs): if null?(xs): 0 else: foldl((+), car(xs), cdr(xs))
+def abs(n): if (if float?(n): n < 0.0 else: n < 0): -n else: n
 def min(a, b): if b < a: b else: a
 def max(a, b): if b > a: b else: a
 
@@ -207,13 +208,16 @@ def string->number(s):
         if i == string_length(s): n
         elif string_ref(s, i) >= 48 and string_ref(s, i) <= 57: digits(i + 1, n * 10 + string_ref(s, i) - 48)
         else: false
-    if string_length(s) == 0: false
-    elif string_ref(s, 0) == 45:
-        if string_length(s) == 1: false
-        else:
-            n = digits(1, 0)
-            if n: 0 - n else: false
-    else: digits(0, 0)
+    def integer():
+        if string_length(s) == 0: false
+        elif string_ref(s, 0) == 45:
+            if string_length(s) == 1: false
+            else:
+                n = digits(1, 0)
+                if n: 0 - n else: false
+        else: digits(0, 0)
+    n = integer()
+    if n: n else: string->float(s)
 
 def number->string(n): show(n)
 

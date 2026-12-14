@@ -463,7 +463,11 @@ evaluator steps (about a cold compile, interpreted), whether or not its unit is 
 longer follows the machine's speed or earlier runs. In 78 a `hosted-load` unit is on the native program's heap, as the
 compiler's units are: a call given a million-element vector no longer copies it (about 5 ms against 60), returns it
 `eq?`, and may be given our closures, which it calls through the evaluator. In 79 C callers build slices with
-`MSP_SLICE(T, array)`, so the length a kernel trusts is counted, not typed.
+`MSP_SLICE(T, array)`, so the length a kernel trusts is counted, not typed. In 80 the language has floats, IEEE doubles
+in both tiers: `1.5`, `2.5e-3`, printed as the shortest text that reads back (`0.1`, `1e+16`), arithmetic with no traps
+(`(/ 1.0 0.0)` is `+inf.0`) that never mixes integers and floats (`int->float`, `float->int` convert), and libm's
+`sqrt`, `exp`, `log`, ..., which the prototype calls too, so both print the same bits. Until then a float was the
+prototype's accident (Python's `float()` in its reader) and the native program had none.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -575,6 +579,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 77  | repeatable tier decisions                           | yes            | compiled at a counted 5,000,000 steps, cache or not: a 3,606-step function compiles at its 1,387th call in every run; 68's and 70's `compiled?` prints are back                                                                                                    |
 | 78  | `hosted-load` on the shared heap                    | yes            | a million-element vector passed and returned as it is: 0 words allocated, ~5 ms a call (60 copying); our closures called from C; 50, 51 and 57's heap counts unchanged but peaks                                                                                   |
 | 79  | slices made safely in C                             | yes            | `MSP_SLICE(T, array)` in every header: 41's and 79's C programs use it; a pointer given to it is a compile error; a wrong length by hand traps in the debug build (ASan), on the stack and the heap                                                                |
+| 80  | floats                                              | yes            | IEEE doubles in both tiers, interpreted, compiled and through `hosted-load`, printing the same; the C printer agrees with Python's `repr` on 3,000,000 doubles; mixing an integer and a float is an error; kernels still refuse floats                             |
 
 ### What plain MSP can do
 

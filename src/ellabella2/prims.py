@@ -3,9 +3,11 @@
 import atexit
 import contextlib
 import ctypes
+import ctypes.util
 import gc
 import hashlib
 import json
+import math
 import os
 import pickle
 import re
@@ -83,9 +85,11 @@ from .values import (
     Sym,
     Value,
     Vector,
+    float_of_text,
     from_list,
     hamt_tset,
     key_hash,
+    show_float,
     to_list,
 )
 lazy from .check import UNK, Checker
@@ -111,6 +115,36 @@ lazy from .memory import (
 
 GENLET_NAME = S("t")  # what genlet names its variable, unless R3 names it (43)
 
+# Floats (80): what libm computes, by name -> its C function (runtime/eb.c
+# calls the same ones).
+LIBM1 = [
+    ("sqrt", "sqrt"),
+    ("exp", "exp"),
+    ("log", "log"),
+    ("sin", "sin"),
+    ("cos", "cos"),
+    ("tan", "tan"),
+    ("atan", "atan"),
+    ("floor", "floor"),
+    ("ceiling", "ceil"),
+    ("truncate", "trunc"),
+    ("round", "nearbyint"),  # half to even
+]
+LIBM2 = [("atan2", "atan2"), ("pow", "pow")]
+_LIBM = ctypes.CDLL(ctypes.util.find_library("m") or "libm.so.6")
+
+
+def libm1(name: str, c: str, want: Callable[[str, Value], float]) -> Prim:
+    f = getattr(_LIBM, c)
+    f.restype, f.argtypes = ctypes.c_double, [ctypes.c_double]
+    return lambda x: float(f(want(name, x)))
+
+
+def libm2(name: str, c: str, want: Callable[[str, Value], float]) -> Prim:
+    f = getattr(_LIBM, c)
+    f.restype, f.argtypes = ctypes.c_double, [ctypes.c_double, ctypes.c_double]
+    return lambda x, y: float(f(want(name, x), want(name, y)))
+
 
 def install_prims(I: Interp) -> None:
     g = I.glob
@@ -132,19 +166,73 @@ def install_prims(I: Interp) -> None:
             raise LangError(f"integer overflow in {op}: {r} doesn't fit in 64 bits")
         return r
 
-    g[S("+")] = lambda *xs: i64(sum(xs), "+")
-    g[S("-")] = lambda a, b=None: i64(-a if b is None else a - b, "-")
+    # Floats (80) are IEEE doubles: no traps (1.0/0.0 is +inf.0), and never
+    # mixed with integers, so (+ 1 1.5) is an error, as in a kernel's C.
+    # Arithmetic folds pairwise, as the native program's does, so an error
+    # names the same pair.
+    def flt(x: Value) -> bool:
+        return type(x) is float
 
-    def mul(*xs: Value) -> Value:
-        r = 1
-        for x in xs:
-            r *= x
-        return i64(r, "*")
+    def mixed(op: str, a: Value, b: Value) -> LangError:
+        return LangError(
+            f"{op} mixes an integer and a float: {show(a)} and {show(b)}"
+            " (convert one with int->float or float->int)"
+        )
 
-    g[S("*")] = mul
-    g[S("/")] = lambda a, b: (
-        i64(a // b, "/") if isinstance(a, int) and isinstance(b, int) else a / b
-    )
+    def arith(op: str, f: Callable[[Any, Any], Any]) -> Callable[[Value, Value], Value]:
+        def go(a: Value, b: Value) -> Value:
+            if flt(a) or flt(b):
+                if flt(a) and flt(b):
+                    return f(a, b)
+                if type(a) is int or type(b) is int:
+                    raise mixed(op, a, b)
+            return i64(f(a, b), op)
+
+        return go
+
+    add = arith("+", lambda a, b: a + b)
+    sub = arith("-", lambda a, b: a - b)
+    mul2 = arith("*", lambda a, b: a * b)
+
+    def fold(f: Callable[[Value, Value], Value], unit: int) -> Prim:
+        def go(*xs: Value) -> Value:
+            if not xs:
+                return unit
+            r = xs[0]
+            for x in xs[1:]:
+                r = f(r, x)
+            return r
+
+        return go
+
+    g[S("+")] = fold(add, 0)
+    g[S("*")] = fold(mul2, 1)
+
+    def minus(a: Value, *bs: Value) -> Value:
+        if not bs:
+            return -a if flt(a) else i64(-a, "-")
+        for b in bs:
+            a = sub(a, b)
+        return a
+
+    g[S("-")] = minus
+
+    def fdiv(a: float, b: float) -> float:
+        if b == 0.0:  # IEEE: Python raises instead
+            if math.isnan(a) or a == 0.0:
+                return math.nan
+            return math.copysign(math.inf, a) * math.copysign(1.0, b)
+        return a / b
+
+    def div(a: Value, b: Value) -> Value:
+        if flt(a) or flt(b):
+            if flt(a) and flt(b):
+                return fdiv(a, b)
+            if type(a) is int or type(b) is int:
+                raise mixed("/", a, b)
+        return i64(a // b, "/")
+
+    g[S("/")] = div
 
     # Wrapping arithmetic (36): the i64 result modulo 2^64, as C's unsigned
     # arithmetic gives it; never an overflow.
@@ -193,19 +281,39 @@ def install_prims(I: Interp) -> None:
         g[S(f"as-{t}")] = narrow(t)
     for t in WRAPS:
         g[S(f"wrap-{t}")] = wrapper(t)
-    g[S("mod")] = lambda a, b: a % b
-    g[S("=")] = lambda a, b: a == b
-    g[S("<")] = lambda a, b: a < b
-    g[S(">")] = lambda a, b: a > b
-    g[S("<=")] = lambda a, b: a <= b
-    g[S(">=")] = lambda a, b: a >= b
+    def mod(a: Value, b: Value) -> Value:
+        if flt(a) or flt(b):
+            raise LangError("mod expects integers")
+        return a % b
+
+    g[S("mod")] = mod
+
+    def compare(op: str, f: Callable[[Any, Any], bool]) -> Prim:
+        def go(a: Value, b: Value) -> Value:
+            if (flt(a) and type(b) is int) or (flt(b) and type(a) is int):
+                raise mixed(op, a, b)
+            return f(a, b)
+
+        return go
+
+    g[S("=")] = compare("=", lambda a, b: a == b)
+    g[S("<")] = compare("<", lambda a, b: a < b)
+    g[S(">")] = compare(">", lambda a, b: a > b)
+    g[S("<=")] = compare("<=", lambda a, b: a <= b)
+    g[S(">=")] = compare(">=", lambda a, b: a >= b)
     g[S("not")] = lambda a: not truthy(a)
+    def same_float(a: float, b: float) -> bool:
+        """eq? on floats: the same value, -0.0 apart from 0.0, every NaN one"""
+        if math.isnan(a):
+            return math.isnan(b)
+        return a == b and math.copysign(1.0, a) == math.copysign(1.0, b)
+
     g[S("eq?")] = lambda a, b: (
         a is b
         or (
             type(a) == type(b)
             and not isinstance(a, (Pair, Closure, Code, Record, Vector, PMap))
-            and a == b
+            and (same_float(a, b) if type(a) is float else a == b)
         )
     )
     g[S("cons")] = Pair
@@ -257,6 +365,45 @@ def install_prims(I: Interp) -> None:
     g[S("sym?")] = lambda x: isinstance(x, Sym)
     g[S("num?")] = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
     g[S("int?")] = lambda x: type(x) is int  # (48)
+    g[S("float?")] = flt
+
+    # Floats (80): conversions, and what libm computes, called through
+    # ctypes so the prototype gets what runtime/eb.c gets, bit for bit (and
+    # IEEE's answers where Python's math raises: (log 0.0) is -inf.0).
+    def want_float(who: str, x: Value) -> float:
+        if not flt(x):
+            raise LangError(f"{who} expects a float, got {show(x)}")
+        return float(x)
+
+    def int_float(n: Value) -> float:
+        if type(n) is not int:
+            raise LangError(f"int->float expects an integer, got {show(n)}")
+        return float(n)
+
+    def float_int(x: Value) -> int:
+        f = want_float("float->int", x)
+        if not -(2.0**63) <= f < 2.0**63:  # NaN fails both
+            raise LangError(f"float->int: {show(x)} is out of the integer range")
+        return int(f)
+
+    g[S("int->float")] = int_float
+    g[S("float->int")] = float_int
+    for name, c in LIBM1:
+        g[S(name)] = libm1(name, c, want_float)
+    for name, c in LIBM2:
+        g[S(name)] = libm2(name, c, want_float)
+
+    def float_string(x: Value) -> str:
+        return show_float(want_float("float->string", x))
+
+    def string_float(t: Value) -> Value:
+        if not isinstance(t, str):
+            raise LangError(f"string->float expects a string, got {show(t)}")
+        x = float_of_text(t)
+        return False if x is None else x
+
+    g[S("float->string")] = float_string
+    g[S("string->float")] = string_float
     g[S("str?")] = lambda x: isinstance(x, str)
     g[S("list")] = lambda *xs: from_list(list(xs))
 
@@ -704,9 +851,9 @@ def install_prims(I: Interp) -> None:
         return Vector(to_list(xs))
 
     def map_key(k: Value, who: str) -> MapKey:
-        if not (k is None or isinstance(k, (bool, int, float, str, Sym))):
+        if not (k is None or isinstance(k, (bool, int, str, Sym))):  # not a float (80)
             raise LangError(
-                f"{who}: a key must be an atom (number, string, symbol), got {show(k)}"
+                f"{who}: a key must be an atom (integer, string, symbol), got {show(k)}"
             )
         return (type(k), k)
 
@@ -1308,6 +1455,7 @@ def install_prims(I: Interp) -> None:
                     "-o",
                     out,
                     path,
+                    "-lm",  # floats (80)
                 ],
                 check=False,
                 capture_output=True,
@@ -2767,6 +2915,8 @@ def install_prims(I: Interp) -> None:
                 ("eb_tag", [V], ctypes.c_long),
                 ("eb_host_int", [V], ctypes.c_long),
                 ("eb_host_mkint", [ctypes.c_long], V),
+                ("eb_host_flt", [V], ctypes.c_double),
+                ("eb_host_mkflt", [ctypes.c_double], V),
                 ("eb_host_cons", [V, V], V),
                 ("eb_host_car", [V], V),
                 ("eb_host_cdr", [V], V),
@@ -2798,6 +2948,8 @@ def install_prims(I: Interp) -> None:
                 return 0x12 if x else 0x0A
             if type(x) is int:
                 return int(lib.eb_host_mkint(x))
+            if type(x) is float:  # (80)
+                return int(lib.eb_host_mkflt(x))
             if isinstance(x, Sym) and not isinstance(x, GSym):
                 return int(lib.eb_host_intern(x.name.encode()))
             if isinstance(x, str):
@@ -2838,6 +2990,8 @@ def install_prims(I: Interp) -> None:
                 return int(lib.eb_host_int(v))
             if tag == 3:
                 return S(lib.eb_host_sym_name(v).decode())
+            if tag == 13:  # a float (80)
+                return float(lib.eb_host_flt(v))
             if tag == 4:
                 items = []
                 while lib.eb_tag(v) == 4:

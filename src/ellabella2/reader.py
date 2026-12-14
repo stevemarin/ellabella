@@ -4,7 +4,19 @@ import os
 from collections.abc import Iterable
 from typing import Any
 
-from .values import CODE, ESC, QUOTE, SQUARE, Ast, LangError, Pair, Pos, S, to_list
+from .values import (
+    CODE,
+    ESC,
+    QUOTE,
+    SQUARE,
+    Ast,
+    LangError,
+    Pair,
+    Pos,
+    S,
+    float_of_text,
+    to_list,
+)
 
 SOURCES: dict[
     str, str
@@ -156,10 +168,8 @@ def parse(toks: list[Any], file: str = "?") -> list[Any]:
             return int(t)
         except ValueError:
             pass
-        try:
-            return float(t)
-        except ValueError:
-            return S(t)
+        x = float_of_text(t)
+        return S(t) if x is None else x
 
     out = []
     while pos < len(toks):

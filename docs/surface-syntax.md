@@ -324,6 +324,11 @@ may end a name. `==` is `equal?`. eb's numeric `=` is written `(=)` as a functio
 lambda, `f(a) fn(x):` followed by a block, is the last argument of the call, as in Kotlin and Scala 3 [SIP-44]. So is
 the call's in `$f(a) fn(x):` (47b).
 
+**Numbers** (80) are integers, `42`, or floats: a `.` followed by digits, an exponent or both, `1.5`, `2.5e-3`, `1e10`.
+`-1.5` is unary minus on `1.5`, read as the literal. An integer and a float don't mix, so `x + 1` on a float is an
+error and `x + 1.0` isn't. The infinities and NaN have no surface literal; they print as `+inf.0`, `-inf.0` and
+`+nan.0`, as the S-expression reader reads them.
+
 **A block in brackets** (47b). A line inside `(` or `[` that ends with `:`, followed by a line indented past the
 enclosing block, opens a block, as it would outside brackets: a lambda passed in the middle of a call, a bracket of
 several lines, or a trailing lambda inside either. Inside it, line breaks count again. It ends at a line dedented past

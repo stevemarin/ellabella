@@ -128,7 +128,7 @@
 (def (chk ck e env n)              ; -> (type . M)
   (cond ((sym? e) (chk-var ck e env n))
         ((or (eq? e #t) (eq? e #f)) (cons "bool" nil))
-        ((int? e) (cons "num" nil))
+        ((or (int? e) (float? e)) (cons "num" nil))
         ((str? e) (cons "str" nil))
         ((not (and (core? e) (> (vector-length (items e)) 0))) (cons "?" nil))
         (else (chk-form ck e (item e 0) env n))))

@@ -468,7 +468,7 @@
 
 ;; ---------------------------------------------------------------- building's other needs
 (def (cv-lift v)                   ; a stage-0 value in code: cross-stage persistence
-  (cond ((or (null? v) (eq? v #t) (eq? v #f) (int? v) (str? v)) v)
+  (cond ((or (null? v) (eq? v #t) (eq? v #f) (int? v) (float? v) (str? v)) v)
         ((sym? v) (core (vector 'quote v) ""))
         (else (make-const v))))
 (def keywords '(fn let letrec if quote code esc run def do cond and or else unchecked set! while
@@ -524,6 +524,7 @@
         ((eq? v #t) (push! b "#t"))
         ((eq? v #f) (push! b "#f"))
         ((int? v) (push! b (show-int v)))
+        ((float? v) (push! b (float->string v)))   ; (80)
         ((sym? v) (push! b (symbol-name v)))
         ((str? v) (show-str! b v))
         ((pair? v)

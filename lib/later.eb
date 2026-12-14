@@ -420,7 +420,7 @@
 ;; the one thing code may reveal: that it is a constant, and which
 (def (const-of c)                  ; -> (constant? . value)
   (let a (code-ast c)
-    (cond ((or (null? a) (eq? a #t) (eq? a #f) (int? a) (str? a)) (cons #t a))
+    (cond ((or (null? a) (eq? a #t) (eq? a #f) (int? a) (float? a) (str? a)) (cons #t a))
           ((and (core? a) (= (vector-length (core-items a)) 2) (eq? (vector-ref (core-items a) 0) 'quote))
            (cons #t (core-datum (vector-ref (core-items a) 1))))
           ((const? a) (cons #t (const-value a)))
@@ -554,7 +554,7 @@
 (def (inline qs args body)         ; a function used once: its parameters bound, or replaced
   (let* ((sub (transient empty-map))
          (lets (keep (fn (qa) (let a (code-ast (cdr qa))
-                                (if (or (cv-gsym? a) (null? a) (eq? a #t) (eq? a #f) (int? a) (str? a) (const? a)
+                                (if (or (cv-gsym? a) (null? a) (eq? a #t) (eq? a #f) (int? a) (float? a) (str? a) (const? a)
                                         (and (core? a) (= (vector-length (core-items a)) 2) (eq? (vector-ref (core-items a) 0) 'quote)))
                                     (do (map-set! sub (car qa) a) #f)
                                     #t)))

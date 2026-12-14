@@ -248,7 +248,7 @@
 (def (message a)                   ; error's and print's arguments, joined
   (show-print (frame->list a 0)))
 ;; The prototype's messages, where they are the program's
-(def (nonzero b) (if (= b 0) (error "ZeroDivisionError: division by zero") b))
+(def (nonzero b) (if (eq? b 0) (error "ZeroDivisionError: division by zero") b))   ; a float's / is IEEE's (80)
 (def (in-range who i n)
   (if (and (int? i) (>= i 0) (< i n)) i
       (error (string-append who ": index " (show-value i) " out of range for length " (show-int n)))))
@@ -320,15 +320,15 @@
 (def (native-prims out read quiet) ; out, read: print's and read-file's, handed in;
                                    ; quiet: (%quiet) depth, in a builder
   (list
-   (list '+ -1 (fn (a) (fold-args (fn (x y) (+ x y)) 0 a 0)))
-   (list '* -1 (fn (a) (fold-args (fn (x y) (* x y)) 1 a 0)))
-   (list '- -1 (fn (a) (if (= (vector-length a) 1) (- 0 (a0 a))
+   (list '+ -1 (fn (a) (if (= (vector-length a) 0) 0 (fold-args (fn (x y) (+ x y)) (a0 a) a 1))))
+   (list '* -1 (fn (a) (if (= (vector-length a) 0) 1 (fold-args (fn (x y) (* x y)) (a0 a) a 1))))
+   (list '- -1 (fn (a) (if (= (vector-length a) 1) (- (a0 a))
                            (fold-args (fn (x y) (- x y)) (a0 a) a 1))))
    (list '/ 2 (fn (a) (/ (a0 a) (nonzero (a1 a)))))
    (list 'mod 2 (fn (a) (mod (a0 a) (nonzero (a1 a)))))
    (list '< 2 (fn (a) (< (a0 a) (a1 a)))) (list '> 2 (fn (a) (> (a0 a) (a1 a))))
    (list '<= 2 (fn (a) (<= (a0 a) (a1 a)))) (list '>= 2 (fn (a) (>= (a0 a) (a1 a))))
-   (list '= 2 (fn (a) (if (and (int? (a0 a)) (int? (a1 a))) (= (a0 a) (a1 a)) (eq? (a0 a) (a1 a)))))   ; Python's ==
+   (list '= 2 (fn (a) (= (a0 a) (a1 a))))   ; Python's ==: numbers by value (a float's IEEE's), else eq?
    (list 'not 1 (fn (a) (not (a0 a))))
    (list 'eq? 2 (fn (a) (eq? (a0 a) (a1 a))))
    (list 'equal? 2 (fn (a) (if (or (transient? (a0 a)) (transient? (a1 a)))
@@ -338,6 +338,16 @@
    (list 'null? 1 (fn (a) (null? (a0 a)))) (list 'pair? 1 (fn (a) (pair? (a0 a))))
    (list 'sym? 1 (fn (a) (sym? (a0 a)))) (list 'num? 1 (fn (a) (num? (a0 a))))
    (list 'int? 1 (fn (a) (int? (a0 a)))) (list 'str? 1 (fn (a) (str? (a0 a))))
+   ;; floats (80)
+   (list 'float? 1 (fn (a) (float? (a0 a)))) (list 'int->float 1 (fn (a) (int->float (a0 a))))
+   (list 'float->int 1 (fn (a) (float->int (a0 a)))) (list 'float->string 1 (fn (a) (float->string (a0 a))))
+   (list 'string->float 1 (fn (a) (string->float (a0 a))))
+   (list 'sqrt 1 (fn (a) (sqrt (a0 a)))) (list 'exp 1 (fn (a) (exp (a0 a)))) (list 'log 1 (fn (a) (log (a0 a))))
+   (list 'sin 1 (fn (a) (sin (a0 a)))) (list 'cos 1 (fn (a) (cos (a0 a)))) (list 'tan 1 (fn (a) (tan (a0 a))))
+   (list 'atan 1 (fn (a) (atan (a0 a)))) (list 'atan2 2 (fn (a) (atan2 (a0 a) (a1 a))))
+   (list 'pow 2 (fn (a) (pow (a0 a) (a1 a))))
+   (list 'floor 1 (fn (a) (floor (a0 a)))) (list 'ceiling 1 (fn (a) (ceiling (a0 a))))
+   (list 'truncate 1 (fn (a) (truncate (a0 a)))) (list 'round 1 (fn (a) (round (a0 a))))
    (list 'vector? 1 (fn (a) (vector? (a0 a)))) (list 'map? 1 (fn (a) (map? (a0 a))))
    (list 'record? 1 (fn (a) (and (record? (a0 a)) (not (record-in? (a0 a) '(closure prim code locus syntax globalref))))))
    (list 'code? 1 (fn (a) (code-value? (a0 a))))
@@ -463,7 +473,7 @@
    (list 'with-locus (fn (a) (erased-call (a0 a) (list (make-locus #f)))) #f)
    (list 'with-locus-rec (fn (a) (erased-call (a0 a) (list (make-locus #t)))) #f)
    (list 'lift (fn (a) (a0 a))
-         (fn (a) (let v (a0 a) (if (or (null? v) (eq? v #t) (eq? v #f) (int? v) (str? v)) v (list 'quote v)))))
+         (fn (a) (let v (a0 a) (if (or (null? v) (eq? v #t) (eq? v #f) (int? v) (float? v) (str? v)) v (list 'quote v)))))
    (list 'gen-cond (fn (a) (first-true (a0 a))) #f)
    (list 'gen-do (fn (a) (last-of (a0 a))) #f)
    (list 'gen-and (fn (a) (seq-value (a0 a) #t)) #f)
@@ -621,15 +631,15 @@
           (let* ((ca (code-const (code-ast a))) (cb (code-const (code-ast b))))
             (and ca cb (same-kind? (cdr ca) (cdr cb)) (equal? (cdr ca) (cdr cb)))))))
 (def (code-const x)                ; (#t . its value) if x is a literal, quoted or persisted constant; else #f
-  (cond ((or (null? x) (eq? x #t) (eq? x #f) (int? x) (str? x)) (cons #t x))
+  (cond ((or (null? x) (eq? x #t) (eq? x #f) (int? x) (float? x) (str? x)) (cons #t x))
         ((and (core? x) (= (vector-length (core-items x)) 2) (eq? (vector-ref (core-items x) 0) 'quote))
          (cons #t (core-datum (vector-ref (core-items x) 1))))
         ((const? x) (cons #t (const-value x)))
         (else #f)))
 (def (same-kind? a b)
-  (or (and (int? a) (int? b)) (and (str? a) (str? b)) (and (sym? a) (sym? b)) (and (pair? a) (pair? b))
+  (or (and (int? a) (int? b)) (and (float? a) (float? b)) (and (str? a) (str? b)) (and (sym? a) (sym? b)) (and (pair? a) (pair? b))
       (and (null? a) (null? b)) (and (or (eq? a #t) (eq? a #f)) (or (eq? b #t) (eq? b #f)))
-      (not (or (int? a) (str? a) (sym? a) (pair? a) (null? a) (eq? a #t) (eq? a #f)))))
+      (not (or (int? a) (float? a) (str? a) (sym? a) (pair? a) (null? a) (eq? a #t) (eq? a #f)))))
 (def (any-of? f xs) (and (pair? xs) (or (f (car xs)) (any-of? f (cdr xs)))))
 (def (the-proof p who) (if (record-of? p 'proof) p (lang-error (string-append who " expects a proof, got " (show-value p)))))
 (def (make-proof args who)         ; (i a), (i a n), (i a lo hi), (i a lo hi (list p ...))

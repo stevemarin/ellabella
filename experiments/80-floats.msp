@@ -1,0 +1,117 @@
+; 80 — floats.
+;
+;   uv run ellabella2 experiments/80-floats.msp
+;
+; Until 80 a float existed by accident: the prototype's reader fell back on
+; Python's float(), so 1.5 was a float there (and so were inf and nan),
+; while the native program had none: 1.5 was an unbound name. Now a float
+; is an IEEE 754 double in both; natively a box, like a large integer
+; (runtime/eb.c's K_FLT).
+;
+;   - A literal has a . or an exponent: 1.5, -2.0e-3, 1e10; +inf.0, -inf.0
+;     and +nan.0 name the three that have no digits. inf and nan are names.
+;     The surface syntax reads 1.5, 2.5e-3 and 1e10 too.
+;   - A float prints as the shortest text that reads back to it (decision
+;     14), laid out as Python's repr lays it out: 0.1, 1e+16, 1e-05.
+;   - Arithmetic is IEEE's, with no traps: (/ 1.0 0.0) is +inf.0. An
+;     integer and a float never mix: (+ 1 1.5) is an error, as C's typed
+;     arithmetic would have it in a kernel. int->float and float->int
+;     convert (float->int truncates, and refuses what isn't an i64).
+;   - = and < are IEEE's (0.0 = -0.0, and NaN equals nothing); eq? is the
+;     same value (-0.0 isn't eq? to 0.0, and a NaN is eq? to a NaN). A float
+;     isn't a map key, since = and eq? disagree on it.
+;   - sqrt exp log sin cos tan atan atan2 pow, and floor ceiling truncate
+;     round (half to even) are libm's, which the prototype calls too
+;     (through ctypes), so both give the same bits.
+;   - float->string, string->float; std.ella's string->number reads floats.
+;
+; The hosted tier compiles floats (a constant is made at load) and
+; hosted-load passes them across. Kernels still refuse them: an f64 kernel
+; type is a step of its own.
+;
+; The acceptance test: the prototype and the native program print the same
+; here, interpreted and compiled. The C printer was checked against
+; Python's repr on 3,000,000 doubles (random bits, powers of two,
+; subnormals) when it was written.
+
+(def (report what thunk)
+  (let r (try thunk)
+    (print what (if (car r) (cdr r) (string-append "error: " (cdr r))))))
+
+(print "=== 1. literals, printed as the shortest text that reads back")
+(print 1.5 0.1 (+ 0.1 0.2) 1e16 1e15 0.0001 1e-5 -0.0 2.5e-3 100.0)
+(print "past the range:" 1e400 -1e400 "the least:" 4.9e-324 "the largest:" 1.7976931348623157e308)
+(print "in data:" '(1.5 +inf.0 -inf.0 +nan.0) (vector 0.5 -0.25) "and names:" (sym? 'inf) (sym? 'nan))
+(def (round-trips? x) (eq? (string->float (float->string x)) x))
+(print "read back:" (map round-trips? (list 0.1 (/ 1.0 3.0) 1e-300 (sqrt 2.0) 123456.789 -0.0 +nan.0)))
+(print "not floats:" (map string->float '("1." ".5" "1e" "1E5" "1_0.5" "inf" "")))
+(print "kinds:" (num? 1.5) (float? 1.5) (int? 1.5) (float? 1) (num? 1))
+
+(print "=== 2. arithmetic: IEEE's, never mixed with integers")
+(print (+ 1.5 2.25 3.0) (- 10.0 0.5) (- 2.5) (* 1.5 4.0) (/ 7.0 2.0) (/ 7 2))
+(print "no traps:" (/ 1.0 0.0) (/ -1.0 0.0) (/ 0.0 0.0) (* 1e200 1e200) (- +inf.0 +inf.0))
+(report "(+ 1 1.5):" (fn () (+ 1 1.5)))
+(report "(* 2.0 3):" (fn () (* 2.0 3)))
+(report "(< 1 1.5):" (fn () (< 1 1.5)))
+(report "(= 1 1.0):" (fn () (= 1 1.0)))
+(report "(mod 7.0 2.0):" (fn () (mod 7.0 2.0)))
+(print "converted:" (+ (int->float 1) 1.5) (+ 1 (float->int 1.5)) (float->int -2.7) (float->int 1e18))
+(report "(float->int 1e19):" (fn () (float->int 1e19)))
+(report "(float->int +nan.0):" (fn () (float->int +nan.0)))
+(report "(int->float 1.5):" (fn () (int->float 1.5)))
+
+(print "=== 3. equality")
+(print "= :" (= 0.0 -0.0) (= +nan.0 +nan.0) (= 1.5 1.5) (< 1.0 +nan.0) (> 1.0 +nan.0))
+(print "eq?:" (eq? 0.0 -0.0) (eq? +nan.0 (/ 0.0 0.0)) (eq? 1.5 1.5) (eq? 1 1.0))
+(print "equal?:" (equal? '(1.5 (2.5)) (list 1.5 (list 2.5))) (equal? (vector 0.0) (vector -0.0)))
+(report "a float key:" (fn () (map-set empty-map 1.5 'x)))
+
+(print "=== 4. libm")
+(print (sqrt 2.0) (exp 1.0) (log 10.0) (pow 2.0 0.5) (atan2 1.0 1.0))
+(print (sin 1.0) (cos 1.0) (tan 1.0) (atan 1.0))
+(print "IEEE's answers:" (sqrt -1.0) (log 0.0) (exp 1000.0) (pow 0.0 -1.0))
+(print "rounding:" (map floor '(2.5 -2.5)) (map ceiling '(2.5 -0.5)) (map truncate '(2.7 -2.7))
+       (map round '(0.5 1.5 2.5 -2.5)))
+(report "(sqrt 2):" (fn () (sqrt 2)))
+
+(print "=== 5. floats in generated code")
+;; Horner's rule, staged: the coefficients are known, x isn't.
+(def (horner cs x)
+  (if (null? (cdr cs)) (lift (car cs))
+      `(+ ~(lift (car cs)) (* ~x ~(horner (cdr cs) x)))))
+(def poly `(fn (x) ~(horner '(1.0 -0.5 0.25 1e-3) `x)))
+(print poly)
+(def p (run poly))
+(print "p(2.0):" (p 2.0) "p(-1.5):" (p -1.5))
+(print "in the surface syntax:" (surface-show poly))
+
+(print "=== 6. compiled as interpreted, bit for bit")
+;; The midpoint rule for the integral of 4/(1 + x^2) over [0, 1], which is
+;; pi. Natively it is compiled once its calls have spent what compiling
+;; costs (77); compiled, it computes the same bits.
+(def (pi-by n)
+  (let h (/ 1.0 (int->float n))
+    (letrec go (fn (i acc)
+                 (if (= i n) (* h acc)
+                     (let x (* h (+ (int->float i) 0.5))
+                       (go (+ i 1) (+ acc (/ 4.0 (+ 1.0 (* x x))))))))
+      (go 0 0.0))))
+(def first-pi (pi-by 2000))
+(print "pi, 2000 steps:" first-pi "off by" (- first-pi (* 4.0 (atan 1.0))))
+(def (until-compiled k)
+  (if (or (not (compiling?)) (compiled? pi-by) (> k 5000)) k (do (pi-by 2000) (until-compiled (+ k 1)))))
+(until-compiled 0)
+(print "compiled:" (if (compiling?) (compiled? pi-by) "(not compiling)")
+       "the same bits:" (eq? (pi-by 2000) first-pi))
+
+(print "=== 7. the hosted tier")
+(def halve (hosted-load `(fn (xs) (map (fn (x) (* x 0.5)) xs))))
+(print "hosted-load:" (halve (list 3.0 -1.0 +inf.0 1e-310)))
+(def mean (hosted-load `(fn (v) (letrec go (fn (i s) (if (= i (vector-length v)) (/ s (int->float i))
+                                                          (go (+ i 1) (+ s (vector-ref v i)))))
+                                   (go 0 0.0)))))
+(print "a mean, in C:" (mean (vector 1.5 2.5 4.0)))
+(report "mixed, in C:" (fn () ((hosted-load `(fn (x) (+ x 1))) 1.5)))
+
+(print "=== 8. kernels refuse floats (an f64 type is a step of its own)")
+(report "a kernel:" (fn () (kernel 'k '(i64) 'i64 `(fn (x) (+ x 1.5)))))

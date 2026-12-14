@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from ellabella2.reader import Form, parse, tokenize
-from ellabella2.values import Sym
+from ellabella2.values import Sym, show_float
 
 
 def sources() -> list[str]:
@@ -57,6 +57,8 @@ def dump(x: object) -> str:
         return "nil"
     if isinstance(x, int):
         return str(x)
+    if isinstance(x, float):  # (80)
+        return show_float(x)
     if isinstance(x, Sym):
         return x.name
     if isinstance(x, str):

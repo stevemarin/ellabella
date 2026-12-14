@@ -25,6 +25,7 @@ from .values import (
     Sym,
     Value,
     Vector,
+    show_float,
 )
 
 
@@ -37,6 +38,8 @@ def show(v: Value) -> str:
         return "#f"
     if isinstance(v, str):
         return show_str(v)
+    if isinstance(v, float):
+        return show_float(v)
     if isinstance(v, GSym):  # in messages: printed code is canonical first
         return v.base
     if isinstance(v, Sym):

@@ -231,7 +231,7 @@
   (cond ((eq? e #t) "true")
         ((eq? e #f) "false")
         ((null? e) "nil")
-        ((num? e) (if (< e 0) (paren (show e) 7 p) (show e)))
+        ((num? e) (if (= (string-ref (show e) 0) 45) (paren (show e) 7 p) (show e)))   ; -1, -1.5
         ((str? e) (quote-str e))
         ((sym? e) (let o (assoc e operator-fns) (if o (cadr o) (name-str e))))
         ((head? e 'quote) (quoted (cadr e)))

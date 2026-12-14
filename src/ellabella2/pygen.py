@@ -1,6 +1,7 @@
 """Compiling generated code to Python (--compile).
 """
 import functools
+import math
 import re
 from collections.abc import Callable
 from typing import Any
@@ -165,6 +166,8 @@ class PyGen:
             return f"_g[{self.const(e)}]", False
         if isinstance(e, Const):
             return self.const(e.v), False
+        if isinstance(e, float) and not math.isfinite(e):  # repr is inf, nan (80)
+            return self.const(e), False
         if e is None or isinstance(e, (bool, int, float, str)):
             return repr(e), isinstance(e, bool)
         if not isinstance(e, list) or not e:

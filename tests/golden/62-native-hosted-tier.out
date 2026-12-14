@@ -18,10 +18,10 @@ a closure of ours:   LangError: hosted: can't pass #<fn> to hosted code
 a trap in the unit:  LangError: hosted: + expects integers
 its heap:           10000 (allocated collections copied peak builders)
 === 3. lib/native.eb, compiled
-bytes of C: 2195133
+bytes of C: 2214963
 first: /* a hosted unit (experiments 50, 51): lib/hosted.eb's C, over runtime/eb.c */
 last:
-         V t_30447 = eb_closure(lam_30445_clo, 2, 0, 0);
-         V t_30448 = g_native_main(t_30417, t_30421, t_30424, k_30425, t_30429, t_30433, t_30437, t_30440, t_30444, t_30447);
-         return EB_LEAVE(t_30448);
+         V t_30704 = eb_closure(lam_30702_clo, 2, 0, 0);
+         V t_30705 = g_native_main(t_30674, t_30678, t_30681, k_30682, t_30686, t_30690, t_30694, t_30697, t_30701, t_30704);
+         return EB_LEAVE(t_30705);
        }
