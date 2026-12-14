@@ -918,9 +918,20 @@ natively, and nothing needs the prototype to run: the native program is built fr
 own C with no standard library's path in it (`eb --seed` writes it). cc builds the seed, and the seed builds the native
 program from the sources as they are, compiling with their `hosted.eb` run from source, so a seed older than the
 sources builds them (a new primitive included); the native program built writes the same seed back. Experiments up to
-80 keep the prototype's goldens and its harnesses (golden, erasure, cache, evaleb); a later one has the native
+80 kept the prototype's goldens and its harnesses (golden, erasure, cache, evaleb); a later one had the native
 program's alone. What is lost is a second implementation checking new work: an experiment after 80 checks the native
 program against itself (interpreted and compiled, and eb1 against eb2), not against the prototype.
+
+**The prototype retired (2026-12-14).** The same day, once the native program did everything the prototype did, the
+prototype went. First its own flags were ported, each checked against it: `--check-proofs`, `--check-core`,
+`--erase-check` (every run's erasure, with the prototype's counts on every experiment but the two that follow the
+clock) and `--cache` (the same content hashing, every def hit on a second run, and 18's edit missing exactly the defs
+it reaches). That found two native bugs (an image of a string with a newline in it didn't load, and an image took a
+builder the program made, which the prototype refuses as a resource) and one gap (a failed run exited 0). Then
+`src/ellabella2` was deleted (its last commit is 71afd38). `./eb`, a shell script, builds the native program from the
+seed when its sources change and runs it. The goldens are the native program's output, which matched the prototype's
+wherever the native program doesn't measure itself; the reader's is the prototype's reading of every experiment,
+recorded before it went. Nothing is Python now but the test harnesses.
 
 **What it decides early.** S2 is the hard step: the `Code` record, placement and C4C must be written in eb, so they
 need a written semantics before that point, which is one more reason to write it during Plans 1–2. S2 also needs the
@@ -934,9 +945,9 @@ bounded by the largest form.
 everything (P6). Brackets in the object language give the tower [AR18] (P7). Typed contextual code (P4) and
 `match-code` (P1) can be built in eb.
 
-**Final shape:** a C runtime of ~2–3k lines and a compiler and standard library of ~10–15k lines of eb. The prototype
-is kept frozen as the reference implementation the golden tests were made with; a seed of C is the bootstrap. **About
-6–12 months after Plan 2.**
+**Final shape:** a C runtime of ~2–3k lines and a compiler and standard library of ~10–15k lines of eb. The prototype,
+the reference implementation the golden tests were first made with, is retired (2026-12-14); a seed of C is the
+bootstrap. **About 6–12 months after Plan 2.**
 
 ---
 
@@ -1068,8 +1079,8 @@ tail calls, and ran that policy in C (§8). Steps 22–29 and 31–62 are done t
   bytes (`string-ref` returns an integer, `#\a` is 97) and `i64` arithmetic traps on overflow. Transients (49, §7.11)
   build a vector, map or string in O(n). Floats (80) are IEEE doubles that print as the shortest text that reads back
   and never mix with integers; kernels don't take them yet (an `f64` type). Wrapping operators (`+% -% *%`) exist
-  since 36. Compiled Python code doesn't trap on overflow, since PyGen is frozen; it does inline `+% -% *%` and the
-  library's `unchecked-add`, so fused loops stay fast.
+  since 36. The prototype's compiled Python code didn't trap on overflow (PyGen was frozen); the native program's C
+  does, interpreted or compiled.
 - **Kernels, as 27–48 left them.** `(c-export name (type ...) type code)` in `lib/c.eb` is the export syntax; the types
   are `i64 bool str`, the sized integers `i8`…`u64` (48), `(slice t)`, record names (C structs from their descriptors),
   variant names (tagged unions, 37) and `(inout t)`. Since 36, `(inout (slice t))` is an array the kernel writes with
