@@ -144,8 +144,8 @@ static V eb_unit_main(void) {
 
 === 4. closures, data, integers and traps, as at stage 0
 a closure from C, called from stage 0: #<fn hosted> 15
-data:   run: (1 (2 3) sym 'str' #(1 2) 2 #f #t)
-        C:   (1 (2 3) sym 'str' #(1 2) 2 #f #t)
+data:   run: (1 (2 3) sym "str" #(1 2) 2 #f #t)
+        C:   (1 (2 3) sym "str" #(1 2) 2 #f #t)
 past 63 bits, still i64: (6917529027641081856 6917529027641081856 -3458764513820540928)
 i64 overflow, run: LangError: integer overflow in *: 18446744073709551614 doesn't fit in 64 bits
 i64 overflow, C:   LangError: hosted: integer overflow in *: 18446744073709551614 doesn't fit in 64 bits

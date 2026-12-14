@@ -971,7 +971,7 @@ tail calls, and ran that policy in C (§8). Steps 22–29 and 31–62 are done t
   `vector-set!`, and C traps on overflow and division by zero (a loaded kernel raises an error instead). A kernel may
   build its own structs (37); a module function it calls is copied once per set of types (38); `c-emit` and
   `ellabella2 build` write one `.c`/`.h` unit (38, 41). A kernel can't build a variant node (it has no heap), and a u64
-  is limited to the i64 range. `derive-show` prints strings with Python's quotes.
+  is limited to the i64 range. Strings inside values print in double quotes, as the reader reads them.
 - **Proofs, as 28, 40 and 42 left them.** `fold-index`, `s-of-vector`, `s-indices`, `s-windows` and `with-length` make
   proofs; a plain `s-range` is still checked, since its bound is just code, and so is a constant index outside a
   `with-length`. (The roadmap's row for 40 named 17's pipelines, but they range over integers and read no vectors: 40

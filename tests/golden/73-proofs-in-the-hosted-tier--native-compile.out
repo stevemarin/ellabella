@@ -8,13 +8,13 @@
     40 conv5, proof  checked: 0  proved: 10
 
 === the same answers as run
-sum:           (190 'agrees') (0 'agrees')
-dot:           (549 'agrees') (549 'agrees')
-sq-evens:      (1140 'agrees')
-dot, indices:  (549 'agrees') (0 'agrees')
-conv5:         (152 'agrees') (152 'agrees')
-x too short:   (0 'agrees')
-w too short:   (error 'agrees') (error 'agrees')
+sum:           (190 "agrees") (0 "agrees")
+dot:           (549 "agrees") (549 "agrees")
+sq-evens:      (1140 "agrees")
+dot, indices:  (549 "agrees") (0 "agrees")
+conv5:         (152 "agrees") (152 "agrees")
+x too short:   (0 "agrees")
+w too short:   (error "agrees") (error "agrees")
 
 === a false proof, in a debug build
 `(fn (xs_1) (unchecked-ref xs_1 5))
@@ -27,5 +27,5 @@ hosted-load: LangError: hosted-load takes only 'check-proofs
   at 73-proofs-in-the-hosted-tier.msp:95
 
 === a million elements, summed 50 times
-checked: (24999975000000 . ' #time')
-proved:  (24999975000000 . ' #time')
+checked: (24999975000000 . " #time")
+proved:  (24999975000000 . " #time")

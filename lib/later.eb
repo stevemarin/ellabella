@@ -79,11 +79,17 @@
   (let c (do (st-set! 4 (+ (st 4) 1)) (st-set! 5 (+ (st 5) 1))
              (protect (fn () (if (> (st 5) 150)
                                  (stage-error (string-append "generation nests more than 150 branches on code: "
-                                                             "a function that recurses on a later value doesn't end "
-                                                             "unless it has [] parameters (R4), (def (f [k] x) ...)"))
+                                                             (branch-limit-advice)))
                                  (to-code (th))))
                       (fn () (do (st-set! 4 (- (st 4) 1)) (st-set! 5 (- (st 5) 1))))))
     (do (cv-acc-add-code! a c) (code-ast c))))
+(def (branch-limit-advice)
+  (if (> (st 40) 0)
+      ;; a splice's parameters are code, so a loop on one can't run while
+      ;; the file is built: the splice must return the loop, as a quotation
+      (string-append "a splice that loops on its argument, which is known only when the code runs, doesn't end: "
+                     "return the loop as code, quote: def go(k): ... $n ..., instead")
+      "a function that recurses on a later value doesn't end unless it has [] parameters (R4), (def (f [k] x) ...)"))
 (def (later-code-if test then else)
   (let acc (cv-acc-new)
     (do (cv-acc-add-code! acc test)

@@ -76,7 +76,7 @@ int64_t last_gap(msp_slice_i64 xs_1, msp_slice_point ps_2) {
    static int64_t nearest__point_y(struct point r_1) {
    int64_t nearest(msp_slice_point ps_1, struct point q_2) {
 
-=== one unit: ('geometry.h' 'geometry.c') 11 functions, 6147 bytes of C
+=== one unit: ("geometry.h" "geometry.c") 11 functions, 6147 bytes of C
    static int64_t geometry__dist2(struct point p_1, struct point q_2) {
    static int64_t geometry__point_x(struct point r_1) {
    static int64_t geometry__sq(int64_t x_1) {

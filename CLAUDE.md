@@ -131,6 +131,9 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   arguments are copied into its own heap at each call, so time a loop inside the unit. In a unit on the native heap a
   module-level function of more than 4 parameters used as a value is the evaluator's (`eb_global_ref`): nothing calls a
   C closure of 5.
+- A string inside a value prints in double quotes, as the readers read it (`\\ \" \n \t` escaped): printer.py's
+  `show_str`, code.eb's `show-str!` and runtime/eb.c's `eb_show` must agree. runtime/eb.c's `eb_text_repr` stays
+  Python's `repr`: map keys' content digests are of that text.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and natively where that differs

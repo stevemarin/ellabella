@@ -1,10 +1,10 @@
 === maps, in stage 0's order
-a map:      #{nil 5, "it's" 7, #t 4, 100000000000 8, 'x y' 2, 3 three, -7 6, a 1}
-its keys:   (nil "it's" #t 100000000000 'x y' 3 -7 a)
+a map:      #{nil 5, "it's" 7, #t 4, 100000000000 8, "x y" 2, 3 three, -7 6, a 1}
+its keys:   (nil "it's" #t 100000000000 "x y" 3 -7 a)
 set the other way round, the same: #t
 24 symbols: (k21 k13 k8 k15 k14 k7 k20 k19 k9 k11 k1 k22 k2 k5 k3 k4 k6 k10 k18 k0 k16 k17 k12 k23)
 in data:    #(#{n 1} (#{}))
-in a record: #<point #{'q' `(+ 1 2)} 0>
+in a record: #<point #{"q" `(+ 1 2)} 0>
 === builders
 so far:     #<vector builder, 3 so far>
 frozen:     #(10 20 30)  the builder: #<frozen vector builder>
@@ -27,9 +27,9 @@ a long one, pretty:
        (* b_2 c_3)
        (* a_1 c_3))
      (if (> total_4 100)
-       (list 'big total_4 'a long string to make it wrap')
+       (list 'big total_4 "a long string to make it wrap")
        (vector 'small total_4))))
-quoted data and a constant: `(list '(1 'two' three) (% #(1 2)))
+quoted data and a constant: `(list '(1 "two" three) (% #(1 2)))
 === surface-show
 fn(x):
     y = x * 1
@@ -59,4 +59,4 @@ overflow:   9223372037000250000
             -9223372036854775809
 the least:  -9223372036854775808 -9223372036854775808
 a split:    LangError: substring: 0..2 splits a UTF-8 character hé
-escapes:    ('tab\there' "it's" '"q"' 'back\\slash' 'é')
+escapes:    ("tab\there" "it's" "\"q\"" "back\\slash" "é")

@@ -36,7 +36,7 @@ def show(v: Value) -> str:
     if v is False:
         return "#f"
     if isinstance(v, str):
-        return repr(v)
+        return show_str(v)
     if isinstance(v, GSym):  # in messages: printed code is canonical first
         return v.base
     if isinstance(v, Sym):
@@ -76,6 +76,25 @@ def show(v: Value) -> str:
     if isinstance(v, Code):
         return pretty(canonical(closed_ast(v))[0], prefix="`")
     return str(v)
+
+
+_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\r": "\\r"}
+
+
+def show_str(s: str) -> str:
+    """A string as the reader reads it: in double quotes, with \\ \\" \\n \\t
+    escaped (\\r and other control bytes as \\r and \\xNN, which no reader
+    reads back)."""
+    out = ['"']
+    for ch in s:
+        if ch in _ESCAPES:
+            out.append(_ESCAPES[ch])
+        elif ord(ch) < 32 or ord(ch) == 127:
+            out.append(f"\\x{ord(ch):02x}")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
 
 
 def flat(a: Ast) -> str:

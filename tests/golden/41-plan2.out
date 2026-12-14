@@ -1,5 +1,5 @@
 === the descriptor and the printer derived from it
-(struct pkt ((src_port i32) (dst_port i32) (len i64) (urgent bool) (note cstr)) '41-packet.h')
+(struct pkt ((src_port i32) (dst_port i32) (len i64) (urgent bool) (note cstr)) "41-packet.h")
 #include <stdio.h>
 
 #include "41-packet.h"
@@ -214,18 +214,18 @@ int64_t pkt_print(struct pkt p_1) {
                (star_7 5))))))))
 
 === the kernels agree with run
-   ('GET /index') http-get? #t get? #t
-   ('GET /') http-get? #t get? #t
-   ('POST /index') http-get? #f get? #f
-   ('GET /Index') http-get? #f get? #t
-   ('GET') http-get? #f get? #f
+   ("GET /index") http-get? #t get? #t
+   ("GET /") http-get? #t get? #t
+   ("POST /index") http-get? #f get? #f
+   ("GET /Index") http-get? #f get? #t
+   ("GET") http-get? #f get? #f
    sum of squares: 55
    bounds checks: ((is_http_get 6) (is_get 5) (sum_squares 0))
    pkt_print here:
 pkt{src_port=8080 dst_port=443 len=1500 urgent=1 note=...}
 
 === eb-build
-('41-plan2.h' '41-plan2.c')
+("41-plan2.h" "41-plan2.c")
 functions in the .c:
    static int32_t f_2(int64_t m_3) {
    int64_t pkt_print(struct pkt p_1) {

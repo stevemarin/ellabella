@@ -39,7 +39,7 @@ int64_t sum_squares(int64_t n_1) {
 
   sum of squares below 10 => 285
 offshore: OffshoreError: set! of c_2 from inside another function
-check: ('def count: set! is only for kernels (code that is offshored): stage 0 is immutable\n      in: (set! n (length xs))')
+check: ("def count: set! is only for kernels (code that is offshored): stage 0 is immutable\n      in: (set! n (length xs))")
 def in a bracket: StageError: not Core: def is not a Core form
     (def x 1)
   in code generated at 22c-core.msp:66

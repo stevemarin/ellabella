@@ -11,8 +11,8 @@ map-remove from 10000 keys: 73
 the old map unchanged: 5929  the new: 0  sizes: 10000 10000
 
 === keys of every kind, in their digests' order
-(1 nil 'a' #t 'x' 1000000000000 -5 b a #f)
-#{1 '1', nil 'nil', 'a' "'a'", #t '#t', 'x' "'x'", 1000000000000 '1000000000000', -5 '-5', b 'b', a 'a', #f '#f'}
+(1 nil "a" #t "x" 1000000000000 -5 b a #f)
+#{1 "1", nil "nil", "a" "\"a\"", #t "#t", "x" "\"x\"", 1000000000000 "1000000000000", -5 "-5", b "b", a "a", #f "#f"}
 removed down to empty: #{}
 
 === the same map however it was built

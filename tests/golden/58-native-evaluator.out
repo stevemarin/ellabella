@@ -8,13 +8,13 @@ let*:    (1 2 20)
 letrec:  5050
 group:   (#f #t)
 case:    (low three high)
-quote:   (a (b . c) 's' 1 #t nil) (x . 3)
+quote:   (a (b . c) "s" 1 #t nil) (x . 3)
 closure: 81
 named:   #<fn> #<fn parity> #<prim>
 steps:   ((#t #f) . 246)
 
 === values
-strings: plain ("it's" 'say "hi"' 'tab\there' 'a\\b' 'line\nbreak')
+strings: plain ("it's" "say \"hi\"" "tab\there" "a\\b" "line\nbreak")
 bytes:   hi 6 98 stagi
 symbols: make-point x abc
 vectors: #(1 #(2) (3)) #(1 b 3) (4 5)
@@ -31,7 +31,7 @@ a bad field: LangError: expected a point, got 7
 === builders and maps
 squares: #(0 1 4 9 16 25 36 49 64 81)
 primes below 10000: 1229
-tally:   (('the' 4) ('and' 2) ('cat' 1) ('dog' nil)) 8
+tally:   (("the" 4) ("and" 2) ("cat" 1) ("dog" nil)) 8
 maps:    1 gone #t #t
 
 === programs
@@ -51,11 +51,11 @@ a primitive's: LangError: car of 5
   at 58-native-evaluator.msp:144
 inner first:   LangError: car of x
   at 58-native-evaluator.msp:145
-error:         LangError: raised here 42 and (a 'b')
+error:         LangError: raised here 42 and (a "b")
   at 58-native-evaluator.msp:146
 division:      LangError: ZeroDivisionError: division by zero
   at 58-native-evaluator.msp:147
 index:         LangError: vector-ref: index 5 out of range for length 2
   at 58-native-evaluator.msp:148
-in a try:      (#f . 'LangError: car of nil\n  at 58-native-evaluator.msp:149')
+in a try:      (#f . "LangError: car of nil\n  at 58-native-evaluator.msp:149")
 done

@@ -236,7 +236,13 @@
 (def (expect p i o what) (if (op? p i o) (+ i 1) (fail p i (string-append "expected " what))))
 
 (def (mk line items) (cons '%at (cons line items)))
-(def (stmt line items) (cons '%stmt (cons line items)))     ; h a b: h a splice
+(def (stmt line items)                  ; h a b: h a splice
+  (cons '%stmt (cons line (if (and (pair? items) (one-of-names? (car items) '(def splice)) (pair? (cdr items)))
+                              (cons (car items) (cons (header-of (cadr items)) (cddr items)))
+                              items))))
+(def (one-of-names? x xs) (and (pair? xs) (or (eq? x (car xs)) (one-of-names? x (cdr xs)))))
+(def (header-of h)                      ; def f[k](): a header, not f[k]() the call
+  (if (and (form? h) (pair? (items h)) (null? (cdr (items h))) (form? (car (items h)))) (car (items h)) h))
 (def (form? f) (and (pair? f) (or (eq? (car f) '%at) (eq? (car f) '%stmt))))
 (def (items f) (cddr f))
 (def (head? f h) (and (form? f) (pair? (items f)) (eq? (car (items f)) h)))
@@ -361,8 +367,10 @@
            (let k (args p (+ i 1) 'rb nil)
              (let key (mk (lno p i) (cons square-name (car k)))
                (if (op? p (cdr k) 'lp)
-                   (let a (args p (+ (cdr k) 1) 'rp nil)
-                     (postfix p (cons (mk (lno p i) (cons (car r) (cons key (car a)))) (cdr a))))
+                   (let a (args p (+ (cdr k) 1) 'rp nil)   ; f[k]() calls f[k]: (f [k]) alone is f[k]
+                     (postfix p (cons (if (null? (car a)) (mk (lno p i) (list (mk (lno p i) (list (car r) key))))
+                                          (mk (lno p i) (cons (car r) (cons key (car a)))))
+                                      (cdr a))))
                    (postfix p (cons (mk (lno p i) (cons 'index (cons (car r) (car k)))) (cdr k)))))))
           (else r))))
 ;; a, b, ... up to close; an argument x: e is (x e)

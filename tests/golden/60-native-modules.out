@@ -4,7 +4,7 @@ described:     (rect 3 4)   helper here: 2
 a splice:      6 `(fn (x_1) (let v_2 x_1 (+ v_2 v_2)))
 renamed, from stage -1's table: 25 `(+ 1 16)
 loaded:        27 8
-instances:     (('shapes.eb' 0) ('table.eb' -1))
+instances:     (("shapes.eb" 0) ("table.eb" -1))
 
 === splices
 a rest parameter: (3 2 1) `(fn (x_1) (- 1 x_1))

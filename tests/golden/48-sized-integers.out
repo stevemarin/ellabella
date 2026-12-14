@@ -31,7 +31,7 @@ half -2: LangError: -2 is out of u64 range
    uint64_t half(uint64_t x_1) {
 
 === 5. a C header's fields at their sizes
-(struct sample ((level u8) (delta i16) (id u32) (count u64) (tiny i8)) '48/pixels.h')
+(struct sample ((level u8) (delta i16) (id u32) (count u64) (tiny i8)) "48/pixels.h")
      return ((struct sample){msp_as_u8(msp_add(s_1.level, 1)), msp_as_i16(msp_sub(s_1.delta, 1)), s_1.id, msp_as_u64(msp_add(msp_from_u64(s_1.count), 1)), ((int8_t)msp_mul(s_1.tiny, 2))});
 C:   #<sample 255 -32768 4000000000 42 -56>
 C, level 255: LangError: bump: as-u8: out of u8 range

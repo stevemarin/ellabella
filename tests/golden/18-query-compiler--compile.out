@@ -28,7 +28,7 @@ compiled, optimised: `(fn (orders_1 customers_2)
                  acc_6)))))
        (loop_4 orders_1 nil))))
 
-result: (('c3' 243) ('c18' 208) ('c18' 218) ('c9' 209) ('c18' 228) ('c9' 219) ('c0' 210) ('c18' 238) ('c9' 229) ('c0' 220) ('c18' 248) ('c9' 239) ('c0' 230) ('c9' 249) ('c0' 240))
+result: (("c3" 243) ("c18" 208) ("c18" 218) ("c9" 209) ("c18" 228) ("c9" 219) ("c0" 210) ("c18" 238) ("c9" 229) ("c0" 220) ("c18" 248) ("c9" 239) ("c0" 230) ("c9" 249) ("c0" 240))
 all agree: #t
 
 === the same query with predicates written as generators

@@ -3,4 +3,4 @@ average of nothing: LangError: ZeroDivisionError: division by zero
 read field 2: LangError: cdr of 10
 fixed: (ok 31)
 scale by 0: LangError: ZeroDivisionError: division by zero
-('def g: * expects numbers, but an argument has type code(?) (forgot a ~ ?)\n      in: `y')
+("def g: * expects numbers, but an argument has type code(?) (forgot a ~ ?)\n      in: `y")

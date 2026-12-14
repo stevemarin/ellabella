@@ -52,7 +52,8 @@
 ;; code calls a function that isn't compiled, (f args) (native.eb's; 68:
 ;; runtime/eb.c's EB_APPLY_SLOT), or #f, 37 what it asks the evaluator,
 ;; (op a b c) (EB_SERVICE_SLOT, 69), 38 its islands by unit (native.eb's),
-;; 39 a counter for their names.
+;; 39 a counter for their names, 40 how many surface splices' bodies are
+;; running (45; the branch limit's message, later.eb's).
 
 (import "read.eb")
 (import "code.eb")
@@ -86,6 +87,7 @@
         (push! s (cons 0 0))               ; 35: the last par-map's workers and bytes copied in (33)
         (push! s #f)                       ; 36: compiled code's calls back (68)
         (push! s #f) (push! s (transient empty-map)) (push! s 0)   ; 37-39: what compiled code asks, its islands (69)
+        (push! s 0)                        ; 40: splices running (45)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -677,9 +679,9 @@
         (do (if (= (vector-length (core-items ps)) (vector-length xs)) nil
                 (lang-error (string-append "splice-generate: " (show-int (vector-length (core-items ps))) " parameters, "
                                            (show-int (vector-length xs)) " values")))
-            (st-set! 4 (+ (st 4) 1))
+            (st-set! 4 (+ (st 4) 1)) (st-set! 40 (+ (st 40) 1))
             (to-code (protect (fn () (eb-ev (core-closure-body f) (core-extend (core-closure-env f) ps xs)))
-                              (fn () (st-set! 4 (- (st 4) 1)))))))
+                              (fn () (do (st-set! 4 (- (st 4) 1)) (st-set! 40 (- (st 40) 1))))))))
       (lang-error "splice-generate: expected a function written in eb")))
 (def (block-call s names vs)       ; a variable or a constant is used as it is
   (do (if (= (length vs) (length names)) nil

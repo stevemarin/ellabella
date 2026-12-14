@@ -44,19 +44,19 @@ int64_t letters(msp_str s_1) {
 }
 
 === agreement
-   ('Hello, world')
-     letters (10 'agrees') digits (0 'agrees') spaces (1 'agrees')
-   ('route 66, exit 9')
-     letters (9 'agrees') digits (3 'agrees') spaces (3 'agrees')
-   ('')
-     letters (0 'agrees') digits (0 'agrees') spaces (0 'agrees')
-   ('  two\tspaces, a tab  ')
-     letters (13 'agrees') digits (0 'agrees') spaces (7 'agrees')
+   ("Hello, world")
+     letters (10 "agrees") digits (0 "agrees") spaces (1 "agrees")
+   ("route 66, exit 9")
+     letters (9 "agrees") digits (3 "agrees") spaces (3 "agrees")
+   ("")
+     letters (0 "agrees") digits (0 "agrees") spaces (0 "agrees")
+   ("  two\tspaces, a tab  ")
+     letters (13 "agrees") digits (0 "agrees") spaces (7 "agrees")
   upper, as bytes: #(72 69 76 76 79 44 32 87 79 82 76 68) agrees with toupper at stage 0
 
 === what the code can reach
 count-where isalpha: ((effects) (names + = >= string-length string-ref) (persisted . 1))
-naming one: ('def f: unbound variable strlen\n      in: strlen')
+naming one: ("def f: unbound variable strlen\n      in: strlen")
 
 === C's int
 c:    LangError: is_alpha: argument out of int range
@@ -72,14 +72,14 @@ EOF: 0 0
 === what can't be called
 varargs:    LangError: c-import: printf takes varargs, which a kernel can't pass
   at 39-c-in.msp:111
-a double:   OffshoreError: sqrt: its parameter is C type (c 'double'), which no kernel type is
+a double:   OffshoreError: sqrt: its parameter is C type (c "double"), which no kernel type is
   at 39-c-in.msp:113
-at stage 0: LangError: sqrt: its parameter is C type (c 'double'), which no kernel type is
+at stage 0: LangError: sqrt: its parameter is C type (c "double"), which no kernel type is
   at 39-c-in.msp:114
 
 === from 39-shapes.h, next to this file
-(enum shape_kind ((SHAPE_SQUARE 1) (SHAPE_RECT 2) (SHAPE_TRIANGLE 4)) '39-shapes.h')
-(struct shape ((kind i32) (a i64) (b i64)) '39-shapes.h')
+(enum shape_kind ((SHAPE_SQUARE 1) (SHAPE_RECT 2) (SHAPE_TRIANGLE 4)) "39-shapes.h")
+(struct shape ((kind i32) (a i64) (b i64)) "39-shapes.h")
 #include "39-shapes.h"
 
 #ifndef MSP_SLICE_SHAPE

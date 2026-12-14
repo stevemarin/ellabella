@@ -1,6 +1,6 @@
 === unless
   small: 1
-`(fn (x_1) (if (not (> x_1 3)) (print 'small' x_1) nil))
+`(fn (x_1) (if (not (> x_1 3)) (print "small" x_1) nil))
 the if written by hand: #t
 
 === for, in a kernel
@@ -53,13 +53,13 @@ sum_for over 1 2 3: 14
   trace: (* a a) = 9
   trace: (* b b) = 16
 hyp2(3, 4) = 25
-`(fn (x_1) (if (> x_1 0) 'positive (error 'ensure failed:' 'positive)))
+`(fn (x_1) (if (> x_1 0) 'positive (error "ensure failed:" 'positive)))
 positive
 positive(-1): LangError: ensure failed: positive
 
 === record, variant, @derive
 (point x: 1 y: 2) #t #f
-('(circle r: 2)' '(rect w: 2 h: 3)' '(dot)') (12 6 0)
+("(circle r: 2)" "(rect w: 2 h: 3)" "(dot)") (12 6 0)
 valid: #t #f
 
 === errors

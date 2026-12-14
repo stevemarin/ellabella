@@ -10,7 +10,7 @@
          (all_2 (record-get v_1 'person 2))))))
 #t
 #f
-(person name: 'ann' age: 41 tags: ('x' 'y'))
+(person name: "ann" age: 41 tags: ("x" "y"))
 #t #f
 `(def team-valid?
    (fn (v_1)
@@ -24,4 +24,4 @@
              (and (person-valid? (car ys_3)) (all_2 (cdr ys_3)))))
          (all_2 (record-get v_1 'team 1))))))
 #t #f
-(team name: 'core' members: ((person name: 'ann' age: 41 tags: ('x' 'y')) (person name: 'cy' age: 29 tags: ())))
+(team name: "core" members: ((person name: "ann" age: 41 tags: ("x" "y")) (person name: "cy" age: 29 tags: ())))

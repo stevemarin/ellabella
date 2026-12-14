@@ -6,7 +6,7 @@ do:      3
 let:     2
 letrec:  5050
 group:   (#f #t)
-quote:   (a (b . c) 's' 1) (x . 3)
+quote:   (a (b . c) "s" 1) (x . 3)
 closure: 81
 named:   #<prim> #<fn parity>
 steps:   ((#t #f) . 0)
@@ -30,7 +30,7 @@ set!:          StageError: run refuses set!: it is for kernels, which offshore a
 `(fn (x_1)
    (if (and (> x_1 0) (< x_1 100)) x_1 (if (or (< x_1 0) (= x_1 0)) 0 100)))
 (0 0 50 100)
-`(fn (x_1) (do (print 'running, with' x_1) (+ x_1 1)))
+`(fn (x_1) (do (print "running, with" x_1) (+ x_1 1)))
 running, with 41
 42
 `(fn (x_1) (* x_1 (* x_1 (* x_1 1)))) 125

@@ -33,7 +33,7 @@ power[13](2) = 8192   power(13, 2) = 8192
 exec-stmt[s](0 0 10) = (10 55 10)
 
 === a print in a staged function
-generated, nothing printed yet: `(fn (x_1) (do (print '  noisy runs, n =' 3) (* x_1 3)))
+generated, nothing printed yet: `(fn (x_1) (do (print "  noisy runs, n =" 3) (* x_1 3)))
   noisy runs, n = 3
 triple(5) = 15
 

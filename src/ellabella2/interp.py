@@ -186,6 +186,7 @@ class Interp:
         self.generating = 0  # > 0 inside a staged call or a branch on code
         self.branch_depth = 0  # branches on code being generated, nested
         self.splice_body = False  # building a surface splice's body (45)
+        self.splices_running = 0  # surface splices' bodies running (45): the branch limit's message
         self.erasing = 0  # > 0 inside a staged function's erasure (47)
         self.arena = Arena("the setup")  # where builders may be written (49)
         self.staging: dict[Any, Any] = {}  # key being generated -> its Frame (R4)

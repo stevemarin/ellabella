@@ -7,21 +7,21 @@ lines of C: 74   its functions:
    static V g_make_point(V v_x_1, V v_y_2);
    static V g_walk(V v_n_1_13, V v_p_2);
 the program prints: 8000   run: 8000
-with arguments:     ('one' 'two words')
+with arguments:     ("one" "two words")
 a failing program:  LangError: the program failed (70):
 not code:           LangError: hosted-c expects code, got 42
 === 2. hosted-load
 a function back:    #<fn hosted>   called: 10 0
 a closure back:     #<fn hosted> 15 0
-data both ways:     ('b' 2)
+data both ways:     ("b" 2)
 a closure of ours:   LangError: hosted: can't pass #<fn> to hosted code
 a trap in the unit:  LangError: hosted: + expects integers
 its heap:           10000 (allocated collections copied peak builders)
 === 3. lib/native.eb, compiled
-bytes of C: 2181426
+bytes of C: 2188931
 first: /* a hosted unit (experiments 50, 51): lib/hosted.eb's C, over runtime/eb.c */
 last:
-         V t_30223 = eb_closure(lam_30221_clo, 2, 0, 0);
-         V t_30224 = g_native_main(t_30193, t_30197, t_30200, k_30201, t_30205, t_30209, t_30212, t_30215, t_30220, t_30223);
-         return EB_LEAVE(t_30224);
+         V t_30335 = eb_closure(lam_30333_clo, 2, 0, 0);
+         V t_30336 = g_native_main(t_30305, t_30309, t_30312, k_30313, t_30317, t_30321, t_30324, t_30327, t_30332, t_30335);
+         return EB_LEAVE(t_30336);
        }

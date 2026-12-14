@@ -12,7 +12,7 @@
 === a window and its weights
 `(fn (w_1 x_2)
    (if (< (vector-length w_1) 3)
-     (error 'vector shorter than' 3)
+     (error "vector shorter than" 3)
      (letrec ((f_3
                 (fn (x_4 x_5)
                   (if (>= x_5 (- (vector-length x_2) 2))
@@ -81,17 +81,17 @@ int64_t conv5_proved(msp_slice_i64 w_1, msp_slice_i64 x_2) {
 
 
 === bounds checks per kernel
-(dot_range 'checked:' 2 'unchecked:' 0)
-(dot_indices 'checked:' 0 'unchecked:' 2)
-(conv5_checked 'checked:' 10 'unchecked:' 0)
-(conv5_proved 'checked:' 0 'unchecked:' 10)
+(dot_range "checked:" 2 "unchecked:" 0)
+(dot_indices "checked:" 0 "unchecked:" 2)
+(conv5_checked "checked:" 10 "unchecked:" 0)
+(conv5_proved "checked:" 0 "unchecked:" 10)
 
 === the same answers
-dot, range:   (549 'agrees')
-dot, indices: (549 'agrees') (0 'agrees')
-conv:         (152 'agrees') (152 'agrees')
-x too short:  (0 'agrees')
-w too short:  (error 'agrees') (error 'agrees')
+dot, range:   (549 "agrees")
+dot, indices: (549 "agrees") (0 "agrees")
+conv:         (152 "agrees") (152 "agrees")
+x too short:  (0 "agrees")
+w too short:  (error "agrees") (error "agrees")
 the trap:     LangError: conv5_proved: vector shorter than
   at 40-proofs-from-ranges.msp:91
 

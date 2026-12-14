@@ -73,16 +73,16 @@ bool match_abcd(msp_str t_1) {
   }
 }
 
-  ab*c.d ('abcxd') => (#t #t #t) agree
-  ab*c.d ('zzabbbbcqd') => (#t #t #t) agree
-  ab*c.d ('abc') => (#f #f #f) agree
-  ab*c.d ('') => (#f #f #f) agree
-  ab*c.d ('xxabd') => (#f #f #f) agree
-  ab*c.d ('acxd') => (#t #t #t) agree
-  ^ab*c.d$ ('acxd') => (#t #t #t) agree
-  ^ab*c.d$ ('abbbbcxd') => (#t #t #t) agree
-  ^ab*c.d$ ('abbbbc') => (#f #f #f) agree
-  ^ab*c.d$ ('xabcqd') => (#f #f #f) agree
+  ab*c.d ("abcxd") => (#t #t #t) agree
+  ab*c.d ("zzabbbbcqd") => (#t #t #t) agree
+  ab*c.d ("abc") => (#f #f #f) agree
+  ab*c.d ("") => (#f #f #f) agree
+  ab*c.d ("xxabd") => (#f #f #f) agree
+  ab*c.d ("acxd") => (#t #t #t) agree
+  ^ab*c.d$ ("acxd") => (#t #t #t) agree
+  ^ab*c.d$ ("abbbbcxd") => (#t #t #t) agree
+  ^ab*c.d$ ("abbbbc") => (#f #f #f) agree
+  ^ab*c.d$ ("xabcqd") => (#f #f #f) agree
 generated C                      => 1   time: #time
 hand C, pattern at run time      => 1   time: #time
 hand C, pattern in the source    => 1   time: #time

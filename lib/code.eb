@@ -494,7 +494,7 @@
 
 ;; ---------------------------------------------------------------- printing
 ;; As printer.show and print: a string alone is its bytes; inside a value
-;; it is quoted as Python's repr quotes it.
+;; it is quoted as the reader reads it (printer.py's show_str).
 (def (show-int n)
   (cond ((= n -9223372036854775808) "-9223372036854775808")   ; its negation doesn't fit
         ((< n 0) (string-append "-" (show-nat (- 0 n))))
@@ -584,9 +584,10 @@
                    (push! b (show-int (cdr info))) (push! b " so far>")))))
         (else (push! b "#<?>"))))
 
-;; Python's repr: single quotes, unless the string has one and no double.
+;; As the reader reads a string: double quotes, \\ \" \n \t escaped (printer.py's
+;; show_str; \r and other control bytes as \r and \xNN).
 (def (show-str! b s)
-  (let q (if (and (contains? s "'" 0) (not (contains? s "\"" 0))) 34 39)
+  (let q 34
     (do (push! b q)
         (letrec go (fn (i)
                      (if (= i (string-length s)) (push! b q)

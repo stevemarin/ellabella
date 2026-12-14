@@ -1,7 +1,7 @@
 === 07's bug
 LangError: unbound variable x in a bracket, when its code was built
   at 26-lexical-authority.msp:29
-('def helper: unbound variable x\n      in: x')
+("def helper: unbound variable x\n      in: x")
 
 === what generated code can reach
 sum-sq:  ((effects) (names + >= sq unchecked-add) (persisted . 0))

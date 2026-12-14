@@ -12,7 +12,7 @@ fn(a, out):
         f(0, start)
     else:
         error("range out of bounds", start, end)
-(smooth 'checked:' 0 'unchecked:' 4)
+(smooth "checked:" 0 "unchecked:" 4)
 
 === lemmas: guard_longer, proof_join
 fn(a, b, out):
@@ -29,7 +29,7 @@ fn(a, b, out):
                 unchecked_set!(out, i, unchecked_ref(a, i) + unchecked_ref(b, i))
                 loop(tmp, acc + 1)
         loop(0, 0)
-(add_into 'checked:' 0 'unchecked:' 3)
+(add_into "checked:" 0 "unchecked:" 3)
 
 === trust: trust_index, passed on
 fn(a, perm, out):
@@ -45,7 +45,7 @@ fn(a, perm, out):
                 unchecked_set!(out, i, unchecked_ref(a, j))
                 loop(tmp, acc + 1)
         loop(0, 0)
-(gather 'checked:' 0 'unchecked:' 3)
+(gather "checked:" 0 "unchecked:" 3)
 
 === the same answers
 smooth: (10 #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0))  stage 0: #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0)

@@ -14,10 +14,10 @@ sum of squares of evens below 10: 120
 === stage -1: generated while the file loaded
 multiples of 3 up to 20: 6
 
-instances (file phase): (('25-unless.eb' 0) ('streams.eb' -1) ('streams.eb' 0))
+instances (file phase): (("25-unless.eb" 0) ("streams.eb" -1) ("streams.eb" 0))
 
 === phase errors
-('def f: unbound variable s-count\n      in: s-count')
+("def f: unbound variable s-count\n      in: s-count")
 LangError: unbound variable s-sum
   at check:1
 

@@ -4,6 +4,6 @@ cond: 16666   let: 1249975000   do: 100000   letrec: 1249975000
 
 === one long call, compiled while it runs
 before: #t
-sum-of # x 150: (3839805 . ' #time')
+sum-of # x 150: (3839805 . " #time")
 after the one call: #t
-again: (3839805 . ' #time')
+again: (3839805 . " #time")

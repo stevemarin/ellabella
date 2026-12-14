@@ -39,10 +39,10 @@ at stage 0:       LangError: vector-set! writes in place, which only a kernel ma
 the error: LangError: fact: integer overflow in *
 
 === wrapping
-   hash ('') -> 7 (agrees)
-   hash ('a') -> 314 (agrees)
-   hash ('staging') -> 298064958036 (agrees)
-   hash ('a string long enough to wrap around several times') -> -8384756366739160299 (agrees)
+   hash ("") -> 7 (agrees)
+   hash ("a") -> 314 (agrees)
+   hash ("staging") -> 298064958036 (agrees)
+   hash ("a string long enough to wrap around several times") -> -8384756366739160299 (agrees)
 -9223372036854775808 -9223372036854775808 9223372036854775807
 
 === the checked dot product

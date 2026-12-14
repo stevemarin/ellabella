@@ -12,7 +12,7 @@ squares 300: allocated 601  use-after-free 0
              escapes 0  result 300
 
 === images: data and code copied out and back
-loaded: (a 'text' #(1 2) #{k 1} `(fn (x_1) (* x_1 (* x_1 (* x_1 1)))))
+loaded: (a "text" #(1 2) #{k 1} `(fn (x_1) (* x_1 (* x_1 (* x_1 1)))))
 the loaded code runs: 125
 same content: #t
 a closure is an image: #t

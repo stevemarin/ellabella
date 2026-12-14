@@ -4,7 +4,7 @@
 `(fn (x_1 y_2)
    (let t_3 (< x_1 y_2)
      (+
-       (do (print 'noisy:' x_1) (+ x_1 1))
+       (do (print "noisy:" x_1) (+ x_1 1))
        (if t_3 (* x_1 x_1) (let y_4 (* y_2 3) (+ y_4 y_4))))))
 noisy: 2
 noisy: 2

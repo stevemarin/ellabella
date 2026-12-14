@@ -13,8 +13,8 @@ main 10 = 3628801   main 7 = 5040
    (let r_3 (list name_1 age_2)
      (if (and (pair? r_3) (str? (car r_3)) (and (pair? (cdr r_3)) (num? (car (cdr r_3))) (null? (cdr (cdr r_3)))))
        r_3
-       (error 'bad record' r_3))))
-ok: ('ann' 41)   bad: LangError: bad record (41 'ann')
+       (error "bad record" r_3))))
+ok: ("ann" 41)   bad: LangError: bad record (41 "ann")
   in code generated at 14-binders-and-constants.msp:73
 
 === 04 again: partially static values without the tagging

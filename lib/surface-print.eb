@@ -265,11 +265,15 @@
     (let r (ex b (+ q 1))
       (and l r (paren (string-append l " " text " " r) q p)))))
 
-(def (call e)
+(def (call e)                          ; f(a), f[k](a), and f[k] alone: the generated function
   (let f (ex (car e) 8)
-    (let args (map (fn (a) (ex a 0)) (cdr e))
-      (and f (not (member? #f args))
-           (string-append f "(" (join ", " args) ")")))))
+    (if (and (pair? (cdr e)) (pair? (cadr e)) (eq? (car (cadr e)) square-sym))
+        (let* ((ks (map (fn (a) (ex a 0)) (cdr (cadr e)))) (args (map (fn (a) (ex a 0)) (cddr e))))
+          (and f (not (member? #f ks)) (not (member? #f args))
+               (string-append f "[" (join ", " ks) "]" (if (null? (cddr e)) "" (string-append "(" (join ", " args) ")")))))
+        (let args (map (fn (a) (ex a 0)) (cdr e))
+          (and f (not (member? #f args))
+               (string-append f "(" (join ", " args) ")"))))))
 
 (def (quoted d)                        ; 'x, '(a b), nil
   (cond ((null? d) "nil")

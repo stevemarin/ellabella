@@ -30,11 +30,11 @@ index-proof:   StageError: index-proof is privileged: only the standard library 
 set! of xs:    OffshoreError: unchecked-ref through xs_1, which isn't a variable or is assigned: its proof may no longer hold
 
 === bounds checks per kernel
-(dot 'checked:' 0 'unchecked:' 2)
-(dot_indexed 'checked:' 2 'unchecked:' 0)
-(sq_evens 'checked:' 0 'unchecked:' 1)
-(sum 'checked:' 0 'unchecked:' 1)
-(sum_while 'checked:' 1 'unchecked:' 0)
+(dot "checked:" 0 "unchecked:" 2)
+(dot_indexed "checked:" 2 "unchecked:" 0)
+(sq_evens "checked:" 0 "unchecked:" 1)
+(sum "checked:" 0 "unchecked:" 1)
+(sum_while "checked:" 1 "unchecked:" 0)
 #ifndef MSP_SLICE_I64
 #define MSP_SLICE_I64
 typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;

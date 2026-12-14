@@ -1,5 +1,5 @@
 === struct tm, from <time.h>
-(struct tm ((tm_sec i32) (tm_min i32) (tm_hour i32) (tm_mday i32) (tm_mon i32) (tm_year i32) (tm_wday i32) (tm_yday i32) (tm_isdst i32) (tm_gmtoff i64) (tm_zone cstr)) 'time.h')
+(struct tm ((tm_sec i32) (tm_min i32) (tm_hour i32) (tm_mday i32) (tm_mon i32) (tm_year i32) (tm_wday i32) (tm_yday i32) (tm_isdst i32) (tm_gmtoff i64) (tm_zone cstr)) "time.h")
 
 === the derived printer
 void tm_print(const struct tm *p) {
@@ -53,7 +53,7 @@ int64_t clamp_sum(msp_slice_i64 xs_1, int64_t lo_2, int64_t hi_3) {
 tm_seconds from msp: 11045
 
 === emitted
-('29-kernels.h' '29-kernels.c')
+("29-kernels.h" "29-kernels.c")
 tm{tm_sec=59 tm_min=59 tm_hour=23 tm_mday=1 tm_mon=0 tm_year=71 tm_wday=5 tm_yday=0 tm_isdst=0 tm_gmtoff=0 tm_zone=GMT}
 tm_seconds: 86399
 clamp_sum: 25

@@ -196,6 +196,20 @@ def lifting(I: Interp, name: str, f: Callable[..., Value]) -> Callable[..., Valu
 
 
 # ------------------------------------------------------------------ R2
+def branch_limit_advice(I: Interp) -> str:
+    """What to do when generation nests too deep: a splice's parameters are
+    code, so a loop on one can't run while the file is built (45)."""
+    if I.splices_running:
+        return (
+            "a splice that loops on its argument, which is known only when the code runs, "
+            "doesn't end: return the loop as code, quote: def go(k): ... $n ..., instead"
+        )
+    return (
+        "a function that recurses on a later value doesn't end "
+        "unless it has [] parameters (R4), (def (f [k] x) ...)"
+    )
+
+
 def branches(I: Interp, acc: Acc, thunks: list[Callable[[], Value]]) -> list[Ast]:
     """The code of each thunk's value, built as conditional parts (guarded),
     so a binding only one branch uses is placed in that branch."""
@@ -208,8 +222,7 @@ def branches(I: Interp, acc: Acc, thunks: list[Callable[[], Value]]) -> list[Ast
                 if I.branch_depth > BRANCH_LIMIT:
                     raise StageError(
                         f"generation nests more than {BRANCH_LIMIT} branches on code: "
-                        "a function that recurses on a later value doesn't end "
-                        "unless it has [] parameters (R4), (def (f [k] x) ...)"
+                        + branch_limit_advice(I)
                     )
                 c = to_code(I, th())
             finally:
@@ -623,10 +636,12 @@ def splice_generate(I: Interp, f: Value, args: Value) -> Code:
         raise LangError(f"splice-generate: {len(params)} parameters, {len(xs)} values")
     env.update(zip(params, xs))
     I.generating += 1
+    I.splices_running += 1
     try:
         v = I.ev(body, env)
     finally:
         I.generating -= 1
+        I.splices_running -= 1
     return to_code(I, v)
 
 

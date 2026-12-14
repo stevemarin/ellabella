@@ -11,7 +11,7 @@
                (unchecked-ref t_1 j_3))
              (mod x_2 256))
            256))
-       (error 'index out of range' j_3))))
+       (error "index out of range" j_3))))
 #ifndef MSP_SLICE_I64
 #define MSP_SLICE_I64
 typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
@@ -56,7 +56,7 @@ int64_t lookup_guarded(msp_slice_i64 t_1, int64_t x_2) {
                             (+ x_6 1))
                           (unchecked-add x_7 1))))))
            (f_5 0 start_3))
-         (error 'range out of bounds' start_3 end_4)))))
+         (error "range out of bounds" start_3 end_4)))))
 #ifndef MSP_SLICE_I64
 #define MSP_SLICE_I64
 typedef struct { const int64_t *p; int64_t n; } msp_slice_i64;
@@ -123,9 +123,9 @@ int64_t smooth_guarded(msp_slice_i64 a_1, msp_mslice_i64 out_2) {
 === lemmas: a's index, for b and out
 `(fn (a_1 b_2 out_3)
    (if (< (vector-length b_2) (vector-length a_1))
-     (error 'vector shorter than another')
+     (error "vector shorter than another")
      (if (< (vector-length out_3) (vector-length a_1))
-       (error 'vector shorter than another')
+       (error "vector shorter than another")
        (letrec loop_4
          (fn (i_5 acc_6)
            (if (>= i_5 (vector-length a_1))
@@ -155,7 +155,7 @@ int64_t smooth_guarded(msp_slice_i64 a_1, msp_mslice_i64 out_2) {
 === trust: a capability main passes on
 `(fn (a_1 perm_2 out_3)
    (if (< (vector-length out_3) (vector-length perm_2))
-     (error 'vector shorter than another')
+     (error "vector shorter than another")
      (letrec loop_4
        (fn (i_5 acc_6)
          (if (>= i_5 (vector-length perm_2))
@@ -171,28 +171,28 @@ a library can't: StageError: trust-index is an effect, and only the program has 
   at 42-forger.eb:5
 
 === bounds checks per kernel
-(lookup_checked 'checked:' 3 'unchecked:' 0)
-(lookup_guarded 'checked:' 0 'unchecked:' 3)
-(smooth_checked 'checked:' 4 'unchecked:' 0)
-(smooth_guarded 'checked:' 0 'unchecked:' 4)
-(smooth_wrapping 'checked:' 0 'unchecked:' 4)
-(add_into 'checked:' 0 'unchecked:' 3)
-(spread 'checked:' 0 'unchecked:' 2)
-(gather 'checked:' 0 'unchecked:' 3)
+(lookup_checked "checked:" 3 "unchecked:" 0)
+(lookup_guarded "checked:" 0 "unchecked:" 3)
+(smooth_checked "checked:" 4 "unchecked:" 0)
+(smooth_guarded "checked:" 0 "unchecked:" 4)
+(smooth_wrapping "checked:" 0 "unchecked:" 4)
+(add_into "checked:" 0 "unchecked:" 3)
+(spread "checked:" 0 "unchecked:" 2)
+(gather "checked:" 0 "unchecked:" 3)
 
 === the same answers
-lookup: (571 'agrees') (571 'agrees')
-  past the end: (error 'agrees') (error 'agrees')
-  negative:     (error 'agrees')
-smooth: ((10 #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0)) 'agrees')
-        ((10 #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0)) 'agrees')
-        ((10 #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0)) 'agrees')
+lookup: (571 "agrees") (571 "agrees")
+  past the end: (error "agrees") (error "agrees")
+  negative:     (error "agrees")
+smooth: ((10 #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0)) "agrees")
+        ((10 #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0)) "agrees")
+        ((10 #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0)) "agrees")
   short out: error error
-  tiny:      ((0 #(0)) 'agrees')
-add:    ((3 #(11 22 33)) 'agrees')
+  tiny:      ((0 #(0)) "agrees")
+add:    ((3 #(11 22 33)) "agrees")
   b short: error
-spread: (60 'agrees')
-gather: ((4 #(13 10 12 11)) 'agrees')
+spread: (60 "agrees")
+gather: ((4 #(13 10 12 11)) "agrees")
 
 === a false trusted proof
 debug, good perm: (4 #(13 10 12 11))

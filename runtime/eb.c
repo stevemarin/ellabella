@@ -2470,7 +2470,7 @@ static int eb_equal(V a, V b) {
 
 /* ------------------------------------------------------------- printing */
 /* As stage 0's show and print: a string printed alone is its bytes; inside
-   a list it is quoted, as Python's repr quotes it. */
+   a list it is quoted, as the reader reads it (printer.py's show_str). */
 static void eb_show(FILE *o, V v, int top) {
   if (v == EB_NIL) fputs("nil", o);
   else if (v == EB_TRUE) fputs("#t", o);
@@ -2480,14 +2480,17 @@ static void eb_show(FILE *o, V v, int top) {
   else if (eb_kind_is(v, K_STR)) {
     if (top) fwrite(EB_STR_BYTES(v), 1, EB_STR_LEN(v), o);
     else {
-      fputc('\'', o);
+      fputc('"', o);
       for (long i = 0; i < EB_STR_LEN(v); i++) {
-        char c = EB_STR_BYTES(v)[i];
-        if (c == '\'' || c == '\\') fputc('\\', o);
-        if (c == '\n') fputs("\\n", o);
+        unsigned char c = (unsigned char)EB_STR_BYTES(v)[i];
+        if (c == '"' || c == '\\') fputc('\\', o), fputc(c, o);
+        else if (c == '\n') fputs("\\n", o);
+        else if (c == '\t') fputs("\\t", o);
+        else if (c == '\r') fputs("\\r", o);
+        else if (c < 32 || c == 127) fprintf(o, "\\x%02x", c);
         else fputc(c, o);
       }
-      fputc('\'', o);
+      fputc('"', o);
     }
   } else if (eb_kind_is(v, K_PAIR)) {
     fputc('(', o);

@@ -6,7 +6,7 @@ persisted:      `(+ 41 1) `(eq? 'sym 'sym)
 a list kept:    `(car (% (1 2)))
 code in code:   ``(+ 1 ~two)
 run:            42 42
-quoted:         `'(a b . c) `'(1 'two' #t)
+quoted:         `'(a b . c) `'(1 "two" #t)
 cond, and, or:  `(cond ((= 1 2) 'a) ((< 1 2) (and 1 2)) (else (or #f 3)))
 letrec:         `(letrec ((ev_1 (fn (n_2) (if (= n_2 0) #t (od_3 (- n_2 1)))))
           (od_3 (fn (n_4) (if (= n_4 0) #f (ev_1 (- n_4 1))))))
@@ -42,7 +42,7 @@ a loop:         `(fn (acc_1 n_2)
      (fn (acc_4 n_5) (if (= n_5 0) acc_4 (sum-to_3 (+ acc_4 3) (- n_5 1))))
      (sum-to_3 acc_1 n_2)))
 R1, R2:         `(fn (x_1) (if (< x_1 0) (- 0 x_1) x_1))
-R6:             `(fn (x_1) (do (print 'later:' 1) (+ x_1 1)))
+R6:             `(fn (x_1) (do (print "later:" 1) (+ x_1 1)))
 later: 1
 and runs:       42
 gen-app:        `(list 1 2 3)
