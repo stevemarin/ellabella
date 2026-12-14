@@ -13,12 +13,11 @@ import os
 import re
 import subprocess
 import sys
-import time
-from concurrent.futures import ThreadPoolExecutor
 
+import memo
 from golden import ENV, EXP, GOLD, MSP, ROOT, experiment, mask
 
-TIMEOUT = 1800
+TIMEOUT = 3600  # 69 and 70 take 20-30 min each here when the machine is full
 # live-peak's "ideal peak" counts what the evaluator's own stack keeps alive:
 # since 72 eval.eb's tail calls drop a finished caller's environment, which
 # the prototype's evaluator keeps (21b, 21c), so the number is the evaluator's.
@@ -30,9 +29,8 @@ def same(want: str, out: str) -> bool:
 
 
 def run(name: str) -> tuple[str, str, float]:
-    t0 = time.time()
-    try:
-        r = subprocess.run(
+    def job() -> str:
+        r = memo.run(
             [*MSP, "--eval=eb", experiment(name)],
             capture_output=True,
             text=True,
@@ -41,10 +39,13 @@ def run(name: str) -> tuple[str, str, float]:
             check=False,
             env={**ENV, "MSP_CHECK_CORE": "1"},
         )
-        out = mask(r.stdout + r.stderr)
-    except subprocess.TimeoutExpired:
+        return mask(r.stdout + r.stderr)
+
+    try:
+        out = memo.memo(["evaleb", name], job, memo.beside(name))
+    except subprocess.TimeoutExpired:  # not kept: the next run tries again
         out = f"!! timed out after {TIMEOUT} s\n"
-    return name, out, time.time() - t0
+    return name, out, memo.seconds(["evaleb", name]) or 0.0
 
 
 def main(argv: list[str]) -> int:
@@ -55,8 +56,7 @@ def main(argv: list[str]) -> int:
         for f in os.listdir(EXP)
         if f.endswith((".msp", ".ella")) and (not only or any(f.startswith(o) for o in only))
     )
-    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
-        results = list(pool.map(run, names))
+    results = memo.pmap(run, names, lambda n: ["evaleb", n])
     failed = 0
     for name, out, secs in results:
         with open(os.path.join(GOLD, name + ".out")) as f:
@@ -68,6 +68,7 @@ def main(argv: list[str]) -> int:
             diff = difflib.unified_diff(want.splitlines(True), out.splitlines(True), n=0)
             sys.stdout.writelines(["    " + d for d in list(diff)[2:14]])
     print(f"{len(results) - failed}/{len(results)} print what the prototype's evaluator prints")
+    print(memo.summary())
     return 1 if failed else 0
 
 

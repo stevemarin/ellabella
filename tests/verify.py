@@ -51,6 +51,8 @@ headers; without them, pin its source with the lablgtk3 and gtksourceview
 dependencies removed: the build leaves out the GUI.
 """
 
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -58,7 +60,9 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 
+import memo
 from golden import ELLA, ENV, ROOT
 from golden import MSP as PROTOTYPE
 
@@ -140,6 +144,49 @@ def run(cmd: list[str], cwd: str = VERIFY, timeout: float = 1800) -> tuple[int, 
         return -1, f"timed out after {timeout:.0f} s"
 
 
+def _c_closure(path: str, idirs: list[str], seen: set[str]) -> None:
+    """path and every file it includes with #include "...", found beside
+    the includer or in idirs, into seen."""
+    if path in seen or not os.path.isfile(path):
+        return
+    seen.add(path)
+    with open(path, errors="replace") as f:
+        for inc in re.findall(r'^\s*#\s*include\s+"([^"]+)"', f.read(), re.MULTILINE):
+            for d in [os.path.dirname(path), *idirs]:
+                if os.path.isfile(os.path.join(d, inc)):
+                    _c_closure(os.path.join(d, inc), idirs, seen)
+                    break
+
+
+def prove(cmd: list[str], cwd: str = VERIFY, idirs: list[str] | None = None, timeout: float = 1800) -> tuple[int, str]:
+    """run(cmd) for a prover (CBMC, Frama-C), whose answer depends only on
+    its command and the C it reads: the files named in cmd and what they
+    include. That answer is kept (build/test-memo/provers/) and reused while
+    they are unchanged, so the C that --native emits, the prototype's byte
+    for byte, isn't proved twice, and a change that leaves the C as it was
+    proves nothing again. --fresh proves anyway."""
+    idirs = [os.path.join(cwd, d) for d in (idirs or [])] + [cwd]
+    files: set[str] = set()
+    for a in cmd:
+        _c_closure(os.path.join(cwd, a), idirs, files)
+    h = hashlib.sha256(json.dumps([cmd, os.path.relpath(cwd, ROOT)]).encode())
+    for name in sorted(files):
+        with open(name, "rb") as g:
+            h.update(os.path.relpath(name, ROOT).encode() + b"\0" + g.read())
+    path = os.path.join(memo.DIR, "provers", h.hexdigest()[:32] + ".json")
+    if not memo.FRESH and os.path.exists(path):
+        with open(path) as f:
+            code, out = json.load(f)
+            return int(code), str(out)
+    code, out = run(cmd, cwd, timeout)
+    if code != -1:  # a timeout isn't an answer
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + f".{os.getpid()}", "w") as f:
+            json.dump([code, out], f)
+        os.replace(path + f".{os.getpid()}", path)
+    return code, out
+
+
 def emit() -> Result:
     os.makedirs(BUILD, exist_ok=True)
     code, out = run([*MSP, os.path.join(VERIFY, "kernels.msp")], cwd=ROOT, timeout=600)
@@ -201,7 +248,7 @@ def cbmc_safety(n: int) -> Result:
     changed, times = [], []
     for h in [*SAFETY_OK, *SAFETY_FAILS]:
         t0 = time.time()
-        _, out = run([*cbmc, "safety.c", "-I.", f"-DN={n}", "--function", f"h_{h}",
+        _, out = prove([*cbmc, "safety.c", "-I.", f"-DN={n}", "--function", f"h_{h}",
                       "--unwind", str(n + 3), "--unwinding-assertions", *checks])  # fmt: skip
         times.append(f"{h} {time.time() - t0:.0f}s")
         verdict = cbmc_verdict(out)
@@ -225,7 +272,7 @@ def cbmc_behaviour(n: int) -> Result:
     changed, times = [], []
     for h in BEHAVIOUR_OK:
         t0 = time.time()
-        _, out = run([*cbmc, "behaviour.c", "-I.", f"-DN={n}", "--function", f"b_{h}",
+        _, out = prove([*cbmc, "behaviour.c", "-I.", f"-DN={n}", "--function", f"b_{h}",
                       "--unwind", str(n + 3), "--unwinding-assertions", "--z3"], timeout=900)  # fmt: skip
         times.append(f"{h} {time.time() - t0:.0f}s")
         if cbmc_verdict(out) != "SUCCESSFUL":
@@ -238,7 +285,7 @@ def cbmc_behaviour(n: int) -> Result:
 
 def wp_goals(fc: list[str], file: str, fn: str, extra: list[str]) -> tuple[int, int, str]:
     """(proved, total, output) of WP with RTE on function fn of file."""
-    _, out = run(
+    _, out = prove(
         [*fc, os.path.join(VERIFY, file), *extra, "-wp", "-wp-rte", "-wp-fct", fn,
          "-wp-timeout", "30", "-wp-par", "8", "-wp-prover", "alt-ergo,z3,cvc5"],
         cwd=BUILD,
@@ -288,7 +335,7 @@ def wp_cgen() -> Result:
         return "skipped", "no frama-c"
     changed, shown = [], []
     for fn, want in WP_CGEN.items():
-        _, out = run(
+        _, out = prove(
             [*fc, "kernels.c", "-wp", "-wp-rte", "-wp-fct", fn, "-wp-timeout", "20",
              "-wp-par", "8", "-wp-prover", "alt-ergo,z3,cvc5"],
             cwd=BUILD,
@@ -312,25 +359,31 @@ def wp_experiments() -> Result:
     out_dir = os.path.join(BUILD, "experiments")
     os.makedirs(out_dir, exist_ok=True)
     exps = os.path.join(ROOT, "experiments")
-    changed, shown = [], []
-    for name, want in WP_EXPERIMENTS.items():
+
+    def one(name: str) -> tuple[str, str | None]:  # (what it proved, or what changed)
+        want = WP_EXPERIMENTS[name]
         src = next(f for f in os.listdir(exps) if f.startswith(name + ".") and f.endswith((".msp", ".ella")))
         unit = os.path.join(out_dir, name)
         code, out = run([*MSP, "build", os.path.join(exps, src), unit], cwd=ROOT, timeout=600)
         if code != 0 or not os.path.exists(unit + ".c"):
-            changed.append(f"{name}: build failed: {out.strip()[-200:]}")
-            continue
-        _, out = run(
+            return "", f"{name}: build failed: {out.strip()[-200:]}"
+        _, out = prove(
             [*fc, unit + ".c", f"-cpp-extra-args=-I{out_dir} -I{exps}", "-wp", "-wp-rte",
-             "-wp-timeout", "20", "-wp-par", "8", "-wp-prover", "alt-ergo,z3,cvc5"],
-            cwd=out_dir,
+             "-wp-timeout", "20", "-wp-par", "4", "-wp-prover", "alt-ergo,z3,cvc5"],
+            cwd=out_dir, idirs=[out_dir, exps],
         )  # fmt: skip
         m = re.search(r"Proved goals:\s+(\d+) / (\d+)", out)
         got = (int(m.group(1)), int(m.group(2))) if m else (-1, -1)
         left = sorted(re.findall(r"\[(?:Timeout|Unknown|Failed)\] typed_(\S+)", out))
-        shown.append(f"{name.split('-')[0]} {got[0]}/{got[1]}")
+        shown = f"{name.split('-')[0]} {got[0]}/{got[1]}"
         if got != want[:2] or left != sorted(want[2]):
-            changed.append(f"{name}: {got[0]}/{got[1]}, was {want[0]}/{want[1]}; left {' '.join(left)}")
+            return shown, f"{name}: {got[0]}/{got[1]}, was {want[0]}/{want[1]}; left {' '.join(left)}"
+        return shown, None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:  # four at a time, four provers each
+        results = list(pool.map(one, WP_EXPERIMENTS))
+    changed = [c for _, c in results if c]
+    shown = [s for s, _ in results if s]
     return ("CHANGED", "\n".join(changed)) if changed else ("ok", ", ".join(shown))
 
 

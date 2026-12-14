@@ -18,12 +18,11 @@ the edited program with an empty cache prints.
 
 import os
 import re
-import subprocess
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import memo
 from golden import ENV, EXP, GOLD, MSP, ROOT, experiment, mask
 
 STATS = re.compile(
@@ -56,7 +55,7 @@ def run_once(name: str, mode: list[str], cache: str) -> Run:
 
 def run_file(path: str, mode: list[str], cache: str, cwd: str) -> tuple[Run, list[str]]:
     """A run with the cache: (output, stats, times) and the defs it stored."""
-    r = subprocess.run(
+    r = memo.run(
         [*MSP, *mode, f"--cache={cache}", path],
         capture_output=True,
         text=True,
@@ -107,15 +106,21 @@ def run_edit(name: str, mode: list[str]) -> tuple[list[str], list[str], bool]:
 
 
 def run(name: str, mode: list[str]) -> tuple[str, Run, Run, str | None]:
-    with tempfile.TemporaryDirectory() as cache:
-        first = run_once(name, mode, cache)
-        second = run_once(name, mode, cache)
+    def job() -> tuple[Run, Run]:
+        with tempfile.TemporaryDirectory() as cache:
+            return run_once(name, mode, cache), run_once(name, mode, cache)
+
+    first, second = memo.memo(key(name, mode), job, memo.beside(name))
     path = os.path.join(GOLD, name + ("--compile" if mode else "") + ".out")
     want: str | None = None
     if os.path.exists(path):
         with open(path) as f:
             want = f.read()
     return name, first, second, want
+
+
+def key(name: str, mode: list[str]) -> list[str]:
+    return ["cache", name, *mode]
 
 
 def main(argv: list[str]) -> int:
@@ -126,8 +131,7 @@ def main(argv: list[str]) -> int:
         for f in os.listdir(EXP)
         if f.endswith((".msp", ".ella")) and (not only or any(f.startswith(o) for o in only))
     )
-    with ThreadPoolExecutor(max_workers=os.cpu_count()) as ex:
-        results = list(ex.map(lambda n: run(n, mode), names))
+    results = memo.pmap(lambda n: run(n, mode), names, lambda n: key(n, mode))
     bad = 0
     print(
         f"{'experiment':30} {'stored':>6} {'hits':>5} {'missed':>6} {'effects':>7} {'resource':>8}"
@@ -157,6 +161,7 @@ def main(argv: list[str]) -> int:
             f"{name:30} {' '.join(misses) or '-':40} {'same as empty' if same else 'DIFFERS'}"
             + ("" if right else f"  (expected {' '.join(expected)})")
         )
+    print(memo.summary())
     return 1 if bad else 0
 
 

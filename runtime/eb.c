@@ -588,6 +588,16 @@ static V eb_read_file(V path) { /* a file's bytes, as a string */
   if (!eb_kind_is(path, K_STR)) eb_trap("read-file: not a string");
   FILE *f = fopen(EB_STR_BYTES(path), "rb");
   if (!f) eb_trap("read-file: can't open the file");
+  const char *deps = getenv("EB_DEPS_FILE"); /* the test harnesses' memo (tests/memo.py): what a run read */
+  if (deps) {
+    char *full = realpath(EB_STR_BYTES(path), NULL);
+    FILE *d = full ? fopen(deps, "a") : NULL;
+    if (d) {
+      fprintf(d, "%s\n", full);
+      fclose(d);
+    }
+    free(full);
+  }
   fseek(f, 0, SEEK_END);
   long n = ftell(f);
   fseek(f, 0, SEEK_SET);

@@ -11,11 +11,10 @@ erasure.
 
 import os
 import re
-import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import memo
 from golden import ENV, EXP, MSP, ROOT, experiment
 
 # runs erased, not erasable, calls compared, mismatches, staging errors
@@ -30,22 +29,22 @@ EXPECTED = {"31-builders": 1}
 
 
 def run(name: str) -> tuple[str, Counts | None, list[str], bool]:
-    r = subprocess.run(
-        [
-            *MSP,
-            "--erase-check",
-            experiment(name),
-        ],
-        capture_output=True,
-        text=True,
-        cwd=ROOT,
-        timeout=3600,
-        check=False,
-        env=ENV,
-    )
-    m = SUMMARY.search(r.stderr)
-    details = [line.strip() for line in r.stderr.splitlines() if line.startswith("  ")]
-    failed = r.returncode != 0
+    def job() -> tuple[str, int]:
+        r = memo.run(
+            [*MSP, "--erase-check", experiment(name)],
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+            timeout=3600,
+            check=False,
+            env=ENV,
+        )
+        return r.stderr, r.returncode
+
+    stderr, code = memo.memo(["erasure", name], job, memo.beside(name))
+    m = SUMMARY.search(stderr)
+    details = [line.strip() for line in stderr.splitlines() if line.startswith("  ")]
+    failed = code != 0
     counts: Counts | None = None
     if m:
         a, b, c, d, e = (int(x) for x in m.groups())
@@ -60,8 +59,7 @@ def main(argv: list[str]) -> int:
         for f in os.listdir(EXP)
         if f.endswith((".msp", ".ella")) and (not only or any(f.startswith(o) for o in only))
     )
-    with ThreadPoolExecutor(max_workers=os.cpu_count()) as ex:
-        results = list(ex.map(run, names))
+    results = memo.pmap(run, names, lambda n: ["erasure", n])
     total = [0, 0, 0, 0, 0]
     bad = 0
     print(
@@ -91,6 +89,7 @@ def main(argv: list[str]) -> int:
     print(
         f"{'total':32} {total[0]:>5} {total[2]:>6} {total[1]:>13} {total[3]:>11} {total[4]:>12}"
     )
+    print(memo.summary())
     return 1 if bad else 0
 
 

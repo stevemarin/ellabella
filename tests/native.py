@@ -40,8 +40,8 @@ import re
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 
+import memo
 from golden import ELLA, ENV, EXP, GOLD, MSP, ROOT, experiment, mask
 
 sys.path.insert(0, os.path.join(ROOT, "src"))
@@ -60,16 +60,23 @@ def as_interpreted(text: str) -> str:
 
 
 def run(name: str) -> tuple[str, str]:
-    r = subprocess.run(
-        [*ELLA, *MODE, experiment(name)],
-        capture_output=True,
-        text=True,
-        cwd=ROOT,
-        timeout=1800,
-        check=False,
-        env=ENV,
-    )
-    return name, mask(r.stdout + r.stderr)
+    def job() -> str:
+        r = memo.run(
+            [*ELLA, *MODE, experiment(name)],
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+            timeout=1800,
+            check=False,
+            env=ENV,
+        )
+        return mask(r.stdout + r.stderr)
+
+    return name, memo.memo(key(name), job, memo.beside(name))
+
+
+def key(name: str) -> list[str]:
+    return ["native", name, *MODE]
 
 
 def read(path: str) -> str:
@@ -160,9 +167,8 @@ def main(argv: list[str]) -> int:
     )
     if not names:
         return 0
-    first = [run(names[0])]  # builds the native program (and with --self, eb1), once
-    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
-        results = first + list(pool.map(run, names[1:]))
+    # the first job that runs builds the native program (and with --self, eb1), alone
+    results = memo.pmap(run, names, key, first=True)
     whole, failed = 0, 0
     stale = builtins_current()
     if stale:
@@ -218,6 +224,7 @@ def main(argv: list[str]) -> int:
         print(f"recorded {len(results)} native outputs, {len(results) - whole} of them their own")
     else:
         print(f"{len(results) - failed}/{len(results)} pass")
+    print(memo.summary())
     return 1 if failed else 0
 
 

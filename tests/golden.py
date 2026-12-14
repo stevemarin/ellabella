@@ -7,14 +7,17 @@ with its width, and the unit, which changes with its size), and a ratio (2.5x, 3
   python3 tests/golden.py              compare; exit 1 on any difference
   python3 tests/golden.py --update     write the current outputs as golden
   python3 tests/golden.py 06 17        only the experiments whose names start so
+  python3 tests/golden.py --fresh      run every experiment, reusing no result
+
+A run is reused while nothing it read has changed (tests/memo.py).
 """
 
 import difflib
 import os
 import re
-import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
+
+import memo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXP = os.path.join(ROOT, "experiments")
@@ -29,7 +32,8 @@ def experiment(name: str) -> str:
 # program (71), MSP the prototype, whose output the goldens are.
 ELLA = [sys.executable, "-m", "ellabella2"]
 MSP = [*ELLA, "--proto"]
-ENV = {**os.environ, "PYTHONPATH": os.path.join(ROOT, "src")}
+# PYTHONPATH kept after src: tests/memo.py's hook (tests/deps) reaches every process a run starts
+ENV = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in (os.path.join(ROOT, "src"), os.environ.get("PYTHONPATH")) if p)}
 MODES = {"": [], "--compile": ["--compile"]}
 
 _UNIT = r"(?:ns|µs|us|ms|s)\b"
@@ -49,20 +53,23 @@ def mask(text: str) -> str:
 
 
 def run(name: str, mode: str) -> tuple[str, str, str]:
-    r = subprocess.run(
-        [
-            *MSP,
-            *MODES[mode],
-            experiment(name),
-        ],
-        capture_output=True,
-        text=True,
-        cwd=ROOT,
-        timeout=1800,
-        check=False,
-        env={**ENV, "MSP_CHECK_CORE": "1"},  # every bracket is Core
-    )
-    return name, mode, mask(r.stdout + r.stderr)
+    def job() -> str:
+        r = memo.run(
+            [*MSP, *MODES[mode], experiment(name)],
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+            timeout=1800,
+            check=False,
+            env={**ENV, "MSP_CHECK_CORE": "1"},  # every bracket is Core
+        )
+        return mask(r.stdout + r.stderr)
+
+    return name, mode, memo.memo(key(name, mode), job, memo.beside(name))
+
+
+def key(name: str, mode: str) -> list[str]:
+    return ["golden", name, mode]
 
 
 def main(argv: list[str]) -> int:
@@ -74,8 +81,7 @@ def main(argv: list[str]) -> int:
         if f.endswith((".msp", ".ella")) and (not only or any(f.startswith(o) for o in only))
     )
     jobs = [(n, m) for n in names for m in MODES]
-    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
-        results = list(pool.map(lambda j: run(*j), jobs))
+    results = memo.pmap(lambda j: run(*j), jobs, lambda j: key(*j))
     os.makedirs(GOLD, exist_ok=True)
     failed = 0
     for name, mode, out in results:
@@ -106,6 +112,7 @@ def main(argv: list[str]) -> int:
         print(f"wrote {len(results)} golden outputs")
     else:
         print(f"{len(results) - failed}/{len(results)} pass")
+    print(memo.summary())
     return 1 if failed else 0
 
 
