@@ -4,7 +4,8 @@
 ;;       defines name as a c-kernel: code, a (fn (x ...) body), as the C
 ;;       function name, with these parameter and result types, as in a C
 ;;       prototype; the types inside are inferred. Types: i64 bool str,
-;;       the sized integers i8 i16 i32 u8 u16 u32 u64 (48), (slice t),
+;;       the sized integers i8 i16 i32 u8 u16 u32 u64 (48), f64 (81: a
+;;       float, C's double), (slice t),
 ;;       (inout t) for a parameter, and record names, which become C
 ;;       structs laid out from their descriptors, and variant names,
 ;;       read-only pointers to a tagged union (37).
@@ -42,7 +43,7 @@
 (def~ c-field-type                 ; a record field's declared type -> a C type
   (fn (t seen)                     ; seen: the variants being laid out (37)
     (cond ((eq? t 'num) 'i64)
-          ((memq t (cons 'str (cons 'bool sized-types))) t)
+          ((memq t (cons 'f64 (cons 'str (cons 'bool sized-types)))) t)
           ((and (pair? t) (eq? (car t) 'vector)) (list 'slice (c-field-type (cadr t) seen)))
           ((sym? t) (c-struct t seen))
           (else (error "c-export: no C type for a field of type" t)))))
@@ -65,7 +66,7 @@
 
 (def~ c-type
   (fn (t)
-    (cond ((memq t (cons 'i64 (cons 'bool (cons 'str sized-types)))) t)
+    (cond ((memq t (cons 'i64 (cons 'f64 (cons 'bool (cons 'str sized-types))))) t)
           ((and (pair? t) (memq (car t) '(slice inout))) (list (car t) (c-type (cadr t))))
           ((sym? t) (c-struct t nil))
           (else (error "c-export: not a kernel type:" t)))))
@@ -100,6 +101,7 @@
         ((eq? t 'u32) '("%u" . plain))
         ((eq? t 'u64) '("%lu" . plain))
         ((eq? t 'i64) '("%ld" . plain))
+        ((eq? t 'f64) '("%.17g" . plain))
         ((eq? t 'bool) '("%d" . plain))
         ((eq? t 'cstr) '("%s" . cstr))
         ((and (pair? t) (eq? (car t) 'array) (eq? (cadr t) 'char)) '("%s" . plain))

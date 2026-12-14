@@ -267,7 +267,7 @@
 ;; eq: field by field
 (def~ eq-code
   (fn (t a b)
-    (cond ((memq t (cons 'num sized-types)) `(= ~a ~b))
+    (cond ((memq t (cons 'num (cons 'f64 sized-types))) `(= ~a ~b))
           ((memq t '(str sym bool)) `(eq? ~a ~b))
           ((and (pair? t) (eq? (car t) 'list))
            `(letrec same (fn (xs ys)
@@ -295,7 +295,7 @@
 ;; show: (point x: 1 y: 2)
 (def~ show-code
   (fn (t x)
-    (cond ((memq t (append '(num str sym bool any) sized-types)) `(show ~x))
+    (cond ((memq t (append '(num f64 str sym bool any) sized-types)) `(show ~x))
           ((and (pair? t) (memq (car t) '(list vector)))
            (let xs (if (eq? (car t) 'list) x `(vector->list ~x))
              `(string-append ~(lift (if (eq? (car t) 'list) "(" "#("))
@@ -327,6 +327,7 @@
 (def~ valid-code
   (fn (t x)
     (cond ((eq? t 'num) `(num? ~x))
+          ((eq? t 'f64) `(float? ~x))
           ((memq t sized-types)
            (let r (sized-range t)
              `(and (int? ~x) (<= ~(lift (car r)) ~x) (<= ~x ~(lift (cadr r))))))

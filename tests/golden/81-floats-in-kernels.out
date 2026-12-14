@@ -1,0 +1,67 @@
+=== 1. f64 parameters, results and literals
+     return ((0.5 * x_1 * x_1) + ((-3.0) * x_1) + 2.0);
+   double poly(double x_1);
+C:   (2.0 2.0 -1.375 12.625 1.705 2.0 +nan.0 +nan.0 +inf.0 +nan.0 -2.5 50.03125)
+run: (2.0 2.0 -1.375 12.625 1.705 2.0 +nan.0 +nan.0 +inf.0 +nan.0 -2.5 50.03125)
+the same bits: #t
+an integer argument: LangError: expected a float, got 2
+
+=== 2. libm's functions: C and run give the same bits
+sqrt same (0.0 -0.0 1.224744871391589 +nan.0 0.31622776601683794 9.999999999999986e-156 1.3407807929942596e+154 +inf.0 +nan.0 +nan.0 1.7320508075688772 +nan.0)
+exp same (1.0 1.0 4.4816890703380645 0.0820849986238988 1.1051709180756477 1.0 +inf.0 +inf.0 0.0 +nan.0 20.085536923187668 0.000710174388842549)
+log same (-inf.0 -inf.0 0.4054651081081644 +nan.0 -2.3025850929940455 -713.8013788281542 709.782712893384 +inf.0 +nan.0 +nan.0 1.0986122886681098 +nan.0)
+sin same (0.0 -0.0 0.9974949866040544 -0.5984721441039565 0.09983341664682815 1e-310 0.004961954789184062 +nan.0 +nan.0 +nan.0 0.1411200080598672 -0.8230808790115055)
+floor same (0.0 -0.0 1.0 -3.0 0.0 0.0 1.7976931348623157e+308 +inf.0 -inf.0 +nan.0 3.0 -8.0)
+ceiling same (0.0 -0.0 2.0 -2.0 1.0 1.0 1.7976931348623157e+308 +inf.0 -inf.0 +nan.0 3.0 -7.0)
+truncate same (0.0 -0.0 1.0 -2.0 0.0 0.0 1.7976931348623157e+308 +inf.0 -inf.0 +nan.0 3.0 -7.0)
+round same (0.0 -0.0 2.0 -2.0 0.0 0.0 1.7976931348623157e+308 +inf.0 -inf.0 +nan.0 3.0 -7.0)
+atan2 same (0.0 -0.0 0.6435011087932844 -0.8960553845713439 0.049958395721942765 5e-311 1.5707963267948966 1.5707963267948966 -1.5707963267948966 +nan.0 0.982793723247329 -1.3016288340091962)
+pow same (0.0 0.0 1.224744871391589 +nan.0 0.31622776601683794 9.999999999999986e-156 1.3407807929942596e+154 +inf.0 +inf.0 +nan.0 1.7320508075688772 +nan.0)
+round is half to even: (0.0 2.0 2.0 -2.0 -0.0)
+     return nearbyint(x_1);
+
+=== 3. int->float, and float->int checked
+mean of 1 2 3 4: 2.5
+cents 19.99: 1999   run: 1999
+C,   cents 1e300: LangError: cents: float->int: out of the integer range
+run, cents 1e300: LangError: float->int: 1e+302 is out of the integer range
+C,   cents NaN:   LangError: cents: float->int: out of the integer range
+   static inline int64_t msp_f2i(double x) {
+     return msp_f2i(nearbyint((x_1 * 100.0)));
+
+=== 4. (inout (slice f64)) and a record of f64 fields
+axpy 2 (1 2 3) (0.5 0.5 -inf.0): (3 #(2.5 4.5 -inf.0))
+c-type: (struct vec2 ((x f64) (y f64)))
+   struct vec2 { double x; double y; };
+C:   (vec2 x: -1.0 y: 0.5)
+run: (vec2 x: -1.0 y: 0.5)
+valid (1.0 2.0): #t   valid (1 2.0): #f
+C, an integer field: LangError: expected a float, got 1
+
+=== 5. a C header's doubles
+(struct body ((mass f64) (x f64) (v f64) (id i64)) "81/body.h")
+at stage 0: hypot 3 4: 5.0   fma 0.1 10 -1: 5.551115123125783e-17   (+ (* 0.1 10.0) -1.0): 0.0
+hypot of an integer: LangError: hypot: argument not a float
+     return ((struct body){b_1.mass, fma(b_1.v, dt_2, b_1.x), b_1.v, b_1.id});
+a body stepped: #<body 2.0 1.05 0.5 7>
+     printf("body{");
+     printf("mass=%.17g", p->mass);
+     printf(" x=%.17g", p->x);
+     printf(" v=%.17g", p->v);
+     printf(" id=%ld", p->id);
+     printf("}\n");
+
+=== 6. integers and floats kept apart
+(+ x 1), x an f64:     OffshoreError: an argument of + (an integer and a float don't mix): i64 where f64 is needed
+(+ n 1.5), n an i64:   OffshoreError: an argument of + (an integer and a float don't mix): i64 where f64 is needed
+an f64 result as i64:  OffshoreError: the result of k: f64 where i64 is needed
+eq? of floats:         OffshoreError: eq? of floats can't be offshored: compare them with =
+mod of floats:         OffshoreError: an argument of mod: f64 where i64 is needed
+an f64 into (slice i64): OffshoreError: the value vector-set! writes: f64 where i64 is needed
+= of floats: #t   NaN: #f
+
+=== 7. a float dot product: C against run
+C:   -15872063500003.738
+run: -15872063500003.738   the same bits: #t
+C: #time
+run: #time

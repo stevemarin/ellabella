@@ -1,0 +1,184 @@
+; 81 — floats in kernels: an f64 type.
+;
+;   ./eb experiments/81-floats-in-kernels.msp
+;
+; 80 gave both tiers IEEE doubles, but a kernel refused them: offshore
+; knew no float, so (+ x 1.5) was "can't offshore 1.5". Now f64 is a
+; kernel type, C's double, wherever a type goes: a parameter, a result, a
+; variable, a (slice f64), (inout (slice f64)), a record's field.
+;
+;   A literal 1.5 is an f64; a type follows from the literals and the
+;     signature, as an i64 follows from 1.
+;   + - * / and = < > <= >= are a float's when an argument is known to be a
+;     float by then (a literal, a declared parameter, an element of a
+;     (slice f64)): C's double arithmetic, IEEE, no traps, as stage 0's.
+;     The other arguments must be floats too: an integer and a float never
+;     mix (80), so (+ x 1) with x an f64 is refused when offshoring, where
+;     stage 0 refuses it when it runs.
+;   sqrt exp log sin cos tan atan atan2 pow floor ceiling truncate round
+;     are libm's in C, as at stage 0 (round is nearbyint: half to even), so
+;     a kernel and run give the same bits.
+;   int->float is C's cast; float->int is too, but checked: out of the
+;     integer range (or NaN) traps, where C's cast would be undefined.
+;   eq? and equal? of floats are refused: = is IEEE's, and eq? isn't.
+;
+; c-load passes a float as a float (a 2 for an f64 is an error, not a
+; conversion), and c-import reads a C double as an f64: a header's struct
+; fields, and a C function's parameters and result, called at stage 0
+; (through glue that converts values, as a kernel's does) and in a kernel.
+; A record may declare an f64 field (derive-eq, -show, -validate).
+;
+; The acceptance test: kernels over floats agree with run bit for bit on
+; edge cases (-0.0, infinities, NaN, subnormals), libm's functions
+; included; a header's doubles are read and computed with; the type errors
+; that keep integers and floats apart; and a float dot product in C against
+; the same code run.
+
+(import "../lib/c.eb")
+
+(def (report label thunk)          ; a value, or an error's first line
+  (let r (try thunk)
+    (print label (if (car r) (cdr r) (first-line (cdr r) 0)))))
+(def (first-line s i)
+  (cond ((= i (string-length s)) s)
+        ((= (string-ref s i) 10) (substring s 0 i))
+        (else (first-line s (+ i 1)))))
+(def (contains? w s i)
+  (cond ((> (+ i (string-length w)) (string-length s)) #f)
+        ((equal? (substring s i (+ i (string-length w))) w) #t)
+        (else (contains? w s (+ i 1)))))
+(def (lines-of s start i)
+  (cond ((= i (string-length s)) (if (= start i) nil (list (substring s start i))))
+        ((= (string-ref s i) 10) (cons (substring s start i) (lines-of s (+ i 1) (+ i 1))))
+        (else (lines-of s start (+ i 1)))))
+(def (show-lines word s)           ; the lines of s with word in them, indented
+  (map (fn (l) (if (contains? word l 0) (print "  " l) nil)) (lines-of s 0 0)))
+(def (all? f xs) (or (null? xs) (and (f (car xs)) (all? f (cdr xs)))))
+(def (zip-with f xs ys) (if (or (null? xs) (null? ys)) nil (cons (f (car xs) (car ys)) (zip-with f (cdr xs) (cdr ys)))))
+
+;; The inputs every comparison runs on: signed zeros, the infinities, NaN,
+;; a subnormal, the largest double, and ordinary values
+(def edges (list 0.0 -0.0 1.5 -2.5 0.1 1e-310 1.7976931348623157e+308 +inf.0 -inf.0 +nan.0 3.0 -7.25))
+
+;; ---------------------------------------- 1. a float kernel
+(print "=== 1. f64 parameters, results and literals")
+(def poly-code `(fn (x) (+ (* 0.5 x x) (* -3.0 x) 2.0)))
+(c-export poly (f64) f64 poly-code)
+(show-lines "return" (kernel-source poly))
+(show-lines "double poly" (kernel-header poly))
+(def poly-c (c-load poly))
+(def poly-run (run poly-code))
+(print "C:  " (map poly-c edges))
+(print "run:" (map poly-run edges))
+(print "the same bits:" (all? (fn (b) b) (zip-with eq? (map poly-c edges) (map poly-run edges))))
+(report "an integer argument:" (fn () (poly-c 2)))
+
+;; ---------------------------------------- 2. libm
+(print "")
+(print "=== 2. libm's functions: C and run give the same bits")
+(def (check name code)
+  (let* ((k (kernel name '(f64) 'f64 code)) (c (map (c-load k) edges)) (r (map (run code) edges)))
+    (print name (if (all? (fn (b) b) (zip-with eq? c r)) "same" "DIFFERENT") c)))
+(check 'sqrt `(fn (x) (sqrt x)))
+(check 'exp `(fn (x) (exp x)))
+(check 'log `(fn (x) (log x)))
+(check 'sin `(fn (x) (sin x)))
+(check 'floor `(fn (x) (floor x)))
+(check 'ceiling `(fn (x) (ceiling x)))
+(check 'truncate `(fn (x) (truncate x)))
+(check 'round `(fn (x) (round x)))
+(check 'atan2 `(fn (x) (atan2 x 2.0)))
+(check 'pow `(fn (x) (pow x 0.5)))
+(print "round is half to even:" (map (c-load (kernel 'r '(f64) 'f64 `(fn (x) (round x)))) (list 0.5 1.5 2.5 -2.5 -0.5)))
+(show-lines "nearbyint" (kernel-source (kernel 'r '(f64) 'f64 `(fn (x) (round x)))))
+
+;; ---------------------------------------- 3. conversions
+(print "")
+(print "=== 3. int->float, and float->int checked")
+(c-export mean ((slice i64)) f64
+          `(fn (v) (letrec go (fn (i s) (if (= i (vector-length v)) (/ (int->float s) (int->float i))
+                                             (go (+ i 1) (+ s (vector-ref v i)))))
+                     (go 0 0))))
+(print "mean of 1 2 3 4:" ((c-load mean) (vector 1 2 3 4)))
+(def cents-code `(fn (x) (float->int (round (* x 100.0)))))
+(c-export cents (f64) i64 cents-code)
+(print "cents 19.99:" ((c-load cents) 19.99) "  run:" ((run cents-code) 19.99))
+(report "C,   cents 1e300:" (fn () ((c-load cents) 1e300)))
+(report "run, cents 1e300:" (fn () ((run cents-code) 1e300)))
+(report "C,   cents NaN:  " (fn () ((c-load cents) +nan.0)))
+(show-lines "msp_f2i" (kernel-source cents))
+
+;; ---------------------------------------- 4. slices and records
+(print "")
+(print "=== 4. (inout (slice f64)) and a record of f64 fields")
+(def axpy-code                     ; y := a x + y
+  `(fn (a x y)
+     (letrec go (fn (i) (if (= i (vector-length x)) i
+                            (do (vector-set! y i (+ (* a (vector-ref x i)) (vector-ref y i))) (go (+ i 1)))))
+       (go 0))))
+(c-export axpy (f64 (slice f64) (inout (slice f64))) i64 axpy-code)
+(print "axpy 2 (1 2 3) (0.5 0.5 -inf.0):" ((c-load axpy) 2.0 (vector 1.0 2.0 3.0) (vector 0.5 0.5 -inf.0)))
+(record vec2 (x f64) (y f64))
+~(derive-validate vec2)
+~(derive-show vec2)
+~`(print "c-type:" ~(lift (c-type 'vec2)))
+(def rotate-code                   ; a quarter turn, then scaled by k
+  `(fn (p k) (make-vec2 (* k (- (vec2-y p))) (* k (vec2-x p)))))
+(c-export rotate (vec2 f64) vec2 rotate-code)
+(show-lines "struct vec2 {" (kernel-header rotate))
+(print "C:  " (vec2-show ((c-load rotate) (make-vec2 1.0 2.0) 0.5)))
+(print "run:" (vec2-show ((run rotate-code) (make-vec2 1.0 2.0) 0.5)))
+(print "valid (1.0 2.0):" (vec2-valid? (make-vec2 1.0 2.0)) "  valid (1 2.0):" (vec2-valid? (make-vec2 1 2.0)))
+(report "C, an integer field:" (fn () ((c-load rotate) (make-vec2 1 2.0) 0.5)))
+
+;; ---------------------------------------- 5. C's doubles
+(print "")
+(print "=== 5. a C header's doubles")
+(def body (car (c-import "81/body.h" 'body)))
+(print body)
+(def libm (c-import "math.h" 'hypot 'fma))
+(def hypot (car libm))
+(def fma (cadr libm))
+(print "at stage 0: hypot 3 4:" (hypot 3.0 4.0) "  fma 0.1 10 -1:" (fma 0.1 10.0 -1.0)
+       "  (+ (* 0.1 10.0) -1.0):" (+ (* 0.1 10.0) -1.0))
+(report "hypot of an integer:" (fn () (hypot 3 4.0)))
+(def (field b f) (c-field body b f))
+(def step-code                     ; a body moved for dt, with the C function given
+  `(fn (b dt)
+     (make-record 'body ~(field `b 'mass) (~(lift fma) ~(field `b 'v) dt ~(field `b 'x)) ~(field `b 'v) ~(field `b 'id))))
+(def step (kernel 'step (list body 'f64) body step-code))
+(show-lines "fma" (kernel-source step))
+(print "a body stepped:" ((c-load step) (make-record 'body 2.0 1.0 0.5 7) 0.1))
+(def printer (c-printer body))
+(show-lines "printf" (kernel-source printer))
+
+;; ---------------------------------------- 6. what inference refuses
+(print "")
+(print "=== 6. integers and floats kept apart")
+(report "(+ x 1), x an f64:    " (fn () (kernel 'k '(f64) 'f64 `(fn (x) (+ x 1)))))
+(report "(+ n 1.5), n an i64:  " (fn () (kernel 'k '(i64) 'i64 `(fn (n) (+ n 1.5)))))
+(report "an f64 result as i64: " (fn () (kernel 'k '(f64) 'i64 `(fn (x) (* x 2.0)))))
+(report "eq? of floats:        " (fn () (kernel 'k '(f64) 'bool `(fn (x) (eq? x 0.0)))))
+(report "mod of floats:        " (fn () (kernel 'k '(f64) 'f64 `(fn (x) (mod x 2.0)))))
+(report "an f64 into (slice i64):"
+        (fn () (kernel 'k '((inout (slice i64)) f64) 'i64 `(fn (v x) (do (vector-set! v 0 x) 0)))))
+(print "= of floats:" ((c-load (kernel 'k '(f64) 'bool `(fn (x) (= x 0.0)))) -0.0)
+       "  NaN:" ((c-load (kernel 'k '(f64) 'bool `(fn (x) (= x x)))) +nan.0))
+
+;; ---------------------------------------- 7. a dot product
+(print "")
+(print "=== 7. a float dot product: C against run")
+(def dot-code
+  `(fn (a b) (letrec go (fn (i s) (if (= i (vector-length a)) s
+                                      (go (+ i 1) (+ s (* (vector-ref a i) (vector-ref b i))))))
+               (go 0 0.0))))
+(c-export dot ((slice f64) (slice f64)) f64 dot-code)
+(def n 100000)
+(def xs (list->vector (map (fn (i) (/ (int->float i) 7.0)) (range 0 n))))
+(def ys (list->vector (map (fn (i) (- 1.0 (/ (int->float i) 3.0))) (range 0 n))))
+(def dot-c (c-load dot))
+(def dot-run (run dot-code))
+(print "C:  " (dot-c xs ys))
+(print "run:" (dot-run xs ys) "  the same bits:" (eq? (dot-c xs ys) (dot-run xs ys)))
+(print "C:  " (cdr (wall-time (fn () (dot-c xs ys)))))
+(print "run:" (cdr (wall-time (fn () (dot-run xs ys)))))

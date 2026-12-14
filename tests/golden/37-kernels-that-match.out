@@ -238,6 +238,6 @@ range of big: 100 run: 100
 build a node:      OffshoreError: a kernel can't build a expr: it has no heap
   at 37-kernels-that-match.msp:139
 a case as a type:  LangError: c-export: add is a case of expr - use expr
-  at c.eb:63
+  at c.eb:64
 error with a call: OffshoreError: an error's details must be variables or constants: (- x_1)
   at 37-kernels-that-match.msp:142

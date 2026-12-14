@@ -50,6 +50,6 @@ hosted-load: (1.5 -0.5 +inf.0 5e-311)
 a mean, in C: 2.6666666666666665
 mixed, in C: error: LangError: hosted: + mixes an integer and a float: 1.5 and 1 (convert one with int->float or float->int)
   at 80-floats.msp:114
-=== 8. kernels refuse floats (an f64 type is a step of its own)
-a kernel: error: OffshoreError: can't offshore 1.5
+=== 8. kernels: f64 since 81, and an i64 and a float don't mix there either
+a kernel: error: OffshoreError: an argument of + (an integer and a float don't mix): i64 where f64 is needed
   at 80-floats.msp:117

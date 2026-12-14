@@ -110,8 +110,9 @@
 (print "=== what can't be called")
 (report "varargs:   " (fn () (c-import "stdio.h" 'printf)))
 (def sqrt-fn (car (c-import "math.h" 'sqrt)))
-(report "a double:  " (fn () (kernel 'k '(i64) 'i64 `(fn (x) (~(lift sqrt-fn) x)))))
-(report "at stage 0:" (fn () (sqrt-fn 4)))
+;; Since 81 a double is an f64, but an integer isn't one
+(report "an i64 for a double:" (fn () (kernel 'k '(i64) 'i64 `(fn (x) (~(lift sqrt-fn) x)))))
+(report "at stage 0:         " (fn () (sqrt-fn 4)))
 
 ;; ---------------------------------------- an enum from a header
 (def shapes-h (c-import "39-shapes.h" 'shape_kind 'shape))

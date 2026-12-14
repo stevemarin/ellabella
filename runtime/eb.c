@@ -2116,7 +2116,7 @@ static long eb_n_c_libs;
    const V *xs, V *out) returns what failed, or 0 and the result in *out.
    Allocating never collects, so what the glue holds stays where it is. */
 typedef struct {
-  long (*kind)(V);                          /* 1 bool, 2 integer, 6 string, 8 vector, 9 record, 0 else */
+  long (*kind)(V);                          /* 1 bool, 2 integer, 6 string, 8 vector, 9 record, 13 float, 0 else */
   int64_t (*ival)(V);
   V (*mkint)(int64_t);
   V (*boolean)(int);
@@ -2133,6 +2133,8 @@ typedef struct {
   V (*cons)(V, V);
   const char *(*show)(V);
   V (*nil)(void);
+  double (*fval)(V);                        /* a float's (81) */
+  V (*mkflt)(double);
 } eb_kh;
 static long eb_kh_kind(V v) {
   if (v == EB_TRUE || v == EB_FALSE) return 1;
@@ -2140,6 +2142,7 @@ static long eb_kh_kind(V v) {
   if (eb_kind_is(v, K_STR)) return 6;
   if (eb_kind_is(v, K_VEC) || (eb_kind_is(v, K_BLD) && EB_OBJ(v)[1] && ((eb_bld *)EB_OBJ(v)[1])->kind == B_VEC)) return 8;
   if (eb_kind_is(v, K_REC)) return 9;
+  if (eb_isflt(v)) return 13;
   return 0;
 }
 static int64_t eb_kh_ival(V v) { return eb_ival(v, "kernel"); }
@@ -2173,10 +2176,12 @@ static const char *eb_kh_show(V v) {
   return m;
 }
 static V eb_kh_nil(void) { return EB_NIL; }
+static double eb_kh_fval(V v) { return eb_fval(v, "kernel"); }
+static V eb_kh_mkflt(double x) { return eb_flt(x); }
 static const eb_kh eb_kh_table = {
   eb_kh_kind, eb_kh_ival, eb_kh_mkint, eb_kh_boolean, eb_kh_sbytes, eb_kh_slen, eb_kh_string,
   eb_kh_vlen, eb_kh_vref, eb_kh_vector, eb_kh_rtag, eb_kh_rlen, eb_kh_rfield, eb_kh_record,
-  eb_kh_cons, eb_kh_show, eb_kh_nil};
+  eb_kh_cons, eb_kh_show, eb_kh_nil, eb_kh_fval, eb_kh_mkflt};
 static V eb_c_call(V path, V name, V args) {
   if (!eb_kind_is(path, K_STR) || !eb_kind_is(name, K_STR)) eb_trap("c-call: expected a library's path and a function's name");
   void *h = 0;

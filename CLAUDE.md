@@ -140,7 +140,15 @@ Plan 5).
   shortest text that reads back, as Python's `repr` (`show_float`, eb.c's `eb_float_text`, which must agree). Integers
   and floats never mix in arithmetic or comparisons (an error naming the pair, so `+` folds pairwise on both sides).
   `sqrt`, `exp`, ... are libm's on both sides (prims.py through ctypes), and C is linked with `-lm`. A float isn't a
-  map key. A check for a literal atom (`int?`, then `str?`) needs `float?` too. Kernels refuse floats.
+  map key. A check for a literal atom (`int?`, then `str?`) needs `float?` too.
+- Since 81 kernels take floats: `f64` is a kernel type, C's `double` (cgen.eb's "Floats in kernels"). `+ - * /` and the
+  comparisons are a float's when an argument is known to be one by then (a literal, a declared type, a `(slice f64)`'s
+  element), and then every argument must be (`f64-op`); otherwise an i64's, as before. libm's functions are C's
+  (`round` is `nearbyint`), and their C names are reserved (`c-keywords`): a kernel named `sqrt` would call itself.
+  `float->int` is `msp_f2i`, checked, emitted only where used, as is `#include <math.h>`, so headers without floats are
+  unchanged. The glue converts a float through `eb_kh`'s `fval`/`mkflt` (kind 13), and its own names are `eb_` ones,
+  since a kernel's C name may be anything. c-import reads a C `double` as f64; a C function with one is called at stage
+  0 through value glue (native.eb's `cf-value-glue`), not an array of int64s. A record field may be `f64`.
 - Since the freeze (2026-12-14, after 80) the prototype gets no new features, and nothing needs it to run: the native
   program is built from a seed, `bootstrap/eb-seed.c`, the native program's C with no standard library's path in it
   (`build/native/eb --seed` writes it). `./eb` builds it with cc and has it build eb0 (`--build --stdlib=DIR`),

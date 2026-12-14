@@ -72,10 +72,10 @@ EOF: 0 0
 === what can't be called
 varargs:    LangError: c-import: printf takes varargs, which a kernel can't pass
   at 39-c-in.msp:111
-a double:   OffshoreError: sqrt: its parameter is C type (c "double"), which no kernel type is
-  at 39-c-in.msp:113
-at stage 0: LangError: sqrt: its parameter is C type (c "double"), which no kernel type is
+an i64 for a double: OffshoreError: an argument of sqrt: i64 where f64 is needed
   at 39-c-in.msp:114
+at stage 0:          LangError: sqrt: argument not a float
+  at 39-c-in.msp:115
 
 === from 39-shapes.h, next to this file
 (enum shape_kind ((SHAPE_SQUARE 1) (SHAPE_RECT 2) (SHAPE_TRIANGLE 4)) "39-shapes.h")
@@ -91,6 +91,6 @@ int64_t total_area(msp_slice_shape ss_1);
 
 total area: 25 run: 25
 a bad kind, c:   LangError: total_area: not a shape kind
-  at 39-c-in.msp:149
+  at 39-c-in.msp:150
 a bad kind, run: LangError: not a shape kind
-  in code generated at 39-c-in.msp:141
+  in code generated at 39-c-in.msp:142

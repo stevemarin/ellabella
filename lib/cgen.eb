@@ -22,7 +22,7 @@
 ;;                                       kernel: cgen.py's CGen.function
 
 (import "code.eb")
-(export split-lines cg-sized-info cf-of cf-name cf-params cf-result cf-header cf-pre cf-kernel-types cg-c-preconditions cg-include-line cg-new cg-function cg-units cg-kernel-glue cg-trap-jump cg-header cg-report cg-c-name cg-get cg-ctshow cg-tres)
+(export split-lines cg-sized-info cf-of cf-name cf-params cf-result cf-header cf-pre cf-kernel-types cg-c-preconditions cg-include-line cg-new cg-function cg-units cg-kernel-glue cg-kh-typedef cg-trap-jump cg-header cg-report cg-c-name cg-get cg-ctshow cg-tres)
 
 ;; ---------------------------------------------------------------- state
 (def (cg-get cg k) (map-get cg k))
@@ -37,7 +37,7 @@
         (cg-set! cg 'loop-stack nil) (cg-set! cg 'within nil) (cg-set! cg 'decl-seq 0)
         (map (fn (k) (cg-set! cg k (transient empty-map)))
              '(headers ty tyq funs loops lifted owner structs variants case-of built inout decls
-               assigned calls memo built-by cnames statics c-calls u64-reads))
+               assigned calls memo built-by cnames statics c-calls u64-reads f64-op))
         (map (fn (k) (cg-set! cg k (transient (vector))))
              '(protos defs insts ints variant-order decl-order))
         (cg-set! cg 'rep (transient empty-map))
@@ -157,8 +157,9 @@
 
 ;; ---------------------------------------------------------------- types
 ;; i64 is long (cgen.py's "long"), bool, char, str, a sized integer (i8 ...),
-;; (slice t), (mslice t) (an (inout (slice t))), (struct tag), (variant v),
-;; (inout t) (of the signature only), (opaque "C type"), or a type variable.
+;; f64 (a float, C's double: 81), (slice t), (mslice t) (an (inout (slice
+;; t))), (struct tag), (variant v), (inout t) (of the signature only),
+;; (opaque "C type"), or a type variable.
 (def (tv-new cg) (make-record 'tv (cg-serial! cg) (transient (vector #f))))
 (def (tv? t) (record-of? t 'tv))
 (def (tv-id t) (record-get t 'tv 0))
@@ -219,7 +220,7 @@
 (def (is-int t) (let t (tfind t) (or (eq? t 'long) (if (sized t) #t #f))))
 (def (fits? w e) (and (int? e) (>= e (cadr (sized-info w))) (<= e (caddr (sized-info w)))))
 (def (c-type-name t)               ; _C_TYPES
-  (cond ((eq? t 'long) "int64_t") ((eq? t 'bool) "bool") ((eq? t 'char) "char") ((eq? t 'str) "msp_str")
+  (cond ((eq? t 'long) "int64_t") ((eq? t 'f64) "double") ((eq? t 'bool) "bool") ((eq? t 'char) "char") ((eq? t 'str) "msp_str")
         ((sized-info t) (car (sized-info t)))
         (else (offshore-error (string-append "not a C type: " (type-key t))))))
 
@@ -237,6 +238,11 @@
         ((in-list? name '(vector-ref unchecked-ref)) (cons 'slice #f))
         ((eq? name 'vector-length) (cons 'slice 'long))
         ((in-list? name '(vector-set! unchecked-set!)) (cons 'slice 'set))
+        ;; floats (81): libm's, as stage 0's (80)
+        ((in-list? name (f64-fns)) (cons '(f64) 'f64))
+        ((in-list? name '(atan2 pow)) (cons '(f64 f64) 'f64))
+        ((eq? name 'int->float) (cons '(long) 'f64))
+        ((eq? name 'float->int) (cons '(f64) 'long))
         ((sym? name)
          (let s (symbol->string name)
            (cond ((and (bytes-at? s "as-" 0) (sized-info (string->symbol (substring s 3 (string-length s)))))
@@ -245,6 +251,26 @@
                   (cons '(long) (string->symbol (substring s 5 (string-length s)))))
                  (else #f))))
         (else #f)))
+;; Floats in kernels (81). +, -, *, / and the comparisons are a float's when
+;; an argument is known to be a float by then (a literal, a parameter's
+;; declared type, a value read from a (slice f64)); the rest must be floats
+;; too, since an integer and a float never mix (80). Otherwise they are an
+;; i64's, as before. A float's arithmetic is C's double: IEEE, no traps.
+(def (f64-ops) '(+ - * / = < > <= >=))
+(def (f64-fns) '(sqrt exp log sin cos tan atan floor ceiling truncate round))
+(def (f64-c-name name)             ; libm's, as runtime/eb.c's (round: half to even)
+  (cond ((eq? name 'ceiling) "ceil") ((eq? name 'truncate) "trunc") ((eq? name 'round) "nearbyint")
+        (else (symbol->string name))))
+(def (f64-text x)                  ; a C double that is x: its shortest text reads back (80)
+  (let t (float->string x)
+    (cond ((equal? t "+inf.0") "__builtin_inf()") ((equal? t "-inf.0") "(-__builtin_inf())")
+          ((equal? t "+nan.0") "__builtin_nan(\"\")")
+          ((bytes-at? t "-" 0) (cat (list "(" t ")")))
+          (else t))))
+(def (f2i-c)                       ; float->int: C's cast truncates, but is undefined out of range
+  (cat (list "static inline int64_t msp_f2i(double x) {\n"
+             "  if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) MSP_TRAP(\"float->int: out of the integer range\");\n"
+             "  return (int64_t)x;\n}")))
 (def (c-checked name) (cond ((eq? name '+) "msp_add") ((eq? name '-) "msp_sub") ((eq? name '*) "msp_mul") (else #f)))
 (def (c-wrapping name) (cond ((eq? name '+%) "+") ((eq? name '-%) "-") ((eq? name '*%) "*") (else #f)))
 (def (c-infix name)
@@ -255,7 +281,9 @@
   '("auto" "bool" "break" "case" "char" "const" "continue" "default" "do" "double" "else" "enum"
     "extern" "float" "for" "goto" "if" "inline" "int" "long" "register" "restrict" "return" "short"
     "signed" "sizeof" "static" "struct" "switch" "typedef" "union" "unsigned" "void" "volatile"
-    "while" "true" "false" "main" "msp_str"))
+    "while" "true" "false" "main" "msp_str"
+    ;; libm's, which a float kernel calls (81): a kernel named sqrt mustn't be the sqrt it calls
+    "sqrt" "exp" "log" "sin" "cos" "tan" "atan" "atan2" "pow" "floor" "ceil" "trunc" "nearbyint"))
 (def (cg-c-name x)
   (let s (non-word->_ (if (sym? x) (symbol-name x) (if (str? x) x (show-value x))))
     (if (or (= (string-length s) 0) (let c (string-ref s 0) (and (>= c 48) (<= c 57))) (in-list? s (c-keywords)))
@@ -309,7 +337,7 @@
 (def (prep cg e)
   (cond ((const? e)
          (let v (const-value e)
-           (cond ((or (eq? v #t) (eq? v #f) (int? v) (str? v)) (prep cg v))
+           (cond ((or (eq? v #t) (eq? v #f) (int? v) (float? v) (str? v)) (prep cg v))
                  ((cf-of v) e)
                  (else (offshore-error (string-append "a value persisted from generation time can't be offshored: "
                                                       (clip (show-value v) 60)))))))
@@ -377,7 +405,7 @@
   (if (has? cg 'case-of cs) (at cg 'case-of cs)
       (offshore-error (string-append (name-text cs) " isn't a case of a variant in the kernel's signature"))))
 (def (sig-type cg t top)           ; a type of the signature, as data
-  (cond ((or (eq? t 'i64) (eq? t 'bool) (eq? t 'str) (and (sym? t) (sized-info t))) (if (eq? t 'i64) 'long t))
+  (cond ((or (eq? t 'i64) (eq? t 'f64) (eq? t 'bool) (eq? t 'str) (and (sym? t) (sized-info t))) (if (eq? t 'i64) 'long t))
         ((and (pair? t) (eq? (car t) 'slice)) (list 'slice (sig-type cg (cadr t) #f)))
         ((and (pair? t) (eq? (car t) 'inout) top)
          (let inner (cadr t)
@@ -411,7 +439,7 @@
 (def (field-type cg t tag)
   (if (and (has? cg 'headers tag)
            (or (eq? t 'cstr)
-               (not (or (eq? t 'i64) (eq? t 'bool) (and (sym? t) (sized-info t)) (and (pair? t) (eq? (car t) 'struct))))))
+               (not (or (eq? t 'i64) (eq? t 'f64) (eq? t 'bool) (and (sym? t) (sized-info t)) (and (pair? t) (eq? (car t) 'struct))))))
       (list 'opaque (flat t) t)     ; t: for loading the kernel, which converts it (64)
       (sig-type cg t #f)))
 
@@ -434,7 +462,7 @@
         ((and (sym? h) (not (map-has? env h)) (not (has? cg 'funs h))) (cf-of ((cg-cfg cg 'global-value) h)))
         (else #f)))
 (def (cf-kernel-types cf)          ; -> (parameter types . result type), or an OffshoreError
-  (let kt (fn (t what) (cond ((eq? t 'i64) 'long) ((eq? t 'bool) 'bool) ((and (sym? t) (sized-info t)) t)
+  (let kt (fn (t what) (cond ((eq? t 'i64) 'long) ((eq? t 'f64) 'f64) ((eq? t 'bool) 'bool) ((and (sym? t) (sized-info t)) t)
                              (else (offshore-error (cat (list (cf-name cf) ": its " what " is C type " (show-value t) ", which no kernel type is"))))))
     (cons (map (fn (t) (kt t "parameter")) (cf-params cf)) (kt (cf-result cf) "result"))))
 (def (cg-c-preconditions header name)  ; cgen.py's C_PRECONDITIONS
@@ -536,6 +564,7 @@
 (def (infer1 cg e env)
   (cond ((or (eq? e #t) (eq? e #f)) 'bool)
         ((int? e) 'long)
+        ((float? e) 'f64)
         ((strlit? e) 'str)
         ((sym? e)
          (cond ((map-has? env e) (map-get env e))
@@ -634,7 +663,14 @@
         (else (offshore-error (cat (list "can't offshore a call to " (clip (nflat h) 40) ": only C primitives and letrec functions"))))))
 (def (infer-prim cg e env h)
   (let* ((p (c-prim h)) (args (car p)) (res (cdr p)) (ts (map (fn (a) (infer cg a env)) (n-from e 1))) (name (symbol->string h)))
-    (cond ((eq? args 'slice)
+    (cond ((and (in-list? h (f64-ops)) (any? (fn (t) (eq? (tfind t) 'f64)) ts))
+           (do (if (or (null? ts) (and (eq? args 'n) (eq? h '-) (> (length ts) 2))
+                       (and (not (eq? args 'n)) (not (= (length ts) 2))))
+                   (offshore-error (cat (list "(" name ") with " (int-text (length ts)) " arguments"))) nil)
+               (each (fn (t) (tunify t 'f64 (string-append "an argument of " name " (an integer and a float don't mix)"))) ts)
+               (put! cg 'f64-op (n-id e) #t)
+               (if (in-list? h '(= < > <= >=)) 'bool 'f64)))
+          ((eq? args 'slice)
            (let* ((arity (cond ((not res) 2) ((eq? res 'set) 3) (else 1))) (elt (tv-new cg)))
              (do (if (= (length ts) arity) nil (offshore-error (string-append name ": wrong number of arguments")))
                  (let s (tfind (car ts))
@@ -658,6 +694,9 @@
                res))
           ((not args)
            (do (if (= (length ts) 2) nil (offshore-error (string-append name " takes two arguments")))
+               (if (or (eq? (tfind (car ts)) 'f64) (eq? (tfind (cadr ts)) 'f64))
+                   (offshore-error (string-append name " of floats can't be offshored: compare them with ="))
+                   nil)
                (if (and (is-int (car ts)) (is-int (cadr ts)))
                    (put! cg 'tyq (n-id e) 'long)
                    (do (tunify (car ts) (cadr ts) (string-append "the arguments of " name))
@@ -738,7 +777,7 @@
           ((pair? t)                   ; a slice: a pointer and a length
            (let* ((elt (ctype cg (cadr t))) (writable (eq? (car t) 'mslice))
                   (name (string-append (if writable "msp_mslice_" "msp_slice_")
-                                       (drop-non-word (if (is-int (cadr t)) (cg-ctshow (cadr t))
+                                       (drop-non-word (if (or (is-int (cadr t)) (eq? (tfind (cadr t)) 'f64)) (cg-ctshow (cadr t))
                                                           (replace-all (replace-all elt "struct " "") "msp_" ""))))))
              (do (if (decl-has? cg name) nil
                      (decl-put! cg name (cat (list "#ifndef " (upper name) "\n#define " (upper name) "\n"
@@ -786,6 +825,7 @@
 (def (atom cg e)
   (cond ((eq? e #t) "true") ((eq? e #f) "false")
         ((int? e) (if (>= e 0) (int-text e) (cat (list "(" (int-text e) ")"))))
+        ((float? e) (f64-text e))
         ((strlit? e)
          (let s (strlit-s e)
            (do (if (all-printable? s) nil
@@ -928,6 +968,15 @@
                                   ")"))))))
           ((and name (has? cg 'lifted name))
            (cons stmts (cat (list (at cg 'cnames name) "(" (join ", " (append args (map cg-c-name (at cg 'lifted name)))) ")"))))
+          ((has? cg 'f64-op (n-id e))    ; a float's arithmetic or comparison: C's (81)
+           (cons stmts (if (= (length args) 1) (if (eq? name '-) (cat (list "(-" a0 ")")) a0)
+                           (cat (list "(" (join (cat (list " " (if (eq? name '/) "/" (c-infix name)) " ")) args) ")")))))
+          ((in-list? name (append '(atan2 pow) (f64-fns)))
+           (do (decl-default! cg "#include <math.h>" "#include <math.h>")
+               (cons stmts (cat (list (f64-c-name name) "(" (join ", " args) ")")))))
+          ((eq? name 'int->float) (cons stmts (cat (list "((double)" a0 ")"))))
+          ((eq? name 'float->int)
+           (do (decl-default! cg "#f2i" (f2i-c)) (cons stmts (cat (list "msp_f2i(" a0 ")")))))
           ((in-list? name '(/ mod)) (cons stmts (cat (list (if (eq? name '/) "msp_div(" "msp_mod(") a0 ", " a1 ")"))))
           ((and (eq? name '-) (= (length args) 1)) (cons stmts (cat (list "msp_sub(0, " a0 ")"))))
           ((and (c-checked name) (> (length args) 1))
@@ -1502,17 +1551,21 @@
 (def (cg-trap-jump)                ; prims.py's TRAP_JUMP: before the C prelude
   (string-append "#include <setjmp.h>\nstatic jmp_buf *msp_trap_to;\nstatic const char *msp_trap_what;\n"
                  "#define MSP_TRAP(what) (msp_trap_what = (what), longjmp(*msp_trap_to, 1))\n"))
-(def (kglue-head)
+(def (cg-kh-typedef)               ; runtime/eb.c's eb_kh, for glue (64; floats: 81)
   (string-concat
-   (list "\n/* no libc headers: a kernel may be called div (36). GCC's and Clang's builtins instead */\n"
-         "#include <stddef.h>\n#define EB_KU __attribute__((unused))\n"
-         "typedef uintptr_t eb_v;\n"
+   (list "typedef uintptr_t eb_v;\n"
          "typedef struct {\n  long (*kind)(eb_v);\n  int64_t (*ival)(eb_v);\n  eb_v (*mkint)(int64_t);\n"
          "  eb_v (*boolean)(int);\n  const char *(*sbytes)(eb_v);\n  int64_t (*slen)(eb_v);\n"
          "  eb_v (*string)(const char *, int64_t);\n  int64_t (*vlen)(eb_v);\n  eb_v (*vref)(eb_v, int64_t);\n"
          "  eb_v (*vector)(int64_t, const eb_v *);\n  const char *(*rtag)(eb_v);\n  int64_t (*rlen)(eb_v);\n"
          "  eb_v (*rfield)(eb_v, int64_t);\n  eb_v (*record)(const char *, int64_t, const eb_v *);\n"
-         "  eb_v (*cons)(eb_v, eb_v);\n  const char *(*show)(eb_v);\n  eb_v (*nil)(void);\n} eb_kh;\n"
+         "  eb_v (*cons)(eb_v, eb_v);\n  const char *(*show)(eb_v);\n  eb_v (*nil)(void);\n"
+         "  double (*fval)(eb_v);\n  eb_v (*mkflt)(double);\n} eb_kh;\n")))
+(def (kglue-head)
+  (string-concat
+   (list "\n/* no libc headers: a kernel may be called div (36). GCC's and Clang's builtins instead */\n"
+         "#include <stddef.h>\n#define EB_KU __attribute__((unused))\n"
+         (cg-kh-typedef)
          "static const eb_kh *eb_h;\nstatic char eb_kmsg[640];\nstatic int eb_kconv;\n"
          "static void **eb_kmem;\nstatic long eb_nkmem, eb_capkmem;\n"
          "static const void **eb_knode;\nstatic eb_v *eb_krec;\nstatic long eb_nknode, eb_capknode;\n"
@@ -1550,6 +1603,9 @@
          (cons "  if (eb_h->kind(x) != 2) eb_kfail(\"\", x, \" is out of i64 range\");\n  return eb_h->ival(x);\n"
                "  return eb_h->mkint(v);\n"))
         ((eq? t 'bool) (cons "  return eb_h->kind(x) != 1 || x != eb_h->boolean(0);\n" "  return eb_h->boolean(v);\n"))
+        ((eq? t 'f64)                ; (81) a float, never an integer converted
+         (cons "  if (eb_h->kind(x) != 13) eb_kfail(\"expected a float, got \", x, \"\");\n  return eb_h->fval(x);\n"
+               "  return eb_h->mkflt(v);\n"))
         ((eq? t 'str)
          (cons "  if (eb_h->kind(x) != 6) eb_kfail(\"expected a string, got \", x, \"\");\n  return (msp_str){eb_h->sbytes(x), eb_h->slen(x)};\n"
                "  return eb_h->string(v.p, v.n);\n"))
@@ -1614,7 +1670,7 @@
          (cv (list (transient empty-map) (transient (vector)) (transient (vector))))
          (args (map (fn (kt)
                       (let* ((t (cdr kt)) (io (and (pair? t) (eq? (car t) 'inout))) (base (if io (cadr t) t))
-                             (n (int-text (kconv cg cv base))) (a (string-append "a" (int-text (car kt)))))
+                             (n (int-text (kconv cg cv base))) (a (string-append "eb_a" (int-text (car kt)))))
                         (list a (ctype cg base) n (or io (and (pair? t) (eq? (car t) 'mslice))) io)))
                     (numbered ts)))
          (r (int-text (kconv cg cv rt))) (rc (ctype cg rt))
@@ -1622,17 +1678,17 @@
     (string-concat
      (list (kglue-head)
            (join "\n" (buf-list (cadr cv))) "\n" (join "\n" (buf-list (caddr cv))) "\n"
-           "const char *eb_kglue_" cname "(const eb_kh *h, const eb_v *xs, eb_v *out) {\n"
-           "  jmp_buf jb;\n  msp_trap_to = &jb;\n  eb_h = h, eb_kconv = 0;\n"
-           "  if (setjmp(jb)) {\n    eb_kfree();\n    if (eb_kconv) return msp_trap_what;\n"
+           "const char *eb_kglue_" cname "(const eb_kh *eb_hp, const eb_v *eb_xs, eb_v *eb_outp) {\n"
+           "  jmp_buf eb_jb;\n  msp_trap_to = &eb_jb;\n  eb_h = eb_hp, eb_kconv = 0;\n"
+           "  if (setjmp(eb_jb)) {\n    eb_kfree();\n    if (eb_kconv) return msp_trap_what;\n"
            "    __builtin_snprintf(eb_kmsg, sizeof eb_kmsg, \"" cname ": %s\", msp_trap_what);\n    return eb_kmsg;\n  }\n"
-           (cat (map (fn (a) (cat (list "  " (cadr a) " " (car a) " = eb_in_" (caddr a) "(xs[" (substring (car a) 1 (string-length (car a))) "]);\n"))) args))
-           "  " rc " r = " cname "(" (join ", " (map (fn (a) (if (car (cddddr a)) (string-append "&" (car a)) (car a))) args)) ");\n"
-           "  eb_v v = eb_out_" r "(r);\n"
-           (if (null? news) "  *out = v;\n"
-               (cat (list "  eb_v all[" (int-text (+ 1 (length news))) "];\n  all[0] = v;\n"
-                          (cat (map (fn (ka) (cat (list "  all[" (int-text (+ 1 (car ka))) "] = eb_out_" (caddr (cdr ka)) "(" (car (cdr ka)) ");\n")))
+           (cat (map (fn (a) (cat (list "  " (cadr a) " " (car a) " = eb_in_" (caddr a) "(eb_xs[" (substring (car a) 4 (string-length (car a))) "]);\n"))) args))
+           "  " rc " eb_r = " cname "(" (join ", " (map (fn (a) (if (car (cddddr a)) (string-append "&" (car a)) (car a))) args)) ");\n"
+           "  eb_v eb_rv = eb_out_" r "(eb_r);\n"
+           (if (null? news) "  *eb_outp = eb_rv;\n"
+               (cat (list "  eb_v eb_all[" (int-text (+ 1 (length news))) "];\n  eb_all[0] = eb_rv;\n"
+                          (cat (map (fn (ka) (cat (list "  eb_all[" (int-text (+ 1 (car ka))) "] = eb_out_" (caddr (cdr ka)) "(" (car (cdr ka)) ");\n")))
                                     (numbered news)))
-                          "  *out = h->vector(" (int-text (+ 1 (length news))) ", all);\n")))
+                          "  *eb_outp = eb_hp->vector(" (int-text (+ 1 (length news))) ", eb_all);\n")))
            "  eb_kfree();\n  return 0;\n}\n"))))
 (def (cddddr x) (cdr (cdddr x)))

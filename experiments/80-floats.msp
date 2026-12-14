@@ -26,8 +26,8 @@
 ;   - float->string, string->float; std.ella's string->number reads floats.
 ;
 ; The hosted tier compiles floats (a constant is made at load) and
-; hosted-load passes them across. Kernels still refuse them: an f64 kernel
-; type is a step of its own.
+; hosted-load passes them across. Kernels refused them: an f64 kernel type
+; was a step of its own (81).
 ;
 ; The acceptance test: the prototype and the native program print the same
 ; here, interpreted and compiled. The C printer was checked against
@@ -113,5 +113,5 @@
 (print "a mean, in C:" (mean (vector 1.5 2.5 4.0)))
 (report "mixed, in C:" (fn () ((hosted-load `(fn (x) (+ x 1))) 1.5)))
 
-(print "=== 8. kernels refuse floats (an f64 type is a step of its own)")
+(print "=== 8. kernels: f64 since 81, and an i64 and a float don't mix there either")
 (report "a kernel:" (fn () (kernel 'k '(i64) 'i64 `(fn (x) (+ x 1.5)))))
