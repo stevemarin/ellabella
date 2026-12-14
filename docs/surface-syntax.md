@@ -544,7 +544,8 @@ branch that uses it, and a splice's arguments must stay lazy.
 Python gained about 150 lines: the two primitives, generated effects, and `code_of` building with generating off, so a
 prelude splice inside a block keeps its build-time meaning. A splice's `def~` isn't compiled under `--compile`, so its
 body keeps its source. `check` reads `.ella` source when given a `.ella` name. The reader gained `@`, `in`, `splice`,
-`import static`, and a local `def`, which is a `letrec` around the lines after it.
+`import static`, and a local `def`, which is a `letrec` around the lines after it. (Since 74, local `def`s in a row are
+one `letrec`, so they may call each other.)
 
 Found on the way:
 

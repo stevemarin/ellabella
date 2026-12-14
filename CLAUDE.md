@@ -14,7 +14,8 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   `from .x import`; one from a higher module is `lazy from .x import` (Python 3.15), which is how the cycles between
   them are broken. Keep to that rule when adding imports.
 - `prelude.eb`, `lib/`: the standard library. It stays at the repo root (`syntax.STDLIB`); experiments import it by
-  relative path (`"../lib/streams.eb"`).
+  relative path (`"../lib/streams.eb"`). `lib/std.ella` (74) is the library for programs, in the surface syntax: lists,
+  numbers, strings, maps. The implementation's own libraries don't import it.
 - `lib/surface.eb` (44): the surface-syntax reader, in eb. A `.ella` file is read with it (`Interp.read_forms`) into
   the same S-expressions; the harnesses run `.ella` experiments too. docs/surface-syntax.md §5.1 has the mapping.
   Surface splices (45) expand through `splice-args` in `prelude.eb` and run while generating (`later.splice_generate`).

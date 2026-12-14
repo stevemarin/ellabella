@@ -34,15 +34,14 @@ print("3, 4:", hypotenuse_squared(3, 4))
 
 # Lists: [1, 2, 3] is a list, nil the empty one, cons/car/cdr build and take
 # them apart. A function is a value, and fn(x): e is a function written
-# where it is used.
-def keep(ok?, xs):
-    if null?(xs): nil
-    elif ok?(car(xs)): cons(car(xs), keep(ok?, cdr(xs)))
-    else: keep(ok?, cdr(xs))
+# where it is used. The standard library, lib/std.ella, has the usual
+# functions on lists, strings and maps; import names the ones you use.
+import "../lib/std.ella" filter sum sort
 
-evens = keep(fn(n): n % 2 == 0, range(0, 20))
+evens = filter(fn(n): n % 2 == 0, range(0, 20))
 print("evens:", evens)
-print("their sum:", foldl((+), 0, evens))      # (+) is + as a function
+print("their sum:", sum(evens), " or by hand:", foldl((+), 0, evens))   # (+) is + as a function
+print("sorted:", sort((<), [5, 3, 8, 1]))
 
 # A function may define its own helpers. This one keeps a running total in
 # a loop written as a call to itself, which runs in constant space.

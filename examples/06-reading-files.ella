@@ -12,25 +12,15 @@
 # package (this directory and below), and nothing else.
 text = $lift(read_file("06-units.txt"))
 
-# Turning the text into a table is ordinary code. ("mm 1\ncm 10\n..." ->
-# [cons('mm, 1), cons('cm, 10), ...]; string_ref gives a byte, so 10 is a
-# newline, 32 a space and 48 the digit 0.)
-def split(s, sep):                     # the pieces of s between seps
-    def go(i, start):
-        if i == string_length(s): if i == start: nil else: [substring(s, start, i)]
-        elif string_ref(s, i) == sep: cons(substring(s, start, i), go(i + 1, i + 1))
-        else: go(i + 1, start)
-    go(0, 0)
-
-def number(s):
-    def go(i, n): if i == string_length(s): n else: go(i + 1, n * 10 + string_ref(s, i) - 48)
-    go(0, 0)
+# Turning the text into a table is ordinary code, with the standard
+# library's string functions: "mm 1\ncm 10\n..." -> [cons('mm, 1), ...].
+import "../lib/std.ella" split_lines split_spaces string->number
 
 def entry(line):
-    words = split(line, 32)
-    cons(string->symbol(car(words)), number(cadr(words)))
+    words = split_spaces(line)
+    cons(string->symbol(car(words)), string->number(cadr(words)))
 
-table = map(entry, split(text, 10))
+table = map(entry, split_lines(text))
 print("the table:", table)
 
 # The converter, staged on the table: the table is known now, the unit and

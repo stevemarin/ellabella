@@ -1,0 +1,225 @@
+# std.ella — the standard library for programs (experiment 74), in the
+# surface syntax. Import what you use:
+#
+#   import "lib/std.ella" filter split join
+#
+# Lists (xs a list, ok? a function to a truth value):
+#   filter(ok?, xs)        the x of xs for which ok?(x), in order
+#   reject(ok?, xs)        the others
+#   reverse(xs)            xs, last first
+#   any?(ok?, xs)          does ok?(x) hold for some x?
+#   all?(ok?, xs)          ... for every x? (true for nil)
+#   find(ok?, xs)          the first x for which ok?(x), or false
+#   count(ok?, xs)         how many x have ok?(x)
+#   take(xs, n)            the first n of xs (all of them if fewer)
+#   drop(xs, n)            xs without its first n
+#   last(xs)               xs's last element; an error for nil
+#   zip(xs, ys)            [cons(x1, y1), ...], as long as the shorter
+#   append_all(xss)        the lists of xss, one after another
+#   unique(xs)             xs with each value once, where it first occurs
+#   sort(less?, xs)        xs in order: less?(a, b) when a goes first; stable
+# Numbers:
+#   sum(xs)  abs(n)  min(a, b)  max(a, b)
+#   minimum(xs)  maximum(xs)    the least and greatest of xs; an error for nil
+# Strings (bytes, 24: string_ref is a byte, lengths count bytes):
+#   split(s, sep)          the pieces of s between occurrences of sep
+#   split_spaces(s)        the words of s: runs of anything but whitespace
+#   split_lines(s)         s's lines, without their newlines
+#   join(strs, sep)        the strings of strs with sep between them
+#   trim(s)                s without whitespace at either end
+#   starts_with?(s, p)  ends_with?(s, p)  contains?(s, t)
+#   string_index(s, t)     the index where t first occurs in s, or -1
+#   repeat_string(s, n)    s, n times over
+#   upcase(s)  downcase(s) with ASCII letters changed, other bytes as they are
+#   string->number(s)      the integer s spells ("-42"), or false
+#   number->string(n)      n's digits
+# Maps:
+#   map_entries(m)         [cons(k, v), ...] in map_keys's order
+#   map_values(m)          the values, in the same order
+#   map_from(pairs)        a map of [cons(k, v), ...]; a later pair wins
+#   map_update(m, k, f, d) m with k's value v replaced by f(v), or by f(d)
+#                          if m has no k
+
+import "build.eb" string_join list->map
+
+export filter reject reverse any? all? find count take drop last zip append_all unique sort
+export sum abs min max minimum maximum
+export split split_spaces split_lines join trim starts_with? ends_with? contains? string_index
+export repeat_string upcase downcase string->number number->string
+export map_entries map_values map_from map_update
+
+# ---------------------------------------------------------------- lists
+def filter(ok?, xs):
+    if null?(xs): nil
+    elif ok?(car(xs)): cons(car(xs), filter(ok?, cdr(xs)))
+    else: filter(ok?, cdr(xs))
+
+def reject(ok?, xs): filter(fn(x): not ok?(x), xs)
+
+def reverse(xs):
+    def go(xs, acc): if null?(xs): acc else: go(cdr(xs), cons(car(xs), acc))
+    go(xs, nil)
+
+def any?(ok?, xs):
+    if null?(xs): false
+    elif ok?(car(xs)): true
+    else: any?(ok?, cdr(xs))
+
+def all?(ok?, xs):
+    if null?(xs): true
+    elif ok?(car(xs)): all?(ok?, cdr(xs))
+    else: false
+
+def find(ok?, xs):
+    if null?(xs): false
+    elif ok?(car(xs)): car(xs)
+    else: find(ok?, cdr(xs))
+
+def count(ok?, xs): foldl(fn(n, x): if ok?(x): n + 1 else: n, 0, xs)
+
+def take(xs, n):
+    if n <= 0 or null?(xs): nil
+    else: cons(car(xs), take(cdr(xs), n - 1))
+
+def drop(xs, n):
+    if n <= 0 or null?(xs): xs
+    else: drop(cdr(xs), n - 1)
+
+def last(xs):
+    if null?(xs): error("last: an empty list")
+    elif null?(cdr(xs)): car(xs)
+    else: last(cdr(xs))
+
+def zip(xs, ys):
+    if null?(xs) or null?(ys): nil
+    else: cons(cons(car(xs), car(ys)), zip(cdr(xs), cdr(ys)))
+
+def append_all(xss): foldr(append, nil, xss)
+
+def unique(xs):
+    def go(xs, seen):
+        if null?(xs): nil
+        elif any?(fn(y): y == car(xs), seen): go(cdr(xs), seen)
+        else: cons(car(xs), go(cdr(xs), cons(car(xs), seen)))
+    go(xs, nil)
+
+# A merge sort: split in halves, sort each, merge. Stable, since a tie
+# takes from the left half first.
+def sort(less?, xs):
+    def merge(a, b):
+        if null?(a): b
+        elif null?(b): a
+        elif less?(car(b), car(a)): cons(car(b), merge(a, cdr(b)))
+        else: cons(car(a), merge(cdr(a), b))
+    def go(xs, n):
+        if n <= 1: take(xs, n)
+        else:
+            half = n / 2
+            merge(go(xs, half), go(drop(xs, half), n - half))
+    go(xs, length(xs))
+
+# ---------------------------------------------------------------- numbers
+def sum(xs): foldl((+), 0, xs)
+def abs(n): if n < 0: 0 - n else: n
+def min(a, b): if b < a: b else: a
+def max(a, b): if b > a: b else: a
+
+def minimum(xs):
+    if null?(xs): error("minimum: an empty list")
+    else: foldl(min, car(xs), cdr(xs))
+
+def maximum(xs):
+    if null?(xs): error("maximum: an empty list")
+    else: foldl(max, car(xs), cdr(xs))
+
+# ---------------------------------------------------------------- strings
+# Comparing bytes rather than taking substrings: substring refuses to split
+# a UTF-8 character, and a candidate match may start inside one.
+def bytes_at?(s, i, t):                 # does t occur in s at i?
+    def go(k):
+        if k == string_length(t): true
+        elif string_ref(s, i + k) == string_ref(t, k): go(k + 1)
+        else: false
+    i >= 0 and i + string_length(t) <= string_length(s) and go(0)
+
+def string_index(s, t):
+    def go(i):
+        if i + string_length(t) > string_length(s): -1
+        elif bytes_at?(s, i, t): i
+        else: go(i + 1)
+    go(0)
+
+def starts_with?(s, p): bytes_at?(s, 0, p)
+def ends_with?(s, p): bytes_at?(s, string_length(s) - string_length(p), p)
+def contains?(s, t): string_index(s, t) >= 0
+
+def split(s, sep):
+    if string_length(sep) == 0: error("split: an empty separator")
+    else:
+        def go(i, start):
+            if i + string_length(sep) > string_length(s): [substring(s, start, string_length(s))]
+            elif bytes_at?(s, i, sep): cons(substring(s, start, i), go(i + string_length(sep), i + string_length(sep)))
+            else: go(i + 1, start)
+        go(0, 0)
+
+def space?(b): b == 32 or b == 9 or b == 10 or b == 13
+
+def split_spaces(s):
+    def word(i, start):                 # in a word that began at start
+        if i == string_length(s): [substring(s, start, i)]
+        elif space?(string_ref(s, i)): cons(substring(s, start, i), gap(i + 1))
+        else: word(i + 1, start)
+    def gap(i):                         # between words
+        if i == string_length(s): nil
+        elif space?(string_ref(s, i)): gap(i + 1)
+        else: word(i + 1, i)
+    gap(0)
+
+def split_lines(s):
+    if string_length(s) == 0: nil
+    elif ends_with?(s, "\n"): split(substring(s, 0, string_length(s) - 1), "\n")
+    else: split(s, "\n")
+
+def join(strs, sep): string_join(strs, sep)
+
+def trim(s):
+    def from(i): if i < string_length(s) and space?(string_ref(s, i)): from(i + 1) else: i
+    def upto(j, i): if j > i and space?(string_ref(s, j - 1)): upto(j - 1, i) else: j
+    start = from(0)
+    substring(s, start, upto(string_length(s), start))
+
+def repeat_string(s, n): if n <= 0: "" else: string_append(s, repeat_string(s, n - 1))
+
+def map_bytes(f, s):                    # s with each byte b replaced by f(b)
+    b = transient("")
+    def go(i):
+        if i == string_length(s): freeze!(b)
+        else:
+            push!(b, f(string_ref(s, i)))
+            go(i + 1)
+    go(0)
+
+def upcase(s): map_bytes(fn(c): if c >= 97 and c <= 122: c - 32 else: c, s)
+def downcase(s): map_bytes(fn(c): if c >= 65 and c <= 90: c + 32 else: c, s)
+
+def string->number(s):
+    def digits(i, n):
+        if i == string_length(s): n
+        elif string_ref(s, i) >= 48 and string_ref(s, i) <= 57: digits(i + 1, n * 10 + string_ref(s, i) - 48)
+        else: false
+    if string_length(s) == 0: false
+    elif string_ref(s, 0) == 45:
+        if string_length(s) == 1: false
+        else:
+            n = digits(1, 0)
+            if n: 0 - n else: false
+    else: digits(0, 0)
+
+def number->string(n): show(n)
+
+# ---------------------------------------------------------------- maps
+def map_entries(m): map(fn(k): cons(k, map_get(m, k)), map_keys(m))
+def map_values(m): map(fn(k): map_get(m, k), map_keys(m))
+def map_from(pairs): list->map(pairs)
+def map_update(m, k, f, d):
+    map_set(m, k, f(if map_has?(m, k): map_get(m, k) else: d))

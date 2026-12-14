@@ -449,7 +449,10 @@ ideal peak changes (21b, 21c): lower, since a finished caller's environment is n
 bounds checks in the hosted tier as they do in kernels: `unchecked-ref`, which the standard library emits where a proof
 covers the index, compiles to an access that checks only the vector's kind, and a debug build
 (`(hosted-load code 'check-proofs)`) traps on a false proof. 28's and 40's proved loops have no bounds check left; a
-million-element sum is about 12% faster.
+million-element sum is about 12% faster. In 74 the standard library for programs, `lib/std.ella`, is written in the
+surface syntax: about forty functions on lists, numbers, strings and maps (`filter`, `sort`, `split`, `join`, `trim`,
+`string->number`, `map_update`, ...), checked by experiment 74 and used by the examples. Writing it found that local
+`def`s couldn't call each other; consecutive ones are now one `letrec`.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -556,6 +559,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 71  | the native program by default                       | yes            | `ellabella2 file` runs the native program, compiling as it runs; the prototype with `--proto`, still the goldens' reference                                                                                                                                        |
 | 72  | tail calls, and a running call compiled             | yes            | the evaluator's tail positions a loop: ten million iterations in 10 MB (23 GB); a tiered function compiled while its call runs, 3.6 → 0.96 s                                                                                                                       |
 | 73  | proofs in the hosted tier                           | yes            | 28's and 40's proved loops compiled by `hosted-c` with 0 bounds checks, agreeing with `run`; a false proof traps in a debug build; a proved sum about 12% faster                                                                                                   |
+| 74  | a standard library in the surface syntax            | yes            | `lib/std.ella`: ~40 list, number, string and map functions, 55 checks pass in every mode; local `def`s in a row are one `letrec`                                                                                                                                   |
 
 ### What plain MSP can do
 
