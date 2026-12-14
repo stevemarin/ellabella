@@ -447,6 +447,16 @@
                                    " = ... binds a name nothing can use here: assign a var, or write a block"))))
         ((form? f) (cons (car f) (cons (cadr f) (map (fn (x) (resolve x vars)) (items f)))))
         (else f)))
+;; A local def's function: (fn (x) b), or for def f[k](x), a staged
+;; function, as a top-level one is (later.py's staged_def): (staged-fn 'f
+;; '(#t #f) (fn (k x) b)).
+(def (local-fn line sig body)
+  (let ps (cdr sig)
+    (if (any-staged? ps)
+        (mk line (list 'staged-fn (mk line (list 'quote (car sig)))
+                       (mk line (list 'quote (foldr append nil (map (fn (p) (if (head? p square-name) (map (fn (k) #t) (cdr (items p))) (list #f))) ps))))
+                       (mk line (list 'fn (mk line (foldr append nil (map (fn (p) (if (head? p square-name) (cdr (items p)) (list p))) ps))) body))))
+        (mk line (list 'fn (mk line ps) body)))))
 (def (local-def? l) (and (head? l 'def) (form? (cadr (items l)))))
 (def (defs-in-row ls) (if (and (pair? ls) (local-def? (car ls))) (cons (car ls) (defs-in-row (cdr ls))) nil))
 (def (drop-defs ls) (if (and (pair? ls) (local-def? (car ls))) (drop-defs (cdr ls)) ls))
@@ -462,9 +472,7 @@
                      (list (mk (cadr l)
                                (list 'letrec
                                      (mk (cadr l) (map (fn (d) (let sig (items (cadr (items d)))
-                                                                 (mk (cadr d) (list (car sig)
-                                                                                    (mk (cadr d) (list 'fn (mk (cadr d) (cdr sig))
-                                                                                                       (resolve (caddr (items d)) vars)))))))
+                                                                 (mk (cadr d) (list (car sig) (local-fn (cadr d) sig (resolve (caddr (items d)) vars))))))
                                                        defs))
                                      (mk (cadr l) (cons '%block (resolve-lines rest vars)))))))))
               ((and (head? l '%=) (member? (cadr (items l)) vars))

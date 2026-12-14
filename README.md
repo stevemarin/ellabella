@@ -452,7 +452,8 @@ covers the index, compiles to an access that checks only the vector's kind, and 
 million-element sum is about 12% faster. In 74 the standard library for programs, `lib/std.ella`, is written in the
 surface syntax: about forty functions on lists, numbers, strings and maps (`filter`, `sort`, `split`, `join`, `trim`,
 `string->number`, `map_update`, ...), checked by experiment 74 and used by the examples. Writing it found that local
-`def`s couldn't call each other; consecutive ones are now one `letrec`.
+`def`s couldn't call each other; consecutive ones are now one `letrec`. In 75 a staged function may be defined inside a
+block too, `def power[n](x): ...` in a function's body, using the function's variables and the local `def`s beside it.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -560,6 +561,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 72  | tail calls, and a running call compiled             | yes            | the evaluator's tail positions a loop: ten million iterations in 10 MB (23 GB); a tiered function compiled while its call runs, 3.6 → 0.96 s                                                                                                                       |
 | 73  | proofs in the hosted tier                           | yes            | 28's and 40's proved loops compiled by `hosted-c` with 0 bounds checks, agreeing with `run`; a false proof traps in a debug build; a proved sum about 12% faster                                                                                                   |
 | 74  | a standard library in the surface syntax            | yes            | `lib/std.ella`: ~40 list, number, string and map functions, 55 checks pass in every mode; local `def`s in a row are one `letrec`                                                                                                                                   |
+| 75  | staged functions defined inside a block             | yes            | a local `def f[k](x)` is a `staged-fn` bound by the block's `letrec`: the same code as at the top level, natively and in the prototype                                                                                                                             |
 
 ### What plain MSP can do
 

@@ -545,7 +545,7 @@ Python gained about 150 lines: the two primitives, generated effects, and `code_
 prelude splice inside a block keeps its build-time meaning. A splice's `def~` isn't compiled under `--compile`, so its
 body keeps its source. `check` reads `.ella` source when given a `.ella` name. The reader gained `@`, `in`, `splice`,
 `import static`, and a local `def`, which is a `letrec` around the lines after it. (Since 74, local `def`s in a row are
-one `letrec`, so they may call each other.)
+one `letrec`, so they may call each other; since 75 a local `def f[k](x)` is a staged function, as at the top level.)
 
 Found on the way:
 

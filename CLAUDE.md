@@ -174,7 +174,8 @@ clock).
 ## Conventions
 
 - The Python back end (`pygen`) is frozen: new features go into the semantics, `prelude.eb`/`lib/` and the C back end.
-  It may inline a new primitive (as it does `+%` and `unchecked-add`, 36) so `--compile` timings stay comparable.
+  It refuses what it can't compile (brackets, `run`, since 75 `staged-fn`), which then runs interpreted. It may inline
+  a new primitive (as it does `+%` and `unchecked-add`, 36) so `--compile` timings stay comparable.
 - Write as much as possible in eb rather than Python; it carries over to the self-hosted version.
 - Image and fork byte counts in goldens (32, 33) include pickled module names, so renaming or moving a class changes
   them.

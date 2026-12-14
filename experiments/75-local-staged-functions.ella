@@ -1,0 +1,61 @@
+# 75 — staged functions defined inside a block
+#
+# A staged function, def f[k](x), could be defined only at the top of a
+# file: inside a function's block, `def power[n](x): ...` read as a letrec
+# of (fn (([] n) x) ...), which nothing accepts. Now a local def with []
+# parameters is what a top-level one is, (staged-fn 'power '(#t #f) (fn (n
+# x) ...)), bound by the block's letrec. So it may use the enclosing
+# function's variables, call itself and the local defs beside it, and be
+# specialised there with power[3] or called with power[3](x).
+#
+# The acceptance test: each local staged function generates the code a
+# top-level one does, f[k](x) and its erasure f(k, x) agree, and so do the
+# native program and the prototype, interpreted and compiled (under the
+# prototype's --compile a function that defines one is interpreted).
+
+def power_at_top[n](x):
+    if n == 0: 1
+    else: x * power_at_top[n - 1](x)
+
+print("=== a local power, as the top-level one")
+def cubes(xs):
+    def power[n](x):
+        if n == 0: 1
+        else: x * power[n - 1](x)
+    print("  local:    ", surface_show(generated(power, 3)))
+    print("  top level:", surface_show(generated(power_at_top, 3)))
+    cube = power[3]
+    map(cube, xs)
+print(cubes([1, 2, 3]))
+
+print("")
+print("=== a local staged function uses its function's variables")
+def scaled(factor):
+    def times[n](x):
+        if n == 0: 0
+        else: factor + times[n - 1](x)
+    print("  ", surface_show(generated(times, 3)))
+    [times[3](0), times(3, 0)]
+print(scaled(10))
+print(scaled(7))
+
+print("")
+print("=== beside other local defs, which may call it, and it them")
+def describe(v):
+    def square(x): x * x
+    def poly[cs](x):
+        if null?(cs): 0
+        else: car(cs) + square(x) * poly[cdr(cs)](x)
+    def at(x): poly[[1, 2, 3]](x)
+    print("  ", surface_show(generated(poly, [1, 2, 3])))
+    [at(v), poly([1, 2, 3], v)]
+print(describe(2))
+
+print("")
+print("=== several [] parameters, and none")
+def both():
+    def affine[k, j](x): x * k + j
+    def seven[](): 7
+    print("  ", surface_show(generated(affine, 2, 5)), " ", surface_show(generated(seven)))
+    [affine[2, 5](10), seven[]()]
+print(both())

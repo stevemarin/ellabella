@@ -22,6 +22,7 @@ from .values import (
     OR,
     QUOTE,
     RUN,
+    STAGED_FN,
     UNCHECKED,
     Ast,
     Const,
@@ -228,7 +229,7 @@ class PyGen:
             return self.expr(e[-1], env, ind)
         if h is UNCHECKED:
             return self.expr(e[1], env, ind)
-        if h in (CODE, ESC, RUN, DEF, ELSE):
+        if h in (CODE, ESC, RUN, DEF, ELSE, STAGED_FN):  # a local staged function (75): interpreted
             raise Unsupported(h.name)
         if (
             isinstance(h, Sym)
