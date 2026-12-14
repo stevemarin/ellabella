@@ -1,9 +1,0 @@
-use a future variable now => ERROR StageError: variable x is bound at a later stage but used at the current stage
-run open code => ERROR StageError: run of open code: x_1 is free in
-    `(+ x_1 1)
-  (bound by (fn (x) ~(do (run `(+ x 1)) `0)))
-are `1 and `1 equal? => `(eq? 1 1)
-even? 10 via dispatcher => #t
-``~~c1 (level confusion) => ERROR LangError: ~ expects a code value, got 3
-``~~`c1 (correct) => 3
-persisted code value => 13

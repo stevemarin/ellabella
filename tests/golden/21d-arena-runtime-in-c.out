@@ -1,8 +1,8 @@
 
-=== 02 interpreter, main 15  objects 7943  calls 66369  tail calls 15865
+=== 02 interpreter, main 15  objects 7940  calls 66369  tail calls 15865
     malloc, never free #time #time/object  peak   248 KiB
     arena, never collect #time #time/object  peak   248 KiB
-    arena, returns #time #time/object  peak    21 KiB  per call #time  copied     0 at #time  collections  27 +   0  use-after-free 0
+    arena, returns #time #time/object  peak    20 KiB  per call #time  copied     0 at #time  collections  27 +   0  use-after-free 0
     arena, tail calls #time #time/object  peak    20 KiB  per call #time  copied     0 at #time  collections   0 +  27  use-after-free 0
 
 === 17 zz, unstaged streams, 30 x 20  objects 7539  calls 6225  tail calls 3658

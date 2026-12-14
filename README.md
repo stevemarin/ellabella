@@ -2,8 +2,10 @@
 
 # How far does "just multi-stage programming" go?
 
-`src/ellabella2` is a ~7000-line interpreter, a Python package (`msp.py` until experiment 34), for a small untyped
-Lisp-like language. Its **only** metaprogramming feature is MetaML-style staging:
+ellabella2 is a small untyped Lisp-like language, implemented in itself: a native program, eb compiled to C by its own
+hosted tier and built from a C seed (`./eb`). It began as a ~7000-line Python interpreter (`msp.py` until experiment
+34, then `src/ellabella2`), the prototype, which ran experiments 1–80 and retired on 2026-12-14. Its **only**
+metaprogramming feature is MetaML-style staging:
 
 | form       | meaning                                                              |
 | ---------- | -------------------------------------------------------------------- |
@@ -97,51 +99,51 @@ it first, and the consumer decides which forms are legal: `offshore` accepts `se
 `run` refuses them with an error naming the bracket.
 
 Errors name **source positions** (22): `at FILE:LINE` for the file's own code, and `in code generated at FILE:LINE` for
-code a bracket made, naming that bracket. `python3 tests/golden.py` runs every experiment in both modes and compares
-the output with `tests/golden/`, with times masked; it also checks the result of every bracket against the Core
-grammar. `python3 tests/erasure.py` runs every experiment with `--erase-check` and reports where staged code and the
-unstaged program disagree (31). `python3 tests/cache.py` checks the generation cache (32).
+code a bracket made, naming that bracket. `python3 tests/golden.py` runs every experiment, interpreted and compiled,
+and compares the output with `tests/golden/`, with times masked; it also checks the result of every bracket against the
+Core grammar. `python3 tests/erasure.py` runs every experiment with `--erase-check` and reports where staged code and
+the unstaged program disagree (31). `python3 tests/cache.py` checks the generation cache (32).
 
 Since 71 a program is run by the native program (`lib/native.eb` compiled to C, built into `build/native/` the first
 time, and again when its sources change), which compiles as it runs: code run once is interpreted, and a function is
-compiled to C once it is hot. The Python prototype runs it with `--proto`; it is the reference the goldens of
-experiments up to 80 come from. It is frozen since then (2026-12-14): a later experiment is the native program's alone,
-its golden what that prints. The native program is built from a seed, `bootstrap/eb-seed.c`, its own C, which cc builds
-and which builds the native program from its sources, with no Python:
+compiled to C once it is hot. Until 2026-12-14 the Python prototype could run it too (`--proto`); the goldens of
+experiments up to 80 were its output, and the native program's own where it measures itself. The prototype was frozen
+after 80, and then retired once the native program did all it did, its own flags included; the goldens are now what the
+native program prints. The native program is built from a seed, `bootstrap/eb-seed.c`, its own C, which cc builds and
+which builds the native program from its sources; `./eb` does that when the sources change:
 
 ```bash
 cc -O2 -o eb-seed bootstrap/eb-seed.c -lm && ./eb-seed --build --stdlib=$PWD   # prints the native program's path
 ```
 
 ```bash
-uv sync                                         # install the package (and mypy, ruff) into .venv
-uv run ellabella2 experiments/02-interpreter-to-compiler.msp
-for f in experiments/*.msp; do echo "== $f"; uv run ellabella2 "$f"; done
-build/native/eb some-file.msp                   # the native program itself, with no Python
-uv run ellabella2 --interpret some-file.msp     # natively, but interpreted: nothing compiled
-uv run ellabella2 --unchecked some-file.msp     # skip the level checker
-uv run ellabella2 build experiments/41-plan2.msp # run it, then write its kernels as build/41-plan2.{h,c}
-uv run ellabella2 --proto some-file.msp         # the prototype runs it
-uv run ellabella2 --proto --compile some-file.msp       # the prototype, compiling to Python; benchmarks report time
-uv run ellabella2 --cache=/tmp/eb some-file.msp # take defs from the generation cache
-uv run ellabella2 --check-proofs some-file.msp  # C built with proved indexes checked: a false proof traps
-uv run ellabella2 --erase-check some-file.msp   # every run compared with its erasure
+./eb experiments/02-interpreter-to-compiler.msp
+for f in experiments/*.msp; do echo "== $f"; ./eb "$f"; done
+./eb --interpret some-file.msp                  # interpreted: nothing compiled
+./eb --unchecked some-file.msp                  # skip the level checker
+./eb build experiments/41-plan2.msp             # run it, then write its kernels as build/41-plan2.{h,c}
+./eb --cache=/tmp/eb some-file.msp              # take defs from the generation cache
+./eb --check-proofs some-file.msp               # C built with proved indexes checked: a false proof traps
+./eb --erase-check some-file.msp                # every run compared with its erasure
+./eb --self some-file.msp                       # run by eb1, the native program the native program built
+build/native/eb some-file.msp                   # the native program itself, once ./eb has built it
+python3 tests/all.py                            # every harness: goldens, erasure, cache, reader, verify, mypy, ruff
 python3 tests/golden.py                         # every experiment, both modes, vs tests/golden/
 python3 tests/erasure.py                        # every experiment's staged code vs its erasure
 python3 tests/cache.py                          # every experiment twice with --cache: all hits, same output
-uv run mypy                                     # strict, over src/ and tests/
 ```
 
-`python -m ellabella2 ...` works too, wherever the package is installed. The standard library (`prelude.eb` and `lib/`)
-stays at the root of the checkout, and experiments import it by path.
+The test harnesses are Python (`uv sync` installs mypy and ruff for them); nothing else is. The standard library
+(`prelude.eb` and `lib/`) stays at the root of the checkout, and experiments import it by path.
 
-"Steps" are evaluator steps counted by the host, a rough cost measure. With **`--compile`**, `run` instead turns
-generated code into Python source and execs it. So do top-level definitions and closed lambdas that contain no
-brackets, so the unstaged program and the generated one are both Python, and the comparison measures staging rather
-than "compiled vs interpreted". Generators and anything else the compiler doesn't handle (brackets, nested `run`) stay
-interpreted, and compiled and interpreted functions call each other freely. A `letrec` group whose functions tail-call
-each other (and make no closures) becomes one loop, since Python has no tail calls. `bench` then reports wall-clock
-time per call instead of steps.
+"Steps" are evaluator steps counted by the host, a rough cost measure. In the prototype, with **`--compile`**, `run`
+instead turned generated code into Python source and exec'd it (the native program compiles to C: 63, 65), and the
+results below up to 62 were measured so. So do top-level definitions and closed lambdas that contain no brackets, so
+the unstaged program and the generated one are both Python, and the comparison measures staging rather than "compiled
+vs interpreted". Generators and anything else the compiler doesn't handle (brackets, nested `run`) stay interpreted,
+and compiled and interpreted functions call each other freely. A `letrec` group whose functions tail-call each other
+(and make no closures) becomes one loop, since Python has no tail calls. `bench` then reports wall-clock time per call
+instead of steps.
 
 **Kernels** (27). `(c-export name (type ...) type code)`, from [`lib/c.eb`](lib/c.eb), makes code a C function with
 that prototype. A vector is a C slice (a pointer and a length), a record a C struct laid out from its descriptor, and

@@ -14,14 +14,14 @@ not code:           LangError: hosted-c expects code, got 42
 a function back:    #<fn hosted>   called: 10 0
 a closure back:     #<fn hosted> 15 0
 data both ways:     ("b" 2)
-a closure of ours:   LangError: hosted: can't pass #<fn> to hosted code
+a closure of ours:   LangError: hosted: + expects integers
 a trap in the unit:  LangError: hosted: + expects integers
 its heap:           10000 (allocated collections copied peak builders)
 === 3. lib/native.eb, compiled
-bytes of C: 2319568
+bytes of C: 2320130
 first: /* a hosted unit (experiments 50, 51): lib/hosted.eb's C, over runtime/eb.c */
 last:
-         V t_32113 = eb_closure(lam_32111_clo, 2, 0, 0);
-         V t_32114 = g_native_main(t_32083, t_32087, t_32090, k_32091, t_32095, t_32099, t_32103, t_32106, t_32110, t_32113);
-         return EB_LEAVE(t_32114);
+         V t_32122 = eb_closure(lam_32120_clo, 2, 0, 0);
+         V t_32123 = g_native_main(t_32092, t_32096, t_32099, k_32100, t_32104, t_32108, t_32112, t_32115, t_32119, t_32122);
+         return EB_LEAVE(t_32123);
        }

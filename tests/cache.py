@@ -14,8 +14,9 @@ the edited program with an empty cache prints.
 
   python3 tests/cache.py                 every experiment, interpreted
   python3 tests/cache.py --compile 18    only 18, compiled
-  python3 tests/cache.py --native        with the native program, interpreting
-                                         (with --compile: compiling)
+
+The native program runs them (--cache-trace: each def's fate, and the report,
+on stdout).
 """
 
 import os
@@ -25,9 +26,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import memo
-from golden import ELLA, ENV, GOLD, MSP, ROOT, experiment, experiments, mask
-
-CMD = list(MSP)  # with --native, the native program (--cache-trace, its report on stdout)
+from golden import EB, ENV, ROOT, experiment, experiments, golden, mask
 
 STATS = re.compile(
     r"cache: (\d+) hits, (\d+) stored, (\d+) with effects, (\d+) not imageable"
@@ -59,17 +58,16 @@ def run_once(name: str, mode: list[str], cache: str) -> Run:
 
 def run_file(path: str, mode: list[str], cache: str, cwd: str) -> tuple[Run, list[str]]:
     """A run with the cache: (output, stats, times) and the defs it stored."""
-    native = CMD != MSP
     r = memo.run(
-        [*CMD, *mode, f"--cache={cache}", *(["--cache-trace"] if native else []), path],
+        [*EB, *mode, f"--cache={cache}", "--cache-trace", path],
         capture_output=True,
         text=True,
         cwd=cwd,
         timeout=1800,
         check=False,
-        env={**ENV, "MSP_CACHE_TRACE": "1"},
+        env=ENV,
     )
-    err = (r.stdout + r.stderr) if native else r.stderr
+    err = r.stdout + r.stderr
     made = [d[1] for x in err.splitlines() if (d := TRACE.match(x)) and d[2] == "stored"]
     lines = [x for x in err.splitlines() if not TRACE.match(x)]
     m = next((STATS.search(x) for x in lines if STATS.search(x)), None)
@@ -83,7 +81,7 @@ def run_file(path: str, mode: list[str], cache: str, cwd: str) -> tuple[Run, lis
     if t:
         gen, load = (int(x) for x in t.groups())
         times = (gen, load)
-    out = (rest + "\n" if rest else "") if native else r.stdout + (rest + "\n" if rest else "")
+    out = rest + "\n" if rest else ""
     return (mask(out), stats, times), made
 
 
@@ -118,29 +116,17 @@ def run(name: str, mode: list[str]) -> tuple[str, Run, Run, str | None]:
             return run_once(name, mode, cache), run_once(name, mode, cache)
 
     first, second = memo.memo(key(name, mode), job, memo.beside(name))
-    compiled = "--compile" in mode
-    path = os.path.join(GOLD, name + ("--compile" if compiled else "") + ".out")
-    if CMD != MSP:  # native's golden (tests/native.py's)
-        own = os.path.join(GOLD, name + ("--native-compile" if compiled else "--native") + ".out")
-        path = own if os.path.exists(own) or not os.path.exists(path) else path
-    want: str | None = None
-    if os.path.exists(path):
-        with open(path) as f:
-            want = f.read()
-    return name, first, second, want
+    return name, first, second, golden(name, "--compile" if "--compile" in mode else "") or None
 
 
 def key(name: str, mode: list[str]) -> list[str]:
-    return ["cache", name, *mode, *CMD[len(MSP) - 1:]]
+    return ["cache", name, *mode]
 
 
 def main(argv: list[str]) -> int:
-    if "--native" in argv:
-        CMD[:] = list(ELLA)
-    native = CMD != MSP
-    mode = (["--compile"] if "--compile" in argv else ["--interpret"]) if native else ["--compile"] if "--compile" in argv else []
+    mode = [] if "--compile" in argv else ["--interpret"]
     only = [a for a in argv[1:] if not a.startswith("--")]
-    names = experiments(only, prototype=not native)
+    names = experiments(only)
     results = memo.pmap(lambda n: run(n, mode), names, lambda n: key(n, mode))
     bad = 0
     print(

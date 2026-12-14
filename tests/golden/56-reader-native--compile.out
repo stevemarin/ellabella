@@ -23,5 +23,5 @@ stage 0 says: (("../prelude.eb" 50) ("../lib/read.eb" 44) ("56-reader-native.msp
   -
   nil
   #t
-(#f . "LangError: a form at line 1 isn't closed")
-(#f . "LangError: unknown character name #\\bogus (line 1)")
+(#f . "LangError: a form at line 1 isn't closed\n  at 56-reader-native.msp:53")
+(#f . "LangError: unknown character name #\\bogus (line 1)\n  at 56-reader-native.msp:54")

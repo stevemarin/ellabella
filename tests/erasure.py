@@ -7,7 +7,9 @@ erasure.
 
   python3 tests/erasure.py            every experiment
   python3 tests/erasure.py 01 17      only those whose names start so
-  python3 tests/erasure.py --native   with the native program, interpreting
+
+The native program runs them, interpreting; it prints the report last, on
+stdout. 15-wall-clock's counts follow the clock.
 """
 
 import os
@@ -16,7 +18,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import memo
-from golden import ELLA, ENV, MSP, ROOT, experiment, experiments
+from golden import EB, ENV, ROOT, experiment, experiments
 
 # runs erased, not erasable, calls compared, mismatches, staging errors
 type Counts = tuple[int, int, int, int, int]
@@ -29,7 +31,7 @@ SUMMARY = re.compile(
 EXPECTED = {"31-builders": 1}
 
 
-CMD = list(MSP)  # with --native, the native program, interpreting
+CMD = [*EB, "--interpret"]
 
 
 def run(name: str) -> tuple[str, Counts | None, list[str], bool]:
@@ -43,8 +45,7 @@ def run(name: str) -> tuple[str, Counts | None, list[str], bool]:
             check=False,
             env=ENV,
         )
-        # the prototype reports on stderr; the native program last, on stdout
-        return (r.stderr if CMD == MSP else r.stdout + r.stderr), r.returncode
+        return r.stdout + r.stderr, r.returncode
 
     stderr, code = memo.memo(key(name), job, memo.beside(name))
     m = SUMMARY.search(stderr)
@@ -58,14 +59,12 @@ def run(name: str) -> tuple[str, Counts | None, list[str], bool]:
 
 
 def key(name: str) -> list[str]:
-    return ["erasure", name, *CMD[len(MSP) - 1:]]
+    return ["erasure", name]
 
 
 def main(argv: list[str]) -> int:
-    if "--native" in argv:
-        CMD[:] = [*ELLA, "--interpret"]
     only = [a for a in argv[1:] if not a.startswith("--")]
-    names = experiments(only, prototype=CMD == MSP)
+    names = experiments(only)
     results = memo.pmap(run, names, key)
     total = [0, 0, 0, 0, 0]
     bad = 0

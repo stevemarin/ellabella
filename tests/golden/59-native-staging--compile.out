@@ -41,5 +41,11 @@ a loop:         `(fn (acc_1 n_2)
    (letrec sum-to_3
      (fn (acc_4 n_5) (if (= n_5 0) acc_4 (sum-to_3 (+ acc_4 3) (- n_5 1))))
      (sum-to_3 acc_1 n_2)))
-!! LangError: TypeError: '<' not supported between instances of 'Code' and 'int'
-  at 59-native-staging.msp:93
+R1, R2:         `(fn (x_1) (if (< x_1 0) (- 0 x_1) x_1))
+R6:             `(fn (x_1) (do (print "later:" 1) (+ x_1 1)))
+later: 1
+and runs:       42
+gen-app:        `(list 1 2 3)
+=== large
+400 genlets:    80200 160400
+generate 200 and run => 60300   time: #time

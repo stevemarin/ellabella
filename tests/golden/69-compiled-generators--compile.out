@@ -13,10 +13,10 @@ warm
 warm
 `(fn (x_1) (let t_2 (* x_1 x_1) (+ t_2 t_2)))
 
-compiled now: (#t #t #f #f #f)
+compiled now: (#t #t #t #t #t)
 
 === 19's compiler, generating 16 functions
 warm
 the same code each time: #t
-compiled: #f
+compiled: #t
 generate: #time

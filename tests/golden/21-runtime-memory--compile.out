@@ -45,5 +45,5 @@
   generated: ((functions . 16) (local . 3) (escaping . 0) (constants . 1) (sites (cons . 8) (list . 2)) (state 1 1 1 1 2 1 1 3 2 2 2 2 4 2 3 1) (nodes . 429))
 
 === generation is a phase: what the generator makes vs what it keeps
-  19, 16 functions   made: pairs 357   code values 266   kept: 1 code value of 429 nodes
-  17 zz              made: pairs 603   code values 99   kept: 1 code value of 194 nodes
+  19, 16 functions   made: pairs 320   code values 266   kept: 1 code value of 429 nodes
+  17 zz              made: pairs 569   code values 99   kept: 1 code value of 194 nodes

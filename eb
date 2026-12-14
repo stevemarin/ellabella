@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# The command: run a program with the native program, building it first if
+# its sources changed since it was last built.
+#
+#   ./eb [--interpret] [flags] file ...    run each file, compiling as it runs (65, 71)
+#   ./eb [flags] build file [dir/name]     run it, then write its kernels as C (41, 64)
+#   ./eb --self ...                        with eb1, the native program built by the native program (62)
+#
+# What it runs is eb0, build/native/eb-native-KEY (build/native/eb links to
+# it), KEY the digest of its sources. The seed builds it: cc compiles
+# bootstrap/eb-seed.c, the native program's C (`eb --seed` writes it), and
+# that builds the program from the sources as they are (`--build
+# --stdlib=DIR`). eb1 is eb0's `--build`. The other flags go to the program
+# (lib/native.eb's native-main): --interpret, --unchecked, --check-proofs,
+# --check-core, --erase-check, --cache=DIR, --cache-trace. A program runs in
+# its own directory, with the deepest stack the machine allows, since the
+# evaluator recurses as the program does.
+#
+# Under tests/memo.py (EB_DEPS_FILE set), the sources it built from are
+# recorded as read: a run depends on them.
+set -euo pipefail
+export LC_ALL=C
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+CACHE=$ROOT/build/native
+SEED=$ROOT/bootstrap/eb-seed.c
+CC=(cc -O2 -std=c11 -D_POSIX_C_SOURCE=199309L)  # runtime/eb.c's c-compile's
+
+sources() {
+  printf '%s\n' "$ROOT"/lib/*.eb
+  printf "$ROOT/%s\n" runtime/eb.c runtime/prelude.h prelude.eb base.eb builtins.eb
+  printf '%s\n' "$SEED"
+}
+
+digest() { sha1sum | cut -c1-16; }
+
+# `exe --build` in build/native, what it built the last line it prints
+rebuild() {
+  local exe=$1 out
+  shift
+  out=$(cd "$CACHE" && "$exe" --build "$@") || {
+    echo "!! the native program didn't build itself:" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  }
+  out=${out##*$'\n'}
+  [[ -f $out ]] || { echo "!! the native program didn't build itself: $out" >&2; exit 1; }
+  printf '%s\n' "$out"
+}
+
+# install src as dst, atomically, and drop the earlier builds of its kind
+install_as() {
+  local src=$1 dst=$2 kind=$3
+  cp "$src" "$dst.tmp.$$"
+  for old in "$CACHE"/"$kind"-*; do
+    [[ $old == "$dst" || $old == "$dst.tmp.$$" ]] || rm -f "$old"
+  done
+  mv "$dst.tmp.$$" "$dst"
+}
+
+ulimit -s "$(ulimit -H -s)"
+
+SELF=0
+ARGS=()
+for a in "$@"; do
+  case $a in
+    --self | --native-self) SELF=1 ;;
+    --compile) ;;  # compiling is the default (71)
+    *) ARGS+=("$a") ;;
+  esac
+done
+
+KEY=$(sources | xargs cat | digest)
+EB0=$CACHE/eb-native-$KEY
+EB1=$CACHE/eb-self-$KEY
+WANT=$EB0
+((SELF)) && WANT=$EB1
+
+if [[ ! -x $WANT ]]; then
+  mkdir -p "$CACHE"
+  exec 9>"$CACHE/.lock"  # one build at a time; who waited finds it built
+  flock 9
+  if [[ ! -x $EB0 ]]; then
+    seed=$CACHE/eb-seed-$(digest <"$SEED")
+    if [[ ! -x $seed ]]; then
+      if ! err=$("${CC[@]}" -o "$seed.tmp.$$" "$SEED" -lm 2>&1); then
+        echo "!! the seed didn't build:" >&2
+        printf '%s\n' "$err" >&2
+        exit 1
+      fi
+      for old in "$CACHE"/eb-seed-*; do [[ $old == "$seed.tmp.$$" ]] || rm -f "$old"; done
+      mv "$seed.tmp.$$" "$seed"
+    fi
+    install_as "$(rebuild "$seed" --stdlib="$ROOT")" "$EB0" eb-native
+    ln -sfn "$(basename "$EB0")" "$CACHE/eb"  # build/native/eb file.msp, or --build (62b)
+  fi
+  if ((SELF)) && [[ ! -x $EB1 ]]; then
+    install_as "$(rebuild "$EB0")" "$EB1" eb-self
+  fi
+  exec 9>&-
+fi
+
+if [[ -n ${EB_DEPS_FILE:-} ]]; then
+  { sources; printf '%s\n' "$ROOT/eb"; } >>"$EB_DEPS_FILE"
+fi
+
+FLAGS=()
+FILES=()
+for a in ${ARGS[@]+"${ARGS[@]}"}; do
+  case $a in
+    --cache=*) FLAGS+=("--cache=$(realpath -m "${a#--cache=}")") ;;  # the program runs in its own directory
+    --*) FLAGS+=("$a") ;;
+    *) FILES+=("$a") ;;
+  esac
+done
+
+# one run, in the program's directory -> its exit status
+run() {
+  local path status=0
+  path=$(realpath "$1")
+  shift
+  (cd "$(dirname "$path")" && exec "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} "$@" "$path") || status=$?
+  if ((status > 1)); then
+    echo "!! native: the native program exited with status $status"
+  fi
+  return "$status"
+}
+
+if [[ ${FILES[0]:-} == build ]]; then
+  if ((${#FILES[@]} < 2 || ${#FILES[@]} > 3)); then
+    echo "usage: eb build file [dir/name]"
+    exit 2
+  fi
+  file=${FILES[1]}
+  stem=$(basename "${file%.*}")
+  out=${FILES[2]:-build/$stem}
+  status=0
+  run "$file" "--emit=$out" || status=$?
+  if ((status == 0)); then
+    case $out in /*) ;; *) out=$(dirname "$(realpath "$file")")/$out ;; esac
+    for ext in .h .c; do realpath -m --relative-to=. "$out$ext"; done
+  fi
+  exit "$status"
+fi
+
+for f in ${FILES[@]+"${FILES[@]}"}; do
+  status=0
+  run "$f" || status=$?
+  ((status == 0)) || exit "$status"
+done

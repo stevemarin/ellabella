@@ -1,8 +1,8 @@
 """What a run reads, for tests/memo.py: when EB_DEPS_FILE is set, every file
 this Python process opens for reading is appended to it, as a real path.
-memo.py puts this directory first on PYTHONPATH, so the prototype, and the
-Python side of the native program (`ellabella2` without `--proto`), load it
-at startup; runtime/eb.c's read-file does the same for the native program.
+memo.py puts this directory first on PYTHONPATH, so a harness it runs (all.py
+runs verify.py so) loads it at startup; runtime/eb.c's read-file does the
+same for the native program, and ./eb for the sources it built it from.
 Imports are opens too, of a module's .py or its cached .pyc."""
 
 import os

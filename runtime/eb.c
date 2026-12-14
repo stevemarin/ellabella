@@ -967,6 +967,13 @@ static V eb_object_words(V x) {
   return EB_FIX(EB_NSHOWN(EB_OBJ(x)));
 }
 /* (c-temp-path suffix) -> a new file's path in the C cache's directory */
+/* (c-exit status): the program ends, its output flushed, with status: the
+   native program's run that failed (the prototype's exit 1) */
+static V eb_c_exit(V status) {
+  int n = (int)eb_ival(status, "c-exit");
+  fflush(stdout), fflush(stderr);
+  exit(n);
+}
 static V eb_c_temp_path(V suffix) {
   if (!eb_kind_is(suffix, K_STR)) eb_trap("c-temp-path: expected a string");
   const char *tmp = getenv("TMPDIR");

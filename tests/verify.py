@@ -24,15 +24,16 @@ of tests/verify/kernels.msp, and reports each against what was found then:
   wp-cgen          Frama-C WP on what CGen emits (build/kernels.c): its
                    contracts and the loop invariants and variants it infers
                    prove, for any length, all but gather's trusted read
-  wp-experiments   Frama-C WP on every experiment's kernels, as `ellabella2
-                   build` writes them: proved / total goals per experiment,
+  wp-experiments   Frama-C WP on every experiment's kernels, as `eb build`
+                   writes them: proved / total goals per experiment,
                    and the goals left (WP_EXPERIMENTS); not with --fast
   fuzz             random kernel Core, run and C on edge cases: 0 mismatches
 
-  python3 tests/verify.py [--fast] [--native] [check ...]
-                                     --fast: smaller CBMC bounds; --native: the
-                                     C the native program emits (64), not the
-                                     prototype's
+  python3 tests/verify.py [--fast] [check ...]
+                                     --fast: smaller CBMC bounds
+
+The C is what the native program emits (lib/cgen.eb, 64), the prototype's
+byte for byte until it retired (2026-12-14).
 
 A result other than the recorded one is a change, printed as CHANGED, and
 the exit status is 1: either something broke, or a finding was fixed and
@@ -63,10 +64,9 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 import memo
-from golden import ELLA, ENV, ROOT
-from golden import MSP as PROTOTYPE
+from golden import EB, ENV, ROOT
 
-MSP = list(PROTOTYPE)  # with --native, the native program (64)
+MSP = [*EB, "--interpret"]
 
 VERIFY = os.path.join(ROOT, "tests", "verify")
 BUILD = os.path.join(VERIFY, "build")
@@ -162,8 +162,7 @@ def prove(cmd: list[str], cwd: str = VERIFY, idirs: list[str] | None = None, tim
     """run(cmd) for a prover (CBMC, Frama-C), whose answer depends only on
     its command and the C it reads: the files named in cmd and what they
     include. That answer is kept (build/test-memo/provers/) and reused while
-    they are unchanged, so the C that --native emits, the prototype's byte
-    for byte, isn't proved twice, and a change that leaves the C as it was
+    they are unchanged, so a change that leaves the C as it was
     proves nothing again. --fresh proves anyway."""
     idirs = [os.path.join(cwd, d) for d in (idirs or [])] + [cwd]
     files: set[str] = set()
@@ -399,8 +398,6 @@ def fuzz() -> Result:
 
 def main(argv: list[str]) -> int:
     fast = "--fast" in argv
-    if "--native" in argv:
-        MSP[:] = [*ELLA, "--interpret"]
     only = [a for a in argv if not a.startswith("--")]
     checks: list[tuple[str, Callable[[], Result]]] = [
         ("emit", emit),

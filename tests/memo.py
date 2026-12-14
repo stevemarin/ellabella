@@ -4,11 +4,11 @@ reused while none of them has changed.
 A job is a function of a key (the harness, the experiment, the mode) that
 runs subprocesses through `run`. While it runs, every file those
 processes read is recorded: Python's opens by an audit hook
-(tests/deps/sitecustomize.py), the native program's read-file by
-runtime/eb.c, both through EB_DEPS_FILE. That covers the experiment, what
-it imports and loads, the prelude, the prototype's own modules, and for a
-native run the native program's sources (native.py reads them all to key
-its build). Files beside the experiment (`NN-*`, `experiments/NN/`), which
+(tests/deps/sitecustomize.py: a harness run whole, as all.py runs
+verify.py), the native program's read-file by runtime/eb.c, and the sources
+./eb built the native program from, all through EB_DEPS_FILE. That covers
+the experiment, what it imports and loads, the prelude and the native
+program's sources. Files beside the experiment (`NN-*`, `experiments/NN/`), which
 cc may read as headers, and the harness's own source are added. A result
 is reused when every recorded file has the content it had; the harness
 then compares it with the goldens as if it had just run.

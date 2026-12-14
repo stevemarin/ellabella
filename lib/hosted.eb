@@ -272,7 +272,7 @@
         (list 'trace-id 1 (bin1 "eb_trace_id")) (list 'trace-reach 2 (bin "eb_trace_reach"))
         (list 'heap-reach 1 (bin1 "eb_heap_reach")) (list 'object-words 1 (bin1 "eb_object_words"))
         (list 'map-words 0 (fn (as) "eb_map_words_now()")) (list 'host-fn? 1 (bin1 "eb_host_fn_p"))
-        (list 'c-temp-path 1 (bin1 "eb_c_temp_path"))
+        (list 'c-temp-path 1 (bin1 "eb_c_temp_path")) (list 'c-exit 1 (bin1 "eb_c_exit"))
         (list 'builder-arena 1 (bin1 "eb_builder_arena")) (list 'builder-arena! 2 (bin "eb_builder_arena_set"))
         (list 'c-image-dump 3 (bin "eb_image_dump")) (list 'c-image-load -1 (varargs "eb_image_load"))
         (list 'c-fork-join 2 (bin "eb_fork_join")) (list 'content-digest 1 (bin1 "eb_content_digest"))))

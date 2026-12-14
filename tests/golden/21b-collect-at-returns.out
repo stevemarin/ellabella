@@ -1,9 +1,9 @@
 
-=== 02 interpreter, main 15  allocated 7943  ideal peak 38
-    never collect        peak 7943  copied 0 (0%)  collections 0  escapes 0
-    T=256                peak 673  copied 0 (0%)  collections 27  escapes 0
-    T=256, doubling      peak 673  copied 0 (0%)  collections 27  escapes 0
-    T=0,   doubling      peak 7943  copied 5976 (75%)  collections 3972  escapes 0
+=== 02 interpreter, main 15  allocated 7940  ideal peak 66
+    never collect        peak 7940  copied 0 (0%)  collections 0  escapes 0
+    T=256                peak 670  copied 0 (0%)  collections 27  escapes 0
+    T=256, doubling      peak 670  copied 0 (0%)  collections 27  escapes 0
+    T=0,   doubling      peak 7940  copied 5976 (75%)  collections 3972  escapes 0
 
 === 17 tri-sum with lists, n = 200  allocated 60101  ideal peak 20301
     never collect        peak 60101  copied 0 (0%)  collections 0  escapes 0
@@ -17,13 +17,13 @@
     T=256, doubling      peak 18742  copied 1227 (1%)  collections 266  escapes 0
     T=0,   doubling      peak 37737  copied 37305 (51%)  collections 20745  escapes 0
 
-=== 19 sort 40, interpreted  allocated 17233  ideal peak 440
+=== 19 sort 40, interpreted  allocated 17233  ideal peak 475
     never collect        peak 17233  copied 0 (0%)  collections 0  escapes 0
     T=256                peak 2273  copied 746 (4%)  collections 64  escapes 0
     T=256, doubling      peak 2273  copied 746 (4%)  collections 64  escapes 0
     T=0,   doubling      peak 11028  copied 13257 (76%)  collections 11196  escapes 0
 
-=== 19 calc 40, interpreted  allocated 17113  ideal peak 429
+=== 19 calc 40, interpreted  allocated 17113  ideal peak 475
     never collect        peak 17113  copied 0 (0%)  collections 0  escapes 0
     T=256                peak 2298  copied 310 (1%)  collections 55  escapes 0
     T=256, doubling      peak 2298  copied 310 (1%)  collections 55  escapes 0

@@ -93,11 +93,11 @@ evaluate, in C:
   records cross both ways: (7 #<add #<ref x> #<lit 4>>)
   an unbound ref, in C:   LangError: hosted: cdr of #f
   and at stage 0:         LangError: cdr of #f
-  heap, depth 14: ((allocated . 251336) (collections . 38) (copied . 120136) (peak . 134578) (builders . 0))
+  heap, depth 14: ((allocated . 251336) (collections . 38) (copied . 120136) (peak . 134570) (builders . 0))
 
 === 3. a loop that allocates: collected at each tail call
-  churn 1000000:      3000000 ((allocated . 9000000) (collections . 2192) (copied . 0) (peak . 4116) (builders . 0))
-  churn-keep 100000:  100000 ((allocated . 1200000) (collections . 10) (copied . 2097144) (peak . 1200012) (builders . 0))
+  churn 1000000:      3000000 ((allocated . 9000000) (collections . 2192) (copied . 0) (peak . 4104) (builders . 0))
+  churn-keep 100000:  100000 ((allocated . 1200000) (collections . 10) (copied . 2097144) (peak . 1200000) (builders . 0))
    static V g_churn(V v_n_1_2, V v_acc_2) {
      EB_ENTER;
    top:;

@@ -1,6 +1,6 @@
-steps a call: 0
-about the calls that pay for compiling: (no steps)
-before a call: #t
-compiled at call: 0
+steps a call: 3610
+about the calls that pay for compiling: 1385
+before a call: #f
+compiled at call: 1387
 after it: #t
 and still right: 598

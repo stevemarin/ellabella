@@ -1,78 +1,32 @@
 #!/usr/bin/env python3
-"""The reader in eb (56), native, against the prototype's: lib/read.eb is
-compiled to a standalone program by the hosted tier (hosted-exe); it reads
-every source file (the experiments, their modules, the prelude, lib/) and
-prints each form as canonical text (dump-form). This harness writes the
-prototype's reading of the same files in the same text, and compares.
+"""The reader in eb (56), native, against the prototype's reading: lib/read.eb
+is compiled to a standalone program by the hosted tier (hosted-exe); it reads
+every experiment's source (the experiments and their modules, in the
+S-expression syntax) and prints each form as canonical text (dump-form).
+tests/golden/reader.out is the prototype's reading of the same files in the
+same text, recorded when it retired (2026-12-14); since then a new or
+changed source is recorded with --update, from the native reader.
 
-  python3 tests/reader.py [-v]
+  python3 tests/reader.py [--update]
 """
 
 import difflib
 import glob
 import os
-import subprocess
 import sys
 import tempfile
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "src"))
+import memo
+from golden import EB, ENV, GOLD, ROOT
 
-from ellabella2.reader import Form, parse, tokenize
-from ellabella2.values import Sym, show_float
+GOLDEN = os.path.join(GOLD, "reader.out")
 
 
 def sources() -> list[str]:
-    pats = ["experiments/*.msp", "experiments/*.eb", "experiments/*/*.msp", "experiments/*/*.eb",
-            "prelude.eb", "base.eb", "builtins.eb", "lib/*.eb"]  # fmt: skip
-    return sorted({os.path.join(ROOT, p) for pat in pats for p in glob.glob(os.path.join(ROOT, pat))})
-
-
-def escape(s: str) -> str:
-    out = []
-    for b in s.encode():
-        if b == 92:
-            out.append("\\\\")
-        elif b == 34:
-            out.append('\\"')
-        elif b == 10:
-            out.append("\\n")
-        elif b < 32 or b > 126:
-            out.append(f"\\x{b:02x}")
-        else:
-            out.append(chr(b))
-    return "".join(out)
-
-
-def dump(x: object) -> str:
-    """lib/read.eb's dump-form, of the prototype's reading."""
-    if isinstance(x, Form):
-        return "(" + str(x.pos[1] if x.pos else 0) + ":" + "".join(" " + dump(y) for y in x) + ")"
-    if x is True:
-        return "#t"
-    if x is False:
-        return "#f"
-    if x is None:
-        return "nil"
-    if isinstance(x, int):
-        return str(x)
-    if isinstance(x, float):  # (80)
-        return show_float(x)
-    if isinstance(x, Sym):
-        return x.name
-    if isinstance(x, str):
-        return '"' + escape(x) + '"'
-    raise TypeError(f"can't dump {x!r}")
-
-
-def prototype(paths: list[str]) -> str:
-    out = []
-    for p in paths:
-        out.append("== " + p)
-        with open(p) as f:
-            out.extend(dump(x) for x in parse(tokenize(f.read()), os.path.basename(p)))
-    return "\n".join(out) + "\n"
+    """The files read, relative to the repository."""
+    pats = ["experiments/*.msp", "experiments/*.eb", "experiments/*/*.msp", "experiments/*/*.eb"]
+    return sorted({os.path.relpath(p, ROOT) for pat in pats for p in glob.glob(os.path.join(ROOT, pat))})
 
 
 def native(paths: list[str]) -> tuple[str, float]:
@@ -87,16 +41,12 @@ def native(paths: list[str]) -> tuple[str, float]:
                 "(print (c-exec (hosted-exe\n"
                 "  `(do (map (fn (p) (do (print (string-append \"== \" p))\n"
                 "                        (map (fn (x) (print (dump-form x)))\n"
-                "                             (read-forms (read-file p) p))))\n"
+                f'                             (read-forms (read-file (string-append "{ROOT}/" p)) p))))\n'
                 f"            (list {quoted}))\n"
                 "       nil))))\n"
             )
         t0 = time.time()
-        r = subprocess.run(
-            [sys.executable, "-m", "ellabella2", driver],
-            capture_output=True, text=True, cwd=ROOT, check=False,
-            env={**os.environ, "PYTHONPATH": os.path.join(ROOT, "src")},
-        )  # fmt: skip
+        r = memo.run([*EB, driver], capture_output=True, text=True, cwd=ROOT, check=False, env=ENV)
         if r.returncode or r.stdout.startswith("!!"):
             sys.exit(f"the native reader failed:\n{r.stdout[-3000:]}{r.stderr[-3000:]}")
         return r.stdout, time.time() - t0
@@ -104,15 +54,21 @@ def native(paths: list[str]) -> tuple[str, float]:
 
 def main(argv: list[str]) -> int:
     paths = sources()
-    want = prototype(paths)
     got, secs = native(paths)
+    if "--update" in argv:
+        with open(GOLDEN, "w") as f:
+            f.write(got)
+        print(f"recorded the native reader's reading of {len(paths)} files")
+        return 0
+    with open(GOLDEN) as f:
+        want = f.read()
     wf, gf = want.split("\n== "), got.split("\n== ")
     same = sum(a == b for a, b in zip(wf, gf))
     if want != got:
         sys.stdout.writelines(list(difflib.unified_diff(
-            want.splitlines(True), got.splitlines(True), "prototype", "native", n=1))[:40])  # fmt: skip
+            want.splitlines(True), got.splitlines(True), "golden", "native", n=1))[:40])  # fmt: skip
     forms = want.count("\n") - len(paths)
-    print(f"{same}/{len(paths)} files read alike ({forms} forms); building and running the native reader took {secs:.1f} s")
+    print(f"{same}/{len(paths)} files read as recorded ({forms} forms); building and running the native reader took {secs:.1f} s")
     return 0 if want == got else 1
 
 

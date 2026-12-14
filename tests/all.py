@@ -5,14 +5,13 @@ haven't changed, so after a small change only what it can affect runs.
 Their reports follow in a fixed order, then a table of what passed, how
 long each took and how many runs it reused.
 
-  python3 tests/all.py                 every harness but evaleb, mypy and ruff
+  python3 tests/all.py                 every harness but self, mypy and ruff
   python3 tests/all.py --fresh         reusing nothing
   python3 tests/all.py golden native   only these (names below)
-  python3 tests/all.py --evaleb        evaleb too: --eval=eb, the bridge 52-55 built
-                                       and 56 froze; after a change to the evaluator
-                                       or what it calls. Half of all the work when
-                                       it runs (its 69 and 70 take 20-30 min each)
-  python3 tests/all.py --no-verify     all but verify and verify-native (~12 min each when they run)
+  python3 tests/all.py --self          self too: the goldens run by eb1, and the fixed
+                                       point (golden.py --self); after a change to what
+                                       builds the native program
+  python3 tests/all.py --no-verify     all but verify (~12 min when it runs)
 
 verify.py isn't a harness of experiments: it is reused whole, while nothing
 it read (the C back end, the proof library, tests/verify/) has changed.
@@ -32,16 +31,14 @@ HARNESSES: dict[str, list[str]] = {
     "golden": [PY, f"{T}/golden.py"],
     "erasure": [PY, f"{T}/erasure.py"],
     "cache": [PY, f"{T}/cache.py"],
-    "evaleb": [PY, f"{T}/evaleb.py"],
-    "native": [PY, f"{T}/native.py"],
+    "self": [PY, f"{T}/golden.py", "--self"],
     "reader": [PY, f"{T}/reader.py"],
     "verify": [PY, f"{T}/verify.py"],
-    "verify-native": [PY, f"{T}/verify.py", "--native"],
     "mypy": ["uv", "run", "mypy"],
-    "ruff": ["uv", "run", "ruff", "check", "src", "tests"],
+    "ruff": ["uv", "run", "ruff", "check", "tests"],
 }
-WHOLE = {"verify", "verify-native"}  # reused as one run
-ON_REQUEST = {"evaleb"}
+WHOLE = {"verify"}  # reused as one run
+ON_REQUEST = {"self"}
 
 
 def run(name: str) -> tuple[str, int, str, float]:
@@ -74,8 +71,6 @@ def main(argv: list[str]) -> int:
     if not names:
         names = [n for n in HARNESSES if (n not in ON_REQUEST or f"--{n}" in argv)
                  and not ("--no-verify" in argv and n in WHOLE)]  # fmt: skip
-    # verify and verify-native share tests/verify/build/, so one runs after the other,
-    # and the second finds the first's proofs of the same C (verify.prove)
     groups = [[n] for n in names if n not in WHOLE] + [[n for n in names if n in WHOLE]]
     with ThreadPoolExecutor(max_workers=len(groups)) as pool:
         done = {r[0]: r for g in pool.map(lambda g: [run(n) for n in g], groups) for r in g}
