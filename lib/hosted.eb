@@ -305,6 +305,7 @@
         (else
          (let h (car e)
            (cond ((one-of? h '(quote %const)) (cons nil (constant (k-st k) (cadr e))))
+                 ((eq? h '%where) (comp-at (cadr e) (caddr e) k env tl))
                  ((eq? h 'if) (comp-if (cadr e) (caddr e) (if (null? (cdr (cddr e))) nil (cadddr e)) k env tl))
                  ((eq? h 'cond) (comp (cond->if (cdr e)) k env tl))
                  ((eq? h 'and) (comp-and (cdr e) k env))
@@ -315,7 +316,37 @@
                  ((eq? h 'fn) (comp-fn e k env))
                  ((one-of? h '(set! while)) (error "hosted:" h "is for kernels only"))
                  ((one-of? h '(run code)) (error "hosted: staging inside the hosted tier is S5's:" h))
-                 (else (comp-call h (cdr e) k env tl)))))))
+                 (else (comp-call h (cdr e) k env tl #f)))))))
+
+;; (%where "at file:line" e) (82): e's source position, which the compiler's
+;; units carry (native.eb's ast->datum-at). A call sets eb_pos to it after
+;; its arguments, so an error there is located as the evaluator locates it.
+(def (comp-at w e k env tl)
+  (if (and (pair? e) (sym? (car e))
+           (not (one-of? (car e) '(quote %const %where if cond and or do let letrec fn set! while run code))))
+      (comp-call (car e) (cdr e) k env tl w)
+      (comp e k env tl)))
+(def (pos-lines at) (if at (list (string-append "eb_pos = " (c-string at) ";")) nil))
+(def (positions? k) ((k-global k) '%shared-unit))   ; only the compiler's units have them
+;; A store of the position just stored is dropped: eb_pos changes only at a
+;; function's own stores, since what it calls puts eb_pos back as it found
+;; it. Conservatively, only within a block: a brace, a label or a goto
+;; forgets what was stored.
+(def (drop-repeats lines)
+  (letrec go (fn (ls last)
+               (if (null? ls) nil
+                   (let* ((l (car ls)) (t (trim-left l 0)))
+                     (cond ((prefix? "eb_pos = " t)
+                            (if (equal? t last) (go (cdr ls) last) (cons l (go (cdr ls) t))))
+                           ((or (has-byte? l 123) (has-byte? l 125) (has-byte? l 58) (prefix? "goto " t))   ; { } : goto
+                            (cons l (go (cdr ls) #f)))
+                           (else (cons l (go (cdr ls) last)))))))
+    (go lines #f)))
+(def (trim-left s i) (if (and (< i (string-length s)) (= (string-ref s i) 32)) (trim-left s (+ i 1)) (substring s i (string-length s))))
+(def (prefix? p s)
+  (and (<= (string-length p) (string-length s))
+       (letrec go (fn (i) (or (= i (string-length p)) (and (= (string-ref p i) (string-ref s i)) (go (+ i 1))))) (go 0))))
+(def (has-byte? s c) (letrec go (fn (i) (and (< i (string-length s)) (or (= (string-ref s i) c) (go (+ i 1))))) (go 0)))
 
 (def (comp-var x k env)
   (let b (assoc x env)
@@ -443,9 +474,11 @@
     (do (push! (st-protos st) (string-append head ";"))
         (push! (st-funs st)
                (string-join (append (cons (string-append head " {")
-                                          (cons "  EB_ENTER;" (if (loops? (car pb)) (list "top:;") nil)))
-                                    (append (indent (car pb))
-                                            (list (string-append "  return EB_LEAVE(" (cdr pb) ");") "}")))
+                                          (cons "  EB_ENTER;" (append (if (positions? k) (list "  EB_POS_ENTER;") nil)
+                                                                      (if (loops? (car pb)) (list "top:;") nil))))
+                                    (append (indent (if (positions? k) (drop-repeats (car pb)) (car pb)))
+                                            (append (if (positions? k) (list "  EB_POS_LEAVE;") nil)
+                                                    (list (string-append "  return EB_LEAVE(" (cdr pb) ");") "}"))))
                             "\n")))))
 (def (loops? lines)                ; does a body jump back to its start?
   (and (pair? lines) (or (ends-with? (car lines) "goto top;") (loops? (cdr lines)))))
@@ -485,7 +518,7 @@
               (temp k (string-append "eb_closure(" w ", " (show n) ", 0, 0)"))))))))
 
 ;; ---------------------------------------------------------------- calls
-(def (comp-call h args k env tl)
+(def (comp-call h args k env tl at)   ; at: the call's position, or #f
   (let* ((b (and (sym? h) (assoc h env)))
          (entry (cond ((and b (eq? (cadr b) 'fn)) (cdr b))
                       ((or b (not (sym? h))) #f)
@@ -502,20 +535,21 @@
                                                        ", " (c-array (cdr p)) ");")
                                         "goto top;"))
                           "EB_NIL"))
-                   (else (with-lines (car p) (temp k (string-append (cadr entry) "(" (comma (append (cdr p) (cadddr entry))) ")")))))))
+                   (else (with-lines (append (car p) (pos-lines at))
+                                     (temp k (string-append (cadr entry) "(" (comma (append (cdr p) (cadddr entry))) ")")))))))
           ((and entry (eq? (car entry) 'prim))
            (let* ((pr (assoc h (st-prims (k-st k)))) (p (seq (map (fn (a) (comp a k env #f)) args))))
              (if (or (< (prim-arity pr) 0) (= (prim-arity pr) (length args)))
-                 (with-lines (car p) (temp k (r1-guard h (cdr p) ((prim-c pr) (cdr p)) k)))
+                 (with-lines (append (car p) (pos-lines at)) (temp k (r1-guard h (cdr p) ((prim-c pr) (cdr p)) k)))
                  (error "hosted:" h "takes" (prim-arity pr) "arguments, called with" (length args)))))
           ((and (> (length args) 4) ((k-global k) '%shared-unit))   ; through the evaluator (70)
            (let* ((ph (comp h k env #f)) (p (seq (map (fn (a) (comp a k env #f)) args))))
-             (with-lines (append (car ph) (car p))
+             (with-lines (append (car ph) (append (car p) (pos-lines at)))
                          (temp k (string-append "eb_apply_hook(" (cdr ph) ", " (show (length args)) ", " (c-array (cdr p)) ")")))))
           ((> (length args) 4) (error "hosted: a call of an unknown function with more than 4 arguments"))
           (else
            (let* ((ph (comp h k env #f)) (p (seq (map (fn (a) (comp a k env #f)) args))))
-             (with-lines (append (car ph) (car p))
+             (with-lines (append (car ph) (append (car p) (pos-lines at)))
                          (temp k (string-append "EB_CALL" (show (length args)) "(" (comma (cons (cdr ph) (cdr p))) ")"))))))))
 
 ;; R1 (43) in a unit on the native program's heap (69): a primitive given

@@ -1,0 +1,108 @@
+; 82 — source positions in compiled code.
+;
+;   ./eb experiments/82-positions-in-compiled-code.msp
+;   ./eb --interpret experiments/82-positions-in-compiled-code.msp
+;
+; An error names where it happened (22): "at FILE:LINE", the innermost
+; application that has a position, or "in code generated at FILE:LINE" for
+; code a bracket made. Until now that held only for interpreted code: a
+; function the native program compiled (63, 65) knew no positions, so its
+; errors were located at the nearest interpreted caller, and a golden
+; compared compiled output with interpreted output only after dropping
+; every location line. Since compiling is the default (71), that is what a
+; user saw.
+;
+; Now the compiler's units carry Core's positions (native.eb's
+; ast->datum-at wraps each application in (%where "at FILE:LINE" e)), and a
+; compiled call stores its position in the runtime's eb_pos just before it
+; calls, after its arguments: one store of a constant. When a trap unwinds
+; to a try, the message gets eb_pos's position unless it has one, as the
+; evaluator's core-located appends the innermost application's. A compiled
+; function puts back on return the eb_pos it found, so interpreted code,
+; which never sets it, sees none once compiled code it called has
+; returned; the hooks into the evaluator (an interpreted function called
+; from compiled code, an island) clear it while interpreted code runs, so
+; the evaluator locates what happens there. A primitive only the evaluator
+; has (error, print), called through the hook, keeps the call's position.
+;
+; The acceptance test: each error below prints the same location compiled
+; as interpreted (the harness compares this experiment's two runs whole,
+; with no --compile golden of its own), while compiled? says the function
+; that failed was compiled (and interpreting, the line says #t too).
+
+(def (report label thunk)          ; a value, or the error with its location
+  (let r (try thunk)
+    (print label (if (car r) (cdr r) (cdr r)))))
+(def (warm f args)                 ; call f with args until f is compiled (if compiling)
+  (letrec go (fn (k)
+               (if (or (not (compiling?)) (compiled? f) (> k 400)) k
+                   (do (apply f args) (go (+ k 1)))))
+    (go 0)))
+(def (compiled-now f) (or (not (compiling?)) (compiled? f)))   ; #t interpreting: the runs agree whole
+
+;; ---------------------------------------- 1. a primitive's error
+(print "=== 1. errors in a compiled function's body")
+(def (first-of x)
+  (do (letrec spin (fn (n) (if (= n 0) 0 (spin (- n 1)))) (spin 20000))
+      (car x)))
+(warm first-of '((1 2)))
+(print "first-of compiled:" (compiled-now first-of))
+(report "car of 5:" (fn () (first-of 5)))
+
+(def (scaled v i)
+  (do (letrec spin (fn (n) (if (= n 0) 0 (spin (- n 1)))) (spin 20000))
+      (* (vector-ref v i)
+         4611686018427387904)))
+(warm scaled (list (vector 1) 0))
+(print "scaled compiled:" (compiled-now scaled))
+(report "out of range:" (fn () (scaled (vector 1 2) 5)))
+(report "overflow:    " (fn () (scaled (vector 1 2) 1)))
+
+;; ---------------------------------------- 2. error, through the evaluator
+(print "")
+(print "=== 2. (error ...) in compiled code: the evaluator's primitive, at its call")
+(def (checked-sqrt x)
+  (do (letrec spin (fn (n) (if (= n 0) 0 (spin (- n 1)))) (spin 20000))
+      (if (< x 0)
+          (error "checked-sqrt: negative" x)
+          (sqrt (int->float x)))))
+(warm checked-sqrt '(4))
+(print "checked-sqrt compiled:" (compiled-now checked-sqrt))
+(report "negative:" (fn () (checked-sqrt -1)))
+
+;; ---------------------------------------- 3. calls across the tiers
+(print "")
+(print "=== 3. compiled calling compiled, and calling interpreted code")
+(def (outer x)
+  (do (letrec spin (fn (n) (if (= n 0) 0 (spin (- n 1)))) (spin 20000))
+      (+ 1 (first-of x))))         ; the error is first-of's, at its car
+(warm outer '((1)))
+(print "outer compiled:" (compiled-now outer))
+(report "through outer:" (fn () (outer 7)))
+(def (apply-to f x)                ; f is whatever it's given: an interpreted closure here
+  (do (letrec spin (fn (n) (if (= n 0) 0 (spin (- n 1)))) (spin 20000))
+      (f x)))
+(warm apply-to (list (fn (y) y) 3))
+(print "apply-to compiled:" (compiled-now apply-to))
+(report "an interpreted lambda:" (fn () (apply-to (fn (y)
+                                                       (vector-ref (vector) y))
+                                                   3)))
+
+;; ---------------------------------------- 4. what comes after
+(print "")
+(print "=== 4. after compiled code returns or is caught, interpreted errors are the evaluator's")
+(report "caught inside, then fine:" (fn () (do (try (fn () (first-of 5))) (first-of '(9)))))
+(report "an interpreted error after a compiled call:"
+        (fn () (let v (first-of '(1))
+                 (cdr v))))
+(report "a compiled call's value, then a bad car:"
+        (fn () (car (first-of '(1)))))
+
+;; ---------------------------------------- 5. generated code
+(print "")
+(print "=== 5. code a bracket made, compiled")
+(def (make-get k) `(fn (v) (do (letrec spin (fn (n) (if (= n 0) 0 (spin (- n 1)))) (spin 20000)) (vector-ref v ~(lift k)))))
+(def get3 (run (make-get 3)))
+(warm get3 (list (vector 0 1 2 3)))
+(print "get3 compiled:" (compiled-now get3))
+(report "get3 of a short vector:" (fn () (get3 (vector 0))))

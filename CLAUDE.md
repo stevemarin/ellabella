@@ -149,6 +149,10 @@ Plan 5).
   unchanged. The glue converts a float through `eb_kh`'s `fval`/`mkflt` (kind 13), and its own names are `eb_` ones,
   since a kernel's C name may be anything. c-import reads a C `double` as f64; a C function with one is called at stage
   0 through value glue (native.eb's `cf-value-glue`), not an array of int64s. A record field may be `f64`.
+- Since 82 compiled code has source positions: native.eb's `ast->datum-at` wraps a unit's applications in
+  `(%where "at FILE:LINE" e)`, and hosted.eb's `comp-at` stores it in runtime/eb.c's `eb_pos` (shared state) before the
+  call. `eb_try` appends it to a trap's message as `core-located` does; a compiled function restores `eb_pos` on return
+  and the evaluator's hooks clear it. `%at` is eval.eb's own name, not a marker.
 - Since the freeze (2026-12-14, after 80) the prototype gets no new features, and nothing needs it to run: the native
   program is built from a seed, `bootstrap/eb-seed.c`, the native program's C with no standard library's path in it
   (`build/native/eb --seed` writes it). `./eb` builds it with cc and has it build eb0 (`--build --stdlib=DIR`),

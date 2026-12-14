@@ -82,6 +82,7 @@ typedef struct {
   V *fork_top;
   V **pins; /* shared units' constants: each one's (low, high), 2 a unit */
   long npins, cappins, fork_pins;
+  const char *pos; /* compiled code's position: what it does now, "at file:line" (82), or 0 */
 } eb_shared;
 #ifdef EB_SHARED_UNIT
 static eb_shared *eb_shp; /* the program's: eb_shared_run sets it */
@@ -118,6 +119,17 @@ static eb_shared eb_sh_own = {.fp = &eb_sh_own.root};
 #define eb_temps (EB_SH.temps)
 #define eb_map_words (EB_SH.map_words)
 #define eb_fork_top (EB_SH.fork_top)
+/* Source positions in compiled code (82). The compiler's code sets eb_pos
+   to the position of each call it makes, after its arguments, as the
+   evaluator locates an error at the innermost application that has one
+   (core.eb's core-located); a function puts back on return what it found
+   (EB_POS_ENTER, EB_POS_LEAVE), so the evaluator, which never sets it, sees
+   0 once compiled code it called has returned, and the hooks into the
+   evaluator clear it while interpreted code runs. try appends it to a
+   message that has no position yet, and puts back what it found. */
+#define eb_pos (EB_SH.pos)
+#define EB_POS_ENTER const char *eb_pos0 = eb_pos
+#define EB_POS_LEAVE (eb_pos = eb_pos0)
 
 #define EB_NIL ((V)0x02)
 #define EB_FALSE ((V)0x0a)
@@ -1680,7 +1692,13 @@ static V eb_apply_hook(V f, long n, const V *xs) {
   V args = EB_NIL;
   for (long i = n - 1; i >= 0; i--) args = eb_cons(xs[i], args);
   V hook = b->slots[EB_APPLY_SLOT];
-  return EB_CALL2(hook, f, args);
+  /* a primitive's error is the call's, at its position; an interpreted
+     function's errors are located by the evaluator (82) */
+  const char *pos = eb_pos;
+  if (!(eb_kind_is(f, K_REC) && strcmp(eb_sym_name(EB_OBJ(f)[1]), "prim") == 0)) eb_pos = 0;
+  V r = EB_CALL2(hook, f, args);
+  eb_pos = pos;
+  return r;
 }
 /* What a unit on the program's heap asks its evaluator (69): the function
    (op a b c) in program state slot EB_SERVICE_SLOT (native.eb's): 'global
@@ -1691,7 +1709,11 @@ static V eb_service(const char *op, V a, V b, V c) {
   eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
   if (!s || s->n <= EB_SERVICE_SLOT || !eb_kind_is(s->slots[EB_SERVICE_SLOT], K_CLO)) eb_trap("hosted: no evaluator to ask");
   V f = s->slots[EB_SERVICE_SLOT];
-  return EB_CALL4(f, eb_intern(op), a, b, c);
+  const char *pos = eb_pos; /* what the evaluator runs it locates itself (82); a name looked up is the call's */
+  if (strcmp(op, "global")) eb_pos = 0;
+  V r = EB_CALL4(f, eb_intern(op), a, b, c);
+  eb_pos = pos;
+  return r;
 }
 static V eb_global_ref(V name) { return eb_service("global", name, EB_NIL, EB_NIL); }
 static V eb_island(long n, const V *xs) { /* (%island unit-key index value ...) */
@@ -2251,10 +2273,18 @@ static V eb_c_hosted_stats(V unit) {
 static V eb_try(V thunk) {
   jmp_buf jb, *saved = eb_trap_to;
   eb_frame *fp = eb_fp;
+  const char *pos = eb_pos;
   eb_trap_to = &jb;
   if (setjmp(jb)) {
     eb_trap_to = saved;
     eb_fp = fp;
+    /* compiled code's position (82), unless the message has one or is a
+       StageError, which core-located leaves as it is too */
+    if (eb_pos && !strstr(eb_trap_msg, "\n  ") && strncmp(eb_trap_msg, "StageError: ", 12)) {
+      size_t m = strlen(eb_trap_msg);
+      snprintf(eb_trap_msg + m, sizeof eb_trap_msg - m, "\n  %s", eb_pos);
+    }
+    eb_pos = pos;
     /* a message that names its class (59: "StageError: ...", 64:
        "OffshoreError: ...", 66: "NotImageable: ...") keeps it */
     long n = (long)strlen(eb_trap_msg),
@@ -2270,6 +2300,7 @@ static V eb_try(V thunk) {
   }
   V r = EB_CALL0(thunk);
   eb_trap_to = saved;
+  eb_pos = pos;
   return eb_cons(EB_TRUE, r);
 }
 

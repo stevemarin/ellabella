@@ -83,7 +83,7 @@
 (def (unit-text ast linked key via)
   (let* ((fns (ex-fn-asts)) (globals (genv-globals (st 6)))
          (unit (if via (fn (d g) (call-value via (list d g))) hosted-unit)))
-    (unit (ast->datum-q ast)
+    (unit ((if key ast->datum-at ast->datum-q) ast)
                  (fn (name)
                    (let n (let l (assoc name linked) (if l (cdr l) name))
                      (cond ((eq? n '%shared-unit) (if key (cons 'shared #t) #f))
@@ -92,7 +92,7 @@
                            ((let v (map-get globals n) (and (prim? v) (= (length (record-fields v)) 3)))
                             (if key (list (if (in-list? n (evaluators-own)) 'dyn! 'dyn)) #f))
                            ((and (map-has? fns n) (or (not key) (plain-fn? (map-get globals n))))
-                            (cons 'fn (ast->datum-q (car (canonical (if key (islands (map-get fns n) key) (map-get fns n)))))))
+                            (cons 'fn ((if key ast->datum-at ast->datum-q) (car (canonical (if key (islands (map-get fns n) key) (map-get fns n)))))))
                            ((and key (or (map-has? fns n) (not (unit-data? (map-get globals n))))) (list 'dyn))
                            (else (cons 'value (map-get globals n)))))))))
 ;; What compiled code calls the evaluator's primitive for even where the
@@ -112,6 +112,33 @@
       (let to (keep (fn (k) (or (eq? k (cdr pr)) (equal? (symbol-name k) (symbol-name (cdr pr))))) (map-keys fns))
         (if (= (length to) 1) (cons (car pr) (car to))
             (lang-error (string-append who ": " (symbol-name (cdr pr)) ", linked to, isn't one module-level function"))))))
+;; The compiler's units (82): as ast->datum-q, each application that has a
+;; source position wrapped as (%where "at file:line" e), so an error in
+;; compiled code is located where the evaluator would locate it (hosted.eb's
+;; comp-at). Binders and clauses aren't expressions: they aren't wrapped.
+(def (ast->datum-at a)
+  (if (not (core? a)) (ast->datum-q a)
+      (let* ((fs (core-items a)) (n (vector-length fs)) (h (if (> n 0) (vector-ref fs 0) #f)))
+        (cond ((or (= n 0) (eq? h 'quote)) (ast->datum-q a))
+              ((eq? h 'fn)               ; (fn params body)
+               (list 'fn (ast->datum-q (vector-ref fs 1)) (ast->datum-at (vector-ref fs 2))))
+              ((eq? h 'let)              ; (let x e body)
+               (list 'let (ast->datum-q (vector-ref fs 1)) (ast->datum-at (vector-ref fs 2)) (ast->datum-at (vector-ref fs 3))))
+              ((and (eq? h 'letrec) (= n 4))   ; (letrec f e body)
+               (list 'letrec (ast->datum-q (vector-ref fs 1)) (ast->datum-at (vector-ref fs 2)) (ast->datum-at (vector-ref fs 3))))
+              ((eq? h 'letrec)           ; (letrec ((f e) ...) body)
+               (list 'letrec (map (fn (b) (if (core? b) (let bs (core-items b) (list (ast->datum-q (vector-ref bs 0)) (ast->datum-at (vector-ref bs 1))))
+                                              (ast->datum-q b)))
+                                  (let g (vector-ref fs 1) (if (core? g) (vector->list (core-items g)) nil)))
+                     (ast->datum-at (vector-ref fs 2))))
+              ((eq? h 'cond)             ; (cond (test e) ...): the clauses as they are, their parts wrapped
+               (cons 'cond (map (fn (c) (if (core? c) (map ast->datum-at (vector->list (core-items c))) (ast->datum-q c)))
+                                (cdr (vector->list fs)))))
+              (else
+               (let* ((d (map ast->datum-at (vector->list fs))) (w (core-where a)))
+                 (if (or (equal? w "") (not (sym? h)) (in-list? h '(if and or do set! while run code %const)))
+                     d
+                     (list '%where w d))))))))
 (def (ast->datum-q a)              ; ast_datum(a, quoted=True): quoted data the data it reads as
   (cond ((core? a)
          (let fs (core-items a)

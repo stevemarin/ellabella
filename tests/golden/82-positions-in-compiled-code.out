@@ -1,0 +1,34 @@
+=== 1. errors in a compiled function's body
+first-of compiled: #t
+car of 5: LangError: car of 5
+  at 82-positions-in-compiled-code.msp:47
+scaled compiled: #t
+out of range: LangError: vector-ref: index 5 out of range for length 2
+  at 82-positions-in-compiled-code.msp:54
+overflow:     LangError: integer overflow in *: 9223372036854775808 doesn't fit in 64 bits
+  at 82-positions-in-compiled-code.msp:54
+
+=== 2. (error ...) in compiled code: the evaluator's primitive, at its call
+checked-sqrt compiled: #t
+negative: LangError: checked-sqrt: negative -1
+  at 82-positions-in-compiled-code.msp:67
+
+=== 3. compiled calling compiled, and calling interpreted code
+outer compiled: #t
+through outer: LangError: car of 7
+  at 82-positions-in-compiled-code.msp:47
+apply-to compiled: #t
+an interpreted lambda: LangError: vector-ref: index 3 out of range for length 0
+  at 82-positions-in-compiled-code.msp:88
+
+=== 4. after compiled code returns or is caught, interpreted errors are the evaluator's
+caught inside, then fine: 9
+an interpreted error after a compiled call: LangError: cdr of 1
+  at 82-positions-in-compiled-code.msp:97
+a compiled call's value, then a bad car: LangError: car of 1
+  at 82-positions-in-compiled-code.msp:99
+
+=== 5. code a bracket made, compiled
+get3 compiled: #t
+get3 of a short vector: LangError: vector-ref: index 3 out of range for length 1
+  in code generated at 82-positions-in-compiled-code.msp:104
