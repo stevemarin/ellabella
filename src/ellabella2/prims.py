@@ -2714,12 +2714,16 @@ def install_prims(I: Interp) -> None:
         return hosted_source(c, "hosted-c", links)
 
     @p("hosted-load")
-    def _hosted_load(c: Value) -> Value:
+    def _hosted_load(c: Value, check: Value = None) -> Value:
         """(hosted-load code) -> what code evaluates to, computed by its
         hosted C (50). A function in it comes back as a stage-0 function
-        that calls the C; data comes back as data."""
+        that calls the C; data comes back as data. (hosted-load code
+        'check-proofs): a debug build, in which a false proof traps (73)."""
+        if check not in (None, S("check-proofs")):
+            raise LangError("hosted-load takes only 'check-proofs")
         unit = hosted_source(c, "hosted-load")
-        path = c_build(runtime_c() + "\n" + unit, True, "#define _DEFAULT_SOURCE 1\n")
+        debug = "#define MSP_CHECK_PROOFS 1\n" if check is not None else ""
+        path = c_build(runtime_c() + "\n" + unit, True, "#define _DEFAULT_SOURCE 1\n" + debug)
         h = Hosted(path)
         out = h.V()
         with in_file_dir():

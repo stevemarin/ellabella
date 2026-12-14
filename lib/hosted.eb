@@ -31,6 +31,8 @@
 ;; runtime/eb.c doesn't have, and a call with more than 4 arguments to an
 ;; unknown function. Builders, maps and try are the runtime's since 57, and
 ;; map-keys since 61 (in stage 0's order, that of the keys' content digests).
+;; Since 73 an access a proof covers (unchecked-ref, unchecked-set!, which
+;; only the standard library emits) has no bounds check, as in a kernel.
 
 (import "build.eb")
 (export hosted-unit)
@@ -206,6 +208,11 @@
         (list 'list -1 (fn (as) (foldr (fn (a acc) (string-append "eb_cons(" a ", " acc ")")) "EB_NIL" as)))
         (list 'vector -1 (varargs "eb_vector"))
         (list 'vector-ref 2 (bin "eb_vector_ref")) (list 'vector-length 1 (bin1 "eb_vector_length"))
+        ;; proofs (73): an access the library proved in bounds isn't checked
+        ;; (but under MSP_CHECK_PROOFS); unchecked-add is +, whose test for
+        ;; overflow is the one for a fixnum, so it saves nothing here
+        (list 'unchecked-ref 2 (bin "eb_vector_ref_proved")) (list 'unchecked-set! 3 (bin "eb_vector_set_proved"))
+        (list 'unchecked-add 2 (bin "eb_add"))
         (list 'string-length 1 (bin1 "eb_string_length")) (list 'string-ref 2 (bin "eb_string_ref"))
         (list 'string-append -1 (varargs "eb_string_append")) (list 'substring 3 (bin "eb_substring"))
         (list 'symbol->string 1 (bin1 "eb_symbol_string")) (list 'string->symbol 1 (bin1 "eb_string_symbol"))
@@ -305,6 +312,8 @@
   (let g (global-entry x k)
     (cond ((eq? (car g) 'prim) (prim-closure x k))
           ((eq? (car g) 'dyn) (temp k (string-append "eb_global_ref(" (cadr g) ")")))   ; looked up when used (69)
+          ((and (eq? (car g) 'fn) (> (caddr g) 4) ((k-global k) '%shared-unit))   ; nothing calls a C closure of 5 (73)
+           (temp k (string-append "eb_global_ref(" (constant (k-st k) x) ")")))
           ((eq? (car g) 'fn) (closure-of g k))
           (else (cons nil (cadr g))))))
 

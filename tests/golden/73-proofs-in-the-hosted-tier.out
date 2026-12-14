@@ -1,0 +1,31 @@
+=== bounds checks in each unit's C
+    28 sum           checked: 0  proved: 1
+    28 dot           checked: 0  proved: 2
+    28 dot, by hand  checked: 2  proved: 0
+    28 sq-evens      checked: 0  proved: 1
+    40 dot, indices  checked: 0  proved: 2
+    40 conv5, range  checked: 10  proved: 0
+    40 conv5, proof  checked: 0  proved: 10
+
+=== the same answers as run
+sum:           (190 'agrees') (0 'agrees')
+dot:           (549 'agrees') (549 'agrees')
+sq-evens:      (1140 'agrees')
+dot, indices:  (549 'agrees') (0 'agrees')
+conv5:         (152 'agrees') (152 'agrees')
+x too short:   (0 'agrees')
+w too short:   (error 'agrees') (error 'agrees')
+
+=== a false proof, in a debug build
+`(fn (xs_1) (unchecked-ref xs_1 5))
+(vector 1 2): LangError: hosted: false proof: index out of range
+  at 73-proofs-in-the-hosted-tier.msp:92
+(vector 0 1 2 3 4 5): 5
+not a vector: LangError: hosted: vector-length: not a vector
+  at 73-proofs-in-the-hosted-tier.msp:94
+hosted-load: LangError: hosted-load takes only 'check-proofs
+  at 73-proofs-in-the-hosted-tier.msp:95
+
+=== a million elements, summed 50 times
+checked: (24999975000000 . ' #time')
+proved:  (24999975000000 . ' #time')

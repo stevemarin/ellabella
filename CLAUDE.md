@@ -125,6 +125,12 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   `%located`. A tiered function's inner call is a tail too (`%tail-call`: core.eb reads the tier's layout,
   `(spent stage fast timing count)`, from native.eb), and every 256th goes through the wrapper, which may compile it
   mid-call (`tier-due!`). The prototype has no tail calls: a loop deeper than about 100,000 is a RecursionError there.
+- Since 73 proofs remove bounds checks in the hosted tier: `unchecked-ref`/`unchecked-set!` compile to runtime/eb.c's
+  `eb_vector_ref_proved`/`eb_vector_set_proved` (the vector's kind checked, the index not, but under
+  `MSP_CHECK_PROOFS`: `(hosted-load code 'check-proofs)`). `unchecked-add` is `+` there. A `hosted-load` unit's
+  arguments are copied into its own heap at each call, so time a loop inside the unit. In a unit on the native heap a
+  module-level function of more than 4 parameters used as a value is the evaluator's (`eb_global_ref`): nothing calls a
+  C closure of 5.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and natively where that differs

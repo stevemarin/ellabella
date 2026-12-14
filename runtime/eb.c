@@ -490,6 +490,22 @@ static V eb_vector_ref(V v, V i) {
   if (k < 0 || k >= n) eb_index_trap("vector-ref", k, n);
   return xs[k];
 }
+/* unchecked-ref (73): an index a proof says is in bounds, which only the
+   standard library emits (28, 40). The vector's kind is still checked, since
+   a proof is about its index alone; the index isn't, but in a debug build
+   (MSP_CHECK_PROOFS, as a kernel's msp_proof), where a false proof traps. */
+static V eb_vector_ref_proved(V v, V i) {
+  long n;
+  const V *xs = eb_vec_view(v, &n, "vector-ref");
+#ifdef MSP_CHECK_PROOFS
+  long k = EB_ISFIX(i) ? EB_UNFIX(i) : -1;
+  if (k < 0 || k >= n) eb_trap("false proof: index out of range");
+  return xs[k];
+#else
+  (void)n;
+  return xs[EB_UNFIX(i)];
+#endif
+}
 static V eb_vector_length(V v) {
   long n;
   eb_vec_view(v, &n, "vector-length");
@@ -1380,6 +1396,21 @@ static V eb_vector_set_x(V h, V i, V x) {
     snprintf(m, sizeof m, " out of range for length %ld", b->n);
     eb_trap_of("vector-set!: index ", i, m);
   }
+  b->slots[k] = x;
+  eb_bld_note(b, x);
+  return x;
+}
+static V eb_vector_set_proved(V h, V i, V x) {   /* unchecked-set! (73): as eb_vector_ref_proved */
+  if (!eb_kind_is(h, K_BLD))
+    eb_trap("vector-set! writes in place, which only a kernel may do, to an (inout (slice t)) parameter, "
+            "or stage 0 to a builder (transient v): stage 0 is immutable (use vector-set)");
+  eb_bld *b = eb_writable(h, B_VEC, "vector-set!");
+#ifdef MSP_CHECK_PROOFS
+  long k = EB_ISFIX(i) ? EB_UNFIX(i) : -1;
+  if (k < 0 || k >= b->n) eb_trap("false proof: index out of range");
+#else
+  long k = EB_UNFIX(i);
+#endif
   b->slots[k] = x;
   eb_bld_note(b, x);
   return x;

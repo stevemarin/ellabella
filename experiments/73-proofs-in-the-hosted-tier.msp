@@ -1,0 +1,115 @@
+; 73 — Proofs in the hosted tier
+;
+; Roadmap §F, "Proofs at the C boundary", 2. A proof (28) is a stage-0
+; value the standard library makes where its loop or test guarantees an
+; index is in bounds; the code it generates then reads with unchecked-ref
+; (unchecked-set! to write, 42), which only the library may name. Kernels
+; (CGen) have emitted those without a check since 28. The hosted tier, the
+; C that the native compiler and hosted-c emit, checked them anyway:
+; runtime/eb.c's eb_vector_ref compares every index with the length.
+;
+; Now lib/hosted.eb compiles unchecked-ref to eb_vector_ref_proved, which
+; checks that it is given a vector, since a proof is about the index alone,
+; but not the index. A debug build checks the index too, and a false proof
+; traps: (hosted-load code 'check-proofs), as (c-load kernel 'check-proofs)
+; does for a kernel (42). unchecked-add stays +: in the hosted tier the
+; test for overflow is the test for a fixnum, so a proof saves nothing.
+;
+; The claim: 28's and 40's proved loops, compiled by hosted-c, have no
+; bounds check, the hand-indexed ones keep theirs, and every one agrees
+; with run.
+
+(import "../lib/streams.eb")
+(import "../lib/slices.eb")
+
+(def (count-of pat s)              ; how many times pat occurs in s
+  (letrec go (fn (i n)
+               (if (> (+ i (string-length pat)) (string-length s)) n
+                   (go (+ i 1) (if (equal? (substring s i (+ i (string-length pat))) pat) (+ n 1) n))))
+    (go 0 0)))
+(def (checks label code)
+  (let c (hosted-c code)
+    (print "   " label " checked:" (count-of "eb_vector_ref(" c)
+           " proved:" (count-of "eb_vector_ref_proved(" c))))
+
+;; ---------------------------------------- 28's loops
+(def sum-code `(fn (xs) ~(fold-index `xs `0 (fn (acc i) `(+ ~acc ~(at `xs i))))))
+(def dot-code
+  `(fn (a b) ~(s-sum (s-zip-with (fn (x y) `(* ~x ~y)) (s-of-vector `a) (s-of-vector `b)))))
+(def dot-indexed-code        ; the same, indexing by hand through a range: checked
+  `(fn (a b) ~(s-sum (s-map (fn (i) `(* (vector-ref a ~i) (vector-ref b ~i)))
+                            (s-range `0 `(if (< (vector-length a) (vector-length b))
+                                             (vector-length a) (vector-length b)))))))
+(def sq-evens-code
+  `(fn (xs) ~(s-sum (s-map (fn (x) `(* ~x ~x))
+                           (s-filter (fn (x) `(= (mod ~x 2) 0)) (s-of-vector `xs))))))
+;; ---------------------------------------- 40's
+(def dot-indices-code
+  `(fn (a b) ~(s-sum (s-map (fn (i) `(* ~(at `a i) ~(at `b i))) (s-indices (list `a `b))))))
+(def (taps n f) (if (= n 0) `0 `(+ ~(f (- n 1)) ~(taps (- n 1) f))))
+(def (conv-checked n)
+  `(fn (w x) ~(s-sum (s-map (fn (i) (taps n (fn (k) `(* (vector-ref w ~(lift k))
+                                                         (vector-ref x (+ ~i ~(lift k)))))))
+                            (s-range `0 `(- (vector-length x) ~(lift (- n 1))))))))
+(def (conv-proved n)
+  `(fn (w x) ~(with-length `w n (fn (wp)
+                (s-sum (s-map (fn (i) (taps n (fn (k) `(* ~(at-offset `w wp k) ~(at-offset `x i k)))))
+                              (s-windows n (list `x))))))))
+
+(print "=== bounds checks in each unit's C")
+(checks "28 sum         " sum-code)
+(checks "28 dot         " dot-code)
+(checks "28 dot, by hand" dot-indexed-code)
+(checks "28 sq-evens    " sq-evens-code)
+(checks "40 dot, indices" dot-indices-code)
+(checks "40 conv5, range" (conv-checked 5))
+(checks "40 conv5, proof" (conv-proved 5))
+
+(def v (list->vector (range 0 20)))
+(def u (list->vector (map (fn (x) (mod (* x 7) 11)) (range 0 15))))
+(def w5 (vector 1 -2 3 -2 1))
+(def (outcome thunk) (let r (try thunk) (if (car r) (cdr r) 'error)))
+(def (both code args)
+  (let c (outcome (fn () (apply (hosted-load code) args)))
+    (let r (outcome (fn () (apply (run code) args)))
+      (list c (if (equal? c r) "agrees" (list "DIFFERS: run says" r))))))
+(print "")
+(print "=== the same answers as run")
+(print "sum:          " (both sum-code (list v)) (both sum-code (list (vector))))
+(print "dot:          " (both dot-code (list v u)) (both dot-indexed-code (list v u)))
+(print "sq-evens:     " (both sq-evens-code (list v)))
+(print "dot, indices: " (both dot-indices-code (list v u)) (both dot-indices-code (list (vector) u)))
+(print "conv5:        " (both (conv-checked 5) (list w5 v)) (both (conv-proved 5) (list w5 v)))
+(print "x too short:  " (both (conv-proved 5) (list w5 (vector 1 2 3))))
+(print "w too short:  " (both (conv-checked 5) (list (vector 1 2) v)) (both (conv-proved 5) (list (vector 1 2) v)))
+
+;; A proof nothing checks: trust-index's claim (42), here a false one. The
+;; debug build traps where a release build would read past the end.
+(def lie-code `(fn (xs) ~(at `xs (trust-index `5 `xs))))
+(print "")
+(print "=== a false proof, in a debug build")
+(print lie-code)
+(print "(vector 1 2):" (cdr (try (fn () ((hosted-load lie-code 'check-proofs) (vector 1 2))))))
+(print "(vector 0 1 2 3 4 5):" ((hosted-load lie-code 'check-proofs) (vector 0 1 2 3 4 5)))
+(print "not a vector:" (cdr (try (fn () ((hosted-load sum-code) 7)))))
+(print "hosted-load:" (cdr (try (fn () (hosted-load sum-code 'fast)))))
+
+;; What a check costs: a comparison and a branch per access, next to the
+;; loop's own work (a tag test for each add, the region's test at each tail
+;; call). A hosted-load unit has a heap of its own, so its argument is
+;; copied in: the sums repeat inside the unit, which pays for that once.
+(def (sum-checked-code) `(fn (xs) ~(s-sum (s-map (fn (i) `(vector-ref xs ~i)) (s-range `0 `(vector-length xs))))))
+(def (sum-proved-code) `(fn (xs) ~(s-sum (s-map (fn (i) (at `xs i)) (s-indices (list `xs))))))
+(def (repeated sum)
+  `(fn (xs reps) (let f ~sum (letrec go (fn (k acc) (if (= k 0) acc (go (- k 1) (+ acc (f xs))))) (go reps 0)))))
+;; built in C: the prototype's range would recurse a million deep
+(def iota (hosted-load `(fn (n) (let b (transient (vector))
+                                  (letrec go (fn (i) (if (= i n) (freeze! b) (do (push! b i) (go (+ i 1)))))
+                                    (go 0))))))
+(def big (iota 1000000))
+(def sum-checked (hosted-load (repeated (sum-checked-code))))
+(def sum-proved (hosted-load (repeated (sum-proved-code))))
+(print "")
+(print "=== a million elements, summed 50 times")
+(print "checked:" (wall-time (fn () (sum-checked big 50))))
+(print "proved: " (wall-time (fn () (sum-proved big 50))))

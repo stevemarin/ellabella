@@ -56,7 +56,9 @@
 (print (warm2 20))
 (print (horner-code))
 (print "horner[cs](2) =" ((horner [degree]) 2) "  horner(cs, 2) =" (horner degree 2))
-(print "compiled now:" (if (compiling?) (list (compiled? coef) (compiled? binom)) "(not compiling)"))
+;; Not whether coef and binom are compiled now: whether 20 generations pay
+;; for compiling them from a cold start depends on what c-compile's cache
+;; holds from earlier runs.
 (print "generate:" (time-per-call horner-code))
 
 (print "")

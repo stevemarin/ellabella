@@ -129,9 +129,13 @@
      (list 'hosted-exe -1
            (fn (a) (let unit (hosted-text (a0 a) "hosted-exe" (if (> (vector-length a) 1) (a1 a) nil))
                      (compile-c (string-append (hosted-head) (runtime) "\n" unit "\n" (hosted-main)) #f))))
-     (list 'hosted-load 1
-           (fn (a) (let* ((unit (hosted-text (a0 a) "hosted-load" nil))
-                          (r (load-c (compile-c (string-append (hosted-head) (runtime) "\n" unit) #t))))
+     (list 'hosted-load -1           ; 'check-proofs: a debug build, a false proof traps (73)
+           (fn (a) (let* ((check (and (> (vector-length a) 1) (a1 a)))
+                          (unit (if (and check (not (eq? check 'check-proofs)))
+                                    (lang-error "hosted-load takes only 'check-proofs")
+                                    (hosted-text (a0 a) "hosted-load" nil)))
+                          (debug (if check "#define MSP_CHECK_PROOFS 1\n" ""))
+                          (r (load-c (compile-c (string-append debug (hosted-head) (runtime) "\n" unit) #t))))
                      (from-unit (cadr r) (cddr r)))))
      (list 'hosted-heap 1
            (fn (a) (let u (hosted-unit-of (a0 a))

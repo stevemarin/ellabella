@@ -18,10 +18,10 @@ a closure of ours:   LangError: hosted: can't pass #<prim> to hosted code
 a trap in the unit:  LangError: hosted: + expects integers
 its heap:           10000 (allocated collections copied peak builders)
 === 3. lib/native.eb, compiled
-bytes of C: 2170776
+bytes of C: 2173430
 first: /* a hosted unit (experiments 50, 51): lib/hosted.eb's C, over runtime/eb.c */
 last:
-         V t_30061 = eb_closure(lam_30059_clo, 2, 0, 0);
-         V t_30062 = g_native_main(t_30031, t_30035, t_30038, k_30039, t_30043, t_30047, t_30050, t_30053, t_30058, t_30061);
-         return EB_LEAVE(t_30062);
+         V t_30098 = eb_closure(lam_30096_clo, 2, 0, 0);
+         V t_30099 = g_native_main(t_30068, t_30072, t_30075, k_30076, t_30080, t_30084, t_30087, t_30090, t_30095, t_30098);
+         return EB_LEAVE(t_30099);
        }
