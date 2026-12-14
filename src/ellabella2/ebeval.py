@@ -200,6 +200,7 @@ def install_eval_prims(I: Interp, installed: list[Any]) -> None:
 
     g[S("%callable?")] = callable
     g[S("%call")] = lambda f, args: f(*args.data)
+    g[S("%tail-call")] = lambda f, args: False  # a tiered function's body as a tail (72): no tiers here
 
     @p("%arity-error")
     def _arity(f: Closure, n: int) -> None:

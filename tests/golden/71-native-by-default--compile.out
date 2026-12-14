@@ -1,3 +1,3 @@
 compiling, with no flags: #t
 the longest chain below 10000: (6171 . 261)
-compiled, once hot: (#t #t)
+compiled, once hot: #t

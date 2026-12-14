@@ -80,8 +80,9 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   effect, and a file written with `c-write`. The glue declares no libc header, since a kernel may be called `div`.
 - Since 65 (S5) `--native --compile` is tiered: code `run` runs once is interpreted, and a function (what `run`
   returns, a module-level one) is compiled when its interpreted calls have spent what compiling it costs (ski rental:
-  `tier-probe`, then the last cold compile's time); `(c-compile src 'probe)` finds a unit already built. A call doesn't
-  change tier while it runs. `(compiled? f)` says whether f is compiled now.
+  `tier-probe`, then the last cold compile's time); `(c-compile src 'probe)` finds a unit already built.
+  `(compiled? f)` says whether f is compiled now; a golden that prints it can follow the unit cache (a unit built by an
+  earlier run is loaded at once), so print it only for a function every run compiles.
 - Since 66 nothing an experiment uses is missing natively. The meters (native.eb's "the memory meters") count what the
   object program allocates (code.eb's `m-new!`, `m-words!`, `m-relist`: a primitive that makes a pair, a closure, a
   code value, a vector or a map calls one) while a meter runs (program state 31, the meter 32), and trace one call:
@@ -119,6 +120,11 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
 - Since 71 `ellabella2 file` runs the native program, compiling (`build/native/eb` too; `--interpret`: not), and
   `--proto` the prototype, which the harnesses run through golden.py's `MSP` (`ELLA` is the native command). The
   prototype's own flags (`PROTO_ONLY` in cli.py) need `--proto`. The goldens are still the prototype's output.
+- Since 72 the native evaluator makes tail calls: eval.eb's `eb-ev` evaluates a form's last part by calling itself (a
+  loop, in the hosted tier's C), and `ev-call` returns a closure's body as `(%tail body env)`, evaluated outside
+  `%located`. A tiered function's inner call is a tail too (`%tail-call`: core.eb reads the tier's layout,
+  `(spent stage fast timing count)`, from native.eb), and every 256th goes through the wrapper, which may compile it
+  mid-call (`tier-due!`). The prototype has no tail calls: a loop deeper than about 100,000 is a RecursionError there.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-usable.md §6 record results.
 - `tests/golden/`: expected output of every experiment in both modes, and natively where that differs
@@ -138,7 +144,7 @@ uv run ellabella2 --proto --check-proofs file.msp     # C with proved indexes ch
 python3 tests/golden.py [NN ...]      # the prototype, both modes, vs tests/golden/; --update rewrites
 python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders has 1 expected mismatch)
 python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
-python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52–55); ~7 min
+python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52–55), live-peak's ideal peak aside (72); ~7 min
 python3 tests/reader.py               # lib/read.eb, native, reads every source as the prototype (56)
 python3 tests/native.py [-v] [NN ...] # every experiment natively, --interpret, vs native's golden (61); --update records them; --self: with eb1 (62); --compile: compiled, as a plain run (63, 71)
 python3 tests/verify.py [--fast] [--native]  # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~7 min, --fast skips WP on every experiment; --native: on the native program's C (64)

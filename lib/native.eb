@@ -182,7 +182,7 @@
      (%extend . core-extend) (%env-copy . core-env-copy) (%env-set! . core-env-set!)
      (%name! . core-name!) (%closure . core-closure) (%closure? . core-closure?)
      (%closure-params . core-closure-params) (%closure-body . core-closure-body)
-     (%closure-env . core-closure-env) (%callable? . core-callable?) (%call . core-call)
+     (%closure-env . core-closure-env) (%callable? . core-callable?) (%call . core-call) (%tail-call . core-tail-call)
      (%arity-error . core-arity-error) (%not-a-function . core-not-a-function)
      (%located . core-located) (%frame . core-frame) (%frame-push . core-frame-push) (code? . core-code?)
      (%hooked? . core-hooked?) (%effect? . core-effect?) (%assigns? . later-assigns?)
@@ -1517,27 +1517,36 @@
 (def (cc-cost c) (vector-ref (vector-ref c 3) 0))
 (def (cc-memo c) (vector-ref c 4))
 
-;; A tier: (spent stage fast timing): ns spent interpreted, the stage (0
-;; interpreted, 1 probed and not built, 2 compiled, 3 not compilable), the
-;; hosted-fn once compiled, and whether an outer call is being timed (a
-;; recursive call's time is its caller's).
-(def (tier-new) (transient (vector 0 0 #f #f)))
+;; A tier: (spent stage fast timing count): ns spent interpreted, the stage
+;; (0 interpreted, 1 probed and not built, 2 compiled, 3 not compilable),
+;; the hosted-fn once compiled, when the outer call being timed began, or #f
+;; (a recursive call's time is its caller's), and how many such calls the
+;; evaluator has made as tails (core.eb's core-tail-call, 72: it reads this
+;; layout). An inner call through here may compile the function while the
+;; outer one runs (72), when what both have spent is enough: the inner call
+;; and those it makes run compiled, as a loop that is a tail call does.
+(def (tier-new) (transient (vector 0 0 #f #f 0)))
 (def (tier-compiled? tier) (= (vector-ref tier 1) 2))
 (def (tier-call tier slow fast get-fast c)
   (let stage (vector-ref tier 1)
     (cond ((= stage 2) (fast (vector-ref tier 2)))
-          ((or (= stage 3) (vector-ref tier 3)) (slow))
+          ((= stage 3) (slow))
+          ((vector-ref tier 3)          ; inside an outer call: compile now, if it is due
+           (do (tier-due! tier stage (+ (vector-ref tier 0) (- ((cc-clock c)) (vector-ref tier 3))) get-fast c)
+               (if (tier-compiled? tier) (fast (vector-ref tier 2)) (slow))))
           (else
-           (let* ((t0 (do (vector-set! tier 3 #t) ((cc-clock c))))
+           (let* ((t0 (let t ((cc-clock c)) (do (vector-set! tier 3 t) t)))
                   (r (try slow))
                   (spent (+ (vector-ref tier 0) (- ((cc-clock c)) t0))))
              (do (vector-set! tier 3 #f)
                  (vector-set! tier 0 spent)
                  (if (car r) nil (rethrow (cdr r)))
-                 (cond ((and (= stage 0) (>= spent (tier-probe))) (tier-up! tier (get-fast #t)))
-                       ((and (= stage 1) (>= spent (cc-cost c))) (tier-up! tier (get-fast #f)))
-                       (else nil))
+                 (if (tier-compiled? tier) nil (tier-due! tier (vector-ref tier 1) spent get-fast c))
                  (cdr r)))))))
+(def (tier-due! tier stage spent get-fast c)   ; probe, or compile, once spent pays for it
+  (cond ((and (= stage 0) (>= spent (tier-probe))) (tier-up! tier (get-fast #t)))
+        ((and (= stage 1) (>= spent (cc-cost c))) (tier-up! tier (get-fast #f)))
+        (else nil)))
 (def (tier-up! tier fast)          ; fast: a C closure, #f (not built yet) or 'no
   (cond ((host-fn? fast) (do (vector-set! tier 2 fast) (vector-set! tier 1 2)))
         ((eq? fast 'no) (vector-set! tier 1 3))

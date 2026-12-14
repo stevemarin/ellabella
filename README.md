@@ -440,7 +440,12 @@ the evaluator's rules (a genlet, or a `let` where it is), the rest of the body a
 is statements, and an effect is generated. A staged Horner's rule whose coefficients are computed while generating
 takes 0.77 ms compiled against 9.2 ms interpreted (9.7 ms under 69's compiler, which interpreted its helpers). In a
 unit on the native heap a call with more than 4 arguments, and `+` used as a value, go through the evaluator rather
-than keep the function from compiling.
+than keep the function from compiling. In 72 the native evaluator makes tail calls: what a form evaluates last is
+evaluated by the evaluator calling itself, which the hosted tier makes a loop and collects at, so a loop written as a
+tail call runs in constant space (ten million iterations interpreted: 10 MB and 10 s, against 23 GB and 43 s). A tiered
+function's inner calls are tails too, and one of them may compile it while the outer call runs, so a single long call
+finishes compiled (one of 1.5 million steps: 0.96 s, against 3.6 s interpreted). Under `--eval=eb` only live-peak's
+ideal peak changes (21b, 21c): lower, since a finished caller's environment is no longer kept.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -545,6 +550,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 69  | generators compiled                                 | yes            | what only the evaluator can do (brackets, escapes, R1–R6) becomes islands it runs; generators compile and build the interpreter's code; 19's generation 11.2 → 3.1 ms                                                                                              |
 | 70  | compiled while generating                           | yes            | a second body for generating, R3 and R6 compiled in (bindings by the evaluator's rules, a compiled continuation); a staged generator's helpers 9.2 → 0.77 ms                                                                                                       |
 | 71  | the native program by default                       | yes            | `ellabella2 file` runs the native program, compiling as it runs; the prototype with `--proto`, still the goldens' reference                                                                                                                                        |
+| 72  | tail calls, and a running call compiled             | yes            | the evaluator's tail positions a loop: ten million iterations in 10 MB (23 GB); a tiered function compiled while its call runs, 3.6 → 0.96 s                                                                                                                       |
 
 ### What plain MSP can do
 

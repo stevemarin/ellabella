@@ -17,8 +17,9 @@
 ;;     program allocates is all the meters count.
 ;; and it hands the prototype what isn't here yet: a bracket, an escape
 ;; outside one, set! and while, and run (%ev-py, one form); where a genlet
-;; goes (%bind, %code-if, %code-andor, %ev-do, %effect-call); and the
-;; position an error is reported at (%located).
+;; goes (%bind, %code-if, %code-andor, %ev-do, %effect-call); the position
+;; an error is reported at (%located); and a tiered function's body as a
+;; tail (%tail-call, 72: native.eb's tiers).
 ;;
 ;; Every function here runs compiled, so none of it is evaluated by itself.
 ;; It uses no prelude function for the same reason, nor case (it expands
@@ -26,51 +27,69 @@
 
 (export eb-ev eb-apply)
 
+;; Tail calls (72): what a form evaluates last is evaluated by eb-ev
+;; calling itself, which the hosted tier makes a loop (collecting at it, §8),
+;; so a loop written as a tail call runs in constant stack. A call's
+;; closure body is such a tail: ev-call returns (%tail body env) from inside
+;; %located, which reports where its function and arguments failed; the
+;; body's own errors are located by its own applications. and, or and what
+;; generating evaluates aren't tails.
 (def (eb-ev e env)
   (let k (%kind e)
-    (cond ((eq? k 'form) (ev-form (%items e) e env))
+    (cond ((eq? k 'form)
+           (let f (%items e)
+             (if (= (vector-length f) 0) (do (%step!) (error "empty application"))
+                 (let h (vector-ref f 0)
+                   (cond ((eq? h 'if)        ; R2: a test that is code makes an if of both branches
+                          (do (%step!)
+                              (let c (eb-ev (vector-ref f 1) env)
+                                (cond ((code? c) (%code-if c (fn () (eb-ev (vector-ref f 2) env)) (fn () (ev-else f env))))
+                                      (c (eb-ev (vector-ref f 2) env))
+                                      ((= (vector-length f) 4) (eb-ev (vector-ref f 3) env))
+                                      (else nil)))))
+                         ((eq? h 'fn) (do (%step!) (%closure (vector-ref f 1) (vector-ref f 2) env)))
+                         ((eq? h 'let)       ; R3: code bound to a name is a genlet
+                          (do (%step!)
+                              (let* ((x (vector-ref f 1)) (v (eb-ev (vector-ref f 2) env)) (body (vector-ref f 3)))
+                                (if (and (%generating?) (or (code? v) (%assigns? body x)))
+                                    (%bind x (%frame-push (%frame) v) env body (fn (en) (eb-ev body en)))
+                                    (eb-ev body (%extend env x (%frame-push (%frame) v)))))))
+                         ((eq? h 'letrec) (do (%step!) (eb-ev (letrec-body f) (ev-letrec f env))))
+                         ((eq? h 'quote) (do (%step!) (%datum (vector-ref f 1))))
+                         ((eq? h 'cond)
+                          (do (%step!) (let r (ev-cond f 1 env) (if (tail? r) (eb-ev (tail-e r) (tail-env r)) r))))
+                         ((eq? h 'do)        ; R6: while generating, code before the last is a statement
+                          (do (%step!)
+                              (cond ((%generating?) (%ev-do e env))
+                                    ((= (vector-length f) 1) nil)
+                                    (else (eb-ev (vector-ref f (ev-do-first f env 1)) env)))))
+                         ((eq? h 'and) (do (%step!) (ev-and f e env)))
+                         ((eq? h 'or) (do (%step!) (ev-or f e env)))
+                         ((eq? h 'unchecked) (do (%step!) (eb-ev (vector-ref f 1) env)))
+                         ((or (eq? h 'code) (eq? h 'esc) (eq? h 'run) (eq? h 'set!) (eq? h 'while))
+                          (%ev-py e env))
+                         (else (do (%step!)
+                                   (let r (%located e (fn () (ev-call f env)))
+                                     (if (tail? r) (eb-ev (tail-e r) (tail-env r)) r)))))))))
           ((eq? k 'sym) (do (%step!) (%var e env)))
           ((eq? k 'const) (do (%step!) (%const-value e)))
           (else (do (%step!) (%literal e))))))
-
-(def (ev-form f e env)
-  (if (= (vector-length f) 0) (do (%step!) (error "empty application"))
-      (ev-head (vector-ref f 0) f e env)))
-(def (ev-head h f e env)
-    (cond ((eq? h 'if) (do (%step!) (ev-if f env)))
-          ((eq? h 'fn) (do (%step!) (%closure (vector-ref f 1) (vector-ref f 2) env)))
-          ((eq? h 'let) (do (%step!) (ev-let f env)))
-          ((eq? h 'letrec) (do (%step!) (ev-letrec f env)))
-          ((eq? h 'quote) (do (%step!) (%datum (vector-ref f 1))))
-          ((eq? h 'cond) (do (%step!) (ev-cond f 1 env)))
-          ((eq? h 'do) (do (%step!) (ev-do f e env)))
-          ((eq? h 'and) (do (%step!) (ev-and f e env)))
-          ((eq? h 'or) (do (%step!) (ev-or f e env)))
-          ((eq? h 'unchecked) (do (%step!) (eb-ev (vector-ref f 1) env)))
-          ((or (eq? h 'code) (eq? h 'esc) (eq? h 'run) (eq? h 'set!) (eq? h 'while))
-           (%ev-py e env))
-          (else (do (%step!) (%located e (fn () (ev-call f env)))))))
+(def (tail e env) (make-record '%tail e env))   ; e to be evaluated in env, by eb-ev, as a tail
+(def (tail? r) (record-of? r '%tail))
+(def (tail-e r) (record-get r '%tail 0))
+(def (tail-env r) (record-get r '%tail 1))
 
 ;; ---------------------------------------------------------------- forms
-(def (ev-if f env)                 ; R2: a test that is code makes an if of both branches
-  (let c (eb-ev (vector-ref f 1) env)
-    (if (code? c)
-        (%code-if c (fn () (eb-ev (vector-ref f 2) env)) (fn () (ev-else f env)))
-        (if c (eb-ev (vector-ref f 2) env) (ev-else f env)))))
 (def (ev-else f env) (if (= (vector-length f) 4) (eb-ev (vector-ref f 3) env) nil))
+(def (ev-do-first f env i)         ; (do x ...)'s items but the last evaluated -> the last's index
+  (if (= i (- (vector-length f) 1)) i (do (eb-ev (vector-ref f i) env) (ev-do-first f env (+ i 1)))))
 
-(def (ev-let f env)                ; R3: code bound to a name is a genlet
-  (let* ((x (vector-ref f 1)) (v (eb-ev (vector-ref f 2) env)) (body (vector-ref f 3)))
-    (if (and (%generating?) (or (code? v) (%assigns? body x)))
-        (%bind x (%frame-push (%frame) v) env body (fn (en) (eb-ev body en)))
-        (eb-ev body (%extend env x (%frame-push (%frame) v))))))
-
-(def (ev-letrec f env)             ; the closures see the environment they're put in
+(def (ev-letrec f env)             ; -> the environment its closures see, the bindings made
   (let env2 (%env-copy env)
     (if (eq? (%kind (vector-ref f 1)) 'form)
         (let bs (%items (vector-ref f 1))
           (letrec go (fn (i)
-                       (if (= i (vector-length bs)) (eb-ev (vector-ref f 2) env2)
+                       (if (= i (vector-length bs)) env2
                            (let* ((b (%items (vector-ref bs i))) (v (eb-ev (vector-ref b 1) env2)))
                              (do (%name! v (vector-ref b 0))
                                  (%env-set! env2 (vector-ref b 0) v)
@@ -79,23 +98,20 @@
         (let v (eb-ev (vector-ref f 2) env2)
           (do (%name! v (vector-ref f 1))
               (%env-set! env2 (vector-ref f 1) v)
-              (eb-ev (vector-ref f 3) env2))))))
+              env2)))))
+(def (letrec-body f)               ; (letrec ((x e) ...) body) or (letrec x e body)
+  (if (eq? (%kind (vector-ref f 1)) 'form) (vector-ref f 2) (vector-ref f 3)))
 
-(def (ev-cond f j env)             ; from clause j; R2 for a test that is code
+(def (ev-cond f j env)             ; from clause j: R2 for a test that is code; else the clause's body, a tail
   (if (= j (vector-length f)) nil
       (let cl (%items (vector-ref f j))
-        (if (eq? (vector-ref cl 0) 'else) (eb-ev (vector-ref cl 1) env)
+        (if (eq? (vector-ref cl 0) 'else) (tail (vector-ref cl 1) env)
             (let t (eb-ev (vector-ref cl 0) env)
               (cond ((code? t) (%code-if t (fn () (eb-ev (vector-ref cl 1) env))
-                                         (fn () (ev-cond f (+ j 1) env))))
-                    (t (eb-ev (vector-ref cl 1) env))
+                                         (fn () (ev-cond-value f (+ j 1) env))))
+                    (t (tail (vector-ref cl 1) env))
                     (else (ev-cond f (+ j 1) env))))))))
-
-(def (ev-do f e env)               ; R6: while generating, code before the last is a statement
-  (if (%generating?) (%ev-do e env)
-      (letrec go (fn (i v)
-                   (if (= i (vector-length f)) v (go (+ i 1) (eb-ev (vector-ref f i) env))))
-        (go 1 nil))))
+(def (ev-cond-value f j env) (let r (ev-cond f j env) (if (tail? r) (eb-ev (tail-e r) (tail-env r)) r)))
 
 (def (ev-and f e env)              ; R2: code before the last makes the rest code
   (letrec go (fn (i v)
@@ -118,7 +134,12 @@
   (let* ((g (eb-ev (vector-ref f 0) env)) (args (ev-args f 1 env (%frame))))
     (cond ((and (%generating?) (%effect? g)) (%effect-call g args))
           ((%hooked?) (%hook-apply g args))   ; a meter in Interp.apply's place (21, 34)
-          (else (eb-apply g args)))))
+          ((and (%closure? g) (not (and (%generating?) (any-code? args 0))))
+           (let ps (%items (%closure-params g))   ; a closure's body: a tail (72)
+             (do (if (= (vector-length ps) (vector-length args)) nil (%arity-error g (vector-length args)))
+                 (tail (%closure-body g) (%extend (%closure-env g) (%closure-params g) args)))))
+          (else (let t (%tail-call g args)  ; a tiered function's call inside one of its own: a tail too
+                  (if t t (eb-apply g args)))))))
 (def (ev-args f i env fr)          ; left to right, into the frame fr
   (if (= i (vector-length f)) fr
       (ev-args f (+ i 1) env (%frame-push fr (eb-ev (vector-ref f i) env)))))

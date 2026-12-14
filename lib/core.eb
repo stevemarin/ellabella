@@ -35,7 +35,7 @@
         core-step! core-generating? core-extend core-env-copy
         core-env-set! core-name! core-closure core-closure? core-closure-params
         core-closure-body core-closure-env core-callable? core-call core-arity-error
-        core-not-a-function core-located core-frame core-frame-push core-code? core-false0 core-false1
+        core-not-a-function core-tail-call core-located core-frame core-frame-push core-code? core-false0 core-false1
         core-effect? core-bound? core-env-ref core-never2 core-never4 core-hooked? core-hook-apply m-call
         make-genv genv-globals make-prim prim? prim-name make-closure closure-named run-code)
 
@@ -130,6 +130,29 @@
 (def (prim? x) (record-of? x 'prim))
 (def (prim-name p) (record-get p 'prim 0))
 (def (core-callable? g) (or (prim? g) (host-fn? g)))   ; a C closure: compiled code's function (68)
+;; (%tail-call g args), 72: g a function native.eb's compiler tiers (a prim
+;; whose 4th field is (compiled f tier), tier (spent stage fast timing
+;; count)), interpreted in this call -> (%tail f's-body env), which eval.eb
+;; evaluates as a tail; else #f. A call is interpreted, and not the wrapper's
+;; to time, when g isn't compilable (stage 3) or an outer call of g is being
+;; timed, so it is its caller's time; every 256th such call goes through the
+;; wrapper anyway, which may compile g while that outer call runs.
+(def (core-tail-call g args)
+  (if (not (and (prim? g) (= (length (record-fields g)) 4) (record-of? (record-get g 'prim 3) 'compiled))) #f
+      (let* ((c (record-get g 'prim 3)) (f (record-get c 'compiled 0)) (tier (record-get c 'compiled 1))
+             (stage (vector-ref tier 1)))
+        (cond ((not (core-closure? f)) #f)
+              ((not (= (vector-length (core-items (core-closure-params f))) (vector-length args))) #f)
+              ((and (core-generating?) (core-any-code? args 0)) #f)
+              ((= stage 3) (core-tail-of f args))
+              ((or (= stage 2) (not (vector-ref tier 3))) #f)
+              (else (let n (+ (vector-ref tier 4) 1)
+                      (do (vector-set! tier 4 n)
+                          (if (= (mod n 256) 0) #f (core-tail-of f args)))))))))
+(def (core-tail-of f args)
+  (make-record '%tail (core-closure-body f) (core-extend (core-closure-env f) (core-closure-params f) args)))
+(def (core-any-code? fr i)
+  (cond ((= i (vector-length fr)) #f) ((code-value? (vector-ref fr i)) #t) (else (core-any-code? fr (+ i 1)))))
 (def (core-call g args)            ; a primitive's arity is checked here; names.eb calls splices
   (if (core-closure? g) (eb-apply g (cv-seq args))
   (if (host-fn? g) (apply g (vec->list args))

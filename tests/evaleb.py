@@ -10,6 +10,7 @@ difference.
 
 import difflib
 import os
+import re
 import subprocess
 import sys
 import time
@@ -18,6 +19,14 @@ from concurrent.futures import ThreadPoolExecutor
 from golden import ENV, EXP, GOLD, MSP, ROOT, experiment, mask
 
 TIMEOUT = 1800
+# live-peak's "ideal peak" counts what the evaluator's own stack keeps alive:
+# since 72 eval.eb's tail calls drop a finished caller's environment, which
+# the prototype's evaluator keeps (21b, 21c), so the number is the evaluator's.
+_IDEAL = re.compile(r"ideal peak \d+")
+
+
+def same(want: str, out: str) -> bool:
+    return _IDEAL.sub("ideal peak #", want) == _IDEAL.sub("ideal peak #", out)
 
 
 def run(name: str) -> tuple[str, str, float]:
@@ -52,7 +61,7 @@ def main(argv: list[str]) -> int:
     for name, out, secs in results:
         with open(os.path.join(GOLD, name + ".out")) as f:
             want = f.read()
-        ok = out == want
+        ok = same(want, out)
         failed += not ok
         print(f"{name:32} {'same' if ok else 'DIFFERS':8} {secs:7.1f} s")
         if not ok and verbose:

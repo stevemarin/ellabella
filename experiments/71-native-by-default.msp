@@ -27,6 +27,8 @@
   (if (= n 1) (cons at best)
       (let k (collatz n 0) (if (> k best) (longest (- n 1) k n) (longest (- n 1) best at)))))
 (print "the longest chain below 10000:" (longest 10000 0 0))
-;; collatz is called 10,000 times, so it is compiled; longest is one call,
-;; which doesn't change tier while it runs (65: no on-stack replacement).
-(print "compiled, once hot:" (if (compiling?) (list (compiled? collatz) (compiled? longest)) "(not compiling)"))
+;; collatz is called 10,000 times, so it is compiled. (Whether longest is
+;; depends on what c-compile's cache holds from earlier runs: its own work
+;; is too little to pay for a cold compile, but a unit built before is
+;; loaded at once, 65.)
+(print "compiled, once hot:" (if (compiling?) (compiled? collatz) "(not compiling)"))
