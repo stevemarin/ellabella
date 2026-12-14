@@ -1,0 +1,47 @@
+# 04 — an interpreter becomes a compiler
+#
+# Here is an interpreter for a small language of arithmetic on one
+# variable, x. Staging it on the expression, which is known now, turns it
+# into a compiler: the generated code is the expression itself, with no
+# interpreter left in it.
+
+variant expr:
+    lit(n: num)
+    arg()
+    add(a: expr, b: expr)
+    mul(a: expr, b: expr)
+    neg(a: expr)
+
+# The interpreter: walk the expression for every x.
+def interpret(e, x):
+    match e:
+        lit(n): n
+        arg(): x
+        add(a, b): interpret(a, x) + interpret(b, x)
+        mul(a, b): interpret(a, x) * interpret(b, x)
+        neg(a): 0 - interpret(a, x)
+
+# The same function, with e known now and x later. It is the interpreter
+# above, word for word, with e moved into square brackets.
+def compile[e](x):
+    match e:
+        lit(n): n
+        arg(): x
+        add(a, b): compile[a](x) + compile[b](x)
+        mul(a, b): compile[a](x) * compile[b](x)
+        neg(a): 0 - compile[a](x)
+
+# 3x² - 2x + 7
+e = make_add(make_mul(make_lit(3), make_mul(make_arg(), make_arg())),
+             make_add(make_neg(make_mul(make_lit(2), make_arg())), make_lit(7)))
+
+print("interpreted at x = 5:", interpret(e, 5))
+print("the compiled code:   ", surface_show(generated(compile, e)))
+f = compile[e]
+print("compiled, at x = 5:  ", f(5))
+
+# The match on e happened while generating, so the compiled function only
+# does arithmetic: walking the expression was done once, not once per x.
+# The interpreter and the compiler are the same code; only the brackets
+# say which part runs when.
+print("both agree:", map(f, range(0, 6)) == map(fn(x): interpret(e, x), range(0, 6)))

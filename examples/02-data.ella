@@ -1,0 +1,67 @@
+# 02 — records, variants and match
+#
+# `record` declares a type with named fields; `variant` a type that is one
+# of several cases. Each makes a constructor (make_point, make_circle, ...),
+# and @derive asks for functions written for you: eq (point_eq?) and show
+# (point_show).
+
+@derive(eq, show)
+record point(x: num, y: num)
+
+p = make_point(3, 4)
+q = make_point(3, 4)
+print(point_show(p), "equal to", point_show(q), "?", point_eq?(p, q))
+print("its x:", point_x(p))
+
+@derive(show)
+variant shape:
+    circle(r: num)
+    rect(w: num, h: num)
+    triangle(base: num, height: num)
+
+# match takes a value apart by its case, binding the fields to names.
+def area(s):
+    match s:
+        circle(r): 3 * r * r                # a rough pi, in integers
+        rect(w, h): w * h
+        triangle(b, h): b * h / 2
+
+shapes = [make_circle(2), make_rect(3, 5), make_triangle(4, 6)]
+map(fn(s): print(shape_show(s), "has area", area(s)), shapes)
+
+# A variant can refer to itself: a binary search tree of numbers. Nothing
+# is changed in place; inserting returns a new tree that shares the parts
+# it didn't touch.
+variant tree:
+    leaf()
+    node(left: tree, key: num, right: tree)
+
+def insert(t, k):
+    match t:
+        leaf(): make_node(make_leaf(), k, make_leaf())
+        node(l, x, r):
+            if k < x: make_node(insert(l, k), x, r)
+            elif k > x: make_node(l, x, insert(r, k))
+            else: t
+
+def contains?(t, k):
+    match t:
+        leaf(): false
+        node(l, x, r):
+            if k < x: contains?(l, k)
+            elif k > x: contains?(r, k)
+            else: true
+
+def in_order(t):                            # the keys, smallest first
+    match t:
+        leaf(): nil
+        node(l, x, r): append(in_order(l), cons(x, in_order(r)))
+
+t = foldl(insert, make_leaf(), [50, 20, 80, 10, 30, 70, 90, 30])
+print("in order:", in_order(t))
+print("has 70?", contains?(t, 70), " has 75?", contains?(t, 75))
+
+# Maps hold key-value pairs, and are immutable too: map_set gives a new map.
+ages = map_set(map_set(empty_map, 'ada, 36), 'alan, 41)
+older = map_set(ages, 'ada, 37)
+print("ada was", map_get(ages, 'ada), "and is", map_get(older, 'ada))

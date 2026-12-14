@@ -1,0 +1,58 @@
+# 05 — splices: extending the language
+#
+# A splice is called like a statement, but it runs while the file is
+# built: it is given its arguments as code, not values, and returns the
+# code that replaces the call. That is how new statement forms are added;
+# if, match and record are splices themselves.
+
+# `unless test: body` runs body when test is false. Its parameters are
+# code, so `not test` builds the code for a test, and the if builds an if:
+# the splice is written like an ordinary function.
+splice unless(test, body: block):
+    if not test: body else: nil
+
+def describe(n):
+    unless n > 0: print(" ", n, "is not positive")
+    n
+
+describe(5)
+describe(-3)
+
+# Because a splice gets code, it decides when (and whether) its arguments
+# run. This `or_else` evaluates its fallback only when it is needed, which
+# an ordinary function, given values, couldn't do.
+splice or_else(value, fallback):
+    v = value
+    if v: v else: fallback
+
+def loud():
+    print("  (fallback computed)")
+    0
+print("found:", or_else(assoc('b, [cons('a, 1), cons('b, 2)]), loud()))
+print("missing:", or_else(assoc('z, [cons('a, 1)]), loud()))
+
+# A parameter of kind syntax sees the source as written, too. `trace`
+# prints an expression next to its value, and returns the value.
+splice trace(e: syntax):
+    v = code_of(e)
+    print("  trace:", show(syntax_datum(e)), "=", v)
+    v
+
+def hyp2(a, b): trace(a * a) + trace(b * b)
+print("hyp2(3, 4) =", hyp2(3, 4))
+
+# A parameter of kind block(i) is a block with a name bound in it: here,
+# a loop whose body sees i, a name the caller chooses. The splice can't
+# loop itself, since n is only known when the code runs, so it writes the
+# loop as a quotation: `(...) is code, and $e splices code into it. The
+# loop counts in the splice's own k, which the caller's code can't see.
+splice repeat(i in range(n), body: block(i)):
+    quote:
+        def go(k): if k < $n: do($body(`(k)), go(k + 1)) else: nil
+        go(0)
+
+repeat j in range(3): print("  repeat, j =", j)
+
+# What a splice produces is ordinary code. A quotation shows it:
+print("")
+print(surface_show(`(fn(x): unless x > 3: print("small", x))))

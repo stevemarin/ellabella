@@ -1,0 +1,65 @@
+# 01 — the basics
+#
+# A program is a file of definitions and expressions, run top to bottom.
+# Blocks are indented, and a block's last line is its value: there is no
+# `return`.
+#
+#   ellabella2 examples/01-basics.ella
+
+print("hello, world")
+
+# A function. `if` is an expression, so it can sit on one line.
+def factorial(n): if n == 0: 1 else: n * factorial(n - 1)
+
+print("10! =", factorial(10))
+
+# A longer function, with elif and else on lines of their own.
+def fizzbuzz(n):
+    if n % 15 == 0: "FizzBuzz"
+    elif n % 3 == 0: "Fizz"
+    elif n % 5 == 0: "Buzz"
+    else: n
+
+print(map(fizzbuzz, range(1, 16)))
+
+# Names are bound once. `x = e` names a value for the rest of the block;
+# binding the same name again in that block is an error, so `=` never
+# changes anything.
+def hypotenuse_squared(a, b):
+    aa = a * a
+    bb = b * b
+    aa + bb
+
+print("3, 4:", hypotenuse_squared(3, 4))
+
+# Lists: [1, 2, 3] is a list, nil the empty one, cons/car/cdr build and take
+# them apart. A function is a value, and fn(x): e is a function written
+# where it is used.
+def keep(ok?, xs):
+    if null?(xs): nil
+    elif ok?(car(xs)): cons(car(xs), keep(ok?, cdr(xs)))
+    else: keep(ok?, cdr(xs))
+
+evens = keep(fn(n): n % 2 == 0, range(0, 20))
+print("evens:", evens)
+print("their sum:", foldl((+), 0, evens))      # (+) is + as a function
+
+# A function may define its own helpers. This one keeps a running total in
+# a loop written as a call to itself, which runs in constant space.
+def sum_of_squares(n):
+    def go(i, total):
+        if i > n: total
+        else: go(i + 1, total + i * i)
+    go(1, 0)
+
+print("1² + ... + 1000² =", sum_of_squares(1000))
+
+# Values are immutable. A vector is read by index, and vector_set gives a
+# new vector, leaving the old one as it was.
+v = vector(10, 20, 30)
+w = vector_set(v, 1, 99)
+print("v:", v, " w:", w, " v[1]:", v[1])
+
+# Strings are text; show turns any value into one.
+def greet(name): string_append("hello, ", name, "!")
+print(greet("ella"), string_append("factorial(5) is ", show(factorial(5))))

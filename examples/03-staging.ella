@@ -1,0 +1,57 @@
+# 03 — staging: functions that write functions
+#
+# A function's parameters in square brackets are known NOW; those in
+# parentheses are known LATER. power[n](x) says: n is known when the code is
+# generated, x only when it runs. So power[3] is a new function of x alone,
+# with the recursion on n already done.
+
+def power[n](x):
+    if n == 0: 1
+    elif n % 2 == 0:
+        half = power[n / 2](x)
+        half * half
+    else: x * power[n - 1](x)
+
+# generated(f, k) is the code f[k] is: no test of n is left, only multiplies.
+print(surface_show(generated(power, 13)))
+
+# power[13] is that code compiled, once, and then an ordinary function.
+power13 = power[13]
+print("power[13](2) =", power13(2))
+
+# Move the bracketed argument into the parentheses and you have the
+# unstaged program, the erasure, which computes the same thing directly.
+# Staging changes when the work is done, never what is computed.
+print("power(13, 2) =", power(13, 2))
+
+# Why bother? The generated function does less at run time: here 6
+# multiplies and no tests, against the erasure's tests and calls at every
+# step. The generator runs once; the function it makes may run millions of
+# times.
+
+# A staged function can be specialised on any value known now, a list, say:
+# the coefficients of a polynomial, evaluated by Horner's rule. Since the
+# coefficients are known while generating, the generator can leave out a
+# term that is 0, and the generated code never adds it.
+def poly[cs](x):
+    if null?(cdr(cs)): car(cs)
+    elif car(cs) == 0: x * poly[cdr(cs)](x)
+    else: car(cs) + x * poly[cdr(cs)](x)
+
+print("")
+print(surface_show(generated(poly, [1, 0, 3, 2])))   # 1 + 3x² + 2x³
+p = poly[[1, 0, 3, 2]]
+print("p(2) =", p(2), "  p(10) =", p(10))
+
+# Code can also be written directly, as a quotation: `(e) is the code for e,
+# not its value, and $e inside it splices in code computed now. run
+# evaluates code. Here the generator chooses an operation while generating,
+# so the code has no test for it.
+def apply_op(op, a, b):
+    if op == 'add: `($a + $b)
+    else: `($a * $b)
+
+code = `(fn(x, y): $apply_op('mul, `(x), `(y)) + 1)
+print("")
+print(surface_show(code))
+print("run on 6 and 7:", run(code)(6, 7))
