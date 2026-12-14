@@ -64,7 +64,7 @@ def as_interpreted(text: str) -> str:
 def run(name: str) -> tuple[str, str]:
     def job() -> str:
         r = memo.run(
-            [*ELLA, *MODE, experiment(name)],
+            [*ELLA, *MODE, "--check-core", experiment(name)],  # every bracket is Core, as golden.py's
             capture_output=True,
             text=True,
             cwd=ROOT,

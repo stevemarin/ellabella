@@ -23,7 +23,7 @@
         genlet with-locus mkgenlet with-locus-rec lifting effect-names
         gen-fn gen-let gen-app gen-cond gen-seq code-const? code-const-value
         later-ev-py make-key make-staged staged? staged-index generated code-set code-while mutable
-        builder erased erased-deep)
+        builder erased erased-deep erase-note! erase-report)
 
 (def (generating?) (> (st 4) 0))
 
@@ -166,13 +166,15 @@
               ((and (eq? h 'code) (eq? (builder) 'datum)) (datum-of (vector-ref f 1) env))
               ((eq? h 'code)
                (let* ((acc (cv-acc-new)) (c (acc-code acc (eb-build (vector-ref f 1) env 1 acc))))
-                 (do (check-scope c (string-append "bracket " (clip (flat e) 50))) c)))
+                 (do (check-scope c (string-append "bracket " (clip (flat e) 50)))
+                     (if (st 41) (check-core (code-ast c) #t 1 #t #t) nil)   ; --check-core
+                     (erase-note! c (vector 'body (vector-ref f 1) env)))))
               ((and (eq? h 'esc) (eq? (builder) 'eval)) (erased (eb-ev (vector-ref f 1) env)))
               ((eq? h 'esc) (stage-error "escape (~) outside of any bracket"))
               ((eq? h 'run)
                (let c (eb-ev (vector-ref f 1) env)
                  (cond ((eq? (builder) 'eval) (erased c))   ; erased code is already its value
-                       ((code-value? c) (run-code c env))
+                       ((code-value? c) (if (st 42) (check-erasure c (run-code c env)) (run-code c env)))
                        (else (error (string-append "run: not a code value: " (show-value c)))))))
               ((and (eq? h 'set!) (generating?) (core-bound? env (vector-ref f 1))
                     (let var (core-env-ref env (vector-ref f 1))
@@ -195,8 +197,122 @@
 (def (erased v)
   (cond ((not (code-value? v)) v)
         ((code-const? v) (code-const-value v))
+        ((erase-of v) (erase-how (erase-of v)))
         (else (error (string-append "not erasable: code built without --erase-check, or open code: "
                                     (clip (show-value v) 50))))))
+
+;; ---------------------------------------------------------------- --erase-check (31)
+;; Each (run c) is compared with c's erasure, the unstaged program's value,
+;; and a function on every call made through it (Interp.check_erasure).
+;; State 42 is #f, or (table runs calls staging-errors mismatches
+;; not-erasable comparing), the table how each code value was made, by its
+;; serial, (c . how): (body ast env), a bracket's; (frame f args), a primitive's eval
+;; meaning on its arguments' erasures; (call g args), g's value erased;
+;; (staged sf static), a staged function's entry. State 43 is print's
+;; quiet depth: erasing prints nothing.
+(def (code-serial c) (record-get c 'code 4))
+(def (erase-table) (vector-ref (st 42) 0))
+(def (erase-bump! i) (vector-set! (st 42) i (+ (vector-ref (st 42) i) 1)))
+(def (erase-push! i m) (push! (vector-ref (st 42) i) m))
+(def (erase-note! c how)           ; -> c, how it was made noted under --erase-check
+  (do (if (and (st 42) (code-value? c) (not (erase-of c)))
+          (map-set! (erase-table) (code-serial c) (cons c how)) nil)
+      c))
+(def (erase-of c)                  ; how c was made, or #f: by its serial, and c itself
+  (and (st 42) (map-has? (erase-table) (code-serial c))   ; (a copy, as an image loads it, has none)
+       (let e (map-get (erase-table) (code-serial c)) (and (eq? (car e) c) (cdr e)))))
+(def (erase-how how)               ; under the eval builder
+  (let* ((k (vector-ref how 0)) (saved (st 26)))
+    (do (st-set! 26 'eval)
+        (protect (fn () (erased (cond ((eq? k 'body) (eb-ev (vector-ref how 1) (vector-ref how 2)))
+                                      ((eq? k 'frame) ((vector-ref how 1) (list->vector (map erased-deep (vector-ref how 2)))))
+                                      ((eq? k 'call) (eb-apply (vector-ref how 1) (list->vector (vector-ref how 2))))
+                                      (else (staged-erasure (vector-ref how 1) (vector-ref how 2))))))
+                 (fn () (st-set! 26 saved))))))
+(def (staged-erasure sf static)    ; f[k]'s erasure: f called with k and the arguments
+  (make-record 'prim 'erasure (fn (args) (staged-apply2 sf (merge-args sf (smask sf) static (vec->list args)))) -1))
+(def (quietly thunk)
+  (let q (st 43)
+    (do (vector-set! q 0 (+ (vector-ref q 0) 1))
+        (protect thunk (fn () (vector-set! q 0 (- (vector-ref q 0) 1)))))))
+(def (bare-message m)              ; str(ex): the message, less its kind
+  (cond ((bytes-at? m "LangError: " 0) (substring m 11 (string-length m)))
+        ((bytes-at? m "StageError: " 0) (substring m 12 (string-length m)))
+        (else m)))
+(def (first-line m)
+  (letrec go (fn (i) (cond ((= i (string-length m)) m) ((= (string-ref m i) 10) (substring m 0 i)) (else (go (+ i 1)))))
+    (go 0)))
+(def (check-erasure c staged)
+  (let r (quietly (fn () (try (fn () (erased c)))))
+    (if (not (car r))
+        (do (erase-push! 5 (clip-bytes (first-line (bare-message (cdr r))) 100)) staged)
+        (do (erase-bump! 1)
+            (compare-erased staged (cdr r) (string-append "run " (clip (show-value c) 50)))))))
+(def (clip-bytes s n) (if (> (string-length s) n) (substring s 0 n) s))
+(def (callable? v) (or (core-closure? v) (prim? v) (host-fn? v)))
+(def (compare-erased staged erased-v what)
+  (cond ((and (callable? staged) (callable? erased-v))
+         (make-record 'prim 'compared (fn (args) (compare-call staged erased-v what (vec->list args))) -1))
+        ((or (callable? staged) (callable? erased-v)) staged)
+        (else (let same (let r (try (fn () (erase-equal staged erased-v))) (or (not (car r)) (cdr r)))   ; 'no: not comparable
+                (do (if (not same)
+                        (erase-push! 4 (string-concat (list what ": staged " (clip (show-value staged) 40)
+                                                            ", erased " (clip (show-value erased-v) 40))))
+                        nil)
+                    staged)))))
+(def (erase-equal a b)             ; prims.py's equal?, 'no where it would refuse (code, functions)
+  (cond ((or (code-value? a) (callable? a)) (if (eq? a b) #t 'no))
+        ((and (pair? a) (pair? b)) (let r (erase-equal (car a) (car b)) (if (eq? r #t) (erase-equal (cdr a) (cdr b)) r)))
+        ((and (vector? a) (vector? b))
+         (and (= (vector-length a) (vector-length b))
+              (letrec go (fn (i) (if (= i (vector-length a)) #t
+                                     (let r (erase-equal (vector-ref a i) (vector-ref b i)) (if (eq? r #t) (go (+ i 1)) r))))
+                (go 0))))
+        (else (equal? a b))))
+(def (compare-call staged erased-v what xs)
+  (if (vector-ref (st 42) 6)        ; a call made while comparing: one run is enough
+      (eb-apply staged (list->vector xs))
+      (do (vector-set! (st 42) 6 #t)
+          (protect (fn () (compare-both staged erased-v what xs)) (fn () (vector-set! (st 42) 6 #f))))))
+(def (compare-both staged erased-v what xs)
+  (let* ((a (try (fn () (eb-apply staged (list->vector xs)))))
+         (saved (st 26))
+         (b (do (st-set! 26 'eval)
+                (protect (fn () (quietly (fn () (try (fn () (eb-apply erased-v (list->vector xs)))))))
+                         (fn () (st-set! 26 saved)))))
+         (w (string-concat (list what " (" (join-words (map (fn (x) (clip (show-value x) 20)) xs)) ")"))))
+    (do (erase-bump! 2)
+        (if (and (car a) (car b)) (compare-erased (cdr a) (cdr b) w)
+            (do (cond ((and (not (car a)) (bytes-at? (cdr a) "StageError: " 0) (car b)) (erase-bump! 3))  ; ill-staged: not a mismatch
+                      ((or (car a) (car b))
+                       (erase-push! 4 (string-concat (list w ": staged " (if (car a) "ran" (string-append "failed: " (bare-message (cdr a))))
+                                                           ", erased " (if (car b) "ran" (string-append "failed: " (bare-message (cdr b))))))))
+                      (else nil))
+                (if (car a) (cdr a) (rethrow (cdr a))))))))
+(def (erase-report out)            ; cli.py's report_erasure, its lines prefixed so a harness finds them
+  (let e (st 42)
+    (if (not e) nil
+        (do (out (string-concat (list "erasure: " (show-int (vector-ref e 1)) " runs erased, "
+                                      (show-int (vector-length (buf->vector (vector-ref e 5)))) " not erasable, "
+                                      (show-int (vector-ref e 2)) " calls compared, "
+                                      (show-int (vector-length (buf->vector (vector-ref e 4)))) " mismatches, "
+                                      (show-int (vector-ref e 3)) " staging errors")))
+            (erase-each (fn (m) (out (string-append "  MISMATCH " m))) (take 10 (vec->list (buf->vector (vector-ref e 4)))))
+            (erase-each (fn (m) (out (string-append "  not erasable: " m))) (take 10 (sorted-unique (vec->list (buf->vector (vector-ref e 5))))))))))
+(def (take n xs) (if (or (= n 0) (null? xs)) nil (cons (car xs) (take (- n 1) (cdr xs)))))
+(def (erase-each f xs) (if (null? xs) nil (do (f (car xs)) (erase-each f (cdr xs)))))
+(def (sorted-unique xs)            ; Python's sorted(set(xs)), of strings
+  (letrec ins (fn (x ys) (cond ((null? ys) (list x))
+                               ((equal? x (car ys)) ys)
+                               ((bytes<? x (car ys) 0) (cons x ys))
+                               (else (cons (car ys) (ins x (cdr ys))))))
+    (letrec go (fn (xs) (if (null? xs) nil (ins (car xs) (go (cdr xs))))) (go xs))))
+(def (bytes<? a b i)
+  (cond ((= i (string-length a)) (< i (string-length b)))
+        ((= i (string-length b)) #f)
+        ((< (string-ref a i) (string-ref b i)) #t)
+        ((> (string-ref a i) (string-ref b i)) #f)
+        (else (bytes<? a b (+ i 1)))))
 (def (erased-deep v) (if (pair? v) (cons (erased-deep (car v)) (erased-deep (cdr v))) (erased v)))
 (def (datum-of a env)              ; a bracket's body as data, each escape's value in its place
   (cond ((sym? a) (string->symbol (symbol-name a)))
@@ -300,7 +416,8 @@
         (let* ((name (cond ((sym? key) (symbol-name key)) ((int? key) (string-append "f" (show-int key))) (else "f")))
                (var (content-name (string->symbol name) (string-append "rec " (show-int (locus-n l)) " " (content key))
                                   (string-append "genletrec for key " (show-value key)))))
-          (make-code var empty-set (vector (make-rec-vb var l gen key)) empty-map)))))
+          (erase-note! (make-code var empty-set (vector (make-rec-vb var l gen key)) empty-map)
+                       (vector 'call gen (list key)))))))
 
 ;; (with-locus-rec (fn (l) ...)) -> the code f returns, inside one letrec
 ;; binding every function requested through (mkgenlet l); each generator
@@ -586,7 +703,8 @@
 (def (entry sf static)             ; f[k]: the generated function for k, run, kept
   (let* ((entries (record-get sf 'staged 5)) (ck (content static)))
     (if (map-has? entries ck) (map-get entries ck)
-        (let f (run-code (entry-code sf static) (st 6))
+        (let* ((c (entry-code sf static)) (f (run-code c (st 6)))
+               (f (if (st 42) (check-erasure (erase-note! c (vector 'staged sf static)) f) f)))
           (do (map-set! entries ck f) f)))))
 
 (def (staged-index x ks)           ; (index x k): x[k] in the surface syntax

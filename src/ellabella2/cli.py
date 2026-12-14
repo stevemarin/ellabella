@@ -22,7 +22,7 @@ with open(os.path.join(STDLIB, "base.eb")) as _f:
 
 
 # What only the prototype does: with one of these, a run needs --proto (71).
-PROTO_ONLY = ("--cache=", "--erase-check", "--eval=eb", "--check-proofs")
+PROTO_ONLY = ("--eval=eb",)
 
 
 def native_main(exe: str, argv: list[str]) -> int:
@@ -30,7 +30,10 @@ def native_main(exe: str, argv: list[str]) -> int:
     default), compiling as it runs (65) unless --interpret; `build file
     [dir/name]` runs it, then has it write its kernels as C (41, 64)."""
     args = [a for a in argv[1:] if not a.startswith("--")]
-    flags = [a for a in argv if a in ("--interpret", "--unchecked")]
+    flags = [a for a in argv if a in ("--interpret", "--unchecked", "--check-proofs", "--check-core", "--erase-check",
+                                      "--cache-trace") or a.startswith("--cache=")]
+    # the program runs in its own directory (native.run): the cache's is the caller's
+    flags = ["--cache=" + os.path.abspath(a[8:]) if a.startswith("--cache=") else a for a in flags]
     if args and args[0] == "build":
         if len(args) not in (2, 3):
             print("usage: ellabella2 build file [dir/name]")
@@ -59,7 +62,7 @@ def main(argv: list[str]) -> None:
             sys.exit(2)
     I = Interp()
     I.compile_mode = "--compile" in argv
-    for a in argv:
+    for a in argv if proto else []:
         if a.startswith("--cache="):  # the generation cache (32)
             os.makedirs(a[8:], exist_ok=True)
             I.cache = {
@@ -76,7 +79,7 @@ def main(argv: list[str]) -> None:
             }
             atexit.register(report_cache, I.cache["stats"])
     I.check_proofs = "--check-proofs" in argv  # C built with proved indexes checked (42)
-    if "--erase-check" in argv:  # every run is compared with its erasure (31)
+    if proto and "--erase-check" in argv:  # every run is compared with its erasure (31)
         I.erase_check = {
             "runs": 0,
             "calls": 0,

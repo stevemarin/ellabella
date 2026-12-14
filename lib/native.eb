@@ -461,7 +461,7 @@
   (fn (a) (let b (builder)
             (cond ((eq? b 'eval) (ev (list->vector (map erased-deep (frame->list a 0)))))
                   ((eq? b 'datum) (if dm (dm a) (error (string-append (symbol->string name) ": the datum builder has no meaning for it"))))
-                  (else (f a))))))
+                  (else (let c (f a) (if (code-value? c) (erase-note! c (vector 'frame ev (frame->list a 0))) c)))))))
 (def (first-true clauses)
   (cond ((null? clauses) nil) ((or (eq? (caar clauses) 'else) (caar clauses)) (cdar clauses)) (else (first-true (cdr clauses)))))
 (def (caar x) (car (car x)))
@@ -488,7 +488,17 @@
    (list 'gen-let (fn (a) (erased-call (vector-ref a 2) (list (a1 a)))) #f)
    (list 'gen-app (fn (a) (call-value (a0 a) (a1 a))) (fn (a) (cons (a0 a) (a1 a))))
    (list 'code-const? (fn (a) #f) (fn (a) #f))
-   (list 'code? (fn (a) #f) (fn (a) #f))))
+   (list 'code? (fn (a) #f) (fn (a) #f))
+   ;; 28's proofs, erased: about the index and the vectors themselves
+   (list 'index-proof (fn (a) (erased-proof (vec->list a) #f)) #f)
+   (list 'trust-index (fn (a) (erased-proof (vec->list a) #t)) #f)
+   (list 'same-code? (fn (a) (and (same-kind? (a0 a) (a1 a)) (equal? (a0 a) (a1 a)))) #f)
+   (list 'proof-for? (fn (a) (and (record-of? (a0 a) 'proof) (any-of? (fn (w) (eq? w (a1 a))) (record-get (a0 a) 'proof 1)))) #f)))
+(def (erased-proof args trust)     ; prims.py's erased_proof
+  (let* ((i (car args)) (a (cadr args)) (more (cddr args)) (vs (if (pair? a) a (list a)))
+         (lo (if (< (length more) 2) 0 (car more))) (hi (cond ((null? more) 1) ((null? (cdr more)) (car more)) (else (cadr more))))
+         (came (if (= (length more) 3) (caddr more) nil)))
+    (make-record 'proof i vs lo hi (or trust (any-of? (fn (q) (and (record-of? q 'proof) (record-get q 'proof 4))) came)))))
 (def (eval-genlet a) (erased-call (a0 a) (list (a1 a))))
 (def (with-builder b thunk)
   (if (in-list? b '(code eval datum))
@@ -507,7 +517,9 @@
       v))
 (def (to-code-lift v) (make-code (cv-lift v) empty-set (vector) empty-map))
 (def (lifted name f)               ; R1: given code, the primitive builds code
-  (fn (a) (if (any-code? a 0) (build-code name (frame->list a 0)) (f a))))
+  (fn (a) (if (any-code? a 0)
+              (let xs (frame->list a 0) (erase-note! (build-code name xs) (vector 'frame f xs)))
+              (f a))))
 (def (any-code? a i)
   (cond ((= i (vector-length a)) #f) ((code-value? (vector-ref a i)) #t) (else (any-code? a (+ i 1)))))
 
@@ -529,6 +541,12 @@
 ;;                           library's path in it, to bootstrap/eb-seed.c:
 ;;                           the seed, which cc builds and which builds the
 ;;                           native program with no Python (native.py)
+;;   --check-proofs          every C it builds checks proved indexes too (42)
+;;   --check-core            every bracket checked against Core's grammar
+;;   --cache=DIR             a def's value from the generation cache in DIR
+;;                           (32; --cache-trace: each def's fate printed)
+;;   --erase-check           every run compared with its erasure (31): a
+;;                           summary, and what disagreed, printed last
 ;;   --stdlib=DIR            the standard library is in DIR, not where the
 ;;                           program was built from (the seed's has none)
 (def (native-main out read args built-stdlib compile-c run-c load-c clock call-c write-c)
@@ -539,13 +557,18 @@
          (stdlib (if (null? dirs) built-stdlib (substring (car dirs) 9 (string-length (car dirs)))))
          (mode (cond ((in-list? "--build" flags) 'build) ((in-list? "--seed" flags) 'seed) (else 'run)))
          (seed (path-join stdlib "bootstrap/eb-seed.c"))
+         (quiet (transient (vector 0)))   ; print's quiet depth: (%quiet), and erasing (later.eb's)
+         ;; --check-proofs: every C built a debug build, a false proof trapping (42, 73)
+         (cc (if (in-list? "--check-proofs" flags)
+                 (fn (src shared) (compile-c (string-append "#define MSP_CHECK_PROOFS 1\n" src) shared))
+                 compile-c))
          (compiling (not (or (in-list? "--interpret" flags) (not (eq? mode 'run))))))
     (cond
      ((equal? stdlib "") (out "!! this native program has no standard library's path: run it with --stdlib=DIR"))
      ((and (eq? mode 'run) (null? files)) (out "usage: eb [--interpret] file.msp | --build | --seed [--stdlib=DIR]"))
      (else
       (let g (install-prims! (transient empty-map)
-                             (append (native-prims out read (transient (vector 0)))
+                             (append (native-prims out read quiet)
                                      (append (list (list 'compiling? 0 (fn (a) compiling))
                                                    (list 'compiled? 1 (fn (a) (compiled-value? (a0 a))))
                                                    (list 'wall-time 1 (fn (a) (wall-time (a0 a) clock)))
@@ -553,16 +576,29 @@
                                                    (list 'time-per-call 1 (fn (a) (time-per-call (a0 a) clock))))
                                              (append (ex-prims)
                                                      (append (append (proof-prims)
-                                                                     (hosted-prims read (if (eq? mode 'seed) (fn (src shared) (write-c seed src)) compile-c)
+                                                                     (hosted-prims read (if (eq? mode 'seed) (fn (src shared) (write-c seed src)) cc)
                                                                                    run-c load-c))
-                                                             (append (offshore-prims read compile-c run-c call-c write-c)
+                                                             (append (offshore-prims read cc run-c call-c write-c)
                                                                      (append (meter-prims write-c) (image-prims read write-c))))))))
         (do (map-set! g 'empty-map empty-map)
             (code-init! (make-genv g))
             (ex-init! (native-config read stdlib) read)
             (map-set! g 'c-prelude (off-c-prelude))
+          (st-set! 41 (in-list? "--check-core" flags))     ; every bracket checked as Core (tests)
+          (st-set! 43 quiet)
+          (let cd (keep (fn (a) (bytes-at? a "--cache=" 0)) flags)   ; the generation cache (32)
+            (if (null? cd) nil
+                (st-set! 44 (transient (vector (substring (car cd) 8 (string-length (car cd))) (in-list? "--cache-trace" flags)
+                                    (transient empty-map) (transient empty-map) (transient empty-map)
+                                    (transient (vector 0 0 0 0 0 0))
+                                    (fn (v) (let r (try (fn () (img-dump v #f))) (if (car r) (vector-ref (cdr r) 0) #f)))
+                                    (fn (text) (cache-img-load text))
+                                    write-c clock (implementation-digest read stdlib) out)))))
+          (if (in-list? "--erase-check" flags)              ; every run compared with its erasure (31)
+              (st-set! 42 (transient (vector (transient empty-map) 0 0 0 (transient (vector)) (transient (vector)) #f)))
+              nil)
             (st-set! 36 (fn (f args) (unit-apply f args)))    ; compiled code calling back (68), and hosted-load's (78)
-            (if compiling (do (st-set! 29 (compiler read compile-c load-c))
+            (if compiling (do (st-set! 29 (compiler read cc load-c))
                               (st-set! 37 (fn (op a b c) (unit-service op a b c))))   ; and asking (69)
                 nil)
             (let r (try (fn () (if (eq? mode 'run)
@@ -574,8 +610,18 @@
                                    ;; --build: its path; --seed: the seed's, built with no path in it
                                    (out (run-source (path-join stdlib "lib/native-build")
                                                     (build-source stdlib (if (eq? mode 'seed) "" stdlib)) #f)))))
-              (if (car r) nil (out (string-append "!! " (cdr r)))))
+              (do (if (car r) nil (out (string-append "!! " (cdr r))))
+                  (erase-report out)
+                  (cache-report out)))
             nil))))))
+;; What made a cache entry (32): the native program's sources, by content
+;; (the prototype's msp_version)
+(def (implementation-digest read stdlib)
+  (content-digest (string-concat (map (fn (f) (read (path-join stdlib f)))
+                                      '("runtime/eb.c" "runtime/prelude.h" "base.eb" "builtins.eb" "prelude.eb"
+                                        "lib/native.eb" "lib/expand.eb" "lib/eval.eb" "lib/core.eb" "lib/code.eb" "lib/later.eb"
+                                        "lib/bracket.eb" "lib/place.eb" "lib/names.eb" "lib/read.eb" "lib/hosted.eb"
+                                        "lib/cgen.eb" "lib/check.eb" "lib/surface.eb" "lib/surface-print.eb")))))
 ;; The level check of the whole program before it runs (cli.py's): -> #t
 ;; to run it; else its errors printed
 (def (program-checked? forms file out)
@@ -1215,12 +1261,15 @@
 (def (img-dump v fork?)            ; -> #(text objects symbols module-names primitives generated-names)
   (let r (c-image-dump v (genv-globals (st 6)) fork?)
     (if (car r) (cdr r)
-        (error (string-append "NotImageable: not imageable: " (show-value (cdr r))
-                              (if (or (prim? (cdr r)) (core-closure? (cdr r)) (not (transient? (cdr r))))
-                                  " is a host function (compiled code), a resource" " is a frozen builder, a resource"))))))
+        (error (if (transient? (cdr r)) "NotImageable: not imageable: a Builder is a resource"   ; the prototype's words
+                   (string-append "NotImageable: not imageable: " (show-value (cdr r))
+                                  " is a host function (compiled code), a resource"))))))
 (def (img-load text fork? renames)
   (let* ((offset (st 0)) (r (c-image-load text (genv-globals (st 6)) (st 6) fork? (if fork? 0 offset) renames)))
     (do (if fork? nil (st-set! 0 (+ offset (cdr r) 1))) (car r))))
+(def (cache-img-load text)         ; a cache entry: its names kept, as its form made them (35); the counter past them
+  (let r (c-image-load text (genv-globals (st 6)) (st 6) #f 0 #f)
+    (do (if (> (+ (cdr r) 1) (st 0)) (st-set! 0 (+ (cdr r) 1)) nil) (car r))))
 (def (par-map f xs w)
   (let* ((items (list->vector xs)) (n (vector-length items)) (w (if (< n w) n w)))
     (if (<= w 1)

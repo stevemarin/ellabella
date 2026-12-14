@@ -2271,7 +2271,8 @@ static V eb_try(V thunk) {
    @k (object k), p<len>:<name> (a primitive of prims, by name), G (the
    global environment), and with fork?, o<address in 16 hex digits>: an object older than
    the fork (par-map, 33), alive in the parent, which waits for the child.
-   A host function (K_CLO, or a primitive prims doesn't have) is a resource:
+   A host function (K_CLO, or a primitive prims doesn't have), or a builder
+   the program made but with fork? (a par-map task's), is a resource:
    (c-image-dump v prims fork?) -> (#f . it); else (#t . #(text objects
    symbols module-names primitives generated-names)). */
 static int eb_before_fork(V *p) { /* in the arena below the fork's top, or a unit's constants loaded before it */
@@ -2359,7 +2360,9 @@ static void eb_img_item(eb_imager *w, V v) {
     long *seen = eb_idmap_slot(&w->syms, v);
     if (*seen < 0) *seen = 1, w->nprims++;
     eb_img_bytes(t, " p", eb_sym_name(name), (long)strlen(eb_sym_name(name)));
-  } else if (eb_kind_is(v, K_BLD) && !eb_bld_of(v)) w->bad = v; /* a frozen builder: nothing to write */
+  } else if (eb_kind_is(v, K_BLD) && (!eb_bld_of(v) || (!w->fork && eb_bld_of(v)->arena != 0)))
+    w->bad = v; /* the program's builder is a resource, as stage 0's (but a par-map task's, 33; the evaluator's
+                   own, arena 0, as a letrec's environment, go across); a frozen one has nothing */
   else {
     long *k = eb_idmap_slot(&w->ids, v);
     if (*k < 0) {
@@ -2447,6 +2450,18 @@ static const char *eb_unimg_bytes(eb_unimager *r, long *len) {
   r->i += 1 + *len;
   return p;
 }
+/* to the end of the line, stepping over each length-prefixed item (a
+   string, a symbol, a primitive's name), whose bytes may hold a newline */
+static void eb_unimg_skip_line(eb_unimager *r) {
+  while (r->i < r->n && r->s[r->i] != '\n') {
+    if (r->s[r->i] == ' ' && r->i + 1 < r->n && (r->s[r->i + 1] == '"' || r->s[r->i + 1] == 'p' || r->s[r->i + 1] == 's')) {
+      long len;
+      r->i += 2;
+      eb_unimg_bytes(r, &len);
+    } else
+      r->i++;
+  }
+}
 static V eb_unimg_item(eb_unimager *r) {
   if (r->i >= r->n || r->s[r->i] != ' ') eb_unimg_bad();
   char c = r->s[++r->i];
@@ -2522,7 +2537,7 @@ static V eb_image_load(long nargs, const V *xs) {
   long n = eb_unimg_num(&r);
   if (n < 0 || r.i >= r.n || r.s[r.i] != '\n') eb_unimg_bad();
   long root = ++r.i;
-  while (r.i < r.n && r.s[r.i] != '\n') r.i++; /* the root's line, read last */
+  eb_unimg_skip_line(&r); /* the root's line, read last */
   long *at = malloc((size_t)(n ? n : 1) * sizeof(long));
   r.objs = calloc((size_t)(n ? n : 1), sizeof(V));
   if (!at || !r.objs) eb_trap("out of memory");
@@ -2549,7 +2564,7 @@ static V eb_image_load(long nargs, const V *xs) {
       else if (c0 == 'B' && c1 == 'M') r.objs[k] = eb_bld_new(B_MAP);
       else eb_unimg_bad();
     }
-    while (r.i < r.n && r.s[r.i] != '\n') r.i++;
+    eb_unimg_skip_line(&r);
   }
   /* then their items */
   for (long k = 0; k < n; k++) {

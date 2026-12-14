@@ -14,6 +14,8 @@ the edited program with an empty cache prints.
 
   python3 tests/cache.py                 every experiment, interpreted
   python3 tests/cache.py --compile 18    only 18, compiled
+  python3 tests/cache.py --native        with the native program, interpreting
+                                         (with --compile: compiling)
 """
 
 import os
@@ -23,7 +25,9 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import memo
-from golden import ENV, GOLD, MSP, ROOT, experiment, experiments, mask
+from golden import ELLA, ENV, GOLD, MSP, ROOT, experiment, experiments, mask
+
+CMD = list(MSP)  # with --native, the native program (--cache-trace, its report on stdout)
 
 STATS = re.compile(
     r"cache: (\d+) hits, (\d+) stored, (\d+) with effects, (\d+) not imageable"
@@ -55,8 +59,9 @@ def run_once(name: str, mode: list[str], cache: str) -> Run:
 
 def run_file(path: str, mode: list[str], cache: str, cwd: str) -> tuple[Run, list[str]]:
     """A run with the cache: (output, stats, times) and the defs it stored."""
+    native = CMD != MSP
     r = memo.run(
-        [*MSP, *mode, f"--cache={cache}", path],
+        [*CMD, *mode, f"--cache={cache}", *(["--cache-trace"] if native else []), path],
         capture_output=True,
         text=True,
         cwd=cwd,
@@ -64,8 +69,9 @@ def run_file(path: str, mode: list[str], cache: str, cwd: str) -> tuple[Run, lis
         check=False,
         env={**ENV, "MSP_CACHE_TRACE": "1"},
     )
-    made = [d[1] for x in r.stderr.splitlines() if (d := TRACE.match(x)) and d[2] == "stored"]
-    lines = [x for x in r.stderr.splitlines() if not TRACE.match(x)]
+    err = (r.stdout + r.stderr) if native else r.stderr
+    made = [d[1] for x in err.splitlines() if (d := TRACE.match(x)) and d[2] == "stored"]
+    lines = [x for x in err.splitlines() if not TRACE.match(x)]
     m = next((STATS.search(x) for x in lines if STATS.search(x)), None)
     t = next((TIMES.search(x) for x in lines if TIMES.search(x)), None)
     rest = "\n".join(x for x in lines if not STATS.search(x) and not TIMES.search(x))
@@ -77,7 +83,8 @@ def run_file(path: str, mode: list[str], cache: str, cwd: str) -> tuple[Run, lis
     if t:
         gen, load = (int(x) for x in t.groups())
         times = (gen, load)
-    return (mask(r.stdout + (rest + "\n" if rest else "")), stats, times), made
+    out = (rest + "\n" if rest else "") if native else r.stdout + (rest + "\n" if rest else "")
+    return (mask(out), stats, times), made
 
 
 def run_edit(name: str, mode: list[str]) -> tuple[list[str], list[str], bool]:
@@ -111,7 +118,11 @@ def run(name: str, mode: list[str]) -> tuple[str, Run, Run, str | None]:
             return run_once(name, mode, cache), run_once(name, mode, cache)
 
     first, second = memo.memo(key(name, mode), job, memo.beside(name))
-    path = os.path.join(GOLD, name + ("--compile" if mode else "") + ".out")
+    compiled = "--compile" in mode
+    path = os.path.join(GOLD, name + ("--compile" if compiled else "") + ".out")
+    if CMD != MSP:  # native's golden (tests/native.py's)
+        own = os.path.join(GOLD, name + ("--native-compile" if compiled else "--native") + ".out")
+        path = own if os.path.exists(own) or not os.path.exists(path) else path
     want: str | None = None
     if os.path.exists(path):
         with open(path) as f:
@@ -120,13 +131,16 @@ def run(name: str, mode: list[str]) -> tuple[str, Run, Run, str | None]:
 
 
 def key(name: str, mode: list[str]) -> list[str]:
-    return ["cache", name, *mode]
+    return ["cache", name, *mode, *CMD[len(MSP) - 1:]]
 
 
 def main(argv: list[str]) -> int:
-    mode = ["--compile"] if "--compile" in argv else []
+    if "--native" in argv:
+        CMD[:] = list(ELLA)
+    native = CMD != MSP
+    mode = (["--compile"] if "--compile" in argv else ["--interpret"]) if native else ["--compile"] if "--compile" in argv else []
     only = [a for a in argv[1:] if not a.startswith("--")]
-    names = experiments(only)
+    names = experiments(only, prototype=not native)
     results = memo.pmap(lambda n: run(n, mode), names, lambda n: key(n, mode))
     bad = 0
     print(

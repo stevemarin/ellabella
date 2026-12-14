@@ -53,7 +53,10 @@
 ;; runtime/eb.c's EB_APPLY_SLOT), or #f, 37 what it asks the evaluator,
 ;; (op a b c) (EB_SERVICE_SLOT, 69), 38 its islands by unit (native.eb's),
 ;; 39 a counter for their names, 40 how many surface splices' bodies are
-;; running (45; the branch limit's message, later.eb's).
+;; running (45; the branch limit's message, later.eb's), 41 --check-core:
+;; is every bracket checked against Core's grammar (later.eb's; the
+;; prototype's MSP_CHECK_CORE)? 42 --erase-check's state, or #f, 43 print's
+;; quiet depth, a builder (later.eb's), 44 --cache's state, or #f (below).
 
 (import "read.eb")
 (import "code.eb")
@@ -64,7 +67,7 @@
 (import "core.eb")
 (import "later.eb")
 (import "surface.eb")
-(export basename ex-init! in-arena arena-what run-program run-source ex-run-forms ex-prims src->core
+(export cache-report basename ex-init! in-arena arena-what run-program run-source ex-run-forms ex-prims src->core
         ex-state ex-state-set! ex-protect ex-ctx-splices ex-ctx-lookup ex-ctx-stdlib? ex-ctx-program?
         ex-ctx-path ex-effect-name? ex-privileged? ex-global? ex-defined? ex-keyword?
         ex-unbound-in-bracket ex-stage-error ex-lang-error ex-package-reader ex-generated-effect
@@ -88,6 +91,9 @@
         (push! s #f)                       ; 36: compiled code's calls back (68)
         (push! s #f) (push! s (transient empty-map)) (push! s 0)   ; 37-39: what compiled code asks, its islands (69)
         (push! s 0)                        ; 40: splices running (45)
+        (push! s #f)                       ; 41: --check-core
+        (push! s #f) (push! s #f)          ; 42, 43: --erase-check, print's quiet depth (later.eb's)
+        (push! s #f)                       ; 44: --cache=DIR (the generation cache, 32)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -503,6 +509,10 @@
   (let* ((saved (new-arena! (string-append "the top-level form " (core-where c)))) (v (run-form-here c)))
     (do (st-set! 33 saved) v)))
 (def (run-form-here c)
+  (do (if (st 44) (let n (def-name-of c)   ; defined again: the cache's hashes recomputed
+                    (if (and n (not (eq? (map-get (cache-st 2) n #f) c))) (cache-define! n c) nil)) nil)
+      (run-def-or-form c)))
+(def (run-def-or-form c)
   (let* ((genv (st 6)) (items (if (core? c) (core-items c) (vector))))
     (if (and (> (vector-length items) 2) (eq? (vector-ref items 0) 'def))
         (let x (vector-ref items 1)
@@ -518,7 +528,10 @@
                 (do (if (and (core? e) (> (vector-length (core-items e)) 0) (eq? (vector-ref (core-items e) 0) 'fn))
                         (map-set! (st 28) x e)
                         (map-remove! (st 28) x))
-                    (let v (eb-ev e genv)
+                    (let v (if (and (st 44) (core? e) (> (vector-length (core-items e)) 0)
+                                    (not (eq? (vector-ref (core-items e) 0) 'quote)))
+                               (cached-def x e genv)
+                               (eb-ev e genv))
                       (do (define-global! x (if (and (core-closure? v) (not (record-get v 'closure 3)))
                                                 (closure-named v x)
                                                 v))
@@ -527,9 +540,171 @@
 (def (compiled-def! name)          ; --compile (63): the definition compiled, when first called
   (let c (st 29) (if c ((cdr c) name) nil)))
 (def (ex-run-forms forms)          ; -> the last one's value, as Interp.run_forms
+  (do (if (st 44) (cache-register! forms) nil)
+      (ex-run-forms-here forms)))
+(def (ex-run-forms-here forms)
   (cond ((null? forms) nil)
         ((null? (cdr forms)) (run-form (car forms)))
-        (else (do (run-form (car forms)) (ex-run-forms (cdr forms))))))
+        (else (do (run-form (car forms)) (ex-run-forms-here (cdr forms))))))
+
+;; ---------------------------------------------------------------- the generation cache (32)
+;; --cache=DIR, as Interp.cached_def: (def x e) takes x's value from DIR
+;; when an image of it is there, made by this implementation from the same
+;; definition and all it reaches, by content; else e is evaluated and its
+;; value stored. A definition that reaches an effect (or set!, or a value
+;; with no content) is evaluated every time. State 44: #(dir trace? defs
+;; nodes hashes stats dump load write clock version out), defs each def's
+;; form by name, stats #(hits stored effects not-imageable saved-ns
+;; loading-ns); dump v -> its image's text or #f, load text -> v
+;; (native.eb's); version what made the entries (the implementation).
+(def (cache-st i) (vector-ref (st 44) i))
+(def (cache-bump! i n) (vector-set! (cache-st 5) i (+ (vector-ref (cache-st 5) i) n)))
+(def (def-name-of c)               ; c's name if it is a (def ...), else #f
+  (let items (if (core? c) (core-items c) (vector))
+    (and (> (vector-length items) 2) (eq? (vector-ref items 0) 'def)
+         (let x (vector-ref items 1) (if (core? x) (vector-ref (core-items x) 0) x)))))
+(def (cache-register! forms)       ; module scope is letrec*: forward references
+  (ex-each (fn (c) (let n (def-name-of c)
+                     (if (and n (not (map-has? (cache-st 2) n))) (cache-define! n c) nil)))
+           forms))
+(def (cache-define! n c)
+  (do (map-set! (cache-st 2) n c)
+      (vector-set! (st 44) 4 (transient empty-map))))   ; the hashes, recomputed
+(def (cache-trace name what)
+  (if (cache-st 1) ((cache-st 11) (string-concat (list "cache: " (symbol-name name) ": " what))) nil))
+(def (cached-def name e genv)
+  (do (let h (def-hash name)
+        (if (cdr h)
+            (do (cache-bump! 2 1) (cache-trace name "effects") (eb-ev e genv))
+            (let* ((key (content-digest (string-concat (list (cache-st 10) " " (car h)))))
+                   (path (path-join (cache-st 0) (string-append key ".img")))
+                   (r (try (fn () (read-text path)))))
+              (if (car r)
+                  (let* ((t0 ((cache-st 9))) (text (cdr r)) (nl (cache-newline text 0))
+                         (v ((cache-st 7) (substring text (+ nl 1) (string-length text)))))
+                    (do (cache-bump! 0 1)
+                        (cache-bump! 4 (string->number-or-0 (substring text 0 nl)))
+                        (cache-bump! 5 (- ((cache-st 9)) t0))
+                        (cache-trace name "hit")
+                        v))
+                  (let* ((t0 ((cache-st 9))) (v (eb-ev e genv)) (t (- ((cache-st 9)) t0)) (img ((cache-st 6) v)))
+                    (if (not img)
+                        (do (cache-bump! 3 1) (cache-trace name "not imageable") v)
+                        (do ((cache-st 8) path (string-concat (list (show-int t) "\n" img)))
+                            (cache-bump! 1 1) (cache-trace name "stored") v)))))))))
+(def (cache-newline s i) (if (or (= i (string-length s)) (= (string-ref s i) 10)) i (cache-newline s (+ i 1))))
+(def (string->number-or-0 s)
+  (letrec go (fn (i n) (if (= i (string-length s)) n
+                           (let c (string-ref s i) (if (and (>= c 48) (<= c 57)) (go (+ i 1) (+ (* n 10) (- c 48))) n))))
+    (go 0 0)))
+(def (cache-report out)            ; cli.py's report_cache
+  (if (st 44)
+      (let s (cache-st 5)
+        (do (out (string-concat (list "cache: " (show-int (vector-ref s 0)) " hits, " (show-int (vector-ref s 1)) " stored, "
+                                      (show-int (vector-ref s 2)) " with effects, " (show-int (vector-ref s 3)) " not imageable")))
+            (if (> (vector-ref s 0) 0)
+                (out (string-concat (list "  the hits took " (show-int (/ (+ (vector-ref s 4) 500000) 1000000)) " ms to generate, "
+                                          (show-int (/ (+ (vector-ref s 5) 500000) 1000000)) " ms to load")))
+                nil)))
+      nil))
+;; A definition's hash: its canonical text with what it reaches, the
+;; definitions in one strongly connected component (Tarjan) hashed together
+;; (Interp.def_hash) -> (hash . impure?)
+(def (def-hash name)
+  (let memo (cache-st 4)
+    (if (map-has? memo name) (map-get memo name)
+        (let* ((index (transient empty-map)) (low (transient empty-map)) (stack (transient (vector nil))) (on (transient empty-map)))
+          (do (cache-strong! name memo index low stack on) (map-get memo name))))))
+(def (cache-strong! v memo index low stack on)
+  (do (map-set! index v (map-size index)) (map-set! low v (map-get index v))
+      (vector-set! stack 0 (cons v (vector-ref stack 0))) (map-set! on v #t)
+      (ex-each (fn (w) (cond ((map-has? memo w) nil)
+                             ((not (map-has? index w))
+                              (do (cache-strong! w memo index low stack on)
+                                  (map-set! low v (min-int (map-get low v) (map-get low w)))))
+                             ((map-get on w #f) (map-set! low v (min-int (map-get low v) (map-get index w))))
+                             (else nil)))
+               (vector-ref (def-node v) 1))
+      (if (= (map-get low v) (map-get index v))
+          (let comp (cache-pop-comp! v stack on)
+            (let* ((parts (map (fn (m) (let nd (def-node m) (string-concat (list (symbol->string m) " " (vector-ref nd 0) " " (vector-ref nd 2)))))
+                               comp))
+                   (impure (any-in? (fn (m) (vector-ref (def-node m) 3)) comp))
+                   (ext (flat-map (fn (m) (keep (fn (d) (not (in-list? d comp))) (vector-ref (def-node m) 1))) comp))
+                   (ext-h (map (fn (d) (car (map-get memo d))) ext))
+                   (impure (or impure (any-in? (fn (d) (cdr (map-get memo d))) ext)))
+                   (h (content-digest (string-concat (list (join-sorted parts) " | " (join-sorted ext-h))))))
+              (ex-each (fn (m) (map-set! memo m (cons (content-digest (string-append h (symbol->string m))) impure))) comp)))
+          nil)))
+(def (min-int a b) (if (< a b) a b))
+(def (any-in? f xs) (and (pair? xs) (or (f (car xs)) (any-in? f (cdr xs)))))
+(def (cache-pop-comp! v stack on)
+  (let* ((s (vector-ref stack 0)) (w (car s)))
+    (do (vector-set! stack 0 (cdr s)) (map-set! on w #f)
+        (if (eq? w v) (list w) (cons w (cache-pop-comp! v stack on))))))
+(def (join-sorted xs) (string-join-with " " (sort-strs xs)))
+(def (sort-strs xs)
+  (letrec ins (fn (x ys) (if (or (null? ys) (str<? x (car ys) 0)) (cons x ys) (cons (car ys) (ins x (cdr ys)))))
+    (letrec go (fn (xs) (if (null? xs) nil (ins (car xs) (go (cdr xs))))) (go xs))))
+(def (string-join-with sep xs)
+  (cond ((null? xs) "") ((null? (cdr xs)) (car xs)) (else (string-concat (list (car xs) sep (string-join-with sep (cdr xs)))))))
+;; A def's node (Interp.def_node): #(canon defs leaves impure?), defs the
+;; definitions it mentions, leaves the other globals it mentions, by value
+(def (def-node name)
+  (let* ((form (map-get (cache-st 2) name)) (memo (cache-st 3)) (m (map-get memo name #f)))
+    (if (and m (eq? (car m) form)) (cdr m)
+        (let* ((deps (transient empty-map)) (flags (transient (vector #f))) (gm (transient empty-map))
+               (canon (core-canon form gm deps flags 0))
+               (names (sort-syms (map-keys deps)))
+               (defs (keep (fn (d) (map-has? (cache-st 2) d)) names))
+               (globals (genv-globals (st 6)))
+               (leaves (flat-map (fn (d) (if (and (not (map-has? (cache-st 2) d)) (map-has? globals d))
+                                             (list (string-concat (list (symbol->string d) "=" (value-canon (map-get globals d) flags))))
+                                             nil))
+                                 names))
+               (node (vector canon defs (string-join-with " " leaves) (vector-ref flags 0))))
+          (do (map-set! memo name (cons form node)) node)))))
+(def (sort-syms xs)
+  (letrec ins (fn (x ys) (if (or (null? ys) (str<? (symbol->string x) (symbol->string (car ys)) 0)) (cons x ys) (cons (car ys) (ins x (cdr ys)))))
+    (letrec go (fn (xs) (if (null? xs) nil (ins (car xs) (go (cdr xs))))) (go xs))))
+(def (impure! flags) (vector-set! flags 0 #t))
+(def (core-canon a gm deps flags level)   ; Interp.core_canon, as text
+  (cond ((cv-gsym? a)
+         (if (contains? (symbol->string a) "·g" 0)
+             (do (if (map-has? gm a) nil (map-set! gm a (map-size gm))) (string-append "g" (show-int (map-get gm a))))
+             (string-append "c" (symbol->string a))))
+        ((sym? a) (do (if (or (in-list? a (config 'effects)) (eq? a 'offshore)) (impure! flags) nil)
+                      (map-set! deps a #t)
+                      (string-append "s" (symbol->string a))))
+        ((const? a) (string-append "k" (value-canon (const-value a) flags)))
+        ((cv-slot? a) (string-append "slot " (core-canon (cv-slot-ast a) gm deps flags level)))
+        ((core? a)
+         (let* ((items (vec->list (core-items a))) (h (if (pair? items) (car items) nil)))
+           (if (eq? h 'quote)
+               (string-append "quote " (value-canon (if (pair? (cdr items)) (core-datum (cadr items)) nil) flags))
+               (do (if (and (eq? h 'set!) (= level 0)) (impure! flags) nil)
+                   (let lv (cond ((eq? h 'code) (+ level 1)) ((eq? h 'esc) (- level 1)) (else level))
+                     (string-concat (list "(" (core-where a) " "
+                                          (string-join-with " " (map (fn (x) (core-canon x gm deps flags lv)) items)) ")")))))))
+        (else (value-canon a flags))))
+(def (value-canon v flags)         ; Interp.value_canon, as text: a stage-0 value by content
+  (cond ((null? v) "()")
+        ((eq? v #t) "#t") ((eq? v #f) "#f")
+        ((int? v) (string-append "i" (show-int v)))
+        ((float? v) (string-append "d" (float->string v)))
+        ((str? v) (string-append "t" (show-value v)))
+        ((sym? v) (string-append "s" (symbol->string v)))
+        ((pair? v) (string-concat (list "[" (value-canon (car v) flags) " . " (value-canon (cdr v) flags) "]")))
+        ((and (vector? v) (not (transient? v)))
+         (string-concat (list "#(" (string-join-with " " (map (fn (x) (value-canon x flags)) (vec->list v))) ")")))
+        ((and (map? v) (not (transient? v)))
+         (string-concat (list "{" (string-join-with " " (map (fn (k) (string-concat (list (value-canon k flags) ":" (value-canon (map-get v k) flags))))
+                                                              (map-keys v))) "}")))
+        ((code-value? v) (string-append "code " (core-canon (closed-ast v) (transient empty-map) (transient empty-map) flags 0)))
+        ((and (prim? v) (= (length (record-fields v)) 3)) (string-append "prim " (symbol->string (record-get v 'prim 0))))
+        ((and (record? v) (not (transient? v)) (not (core-closure? v)) (not (prim? v)) (not (host-fn? v)))
+         (string-append "record " (show-value v)))
+        (else (do (impure! flags) "?"))))
 
 ;; The Python prelude, prelude.eb, then the program: each expanded, then run.
 ;; check's source (prims.py's check, 64), expanded in a child of the module

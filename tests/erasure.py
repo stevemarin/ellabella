@@ -7,6 +7,7 @@ erasure.
 
   python3 tests/erasure.py            every experiment
   python3 tests/erasure.py 01 17      only those whose names start so
+  python3 tests/erasure.py --native   with the native program, interpreting
 """
 
 import os
@@ -15,7 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import memo
-from golden import ENV, MSP, ROOT, experiment, experiments
+from golden import ELLA, ENV, MSP, ROOT, experiment, experiments
 
 # runs erased, not erasable, calls compared, mismatches, staging errors
 type Counts = tuple[int, int, int, int, int]
@@ -28,10 +29,13 @@ SUMMARY = re.compile(
 EXPECTED = {"31-builders": 1}
 
 
+CMD = list(MSP)  # with --native, the native program, interpreting
+
+
 def run(name: str) -> tuple[str, Counts | None, list[str], bool]:
     def job() -> tuple[str, int]:
         r = memo.run(
-            [*MSP, "--erase-check", experiment(name)],
+            [*CMD, "--erase-check", experiment(name)],
             capture_output=True,
             text=True,
             cwd=ROOT,
@@ -39,11 +43,12 @@ def run(name: str) -> tuple[str, Counts | None, list[str], bool]:
             check=False,
             env=ENV,
         )
-        return r.stderr, r.returncode
+        # the prototype reports on stderr; the native program last, on stdout
+        return (r.stderr if CMD == MSP else r.stdout + r.stderr), r.returncode
 
-    stderr, code = memo.memo(["erasure", name], job, memo.beside(name))
+    stderr, code = memo.memo(key(name), job, memo.beside(name))
     m = SUMMARY.search(stderr)
-    details = [line.strip() for line in stderr.splitlines() if line.startswith("  ")]
+    details = [line.strip() for line in stderr.splitlines() if line.startswith(("  MISMATCH ", "  not erasable: "))]
     failed = code != 0
     counts: Counts | None = None
     if m:
@@ -52,10 +57,16 @@ def run(name: str) -> tuple[str, Counts | None, list[str], bool]:
     return name, counts, details, failed
 
 
+def key(name: str) -> list[str]:
+    return ["erasure", name, *CMD[len(MSP) - 1:]]
+
+
 def main(argv: list[str]) -> int:
-    only = argv[1:]
-    names = experiments(only)
-    results = memo.pmap(run, names, lambda n: ["erasure", n])
+    if "--native" in argv:
+        CMD[:] = [*ELLA, "--interpret"]
+    only = [a for a in argv[1:] if not a.startswith("--")]
+    names = experiments(only, prototype=CMD == MSP)
+    results = memo.pmap(run, names, key)
     total = [0, 0, 0, 0, 0]
     bad = 0
     print(

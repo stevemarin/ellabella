@@ -120,7 +120,8 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   `'no`): surface the error when a function that should compile doesn't.
 - Since 71 `ellabella2 file` runs the native program, compiling (`build/native/eb` too; `--interpret`: not), and
   `--proto` the prototype, which the harnesses run through golden.py's `MSP` (`ELLA` is the native command). The
-  prototype's own flags (`PROTO_ONLY` in cli.py) need `--proto`. The goldens are still the prototype's output.
+  prototype's own flags (`PROTO_ONLY` in cli.py: only `--eval=eb` now) need `--proto`. The goldens are still the
+  prototype's output.
 - Since 72 the native evaluator makes tail calls: eval.eb's `eb-ev` evaluates a form's last part by calling itself (a
   loop, in the hosted tier's C), and `ev-call` returns a closure's body as `(%tail body env)`, evaluated outside
   `%located`. A tiered function's inner call is a tail too (`%tail-call`: core.eb reads the tier's layout,
@@ -155,6 +156,17 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   `NN.out`, and `NN--native-compile.out` where compiled differs), and the prototype's harnesses skip it. An earlier one
   still runs on the prototype, so a library it loads there (56–62 load native.eb and its libraries) must still run
   there; when a change can't, add the experiment to `RETIRED`. The prototype stays the reference for what it ran.
+- Since the freeze the native program has what were the prototype's own flags (the first step to retiring
+  `src/ellabella2`): `--check-proofs` (every C it builds a debug build), `--check-core` (every bracket checked as Core,
+  the prototype's `MSP_CHECK_CORE`; tests/native.py passes it), `--erase-check` (later.eb's "--erase-check": how each
+  code value was made, by its serial and itself, state 42; its report printed last, on stdout) and `--cache=DIR`
+  (expand.eb's "the generation cache": a def's hash by content, Tarjan over what it reaches, state 44; images through
+  native.eb's `cache-img-load`, names kept). `tests/erasure.py --native` and `tests/cache.py --native` run them. Where
+  the counts differ from the prototype's, the native program compiles in what the prototype loads (surface.eb's and
+  surface-print.eb's defs), and a map is an image natively (the prototype's isn't); 15 and 65 follow the clock. An
+  image refuses a builder the program made (arena > 0), as the prototype's does; the evaluator's own (a letrec's
+  environment) go across. A change to native-main's parameters or to build-source is one the seed runs: refresh the
+  seed first.
 - A string inside a value prints in double quotes, as the readers read it (`\\ \" \n \t` escaped): printer.py's
   `show_str`, code.eb's `show-str!` and runtime/eb.c's `eb_show` must agree. runtime/eb.c's `eb_text_repr` stays
   Python's `repr`: map keys' content digests are of that text.
@@ -171,13 +183,15 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
 ```bash
 uv run ellabella2 [--interpret] file.msp      # the native program runs it, compiling as it runs (71); --native-self: eb1 does (62)
 build/native/eb [--interpret] file.msp        # the native program itself (62b); --build: it builds itself; --seed: writes bootstrap/eb-seed.c
+uv run ellabella2 [--cache=DIR [--cache-trace]] [--erase-check] [--check-proofs] [--check-core] file.msp   # natively too
 uv run ellabella2 --proto [--compile] [--cache=DIR] [--erase-check] [--eval=eb] file.msp   # the prototype runs it
 uv run ellabella2 [--proto] build file.msp [dir/name]  # run it, then write its kernels as C (41; natively, 64)
 uv run ellabella2 --proto --check-proofs file.msp     # C with proved indexes checked anyway (42)
 python3 tests/all.py [--evaleb] [--no-verify] [NAME ...]  # every harness at once (evaleb if asked), mypy, ruff; reuses unchanged runs
 python3 tests/golden.py [NN ...]      # the prototype, both modes, vs tests/golden/; --update rewrites
 python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders has 1 expected mismatch)
-python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
+python3 tests/cache.py [--native] [NN ...]     # two runs with --cache: all hits, same output
+python3 tests/erasure.py [--native] [NN ...]   # every run against its erasure
 python3 tests/evaleb.py [-v] [NN ...] # --eval=eb vs the interpreted goldens (52–55), live-peak's ideal peak aside (72); ~7 min
 python3 tests/reader.py               # lib/read.eb, native, reads every source as the prototype (56)
 python3 tests/native.py [-v] [NN ...] # every experiment natively, --interpret, vs native's golden (61); --update records them; --self: with eb1 (62); --compile: compiled, as a plain run (63, 71)

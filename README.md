@@ -123,8 +123,9 @@ uv run ellabella2 --unchecked some-file.msp     # skip the level checker
 uv run ellabella2 build experiments/41-plan2.msp # run it, then write its kernels as build/41-plan2.{h,c}
 uv run ellabella2 --proto some-file.msp         # the prototype runs it
 uv run ellabella2 --proto --compile some-file.msp       # the prototype, compiling to Python; benchmarks report time
-uv run ellabella2 --proto --cache=/tmp/eb some-file.msp # take defs from the generation cache (the prototype's)
-uv run ellabella2 --proto --check-proofs some-file.msp  # C built with proved indexes checked: a false proof traps
+uv run ellabella2 --cache=/tmp/eb some-file.msp # take defs from the generation cache
+uv run ellabella2 --check-proofs some-file.msp  # C built with proved indexes checked: a false proof traps
+uv run ellabella2 --erase-check some-file.msp   # every run compared with its erasure
 python3 tests/golden.py                         # every experiment, both modes, vs tests/golden/
 python3 tests/erasure.py                        # every experiment's staged code vs its erasure
 python3 tests/cache.py                          # every experiment twice with --cache: all hits, same output
