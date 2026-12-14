@@ -457,7 +457,9 @@ surface syntax: about forty functions on lists, numbers, strings and maps (`filt
 block too, `def power[n](x): ...` in a function's body, using the function's variables and the local `def`s beside it.
 In 77 the compiler's tier decisions are repeatable: a function is compiled once its calls have spent 5,000,000
 evaluator steps (about a cold compile, interpreted), whether or not its unit is in the cache, so `(compiled? f)` no
-longer follows the machine's speed or earlier runs.
+longer follows the machine's speed or earlier runs. In 78 a `hosted-load` unit is on the native program's heap, as the
+compiler's units are: a call given a million-element vector no longer copies it (about 5 ms against 60), returns it
+`eq?`, and may be given our closures, which it calls through the evaluator.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -567,6 +569,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 74  | a standard library in the surface syntax            | yes            | `lib/std.ella`: ~40 list, number, string and map functions, 55 checks pass in every mode; local `def`s in a row are one `letrec`                                                                                                                                   |
 | 75  | staged functions defined inside a block             | yes            | a local `def f[k](x)` is a `staged-fn` bound by the block's `letrec`: the same code as at the top level, natively and in the prototype                                                                                                                             |
 | 77  | repeatable tier decisions                           | yes            | compiled at a counted 5,000,000 steps, cache or not: a 3,606-step function compiles at its 1,387th call in every run; 68's and 70's `compiled?` prints are back                                                                                                    |
+| 78  | `hosted-load` on the shared heap                    | yes            | a million-element vector passed and returned as it is: 0 words allocated, ~5 ms a call (60 copying); our closures called from C; 50, 51 and 57's heap counts unchanged but peaks                                                                                   |
 
 ### What plain MSP can do
 

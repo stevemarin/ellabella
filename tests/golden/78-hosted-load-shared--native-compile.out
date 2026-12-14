@@ -1,0 +1,13 @@
+=== a million elements, given to C
+sum: 499999500000
+its heap: ((allocated . 0) (collections . 0) (copied . 0) (peak . 0) (builders . 0))
+one call: #time
+the same vector back: #t
+
+=== a closure of ours, called from C
+twice (* 3): 18
+twice a hosted closure: 21
+an error in ours: LangError: hosted: car of 2
+  at 78-hosted-load-shared.msp:46
+a trap in C: LangError: hosted: + expects integers
+  at 78-hosted-load-shared.msp:47

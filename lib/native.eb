@@ -135,47 +135,65 @@
                                     (lang-error "hosted-load takes only 'check-proofs")
                                     (hosted-text (a0 a) "hosted-load" nil)))
                           (debug (if check "#define MSP_CHECK_PROOFS 1\n" ""))
-                          (r (load-c (compile-c (string-append debug (hosted-head) (runtime) "\n" unit) #t))))
-                     (from-unit (cadr r) (cddr r)))))
+                          (path (compile-c (string-append debug (shared-head) (runtime) "\n" unit) #t)))
+                     (hosted-fns (cddr (hosted-trap (fn () (load-c path))))))))
      (list 'hosted-heap 1
-           (fn (a) (let u (hosted-unit-of (a0 a))
-                     (map (fn (kv) (cons (car kv) (cdr kv)))
-                          (zip-names '(allocated collections copied peak builders) (c-hosted-stats u))))))
+           (fn (a) (let* ((st (hosted-stats-of (a0 a))) (r (vec->list st)))
+                     (do (vector-fill-0! st 0)
+                         (zip-names '(allocated collections copied peak builders) r)))))
      (list 'c-compile -1 (fn (a) (compile-c (a0 a) (if (> (vector-length a) 1) (a1 a) #f))))
      (list 'c-exec -1 (fn (a) (run-c (a0 a) (if (> (vector-length a) 1) (a1 a) nil)))))))
 (def (the-string s)                ; as prims.py's utf8: string-length, string-ref and substring's message
   (if (str? s) s (lang-error (string-append "not a string: " (show-value s)))))
 (def (zip-names ns vs) (if (null? ns) nil (cons (cons (car ns) (car vs)) (zip-names (cdr ns) (cdr vs)))))
 
-;; What a unit gives back, with each (hosted-fn unit v) a function: a
-;; primitive whose fourth field is that record, so it can go back to its unit.
-(def (from-unit made v) (if made (hosted-fns v) v))
-(def (hosted-fns v)
-  (cond ((pair? v) (cons (hosted-fns (car v)) (hosted-fns (cdr v))))
+;; Since 78 a hosted-load unit is on this program's heap, as the compiler's
+;; units are (68): what it returns and what its functions are given cross
+;; as they are, with no copy (73 measured 60 ms a call for a million-element
+;; vector), and a closure of ours it is given is called through the
+;; evaluator's hook (program state 36). A C closure it gives back, at its
+;; load or as a call's value, is a primitive whose fourth field is
+;; (hosted-shared f stats), stats what its calls did on the heap since
+;; hosted-heap last asked (allocated collections copied peak builders):
+;; peak is the most words above where a call began. A function inside a
+;; call's value (a list of them, say) is the C closure itself.
+(def (hosted-fns v)                ; at load: every C closure in v
+  (cond ((host-fn? v) (hosted-wrap v))
+        ((pair? v) (cons (hosted-fns (car v)) (hosted-fns (cdr v))))
         ((vector? v) (list->vector (map hosted-fns (vec->list v))))
-        ((record-of? v 'hosted-fn)
-         (make-record 'prim 'hosted (fn (args) (hosted-call v (vec->list args))) -1 v))
         ((and (record? v) (not (core? v)))
          (record-from (list->vector (cons (record-tag v) (map hosted-fns (record-fields v))))))
         ((map? v) (foldl (fn (m k) (map-set m k (hosted-fns (map-get v k)))) empty-map (map-keys v)))
         (else v)))
-(def (hosted-unit-of f)
-  (if (and (record-of? f 'prim) (= (length (record-fields f)) 4) (record-of? (record-get f 'prim 3) 'hosted-fn))
-      (record-get (record-get f 'prim 3) 'hosted-fn 0)
+(def (hosted-wrap f)
+  (let st (transient (vector 0 0 0 0 0))
+    (make-record 'prim 'hosted (fn (args) (hosted-call f st (vec->list args))) -1 (make-record 'hosted-shared f st))))
+(def (hosted-stats-of f)
+  (if (and (record-of? f 'prim) (= (length (record-fields f)) 4) (record-of? (record-get f 'prim 3) 'hosted-shared))
+      (record-get (record-get f 'prim 3) 'hosted-shared 1)
       (lang-error (string-append "hosted-heap expects a hosted function, got " (show-value f)))))
-(def (hosted-call hf args)
-  (let r (c-hosted-call (record-get hf 'hosted-fn 0) (record-get hf 'hosted-fn 1) (map to-unit args))
-    (from-unit (car r) (cdr r))))
-(def (to-unit x)                   ; what may be passed: data, and a unit's own functions
-  (cond ((pair? x) (cons (to-unit (car x)) (to-unit (cdr x))))
-        ((vector? x) (list->vector (map to-unit (vec->list x))))
-        ((and (record-of? x 'prim) (= (length (record-fields x)) 4) (record-of? (record-get x 'prim 3) 'hosted-fn))
-         (record-get x 'prim 3))
-        ((or (record-of? x 'closure) (record-of? x 'prim) (code-value? x) (transient? x) (cv-gsym? x))
-         (lang-error (string-append "hosted: can't pass " (show-value x) " to hosted code")))
-        ((record? x) (record-from (list->vector (cons (record-tag x) (map to-unit (record-fields x))))))
-        ((map? x) (foldl (fn (m k) (map-set m k (to-unit (map-get x k)))) empty-map (map-keys x)))
-        (else x)))
+(def (vector-fill-0! v i) (if (= i (vector-length v)) nil (do (vector-set! v i 0) (vector-fill-0! v (+ i 1)))))
+(def (hosted-call f st args)       ; what the call did: two asks around it, less the first's own list
+  (let* ((xs (map hosted-arg args)) (s0 (transient (vector #f))) (s1 (transient (vector #f)))
+         (r (hosted-trap (fn () (do (vector-set! s0 0 (c-hosted-stats #f))
+                                    (let v (apply f xs) (do (vector-set! s1 0 (c-hosted-stats #f)) v))))))
+         (a (vector-ref s0 0)) (b (vector-ref s1 0)))
+    (do (vector-set! st 0 (+ (vector-ref st 0) (- (nth b 0) (nth a 0) (* 3 (length a)))))
+        (vector-set! st 1 (+ (vector-ref st 1) (- (nth b 1) (nth a 1))))
+        (vector-set! st 2 (+ (vector-ref st 2) (- (nth b 2) (nth a 2))))
+        (vector-set! st 3 (max2 (vector-ref st 3) (- (nth b 3) (nth a 5) (* 3 (length a)))))
+        (vector-set! st 4 (+ (vector-ref st 4) (- (nth b 4) (nth a 4))))
+        (if (host-fn? r) (hosted-wrap r) r))))
+(def (max2 a b) (if (< a b) b a))
+(def (hosted-arg x)                ; a unit's own function, given back, is the C closure
+  (if (and (record-of? x 'prim) (= (length (record-fields x)) 4) (record-of? (record-get x 'prim 3) 'hosted-shared))
+      (record-get (record-get x 'prim 3) 'hosted-shared 0)
+      x))
+(def (hosted-trap thunk)           ; a trap in the unit reads "hosted: ...", as with a heap of its own
+  (let r (try thunk)
+    (if (car r) (cdr r)
+        (let m (error-message (cdr r))
+          (if (bytes-at? m "hosted: " 0) (rethrow (cdr r)) (lang-error (string-append "hosted: " m)))))))
 
 ;; ---------------------------------------------------------------- linking
 ;; eval.eb's interface -> core.eb's functions
@@ -510,8 +528,8 @@
           (code-init! (make-genv g))
           (ex-init! (native-config read stdlib) read)
           (map-set! g 'c-prelude (off-c-prelude))
+          (st-set! 36 (fn (f args) (unit-apply f args)))    ; compiled code calling back (68), and hosted-load's (78)
           (if compiling (do (st-set! 29 (compiler read compile-c load-c))
-                            (st-set! 36 (fn (f args) (unit-apply f args)))    ; compiled code calling back (68)
                             (st-set! 37 (fn (op a b c) (unit-service op a b c))))   ; and asking (69)
               nil)
           (let r (try (fn () (if (equal? file "--build")

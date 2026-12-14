@@ -2006,12 +2006,22 @@ static V eb_c_call(V path, V name, V args) {
   free(a);
   return eb_int(r);
 }
-/* (c-hosted-stats unit) -> (allocated collections copied peak builders), since the last ask */
+/* (c-hosted-stats unit) -> (allocated collections copied peak builders), since the last ask.
+   (c-hosted-stats #f), this program's heap (78): the counts so far, the most
+   words in use since the last ask, the builders live, and the words in use
+   now, from which the most counts again: a call's peak is its second ask's
+   fourth less its first's sixth */
 static V eb_c_hosted_stats(V unit) {
-  long s[5];
-  eb_unit_of(unit)->stats(s);
+  long s[6], n = 5;
+  if (unit == EB_FALSE) {
+    long live = 0, now = eb_top - eb_base;
+    for (long i = 0; i < eb_nblds; i++) live += eb_blds[i] != 0;
+    s[0] = eb_allocated, s[1] = eb_collections, s[2] = eb_copied, s[3] = eb_peak > now ? eb_peak : now, s[4] = live;
+    s[5] = eb_peak = now, n = 6;
+  } else
+    eb_unit_of(unit)->stats(s);
   V r = EB_NIL;
-  for (int i = 4; i >= 0; i--) r = eb_cons(eb_int(s[i]), r);
+  for (long i = n - 1; i >= 0; i--) r = eb_cons(eb_int(s[i]), r);
   return r;
 }
 

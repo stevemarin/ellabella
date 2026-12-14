@@ -1,0 +1,181 @@
+=== 1. 19's compiler, then hosted-c: qsort and the functions it calls
+`(letrec ((qsort_1
+            (fn (xs_2)
+              (if (null? xs_2)
+                nil
+                (let p_3 (car xs_2)
+                  (append_4
+                    (qsort_1 (filter_5 (fn (x_6) (< x_6 p_3)) (cdr xs_2)))
+                    (cons
+                      p_3
+                      (qsort_1
+                        (filter_5 (fn (x_7) (not (< x_7 p_3))) (cdr xs_2)))))))))
+          (filter_5
+            (fn (p_8 xs_9)
+              (if (null? xs_9)
+                nil
+                (if (p_8 (car xs_9))
+                  (cons (car xs_9) (filter_5 p_8 (cdr xs_9)))
+                  (filter_5 p_8 (cdr xs_9))))))
+          (append_4
+            (fn (xs_10 ys_11)
+              (if (null? xs_10)
+                ys_11
+                (cons (car xs_10) (append_4 (cdr xs_10) ys_11))))))
+   (list qsort_1))
+/* a hosted unit (experiments 50, 51): lib/hosted.eb's C, over runtime/eb.c */
+static V lam_3(V v_x_6, V v_p_3);
+static V lam_3_clo(V self, V a0);
+static V lam_9(V v_x_7, V v_p_3);
+static V lam_9_clo(V self, V a0);
+static V f_qsort_1(V v_xs_2);
+static V f_filter_5(V v_p_8, V v_xs_9);
+static V f_append_4(V v_xs_10, V v_ys_11);
+static V f_qsort_1_clo(V self, V a0);
+static V lam_3(V v_x_6, V v_p_3) {
+  EB_ENTER;
+  V t_4 = eb_lt(v_x_6, v_p_3);
+  return EB_LEAVE(t_4);
+}
+static V lam_3_clo(V self, V a0) {
+  return lam_3(a0, EB_FIELD(self, 0));
+}
+static V lam_9(V v_x_7, V v_p_3) {
+  EB_ENTER;
+  V t_10 = eb_lt(v_x_7, v_p_3);
+  V t_11 = EB_BOOL(!EB_TRUTHY(t_10));
+  return EB_LEAVE(t_11);
+}
+static V lam_9_clo(V self, V a0) {
+  return lam_9(a0, EB_FIELD(self, 0));
+}
+static V f_qsort_1(V v_xs_2) {
+  EB_ENTER;
+  V t_1 = EB_BOOL(v_xs_2 == EB_NIL);
+  V t_18;
+  if (EB_TRUTHY(t_1)) {
+    t_18 = EB_NIL;
+  } else {
+    V t_2 = eb_car(v_xs_2);
+    V v_p_3 = t_2;
+    V t_5 = eb_closure(lam_3_clo, 1, 1, (V[]){v_p_3});
+    V t_6 = eb_cdr(v_xs_2);
+    V t_7 = f_filter_5(t_5, t_6);
+    V t_8 = f_qsort_1(t_7);
+    V t_12 = eb_closure(lam_9_clo, 1, 1, (V[]){v_p_3});
+    V t_13 = eb_cdr(v_xs_2);
+    V t_14 = f_filter_5(t_12, t_13);
+    V t_15 = f_qsort_1(t_14);
+    V t_16 = eb_cons(v_p_3, t_15);
+    V t_17 = f_append_4(t_8, t_16);
+    t_18 = t_17;
+  }
+  return EB_LEAVE(t_18);
+}
+static V f_filter_5(V v_p_8, V v_xs_9) {
+  EB_ENTER;
+top:;
+  V t_19 = EB_BOOL(v_xs_9 == EB_NIL);
+  V t_28;
+  if (EB_TRUTHY(t_19)) {
+    t_28 = EB_NIL;
+  } else {
+    V t_20 = eb_car(v_xs_9);
+    V t_21 = EB_CALL1(v_p_8, t_20);
+    V t_27;
+    if (EB_TRUTHY(t_21)) {
+      V t_22 = eb_car(v_xs_9);
+      V t_23 = eb_cdr(v_xs_9);
+      V t_24 = f_filter_5(v_p_8, t_23);
+      V t_25 = eb_cons(t_22, t_24);
+      t_27 = t_25;
+    } else {
+      V t_26 = eb_cdr(v_xs_9);
+      eb_tail(&eb_f, 2, (V *[]){&v_p_8, &v_xs_9}, (V[]){v_p_8, t_26});
+      goto top;
+      t_27 = EB_NIL;
+    }
+    t_28 = t_27;
+  }
+  return EB_LEAVE(t_28);
+}
+static V f_append_4(V v_xs_10, V v_ys_11) {
+  EB_ENTER;
+  V t_29 = EB_BOOL(v_xs_10 == EB_NIL);
+  V t_34;
+  if (EB_TRUTHY(t_29)) {
+    t_34 = v_ys_11;
+  } else {
+    V t_30 = eb_car(v_xs_10);
+    V t_31 = eb_cdr(v_xs_10);
+    V t_32 = f_append_4(t_31, v_ys_11);
+    V t_33 = eb_cons(t_30, t_32);
+    t_34 = t_33;
+  }
+  return EB_LEAVE(t_34);
+}
+static V f_qsort_1_clo(V self, V a0) {
+  return f_qsort_1(a0);
+}
+static void eb_unit_init(void) {
+}
+static V eb_unit_main(void) {
+  EB_ENTER;
+  V t_35 = eb_closure(f_qsort_1_clo, 1, 0, 0);
+  V t_36 = eb_cons(t_35, EB_NIL);
+  return EB_LEAVE(t_36);
+}
+
+=== 2. all of 19's program: run and hosted C agree
+   fib 15 -> 610 
+   fib 22 -> 17711 
+   sort-test 50 -> 50 
+   sort-test 2000 -> 2000 
+   queens-test 6 -> 4 
+   queens-test 8 -> 92 
+   calc-test 40 -> 40 
+   calc-test 3000 -> 3000 
+
+=== 3. the heap: regions collected at returns
+   fib 22 ((allocated . 0) (collections . 0) (copied . 0) (peak . 0) (builders . 0))
+   sort-test 2000 ((allocated . 143002) (collections . 28) (copied . 41916) (peak . 52825) (builders . 0))
+   queens-test 8 ((allocated . 6168) (collections . 1) (copied . 0) (peak . 6168) (builders . 0))
+   calc-test 3000 ((allocated . 54003) (collections . 14) (copied . 56634) (peak . 45825) (builders . 0))
+
+=== 4. closures, data, integers and traps, as at stage 0
+a closure from C, called from stage 0: #<fn hosted> 15
+data:   run: (1 (2 3) sym "str" #(1 2) 2 #f #t)
+        C:   (1 (2 3) sym "str" #(1 2) 2 #f #t)
+past 63 bits, still i64: (6917529027641081856 6917529027641081856 -3458764513820540928)
+i64 overflow, run: LangError: integer overflow in *: 18446744073709551614 doesn't fit in 64 bits
+i64 overflow, C:   LangError: hosted: integer overflow in *: 18446744073709551614 doesn't fit in 64 bits
+car of nil, C:     LangError: hosted: car of nil
+error, C:          LangError: hosted: bad 7
+map over a primitive: (1 3)
+
+=== 5. what the hosted tier doesn't compile yet
+a module-level function: /* a hosted unit (experiments 50, 51): lib/hosted.eb's C, over runtime/eb.c */
+static V g_twice(V v_x_1_2);
+static V lam_1(V v_x_1);
+static V lam_1_clo(V self, V a0);
+static V g_twice(V v_x_1_2) {
+  EB_ENTER;
+  V t_3 = eb_mul(EB_FIX(2L), v_x_1_2);
+  return EB_LEAVE(t_3);
+}
+static V lam_1(V v_x_1) {
+  EB_ENTER;
+  V t_4 = g_twice(v_x_1);
+  return EB_LEAVE(t_4);
+}
+static V lam_1_clo(V self, V a0) {
+  return lam_1(a0);
+}
+static void eb_unit_init(void) {
+}
+static V eb_unit_main(void) {
+  EB_ENTER;
+  V t_5 = eb_closure(lam_1_clo, 1, 0, 0);
+  return EB_LEAVE(t_5);
+}
+staging inside it:       LangError: hosted: staging inside the hosted tier is S5's: run

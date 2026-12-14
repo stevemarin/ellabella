@@ -102,8 +102,8 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   (`eb_shared_run`). New runtime state goes in that struct, or a shared unit gets its own copy. Values cross as they
   are: a compiled function is a C closure (`host-fn?`), which the evaluator calls directly, and compiled code calls
   anything else through the evaluator's hook (program state 36, `EB_APPLY_SLOT`). Calls while generating, while a meter
-  runs, with a builder or with more than 4 arguments stay interpreted. `hosted-load`'s units still have heaps of their
-  own.
+  runs, with a builder or with more than 4 arguments stay interpreted. `hosted-load`'s units had heaps of their own
+  until 78.
 - Since 69 generators compile: native.eb's "islands" rewrites a function's Core before it is compiled, so what only the
   evaluator can do (a bracket, an escape, `run`, `set!`, `while`, a test that is code) is `(%island key i vars...)`,
   run by the evaluator through the unit's service hook (program state 37; the registry 38, key → (form . vars)). Each
@@ -128,10 +128,14 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   mid-call (`tier-due!`). The prototype has no tail calls: a loop deeper than about 100,000 is a RecursionError there.
 - Since 73 proofs remove bounds checks in the hosted tier: `unchecked-ref`/`unchecked-set!` compile to runtime/eb.c's
   `eb_vector_ref_proved`/`eb_vector_set_proved` (the vector's kind checked, the index not, but under
-  `MSP_CHECK_PROOFS`: `(hosted-load code 'check-proofs)`). `unchecked-add` is `+` there. A `hosted-load` unit's
-  arguments are copied into its own heap at each call, so time a loop inside the unit. In a unit on the native heap a
+  `MSP_CHECK_PROOFS`: `(hosted-load code 'check-proofs)`). `unchecked-add` is `+` there. In a unit on the native heap a
   module-level function of more than 4 parameters used as a value is the evaluator's (`eb_global_ref`): nothing calls a
   C closure of 5.
+- Since 78 a `hosted-load` unit is on the native heap too (built with `EB_SHARED_UNIT`, but without the compiler's
+  islands or `dyn`): its arguments and value cross as they are, and a closure of ours it is given is called through
+  `eb_apply_hook` (program state 36, set whether compiling or not). Its C closures are wrapped (native.eb's
+  `hosted-wrap`, `(hosted-shared f stats)`) so `hosted-heap` can say what their calls did: runtime/eb.c's
+  `(c-hosted-stats #f)` reads the program heap's counters around each call. The prototype's units still copy.
 - A string inside a value prints in double quotes, as the readers read it (`\\ \" \n \t` escaped): printer.py's
   `show_str`, code.eb's `show-str!` and runtime/eb.c's `eb_show` must agree. runtime/eb.c's `eb_text_repr` stays
   Python's `repr`: map keys' content digests are of that text.

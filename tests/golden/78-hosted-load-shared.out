@@ -1,0 +1,15 @@
+=== a million elements, given to C
+sum: 499999500000
+its heap: ((allocated . 1000001) (collections . 0) (copied . 0) (peak . 1000004) (builders . 0))
+one call: #time
+the same vector back: #f
+
+=== a closure of ours, called from C
+twice (* 3): LangError: hosted: can't pass #<fn> to hosted code
+  at 78-hosted-load-shared.msp:44
+twice a hosted closure: LangError: hosted: can't pass #<fn hosted> to hosted code
+  at 78-hosted-load-shared.msp:45
+an error in ours: LangError: hosted: can't pass #<fn> to hosted code
+  at 78-hosted-load-shared.msp:46
+a trap in C: LangError: hosted: + expects integers
+  at 78-hosted-load-shared.msp:47

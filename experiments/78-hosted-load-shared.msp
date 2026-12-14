@@ -1,0 +1,47 @@
+; 78 — hosted-load on the shared heap.
+;
+;   uv run ellabella2 experiments/78-hosted-load-shared.msp
+;
+; Until 78 a unit hosted-load built had a heap of its own, natively as in
+; the prototype: each call copied its arguments into that heap and its
+; value back out, so a call given a million-element vector cost about 60
+; ms however little it did with it (73 had to repeat its sums inside the
+; unit to time them). Natively a unit is now built on the program's heap,
+; as the compiler's units have been since 68 (EB_SHARED_UNIT): what a call
+; is given and what it returns cross as they are, and a closure of ours it
+; is given is called through the evaluator's hook. hosted-heap says what a
+; function's calls did on the heap: words allocated, collections, words
+; copied, the most words above where a call began, builders still live.
+; The prototype's units are ctypes libraries with heaps of their own, so
+; there the copies stay: this file's native golden is its own.
+;
+; The acceptance test, natively: a call given a million-element vector
+; allocates nothing and returns the vector itself (eq?), a closure of ours
+; is called from C, and a unit's heap counts are what its own heap counted
+; (50, 51 and 57 print the same allocations, collections and copies; the
+; peaks lose the unit heap's own words).
+
+(def iota (hosted-load `(fn (n) (let b (transient (vector))
+                                  (letrec go (fn (i) (if (= i n) (freeze! b) (do (push! b i) (go (+ i 1)))))
+                                    (go 0))))))
+(def vsum (hosted-load `(fn (v) (letrec go (fn (i acc) (if (= i (vector-length v)) acc
+                                                             (go (+ i 1) (+ acc (vector-ref v i)))))
+                                  (go 0 0)))))
+(def same (hosted-load `(fn (v) v)))
+
+(print "=== a million elements, given to C")
+(def big (iota 1000000))
+(hosted-heap vsum)
+(print "sum:" (vsum big))
+(print "its heap:" (hosted-heap vsum))
+(print "one call:" (cdr (wall-time (fn () (vsum big)))))
+(print "the same vector back:" (eq? big (same big)))
+
+(print "")
+(print "=== a closure of ours, called from C")
+(def twice (hosted-load `(fn (f x) (f (f x)))))
+(def (report label thunk) (let r (try thunk) (print label (if (car r) (cdr r) (cdr r)))))
+(report "twice (* 3):" (fn () (twice (fn (x) (* x 3)) 2)))
+(report "twice a hosted closure:" (fn () (twice ((hosted-load `(fn (n) (fn (m) (+ n m)))) 10) 1)))
+(report "an error in ours:" (fn () (twice (fn (x) (car x)) 2)))
+(report "a trap in C:" (fn () (vsum (vector 1 'a))))

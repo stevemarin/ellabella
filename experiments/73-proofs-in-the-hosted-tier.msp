@@ -96,8 +96,9 @@
 
 ;; What a check costs: a comparison and a branch per access, next to the
 ;; loop's own work (a tag test for each add, the region's test at each tail
-;; call). A hosted-load unit has a heap of its own, so its argument is
-;; copied in: the sums repeat inside the unit, which pays for that once.
+;; call). In the prototype a hosted-load unit has a heap of its own, so
+;; its argument is copied in (natively too until 78): the sums repeat
+;; inside the unit, which pays for that once.
 (def (sum-checked-code) `(fn (xs) ~(s-sum (s-map (fn (i) `(vector-ref xs ~i)) (s-range `0 `(vector-length xs))))))
 (def (sum-proved-code) `(fn (xs) ~(s-sum (s-map (fn (i) (at `xs i)) (s-indices (list `xs))))))
 (def (repeated sum)
