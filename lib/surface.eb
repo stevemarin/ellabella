@@ -514,11 +514,33 @@
              (append (top decl)
                      (list (stmt (cadr f) (append (if (form? d) (items d) (list d))
                                                   (list (declared-name decl)))))))))
-        ((head? f '%=) (list (mk (cadr f) (cons 'def (cdr (items f))))))
+        ((head? f '%=) (list (at-build (mk (cadr f) (cons 'def (cdr (items f)))))))
         ((head? f 'splice) (list (splice-def f)))
         ((and (head? f 'import) (pair? (cdr (items f))) (eq? (cadr (items f)) 'static))
          (list (stmt (cadr f) (cons 'import~ (cddr (items f))))))
-        (else (list f))))
+        (else (list (at-build f)))))
+;; $e at the top of a file runs e while the file is built: the file is a
+;; bracket, and $ its escape. A line that is only $e is that escape, ~e; in
+;; any other form, x = $e or def f(x): x + $k, the form is quoted so its $
+;; escapes the file's bracket: ~`(def x ~e), as S-expressions write it.
+(def (at-build f)
+  (if (and (not (head? f 'esc)) (free-esc? f)) (mk (cadr f) (list 'esc (mk (cadr f) (list 'code (fn-def f))))) f))
+(def (fn-def f)                         ; def f(x): e as f = fn(x): e, which a bracket builds
+  (let xs (items f)
+    (if (and (eq? (car xs) 'def) (pair? (cdr xs)) (form? (cadr xs)) (sym? (car (items (cadr xs))))
+             (not (any-staged? (cdr (items (cadr xs))))) (pair? (cddr xs)) (null? (cdr (cddr xs))))
+        (mk (cadr f) (list 'def (car (items (cadr xs)))
+                           (mk (cadr f) (list 'fn (mk (cadr f) (cdr (items (cadr xs)))) (caddr xs)))))
+        (if (and (eq? (car xs) 'def) (pair? (cdr xs)) (form? (cadr xs)) (any-staged? (cdr (items (cadr xs)))))
+            (error (string-append "line " (show (cadr f)) ": a $ in a function with [] parameters, at the top of a "
+                                  "file: name its value first (k = $e), and use k"))
+            f))))
+(def (any-staged? ps) (and (pair? ps) (or (head? (car ps) (string->symbol "[]")) (any-staged? (cdr ps)))))
+(def (free-esc? x)                      ; an escape outside any bracket in x?
+  (cond ((form? x) (cond ((head? x 'code) #f) ((head? x 'esc) #t) (else (esc-in? (items x)))))
+        ((pair? x) (esc-in? x))
+        (else #f)))
+(def (esc-in? xs) (and (pair? xs) (or (free-esc? (car xs)) (esc-in? (cdr xs)))))
 (def (declared-name decl)               ; def f(x), record point(...), variant t: f, point, t
   (let a (if (and (form? decl) (pair? (cdr (items decl)))) (cadr (items decl)) #f)
     (cond ((sym? a) a)

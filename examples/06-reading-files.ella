@@ -1,0 +1,66 @@
+# 06 — reading a file while staging
+#
+# 06-units.txt is a table of lengths, a unit and how many millimetres it
+# is, one per line. This program turns the table into a converter whose
+# code has the table built in: no file is read and no table searched when
+# the converter runs.
+
+# $e at the top of a file runs e while the file is built, before the
+# program runs, and puts in its place the code it returns; lift(v) is the
+# code for a value v. So `text` is the file's contents, fixed when the file
+# was built. Code that runs while building may read files in its own
+# package (this directory and below), and nothing else.
+text = $lift(read_file("06-units.txt"))
+
+# Turning the text into a table is ordinary code. ("mm 1\ncm 10\n..." ->
+# [cons('mm, 1), cons('cm, 10), ...]; string_ref gives a byte, so 10 is a
+# newline, 32 a space and 48 the digit 0.)
+def split(s, sep):                     # the pieces of s between seps
+    def go(i, start):
+        if i == string_length(s): if i == start: nil else: [substring(s, start, i)]
+        elif string_ref(s, i) == sep: cons(substring(s, start, i), go(i + 1, i + 1))
+        else: go(i + 1, start)
+    go(0, 0)
+
+def number(s):
+    def go(i, n): if i == string_length(s): n else: go(i + 1, n * 10 + string_ref(s, i) - 48)
+    go(0, 0)
+
+def entry(line):
+    words = split(line, 32)
+    cons(string->symbol(car(words)), number(cadr(words)))
+
+table = map(entry, split(text, 10))
+print("the table:", table)
+
+# The converter, staged on the table: the table is known now, the unit and
+# the amount only later. Each test `unit == ...` is on a later value, so it
+# becomes an if in the generated code, and the recursion on the table, which
+# is known, unrolls into a chain of them.
+def to_mm[units](unit, amount):
+    if null?(units): error("unknown unit:", unit)
+    elif unit == car(car(units)): amount * cdr(car(units))
+    else: to_mm[cdr(units)](unit, amount)
+
+print("")
+print(surface_show(generated(to_mm, table)))
+
+convert = to_mm[table]
+print("")
+print("3 ft  =", convert('ft, 3), "mm")
+print("2 km  =", convert('km, 2), "mm")
+print("12 in =", convert('in, 12), "mm")
+
+# Compare a read inside a staged function: generating doesn't read the
+# file, it writes the read into the code, so the file is read each time the
+# generated function is called. Use that when the file may change while the
+# program runs; use $ when it is part of the program. (What is done with
+# the contents there is code too, known only when it runs, so keep it to
+# primitives, or pass it to a function called at run time.)
+def table_size[]():
+    string_length(read_file("06-units.txt"))
+
+print("")
+print(surface_show(generated(table_size)))
+size = table_size[]
+print("bytes, read when called:", size())

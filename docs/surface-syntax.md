@@ -227,9 +227,12 @@ its kind declares. That is today's `code-of s binds`, written as a type.
 `let*`, `case`, `record` and `match` inspect patterns and keys, so they take `syntax` parameters and use `syntax-parts`
 as now ([roadmap §1](roadmap-usable.md)).
 
-At the top level, `$e` is the escape of the bracket a file is: it runs `e` while the file is built. A decorator `@d(a)`
-before a declaration of `x` is the declaration followed by the splice call `d(a, x)`, made once `x` is declared, so
-`derive` can read its descriptor (45). `import static` is `import~`.
+At the top level, `$e` is the escape of the bracket a file is: it runs `e` while the file is built. A line that is only
+`$e` is that escape; in any other top-level form (`x = $e`, `def f(x): x + $k`, `print($e)`) the reader quotes the
+form, as S-expressions write ``~`(def x ~e)``, so its `$` runs while the file is built and the form gets the code it
+returns. Such code may read files in its own package (26). A function with `[]` parameters can't be quoted so: name the
+value first (`k = $e`). A decorator `@d(a)` before a declaration of `x` is the declaration followed by the splice call
+`d(a, x)`, made once `x` is declared, so `derive` can read its descriptor (45). `import static` is `import~`.
 
 ## 5. The surface syntax
 
@@ -297,6 +300,7 @@ Every statement maps to an S-expression the same way:
 | `'x`, `'+`, `'(a b)`, `[a, b]`        | `'x`, `'+`, `'(a b)`, `(list a b)`    |
 | `(+)`, `(=)`                          | the functions `+` and `=`             |
 | `x = e` at the top of a file          | `(def x e)`                           |
+| `x = $e`, any top-level form with `$` | ``~`(def x ~e)``: the form, quoted    |
 
 **Blocks** need care. The reader can't tell a block of statements, such as the body of `def` or `if`, from a block of
 clauses, such as the arms of `case`. Rhombus has `|` alternatives for this [FAA+23]. Here a block stays one node,

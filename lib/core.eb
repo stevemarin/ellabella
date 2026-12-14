@@ -193,7 +193,12 @@
 (def (core-code? x) (code-value? x))
 (def (core-false0) #f)
 (def (core-false1 x) #f)
-(def (core-effect? g) (and (prim? g) (map-has? (st 25) (prim-name g))))   ; R6's: expand.eb's state
+;; R6's effects (expand.eb's state 25): the program's own primitive of that
+;; name, as Interp.effect_names is by identity. A build's read-file (26, the
+;; package reader) has the name but isn't one: a splice's body performs it.
+(def (core-effect? g)
+  (and (prim? g) (map-has? (st 25) (prim-name g))
+       (eq? g (map-get (genv-globals (st 6)) (prim-name g) #f))))
 
 (def (run-code c env)              ; (run c): c's closed code, evaluated in the module's scope
   (do (check-closed c)
