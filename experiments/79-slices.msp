@@ -1,0 +1,79 @@
+; 79 — slices made safely in C.
+;
+;   uv run ellabella2 experiments/79-slices.msp
+;
+; A kernel's checks and proofs are all against the length its C caller
+; passes in each slice (roadmap §F, "Proofs at the C boundary", 1): a caller
+; that passes {xs, 1000} for a 5-element array makes a proved kernel, and a
+; checked one, read past the end. Nothing said so. The C prelude, and so
+; every header eb-build writes, now has MSP_SLICE(T, a): the slice type T
+; of array a with its length counted by sizeof, which can't be wrong. Given
+; a pointer, whose sizeof isn't its array's, it doesn't compile (with GCC
+; and Clang): a pointer's length is still the caller's to give. c-exe takes
+; flags (a list of strings), so a test builds the C program as a debug
+; build: -DMSP_CHECK_PROOFS (false proofs trap, 42) and -fsanitize=address,
+; under which a wrong length traps where the kernel reads past the end.
+;
+; The acceptance test: 41's main.c and this file's build their slices with
+; the macro and print what the kernels print here; a pointer given to it is
+; a compile error; a wrong length, on the stack or the heap, traps in the
+; debug build.
+
+(import "../lib/c.eb")
+(import "../lib/streams.eb")
+(export sum-squares prefix-sums)
+
+(def (square x) `(* ~x ~x))
+(def sum-code `(fn (xs) ~(s-sum (s-map square (s-of-vector `xs)))))   ; fused, proved: no check (28)
+(c-export sum-squares ((slice i64)) i64 sum-code)
+(def prefix-code
+  `(fn (xs out)
+     (let i 0
+       (let acc 0
+         (do (while (< i (vector-length xs))
+               (set! acc (+ acc (vector-ref xs i)))
+               (vector-set! out i acc)
+               (set! i (+ i 1)))
+             acc)))))
+(c-export prefix-sums ((slice i64) (inout (slice i64))) i64 prefix-code)
+
+(print "=== the kernels, here")
+(print "sum of squares:" ((c-load sum-squares) (vector 1 2 3 4 5)))
+(print "bounds checks:" (map (fn (k) (list (kernel-name k) (cdr (assoc 'bounds-checks (kernel-report k)))))
+                            (list sum-squares prefix-sums)))
+(print "")
+(print "=== the header")
+(eb-build "build/79-slices")
+(def (lines-from s start i)
+  (cond ((= i (string-length s)) (if (< start i) (list (substring s start i)) nil))
+        ((= (string-ref s i) 10) (cons (substring s start i) (lines-from s (+ i 1) (+ i 1))))
+        (else (lines-from s start (+ i 1)))))
+(def (has? p s i)                  ; does s contain p, from i on? (bytes: a compiler's message has UTF-8 quotes)
+  (cond ((> (+ i (string-length p)) (string-length s)) #f)
+        ((bytes-at? p s i 0) #t)
+        (else (has? p s (+ i 1)))))
+(def (bytes-at? p s i j)
+  (or (= j (string-length p)) (and (= (string-ref p j) (string-ref s (+ i j))) (bytes-at? p s i (+ j 1)))))
+(def (keep p xs) (cond ((null? xs) nil) ((p (car xs)) (cons (car xs) (keep p (cdr xs)))) (else (keep p (cdr xs)))))
+(map (fn (l) (print "  " l))
+     (keep (fn (l) (has? "#define MSP_SLICE(" l 0)) (lines-from (read-file "build/79-slices.h") 0 0)))
+
+(def files '("79-main.c" "build/79-slices.c"))
+(def debug '("-DMSP_CHECK_PROOFS" "-fsanitize=address"))
+(def (outcome thunk)               ; what it printed, or the first line of what went wrong that says what
+  (let r (try thunk)
+    (if (car r) (cdr r)
+        (let m (cdr r)
+          (cond ((has? "MSP_SLICE needs an array, not a pointer" m 0) "compile error: MSP_SLICE needs an array, not a pointer")
+                ((has? "AddressSanitizer: stack-buffer-overflow" m 0) "trapped: AddressSanitizer: stack-buffer-overflow")
+                ((has? "AddressSanitizer: heap-buffer-overflow" m 0) "trapped: AddressSanitizer: heap-buffer-overflow")
+                (else m))))))
+(print "")
+(print "=== a C program: cc 79-main.c build/79-slices.c")
+(print "MSP_SLICE:" (outcome (fn () (c-exec (c-exe files) '("array")))))
+(print "MSP_SLICE, debug:" (outcome (fn () (c-exec (c-exe files debug) '("array")))))
+(print "a pointer given to MSP_SLICE:" (outcome (fn () (c-exe files '("-DPOINTER")))))
+(print "")
+(print "=== a wrong length by hand, in the debug build")
+(print "on the stack:" (outcome (fn () (c-exec (c-exe files debug) '("wrong")))))
+(print "on the heap: " (outcome (fn () (c-exec (c-exe files debug) '("heap")))))

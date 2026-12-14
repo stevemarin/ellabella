@@ -5,6 +5,22 @@
 #include <stdint.h>
 /* eb's i64 is int64_t: long is 32 bits on 64-bit Windows */
 typedef struct { const char *p; int64_t n; } msp_str;
+/* A slice a C caller builds from an array (79): MSP_SLICE(msp_slice_i64, xs)
+   is {xs, its length}, counted by sizeof, so the length can't be wrong.
+   Given a pointer, whose sizeof isn't its array's, it doesn't compile (GCC
+   and Clang): a pointer's length is still the caller's to give. */
+#if defined(__GNUC__) && !defined(__FRAMAC__)
+#define MSP_COUNT(a)                                                                     \
+  (sizeof(a) / sizeof((a)[0]) +                                                          \
+   0 * sizeof(struct {                                                                   \
+     _Static_assert(!__builtin_types_compatible_p(__typeof__(a), __typeof__(&(a)[0])), \
+                    "MSP_SLICE needs an array, not a pointer");                        \
+     int msp_;                                                                           \
+   }))
+#else
+#define MSP_COUNT(a) (sizeof(a) / sizeof((a)[0]))
+#endif
+#define MSP_SLICE(T, a) ((T){(a), (int64_t)MSP_COUNT(a)})
 /* A trap (36): an integer overflow, a division by zero or an index out of
    range stops the program, where stage 0 raises an error. Define MSP_TRAP
    before this to do something else (c-load does, to raise the error).

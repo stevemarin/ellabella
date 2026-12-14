@@ -136,6 +136,9 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   `eb_apply_hook` (program state 36, set whether compiling or not). Its C closures are wrapped (native.eb's
   `hosted-wrap`, `(hosted-shared f stats)`) so `hosted-heap` can say what their calls did: runtime/eb.c's
   `(c-hosted-stats #f)` reads the program heap's counters around each call. The prototype's units still copy.
+- Since 79 the C prelude (`runtime/prelude.h`, so every emitted header) has `MSP_SLICE(T, array)`, a slice counted by
+  `sizeof` that refuses a pointer at compile time, and `(c-exe files flags)` takes compiler flags (prims.py and
+  native.eb's `c-exe-of`, the flags in the cache key): a debug build is `-DMSP_CHECK_PROOFS -fsanitize=address`.
 - A string inside a value prints in double quotes, as the readers read it (`\\ \" \n \t` escaped): printer.py's
   `show_str`, code.eb's `show-str!` and runtime/eb.c's `eb_show` must agree. runtime/eb.c's `eb_text_repr` stays
   Python's `repr`: map keys' content digests are of that text.
@@ -155,6 +158,7 @@ build/native/eb [--interpret] file.msp        # the native program itself (62b);
 uv run ellabella2 --proto [--compile] [--cache=DIR] [--erase-check] [--eval=eb] file.msp   # the prototype runs it
 uv run ellabella2 [--proto] build file.msp [dir/name]  # run it, then write its kernels as C (41; natively, 64)
 uv run ellabella2 --proto --check-proofs file.msp     # C with proved indexes checked anyway (42)
+python3 tests/all.py [--no-verify] [NAME ...]  # every harness at once, mypy and ruff; reuses unchanged runs
 python3 tests/golden.py [NN ...]      # the prototype, both modes, vs tests/golden/; --update rewrites
 python3 tests/erasure.py [NN ...]     # staged code vs its erasure (31-builders has 1 expected mismatch)
 python3 tests/cache.py [NN ...]       # two runs with --cache: all hits, same output
@@ -168,12 +172,13 @@ npx prettier --write '**/*.md'        # Markdown: prose wrapped at 119, tables a
 npx markdownlint-cli2                 # Markdown lint (.markdownlint-cli2.jsonc)
 ```
 
-Run all three harnesses, mypy, ruff, Prettier and markdownlint before calling a change done; run tests/evaleb.py too
-after a change to the evaluator or to what it calls, tests/native.py after one to eval.eb, bracket.eb, place.eb,
-names.eb, core.eb, code.eb, later.eb, expand.eb, surface.eb, surface-print.eb, native.eb, hosted.eb, cgen.eb, check.eb
-or runtime/eb.c, and tests/verify.py (and with --native) after a change to `cgen.py`, `cgen.eb`, the C prelude or the
-proof library (`lib/slices.eb`, `lib/streams.eb`). 15-wall-clock's erasure counts vary from run to run (they follow the
-clock).
+Run `python3 tests/all.py`, Prettier and markdownlint before calling a change done. Every harness reuses a run while
+none of the files it read has changed (`tests/memo.py`: an audit hook records what Python opens, runtime/eb.c's
+read-file what the native program reads, through `EB_DEPS_FILE`; entries in `build/test-memo/`), so all.py runs only
+what a change can affect: after an edit to native.eb, the native harness and the few prototype runs that read it. Its
+harnesses share the machine's slots and start the slowest runs first. `--fresh` (any harness, or `TEST_FRESH=1`) reuses
+nothing: use it when what changed isn't a file in the repository (cc, the machine). 15-wall-clock's erasure counts vary
+from run to run (they follow the clock), and a reused run keeps the counts it had.
 
 ## Conventions
 

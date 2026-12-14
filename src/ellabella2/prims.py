@@ -2175,10 +2175,15 @@ def install_prims(I: Interp) -> None:
         return _c_emit(path, from_list(ks))
 
     @p("c-exe")
-    def _c_exe(files: Value) -> str:
-        """(c-exe (list "a.c" ...)) -> an executable built from C files with
-        cc -g -O0, in the directory of the file being run, so that #line
-        paths resolve for a debugger. Cached in a temporary directory."""
+    def _c_exe(files: Value, flags: Value = None) -> str:
+        """(c-exe (list "a.c" ...) [(list "-DX" ...)]) -> an executable built
+        from C files with cc -g -O0 and flags (79: a debug build,
+        -DMSP_CHECK_PROOFS -fsanitize=address), in the directory of the file
+        being run, so that #line paths resolve for a debugger. Cached in a
+        temporary directory."""
+        extra = to_list(flags)
+        if not all(isinstance(x, str) for x in extra):
+            raise LangError("c-exe: flags are a list of strings")
         if I.c_dir is None:
             I.c_dir = tempfile.mkdtemp(prefix="msp-c-")
             atexit.register(shutil.rmtree, I.c_dir, True)
@@ -2187,11 +2192,13 @@ def install_prims(I: Interp) -> None:
         for p in paths:
             with open(p, "rb") as f:
                 h.update(f.read())
+        for x in extra:
+            h.update(b"\0" + x.encode())
         key = h.hexdigest()[:16]
         exe = os.path.join(I.c_dir, key + ".exe")
         if not os.path.exists(exe):
             r = subprocess.run(
-                ["cc", "-g", "-O0", c_std, "-Wall", "-I.", "-o", exe, *to_list(files)],
+                ["cc", "-g", "-O0", c_std, "-Wall", "-I.", *extra, "-o", exe, *to_list(files)],
                 cwd=I.file_dir,
                 capture_output=True,
                 text=True,

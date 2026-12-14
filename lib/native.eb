@@ -663,7 +663,7 @@
      (list 'c-import -1 (fn (a) (c-import-names (vec->list a) read compile-c run-c call-c)))
      (list 'c-emit 2 (fn (a) (c-emit-files (a0 a) (a1 a) read write-c)))
      (list 'eb-build 1 (fn (a) (eb-build-files (a0 a) read write-c)))
-     (list 'c-exe 1 (fn (a) (c-exe-of (a0 a) read run-c)))
+     (list 'c-exe -1 (fn (a) (c-exe-of (a0 a) (c-exe-flags a) read run-c)))
      (list 'c-run -1 (fn (a) (c-run-file (vec->list a) read compile-c run-c)))
      (list 'c-debug 3 (fn (a) (c-debug-stops (a0 a) (a1 a) (vector-ref a 2) run-c))))))
 (def (file-exists? read p) (car (try (fn () (read p)))))
@@ -1031,15 +1031,24 @@
 (def (reverse-of xs) (letrec go (fn (xs acc) (if (null? xs) acc (go (cdr xs) (cons (car xs) acc)))) (go xs nil)))
 
 ;; c-exe, c-run: C programs (29)
-(def (c-exe-of files read run-c)   ; cc -g -O0, in the program's directory, cached by the files' content
-  (let* ((key (show-int (hash-texts (map read files) 1469598103934665603)))
+(def (c-exe-of files flags read run-c)   ; cc -g -O0 flags, in the program's directory, cached by the files' content and flags
+  (let* ((key (show-int (hash-texts (append (map read files) (map (fn (f) (string-append "\n-" f)) flags)) 1469598103934665603)))
          (r (try (fn () (run-c "sh" (append (list "-c" (string-concat
                                                          (list "d=\"${TMPDIR:-/tmp}/eb-c-$(id -u)\"; mkdir -p \"$d\"; exe=\"$d/e$1.exe\"; shift; "
-                                                               "if [ ! -e \"$exe\" ]; then cc -g -O0 -std=gnu11 -Wall -I. -o \"$exe.$$\" \"$@\" && mv \"$exe.$$\" \"$exe\" || exit 1; fi; "
+                                                               "if [ ! -e \"$exe\" ]; then cc -g -O0 -std=gnu11 -Wall -I." (string-concat (map sh-word flags))
+                                                               " -o \"$exe.$$\" \"$@\" && mv \"$exe.$$\" \"$exe\" || exit 1; fi; "
                                                                "printf %s \"$exe\""))
                                                   "sh" key)
                                             files))))))
     (if (car r) (cdr r) (lang-error (string-append "C compiler failed:\n" (after-line (error-message (cdr r))))))))
+(def (sh-word s) (string-append " '" s "'"))   ; quoted for sh: c-exe-flags refuses a '
+(def (c-exe-flags a)               ; (c-exe files [flags]): a list of strings, none with a '
+  (let fs (if (> (vector-length a) 1) (a1 a) nil)
+    (if (flag-strs? fs) fs
+        (lang-error "c-exe: flags are a list of strings"))))
+(def (flag-strs? fs)
+  (or (null? fs) (and (pair? fs) (str? (car fs)) (not (has-byte? (car fs) 39 0)) (flag-strs? (cdr fs)))))
+(def (has-byte? s b i) (and (< i (string-length s)) (or (= (string-ref s i) b) (has-byte? s b (+ i 1)))))
 (def (hash-texts ts h)
   (if (null? ts) h
       (hash-texts (cdr ts) (letrec go (fn (i h) (if (= i (string-length (car ts))) (*% (+% h 31) 1099511628211)

@@ -255,7 +255,10 @@ capability, and exports a printer, an HTTP-request regex, a prefix test and a fu
 with `run`, and a C program built from `41-main.c` and the emitted `.c`, with no library but C's, prints what they
 returned. C's `string-ref` now checks its index, as `vector-ref` does: before 41 a kernel could read past a string's
 end (the check costs nothing measurable on 20's regex, whose loop tests the length first). Erasure caught a library bug
-on the way: `str-prefix?` joined a list of tests with `gen-and`, so the erased program ran them all.
+on the way: `str-prefix?` joined a list of tests with `gen-and`, so the erased program ran them all. Since 79 the C
+prelude, and so every emitted header, has `MSP_SLICE(T, array)`: a slice whose length `sizeof` counts, so a C caller
+passing an array can't get it wrong, and which doesn't compile given a pointer. `(c-exe files flags)` builds a debug
+build (`-DMSP_CHECK_PROOFS -fsanitize=address`), where a slice given a wrong length by hand traps.
 
 **Proofs users make** (42). A proof now covers a range of offsets, `i + k` for `lo <= k < hi`, and users can make one
 three ways, by what must be trusted. _Checked construction:_ `(guard-range i vs lo hi f)` emits one test where the user
@@ -459,7 +462,8 @@ In 77 the compiler's tier decisions are repeatable: a function is compiled once 
 evaluator steps (about a cold compile, interpreted), whether or not its unit is in the cache, so `(compiled? f)` no
 longer follows the machine's speed or earlier runs. In 78 a `hosted-load` unit is on the native program's heap, as the
 compiler's units are: a call given a million-element vector no longer copies it (about 5 ms against 60), returns it
-`eq?`, and may be given our closures, which it calls through the evaluator.
+`eq?`, and may be given our closures, which it calls through the evaluator. In 79 C callers build slices with
+`MSP_SLICE(T, array)`, so the length a kernel trusts is counted, not typed.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -570,6 +574,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 75  | staged functions defined inside a block             | yes            | a local `def f[k](x)` is a `staged-fn` bound by the block's `letrec`: the same code as at the top level, natively and in the prototype                                                                                                                             |
 | 77  | repeatable tier decisions                           | yes            | compiled at a counted 5,000,000 steps, cache or not: a 3,606-step function compiles at its 1,387th call in every run; 68's and 70's `compiled?` prints are back                                                                                                    |
 | 78  | `hosted-load` on the shared heap                    | yes            | a million-element vector passed and returned as it is: 0 words allocated, ~5 ms a call (60 copying); our closures called from C; 50, 51 and 57's heap counts unchanged but peaks                                                                                   |
+| 79  | slices made safely in C                             | yes            | `MSP_SLICE(T, array)` in every header: 41's and 79's C programs use it; a pointer given to it is a compile error; a wrong length by hand traps in the debug build (ASan), on the stack and the heap                                                                |
 
 ### What plain MSP can do
 

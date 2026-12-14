@@ -1,0 +1,17 @@
+=== the kernels, here
+sum of squares: 55
+bounds checks: ((sum_squares 0) (prefix_sums 2))
+
+=== the header
+   #define MSP_SLICE(T, a) ((T){(a), (int64_t)MSP_COUNT(a)})
+
+=== a C program: cc 79-main.c build/79-slices.c
+MSP_SLICE: prefix sums: 1 3 6 10 15  (last 15)
+sum of squares: 55
+MSP_SLICE, debug: prefix sums: 1 3 6 10 15  (last 15)
+sum of squares: 55
+a pointer given to MSP_SLICE: compile error: MSP_SLICE needs an array, not a pointer
+
+=== a wrong length by hand, in the debug build
+on the stack: trapped: AddressSanitizer: stack-buffer-overflow
+on the heap:  trapped: AddressSanitizer: heap-buffer-overflow
