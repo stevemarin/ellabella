@@ -7,9 +7,10 @@
 ; each new unit. Now code run once is interpreted, and a function (what run
 ; returns, or a module-level one) starts interpreted and is compiled when its
 ; calls have spent as long interpreted as compiling it would cost (ski
-; rental: at most about twice what knowing in advance would cost). A unit
-; built before, in this process or another, costs only loading it, so it is
-; loaded after a millisecond. (compiled? f) says whether f is compiled now.
+; rental: at most about twice what knowing in advance would cost). Since 77
+; what calls spend is counted in evaluator steps, and a unit built before, in
+; this process or another, is only loaded sooner, not after fewer calls.
+; (compiled? f) says whether f is compiled now.
 ; The prototype's --compile compiles everything to Python at once, and
 ; interpreted, nothing is compiled.
 

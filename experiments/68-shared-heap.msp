@@ -37,9 +37,7 @@
 (print "both:" ((compose (adder 1) (adder 2)) 0) ((compose car cdr) (list 1 2 3)) (twice (adder 5) 0))
 (print "a compiled closure into compiled code:" (mapv (adder 100) (list 1 2)) (twice (compose (adder 1) (adder 1)) 0))
 (print "record? of a closure:" (record? (adder 1)) (record? (fn (x) x)))
-;; Not mapv: whether its calls pay for compiling it from a cold start
-;; depends on what c-compile's cache holds from earlier runs.
-(print "compiled now:" (if (compiling?) (list (compiled? twice) (compiled? adder) (compiled? compose))
+(print "compiled now:" (if (compiling?) (list (compiled? twice) (compiled? adder) (compiled? compose) (compiled? mapv))
                            "(not compiling)"))
 
 (print "")

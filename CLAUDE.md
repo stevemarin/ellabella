@@ -80,10 +80,10 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   through generated C glue (`eb_kglue_NAME`, converting values through runtime/eb.c's `eb_kh` table) with the `c-call`
   effect, and a file written with `c-write`. The glue declares no libc header, since a kernel may be called `div`.
 - Since 65 (S5) `--native --compile` is tiered: code `run` runs once is interpreted, and a function (what `run`
-  returns, a module-level one) is compiled when its interpreted calls have spent what compiling it costs (ski rental:
-  `tier-probe`, then the last cold compile's time); `(c-compile src 'probe)` finds a unit already built.
-  `(compiled? f)` says whether f is compiled now; a golden that prints it can follow the unit cache (a unit built by an
-  earlier run is loaded at once), so print it only for a function every run compiles.
+  returns, a module-level one) is compiled when its interpreted calls have spent what compiling it costs (ski rental).
+  Since 77 what they spend is counted in evaluator steps (`ticks`) and a compile costs `tier-cost` steps, cached or
+  not, so `(compiled? f)`, whether f is compiled now, is the same from run to run and a golden may print it. A tiered
+  function's spent steps are its body's: no step a compiled function takes counts.
 - Since 66 nothing an experiment uses is missing natively. The meters (native.eb's "the memory meters") count what the
   object program allocates (code.eb's `m-new!`, `m-words!`, `m-relist`: a primitive that makes a pair, a closure, a
   code value, a vector or a map calls one) while a meter runs (program state 31, the meter 32), and trace one call:

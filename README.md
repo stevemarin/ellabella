@@ -399,8 +399,9 @@ record a unit returns is a copy, not the one `eq?` compares it with. In 65 (road
 is: under `--native --compile`, code `run` runs once is interpreted, and a function (what `run` returns, or a
 module-level one) starts interpreted and is compiled when its calls have spent as long interpreted as compiling it
 costs, the ski-rental rule, which keeps the total within about twice what knowing the number of calls in advance would
-cost. A unit built before, in this process or another, is found by its content (`(c-compile src 'probe)`) and loaded
-after a millisecond. `run` costs 11 µs again (142 µs in 63, which compiled everything it ran), so 15's break-even
+cost. A unit built before, in this process or another, is found by its content and only loaded, not built again; since
+77 what calls spend is counted in evaluator steps, not nanoseconds, so when a function is compiled is the same in every
+run, cached or cold. `run` costs 11 µs again (142 µs in 63, which compiled everything it ran), so 15's break-even
 natively is about 16 calls, as interpreted, instead of about 2,100; a generated `letrec` that hands back its function
 is compiled now (15's `fib`, 2.1 ms → 6.2 µs). `(compiled? f)` says whether f is compiled yet. A call doesn't change
 tier while it runs: there is no on-stack replacement. In 66 the last gaps close, so every experiment runs to its end
@@ -454,6 +455,9 @@ surface syntax: about forty functions on lists, numbers, strings and maps (`filt
 `string->number`, `map_update`, ...), checked by experiment 74 and used by the examples. Writing it found that local
 `def`s couldn't call each other; consecutive ones are now one `letrec`. In 75 a staged function may be defined inside a
 block too, `def power[n](x): ...` in a function's body, using the function's variables and the local `def`s beside it.
+In 77 the compiler's tier decisions are repeatable: a function is compiled once its calls have spent 5,000,000
+evaluator steps (about a cold compile, interpreted), whether or not its unit is in the cache, so `(compiled? f)` no
+longer follows the machine's speed or earlier runs.
 
 **`(offshore 'name code)`** translates generated code to C instead (20), as BER MetaOCaml's offshoring does: a
 first-order subset (integers, booleans, characters, strings, `let`, `if`, and `letrec` functions called directly), with
@@ -562,6 +566,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 73  | proofs in the hosted tier                           | yes            | 28's and 40's proved loops compiled by `hosted-c` with 0 bounds checks, agreeing with `run`; a false proof traps in a debug build; a proved sum about 12% faster                                                                                                   |
 | 74  | a standard library in the surface syntax            | yes            | `lib/std.ella`: ~40 list, number, string and map functions, 55 checks pass in every mode; local `def`s in a row are one `letrec`                                                                                                                                   |
 | 75  | staged functions defined inside a block             | yes            | a local `def f[k](x)` is a `staged-fn` bound by the block's `letrec`: the same code as at the top level, natively and in the prototype                                                                                                                             |
+| 77  | repeatable tier decisions                           | yes            | compiled at a counted 5,000,000 steps, cache or not: a 3,606-step function compiles at its 1,387th call in every run; 68's and 70's `compiled?` prints are back                                                                                                    |
 
 ### What plain MSP can do
 

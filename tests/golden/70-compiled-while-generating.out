@@ -34,6 +34,7 @@ warm
                      39
                      (* x_1 (+ 10 (* x_1 (+ 36 (* x_1 (+ 31 (* x_1 0)))))))))))))))))
 horner[cs](2) = 7635   horner(cs, 2) = 7635
+compiled now: (not compiling)
 generate: #time
 
 === no longer kept from compiling

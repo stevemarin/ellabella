@@ -5,7 +5,7 @@ returning one: 15 #<prim> (2 3 4)
 both: 3 2 10
 a compiled closure into compiled code: (101 102) 4
 record? of a closure: #f #f
-compiled now: (#t #t #t)
+compiled now: (#t #t #t #t)
 
 === no copying: a call costs what it does, not what it is given
 warm

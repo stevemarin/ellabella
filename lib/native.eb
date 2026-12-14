@@ -510,7 +510,7 @@
           (code-init! (make-genv g))
           (ex-init! (native-config read stdlib) read)
           (map-set! g 'c-prelude (off-c-prelude))
-          (if compiling (do (st-set! 29 (compiler read compile-c load-c clock))
+          (if compiling (do (st-set! 29 (compiler read compile-c load-c))
                             (st-set! 36 (fn (f args) (unit-apply f args)))    ; compiled code calling back (68)
                             (st-set! 37 (fn (op a b c) (unit-service op a b c))))   ; and asking (69)
               nil)
@@ -1494,78 +1494,68 @@
 ;; Since 65 (S5) compiling is tiered. Code run once (what run runs, but for
 ;; a function) is interpreted. A function, the value of what run runs or a
 ;; module-level one, starts interpreted, and is compiled when its calls have
-;; spent as long interpreted as compiling it costs: ski rental, so a
+;; spent as much interpreted as compiling it costs: ski rental, so a
 ;; function's calls and its compiling take at most about twice what they
-;; would had it been known how often it is called. Two steps: after
-;; tier-probe of interpreting, the unit's C is made and looked up in
-;; c-compile's cache, and a unit built before (this process or another) is
-;; loaded at once; otherwise compiling waits for the cost of a cold compile,
-;; the last one measured (tier-cold at first).
-(def (tier-probe) 1000000)         ; ns: about what making a unit's C and probing for it take
-(def (tier-cold) 300000000)        ; ns: a cold compile, until one is measured (cc -O2 on the runtime and a unit)
-(def (compiler read compile-c load-c clock)
+;; would had it been known how often it is called. Since 77 what is spent is
+;; counted in the evaluator's steps (ticks), not nanoseconds, and a compile
+;; costs tier-cost steps whether or not c-compile's cache has its unit, so
+;; when a function is compiled is the same from run to run: (compiled? f)
+;; doesn't follow the machine's speed or the unit cache. A unit built before
+;; is only loaded sooner.
+(def (tier-cost) 5000000)          ; steps: about a cold compile (cc -O2 on the runtime and a unit), interpreted
+(def (compiler read compile-c load-c)
   (let* ((runtime (read (path-join (ex-config 'stdlib) "runtime/eb.c")))
-         (cost (transient (vector (tier-cold))))         ; the last cold compile's ns
          (memo (transient empty-map))                     ; unit key -> hosted-fn, or 'no
-         (lib (fn (text probe)                            ; text's unit's path, or #f; probe: only if built
-                (if probe (compile-c (string-append (shared-head) runtime "\n" text) 'probe)
-                    (let* ((t0 (clock))
-                           (r (try (fn () (compile-c (string-append (shared-head) runtime "\n" text) #t)))))
-                      (do (vector-set! cost 0 (- (clock) t0))
-                          (if (car r) (cdr r) #f))))))
-         (c (vector lib load-c clock cost memo)))
+         (lib (fn (text)                                  ; text's unit's path, or #f
+                (let r (try (fn () (compile-c (string-append (shared-head) runtime "\n" text) #t)))
+                  (if (car r) (cdr r) #f))))
+         (c (vector lib load-c memo)))
     (cons (fn (ast genv) (compiled-run ast genv c))
           (fn (name) (compiled-def name c)))))
 (def (shared-head) (string-append "#define EB_SHARED_UNIT 1\n" (hosted-head)))   ; on this program's heap (68)
 (def (cc-lib c) (vector-ref c 0))
 (def (cc-load c) (vector-ref c 1))
-(def (cc-clock c) (vector-ref c 2))
-(def (cc-cost c) (vector-ref (vector-ref c 3) 0))
-(def (cc-memo c) (vector-ref c 4))
+(def (cc-memo c) (vector-ref c 2))
 
-;; A tier: (spent stage fast timing count): ns spent interpreted, the stage
-;; (0 interpreted, 1 probed and not built, 2 compiled, 3 not compilable),
-;; the hosted-fn once compiled, when the outer call being timed began, or #f
-;; (a recursive call's time is its caller's), and how many such calls the
-;; evaluator has made as tails (core.eb's core-tail-call, 72: it reads this
-;; layout). An inner call through here may compile the function while the
-;; outer one runs (72), when what both have spent is enough: the inner call
-;; and those it makes run compiled, as a loop that is a tail call does.
+;; A tier: (spent stage fast timing count): steps spent interpreted, the
+;; stage (0 interpreted, 2 compiled, 3 not compilable; 65's 1, probed and
+;; not built, is gone since 77), the hosted-fn once compiled, the step count
+;; when the outer call being counted began, or #f (a recursive call's steps
+;; are its caller's), and how many such calls the evaluator has made as
+;; tails (core.eb's core-tail-call, 72: it reads this layout). An inner call
+;; through here may compile the function while the outer one runs (72),
+;; when what both have spent is enough: the inner call and those it makes
+;; run compiled, as a loop that is a tail call does.
 (def (tier-new) (transient (vector 0 0 #f #f 0)))
 (def (tier-compiled? tier) (= (vector-ref tier 1) 2))
-(def (tier-call tier slow fast get-fast c)
+(def (tier-call tier slow fast get-fast)
   (let stage (vector-ref tier 1)
     (cond ((= stage 2) (fast (vector-ref tier 2)))
           ((= stage 3) (slow))
           ((vector-ref tier 3)          ; inside an outer call: compile now, if it is due
-           (do (tier-due! tier stage (+ (vector-ref tier 0) (- ((cc-clock c)) (vector-ref tier 3))) get-fast c)
+           (do (tier-due! tier (+ (vector-ref tier 0) (- (ticks) (vector-ref tier 3))) get-fast)
                (if (tier-compiled? tier) (fast (vector-ref tier 2)) (slow))))
           (else
-           (let* ((t0 (let t ((cc-clock c)) (do (vector-set! tier 3 t) t)))
+           (let* ((t0 (let t (ticks) (do (vector-set! tier 3 t) t)))
                   (r (try slow))
-                  (spent (+ (vector-ref tier 0) (- ((cc-clock c)) t0))))
+                  (spent (+ (vector-ref tier 0) (- (ticks) t0))))
              (do (vector-set! tier 3 #f)
                  (vector-set! tier 0 spent)
                  (if (car r) nil (rethrow (cdr r)))
-                 (if (tier-compiled? tier) nil (tier-due! tier (vector-ref tier 1) spent get-fast c))
+                 (if (tier-compiled? tier) nil (tier-due! tier spent get-fast))
                  (cdr r)))))))
-(def (tier-due! tier stage spent get-fast c)   ; probe, or compile, once spent pays for it
-  (cond ((and (= stage 0) (>= spent (tier-probe))) (tier-up! tier (get-fast #t)))
-        ((and (= stage 1) (>= spent (cc-cost c))) (tier-up! tier (get-fast #f)))
-        (else nil)))
-(def (tier-up! tier fast)          ; fast: a C closure, #f (not built yet) or 'no
-  (cond ((host-fn? fast) (do (vector-set! tier 2 fast) (vector-set! tier 1 2)))
-        ((eq? fast 'no) (vector-set! tier 1 3))
-        (else (vector-set! tier 1 1))))
-(def (unit-fast c key text-of load probe)  ; -> key's hosted-fn, #f (probe, and not built) or 'no
+(def (tier-due! tier spent get-fast)   ; compile once spent pays for it
+  (if (>= spent (tier-cost)) (tier-up! tier (get-fast)) nil))
+(def (tier-up! tier fast)          ; fast: a C closure, or 'no
+  (if (host-fn? fast) (do (vector-set! tier 2 fast) (vector-set! tier 1 2)) (vector-set! tier 1 3)))
+(def (unit-fast c key text-of load)  ; -> key's hosted-fn, or 'no
   (let m (cc-memo c)
     (if (map-has? m key) (map-get m key)
         (let text (try text-of)
           (if (not (car text)) (do (map-set! m key 'no) 'no)
-              (let path ((cc-lib c) (cdr text) probe)
-                (if (and probe (not path)) #f
-                    (let fast (if path (let r (try (fn () (load path))) (if (car r) (cdr r) 'no)) 'no)
-                      (do (map-set! m key fast) fast)))))))))
+              (let path ((cc-lib c) (cdr text))
+                (let fast (if path (let r (try (fn () (load path))) (if (car r) (cdr r) 'no)) 'no)
+                  (do (map-set! m key fast) fast))))))))
 
 (def (compiled-run ast genv c)     ; run: code run once is interpreted; a function is tiered
   (let* ((d (car (canonical ast))) (q (ast->datum-q d)))
@@ -1573,17 +1563,16 @@
         (let v (eb-ev ast genv)
           (if (not (core-closure? v)) v
               (let* ((tier (tier-new))
-                     (get-fast (fn (probe)
+                     (get-fast (fn ()
                                  (unit-fast c (show-value q) (fn () (do (islands-start! (show-value q))
                                                           (unit-text (car (canonical (islands ast (show-value q)))) nil (show-value q))))
-                                            (fn (path) (shared-fn c path))
-                                            probe))))
+                                            (fn (path) (shared-fn c path))))))
                 (make-record 'prim 'compiled     ; a primitive, as a compiled function is at stage 0
                              (fn (args) (let xs (vec->list args)
                                           (if (not (compilable-call? xs)) (call-value v xs)
                                               (tier-call tier (fn () (call-value v xs))
                                                          (fn (f) (unit-call (fn () (apply f xs))))
-                                                         get-fast c))))
+                                                         get-fast))))
                              -1 (make-record 'compiled v tier))))))))
 ;; A unit shares this program's heap (68), so its value is the compiled
 ;; function itself, a C closure, and a call passes its arguments as they
@@ -1607,7 +1596,7 @@
                 (in-list? (caddr d) (map car (cadr d)))))))
 (def (compiled-def name c)         ; a module-level function, tiered
   (let* ((globals (genv-globals (st 6))) (f (map-get globals name)) (tier (tier-new))
-         (get-fast (fn (probe) (unit-fast c name (fn () (do (islands-start! (symbol->string name)) (unit-text name nil (symbol->string name)))) (fn (path) (shared-fn c path)) probe))))
+         (get-fast (fn () (unit-fast c name (fn () (do (islands-start! (symbol->string name)) (unit-text name nil (symbol->string name)))) (fn (path) (shared-fn c path))))))
     (if (not (core-closure? f)) nil       ; a staged function (43) is the evaluator's
     (map-set! globals name
               (make-record 'prim (prim-or-closure-name f)
@@ -1616,7 +1605,7 @@
                                             (call-value f xs)
                                             (tier-call tier (fn () (call-value f xs))
                                                        (fn (hf) (unit-call (fn () (apply hf xs))))
-                                                       get-fast c))))
+                                                       get-fast))))
                            -1 (make-record 'compiled f tier))))))
 (def (prim-or-closure-name f) (if (core-closure? f) (record-get f 'closure 3) 'compiled))
 (def (arity-fits? f xs)
@@ -1659,8 +1648,8 @@
   (do (if (map-has? (st 38) key) nil (map-set! (st 38) key (transient (vector))))
       (isl e nil key #f)))
 ;; Unit key's registry and serial start afresh with each text made, so the
-;; text depends on its functions alone (a probe's and a compile's are the
-;; same C, in this process or the next: c-compile's cache finds it).
+;; text depends on its functions alone (the same C in this process or the
+;; next: c-compile's cache finds it).
 (def (islands-start! key) (do (map-set! (st 38) key (transient (vector))) (st-set! 39 0)))
 (def (isl e scope key g)
   (if (not (core? e)) e

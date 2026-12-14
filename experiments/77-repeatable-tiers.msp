@@ -1,0 +1,42 @@
+; 77 — repeatable tier decisions: compiling decided by counted steps.
+;
+;   uv run ellabella2 experiments/77-repeatable-tiers.msp
+;
+; Since 65 the native compiler has compiled a function once its interpreted
+; calls have spent what compiling it costs (ski rental). What they spent was
+; nanoseconds, and the cost was a probe's millisecond when c-compile's cache
+; already had the unit, else the last cold compile's time. So whether
+; (compiled? f) was #t after some calls followed the machine's speed and
+; whether an earlier run had built f's unit: three goldens broke on it (68,
+; 70, 73). Now what calls spend is the evaluator's steps (what (steps f)
+; counts), and a compile costs a fixed number of them (native.eb's
+; tier-cost, 5,000,000: about a cold compile, interpreted). A unit in the
+; cache is only loaded sooner.
+;
+; The acceptance test: a function is compiled at the call that brings what
+; its calls have spent to tier-cost (1387 calls: steps counts 3610 a call,
+; 4 of them evaluating the call (twin 200 0) itself, which work's wrapper
+; doesn't count, so 3606, and 5,000,000 / 3606 is 1386.6), and at the same
+; call (this file's native golden) whether its unit is in the cache or not.
+; The prototype's --compile compiles everything at once, and interpreted,
+; nothing is compiled.
+
+(def (tier-cost) 5000000)          ; as native.eb's
+
+;; A function of about 3600 steps a call (a twin's, counted by steps).
+(def (work n acc) (if (= n 0) acc (work (- n 1) (+ acc (mod n 7)))))
+(def (twin n acc) (if (= n 0) acc (twin (- n 1) (+ acc (mod n 7)))))
+(def per-call (cdr (steps (fn () (twin 200 0)))))
+(print "steps a call:" per-call)
+(print "about the calls that pay for compiling:"   ; compiled to Python, nothing counts steps
+       (if (= per-call 0) "(no steps)" (/ (tier-cost) per-call)))
+
+;; Call work until it is compiled: the call it is compiled at is the same
+;; in every run, cold or warm.
+(def (state) (if (compiling?) (compiled? work) "(not compiling)"))
+(print "before a call:" (state))
+(def (until-compiled k)
+  (if (or (compiled? work) (not (compiling?)) (> k 10000)) k (do (work 200 0) (until-compiled (+ k 1)))))
+(print "compiled at call:" (if (compiling?) (until-compiled 0) "(not compiling)"))
+(print "after it:" (state))
+(print "and still right:" (work 200 0))
