@@ -24,6 +24,33 @@ EXP = os.path.join(ROOT, "experiments")
 GOLD = os.path.join(ROOT, "tests", "golden")
 
 
+# The prototype is frozen after 80: it runs the experiments up to 80 but those
+# retired from it, against tests/golden/. A later one is the native
+# program's alone, and so is a retired one: what it prints natively is its
+# golden (tests/native.py --update), the prototype's harnesses (this,
+# erasure, cache, evaleb) skip it. Retire an experiment when a change the
+# prototype doesn't have (it gets none) is one the experiment needs.
+FROZEN = 80
+RETIRED: set[str] = set()
+
+
+def prototype_runs(name: str) -> bool:
+    m = re.match(r"\d+", name)
+    return name not in RETIRED and (m is None or int(m.group()) <= FROZEN)
+
+
+def experiments(only: list[str], prototype: bool = True) -> list[str]:
+    """The experiments whose names start as one in only does (all, if none),
+    -> their names; with prototype, only those the prototype runs."""
+    return sorted(
+        os.path.splitext(f)[0]
+        for f in os.listdir(EXP)
+        if f.endswith((".msp", ".ella"))
+        and (not only or any(f.startswith(o) for o in only))
+        and (not prototype or prototype_runs(os.path.splitext(f)[0]))
+    )
+
+
 def experiment(name: str) -> str:
     """The source of experiment name: .msp, or .ella in the surface syntax (44)."""
     path = os.path.join(EXP, name + ".msp")
@@ -75,11 +102,7 @@ def key(name: str, mode: str) -> list[str]:
 def main(argv: list[str]) -> int:
     update = "--update" in argv
     only = [a for a in argv[1:] if not a.startswith("--")]
-    names = sorted(
-        os.path.splitext(f)[0]
-        for f in os.listdir(EXP)
-        if f.endswith((".msp", ".ella")) and (not only or any(f.startswith(o) for o in only))
-    )
+    names = experiments(only)
     jobs = [(n, m) for n in names for m in MODES]
     results = memo.pmap(lambda j: run(*j), jobs, lambda j: key(*j))
     os.makedirs(GOLD, exist_ok=True)

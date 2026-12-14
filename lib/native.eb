@@ -64,23 +64,26 @@
 ;; its Core) from what run-form recorded (Interp.fn_asts), (value . v), or #f
 ;; for a primitive or an unbound name. compile-c and run-c are c-compile and
 ;; c-exec, handed in: a library has no effects.
-(def (hosted-text c who links)
+(def (hosted-text c who links via)
   (do (if (code-value? c) nil (lang-error (string-append who " expects code, got " (show-value c))))
       (check-scope c who)
       (if (= (set-size (code-fv c)) 0) nil
           (lang-error (string-append who " needs closed code; free: "
                                      (comma-names (vec->list (set-items (code-fv c)))))))
       (let fns (ex-fn-asts)
-        (unit-text (car (canonical (closed-ast c))) (map (fn (pr) (link-of pr fns who)) links) #f))))
+        (unit-text (car (canonical (closed-ast c))) (map (fn (pr) (link-of pr fns who)) links) #f via))))
 ;; A unit's C for Core ast (canonical), each name in linked compiled as the
 ;; function it is linked to. key (--compile, 63; 69): the unit is on this
 ;; program's heap, named key: its functions' Core has its islands (below),
 ;; and a module-level name the hosted tier can't compile (a primitive only
 ;; the evaluator has, a value no constant can be, a function that isn't a
-;; plain closure) is looked up when used (dyn).
-(def (unit-text ast linked key)
-  (let* ((fns (ex-fn-asts)) (globals (genv-globals (st 6))))
-    (hosted-unit (ast->datum-q ast)
+;; plain closure) is looked up when used (dyn). via: hosted.eb's hosted-unit
+;; as the program has it (the seed's build: its own may be older than the
+;; sources it builds), or nil: the one compiled in.
+(def (unit-text ast linked key via)
+  (let* ((fns (ex-fn-asts)) (globals (genv-globals (st 6)))
+         (unit (if via (fn (d g) (call-value via (list d g))) hosted-unit)))
+    (unit (ast->datum-q ast)
                  (fn (name)
                    (let n (let l (assoc name linked) (if l (cdr l) name))
                      (cond ((eq? n '%shared-unit) (if key (cons 'shared #t) #f))
@@ -125,15 +128,18 @@
 (def (hosted-prims read compile-c run-c load-c)
   (let runtime (fn () (read (path-join (ex-config 'stdlib) "runtime/eb.c")))
     (list
-     (list 'hosted-c -1 (fn (a) (hosted-text (a0 a) "hosted-c" (if (> (vector-length a) 1) (a1 a) nil))))
+     ;; (hosted-c code [links [via]]), hosted-exe too: via a hosted-unit to compile with (unit-text)
+     (list 'hosted-c -1 (fn (a) (hosted-text (a0 a) "hosted-c" (if (> (vector-length a) 1) (a1 a) nil)
+                                             (if (> (vector-length a) 2) (a2 a) nil))))
      (list 'hosted-exe -1
-           (fn (a) (let unit (hosted-text (a0 a) "hosted-exe" (if (> (vector-length a) 1) (a1 a) nil))
+           (fn (a) (let unit (hosted-text (a0 a) "hosted-exe" (if (> (vector-length a) 1) (a1 a) nil)
+                                          (if (> (vector-length a) 2) (a2 a) nil))
                      (compile-c (string-append (hosted-head) (runtime) "\n" unit "\n" (hosted-main)) #f))))
      (list 'hosted-load -1           ; 'check-proofs: a debug build, a false proof traps (73)
            (fn (a) (let* ((check (and (> (vector-length a) 1) (a1 a)))
                           (unit (if (and check (not (eq? check 'check-proofs)))
                                     (lang-error "hosted-load takes only 'check-proofs")
-                                    (hosted-text (a0 a) "hosted-load" nil)))
+                                    (hosted-text (a0 a) "hosted-load" nil nil)))
                           (debug (if check "#define MSP_CHECK_PROOFS 1\n" ""))
                           (path (compile-c (string-append debug (shared-head) (runtime) "\n" unit) #t)))
                      (hosted-fns (cddr (hosted-trap (fn () (load-c path))))))))
@@ -516,41 +522,60 @@
 ;;                           function, module-level or from run, compiled to
 ;;                           C by the hosted tier and loaded once it is hot
 ;;   eb-native --interpret f runs it interpreted (--compile: the default)
-;;   eb-native --build       builds the native program from its sources, as
-;;                           the prototype builds it (native.py's BUILD),
-;;                           and prints its path: eb1 from eb0, eb2 from eb1
-(def (native-main out read args stdlib compile-c run-c load-c clock call-c write-c)
+;;   eb-native --build       builds the native program from its sources
+;;                           (native.py's BUILD) and prints its path: eb1
+;;                           from eb0, eb2 from eb1
+;;   eb-native --seed        writes the C of that program, with no standard
+;;                           library's path in it, to bootstrap/eb-seed.c:
+;;                           the seed, which cc builds and which builds the
+;;                           native program with no Python (native.py)
+;;   --stdlib=DIR            the standard library is in DIR, not where the
+;;                           program was built from (the seed's has none)
+(def (native-main out read args built-stdlib compile-c run-c load-c clock call-c write-c)
   (let* ((flags (keep (fn (a) (bytes-at? a "--" 0)) (args)))
-         (file (let fs (keep (fn (a) (not (bytes-at? a "--" 0))) (args)) (if (null? fs) (car flags) (car fs))))
-         (compiling (not (or (in-list? "--interpret" flags) (equal? file "--build")))))
-    (let g (install-prims! (transient empty-map)
-                           (append (native-prims out read (transient (vector 0)))
-                                   (append (list (list 'compiling? 0 (fn (a) compiling))
-                                                 (list 'compiled? 1 (fn (a) (compiled-value? (a0 a))))
-                                                 (list 'wall-time 1 (fn (a) (wall-time (a0 a) clock)))
-                                                 (list 'clock-ns 0 (fn (a) (clock)))
-                                                 (list 'time-per-call 1 (fn (a) (time-per-call (a0 a) clock))))
-                                           (append (ex-prims)
-                                                   (append (append (proof-prims) (hosted-prims read compile-c run-c load-c))
-                                                           (append (offshore-prims read compile-c run-c call-c write-c)
-                                                                   (append (meter-prims write-c) (image-prims read write-c))))))))
-      (do (map-set! g 'empty-map empty-map)
-          (code-init! (make-genv g))
-          (ex-init! (native-config read stdlib) read)
-          (map-set! g 'c-prelude (off-c-prelude))
-          (st-set! 36 (fn (f args) (unit-apply f args)))    ; compiled code calling back (68), and hosted-load's (78)
-          (if compiling (do (st-set! 29 (compiler read compile-c load-c))
-                            (st-set! 37 (fn (op a b c) (unit-service op a b c))))   ; and asking (69)
-              nil)
-          (let r (try (fn () (if (equal? file "--build")
-                                 (out (run-source (path-join stdlib "lib/native-build") (build-source stdlib) #f))
-                                 (do (run-program file (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out))))
-                                     ;; --emit=dir/name: then its kernels as C (ellabella2 build, 41)
-                                     (let e (keep (fn (f) (bytes-at? f "--emit=" 0)) flags)
-                                       (if (null? e) nil
-                                           (eb-build-files (substring (car e) 7 (string-length (car e))) read write-c)))))))
-            (if (car r) nil (out (string-append "!! " (cdr r)))))
-          nil))))
+         (files (keep (fn (a) (not (bytes-at? a "--" 0))) (args)))
+         (file (if (null? files) "" (car files)))
+         (dirs (keep (fn (a) (bytes-at? a "--stdlib=" 0)) flags))
+         (stdlib (if (null? dirs) built-stdlib (substring (car dirs) 9 (string-length (car dirs)))))
+         (mode (cond ((in-list? "--build" flags) 'build) ((in-list? "--seed" flags) 'seed) (else 'run)))
+         (seed (path-join stdlib "bootstrap/eb-seed.c"))
+         (compiling (not (or (in-list? "--interpret" flags) (not (eq? mode 'run))))))
+    (cond
+     ((equal? stdlib "") (out "!! this native program has no standard library's path: run it with --stdlib=DIR"))
+     ((and (eq? mode 'run) (null? files)) (out "usage: eb [--interpret] file.msp | --build | --seed [--stdlib=DIR]"))
+     (else
+      (let g (install-prims! (transient empty-map)
+                             (append (native-prims out read (transient (vector 0)))
+                                     (append (list (list 'compiling? 0 (fn (a) compiling))
+                                                   (list 'compiled? 1 (fn (a) (compiled-value? (a0 a))))
+                                                   (list 'wall-time 1 (fn (a) (wall-time (a0 a) clock)))
+                                                   (list 'clock-ns 0 (fn (a) (clock)))
+                                                   (list 'time-per-call 1 (fn (a) (time-per-call (a0 a) clock))))
+                                             (append (ex-prims)
+                                                     (append (append (proof-prims)
+                                                                     (hosted-prims read (if (eq? mode 'seed) (fn (src shared) (write-c seed src)) compile-c)
+                                                                                   run-c load-c))
+                                                             (append (offshore-prims read compile-c run-c call-c write-c)
+                                                                     (append (meter-prims write-c) (image-prims read write-c))))))))
+        (do (map-set! g 'empty-map empty-map)
+            (code-init! (make-genv g))
+            (ex-init! (native-config read stdlib) read)
+            (map-set! g 'c-prelude (off-c-prelude))
+            (st-set! 36 (fn (f args) (unit-apply f args)))    ; compiled code calling back (68), and hosted-load's (78)
+            (if compiling (do (st-set! 29 (compiler read compile-c load-c))
+                              (st-set! 37 (fn (op a b c) (unit-service op a b c))))   ; and asking (69)
+                nil)
+            (let r (try (fn () (if (eq? mode 'run)
+                                   (do (run-program file (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out))))
+                                       ;; --emit=dir/name: then its kernels as C (ellabella2 build, 41)
+                                       (let e (keep (fn (f) (bytes-at? f "--emit=" 0)) flags)
+                                         (if (null? e) nil
+                                             (eb-build-files (substring (car e) 7 (string-length (car e))) read write-c))))
+                                   ;; --build: its path; --seed: the seed's, built with no path in it
+                                   (out (run-source (path-join stdlib "lib/native-build")
+                                                    (build-source stdlib (if (eq? mode 'seed) "" stdlib)) #f)))))
+              (if (car r) nil (out (string-append "!! " (cdr r)))))
+            nil))))))
 ;; The level check of the whole program before it runs (cli.py's): -> #t
 ;; to run it; else its errors printed
 (def (program-checked? forms file out)
@@ -572,16 +597,21 @@
           (cons 'stdlib stdlib))))
 (def (form->datum f) (if (form? f) (map form->datum (vector->list (form-items f))) f))
 ;; The program that builds the native program (native.py's BUILD, printing
-;; what it built): its effects handed in, as a library has none.
-(def (build-source stdlib)
+;; what it built), from the standard library in stdlib, the one in built
+;; its own: its effects handed in, as a library has none. It compiles with
+;; the hosted tier of the sources (hosted.eb's hosted-unit, interpreted),
+;; not the one compiled into this program: the seed, which builds the
+;; native program, may be older than them (a primitive they use, new).
+(def (build-source stdlib built)
   (string-concat
    (list "(import " (string-lit (path-join stdlib "lib/native.eb")) " native-main native-links)\n"
+         "(import " (string-lit (path-join stdlib "lib/hosted.eb")) " hosted-unit)\n"
          "(hosted-exe `(native-main (fn (s) (print s)) (fn (p) (read-file p)) (fn () (command-line)) "
-         (string-lit stdlib) "\n"
+         (string-lit built) "\n"
          "                         (fn (src shared) (c-compile src shared)) (fn (exe args) (c-exec exe args))\n"
          "                         (fn (path) (c-hosted-run path)) (fn () (clock-ns))\n"
          "                         (fn (path name args) (c-call path name args)) (fn (path text) (c-write path text)))\n"
-         "            native-links)\n")))
+         "            native-links hosted-unit)\n")))
 (def (string-lit s) (string-concat (list "\"" (lit-escaped s 0 0) "\"")))  ; as read.eb reads it
 (def (lit-escaped s i j)           ; s from j, scanned to i: " and \ escaped
   (cond ((= i (string-length s)) (substring s j i))
@@ -1602,7 +1632,7 @@
               (let* ((tier (tier-new))
                      (get-fast (fn ()
                                  (unit-fast c (show-value q) (fn () (do (islands-start! (show-value q))
-                                                          (unit-text (car (canonical (islands ast (show-value q)))) nil (show-value q))))
+                                                          (unit-text (car (canonical (islands ast (show-value q)))) nil (show-value q) nil)))
                                             (fn (path) (shared-fn c path))))))
                 (make-record 'prim 'compiled     ; a primitive, as a compiled function is at stage 0
                              (fn (args) (let xs (vec->list args)
@@ -1633,7 +1663,7 @@
                 (in-list? (caddr d) (map car (cadr d)))))))
 (def (compiled-def name c)         ; a module-level function, tiered
   (let* ((globals (genv-globals (st 6))) (f (map-get globals name)) (tier (tier-new))
-         (get-fast (fn () (unit-fast c name (fn () (do (islands-start! (symbol->string name)) (unit-text name nil (symbol->string name)))) (fn (path) (shared-fn c path))))))
+         (get-fast (fn () (unit-fast c name (fn () (do (islands-start! (symbol->string name)) (unit-text name nil (symbol->string name) nil))) (fn (path) (shared-fn c path))))))
     (if (not (core-closure? f)) nil       ; a staged function (43) is the evaluator's
     (map-set! globals name
               (make-record 'prim (prim-or-closure-name f)

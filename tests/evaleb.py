@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 import memo
-from golden import ENV, EXP, GOLD, MSP, ROOT, experiment, mask
+from golden import ENV, GOLD, MSP, ROOT, experiment, experiments, mask
 
 TIMEOUT = 3600  # 69 and 70 take 20-30 min each here when the machine is full
 # live-peak's "ideal peak" counts what the evaluator's own stack keeps alive:
@@ -51,11 +51,7 @@ def run(name: str) -> tuple[str, str, float]:
 def main(argv: list[str]) -> int:
     verbose = "-v" in argv
     only = [a for a in argv[1:] if not a.startswith("-")]
-    names = sorted(
-        os.path.splitext(f)[0]
-        for f in os.listdir(EXP)
-        if f.endswith((".msp", ".ella")) and (not only or any(f.startswith(o) for o in only))
-    )
+    names = experiments(only)
     results = memo.pmap(run, names, lambda n: ["evaleb", n])
     failed = 0
     for name, out, secs in results:

@@ -15,7 +15,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import memo
-from golden import ENV, EXP, MSP, ROOT, experiment
+from golden import ENV, MSP, ROOT, experiment, experiments
 
 # runs erased, not erasable, calls compared, mismatches, staging errors
 type Counts = tuple[int, int, int, int, int]
@@ -54,11 +54,7 @@ def run(name: str) -> tuple[str, Counts | None, list[str], bool]:
 
 def main(argv: list[str]) -> int:
     only = argv[1:]
-    names = sorted(
-        os.path.splitext(f)[0]
-        for f in os.listdir(EXP)
-        if f.endswith((".msp", ".ella")) and (not only or any(f.startswith(o) for o in only))
-    )
+    names = experiments(only)
     results = memo.pmap(run, names, lambda n: ["erasure", n])
     total = [0, 0, 0, 0, 0]
     bad = 0

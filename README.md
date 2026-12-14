@@ -104,8 +104,14 @@ unstaged program disagree (31). `python3 tests/cache.py` checks the generation c
 
 Since 71 a program is run by the native program (`lib/native.eb` compiled to C, built into `build/native/` the first
 time, and again when its sources change), which compiles as it runs: code run once is interpreted, and a function is
-compiled to C once it is hot. The Python prototype runs it with `--proto`; it is the bootstrap and the reference the
-goldens come from.
+compiled to C once it is hot. The Python prototype runs it with `--proto`; it is the reference the goldens of
+experiments up to 80 come from. It is frozen since then (2026-12-14): a later experiment is the native program's alone,
+its golden what that prints. The native program is built from a seed, `bootstrap/eb-seed.c`, its own C, which cc builds
+and which builds the native program from its sources, with no Python:
+
+```bash
+cc -O2 -o eb-seed bootstrap/eb-seed.c -lm && ./eb-seed --build --stdlib=$PWD   # prints the native program's path
+```
 
 ```bash
 uv sync                                         # install the package (and mypy, ruff) into .venv

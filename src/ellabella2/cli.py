@@ -87,19 +87,15 @@ def main(argv: list[str]) -> None:
         atexit.register(report_erasure, I.erase_check)
     self_mode = not proto and "--native-self" in argv  # the native program it built itself runs it (62)
     native_mode = not proto and not self_mode  # the native implementation runs the program (58-60, 71)
-    if native_mode and os.path.exists(native.exe_path()):
-        sys.exit(native_main(native.exe_path(), argv))
-    if self_mode and os.path.exists(native.self_path()):
-        sys.exit(native_main(native.self_path(), argv))
+    if native_mode:  # eb0, built by the seed first (native.py)
+        sys.exit(native_main(native.build(), argv))
+    if self_mode:
+        sys.exit(native_main(native.self_build(), argv))
     I.run_src(PRELUDE)
     with open(PRELUDE_EB) as f:  # a library like any other: no effects (26)
         pctx = ModCtx(PRELUDE_EB, 0, set(), I.splices)
         I.run_forms(I.expand_forms(parse(tokenize(f.read()), source(PRELUDE_EB)), pctx))
     I.prelude_splices = dict(pctx.splices)
-    if native_mode:  # built first
-        sys.exit(native_main(native.build(I), argv))
-    if self_mode:
-        sys.exit(native_main(native.self_build(I), argv))
     if "--eval=eb" in argv:  # the evaluator in eb evaluates the program (52)
         ebeval.install(I)
         sys.setrecursionlimit(4_000_000)  # it takes about four frames for each of Interp.ev's

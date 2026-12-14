@@ -12,6 +12,9 @@ meters count the native heap, images are its text, timings) and where the
 native program does differ (a quoted constant is made once, maps are hash
 tables). Since 66 none stops early: the summary counts those whose output
 ends in an error their interpreted golden doesn't (66's acceptance test).
+An experiment the prototype doesn't run (golden.py's FROZEN: after 80, or
+retired) has native's goldens alone: tests/golden/NN.out, and with
+--compile NN--native-compile.out where that prints something else.
 
   python3 tests/native.py              compare; exit 1 on any difference
   python3 tests/native.py --update     record the current outputs
@@ -24,8 +27,8 @@ ends in an error their interpreted golden doesn't (66's acceptance test).
                                        or tests/golden/NN--native-compile.out
   python3 tests/native.py --self       run by eb1, the native program the native
                                        program builds itself (62), not by eb0,
-                                       which the prototype builds; and eb1
-                                       builds eb2, the same (S4, 62b)
+                                       which the seed builds (native.py); and
+                                       eb1 builds eb2, the same (S4, 62b)
 
 The summary counts the experiments native runs whole: their golden is the
 interpreted one. With --compile it also counts those that print what the
@@ -37,12 +40,11 @@ and step counts (compiled code doesn't count steps), and where an error was
 import difflib
 import os
 import re
-import subprocess
 import sys
 import tempfile
 
 import memo
-from golden import ELLA, ENV, EXP, GOLD, MSP, ROOT, experiment, mask
+from golden import ELLA, ENV, GOLD, ROOT, experiment, experiments, mask, prototype_runs
 
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
@@ -95,23 +97,6 @@ def first_difference(want: str, got: str) -> tuple[int, str, str]:
     return n, w[n] if n < len(w) else "(end)", g[n] if n < len(g) else "(end)"
 
 
-def same_c_for_itself() -> str | None:
-    """With --self: the C eb0 writes for the native program, natively, and
-    the C the prototype writes for it, from the same program, compared byte
-    for byte. -> what differs, or None"""
-    path = os.path.join(ROOT, "build", "native", "self-c.msp")
-    with open(path, "w") as f:
-        f.write(native.build_source().replace("\n(hosted-exe", "\n(print (hosted-c", 1).rstrip() + ")\n")
-    outs = []
-    for cmd in ([*MSP, "--unchecked"], [*ELLA, "--interpret"]):
-        r = subprocess.run([*cmd, path], capture_output=True, cwd=ROOT, timeout=1800, check=False, env=ENV)
-        outs.append(r.stdout + r.stderr)
-    if outs[0] != outs[1]:
-        return f"eb0's C for itself differs from the prototype's ({len(outs[1])} bytes, against {len(outs[0])})"
-    print(f"eb0's C for itself: {len(outs[0])} bytes, the prototype's byte for byte")
-    return None
-
-
 def fixed_point() -> str | None:
     """With --self (S4, 62b): eb1 builds eb2 with `--build`, as eb0 built
     eb1, compiling it afresh in an empty directory: eb2's C is eb1's, and
@@ -160,11 +145,7 @@ def main(argv: list[str]) -> int:
         MODE[-1] = "--compile"
         SUFFIX[:] = ["--compile", "--native-compile"]
     only = [a for a in argv[1:] if not a.startswith("-")]
-    names = sorted(
-        os.path.splitext(f)[0]
-        for f in os.listdir(EXP)
-        if f.endswith((".msp", ".ella")) and (not only or any(f.startswith(o) for o in only))
-    )
+    names = experiments(only, prototype=False)
     if not names:
         return 0
     # the first job that runs builds the native program (and with --self, eb1), alone
@@ -175,14 +156,19 @@ def main(argv: list[str]) -> int:
         print("FAIL " + stale)
         failed += 1
     if MODE[0] == "--native-self":
-        for differs in (same_c_for_itself(), fixed_point()):
-            if differs:
-                print("FAIL " + differs)
-                failed += 1
+        differs = fixed_point()
+        if differs:
+            print("FAIL " + differs)
+            failed += 1
     as_native, stopped = 0, []
     for name, out in results:
-        interpreted = read(os.path.join(GOLD, name + SUFFIX[0] + ".out"))
-        own = os.path.join(GOLD, name + SUFFIX[1] + ".out")
+        if prototype_runs(name):
+            base = os.path.join(GOLD, name + SUFFIX[0] + ".out")
+            own = os.path.join(GOLD, name + SUFFIX[1] + ".out")
+        else:  # the native program's alone (golden.py's FROZEN): NN.out, and where compiled differs its own
+            base = os.path.join(GOLD, name + ".out")
+            own = os.path.join(GOLD, name + "--native-compile.out") if SUFFIX[0] else base
+        interpreted = read(base)
         whole += out == interpreted
         if ends_in_error(out) and not ends_in_error(interpreted):
             stopped.append(name)
@@ -195,7 +181,7 @@ def main(argv: list[str]) -> int:
                 n, w, g = first_difference(as_interpreted(native), as_interpreted(out))
                 print(f"{name:34} compiled differs from interpreted at line {n + 1}: {g[:60]}  (interpreted: {w[:60]})")
         if update:
-            if out == interpreted:
+            if out == interpreted and own != base:
                 if os.path.exists(own):
                     os.remove(own)
             else:

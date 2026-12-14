@@ -23,7 +23,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import memo
-from golden import ENV, EXP, GOLD, MSP, ROOT, experiment, mask
+from golden import ENV, GOLD, MSP, ROOT, experiment, experiments, mask
 
 STATS = re.compile(
     r"cache: (\d+) hits, (\d+) stored, (\d+) with effects, (\d+) not imageable"
@@ -126,11 +126,7 @@ def key(name: str, mode: list[str]) -> list[str]:
 def main(argv: list[str]) -> int:
     mode = ["--compile"] if "--compile" in argv else []
     only = [a for a in argv[1:] if not a.startswith("--")]
-    names = sorted(
-        os.path.splitext(f)[0]
-        for f in os.listdir(EXP)
-        if f.endswith((".msp", ".ella")) and (not only or any(f.startswith(o) for o in only))
-    )
+    names = experiments(only)
     results = memo.pmap(lambda n: run(n, mode), names, lambda n: key(n, mode))
     bad = 0
     print(

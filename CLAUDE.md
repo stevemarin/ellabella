@@ -59,8 +59,8 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
 - Since 61 the native program prints what printer.py prints (maps in stage 0's order: runtime/eb.c's `map-keys`, by
   blake2b content digests as values.key_hash), and `lib/surface-print.eb` is compiled in (`surface-show`). A primitive
   a native library calls must be one the hosted tier has (hosted.eb's table, runtime/eb.c) and one the prototype has
-  too, since the prototype expands the libraries (`builder-info`). Natively a string's byte i may be inside a
-  character: test prefixes with code.eb's `bytes-at?`, not `substring`, which refuses to split one.
+  too, while the prototype runs an experiment that loads the library (see the freeze, below). Natively a string's byte
+  i may be inside a character: test prefixes with code.eb's `bytes-at?`, not `substring`, which refuses to split one.
 - Since 62 `lib/hosted.eb` is compiled in too: `hosted-c`, `hosted-exe` and `hosted-load` are native (runtime/eb.c's
   `c-compile`, `c-exec` and `c-hosted-run`, handed to `native-main` as effects; `dlopen` for a unit). The prototype has
   the runtime's names as stubs, so native.eb expands there. `--native-self` runs a program with eb1, the native program
@@ -145,6 +145,16 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
   and floats never mix in arithmetic or comparisons (an error naming the pair, so `+` folds pairwise on both sides).
   `sqrt`, `exp`, ... are libm's on both sides (prims.py through ctypes), and C is linked with `-lm`. A float isn't a
   map key. A check for a literal atom (`int?`, then `str?`) needs `float?` too. Kernels refuse floats.
+- Since the freeze (2026-12-14, after 80) the prototype gets no new features, and nothing needs it to run: the native
+  program is built from a seed, `bootstrap/eb-seed.c`, the native program's C with no standard library's path in it
+  (`build/native/eb --seed` writes it). native.py builds it with cc and has it build eb0 (`--build --stdlib=DIR`),
+  compiling with the sources' own `hosted.eb`, run from source (`hosted-exe`'s third argument), so a seed older than
+  the sources builds them, a new primitive included. Refresh the seed when it can't (its reader, expander or evaluator
+  lacks what the sources need), and check that eb0 writes the same seed back. An experiment after 80 is the native
+  program's alone (tests/golden.py's `FROZEN`): its golden is what it prints natively (`tests/native.py --update`:
+  `NN.out`, and `NN--native-compile.out` where compiled differs), and the prototype's harnesses skip it. An earlier one
+  still runs on the prototype, so a library it loads there (56–62 load native.eb and its libraries) must still run
+  there; when a change can't, add the experiment to `RETIRED`. The prototype stays the reference for what it ran.
 - A string inside a value prints in double quotes, as the readers read it (`\\ \" \n \t` escaped): printer.py's
   `show_str`, code.eb's `show-str!` and runtime/eb.c's `eb_show` must agree. runtime/eb.c's `eb_text_repr` stays
   Python's `repr`: map keys' content digests are of that text.
@@ -160,7 +170,7 @@ the prototype and future bootstrap compiler; the end state is a self-hosted ella
 
 ```bash
 uv run ellabella2 [--interpret] file.msp      # the native program runs it, compiling as it runs (71); --native-self: eb1 does (62)
-build/native/eb [--interpret] file.msp        # the native program itself (62b); --build: it builds itself
+build/native/eb [--interpret] file.msp        # the native program itself (62b); --build: it builds itself; --seed: writes bootstrap/eb-seed.c
 uv run ellabella2 --proto [--compile] [--cache=DIR] [--erase-check] [--eval=eb] file.msp   # the prototype runs it
 uv run ellabella2 [--proto] build file.msp [dir/name]  # run it, then write its kernels as C (41; natively, 64)
 uv run ellabella2 --proto --check-proofs file.msp     # C with proved indexes checked anyway (42)
