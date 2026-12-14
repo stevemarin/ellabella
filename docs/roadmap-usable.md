@@ -28,7 +28,9 @@ H came from experiment 21: staged code allocates only what the program needs, an
 code before it runs.
 
 There is also one optional research idea (G, _brackets over a builder_). It would close the last expressiveness gap in
-experiment 18 and give every staged library a free unstaged reference implementation to test against.
+experiment 18 and give every staged library a free unstaged reference implementation to test against. A second research
+project extends F's proofs past indexes and ranges, to shapes, character boundaries, uniqueness, data invariants,
+termination and relations between variables (§F, "Proofs of other facts").
 
 Together, A–F remove most of the old roadmap's research items from the path to usability. Usability does not need
 `match-code` (P1) or contextual types (P4). They stay research threads (§5). Compiled generators (P6) come for free
@@ -369,6 +371,87 @@ lets `set-at!` write through a proof. Left: proofs made by a guard are sound onl
 dominates; `guard-range`'s proof names the variable it binds, so using it outside is a scope error, but
 `guard-longer`'s lemma could in principle be kept at stage 0 and applied to code outside its test. A proof's facts are
 still per index, not relations between indexes (`j < i`), which is what 3 would add.
+
+**Range proofs (step 76, proposed 2026-12-13).** An index proof is one fact, `0 ≤ i + k < len v`, and the only check it
+removes is a bounds check. Every other run-time check is on a value's range too: i64 `+ - *` trap on overflow
+(`msp_add`, `eb_add`), `/` and `mod` on a zero divisor (and `/` on `INT64_MIN / -1`), and `as-t` (48) when a value
+doesn't fit `t`. The standard library already knows such facts and uses them privately: its loops step with
+`unchecked-add` because `i < len v` means `i + 1` can't overflow. Step 76 makes them proofs users get as they get index
+proofs (42):
+
+- **The fact.** A range proof says `lo ≤ x < hi` for code `x` (a variable or a constant), with `lo` and `hi` integers
+  known while generating. An index proof gives one by a lemma (`0 ≤ i + k`, and below the largest vector length), so an
+  index can be added to without a check.
+- **What it removes.** Privileged unchecked primitives, as `unchecked-ref` is: `unchecked-add` (which exists),
+  `unchecked-sub`, `unchecked-mul`, `unchecked-div` and `unchecked-mod` (no test of the divisor, nor of
+  `INT64_MIN / -1` when either range excludes it), and `unchecked-as-t` (narrowing with no test). Both tiers compile
+  them: CGen (cgen.py and cgen.eb, byte for byte) to plain C operators, hosted.eb to runtime/eb.c's unchecked
+  operations. Under `MSP_CHECK_PROOFS` each goes through its checked version, so a false proof traps.
+- **Makers, by what is trusted** (as in 42). _Guards:_ `(guard-in x lo hi f)` emits one test and hands `f` the proof;
+  `guard-nonzero` for a divisor. _Lemmas_, eb in a new `lib/ranges.eb`, each returning the result's code and its proof:
+  a constant's range; `r-add`, `r-sub`, `r-mul` (interval arithmetic, refusing a result range that leaves i64, so the
+  generated operation is unchecked exactly when the proof says it can't overflow); `r-div` and `r-mod` (a divisor whose
+  range excludes 0; `mod c` by a positive constant gives `0 .. c`); `r-narrow` (`as-t` unchecked when the range fits
+  `t`); a byte (`string-ref`, a `u8` field: `0 .. 256`), a sized field's type, and an `s-range` with constant ends.
+  Names have no `+` or `=`, so the surface syntax can spell them (47b). _Trust:_ `trust-range`, an effect, as
+  `trust-index` is.
+- **Proved C, checked.** CGen states each range proof it relies on as an ACSL `assert` before the unchecked operation,
+  so WP (`tests/verify.py`) discharges what the lemmas proved and leaves a trusted range as the one open goal, as it
+  does gather's read (42).
+
+Open: whether a code value should carry its range, so that with 43's later values `x + y` on two proved values is
+unchecked with no `r-add` written (a later value's arithmetic picking the primitive), or whether proofs stay explicit
+values passed beside the code, as index proofs are. Explicit first; the implicit form is a library over it. Relations
+between variables (`j < i`) are still 3's.
+
+**Proofs of other facts (research, proposed 2026-12-13).** Indexes (28–42) and ranges (76) are two facts of many that a
+generator knows and the code it emits checks anyway. Each fact below would be a proof the same way: a stage-0 value
+only a library can make, guards and lemmas to get one, an effect to trust one, a privileged unchecked primitive it
+licenses, a check of that primitive under `MSP_CHECK_PROOFS`, and an ACSL counterpart for WP. That proofs are values,
+made by the generator's own control flow rather than inferred from the program text, is what separates this from
+refinement types [RKJ08]; it is close to Noonan's "ghosts of departed proofs" [Noo18], there as phantom types, here as
+values that are gone by the time the code runs. The candidates, roughly by what they would save:
+
+1. **A value's shape.** A variant's tag (37) known in a `match` arm, a pair known non-empty in the arm that tested it,
+   a record of a known type: `unchecked-car`, `unchecked-cdr` and field reads with no kind test, and a `match` with no
+   trap for a missing case. The hosted tier tests a kind at every `car`, `cdr` and field read (`eb_car`), and the
+   self-hosted compiler is mostly such reads, so this is the fact the native program would gain most from. Makers: the
+   arm itself (a guard: the test is the `match`), and constructors (code built by `cons` is a pair).
+2. **A character boundary.** A byte offset into a string that falls between UTF-8 characters, so `substring` needs
+   neither its test nor its scan (natively it refuses to split a character, 61). Makers: 0 and the length, an offset
+   past an ASCII byte found by a search, a reader loop that steps by characters. The native libraries test this by hand
+   today (code.eb's `bytes-at?`).
+3. **Uniqueness.** A value nothing else refers to may be updated in place: a builder written once, frozen with no copy,
+   or a persistent vector or map whose old version is dead, updated as a transient (49) would be (Perceus's reuse
+   [RXdML21], as a proof). Makers: allocation (a fresh value is unique), and lemmas over code where the old version is
+   provably not used again, which is the hard part; inout slices' separation (§F, "Verifying the C back end", 1) is the
+   same fact at the C boundary, a precondition today.
+4. **Data invariants.** A vector is sorted, a list's keys are distinct, a map's keys are of one type. These remove no
+   check; they make an algorithm valid (a binary search, a merge, a lookup with no fallback). Makers: the library
+   functions that establish them (`sort`), and lemmas that keep them (a slice of a sorted vector is sorted). A trusted
+   one checked in the debug build is a run-time contract.
+5. **Termination.** A recursion whose argument decreases in a well-founded measure, the fact 37's variants give WP for
+   a loop over a tree. WP leaves termination of loops that aren't counted ranges unproved (27, 41); a proof made where
+   the generator writes the recursion would state the measure.
+6. **Relations between variables.** `j < i`, `i + j < n`: option 3's claim checker, a small decision procedure at stage
+   0 (difference constraints first) over the facts the proofs in scope carry. It generalises the index and range proofs
+   rather than adding a kind.
+
+Questions the project has to answer, besides which kinds pay for themselves:
+
+- **One fact language or a record per kind.** A proof today is a fixed record (index, vectors, offsets, trust). A
+  general one is a predicate over code (`(< j (vector-length a))`, `(pair? x)`), which lemmas build and primitives
+  read; it unifies the kinds, and it is what 6 needs, but every consumer must then read predicates.
+- **Where a proof holds.** A guard's proof is sound only in the code its test dominates (42's open point). Binding the
+  variable the proof is about, as `guard-range` does, makes using it outside a scope error. Does that suffice when
+  placement (54) moves a `genlet` above the guard, or a lemma is kept at stage 0 and applied elsewhere?
+- **Erasure.** A proof must erase: the unstaged program (31) computes the same with every unchecked primitive checked.
+  `tests/erasure.py` should run with proofs turned into checks.
+- **Trust as authority.** Each kind's trusting effect is authority that `code-authority` (§D) should report, so a
+  program's trusted facts are listed in one place.
+- **What checks cost.** Measured first: count each kind of check in the native program's C and in the experiments'
+  kernels, and time them with each kind turned off under a flag (unsound, for measuring only). That says which kinds
+  are worth a proof; the guess is 1, then 2.
 
 **Proofs at the C boundary (proposed).** Proofs exist only in kernels eb generates. Around them:
 
@@ -875,6 +958,7 @@ syntax closures (B), a Rhombus-style indentation reader [FAA+23] could replace t
 written with `syntax-parts` rather than `syntax->datum` (§1, "What users write").
 [surface-syntax.md](surface-syntax.md) §5 describes one, and 44 implemented it after idea I (43) had removed most
 brackets from staged code.
+| 76  | range proofs (proposed)                                                               | §F, "Range proofs": a proof that `lo ≤ x < hi` removes overflow, division and narrowing checks as an index proof removes a bounds check. Guards (`guard-in`, `guard-nonzero`), lemmas in `lib/ranges.eb` (`r-add`, `r-mul`, `r-div`, `r-mod`, `r-narrow`, a byte's range, an index's), `trust-range` as an effect; privileged unchecked arithmetic in both tiers, checked under `MSP_CHECK_PROOFS`; CGen asserts each relied-on range in ACSL. Acceptance: (overflow and narrowing) a grayscale kernel over `u8` pixels, `(77r + 150g + 29b) / 256` narrowed to `u8`, has no overflow or narrowing check, and its loop's index arithmetic none either; (division) a loop dividing by a divisor proved non-zero by one guard before it has no division check in the loop; each kernel's report counts its overflow, division and narrowing checks besides its bounds checks; every kernel agrees with `run`, natively and on the prototype, and in the hosted tier (`hosted-c`); a false `trust-range` traps in the debug build; WP proves every range assertion but the trusted one; the proved loops timed against the checked ones                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 ---
 
@@ -1401,6 +1485,7 @@ New in this document (the design report's list covers the rest: [Fla02], [KY22],
   <https://www.fos.kuis.kyoto-u.ac.jp/~murase/files/scheme2025-stagedenvmachine.pdf>
 - **[NLSW16]** Shayan Najd, Sam Lindley, Josef Svenningsson and Philip Wadler. Everything old is new again: quoted
   domain-specific languages. PEPM 2016.
+- **[Noo18]** Matt Noonan. Ghosts of Departed Proofs (Functional Pearl). Haskell Symposium 2018.
 - **[OEW+16]** Leo Osvald, Grégory Essertel, Xilun Wu, Lilliam I. González Alayón and Tiark Rompf. Gentrification Gone
   too Far? Affordable 2nd-Class Values for Fun and (Co-)Effect. OOPSLA 2016.
   <https://www.cs.purdue.edu/homes/rompf/papers/osvald-oopsla16.pdf>
@@ -1414,6 +1499,7 @@ New in this document (the design report's list covers the rest: [Fla02], [KY22],
 - **[RAM+13]** Tiark Rompf, Nada Amin, Adriaan Moors, Philipp Haller and Martin Odersky. Scala-Virtualized: linguistic
   reuse for deep embeddings. HOSC 2013.
 - **[Ree96]** Jonathan Rees. A Security Kernel Based on the Lambda-Calculus. MIT AI Memo 1564, 1996.
+- **[RKJ08]** Patrick M. Rondon, Ming Kawaguchi and Ranjit Jhala. Liquid Types. PLDI 2008.
 - **[RSZ+22]** Dimitri Racordon, Denys Shabalin, Daniel Zheng, Dave Abrahams and Brennan Saeta. Implementation
   Strategies for Mutable Value Semantics. JOT 2022.
 - **[RustSandbox]** Rust project goal "Explore sandboxed build scripts" (2024H2):

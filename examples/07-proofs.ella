@@ -1,0 +1,145 @@
+# 07 — proofs: reading a vector without a bounds check
+#
+# Every read of a vector is checked: v[i] tests 0 <= i < length(v) and
+# fails if not. In a loop the generator often knows the test will pass,
+# since it wrote the loop. A proof is how it says so: an ordinary value,
+# made while generating, that says "this index is in bounds of these
+# vectors". at(a, p) given a proof p for a emits the read with no check;
+# given anything else, it emits the check.
+#
+# Proofs can't be forged: only the standard library (lib/slices.eb) can
+# make one, and only where its own loop or test guarantees the bound. What
+# a program can do is ask it for one, in three ways, by what has to be
+# trusted:
+#
+#   a guard     the library emits one test where you choose, and hands
+#               you the proof the test establishes. Nothing new trusted.
+#   a lemma     a library function from proofs to proofs: a proof for a
+#               becomes one for b, once b is tested to be as long as a.
+#   trust       trust_index makes a proof on your word. It is an effect,
+#               so only the program holds it, and a debug build checks
+#               every proof, so a false one traps instead of reading
+#               out of bounds.
+#
+# The kernels here are compiled to C (lib/c.eb), and each one's report
+# counts the bounds checks left in it.
+
+import "../lib/streams.eb"
+import "../lib/slices.eb"
+import "../lib/c.eb"
+import "../lib/build.eb"              # build_vector
+
+def checks(k):
+    r = kernel_report(k)
+    [kernel_name(k), "checked:", cdr(assoc('bounds_checks, r)),
+     "unchecked:", cdr(assoc('unchecked, r))]
+def outcome(thunk):                   # a value, or the error's first line
+    r = try(thunk)
+    if car(r): cdr(r) else: first_line(cdr(r), 0)
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+def zeros(n): build_vector(n, fn(i): 0)
+
+# ---------------------------------------- the default
+# The library's own loop, fold_index, hands its body a proof for each
+# index, so a sum has no check. A loop you write over a range of your
+# choosing gets plain indexes, and every read keeps its check.
+print("=== the library's loop, and yours")
+sum_code = `(fn(a):
+    $fold_index(`(a), `(0)) fn(acc, i): `($acc + $at(`(a), i))
+)
+mine_code = `(fn(a):
+    $s_sum(s_map(fn(i): at(`(a), i), s_range(`(0), `(vector_length(a)))))
+)
+sum = kernel('sum, '((slice i64)), 'i64, sum_code)
+mine = kernel('mine, '((slice i64)), 'i64, mine_code)
+print(checks(sum))
+print(checks(mine))
+
+# ---------------------------------------- a guard
+# Differences of neighbours, out[i] = a[i+1] - a[i], for i from 0 to n-2.
+# Each step reads a[i] and a[i+1] and writes out[i]: three checks. The
+# range isn't the vector's own, so fold_index doesn't fit; s_guarded
+# tests once, before the loop, that i + k is in bounds of a and out for
+# every i in the range and every offset k from 0 to 1, and hands the loop
+# proofs that say so.
+print("")
+print("=== a guard: one test before the loop")
+deltas_code = `(fn(a, out):
+    $s_guarded(`(0), `(vector_length(a) - 1), [`(a), `(out)], 0, 2) fn(is):
+        s_fold(fn(acc, i):
+                d = `($at_offset(`(a), i, 1) - $at(`(a), i))
+                `(do($set_at!(`(out), i, d), $acc + 1))
+            , `(0), is)
+)
+print(surface_show(deltas_code))
+deltas = kernel('deltas, '((slice i64) (inout (slice i64))), 'i64, deltas_code)
+print(checks(deltas))
+
+# A guard for one index works the same: guard_range(i, vectors, lo, hi, f)
+# tests that i + k is in bounds for lo <= k < hi and gives f the proof.
+# Three reads around a computed index, one test:
+blur_code = `(fn(t, x):
+    $guard_range(`(x / 4), `(t), 0, 3) fn(p):
+        `($at(`(t), p) + 2 * $at_offset(`(t), p, 1) + $at_offset(`(t), p, 2))
+)
+blur = kernel('blur, '((slice i64) i64), 'i64, blur_code)
+print(checks(blur))
+
+# ---------------------------------------- a lemma
+# A dot product over a's indexes reads b[i] too. fold_index's proofs are
+# for a; guard_longer tests once that b is at least as long as a, and
+# hands you a lemma, to_b, that turns a proof for a into one for b.
+print("")
+print("=== a lemma: a's proof, for b")
+dot_code = `(fn(a, b):
+    $guard_longer(`(b), `(a)) fn(to_b):
+        fold_index(`(a), `(0)) fn(acc, p):
+            `($acc + $at(`(a), p) * $at(`(b), to_b(p)))
+)
+dot = kernel('dot, '((slice i64) (slice i64)), 'i64, dot_code)
+print(checks(dot))
+
+# ---------------------------------------- trust
+# A histogram, counts[x[i]] += 1. That x's values are indexes of counts is
+# a fact about the data, which no test in the loop shows; the program can
+# vouch for it with trust_index, an effect it holds and hands to the
+# generator. A library can't name trust_index (importing one that does is
+# an error), so whoever forged a proof is visible in the program.
+print("")
+print("=== trust: a proof on the program's word")
+def histogram_code(trust):
+    `(fn(xs, counts):
+        $fold_index(`(xs), `(0)) fn(acc, p):
+            quote:
+                j = $at(`(xs), p)
+                $set_at!(`(counts), trust(`(j), `(counts)),
+                         `($at(`(counts), trust(`(j), `(counts))) + 1))
+                $acc + 1
+    )
+histogram = kernel('histogram, '((slice i64) (inout (slice i64))), 'i64,
+                   histogram_code(trust_index))
+print(checks(histogram))
+
+# ---------------------------------------- the answers
+# Each kernel returns its value; one that writes returns it with what it
+# wrote. A guard's test fails where a check would have.
+print("")
+print("=== the answers")
+v = vector(3, 1, 4, 1, 5, 9, 2, 6)
+print("sum:       ", outcome(fn(): c_load(sum)(v)), outcome(fn(): c_load(mine)(v)))
+print("deltas:    ", outcome(fn(): c_load(deltas)(v, zeros(8))))
+print("  out short:", outcome(fn(): c_load(deltas)(v, zeros(3))))
+print("blur:      ", outcome(fn(): c_load(blur)(v, 8)))
+print("  past end: ", outcome(fn(): c_load(blur)(v, 24)))
+print("dot:       ", outcome(fn(): c_load(dot)(v, v)))
+print("  b short:  ", outcome(fn(): c_load(dot)(v, vector(1, 2))))
+print("histogram: ", outcome(fn(): c_load(histogram)(vector(0, 2, 2, 1, 2), zeros(3))))
+
+# A false trusted proof, a value of 7 for 3 bins, reads past the end in the
+# release build. The debug build checks every proved index, so it traps:
+# run your tests with it.
+debug = c_load(histogram, 'check_proofs)
+print("debug, good data:", outcome(fn(): debug(vector(0, 2, 2, 1, 2), zeros(3))))
+print("debug, bad data: ", outcome(fn(): debug(vector(0, 2, 7, 1, 2), zeros(3))))
