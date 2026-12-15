@@ -242,7 +242,7 @@ empty_map
 From std.ella: `map_entries(m)` (a list of `k . v`), `map_values`, `map_from(pairs)`, `map_update(m, k, f, default)`,
 and `counts(xs)` (each element to how many times it occurs).
 
-- **`m[k]` doesn't work on a map** (`[]` indexes vectors and strings): write `map_get(m, k)`. Roadmap 91 plans `m[k]`
+- **`m[k]` doesn't work on a map** (`[]` indexes vectors and strings): write `map_get(m, k)`. Roadmap 92 plans `m[k]`
   giving an option, `some(v)` or `none()`.
 - **Keys are atoms**: integers, strings or symbols. A list, pair or float can't be a key. For a grid, make a key of a
   position: `y * 1000 + x`, or `show([x, y])`.
@@ -323,8 +323,8 @@ never change once made: nothing old can point at something new, so there is noth
 - **Strings are bytes**, one per ASCII character. `string_append` in a loop copies each time, like `vector_set`;
   collect the pieces in a list and `join` them once.
 
-Roadmap 118 (fast compiled `v[i]`, which today is slower than `vector_ref(v, i)` in compiled code), 125 (packed lists
-with O(1) `nth`) and 126 (builders that grow in place) make some of this automatic.
+Roadmap 119 (fast compiled `v[i]`, which today is slower than `vector_ref(v, i)` in compiled code), 126 (packed lists
+with O(1) `nth`) and 127 (builders that grow in place) make some of this automatic.
 
 ## Errors
 
@@ -335,7 +335,7 @@ if car(r): cdr(r) else: print("failed:", cdr(r))
 ```
 
 An error isn't a value: `error` raises, unwinding to the nearest `try`, and the program stops if there is none. `try`
-is what turns one into a value. (Roadmap 91 plans options for lookups that may miss, and later `ok(v)` and `err(msg)`
+is what turns one into a value. (Roadmap 92 plans options for lookups that may miss, and later `ok(v)` and `err(msg)`
 results.)
 
 ## Gotchas
