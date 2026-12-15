@@ -16,7 +16,7 @@
 # text again), and it computes the same, run at stage 0 or compiled to C.
 
 load "18-query-compiler.msp"          # its data, plans and compiled queries
-import "45/loops.ella"                # unless, for, unroll, sum_for
+import "45/loops.ella" unless for(kfor) unroll sum_for   # for as kfor: the prelude has for (87)
 
 def first_line(s, i):
     if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
@@ -97,7 +97,7 @@ print("agrees in C:", squares(m1)(vector(1, 2, 3), vector(0, 0, 0)) == squares(g
 
 def sum_sq[g](xs):
     var acc = 0
-    for i in range(vector_length(xs)):
+    kfor i in range(vector_length(xs)):
         acc = acc + g(xs[i])
     acc
 print("")
@@ -109,7 +109,7 @@ print("agrees in C:", sums(s1)(vector(1, 2, 3, 4)) == sums(generated(sum_sq, squ
 print("")
 roundtrip("unless", `(fn(x): unless x > 3: print("small", x)))
 print("")
-roundtrip("nested for", `(fn(n, m): for i in range(n): for j in range(m): print(i, j)))
+roundtrip("nested for", `(fn(n, m): kfor i in range(n): kfor j in range(m): print(i, j)))
 print("")
 roundtrip("unroll", `(fn(v): unroll j in range(3): print(j, v[j])))
 print("")

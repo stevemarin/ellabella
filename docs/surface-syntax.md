@@ -259,6 +259,8 @@ expressions completely and splices receive them parsed. This avoids Rhombus's en
 - `#` starts a comment, `'oslo` is a symbol, `[1, 2]` a list, `a . b` a pair and `{"x": 1}` a map (84).
 - Wherever a name is bound, a pattern may be: `[a, ..rest] = xs`, `def area({"w": w, "h": h})`, `k . v => v` (84).
 - `x >>> f >>> g(it)` is a pipeline (85), and `it` the value inside a step.
+- `1..4` is the list `(1 2 3)` and `1..=4` is `(1 2 3 4)` (86).
+- `for x in xs: body` runs `body` for each `x`, for its effects; `x` may be a pattern (87).
 
 ```python
 @derive(eq, show)
@@ -304,6 +306,8 @@ Every statement maps to an S-expression the same way:
 | `a . b`, `[a, ..r]`, `{"k": v}` (84)  | `(cons a b)`, `(cons a r)`, `(%map ("k" v))` |
 | `x => e`, `(x, y) => e` (84)          | `(fn (x) e)`, `(fn (x y) e)`                 |
 | `x >>> f >>> g(it)` (85)              | `(%pipe x f (g %it))`                        |
+| `a..b`, `a..=b` (86)                  | `(range a b)`, `(range a (+ b 1))`           |
+| `for x in xs: body` (87)              | `(for (in x xs) body)`                       |
 | `(+)`, `(=)`                          | the functions `+` and `=`                    |
 | `x = e` at the top of a file          | `(def x e)`                                  |
 | `x = $e`, any top-level form with `$` | ``~`(def x ~e)``: the form, quoted           |
@@ -539,8 +543,9 @@ generating, with each parameter bound to its argument's code as it is. A genlet 
 branch that uses it, and a splice's arguments must stay lazy.
 
 - `unless` generates exactly the `if` written by hand.
-- `for i in range(n): …`, used in a staged kernel, is a `while` loop with the bound read once, outside it. The kernel
-  compiles to C and agrees with stage 0. A caller's `k` and `limit` stay its own, and nested `for`s get a counter each.
+- `for i in range(n): …` (imported as `kfor` since 87, when the prelude got its own `for`), used in a staged kernel, is
+  a `while` loop with the bound read once, outside it. The kernel compiles to C and agrees with stage 0. A caller's `k`
+  and `limit` stay its own, and nested `for`s get a counter each.
 - `unroll` reads its count from the source (`syntax`) and recurses while the file is built. `block(i)` given a constant
   puts it in place.
 - `sum_for` calls 17's streams, imported with `import static`, and builds 25's fused loop. The streams run while
@@ -688,6 +693,33 @@ The reader makes `(%pipe x step …)`, and prelude.eb's `%pipe` rewrites it whil
 `assert e` (85) is nothing if `e` holds and otherwise an error at its line, with `e`'s text and, for a comparison, both
 sides: `assert failed: 2 + 2 == 5: the sides are (4 5)`. [85-pipelines.ella](../experiments/85-pipelines.ella) is the
 acceptance test; its last section is Advent of Code's day 1 as a pipeline.
+
+## 17. Ranges (86)
+
+`a..b` is the list of integers from `a` up to `b`, without it, and `a..=b` the list up to `b`, with it: `1..4` is
+`(1 2 3)`, `1..=4` is `(1 2 3 4)`, and a range from `a` to anything not above it is `nil`. The reader makes
+`(range a b)` or `(range a (+ b 1))`. `..` binds below `+` and `-`, so `0..n + 1` is `range(0, n + 1)`, and above `.`
+and the comparisons; ranges don't chain. `1..3` lexes as `1`, `..`, `3`, since a float needs a digit after its point.
+In `[ ]` and `{ }` an item that starts with `..` is still a pattern's rest (84): `[first, ..rest] = 1..=4`.
+[86-ranges.ella](../experiments/86-ranges.ella) is the acceptance test.
+
+## 18. For loops (87)
+
+```python
+for i in 1..=10: print(i)
+for k . v in map_entries(m):
+    print(k, v)
+for [a, b] in pairs: print(a + b)
+```
+
+`for x in xs: body` runs `body` once for each `x` of the list `xs`, in order, for its effects; its value is `nil`. `x`
+may be a pattern (84), and a value that doesn't match is an error at the `for`'s line. `for` is a prelude splice:
+`(for (in x xs) body)` becomes a `letrec` of its own, a tail call per element, with `body` a function of `x`; the
+reader makes a pattern `x` the name `%p1` and takes it apart in `body`. Stage 0 is immutable, so a body can't change a
+`var` (that is a kernel's loop, 45's): to build a value, use `map`, `filter`, `foldl` or a pipeline (85).
+`for [a, b] in xs` reads as `for` and then a pattern, not as an index, and so does `assert [x] == y`. A module's own
+`for` is that module's, but one can't be imported over the prelude's, so 45 and 46 import their kernel loop as `kfor`.
+[87-for.ella](../experiments/87-for.ella) is the acceptance test.
 
 ## References
 

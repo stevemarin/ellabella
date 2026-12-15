@@ -643,3 +643,18 @@
                       (fn (b) `(if ~(gen-app (code-of (car ps) nil) (list a b)) nil
                                    ~(gen-let 'sides `(list ~a ~b) (fn (sides) (located-error f (string-append text ": the sides are") sides)))))))))
         (gen-let 'v c (fn (v) `(if ~v nil ~(located-error f (string-append text ", which is") v)))))))
+
+;; ------------------------------------------------------------------ for (87)
+;; for x in xs: body reads as (for (in x xs) body): body once for each x of
+;; xs, in order, for its effects; the value is nil. The loop is a letrec of
+;; its own (a tail call per element), and body a function of x. The reader
+;; makes a pattern x the name %p1, and body (%let-pattern x %p1 ...). A
+;; module's own for (experiment 45's kernel loop) is that module's.
+(def~ (for spec body)
+  (let d (syntax->datum spec)
+    (if (not (and (pair? d) (eq? (car d) 'in) (= (length d) 3) (sym? (cadr d))))
+        (error "for: expected for x in xs: body, got" d)
+        (let* ((x (if (eq? (cadr d) '%it) (error "it is reserved: a pipeline step's value, not a name to bind") (cadr d)))
+               (f (gen-fn (list x) (fn (vs) (code-of body (list (cons x (car vs))))))))
+          `(letrec go (fn (ys) (if (null? ys) nil (do (~f (car ys)) (go (cdr ys)))))
+             (go ~(code-of (caddr (syntax-parts spec)) nil)))))))

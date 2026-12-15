@@ -159,7 +159,10 @@ Plan 5).
   `(%let-pattern pattern %pN body fail)`, and passes `fail`, an `(error %pm %pv)` form at the pattern's line, so a
   mismatch is reported there (surface.eb's `fail-form`); prelude.eb's patterns section takes values apart. Since 85
   `x >>> f >>> g(it)` is `(%pipe x f (g %it))` (prelude.eb's pipelines section), `it` is reserved (`%it`), and `assert`
-  is a prelude splice. New prelude sections go at its end: goldens print prelude line numbers.
+  is a prelude splice. New prelude sections go at its end: goldens print prelude line numbers. Since 86 `a..b` is
+  `(range a b)` and `a..=b` `(range a (+ b 1))` (surface.eb's `range-expr`). Since 87 `for x in xs: body` is a prelude
+  splice (a `letrec`, for effects; a pattern `x` is surface.eb's `for-pattern?`); 45's kernel `for` is imported as
+  `kfor`.
 - Since the freeze (2026-12-14, after 80) the prototype gets no new features, and nothing needs it to run: the native
   program is built from a seed, `bootstrap/eb-seed.c`, the native program's C with no standard library's path in it
   (`build/native/eb --seed` writes it). `./eb` builds it with cc and has it build eb0 (`--build --stdlib=DIR`),

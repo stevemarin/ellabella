@@ -25,7 +25,7 @@
 # splices are hygienic; @derive works on a record and a variant; and a
 # splice's misuse is an error naming the splice.
 
-import "45/loops.ella"                # unless, for, unroll, sum_for
+import "45/loops.ella" unless for(kfor) unroll sum_for   # for as kfor: the prelude has for (87)
 
 def report(label, thunk):             # a value, or an error's first line
     r = try(thunk)
@@ -49,7 +49,7 @@ print("")
 print("=== for, in a kernel")
 def sum_sq[g](xs):
     var acc = 0
-    for i in range(vector_length(xs)):
+    kfor i in range(vector_length(xs)):
         acc = acc + g(xs[i])
     acc
 def sq(x): x * x
@@ -69,8 +69,8 @@ agree(vector())
 # Nested, each for has its own k.
 print("")
 print("=== hygiene")
-print(`(fn(k, limit, out): for i in range(limit): vector_set!(out, i, k)))
-print(`(fn(n, m): for i in range(n): for j in range(m): print(i, j)))
+print(`(fn(k, limit, out): kfor i in range(limit): vector_set!(out, i, k)))
+print(`(fn(n, m): kfor i in range(n): kfor j in range(m): print(i, j)))
 
 # ---------------------------------------- unrolled now, fused by streams
 print("")
@@ -128,8 +128,8 @@ print("valid:", shape_valid?(make_rect(2, 3)), shape_valid?(make_point(1, 2)))
 print("")
 print("=== errors")
 def check_ella(src): fn(): check(src, "check.ella")
-report("a pattern that doesn't match:", check_ella("def f(v): for j in v: print(j)\n"))
-report("a name that isn't:           ", check_ella("def f(n): for 3 in range(n): nil\n"))
+report("a pattern that doesn't match:", check_ella("def f(v): kfor j in v: print(j)\n"))
+report("a name that isn't:           ", check_ella("def f(n): kfor 3 in range(n): nil\n"))
 report("too many arguments:          ", check_ella("def f(x): unless x x: x\n"))
 report("not a parameter:             ", check_ella("splice s(1 + 2): nil\n"))
 report("a decorator on an expression:", check_ella("@derive(eq)\n1 + 2\n"))
