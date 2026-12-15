@@ -1,0 +1,359 @@
+# Writing ella: a quick reference
+
+A guide to keep open while writing `.ella` programs. It covers what works today (through experiment 87). For why things
+are the way they are, see [surface-syntax.md](surface-syntax.md); for the library, the header of
+[lib/std.ella](../lib/std.ella).
+
+```bash
+./eb program.ella            # run it (compiling as it runs)
+./eb --interpret program.ella
+```
+
+## A program
+
+```python
+# a comment
+import "../lib/std.ella" split_lines string->number sum   # name what you use
+
+def parse(text): text >>> split_lines >>> map(string->number)
+
+def part1(xs): sum(xs)
+
+xs = parse(read_file("day01.txt"))     # a path is relative to this file
+print("part 1:", part1(xs))
+```
+
+- A file runs top to bottom. `x = e` at the top defines `x`; define a function before the line that calls it.
+- `print(a, b, ...)` prints its arguments separated by spaces, then a newline.
+- Indentation is 4 spaces (a tab is an error). A line ending in `:` opens a block.
+- A block's last line is its value. There is no `return`.
+
+## Values
+
+| Write                        | It is                                                 |
+| ---------------------------- | ----------------------------------------------------- |
+| `42`, `-7`                   | an integer (64-bit)                                   |
+| `1.5`, `2.5e-3`              | a float: needs a digit after the point                |
+| `"text"`, `"a\tb\n\"q\""`    | a string (bytes; `\\ \" \n \t` escapes)               |
+| `'oslo`                      | a symbol                                              |
+| `true`, `false`, `nil`       | booleans; `nil` is the empty list                     |
+| `[1, 2, 3]`                  | a list                                                |
+| `a . b`                      | a pair, `cons(a, b)`; spaces on both sides of the `.` |
+| `1..4`, `1..=4`              | the lists `[1, 2, 3]` and `[1, 2, 3, 4]`              |
+| `{"x": 1, "y": 2}`           | a map                                                 |
+| `vector(1, 2, 3)`            | a vector: `v[0]`, `vector_length(v)`                  |
+| `x => x + 1`, `fn(x): x + 1` | a function                                            |
+| `(+)`, `(<)`                 | an operator as a function: `foldl((+), 0, xs)`        |
+
+Integers and floats never mix: `1 + 1.5` is an error. Convert with `int->float(n)` and `float->int(x)`. Integer `/` and
+`%` round toward minus infinity: `-7 / 2` is `-4` and `-7 % 2` is `1`.
+
+Test a value's type with `int?`, `float?`, `str?`, `sym?`, `pair?`, `null?`, `map?` and `vector?`.
+
+## Names and bindings
+
+```python
+def hyp2(a, b):
+    aa = a * a          # binds aa for the rest of the block
+    bb = b * b
+    aa + bb             # the block's value
+```
+
+- **Names are bound once.** Binding the same name twice in one block is an error, so `=` never changes anything. A new
+  name is the way to "update": `total2 = total + x`.
+- **Values are immutable.** `map_set`, `vector_set` and the like return a new value and leave the old one alone.
+- **`_` in a name is `-`**: `string_append` is `string-append`. A name may end in `?` or `!`, and may contain `->`
+  (`string->number`). `a-b` is subtraction, not a name.
+- **`it` is reserved** for pipelines.
+
+## Functions
+
+```python
+def square(x): x * x                     # one line
+
+def fizzbuzz(n):                         # a block
+    if n % 15 == 0: "FizzBuzz"
+    elif n % 3 == 0: "Fizz"
+    else: n
+
+double = x => x * 2                      # lambdas are one expression
+add = (a, b) => a + b
+noop = () => nil
+bigger = fn(a, b): if a > b: a else: b
+
+def sum_squares(n):                      # local helpers; loops are tail calls
+    def go(i, total):
+        if i > n: total
+        else: go(i + 1, total + i * i)
+    go(1, 0)
+```
+
+- A call is always `f(x)`. `print x` is an error ("a call is written print(...)").
+- Local `def`s in a row can call each other (mutual recursion works).
+- Tail calls don't grow the stack, so recursion is the loop. A recursion that isn't a tail call, such as `filter`
+  building a list, is fine for lists of 100,000 or so.
+- A multi-line function value is a local `def`, or `fn(x):` with a block below it.
+
+## Control
+
+```python
+x = if n < 0: "neg" elif n == 0: "zero" else: "pos"   # if is an expression
+
+def kind(c):                             # case: equal to a literal (number, string, symbol)
+    case c:
+        "r": "red"
+        "g": "green"
+        else: "other"
+
+def area(s):                             # match: by a record's case (see Records)
+    match s:
+        circle(r): 3 * r * r
+        rect(w, h): w * h
+```
+
+- `if c: x` with no `else` is fine where the value isn't used (its value is `nil`).
+- `and`, `or` and `not` short-circuit. `==` and `!=` compare structurally: `[1, 2] == [1, 2]` is true.
+- Comparisons don't chain: write `0 <= x and x < 10`.
+
+## Operators, loosest first
+
+| Operator                       | Example                         |
+| ------------------------------ | ------------------------------- |
+| `>>>` pipeline                 | `xs >>> sum`                    |
+| `=>` lambda                    | `x => x + 1`                    |
+| `or`, `and`, `not`             | `not done and ok`               |
+| `== != < <= > >=`              | `a == b` (no chaining)          |
+| `.` pair (right to left)       | `1 . 2 . nil` is `[1, 2]`       |
+| `..` `..=` range (no chaining) | `0..n + 1` is `range(0, n + 1)` |
+| `+ -`                          |                                 |
+| `* / %`                        |                                 |
+| unary `-`, then `f(x)`, `v[i]` |                                 |
+
+So `1..=3 == [1, 2, 3]` is a comparison, and a pipeline inside a comparison needs parentheses:
+`assert (xs >>> sum) == 10`.
+
+## Lists and ranges
+
+```python
+xs = [3, 1, 2]
+car(xs)  cdr(xs)  cons(0, xs)            # 3, [1, 2], [0, 3, 1, 2]
+length(xs)  nth(xs, 0)  append(xs, [9])
+map(f, xs)  foldl(fn(acc, x): acc + x, 0, xs)  foldr(cons, nil, xs)
+range(0, 5)  0..5  1..=5                 # [0..4], [0..4], [1..5]
+assoc(k, pairs)                          # the first (k . v) in pairs, or false
+```
+
+`map` takes one list. Import the rest from std.ella:
+`filter reject reverse any? all? find count counts take drop last zip append_all unique sort`, and
+`sum product abs min max minimum maximum`.
+
+`sort(less?, xs)` is stable: `sort((<), xs)`, or by a key, `sort((a, b) => cdr(a) > cdr(b), entries)`. `<` compares
+numbers only; there is no string ordering yet.
+
+## Patterns
+
+A pattern can go wherever a name is bound: `x = e`, a function's parameters, a lambda's, and `for`.
+
+```python
+[a, b] = [1, 2]                  # exactly two
+[first, ..rest] = xs             # at least one; rest the others
+[first, ..] = xs                 # the same, rest ignored
+[first, .., y, z] = xs           # at least three: first and the last two
+k . v = cons('a, 1)              # a pair
+{"name": n} = person             # exactly these keys
+{"name": n, ..} = person         # these keys, and maybe others
+{"name": n, ..others} = person   # others: the map without them
+_                                # anything, ignored
+1  "s"  'k  nil                  # a literal: must be equal to it
+
+def area({"w": w, "h": h}): w * h
+sort((_ . a, _ . b) => a > b, entries)
+```
+
+A value that doesn't match is an error at the pattern's line, naming both: `[a, b] doesn't match (1 2 3)`. A name can't
+appear twice in one pattern.
+
+## Pipelines
+
+```python
+p = read_file("input.txt")
+    >>> split_lines                  # a name or lambda: called on the value
+    >>> map(string->number)          # a call: the value goes last
+    >>> take(it, 3)                  # it: the value, wherever you write it
+    >>> map(k . _ => k)              # a lambda with a pattern
+    >>> product
+
+parse = >>> split_lines >>> map(string->number)   # no value first: a function
+```
+
+- A line that starts with `>>>` continues the line above.
+- A step that mentions `it` gets the value only where `it` is: `map(x => x + car(it), it)`.
+- Each step's value is computed before the next step runs.
+
+## for and assert
+
+```python
+for i in 1..=3: print(i)
+for k . v in map_entries(m):
+    print(k, v)
+for [a, b] in pairs: print(a + b)
+
+assert total == 186276               # an error at this line if false:
+                                     # assert failed: total == 186276: the sides are (5 186276)
+```
+
+`for`'s value is `nil`, and its body can't reassign a variable (`total = total + x` is an error). To build a value,
+either fold, or fill a **builder**, which is a mutable vector or map that you freeze when it's done:
+
+```python
+total = foldl((acc, x) => acc + x, 0, xs)
+
+def squares(n):
+    b = transient(vector())            # an empty vector builder
+    for i in 1..=n:
+        push!(b, i * i)
+    freeze!(b)                         # #(1 4 9 16 25): an ordinary, immutable vector
+
+def tally(xs):
+    m = transient(empty_map)           # a map builder
+    for x in xs:
+        map_set!(m, x, map_get(m, x, 0) + 1)
+    freeze!(m)
+```
+
+A builder is written only where it was made: in the same top-level form of the file (or the same `with-arena`). So make
+it and fill it inside one function, as above. At the top of a file, a builder made on one line can't be filled by a
+`for` on the next: that is "the builder was made in another arena".
+
+## Maps
+
+```python
+m = {"a": 1, "b": 2}
+map_get(m, "a")          # 1; nil if missing
+map_get(m, "z", 0)       # 0: a default
+map_has?(m, "a")  map_size(m)  map_keys(m)
+m2 = map_set(m, "c", 3)  # a new map; m is unchanged
+map_remove(m, "a")
+empty_map
+```
+
+From std.ella: `map_entries(m)` (a list of `k . v`), `map_values`, `map_from(pairs)`, `map_update(m, k, f, default)`,
+and `counts(xs)` (each element to how many times it occurs).
+
+- **`m[k]` doesn't work on a map** (`[]` indexes vectors and strings): write `map_get(m, k)`. Roadmap 91 plans `m[k]`
+  giving an option, `some(v)` or `none()`.
+- **Keys are atoms**: integers, strings or symbols. A list, pair or float can't be a key. For a grid, make a key of a
+  position: `y * 1000 + x`, or `show([x, y])`.
+
+## Strings
+
+```python
+string_length(s)               # in bytes
+string_ref(s, i)               # byte i, a number: string_ref("a", 0) is 97
+substring(s, i, j)             # bytes i up to j
+string_append("a", "b", "c")   # any number of arguments
+show(value)                    # any value as text
+string->symbol("q")  symbol->string('q)
+string(104, 105)               # "hi", from bytes
+```
+
+From std.ella: `split(s, sep)`, `split_spaces`, `split_lines`, `join(strs, sep)`, `chars(s)` (a list of one-character
+strings, UTF-8 aware), `trim`, `starts_with?`, `ends_with?`, `contains?`, `string_index`, `repeat_string`, `upcase`,
+`downcase`, `string->number` (`false` if it isn't one) and `number->string`.
+
+Go through a string's characters with `chars(s)`; a grid is `map(chars, split_lines(text))`.
+
+## Vectors
+
+```python
+v = vector(10, 20, 30)
+v[1]                          # 20
+vector_length(v)
+w = vector_set(v, 1, 99)      # a new vector
+list->vector(xs)  vector->list(v)
+```
+
+`s[i]` on a string is byte `i`, as `string_ref(s, i)` is. Use vectors for indexed lookups. `vector_set` copies, so
+building one element at a time is slow; build a list, then `list->vector`.
+
+## Records and variants
+
+```python
+@derive(eq, show)
+record point(x: num, y: num)
+
+p = make_point(3, 4)
+point_x(p)  point?(p)  point_eq?(p, q)  point_show(p)
+
+variant shape:
+    circle(r: num)
+    rect(w: num, h: num)
+
+def area(s):
+    match s:
+        circle(r): 3 * r * r
+        rect(w, _): w * w
+```
+
+Field types are `num str sym bool any`, lists and vectors of them, or another record or variant. A `match` without
+`else` must cover every case, which is checked when the file is built.
+
+## Memory
+
+**What ella does for you.** There is nothing to free and no garbage collector pausing at random. All memory is one
+range, allocated by bumping a pointer (a few nanoseconds per object). When a function returns, everything it allocated
+is thrown away except what its result reaches, which is copied down into place. A tail call (a loop written as
+recursion) does the same with its new arguments, so a loop's garbage is gone every iteration. This works because values
+never change once made: nothing old can point at something new, so there is nothing to track.
+
+**What you do:**
+
+- **Return what you need, not what you built along the way.** A function that builds a big intermediate list and
+  returns its sum frees the list on return. A top-level `x = ...` lives for the whole program.
+- **Write loops as tail calls** (`def go(i, acc): ... go(i + 1, acc2)`), or with `foldl`, `for` and pipelines, which
+  are. A recursion that isn't a tail call (`cons(f(x), recurse(rest))`) keeps its frames until it returns: fine for
+  100,000 elements, not for 100,000,000.
+- **Build vectors and maps with a builder**, not repeated `vector_set`/`map_set` in a loop. `vector_set` copies the
+  whole vector, so n of them is O(n²); `push!` is amortized O(1). Make the builder and fill it in one function, then
+  `freeze!` it.
+- **Pick the representation by how you read it.** A list is 3 words per element and walks fast (lists built in one go
+  are laid out in order); a vector is 1 word per element and indexes in O(1). `nth(xs, i)` walks i cells.
+- **Strings are bytes**, one per ASCII character. `string_append` in a loop copies each time, like `vector_set`;
+  collect the pieces in a list and `join` them once.
+
+Roadmap 118 (fast compiled `v[i]`, which today is slower than `vector_ref(v, i)` in compiled code), 125 (packed lists
+with O(1) `nth`) and 126 (builders that grow in place) make some of this automatic.
+
+## Errors
+
+```python
+error("bad input:", line)            # stop with a message
+r = try(() => risky())               # (true . value) or (false . message)
+if car(r): cdr(r) else: print("failed:", cdr(r))
+```
+
+An error isn't a value: `error` raises, unwinding to the nearest `try`, and the program stops if there is none. `try`
+is what turns one into a value. (Roadmap 91 plans options for lookups that may miss, and later `ok(v)` and `err(msg)`
+results.)
+
+## Gotchas
+
+- **`=` binds; it doesn't assign.** A variable never changes; `var` and `while` exist only in kernels (code compiled to
+  C). A builder (`transient`, `push!`, `map_set!`, `freeze!`) is the one mutable thing: see "for and assert".
+- **`m[k]` is for vectors and strings**, not maps: use `map_get`.
+- **`f [x]` with a space is still `f[x]`**, an index. `for [a, b] in` and `assert [x] == y` are the exceptions.
+- **`in` is only part of `for`.** `x in xs` isn't an expression.
+- **There's no string ordering.** `<` takes numbers.
+- **A block can't go inside an argument list.** `print(for x in xs: 1)` is a syntax error; bind it to a name first.
+- **Lambdas are one line.** For more, use a local `def`.
+- **`a.b` (without spaces) is reserved** for record fields later; a pair is `a . b`.
+- **Floats and integers don't mix.** `x + 1` on a float is an error; write `x + 1.0`.
+
+## More
+
+- Staging (generating code while the file is built: `$e`, `` `(e) ``, `f[k](x)`):
+  [examples/03-staging.ella](../examples/03-staging.ella),
+  [examples/06-reading-files.ella](../examples/06-reading-files.ella).
+- Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
+- Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
+  ranges, 87 for).
