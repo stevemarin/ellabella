@@ -43,6 +43,7 @@ ok   split_lines      ("a" "b")
 ok   split_lines, '' nil
 ok   join             "a, b, c"
 ok   join, nil        ""
+ok   chars            (("n" "é" "世" "🎉") nil)
 ok   trim             "hi there"
 ok   trim, all space  ""
 ok   starts_with?     (#t #f)

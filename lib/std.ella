@@ -28,8 +28,9 @@
 #   split_spaces(s)        the words of s: runs of anything but whitespace
 #   split_lines(s)         s's lines, without their newlines
 #   join(strs, sep)        the strings of strs with sep between them
+#   chars(s)               s's characters, each a string: chars("né") is ["n", "é"]
 #   trim(s)                s without whitespace at either end
-#   starts_with?(s, p)  ends_with?(s, p)  contains?(s, t)
+#   starts_with?(s, p)     ends_with?(s, p)  contains?(s, t)
 #   string_index(s, t)     the index where t first occurs in s, or -1
 #   repeat_string(s, n)    s, n times over
 #   upcase(s)  downcase(s) with ASCII letters changed, other bytes as they are
@@ -46,7 +47,7 @@ import "build.eb" string_join list->map
 
 export filter reject reverse any? all? find count counts take drop last zip append_all unique sort
 export sum product abs min max minimum maximum
-export split split_spaces split_lines join trim starts_with? ends_with? contains? string_index
+export split split_spaces split_lines join chars trim starts_with? ends_with? contains? string_index
 export repeat_string upcase downcase string->number number->string
 export map_entries map_values map_from map_update
 
@@ -186,6 +187,15 @@ def split_lines(s):
     else: split(s, "\n")
 
 def join(strs, sep): string_join(strs, sep)
+
+def chars(s):                           # a UTF-8 character's first byte says its length
+    def width(b): if b < 192: 1 elif b < 224: 2 elif b < 240: 3 else: 4
+    def go(i):
+        if i >= string_length(s): nil
+        else:
+            j = min(i + width(string_ref(s, i)), string_length(s))
+            cons(substring(s, i, j), go(j))
+    go(0)
 
 def trim(s):
     def from(i): if i < string_length(s) and space?(string_ref(s, i)): from(i + 1) else: i
