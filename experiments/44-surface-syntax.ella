@@ -180,3 +180,10 @@ report("a bad dedent:   ", fn(): surface_read("def f(x):\n    a = 1\n  a\n"))
 # isn't a splice, and juxtaposition never means a call
 report("print x reads as:", fn(): surface_read("print x\n"))
 report("a tab:          ", fn(): surface_read("def f(x):\n\tx\n"))
+# An if with a block and no else ends its line: the next line is the next
+# statement, not a second expression beside the if (a fix after 87).
+def when_positive(x):
+    if x > 0:
+        print("  positive:", x)
+    "the line after"
+print("an if with no else, then a line:", when_positive(1), when_positive(-1))

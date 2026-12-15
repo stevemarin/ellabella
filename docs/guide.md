@@ -186,6 +186,8 @@ p = read_file("input.txt")
 parse = >>> split_lines >>> map(string->number)   # no value first: a function
 ```
 
+- `>>> inspect` prints the value and passes it on; `>>> inspect("label:")` prints a label first. Outside a pipeline,
+  `inspect(x)` prints `x` and is `x`. Like `it`, `inspect` is reserved.
 - A line that starts with `>>>` continues the line above.
 - A step that mentions `it` gets the value only where `it` is: `map(x => x + car(it), it)`.
 - Each step's value is computed before the next step runs.

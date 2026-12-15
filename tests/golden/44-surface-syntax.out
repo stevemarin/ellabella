@@ -89,3 +89,5 @@ an open bracket: LangError: line 3: a bracket isn't closed
 a bad dedent:    LangError: line 3: the indentation matches no enclosing block
 print x reads as: ((%stmt 1 print x))
 a tab:           LangError: line 2: a tab: indent with spaces
+  positive: 1
+an if with no else, then a line: the line after the line after

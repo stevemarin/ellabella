@@ -326,9 +326,9 @@ clauses, such as the arms of `case`. Rhombus has `|` alternatives for this [FAA+
 **A statement can't be a call.** `h a b` is read as a statement and marked as one. Building it is an error unless `h`
 is a splice or a Core form: "print isn't a splice … a call is written print(...)".
 
-**The words** the reader knows are `if`, `elif`, `else`, `fn`, `var`, `quote`, `it` (85), `and`, `or`, `not`, `true`,
-`false` and `nil`. The first version of this section claimed only `elif` and `else`: the expression grammar needs the
-others.
+**The words** the reader knows are `if`, `elif`, `else`, `fn`, `var`, `quote`, `it` (85), `inspect`, `and`, `or`,
+`not`, `true`, `false` and `nil`. The first version of this section claimed only `elif` and `else`: the expression
+grammar needs the others.
 
 **Names** map `_` to `-`, so `vector_ref` is `vector-ref` and modules in either syntax import each other; `?` and `!`
 may end a name. `==` is `equal?`. eb's numeric `=` is written `(=)` as a function and has no infix form. A trailing
@@ -689,6 +689,11 @@ parentheses: `assert (xs >>> sum) == 10`.
 
 The reader makes `(%pipe x step …)`, and prelude.eb's `%pipe` rewrites it while the file is built: each value is bound
 (a `let`) before its step, so stages run in order, and what runs is those bindings and calls.
+
+`inspect(a, …, x)` prints its arguments and is `x`, its last: `>>> inspect` prints the value on its way and
+`>>> inspect("parsed:")` the label first (a call gets the value last), and either passes the value on. `print` is an
+effect, which the prelude can't name, so the reader passes the program's: `inspect(…)` reads as `(%inspect print …)`,
+and `inspect`, like `it`, is reserved.
 
 `assert e` (85) is nothing if `e` holds and otherwise an error at its line, with `e`'s text and, for a comparison, both
 sides: `assert failed: 2 + 2 == 5: the sides are (4 5)`. [85-pipelines.ella](../experiments/85-pipelines.ella) is the

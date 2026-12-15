@@ -28,9 +28,9 @@ it in a lambda:  (2 3)
 === assert
 two asserts held
 a comparison: LangError: assert failed: 2 + 2 == 5: the sides are (4 5)
-  at 85-pipelines.ella:93
-a test:       LangError: assert failed: null?(list(1)), which is #f
   at 85-pipelines.ella:94
+a test:       LangError: assert failed: null?(list(1)), which is #f
+  at 85-pipelines.ella:95
 
 === the product of the three most common numbers
 186276
@@ -41,3 +41,17 @@ it as a name:          LangError: check.ella: line 2: it is reserved: a pipeline
 it as a parameter:     LangError: check.ella: line 1: it is reserved: a pipeline step's value, not a name to bind
 it in a pattern:       LangError: it is reserved: a pipeline step's value, not a name to bind
 a step that isn't:     LangError: >>>: a step is a name, a lambda, a call, or uses it; not if true: 2 else: 3
+
+=== inspect
+(1 2 3 4)
+  evens: (2 4)
+the sum: 6
+  a b 3
+inspect is its last argument: 4
+`(fn (q_1)
+   (let it_2 q_1
+     (let it_3
+       (let inspected_4 it_2 (do (print "got" inspected_4) inspected_4))
+       (car it_3))))
+inspect as a name:     LangError: check.ella: line 1: inspect is reserved: inspect(x) prints x and is x, not a name to bind, at inspect
+inspect alone:         LangError: inspect: expected a value, as inspect(x) or inspect("label", x)

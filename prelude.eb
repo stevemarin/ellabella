@@ -623,6 +623,9 @@
   (fn (v s)
     (let* ((d (syntax->datum s)) (binds (list (cons '%it v))))
       (cond ((eq? d '%it) v)
+            ((and (pair? d) (eq? (car d) '%inspect) (not (pipe-uses-it? d)))
+             (let ps (cdr (syntax-parts s))
+               (inspect-code (code-of (car ps) nil) (append (map (fn (a) (code-of a binds)) (cdr ps)) (list v)))))
             ((or (sym? d) (and (pair? d) (eq? (car d) 'fn))) (gen-app (code-of s binds) (list v)))
             ((pipe-uses-it? d) (code-of s binds))
             ((and (pair? d) (not (memq (car d) pipe-not-calls)))
@@ -658,3 +661,19 @@
                (f (gen-fn (list x) (fn (vs) (code-of body (list (cons x (car vs))))))))
           `(letrec go (fn (ys) (if (null? ys) nil (do (~f (car ys)) (go (cdr ys)))))
              (go ~(code-of (caddr (syntax-parts spec)) nil)))))))
+
+;; ------------------------------------------------------------------ inspect
+;; inspect(a, ..., x) prints its arguments and is x, the last: a look at a
+;; value on its way. In a pipeline, >>> inspect prints the value and
+;; >>> inspect("label:") prints the label first (a call gets the value
+;; last), and either passes the value on. print is an effect, which the
+;; prelude can't name, so the reader passes the program's: inspect(...)
+;; reads as (%inspect print ...).
+(def~ inspect-code
+  (fn (pr cs)
+    (let* ((r (foldl (fn (acc c) (cons c acc)) nil cs)) (labels (foldl (fn (acc c) (cons c acc)) nil (cdr r))))
+      (gen-let 'inspected (car r)
+        (fn (v) `(do ~(gen-app pr (append labels (list v))) ~v))))))
+(def~ (%inspect pr . args)
+  (if (null? args) (error "inspect: expected a value, as inspect(x) or inspect(\"label\", x)")
+      (inspect-code (code-of pr nil) (map (fn (a) (code-of a nil)) args))))

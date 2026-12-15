@@ -24,7 +24,8 @@
 # The acceptance test: each kind of step; continued lines; a pipeline as a
 # function and inside another; it in a nested lambda; the code a pipeline
 # builds; asserts that pass and fail; the misuse of it and of steps; and
-# Advent of Code's day 1, as a pipeline.
+# Advent of Code's day 1, as a pipeline; and inspect, which prints a value
+# and passes it on.
 
 import "../lib/std.ella" take split_lines sort string->number map_entries filter sum counts product
 
@@ -116,3 +117,19 @@ misuse("it as a name:         ", "def f():\n    it = 5\n    it\n")
 misuse("it as a parameter:    ", "f = fn(it): 1\n")
 misuse("it in a pattern:      ", "def f(q):\n    [it, b] = q\n    b\n")
 misuse("a step that isn't:    ", "x = 1 >>> if true: 2 else: 3\n")
+
+# ---------------------------------------- inspect (after 87)
+# inspect(a, ..., x) prints its arguments and is x: a look at a value on
+# its way through a pipeline. print is the program's, passed by the reader.
+print("")
+print("=== inspect")
+r = [1, 2, 3, 4]
+    >>> inspect
+    >>> filter(x => x % 2 == 0, it)
+    >>> inspect("  evens:")
+    >>> sum
+print("the sum:", r)
+print("inspect is its last argument:", inspect("  a", "b", 3) + 1)
+print(`(fn(q): q >>> inspect("got") >>> car))
+misuse("inspect as a name:    ", "inspect = 3\n")
+misuse("inspect alone:        ", "def f(q): inspect()\n")

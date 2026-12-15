@@ -51,13 +51,13 @@
 
 === misuse
 no in:            LangError: for: expected for x in xs: body, got xs
-  at prelude.eb:656
+  at prelude.eb:659
   expanding (for xs (print 1)) at check.ella:1
 not a name:       LangError: for: expected for x in xs: body, got (in 3 xs)
-  at prelude.eb:656
+  at prelude.eb:659
   expanding (for (in 3 xs) (print 1)) at check.ella:1
 it:               LangError: it is reserved: a pipeline step's value, not a name to bind
-  at prelude.eb:657
+  at prelude.eb:660
   expanding (for (in %it xs) (print %it)) at check.ella:1
 a var changed:    line 1: def f: set! is only for kernels (code that is offshored): stage 0 is immutable
       in: (set! n (+ n x))
