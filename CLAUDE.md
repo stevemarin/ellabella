@@ -153,6 +153,13 @@ Plan 5).
   `(%where "at FILE:LINE" e)`, and hosted.eb's `comp-at` stores it in runtime/eb.c's `eb_pos` (shared state) before the
   call. `eb_try` appends it to a trap's message as `core-located` does; a compiled function restores `eb_pos` on return
   and the evaluator's hooks clear it. `%at` is eval.eb's own name, not a marker.
+- Since 84 the surface syntax has patterns: `a . b` (a pair; spacing decides, `a.b` is kept for fields), `{"k": v}` (a
+  map), `x => e`, and a pattern wherever a name is bound. The reader reads a pattern as the expression it looks like
+  (`(list ...)`, `(cons ...)`, `(%ends ...)`, `(%map ...)`), makes a pattern parameter `%pN` with its body
+  `(%let-pattern pattern %pN body fail)`, and passes `fail`, an `(error %pm %pv)` form at the pattern's line, so a
+  mismatch is reported there (surface.eb's `fail-form`); prelude.eb's patterns section takes values apart. Since 85
+  `x >>> f >>> g(it)` is `(%pipe x f (g %it))` (prelude.eb's pipelines section), `it` is reserved (`%it`), and `assert`
+  is a prelude splice. New prelude sections go at its end: goldens print prelude line numbers.
 - Since the freeze (2026-12-14, after 80) the prototype gets no new features, and nothing needs it to run: the native
   program is built from a seed, `bootstrap/eb-seed.c`, the native program's C with no standard library's path in it
   (`build/native/eb --seed` writes it). `./eb` builds it with cc and has it build eb0 (`--build --stdlib=DIR`),

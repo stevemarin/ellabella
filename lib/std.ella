@@ -11,6 +11,7 @@
 #   all?(ok?, xs)          ... for every x? (true for nil)
 #   find(ok?, xs)          the first x for which ok?(x), or false
 #   count(ok?, xs)         how many x have ok?(x)
+#   counts(xs)             a map: each x to how many times it occurs (no floats)
 #   take(xs, n)            the first n of xs (all of them if fewer)
 #   drop(xs, n)            xs without its first n
 #   last(xs)               xs's last element; an error for nil
@@ -19,7 +20,7 @@
 #   unique(xs)             xs with each value once, where it first occurs
 #   sort(less?, xs)        xs in order: less?(a, b) when a goes first; stable
 # Numbers:
-#   sum(xs)  abs(n)  min(a, b)  max(a, b)
+#   sum(xs) product(xs) abs(n)  min(a, b)  max(a, b)
 #   minimum(xs)  maximum(xs)    the least and greatest of xs; an error for nil
 #   (integers or floats, but not both at once: 1 + 1.5 is an error, 80)
 # Strings (bytes, 24: string_ref is a byte, lengths count bytes):
@@ -43,8 +44,8 @@
 
 import "build.eb" string_join list->map
 
-export filter reject reverse any? all? find count take drop last zip append_all unique sort
-export sum abs min max minimum maximum
+export filter reject reverse any? all? find count counts take drop last zip append_all unique sort
+export sum product abs min max minimum maximum
 export split split_spaces split_lines join trim starts_with? ends_with? contains? string_index
 export repeat_string upcase downcase string->number number->string
 export map_entries map_values map_from map_update
@@ -77,6 +78,8 @@ def find(ok?, xs):
     else: find(ok?, cdr(xs))
 
 def count(ok?, xs): foldl(fn(n, x): if ok?(x): n + 1 else: n, 0, xs)
+
+def counts(xs): foldl(fn(m, x): map_update(m, x, fn(n): n + 1, 0), empty_map, xs)
 
 def take(xs, n):
     if n <= 0 or null?(xs): nil
@@ -121,6 +124,7 @@ def sort(less?, xs):
 
 # ---------------------------------------------------------------- numbers
 def sum(xs): if null?(xs): 0 else: foldl((+), car(xs), cdr(xs))
+def product(xs): if null?(xs): 1 else: foldl((*), car(xs), cdr(xs))
 def abs(n): if (if float?(n): n < 0.0 else: n < 0): -n else: n
 def min(a, b): if b < a: b else: a
 def max(a, b): if b > a: b else: a

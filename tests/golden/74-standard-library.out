@@ -27,6 +27,7 @@ ok   sort, 1000       (999 998 997)
 
 === numbers
 ok   sum              5050
+ok   product          (120 1 3.0)
 ok   abs              (3 4)
 ok   min, max         (2 7)
 ok   minimum, maximum (-1 9)
@@ -60,6 +61,7 @@ ok   map_from         (1 3 2)
 ok   map_entries      ((a . 1) (b . 3))
 ok   map_values       (1 3)
 ok   map_update       (3 2 1)
+ok   counts           (3 2 1 0)
 
 === errors
 last of nil:    LangError: last: an empty list

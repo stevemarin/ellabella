@@ -252,10 +252,13 @@ expressions completely and splices receive them parsed. This avoids Rhombus's en
 - `x = e` binds a new immutable name for the rest of the block. Binding the same name twice in one block is an error,
   so `=` never looks like mutation. In a kernel, `x = e` on a `var` is assignment.
 - Blocks are expressions, and the last line is the value. There is no `return`.
-- `fn(x): e` is a lambda, on one line. A multi-line function is a local `def`.
+- `fn(x): e` is a lambda, on one line, and so is `x => e` (84). A multi-line function is a local `def`, or `fn(x):` and
+  a block.
 - `xs[i]` and `power[3]` share a notation, and the value decides: a vector is indexed and a staged function is
   specialised. Python does the same with `xs[0]` and `list[int]`.
-- `#` starts a comment, `'oslo` is a symbol, `[1, 2]` a list.
+- `#` starts a comment, `'oslo` is a symbol, `[1, 2]` a list, `a . b` a pair and `{"x": 1}` a map (84).
+- Wherever a name is bound, a pattern may be: `[a, ..rest] = xs`, `def area({"w": w, "h": h})`, `k . v => v` (84).
+- `x >>> f >>> g(it)` is a pipeline (85), and `it` the value inside a step.
 
 ```python
 @derive(eq, show)
@@ -284,23 +287,26 @@ everything after reading is shared with S-expression files. It has three layers:
 
 Every statement maps to an S-expression the same way:
 
-| surface                               | S-expression                          |
-| ------------------------------------- | ------------------------------------- |
-| `h a b`                               | `(h a b)`, `h` a splice or Core form  |
-| `h a: block`                          | `(h a (%block line …))`               |
-| `h a: e` (one line)                   | `(h a e)`                             |
-| `e: block`, `e` one expression        | `(e (%block …))`: a clause            |
-| `f(a, b)`, `f[k](x)`, `e[k]`          | `(f a b)`, `(f [k] x)`, `(index e k)` |
-| `x = e`, `var x = e`                  | `(%= x e)`, `(var x e)`               |
-| `x = e`, `x` a `var` of a block above | `(set! x e)`                          |
-| `if c: a elif d: b else: e`           | `(if c a (if d b e))`                 |
-| `fn(x): e`; `f(a) fn(x):` + block     | `(fn (x) e)`; `(f a (fn (x) …))`      |
-| `a: b` in parentheses                 | `(a b)`: a field, a pattern           |
-| `` `(e) ``, `quote:`, `$e`            | `` `e ``, `` `(do …) ``, `~e`         |
-| `'x`, `'+`, `'(a b)`, `[a, b]`        | `'x`, `'+`, `'(a b)`, `(list a b)`    |
-| `(+)`, `(=)`                          | the functions `+` and `=`             |
-| `x = e` at the top of a file          | `(def x e)`                           |
-| `x = $e`, any top-level form with `$` | ``~`(def x ~e)``: the form, quoted    |
+| surface                               | S-expression                                 |
+| ------------------------------------- | -------------------------------------------- |
+| `h a b`                               | `(h a b)`, `h` a splice or Core form         |
+| `h a: block`                          | `(h a (%block line …))`                      |
+| `h a: e` (one line)                   | `(h a e)`                                    |
+| `e: block`, `e` one expression        | `(e (%block …))`: a clause                   |
+| `f(a, b)`, `f[k](x)`, `e[k]`          | `(f a b)`, `(f [k] x)`, `(index e k)`        |
+| `x = e`, `var x = e`                  | `(%= x e)`, `(var x e)`                      |
+| `x = e`, `x` a `var` of a block above | `(set! x e)`                                 |
+| `if c: a elif d: b else: e`           | `(if c a (if d b e))`                        |
+| `fn(x): e`; `f(a) fn(x):` + block     | `(fn (x) e)`; `(f a (fn (x) …))`             |
+| `a: b` in parentheses                 | `(a b)`: a field, a pattern                  |
+| `` `(e) ``, `quote:`, `$e`            | `` `e ``, `` `(do …) ``, `~e`                |
+| `'x`, `'+`, `'(a b)`, `[a, b]`        | `'x`, `'+`, `'(a b)`, `(list a b)`           |
+| `a . b`, `[a, ..r]`, `{"k": v}` (84)  | `(cons a b)`, `(cons a r)`, `(%map ("k" v))` |
+| `x => e`, `(x, y) => e` (84)          | `(fn (x) e)`, `(fn (x y) e)`                 |
+| `x >>> f >>> g(it)` (85)              | `(%pipe x f (g %it))`                        |
+| `(+)`, `(=)`                          | the functions `+` and `=`                    |
+| `x = e` at the top of a file          | `(def x e)`                                  |
+| `x = $e`, any top-level form with `$` | ``~`(def x ~e)``: the form, quoted           |
 
 **Blocks** need care. The reader can't tell a block of statements, such as the body of `def` or `if`, from a block of
 clauses, such as the arms of `case`. Rhombus has `|` alternatives for this [FAA+23]. Here a block stays one node,
@@ -316,8 +322,9 @@ clauses, such as the arms of `case`. Rhombus has `|` alternatives for this [FAA+
 **A statement can't be a call.** `h a b` is read as a statement and marked as one. Building it is an error unless `h`
 is a splice or a Core form: "print isn't a splice … a call is written print(...)".
 
-**The words** the reader knows are `if`, `elif`, `else`, `fn`, `var`, `quote`, `and`, `or`, `not`, `true`, `false` and
-`nil`. The first version of this section claimed only `elif` and `else`: the expression grammar needs the others.
+**The words** the reader knows are `if`, `elif`, `else`, `fn`, `var`, `quote`, `it` (85), `and`, `or`, `not`, `true`,
+`false` and `nil`. The first version of this section claimed only `elif` and `else`: the expression grammar needs the
+others.
 
 **Names** map `_` to `-`, so `vector_ref` is `vector-ref` and modules in either syntax import each other; `?` and `!`
 may end a name. `==` is `equal?`. eb's numeric `=` is written `(=)` as a function and has no infix form. A trailing
@@ -623,6 +630,64 @@ What printing showed:
 One finding stays as it is, by design: **printed code doesn't carry its authority.** Text records no provenance, so
 code read from it has the authority of the module that reads it. A program that reads back a library's generated text
 can't name what only the library may name (`unchecked_add`). That is the rule working.
+
+## 15. Patterns (84)
+
+Until 84 the surface syntax couldn't take a value apart. Now a pair is `a . b` (`(cons a b)`, right-associative, so
+`a . b . nil` is `[a, b]`), a map is `{"x": 1, "y": 2}`, and `x => e` is a one-expression lambda (`(a, b) => e`,
+`() => e`). The spaces around `.` matter: `a . b` is a pair, `a.b` is kept for a record's field, and `a .b` is an
+error. `.` binds below `+` and above the comparisons.
+
+Wherever a name is bound, in `x = e` (at the top of a file too), `fn` and `def` parameters and `x => e`, a pattern may
+be:
+
+| pattern                            | matches                                                |
+| ---------------------------------- | ------------------------------------------------------ |
+| `x`, `_`                           | anything, named or ignored                             |
+| `1`, `"s"`, `'k`, `nil`            | a value `equal?` to the literal                        |
+| `a . b`                            | a pair                                                 |
+| `[a, b]`                           | a list of exactly two                                  |
+| `[a, ..rest]`, `[a, ..]`           | a list of at least one, the rest named or ignored      |
+| `[a, .., y, z]`                    | a list of at least three: the first and the last two   |
+| `{"x": v}`                         | a map with exactly the key `"x"`                       |
+| `{"x": v, ..}`, `{"x": v, ..rest}` | a map with that key and maybe others, the others named |
+
+A pattern is read as the expression it looks like (a cover grammar, as JavaScript's destructuring is), and prelude.eb's
+`%let-pattern` takes the value apart: the reader makes a parameter that is a pattern a name, `%pN`, and its body
+`(%let-pattern pattern %pN body)`. A value that doesn't match is an error naming the pattern and the value,
+`[a, b] doesn't match (1 2 3)`, at the pattern's line: the reader hands the splice an `(error …)` form at that line,
+and the splice makes its error from it. A map pattern's keys are literals. Forms that only patterns have (`[a, .., z]`,
+`{k: v, ..}`) and a lambda's `(a, b)` are errors as values. Records and variants are left for later.
+[84-patterns.ella](../experiments/84-patterns.ella) is the acceptance test.
+
+## 16. Pipelines (85)
+
+`x >>> step >>> …` passes a value through steps, top to bottom, and a line that starts with `>>>` continues the
+expression above:
+
+```python
+p = "day01.txt"
+    >>> read_file
+    >>> split_lines
+    >>> map(string->number)      # a call: the value is its last argument
+    >>> take(it, 3)              # it: the value, wherever it is written
+    >>> map(k . _ => k)          # a lambda with a pattern takes it apart
+    >>> product
+```
+
+A step that is a name or a lambda is called on the value; a step that says `it` has the value there, wherever it is
+(even inside a lambda, `map(x => x + car(it), it)`); any other call gets it as its last argument, which suits
+`map(f, xs)`, `filter`, `sort`. `it` is reserved: binding it is an error, and so is using it outside a pipeline. With
+no value first, `>>> f >>> g` is a function (left-to-right composition): `parse = >>> split_lines >>> map(…)`. `>>>`
+binds lowest, below `=>`, so a step may be a comparison or a lambda, and a pipeline inside a comparison needs
+parentheses: `assert (xs >>> sum) == 10`.
+
+The reader makes `(%pipe x step …)`, and prelude.eb's `%pipe` rewrites it while the file is built: each value is bound
+(a `let`) before its step, so stages run in order, and what runs is those bindings and calls.
+
+`assert e` (85) is nothing if `e` holds and otherwise an error at its line, with `e`'s text and, for a comparison, both
+sides: `assert failed: 2 + 2 == 5: the sides are (4 5)`. [85-pipelines.ella](../experiments/85-pipelines.ella) is the
+acceptance test; its last section is Advent of Code's day 1 as a pipeline.
 
 ## References
 

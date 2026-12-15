@@ -144,6 +144,7 @@
         ((map-has? (ck-get ck 'g) e) (cons (map-get (ck-get ck 'g) e) nil))
         (((ck-get ck 'globals?) e) (cons "?" nil))
         ((in-list? e (ck-get ck 'eval-prims)) (cons "?" nil))   ; eb's interface: linked natively (58-62)
+        ((eq? e '%it) (do (ck-err ck "it is a pipeline step's value (x >>> f(it)); there's no pipeline here" e) (cons "?" nil)))
         (else (do (ck-err ck (string-append "unbound variable " (symbol-name e)) e) (cons "?" nil)))))
 (def (chk-all ck xs env n)         ; -> (the last one's type . the union of M)
   (letrec go (fn (xs t m) (if (null? xs) (cons t m)

@@ -79,7 +79,7 @@
              (let* ((p (syntax-parts (car ls)))
                     (x (syntax->datum (cadr p))))
                (cond ((null? (cdr ls)) (error "a block can't end with a binding:" (syntax->datum (car ls))))
-                     ((not (sym? x)) (error "= binds a name, not" x))
+                     ((not (sym? x)) (if (eq? (car d) '%=) (block-pattern x p ls binds) (error "= binds a name, not" x)))
                      ((assoc x binds) (error x "is bound twice in one block: use another name"))
                      (else (gen-let x (code-of (caddr p) binds)
                              (fn (v) (block-lines (cdr ls) (cons (cons x v) binds))))))))
@@ -425,3 +425,221 @@
                                ((eq? k 'validate) (derive-validate d))
                                (else (error "derive: no" k "- it derives eq, show and validate"))))
                  (foldl (fn (acc x) (cons x acc)) nil (cdr r))))))
+
+;; ------------------------------------------------------------------ patterns (84)
+;; A pattern is read as the expression it looks like (lib/surface.eb), and
+;; taken apart here:
+;;
+;;   x  _                     a name; anything, ignored
+;;   1  "s"  'k  true  nil    a literal: equal? to it
+;;   a . b                    (cons a b): a pair
+;;   [a, b]                   (list a b): a list of exactly these
+;;   [a, b, ..rest]  [a, ..]  (cons a (cons b rest)), rest _ for a bare ..
+;;   [a, .., y, z]            (%ends (list a) (list y z)): at least 3, the middle ignored
+;;   {"x": p, "y": q}         (%map ("x" p) ("y" q)): a map with exactly these keys
+;;   {"x": p, ..}             (%map-open ...): those keys and maybe others
+;;   {"x": p, ..rest}         (%map-rest rest ...): rest the map without them
+;;
+;; A value that doesn't match is an error naming the pattern and the value.
+;; pat-whole binds the pattern's names (binds, (name . code)) around what k
+;; makes from them. fail is the reader's (error %pm %pv) at the pattern's
+;; line, so the error is there (lib/surface.eb's fail-form), or #f.
+
+(def~ pat-literal? (fn (d) (or (int? d) (str? d) (float? d) (eq? d #t) (eq? d #f) (null? d)
+                               (and (pair? d) (eq? (car d) 'quote)))))
+(def~ pat-names                       ; the names a pattern binds, in order
+  (fn (d)
+    (cond ((eq? d '_) nil)
+          ((sym? d) (list d))
+          ((pat-literal? d) nil)
+          ((memq (car d) '(list cons %ends)) (foldr append nil (map pat-names (cdr d))))
+          ((eq? (car d) '%map) (foldr append nil (map (fn (e) (pat-names (cadr e))) (cdr d))))
+          ((eq? (car d) '%map-open) (foldr append nil (map (fn (e) (pat-names (cadr e))) (cdr d))))
+          ((eq? (car d) '%map-rest)
+           (append (pat-names (cadr d)) (foldr append nil (map (fn (e) (pat-names (cadr e))) (cddr d)))))
+          (else nil))))
+(def~ pat-check                       ; reserved and repeated names, before any code
+  (fn (d binds)
+    (letrec go (fn (ns seen)
+                 (cond ((null? ns) #t)
+                       ((eq? (car ns) '%it) (error "it is reserved: a pipeline step's value, not a name to bind"))
+                       ((memq (car ns) seen) (error (pat-name-text (car ns)) "is bound twice in one pattern"))
+                       ((assoc (car ns) binds) (error (pat-name-text (car ns)) "is bound twice in one block: use another name"))
+                       (else (go (cdr ns) (cons (car ns) seen)))))
+      (go (pat-names d) nil))))
+
+;; The pattern as written, for errors: names with _ again.
+(def~ pat-name-text
+  (fn (s) (let t (symbol->string s)
+            (if (eq? s '%it) "it"
+                (string-concat (map (fn (i) (let c (substring t i (+ i 1))
+                                              (if (and (equal? c "-") (not (and (< (+ i 1) (string-length t))
+                                                                                 (equal? (substring t (+ i 1) (+ i 2)) ">"))))
+                                                  "_" c)))
+                                    (range 0 (string-length t))))))))
+(def~ pat-join (fn (ts sep) (if (null? ts) "" (foldl (fn (a t) (string-append a sep t)) (car ts) (cdr ts)))))
+(def~ pat-text
+  (fn (d)
+    (cond ((sym? d) (pat-name-text d))
+          ((null? d) "nil")
+          ((eq? d #t) "true")
+          ((eq? d #f) "false")
+          ((or (int? d) (float? d)) (show d))
+          ((str? d) (show d))
+          ((eq? (car d) 'quote) (string-append "'" (pat-name-text (cadr d))))
+          ((eq? (car d) 'list) (string-append "[" (pat-join (map pat-text (cdr d)) ", ") "]"))
+          ((eq? (car d) 'cons) (pat-cons-text d nil))
+          ((eq? (car d) '%ends)
+           (string-append "[" (pat-join (append (map pat-text (cdr (cadr d))) (cons ".." (map pat-text (cdr (caddr d))))) ", ") "]"))
+          ((eq? (car d) '%map) (string-append "{" (pat-join (map pat-entry-text (cdr d)) ", ") "}"))
+          ((eq? (car d) '%map-open)
+           (string-append "{" (pat-join (append (map pat-entry-text (cdr d)) (list "..")) ", ") "}"))
+          ((eq? (car d) '%map-rest)
+           (string-append "{" (pat-join (append (map pat-entry-text (cddr d)) (list (string-append ".." (pat-text (cadr d))))) ", ") "}"))
+          (else (show d)))))
+(def~ pat-entry-text (fn (e) (string-append (pat-text (car e)) ": " (pat-text (cadr e)))))
+(def~ pat-cons-text                   ; [a, b, ..rest] when it was written so, else a . b
+  (fn (d items)
+    (cond ((and (pair? d) (eq? (car d) 'cons)) (pat-cons-text (caddr d) (cons (cadr d) items)))
+          ((and (pair? items) (or (pair? (cdr items)) (eq? d '_)))
+           (string-append "[" (pat-join (append (map pat-text (foldl (fn (a x) (cons x a)) nil items))
+                                                (list (if (eq? d '_) ".." (string-append ".." (pat-text d)))))
+                                        ", ") "]"))
+          (else (string-append (pat-text (car items)) " . " (pat-text d))))))
+
+(def~ pat-whole
+  (fn (d ex binds fail k)
+    (cond ((eq? d '_) `(do ~ex ~(k binds)))
+          ((sym? d) (gen-let d ex (fn (v) (k (cons (cons d v) binds)))))
+          (else (gen-let 'v ex
+                  (fn (v) (pat-match d v (located-error fail (string-append (pat-text d) " doesn't match") v) binds k)))))))
+(def~ located-error                   ; (error msg v), at fail's line if there is one
+  (fn (fail msg v)
+    (if fail (code-of fail (list (cons '%pm (lift msg)) (cons '%pv v))) `(error ~(lift msg) ~v))))
+
+;; v is a variable's code; fail the code for a mismatch.
+(def~ pat-match
+  (fn (d v fail binds k)
+    (cond ((eq? d '_) (k binds))
+          ((sym? d) (gen-let d v (fn (x) (k (cons (cons d x) binds)))))
+          ((null? d) `(if (null? ~v) ~(k binds) ~fail))
+          ((pat-literal? d) `(if (equal? ~v ~(pat-lit d)) ~(k binds) ~fail))
+          ((eq? (car d) 'list) (pat-match (foldr (fn (p r) (list 'cons p r)) nil (cdr d)) v fail binds k))
+          ((eq? (car d) 'cons)
+           `(if (pair? ~v)
+                ~(gen-let 'h `(car ~v)
+                   (fn (h) (pat-match (cadr d) h fail binds
+                             (fn (binds) (gen-let 't `(cdr ~v)
+                                           (fn (t) (pat-match (caddr d) t fail binds k)))))))
+                ~fail))
+          ((eq? (car d) '%ends)
+           (let* ((pre (cdr (cadr d))) (suf (cdr (caddr d))) (np (length pre)) (ns (length suf)))
+             (gen-let 'n `(length ~v)
+               (fn (n)
+                 `(if (>= ~n ~(lift (+ np ns)))
+                      ~(pat-items (append (map (fn (i) (cons (nth pre i) `(nth ~v ~(lift i)))) (range 0 np))
+                                          (map (fn (j) (cons (nth suf j) `(nth ~v (- ~n ~(lift (- ns j)))))) (range 0 ns)))
+                                  fail binds k)
+                      ~fail)))))
+          ((memq (car d) '(%map %map-open %map-rest))
+           (let* ((entries (if (eq? (car d) '%map-rest) (cddr d) (cdr d)))
+                  (keys (map car entries)))
+             (if (not (all-literal? keys)) (error "a map pattern's keys are literals:" (pat-text d))
+                 `(if (map? ~v)
+                      ~(pat-entries entries v fail binds
+                         (fn (binds)
+                           (cond ((eq? (car d) '%map) `(if (= (map-size ~v) ~(lift (length entries))) ~(k binds) ~fail))
+                                 ((eq? (car d) '%map-open) (k binds))
+                                 (else (pat-match (cadr d) (foldl (fn (m key) `(map-remove ~m ~(pat-lit key))) v keys)
+                                                  fail binds k)))))
+                      ~fail))))
+          (else (error "not a pattern:" (pat-text d))))))
+(def~ pat-lit (fn (d) (lift (if (and (pair? d) (eq? (car d) 'quote)) (cadr d) d))))
+(def~ all-literal? (fn (ks) (or (null? ks) (and (pat-literal? (car ks)) (all-literal? (cdr ks))))))
+(def~ pat-items                       ; ((pattern . code) ...), each code a part of the value
+  (fn (pcs fail binds k)
+    (if (null? pcs) (k binds)
+        (gen-let 'x (cdr (car pcs))
+          (fn (x) (pat-match (car (car pcs)) x fail binds (fn (binds) (pat-items (cdr pcs) fail binds k))))))))
+(def~ pat-entries
+  (fn (es v fail binds k)
+    (if (null? es) (k binds)
+        (let key (car (car es))
+          `(if (map-has? ~v ~(pat-lit key))
+               ~(gen-let 'x `(map-get ~v ~(pat-lit key))
+                  (fn (x) (pat-match (cadr (car es)) x fail binds (fn (binds) (pat-entries (cdr es) v fail binds k)))))
+               ~fail)))))
+
+;; [a, b] = e in a block (block-lines): the names bound for the lines after.
+(def~ block-pattern
+  (fn (x p ls binds)
+    (do (pat-check x binds)
+        (pat-whole x (code-of (caddr p) binds) binds (if (pair? (cdr (cddr p))) (cadddr p) #f)
+                   (fn (binds) (block-lines (cdr ls) binds))))))
+
+;; (%let-pattern pattern e body): body with the pattern's names bound to
+;; e's parts. The reader makes it from a parameter that is a pattern, and
+;; from pattern = e at the top of a file.
+(def~ (%let-pattern pat ex body . fail)
+  (let d (syntax->datum pat)
+    (do (pat-check d nil)
+        (pat-whole d (code-of ex nil) nil (if (pair? fail) (car fail) #f) (fn (binds) (code-of body binds))))))
+
+;; Forms that are only parts of a pattern or a lambda's parameters.
+(def~ (%ends . xs) (error "[a, .., z] is a pattern, not a value: .. in the middle of a list matches; it builds nothing"))
+(def~ (%map-open . xs) (error "{k: v, ..} is a pattern, not a value"))
+(def~ (%map-rest . xs) (error "{k: v, ..rest} is a pattern, not a value"))
+(def~ (%tuple . xs) (error "(a, b) is a lambda's parameters, (a, b) => e, not a value: a list is [a, b]"))
+
+;; {k: v, ...}: a map.
+(def~ (%map . entries)
+  (foldl (fn (m e) (let ps (syntax-parts e) `(map-set ~m ~(code-of (car ps) nil) ~(code-of (cadr ps) nil))))
+         `empty-map entries))
+
+;; ------------------------------------------------------------------ pipelines (85)
+;; x >>> step >>> ... reads as (%pipe x step ...). Each step gets the value
+;; so far, v, and it is v inside the step:
+;;
+;;   f, fn(x): e, x => e     called on v
+;;   take(it, 3)             a step that uses it: it is v
+;;   map(car)                a call without it: v is its last argument
+;;
+;; Each value is bound (a let) before its step, so the stages run in order.
+;; >>> f >>> g with no value first is a function: (fn (%pv) (%pipe %pv f g)).
+(def~ (%pipe head . steps) (pipe-steps (code-of head nil) steps))
+(def~ pipe-steps
+  (fn (ex steps)
+    (if (null? steps) ex
+        (gen-let 'it ex (fn (v) (pipe-steps (pipe-step v (car steps)) (cdr steps)))))))
+(def~ pipe-uses-it?                   ; it in d, not in a quote or another pipeline's steps
+  (fn (d)
+    (cond ((eq? d '%it) #t)
+          ((not (pair? d)) #f)
+          ((eq? (car d) 'quote) #f)
+          ((eq? (car d) '%pipe) (pipe-uses-it? (cadr d)))
+          (else (letrec any (fn (xs) (and (pair? xs) (or (pipe-uses-it? (car xs)) (any (cdr xs))))) (any d))))))
+(def~ pipe-not-calls '(if cond and or do let letrec quote code esc set! while var index %block %map %tuple))
+(def~ pipe-step
+  (fn (v s)
+    (let* ((d (syntax->datum s)) (binds (list (cons '%it v))))
+      (cond ((eq? d '%it) v)
+            ((or (sym? d) (and (pair? d) (eq? (car d) 'fn))) (gen-app (code-of s binds) (list v)))
+            ((pipe-uses-it? d) (code-of s binds))
+            ((and (pair? d) (not (memq (car d) pipe-not-calls)))
+             (let ps (syntax-parts s)
+               (gen-app (code-of (car ps) binds) (append (map (fn (a) (code-of a binds)) (cdr ps)) (list v)))))
+            (else (error ">>>: a step is a name, a lambda, a call, or uses it; not" (surface-show (code-of s binds))))))))
+
+;; assert e: nothing if e holds, else an error with e's text, at the
+;; assert's line (the reader passes its fail-form); for a comparison, with
+;; both sides' values.
+(def~ (assert e . fail)
+  (let* ((d (syntax->datum e)) (c (code-of e nil)) (text (string-append "assert failed: " (surface-show c)))
+         (f (if (pair? fail) (car fail) #f)))
+    (if (and (pair? d) (memq (car d) '(equal? = < <= > >=)) (= (length d) 3))
+        (let ps (syntax-parts e)
+          (gen-let 'a (code-of (cadr ps) nil)
+            (fn (a) (gen-let 'b (code-of (caddr ps) nil)
+                      (fn (b) `(if ~(gen-app (code-of (car ps) nil) (list a b)) nil
+                                   ~(gen-let 'sides `(list ~a ~b) (fn (sides) (located-error f (string-append text ": the sides are") sides)))))))))
+        (gen-let 'v c (fn (v) `(if ~v nil ~(located-error f (string-append text ", which is") v)))))))

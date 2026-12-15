@@ -1,0 +1,126 @@
+# 84 — pairs, patterns, map literals and arrow lambdas, in the surface syntax.
+#
+#   ./eb experiments/84-patterns.ella
+#
+# Until now the surface syntax couldn't take a value apart: [a, b] = q was
+# "= binds a name", and a pair had no syntax but cons(a, b). Now:
+#
+#   a . b                 a pair, (cons a b); a . b . c is a . (b . c). The
+#                         spaces matter: a.b is a record's field (later),
+#                         and a .b is an error
+#   {"x": 1, "y": 2}      a map
+#   x => e, (a, b) => e   a lambda, one expression; fn(x): and a block is the
+#                         multi-line one
+#
+# and wherever a name is bound (x = e, fn and def parameters, x => e) a
+# pattern may be:
+#
+#   x  _                  a name; anything, ignored
+#   1  "s"  'k  nil       a literal, equal? to it
+#   a . b                 a pair
+#   [a, b]                a list of exactly two
+#   [a, ..rest]  [a, ..]  at least one, the rest named or ignored
+#   [a, .., y, z]         at least three: the first and the last two
+#   {"x": v}              a map with exactly the key "x"
+#   {"x": v, ..}          ... and maybe others; {"x": v, ..rest}: rest is the others
+#
+# A pattern is read as the expression it looks like, and prelude.eb's
+# %let-pattern takes the value apart. A value that doesn't match is an
+# error naming the pattern and the value, at the pattern's line.
+#
+# The acceptance test: each pattern binds what it should, and refuses what
+# it should with that error; patterns work in each binding place and in
+# generated code; and the syntax's misuse is reported where it is written.
+
+def report(label, thunk):             # a value, or an error's first two lines
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_lines(cdr(r), 0, 2))
+def first_lines(s, i, n):
+    if i == string_length(s): s
+    elif string_ref(s, i) == 10:
+        if n == 1: substring(s, 0, i) else: first_lines(s, i + 1, n - 1)
+    else: first_lines(s, i + 1, n)
+def check_ella(src): fn(): check(src, "check.ella")
+def misuse(label, thunk): print(label, first_lines(cdr(try(thunk)), 0, 1))
+
+# ---------------------------------------- pairs and maps
+print("=== pairs and maps")
+print("1 . 2:          ", 1 . 2)
+print("1 . 2 . nil:    ", 1 . 2 . nil, " is [1, 2]:", 1 . 2 . nil == [1, 2])
+print("n + 1 . rest:   ", 1 + 1 . [3])
+print("a pair compared:", 1 . 2 == 1 . 2)
+m = {"x": 1, "y": 2}
+print("a map:          ", m, map_get(m, "y"))
+print("{}:             ", {})
+
+# ---------------------------------------- patterns
+print("")
+print("=== patterns, with =")
+xs = [1, 2, 3, 4, 5]
+[a, b, ..rest] = xs                  # at the top of a file too
+print("[a, b, ..rest]:", a, b, rest)
+k . v = "key" . 42
+print("k . v:         ", k, v)
+def ends(q):
+    [first, .., y, z] = q
+    [first, y, z]
+print("[first, .., y, z]:", ends(xs), ends([1, 2, 3]))
+def nested(q):
+    [[p, _], 'tag, ..] = q
+    p
+print("[[p, _], 'tag, ..]:", nested([[7, 8], 'tag, 9]))
+def keys(q):
+    {"x": x, "y": y} = q
+    x + y
+print("{\"x\": x, \"y\": y}:", keys(m))
+def some_keys(q):
+    {"x": x, ..others} = q
+    [x, map_keys(others)]
+print("{\"x\": x, ..others}:", some_keys(m))
+
+print("")
+print("=== patterns as parameters")
+def swap(a . b): b . a
+print("swap(1 . 2):", swap(1 . 2))
+print("x => e:     ", map(k . v => v, ["a" . 1, "b" . 2]))
+print("(a, b) => e:", foldl((total, [n, w]) => total + n * w, 0, [[1, 2], [3, 4]]))
+print("fn(...):    ", map(fn([a, b]): a * b, [[2, 3], [4, 5]]))
+def area({"w": w, "h": h}): w * h
+print("def area({\"w\": w, \"h\": h}):", area({"w": 3, "h": 4}))
+print("() => e:    ", (() => 42)())
+
+# ---------------------------------------- refusals
+print("")
+print("=== a value that doesn't match")
+def swap_list([a, b]): [b, a]
+def car_of([a, ..]): a
+def only_x({"x": v}): v
+def tagged(['tag, n]): n
+report("[a, b] of three:   ", fn(): swap_list([1, 2, 3]))
+report("[a, ..] of nil:    ", fn(): car_of([]))
+report("[f, .., y, z] of 2:", fn(): ends([1, 2]))
+report("{\"x\": v} with more: ", fn(): only_x({"x": 1, "y": 2}))
+report("{\"x\": v} of 5:      ", fn(): only_x(5))
+report("a literal:         ", fn(): tagged(['other, 1]))
+
+# ---------------------------------------- generated code
+print("")
+print("=== in a bracket")
+print(`(fn(q):
+    a . b = q
+    a + b))
+f = run(`(fn([x, y]): x * y))
+print("run:", f([6, 7]))
+
+# ---------------------------------------- misuse, while the file is built
+print("")
+print("=== misuse")
+misuse("a.b:              ", check_ella("def f(a): a.b\n"))
+misuse("a .b:             ", check_ella("def f(a): a .b\n"))
+misuse("a name twice:     ", check_ella("def f([a, a]): a\n"))
+misuse("a key that's a name:", check_ella("def f({k: v}): v\n"))
+misuse("two ..:           ", check_ella("def f([a, .., b, ..]): a\n"))
+misuse("a named .. inside:", check_ella("x = [1, ..r, 2]\n"))
+misuse("[a, .., z] built: ", check_ella("x = [1, .., 2]\n"))
+misuse("{k: v, ..} built: ", check_ella("x = {\"x\": 1, ..}\n"))
+misuse("(a, b) built:     ", check_ella("x = (1, 2)\n"))

@@ -1,0 +1,43 @@
+=== steps
+a name:           6
+a lambda:         25
+a call, last:     95
+it, anywhere:     4
+it twice:         (5 25)
+a pattern:        (9 "k")
+an operator:      (1 2 3)
+several:          12
+
+=== a step to a line
+the three least: (12 43 43)
+
+=== a pipeline with no value first is a function
+parse:           (1 2 3)
+composed:        (4 6 8)
+in a pipeline:   (10 12)
+nested:          50
+it in a lambda:  (2 3)
+
+=== the code
+`(fn (q_1) (let it_2 q_1 (let it_3 (map car it_2) (take it_3 2))))
+`(fn (q_1)
+   (let it_2 q_1
+     ((fn (%p_3) (let v_4 %p_3 (if (pair? v_4) (let h_5 (car v_4) (let k_6 h_5 (let t_7 (cdr v_4) (let v_8 t_7 v_8)))) (error "k . v doesn't match" v_4))))
+       it_2)))
+
+=== assert
+two asserts held
+a comparison: LangError: assert failed: 2 + 2 == 5: the sides are (4 5)
+  at 85-pipelines.ella:93
+a test:       LangError: assert failed: null?(list(1)), which is #f
+  at 85-pipelines.ella:94
+
+=== the product of the three most common numbers
+186276
+
+=== misuse
+it outside a pipeline: line 1: def f: it is a pipeline step's value (x >>> f(it)); there's no pipeline here
+it as a name:          LangError: check.ella: line 2: it is reserved: a pipeline step's value, not a name to bind, at it
+it as a parameter:     LangError: check.ella: line 1: it is reserved: a pipeline step's value, not a name to bind
+it in a pattern:       LangError: it is reserved: a pipeline step's value, not a name to bind
+a step that isn't:     LangError: >>>: a step is a name, a lambda, a call, or uses it; not if true: 2 else: 3

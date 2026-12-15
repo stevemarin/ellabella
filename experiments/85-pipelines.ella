@@ -1,0 +1,118 @@
+# 85 — pipelines, and assert.
+#
+#   ./eb experiments/85-pipelines.ella
+#
+# x >>> step >>> step ... passes a value through steps, top to bottom:
+#
+#   >>> read_file        a name, or a lambda: called on the value
+#   >>> map(car)         a call: the value is its last argument
+#   >>> take(it, 3)      a step that says it: the value is there, wherever
+#                        it is (it is reserved for this)
+#   >>> k . v => v       a lambda whose parameter is a pattern (84) takes
+#                        the value apart
+#
+# A line that starts with >>> continues the expression above, so a
+# pipeline may be written a step to a line. With no value first,
+# >>> f >>> g is a function, left-to-right composition. Each value is bound
+# before its step runs, so the stages run in order; the reader makes
+# (%pipe x step ...), and prelude.eb's %pipe rewrites it, while the file is
+# built, into those bindings and calls.
+#
+# assert e is nothing if e holds, and otherwise an error at its line with
+# e's text, and for a comparison both sides' values.
+#
+# The acceptance test: each kind of step; continued lines; a pipeline as a
+# function and inside another; it in a nested lambda; the code a pipeline
+# builds; asserts that pass and fail; the misuse of it and of steps; and
+# Advent of Code's day 1, as a pipeline.
+
+import "../lib/std.ella" take split_lines sort string->number map_entries filter sum counts product
+
+def report(label, thunk):             # a value, or an error's first two lines
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_lines(cdr(r), 0, 2))
+def first_lines(s, i, n):
+    if i == string_length(s): s
+    elif string_ref(s, i) == 10:
+        if n == 1: substring(s, 0, i) else: first_lines(s, i + 1, n - 1)
+    else: first_lines(s, i + 1, n)
+def misuse(label, src):                # a build error, or the level check's first complaint
+    r = try(fn(): check(src, "check.ella"))
+    print(label, first_lines(if car(r): car(cdr(r)) else: cdr(r), 0, 1))
+
+def inc(n): n + 1
+def sub(a, b): a - b
+
+# ---------------------------------------- steps
+print("=== steps")
+print("a name:          ", 5 >>> inc)
+print("a lambda:        ", 5 >>> n => n * n)
+print("a call, last:    ", 5 >>> sub(100))           # sub(100, 5)
+print("it, anywhere:    ", 5 >>> sub(it, 1))         # sub(5, 1)
+print("it twice:        ", 5 >>> [it, it * it])
+print("a pattern:       ", "k" . 9 >>> k . v => [v, k])
+print("an operator:     ", [3, 1, 2] >>> sort((<)))
+print("several:         ", [1, 2, 3, 4] >>> map(inc) >>> filter(n => n > 2) >>> sum)
+
+# ---------------------------------------- lines
+print("")
+print("=== a step to a line")
+input = "57\n57\n76\n43\n76\n57\n43\n12"
+top = input
+    >>> split_lines
+    >>> map(string->number)      # comments between steps are fine
+    >>> sort((<))
+    >>> take(it, 3)
+print("the three least:", top)
+
+# ---------------------------------------- functions
+print("")
+print("=== a pipeline with no value first is a function")
+parse =
+    >>> split_lines
+    >>> map(string->number)
+print("parse:          ", parse("1\n2\n3"))
+double_inc = >>> inc >>> n => n * 2
+print("composed:       ", map(double_inc, [1, 2, 3]))
+print("in a pipeline:  ", "4\n5" >>> parse >>> map(double_inc))
+print("nested:         ", 3 >>> (it >>> inc >>> inc) >>> it * 10)
+print("it in a lambda: ", [1, 2] >>> map(x => x + car(it), it))
+
+# ---------------------------------------- the code it builds
+print("")
+print("=== the code")
+print(`(fn(q): q >>> map(car) >>> take(it, 2)))
+print(`(fn(q): q >>> k . v => v))
+
+# ---------------------------------------- assert
+print("")
+print("=== assert")
+assert 1 + 1 == 2
+assert ([1, 2] >>> map(inc)) == [2, 3]       # >>> is lowest: parenthesize it in a comparison
+print("two asserts held")
+report("a comparison:", fn(): assert 2 + 2 == 5)
+report("a test:      ", fn(): assert null?([1]))
+
+# ---------------------------------------- Advent of Code, day 1
+print("")
+print("=== the product of the three most common numbers")
+p = input
+    >>> split_lines
+    >>> map(string->number)
+    >>> counts
+    >>> map_entries
+    >>> sort((_ . a, _ . b) => a > b)     # by count, most first
+    >>> take(it, 3)
+    >>> map(k . _ => k)
+    >>> product
+assert p == 57 * 76 * 43
+print(p)
+
+# ---------------------------------------- misuse
+print("")
+print("=== misuse")
+misuse("it outside a pipeline:", "def f(q): it + 1\n")
+misuse("it as a name:         ", "def f():\n    it = 5\n    it\n")
+misuse("it as a parameter:    ", "f = fn(it): 1\n")
+misuse("it in a pattern:      ", "def f(q):\n    [it, b] = q\n    b\n")
+misuse("a step that isn't:    ", "x = 1 >>> if true: 2 else: 3\n")
