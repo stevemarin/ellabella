@@ -515,6 +515,7 @@
              ((fn) (fn-expr p i))
              ((quote) (let b (block-or-line p (expect p (+ i 1) 'colon ":"))
                         (cons (mk (lno p i) (list 'code (car b))) (cdr b))))
+             ((for while) (loop-expr p i))
              ((it) (cons '%it (+ i 1)))                  ; a pipeline step's value (85)
              ((inspect)                                    ; inspect(a, ..., x): (%inspect print a ... x), print the program's
               (if (op? p (+ i 1) 'lp)
@@ -553,6 +554,31 @@
   (cond ((or (word? p i 'elif) (word? p i 'else)) i)
         ((and (eq? (kind p i) 'nl) (or (word? p (+ i 1) 'elif) (word? p (+ i 1) 'else))) (+ i 1))
         (else #f)))
+
+;; for x in xs: body (87), (for (in x xs) body); while c: body, (while c
+;; body). With accumulators, a loop that builds a value (88): for x in xs,
+;; acc = a, ...: body is (for (in x xs) (%acc acc a) ... body), and while c,
+;; acc = a, ...: body (%while c (%acc acc a) ... body).
+;; for and while are keywords, as if is: never names (45's kernel loop is
+;; kfor).
+(def (loop-expr p i)
+  (let w (val p i)
+    (if (or (op? p (+ i 1) 'lp) (not (starts-expr? p (+ i 1))))
+        (fail p i (string-append (symbol->string w) " is a keyword: " (symbol->string w)
+                                 (if (eq? w 'for) " x in xs: body" " test: body") ", not a name"))
+        (let* ((h (expr p (+ i 1))) (as (accumulators p (cdr h) nil))
+               (b (block-or-line p (expect p (cdr as) 'colon ":"))))
+          (cons (stmt (lno p i) (cons (if (and (eq? w 'while) (pair? (car as))) '%while w)
+                                      (cons (car h) (append (car as) (list (car b))))))
+                (cdr b))))))
+(def (accumulators p i acc)             ; , name = e ...: ((%acc name e) ...)
+  (if (op? p i 'comma)
+      (cond ((word? p (+ i 1) 'it) (fail p (+ i 1) it-reserved))
+            ((and (eq? (kind p (+ i 1)) 'name) (op? p (+ i 2) '=))
+             (let e (expr p (+ i 3))
+               (accumulators p (cdr e) (cons (mk (lno p i) (list '%acc (val p (+ i 1)) (car e))) acc))))
+            (else (fail p (+ i 1) "expected an accumulator, name = value")))
+      (cons (rev acc) i)))
 
 ;; fn(x, y): e
 (def (fn-expr p i)
@@ -740,18 +766,21 @@
            (do (if (eq? (car (items h)) '%it) (error (at-line (cadr f) it-reserved)) #f)
                (cons '%stmt (cons (cadr f) (cons 'def (cons (cons (car h) (cons (cadr h) (cons (car (items h)) (car r))))
                                                             (cons (cdr r) (map depattern (rest3 (items f)))))))))))
-        ((for-pattern? f)                ; for PAT in xs: body (87)
-         (let* ((in-f (cadr (items f))) (line (cadr f)))
+        ((for-pattern? f)                ; for PAT in xs, acc = a ...: body (87, 88)
+         (let* ((in-f (cadr (items f))) (line (cadr f)) (r (cddr (items f))))
            (cons (car f) (cons line
-             (list 'for (mk (cadr in-f) (list 'in '%p1 (depattern (caddr (items in-f)))))
-                   (mk line (list '%let-pattern (cadr (items in-f)) '%p1 (depattern (caddr (items f)))
-                                  (fail-form line))))))))
+             (cons 'for (cons (mk (cadr in-f) (list 'in '%p1 (depattern (caddr (items in-f)))))
+                   (append (map depattern (but-last r))
+                           (list (mk line (list '%let-pattern (cadr (items in-f)) '%p1 (depattern (last r))
+                                                (fail-form line)))))))))))
         ((form? f) (cons (car f) (cons (cadr f) (map depattern (items f)))))
         (else f)))
 (def (for-pattern? f)
-  (and (head? f 'for) (= (length (items f)) 3) (head? (cadr (items f)) 'in)
+  (and (head? f 'for) (>= (length (items f)) 3) (head? (cadr (items f)) 'in)
        (= (length (items (cadr (items f)))) 3) (pattern-form? (cadr (items (cadr (items f)))))))
 (def (rest3 x) (cdr (cddr x)))
+(def (last xs) (if (null? (cdr xs)) (car xs) (last (cdr xs))))
+(def (but-last xs) (if (null? (cdr xs)) nil (cons (car xs) (but-last (cdr xs)))))
 (def (params-out line ps body)        ; -> (params . body)
   (letrec go (fn (ps k)
                (if (null? ps) (cons nil body)

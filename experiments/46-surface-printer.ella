@@ -16,7 +16,7 @@
 # text again), and it computes the same, run at stage 0 or compiled to C.
 
 load "18-query-compiler.msp"          # its data, plans and compiled queries
-import "45/loops.ella" unless for(kfor) unroll sum_for   # for as kfor: the prelude has for (87)
+import "45/loops.ella" unless kfor unroll sum_for          # kfor: for is the prelude's (87)
 
 def first_line(s, i):
     if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)

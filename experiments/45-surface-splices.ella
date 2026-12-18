@@ -25,7 +25,7 @@
 # splices are hygienic; @derive works on a record and a variant; and a
 # splice's misuse is an error naming the splice.
 
-import "45/loops.ella" unless for(kfor) unroll sum_for   # for as kfor: the prelude has for (87)
+import "45/loops.ella" unless kfor unroll sum_for          # kfor: for is the prelude's (87)
 
 def report(label, thunk):             # a value, or an error's first line
     r = try(thunk)

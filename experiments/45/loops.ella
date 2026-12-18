@@ -3,7 +3,7 @@
 # (43): a parameter is its argument's code, and the body builds code without
 # brackets.
 
-export unless for unroll sum_for
+export unless kfor unroll sum_for
 
 import static "../../lib/streams.eb" s_range s_map s_sum
 
@@ -12,9 +12,9 @@ import static "../../lib/streams.eb" s_range s_map s_sum
 splice unless(test, body: block):
     if not test: body else: nil
 
-# A kernel's loop. k is the splice's own variable: the caller's block sees
+# A kernel's loop, kfor: for is the prelude's (87). k is the splice's own variable: the caller's block sees
 # only i, which block(i) declares, bound to k's value.
-splice for(i in range(n), body: block(i)):
+splice kfor(i in range(n), body: block(i)):
     var k = 0
     limit = n
     while k < limit:

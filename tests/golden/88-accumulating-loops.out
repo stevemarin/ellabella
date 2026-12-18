@@ -1,0 +1,81 @@
+=== day 2's loop
+  with a var: line 1: def cost: set! is only for kernels (code that is offshored): stage 0 is immutable
+      in: (set! total (+ total (abs (- a b))))
+  with an accumulator: 12
+
+=== one accumulator, and several
+  a sum: 31
+  collected: (6 9 5 4)
+  nothing to loop over: start
+  min and max: (1 9)
+  taken apart: 1 9 8
+  in a function: 4
+  nested: 25
+
+=== while
+  collatz from 27: (1 111)
+  never runs: kept
+  one accumulator: 128
+
+=== patterns
+  a . b: 6
+  [a, ..rest]: (4 1)
+  a mismatch: LangError: [a, b] doesn't match (3)
+  at 88-accumulating-loops.ella:84
+  a pattern in the body: 14
+
+=== the code it builds
+`(fn (xs_1)
+   (letrec go_2
+     (fn (ys_3 acc_4)
+       (if (null? ys_3)
+         acc_4
+         (let x_5 (car ys_3) (go_2 (cdr ys_3) (+ acc_4 x_5)))))
+     (go_2 xs_1 0)))
+`(fn (xs_1)
+   (letrec go_2
+     (fn (ys_3 lo_4 hi_5)
+       (if (null? ys_3)
+         (list lo_4 hi_5)
+         (let x_6 (car ys_3)
+           (if (< x_6 lo_4)
+             (go_2 (cdr ys_3) x_6 hi_5)
+             (go_2 (cdr ys_3) lo_4 (max hi_5 x_6))))))
+     (go_2 xs_1 99 0)))
+`(fn (n_1)
+   (letrec go_2
+     (fn (i_3 s_4)
+       (if (< i_3 n_1) (go_2 (+ i_3 1) (+ s_4 i_3)) (list i_3 s_4)))
+     (go_2 0 0)))
+
+=== constant space
+  1..=1000000 summed: 500000500000
+  1,000,000 steps of while: (1000000 499999500000)
+
+=== misuse
+no tuple:        LangError: for: 2 accumulators, so the body ends in a tuple, (a, b), in each branch; it ends in a + x
+  at prelude.eb:728
+  expanding (for (in x xs) (%acc a 0) (%acc b 0) (+… at check.ella:1
+a short tuple:   LangError: for: 2 accumulators, so the body's value is a tuple of 2, not (a, b, x)
+  at prelude.eb:716
+  expanding (for (in x xs) (%acc a 0) (%acc b 0) (%… at check.ella:1
+an if, no else:  LangError: for: 2 accumulators, so the body ends in a tuple, (a, b), in each branch; it ends in nil
+  at prelude.eb:728
+  expanding (for (in x xs) (%acc a 0) (%acc b 0) (i… at check.ella:1
+not a name:      LangError: check.ella: line 1: expected an accumulator, name = value, at 3
+  at 88-accumulating-loops.ella:38
+no value:        LangError: check.ella: line 1: expected an accumulator, name = value, at a
+  at 88-accumulating-loops.ella:38
+x again:         LangError: for: x is bound twice: use another name
+  at prelude.eb:700
+  expanding (for (in x xs) (%acc x 0) x) at check.ella:1
+bound twice:     LangError: for: a is bound twice: use another name
+  at prelude.eb:700
+  expanding (for (in x xs) (%acc a 0) (%acc a 1) (%… at check.ella:1
+it:              LangError: check.ella: line 1: it is reserved: a pipeline step's value, not a name to bind, at it
+  at 88-accumulating-loops.ella:38
+while, no tuple: LangError: while: 2 accumulators, so the body ends in a tuple, (a, b), in each branch; it ends in a
+  at prelude.eb:728
+  expanding (%while (> n 0) (%acc a 0) (%acc b 1) a) at check.ella:1
+a var changed:   line 1: def f: set! is only for kernels (code that is offshored): stage 0 is immutable
+      in: (set! n (+ n x))

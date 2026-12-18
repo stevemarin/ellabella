@@ -1,6 +1,6 @@
 # Writing ella: a quick reference
 
-A guide to keep open while writing `.ella` programs. It covers what works today (through experiment 87). For why things
+A guide to keep open while writing `.ella` programs. It covers what works today (through experiment 88). For why things
 are the way they are, see [surface-syntax.md](surface-syntax.md); for the library, the header of
 [lib/std.ella](../lib/std.ella).
 
@@ -205,7 +205,19 @@ assert total == 186276               # an error at this line if false:
 ```
 
 `for`'s value is `nil`, and its body can't reassign a variable (`total = total + x` is an error). To build a value,
-either fold, or fill a **builder**, which is a mutable vector or map that you freeze when it's done:
+give the loop **accumulators**, `name = start` after its list: the body's value is the next value, and the loop's value
+the last. With several, the body ends in a tuple, one value each (in every branch of an `if`), and the loop's value is
+their list. `while` takes them too, with a test in place of the list:
+
+```python
+total = for x in xs, acc = 0: acc + x
+[lo, hi] = for x in xs, lo = 99, hi = 0: (min(lo, x), max(hi, x))
+[n, steps] = while n > 1, n = 27, steps = 0:
+    (if n % 2 == 0: n / 2 else: 3 * n + 1, steps + 1)
+```
+
+These are tail calls, so a loop of millions runs in constant space. Or fold, or fill a **builder**, which is a mutable
+vector or map that you freeze when it's done:
 
 ```python
 total = foldl((acc, x) => acc + x, 0, xs)
@@ -340,13 +352,13 @@ results.)
 
 ## Gotchas
 
-- **`=` binds; it doesn't assign.** A variable never changes; `var` and `while` exist only in kernels (code compiled to
-  C). A builder (`transient`, `push!`, `map_set!`, `freeze!`) is the one mutable thing: see "for and assert".
+- **`=` binds; it doesn't assign.** A variable never changes; `var` and `while` without accumulators exist only in
+  kernels (code compiled to C). A builder (`transient`, `push!`, `map_set!`, `freeze!`) is the one mutable thing: see
+  "for and assert".
 - **`m[k]` is for vectors and strings**, not maps: use `map_get`.
 - **`f [x]` with a space is still `f[x]`**, an index. `for [a, b] in` and `assert [x] == y` are the exceptions.
 - **`in` is only part of `for`.** `x in xs` isn't an expression.
 - **There's no string ordering.** `<` takes numbers.
-- **A block can't go inside an argument list.** `print(for x in xs: 1)` is a syntax error; bind it to a name first.
 - **Lambdas are one line.** For more, use a local `def`.
 - **`a.b` (without spaces) is reserved** for record fields later; a pair is `a . b`.
 - **Floats and integers don't mix.** `x + 1` on a float is an error; write `x + 1.0`.
@@ -358,4 +370,4 @@ results.)
   [examples/06-reading-files.ella](../examples/06-reading-files.ella).
 - Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
-  ranges, 87 for).
+  ranges, 87 for, 88 accumulating loops).

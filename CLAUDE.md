@@ -163,7 +163,9 @@ Plan 5).
   since the prelude can't name an effect). New prelude sections go at its end: goldens print prelude line numbers.
   Since 86 `a..b` is `(range a b)` and `a..=b` `(range a (+ b 1))` (surface.eb's `range-expr`). Since 87
   `for x in xs: body` is a prelude splice (a `letrec`, for effects; a pattern `x` is surface.eb's `for-pattern?`); 45's
-  kernel `for` is imported as `kfor`.
+  kernel loop is `kfor`. Since 88 `for x in xs, acc = a: body` and `while c, acc = a: body` accumulate
+  (`(for (in x xs) (%acc acc a) body)`, `(%while c ...)`: prelude.eb's accumulating loops, the body's tail a tail call,
+  a tuple there with several); `for` and `while` are keywords and expressions (surface.eb's `loop-expr`).
 - Since the freeze (2026-12-14, after 80) the prototype gets no new features, and nothing needs it to run: the native
   program is built from a seed, `bootstrap/eb-seed.c`, the native program's C with no standard library's path in it
   (`build/native/eb --seed` writes it). `./eb` builds it with cc and has it build eb0 (`--build --stdlib=DIR`),

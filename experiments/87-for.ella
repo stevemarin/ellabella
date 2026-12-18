@@ -15,8 +15,8 @@
 # for is a prelude splice: (for (in x xs) body) is a letrec of its own, a
 # tail call per element, with body a function of x. The reader makes a
 # pattern x a name and takes it apart in body, so a mismatch is an error at
-# the for's line. A module's own for is that module's (experiment 45's
-# kernel loop). for [a, b] reads as for, then a pattern, not an index; so
+# the for's line. for is a keyword (88): 45's kernel loop is its module's
+# kfor. for [a, b] reads as for, then a pattern, not an index; so
 # does assert [x].
 #
 # Stage 0 is immutable: a body can't change a var (that is a kernel's, 45).

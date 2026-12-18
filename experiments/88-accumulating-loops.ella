@@ -1,0 +1,114 @@
+# 88 — accumulating loops.
+#
+#   ./eb experiments/88-accumulating-loops.ella
+#
+#   total = for x in xs, acc = 0: acc + x
+#
+# A for (87) runs its body for its effects, and a body can't change a var at
+# stage 0, so a loop that adds up or collects was a foldl or a builder: the
+# first thing AoC 2026 day 2 tripped on. Now a for may have accumulators,
+# name = value after its list: each starts at its value, the body's value
+# is its next value, and the loop's value is its last.
+#
+#   for x in xs, lo = 99, hi = 0: (min(lo, x), max(hi, x))
+#
+# With several accumulators the body ends in a tuple, one value each, and
+# the loop's value is the list of their last values, so [lo, hi] = for ...
+# takes it apart. The tuple is in the body's tail: a block's last line, each
+# branch of an if (an if without an else ends in nil, which isn't a tuple).
+#
+#   while n > 1, n = 27, steps = 0: (next(n), steps + 1)
+#
+# is the same with a test: the loop runs while the test holds, the test
+# seeing the accumulators.
+#
+# The reader makes (for (in x xs) (%acc acc 0) body) and (%while c (%acc n
+# 27) ... body); the prelude makes a letrec over the list and the
+# accumulators, with the body's tail a tail call, so a loop runs in constant
+# space. Nothing in the runtime changes.
+#
+# The acceptance test: a loop of day 2's shape as it was first written (a
+# var changed in a for: an error), then with an accumulator; a sum, and a
+# min and max together; while; patterns; the code it builds; 1,000,000
+# steps in constant space; and the misuse.
+
+import "../lib/std.ella" abs min max map_entries
+
+def misuse(label, src):                # a build error, or the level check's first complaint
+    r = try(fn(): check(src, "check.ella"))
+    print(label, if car(r): car(cdr(r)) else: cdr(r))
+
+# ---------------------------------------- day 2's loop
+# A path through colours, each step's cost by how far apart its colours
+# are. As it was first written, with a var: stage 0 is immutable.
+print("=== day 2's loop")
+misuse("  with a var:", "def cost(path):\n    var total = 0\n    for [a, b] in path:\n        total = total + abs(a - b)\n    total\n")
+def distance(a, b): if a == b: 6 else: abs(a - b)
+def cost(path):
+    for [a, b] in path, total = 0: total + distance(a, b)
+print("  with an accumulator:", cost([[1, 3], [2, 2], [5, 1]]))
+
+# ---------------------------------------- one accumulator, and several
+print("")
+print("=== one accumulator, and several")
+xs = [3, 1, 4, 1, 5, 9, 2, 6]
+print("  a sum:", for x in xs, acc = 0: acc + x)
+print("  collected:", for x in xs, out = nil: if x > 3: x . out else: out)
+print("  nothing to loop over:", for x in nil, acc = 'start: 'never)
+print("  min and max:", for x in xs, lo = 99, hi = 0: (min(lo, x), max(hi, x)))
+[lo, hi, n] = for x in xs, lo = 99, hi = 0, n = 0:
+    seen = n + 1
+    if x < lo: (x, hi, seen)
+    elif x > hi: (lo, x, seen)
+    else: (lo, hi, seen)
+print("  taken apart:", lo, hi, n)
+def mean(ys):
+    [s, k] = for y in ys, s = 0, k = 0: (s + y, k + 1)
+    s / k
+print("  in a function:", mean([2, 4, 6]))
+print("  nested:", for i in 1..=3, acc = 0: for j in 1..=i, acc = acc: acc + i * j)
+
+# ---------------------------------------- while
+print("")
+print("=== while")
+print("  collatz from 27:", while n > 1, n = 27, steps = 0: (if n % 2 == 0: n / 2 else: 3 * n + 1, steps + 1))
+print("  never runs:", while false, a = 'kept: 'never)
+print("  one accumulator:", while k < 100, k = 1: k * 2)
+
+# ---------------------------------------- patterns
+print("")
+print("=== patterns")
+m = {"a": 1, "b": 2, "c": 3}
+print("  a . b:", for k . v in map_entries(m), acc = 0: acc + v)
+print("  [a, ..rest]:", for [first, ..rest] in [[1, 2, 3], [4]], acc = nil: (first . acc))
+print("  a mismatch:", cdr(try(fn(): for [a, b] in [[1, 2], [3]], acc = 0: acc + a)))
+print("  a pattern in the body:", for x in [[1, 2], [3, 4]], acc = 0:
+    [a, b] = x
+    acc + a * b)
+
+# ---------------------------------------- the code it builds
+print("")
+print("=== the code it builds")
+print(`(fn(xs): for x in xs, acc = 0: acc + x))
+print(`(fn(xs): for x in xs, lo = 99, hi = 0: if x < lo: (x, hi) else: (lo, max(hi, x))))
+print(`(fn(n): while i < n, i = 0, s = 0: (i + 1, s + i)))
+
+# ---------------------------------------- constant space
+print("")
+print("=== constant space")
+print("  1..=1000000 summed:", for x in 1..=1000000, acc = 0: acc + x)
+print("  1,000,000 steps of while:", while i < 1000000, i = 0, s = 0: (i + 1, s + i))
+
+# ---------------------------------------- misuse
+print("")
+print("=== misuse")
+misuse("no tuple:       ", "def f(xs): for x in xs, a = 0, b = 0: a + x\n")
+misuse("a short tuple:  ", "def f(xs): for x in xs, a = 0, b = 0: (a, b, x)\n")
+misuse("an if, no else: ", "def f(xs): for x in xs, a = 0, b = 0: if x > 0: (a + x, b)\n")
+misuse("not a name:     ", "def f(xs): for x in xs, 3 = 0: x\n")
+misuse("no value:       ", "def f(xs): for x in xs, a: x\n")
+misuse("x again:        ", "def f(xs): for x in xs, x = 0: x\n")
+misuse("bound twice:    ", "def f(xs): for x in xs, a = 0, a = 1: (a, a)\n")
+misuse("it:             ", "def f(xs): for x in xs, it = 0: x\n")
+misuse("while, no tuple:", "def f(n): while n > 0, a = 0, b = 1: a\n")
+misuse("a var changed:  ", "def f(xs):\n    var n = 0\n    for x in xs, s = 0:\n        n = n + x\n        s\n")

@@ -651,16 +651,16 @@
 ;; for x in xs: body reads as (for (in x xs) body): body once for each x of
 ;; xs, in order, for its effects; the value is nil. The loop is a letrec of
 ;; its own (a tail call per element), and body a function of x. The reader
-;; makes a pattern x the name %p1, and body (%let-pattern x %p1 ...). A
-;; module's own for (experiment 45's kernel loop) is that module's.
-(def~ (for spec body)
-  (let d (syntax->datum spec)
+;; makes a pattern x the name %p1, and body (%let-pattern x %p1 ...). for, a
+;; keyword (88): experiment 45's kernel loop is its module's kfor.
+(def~ (for spec body . accumulating)  ; with accumulators, 88's loop: for-acc
+  (if (pair? accumulating) (for-acc spec (cons body accumulating)) (let d (syntax->datum spec)
     (if (not (and (pair? d) (eq? (car d) 'in) (= (length d) 3) (sym? (cadr d))))
         (error "for: expected for x in xs: body, got" d)
         (let* ((x (if (eq? (cadr d) '%it) (error "it is reserved: a pipeline step's value, not a name to bind") (cadr d)))
                (f (gen-fn (list x) (fn (vs) (code-of body (list (cons x (car vs))))))))
           `(letrec go (fn (ys) (if (null? ys) nil (do (~f (car ys)) (go (cdr ys)))))
-             (go ~(code-of (caddr (syntax-parts spec)) nil)))))))
+             (go ~(code-of (caddr (syntax-parts spec)) nil))))))))
 
 ;; ------------------------------------------------------------------ inspect
 ;; inspect(a, ..., x) prints its arguments and is x, the last: a look at a
@@ -677,3 +677,91 @@
 (def~ (%inspect pr . args)
   (if (null? args) (error "inspect: expected a value, as inspect(x) or inspect(\"label\", x)")
       (inspect-code (code-of pr nil) (map (fn (a) (code-of a nil)) args))))
+
+;; ------------------------------------------------------------------ accumulating loops (88)
+;; for x in xs, acc = a: body reads as (for (in x xs) (%acc acc a) body):
+;; acc is a at first, and the body's value its next value; the loop's value
+;; is acc's last. With several accumulators the body ends in a tuple, one
+;; value each: for x in xs, lo = a, hi = b: (min(lo, x), max(hi, x)), and
+;; the loop's value is the list of their last values, [lo, hi]. while c,
+;; acc = a: body, (%while c (%acc acc a) body), the same while c holds. The
+;; loop is a letrec over the accumulators (a tail call per step), and the
+;; body is code in the loop, so a tuple in its tail (a block's last line, an
+;; if's branches, a pattern's body) is that call's arguments.
+(def~ last-of (fn (xs) (if (null? (cdr xs)) (car xs) (last-of (cdr xs)))))
+(def~ all-but-last (fn (xs) (if (null? (cdr xs)) nil (cons (car xs) (all-but-last (cdr xs))))))
+(def~ acc-names                       ; the accumulators' names, checked
+  (fn (who accs taken)
+    (if (null? accs) nil
+        (let* ((d (syntax->datum (car accs)))
+               (x (if (and (pair? d) (eq? (car d) '%acc) (= (length d) 3) (sym? (cadr d))) (cadr d)
+                      (error (string-append who ": an accumulator is name = value, got") d))))
+          (cond ((eq? x '%it) (error "it is reserved: a pipeline step's value, not a name to bind"))
+                ((memq x taken) (error (string-append who ": " (symbol->string x) " is bound twice: use another name")))
+                (else (cons x (acc-names who (cdr accs) (cons x taken)))))))))
+(def~ acc-inits (fn (accs) (map (fn (a) (code-of (caddr (syntax-parts a)) nil)) accs)))
+(def~ acc-result (fn (vs) (if (null? (cdr vs)) (car vs) (gen-app `list vs))))
+(def~ tuple-text                      ; ("a" "b") -> "(a, b)"
+  (fn (ts) (string-append "(" (foldl (fn (acc t) (string-append acc ", " t)) (car ts) (cdr ts)) ")")))
+(def~ acc-binds
+  (fn (names vs) (if (null? names) nil (cons (cons (car names) (car vs)) (acc-binds (cdr names) (cdr vs))))))
+;; The code of s in tail position: a tuple there (or, with one accumulator,
+;; any value) is the next values, handed to k as code.
+(def~ acc-tail
+  (fn (who s binds n k)
+    (let d (syntax->datum s)
+      (cond ((and (pair? d) (eq? (car d) '%tuple))
+             (let ps (cdr (syntax-parts s))
+               (if (= (length ps) n) (k (map (fn (p) (code-of p binds)) ps))
+                   (error (string-append who ": " (show n) " accumulators, so the body's value is a tuple of " (show n)
+                                         ", not") (tuple-text (map (fn (p) (surface-show (code-of p binds))) ps))))))
+            ((and (pair? d) (eq? (car d) '%block)) (acc-block who (cdr (syntax-parts s)) binds n k))
+            ((and (pair? d) (eq? (car d) 'if) (= (length d) 4))
+             (let ps (syntax-parts s)
+               `(if ~(code-of (cadr ps) binds) ~(acc-tail who (caddr ps) binds n k) ~(acc-tail who (cadddr ps) binds n k))))
+            ((and (pair? d) (eq? (car d) '%let-pattern))
+             (let* ((ps (syntax-parts s)) (pd (syntax->datum (cadr ps))))
+               (do (pat-check pd nil)
+                   (pat-whole pd (code-of (caddr ps) binds) binds (if (pair? (cddr (cddr ps))) (car (cddr (cddr ps))) #f)
+                              (fn (binds) (acc-tail who (cadddr ps) binds n k))))))
+            ((= n 1) (k (list (code-of s binds))))
+            (else (error (string-append who ": " (show n) " accumulators, so the body ends in a tuple, (a, b), "
+                                        "in each branch; it ends in") (surface-show (code-of s binds))))))))
+(def~ acc-block                       ; block-lines, its last line in tail position
+  (fn (who ls binds n k)
+    (let d (syntax->datum (car ls))
+      (cond ((and (pair? d) (or (eq? (car d) '%=) (eq? (car d) 'var)))
+             (let* ((p (syntax-parts (car ls))) (x (syntax->datum (cadr p))))
+               (cond ((null? (cdr ls)) (error "a block can't end with a binding:" d))
+                     ((not (sym? x))
+                      (if (eq? (car d) '%=)
+                          (do (pat-check x binds)
+                              (pat-whole x (code-of (caddr p) binds) binds (if (pair? (cdr (cddr p))) (cadddr p) #f)
+                                         (fn (binds) (acc-block who (cdr ls) binds n k))))
+                          (error "= binds a name, not" x)))
+                     (else (gen-let x (code-of (caddr p) binds)
+                             (fn (v) (acc-block who (cdr ls) (cons (cons x v) binds) n k)))))))
+            ((null? (cdr ls)) (acc-tail who (car ls) binds n k))
+            (else `(do ~(code-of (car ls) binds) ~(acc-block who (cdr ls) binds n k)))))))
+(def~ for-acc
+  (fn (spec parts)
+    (let* ((d (syntax->datum spec)) (accs (all-but-last parts)) (body (last-of parts)))
+      (if (not (and (pair? d) (eq? (car d) 'in) (= (length d) 3) (sym? (cadr d))))
+          (error "for: expected for x in xs, acc = a: body, got" d)
+          (let* ((x (if (eq? (cadr d) '%it) (error "it is reserved: a pipeline step's value, not a name to bind") (cadr d)))
+                 (names (acc-names "for" accs (list x))) (n (length names)))
+            `(letrec go ~(gen-fn (cons 'ys names)
+                           (fn (vs)
+                             `(if (null? ~(car vs)) ~(acc-result (cdr vs))
+                                  ~(gen-let x `(car ~(car vs))
+                                     (fn (xv) (acc-tail "for" body (cons (cons x xv) (acc-binds names (cdr vs))) n
+                                                        (fn (cs) (gen-app `go (cons `(cdr ~(car vs)) cs)))))))))
+               ~(gen-app `go (cons (code-of (caddr (syntax-parts spec)) nil) (acc-inits accs)))))))))
+(def~ (%while test . parts)
+  (let* ((accs (all-but-last parts)) (body (last-of parts)) (names (acc-names "while" accs nil)) (n (length names)))
+    `(letrec go ~(gen-fn names
+                   (fn (vs)
+                     (let binds (acc-binds names vs)
+                       `(if ~(code-of test binds) ~(acc-tail "while" body binds n (fn (cs) (gen-app `go cs)))
+                            ~(acc-result vs)))))
+       ~(gen-app `go (acc-inits accs)))))

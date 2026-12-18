@@ -261,6 +261,7 @@ expressions completely and splices receive them parsed. This avoids Rhombus's en
 - `x >>> f >>> g(it)` is a pipeline (85), and `it` the value inside a step.
 - `1..4` is the list `(1 2 3)` and `1..=4` is `(1 2 3 4)` (86).
 - `for x in xs: body` runs `body` for each `x`, for its effects; `x` may be a pattern (87).
+- `for x in xs, acc = 0: acc + x` builds a value: the body's value is the accumulator's next (88); so does `while`.
 
 ```python
 @derive(eq, show)
@@ -308,6 +309,8 @@ Every statement maps to an S-expression the same way:
 | `x >>> f >>> g(it)` (85)              | `(%pipe x f (g %it))`                        |
 | `a..b`, `a..=b` (86)                  | `(range a b)`, `(range a (+ b 1))`           |
 | `for x in xs: body` (87)              | `(for (in x xs) body)`                       |
+| `for x in xs, a = e: body` (88)       | `(for (in x xs) (%acc a e) body)`            |
+| `while c, a = e: body` (88)           | `(%while c (%acc a e) body)`                 |
 | `(+)`, `(=)`                          | the functions `+` and `=`                    |
 | `x = e` at the top of a file          | `(def x e)`                                  |
 | `x = $e`, any top-level form with `$` | ``~`(def x ~e)``: the form, quoted           |
@@ -543,9 +546,9 @@ generating, with each parameter bound to its argument's code as it is. A genlet 
 branch that uses it, and a splice's arguments must stay lazy.
 
 - `unless` generates exactly the `if` written by hand.
-- `for i in range(n): …` (imported as `kfor` since 87, when the prelude got its own `for`), used in a staged kernel, is
-  a `while` loop with the bound read once, outside it. The kernel compiles to C and agrees with stage 0. A caller's `k`
-  and `limit` stay its own, and nested `for`s get a counter each.
+- `kfor i in range(n): …` (`for` until 87, when the prelude got its own `for`; `kfor` since 88, when `for` became a
+  keyword), used in a staged kernel, is a `while` loop with the bound read once, outside it. The kernel compiles to C
+  and agrees with stage 0. A caller's `k` and `limit` stay its own, and nested `kfor`s get a counter each.
 - `unroll` reads its count from the source (`syntax`) and recurses while the file is built. `block(i)` given a constant
   puts it in place.
 - `sum_for` calls 17's streams, imported with `import static`, and builds 25's fused loop. The streams run while
@@ -722,9 +725,32 @@ may be a pattern (84), and a value that doesn't match is an error at the `for`'s
 `(for (in x xs) body)` becomes a `letrec` of its own, a tail call per element, with `body` a function of `x`; the
 reader makes a pattern `x` the name `%p1` and takes it apart in `body`. Stage 0 is immutable, so a body can't change a
 `var` (that is a kernel's loop, 45's): to build a value, use `map`, `filter`, `foldl` or a pipeline (85).
-`for [a, b] in xs` reads as `for` and then a pattern, not as an index, and so does `assert [x] == y`. A module's own
-`for` is that module's, but one can't be imported over the prelude's, so 45 and 46 import their kernel loop as `kfor`.
-[87-for.ella](../experiments/87-for.ella) is the acceptance test.
+`for [a, b] in xs` reads as `for` and then a pattern, not as an index, and so does `assert [x] == y`. `for` is a
+keyword (88), so 45's kernel loop is its module's `kfor`. [87-for.ella](../experiments/87-for.ella) is the acceptance
+test.
+
+## 19. Accumulating loops (88)
+
+```python
+total = for x in xs, acc = 0: acc + x
+[lo, hi] = for x in xs, lo = x0, hi = x0: (min(lo, x), max(hi, x))
+steps = while n > 1, n = 27, k = 0: (next(n), k + 1)
+```
+
+A `for` may have accumulators, `name = value` after its list. Each starts at its value; the body's value is its next
+value, and the loop's value is its last. With several, the body ends in a tuple, one value for each, and the loop's
+value is the list of their last values, which a pattern takes apart. `while c, acc = a: body` is the same with a test,
+which sees the accumulators, in place of a list. Without accumulators `for` is 87's and `while` a kernel's.
+
+The reader makes `(for (in x xs) (%acc acc a) ... body)` and `(%while c (%acc acc a) ... body)`, and the prelude a
+`letrec` over the list and the accumulators. The body is code in the loop, so a tuple in its tail (a block's last line,
+each branch of an `if`, a pattern's body) is the loop's next call, a tail call: a loop runs in constant space, and
+nothing in the runtime changed. A tuple is only syntax: with several accumulators the body must end in one in every
+branch, so an `if` without an `else` (which ends in `nil`), a `match` or a call is an error while the file is built,
+naming what it ends in. `for` and `while` are now keywords and expressions, as `if` is: they go on the right of `=` and
+in an argument list, and neither is a name (`for(x)` or `def while()` is an error; 45's kernel loop became `kfor`).
+Stage 0 stays immutable: a `var` changed in a body is still an error.
+[88-accumulating-loops.ella](../experiments/88-accumulating-loops.ella) is the acceptance test.
 
 ## References
 
