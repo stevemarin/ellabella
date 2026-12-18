@@ -6,5 +6,6 @@
   "python.analysis.typeCheckingMode": "off",
   "python.analysis.ignore": ["**"],
   "mypy-type-checker.importStrategy": "fromEnvironment",
-  "mypy-type-checker.reportingScope": "workspace"
+  "mypy-type-checker.reportingScope": "workspace",
+  "sarif-viewer.connectToGithubCodeScanning": "off"
 }
