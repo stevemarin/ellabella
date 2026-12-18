@@ -816,6 +816,22 @@ record `(key-in map key)` that `keys_of(m)` and `key_in(m, k)` make. The proof i
 be in the map indexed. The checker types `m[k]` as `option[v]`, `m[p]` as `v` where `p: key_of[m]`, and a proof for
 another map's variable as an error. [92-options.ella](../experiments/92-options.ella) is the acceptance test.
 
+## 23. Lookups in a known map (93)
+
+```python
+def score[m](d): map_get(m, d, 1)
+score[{0: 6, 1: 4, 2: 2}]     # (fn (d) (let k d (if (= k 1) 4 (if (= k 0) 6 (if (= k 2) 2 1)))))
+```
+
+`map_get`, `map_has?` and `m[k]` of a map known while generating and a key that is code generate the lookup (later.eb's
+"known maps"): a constant key is looked up then; a map of up to 16 entries is unrolled, the key bound once and compared
+with each key in `map_keys` order (`=` when every key is an integer, `equal?` otherwise), each hit its value as a
+constant, a miss what one is at run time (the default; `map_get`'s own lookup on the map as a constant, for its `nil`;
+`#f`; `m[k]`'s `index` on the constant, which is `none()` or a key proof's value); a bigger map is a constant looked
+up. `map-get`, `map-has?`, `record-of?`, `record-in?` and `record-get` are lifting primitives (R1) since 93, so a
+`match` on a generated option is generated too. [93-known-maps.ella](../experiments/93-known-maps.ella) is the
+acceptance test.
+
 ## References
 
 - **[AR18]** Nada Amin and Tiark Rompf. Collapsing Towers of Interpreters. Proc. ACM Program. Lang. 2, POPL, Article

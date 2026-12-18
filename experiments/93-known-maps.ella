@@ -1,0 +1,97 @@
+# 93 — lookups in a known map
+#
+#   ./eb experiments/93-known-maps.ella
+#
+# In a staged function, map_get(m, k) with m known and k later was an
+# error (map-get refused code as its key), so a program unrolled the
+# lookup by hand. Now a known map and a later key generate the lookup:
+# map_get, map_has? and m[k] (92's option). A map of up to 16 entries is
+# unrolled, the key bound once and compared with each key in map_keys
+# order (= when every key is an integer, so a kernel compares C integers;
+# equal? otherwise), each hit its value as a constant. A miss is what a
+# miss is at run time: map_get's default, map_get's own nil without one,
+# false, none(). A bigger map is a constant the code looks up. A key
+# proof (92) given to m[k] is looked up on that constant: its value.
+#
+# record_of?, record_in? and record_get build code when given code, as the
+# arithmetic does (R1), so a match on a generated option is generated
+# too; before, given code they answered false, and such a match failed.
+#
+# The acceptance test: generated code for a small and a large known map,
+# its lookups agreeing with stage 0's on hits and misses, and a kernel
+# indexing a known map.
+
+import "../lib/std.ella" map_from all? abs
+
+colors = {"red": 0, "green": 1, "blue": 2}
+tries = ["red", "green", "blue", "pink", ""]
+
+def code_of[m](c): map_get(m, c, -1)
+def has[m](c): map_has?(m, c)
+def look[m](c): m[c]
+def bare[m](c): map_get(m, c)
+
+def agree(label, staged, plain, keys):
+    ok = all?(fn(k): staged(k) == plain(k), keys)
+    print(label, map(staged, keys), if ok: "agrees" else: "DIFFERS")
+
+# ---------------------------------------- a small map: unrolled
+print("=== a small map: unrolled")
+print(generated(code_of, colors))
+print(generated(look, colors))
+agree("map_get, a default:", code_of[colors], fn(c): map_get(colors, c, -1), tries)
+agree("map_has?:          ", has[colors], fn(c): map_has?(colors, c), tries)
+agree("m[k]:              ", look[colors], fn(c): colors[c], tries)
+agree("map_get, no default:", bare[colors], fn(c): map_get(colors, c), tries)
+print("a key proof:        ", look[colors](car(keys_of(colors))), " (the value, not an option)")
+
+# ---------------------------------------- integer keys
+print("")
+print("=== integer keys compare with =")
+steps = {1: "one", 2: "two", 3: "three"}
+print(generated(code_of, steps))
+agree("map_get:           ", code_of[steps], fn(c): map_get(steps, c, -1), [1, 2, 3, 0, 4])
+
+# ---------------------------------------- a large map: a constant
+print("")
+print("=== a large map: a constant looked up")
+squares = map_from(map(fn(i): cons(i, i * i), range(0, 20)))
+print("entries:", map_size(squares))
+print(generated(has, squares))
+agree("map_get:           ", code_of[squares], fn(c): map_get(squares, c, -1), [0, 7, 19, 20, -1])
+agree("m[k]:              ", look[squares], fn(c): squares[c], [3, 30])
+
+# ---------------------------------------- a match on a generated option
+print("")
+print("=== a match on m[k]")
+def gap[m](c):
+    match m[c]:
+        some(v): v * 10
+        none(): -1
+print(generated(gap, colors))
+agree("gap:               ", gap[colors], fn(c): gap(colors, c), tries)   # called with values: stage 0
+
+# AoC 2026 day 2, as 93's plan wrote it: the distance between two cells'
+# colors, colors known while the file is built.
+def closeness(n):
+    match n:
+        0: 6
+        1: 4
+        _: 2
+def distance[colors](at, next):
+    both = [colors[at], colors[next]]   # match [a, b] would read as match[...], an index
+    match both:
+        [some(a), some(b)]: closeness(abs(a - b))
+        _: 0
+pairs = [["red", "red"], ["red", "green"], ["blue", "red"], ["red", "pink"]]
+d = distance[colors]
+agree("distance:          ", fn(p): d(car(p), cadr(p)), fn(p): distance(colors, car(p), cadr(p)), pairs)
+
+# ---------------------------------------- a kernel
+print("")
+print("=== a kernel indexing a known map")
+scores = {0: 6, 1: 4, 2: 2}
+def score[m](d): map_get(m, d, 1)
+print(generated(score, scores))
+score_c = c_load(kernel('score, '(i64), 'i64, generated(score, scores)))
+agree("in C:              ", score_c, fn(d): map_get(scores, d, 1), [0, 1, 2, 3, -5])

@@ -182,6 +182,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   real type, and `(key-of m)` names a map's variable. `make-record` counts a record's words for the meters
   (`m-words!`). A lambda's one case parameter is a pattern (surface.eb's `lambda-expr`), since `(x t)` is also how
   `x: t` reads.
+- Since 93 later.eb's `known-lookup` generates `map-get`, `map-has?` and `index` of a map known while generating and a
+  key that is code (`known-map-limit` 16 unrolled, else the map a constant); native.eb's `lifted` calls it, and
+  `staged-index`. `map-get`, `map-has?`, `record-of?`, `record-in?` and `record-get` are in `lifting` (and hosted.eb's
+  copy, `hosted-lifting`).
 - Since the freeze (2026-12-14, after 80) the prototype gets no new features, and nothing needs it to run: the native
   program is built from a seed, `bootstrap/eb-seed.c`, the native program's C with no standard library's path in it
   (`build/native/eb --seed` writes it). `./eb` builds it with cc and has it build eb0 (`--build --stdlib=DIR`),

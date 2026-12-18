@@ -307,6 +307,9 @@ total = for p in keys_of(prices), acc = 0: acc + prices[p]
 ```
 
 - std.ella's lookups return options too: `find`, `grid_get`, `grid_find`, `string->int`, `string->number`.
+- **A map known while the file is built is unrolled** in a staged function: with `def f[m](c): map_get(m, c, 0)`,
+  `f[colors]` compares `c` with each key (up to 16 keys; past that it looks the key up in the map as a constant), so a
+  kernel can index a known map too.
 - **Keys are atoms**: integers, strings or symbols. A list, pair or float can't be a key. For a grid, make a key of a
   position: `y * 1000 + x`, or `show([x, y])`; a set (above) takes any data.
 
@@ -452,4 +455,4 @@ results are planned.
   [examples/06-reading-files.ella](../examples/06-reading-files.ella).
 - Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
-  ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match, 92 options).
+  ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match, 92 options, 93 known maps).

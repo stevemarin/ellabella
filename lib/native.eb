@@ -556,7 +556,11 @@
 (def (to-code-lift v) (make-code (cv-lift v) empty-set (vector) empty-map))
 (def (lifted name f)               ; R1: given code, the primitive builds code
   (fn (a) (if (any-code? a 0)
-              (let xs (frame->list a 0) (erase-note! (build-code name xs) (vector 'frame f xs)))
+              (let xs (frame->list a 0)
+                (erase-note! (if (and (in-list? name '(map-get map-has?)) (map? (car xs)) (code-value? (cadr xs)))
+                                 (known-lookup name (car xs) (cadr xs) (cddr xs))   ; a known map (93)
+                                 (build-code name xs))
+                             (vector 'frame f xs)))
               (f a))))
 (def (any-code? a i)
   (cond ((= i (vector-length a)) #f) ((code-value? (vector-ref a i)) #t) (else (any-code? a (+ i 1)))))

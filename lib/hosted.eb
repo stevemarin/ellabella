@@ -564,7 +564,8 @@
       c))
 (def (hosted-lifting)              ; later.eb's lifting
   '(+ - * / mod +% -% *% = < > <= >= not eq? equal? null? pair? sym? num? str? car cdr
-    vector-ref vector-length vector-set! string-length string-ref string-append))
+    vector-ref vector-length vector-set! string-length string-ref string-append map-get map-has?
+    record-of? record-in? record-get))
 
 ;; ---------------------------------------------------------------- a unit
 (def (hosted-unit ast global)

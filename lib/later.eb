@@ -22,7 +22,7 @@
 (export to-code build-code generating? later-code-if later-code-andor later-bind later-ev-do later-do-values later-effect-call later-assigns?
         genlet with-locus mkgenlet with-locus-rec lifting effect-names
         gen-fn gen-let gen-app gen-cond gen-seq code-const? code-const-value
-        later-ev-py make-key make-staged staged? staged-index generated code-set code-while mutable
+        later-ev-py make-key make-staged staged? staged-index known-lookup generated code-set code-while mutable
         builder erased erased-deep erase-note! erase-report)
 
 (def (generating?) (> (st 4) 0))
@@ -68,7 +68,8 @@
 ;; ---------------------------------------------------------------- R1
 (def lifting
   '(+ - * / mod +% -% *% = < > <= >= not eq? equal? null? pair? sym? num? str? car cdr
-    vector-ref vector-length vector-set! string-length string-ref string-append))
+    vector-ref vector-length vector-set! string-length string-ref string-append map-get map-has?
+    record-of? record-in? record-get))
 
 ;; ---------------------------------------------------------------- R2
 (def (branches acc thunks)         ; each thunk's code, built as a conditional part
@@ -710,6 +711,43 @@
 (def (staged-index x ks)           ; (index x k): x[k] in the surface syntax
   (cond ((staged? x) (entry (record-get x 'prim 3) ks))
         ((not (= (length ks) 1)) (error (string-append "index: " (clip (show-value x) 30) "[...] takes one index")))
+        ((and (map? x) (code-value? (car ks))) (known-lookup 'index x (car ks) nil))   ; 93
         ((or (code-value? x) (code-value? (car ks))) (build-code 'vector-ref (list x (car ks))))
         (else #f)))
+
+;; ---------------------------------------------------------------- known maps (93)
+;; map-get, map-has? or index (m[k]) of a map known now and a key that is
+;; code: the lookup generated. A constant key is looked up now. A map of up
+;; to known-map-limit entries is unrolled, the key bound once and compared
+;; with each key in map-keys order (= when every key is an integer, so a
+;; kernel compares C integers; equal? otherwise), each hit the value as a
+;; constant; a miss is what one is at run time (map-get's default, or the
+;; lookup itself on the map as a constant, which raises its error; #f;
+;; none()). A bigger map is a constant the code looks up. m[p] with p a key
+;; proof (92) is the lookup on the constant.
+(def known-map-limit 16)
+(def (known-lookup op m k rest)
+  (cond ((code-const? k) (known-now op m (code-const-value k) rest))
+        ((> (map-size m) known-map-limit) (build-code op (cons m (cons k rest))))
+        (else (let* ((keys (map-keys m)) (eq (if (all-ints? keys) '= 'equal?)))
+                (gen-let 'k k (fn (t) (known-chain op m keys eq t rest)))))))
+(def (known-now op m k rest)
+  (cond ((eq? op 'map-has?) (map-has? m k))
+        ((eq? op 'index) (if (map-has? m k) (make-record 'some (map-get m k)) (make-record 'none)))
+        ((pair? rest) (map-get m k (car rest)))
+        (else (map-get m k))))
+(def (all-ints? xs) (or (null? xs) (and (int? (car xs)) (all-ints? (cdr xs)))))
+(def (known-chain op m keys eq t rest)
+  (let miss (cond ((eq? op 'map-has?) (to-code #f))
+                  ((eq? op 'index) (build-code 'index (list m t)))   ; none(), or a key proof's value
+                  ((pair? rest) (to-code (car rest)))
+                  (else (build-code 'map-get (list m t))))
+    (foldr (fn (key c) (later-code-if (build-code eq (list t key))
+                                      (fn () (known-hit op (map-get m key)))
+                                      (fn () c)))
+           miss keys)))
+(def (known-hit op v)
+  (cond ((eq? op 'map-has?) #t)
+        ((eq? op 'index) (make-record 'some v))
+        (else v)))
 (def (generated f key) (entry-code (record-get f 'prim 3) key))   ; (generated f k ...): f[k]'s code
