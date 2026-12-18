@@ -1,6 +1,6 @@
 # Writing ella: a quick reference
 
-A guide to keep open while writing `.ella` programs. It covers what works today (through experiment 88). For why things
+A guide to keep open while writing `.ella` programs. It covers what works today (through experiment 89). For why things
 are the way they are, see [surface-syntax.md](surface-syntax.md); for the library, the header of
 [lib/std.ella](../lib/std.ella).
 
@@ -144,11 +144,34 @@ assoc(k, pairs)                          # the first (k . v) in pairs, or false
 ```
 
 `map` takes one list. Import the rest from std.ella:
-`filter reject reverse any? all? find count counts take drop last zip append_all unique sort`, and
-`sum product abs min max minimum maximum`.
+`filter reject reverse any? all? find count counts take drop last zip append_all unique sort`,
+`sort_by min_by max_by group_by partition windows enumerate`, and `sum product abs min max minimum maximum`.
 
-`sort(less?, xs)` is stable: `sort((<), xs)`, or by a key, `sort((a, b) => cdr(a) > cdr(b), entries)`. `<` compares
-numbers only; there is no string ordering yet.
+`sort(less?, xs)` is stable: `sort((<), xs)`, or `sort((a, b) => cdr(a) > cdr(b), entries)`. `<` compares numbers only;
+`sort(string_less?, names)` sorts strings. `sort_by(key, xs)` sorts by `compare`, which orders numbers, strings,
+symbols, booleans and lists (element by element), so a key may be a list: `sort_by(p => [cdr(p), car(p)], points)`.
+`min_by(key, xs)`, `max_by`, `group_by(key, xs)` (a map of key to elements), `partition(ok?, xs)` (`[yes, no]`),
+`windows(xs, n)` (each run of `n`), `enumerate(xs)` (`[0 . x0, 1 . x1, ...]`).
+
+## Sets, queues and heaps
+
+From std.ella; each is a value, and an operation returns a new one. A pop returns a list, for a pattern:
+
+```python
+seen = set([start])                  # any data: positions, lists, strings
+add(seen, p)  remove(seen, p)  has?(seen, p)  set_size(seen)  set_items(seen)
+union(a, b)  intersection(a, b)  difference(a, b)
+
+q = enqueue(empty_queue, start)      # first in, first out
+[x, rest] = dequeue(q)               # queue_empty?(q); an empty one is an error
+d = push_front(push_back(empty_deque, 1), 0)    # pop_front, pop_back, deque_empty?
+h = heap_push(empty_heap, 0, start)  # a priority queue: least priority first
+[cost, p, rest] = heap_pop(h)        # heap_empty?(h)
+```
+
+For Dijkstra, push each neighbour with its total cost and skip a position already done:
+[experiments/89-everyday-library.ella](../experiments/89-everyday-library.ella)'s last sections search a grid with the
+queue and with the heap.
 
 ## Patterns
 
@@ -257,7 +280,7 @@ and `counts(xs)` (each element to how many times it occurs).
 - **`m[k]` doesn't work on a map** (`[]` indexes vectors and strings): write `map_get(m, k)`. Roadmap 92 plans `m[k]`
   giving an option, `some(v)` or `none()`.
 - **Keys are atoms**: integers, strings or symbols. A list, pair or float can't be a key. For a grid, make a key of a
-  position: `y * 1000 + x`, or `show([x, y])`.
+  position: `y * 1000 + x`, or `show([x, y])`; a set (above) takes any data.
 
 ## Strings
 
@@ -273,9 +296,22 @@ string(104, 105)               # "hi", from bytes
 
 From std.ella: `split(s, sep)`, `split_spaces`, `split_lines`, `join(strs, sep)`, `chars(s)` (a list of one-character
 strings, UTF-8 aware), `trim`, `starts_with?`, `ends_with?`, `contains?`, `string_index`, `repeat_string`, `upcase`,
-`downcase`, `string->number` (`false` if it isn't one) and `number->string`.
+`downcase`, `string->number` (`false` if it isn't one), `number->string`, `string->int(s, base)` and
+`int->string(n, base)` (bases 2 to 36), and `string_less?` and `compare` for order.
 
-Go through a string's characters with `chars(s)`; a grid is `map(chars, split_lines(text))`.
+Go through a string's characters with `chars(s)`.
+
+## Grids
+
+```python
+g = grid(text)                 # a vector of rows of one-character strings; x the column, y the row
+grid_get(g, x, y)              # the cell, or false outside the grid
+grid_width(g)  grid_height(g)  grid_in?(g, x, y)
+neighbours(g, x, y)            # positions (x . y) above, right, below, left, inside g; neighbours8: diagonals too
+grid_find(g, "S")              # the first position holding "S", or false
+grid_positions(g)              # every position, row by row
+grid_set(g, x, y, "#")         # a new grid
+```
 
 ## Vectors
 
@@ -358,7 +394,7 @@ results.)
 - **`m[k]` is for vectors and strings**, not maps: use `map_get`.
 - **`f [x]` with a space is still `f[x]`**, an index. `for [a, b] in` and `assert [x] == y` are the exceptions.
 - **`in` is only part of `for`.** `x in xs` isn't an expression.
-- **There's no string ordering.** `<` takes numbers.
+- **`<` takes numbers.** For strings: `string_less?` or `compare`.
 - **Lambdas are one line.** For more, use a local `def`.
 - **`a.b` (without spaces) is reserved** for record fields later; a pair is `a . b`.
 - **Floats and integers don't mix.** `x + 1` on a float is an error; write `x + 1.0`.
@@ -370,4 +406,4 @@ results.)
   [examples/06-reading-files.ella](../examples/06-reading-files.ella).
 - Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
-  ranges, 87 for, 88 accumulating loops).
+  ranges, 87 for, 88 accumulating loops, 89 the everyday library).

@@ -1,0 +1,235 @@
+# 89 — the everyday standard library
+#
+#   ./eb experiments/89-everyday-library.ella
+#
+# What Advent of Code needs and std.ella (74) lacked, all in ella:
+#
+#   sets               set, add, remove, has?, union, intersection,
+#                      difference, set_items, set_size: a map to true
+#   queues             a queue, a deque, and a priority queue (a pairing
+#                      heap, for Dijkstra), each a value; a pop is a list
+#   lists by a key     sort_by, min_by, max_by, group_by, partition,
+#                      windows, enumerate
+#   grids              a vector of rows: grid(text), grid_get with bounds,
+#                      neighbours, grid_find, grid_set
+#   bases              string->int(s, base), int->string(n, base)
+#   order              compare (numbers, strings, symbols, lists) and
+#                      string_less?, so sort works on names
+#
+# string<? would be Scheme's name, but < is an operator in the surface
+# syntax, so a name can't hold it: string_less?.
+#
+# The acceptance test: each in 74's style with its edge cases, the errors,
+# and an AoC-style shortest path over a grid twice: steps through a maze
+# with the queue, and least total risk with the heap; then 100,000
+# elements through each queue, popped in order.
+
+import "../lib/std.ella"
+
+def check(label, got, want):
+    if got == want: print("ok  ", label, show(got))
+    else: print("FAIL", label, show(got), "wanted", show(want))
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+def even?(n): n % 2 == 0
+
+print("=== sets")
+s = set([3, 1, 3, 2])
+check("set             ", sort((<), set_items(s)), [1, 2, 3])
+check("set, nil        ", set_size(set(nil)), 0)
+check("set_size        ", set_size(s), 3)
+check("has?            ", [has?(s, 2), has?(s, 9)], [true, false])
+check("add             ", sort((<), set_items(add(s, 9))), [1, 2, 3, 9])
+check("add, again      ", add(s, 1) == s, true)
+check("remove          ", sort((<), set_items(remove(s, 2))), [1, 3])
+check("remove, absent  ", remove(s, 9) == s, true)
+check("union           ", sort((<), set_items(union(s, set([2, 5])))), [1, 2, 3, 5])
+check("intersection    ", sort((<), set_items(intersection(s, set([2, 3, 5])))), [2, 3])
+check("intersection, 0 ", set_size(intersection(s, set(nil))), 0)
+check("difference      ", sort((<), set_items(difference(s, set([2, 5])))), [1, 3])
+check("same elements   ", set([1, 2]) == set([2, 1, 2]), true)
+check("of positions    ", has?(set([1 . 2, 3 . 4]), 3 . 4), true)
+check("of strings      ", set_size(set(split_spaces("a b a c"))), 3)
+
+print("")
+print("=== queues")
+q = enqueue(enqueue(enqueue(empty_queue, 1), 2), 3)
+[a, q1] = dequeue(q)
+[b, q2] = dequeue(enqueue(q1, 4))
+check("dequeue         ", [a, b], [1, 2])
+check("first in        ", car(dequeue(q2)), 3)
+check("queue_empty?    ", [queue_empty?(empty_queue), queue_empty?(q2)], [true, false])
+check("emptied         ", queue_empty?(car(cdr(dequeue(enqueue(empty_queue, 'x))))), true)
+d = push_back(push_back(push_front(empty_deque, 1), 2), 3)
+check("pop_front       ", car(pop_front(d)), 1)
+check("pop_back        ", car(pop_back(d)), 3)
+d_fronted = push_front(push_front(push_front(empty_deque, 1), 2), 3)  # all in front: pop_back moves half
+[last1, d_rest] = pop_back(d_fronted)
+check("pop_back, moved ", [last1, car(pop_back(d_rest)), car(pop_front(d_rest))], [1, 2, 3])
+check("deque_empty?    ", [deque_empty?(empty_deque), deque_empty?(d)], [true, false])
+def drain_back(d):
+    if deque_empty?(d): nil
+    else:
+        [x, rest] = pop_back(d)
+        cons(x, drain_back(rest))
+check("drained, back   ", drain_back(foldl(push_front, empty_deque, [1, 2, 3, 4, 5])), [1, 2, 3, 4, 5])
+h = foldl(fn(h, p): heap_push(h, p, p * 10), empty_heap, [5, 2, 8, 1, 9])
+[p1, v1, h1] = heap_pop(h)
+check("heap_pop        ", [p1, v1], [1, 10])
+check("next least      ", car(heap_pop(h1)), 2)
+check("heap_empty?     ", [heap_empty?(empty_heap), heap_empty?(h)], [true, false])
+def drain(h):
+    if heap_empty?(h): nil
+    else:
+        [p, x, rest] = heap_pop(h)
+        cons(p, drain(rest))
+check("drained         ", drain(foldl(fn(h, p): heap_push(h, p, nil), empty_heap, [3, 1, 4, 1, 5, 9, 2, 6])),
+      [1, 1, 2, 3, 4, 5, 6, 9])
+check("floats          ", drain(heap_push(heap_push(empty_heap, 2.5, 'a), 0.5, 'b)), [0.5, 2.5])
+
+print("")
+print("=== lists, by a key")
+words = ["pear", "fig", "banana", "kiwi", "apple"]
+check("sort_by         ", sort_by(string_length, words), ["fig", "pear", "kiwi", "apple", "banana"])
+check("sort_by, names  ", sort_by(fn(w): w, words), ["apple", "banana", "fig", "kiwi", "pear"])
+check("sort_by, pairs  ", sort_by(fn(p): [cdr(p), car(p)], [2 . 1, 1 . 2, 1 . 1]), [1 . 1, 2 . 1, 1 . 2])
+check("sort_by, nil    ", sort_by(abs, nil), nil)
+check("min_by, max_by  ", [min_by(string_length, words), max_by(string_length, words)], ["fig", "banana"])
+check("min_by, a tie   ", min_by(string_length, ["pear", "kiwi"]), "pear")
+check("group_by        ", group_by(string_length, words), {3: ["fig"], 4: ["pear", "kiwi"], 5: ["apple"], 6: ["banana"]})
+check("group_by, nil   ", group_by(abs, nil), empty_map)
+check("partition       ", partition(even?, range(0, 7)), [[0, 2, 4, 6], [1, 3, 5]])
+check("partition, nil  ", partition(even?, nil), [nil, nil])
+check("windows         ", windows([1, 2, 3, 4], 3), [[1, 2, 3], [2, 3, 4]])
+check("windows, exact  ", windows([1, 2], 2), [[1, 2]])
+check("windows, short  ", windows([1, 2], 3), nil)
+check("enumerate       ", enumerate(['a, 'b, 'c]), [0 . 'a, 1 . 'b, 2 . 'c])
+check("enumerate, nil  ", enumerate(nil), nil)
+
+print("")
+print("=== bases")
+check("string->int     ", [string->int("ff", 16), string->int("FF", 16), string->int("-101", 2), string->int("z", 36)],
+      [255, 255, -5, 35])
+check("string->int, 10 ", string->int("0042", 10), 42)
+check("not a number    ", map(fn(t): string->int(t, 2), ["", "-", "102", "1 0"]), [false, false, false, false])
+check("int->string     ", [int->string(255, 16), int->string(-5, 2), int->string(0, 7), int->string(35, 36)],
+      ["ff", "-101", "0", "z"])
+check("round trip      ", all?(fn(n): string->int(int->string(n, 7), 7) == n, range(-50, 50)), true)
+
+print("")
+print("=== order")
+check("compare, numbers", [compare(1, 2), compare(2, 2), compare(3, 2), compare(1.5, 0.5)], [-1, 0, 1, 1])
+check("compare, strings", [compare("ab", "b"), compare("b", "ab"), compare("ab", "ab"), compare("a", "ab")],
+      [-1, 1, 0, -1])
+check("compare, UTF-8  ", compare("z", "é"), -1)
+check("compare, symbols", compare('apple, 'pear), -1)
+check("compare, lists  ", [compare([1, 2], [1, 3]), compare([1], [1, 0]), compare(nil, nil), compare([2], [1, 9])],
+      [-1, -1, 0, 1])
+check("compare, pairs  ", compare(1 . 2, 1 . 1), 1)
+check("compare, bools  ", compare(false, true), -1)
+check("string_less?    ", [string_less?("al", "alice"), string_less?("bob", "al")], [true, false])
+check("sort, names     ", sort(string_less?, ["bob", "alice", "al", "Zed"]), ["Zed", "al", "alice", "bob"])
+
+print("")
+print("=== grids")
+g = grid("ab\ncd\nef\n")
+check("grid            ", g, vector(vector("a", "b"), vector("c", "d"), vector("e", "f")))
+check("width, height   ", [grid_width(g), grid_height(g)], [2, 3])
+check("grid, empty     ", [grid_width(grid("")), grid_height(grid(""))], [0, 0])
+check("grid_get        ", [grid_get(g, 1, 0), grid_get(g, 0, 2)], ["b", "e"])
+check("outside         ", [grid_get(g, 2, 0), grid_get(g, 0, 3), grid_get(g, -1, 0)], [false, false, false])
+check("grid_in?        ", [grid_in?(g, 1, 2), grid_in?(g, 1, 3)], [true, false])
+check("neighbours      ", neighbours(g, 1, 1), [1 . 0, 1 . 2, 0 . 1])
+check("a corner        ", neighbours(g, 0, 0), [1 . 0, 0 . 1])
+check("neighbours8     ", neighbours8(g, 0, 1), [0 . 0, 1 . 0, 1 . 1, 1 . 2, 0 . 2])
+check("grid_find       ", [grid_find(g, "d"), grid_find(g, "z")], [1 . 1, false])
+check("grid_positions  ", length(grid_positions(g)), 6)
+check("grid_set        ", grid_get(grid_set(g, 0, 1, "#"), 0, 1), "#")
+check("unchanged       ", grid_get(g, 0, 1), "c")
+check("characters      ", grid("né\n"), vector(vector("n", "é")))
+
+print("")
+print("=== errors")
+report("dequeue, empty: ", fn(): dequeue(empty_queue))
+report("pop_back, empty:", fn(): pop_back(empty_deque))
+report("heap_pop, empty:", fn(): heap_pop(empty_heap))
+report("min_by of nil:  ", fn(): min_by(abs, nil))
+report("windows of 0:   ", fn(): windows([1], 0))
+report("a base of 1:    ", fn(): string->int("1", 1))
+report("compare 1, \"a\": ", fn(): compare(1, "a"))
+report("grid_set out:   ", fn(): grid_set(g, 5, 5, "#"))
+
+print("")
+print("=== shortest paths over a grid")
+maze = grid(join(["S..#....",
+                  ".#.#.##.",
+                  ".#...#..",
+                  ".####.#.",
+                  "......#E"], "\n"))
+def open?(p): grid_get(maze, car(p), cdr(p)) != "#"
+# Breadth first, with the queue: the fewest steps from S to E.
+def steps(g, start, goal):
+    def go(q, seen):
+        if queue_empty?(q): false
+        else:
+            [item, rest] = dequeue(q)
+            [p, n] = item
+            if p == goal: n
+            else:
+                ps = filter(fn(r): open?(r) and not has?(seen, r), neighbours(g, car(p), cdr(p)))
+                go(foldl(fn(q, r): enqueue(q, [r, n + 1]), rest, ps), union(seen, set(ps)))
+    go(enqueue(empty_queue, [start, 0]), set([start]))
+print("  maze steps:", steps(maze, grid_find(maze, "S"), grid_find(maze, "E")))
+
+# Dijkstra, with the heap: entering a cell costs its digit; the least total
+# from the top left to the bottom right (AoC 2021 day 15's example).
+risks = grid(join(["1163751742", "1381373672", "2136511328", "3694931569", "7463417111",
+                   "1319128137", "1359912421", "3125421639", "1293138521", "2311944581"], "\n"))
+def risk(p): string->int(grid_get(risks, car(p), cdr(p)), 10)
+def least_risk(g, start, goal):
+    def go(h, done):
+        if heap_empty?(h): false
+        else:
+            [d, p, rest] = heap_pop(h)
+            if p == goal: d
+            elif has?(done, p): go(rest, done)
+            else:
+                todo = for r in neighbours(g, car(p), cdr(p)), acc = rest:
+                    if has?(done, r): acc else: heap_push(acc, d + risk(r), r)
+                go(todo, add(done, p))
+    go(heap_push(empty_heap, 0, 0 . 0), set(nil))
+print("  least risk:", least_risk(risks, 0 . 0, (grid_width(risks) - 1) . (grid_height(risks) - 1)))
+
+print("")
+print("=== 100,000 through each")
+n = 100000
+keys = map(fn(i): (i * 7919) % n, range(0, n))            # 0 .. n-1, shuffled
+full = foldl(fn(h, k): heap_push(h, k, k), empty_heap, keys)
+[emptied, sorted?, prev] = while not heap_empty?(hp), hp = full, ok = true, prev = -1:
+    [k, x, rest] = heap_pop(hp)
+    (rest, ok and k > prev, k)
+check("heap, in order  ", [sorted?, prev], [true, n - 1])
+[qq, total] = while not queue_empty?(qq), qq = foldl(enqueue, empty_queue, range(0, n)), total = 0:
+    [x, rest] = dequeue(qq)
+    (rest, total + x)
+check("queue, summed   ", total, n * (n - 1) / 2)
+[dd, firsts] = while not deque_empty?(dd), dd = foldl(push_front, empty_deque, range(0, n)), firsts = 0:
+    [x, rest] = pop_back(dd)
+    (rest, if x == firsts: firsts + 1 else: -n)
+check("deque, from back", firsts, n)
+
+print("")
+print("=== found on the way: a block ends its expression")
+# A line starting with [ after a loop's block is a line of its own, not an
+# index into the loop's value (the reader read it as one until 89).
+def halves_of(xs):
+    [small, big] = for x in xs, small = nil, big = nil:
+        if x < 5: (x . small, big) else: (small, x . big)
+    [length(small), length(big)]
+check("after a block   ", halves_of([1, 7, 3, 9, 4]), [3, 2])

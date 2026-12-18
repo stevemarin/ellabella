@@ -19,10 +19,28 @@
 #   append_all(xss)        the lists of xss, one after another
 #   unique(xs)             xs with each value once, where it first occurs
 #   sort(less?, xs)        xs in order: less?(a, b) when a goes first; stable
+#   sort_by(key, xs)       xs in order of key(x), compared by compare; stable
+#   min_by(key, xs)        the first x with the least key(x); an error for nil
+#   max_by(key, xs)        the first x with the greatest key(x); an error for nil
+#   group_by(key, xs)      a map: each key(x) to the xs with that key, in order
+#                          (the keys are a map's: integers, strings or symbols)
+#   partition(ok?, xs)     [the xs for which ok?(x), the others], each in order
+#   windows(xs, n)         each run of n consecutive elements: windows([1, 2, 3], 2)
+#                          is [[1, 2], [2, 3]]; nil if xs has fewer than n
+#   enumerate(xs)          [cons(0, x0), cons(1, x1), ...]
 # Numbers:
 #   sum(xs) product(xs) abs(n)  min(a, b)  max(a, b)
 #   minimum(xs)  maximum(xs)    the least and greatest of xs; an error for nil
 #   (integers or floats, but not both at once: 1 + 1.5 is an error, 80)
+#   string->int(s, base)   the integer s spells in base 2 to 36 ("ff", 16 is 255;
+#                          letters either case, a leading -), or false
+#   int->string(n, base)   n's digits in base 2 to 36, lower case
+# Order (89):
+#   compare(a, b)          -1, 0 or 1: a before, the same as, or after b. Numbers
+#                          (of one kind), strings (by bytes, so by code point),
+#                          symbols (by name), booleans (false first), and lists
+#                          and pairs, element by element (a prefix first)
+#   string_less?(a, b)     is a before b? sort(string_less?, names) sorts names
 # Strings (bytes, 24: string_ref is a byte, lengths count bytes):
 #   split(s, sep)          the pieces of s between occurrences of sep
 #   split_spaces(s)        the words of s: runs of anything but whitespace
@@ -36,12 +54,42 @@
 #   upcase(s)  downcase(s) with ASCII letters changed, other bytes as they are
 #   string->number(s)      the integer ("-42") or float ("2.5e-3") s spells, or false
 #   number->string(n)      n's digits; a float's, the shortest that read back
+#   (in another base: string->int, int->string, under Numbers)
 # Maps:
 #   map_entries(m)         [cons(k, v), ...] in map_keys's order
 #   map_values(m)          the values, in the same order
 #   map_from(pairs)        a map of [cons(k, v), ...]; a later pair wins
 #   map_update(m, k, f, d) m with k's value v replaced by f(v), or by f(d)
 #                          if m has no k
+# Sets (89): a set is a map from each element's text, show(x), to the
+# element, so an element may be any data, positions and lists too (a map's
+# keys are atoms), and == compares two sets.
+#   set(xs)                the set of xs's elements
+#   add(s, x)  remove(s, x)   s with x, or without it
+#   has?(s, x)             is x in s?
+#   union(a, b)  intersection(a, b)  difference(a, b)   (difference: a's not in b)
+#   set_items(s)           the elements, in the order of their texts' map keys
+#   set_size(s)            how many
+# Queues (89), each a value: an operation returns a new one. Taking from an
+# empty one is an error; a pop returns a list, so [x, q2] = dequeue(q).
+#   empty_queue            first in, first out
+#   enqueue(q, x)  dequeue(q) -> [x, rest]  queue_empty?(q)
+#   empty_deque            both ends
+#   push_front(d, x)  push_back(d, x)  pop_front(d) -> [x, rest]
+#   pop_back(d) -> [x, rest]  deque_empty?(d)
+#   empty_heap             a priority queue (a pairing heap): least priority first
+#   heap_push(h, priority, x)  heap_pop(h) -> [priority, x, rest]  heap_empty?(h)
+#                          (priorities are numbers; equal ones in no set order)
+# Grids (89): a vector of rows, each a vector of cells; x the column and y
+# the row, from 0 at the top left; a position is cons(x, y).
+#   grid(text)             a grid of text's lines, a cell each character, as a string
+#   grid_width(g)  grid_height(g)  grid_in?(g, x, y)
+#   grid_get(g, x, y)      the cell, or false outside the grid
+#   grid_set(g, x, y, v)   g with that cell v (it copies the row and the rows' vector)
+#   neighbours(g, x, y)    the positions above, right, below and left that are in g
+#   neighbours8(g, x, y)   the eight around, diagonals too, those in g
+#   grid_positions(g)      every position, row by row
+#   grid_find(g, v)        the first position whose cell is v, row by row, or false
 
 import "build.eb" string_join list->map
 
@@ -50,6 +98,12 @@ export sum product abs min max minimum maximum
 export split split_spaces split_lines join chars trim starts_with? ends_with? contains? string_index
 export repeat_string upcase downcase string->number number->string
 export map_entries map_values map_from map_update
+export sort_by min_by max_by group_by partition windows enumerate
+export string->int int->string compare string_less?
+export set add remove has? union intersection difference set_items set_size
+export empty_queue enqueue dequeue queue_empty? empty_deque push_front push_back pop_front pop_back deque_empty?
+export empty_heap heap_push heap_pop heap_empty?
+export grid grid_width grid_height grid_in? grid_get grid_set neighbours neighbours8 grid_positions grid_find
 
 # ---------------------------------------------------------------- lists
 def filter(ok?, xs):
@@ -241,3 +295,184 @@ def map_values(m): map(fn(k): map_get(m, k), map_keys(m))
 def map_from(pairs): list->map(pairs)
 def map_update(m, k, f, d):
     map_set(m, k, f(if map_has?(m, k): map_get(m, k) else: d))
+
+# ---------------------------------------------------------------- lists, by a key (89)
+# Each key is computed once: xs decorated with its keys, sorted, undecorated.
+def sort_by(key, xs):
+    map(cdr, sort(fn(a, b): compare(car(a), car(b)) < 0, map(fn(x): cons(key(x), x), xs)))
+
+def best_by(who, better?, key, xs):     # the first x whose key no later key beats
+    if null?(xs): error(string_append(who, ": an empty list"))
+    else:
+        [best, k] = for x in cdr(xs), best = car(xs), k = key(car(xs)):
+            kx = key(x)
+            if better?(compare(kx, k)): (x, kx) else: (best, k)
+        best
+def min_by(key, xs): best_by("min_by", fn(c): c < 0, key, xs)
+def max_by(key, xs): best_by("max_by", fn(c): c > 0, key, xs)
+
+def group_by(key, xs):                  # from the last x, so each group is in order
+    foldl(fn(m, x): map_update(m, key(x), fn(g): cons(x, g), nil), empty_map, reverse(xs))
+
+def partition(ok?, xs):
+    [yes, no] = for x in reverse(xs), yes = nil, no = nil:
+        if ok?(x): (x . yes, no) else: (yes, x . no)
+    [yes, no]
+
+def windows(xs, n):
+    if n <= 0: error("windows: n must be at least 1, not", n)
+    else:
+        def go(ys, k, acc):             # k: how many of ys are left
+            if k < n: reverse(acc)
+            else: go(cdr(ys), k - 1, cons(take(ys, n), acc))
+        go(xs, length(xs), nil)
+
+def enumerate(xs):
+    [n, acc] = for x in xs, i = 0, acc = nil: (i + 1, cons(i, x) . acc)
+    reverse(acc)
+
+# ---------------------------------------------------------------- bases (89)
+def digit_value(b):                     # a digit's value in any base up to 36, or 99
+    if b >= 48 and b <= 57: b - 48
+    elif b >= 97 and b <= 122: b - 87
+    elif b >= 65 and b <= 90: b - 55
+    else: 99
+
+def check_base(who, base):
+    if not int?(base) or base < 2 or base > 36: error(string_append(who, ": a base is 2 to 36, not"), base)
+    else: nil
+
+def string->int(s, base):
+    check_base("string->int", base)
+    neg = string_length(s) > 0 and string_ref(s, 0) == 45
+    start = if neg: 1 else: 0
+    def go(i, n):
+        if i == string_length(s): n
+        elif digit_value(string_ref(s, i)) < base: go(i + 1, n * base + digit_value(string_ref(s, i)))
+        else: false
+    if start == string_length(s): false
+    else:
+        n = go(start, 0)
+        if n == false: false elif neg: 0 - n else: n
+
+def int->string(n, base):
+    check_base("int->string", base)
+    def digit(d): if d < 10: d + 48 else: d + 87
+    def go(m, acc): if m == 0: acc else: go(m / base, cons(digit(m % base), acc))
+    def text(bs):
+        b = transient("")
+        for c in bs: push!(b, c)
+        freeze!(b)
+    if n == 0: "0"
+    elif n < 0: string_append("-", text(go(0 - n, nil)))
+    else: text(go(n, nil))
+
+# ---------------------------------------------------------------- order (89)
+def sign(n): if n < 0: -1 elif n > 0: 1 else: 0
+
+def string_compare(a, b):
+    def go(i):
+        if i == string_length(a): if i == string_length(b): 0 else: -1
+        elif i == string_length(b): 1
+        elif string_ref(a, i) == string_ref(b, i): go(i + 1)
+        else: sign(string_ref(a, i) - string_ref(b, i))
+    go(0)
+
+def compare(a, b):
+    if int?(a) and int?(b): sign(a - b)
+    elif float?(a) and float?(b): if a < b: -1 elif a > b: 1 else: 0
+    elif str?(a) and str?(b): string_compare(a, b)
+    elif sym?(a) and sym?(b): string_compare(symbol->string(a), symbol->string(b))
+    elif boolean?(a) and boolean?(b): if a == b: 0 elif a: 1 else: -1
+    elif null?(a) and (null?(b) or pair?(b)): if null?(b): 0 else: -1
+    elif pair?(a) and null?(b): 1
+    elif pair?(a) and pair?(b):
+        c = compare(car(a), car(b))
+        if c == 0: compare(cdr(a), cdr(b)) else: c
+    else: error("compare: no order between", [a, b])
+
+def boolean?(x): x == true or x == false
+def string_less?(a, b): string_compare(a, b) < 0
+
+# ---------------------------------------------------------------- sets (89)
+def add(s, x): map_set(s, show(x), x)
+def set(xs): foldl(add, empty_map, xs)
+def remove(s, x): map_remove(s, show(x))
+def has?(s, x): map_has?(s, show(x))
+def union(a, b): foldl(fn(s, k): map_set(s, k, map_get(b, k)), a, map_keys(b))
+def intersection(a, b): foldl(fn(s, k): if map_has?(b, k): s else: map_remove(s, k), a, map_keys(a))
+def difference(a, b): foldl(map_remove, a, map_keys(b))
+def set_items(s): map_values(s)
+def set_size(s): map_size(s)
+
+# ---------------------------------------------------------------- queues (89)
+# A queue is cons(front, back), back last first: a dequeue from an empty
+# front reverses the back, so each element is moved once.
+empty_queue = cons(nil, nil)
+def enqueue(q, x): cons(car(q), cons(x, cdr(q)))
+def queue_empty?(q): null?(car(q)) and null?(cdr(q))
+def dequeue(q):
+    if pair?(car(q)): [car(car(q)), cons(cdr(car(q)), cdr(q))]
+    elif null?(cdr(q)): error("dequeue: an empty queue")
+    else: dequeue(cons(reverse(cdr(q)), nil))
+
+# A deque is cons(front, back) too; a pop from an empty end takes half of
+# the other, so a run of pops from one end is amortized O(1).
+empty_deque = cons(nil, nil)
+def push_front(d, x): cons(cons(x, car(d)), cdr(d))
+def push_back(d, x): cons(car(d), cons(x, cdr(d)))
+def deque_empty?(d): null?(car(d)) and null?(cdr(d))
+def halves(xs):                         # [the first half, the rest reversed]
+    n = length(xs) / 2
+    [take(xs, n), reverse(drop(xs, n))]
+def pop_front(d):
+    if pair?(car(d)): [car(car(d)), cons(cdr(car(d)), cdr(d))]
+    elif null?(cdr(d)): error("pop_front: an empty deque")
+    elif null?(cdr(cdr(d))): [car(cdr(d)), empty_deque]
+    else:
+        [keep, moved] = halves(cdr(d))
+        pop_front(cons(moved, keep))
+def pop_back(d):
+    if pair?(cdr(d)): [car(cdr(d)), cons(car(d), cdr(cdr(d)))]
+    elif null?(car(d)): error("pop_back: an empty deque")
+    elif null?(cdr(car(d))): [car(car(d)), empty_deque]
+    else:
+        [keep, moved] = halves(car(d))
+        pop_back(cons(keep, moved))
+
+# A heap is nil or [priority, x, children], children heaps. A pop merges the
+# children in pairs, left to right, then the pairs right to left (the
+# two-pass pairing heap), both loops tail calls, so a heap of any size pops.
+empty_heap = nil
+def heap_empty?(h): null?(h)
+def heap_merge(a, b):
+    if null?(a): b
+    elif null?(b): a
+    elif car(b) < car(a): [car(b), car(cdr(b)), cons(a, car(cdr(cdr(b))))]
+    else: [car(a), car(cdr(a)), cons(b, car(cdr(cdr(a))))]
+def heap_push(h, priority, x): heap_merge([priority, x, nil], h)
+def heap_pop(h):
+    if null?(h): error("heap_pop: an empty heap")
+    else:
+        def pairs(hs, acc):             # merged in pairs, last pair first
+            if null?(hs): acc
+            elif null?(cdr(hs)): cons(car(hs), acc)
+            else: pairs(cdr(cdr(hs)), cons(heap_merge(car(hs), car(cdr(hs))), acc))
+        [car(h), car(cdr(h)), foldl(heap_merge, nil, pairs(car(cdr(cdr(h))), nil))]
+
+# ---------------------------------------------------------------- grids (89)
+def grid(text): list->vector(map(fn(line): list->vector(chars(line)), split_lines(text)))
+def grid_height(g): vector_length(g)
+def grid_width(g): if vector_length(g) == 0: 0 else: vector_length(vector_ref(g, 0))
+def grid_in?(g, x, y): y >= 0 and y < vector_length(g) and x >= 0 and x < vector_length(vector_ref(g, y))
+def grid_get(g, x, y): if grid_in?(g, x, y): vector_ref(vector_ref(g, y), x) else: false
+def grid_set(g, x, y, v):
+    if grid_in?(g, x, y): vector_set(g, y, vector_set(vector_ref(g, y), x, v))
+    else: error("grid_set: outside the grid", cons(x, y))
+def in_grid(g, x, y, steps):
+    filter(fn(p): grid_in?(g, car(p), cdr(p)), map(fn(d): cons(x + car(d), y + cdr(d)), steps))
+def neighbours(g, x, y): in_grid(g, x, y, [0 . -1, 1 . 0, 0 . 1, -1 . 0])
+def neighbours8(g, x, y): in_grid(g, x, y, [-1 . -1, 0 . -1, 1 . -1, 1 . 0, 1 . 1, 0 . 1, -1 . 1, -1 . 0])
+def grid_positions(g):
+    append_all(map(fn(y): map(fn(x): cons(x, y), range(0, vector_length(vector_ref(g, y)))), range(0, vector_length(g))))
+def grid_find(g, v): find(fn(p): grid_get(g, car(p), cdr(p)) == v, grid_positions(g))

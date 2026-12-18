@@ -17,7 +17,8 @@ Plan 5).
   native program does.
 - `prelude.eb`, `lib/`: the standard library. It stays at the repo root; experiments import it by relative path
   (`"../lib/streams.eb"`). `lib/std.ella` (74) is the library for programs, in the surface syntax: lists, numbers,
-  strings, maps. The implementation's own libraries don't import it.
+  strings, maps, and since 89 sets (a map from each element's `show` text to it, since a map's keys are atoms), a
+  queue, a deque, a pairing heap, grids and `compare`. The implementation's own libraries don't import it.
 - `lib/surface.eb` (44): the surface-syntax reader, in eb. A `.ella` file is read with it into the same S-expressions;
   the harnesses run `.ella` experiments too. docs/surface-syntax.md §5.1 has the mapping. Surface splices (45) expand
   through `splice-args` in `prelude.eb` and run while generating (later.eb). A module an experiment only imports goes
