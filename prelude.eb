@@ -192,7 +192,7 @@
     (let* (((pat . body) (syntax-parts c)) (p (syntax->datum pat)))
       (if (eq? p 'else)
           (cons 'else (code-of-body body))
-          (let* ((d (declared (car p))) (n (desc-name d)) (fs (desc-fields d)))
+          (let* ((d (case-declared (car p))) (n (desc-name d)) (fs (desc-fields d)))
             (if (not (= (length (cdr p)) (length fs)))
                 (error "match:" p "binds" (length (cdr p)) "fields, but" n "has" (length fs))
                 (cons `(record-of? ~t ~(lift n))
@@ -208,10 +208,10 @@
 
 (def~ match-missing                ; the cases of a variant no clause handles
   (fn (pats)
-    (let* ((tags (map car pats)) (v (desc-variant (declared (car tags)))))
+    (let* ((tags (map car pats)) (v (desc-variant (case-declared (car tags)))))
       (if (null? v) nil
           (foldr (fn (c rest) (if (memq c tags) rest (cons c rest))) nil
-                 (desc-cases (declared v)))))))
+                 (desc-cases (case-declared v)))))))
 (def~ memq (fn (x xs) (and (pair? xs) (or (eq? x (car xs)) (memq x (cdr xs))))))
 
 (def~ match-clauses
@@ -457,7 +457,7 @@
           ((eq? (car d) '%map-open) (foldr append nil (map (fn (e) (pat-names (cadr e))) (cdr d))))
           ((eq? (car d) '%map-rest)
            (append (pat-names (cadr d)) (foldr append nil (map (fn (e) (pat-names (cadr e))) (cddr d)))))
-          (else nil))))
+          (else (if (case-pattern? d) (foldr append nil (map pat-names (cdr d))) nil)))))   ; some(v) (92)
 (def~ pat-check                       ; reserved and repeated names, before any code
   (fn (d binds)
     (letrec go (fn (ns seen)
@@ -800,7 +800,7 @@
 
 (def~ pat-case                        ; circle(r, ...): the record's case, its fields by position
   (fn (d v fail binds k)
-    (let r (if (case-pattern? d) (try (fn () (declared (car d)))) (cons #f nil))
+    (let r (if (case-pattern? d) (try (fn () (case-declared (car d)))) (cons #f nil))
       (cond ((not (case-pattern? d)) (error "not a pattern:" (pat-text d)))
             ((not (and (car r) (pair? (cdr r)) (eq? (car (cdr r)) 'record)))
              (error "match:" (pat-name-text (car d)) "isn't a record or a variant's case, in" (pat-text d)))
@@ -861,3 +861,38 @@
             (if (pair? missing) (error "match: no clause for" missing) nil))))))
 (def~ filter-list (fn (ok? xs) (cond ((null? xs) nil) ((ok? (car xs)) (cons (car xs) (filter-list ok? (cdr xs))))
                                      (else (filter-list ok? (cdr xs))))))
+;; ================================================================ options and key proofs (92)
+;;
+;; What may be missing is an option: some(value) or none(), records of the
+;; variant option. They are built into the prelude, so a program's match
+;; can take them apart (some(v), none()) without declaring them: a case a
+;; module doesn't declare is looked up in builtin-variants.
+;;
+;; m[k] on a map is some(v) or none(). A key proof, made by keys-of or
+;; key-in, says its key is in a map: m[p] is then v itself, no option made.
+;; A proof is a record (key-in map key); (key p) is its key. A proof for
+;; another map whose key m lacks is an error, never a wrong value.
+
+(def~ builtin-variants
+  '((option variant option (some none))
+    (some record some ((value any)) option)
+    (none record none () option)))
+(def~ case-declared                   ; declared, or one of the prelude's own variants
+  (fn (n) (let r (try (fn () (declared n)))
+            (cond ((car r) (cdr r))
+                  ((assq n builtin-variants) (cdr (assq n builtin-variants)))
+                  (else (declared n))))))
+(def~ assq (fn (x xs) (cond ((null? xs) #f) ((eq? (car (car xs)) x) (car xs)) (else (assq x (cdr xs))))))
+
+(def (some v) (make-record 'some v))
+(def (none) (make-record 'none))
+(def (some? o) (record-of? o 'some))
+(def (none? o) (record-of? o 'none))
+(def (option? o) (record-in? o '(some none)))
+(def (some-value o) (record-get o 'some 0))
+(def (value-or o default) (if (record-of? o 'some) (record-get o 'some 0) default))
+
+(def (key-in m k) (if (map-has? m k) (some (make-record 'key-in m k)) (none)))
+(def (keys-of m) (map (fn (k) (make-record 'key-in m k)) (map-keys m)))
+(def (key p) (record-get p 'key-in 1))
+(def (key-proof? p) (record-of? p 'key-in))

@@ -61,7 +61,7 @@ print("=== a step to a line")
 input = "57\n57\n76\n43\n76\n57\n43\n12"
 top = input
     >>> split_lines
-    >>> map(string->number)      # comments between steps are fine
+    >>> map(s => some_value(string->number(s)))   # comments between steps are fine
     >>> sort((<))
     >>> take(it, 3)
 print("the three least:", top)
@@ -71,7 +71,7 @@ print("")
 print("=== a pipeline with no value first is a function")
 parse =
     >>> split_lines
-    >>> map(string->number)
+    >>> map(s => some_value(string->number(s)))
 print("parse:          ", parse("1\n2\n3"))
 double_inc = >>> inc >>> n => n * 2
 print("composed:       ", map(double_inc, [1, 2, 3]))
@@ -99,7 +99,7 @@ print("")
 print("=== the product of the three most common numbers")
 p = input
     >>> split_lines
-    >>> map(string->number)
+    >>> map(s => some_value(string->number(s)))
     >>> counts
     >>> map_entries
     >>> sort((_ . a, _ . b) => a > b)     # by count, most first

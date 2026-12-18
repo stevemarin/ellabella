@@ -175,6 +175,13 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   record's case with patterns for fields, `pattern if test: body` a guard (the reader's `(%guard p test)`), and the
   reader adds `(%nomatch fail)` to a `match` block (prelude.eb's "match on patterns"); a match of plain cases without
   it, an S-expression file's, generates the `cond` it did (`match-simple?`), since 24 and 37 print that code.
+- Since 92 `option` (`some`/`none`) is the prelude's ("options and key proofs"): patterns find a case a module doesn't
+  declare in `builtin-variants` (`case-declared`, which match's code calls instead of `declared`). `m[k]` on a map is
+  native.eb's `index-map`: `(make-record 'some v)` or `'none`, or the value for a key proof, a record
+  `(key-in map key)`. The checker types `index`, `keys-of`, `key-in` itself (types.eb's `ty-keyed`); `(option t)` is a
+  real type, and `(key-of m)` names a map's variable. `make-record` counts a record's words for the meters
+  (`m-words!`). A lambda's one case parameter is a pattern (surface.eb's `lambda-expr`), since `(x t)` is also how
+  `x: t` reads.
 - Since the freeze (2026-12-14, after 80) the prototype gets no new features, and nothing needs it to run: the native
   program is built from a seed, `bootstrap/eb-seed.c`, the native program's C with no standard library's path in it
   (`build/native/eb --seed` writes it). `./eb` builds it with cc and has it build eb0 (`--build --stdlib=DIR`),

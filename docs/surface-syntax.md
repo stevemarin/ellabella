@@ -796,6 +796,26 @@ when the clause may fail in several places). A match whose clauses are all cases
 `(%nomatch ...)`, an S-expression file's, generates the `cond` it did before. `case` stays for S-expression code: its
 clause is a list of keys. [91-match-patterns.ella](../experiments/91-match-patterns.ella) is the acceptance test.
 
+## 22. Options and key proofs (92)
+
+```python
+match m[k]:
+    some(v): v
+    none(): 0
+m[k] >>> some(v) => v * 2
+total = for p in keys_of(m), acc = 0: acc + m[p]
+```
+
+`option` is the prelude's variant, `some(value)` or `none()` (prelude.eb's "options and key proofs"): a `match` or a
+pattern finds a case a module doesn't declare in the prelude's `builtin-variants`, so `some(v)` and `none()` are
+patterns anywhere, with 91's coverage. `some`, `none`, `some?`, `none?`, `some_value` and `value_or` are functions. A
+lambda's one parameter that is a case, `some(v) => e`, is a pattern (the reader's `(fn (%p1) (%let-pattern ...))`),
+since a parameter list reads `some(v)` as `some: v`; a case with several fields is a pattern in any parameter list.
+`m[k]` on a map is the `index` primitive's: `some(v)` or `none()`, or the value itself when `k` is a key proof, a
+record `(key-in map key)` that `keys_of(m)` and `key_in(m, k)` make. The proof is checked when it is used: its key must
+be in the map indexed. The checker types `m[k]` as `option[v]`, `m[p]` as `v` where `p: key_of[m]`, and a proof for
+another map's variable as an error. [92-options.ella](../experiments/92-options.ella) is the acceptance test.
+
 ## References
 
 - **[AR18]** Nada Amin and Tiark Rompf. Collapsing Towers of Interpreters. Proc. ACM Program. Lang. 2, POPL, Article

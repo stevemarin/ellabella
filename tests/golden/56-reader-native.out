@@ -1,13 +1,13 @@
 === the prelude, read at stage 0 and natively
-forms: 106   the same text: #t
+forms: 120   the same text: #t
 the first, as read:
   (22: def~ bind-pattern (23: fn (23: p ex var? binds k) (24: cond (24: (24: eq? p (24: quote _)) (24: gen-let (24: quote _) ex (24: fn (24: v) (24: k binds)))) (25: (25: sym? p) (25: gen-let p ex (25: fn (25: v) (25: k (25: cons (25: cons p v) binds))))) (26: (26: pair? p) (27: if var? (28: bind-items (28: pattern-items p) (28: pattern-tail p) ex binds k) (29: gen-let (29: quote xs) ex (30: fn (30: v) (30: bind-items (30: pattern-items p) (30: pattern-tail p) v binds k))))) (31: else (31: error "let*: bad pattern" p)))))
 stage 0: #time
 native: #time
 
 === a native program that reads files
-(("../prelude.eb" 106) ("../lib/read.eb" 44) ("56-reader-native.msp" 22))
-stage 0 says: (("../prelude.eb" 106) ("../lib/read.eb" 44) ("56-reader-native.msp" 22))
+(("../prelude.eb" 120) ("../lib/read.eb" 44) ("56-reader-native.msp" 22))
+stage 0 says: (("../prelude.eb" 120) ("../lib/read.eb" 44) ("56-reader-native.msp" 22))
 
 === corners
   (1: [] a b)

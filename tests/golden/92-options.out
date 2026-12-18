@@ -1,0 +1,40 @@
+=== m[k] is an option
+apples:    #<some 3>
+plums:     #<some nil>  (a stored nil)
+kiwis:     #<none>  (missing)
+counts:    ("3 left" "sold out" "none recorded" "not stocked")
+value_or:  0 3
+a step:    30
+a lambda:  (2 3)
+no match:  LangError: some(n) doesn't match #<none>
+map_get:   0
+
+=== std.ella's lookups
+find:           #<some 5> #<none>
+string->int:    #<some 255> #<none>
+string->number: #<some 2.5> #<none>
+grid_get:       #<some "d"> #<none>
+grid_find:      #<some (0 . 1)> #<none>
+
+=== key proofs
+total:          10
+keys:           ("apples" "plums" "pears")
+pears, proved:  3
+kiwis:          #<none>
+words, m[k]:    2  (its some)
+words, m[p]:    0
+words, a loop:  0
+words, keys_of: 9  (a proof is made once, 3 words each)
+another map:    3
+not its key:    LangError: index: a key proof for another map: "apples" isn't in this one
+
+=== while the file is built
+m[k] is an option:      fine
+m[k] isn't an int:      line 1: def f: f's result is an int, but this is an option[int]
+a key of another type:  line 1: def f: this map's keys are str, not int
+a proof is the value:   fine
+another map's proof:    line 1: def f: a key proof for n indexes m: prove the key for this map
+keys_of's proofs:       fine
+a proof isn't a key:    line 1: def f: f's result is a str, but this is a key_of[m]
+none() is uncovered:    LangError: match: no clause for (none)
+some's one field:       LangError: match: some(a, b) binds 2 fields, but some has 1

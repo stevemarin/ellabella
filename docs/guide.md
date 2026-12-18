@@ -296,8 +296,17 @@ empty_map
 From std.ella: `map_entries(m)` (a list of `k . v`), `map_values`, `map_from(pairs)`, `map_update(m, k, f, default)`,
 and `counts(xs)` (each element to how many times it occurs).
 
-- **`m[k]` doesn't work on a map** (`[]` indexes vectors and strings): write `map_get(m, k)`. Roadmap 92 plans `m[k]`
-  giving an option, `some(v)` or `none()`.
+- **`m[k]` is an option**: `some(v)`, or `none()` for a missing key (so a stored `nil` is `some(nil)`). Take it apart
+  with `match` (`some(v): ...`, `none(): ...`), a step (`m[k] >>> some(v) => v`) or `value_or(m[k], default)`;
+  `map_get(m, k, default)` still gives the value.
+- **A key proof skips the option**: `keys_of(m)` gives a proof for each key, `key_in(m, k)` `some(proof)` or `none()`,
+  and `key(p)` is its key. `m[p]` is the value itself, nothing allocated:
+
+```python
+total = for p in keys_of(prices), acc = 0: acc + prices[p]
+```
+
+- std.ella's lookups return options too: `find`, `grid_get`, `grid_find`, `string->int`, `string->number`.
 - **Keys are atoms**: integers, strings or symbols. A list, pair or float can't be a key. For a grid, make a key of a
   position: `y * 1000 + x`, or `show([x, y])`; a set (above) takes any data.
 
@@ -420,15 +429,15 @@ if car(r): cdr(r) else: print("failed:", cdr(r))
 ```
 
 An error isn't a value: `error` raises, unwinding to the nearest `try`, and the program stops if there is none. `try`
-is what turns one into a value. (Roadmap 92 plans options for lookups that may miss, and later `ok(v)` and `err(msg)`
-results.)
+is what turns one into a value. A lookup that may miss gives an option instead (see Maps); `ok(v)` and `err(msg)`
+results are planned.
 
 ## Gotchas
 
 - **`=` binds; it doesn't assign.** A variable never changes; `var` and `while` without accumulators exist only in
   kernels (code compiled to C). A builder (`transient`, `push!`, `map_set!`, `freeze!`) is the one mutable thing: see
   "for and assert".
-- **`m[k]` is for vectors and strings**, not maps: use `map_get`.
+- **`m[k]` on a map is an option**, `some(v)` or `none()`, not the value: match it, or index with a key proof.
 - **`f [x]` with a space is still `f[x]`**, an index. `for [a, b] in` and `assert [x] == y` are the exceptions.
 - **`in` is only part of `for`.** `x in xs` isn't an expression.
 - **`<` takes numbers.** For strings: `string_less?` or `compare`.
@@ -443,4 +452,4 @@ results.)
   [examples/06-reading-files.ella](../examples/06-reading-files.ella).
 - Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
-  ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match).
+  ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match, 92 options).

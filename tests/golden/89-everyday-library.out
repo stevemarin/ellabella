@@ -49,9 +49,9 @@ ok   enumerate        ((0 . a) (1 . b) (2 . c))
 ok   enumerate, nil   nil
 
 === bases
-ok   string->int      (255 255 -5 35)
-ok   string->int, 10  42
-ok   not a number     (#f #f #f #f)
+ok   string->int      (#<some 255> #<some 255> #<some -5> #<some 35>)
+ok   string->int, 10  #<some 42>
+ok   not a number     (#<none> #<none> #<none> #<none>)
 ok   int->string      ("ff" "-101" "0" "z")
 ok   round trip       #t
 
@@ -70,16 +70,16 @@ ok   sort, names      ("Zed" "al" "alice" "bob")
 ok   grid             #(#("a" "b") #("c" "d") #("e" "f"))
 ok   width, height    (2 3)
 ok   grid, empty      (0 0)
-ok   grid_get         ("b" "e")
-ok   outside          (#f #f #f)
+ok   grid_get         (#<some "b"> #<some "e">)
+ok   outside          (#<none> #<none> #<none>)
 ok   grid_in?         (#t #f)
 ok   neighbours       ((1 . 0) (1 . 2) (0 . 1))
 ok   a corner         ((1 . 0) (0 . 1))
 ok   neighbours8      ((0 . 0) (1 . 0) (1 . 1) (1 . 2) (0 . 2))
-ok   grid_find        ((1 . 1) #f)
+ok   grid_find        (#<some (1 . 1)> #<none>)
 ok   grid_positions   6
-ok   grid_set         "#"
-ok   unchanged        "c"
+ok   grid_set         #<some "#">
+ok   unchanged        #<some "c">
 ok   characters       #(#("n" "é"))
 
 === errors

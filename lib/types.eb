@@ -38,6 +38,7 @@
       (go 0))))
 
 ;; A module's name f is f·qN (expand.eb's qname): its end, before the ·.
+(def (base-name s) (let t (symbol->string s) (string->symbol (substring t 0 (module-name-end t 0)))))
 (def (module-name-end t i)
   (cond ((>= (+ i 1) (string-length t)) (string-length t))
         ((and (= (string-ref t i) 194) (= (string-ref t (+ i 1)) 183)) i)
@@ -66,6 +67,8 @@
         ((eq? (car t) 'pair) (pair? v))
         ((eq? (car t) 'vector) (vector? v))
         ((or (eq? (car t) 'map) (eq? (car t) 'set)) (map? v))
+        ((eq? (car t) 'option) (record-in? v '(some none)))   ; 92
+        ((eq? (car t) 'key-of) (record-of? v 'key-in))
         ((eq? (car t) 'fn) (or (record-of? v 'closure) (record-of? v 'prim) (host-fn? v)))
         (else #t)))
 (def (user-record? v)
@@ -158,7 +161,7 @@
 ;; variables. Only what is definitely wrong is #f: any fits both ways, a
 ;; list literal ([1, "a"]: a tuple) fits list[t] with t its elements' join.
 (def base-types '(int float str sym bool))
-(def (any-type? t) (or (eq? t 'any) (eq? t 'type) (and (pair? t) (eq? (car t) 'option))))
+(def (any-type? t) (or (eq? t 'any) (eq? t 'type)))
 (def (base? t) (or (memq-sym t base-types) (eq? t nil-type)))
 (def (rigid? tc t) (and (sym? t) (memq-sym t (tc-get tc 'rigid))))
 (def (record-name? tc t) (memq-sym t (tc-get tc 'records)))
@@ -389,7 +392,8 @@
          (ft (cond ((and (sym? h) (not (map-has? env h)) (memq-sym h '(car cdr cons list))) h)
                    ((and (sym? h) (not (map-has? env h)) (map-has? (tc-get tc 'sigs) h)) (map-get (tc-get tc 'sigs) h))
                    (else (let t (walk tc (ty tc h env)) (if (and (pair? t) (eq? (car t) 'fn)) (list nil (cadr t) (caddr t)) #f))))))
-    (cond ((sym? ft) (ty-pairs tc ft args env e))
+    (cond ((and (sym? h) (not (map-has? env h)) (memq-sym h '(index key-in keys-of key))) (ty-keyed tc h args env e))
+          ((sym? ft) (ty-pairs tc ft args env e))
           (ft (ty-call tc (if (sym? h) h #f) ft args env e))
           (else (do (each-of-list (fn (a) (ty tc a env)) args) 'any)))))
 (def (ty-pairs tc h args env e)
@@ -410,6 +414,37 @@
                    ((eq? (car a) 'list) (if (eq? h 'car) (cadr a) a))
                    ((and (eq? (car a) 'tuple) (pair? (cdr a))) (if (eq? h 'car) (cadr a) (cons 'tuple (cddr a))))
                    (else 'any))))
+          (else 'any))))
+
+;; m[k] (92): a map's is an option[v], or a v when k is a key proof for m,
+;; key_of[m], which keys_of(m) and key_in(m, k) make. The proof's type
+;; names the map's variable, so a proof for another map is an error; a map
+;; that isn't a variable's makes key_of[any], which fits any map.
+(def (ty-keyed tc h args env e)
+  (let ts (map (fn (a) (ty tc a env)) args)
+    (cond ((not (= (length args) (if (eq? h 'key-in) 2 1)))
+           (if (and (eq? h 'index) (= (length args) 2)) (ty-index tc args ts e) 'any))
+          ((eq? h 'keys-of) (list 'list (list 'key-of (if (sym? (car args)) (base-name (car args)) 'any))))
+          ((eq? h 'key-in) (list 'option (list 'key-of (if (sym? (car args)) (base-name (car args)) 'any))))
+          (else 'any))))
+(def (ty-index tc args ts e)
+  (let* ((m (walk tc (car ts))) (k (walk tc (cadr ts))))
+    (cond ((and (pair? k) (eq? (car k) 'key-of))
+           (let* ((want (cadr k)) (have (if (sym? (car args)) (base-name (car args)) 'any)))
+             (cond ((and (sym? want) (not (eq? want 'any)) (not (eq? have 'any)) (not (eq? want have)))
+                    (do (tc-err tc (string-concat (list "a key proof for " (surface-name want) " indexes "
+                                                        (surface-name have) ": prove the key for this map")) e)
+                        'any))
+                   ((and (pair? m) (eq? (car m) 'map)) (caddr m))
+                   (else 'any))))
+          ((and (pair? m) (eq? (car m) 'map) (or (any-type? k) (tvar? k))) 'any)   ; a key or a proof: v or option[v]
+          ((and (pair? m) (eq? (car m) 'map))
+           (do (if (fits tc k (cadr m)) nil
+                   (tc-err tc (string-concat (list "this map's keys are " (type-text (zonk tc (cadr m))) ", not "
+                                                   (type-text (zonk tc k)))) e))
+               (list 'option (caddr m))))
+          ((and (pair? m) (eq? (car m) 'vector)) (cadr m))
+          ((eq? m 'str) 'int)
           (else 'any))))
 
 ;; A call of a known signature (tparams params result [labels]): its type

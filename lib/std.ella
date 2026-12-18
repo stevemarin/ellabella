@@ -9,7 +9,7 @@
 #   reverse(xs)            xs, last first
 #   any?(ok?, xs)          does ok?(x) hold for some x?
 #   all?(ok?, xs)          ... for every x? (true for nil)
-#   find(ok?, xs)          the first x for which ok?(x), or false
+#   find(ok?, xs)          some(x), the first x for which ok?(x), or none()
 #   count(ok?, xs)         how many x have ok?(x)
 #   counts(xs)             a map: each x to how many times it occurs (no floats)
 #   take(xs, n)            the first n of xs (all of them if fewer)
@@ -33,7 +33,7 @@
 #   minimum(xs)  maximum(xs)    the least and greatest of xs; an error for nil
 #   (integers or floats, but not both at once: 1 + 1.5 is an error, 80)
 #   string->int(s, base)   the integer s spells in base 2 to 36 ("ff", 16 is 255;
-#                          letters either case, a leading -), or false
+#                          letters either case, a leading -), as some(n), or none()
 #   int->string(n, base)   n's digits in base 2 to 36, lower case
 # Order (89):
 #   compare(a, b)          -1, 0 or 1: a before, the same as, or after b. Numbers
@@ -52,7 +52,7 @@
 #   string_index(s, t)     the index where t first occurs in s, or -1
 #   repeat_string(s, n)    s, n times over
 #   upcase(s)  downcase(s) with ASCII letters changed, other bytes as they are
-#   string->number(s)      the integer ("-42") or float ("2.5e-3") s spells, or false
+#   string->number(s)      some of the integer ("-42") or float ("2.5e-3") s spells, or none()
 #   number->string(n)      n's digits; a float's, the shortest that read back
 #   (in another base: string->int, int->string, under Numbers)
 # Maps:
@@ -84,12 +84,12 @@
 # the row, from 0 at the top left; a position is cons(x, y).
 #   grid(text)             a grid of text's lines, a cell each character, as a string
 #   grid_width(g)  grid_height(g)  grid_in?(g, x, y)
-#   grid_get(g, x, y)      the cell, or false outside the grid
+#   grid_get(g, x, y)      some(cell), or none() outside the grid
 #   grid_set(g, x, y, v)   g with that cell v (it copies the row and the rows' vector)
 #   neighbours(g, x, y)    the positions above, right, below and left that are in g
 #   neighbours8(g, x, y)   the eight around, diagonals too, those in g
 #   grid_positions(g)      every position, row by row
-#   grid_find(g, v)        the first position whose cell is v, row by row, or false
+#   grid_find(g, v)        some of the first position whose cell is v, row by row, or none()
 
 import "build.eb" string_join list->map
 
@@ -127,9 +127,9 @@ def all?[t](ok?: (t) -> bool, xs: list[t]) -> bool:
     elif ok?(car(xs)): all?(ok?, cdr(xs))
     else: false
 
-def find(ok?, xs):
-    if null?(xs): false
-    elif ok?(car(xs)): car(xs)
+def find[t](ok?: (t) -> bool, xs: list[t]) -> option[t]:
+    if null?(xs): none()
+    elif ok?(car(xs)): some(car(xs))
     else: find(ok?, cdr(xs))
 
 def count[t](ok?: (t) -> bool, xs: list[t]) -> int: foldl(fn(n, x): if ok?(x): n + 1 else: n, 0, xs)
@@ -271,7 +271,7 @@ def map_bytes(f: (int) -> int, s: str) -> str:                    # s with each 
 def upcase(s: str) -> str: map_bytes(fn(c): if c >= 97 and c <= 122: c - 32 else: c, s)
 def downcase(s: str) -> str: map_bytes(fn(c): if c >= 65 and c <= 90: c + 32 else: c, s)
 
-def string->number(s):
+def string->number(s) -> option[any]:
     def digits(i, n):
         if i == string_length(s): n
         elif string_ref(s, i) >= 48 and string_ref(s, i) <= 57: digits(i + 1, n * 10 + string_ref(s, i) - 48)
@@ -285,7 +285,8 @@ def string->number(s):
                 if n: 0 - n else: false
         else: digits(0, 0)
     n = integer()
-    if n: n else: string->float(s)
+    f = if n: n else: string->float(s)
+    if f: some(f) else: none()
 
 def number->string[t: number](n: t) -> str: show(n)
 
@@ -342,7 +343,7 @@ def check_base(who: str, base) -> nil:
     if not int?(base) or base < 2 or base > 36: error(string_append(who, ": a base is 2 to 36, not"), base)
     else: nil
 
-def string->int(s, base):
+def string->int(s, base) -> option[int]:
     check_base("string->int", base)
     neg = string_length(s) > 0 and string_ref(s, 0) == 45
     start = if neg: 1 else: 0
@@ -350,10 +351,10 @@ def string->int(s, base):
         if i == string_length(s): n
         elif digit_value(string_ref(s, i)) < base: go(i + 1, n * base + digit_value(string_ref(s, i)))
         else: false
-    if start == string_length(s): false
+    if start == string_length(s): none()
     else:
         n = go(start, 0)
-        if n == false: false elif neg: 0 - n else: n
+        if n == false: none() elif neg: some(0 - n) else: some(n)
 
 def int->string(n: int, base) -> str:
     check_base("int->string", base)
@@ -465,7 +466,8 @@ def grid(text: str) -> vector[vector[str]]: list->vector(map(fn(line): list->vec
 def grid_height[t](g: vector[vector[t]]) -> int: vector_length(g)
 def grid_width[t](g: vector[vector[t]]) -> int: if vector_length(g) == 0: 0 else: vector_length(vector_ref(g, 0))
 def grid_in?[t](g: vector[vector[t]], x: int, y: int) -> bool: y >= 0 and y < vector_length(g) and x >= 0 and x < vector_length(vector_ref(g, y))
-def grid_get(g, x, y): if grid_in?(g, x, y): vector_ref(vector_ref(g, y), x) else: false
+def grid_get[t](g: vector[vector[t]], x: int, y: int) -> option[t]:
+    if grid_in?(g, x, y): some(vector_ref(vector_ref(g, y), x)) else: none()
 def grid_set[t](g: vector[vector[t]], x: int, y: int, v: t) -> vector[vector[t]]:
     if grid_in?(g, x, y): vector_set(g, y, vector_set(vector_ref(g, y), x, v))
     else: error("grid_set: outside the grid", cons(x, y))
@@ -475,4 +477,5 @@ def neighbours[t](g: vector[vector[t]], x: int, y: int) -> list[int . int]: in_g
 def neighbours8[t](g: vector[vector[t]], x: int, y: int) -> list[int . int]: in_grid(g, x, y, [-1 . -1, 0 . -1, 1 . -1, 1 . 0, 1 . 1, 0 . 1, -1 . 1, -1 . 0])
 def grid_positions[t](g: vector[vector[t]]) -> list[int . int]:
     append_all(map(fn(y): map(fn(x): cons(x, y), range(0, vector_length(vector_ref(g, y)))), range(0, vector_length(g))))
-def grid_find(g, v): find(fn(p): grid_get(g, car(p), cdr(p)) == v, grid_positions(g))
+def grid_find[t](g: vector[vector[t]], v: t) -> option[int . int]:
+    find(fn(p): vector_ref(vector_ref(g, cdr(p)), car(p)) == v, grid_positions(g))

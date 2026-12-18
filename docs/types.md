@@ -382,6 +382,16 @@ flow: `for k in map_keys(m)` gives `k: key_of[m]`, `map_has?(m, k)` that held gi
 `m[k]` with `k: key_of[m]` is a `v`. Flow narrowing (TypeScript's) would make the checker follow every `if`, which is
 more than 90's and 92's checker should; a proof value is something it can read off a type.
 
+As built (92): the proof is a value at run time too, a record `(key-in map key)`, so what `m[p]` returns never depends
+on what the checker inferred; `index` sees the proof and returns `v`, after checking its key is in `m` (a proof for
+another map is an error, not a wrong value). So `map_keys(m)` stays a list of keys, and `keys_of(m)` is its proofs;
+`map_has?` stays a `bool`, and `key_in(m, k)` is `some(proof)` or `none()`; `key(p)` is the key. A key just set gives
+no proof yet. `map_get(m, k)` without a default stays, and so does `assoc`'s `#f`: the implementation's own libraries
+use both. The checker types `keys_of(m)` as `list[key_of[m]]` and `key_in(m, k)` as `option[key_of[m]]` when `m` is a
+variable (`key_of[any]` otherwise, which fits any map), and `m[k]` as `any` when `k`'s type is unknown, since it may be
+either. A proof's type names a variable, so a proof that outlives its map's name (returned from a function) is
+`key_of[any]` there.
+
 ## 9. 91–94 in these types
 
 | step                      | in the type language                                                                                                                                                                                                                                                                                                          |

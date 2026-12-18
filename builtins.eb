@@ -86,7 +86,8 @@
 ;; types (90, docs/types.md §9): the primitives' and base.eb's functions'
 ;; types, (name (tparams) (params) result), in the datums lib/types.eb reads
 ;; (surface.eb's "types"); (.. t) is a rest parameter, every argument from
-;; there a t. car, cdr, cons and list are the checker's own (pairs).
+;; there a t. car, cdr, cons and list are the checker's own (pairs), as are
+;; index, key-in, keys-of and key (92: a key proof's type names its map).
 (types
   (+ ((t number)) ((.. t)) t) (- ((t number)) ((.. t)) t) (* ((t number)) ((.. t)) t)
   (/ ((t number)) (t t) t) (mod () (int int) int)
@@ -116,4 +117,7 @@
   (map (a b) ((fn (a) b) (list a)) (list b))
   (foldl (a r) ((fn (r a) r) r (list a)) r) (foldr (a r) ((fn (a r) r) r (list a)) r)
   (length (t) ((list t)) int) (nth (t) ((list t) int) t) (range () (int int) (list int))
-  (append (t) ((list t) (list t)) (list t)))
+  (append (t) ((list t) (list t)) (list t))
+  (some (t) (t) (option t)) (none (t) () (option t)) (some? () (any) bool) (none? () (any) bool)
+  (option? () (any) bool) (some-value (t) ((option t)) t) (value-or (t) ((option t) t) t)
+  (key-proof? () (any) bool))

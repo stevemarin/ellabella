@@ -1,0 +1,106 @@
+# 92 — options, and maps indexed with proofs
+#
+#   ./eb experiments/92-options.ella
+#
+# What may be missing is an option, some(value) or none(): the prelude's
+# variant option, which a match takes apart (some(v), none()) without a
+# declaration, and which a lambda or a >>> step takes apart too
+# (some(v) => v). m[k] on a map is some(v) or none(), so a stored nil and
+# a missing key are told apart; map_get(m, k, default) stays. std.ella's
+# find, grid_get, grid_find, string->int and string->number return options.
+#
+# A key proof says its key is in a map: keys_of(m) gives one for each key,
+# key_in(m, k) some(proof) or none(), and key(p) is its key. m[p] is then
+# the value itself: no option is made. A proof is a value (a record),
+# checked when it is used, so a proof for another map whose key m lacks is
+# an error, never a wrong value. The checker types m[k] as option[v] and
+# m[p], p: key_of[m], as v; a proof for another map's variable is an error
+# while the file is built.
+#
+# The acceptance test: every lookup either matches an option or is proved;
+# a missing key is none(), never nil; the proved lookups allocate nothing
+# (the words meter counts a record's words, as a vector's, since 92).
+
+import "../lib/std.ella"
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+stock = {"apples": 3, "pears": 0, "plums": nil}
+
+# ---------------------------------------- options
+print("=== m[k] is an option")
+print("apples:   ", stock["apples"])
+print("plums:    ", stock["plums"], " (a stored nil)")
+print("kiwis:    ", stock["kiwis"], " (missing)")
+
+def count_of(fruit):
+    match stock[fruit]:
+        some(nil): "none recorded"
+        some(0): "sold out"
+        some(n): string_append(show(n), " left")
+        none(): "not stocked"
+print("counts:   ", map(count_of, ["apples", "pears", "plums", "kiwis"]))
+print("value_or: ", value_or(stock["kiwis"], 0), value_or(stock["apples"], 0))
+print("a step:   ", stock["apples"] >>> some(n) => n * 10)
+print("a lambda: ", map(some(n) => n + 1, [some(1), some(2)]))
+report("no match: ", fn(): stock["kiwis"] >>> some(n) => n)
+print("map_get:  ", map_get(stock, "kiwis", 0))
+
+# ---------------------------------------- std.ella's options
+print("")
+print("=== std.ella's lookups")
+print("find:          ", find(fn(x): x > 3, [1, 5, 2, 7]), find(fn(x): x > 9, [1, 5]))
+print("string->int:   ", string->int("ff", 16), string->int("fg", 16))
+print("string->number:", string->number("2.5"), string->number("x"))
+g = grid("ab\ncd")
+print("grid_get:      ", grid_get(g, 1, 1), grid_get(g, 2, 0))
+print("grid_find:     ", grid_find(g, "c"), grid_find(g, "z"))
+
+# ---------------------------------------- key proofs
+print("")
+print("=== key proofs")
+prices = {"apples": 2, "pears": 3, "plums": 5}
+total = for p in keys_of(prices), acc = 0: acc + prices[p]
+print("total:         ", total)
+print("keys:          ", map(key, keys_of(prices)))
+match key_in(prices, "pears"):
+    some(p): print("pears, proved: ", prices[p])
+    none(): print("no pears")
+print("kiwis:         ", key_in(prices, "kiwis"))
+
+ps = keys_of(prices)
+print("words, m[k]:   ", cdr(words(fn(): prices["apples"])), " (its some)")
+print("words, m[p]:   ", cdr(words(fn(): prices[car(ps)])))
+print("words, a loop: ", cdr(words(fn(): for p in ps, acc = 0: acc + prices[p])))
+print("words, keys_of:", cdr(words(fn(): keys_of(prices))), " (a proof is made once, 3 words each)")
+
+# A proof is checked when used: another map with its key gives that map's
+# value; one without it is an error, not a wrong value.
+print("another map:   ", stock[car(ps)])
+report("not its key:   ", fn(): {"figs": 1}[car(ps)])
+
+# ---------------------------------------- types
+print("")
+print("=== while the file is built")
+def building(label, src):
+    r = try(fn(): check(src, "options.ella"))
+    print(label, verdict(r))
+def verdict(r):
+    if not car(r): first_line(cdr(r), 0)
+    elif null?(cdr(r)): "fine"
+    else: first_line(car(cdr(r)), 0)
+
+building("m[k] is an option:     ", "def f(m: map[str, int], k: str) -> option[int]: m[k]\n")
+building("m[k] isn't an int:     ", "def f(m: map[str, int], k: str) -> int: m[k]\n")
+building("a key of another type: ", "def f(m: map[str, int]) -> option[int]: m[3]\n")
+building("a proof is the value:  ", "def f(m: map[str, int], p: key_of[m]) -> int: m[p]\n")
+building("another map's proof:   ", "def f(m: map[str, int], n: map[str, int], p: key_of[n]) -> int: m[p]\n")
+building("keys_of's proofs:      ", "def f(m: map[str, int]) -> list[key_of[m]]: keys_of(m)\n")
+building("a proof isn't a key:   ", "def f(m: map[str, int], p: key_of[m]) -> str: p\n")
+building("none() is uncovered:   ", "def f(o):\n    match o:\n        some(v): v\n")
+building("some's one field:      ", "def f(o):\n    match o:\n        some(a, b): a\n        none(): 0\n")

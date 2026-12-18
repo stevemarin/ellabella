@@ -18,7 +18,7 @@ import "../lib/std.ella" split_lines split_spaces string->number
 
 def entry(line):
     words = split_spaces(line)
-    cons(string->symbol(car(words)), string->number(cadr(words)))
+    cons(string->symbol(car(words)), some_value(string->number(cadr(words))))
 
 table = map(entry, split_lines(text))
 print("the table:", table)

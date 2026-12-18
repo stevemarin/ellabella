@@ -8,8 +8,8 @@ ok   any?             #t
 ok   any?, nil        #f
 ok   all?             #f
 ok   all?, nil        #t
-ok   find             5
-ok   find, none       #f
+ok   find             #<some 5>
+ok   find, none       #<none>
 ok   count            4
 ok   take             (1 2)
 ok   take, too many   (1 2)
@@ -53,7 +53,7 @@ ok   string_index     (4 -1)
 ok   repeat_string    "ababab"
 ok   upcase, downcase ("HELLO, ELLA!" "hello, ella!")
 ok   upcase, UTF-8    "CAFé"
-ok   string->number   (42 -7 0 #f #f #f)
+ok   string->number   (#<some 42> #<some -7> #<some 0> #<none> #<none> #<none>)
 ok   number->string   "-120"
 ok   UTF-8, split     ("año" "niño")
 
