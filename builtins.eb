@@ -77,7 +77,43 @@
   show sin source-code splice-generate sqrt staged-fn steps str? string string->float string->symbol string-append
   string-concat string-length string-ref substring surface-show sym? symbol->string symbol-append
   syntax->datum syntax-parts syntax? tan tick! ticks time-per-call trace-floor! trace-id trace-mark
-  trace-reach trace-regions transient transient? truncate trust-index try unchecked-add unchecked-ref
+  trace-reach trace-regions transient transient? truncate trust-index try typed-entry typed-value
+  unchecked-add unchecked-ref
   unchecked-set! vector vector->list vector-length vector-ref vector-set vector-set! vector?
   wall-time with-arena with-builder with-locus with-locus-rec words wrap-i16 wrap-i32 wrap-i8
   wrap-u16 wrap-u32 wrap-u8)
+
+;; types (90, docs/types.md §9): the primitives' and base.eb's functions'
+;; types, (name (tparams) (params) result), in the datums lib/types.eb reads
+;; (surface.eb's "types"); (.. t) is a rest parameter, every argument from
+;; there a t. car, cdr, cons and list are the checker's own (pairs).
+(types
+  (+ ((t number)) ((.. t)) t) (- ((t number)) ((.. t)) t) (* ((t number)) ((.. t)) t)
+  (/ ((t number)) (t t) t) (mod () (int int) int)
+  (+% () (int int) int) (-% () (int int) int) (*% () (int int) int)
+  (< ((t number)) (t t) bool) (<= ((t number)) (t t) bool) (> ((t number)) (t t) bool)
+  (>= ((t number)) (t t) bool) (= ((t number)) (t t) bool)
+  (not () (any) bool) (eq? () (any any) bool) (equal? () (any any) bool)
+  (null? () (any) bool) (pair? () (any) bool) (sym? () (any) bool) (num? () (any) bool) (int? () (any) bool)
+  (str? () (any) bool) (float? () (any) bool) (vector? () (any) bool) (map? () (any) bool) (code? () (any) bool)
+  (record? () (any) bool)
+  (string-length () (str) int) (string-ref () (str int) int) (substring () (str int int) str)
+  (string-append () ((.. str)) str) (string-concat () ((list str)) str) (string () ((.. int)) str)
+  (show () (any) str) (symbol->string () (sym) str) (string->symbol () (str) sym)
+  (string->float () (str) any) (float->string () (float) str)
+  (int->float () (int) float) (float->int () (float) int)
+  (sqrt () (float) float) (exp () (float) float) (log () (float) float) (sin () (float) float)
+  (cos () (float) float) (tan () (float) float) (atan () (float) float) (atan2 () (float float) float)
+  (pow () (float float) float) (floor () (float) float) (ceiling () (float) float)
+  (truncate () (float) float) (round () (float) float)
+  (vector (t) ((.. t)) (vector t)) (vector-length (t) ((vector t)) int) (vector-ref (t) ((vector t) int) t)
+  (vector-set (t) ((vector t) int t) (vector t)) (list->vector (t) ((list t)) (vector t))
+  (vector->list (t) ((vector t)) (list t))
+  (map-get (k v) ((map k v) k (.. any)) v) (map-set ((k key) v) ((map k v) k v) (map k v))
+  (map-has? (k v) ((map k v) k) bool) (map-remove (k v) ((map k v) k) (map k v))
+  (map-size (k v) ((map k v)) int) (map-keys (k v) ((map k v)) (list k))
+  (print () ((.. any)) nil) (error () ((.. any)) any)
+  (map (a b) ((fn (a) b) (list a)) (list b))
+  (foldl (a r) ((fn (r a) r) r (list a)) r) (foldr (a r) ((fn (a r) r) r (list a)) r)
+  (length (t) ((list t)) int) (nth (t) ((list t) int) t) (range () (int int) (list int))
+  (append (t) ((list t) (list t)) (list t)))

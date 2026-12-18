@@ -54,17 +54,17 @@
 (report "(* 2.0 3):" (fn () (* 2.0 3)))
 (report "(< 1 1.5):" (fn () (< 1 1.5)))
 (report "(= 1 1.0):" (fn () (= 1 1.0)))
-(report "(mod 7.0 2.0):" (fn () (mod 7.0 2.0)))
+(report "(mod 7.0 2.0):" (fn () (unchecked (mod 7.0 2.0))))   ; unchecked: the types find these while building (90)
 (print "converted:" (+ (int->float 1) 1.5) (+ 1 (float->int 1.5)) (float->int -2.7) (float->int 1e18))
 (report "(float->int 1e19):" (fn () (float->int 1e19)))
 (report "(float->int +nan.0):" (fn () (float->int +nan.0)))
-(report "(int->float 1.5):" (fn () (int->float 1.5)))
+(report "(int->float 1.5):" (fn () (unchecked (int->float 1.5))))
 
 (print "=== 3. equality")
 (print "= :" (= 0.0 -0.0) (= +nan.0 +nan.0) (= 1.5 1.5) (< 1.0 +nan.0) (> 1.0 +nan.0))
 (print "eq?:" (eq? 0.0 -0.0) (eq? +nan.0 (/ 0.0 0.0)) (eq? 1.5 1.5) (eq? 1 1.0))
 (print "equal?:" (equal? '(1.5 (2.5)) (list 1.5 (list 2.5))) (equal? (vector 0.0) (vector -0.0)))
-(report "a float key:" (fn () (map-set empty-map 1.5 'x)))
+(report "a float key:" (fn () (unchecked (map-set empty-map 1.5 'x))))
 
 (print "=== 4. libm")
 (print (sqrt 2.0) (exp 1.0) (log 10.0) (pow 2.0 0.5) (atan2 1.0 1.0))
@@ -72,7 +72,7 @@
 (print "IEEE's answers:" (sqrt -1.0) (log 0.0) (exp 1000.0) (pow 0.0 -1.0))
 (print "rounding:" (map floor '(2.5 -2.5)) (map ceiling '(2.5 -0.5)) (map truncate '(2.7 -2.7))
        (map round '(0.5 1.5 2.5 -2.5)))
-(report "(sqrt 2):" (fn () (sqrt 2)))
+(report "(sqrt 2):" (fn () (unchecked (sqrt 2))))
 
 (print "=== 5. floats in generated code")
 ;; Horner's rule, staged: the coefficients are known, x isn't.

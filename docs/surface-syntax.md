@@ -752,6 +752,30 @@ in an argument list, and neither is a name (`for(x)` or `def while()` is an erro
 Stage 0 stays immutable: a `var` changed in a body is still an error.
 [88-accumulating-loops.ella](../experiments/88-accumulating-loops.ella) is the acceptance test.
 
+## 20. Types (90)
+
+```python
+def first[t](xs: list[t]) -> t: car(xs)
+def apply_to[a, b](f: (a) -> b, x: a) -> b: f(x)
+def biggest[t: number](xs: list[t]) -> t: foldl(max, car(xs), cdr(xs))
+def area([w, h]: [int, int]) -> int: w * h
+limit: int = 10
+```
+
+A parameter may have a type, `x: t` (a pattern too), a function a result, `-> t` after its parameters, and a binding
+one, `x: t = e`. A type is an expression read in a type position and made a datum: `list[int]` is `(list int)`,
+`[int, str]` `(tuple int str)`, `int . int` `(pair int int)`, `(int, int) -> bool` `(fn (int int) bool)`, `nil` the
+symbol `nil`; `->` is the one new form, and `fn(x: int) -> bool: e` is a lambda's. In `[ ]`, a bare name that a later
+type mentions is a type parameter (`[t]`), and so is `[t: ord]` with a built-in trait (`number`, `ord`, `eq`, `hash`,
+`key`, `show`); both are erased, so `def first[t](xs)` is an ordinary function, and the other bracket parameters stay
+keys (`[n: int]`, checked when generating). `[t: type]` waits for 118.
+
+The reader lowers an annotated function's body to `(do (typed-entry 'SIG x ...) body)`, SIG
+`(f tparams ((x t) ...) result)`, and `x: t = e` to `(typed-value 'x 't e)`: two primitives, so no Core form is new, a
+splice's code keeps its annotations, and the body stays a tail. lib/types.eb's checker reads them while the file is
+built; when the function runs, `typed-entry` checks its arguments' outer shape. [docs/types.md](types.md) is the
+design, and [90-types.ella](../experiments/90-types.ella) the acceptance test.
+
 ## References
 
 - **[AR18]** Nada Amin and Tiark Rompf. Collapsing Towers of Interpreters. Proc. ACM Program. Lang. 2, POPL, Article

@@ -35,6 +35,7 @@
 (import "hosted.eb")
 (import "cgen.eb")
 (import "check.eb")
+(import "types.eb")
 (export native-main native-links)
 
 ;; ---------------------------------------------------------------- surface-show
@@ -471,7 +472,10 @@
    (list 'apply 2 (fn (a) (call-value (a0 a) (a1 a))))
    (list 'steps 1 (fn (a) (let* ((f (a0 a)) (before (ticks)) (r (call-value f nil)))
                             (cons r (- (ticks) before)))))
-   (list 'read-file 1 (fn (a) (read (a0 a))))))
+   (list 'read-file 1 (fn (a) (read (a0 a))))
+   ;; types (90): an annotated function's entry, a typed binding
+   (list 'typed-entry -1 (fn (a) (typed-entry-check (a0 a) (frame->list a 1))))
+   (list 'typed-value 3 (fn (a) (typed-value-check (a0 a) (a1 a) (a2 a))))))
 
 (def (install-prims! g ps)
   (if (null? ps) g
@@ -650,16 +654,31 @@
                                       '("runtime/eb.c" "runtime/prelude.h" "base.eb" "builtins.eb" "prelude.eb"
                                         "lib/native.eb" "lib/expand.eb" "lib/eval.eb" "lib/core.eb" "lib/code.eb" "lib/later.eb"
                                         "lib/bracket.eb" "lib/place.eb" "lib/names.eb" "lib/read.eb" "lib/hosted.eb"
-                                        "lib/cgen.eb" "lib/check.eb" "lib/surface.eb" "lib/surface-print.eb")))))
+                                        "lib/cgen.eb" "lib/check.eb" "lib/types.eb" "lib/surface.eb" "lib/surface-print.eb")))))
 ;; The level check of the whole program before it runs (cli.py's): -> #t
 ;; to run it; else its errors printed, and the program ends (status 1)
 (def (program-checked? forms file out)
   (let* ((gl (genv-globals (st 6))) (ps (st 24))   ; the prototype's names too, as its check sees them (cli.py)
          (errors (check-forms forms (fn (x) (or (map-has? gl x) (map-has? ps x))) (ex-config 'eval-prims))))
-    (if (null? errors) #t
+    (if (null? errors)
+        (let errors (type-check-forms forms (program-sigs) (prim-sig-names))   ; then the types (90)
+          (if (null? errors) #t
+              (do (out (string-append "!! type check failed for " file ":"))
+                  (each-of (fn (m) (out (string-append "  - " m))) errors)
+                  (c-exit 1))))
         (do (out (string-append "!! level check failed for " file ":"))
             (each-of (fn (m) (out (string-append "  - " m))) errors)
             (c-exit 1)))))
+(def (prim-sig-names)
+  (let m (transient empty-map) (do (each-of (fn (t) (map-set! m (car t) #t)) (ex-config 'types)) m)))
+;; The signatures the checker knows (90): the primitives' (builtins.eb's
+;; types), then each annotated function the program's imports defined.
+(def (program-sigs)
+  (let m (transient empty-map)
+    (do (each-of (fn (t) (map-set! m (car t) (cdr t))) (ex-config 'types))
+        (let fs (ex-fn-asts)
+          (each-of (fn (k) (let s (sig-of-fn (map-get fs k)) (if s (map-set! m k s) nil))) (map-keys fs)))
+        m)))
 (def (native-config read stdlib)   ; what native.py handed in before 62b
   (let* ((names (map form->datum (read-forms (read (path-join stdlib "builtins.eb")) "builtins.eb")))
          (names-of (fn (k) (cdr (assoc k names)))))
@@ -667,6 +686,7 @@
           (cons 'privileged (append (names-of 'privileged) (names-of 'eval-prims)))
           (cons 'eval-prims (names-of 'eval-prims))
           (cons 'prims (names-of 'prims))
+          (cons 'types (names-of 'types))
           (cons 'prelude (read (path-join stdlib "base.eb")))
           (cons 'c-prelude (read (path-join stdlib "runtime/prelude.h")))
           (cons 'stdlib stdlib))))
@@ -785,7 +805,8 @@
 (def (level-check src file)        ; prims.py's check: the level checker's errors (check.eb)
   (if (not (and (str? src) (str? file))) (lang-error "check: expected source and a file name, as strings")
       (let gl (genv-globals (st 6))
-        (check-forms (ex-check-forms src file) (fn (x) (map-has? gl x)) (ex-config 'eval-prims)))))
+        (let* ((forms (ex-check-forms src file)) (errors (check-forms forms (fn (x) (map-has? gl x)) (ex-config 'eval-prims))))
+          (if (null? errors) (type-check-forms forms (program-sigs) (prim-sig-names)) errors)))))
 (def (code-authority c)            ; prims.py's: what code c can reach besides its own variables (26)
   (do (if (code-value? c) nil (lang-error (string-append "code-authority expects code, got " (show-value c))))
       (let* ((names (transient empty-map)) (persisted (transient (vector 0))))

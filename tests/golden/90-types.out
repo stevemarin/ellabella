@@ -1,0 +1,51 @@
+=== annotated code
+first:      3 a
+biggest:    9 1.5
+apply_to:   42 4
+area:       12
+filter:     (0 2 4 6 8)
+power[3]:   8
+std.ella:   ("a" "bb" "ccc") 6 ("a" "b")
+
+=== mistakes, found while the file is built
+a result of the wrong type:
+     line 1: def f: f's result is a str, but this is an int
+      in: x
+an argument of the wrong type:
+     line 2: def y: g's s is a str, but this is an int
+      in: 5
+through a binding:
+     line 2: def h: h's result is a str, but this is an int
+      in: y
+a polymorphic signature, instantiated:
+     line 1: def z: filter's xs is a list[int], but this is a [str]
+      in: (list "a")
+a lambda, as the type it is passed as:
+     line 1: def s: filter's ok? returns a bool, but this is an int
+      in: (+ x 1)
+a type parameter is opaque:
+     line 1: def same: same's result is a t, but this is an int
+      in: 0
+     line 2: def size: size's result is an int, but this is a t
+      in: x
+a bound:
+     line 1: def b: biggest wants a number, but this is a str
+      in: (list "a" "b")
+     line 2: def c: counts wants a key, but this is a float
+      in: (list 1.5 2.5)
+arity:
+     line 1: def a: area takes 1 argument, but is given 2
+      in: (area (list 1 2) 3)
+a typed binding:
+     line 1: def n: n is a str, but this is an int
+      in: (+ 1 2)
+untyped code is unchanged:
+
+=== at run time, on entry
+first(3):           LangError: first: xs is a list[t], got 3
+even?("2"):         LangError: even?: n is an int, got "2"
+area(5):            LangError: area: argument 1 is a [int, int], got 5
+apply_to(5, 1):     LangError: apply_to: f is a (a) -> b, got 5
+a typed binding:    LangError: m is an int, got "many"
+take(xs, "2"):      LangError: take: n is an int, got "2"
+power["a"](2):      LangError: power: n is an int, got "a"

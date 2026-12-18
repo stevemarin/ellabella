@@ -55,5 +55,5 @@ print("")
 print("=== misuse")
 misuse("ranges chained:  ", "x = 1..2..3\n")
 misuse("no end:          ", "x = 1..\n")
-r = try(fn(): 1.0..3.0)                 # a range is of integers: range adds 1
+r = try(fn(): unchecked(1.0..3.0))      # a range is of integers: range adds 1 (unchecked: the types say so too, 90)
 print("floats:           ", cdr(r))

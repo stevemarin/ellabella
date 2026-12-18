@@ -167,6 +167,15 @@ Plan 5).
   kernel loop is `kfor`. Since 88 `for x in xs, acc = a: body` and `while c, acc = a: body` accumulate
   (`(for (in x xs) (%acc acc a) body)`, `(%while c ...)`: prelude.eb's accumulating loops, the body's tail a tail call,
   a tuple there with several); `for` and `while` are keywords and expressions (surface.eb's `loop-expr`).
+- Since 90 there are types (docs/types.md): the reader reads `x: t`, `-> t`, `x: t = e`, function types and type
+  parameters (a `[t]` a later type names, `[t: ord]` with a built-in trait), writes a type as a datum (surface.eb's
+  "types") and lowers an annotated function's body to `(do (typed-entry 'SIG x ...) body)` and `x: t = e` to
+  `(typed-value 'x 't e)`: primitives (native.eb's table, lib/types.eb's shallow checks), not Core forms.
+  lib/types.eb's checker runs on the main file after the level check (`program-checked?`, and `check`), from
+  builtins.eb's `types` (the primitives', `(.. t)` a rest), imported functions' signatures (state 28) and the file's
+  own; an error stops the build. A new primitive gets its type in builtins.eb's `types`, or it is `any`. In untyped
+  code a primitive's type parameter given two types is their join (`soften!`); in an annotated body each is one type. A
+  test that wants a type error at run time writes `unchecked(e)`.
 - Since the freeze (2026-12-14, after 80) the prototype gets no new features, and nothing needs it to run: the native
   program is built from a seed, `bootstrap/eb-seed.c`, the native program's C with no standard library's path in it
   (`build/native/eb --seed` writes it). `./eb` builds it with cc and has it build eb0 (`--build --stdlib=DIR`),

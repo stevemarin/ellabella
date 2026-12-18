@@ -1,0 +1,527 @@
+;; types.eb — types (experiment 90, docs/types.md): what an annotation means
+;; at run time, and the checker that reads annotations while a file is built.
+;;
+;; The surface reader writes a type as a datum (surface.eb's "types"): int,
+;; float, str, sym, bool, nil, any, a record's or a type parameter's name,
+;; (list t), (vector t), (map k v), (set t), (option t), (code t),
+;; (tuple t ...), (pair a b), (fn (t ...) r). An annotated function's body
+;; starts with (typed-entry 'SIG x ...), SIG (f tparams ((x t) ...) result),
+;; and a binding x: t = e is (typed-value 'x 't e).
+;;
+;;   (typed-entry-check sig args)   checks args shallowly (§7.2); nil
+;;   (typed-value-check x t v)      the same for a binding; v
+;;   (type-text t)                  t as the surface syntax writes it
+;;   (type-check-forms forms sigs prims)  the checker's errors (§7.3), strings
+;;   (sig-of-fn f)                  a Core (fn params body)'s signature, or #f
+
+(import "code.eb")
+(export typed-entry-check typed-value-check type-text type-check-forms sig-of-fn)
+
+;; ---------------------------------------------------------------- printing
+(def (type-text t)
+  (cond ((sym? t) (surface-name t))
+        ((int? t) (show t))
+        ((not (pair? t)) (show t))
+        ((eq? (car t) 'tuple) (string-concat (list "[" (type-texts (cdr t)) "]")))
+        ((eq? (car t) 'pair) (string-concat (list (type-text (cadr t)) " . " (type-text (caddr t)))))
+        ((eq? (car t) 'fn) (string-concat (list "(" (type-texts (cadr t)) ") -> " (type-text (caddr t)))))
+        (else (string-concat (list (surface-name (car t)) "[" (type-texts (cdr t)) "]")))))
+(def (type-texts ts)
+  (cond ((null? ts) "") ((null? (cdr ts)) (type-text (car ts)))
+        (else (string-concat (list (type-text (car ts)) ", " (type-texts (cdr ts)))))))
+(def (surface-name s)                   ; vector-ref is vector_ref in the surface syntax; -> stays; f·q2 is f
+  (let* ((t (symbol->string s)) (n (module-name-end t 0)) (b (transient "")))
+    (letrec go (fn (i) (if (= i n) (freeze! b)
+                           (let c (string-ref t i)
+                             (do (push! b (if (and (= c 45) (not (and (< (+ i 1) n) (= (string-ref t (+ i 1)) 62)))) 95 c))
+                                 (go (+ i 1))))))
+      (go 0))))
+
+;; A module's name f is f·qN (expand.eb's qname): its end, before the ·.
+(def (module-name-end t i)
+  (cond ((>= (+ i 1) (string-length t)) (string-length t))
+        ((and (= (string-ref t i) 194) (= (string-ref t (+ i 1)) 183)) i)
+        (else (module-name-end t (+ i 1)))))
+
+;; ---------------------------------------------------------------- shallow checks (§7.2)
+;; A value's outer shape only: a list is nil or a pair, not its elements. A
+;; type parameter and any match everything; while generating, an argument
+;; that is code is a later stage's, checked when that runs. A record name is
+;; the record, or for a variant, whose cases are other records, any record.
+(def (shallow? t v tps)
+  (cond ((and (pair? t) (eq? (car t) 'code)) (code-value? v))
+        ((code-value? v) #t)
+        ((sym? t)
+         (cond ((or (eq? t 'any) (eq? t 'type) (memq-sym t tps)) #t)
+               ((eq? t 'int) (int? v))
+               ((eq? t 'float) (float? v))
+               ((eq? t 'str) (str? v))
+               ((eq? t 'sym) (sym? v))
+               ((eq? t 'bool) (or (eq? v #t) (eq? v #f)))
+               ((eq? t (string->symbol "nil")) (null? v))
+               (else (or (record-of? v t) (user-record? v)))))
+        ((not (pair? t)) #t)
+        ((eq? (car t) 'list) (or (null? v) (pair? v)))
+        ((eq? (car t) 'tuple) (if (null? (cdr t)) (null? v) (pair? v)))
+        ((eq? (car t) 'pair) (pair? v))
+        ((eq? (car t) 'vector) (vector? v))
+        ((or (eq? (car t) 'map) (eq? (car t) 'set)) (map? v))
+        ((eq? (car t) 'fn) (or (record-of? v 'closure) (record-of? v 'prim) (host-fn? v)))
+        (else #t)))
+(def (user-record? v)
+  (and (record? v) (not (record-in? v '(closure prim code locus syntax globalref)))))
+(def (memq-sym x xs) (and (pair? xs) (or (eq? x (car xs)) (memq-sym x (cdr xs)))))
+(def (tparam-names tps) (if (null? tps) nil (cons (if (pair? (car tps)) (car (car tps)) (car tps)) (tparam-names (cdr tps)))))
+
+(def (typed-entry-check sig args)
+  (let tps (tparam-names (cadr sig))
+    (letrec go (fn (ps as)
+                 (cond ((or (null? ps) (null? as)) nil)
+                       ((shallow? (cadr (car ps)) (car as) tps) (go (cdr ps) (cdr as)))
+                       (else (error (string-concat
+                                     (list (surface-name (car sig)) ": " (param-label (car (car ps))) " is "
+                                           (a-type (cadr (car ps))) ", got " (show-value (car as))))))))
+      (go (caddr sig) args))))
+(def (param-label x) (if (int? x) (string-append "argument " (show x)) (surface-name x)))
+(def (a-type t)                         ; "an int", "a list[t]"
+  (let s (type-text t)
+    (string-append (if (memq-sym (string->symbol (substring s 0 1)) '(a e i o u)) "an " "a ") s)))
+(def (typed-value-check x t v)
+  (if (shallow? t v nil) v
+      (error (string-concat (list (surface-name x) " is " (a-type t) ", got " (show-value v))))))
+
+;; ---------------------------------------------------------------- the checker (§7.3)
+;; (type-check-forms forms sigs prims) -> the errors, a list of strings.
+;; forms: the main file's expanded Core, after the level check; sigs: a map
+;; from a global's name to its signature (tparams params result): the
+;; primitives' (builtins.eb's types), imported modules' annotated
+;; functions'; prims: the primitives' names, a map. The file's own defs'
+;; are read here, from their typed-entry.
+;;
+;; Gradual and bidirectional: an expression's type is known when it is a
+;; literal, an annotated name, a call of an annotated function or a typed
+;; primitive, or built from those; everything else is any, which fits
+;; everything. A type parameter of the def being checked is rigid: the body
+;; can't know what it is (parametric, §4). At a call, the callee's type
+;; parameters are fresh variables, (%tv n), bound by unification; a lambda
+;; argument is checked against the function type it is passed as, after the
+;; other arguments have bound what they can.
+
+(def (tc-get tc k) (map-get tc k))
+(def (tc-set! tc k v) (map-set! tc k v))
+(def (tc-err tc msg e)
+  (do (tc-set! tc 'n-errors (+ 1 (tc-get tc 'n-errors)))
+  (push! (tc-get tc 'errors)
+         (string-concat (list (tc-get tc 'line) (tc-get tc 'ctx) ": " msg "\n      in: " (cut-text (flat e) 90))))))
+(def (cut-text s n) (if (<= (string-length s) n) s (string-append (substring s 0 (char-start s (- n 3))) "...")))
+(def (char-start s i) (if (and (> i 0) (= (/ (string-ref s i) 64) 2)) (char-start s (- i 1)) i))
+(def nil-type (string->symbol "nil"))
+(def (titem e i) (vector-ref (core-items e) i))
+(def (tfrom e i) (letrec go (fn (k) (if (>= k (vector-length (core-items e))) nil (cons (titem e k) (go (+ k 1))))) (go i)))
+(def (thead? e h) (and (core? e) (> (vector-length (core-items e)) 0) (eq? (titem e 0) h)))
+(def (tlen e) (vector-length (core-items e)))
+
+;; ---------------------------------------------------------------- variables
+(def (tvar tc) (let n (+ 1 (tc-get tc 'n)) (do (tc-set! tc 'n n) (list '%tv n))))
+(def (tvar? t) (and (pair? t) (eq? (car t) '%tv)))
+(def (walk tc t)                        ; nil, read in builtins.eb as (), is the type nil
+  (cond ((null? t) nil-type)
+        ((and (tvar? t) (map-has? (tc-get tc 'subst) (cadr t))) (walk tc (map-get (tc-get tc 'subst) (cadr t))))
+        (else t)))
+(def (zonk tc t)                        ; t with its variables' values, to print
+  (let t (walk tc t)
+    (cond ((tvar? t) 'any)
+          ((pair? t) (if (eq? (car t) 'fn) (list 'fn (map (fn (x) (zonk tc x)) (cadr t)) (zonk tc (caddr t)))
+                         (cons (car t) (map (fn (x) (zonk tc x)) (cdr t)))))
+          (else t))))
+(def (occurs? tc v t)
+  (let t (walk tc t)
+    (cond ((tvar? t) (= (cadr t) (cadr v)))
+          ((pair? t) (if (eq? (car t) 'fn) (or (any-of? (fn (x) (occurs? tc v x)) (cadr t)) (occurs? tc v (caddr t)))
+                         (any-of? (fn (x) (occurs? tc v x)) (cdr t))))
+          (else #f))))
+(def (bind! tc v t)                     ; nil binds a t as list[u], since nil is any list's
+  (cond ((occurs? tc v t) #t)
+        ((eq? (walk tc t) nil-type) (do (map-set! (tc-get tc 'subst) (cadr v) (list 'list (tvar tc))) #t))
+        (else (do (map-set! (tc-get tc 'subst) (cadr v) t) #t))))
+(def (any-of? f xs) (and (pair? xs) (or (f (car xs)) (any-of? f (cdr xs)))))
+(def (all-of? f xs) (or (null? xs) (and (f (car xs)) (all-of? f (cdr xs)))))
+(def (subst-type t env)                 ; a signature's type, its parameters replaced: env ((t . type) ...)
+  (cond ((sym? t) (let b (assq-sym t env) (if b (cdr b) t)))
+        ((pair? t) (if (eq? (car t) 'fn) (list 'fn (map (fn (x) (subst-type x env)) (cadr t)) (subst-type (caddr t) env))
+                       (cons (car t) (map (fn (x) (subst-type x env)) (cdr t)))))
+        (else t)))
+(def (assq-sym x al) (cond ((null? al) #f) ((eq? x (car (car al))) (car al)) (else (assq-sym x (cdr al)))))
+
+;; ---------------------------------------------------------------- fitting
+;; (fits tc a b): a value of type a may be where b is wanted, binding
+;; variables. Only what is definitely wrong is #f: any fits both ways, a
+;; list literal ([1, "a"]: a tuple) fits list[t] with t its elements' join.
+(def base-types '(int float str sym bool))
+(def (any-type? t) (or (eq? t 'any) (eq? t 'type) (and (pair? t) (eq? (car t) 'option))))
+(def (base? t) (or (memq-sym t base-types) (eq? t nil-type)))
+(def (rigid? tc t) (and (sym? t) (memq-sym t (tc-get tc 'rigid))))
+(def (record-name? tc t) (memq-sym t (tc-get tc 'records)))
+(def (variant-has? tc v c) (let cs (assq-sym v (tc-get tc 'variants)) (and cs (memq-sym c (cdr cs)))))
+(def (fits tc a0 b0)
+  (let* ((a (walk tc a0)) (b (walk tc b0)))
+    (cond ((or (any-type? a) (any-type? b)) #t)
+          ((tvar? a) (if (equal? a b) #t (bind! tc a b)))
+          ((tvar? b) (bind! tc b a))
+          ((fits-walked tc a b) #t)
+          ((and (tc-get tc 'lenient) (or (tvar? a0) (tvar? b0)))   ; a primitive's t in untyped code: a join
+           (do (soften! tc a0) (soften! tc b0) #t))
+          (else #f))))
+;; Untyped code calling a primitive (map_set, foldl) may give one type
+;; parameter two types (a map with symbol and string keys, a fold from
+;; nil): that t is their join, any. An annotated function's t, or any t in
+;; an annotated function's body, must be one type.
+(def (soften! tc t)
+  (if (tvar? t)
+      (if (map-has? (tc-get tc 'subst) (cadr t))
+          (let u (map-get (tc-get tc 'subst) (cadr t)) (if (tvar? u) (soften! tc u) (map-set! (tc-get tc 'subst) (cadr t) 'any)))
+          nil)
+      nil))
+(def (fits-walked tc a b)
+  (cond ((and (sym? a) (sym? b)) (names-fit? tc a b))
+        ((sym? a) (name-fits-form? tc a b))
+        ((sym? b) (name-fits-form? tc b a))
+        (else (forms-fit? tc a b))))
+(def (names-fit? tc a b)
+  (cond ((eq? a b) #t)
+        ((or (number-literal-fits? tc a b) (number-literal-fits? tc b a)) #t)
+        ((or (base? a) (base? b) (rigid? tc a) (rigid? tc b)) #f)
+        ((or (variant-has? tc a b) (variant-has? tc b a)) #t)
+        ((and (record-name? tc a) (record-name? tc b)) #f)
+        (else #t)))                     ; a name the checker doesn't know
+;; A number's literals are a t: number's (sum's 0, abs's 0.0), as number's
+;; zero and one will be when traits have methods; until then a literal of
+;; the wrong kind is caught when the program runs.
+(def (number-literal-fits? tc n t)
+  (and (memq-sym n '(int float)) (rigid? tc t)
+       (let b (assq-sym t (tc-get tc 'bounds)) (and b (eq? (cadr b) 'number)))))
+(def (name-fits-form? tc s f)           ; a name and a constructed type
+  (cond ((eq? s nil-type) (or (eq? (car f) 'list) (and (eq? (car f) 'tuple) (null? (cdr f)))))
+        ((or (base? s) (rigid? tc s) (record-name? tc s) (assq-sym s (tc-get tc 'variants))) #f)
+        (else #t)))
+(def (forms-fit? tc a b)
+  (let* ((ha (car a)) (hb (car b)))
+    (cond ((and (eq? ha 'tuple) (eq? hb 'tuple))
+           (and (= (length a) (length b)) (all-pairs? tc (cdr a) (cdr b))))
+          ((and (eq? ha 'tuple) (eq? hb 'list)) (or (null? (cdr a)) (fits tc (join-all tc (cdr a)) (cadr b))))
+          ((and (eq? ha 'list) (eq? hb 'tuple)) (or (null? (cdr b)) (fits tc (cadr a) (join-all tc (cdr b)))))
+          ((and (eq? ha 'pair) (eq? hb 'list)) (and (fits tc (cadr a) (cadr b)) (fits tc (caddr a) b)))
+          ((and (eq? ha 'list) (eq? hb 'pair)) (and (fits tc (cadr a) (cadr b)) (fits tc a (caddr b))))
+          ((and (eq? ha 'pair) (eq? hb 'tuple))
+           (and (pair? (cdr b)) (fits tc (cadr a) (cadr b)) (fits tc (caddr a) (cons 'tuple (cddr b)))))
+          ((and (eq? ha 'tuple) (eq? hb 'pair))
+           (and (pair? (cdr a)) (fits tc (cadr a) (cadr b)) (fits tc (cons 'tuple (cddr a)) (caddr b))))
+          ((or (and (eq? ha 'set) (eq? hb 'map)) (and (eq? ha 'map) (eq? hb 'set))) #t)
+          ((and (eq? ha 'fn) (eq? hb 'fn))
+           (let* ((pa (fit-arity (cadr a) (cadr b))) (pb (fit-arity (cadr b) pa)))
+             (and (= (length pa) (length pb)) (all-pairs? tc pb pa) (fits tc (caddr a) (caddr b)))))
+          ((eq? ha hb) (all-pairs? tc (cdr a) (cdr b)))
+          (else #f))))
+(def (fit-arity ps qs)                  ; ps, a rest parameter (.. t) spread over qs's length
+  (if (and (pair? ps) (not (any-of? rest-param? qs)) (rest-param? (last-param ps)))
+      (let k (- (length ps) 1)
+        (if (>= (length qs) k)
+            (append (list-head ps k) (map (fn (q) (cadr (last-param ps))) (list-tail-of qs k)))
+            ps))
+      ps))
+(def (last-param ps) (if (null? (cdr ps)) (car ps) (last-param (cdr ps))))
+(def (all-pairs? tc as bs)
+  (cond ((or (null? as) (null? bs)) #t)
+        ((fits tc (car as) (car bs)) (all-pairs? tc (cdr as) (cdr bs)))
+        (else #f)))
+(def (join tc a b)                      ; an if's two branches: one type, or any
+  (let* ((a (walk tc a)) (b (walk tc b)))
+    (cond ((equal? a b) a)
+          ((and (eq? a nil-type) (pair? b) (eq? (car b) 'list)) b)
+          ((and (eq? b nil-type) (pair? a) (eq? (car a) 'list)) a)
+          ((and (pair? a) (pair? b) (eq? (car a) (car b)) (memq-sym (car a) '(list vector code)))
+           (list (car a) (join tc (cadr a) (cadr b))))
+          (else 'any))))
+(def (join-all tc ts) (foldl (fn (j t) (join tc j t)) (car ts) (cdr ts)))
+
+;; ---------------------------------------------------------------- traits (§5): the built-in instances
+(def (satisfies? tc t trait)
+  (let t (walk tc t)
+    (cond ((or (tvar? t) (any-type? t)) #t)
+          ((rigid? tc t) (let b (assq-sym t (tc-get tc 'bounds)) (and b (implies-trait? (cadr b) trait))))
+          ((eq? trait 'number) (memq-sym t '(int float)))
+          ((eq? trait 'ord) (or (memq-sym t '(int float str sym bool)) (and (pair? t) (memq-sym (car t) '(list tuple pair vector)))))
+          ((eq? trait 'key) (memq-sym t '(int str sym bool)))
+          ((memq-sym trait '(eq hash)) (not (and (pair? t) (eq? (car t) 'fn))))
+          (else #t))))
+(def (implies-trait? have want) (or (eq? have want) (and (eq? have 'number) (eq? want 'ord))))
+
+;; ---------------------------------------------------------------- signatures
+(def (sig-of-entry e)                   ; a def's body (do (typed-entry 'SIG x ...) ...): SIG, or #f
+  (if (and (thead? e 'do) (> (tlen e) 1) (thead? (titem e 1) 'typed-entry))
+      (let q (titem (titem e 1) 1) (if (thead? q 'quote) (datum-of (titem q 1)) #f))
+      #f))
+(def (entry-sig s)                      ; SIG (f tparams ((x t) ...) result) -> (tparams params result labels)
+  (list (cadr s) (map cadr (caddr s)) (cadddr s) (map car (caddr s))))
+(def (fn-type tc sig)                   ; a signature as a function type, its parameters fresh
+  (let* ((env (map (fn (p) (cons (tparam-name p) (tvar tc))) (car sig))))
+    (list 'fn (map (fn (t) (subst-type t env)) (cadr sig)) (subst-type (caddr sig) env))))
+(def (tparam-name p) (if (pair? p) (car p) p))
+(def (datum-of d) (if (core? d) (core-datum d) d))
+
+;; ---------------------------------------------------------------- expressions
+;; (ty tc e env) -> e's type; env a map from a local name to its type.
+(def (ty tc e env)
+  (cond ((sym? e) (ty-name tc e env))
+        ((or (eq? e #t) (eq? e #f)) 'bool)
+        ((int? e) 'int)
+        ((float? e) 'float)
+        ((str? e) 'str)
+        ((null? e) nil-type)
+        ((not (and (core? e) (> (tlen e) 0))) 'any)
+        (else (let saved (tc-get tc 'line)
+                (do (at-form! tc e)
+                    (let t (ty-form tc e (titem e 0) env) (do (tc-set! tc 'line saved) t)))))))
+(def (at-form! tc e)
+  (let l (line-of-form e) (if (equal? l "") nil (tc-set! tc 'line l))))
+(def (line-of-form f)                   ; "line N: ", from its position
+  (let w (core-where f)
+    (if (bytes-at? w "at " 0)
+        (let i (last-colon-at w (- (string-length w) 1))
+          (if (> i 3) (string-concat (list "line " (substring w (+ i 1) (string-length w)) ": ")) ""))
+        "")))
+(def (last-colon-at s i) (cond ((< i 0) -1) ((= (string-ref s i) 58) i) (else (last-colon-at s (- i 1)))))
+(def (ty-name tc e env)
+  (cond ((map-has? env e) (map-get env e))
+        ((eq? e nil-type) nil-type)
+        ((map-has? (tc-get tc 'values) e) (map-get (tc-get tc 'values) e))
+        ((map-has? (tc-get tc 'sigs) e) (fn-type tc (map-get (tc-get tc 'sigs) e)))
+        (else 'any)))
+(def (bind-names env xs t) (if (null? xs) env (bind-names (map-set env (car xs) t) (cdr xs) t)))
+(def (params-of e) (let p (titem e 1) (if (core? p) (vec->list (core-items p)) nil)))
+(def (ty-form tc e h env)
+  (cond ((eq? h 'quote)
+         (let d (datum-of (titem e 1)) (cond ((sym? d) 'sym) ((null? d) nil-type) ((int? d) 'int) ((str? d) 'str) (else 'any))))
+        ((memq-sym h '(code unchecked run)) 'any)   ; a bracket's types are its stage's: 118
+        ((eq? h 'fn) (ty-lambda tc e env #f "fn returns"))
+        ((eq? h 'let)
+         (ty tc (titem e 3) (map-set env (titem e 1) (ty tc (titem e 2) env))))
+        ((eq? h 'letrec) (ty-letrec tc e env #f))
+        ((eq? h 'if)
+         (do (ty tc (titem e 1) env)
+             (join tc (ty tc (titem e 2) env) (if (> (tlen e) 3) (ty tc (titem e 3) env) nil-type))))
+        ((eq? h 'cond)
+         (let ts (map (fn (c) (do (if (eq? (titem c 0) 'else) nil (ty tc (titem c 0) env)) (ty tc (titem c 1) env)))
+                      (tfrom e 1))
+           (if (null? ts) nil-type (join-all tc ts))))
+        ((eq? h 'do) (last-type tc (tfrom e 1) env))
+        ((memq-sym h '(and or set! while)) (do (last-type tc (tfrom e 1) env) 'any))
+        ((eq? h 'typed-entry) nil-type)
+        ((and (eq? h 'typed-value) (= (tlen e) 4) (thead? (titem e 2) 'quote))
+         (let t (datum-of (titem (titem e 2) 1))
+           (do (check tc (titem e 3) t env (string-append (surface-name (datum-of (titem (titem e 1) 1))) " is")) t)))
+        (else (ty-app tc e h env))))
+(def (last-type tc xs env) (if (null? xs) nil-type (let t (ty tc (car xs) env) (if (null? (cdr xs)) t (last-type tc (cdr xs) env)))))
+
+;; (check tc e t env what): e where a t is wanted, the want pushed into an
+;; if's branches and a block's last line, so an error is at the line that
+;; is wrong.
+(def (check tc e t env what)
+  (cond ((and (core? e) (not (tvar? (walk tc t))) (> (tlen e) 0) (memq-sym (titem e 0) '(if cond do let letrec fn)))
+         (let saved (tc-get tc 'line)
+           (do (at-form! tc e) (check-form tc e (titem e 0) t env what) (tc-set! tc 'line saved))))
+        (else (let u (ty tc e env)
+                (if (fits tc u t) nil
+                    (tc-err tc (string-concat (list what " " (a-type (zonk tc t)) ", but this is " (a-type (zonk tc u)))) e))))))
+(def (check-form tc e h t env what)
+  (cond ((eq? h 'if)
+         (do (ty tc (titem e 1) env) (check tc (titem e 2) t env what)
+             (if (> (tlen e) 3) (check tc (titem e 3) t env what) nil)))
+        ((eq? h 'cond)
+         (each-of-list (fn (c) (do (if (eq? (titem c 0) 'else) nil (ty tc (titem c 0) env)) (check tc (titem c 1) t env what)))
+                       (tfrom e 1)))
+        ((eq? h 'do)
+         (letrec go (fn (xs) (cond ((null? xs) nil) ((null? (cdr xs)) (check tc (car xs) t env what))
+                                   (else (do (ty tc (car xs) env) (go (cdr xs))))))
+           (go (tfrom e 1))))
+        ((eq? h 'let) (check tc (titem e 3) t (map-set env (titem e 1) (ty tc (titem e 2) env)) what))
+        ((eq? h 'letrec) (ty-letrec tc e env (list t what)))
+        ((eq? h 'fn) (let u (ty-lambda tc e env (let w (walk tc t) (if (and (pair? w) (eq? (car w) 'fn)) w #f)) (returns what))
+                       (if (fits tc u t) nil
+                           (tc-err tc (string-concat (list what " " (a-type (zonk tc t)) ", but this is " (a-type (zonk tc u)))) e))))
+        (else nil)))
+(def (each-of-list f xs) (if (null? xs) nil (do (f (car xs)) (each-of-list f (cdr xs)))))
+
+;; A lambda: its own signature if annotated, else the type it is passed as
+;; (want, a (fn ps r) or #f) gives its parameters theirs.
+(def (returns what)                     ; "filter's ok? is" -> "filter's ok? returns"
+  (let n (string-length what)
+    (if (and (>= n 3) (equal? (substring what (- n 3) n) " is")) (string-append (substring what 0 (- n 3)) " returns") what)))
+(def (ty-lambda tc e env want what)
+  (let* ((ps (params-of e)) (body (titem e 2)) (s (sig-of-entry body)))
+    (if s
+        (let* ((sig (entry-sig s)) (env2 (bind-params env ps (cadr sig))))
+          (do (check tc body (caddr sig) env2 "fn's result is")
+              (list 'fn (cadr sig) (caddr sig))))
+        (if (and want (= (length (cadr want)) (length ps)))
+            (let env2 (bind-params env ps (map (fn (t) (walk tc t)) (cadr want)))
+              (do (check tc body (caddr want) env2 what)
+                  want))
+            (list 'fn (map (fn (p) 'any) ps) (ty tc body (bind-names env ps 'any)))))))
+(def (bind-params env ps ts)
+  (cond ((null? ps) env)
+        ((null? ts) (bind-params (map-set env (car ps) 'any) (cdr ps) nil))
+        (else (bind-params (map-set env (car ps) (car ts)) (cdr ps) (cdr ts)))))
+(def (ty-letrec tc e env want)          ; (letrec ((f e) ...) body), or (letrec f e body)
+  (let* ((many (core? (titem e 1)))
+         (bs (if many (map (fn (b) (cons (titem b 0) (titem b 1))) (vec->list (core-items (titem e 1))))
+                 (list (cons (titem e 1) (titem e 2)))))
+         (body (if many (titem e 2) (titem e 3)))
+         (env2 (foldl (fn (env b) (map-set env (car b) (let s (and (thead? (cdr b) 'fn) (sig-of-entry (titem (cdr b) 2)))
+                                                          (if s (let sig (entry-sig s) (list 'fn (cadr sig) (caddr sig))) 'any))))
+                      env bs)))
+    (do (each-of-list (fn (b) (ty tc (cdr b) env2)) bs)
+        (if want (do (check tc body (car want) env2 (cadr want)) 'any) (ty tc body env2)))))
+
+;; ---------------------------------------------------------------- calls
+(def (ty-app tc e h env)
+  (let* ((args (tfrom e 1))
+         (ft (cond ((and (sym? h) (not (map-has? env h)) (memq-sym h '(car cdr cons list))) h)
+                   ((and (sym? h) (not (map-has? env h)) (map-has? (tc-get tc 'sigs) h)) (map-get (tc-get tc 'sigs) h))
+                   (else (let t (walk tc (ty tc h env)) (if (and (pair? t) (eq? (car t) 'fn)) (list nil (cadr t) (caddr t)) #f))))))
+    (cond ((sym? ft) (ty-pairs tc ft args env e))
+          (ft (ty-call tc (if (sym? h) h #f) ft args env e))
+          (else (do (each-of-list (fn (a) (ty tc a env)) args) 'any)))))
+(def (ty-pairs tc h args env e)
+  (let ts (map (fn (a) (ty tc a env)) args)
+    (cond ((eq? h 'list) (cons 'tuple ts))
+          ((and (eq? h 'cons) (= (length ts) 2))
+           (let b (walk tc (cadr ts))
+             (cond ((and (pair? b) (eq? (car b) 'tuple)) (cons 'tuple (cons (car ts) (cdr b))))
+                   ((eq? b nil-type) (list 'tuple (car ts)))
+                   ((and (pair? b) (eq? (car b) 'list)) (if (fits tc (car ts) (cadr b)) b (list 'pair (car ts) b)))
+                   (else (list 'pair (car ts) b)))))
+          ((and (memq-sym h '(car cdr)) (= (length ts) 1))
+           (let a (walk tc (car ts))
+             (cond ((or (and (base? a) (not (eq? a nil-type))) (and (pair? a) (memq-sym (car a) '(fn vector map set code))) (record-name? tc a))
+                    (do (tc-err tc (string-concat (list (symbol->string h) " takes a pair, but this is " (a-type (zonk tc a)))) e) 'any))
+                   ((not (pair? a)) 'any)
+                   ((eq? (car a) 'pair) (if (eq? h 'car) (cadr a) (caddr a)))
+                   ((eq? (car a) 'list) (if (eq? h 'car) (cadr a) a))
+                   ((and (eq? (car a) 'tuple) (pair? (cdr a))) (if (eq? h 'car) (cadr a) (cons 'tuple (cddr a))))
+                   (else 'any))))
+          (else 'any))))
+
+;; A call of a known signature (tparams params result [labels]): its type
+;; parameters fresh, the arguments that aren't lambdas checked first, then
+;; the lambdas against what is known by then, then the bounds.
+(def (ty-call tc name sig args env e)
+  (let* ((vars (map (fn (p) (cons (tparam-name p) (tvar tc))) (car sig)))
+         (ps (map (fn (t) (subst-type t vars)) (cadr sig)))
+         (result (subst-type (caddr sig) vars))
+         (labels (if (pair? (cddr (cdr sig))) (cadddr sig) nil))
+         (fname (if name (surface-name name) "the function"))
+         (n (length args)) (fixed (count-fixed ps)) (rest (rest-type ps)))
+    (if (or (< n fixed) (and (not rest) (> n fixed)))
+        (do (tc-err tc (string-concat (list fname " takes " (if rest "at least " "") (show-int fixed)
+                                            (if (= fixed 1) " argument" " arguments") ", but is given " (show-int n)))
+                    e)
+            (each-of-list (fn (a) (ty tc a env)) args)
+            'any)
+        (let* ((saved (tc-get tc 'lenient))
+               (r (do (tc-set! tc 'lenient (and (not (tc-get tc 'strict)) (or (not name) (map-has? (tc-get tc 'prims) name))))
+                      (ty-call-args tc name sig args env e vars ps result labels fname n rest))))
+          (do (tc-set! tc 'lenient saved) r)))))
+(def (ty-call-args tc name sig args env e vars ps result labels fname n rest)
+  (let wants (rest-joined tc (expand-params ps n) (map car vars) rest vars (car sig) args env)
+    (let bounds (map (fn (p) (cons (cdr (assq-sym (car p) vars)) (cadr p))) (keep pair? (car sig)))
+      (if (and (each-arg-ok? (fn (a t k) (or (thead? a 'fn) (arg-ok? tc a t k labels fname env bounds))) args wants 1)
+               (each-arg-ok? (fn (a t k) (or (not (thead? a 'fn)) (arg-ok? tc a t k labels fname env bounds))) args wants 1))
+          result
+          'any))))
+;; [1, "a"] is fine for a vector[t]: arguments for an unbounded type
+;; parameter's rest, t their join; typed once, here, so wanted as %typed.
+(def (rest-joined tc wants names rest vars tps args env)
+  (let v (and rest (walk tc rest))
+    (if (and v (tvar? v) (not (any-of? (fn (p) (and (pair? p) (equal? (cdr (assq-sym (car p) vars)) v))) tps)))
+        (let k (count-fixed-wants wants rest)
+          (let ts (map (fn (a) (ty tc a env)) (list-tail-of args k))
+            (do (if (pair? ts) (fits tc (join-all tc ts) v) nil)
+                (append (list-head wants k) (map (fn (a) '%typed) ts)))))
+        wants)))
+(def (count-fixed-wants wants rest) (if (or (null? wants) (eq? (car wants) rest)) 0 (+ 1 (count-fixed-wants (cdr wants) rest))))
+(def (list-tail-of xs k) (if (= k 0) xs (list-tail-of (cdr xs) (- k 1))))
+(def (list-head xs k) (if (= k 0) nil (cons (car xs) (list-head (cdr xs) (- k 1)))))
+(def (each-arg-ok? f as ts k)           ; f on each argument, until one is wrong
+  (or (null? as) (and (f (car as) (car ts) k) (each-arg-ok? f (cdr as) (cdr ts) (+ k 1)))))
+;; An argument: checked as its parameter's type, then the bounds, so a str
+;; given to + is one error, at the str: + wants a number.
+(def (arg-ok? tc a t k labels fname env bounds)
+  (let n (tc-get tc 'n-errors)
+    (do (check-arg tc a t k labels fname env #f)
+        (if (> (tc-get tc 'n-errors) n) #f
+            (let bad (keep (fn (b) (not (satisfies? tc (car b) (cdr b)))) bounds)
+              (if (null? bad) #t
+                  (do (tc-err tc (string-concat (list fname " wants " (a-trait (cdr (car bad))) ", but this is "
+                                                      (a-type (zonk tc (car (car bad))))))
+                              a)
+                      #f)))))))
+
+(def (a-trait t) (string-append (if (eq? t 'ord) "an " "a ") (symbol->string t)))
+(def (rest-param? t) (and (pair? t) (eq? (car t) '..)))
+(def (count-fixed ps) (cond ((null? ps) 0) ((rest-param? (car ps)) 0) (else (+ 1 (count-fixed (cdr ps))))))
+(def (rest-type ps) (cond ((null? ps) #f) ((rest-param? (car ps)) (cadr (car ps))) (else (rest-type (cdr ps)))))
+(def (expand-params ps n)               ; the type each of n arguments is wanted as
+  (cond ((= n 0) nil)
+        ((rest-param? (car ps)) (cons (cadr (car ps)) (expand-params ps (- n 1))))
+        (else (cons (car ps) (expand-params (cdr ps) (- n 1))))))
+(def (each-arg f as ts k) (if (null? as) nil (do (f (car as) (car ts) k) (each-arg f (cdr as) (cdr ts) (+ k 1)))))
+(def (check-arg tc a t k labels fname env rest)
+  (if (eq? t '%typed) nil
+  (let label (if (>= (length labels) k) (nth-of labels (- k 1)) k)
+    (check tc a t env (string-concat (list fname "'s " (param-label label) " is"))))))
+(def (nth-of xs i) (if (= i 0) (car xs) (nth-of (cdr xs) (- i 1))))
+
+;; ---------------------------------------------------------------- forms
+(def (type-check-forms forms sigs prims)
+  (let tc (transient empty-map)
+    (do (tc-set! tc 'errors (transient (vector))) (tc-set! tc 'ctx "") (tc-set! tc 'line "") (tc-set! tc 'n 0) (tc-set! tc 'n-errors 0)
+        (tc-set! tc 'strict #f) (tc-set! tc 'lenient #f) (tc-set! tc 'prims prims)
+        (tc-set! tc 'subst (transient empty-map)) (tc-set! tc 'rigid nil) (tc-set! tc 'bounds nil)
+        (tc-set! tc 'records nil) (tc-set! tc 'variants nil)
+        (tc-set! tc 'sigs (transient empty-map)) (tc-set! tc 'values (transient empty-map))
+        (each-of-list (fn (k) (map-set! (tc-get tc 'sigs) k (map-get sigs k))) (map-keys sigs))
+        (each-of-list (fn (f) (scan-form! tc f)) forms)
+        (each-of-list (fn (f) (let r (try (fn () (check-top tc f)))
+                                (if (car r) nil (tc-err tc (string-append "the type checker failed: " (cdr r)) f))))
+                      forms)
+        (vec->list (freeze! (tc-get tc 'errors))))))
+(def (def-fn f)                         ; (def (f x ...) body) or (def f (fn ...)) -> (name params body), or #f
+  (cond ((and (thead? f 'def) (core? (titem f 1)))
+         (list (titem (titem f 1) 0) (tfrom (titem f 1) 1) (if (= (tlen f) 3) (titem f 2) (core (list->vector (cons 'do (tfrom f 2))) ""))))
+        ((and (thead? f 'def) (= (tlen f) 3) (thead? (titem f 2) 'fn))
+         (list (titem f 1) (params-of (titem f 2)) (titem (titem f 2) 2)))
+        (else #f)))
+(def (scan-form! tc f)                  ; the file's signatures, records and variants, before any body
+  (let d (def-fn f)
+    (cond ((and d (sig-of-entry (caddr d))) (map-set! (tc-get tc 'sigs) (car d) (entry-sig (sig-of-entry (caddr d)))))
+          ((and (thead? f 'def) (= (tlen f) 3) (thead? (titem f 2) 'typed-value) (thead? (titem (titem f 2) 2) 'quote))
+           (map-set! (tc-get tc 'values) (titem f 1) (datum-of (titem (titem (titem f 2) 2) 1))))
+          (else nil))))
+(def (check-top tc f)
+  (let d (def-fn f)
+    (do (tc-set! tc 'line (line-of-form f))
+        (cond (d (let s (sig-of-entry (caddr d))
+                   (do (tc-set! tc 'ctx (string-append "def " (surface-name (car d))))
+                       (if s
+                           (let sig (entry-sig s)
+                             (do (tc-set! tc 'rigid (map tparam-name (car sig))) (tc-set! tc 'strict #t)
+                                 (tc-set! tc 'bounds (keep pair? (car sig)))
+                                 (check tc (caddr d) (caddr sig) (bind-params empty-map (cadr d) (cadr sig))
+                                        (string-append (surface-name (car d)) "'s result is"))
+                                 (tc-set! tc 'rigid nil) (tc-set! tc 'bounds nil) (tc-set! tc 'strict #f)))
+                           (ty tc (caddr d) (bind-names empty-map (cadr d) 'any))))))
+              ((thead? f 'def) (do (tc-set! tc 'ctx (string-append "def " (surface-name (titem f 1)))) (ty tc (titem f 2) empty-map)))
+              (else (do (tc-set! tc 'ctx "top level") (ty tc f empty-map)))))))
+(def (sig-of-fn f)                      ; an imported function's signature, from its Core
+  (if (and (thead? f 'fn) (> (tlen f) 2)) (let s (sig-of-entry (titem f 2)) (if s (entry-sig s) #f)) #f))

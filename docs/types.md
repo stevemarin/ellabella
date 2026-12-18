@@ -106,9 +106,11 @@ float) retires in favour of `int` and `float`, and the rest are this language's.
 - A type is an expression read in a type position: `list[int]` reads as `(index list int)` already, and the checker
   reads that form back as a type. `[int, str]` is a list of types, `int . int` a pair of them, and `(int) -> bool` the
   one new form, a function type.
-- The reader makes `x: t` and `-> t` forms that survive expansion, so code a splice builds keeps its annotations:
-  `(%the t e)` on an expression, and a parameter list whose items may be `(x t)`. core.md gets them; generating erases
-  them once checked.
+- The reader writes a type as a datum (`list[int]` is `(list int)`, `[a, b]` `(tuple a b)`, `a . b` `(pair a b)`,
+  `(a) -> b` `(fn (a) b)`) and lowers an annotation to an ordinary call, so no Core form is new and code a splice
+  builds keeps its annotations: an annotated function's body starts with `(typed-entry 'SIG x ...)`, SIG
+  `(f tparams ((x t) ...) result)`, and `x: t = e` is `(typed-value 'x 't e)`. The checker reads its signatures from
+  them; when the function runs, `typed-entry` is §7.2's shallow check, and its body stays in tail position.
 - `->` is a new token. `vector->list` stays a name: `->` followed by a letter in a name is part of it (surface.eb's
   `name-end`), so a result type is written with spaces, `) -> int`.
 
@@ -312,10 +314,13 @@ any data) and the key instances.
 An annotated function checks each parameter whose argument wasn't proved while building, on entry and shallowly: its
 outer shape only (`int?`, `str?`, `pair?` or `null?` for a list, the record's type), not a list's every element. The
 error names the function and the parameter: `first: xs is a list[t], got 3`. This is Reticulated Python's "transient"
-semantics [VSc17]: cheap, and it makes an annotation mean something when untyped code calls typed code. A check the
-build proved is dropped, so typed code calling typed code pays nothing, and a staged parameter is checked once, when
-generating. Deep checks (every element, wrappers for functions, as Typed Racket's contracts) are left out: they cost a
-walk per call.
+semantics [VSc17]: cheap, and it makes an annotation mean something when untyped code calls typed code. A staged
+parameter is checked once, when generating. A check the build proved is to be dropped, so typed code calling typed code
+pays nothing; 90 checks every annotated parameter on entry, since a callee can't yet tell a proved call from another
+(an entry for typed callers is the later step). A record's name checks the record; a variant's, any record, since a
+case's value doesn't say its variant. While generating, an argument that is code is a later stage's, so a
+specialization's later parameters aren't checked inside it. Deep checks (every element, wrappers for functions, as
+Typed Racket's contracts) are left out: they cost a walk per call.
 
 ### 7.3 What 90's checker does
 
@@ -335,6 +340,24 @@ It finds:
 
 It doesn't find what flows through code without annotations: `def g(x): x + 1` has an unknown type, so `g("a")` passes
 while building and fails when it runs. Inferring `g`'s type is 118's.
+
+What 90 settled while building it:
+
+- **Errors stop the build**, as level errors do (`!! type check failed`), after the level check of the whole file;
+  `check(source, file)` returns them as data. A deliberate mistake that a test wants at run time is `unchecked(e)`, as
+  a level error is (52, 80, 86).
+- **A primitive's type parameter in untyped code is a join.** `map_set(m, 'a, 1)` then `map_set(m, "b", 2)`, or a fold
+  from `nil`, gives `map_set`'s or `foldl`'s `t` two types; in untyped code that `t` is `any`, not an error. An
+  annotated function's `t`, and every `t` in an annotated function's body, must be one type, so `filter(even?, ["a"])`
+  is an error.
+- **A rest argument of an unbounded `t` is a join** too: `vector(1, "a")` is a `vector[any]`, but `1 + "a"` breaks
+  `+`'s bound.
+- **A number's literals are a `t: number`'s**: `sum[t: number]` may return `0`, as `number`'s `zero` will say when
+  traits have methods; until then a literal of the wrong kind (an `int` for a `float` list) is caught when it runs.
+- **`<` and the arithmetic are `number`'s, not `ord`'s**, as the runtime's are: `min`, `max`, `minimum`, `maximum` and
+  `abs` are `[t: number]`; `compare` and what takes `[k: ord]` (`sort_by`) are `ord`'s.
+- **`[t: type]` is refused** until 118 specializes on types; a `[n: int]` key is checked when generating.
+- **Only built-in traits** bound a parameter in 90: user traits and instances are a later step (after 94).
 
 It needs the primitives' types (builtins.eb, §10), the prelude's traits (§5.4) and std.ella's signatures (§11).
 
@@ -378,11 +401,12 @@ is:
 ```python
 def string_append(..parts: str) -> str      # parts: list[str] in the body
 def print(..xs: any) -> nil
-def max[t: ord](x: t, ..more: t) -> t
+def max[t: number](x: t, ..more: t) -> t
 ```
 
-Core has always had rest parameters (`(fn (a . rest) ...)`); the surface syntax hadn't. `print` takes `any` and shows
-each value in the default form unless its type has a `show` instance.
+Core's `fn` has no rest parameters (only a `def~` splice takes a rest), so 90 writes them only in primitives' types, as
+`(.. t)` in builtins.eb's `types`; a user function with one is a later step's. `print` takes `any` and shows each value
+in the default form unless its type has a `show` instance.
 
 The effects stay values passed to `main` (26), typed as the functions they are: `print: (..xs: any) -> nil`. Typing
 what a function may do (an effect system) isn't part of this design.
@@ -415,8 +439,8 @@ enumerate[t](xs: list[t]) -> list[int . t]
 # numbers
 sum[t: number](xs: list[t]) -> t                             product: the same
 abs[t: number](n: t) -> t
-min[t: ord](a: t, b: t) -> t                                 max: the same
-minimum[t: ord](xs: list[t]) -> t                            maximum: the same
+min[t: number](a: t, b: t) -> t                              max: the same
+minimum[t: number](xs: list[t]) -> t                         maximum: the same
 string->int(s: str, base: int) -> option[int]
 int->string(n: int, base: int) -> str
 

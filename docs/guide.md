@@ -94,6 +94,25 @@ def sum_squares(n):                      # local helpers; loops are tail calls
   building a list, is fine for lists of 100,000 or so.
 - A multi-line function value is a local `def`, or `fn(x):` with a block below it.
 
+## Types
+
+```python
+def first[t](xs: list[t]) -> t: car(xs)   # t: a type parameter
+def area([w, h]: [int, int]) -> int: w * h
+def keep_if(ok?: (int) -> bool, xs: list[int]) -> list[int]: filter(ok?, xs)
+def biggest[t: number](xs: list[t]) -> t: foldl(max, car(xs), cdr(xs))
+limit: int = 10
+```
+
+- Annotations are optional: code without them is unchanged. Types: `int float str sym bool nil any`, `list[t]`,
+  `vector[t]`, `map[k, v]`, `set[t]`, `[a, b]` (a tuple), `a . b` (a pair), `(a, b) -> r`, a record's name.
+- Mistakes are errors while the file is built (`!! type check failed`): a result or an argument of the wrong type, a
+  lambda whose result doesn't fit where it's passed, a type parameter used as a particular type, a bound
+  (`[t: number]`) broken, the wrong number of arguments.
+- An annotated function checks its arguments when it is called, so untyped code passing a string where an `int` is
+  wanted fails there: `even?: n is an int, got "2"`.
+- `check(source, "file.ella")` gives the errors as data; `unchecked(e)` skips the checks for `e`.
+
 ## Control
 
 ```python
@@ -406,4 +425,4 @@ results.)
   [examples/06-reading-files.ella](../examples/06-reading-files.ella).
 - Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
-  ranges, 87 for, 88 accumulating loops, 89 the everyday library).
+  ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types).

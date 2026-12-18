@@ -1,0 +1,92 @@
+# 90 — types
+#
+#   ./eb experiments/90-types.ella
+#
+# Annotations (docs/types.md): a parameter x: t, a result -> t, a binding
+# x: t = e, a function type (int) -> bool, and type parameters, which are
+# bracket parameters: def first[t](xs: list[t]) -> t. [t: ord] bounds one
+# by a built-in trait (number, ord, eq, hash, key, show). Code without
+# annotations is unchanged: an unknown type is any, which fits everything.
+#
+# The checker (lib/types.eb) runs on the whole file while it is built,
+# after the level check, and an error there stops the build, as a level
+# error does; check(source, file) gives its errors as data, which is how
+# this file shows them. It is gradual and bidirectional: a type is known
+# for a literal, an annotated name, a call of an annotated function or a
+# typed primitive (builtins.eb's types), and what is built from those; a
+# lambda is checked as the function type it is passed as; a type
+# parameter is opaque in its function's body, so def same[t](x: t) -> t
+# can't return 0. An error needs two known types that disagree.
+#
+# An annotated function also checks its arguments when it is called,
+# shallowly (a list is nil or a pair, not its every element), so untyped
+# code calling typed code fails at the boundary, naming the parameter.
+# A [n: int] key is checked once, when generating.
+#
+# The acceptance test: annotated code runs as it did, std.ella (annotated
+# but for what returns false when it finds nothing, which waits for
+# option[t] in 92) included; each kind of mistake is an error while
+# building; untyped code calling typed code fails on entry.
+
+import "../lib/std.ella"
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+# ---------------------------------------- 1. annotated code runs as before
+print("=== annotated code")
+
+def first[t](xs: list[t]) -> t: car(xs)
+def biggest[t: number](xs: list[t]) -> t: foldl(max, car(xs), cdr(xs))
+def apply_to[a, b](f: (a) -> b, x: a) -> b: f(x)
+def area([w, h]: [int, int]) -> int: w * h
+def even?(n: int) -> bool: n % 2 == 0
+def power[n: int](x: int) -> int:
+    if n == 0: 1 else: x * power[n - 1](x)
+
+limit: int = 10
+print("first:     ", first([3, 1, 2]), first(["a", "b"]))
+print("biggest:   ", biggest([3, 9, 2]), biggest([1.5, 0.5]))
+print("apply_to:  ", apply_to(fn(n): n + 1, 41), apply_to(fn(s: str) -> int: string_length(s), "four"))
+print("area:      ", area([3, 4]))
+print("filter:    ", filter(even?, range(0, limit)))
+print("power[3]:  ", power[3](2))
+print("std.ella:  ", sort_by(fn(w): string_length(w), ["ccc", "a", "bb"]), sum([1, 2, 3]), split("a,b", ","))
+
+# ---------------------------------------- 2. mistakes, while building
+print("")
+print("=== mistakes, found while the file is built")
+
+def errors(label, src):
+    print(label)
+    for e in check(src, "mistake.ella"): print("    ", e)
+
+errors("a result of the wrong type:", "def f(x: int) -> str: x\n")
+errors("an argument of the wrong type:", "def g(s: str) -> int: string_length(s)\ny = g(5)\n")
+errors("through a binding:", "def h(x: int) -> str:\n    y = x + 1\n    y\n")
+errors("a polymorphic signature, instantiated:", "z = filter(even?, [\"a\"])\n")
+errors("a lambda, as the type it is passed as:", "s = filter(fn(x): x + 1, [1, 2])\n")
+errors("a type parameter is opaque:", "def same[t](x: t) -> t: 0\ndef size[t](x: t) -> int: x\n")
+errors("a bound:", "b = biggest([\"a\", \"b\"])\nc = counts([1.5, 2.5])\n")
+errors("arity:", "a = area([1, 2], 3)\n")
+errors("a typed binding:", "n: str = 1 + 2\n")
+errors("untyped code is unchanged:", "def u(x): x + 1\nv = u(\"a\")\n")
+
+# ---------------------------------------- 3. at run time: untyped code calling typed code
+print("")
+print("=== at run time, on entry")
+
+def untyped(x): x
+report("first(3):          ", fn(): first(untyped(3)))
+report("even?(\"2\"):        ", fn(): even?(untyped("2")))
+report("area(5):           ", fn(): area(untyped(5)))
+report("apply_to(5, 1):    ", fn(): apply_to(untyped(5), 1))
+report("a typed binding:   ", fn():
+    m: int = untyped("many")
+    m)
+report("take(xs, \"2\"):     ", fn(): take([1, 2, 3], untyped("2")))
+report("power[\"a\"](2):     ", fn(): power[untyped("a")](2))

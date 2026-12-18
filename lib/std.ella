@@ -106,23 +106,23 @@ export empty_heap heap_push heap_pop heap_empty?
 export grid grid_width grid_height grid_in? grid_get grid_set neighbours neighbours8 grid_positions grid_find
 
 # ---------------------------------------------------------------- lists
-def filter(ok?, xs):
+def filter[t](ok?: (t) -> bool, xs: list[t]) -> list[t]:
     if null?(xs): nil
     elif ok?(car(xs)): cons(car(xs), filter(ok?, cdr(xs)))
     else: filter(ok?, cdr(xs))
 
-def reject(ok?, xs): filter(fn(x): not ok?(x), xs)
+def reject[t](ok?: (t) -> bool, xs: list[t]) -> list[t]: filter(fn(x): not ok?(x), xs)
 
-def reverse(xs):
+def reverse[t](xs: list[t]) -> list[t]:
     def go(xs, acc): if null?(xs): acc else: go(cdr(xs), cons(car(xs), acc))
     go(xs, nil)
 
-def any?(ok?, xs):
+def any?[t](ok?: (t) -> bool, xs: list[t]) -> bool:
     if null?(xs): false
     elif ok?(car(xs)): true
     else: any?(ok?, cdr(xs))
 
-def all?(ok?, xs):
+def all?[t](ok?: (t) -> bool, xs: list[t]) -> bool:
     if null?(xs): true
     elif ok?(car(xs)): all?(ok?, cdr(xs))
     else: false
@@ -132,30 +132,30 @@ def find(ok?, xs):
     elif ok?(car(xs)): car(xs)
     else: find(ok?, cdr(xs))
 
-def count(ok?, xs): foldl(fn(n, x): if ok?(x): n + 1 else: n, 0, xs)
+def count[t](ok?: (t) -> bool, xs: list[t]) -> int: foldl(fn(n, x): if ok?(x): n + 1 else: n, 0, xs)
 
-def counts(xs): foldl(fn(m, x): map_update(m, x, fn(n): n + 1, 0), empty_map, xs)
+def counts[t: key](xs: list[t]) -> map[t, int]: foldl(fn(m, x): map_update(m, x, fn(n): n + 1, 0), empty_map, xs)
 
-def take(xs, n):
+def take[t](xs: list[t], n: int) -> list[t]:
     if n <= 0 or null?(xs): nil
     else: cons(car(xs), take(cdr(xs), n - 1))
 
-def drop(xs, n):
+def drop[t](xs: list[t], n: int) -> list[t]:
     if n <= 0 or null?(xs): xs
     else: drop(cdr(xs), n - 1)
 
-def last(xs):
+def last[t](xs: list[t]) -> t:
     if null?(xs): error("last: an empty list")
     elif null?(cdr(xs)): car(xs)
     else: last(cdr(xs))
 
-def zip(xs, ys):
+def zip[a, b](xs: list[a], ys: list[b]) -> list[a . b]:
     if null?(xs) or null?(ys): nil
     else: cons(cons(car(xs), car(ys)), zip(cdr(xs), cdr(ys)))
 
-def append_all(xss): foldr(append, nil, xss)
+def append_all[t](xss: list[list[t]]) -> list[t]: foldr(append, nil, xss)
 
-def unique(xs):
+def unique[t: eq](xs: list[t]) -> list[t]:
     def go(xs, seen):
         if null?(xs): nil
         elif any?(fn(y): y == car(xs), seen): go(cdr(xs), seen)
@@ -164,7 +164,7 @@ def unique(xs):
 
 # A merge sort: split in halves, sort each, merge. Stable, since a tie
 # takes from the left half first.
-def sort(less?, xs):
+def sort[t](less?: (t, t) -> bool, xs: list[t]) -> list[t]:
     def merge(a, b):
         if null?(a): b
         elif null?(b): a
@@ -178,42 +178,42 @@ def sort(less?, xs):
     go(xs, length(xs))
 
 # ---------------------------------------------------------------- numbers
-def sum(xs): if null?(xs): 0 else: foldl((+), car(xs), cdr(xs))
-def product(xs): if null?(xs): 1 else: foldl((*), car(xs), cdr(xs))
-def abs(n): if (if float?(n): n < 0.0 else: n < 0): -n else: n
-def min(a, b): if b < a: b else: a
-def max(a, b): if b > a: b else: a
+def sum[t: number](xs: list[t]) -> t: if null?(xs): 0 else: foldl((+), car(xs), cdr(xs))
+def product[t: number](xs: list[t]) -> t: if null?(xs): 1 else: foldl((*), car(xs), cdr(xs))
+def abs[t: number](n: t) -> t: if (if float?(n): n < 0.0 else: n < 0): -n else: n
+def min[t: number](a: t, b: t) -> t: if b < a: b else: a
+def max[t: number](a: t, b: t) -> t: if b > a: b else: a
 
-def minimum(xs):
+def minimum[t: number](xs: list[t]) -> t:
     if null?(xs): error("minimum: an empty list")
     else: foldl(min, car(xs), cdr(xs))
 
-def maximum(xs):
+def maximum[t: number](xs: list[t]) -> t:
     if null?(xs): error("maximum: an empty list")
     else: foldl(max, car(xs), cdr(xs))
 
 # ---------------------------------------------------------------- strings
 # Comparing bytes rather than taking substrings: substring refuses to split
 # a UTF-8 character, and a candidate match may start inside one.
-def bytes_at?(s, i, t):                 # does t occur in s at i?
+def bytes_at?(s: str, i: int, t: str) -> bool:                 # does t occur in s at i?
     def go(k):
         if k == string_length(t): true
         elif string_ref(s, i + k) == string_ref(t, k): go(k + 1)
         else: false
     i >= 0 and i + string_length(t) <= string_length(s) and go(0)
 
-def string_index(s, t):
+def string_index(s: str, t: str) -> int:
     def go(i):
         if i + string_length(t) > string_length(s): -1
         elif bytes_at?(s, i, t): i
         else: go(i + 1)
     go(0)
 
-def starts_with?(s, p): bytes_at?(s, 0, p)
-def ends_with?(s, p): bytes_at?(s, string_length(s) - string_length(p), p)
-def contains?(s, t): string_index(s, t) >= 0
+def starts_with?(s: str, p: str) -> bool: bytes_at?(s, 0, p)
+def ends_with?(s: str, p: str) -> bool: bytes_at?(s, string_length(s) - string_length(p), p)
+def contains?(s: str, t: str) -> bool: string_index(s, t) >= 0
 
-def split(s, sep):
+def split(s: str, sep: str) -> list[str]:
     if string_length(sep) == 0: error("split: an empty separator")
     else:
         def go(i, start):
@@ -222,9 +222,9 @@ def split(s, sep):
             else: go(i + 1, start)
         go(0, 0)
 
-def space?(b): b == 32 or b == 9 or b == 10 or b == 13
+def space?(b: int) -> bool: b == 32 or b == 9 or b == 10 or b == 13
 
-def split_spaces(s):
+def split_spaces(s: str) -> list[str]:
     def word(i, start):                 # in a word that began at start
         if i == string_length(s): [substring(s, start, i)]
         elif space?(string_ref(s, i)): cons(substring(s, start, i), gap(i + 1))
@@ -235,14 +235,14 @@ def split_spaces(s):
         else: word(i + 1, i)
     gap(0)
 
-def split_lines(s):
+def split_lines(s: str) -> list[str]:
     if string_length(s) == 0: nil
     elif ends_with?(s, "\n"): split(substring(s, 0, string_length(s) - 1), "\n")
     else: split(s, "\n")
 
-def join(strs, sep): string_join(strs, sep)
+def join(strs: list[str], sep: str) -> str: string_join(strs, sep)
 
-def chars(s):                           # a UTF-8 character's first byte says its length
+def chars(s: str) -> list[str]:                           # a UTF-8 character's first byte says its length
     def width(b): if b < 192: 1 elif b < 224: 2 elif b < 240: 3 else: 4
     def go(i):
         if i >= string_length(s): nil
@@ -251,15 +251,15 @@ def chars(s):                           # a UTF-8 character's first byte says it
             cons(substring(s, i, j), go(j))
     go(0)
 
-def trim(s):
+def trim(s: str) -> str:
     def from(i): if i < string_length(s) and space?(string_ref(s, i)): from(i + 1) else: i
     def upto(j, i): if j > i and space?(string_ref(s, j - 1)): upto(j - 1, i) else: j
     start = from(0)
     substring(s, start, upto(string_length(s), start))
 
-def repeat_string(s, n): if n <= 0: "" else: string_append(s, repeat_string(s, n - 1))
+def repeat_string(s: str, n: int) -> str: if n <= 0: "" else: string_append(s, repeat_string(s, n - 1))
 
-def map_bytes(f, s):                    # s with each byte b replaced by f(b)
+def map_bytes(f: (int) -> int, s: str) -> str:                    # s with each byte b replaced by f(b)
     b = transient("")
     def go(i):
         if i == string_length(s): freeze!(b)
@@ -268,8 +268,8 @@ def map_bytes(f, s):                    # s with each byte b replaced by f(b)
             go(i + 1)
     go(0)
 
-def upcase(s): map_bytes(fn(c): if c >= 97 and c <= 122: c - 32 else: c, s)
-def downcase(s): map_bytes(fn(c): if c >= 65 and c <= 90: c + 32 else: c, s)
+def upcase(s: str) -> str: map_bytes(fn(c): if c >= 97 and c <= 122: c - 32 else: c, s)
+def downcase(s: str) -> str: map_bytes(fn(c): if c >= 65 and c <= 90: c + 32 else: c, s)
 
 def string->number(s):
     def digits(i, n):
@@ -287,39 +287,39 @@ def string->number(s):
     n = integer()
     if n: n else: string->float(s)
 
-def number->string(n): show(n)
+def number->string[t: number](n: t) -> str: show(n)
 
 # ---------------------------------------------------------------- maps
-def map_entries(m): map(fn(k): cons(k, map_get(m, k)), map_keys(m))
-def map_values(m): map(fn(k): map_get(m, k), map_keys(m))
-def map_from(pairs): list->map(pairs)
-def map_update(m, k, f, d):
-    map_set(m, k, f(if map_has?(m, k): map_get(m, k) else: d))
+def map_entries[k, v](m: map[k, v]) -> list[k . v]: map(fn(k): cons(k, map_get(m, k)), map_keys(m))
+def map_values[k, v](m: map[k, v]) -> list[v]: map(fn(k): map_get(m, k), map_keys(m))
+def map_from[k: key, v](pairs: list[k . v]) -> map[k, v]: list->map(pairs)
+def map_update[k: key, v](m: map[k, v], x: k, f: (v) -> v, d: v) -> map[k, v]:
+    map_set(m, x, f(if map_has?(m, x): map_get(m, x) else: d))
 
 # ---------------------------------------------------------------- lists, by a key (89)
 # Each key is computed once: xs decorated with its keys, sorted, undecorated.
-def sort_by(key, xs):
+def sort_by[t, k: ord](key: (t) -> k, xs: list[t]) -> list[t]:
     map(cdr, sort(fn(a, b): compare(car(a), car(b)) < 0, map(fn(x): cons(key(x), x), xs)))
 
-def best_by(who, better?, key, xs):     # the first x whose key no later key beats
+def best_by[t, k](who: str, better?: (int) -> bool, key: (t) -> k, xs: list[t]) -> t:     # the first x whose key no later key beats
     if null?(xs): error(string_append(who, ": an empty list"))
     else:
         [best, k] = for x in cdr(xs), best = car(xs), k = key(car(xs)):
             kx = key(x)
             if better?(compare(kx, k)): (x, kx) else: (best, k)
         best
-def min_by(key, xs): best_by("min_by", fn(c): c < 0, key, xs)
-def max_by(key, xs): best_by("max_by", fn(c): c > 0, key, xs)
+def min_by[t, k: ord](key: (t) -> k, xs: list[t]) -> t: best_by("min_by", fn(c): c < 0, key, xs)
+def max_by[t, k: ord](key: (t) -> k, xs: list[t]) -> t: best_by("max_by", fn(c): c > 0, key, xs)
 
-def group_by(key, xs):                  # from the last x, so each group is in order
+def group_by[t, k: key](key: (t) -> k, xs: list[t]) -> map[k, list[t]]:                  # from the last x, so each group is in order
     foldl(fn(m, x): map_update(m, key(x), fn(g): cons(x, g), nil), empty_map, reverse(xs))
 
-def partition(ok?, xs):
+def partition[t](ok?: (t) -> bool, xs: list[t]) -> [list[t], list[t]]:
     [yes, no] = for x in reverse(xs), yes = nil, no = nil:
         if ok?(x): (x . yes, no) else: (yes, x . no)
     [yes, no]
 
-def windows(xs, n):
+def windows[t](xs: list[t], n: int) -> list[list[t]]:
     if n <= 0: error("windows: n must be at least 1, not", n)
     else:
         def go(ys, k, acc):             # k: how many of ys are left
@@ -327,18 +327,18 @@ def windows(xs, n):
             else: go(cdr(ys), k - 1, cons(take(ys, n), acc))
         go(xs, length(xs), nil)
 
-def enumerate(xs):
+def enumerate[t](xs: list[t]) -> list[int . t]:
     [n, acc] = for x in xs, i = 0, acc = nil: (i + 1, cons(i, x) . acc)
     reverse(acc)
 
 # ---------------------------------------------------------------- bases (89)
-def digit_value(b):                     # a digit's value in any base up to 36, or 99
+def digit_value(b: int) -> int:                     # a digit's value in any base up to 36, or 99
     if b >= 48 and b <= 57: b - 48
     elif b >= 97 and b <= 122: b - 87
     elif b >= 65 and b <= 90: b - 55
     else: 99
 
-def check_base(who, base):
+def check_base(who: str, base) -> nil:
     if not int?(base) or base < 2 or base > 36: error(string_append(who, ": a base is 2 to 36, not"), base)
     else: nil
 
@@ -355,7 +355,7 @@ def string->int(s, base):
         n = go(start, 0)
         if n == false: false elif neg: 0 - n else: n
 
-def int->string(n, base):
+def int->string(n: int, base) -> str:
     check_base("int->string", base)
     def digit(d): if d < 10: d + 48 else: d + 87
     def go(m, acc): if m == 0: acc else: go(m / base, cons(digit(m % base), acc))
@@ -368,9 +368,9 @@ def int->string(n, base):
     else: text(go(n, nil))
 
 # ---------------------------------------------------------------- order (89)
-def sign(n): if n < 0: -1 elif n > 0: 1 else: 0
+def sign[t: number](n: t) -> int: if n < 0: -1 elif n > 0: 1 else: 0
 
-def string_compare(a, b):
+def string_compare(a: str, b: str) -> int:
     def go(i):
         if i == string_length(a): if i == string_length(b): 0 else: -1
         elif i == string_length(b): 1
@@ -378,7 +378,7 @@ def string_compare(a, b):
         else: sign(string_ref(a, i) - string_ref(b, i))
     go(0)
 
-def compare(a, b):
+def compare(a, b) -> int:
     if int?(a) and int?(b): sign(a - b)
     elif float?(a) and float?(b): if a < b: -1 elif a > b: 1 else: 0
     elif str?(a) and str?(b): string_compare(a, b)
@@ -391,19 +391,19 @@ def compare(a, b):
         if c == 0: compare(cdr(a), cdr(b)) else: c
     else: error("compare: no order between", [a, b])
 
-def boolean?(x): x == true or x == false
-def string_less?(a, b): string_compare(a, b) < 0
+def boolean?(x) -> bool: x == true or x == false
+def string_less?(a: str, b: str) -> bool: string_compare(a, b) < 0
 
 # ---------------------------------------------------------------- sets (89)
-def add(s, x): map_set(s, show(x), x)
-def set(xs): foldl(add, empty_map, xs)
-def remove(s, x): map_remove(s, show(x))
-def has?(s, x): map_has?(s, show(x))
-def union(a, b): foldl(fn(s, k): map_set(s, k, map_get(b, k)), a, map_keys(b))
-def intersection(a, b): foldl(fn(s, k): if map_has?(b, k): s else: map_remove(s, k), a, map_keys(a))
-def difference(a, b): foldl(map_remove, a, map_keys(b))
-def set_items(s): map_values(s)
-def set_size(s): map_size(s)
+def add[t](s: set[t], x: t) -> set[t]: map_set(s, show(x), x)
+def set[t](xs: list[t]) -> set[t]: foldl(add, empty_map, xs)
+def remove[t](s: set[t], x: t) -> set[t]: map_remove(s, show(x))
+def has?[t](s: set[t], x: t) -> bool: map_has?(s, show(x))
+def union[t](a: set[t], b: set[t]) -> set[t]: foldl(fn(s, k): map_set(s, k, map_get(b, k)), a, map_keys(b))
+def intersection[t](a: set[t], b: set[t]) -> set[t]: foldl(fn(s, k): if map_has?(b, k): s else: map_remove(s, k), a, map_keys(a))
+def difference[t](a: set[t], b: set[t]) -> set[t]: foldl(map_remove, a, map_keys(b))
+def set_items[t](s: set[t]) -> list[t]: map_values(s)
+def set_size[t](s: set[t]) -> int: map_size(s)
 
 # ---------------------------------------------------------------- queues (89)
 # A queue is cons(front, back), back last first: a dequeue from an empty
@@ -461,18 +461,18 @@ def heap_pop(h):
         [car(h), car(cdr(h)), foldl(heap_merge, nil, pairs(car(cdr(cdr(h))), nil))]
 
 # ---------------------------------------------------------------- grids (89)
-def grid(text): list->vector(map(fn(line): list->vector(chars(line)), split_lines(text)))
-def grid_height(g): vector_length(g)
-def grid_width(g): if vector_length(g) == 0: 0 else: vector_length(vector_ref(g, 0))
-def grid_in?(g, x, y): y >= 0 and y < vector_length(g) and x >= 0 and x < vector_length(vector_ref(g, y))
+def grid(text: str) -> vector[vector[str]]: list->vector(map(fn(line): list->vector(chars(line)), split_lines(text)))
+def grid_height[t](g: vector[vector[t]]) -> int: vector_length(g)
+def grid_width[t](g: vector[vector[t]]) -> int: if vector_length(g) == 0: 0 else: vector_length(vector_ref(g, 0))
+def grid_in?[t](g: vector[vector[t]], x: int, y: int) -> bool: y >= 0 and y < vector_length(g) and x >= 0 and x < vector_length(vector_ref(g, y))
 def grid_get(g, x, y): if grid_in?(g, x, y): vector_ref(vector_ref(g, y), x) else: false
-def grid_set(g, x, y, v):
+def grid_set[t](g: vector[vector[t]], x: int, y: int, v: t) -> vector[vector[t]]:
     if grid_in?(g, x, y): vector_set(g, y, vector_set(vector_ref(g, y), x, v))
     else: error("grid_set: outside the grid", cons(x, y))
-def in_grid(g, x, y, steps):
+def in_grid[t](g: vector[vector[t]], x: int, y: int, steps: list[int . int]) -> list[int . int]:
     filter(fn(p): grid_in?(g, car(p), cdr(p)), map(fn(d): cons(x + car(d), y + cdr(d)), steps))
-def neighbours(g, x, y): in_grid(g, x, y, [0 . -1, 1 . 0, 0 . 1, -1 . 0])
-def neighbours8(g, x, y): in_grid(g, x, y, [-1 . -1, 0 . -1, 1 . -1, 1 . 0, 1 . 1, 0 . 1, -1 . 1, -1 . 0])
-def grid_positions(g):
+def neighbours[t](g: vector[vector[t]], x: int, y: int) -> list[int . int]: in_grid(g, x, y, [0 . -1, 1 . 0, 0 . 1, -1 . 0])
+def neighbours8[t](g: vector[vector[t]], x: int, y: int) -> list[int . int]: in_grid(g, x, y, [-1 . -1, 0 . -1, 1 . -1, 1 . 0, 1 . 1, 0 . 1, -1 . 1, -1 . 0])
+def grid_positions[t](g: vector[vector[t]]) -> list[int . int]:
     append_all(map(fn(y): map(fn(x): cons(x, y), range(0, vector_length(vector_ref(g, y)))), range(0, vector_length(g))))
 def grid_find(g, v): find(fn(p): grid_get(g, car(p), cdr(p)) == v, grid_positions(g))
