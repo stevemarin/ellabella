@@ -2,214 +2,47 @@
 
 A staged Lisp (MetaML-style brackets `` ` `` and escapes `~`, files as brackets, splices). The implementation is the
 native program: eb compiled to C by its own hosted tier, built from a C seed (`./eb` runs it). The Python prototype
-that first built it retired on 2026-12-14 (below); the end state is a self-hosted ellabella (docs/roadmap-usable.md,
-Plan 5).
+retired on 2026-12-14 (its last commit is 71afd38); the end state is a self-hosted ellabella (docs/roadmap-usable.md,
+Plan 5). How each part came to be, step by step ("Since 58 ..."), is docs/implementation-notes.md: grep it for the step
+or file you are changing, don't read it whole.
 
 ## Layout
 
-- `eb`: the command, a shell script. It builds the native program when its sources have changed (the seed with cc, then
-  eb0 with the seed, in `build/native/`, keyed by the sources' digest) and runs it, in the program's directory with the
-  deepest stack allowed. `build file [dir/name]` and `--self` (eb1) are its; the other flags are the native program's
-  (lib/native.eb's native-main).
-- The prototype, `src/ellabella2/` (Python, experiments 1–80), retired on 2026-12-14; its last commit is 71afd38. lib/
-  names the Python each eb function was ported from (`prims.py`'s, `cli.py`'s, `values.key_hash`): read it there
-  (`git show 71afd38:src/ellabella2/prims.py`). Below, "the prototype" is that program, as history: what it did, the
-  native program does.
-- `prelude.eb`, `lib/`: the standard library. It stays at the repo root; experiments import it by relative path
-  (`"../lib/streams.eb"`). `lib/std.ella` (74) is the library for programs, in the surface syntax: lists, numbers,
-  strings, maps, and since 89 sets (a map from each element's `show` text to it, since a map's keys are atoms), a
-  queue, a deque, a pairing heap, grids and `compare`. The implementation's own libraries don't import it.
-- `lib/surface.eb` (44): the surface-syntax reader, in eb. A `.ella` file is read with it into the same S-expressions;
-  the harnesses run `.ella` experiments too. docs/surface-syntax.md §5.1 has the mapping. Surface splices (45) expand
-  through `splice-args` in `prelude.eb` and run while generating (later.eb). A module an experiment only imports goes
-  in `experiments/NN/`, which the harnesses don't scan. `lib/surface-print.eb` (46) prints code in the surface syntax;
-  the `surface-show` primitive calls it with the canonical form and returns text.
-- `runtime/eb.c` (50): the hosted tier's C runtime (values, §8's arena, primitives). `lib/hosted.eb` compiles Core to C
-  over it; `hosted-c` and `hosted-load` call it like `surface-show` does; `hosted-exe` (51) builds a standalone
-  program. Experiment 19's program and compiler are in `experiments/19/selfcomp.msp`, loaded by 19 and 50.
-- `lib/eval.eb` (52), `lib/bracket.eb` (53), `lib/place.eb` (54) and `lib/names.eb` (55): the evaluator, the bracket
-  builder, placement, and names and splice calls in eb (Plan 5, S2): installed in the prototype by `--eval=eb` (52–55),
-  over its data through `%` primitives, and since 58–60 the native program's, over core.eb's, code.eb's and expand.eb's
-  (builtins.eb's `eval-prims`). They run compiled, so they may not call prelude functions or `case`.
-- Since 56 the implementation moves onto eb data and runs as native C (the Python consumers retire; roadmap Plan 5, "S2
-  on eb data"). `lib/read.eb` is the reader, written to compile with the hosted tier. Since 57 the runtime has builders
-  (malloc'd, registered as the collector's roots), maps and `try`, so eb code there may keep its state in builders (and
-  `map-keys` since 61). Hosted code resolves relative paths against the file being run, as stage 0 does. `%` primitives
-  aren't added any more.
-- Since 58 the evaluator runs natively: `lib/core.eb` is eval.eb's `%` interface over eb data, and `lib/native.eb`
-  links them (`hosted-exe`'s links: each `%` name compiled as a core.eb function) with the primitives and the top-level
-  loop. The native program is built once into `build/native/`, keyed by its sources (`./eb`). A library has no effects,
-  so `native-main` is handed `print` and `read-file`, and a configuration (the Python prelude's source, EFFECTS,
-  PRIVILEGED, the prototype's primitive names, the standard library's directory). A change to eval.eb's `%` interface
-  goes into core.eb.
-- Since 59 brackets, code values and placement run natively too: `lib/code.eb` is bracket.eb's and place.eb's `%`
-  interface over eb data (code values, generated names as symbols, sets, Accs, printing code, the scope checks), and
-  `lib/later.eb` is later.py (R1–R6, staged functions, genlet, genletrec, the computed binders). Their frames are
-  `(%buf)`, a builder on both sides; eval.eb's `%frame` is a vector natively. What Interp keeps is in the native
-  program's `(program-state)`. A link target's name must be unique among the unit's module-level functions (hence
-  `cv-`, `later-`), and a name the prelude defines as a splice (`memq`, `record`, ...) can't be a library's function. A
-  change to bracket.eb's or place.eb's interface goes into code.eb.
-- Since 60 expansion runs natively too, so `--native` runs a program with no Python: `lib/expand.eb` is
-  Interp.expand_forms, the module system (ModCtx as a builder, a module's names as symbols `name·qN`), load and
-  names.eb's `%` interface over eb data; `lib/surface.eb` is compiled in for `.ella` files. Its state is
-  `(program-state)` from slot 11 (expand.eb's header says which). A parameter mustn't share a name with a module-level
-  function it calls (`config`, `st`), and a module-level value can't hold closures (the hosted tier makes it a
-  constant): make it a function. A change to names.eb's interface goes into expand.eb.
-- Since 61 the native program prints what printer.py prints (maps in stage 0's order: runtime/eb.c's `map-keys`, by
-  blake2b content digests as values.key_hash), and `lib/surface-print.eb` is compiled in (`surface-show`). A primitive
-  a native library calls must be one the hosted tier has (hosted.eb's table, runtime/eb.c). Natively a string's byte i
-  may be inside a character: test prefixes with code.eb's `bytes-at?`, not `substring`, which refuses to split one.
-- Since 62 `lib/hosted.eb` is compiled in too: `hosted-c`, `hosted-exe` and `hosted-load` are native (runtime/eb.c's
-  `c-compile`, `c-exec` and `c-hosted-run`, handed to `native-main` as effects; `dlopen` for a unit). The prototype has
-  the runtime's names as stubs, so native.eb expands there. `./eb --self` runs a program with eb1, the native program
-  built by the native program (`native.self_build`).
-- Since 62b the native program reads what it needs to know itself: `builtins.eb` (effects, privileged names, eval.eb's
-  `%` interface, the prototype's primitive names; syntax.py reads it too), `base.eb` (the Python prelude) and
-  `runtime/prelude.h` (cgen's C prelude). A new primitive in prims.py goes into `builtins.eb`'s `prims` too (it was the
-  prototype's list, which tests checked until it retired). `build/native/eb file.msp` runs a program;
-  `build/native/eb --build` builds the native program with no Python (eb1 from eb0, eb2 from eb1: the same C, S4's
-  fixed point).
-- Since 63 `--native --compile` compiles: native.eb's compiler (program state slot 29) compiles what `run` runs and
-  each module-level function, when first called, to a hosted unit (`dlopen`). Only data crosses into a unit
-  (`unit-data?`), and only code whose closures don't escape is compiled (`escape-free?`); the rest stays interpreted.
-  The runtime's error messages are stage 0's, since a compiled program's errors must read as the interpreter's.
-- Since 64 the C back end is native: `lib/cgen.eb` is cgen.py (offshore, kernels, inference, ACSL, units; it must emit
-  the prototype's C byte for byte, which tests/verify.py checked until it retired: its recorded results are that C's),
-  and `lib/check.eb` is check.py (`check`). native.eb's offshore section is prims.py's C primitives: a kernel is loaded
-  through generated C glue (`eb_kglue_NAME`, converting values through runtime/eb.c's `eb_kh` table) with the `c-call`
-  effect, and a file written with `c-write`. The glue declares no libc header, since a kernel may be called `div`.
-- Since 65 (S5) `--native --compile` is tiered: code `run` runs once is interpreted, and a function (what `run`
-  returns, a module-level one) is compiled when its interpreted calls have spent what compiling it costs (ski rental).
-  Since 77 what they spend is counted in evaluator steps (`ticks`) and a compile costs `tier-cost` steps, cached or
-  not, so `(compiled? f)`, whether f is compiled now, is the same from run to run and a golden may print it. A tiered
-  function's spent steps are its body's: no step a compiled function takes counts.
-- Since 66 nothing an experiment uses is missing natively. The meters (native.eb's "the memory meters") count what the
-  object program allocates (code.eb's `m-new!`, `m-words!`, `m-relist`: a primitive that makes a pair, a closure, a
-  code value, a vector or a map calls one) while a meter runs (program state 31, the meter 32), and trace one call:
-  runtime/eb.c's `trace-mark` copies an object with its number in a hidden last field (header bit 7; `EB_NSHOWN` is the
-  fields it shows), and `trace-reach` lists the traced objects a value reaches. A renamed copy of a closure keeps its
-  number (`closure-named`). Images and `par-map` are runtime/eb.c's `c-image-dump`, `c-image-load` and `c-fork-join`. A
-  builder the object program makes has its arena (`builder-arena`, state 33 and 34), checked by the writes. The level
-  check runs on the whole program before it does (`--unchecked`: not).
-- Since 67 a native map is the prototype's trie (runtime/eb.c's "maps": `K_MAP` a count and a root, `K_HNODE` a bitmap
-  and slots), hashed by content digest (`eb_trie_hash`), so it has the prototype's shape and `map-keys`' order; a map
-  builder is a hash table until `freeze!`. The meters count a map's words as `(map-words)`'s growth (code.eb's
-  `m-trie!`). Code that reads a map's entries uses `eb_map_entries`, not a table; a unit hands them over with
-  `eb_host_map_fill`.
-- Since 68 the compiler's units share the native program's heap: runtime/eb.c's state is one struct (`eb_shared`,
-  reached through macros: `eb_top` is `EB_SH.top`), and a unit built with `EB_SHARED_UNIT` points at the program's
-  (`eb_shared_run`). New runtime state goes in that struct, or a shared unit gets its own copy. Values cross as they
-  are: a compiled function is a C closure (`host-fn?`), which the evaluator calls directly, and compiled code calls
-  anything else through the evaluator's hook (program state 36, `EB_APPLY_SLOT`). Calls while generating, while a meter
-  runs, with a builder or with more than 4 arguments stay interpreted. `hosted-load`'s units had heaps of their own
-  until 78.
-- Since 69 generators compile: native.eb's "islands" rewrites a function's Core before it is compiled, so what only the
-  evaluator can do (a bracket, an escape, `run`, `set!`, `while`, a test that is code) is `(%island key i vars...)`,
-  run by the evaluator through the unit's service hook (program state 37; the registry 38, key → (form . vars)). Each
-  function body checks `%deopt?` (generating, or a meter running) and is then an island (R3–R6 are the evaluator's). R1
-  is hosted.eb's `r1-guard`: a lifting primitive given code calls the evaluator's. A name the hosted tier can't compile
-  is looked up when used (`dyn`); `evaluators-own` (print, error, builders' writes) is always the evaluator's. A unit's
-  text must depend on its functions alone (`islands-start!`), or `c-compile`'s cache never finds it.
-- Since 70 a compiled function has two bodies: `(if (%generating?) GEN NORMAL)`. In GEN a name bound to code (a
-  parameter, a `let`) is bound by `later-bind` through the service (`%gen-bind key i k v...`: op `bind`, the registry
-  entry (names . body)), the rest of the body a compiled continuation k; a `do` is `%gen-do` (`later-do-values`); an
-  effect called through the hook (`unit-apply`) is generated. `%deopt?` is a meter only. A unit on the native heap
-  calls an unknown function with more than 4 arguments through `eb_apply_hook`, and a varargs primitive as a value is
-  the evaluator's (`eb_global_ref`). A unit that fails to build leaves its function interpreted, silently (unit-fast's
-  `'no`): surface the error when a function that should compile doesn't.
-- Since 71 a program runs with the native program by default, compiling (`--interpret`: not).
-- Since 72 the native evaluator makes tail calls: eval.eb's `eb-ev` evaluates a form's last part by calling itself (a
-  loop, in the hosted tier's C), and `ev-call` returns a closure's body as `(%tail body env)`, evaluated outside
-  `%located`. A tiered function's inner call is a tail too (`%tail-call`: core.eb reads the tier's layout,
-  `(spent stage fast timing count)`, from native.eb), and every 256th goes through the wrapper, which may compile it
-  mid-call (`tier-due!`). The prototype has no tail calls: a loop deeper than about 100,000 is a RecursionError there.
-- Since 73 proofs remove bounds checks in the hosted tier: `unchecked-ref`/`unchecked-set!` compile to runtime/eb.c's
-  `eb_vector_ref_proved`/`eb_vector_set_proved` (the vector's kind checked, the index not, but under
-  `MSP_CHECK_PROOFS`: `(hosted-load code 'check-proofs)`). `unchecked-add` is `+` there. In a unit on the native heap a
-  module-level function of more than 4 parameters used as a value is the evaluator's (`eb_global_ref`): nothing calls a
-  C closure of 5.
-- Since 78 a `hosted-load` unit is on the native heap too (built with `EB_SHARED_UNIT`, but without the compiler's
-  islands or `dyn`): its arguments and value cross as they are, and a closure of ours it is given is called through
-  `eb_apply_hook` (program state 36, set whether compiling or not). Its C closures are wrapped (native.eb's
-  `hosted-wrap`, `(hosted-shared f stats)`) so `hosted-heap` can say what their calls did: runtime/eb.c's
-  `(c-hosted-stats #f)` reads the program heap's counters around each call. The prototype's units still copy.
-- Since 79 the C prelude (`runtime/prelude.h`, so every emitted header) has `MSP_SLICE(T, array)`, a slice counted by
-  `sizeof` that refuses a pointer at compile time, and `(c-exe files flags)` takes compiler flags (prims.py and
-  native.eb's `c-exe-of`, the flags in the cache key): a debug build is `-DMSP_CHECK_PROOFS -fsanitize=address`.
-- Since 80 there are floats, IEEE doubles in both tiers (runtime/eb.c's `K_FLT`, a box): a literal has a `.` or an
-  exponent, or is `+inf.0`/`-inf.0`/`+nan.0` (values.py's `float_of_text`, eb.c's `eb_float_syntax`); one prints as the
-  shortest text that reads back, as Python's `repr` (`show_float`, eb.c's `eb_float_text`, which must agree). Integers
-  and floats never mix in arithmetic or comparisons (an error naming the pair, so `+` folds pairwise on both sides).
-  `sqrt`, `exp`, ... are libm's on both sides (prims.py through ctypes), and C is linked with `-lm`. A float isn't a
-  map key. A check for a literal atom (`int?`, then `str?`) needs `float?` too.
-- Since 81 kernels take floats: `f64` is a kernel type, C's `double` (cgen.eb's "Floats in kernels"). `+ - * /` and the
-  comparisons are a float's when an argument is known to be one by then (a literal, a declared type, a `(slice f64)`'s
-  element), and then every argument must be (`f64-op`); otherwise an i64's, as before. libm's functions are C's
-  (`round` is `nearbyint`), and their C names are reserved (`c-keywords`): a kernel named `sqrt` would call itself.
-  `float->int` is `msp_f2i`, checked, emitted only where used, as is `#include <math.h>`, so headers without floats are
-  unchanged. The glue converts a float through `eb_kh`'s `fval`/`mkflt` (kind 13), and its own names are `eb_` ones,
-  since a kernel's C name may be anything. c-import reads a C `double` as f64; a C function with one is called at stage
-  0 through value glue (native.eb's `cf-value-glue`), not an array of int64s. A record field may be `f64`.
-- Since 82 compiled code has source positions: native.eb's `ast->datum-at` wraps a unit's applications in
-  `(%where "at FILE:LINE" e)`, and hosted.eb's `comp-at` stores it in runtime/eb.c's `eb_pos` (shared state) before the
-  call. `eb_try` appends it to a trap's message as `core-located` does; a compiled function restores `eb_pos` on return
-  and the evaluator's hooks clear it. `%at` is eval.eb's own name, not a marker.
-- Since 84 the surface syntax has patterns: `a . b` (a pair; spacing decides, `a.b` is kept for fields), `{"k": v}` (a
-  map), `x => e`, and a pattern wherever a name is bound. The reader reads a pattern as the expression it looks like
-  (`(list ...)`, `(cons ...)`, `(%ends ...)`, `(%map ...)`), makes a pattern parameter `%pN` with its body
-  `(%let-pattern pattern %pN body fail)`, and passes `fail`, an `(error %pm %pv)` form at the pattern's line, so a
-  mismatch is reported there (surface.eb's `fail-form`); prelude.eb's patterns section takes values apart. Since 85
-  `x >>> f >>> g(it)` is `(%pipe x f (g %it))` (prelude.eb's pipelines section), `it` is reserved (`%it`), and `assert`
-  is a prelude splice, as is `inspect(a, ..., x)` (it prints and is x; the reader reads it as `(%inspect print ...)`,
-  since the prelude can't name an effect). New prelude sections go at its end: goldens print prelude line numbers.
-  Since 86 `a..b` is `(range a b)` and `a..=b` `(range a (+ b 1))` (surface.eb's `range-expr`). Since 87
-  `for x in xs: body` is a prelude splice (a `letrec`, for effects; a pattern `x` is surface.eb's `for-pattern?`); 45's
-  kernel loop is `kfor`. Since 88 `for x in xs, acc = a: body` and `while c, acc = a: body` accumulate
-  (`(for (in x xs) (%acc acc a) body)`, `(%while c ...)`: prelude.eb's accumulating loops, the body's tail a tail call,
-  a tuple there with several); `for` and `while` are keywords and expressions (surface.eb's `loop-expr`).
-- Since 90 there are types (docs/types.md): the reader reads `x: t`, `-> t`, `x: t = e`, function types and type
-  parameters (a `[t]` a later type names, `[t: ord]` with a built-in trait), writes a type as a datum (surface.eb's
-  "types") and lowers an annotated function's body to `(do (typed-entry 'SIG x ...) body)` and `x: t = e` to
-  `(typed-value 'x 't e)`: primitives (native.eb's table, lib/types.eb's shallow checks), not Core forms.
-  lib/types.eb's checker runs on the main file after the level check (`program-checked?`, and `check`), from
-  builtins.eb's `types` (the primitives', `(.. t)` a rest), imported functions' signatures (state 28) and the file's
-  own; an error stops the build. A new primitive gets its type in builtins.eb's `types`, or it is `any`. In untyped
-  code a primitive's type parameter given two types is their join (`soften!`); in an annotated body each is one type. A
-  test that wants a type error at run time writes `unchecked(e)`. Since 91 a `match` clause is any pattern or a
-  record's case with patterns for fields, `pattern if test: body` a guard (the reader's `(%guard p test)`), and the
-  reader adds `(%nomatch fail)` to a `match` block (prelude.eb's "match on patterns"); a match of plain cases without
-  it, an S-expression file's, generates the `cond` it did (`match-simple?`), since 24 and 37 print that code.
-- Since the freeze (2026-12-14, after 80) the prototype gets no new features, and nothing needs it to run: the native
-  program is built from a seed, `bootstrap/eb-seed.c`, the native program's C with no standard library's path in it
-  (`build/native/eb --seed` writes it). `./eb` builds it with cc and has it build eb0 (`--build --stdlib=DIR`),
-  compiling with the sources' own `hosted.eb`, run from source (`hosted-exe`'s third argument), so a seed older than
-  the sources builds them, a new primitive included. Refresh the seed when it can't (its reader, expander or evaluator
-  lacks what the sources need), and check that eb0 writes the same seed back.
-- Since the freeze the native program has what were the prototype's own flags: `--check-proofs` (every C it builds a
-  debug build), `--check-core` (every bracket checked as Core, the prototype's `MSP_CHECK_CORE`; tests/golden.py passes
-  it), `--erase-check` (later.eb's "--erase-check": how each code value was made, by its serial and itself, state 42;
-  its report printed last, on stdout) and `--cache=DIR` (expand.eb's "the generation cache": a def's hash by content,
-  Tarjan over what it reaches, state 44; images through native.eb's `cache-img-load`, names kept). tests/erasure.py and
-  tests/cache.py run them. Where the counts differed from the prototype's, the native program compiles in what the
-  prototype loaded (surface.eb's and surface-print.eb's defs), and a map is an image natively (the prototype's wasn't);
-  15 and 65 follow the clock. An image refuses a builder the program made (arena > 0), as the prototype's does; the
-  evaluator's own (a letrec's environment) go across. A change to native-main's parameters or to build-source is one
-  the seed runs: refresh the seed first.
-- Since the retirement (2026-12-14) nothing is Python but the test harnesses (`tests/`, through `./eb`), and the
-  goldens are the native program's output: `NN.out` interpreted, `NN--compile.out` compiled where that differs (until
-  then the prototype's, and the native program's own where it differed). tests/reader.py compares lib/read.eb with the
-  prototype's reading of the experiments, recorded then (`tests/golden/reader.out`). A failed run exits 1
-  (runtime/eb.c's `c-exit`), a usage error 2.
-- A string inside a value prints in double quotes, as the readers read it (`\\ \" \n \t` escaped): printer.py's
-  `show_str`, code.eb's `show-str!` and runtime/eb.c's `eb_show` must agree. runtime/eb.c's `eb_text_repr` stays
-  Python's `repr`: map keys' content digests are of that text.
-- `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
-  docs/roadmap-usable.md §6 record results.
-- `tests/golden/`: expected output of every experiment, interpreted (`NN.out`) and compiled where that differs
-  (`NN--compile.out`); `reader.out`, tests/reader.py's.
-- `tests/verify/`: the C back end verified (roadmap §F, "Verifying the C back end"): kernels emitted by `kernels.msp`,
-  CBMC harnesses, the same kernels annotated in ACSL by hand for Frama-C WP (`wp.c`, `wp-beh.c`; keep them in step with
-  what CGen emits), and a random-program tester (`fuzz.msp`).
+- `eb`: the command (builds the native program into `build/native/` when its sources change, then runs it).
+- `prelude.eb`: the prelude, mostly splices (`def~`); `lib/`: the native program's libraries, in eb. `lib/native.eb`
+  links them (primitives, `native-main`, the compiler); `lib/expand.eb` expansion and modules; `lib/eval.eb`/`core.eb`
+  the evaluator; `lib/bracket.eb`/`place.eb`/`code.eb`/`later.eb` brackets and generation; `lib/hosted.eb` Core to C;
+  `lib/cgen.eb` kernels to C; `lib/surface.eb` the `.ella` reader, `lib/surface-print.eb` its printer; `lib/types.eb`
+  the type checker (90); `lib/std.ella` the standard library for programs.
+- `builtins.eb`: effects, privileged names, the primitives' names (`prims`) and types (`types`). `base.eb`: the Python
+  prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed.
+- `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one
+  only imports). `tests/golden/NN.out` (interpreted) and `NN--compile.out` (compiled, where different).
+- Docs: README.md (results table), docs/roadmap-usable.md (plan, §6.1 the open steps), docs/roadmap-done.md (the
+  finished steps' rows), docs/guide.md, docs/surface-syntax.md, docs/types.md.
+
+## Rules that bite
+
+- New prelude sections go at the end of prelude.eb, because goldens print prelude line numbers. An edit elsewhere in it
+  must keep the line count.
+- `%` primitives aren't added any more. A primitive a native library calls must be one the hosted tier has (hosted.eb's
+  table, runtime/eb.c). A new primitive goes into builtins.eb's `prims`, and its type into `types` (or it is `any`).
+- Native libraries run compiled: they may not call prelude functions or `case`. A link target's name must be unique
+  among the unit's module-level functions; a name the prelude defines as a splice can't be a library's function; a
+  parameter mustn't share a name with a module-level function it calls; a module-level value can't hold closures (make
+  it a function). Test a string prefix with code.eb's `bytes-at?`, not `substring`.
+- A check for a literal atom (`int?`, then `str?`) needs `float?` too; integers and floats never mix.
+- A string inside a value prints in double quotes: printer.py's `show_str`, code.eb's `show-str!` and runtime/eb.c's
+  `eb_show` must agree; `eb_text_repr` stays Python's `repr` (map keys' digests are of it).
+- New runtime state goes in runtime/eb.c's `eb_shared` struct. A unit's text must depend on its functions alone.
+- A unit that fails to build leaves its function interpreted silently: surface the error when one should compile.
+- A change to native-main's parameters or to build-source is one the seed runs: refresh the seed first
+  (`build/native/eb --seed`) and check eb0 writes the same seed back.
+- A test that wants a type error at run time writes `unchecked(e)`. Variants' fields need types.
+- An S-expression `match` of plain cases generates the `cond` it did (24 and 37 print it); `.ella` matches take 91's
+  patterns path.
+- When a step is done: its row moves from roadmap-usable.md §6.1 to the end of docs/roadmap-done.md's table, a README
+  row, and a line in docs/implementation-notes.md if it changes how the implementation works.
 
 ## Commands
 
