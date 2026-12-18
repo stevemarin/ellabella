@@ -776,6 +776,26 @@ splice's code keeps its annotations, and the body stays a tail. lib/types.eb's c
 built; when the function runs, `typed-entry` checks its arguments' outer shape. [docs/types.md](types.md) is the
 design, and [90-types.ella](../experiments/90-types.ella) the acceptance test.
 
+## 21. match on patterns (91)
+
+```python
+match v:
+    0: "zero"
+    n if n < 0: "negative"
+    [first, .., last]: last - first
+    circle(r): r
+    _: "else"
+```
+
+Each clause of `match` is a pattern (§15) or a record's case, whose fields are patterns too; `pattern if test: body` is
+a guarded clause, which the reader reads as `((%guard pattern test) body)`: `if` after a line's first expression is a
+guard, never an `if` expression. A `match` with a block gets one more clause from the reader, `(%nomatch fail)`, 84's
+fail form at the `match`'s line, so a value no clause matches is an error there. prelude.eb's "match on patterns"
+builds each clause on 84's pattern code, a mismatch the next clause's code (or a call of it, bound as a function first,
+when the clause may fail in several places). A match whose clauses are all cases with names for fields and that has no
+`(%nomatch ...)`, an S-expression file's, generates the `cond` it did before. `case` stays for S-expression code: its
+clause is a list of keys. [91-match-patterns.ella](../experiments/91-match-patterns.ella) is the acceptance test.
+
 ## References
 
 - **[AR18]** Nada Amin and Tiark Rompf. Collapsing Towers of Interpreters. Proc. ACM Program. Lang. 2, POPL, Article

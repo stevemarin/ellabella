@@ -364,8 +364,26 @@ def area(s):
         rect(w, _): w * w
 ```
 
-Field types are `num str sym bool any`, lists and vectors of them, or another record or variant. A `match` without
-`else` must cover every case, which is checked when the file is built.
+Field types are `num str sym bool any`, lists and vectors of them, or another record or variant.
+
+`match` takes any pattern (see Patterns), tried in order, the first that matches winning; a clause may have a guard:
+
+```python
+def describe(v):
+    match v:
+        0: "zero"
+        n if n < 0: "negative"            # a guard: false falls through
+        [x, ..rest]: "a list"
+        circle(0): "a dot"                # a case's fields are patterns too
+        circle(r): "a circle"
+        _: "something else"
+```
+
+- A value no clause matches is an error at the `match`'s line.
+- A `match` over a variant must cover every case unless a clause matches anything (a name, `_` or `else`), checked when
+  the file is built; a guarded clause, or a case like `circle(0)`, doesn't count.
+- A guard sees the pattern's names, and is tested only once the pattern matches: `n if n < 0` on a string is an error,
+  so put the clauses for other kinds of value first.
 
 ## Memory
 
@@ -425,4 +443,4 @@ results.)
   [examples/06-reading-files.ella](../examples/06-reading-files.ella).
 - Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
-  ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types).
+  ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match).

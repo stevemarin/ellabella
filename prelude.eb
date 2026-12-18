@@ -226,10 +226,10 @@
                 (error "match: no clause for" missing)
                 (gen-cond (append cs (list (cons 'else `(error "match: no clause for" ~t)))))))))))
 
-(def~ (match key . clauses)
-  (if (sym? (syntax->datum key))
-      (match-clauses (code-of key) (clauses-of clauses))
-      (gen-let 'v (code-of key) (fn (t) (match-clauses t (clauses-of clauses))))))
+(def~ (match key . clauses)       ; any other clause, a guard, a .ella file's match: match-patterns (91)
+  (cond ((not (match-simple? (clauses-of clauses))) (match-patterns key (clauses-of clauses)))
+        ((sym? (syntax->datum key)) (match-clauses (code-of key) (clauses-of clauses)))
+        (else (gen-let 'v (code-of key) (fn (t) (match-clauses t (clauses-of clauses)))))))
 
 ;; ------------------------------------------------------------------ derive
 ;; Each derive reads a descriptor and returns the code of a definition; for a
@@ -496,7 +496,7 @@
            (string-append "{" (pat-join (append (map pat-entry-text (cdr d)) (list "..")) ", ") "}"))
           ((eq? (car d) '%map-rest)
            (string-append "{" (pat-join (append (map pat-entry-text (cddr d)) (list (string-append ".." (pat-text (cadr d))))) ", ") "}"))
-          (else (show d)))))
+          (else (pat-call-text d)))))
 (def~ pat-entry-text (fn (e) (string-append (pat-text (car e)) ": " (pat-text (cadr e)))))
 (def~ pat-cons-text                   ; [a, b, ..rest] when it was written so, else a . b
   (fn (d items)
@@ -534,7 +534,7 @@
                 ~fail))
           ((eq? (car d) '%ends)
            (let* ((pre (cdr (cadr d))) (suf (cdr (caddr d))) (np (length pre)) (ns (length suf)))
-             (gen-let 'n `(length ~v)
+             (gen-let 'n `(if (pair? ~v) (length ~v) 0)   ; not a list: too short (91)
                (fn (n)
                  `(if (>= ~n ~(lift (+ np ns)))
                       ~(pat-items (append (map (fn (i) (cons (nth pre i) `(nth ~v ~(lift i)))) (range 0 np))
@@ -553,7 +553,7 @@
                                  (else (pat-match (cadr d) (foldl (fn (m key) `(map-remove ~m ~(pat-lit key))) v keys)
                                                   fail binds k)))))
                       ~fail))))
-          (else (error "not a pattern:" (pat-text d))))))
+          (else (pat-case d v fail binds k)))))   ; circle(r), a record's case (91)
 (def~ pat-lit (fn (d) (lift (if (and (pair? d) (eq? (car d) 'quote)) (cadr d) d))))
 (def~ all-literal? (fn (ks) (or (null? ks) (and (pat-literal? (car ks)) (all-literal? (cdr ks))))))
 (def~ pat-items                       ; ((pattern . code) ...), each code a part of the value
@@ -765,3 +765,99 @@
                        `(if ~(code-of test binds) ~(acc-tail "while" body binds n (fn (cs) (gen-app `go cs)))
                             ~(acc-result vs)))))
        ~(gen-app `go (acc-inits accs)))))
+;; ================================================================ match on patterns (91)
+;;
+;; Each clause of a match is a pattern (84's, and a record's case circle(r)
+;; whose fields are patterns too), tried in order: the first that matches
+;; wins. pattern if test: body is a guarded clause, the reader's
+;; ((%guard pattern test) body): a test that fails falls through as a
+;; mismatch does. else: and a name or _ match anything. A value no clause
+;; matches is an error at the match's line: the reader's (%nomatch fail)
+;; clause, 84's fail form. A match over a variant must cover its cases,
+;; checked while the file is built, unless a clause matches anything; a
+;; guarded clause, or a case with a field that may not match, covers
+;; nothing.
+;;
+;; A clause whose pattern fails in one place falls through to the next
+;; clauses' code there; one that fails in several (a list, a guard) binds
+;; the rest as (fn () ...) first, so no code is copied.
+;;
+;; A match whose clauses are all cases with names for fields, in an .eb or
+;; .msp file, generates what it did before 91 (match-clauses): 24 prints
+;; that code, and 37 compiles it to C.
+
+(def~ pattern-heads '(list cons %ends %map %map-open %map-rest quote %guard %nomatch))
+(def~ case-pattern? (fn (d) (and (pair? d) (sym? (car d)) (not (memq (car d) pattern-heads)))))
+(def~ pat-irrefutable? (fn (d) (or (eq? d '_) (eq? d 'else) (and (sym? d) (not (pat-literal? d))))))
+(def~ clause-head (fn (c) (syntax->datum (car (syntax-parts c)))))
+(def~ match-simple?
+  (fn (cs)
+    (all-of? (fn (c) (let d (clause-head c)
+                       (or (eq? d 'else)
+                           (and (case-pattern? d) (all-of? (fn (x) (and (sym? x) (pat-irrefutable? x))) (cdr d))))))
+             cs)))
+(def~ all-of? (fn (ok? xs) (or (null? xs) (and (ok? (car xs)) (all-of? ok? (cdr xs))))))
+
+(def~ pat-case                        ; circle(r, ...): the record's case, its fields by position
+  (fn (d v fail binds k)
+    (let r (if (case-pattern? d) (try (fn () (declared (car d)))) (cons #f nil))
+      (cond ((not (case-pattern? d)) (error "not a pattern:" (pat-text d)))
+            ((not (and (car r) (pair? (cdr r)) (eq? (car (cdr r)) 'record)))
+             (error "match:" (pat-name-text (car d)) "isn't a record or a variant's case, in" (pat-text d)))
+            ((not (= (length (cdr d)) (length (desc-fields (cdr r)))))
+             (error "match:" (pat-text d) "binds" (length (cdr d)) "fields, but" (pat-name-text (car d))
+                    "has" (length (desc-fields (cdr r)))))
+            (else
+             (let n (desc-name (cdr r))
+               `(if (record-of? ~v ~(lift n))
+                    ~(pat-items (map-index (fn (p i) (cons p `(record-get ~v ~(lift n) ~(lift i)))) (cdr d) 0)
+                                fail binds k)
+                    ~fail)))))))
+(def~ pat-call-text
+  (fn (d) (if (case-pattern? d)
+              (string-append (pat-name-text (car d)) "(" (pat-join (map pat-text (cdr d)) ", ") ")")
+              (show d))))
+(def~ pat-fails                       ; how many places a pattern's code may fail
+  (fn (d)
+    (cond ((pat-irrefutable? d) 0)
+          ((pat-literal? d) 1)
+          ((case-pattern? d) (+ 1 (foldl (fn (n x) (+ n (pat-fails x))) 0 (cdr d))))
+          (else 2))))
+
+(def~ match-patterns
+  (fn (key clauses)
+    (let* ((nm (keep-clauses (fn (d) (eq? d '%nomatch)) clauses))
+           (fail (if (pair? nm) (cadr (syntax-parts (car nm))) #f))
+           (cs (keep-clauses (fn (d) (not (eq? d '%nomatch))) clauses))
+           (code (gen-let 'v (code-of key) (fn (t) (match-chain t cs fail)))))
+      (do (match-covers! cs) code))))
+(def~ keep-clauses
+  (fn (ok? cs) (cond ((null? cs) nil) ((ok? (clause-head (car cs))) (cons (car cs) (keep-clauses ok? (cdr cs))))
+                     (else (keep-clauses ok? (cdr cs))))))
+(def~ match-chain
+  (fn (t cs fail)
+    (if (null? cs) (located-error fail "match: no clause matches" t)
+        (let* ((parts (syntax-parts (car cs))) (h (clause-head (car cs))) (body (cdr parts)))
+          (if (eq? h 'else) (code-of-body body nil)
+              (let* ((guarded (and (pair? h) (eq? (car h) '%guard)))
+                     (d (if guarded (cadr h) h))
+                     (test (if guarded (caddr (syntax-parts (car parts))) #f))
+                     (rest (match-chain t (cdr cs) fail))
+                     (clause (fn (no)
+                               (do (pat-check d nil)
+                                   (pat-match d t no nil
+                                     (fn (binds) (if test `(if ~(code-of test binds) ~(code-of-body body binds) ~no)
+                                                     (code-of-body body binds))))))))
+                (if (<= (+ (pat-fails d) (if test 1 0)) 1)
+                    (clause rest)
+                    (gen-let 'next `(fn () ~rest) (fn (n) (clause `(~n)))))))))))
+(def~ match-covers!                   ; a variant's every case, unless a clause matches anything
+  (fn (cs)
+    (let* ((hs (map clause-head cs))
+           (open (keep-clauses (fn (d) (pat-irrefutable? d)) cs))
+           (cases (filter-list (fn (d) (and (case-pattern? d) (all-of? pat-irrefutable? (cdr d)))) hs)))
+      (if (or (pair? open) (null? cases)) nil
+          (let missing (match-missing cases)
+            (if (pair? missing) (error "match: no clause for" missing) nil))))))
+(def~ filter-list (fn (ok? xs) (cond ((null? xs) nil) ((ok? (car xs)) (cons (car xs) (filter-list ok? (cdr xs))))
+                                     (else (filter-list ok? (cdr xs))))))

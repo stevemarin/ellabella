@@ -1,0 +1,41 @@
+=== each kind of pattern
+   0 -> zero
+   1.5 -> one and a half
+   "hi" -> a greeting
+   red -> a symbol
+   #t -> true
+   #f -> false
+   nil -> the empty list
+   (7) -> a list of one: 7
+   (1 2) -> a list of two, 1 and 2
+   (1 2 3 4) -> from 1 to 4
+   #{"name" "ada", "age" 36} -> a map naming ada
+   #<circle 2> -> a circle of radius 2
+   #<rect 3 4> -> a rect 3 by 4
+   42 -> anything else: 42
+   #<triangle 1 2> -> anything else: #<triangle 1 2>
+a pair:    11
+nested:    a dot first / a circle as wide as the rect after it / a circle first / a list / something else
+
+=== guards
+sign:      negative, 3 below / zero / positive
+kind:      a big circle / a circle / a square / a rect
+first:     big first / any first / empty
+distance:  (6 4 2 1)
+
+=== a value no clause matches
+digit_name(5): LangError: match: no clause matches 5
+  at 91-match-patterns.ella:128
+kind(42):      LangError: match: no clause matches 42
+  at 91-match-patterns.ella:96
+
+=== while the file is built
+every case:             fine
+a case missing:         LangError: match: no clause for (rect)
+a guarded case:         LangError: match: no clause for (rect)
+a case's field a 1:     LangError: match: no clause for (rect)
+_ covers the rest:      fine
+a name covers the rest: fine
+too many fields:        LangError: match: circle(r, q) binds 2 fields, but circle has 1
+not a case:             LangError: match: square isn't a record or a variant's case, in square(r)
+a name twice:           LangError: a is bound twice in one pattern

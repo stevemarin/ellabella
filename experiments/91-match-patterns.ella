@@ -1,0 +1,156 @@
+# 91 — match on patterns
+#
+#   ./eb experiments/91-match-patterns.ella
+#
+# Each clause of match is a pattern (84's): a literal (an integer, a float
+# by ==, a string, a symbol, true, false, nil), a name, which binds
+# anything, _, a list, a pair, a map, and a variant's case circle(r), whose
+# fields are patterns too. Clauses are tried in order and the first that
+# matches wins. A clause may have a guard, pattern if test: body; the test
+# sees the pattern's names, and a guard that fails falls through as a
+# pattern that doesn't match. A value no clause matches is an error at the
+# match's line.
+#
+# A match over a variant must cover each case unless a clause matches
+# anything (a name, _ or else), checked while the file is built; a guarded
+# clause, or a case with a field that may not match (circle(0)), covers
+# nothing.
+#
+# The prelude builds a clause on 84's pattern code, its mismatch the next
+# clause's code; a clause that may fail in more than one place binds the
+# rest as a function first, so no clause is copied. A match whose clauses
+# are all cases with names for fields, in an S-expression file, generates
+# what it did before (24 prints that code, 37 compiles it to C). case
+# stays as it was, for S-expression code: its clause is a list of keys,
+# which a pattern would read as a list.
+#
+# The acceptance test: each kind of pattern, with and without guards (one
+# that fails falling through, one using the pattern's names); variants
+# covered or not; the first match winning; a value no clause matches.
+
+import "../lib/std.ella"
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+variant shape:
+    circle(r: num)
+    rect(w: num, h: num)
+    triangle(base: num, height: num)
+
+# ---------------------------------------- each kind of pattern
+print("=== each kind of pattern")
+
+def describe(v):
+    match v:
+        0: "zero"
+        1.5: "one and a half"
+        "hi": "a greeting"
+        'red: "a symbol"
+        true: "true"
+        false: "false"
+        nil: "the empty list"
+        [x]: string_append("a list of one: ", show(x))
+        [a, b]: string_append("a list of two, ", show(a), " and ", show(b))
+        [first, .., last]: string_append("from ", show(first), " to ", show(last))
+        {"name": n, ..}: string_append("a map naming ", n)
+        circle(r): string_append("a circle of radius ", show(r))
+        rect(w, h): string_append("a rect ", show(w), " by ", show(h))
+        n: string_append("anything else: ", show(n))
+
+for v in [0, 1.5, "hi", 'red, true, false, nil, [7], [1, 2], [1, 2, 3, 4], {"name": "ada", "age": 36},
+          make_circle(2), make_rect(3, 4), 42, make_triangle(1, 2)]:
+    print("  ", show(v), "->", describe(v))
+
+def pair_sum(p):
+    match p:
+        a . b: a + b
+print("a pair:   ", pair_sum(5 . 6))
+
+def nested(v):
+    match v:
+        [circle(0), _]: "a dot first"
+        [circle(r), rect(w, h)] if r == w: "a circle as wide as the rect after it"
+        [circle(r), _]: "a circle first"
+        [_, ..]: "a list"
+        _: "something else"
+print("nested:   ", nested([make_circle(0), 1]), "/", nested([make_circle(3), make_rect(3, 1)]), "/",
+      nested([make_circle(3), make_rect(2, 1)]), "/", nested([1, 2]), "/", nested(9))
+
+# ---------------------------------------- guards
+print("")
+print("=== guards")
+
+def sign(n):
+    match n:
+        0: "zero"
+        k if k < 0: string_append("negative, ", show(-k), " below")
+        k: "positive"
+print("sign:     ", sign(-3), "/", sign(0), "/", sign(8))
+
+def kind(s):
+    match s:
+        circle(r) if r > 10: "a big circle"
+        rect(w, h) if w == h: "a square"
+        circle(r): "a circle"
+        rect(w, h): "a rect"
+        triangle(b, h): "a triangle"
+print("kind:     ", kind(make_circle(20)), "/", kind(make_circle(1)), "/", kind(make_rect(2, 2)), "/",
+      kind(make_rect(2, 3)))
+
+# The first clause that matches wins, even when a later one would too.
+def first_wins(xs):
+    match xs:
+        [a, ..rest] if a > 100: "big first"
+        [a, ..rest]: "any first"
+        [a]: "never: [a, ..rest] took it"
+        nil: "empty"
+print("first:    ", first_wins([500, 1]), "/", first_wins([1]), "/", first_wins(nil))
+
+# AoC 2026 day 2's distance, written as 91's plan says it now can be.
+def distance(d):
+    match abs(d):
+        0: 6
+        1: 4
+        n if n % 2 == 0: 2
+        _: 1
+print("distance: ", map(distance, [0, -1, 4, 7]))
+
+# ---------------------------------------- no clause
+print("")
+print("=== a value no clause matches")
+
+def digit_name(n):
+    match n:
+        0: "zero"
+        1: "one"
+def report_at(label, thunk): print(label, cdr(try(thunk)))   # the message and the match's line
+report_at("digit_name(5):", fn(): digit_name(5))
+report_at("kind(42):     ", fn(): kind(42))
+
+# ---------------------------------------- while the file is built
+print("")
+print("=== while the file is built")
+
+def building(label, src):
+    r = try(fn(): check(src, "match.ella"))
+    print(label, verdict(r))
+def verdict(r):
+    if not car(r): first_line(cdr(r), 0)
+    elif null?(cdr(r)): "fine"
+    else: cdr(r)
+
+head = "variant shape:\n    circle(r: num)\n    rect(w: num, h: num)\ndef f(s):\n    match s:\n"
+building("every case:            ", string_append(head, "        circle(r): r\n        rect(w, h): w\n"))
+building("a case missing:        ", string_append(head, "        circle(r): r\n"))
+building("a guarded case:        ", string_append(head, "        circle(r): r\n        rect(w, h) if w > 1: w\n"))
+building("a case's field a 1:    ", string_append(head, "        circle(r): r\n        rect(1, h): h\n"))
+building("_ covers the rest:     ", string_append(head, "        circle(r): r\n        _: 0\n"))
+building("a name covers the rest:", string_append(head, "        circle(r): r\n        other: 0\n"))
+building("too many fields:       ", string_append(head, "        circle(r, q): r\n        _: 0\n"))
+building("not a case:            ", string_append(head, "        square(r): r\n        _: 0\n"))
+building("a name twice:          ", string_append(head, "        [a, a]: a\n        _: 0\n"))

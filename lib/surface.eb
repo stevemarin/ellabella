@@ -257,13 +257,18 @@
 
 (def (mk line items) (cons '%at (cons line items)))
 (def (stmt line items)                  ; h a b: h a splice
-  (cons '%stmt (cons line (if (and (pair? items) (eq? (car items) 'assert) (pair? (cdr items)) (null? (cddr items)))
-                              (list 'assert (cadr items) (fail-form line))   ; its error is at this line (85)
-                          (if (and (pair? items) (one-of-names? (car items) '(def splice)) (pair? (cdr items)))
-                              (cons (car items) (cons (if (eq? (car items) 'def) (typed-header line (header-of (cadr items)))
-                                                          (header-of (cadr items)))
-                                                      (cddr items)))
-                              items)))))
+  (cons '%stmt
+        (cons line
+              (cond ((and (pair? items) (eq? (car items) 'assert) (pair? (cdr items)) (null? (cddr items)))
+                     (list 'assert (cadr items) (fail-form line)))   ; its error is at this line (85)
+                    ((and (pair? items) (eq? (car items) 'match) (= (length items) 3) (head? (caddr items) '%block))
+                     (list 'match (cadr items) (with-nomatch line (caddr items))))   ; its no-match error is here (91)
+                    ((and (pair? items) (one-of-names? (car items) '(def splice)) (pair? (cdr items)))
+                     (cons (car items) (cons (if (eq? (car items) 'def) (typed-header line (header-of (cadr items)))
+                                                 (header-of (cadr items)))
+                                             (cddr items))))
+                    (else items)))))
+(def (with-nomatch line b) (mk (cadr b) (append (items b) (list (mk line (list '%nomatch (fail-form line)))))))
 ;; (error %pm %pv) at line: a splice that takes something apart makes its
 ;; error from it, so the error is at the source's line, not the splice's.
 (def (fail-form line) (mk line (list 'error '%pm '%pv)))
@@ -308,15 +313,20 @@
           (cons (mk line (list '%= (val p i) (typed-value line (val p i) (car t) (car e)))) (cdr e))))
       (else
         (let e (expr p i)
-          (if (op? p (cdr e) '=)
+          (cond
+            ((word? p (cdr e) 'if)          ; pattern if test: body, a match's guarded clause (91)
+             (let* ((t (expr p (+ (cdr e) 1))) (b (block-or-line p (expect p (cdr t) 'colon ":"))))
+               (cons (mk line (list (mk line (list '%guard (car e) (car t))) (car b))) (cdr b))))
+            ((op? p (cdr e) '=)
               (let r (cond ((eq? (car e) '%it) (fail p i it-reserved)) ((head? (car e) '%inspect) (fail p i inspect-reserved)) (else (expr p (+ (cdr e) 1))))
-                (cons (mk line (list '%= (car e) (car r))) (cdr r)))
+                (cons (mk line (list '%= (car e) (car r))) (cdr r))))
+            (else
               (let more (let j (juxtaposed p (cdr e) nil) (with-result p line (cons (car e) (car j)) (cdr j)))
                 (let parts (car more)
                   (if (op? p (cdr more) 'colon)
                       (let b (block-or-line p (+ (cdr more) 1))
                         (cons (with-block p i line parts (car b)) (cdr b)))
-                      (cons (juxt p i line parts) (cdr more)))))))))))
+                      (cons (juxt p i line parts) (cdr more))))))))))))
 (def (at-line line msg) (string-append "line " (show line) ": " msg))
 (def it-reserved "it is reserved: a pipeline step's value, not a name to bind")
 (def inspect-reserved "inspect is reserved: inspect(x) prints x and is x, not a name to bind")

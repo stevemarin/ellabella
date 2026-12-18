@@ -175,7 +175,10 @@ Plan 5).
   builtins.eb's `types` (the primitives', `(.. t)` a rest), imported functions' signatures (state 28) and the file's
   own; an error stops the build. A new primitive gets its type in builtins.eb's `types`, or it is `any`. In untyped
   code a primitive's type parameter given two types is their join (`soften!`); in an annotated body each is one type. A
-  test that wants a type error at run time writes `unchecked(e)`.
+  test that wants a type error at run time writes `unchecked(e)`. Since 91 a `match` clause is any pattern or a
+  record's case with patterns for fields, `pattern if test: body` a guard (the reader's `(%guard p test)`), and the
+  reader adds `(%nomatch fail)` to a `match` block (prelude.eb's "match on patterns"); a match of plain cases without
+  it, an S-expression file's, generates the `cond` it did (`match-simple?`), since 24 and 37 print that code.
 - Since the freeze (2026-12-14, after 80) the prototype gets no new features, and nothing needs it to run: the native
   program is built from a seed, `bootstrap/eb-seed.c`, the native program's C with no standard library's path in it
   (`build/native/eb --seed` writes it). `./eb` builds it with cc and has it build eb0 (`--build --stdlib=DIR`),
