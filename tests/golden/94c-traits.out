@@ -1,0 +1,49 @@
+=== a record's own hash and eq: keys equal by them are one key
+equal by id:       #t #f
+hashed by id:      #t
+one key for 7:     2 #<some "closed">
+its key, the first: written again
+a set of tickets:  2
+
+=== derived and written instances
+derived show:      (point x: 1 y: 2) ((point x: 1 y: 2) (point x: 3 y: 4))
+derived eq:        #t #t
+derived ord:       #t #f 0
+written show:      v1.2 v10.0
+written ord:       #t #t
+sort_by, min_by:   (v1.2 v1.10 v2.0) v0.9
+a field's own eq:  #t
+derived on a variant:
+   ((circle r: 2) (circle r: 5) (rect w: 1 h: 2)) #t #f
+
+=== number: arithmetic on a record
++ - * and -:       (vec2 x: 11 y: 22) (vec2 x: 0 y: 1) (vec2 x: 3 y: 6) (vec2 x: -1 y: -2)
+
+=== a program's trait: a default, a generic instance
+each instance:     #3 'hi' <1 2>
+the generic one:   [#1, #2] [[#1], [#2, #3]] [<1 2>, <0 0>]
+a default, its own: #1, #2 'a', 'b'
+a bound [t: pretty]: typed #5 typed ['x']
+
+=== untyped code dispatches on what it is given
+describe:          ("#1" "'two'" "<1 2>")
+larger:            4 b v1.0 (point x: 0 y: 1)
+no instance:       LangError: pretty: no pretty instance for 1.5
+
+=== a record with no instances
+== when it runs:   LangError: bare has no eq instance: derive it (@derive(eq)) or write one (instance eq[bare])
+a key:             LangError: bare has no hash instance: derive it (@derive(eq, hash)) or write one (instance hash[bare])
+<:                 LangError: bare has no ord instance: derive it (@derive(ord)) or write one (instance ord[bare])
++:                 LangError: bare has no number instance, so no add: write one (instance number[bare])
+printed, as data:  #<bare 1>
+
+=== while the file is built
+== without eq:       line 2: top level: == compares a cell, which has no eq instance: derive it (@derive(eq)) or write one (instance eq[cell])
+== with eq:          fine
+a key without hash:  line 4: def m: map_set wants a key, but this is a d
+< without ord:       line 2: top level: < wants an ord, but this is a cell
+a bound it lacks:    line 5: top level: size wants a size, but this is a float
+an orphan instance:  LangError: instance ord[str]: an instance goes in the module that declares ord or str (the orphan rule)
+an instance twice:   LangError: two instances of eq[e]
+a method left out:   LangError: instance two[int] lacks other
+a method not its:    LangError: instance eq[cell]: eq has no method same

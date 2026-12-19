@@ -56,7 +56,8 @@
 ;; running (45; the branch limit's message, later.eb's), 41 --check-core:
 ;; is every bracket checked against Core's grammar (later.eb's; the
 ;; prototype's MSP_CHECK_CORE)? 42 --erase-check's state, or #f, 43 print's
-;; quiet depth, a builder (later.eb's), 44 --cache's state, or #f (below).
+;; quiet depth, a builder (later.eb's), 44 --cache's state, or #f (below),
+;; 45 the instances the program declared (94c, "instances" below).
 
 (import "read.eb")
 (import "code.eb")
@@ -73,7 +74,8 @@
         ex-unbound-in-bracket ex-stage-error ex-lang-error ex-package-reader ex-generated-effect
         ex-basename ex-statement? ex-clip-flat ex-splice-of ex-splice-fn ex-splice-fixed ex-here
         ex-splice-located ex-syntax ex-syntax-env ex-syntax-datum ex-syntax-n ex-syntax-module
-        ex-nth ex-var-binding? ex-splice? ex-module-build? ex-config ex-fn-asts ex-source-path ex-check-forms path-join)
+        ex-nth ex-var-binding? ex-splice? ex-module-build? ex-config ex-fn-asts ex-source-path ex-check-forms path-join
+        ex-instance ex-instance-fn ex-instances)
 
 ;; ---------------------------------------------------------------- state
 (def (ex-init! cfg read)
@@ -94,6 +96,7 @@
         (push! s #f)                       ; 41: --check-core
         (push! s #f) (push! s #f)          ; 42, 43: --erase-check, print's quiet depth (later.eb's)
         (push! s #f)                       ; 44: --cache=DIR (the generation cache, 32)
+        (push! s empty-map)                ; 45: the instances (94c, below)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -710,7 +713,9 @@
 ;; check's source (prims.py's check, 64), expanded in a child of the module
 ;; being built, or of the program's: it sees the module's names and splices
 ;; and defines nothing in it (ModCtx.child). -> the forms.
-(def (ex-check-forms src file)
+(def (ex-check-forms src file k)          ; (k forms); what check declares is forgotten after it (94c's instances)
+  (with-slot 45 (st 45) (fn () (k (check-forms-in src file)))))
+(def (check-forms-in src file)
   (let* ((c (if (null? (st 12)) (st 27) (st 12))) (child (transient (vector))))
     (do (letrec go (fn (i) (if (= i (vector-length c)) nil (do (push! child (cx c i)) (go (+ i 1))))) (go 0))
         (cx! child 8 (splice-box (box-map (cx c 8))))
@@ -904,6 +909,45 @@
 (def (insert-inst x xs) (cond ((null? xs) (list x)) ((inst<? x (car xs)) (cons x xs)) (else (cons (car xs) (insert-inst x (cdr xs))))))
 (def (sort-insts xs) (if (null? xs) nil (insert-inst (car xs) (sort-insts (cdr xs)))))
 
+;; ---------------------------------------------------------------- instances (94c)
+;; State 45, a map: (method . type) -> the name of the global that is that
+;; method for that type, type a record's tag or a kind (int float str sym
+;; bool list vector map fn); (%instance trait . type) -> #t, so a second
+;; instance is an error; (%typed . tag) -> #t for a record type a program
+;; declared, which has eq, hash, ord, show and number only through
+;; instances (runtime/eb.c's eb_instance_of asks ex-instance). prelude.eb's
+;; trait and instance splices fill it while the program is expanded.
+(def (ex-instances) (st 45))
+(def (instance-type-of v)
+  (cond ((record? v) (record-tag v)) ((int? v) 'int) ((float? v) 'float) ((str? v) 'str) ((sym? v) 'sym)
+        ((or (eq? v #t) (eq? v #f)) 'bool) ((or (null? v) (pair? v)) 'list) ((vector? v) 'vector)
+        ((map? v) 'map) (else 'fn)))
+(def (ex-instance-fn method v)     ; the function an instance gives method for v's type, or #f
+  (let n (map-get (st 45) (cons method (instance-type-of v)) #f)
+    (if n (let g (genv-globals (st 6)) (if (map-has? g n) (map-get g n) #f)) #f)))
+(def (ex-instance method v)        ; as ex-instance-fn, but #t for a type of the implementation's own
+  (let f (ex-instance-fn method v)
+    (cond (f f)
+          ((and (record? v) (map-has? (st 45) (cons '%typed (record-tag v)))) #f)
+          (else #t))))
+(def (instances-set! k v) (st-set! 45 (map-set (st 45) k v)))
+(def (ex-qualified name)           ; name's global, defined at stage 0 of this module
+  (let c (st 12)
+    (if (or (null? c) (not (cx c 2))) name (qname name (cx c 0) (cx c 1)))))
+(def (ex-declared-here? name)      ; did this module declare name at stage -1 (a trait's, a type's)?
+  (let c (st 12) (and (not (null? c)) (let o (map-get (cx c 9) name #f) (and o (< (car o) 0))))))
+;; (declare-instance! trait type tags methods): methods ((method . global)
+;; ...), for each tag; type is what the error says
+(def (ex-declare-instance! tr type tags methods)
+  (do (ex-each (fn (t) (if (map-has? (st 45) (cons '%instance (cons tr t)))
+                           (lang-error (string-concat (list "two instances of " (symbol-name tr) "[" (show-value type) "]")))
+                           (instances-set! (cons '%instance (cons tr t)) #t)))
+               tags)
+      (ex-each (fn (t) (ex-each (fn (m) (instances-set! (cons (car m) t) (cdr m))) methods)) tags)
+      nil))
+(def (ex-declare-typed! tags) (do (ex-each (fn (t) (instances-set! (cons '%typed t) #t)) tags) nil))
+(def (ex-instance-declared? tr t) (map-has? (st 45) (cons '%instance (cons tr t))))
+
 ;; (name arity f), as native.eb's: f takes the frame of the arguments
 (def (opt a i) (if (> (vector-length a) i) (vector-ref a i) nil))
 (def (ex-prims)
@@ -922,6 +966,11 @@
    (list 'gen-global 1 (fn (a) (ex-gen-global (vector-ref a 0))))
    (list 'declared 1 (fn (a) (ex-declared (vector-ref a 0))))
    (list 'declared-records 0 (fn (a) (ex-declared-records)))
+   (list 'declared-here? 1 (fn (a) (ex-declared-here? (vector-ref a 0))))
+   (list 'qualified-name 1 (fn (a) (ex-qualified (vector-ref a 0))))
+   (list 'declare-instance! 4 (fn (a) (ex-declare-instance! (vector-ref a 0) (vector-ref a 1) (vector-ref a 2) (vector-ref a 3))))
+   (list 'declare-typed! 1 (fn (a) (ex-declare-typed! (vector-ref a 0))))
+   (list 'instance-declared? 2 (fn (a) (ex-instance-declared? (vector-ref a 0) (vector-ref a 1))))
    (list 'splice-generate 2 (fn (a) (splice-generate (vector-ref a 0) (vector-ref a 1))))
    (list 'block-fn 2 (fn (a) (block-fn (vector-ref a 0) (vector-ref a 1))))
    (list 'source-code -1 (fn (a) (source-code (vector-ref a 0) (if (> (vector-length a) 1) (vector-ref a 1) "source.ella"))))

@@ -131,7 +131,8 @@ def area(s):                             # match: by a record's case (see Record
 ```
 
 - `if c: x` with no `else` is fine where the value isn't used (its value is `nil`).
-- `and`, `or` and `not` short-circuit. `==` and `!=` compare structurally: `[1, 2] == [1, 2]` is true.
+- `and`, `or` and `not` short-circuit. `==` and `!=` compare structurally: `[1, 2] == [1, 2]` is true; a record by its
+  `eq` instance (see Traits).
 - Comparisons don't chain: write `0 <= x and x < 10`.
 
 ## Operators, loosest first
@@ -166,11 +167,11 @@ assoc(k, pairs)                          # the first (k . v) in pairs, or false
 `filter reject reverse any? all? find count counts take drop last zip append_all unique sort`,
 `sort_by min_by max_by group_by partition windows enumerate`, and `sum product abs min max minimum maximum`.
 
-`sort(less?, xs)` is stable: `sort((<), xs)`, or `sort((a, b) => cdr(a) > cdr(b), entries)`. `<` compares numbers only;
-`sort(string_less?, names)` sorts strings. `sort_by(key, xs)` sorts by `compare`, which orders numbers, strings,
-symbols, booleans and lists (element by element), so a key may be a list: `sort_by(p => [cdr(p), car(p)], points)`.
-`min_by(key, xs)`, `max_by`, `group_by(key, xs)` (a map of key to elements), `partition(ok?, xs)` (`[yes, no]`),
-`windows(xs, n)` (each run of `n`), `enumerate(xs)` (`[0 . x0, 1 . x1, ...]`).
+`sort(less?, xs)` is stable: `sort((<), xs)`, or `sort((a, b) => cdr(a) > cdr(b), entries)`. `<` and `compare` order
+numbers, strings, symbols, booleans, lists and vectors (element by element), and records by their `ord` instance, so
+`sort((<), names)` sorts strings and a key may be a list: `sort_by(p => [cdr(p), car(p)], points)`. `min_by(key, xs)`,
+`max_by`, `group_by(key, xs)` (a map of key to elements), `partition(ok?, xs)` (`[yes, no]`), `windows(xs, n)` (each
+run of `n`), `enumerate(xs)` (`[0 . x0, 1 . x1, ...]`).
 
 ## Sets, queues and heaps
 
@@ -312,7 +313,8 @@ total = for p in keys_of(prices), acc = 0: acc + prices[p]
   `f[colors]` compares `c` with each key (up to 16 keys; past that it looks the key up in the map as a constant), so a
   kernel can index a known map too.
 - **A key may be any data** (94b): an integer, string, symbol, float, `nil`, a boolean, a list or pair (a position
-  `[x, y]`), a vector, a record or a map, compared by `==`. A function can't be a key.
+  `[x, y]`), a vector, a record or a map, compared by `==`. A function can't be a key. A record type you declare is a
+  key once it has `eq` and `hash` instances (`@derive(eq, hash)`, or its own, which decide which keys are one).
 - **Keys come out in the order they were added**: `map_keys`, printing and `for` follow it. Setting a key the map has
   keeps its place; a removed key added again goes last. `==` on maps ignores the order.
 
@@ -416,6 +418,37 @@ def describe(v):
 - A guard sees the pattern's names, and is tested only once the pattern matches: `n if n < 0` on a string is an error,
   so put the clauses for other kinds of value first.
 
+## Traits
+
+```python
+@derive(eq, hash, ord, show)                # instances written field by field
+record point(x: num, y: num)
+
+record version(major: num, minor: num)
+instance show[version]:                     # or written by hand
+    def show(v): string_append("v", show(v.major), ".", show(v.minor))
+
+trait pretty[t]:                            # a trait of your own
+    def pretty(x: t) -> str
+    def pretty_all(xs: list[t]) -> str: join(map(pretty, xs), ", ")   # a default
+instance pretty[int]:
+    def pretty(n): string_append("#", show(n))
+instance[t: pretty] pretty[list[t]]:        # generic: lists of anything pretty
+    def pretty(xs): string_append("[", pretty_all(xs), "]")
+
+def label[t: pretty](x: t) -> str: pretty(x)   # a bound: t has an instance
+```
+
+- The prelude's traits: `eq` (`==`), `hash` (a map's keys, `hash(x)`), `ord` (`compare`, `<`, `sort_by`), `show`
+  (`show`, `print`) and `number` (`add sub mul neg`: `+ - *` and unary `-`). A record or variant you declare has none
+  of them until it derives them (`eq hash ord show`, or `key` for `eq` and `hash`) or writes them; `==` on one is an
+  error, while the file is built where the type is known, else when it runs. Printing one without `show` prints it as
+  data.
+- A method finds its instance from its first argument's type when it runs, in typed and untyped code alike, so
+  `def describe(x): pretty(x)` works on anything with an instance.
+- An instance goes in the file that declares the trait or the type (`instance ord[str]` in your file is an error),
+  once.
+
 ## Memory
 
 **What ella does for you.** There is nothing to free and no garbage collector pausing at random. All memory is one
@@ -462,7 +495,8 @@ results are planned.
 - **`m[k]` on a map is an option**, `some(v)` or `none()`, not the value: match it, or index with a key proof.
 - **`f [x]` with a space is still `f[x]`**, an index. `for [a, b] in` and `assert [x] == y` are the exceptions.
 - **`in` is only part of `for`.** `x in xs` isn't an expression.
-- **`<` takes numbers.** For strings: `string_less?` or `compare`.
+- **A record you declare has no `==`, hash, order or `+` until it derives or writes them** (`@derive(eq, hash)`): see
+  Traits.
 - **Lambdas are one line.** For more, use a local `def`.
 - **`a.b` (without spaces) is a record's field**; a pair is `a . b`, with spaces.
 - **Floats and integers don't mix.** `x + 1` on a float is an error; write `x + 1.0`.
@@ -475,4 +509,4 @@ results are planned.
 - Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
   ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match, 92 options, 93 known maps, 94
-  records, 94b map keys).
+  records, 94b map keys, 94c traits).

@@ -38,8 +38,10 @@
 # Order (89):
 #   compare(a, b)          -1, 0 or 1: a before, the same as, or after b. Numbers
 #                          (of one kind), strings (by bytes, so by code point),
-#                          symbols (by name), booleans (false first), and lists
-#                          and pairs, element by element (a prefix first)
+#                          symbols (by name), booleans (false first), lists,
+#                          pairs and vectors, element by element (a prefix
+#                          first), a record by its ord instance: a primitive
+#                          (94c), <'s order
 #   string_less?(a, b)     is a before b? sort(string_less?, names) sorts names
 # Strings (bytes, 24: string_ref is a byte, lengths count bytes):
 #   split(s, sep)          the pieces of s between occurrences of sep
@@ -99,7 +101,7 @@ export split split_spaces split_lines join chars trim starts_with? ends_with? co
 export repeat_string upcase downcase string->number number->string
 export map_entries map_values map_from map_update
 export sort_by min_by max_by group_by partition windows enumerate
-export string->int int->string compare string_less?
+export string->int int->string string_less?
 export set add remove has? union intersection difference set_items set_size
 export empty_queue enqueue dequeue queue_empty? empty_deque push_front push_back pop_front pop_back deque_empty?
 export empty_heap heap_push heap_pop heap_empty?
@@ -302,7 +304,7 @@ def map_update[k: key, v](m: map[k, v], x: k, f: (v) -> v, d: v) -> map[k, v]:
 def sort_by[t, k: ord](key: (t) -> k, xs: list[t]) -> list[t]:
     map(cdr, sort(fn(a, b): compare(car(a), car(b)) < 0, map(fn(x): cons(key(x), x), xs)))
 
-def best_by[t, k](who: str, better?: (int) -> bool, key: (t) -> k, xs: list[t]) -> t:     # the first x whose key no later key beats
+def best_by[t, k: ord](who: str, better?: (int) -> bool, key: (t) -> k, xs: list[t]) -> t:     # the first x whose key no later key beats
     if null?(xs): error(string_append(who, ": an empty list"))
     else:
         [best, k] = for x in cdr(xs), best = car(xs), k = key(car(xs)):
@@ -379,19 +381,6 @@ def string_compare(a: str, b: str) -> int:
         elif string_ref(a, i) == string_ref(b, i): go(i + 1)
         else: sign(string_ref(a, i) - string_ref(b, i))
     go(0)
-
-def compare(a, b) -> int:
-    if int?(a) and int?(b): sign(a - b)
-    elif float?(a) and float?(b): if a < b: -1 elif a > b: 1 else: 0
-    elif str?(a) and str?(b): string_compare(a, b)
-    elif sym?(a) and sym?(b): string_compare(symbol->string(a), symbol->string(b))
-    elif boolean?(a) and boolean?(b): if a == b: 0 elif a: 1 else: -1
-    elif null?(a) and (null?(b) or pair?(b)): if null?(b): 0 else: -1
-    elif pair?(a) and null?(b): 1
-    elif pair?(a) and pair?(b):
-        c = compare(car(a), car(b))
-        if c == 0: compare(cdr(a), cdr(b)) else: c
-    else: error("compare: no order between", [a, b])
 
 def boolean?(x) -> bool: x == true or x == false
 def string_less?(a: str, b: str) -> bool: string_compare(a, b) < 0

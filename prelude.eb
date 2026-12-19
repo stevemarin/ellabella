@@ -420,10 +420,10 @@
   (let* ((ds (map syntax->datum args))
          (r (foldl (fn (acc x) (cons x acc)) nil ds))
          (d (declared (car r))))
-    (gen-do (map (fn (k) (cond ((eq? k 'eq) (derive-eq d))
-                               ((eq? k 'show) (derive-show d))
-                               ((eq? k 'validate) (derive-validate d))
-                               (else (error "derive: no" k "- it derives eq, show and validate"))))
+    (gen-do (map (fn (k) (cond ((eq? k 'validate) (derive-validate d))
+                               ((memq k '(eq hash ord show)) (derive-instance k d))   ; instances (94c)
+                               ((eq? k 'key) (gen-do (list (derive-instance 'eq d) (derive-instance 'hash d))))
+                               (else (error "derive: no" k "- it derives eq, hash, key, ord, show and validate"))))
                  (foldl (fn (acc x) (cons x acc)) nil (cdr r))))))
 
 ;; ------------------------------------------------------------------ patterns (84)
@@ -995,3 +995,175 @@
     (if (null? names) (k acc)
         (gen-let (car names) (code-of (car es) nil)
           (fn (x) (with-values (cdr names) (cdr es) (cons (cons (car names) x) acc) k))))))
+;; ================================================================ traits (94c)
+;; trait pretty[t]: def pretty(x: t) -> str ... (surface.eb reads the
+;; block's defs as the form's last arguments) binds pretty-trait at stage
+;; -1 to its descriptor, (trait pretty t ((method arity default) ...)), a
+;; method's default the global its body is, or #f; and defines each method
+;; as a function that finds the instance for its first argument's type when
+;; it runs (runtime/eb.c's instance-method), so typed and untyped code call
+;; it alike. instance pretty[int]: defs, and instance[t: pretty]
+;; pretty[list[t]]: defs, define each method as pretty/int/pretty and enter
+;; it in the instance table (expand.eb's, state 45) for the type's records
+;; or kind; a method left out is the trait's default. An instance goes in
+;; the module that declares the trait or the type (the orphan rule), once.
+;; The prelude's traits (builtin-traits) eq, hash, ord, show and number
+;; have no functions of their own:
+;; ==, hash, compare and <, show and print, + - * and unary - ask the
+;; instance of a record whose type a program declared (typed-record, which
+;; surface.eb writes after each record and variant), and that type has none
+;; of them until it derives or writes them.
+(def~ builtin-traits
+  '((trait eq t ((eq 2 #f))) (trait hash t ((hash 1 #f))) (trait ord t ((compare 2 #f))) (trait show t ((show 1 #f)))
+    (trait number t ((add 2 #f) (sub 2 #f) (mul 2 #f) (neg 1 #f)))))
+(def~ trait-desc                      ; the prelude's, or a program's (declared)
+  (fn (tr) (let b (filter-list (fn (d) (eq? (cadr d) tr)) builtin-traits) (if (pair? b) (car b) (declared (trait-desc-name tr))))))
+(def~ kind-types '(int float str sym bool list vector map fn))
+
+(def~ trait-desc-name (fn (tr) (symbol-append tr "-trait")))
+(def~ method-names                    ; a def's header (f x (x 't) (%sig ...)) -> its parameters' names
+  (fn (hd) (filter-list (fn (x) (sym? x))
+                        (map (fn (p) (cond ((sym? p) p) ((and (pair? p) (not (eq? (car p) '%sig))) (car p)) (else #f)))
+                             (cdr hd)))))
+(def~ method-types                    ; -> (((x t) ...) result): a bodiless def's, from its header; else its body's entry
+  (fn (hd body)
+    (let* ((ps (filter-list (fn (p) (not (and (pair? p) (eq? (car p) '%sig)))) (cdr hd)))
+           (sig (filter-list (fn (p) (and (pair? p) (eq? (car p) '%sig))) (cdr hd)))
+           (b (if body (syntax->datum body) nil))
+           (entry (and (pair? b) (eq? (car b) 'do) (pair? (cdr b)) (pair? (cadr b)) (eq? (car (cadr b)) 'typed-entry)
+                       (cadr (cadr (cadr b))))))
+      (if entry (list (caddr entry) (cadddr entry))
+          (list (map (fn (p) (if (sym? p) (list p 'any) (list (car p) (cadr (cadr p))))) ps)
+                (if (pair? sig) (caddr (cadr (cadr (car sig)))) 'any))))))
+(def~ def-parts                       ; a def's syntax -> (name params header body-or-#f)
+  (fn (who d)
+    (let* ((ps (syntax-parts d)) (hd (syntax->datum (cadr ps))))
+      (if (not (and (eq? (syntax->datum (car ps)) 'def) (pair? hd) (sym? (car hd))))
+          (error (string-append who ": its block holds defs, not") (syntax->datum d))
+          (list (car hd) (method-names hd) hd (if (pair? (cddr ps)) (caddr ps) #f))))))
+(def~ method-fn                       ; (fn params body), the body the def's, in its scope
+  (fn (params body) (gen-fn params (fn (vs) (apply (block-fn body params) vs)))))
+
+(def~ (trait head . defs)
+  (let* ((h (syntax->datum head))
+         (name (if (and (pair? h) (eq? (car h) 'index)) (cadr h) h))
+         (tp (if (and (pair? h) (eq? (car h) 'index) (pair? (cddr h))) (caddr h) 't))
+         (ms (map (fn (d) (def-parts "trait" d)) defs)))
+    (do (if (sym? name) nil (error "trait: write trait name[t]: defs, not" h))
+        (map (fn (m) (if (null? (cadr m)) (error (string-append "trait " (symbol->string name) ": " (symbol->string (car m))
+                                                                    " takes no arguments, so no instance can be found for it"))
+                             nil))
+                 ms)
+        (gen-do
+          (cons (gen-def~ (trait-desc-name name)
+                  (lift (list 'trait name tp
+                              (map (fn (m) (list (car m) (length (cadr m))
+                                                 (if (cadddr m) (qualified-name (symbol-append name "/default/" (car m))) #f)))
+                                   ms))))
+                (concat (map (fn (m) (trait-method-code name tp m)) ms)))))))
+(def~ trait-method-code               ; a method's function, and its default's
+  (fn (tr tp m)
+    (let* (((f params hd body) m) (types (method-types hd body))
+           (sig (list f (list (list tp tr)) (car types) (cadr types)))
+           (msg (string-append (symbol->string f) ": no " (symbol->string tr) " instance for")))
+      (cons (gen-def f (gen-fn params
+                         (fn (vs) (gen-do (list (gen-app `typed-entry (cons (lift sig) vs))
+                                                (gen-let 'f `(instance-method ~(lift f) ~(car vs))
+                                                  (fn (g) `(if ~g ~(gen-app g vs) (error ~(lift msg) ~(car vs))))))))))
+            nil))))
+(def~ (trait-default tr d)            ; a method's default: its own form, so its body sees the methods
+  (let* ((m (def-parts "trait" d)) (t (syntax->datum tr)))
+    (gen-def (symbol-append t "/default/" (car m)) (method-fn (cadr m) (cadddr m)))))
+
+(def~ type-tags                       ; what a type's values are at run time: record tags, or a kind
+  (fn (t)
+    (cond ((memq t kind-types) (list t))
+          ((eq? t 'option) '(some none))
+          (else (let d (declared t) (if (eq? (desc-kind d) 'record) (list (desc-name d)) (desc-cases d)))))))
+(def~ type-text-of (fn (t) (if (and (pair? t) (eq? (car t) 'index)) (type-text-of (cons (cadr t) (cddr t)))
+                               (if (pair? t) (string-append (type-text-of (car t)) "[" (type-text-of (cadr t)) "]")
+                                   (symbol->string t)))))
+(def~ orphan-check
+  (fn (tr t text)
+    (if (or (declared-here? (trait-desc-name tr)) (declared-here? t)) nil
+        (error (string-append "instance " text ": an instance goes in the module that declares "
+                              (symbol->string tr) " or " (symbol->string t) " (the orphan rule)")))))
+
+(def~ (instance . args)
+  (let* ((a0 (syntax->datum (car args)))
+         (where (and (pair? a0) (eq? (car a0) '%where)))
+         (head (syntax->datum (if where (cadr args) (car args))))
+         (defs (if where (cddr args) (cdr args))))
+    (if (not (and (pair? head) (eq? (car head) 'index) (sym? (cadr head)) (pair? (cddr head))))
+        (error "instance: write instance trait[type]: defs, not" head)
+        (let* ((tr (cadr head)) (type (caddr head))
+               (t (cond ((sym? type) type) ((and (pair? type) (eq? (car type) 'index)) (cadr type)) (else type)))
+               (text (type-text-of head))
+               (d (trait-desc tr))
+               (own (map (fn (x) (def-parts (string-append "instance " text) x)) defs)))
+          (do (orphan-check tr t text)
+              (map (fn (m) (if (assq (car m) (cadddr d)) nil
+                                   (error (string-append "instance " text ": " (symbol->string tr) " has no method "
+                                                         (symbol->string (car m))))))
+                       own)
+              (declare-instance! tr type (type-tags t)
+                (map (fn (dm) (let mine (assq (car dm) own)
+                                (cons (car dm)
+                                      (cond (mine (qualified-name (symbol-append tr "/" t "/" (car dm))))
+                                            ((caddr dm) (caddr dm))
+                                            (else (error (string-append "instance " text " lacks "
+                                                                        (symbol->string (car dm)))))))))
+                     (cadddr d)))
+              (gen-do (map (fn (m) (gen-def (symbol-append tr "/" t "/" (car m))
+                                     (method-fn (cadr m) (cadddr m))))
+                           own)))))))
+
+;; typed-record point: point's records (a variant's cases') need instances
+(def~ (typed-record name)
+  (do (declare-typed! (type-tags (syntax->datum name))) (lift nil)))
+
+;; @derive(eq, hash, ord, show): an instance written field by field, in
+;; declaration order: eq by ==, hash by hash of the list of fields, ord by
+;; compare on it (a variant's cases in declaration order first), show as
+;; (point x: 1 y: 2). The function is point-eq?, point-hash, point-compare,
+;; point-show; a variant's dispatches on the case.
+(def~ derive-instance
+  (fn (k d)
+    (let* ((suffix (cdr (assq k '((eq . "-eq?") (hash . "-hash") (ord . "-compare") (show . "-show")))))
+           (method (cdr (assq k '((eq . eq) (hash . hash) (ord . compare) (show . show)))))
+           (n (desc-name d))
+           (fields (fn (c x) (map-index (fn (f i) (field-ref c i x)) (desc-fields (declared c)) 0))))
+      (do (declare-instance! k n (type-tags n) (list (cons method (qualified-name (symbol-append n suffix)))))
+          (cond ((eq? k 'eq)
+                 (derive-for d suffix '(a b)
+                   (fn (d xs) (gen-and (cons `(record-of? ~(cadr xs) ~(lift (desc-name d)))
+                                             (map2-list (fn (p q) `(equal? ~p ~q))
+                                                        (fields (desc-name d) (car xs)) (fields (desc-name d) (cadr xs))))))
+                   (fn (d xs) `(and (eq? (record-tag ~(car xs)) (record-tag ~(cadr xs))) ~(dispatch d suffix xs `#f)))))
+                ((eq? k 'hash)
+                 (derive-for d suffix '(r)
+                   (fn (d xs) `(hash ~(gen-app `list (cons (lift (desc-name d)) (fields (desc-name d) (car xs))))))
+                   (fn (d xs) (dispatch d suffix xs `(error "hash: not a" ~(lift (desc-name d)) ~(car xs))))))
+                ((eq? k 'ord)
+                 (derive-for d suffix '(a b)
+                   (fn (d xs) `(if (record-of? ~(cadr xs) ~(lift (desc-name d)))
+                                   (compare ~(gen-app `list (fields (desc-name d) (car xs)))
+                                            ~(gen-app `list (fields (desc-name d) (cadr xs))))
+                                   (error "compare: no order between" ~(car xs) ~(cadr xs))))
+                   (fn (d xs) `(if (eq? (record-tag ~(car xs)) (record-tag ~(cadr xs)))
+                                   ~(dispatch d suffix xs `#f)
+                                   (compare ~(case-index d (car xs)) ~(case-index d (cadr xs)))))))
+                (else
+                 (derive-for d suffix '(r)
+                   (fn (d xs)
+                     (gen-app `string-append
+                       (concat (list (list (lift (string-append "(" (symbol->string (desc-name d)))))
+                                     (concat (map2-list (fn (f c) (list (lift (string-append " " (symbol->string (car f)) ": "))
+                                                                        `(show ~c)))
+                                                        (desc-fields d) (fields (desc-name d) (car xs))))
+                                     (list (lift ")"))))))
+                   (fn (d xs) (dispatch d suffix xs `(error "show: not a" ~(lift (desc-name d)) ~(car xs)))))))))))
+(def~ map2-list (fn (f xs ys) (if (null? xs) nil (cons (f (car xs) (car ys)) (map2-list f (cdr xs) (cdr ys))))))
+(def~ case-index                      ; code: which of d's cases x is, counting from 0
+  (fn (d x) (gen-cond (append (map-index (fn (c i) (cons `(record-of? ~x ~(lift c)) (lift i))) (desc-cases d) 0)
+                              (list (cons 'else (lift -1)))))))

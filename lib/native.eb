@@ -369,6 +369,9 @@
    (list '< 2 (fn (a) (< (a0 a) (a1 a)))) (list '> 2 (fn (a) (> (a0 a) (a1 a))))
    (list '<= 2 (fn (a) (<= (a0 a) (a1 a)))) (list '>= 2 (fn (a) (>= (a0 a) (a1 a))))
    (list '= 2 (fn (a) (= (a0 a) (a1 a))))   ; Python's ==: numbers by value (a float's IEEE's), else eq?
+   (list 'compare 2 (fn (a) (compare (a0 a) (a1 a)))) (list 'hash 1 (fn (a) (hash (a0 a))))   ; (94c)
+   (list 'instance-method 2 (fn (a) (if (sym? (a0 a)) (ex-instance-fn (a0 a) (a1 a))
+                                        (lang-error "instance-method: the method must be a symbol"))))
    (list 'not 1 (fn (a) (not (a0 a))))
    (list 'eq? 2 (fn (a) (eq? (a0 a) (a1 a))))
    (list 'equal? 2 (fn (a) (if (or (transient? (a0 a)) (transient? (a1 a)))
@@ -641,9 +644,8 @@
               (st-set! 42 (transient (vector (transient empty-map) 0 0 0 (transient (vector)) (transient (vector)) #f)))
               nil)
             (st-set! 36 (fn (f args) (unit-apply f args)))    ; compiled code calling back (68), and hosted-load's (78)
-            (if compiling (do (st-set! 29 (compiler read cc load-c))
-                              (st-set! 37 (fn (op a b c) (unit-service op a b c))))   ; and asking (69)
-                nil)
+            (st-set! 37 (fn (op a b c) (unit-service op a b c)))   ; and asking (69): instances too (94c)
+            (if compiling (st-set! 29 (compiler read cc load-c)) nil)
             (let r (try (fn () (if (eq? mode 'run)
                                    (do (run-program file (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out))))
                                        ;; --emit=dir/name: then its kernels as C (ellabella2 build, 41)
@@ -672,7 +674,7 @@
   (let* ((gl (genv-globals (st 6))) (ps (st 24))   ; the prototype's names too, as its check sees them (cli.py)
          (errors (check-forms forms (fn (x) (or (map-has? gl x) (map-has? ps x))) (ex-config 'eval-prims))))
     (if (null? errors)
-        (let errors (type-check-forms forms (program-sigs) (prim-sig-names))   ; then the types (90)
+        (let errors (type-check-forms forms (program-sigs) (prim-sig-names) (ex-instances))   ; then the types (90)
           (if (null? errors) #t
               (do (out (string-append "!! type check failed for " file ":"))
                   (each-of (fn (m) (out (string-append "  - " m))) errors)
@@ -816,8 +818,10 @@
 (def (level-check src file)        ; prims.py's check: the level checker's errors (check.eb)
   (if (not (and (str? src) (str? file))) (lang-error "check: expected source and a file name, as strings")
       (let gl (genv-globals (st 6))
-        (let* ((forms (ex-check-forms src file)) (errors (check-forms forms (fn (x) (map-has? gl x)) (ex-config 'eval-prims))))
-          (if (null? errors) (type-check-forms forms (program-sigs) (prim-sig-names)) errors)))))
+        (ex-check-forms src file
+          (fn (forms)
+            (let errors (check-forms forms (fn (x) (map-has? gl x)) (ex-config 'eval-prims))
+              (if (null? errors) (type-check-forms forms (program-sigs) (prim-sig-names) (ex-instances)) errors)))))))
 (def (code-authority c)            ; prims.py's: what code c can reach besides its own variables (26)
   (do (if (code-value? c) nil (lang-error (string-append "code-authority expects code, got " (show-value c))))
       (let* ((names (transient empty-map)) (persisted (transient (vector 0))))
@@ -1979,6 +1983,8 @@
            (later-bind (car i) (list->vector (cdr c)) (st 6) (cdr i)
                        (fn (env) (call-value (car c) (map (fn (n) (core-env-ref env n)) names))))))
         ((eq? op 'do) (later-do-values a #f))   ; a: a do's values, last first
+        ((eq? op 'instance) (ex-instance a b))   ; (94c) a record's method: its function, #t or #f
+        ((eq? op 'instance-method) (ex-instance-fn a b))
         (else (error "hosted: a unit asked for" op))))
 
 ;; What a unit can be given (to-unit): data, not the implementation's own

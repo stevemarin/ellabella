@@ -239,6 +239,9 @@
         (list 'record? 1 (fn (as) (string-append "EB_BOOL(eb_record_p(" (car as) "))")))
         (list 'record-tag 1 (bin1 "eb_record_tag")) (list 'record-fields 1 (bin1 "eb_record_fields"))
         (list 'apply 2 (bin "eb_apply_list"))
+        ;; traits (94c): an instance's method, the order, the key hash
+        (list 'instance-method 2 (bin "eb_instance_method"))
+        (list 'compare 2 (bin "eb_compare")) (list 'hash 1 (bin1 "eb_hash_value"))
         ;; a unit on the native program's heap (69): a form its evaluator runs, and R2's test
         (list '%island -1 (varargs "eb_island")) (list '%code? 1 (bool "eb_is_code"))
         (list '%deopt? 0 (fn (as) "EB_BOOL(eb_deopt())"))

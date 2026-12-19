@@ -268,6 +268,34 @@ In code without annotations, a trait method's type isn't known while building, s
 runs, on its first argument's type, as Clojure's protocols do. A record knows its type and a primitive value its kind,
 so the lookup is a table from type to instance. Typed code resolves the instance while building and never dispatches.
 
+### 5.7 As built (94c)
+
+Every method call dispatches when it runs, typed code too: resolving typed calls while building, explicit instances at
+a call, `number`'s `zero` and `one` (which take no argument to dispatch on) and a trait requiring another are 94d's.
+
+- `trait pretty[t]:` and its defs bind `pretty-trait` at stage −1 to a descriptor and define each method as a function
+  that asks `instance_method('pretty, x)` for its first argument's instance, and errors if there is none
+  (`pretty: no pretty instance for 1.5`). A def with a body is the method's default. The method's signature is
+  `pretty[t: pretty](x: t) -> str`, so the checker finds a call on a type with no instance while building.
+- `instance pretty[int]:` and `instance[t: pretty] pretty[list[t]]:` define each method as its own function and enter
+  it in a table kept while the program is expanded (lib/expand.eb, state 45), keyed by the method and the type: a
+  record's tag (a variant's cases', an option's `some` and `none`), or a kind
+  (`int float str sym bool list vector map fn`). A method the instance leaves out is the default. The orphan rule, a
+  second instance, a missing method and one the trait lacks are errors while expanding.
+- The prelude's traits have no functions of their own: `==` asks a record's `eq` instance, a map's key and `hash(x)`
+  its `hash`, `compare` and `<`, `<=`, `>`, `>=` its `ord`'s `compare`, `show` and `print` its `show`, and `+ - *` and
+  unary `-` its `number`'s `add sub mul neg`. runtime/eb.c asks the evaluator (`eb_instance_of`), and remembers the
+  answer for the implementation's own records.
+- A record or variant a `.ella` file declares has none of these until it derives or writes them; `==` or a key on one
+  is an error while building where the checker knows the type, and when it runs. Printing one without a `show` instance
+  prints it as data (`#<bare 1>`), so a value is always printable. Other records (the prelude's and the S-expression
+  files') keep 94b's: compared and hashed field by field.
+- `@derive(eq, hash, ord, show)` writes `point_eq?`, `point_hash`, `point_compare` and `point_show` and makes them the
+  instances: `==` on each field, `hash` of the list of fields, `compare` on it (a variant's cases in declaration order
+  first), and `(point x: 1 y: 2)`.
+- `compare` is a primitive (it was std.ella's), and `<` has its order: strings, symbols, booleans, lists and vectors as
+  well as numbers, and records through `ord`.
+
 ## 6. Structures keep their instance in their type
 
 A map's layout depends on the hash it was built with: searched with another, it misses, silently. So a map's type
@@ -302,7 +330,8 @@ any data) and the key instances.
 As built (94b): the default only. A key is any data but a function, hashed structurally by runtime/eb.c's `eb_key_hash`
 (wyhash's mixing) and compared by `equal?`; the `key` trait holds for every type but a function's. A map's keys come
 out in the order they were added, so "a map prints in its instance's hash order" above no longer holds: no order
-follows a hash. A program's own instances, and a map keeping its instance in its type, wait for 94c's traits.
+follows a hash. A program's own instances came with 94c (§5.7): a record's `eq` and `hash` decide which keys a map
+holds as one. A map keeping an instance other than its keys' own in its type is 94d's.
 
 ## 7. Checking
 
@@ -362,7 +391,7 @@ What 90 settled while building it:
 - **`<` and the arithmetic are `number`'s, not `ord`'s**, as the runtime's are: `min`, `max`, `minimum`, `maximum` and
   `abs` are `[t: number]`; `compare` and what takes `[k: ord]` (`sort_by`) are `ord`'s.
 - **`[t: type]` is refused** until 118 specializes on types; a `[n: int]` key is checked when generating.
-- **Only built-in traits** bound a parameter in 90: user traits and instances are a later step (after 94).
+- **Only built-in traits** bound a parameter in 90: a program's traits and instances came with 94c (§5.7).
 
 It needs the primitives' types (builtins.eb, §10), the prelude's traits (§5.4) and std.ella's signatures (§11).
 

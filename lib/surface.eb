@@ -357,6 +357,8 @@
 ;; expression and a block are a clause, (e b): match's circle(r): ...
 (def (with-block p i line parts b)
   (cond ((sym? (car parts)) (stmt line (append parts (list b))))
+        ((and (= (length parts) 2) (head? (car parts) 'index) (eq? (cadr (items (car parts))) 'instance))
+         (stmt line (list 'instance (mk line (cons '%where (cddr (items (car parts))))) (cadr parts) b)))   ; (94c)
         ((null? (cdr parts)) (mk line (list (car parts) b)))
         (else (fail p i "two expressions before a `:`"))))
 (def (all? f xs) (or (null? xs) (and (f (car xs)) (all? f (cdr xs)))))
@@ -743,9 +745,24 @@
         ((and (head? f '%=) (or (pattern-form? (cadr (items f))) (record-pattern? (cadr (items f))))) (top-pattern f))
         ((head? f '%=) (list (at-build (mk (cadr f) (cons 'def (cdr (items f)))))))
         ((head? f 'splice) (list (splice-def f)))
+        ((head? f 'instance) (list (decl-block f)))
+        ((head? f 'trait)                ; a default's body, after the trait, sees its methods
+         (let d (decl-block f)
+           (cons d (map (fn (m) (stmt (cadr m) (list 'trait-default (declared-name (cadr (items d))) m)))
+                        (ty-keep (fn (m) (and (head? m 'def) (pair? (cddr (items m))))) (cddr (items d)))))))
+        ((or (head? f 'record) (head? f 'variant))      ; a type the program declares (94c)
+         (list f (stmt (cadr f) (list 'typed-record (declared-name f)))))
         ((and (head? f 'import) (pair? (cdr (items f))) (eq? (cadr (items f)) 'static))
          (list (stmt (cadr f) (cons 'import~ (cddr (items f))))))
         (else (list (at-build f)))))
+;; trait t[a]: defs and instance t[type]: defs (94c): the block's defs are
+;; the form's last arguments, each a def as at the top of a file; a trait's
+;; def with a body is also (trait-default t def), after it.
+(def (decl-block f)
+  (let xs (items f)
+    (if (and (pair? (cdr xs)) (head? (last xs) '%block))
+        (cons (car f) (cons (cadr f) (append (but-last xs) (cdr (items (last xs))))))
+        f)))
 ;; $e at the top of a file runs e while the file is built: the file is a
 ;; bracket, and $ its escape. A line that is only $e is that escape, ~e; in
 ;; any other form, x = $e or def f(x): x + $k, the form is quoted so its $
@@ -906,10 +923,13 @@
         ((typed? q) (type-names (type-of q)))
         (else nil)))
 ;; [t] is a type parameter when a type names t; [t: ord] when ord is a
-;; trait. They are erased: the function's other [ ] keys stay.
+;; trait, or when a type names t (a program's trait, 94c). They are
+;; erased: the function's other [ ] keys stay.
 (def (type-param line e named)
   (cond ((sym? e) (if (member? e named) (list e) nil))
         ((and (typed? e) (member? (type-of e) builtin-traits)) (list (list (car (items e)) (type-of e))))
+        ((and (typed? e) (member? (car (items e)) named) (sym? (type-of e)) (not (eq? (type-of e) 'type)))
+         (list (list (car (items e)) (type-of e))))   ; [t: pretty], a program's trait (94c): t is a type
         ((and (typed? e) (eq? (type-of e) 'type))
          (error (at-line line (string-append "[" (symbol->string (car (items e))) ": type] specializes on a type,"
                                              " which waits for step 118: write [" (symbol->string (car (items e)))

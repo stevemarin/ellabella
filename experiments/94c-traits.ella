@@ -1,0 +1,168 @@
+# 94c — traits a program declares, and its records' instances
+#
+#   ./eb experiments/94c-traits.ella
+#
+# A trait is a set of methods over a type; an instance gives them for one:
+#
+#   trait pretty[t]:
+#       def pretty(x: t) -> str
+#       def pretty_all(xs: list[t]) -> str: ...     # a default
+#   instance pretty[int]:
+#       def pretty(n): ...
+#   instance[t: pretty] pretty[list[t]]:           # generic: lists of anything pretty
+#       def pretty(xs): ...
+#
+# A method finds its instance from its first argument's type when it runs,
+# in typed and untyped code alike (docs/types.md §5.6). An instance goes in
+# the module that declares the trait or the type (the orphan rule, §5.3),
+# once.
+#
+# The prelude's traits are eq (==), hash (a map's keys), ord (compare, <,
+# sort_by), show (show, print) and number (+ - * and unary -). A record
+# type a .ella program declares has none of them until it derives them,
+# @derive(eq, hash, ord, show), or writes them: == on one is an error
+# while the file is built, and when it runs. A record's own hash and eq
+# decide which keys a map holds as one.
+#
+# The acceptance test: a record with its own hash (one that ignores a
+# field) and two keys equal by it; a record with derived and written
+# instances, a generic instance, an orphan instance refused, < on records,
+# and untyped code dispatching on them, interpreted and compiled.
+
+import "../lib/std.ella"
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+# ---------------------------------------- a record's own hash and eq
+print("=== a record's own hash and eq: keys equal by them are one key")
+record ticket(id: num, note: str)
+instance eq[ticket]:
+    def eq(a, b): a.id == b.id
+instance hash[ticket]:
+    def hash(t): hash(t.id)                  # the note isn't part of it
+
+first = make_ticket(7, "first")
+again = make_ticket(7, "written again")
+print("equal by id:      ", first == again, first == make_ticket(8, "first"))
+print("hashed by id:     ", hash(first) == hash(again))
+m = map_set(map_set({first: "open"}, make_ticket(8, "other"), "open"), again, "closed")
+print("one key for 7:    ", map_size(m), m[make_ticket(7, "")])
+print("its key, the first:", car(map_keys(m)).note)
+print("a set of tickets: ", set_size(set([first, again, make_ticket(8, "x")])))
+
+# ---------------------------------------- derived and written instances
+print("")
+print("=== derived and written instances")
+@derive(eq, hash, ord, show)
+record point(x: num, y: num)
+
+record version(major: num, minor: num)
+@derive(eq, hash)
+record version_box(v: version)
+instance eq[version]:
+    def eq(a, b): a.major == b.major and a.minor == b.minor
+instance hash[version]:
+    def hash(v): hash([v.major, v.minor])
+instance ord[version]:
+    def compare(a, b): compare([a.major, a.minor], [b.major, b.minor])
+instance show[version]:
+    def show(v): string_append("v", show(v.major), ".", show(v.minor))
+
+p = make_point(1, 2)
+print("derived show:     ", p, [p, make_point(3, 4)])
+print("derived eq:       ", p == make_point(1, 2), p != make_point(2, 1))
+print("derived ord:      ", p < make_point(1, 3), p < make_point(0, 9), compare(p, p))
+print("written show:     ", make_version(1, 2), show(make_version(10, 0)))
+print("written ord:      ", make_version(1, 9) < make_version(2, 0), make_version(2, 1) >= make_version(2, 0))
+print("sort_by, min_by:  ", sort_by(fn(v): v, [make_version(2, 0), make_version(1, 10), make_version(1, 2)]),
+      min_by(fn(v): v, [make_version(3, 1), make_version(0, 9)]))
+print("a field's own eq: ", make_version_box(make_version(1, 2)) == make_version_box(make_version(1, 2)))
+print("derived on a variant:")
+@derive(eq, ord, show)
+variant shape:
+    circle(r: num)
+    rect(w: num, h: num)
+print("  ", sort_by(fn(s): s, [make_rect(1, 2), make_circle(5), make_circle(2)]), make_circle(1) == make_circle(1),
+      make_circle(1) == make_rect(1, 1))
+
+# ---------------------------------------- number: + - * on records
+print("")
+print("=== number: arithmetic on a record")
+@derive(eq, show)
+record vec2(x: num, y: num)
+instance number[vec2]:
+    def add(a, b): make_vec2(a.x + b.x, a.y + b.y)
+    def sub(a, b): make_vec2(a.x - b.x, a.y - b.y)
+    def mul(a, b): make_vec2(a.x * b.x, a.y * b.y)
+    def neg(a): make_vec2(-a.x, -a.y)
+u = make_vec2(1, 2)
+print("+ - * and -:      ", u + make_vec2(10, 20), u - make_vec2(1, 1), u * make_vec2(3, 3), -u)
+
+# ---------------------------------------- a program's trait, a default, a generic instance
+print("")
+print("=== a program's trait: a default, a generic instance")
+trait pretty[t]:
+    def pretty(x: t) -> str
+    def pretty_all(xs: list[t]) -> str: join(map(pretty, xs), ", ")
+instance pretty[int]:
+    def pretty(n): string_append("#", show(n))
+instance pretty[str]:
+    def pretty(s): string_append("'", s, "'")
+    def pretty_all(xs): join(xs, " / ")      # its own, not the default
+instance[t: pretty] pretty[list[t]]:
+    def pretty(xs): string_append("[", pretty_all(xs), "]")
+instance pretty[point]:
+    def pretty(p): string_append("<", show(p.x), " ", show(p.y), ">")
+
+print("each instance:    ", pretty(3), pretty("hi"), pretty(p))
+print("the generic one:  ", pretty([1, 2]), pretty([[1], [2, 3]]), pretty([p, make_point(0, 0)]))
+print("a default, its own:", pretty_all([1, 2]), pretty_all(["a", "b"]))
+def typed[t: pretty](x: t) -> str: string_append("typed ", pretty(x))
+print("a bound [t: pretty]:", typed(5), typed(["x"]))
+
+# ---------------------------------------- untyped code dispatches when it runs
+print("")
+print("=== untyped code dispatches on what it is given")
+def describe(x): pretty(x)
+def larger(a, b): if a < b: b else: a
+print("describe:         ", map(describe, [1, "two", p]))
+print("larger:           ", larger(3, 4), larger("b", "a"), larger(make_version(1, 0), make_version(0, 9)),
+      larger(make_point(0, 1), make_point(0, 0)))
+report("no instance:      ", fn(): unchecked(describe(1.5)))
+
+# ---------------------------------------- nothing until derived
+print("")
+print("=== a record with no instances")
+record bare(a: num)
+report("== when it runs:  ", fn(): unchecked(make_bare(1) == make_bare(1)))
+report("a key:            ", fn(): unchecked(map_set(empty_map, make_bare(1), 1)))
+report("<:                ", fn(): unchecked(make_bare(1) < make_bare(2)))
+report("+:                ", fn(): unchecked(make_bare(1) + make_bare(2)))
+print("printed, as data: ", make_bare(1))
+
+# ---------------------------------------- while the file is built
+print("")
+print("=== while the file is built")
+def building(label, src):
+    r = try(fn(): check(src, "traits.ella"))
+    print(label, verdict(r))
+def verdict(r):
+    if not car(r): first_line(cdr(r), 0)
+    elif null?(cdr(r)): "fine"
+    else: first_line(car(cdr(r)), 0)
+
+decl = "record cell(v: num)\n"
+building("== without eq:      ", string_append(decl, "print(make_cell(1) == make_cell(1))\n"))
+building("== with eq:         ", string_append(decl, "instance eq[cell]:\n    def eq(a, b): a.v == b.v\nprint(make_cell(1) == make_cell(1))\n"))
+building("a key without hash: ", string_append(decl, "@derive(eq)\nrecord d(v: num)\nm = map_set(empty_map, make_d(1), 1)\n"))
+building("< without ord:      ", string_append(decl, "print(make_cell(1) < make_cell(2))\n"))
+building("a bound it lacks:   ", "trait size[t]:\n    def size(x: t) -> int\ninstance size[str]:\n    def size(s): string_length(s)\nprint(size(1.5))\n")
+building("an orphan instance: ", "instance ord[str]:\n    def compare(a, b): 0\n")
+building("an instance twice:  ", string_append(decl, "@derive(eq)\nrecord e(v: num)\ninstance eq[e]:\n    def eq(a, b): true\n"))
+building("a method left out:  ", "trait two[t]:\n    def one(x: t) -> int\n    def other(x: t) -> int\ninstance two[int]:\n    def one(x): 1\n")
+building("a method not its:   ", string_append(decl, "instance eq[cell]:\n    def same(a, b): true\n"))

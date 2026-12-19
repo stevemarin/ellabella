@@ -192,6 +192,20 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   words a slot; `eb_map_entries` sorts by number, so keys come out in the order added. An image's maps are built after
   every other object is filled in, inner maps first (`eb_unimg_build`), since a key's hash is of its whole value. The
   key digests (`eb_key_digest`, `eb_text_repr`) are gone; `eb_digest48` stays for content digests.
+- Since 94c prelude.eb's traits section has `trait`, `instance`, `trait-default` and `typed-record`, which the reader
+  writes (surface.eb's `top`: a trait's or an instance's block of defs as the form's arguments, each default its own
+  form after the trait's so its body sees the methods; `typed-record name` after each record and variant), and
+  `derive-instance`. They fill expand.eb's instance table (state 45, a persistent map: `(method . type)` -> the
+  method's global, `(%instance trait . type)`, `(%typed . tag)`) through the expansion builtins `declare-instance!`,
+  `declare-typed!`, `qualified-name` and `declared-here?` (the orphan rule); `check` keeps what it declares only while
+  it runs (`ex-check-forms`'s `with-slot`). A method's function calls the primitive `instance-method`; runtime/eb.c's
+  `eb_instance_of` asks the evaluator through `eb_service` ("instance", native.eb's `unit-service`, whose slot 37 is
+  now set whether or not the program compiles) for a record's `eq`, `hash`, `compare`, `show`, `add`/`sub`/`mul`/`neg`
+  in `eb_equal`, `eb_key_hash`, `eb_order` (`<`'s slow path and the primitive `compare`), `eb_show` (and code.eb's
+  `show!`) and the arithmetic, and remembers the records that answer #t (the implementation's own). The checker gets
+  the table (`type-check-forms`'s fourth argument): `satisfies?` asks it for records and a program's traits, and
+  `ty-equal` checks `==`. cgen.eb's `instance` is `kernel-instance` (a library function can't share a prelude splice's
+  name; nor can a variable, so `trait` is `tr` in the libraries).
 - Since 94 the reader makes `a.b` `(%field a b)` and `p with x: e` `(%with p (x e))`; prelude.eb's records section
   expands them over expand.eb's `declared-records` (the record descriptors in a module's stage-1 scope). types.eb
   learns a record from its constructor's `(fn (x y) (make-record 'point x y))` (`record-constructor!`), and `if-arms`

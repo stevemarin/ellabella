@@ -386,11 +386,13 @@ static int eb_flt_pair(V a, V b, const char *op) {
   }
   return 0;
 }
+static V eb_number_op(const char *method, V a, V b);
 static V eb_add(V a, V b) {
   long r;
   if (EB_ISFIX(a) && EB_ISFIX(b) && !__builtin_add_overflow((long)a, (long)b - 1, &r))
     return (V)r;
   if (eb_flt_pair(a, b, "+")) return eb_flt(eb_fval_of(a) + eb_fval_of(b));
+  if (EB_ISPTR(a) && EB_KIND(EB_OBJ(a)) == K_REC) return eb_number_op("add", a, b);
   long x = eb_ival(a, "+"), y = eb_ival(b, "+");
   if (__builtin_add_overflow(x, y, &r)) eb_overflow("+", (__int128)x + y);
   return eb_int(r);
@@ -400,16 +402,19 @@ static V eb_sub(V a, V b) {
   if (EB_ISFIX(a) && EB_ISFIX(b) && !__builtin_sub_overflow((long)a, (long)b - 1, &r))
     return (V)r;
   if (eb_flt_pair(a, b, "-")) return eb_flt(eb_fval_of(a) - eb_fval_of(b));
+  if (EB_ISPTR(a) && EB_KIND(EB_OBJ(a)) == K_REC) return eb_number_op("sub", a, b);
   long x = eb_ival(a, "-"), y = eb_ival(b, "-");
   if (__builtin_sub_overflow(x, y, &r)) eb_overflow("-", (__int128)x - y);
   return eb_int(r);
 }
 static V eb_neg(V a) { /* (- a): a float's sign flipped, so (- 0.0) is -0.0 */
   if (eb_isflt(a)) return eb_flt(-eb_fval_of(a));
+  if (EB_ISPTR(a) && EB_KIND(EB_OBJ(a)) == K_REC) return eb_number_op("neg", a, EB_UNSET);
   return eb_sub(EB_FIX(0), a);
 }
 static V eb_mul(V a, V b) {
   if (eb_flt_pair(a, b, "*")) return eb_flt(eb_fval_of(a) * eb_fval_of(b));
+  if (EB_ISPTR(a) && EB_KIND(EB_OBJ(a)) == K_REC) return eb_number_op("mul", a, b);
   long r, x = eb_ival(a, "*"), y = eb_ival(b, "*");
   if (__builtin_mul_overflow(x, y, &r)) eb_overflow("*", (__int128)x * y);
   return eb_int(r);
@@ -433,10 +438,10 @@ static V eb_mod(V a, V b) {
   long r = x % y;
   return eb_int((r != 0 && (r < 0) != (y < 0)) ? r + y : r);
 }
+static long eb_order(V a, V b, const char *who);
 static inline long eb_cmp(V a, V b, const char *who) {
   if (EB_ISFIX(a) && EB_ISFIX(b)) return (long)a < (long)b ? -1 : a != b;
-  long x = eb_ival(a, who), y = eb_ival(b, who);
-  return x < y ? -1 : x != y;
+  return eb_order(a, b, who);
 }
 /* a float's comparisons are IEEE's: any with NaN is false */
 #define EB_CMP(a, b, op, name) \
@@ -1097,6 +1102,10 @@ static V eb_apply_list(V f, V xs) {
    (key, value, number), an empty slot's key EB_UNSET; freeze! builds the
    trie from it. */
 static int eb_equal(V a, V b);
+static V eb_instance_of(V method, V x);
+static V eb_call_fn(V f, long n, const V *a);
+static void eb_no_instance(const char *trait, V x);
+static V eb_sym_of(const char *name, V *cache) { return *cache ? *cache : (*cache = eb_intern(name)); }
 typedef struct { uint64_t h; V k, v; long seq; } eb_ent;
 typedef struct { eb_ent *e; long n, cap; } eb_ents;
 static eb_ents eb_map_entries(V m, const char *who);
@@ -1158,6 +1167,12 @@ static uint64_t eb_key_hash(V k, const char *who) {
   static V fn_tags[2];
   if (!fn_tags[0]) fn_tags[0] = eb_intern("closure"), fn_tags[1] = eb_intern("prim");
   int fn = eb_kind_is(k, K_CLO) || (eb_kind_is(k, K_REC) && (EB_OBJ(k)[1] == fn_tags[0] || EB_OBJ(k)[1] == fn_tags[1]));
+  if (!fn && eb_kind_is(k, K_REC)) { /* a declared type's own hash (94c) */
+    static V hash_sym;
+    V f = eb_instance_of(eb_sym_of("hash", &hash_sym), k);
+    if (f == EB_FALSE) eb_no_instance("hash", k);
+    if (f != EB_TRUE) return eb_mum((uint64_t)eb_ival(eb_call_fn(f, 1, &k), "hash") ^ EB_H2, EB_H3);
+  }
   if (!fn && (eb_kind_is(k, K_VEC) || eb_kind_is(k, K_REC))) {
     long n = eb_kind_is(k, K_VEC) ? EB_NFIELDS(EB_OBJ(k)) : EB_NSHOWN(EB_OBJ(k));
     uint64_t h = eb_kind_is(k, K_VEC) ? 5 : 7;
@@ -1740,6 +1755,135 @@ static V eb_service(const char *op, V a, V b, V c) {
   return r;
 }
 static V eb_global_ref(V name) { return eb_service("global", name, EB_NIL, EB_NIL); }
+
+/* ------------------------------------------------------------- instances (94c) */
+/* A record of a type a program declares (.ella's record and variant) has
+   equality, a hash, an order, its printing and arithmetic only through an
+   instance of eq, hash, ord, show or number, which the evaluator knows
+   (expand.eb's instance table, state 45). Asked (instance method x), it
+   answers the method's function; #t when x's type is the implementation's
+   own, compared and hashed field by field; #f when x's type needs an
+   instance and has none. A #t is remembered by (method, tag), here only:
+   it is the same answer every time, and a function is a value the next
+   collection may move. */
+static V *eb_plain_tab;
+static long eb_plain_cap, eb_plain_n;
+static long eb_plain_slot(V m, V t) {
+  long i = (long)(eb_mum((uint64_t)m ^ EB_H1, (uint64_t)t ^ EB_H2) & (uint64_t)(eb_plain_cap - 1));
+  while (eb_plain_tab[2 * i] && !(eb_plain_tab[2 * i] == m && eb_plain_tab[2 * i + 1] == t)) i = (i + 1) & (eb_plain_cap - 1);
+  return i;
+}
+static void eb_plain_add(V m, V t) {
+  if (2 * (eb_plain_n + 1) > eb_plain_cap) {
+    V *old = eb_plain_tab;
+    long oc = eb_plain_cap;
+    eb_plain_cap = oc ? 2 * oc : 64;
+    eb_plain_tab = calloc((size_t)eb_plain_cap * 2, sizeof(V));
+    if (!eb_plain_tab) eb_trap("out of memory");
+    for (long i = 0; i < oc; i++)
+      if (old[2 * i]) {
+        long j = eb_plain_slot(old[2 * i], old[2 * i + 1]);
+        eb_plain_tab[2 * j] = old[2 * i], eb_plain_tab[2 * j + 1] = old[2 * i + 1];
+      }
+    free(old);
+  }
+  long i = eb_plain_slot(m, t);
+  if (!eb_plain_tab[2 * i]) eb_plain_tab[2 * i] = m, eb_plain_tab[2 * i + 1] = t, eb_plain_n++;
+}
+static V eb_instance_of(V method, V x) {
+  if (!eb_kind_is(x, K_REC)) return EB_TRUE;
+  V tag = EB_OBJ(x)[1];
+  if (eb_plain_cap && eb_plain_tab[2 * eb_plain_slot(method, tag)]) return EB_TRUE;
+  eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
+  if (!s || s->n <= EB_SERVICE_SLOT || !eb_kind_is(s->slots[EB_SERVICE_SLOT], K_CLO)) return EB_TRUE;
+  V r = eb_service("instance", method, x, EB_NIL);
+  if (r == EB_TRUE) eb_plain_add(method, tag);
+  return r;
+}
+static V eb_call_fn(V f, long n, const V *a) { return eb_kind_is(f, K_CLO) ? eb_call(f, n, a) : eb_apply_hook(f, n, a); }
+static void eb_no_instance(const char *trait, V x) {
+  const char *t = eb_sym_name(EB_OBJ(x)[1]);
+  char m[400];
+  snprintf(m, sizeof m, "%s has no %s instance: derive it (@derive(%s)) or write one (instance %s[%s])", t, trait,
+           strcmp(trait, "hash") == 0 ? "eq, hash" : trait, trait, t);
+  eb_trap(m);
+}
+/* (instance-method m x): the function an instance gives method m for x's
+   type, or #f; a trait's method calls it (prelude.eb's trait) */
+static V eb_instance_method(V m, V x) {
+  if (!EB_ISSYM(m)) eb_trap("instance-method: the method must be a symbol");
+  eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
+  if (!s || s->n <= EB_SERVICE_SLOT || !eb_kind_is(s->slots[EB_SERVICE_SLOT], K_CLO)) return EB_FALSE;
+  return eb_service("instance-method", m, x, EB_NIL);
+}
+static V eb_number_op(const char *method, V a, V b) {
+  static V syms[4];
+  int k = method[0] == 'a' ? 0 : method[0] == 's' ? 1 : method[0] == 'm' ? 2 : 3;
+  V f = eb_instance_of(eb_sym_of(method, &syms[k]), a);
+  if (f == EB_TRUE || f == EB_FALSE) {
+    const char *t = eb_sym_name(EB_OBJ(a)[1]);
+    char m[300];
+    snprintf(m, sizeof m, "%s has no number instance, so no %s: write one (instance number[%s])", t, method, t);
+    eb_trap(m);
+  }
+  return b == EB_UNSET ? eb_call_fn(f, 1, &a) : eb_call_fn(f, 2, (V[]){a, b});
+}
+/* compare's order (89), and <'s: numbers, strings by their bytes, symbols
+   by their names, #f before #t, nil before a pair, lists and vectors
+   element by element, a declared type's records by its ord instance */
+static long eb_order(V a, V b, const char *who) {
+  if (eb_flt_pair(a, b, who)) {
+    double x = eb_fval_of(a), y = eb_fval_of(b);
+    return x < y ? -1 : x > y;
+  }
+  if (eb_isint(a) && eb_isint(b)) {
+    long x = eb_ival(a, who), y = eb_ival(b, who);
+    return x < y ? -1 : x != y;
+  }
+  if (eb_kind_is(a, K_STR) && eb_kind_is(b, K_STR)) {
+    long n = EB_STR_LEN(a) < EB_STR_LEN(b) ? EB_STR_LEN(a) : EB_STR_LEN(b);
+    int c = memcmp(EB_STR_BYTES(a), EB_STR_BYTES(b), (size_t)n);
+    return c ? (c < 0 ? -1 : 1) : EB_STR_LEN(a) < EB_STR_LEN(b) ? -1 : EB_STR_LEN(a) > EB_STR_LEN(b);
+  }
+  if (EB_ISSYM(a) && EB_ISSYM(b)) {
+    int c = strcmp(eb_sym_name(a), eb_sym_name(b));
+    return c < 0 ? -1 : c > 0;
+  }
+  if ((a == EB_TRUE || a == EB_FALSE) && (b == EB_TRUE || b == EB_FALSE)) return a == b ? 0 : a == EB_FALSE ? -1 : 1;
+  if ((a == EB_NIL || eb_kind_is(a, K_PAIR)) && (b == EB_NIL || eb_kind_is(b, K_PAIR))) {
+    while (eb_kind_is(a, K_PAIR) && eb_kind_is(b, K_PAIR)) {
+      long c = eb_order(EB_OBJ(a)[1], EB_OBJ(b)[1], who);
+      if (c) return c;
+      a = EB_OBJ(a)[2], b = EB_OBJ(b)[2];
+    }
+    if (a == EB_NIL || b == EB_NIL) return a == b ? 0 : a == EB_NIL ? -1 : 1;
+    return eb_order(a, b, who);
+  }
+  if (eb_kind_is(a, K_VEC) && eb_kind_is(b, K_VEC)) {
+    long n = EB_NFIELDS(EB_OBJ(a)), m = EB_NFIELDS(EB_OBJ(b));
+    for (long i = 0; i < n && i < m; i++) {
+      long c = eb_order(EB_OBJ(a)[1 + i], EB_OBJ(b)[1 + i], who);
+      if (c) return c;
+    }
+    return n < m ? -1 : n > m;
+  }
+  if (eb_kind_is(a, K_REC) && eb_kind_is(b, K_REC)) {
+    static V compare_sym;
+    V f = eb_instance_of(eb_sym_of("compare", &compare_sym), a);
+    if (f == EB_FALSE) eb_no_instance("ord", a);
+    if (f != EB_TRUE) {
+      long c = eb_ival(eb_call_fn(f, 2, (V[]){a, b}), who);
+      return c < 0 ? -1 : c > 0;
+    }
+  }
+  char m[120];
+  snprintf(m, sizeof m, "%s: no order between ", who);
+  eb_trap_of(m, eb_cons(a, eb_cons(b, EB_NIL)), "");
+  return 0;
+}
+static V eb_compare(V a, V b) { return EB_FIX(eb_order(a, b, "compare")); }
+/* (hash x): x's key hash (94b's, or its type's instance), as an int */
+static V eb_hash_value(V x) { return EB_FIX((long)(eb_key_hash(x, "hash") >> 3)); }
 static V eb_island(long n, const V *xs) { /* (%island unit-key index value ...) */
   V vs = EB_NIL;
   for (long i = n - 1; i >= 2; i--) vs = eb_cons(xs[i], vs);
@@ -2810,6 +2954,10 @@ static int eb_equal(V a, V b) {
     return 1;
   }
   if (eb_kind_is(a, K_REC) && eb_kind_is(b, K_REC)) {
+    static V eq_sym;
+    V f = eb_instance_of(eb_sym_of("eq", &eq_sym), a);
+    if (f == EB_FALSE) eb_no_instance("eq", a);
+    if (f != EB_TRUE) return EB_TRUTHY(eb_call_fn(f, 2, (V[]){a, b}));
     long n = EB_NSHOWN(EB_OBJ(a));
     if (n != EB_NSHOWN(EB_OBJ(b))) return 0;
     for (long i = 0; i < n; i++)
@@ -2834,6 +2982,16 @@ static int eb_equal(V a, V b) {
 /* ------------------------------------------------------------- printing */
 /* As stage 0's show and print: a string printed alone is its bytes; inside
    a list it is quoted, as the reader reads it (printer.py's show_str). */
+/* A record whose type has a show instance (94c) prints as it says */
+static int eb_shown_by_instance(FILE *o, V v) {
+  static V show_sym;
+  V f = eb_instance_of(eb_sym_of("show", &show_sym), v);
+  if (f == EB_TRUE || f == EB_FALSE) return 0;
+  V t = eb_call_fn(f, 1, &v);
+  if (!eb_kind_is(t, K_STR)) eb_trap("show: an instance's show must return a string");
+  fwrite(EB_STR_BYTES(t), 1, EB_STR_LEN(t), o);
+  return 1;
+}
 static void eb_show(FILE *o, V v, int top) {
   if (v == EB_NIL) fputs("nil", o);
   else if (v == EB_TRUE) fputs("#t", o);
@@ -2877,6 +3035,7 @@ static void eb_show(FILE *o, V v, int top) {
       eb_show(o, EB_OBJ(v)[1 + i], 0);
     }
     fputc(')', o);
+  } else if (eb_kind_is(v, K_REC) && eb_shown_by_instance(o, v)) {
   } else if (eb_kind_is(v, K_REC)) {
     fputs("#<", o);
     for (long i = 0; i < EB_NSHOWN(EB_OBJ(v)); i++) {

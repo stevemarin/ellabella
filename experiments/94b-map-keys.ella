@@ -28,7 +28,8 @@ def first_line(s, i):
     if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
     else: first_line(s, i + 1)
 
-record point(x: num, y: num)
+@derive(eq, hash)
+record point(x: num, y: num)                 # a key needs eq and hash (94c)
 
 # ---------------------------------------- keys of any data
 print("=== keys of any data")

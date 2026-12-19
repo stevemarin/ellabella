@@ -11,7 +11,7 @@
 ;;   (typed-entry-check sig args)   checks args shallowly (§7.2); nil
 ;;   (typed-value-check x t v)      the same for a binding; v
 ;;   (type-text t)                  t as the surface syntax writes it
-;;   (type-check-forms forms sigs prims)  the checker's errors (§7.3), strings
+;;   (type-check-forms forms sigs prims instances)  the checker's errors (§7.3), strings
 ;;   (sig-of-fn f)                  a Core (fn params body)'s signature, or #f
 
 (import "code.eb")
@@ -94,7 +94,8 @@
       (error (string-concat (list (surface-name x) " is " (a-type t) ", got " (show-value v))))))
 
 ;; ---------------------------------------------------------------- the checker (§7.3)
-;; (type-check-forms forms sigs prims) -> the errors, a list of strings.
+;; (type-check-forms forms sigs prims instances) -> the errors, a list of
+;; strings; instances, expand.eb's table of them (94c).
 ;; forms: the main file's expanded Core, after the level check; sigs: a map
 ;; from a global's name to its signature (tparams params result): the
 ;; primitives' (builtins.eb's types), imported modules' annotated
@@ -248,20 +249,60 @@
 (def (join-all tc ts) (foldl (fn (j t) (join tc j t)) (car ts) (cdr ts)))
 
 ;; ---------------------------------------------------------------- traits (§5): the built-in instances
-(def (satisfies? tc t trait)
+(def (satisfies? tc t tr)
   (let t (walk tc t)
     (cond ((or (tvar? t) (any-type? t)) #t)
-          ((rigid? tc t) (let b (assq-sym t (tc-get tc 'bounds)) (and b (implies-trait? (cadr b) trait))))
-          ((eq? trait 'number) (memq-sym t '(int float)))
-          ((eq? trait 'ord) (or (memq-sym t '(int float str sym bool)) (and (pair? t) (memq-sym (car t) '(list tuple pair vector)))))
-          ((memq-sym trait '(eq hash key)) (not (and (pair? t) (eq? (car t) 'fn))))   ; a key is any data (94b)
+          ((rigid? tc t) (let b (assq-sym t (tc-get tc 'bounds)) (and b (implies-trait? (cadr b) tr))))
+          ((record-type-tag tc t) (record-satisfies? tc (record-type-tag tc t) tr))
+          ((not (memq-sym tr '(number ord eq hash key show))) (kind-has-instance? tc t tr))
+          ((eq? tr 'number) (memq-sym t '(int float)))
+          ((eq? tr 'ord) (or (memq-sym t '(int float str sym bool)) (and (pair? t) (memq-sym (car t) '(list tuple pair vector)))))
+          ((memq-sym tr '(eq hash key)) (not (and (pair? t) (eq? (car t) 'fn))))   ; a key is any data (94b)
           (else #t))))
 (def (implies-trait? have want) (or (eq? have want) (and (eq? have 'number) (eq? want 'ord))))
+;; A program's instances (94c): (ex-instances), expand.eb's table. A record
+;; type the program declared has a trait only through an instance (key:
+;; eq and hash); another record has eq, hash, key and show built in. A
+;; variant's cases have its instances, so its first case's tag stands for it.
+(def (has-instance? tc tr tag) (map-has? (tc-get tc 'instances) (cons '%instance (cons tr tag))))
+(def (typed-tag? tc tag) (map-has? (tc-get tc 'instances) (cons '%typed tag)))
+(def (record-type-tag tc t)
+  (cond ((not (sym? t)) #f)
+        ((record-name? tc t) t)
+        (else (let cs (assq-sym t (tc-get tc 'variants)) (if (and cs (pair? (cdr cs))) (cadr cs) #f)))))
+(def (record-satisfies? tc tag tr)
+  (cond ((eq? tr 'key) (and (record-satisfies? tc tag 'eq) (record-satisfies? tc tag 'hash)))
+        ((has-instance? tc tr tag) #t)
+        ((typed-tag? tc tag) #f)
+        (else (memq-sym tr '(eq hash show)))))
+(def (kind-has-instance? tc t tr)       ; a program's trait for plain data: its kind's instance
+  (let k (cond ((memq-sym t base-types) t)
+               ((eq? t nil-type) 'list)
+               ((and (pair? t) (memq-sym (car t) '(list tuple pair))) 'list)
+               ((and (pair? t) (memq-sym (car t) '(vector map fn))) (car t))
+               ((and (pair? t) (eq? (car t) 'set)) 'map)
+               ((and (pair? t) (eq? (car t) 'option)) 'some)
+               (else #f))
+    (if k (has-instance? tc tr k) #t)))
+;; a == b on a declared record type without eq: an error while building
+(def (ty-equal tc args env e)
+  (let ts (map (fn (a) (walk tc (ty tc a env))) args)
+    (do (each-of-list (fn (t) (let tag (record-type-tag tc t)
+                                (if (and tag (not (record-satisfies? tc tag 'eq)))
+                                    (tc-err tc (string-concat (list "== compares " (a-type t) ", which has no eq instance: "
+                                                                    "derive it (@derive(eq)) or write one (instance eq["
+                                                                    (type-text t) "])"))
+                                            e)
+                                    nil)))
+                      (dedup-types ts))
+        'bool)))
+(def (dedup-types ts) (cond ((null? ts) nil) ((member? (car ts) (cdr ts)) (dedup-types (cdr ts))) (else (cons (car ts) (dedup-types (cdr ts))))))
+(def (member? x xs) (and (pair? xs) (or (equal? x (car xs)) (member? x (cdr xs)))))
 
 ;; ---------------------------------------------------------------- signatures
 (def (sig-of-entry e)                   ; a def's body (do (typed-entry 'SIG x ...) ...): SIG, or #f
   (if (and (thead? e 'do) (> (tlen e) 1) (thead? (titem e 1) 'typed-entry))
-      (let q (titem (titem e 1) 1) (if (thead? q 'quote) (datum-of (titem q 1)) #f))
+      (let q (titem (titem e 1) 1) (if (quoted? q) (quoted-datum q) #f))   ; a splice's is a constant (94c)
       #f))
 (def (entry-sig s)                      ; SIG (f tparams ((x t) ...) result) -> (tparams params result labels)
   (list (cadr s) (map cadr (caddr s)) (cadddr s) (map car (caddr s))))
@@ -395,6 +436,7 @@
                    ((and (sym? h) (not (map-has? env h)) (map-has? (tc-get tc 'sigs) h)) (map-get (tc-get tc 'sigs) h))
                    (else (let t (walk tc (ty tc h env)) (if (and (pair? t) (eq? (car t) 'fn)) (list nil (cadr t) (caddr t)) #f))))))
     (cond ((and (sym? h) (not (map-has? env h)) (memq-sym h '(index key-in keys-of key))) (ty-keyed tc h args env e))
+          ((and (eq? h 'equal?) (not (map-has? env h)) (= (length args) 2)) (ty-equal tc args env e))
           ((and (sym? h) (not (map-has? env h)) (record-op? tc h args)) (ty-record tc h args env e))
           ((sym? ft) (ty-pairs tc ft args env e))
           (ft (ty-call tc (if (sym? h) h #f) ft args env e))
@@ -521,9 +563,10 @@
 (def (nth-of xs i) (if (= i 0) (car xs) (nth-of (cdr xs) (- i 1))))
 
 ;; ---------------------------------------------------------------- forms
-(def (type-check-forms forms sigs prims)
+(def (type-check-forms forms sigs prims instances)
   (let tc (transient empty-map)
     (do (tc-set! tc 'errors (transient (vector))) (tc-set! tc 'ctx "") (tc-set! tc 'line "") (tc-set! tc 'n 0) (tc-set! tc 'n-errors 0)
+        (tc-set! tc 'instances instances)
         (tc-set! tc 'strict #f) (tc-set! tc 'lenient #f) (tc-set! tc 'prims prims)
         (tc-set! tc 'subst (transient empty-map)) (tc-set! tc 'rigid nil) (tc-set! tc 'bounds nil)
         (tc-set! tc 'records nil) (tc-set! tc 'variants nil) (tc-set! tc 'fields (transient empty-map))

@@ -28,9 +28,10 @@ or file you are changing, don't read it whole.
 - `%` primitives aren't added any more. A primitive a native library calls must be one the hosted tier has (hosted.eb's
   table, runtime/eb.c). A new primitive goes into builtins.eb's `prims`, and its type into `types` (or it is `any`).
 - Native libraries run compiled: they may not call prelude functions or `case`. A link target's name must be unique
-  among the unit's module-level functions; a name the prelude defines as a splice can't be a library's function; a
-  parameter mustn't share a name with a module-level function it calls; a module-level value can't hold closures (make
-  it a function). Test a string prefix with code.eb's `bytes-at?`, not `substring`.
+  among the unit's module-level functions; a name the prelude defines as a splice (`trait`, `instance`) can't be a
+  library's function or variable; a parameter mustn't share a name with a module-level function it calls; a
+  module-level value can't hold closures (make it a function). Test a string prefix with code.eb's `bytes-at?`, not
+  `substring`.
 - A check for a literal atom (`int?`, then `str?`) needs `float?` too; integers and floats never mix.
 - A string inside a value prints in double quotes: printer.py's `show_str`, code.eb's `show-str!` and runtime/eb.c's
   `eb_show` must agree.
@@ -41,6 +42,8 @@ or file you are changing, don't read it whole.
 - A change to native-main's parameters or to build-source is one the seed runs: refresh the seed first
   (`build/native/eb --seed`) and check eb0 writes the same seed back.
 - A test that wants a type error at run time writes `unchecked(e)`. Variants' fields need types.
+- A record type a `.ella` file declares has `==`, a hash, `<`, `show` and `+` only through instances (94c): an
+  experiment that compares records or keys a map with them derives them (`@derive(eq, hash)`).
 - An S-expression `match` of plain cases generates the `cond` it did (24 and 37 print it); `.ella` matches take 91's
   patterns path.
 - When a step is done: its row moves from roadmap-usable.md §6.1 to the end of docs/roadmap-done.md's table, a README
