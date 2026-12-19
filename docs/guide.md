@@ -378,6 +378,22 @@ def area(s):
 
 Field types are `num str sym bool any`, lists and vectors of them, or another record or variant.
 
+A field is read with `p.x`, and `p with x: 10` is a copy of `p` with fields changed (`p with x: 0, y: 0` changes two).
+A record's case is a pattern wherever a pattern goes, its fields by position or by name:
+
+```python
+p.x + p.y                                # 7
+q = p with x: 10                         # point(10, 4); p is unchanged
+point(a, b) = p                          # = at the top of a file or in a block
+def norm(point(x, y)): x * x + y * y     # a parameter
+def height(rect(h: h)): h                # by name: the other fields are ignored
+for point(x, y) in points: print(x, y)
+```
+
+`p.x` works on any record in scope with a field `x`. A value without one is an error when it runs
+(`no field x in #<box 1 2>`), or while the file is built where the checker knows `p`'s record (`p: point`, or
+`p = make_point(...)`).
+
 `match` takes any pattern (see Patterns), tried in order, the first that matches winning; a clause may have a guard:
 
 ```python
@@ -445,7 +461,7 @@ results are planned.
 - **`in` is only part of `for`.** `x in xs` isn't an expression.
 - **`<` takes numbers.** For strings: `string_less?` or `compare`.
 - **Lambdas are one line.** For more, use a local `def`.
-- **`a.b` (without spaces) is reserved** for record fields later; a pair is `a . b`.
+- **`a.b` (without spaces) is a record's field**; a pair is `a . b`, with spaces.
 - **Floats and integers don't mix.** `x + 1` on a float is an error; write `x + 1.0`.
 
 ## More
@@ -455,4 +471,5 @@ results are planned.
   [examples/06-reading-files.ella](../examples/06-reading-files.ella).
 - Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
-  ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match, 92 options, 93 known maps).
+  ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match, 92 options, 93 known maps, 94
+  records).

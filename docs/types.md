@@ -401,6 +401,12 @@ either. A proof's type names a variable, so a proof that outlives its map's name
 | 93 lookups in a known map | staging: the generated `if k == k1: v1 ...` has `map_get`'s type, an `option[v]` after 92                                                                                                                                                                                                                                     |
 | 94 records                | `record pair[a, b](first: a, second: b)` and `variant tree[t]: leaf() \| node(left: tree[t], value: t, right: tree[t])` take bracket parameters; `p.x` is resolved by `p`'s type, and checked when it runs where that is unknown; `p with x: 3` has `p`'s type; a record pattern `point(x, y)` is typed as the constructor is |
 
+As built (94): records aren't generic yet (no bracket parameters), and their fields' types aren't the checker's (a
+field is `any`; `num` is retired by 99, not checked). The checker knows a record from its constructor,
+`make_point: (any, any) -> point`; `(record-of? v 'point)` narrows `v` in an `if`, and `p.x` and `p with x: 3` expand
+to such tests, so on a `p` whose record is known a field the record lacks is an error while building. A top-level
+`p = make_point(...)` gives `p` its record's type; other untyped top-level values stay `any`.
+
 ## 10. Primitives and rest parameters
 
 Each primitive gets its type in builtins.eb, beside its name: `string_length: (str) -> int`,

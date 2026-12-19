@@ -191,11 +191,11 @@
       ((starts-at? s i "..=") (lex s (+ i 3) line depth stack (cons (tok 'op '..= line) out)))
       ((member? two two-byte-ops)
         (lex s (+ i 2) line depth stack (cons (tok 'op (string->symbol two) line) out)))
-      ((= (at s i) #\.)                ; a . b, a pair (84); a.b is a record's field, later
+      ((= (at s i) #\.)                ; a . b, a pair (84); a.b, a record's field (94)
        (let* ((before (or (= i 0) (spaced? (at s (- i 1))))) (after (spaced? (at s (+ i 1)))))
          (cond ((and before after) (lex s (+ i 1) line depth stack (cons (tok 'op 'dot line) out)))
                ((or before after) (lex-error line "a pair is a . b, with a space on both sides of the ."))
-               (else (lex-error line "a.b, a record's field, isn't in the language yet; a pair is a . b, with spaces")))))
+               (else (lex s (+ i 1) line depth stack (cons (tok 'op 'field line) out))))))
       (else
         (let c (at s i)
           (let o (cond ((= c #\() 'lp) ((= c #\)) 'rp) ((= c #\[) 'lb) ((= c #\]) 'rb) ((= c #\{) 'lc) ((= c #\}) 'rc)
@@ -364,7 +364,26 @@
 ;; ------------------------------------------------------------------ expressions
 ;; Lowest first: or, and, not, comparison, + -, * / %, unary - and $, then
 ;; calls and indexes.
-(def (expr p i) (pipeline p i))
+(def (expr p i) (with-expr p i))
+;; p with x: e, y: e (94): (%with p (x e) (y e)), a copy of the record p
+;; with those fields changed. A field is name: value; the list ends at
+;; anything else, so f(p with x: 1, q) passes q. A value may be a with
+;; itself, which takes the fields after it: s with b: s.b with x: 0.
+(def (with-expr p i)
+  (let l (pipeline p i)
+    (if (word? p (cdr l) 'with)
+        (let r (with-fields p (+ (cdr l) 1) nil)
+          (if (null? (car r)) (fail p (+ (cdr l) 1) "with is followed by the fields to change, as p with x: 1")
+              (cons (mk (lno p (cdr l)) (cons '%with (cons (car l) (car r)))) (cdr r))))
+        l)))
+(def (with-fields p i acc)
+  (if (and (eq? (kind p i) 'name) (op? p (+ i 1) 'colon))
+      (let v (with-expr p (+ i 2))
+        (let acc (cons (mk (lno p i) (list (val p i) (car v))) acc)
+          (if (and (op? p (cdr v) 'comma) (eq? (kind p (+ (cdr v) 1)) 'name) (op? p (+ (cdr v) 2) 'colon))
+              (with-fields p (+ (cdr v) 1) acc)
+              (cons (rev acc) (cdr v)))))
+      (cons (rev acc) i)))
 (def (or-expr p i) (binary p i and-expr '((or or))))
 
 ;; x >>> f >>> g(it) (85): (%pipe x f (g %it)); with no x first, a function,
@@ -451,6 +470,10 @@
   (let i (cdr r)
     (cond ((eq? (kind p (- i 1)) 'dedent) r)                       ; a block ends its expression (89)
           ((and (op? p i 'lb) (member? (car r) '(for assert))) r)   ; for [a, b] in xs, assert [x] == y (87)
+          ((op? p i 'field)                                       ; p.x (94): (%field p x)
+           (if (eq? (kind p (+ i 1)) 'name)
+               (postfix p (cons (mk (lno p i) (list '%field (car r) (val p (+ i 1)))) (+ i 2)))
+               (fail p (+ i 1) "a field's name follows the . of p.x")))
           ((op? p i 'lp)
            (let a (args p (+ i 1) 'rp nil)
              (postfix p (cons (mk (lno p i) (cons (car r) (car a))) (cdr a)))))
@@ -658,7 +681,8 @@
                      (resolve-lines (cdr ls) vars)))
               ((head? l '%=)            ; x = e binds x for the lines after it; [a, b] = e, a pattern (84)
                (cons (mk (cadr l) (append (list '%= (cadr (items l)) (resolve (caddr (items l)) vars))
-                                          (if (pattern-form? (cadr (items l))) (list (fail-form (cadr l))) nil)))
+                                          (if (or (pattern-form? (cadr (items l))) (record-pattern? (cadr (items l))))
+                                              (list (fail-form (cadr l))) nil)))
                      (resolve-lines (cdr ls) vars)))
               (else (cons (resolve l vars) (resolve-lines (cdr ls) vars)))))))
 
@@ -716,7 +740,7 @@
              (append (top decl)
                      (list (stmt (cadr f) (append (if (form? d) (items d) (list d))
                                                   (list (declared-name decl)))))))))
-        ((and (head? f '%=) (pattern-form? (cadr (items f)))) (top-pattern f))
+        ((and (head? f '%=) (or (pattern-form? (cadr (items f))) (record-pattern? (cadr (items f))))) (top-pattern f))
         ((head? f '%=) (list (at-build (mk (cadr f) (cons 'def (cdr (items f)))))))
         ((head? f 'splice) (list (splice-def f)))
         ((and (head? f 'import) (pair? (cdr (items f))) (eq? (cadr (items f)) 'static))
@@ -758,6 +782,10 @@
 ;; (%let-pattern pattern %pN body error-form).
 (def (pattern-form? x)
   (and (form? x) (pair? (items x)) (member? (car (items x)) '(list cons %ends %map %map-open %map-rest))))
+;; point(x, y) or point(x: a), a record's (94), where a pattern goes and a
+;; call can't: before = in a block or a file, after for. (f(x) = e isn't a
+;; definition.)
+(def (record-pattern? x) (and (case-param? x) (not (member? (car (items x)) '(index quote)))))
 (def (form-names x line)                     ; the names a pattern binds, for pattern = e at the top
   (cond ((eq? x '_) nil)
         ((eq? x '%it) (error (at-line line it-reserved)))
@@ -770,6 +798,10 @@
         ((head? x '%map-rest)
          (append (form-names (cadr (items x)) line)
                  (foldr append nil (map (fn (e) (if (form? e) (form-names (cadr (items e)) line) nil)) (cddr (items x))))))
+        ((record-pattern? x)             ; point(a, b), point(x: a) (94): its fields' patterns
+         (foldr append nil (map (fn (y) (if (and (form? y) (= (length (items y)) 2) (sym? (car (items y))))
+                                            (form-names (cadr (items y)) line) (form-names y line)))
+                                (cdr (items x)))))
         (else nil)))
 ;; pattern = e at the top of a file: (def %dN (%let-pattern pattern e (list
 ;; a b ...))), then (def a (car %dN)), ...
@@ -803,7 +835,8 @@
         (else f)))
 (def (for-pattern? f)
   (and (head? f 'for) (>= (length (items f)) 3) (head? (cadr (items f)) 'in)
-       (= (length (items (cadr (items f)))) 3) (pattern-form? (cadr (items (cadr (items f)))))))
+       (= (length (items (cadr (items f)))) 3)
+       (or (pattern-form? (cadr (items (cadr (items f))))) (record-pattern? (cadr (items (cadr (items f))))))))
 (def (rest3 x) (cdr (cddr x)))
 (def (last xs) (if (null? (cdr xs)) (car xs) (last (cdr xs))))
 (def (but-last xs) (if (null? (cdr xs)) nil (cons (car xs) (but-last (cdr xs)))))
@@ -855,7 +888,11 @@
 (def (ty-any? ok? xs) (and (pair? xs) (or (ok? (car xs)) (ty-any? ok? (cdr xs)))))
 (def (type-annotation? q)               ; x: t as a parameter, read: (x t)
   (and (form? q) (not (pattern-form? q)) (= (length (items q)) 2)
-       (or (sym? (car (items q))) (pattern-form? (car (items q))))))
+       (or (sym? (car (items q))) (pattern-form? (car (items q))))
+       (type-shaped? (cadr (items q)))))
+(def (type-shaped? t)                   ; what type-datum reads; point(x: a) isn't, so it's a pattern (94)
+  (or (null? t) (sym? t) (int? t)
+      (and (form? t) (pair? (items t)) (member? (car (items t)) '(index list cons %arrow)))))
 (def (typed? q) (and (form? q) (not (pattern-form? q)) (= (length (items q)) 2) (head? (cadr (items q)) 'quote)))
 (def (type-of q) (cadr (items (cadr (items q)))))
 (def (with-type line q)                 ; (x t) -> (x 't), in a [ ] group too

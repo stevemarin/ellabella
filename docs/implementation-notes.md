@@ -186,6 +186,11 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   key that is code (`known-map-limit` 16 unrolled, else the map a constant); native.eb's `lifted` calls it, and
   `staged-index`. `map-get`, `map-has?`, `record-of?`, `record-in?` and `record-get` are in `lifting` (and hosted.eb's
   copy, `hosted-lifting`).
+- Since 94 the reader makes `a.b` `(%field a b)` and `p with x: e` `(%with p (x e))`; prelude.eb's records section
+  expands them over expand.eb's `declared-records` (the record descriptors in a module's stage-1 scope). types.eb
+  learns a record from its constructor's `(fn (x y) (make-record 'point x y))` (`record-constructor!`), and `if-arms`
+  narrows on `record-of?`. A record's case is a pattern in `=`, `for` and parameters (surface.eb's `record-pattern?`;
+  `type-annotation?` wants a type's shape), and by name (prelude.eb's `pat-norm`).
 - Since the freeze (2026-12-14, after 80) the prototype gets no new features, and nothing needs it to run: the native
   program is built from a seed, `bootstrap/eb-seed.c`, the native program's C with no standard library's path in it
   (`build/native/eb --seed` writes it). `./eb` builds it with cc and has it build eb0 (`--build --stdlib=DIR`),

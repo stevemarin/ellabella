@@ -46,7 +46,7 @@ a literal:          LangError: ['tag, n] doesn't match (other 1)
 run: 42
 
 === misuse
-a.b:               LangError: check.ella: line 1: a.b, a record's field, isn't in the language yet; a pair is a . b, with spaces
+a.b:               LangError: a.b: no record in scope has a field b
 a .b:              LangError: check.ella: line 1: a pair is a . b, with a space on both sides of the .
 a name twice:      LangError: a is bound twice in one pattern
 a key that's a name: LangError: a map pattern's keys are literals: {k: v}

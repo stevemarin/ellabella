@@ -799,7 +799,7 @@
 (def~ all-of? (fn (ok? xs) (or (null? xs) (and (ok? (car xs)) (all-of? ok? (cdr xs))))))
 
 (def~ pat-case                        ; circle(r, ...): the record's case, its fields by position
-  (fn (d v fail binds k)
+  (fn (d0 v fail binds k) (let d (pat-norm d0)   ; point(x: a), by name (94)
     (let r (if (case-pattern? d) (try (fn () (case-declared (car d)))) (cons #f nil))
       (cond ((not (case-pattern? d)) (error "not a pattern:" (pat-text d)))
             ((not (and (car r) (pair? (cdr r)) (eq? (car (cdr r)) 'record)))
@@ -812,10 +812,10 @@
                `(if (record-of? ~v ~(lift n))
                     ~(pat-items (map-index (fn (p i) (cons p `(record-get ~v ~(lift n) ~(lift i)))) (cdr d) 0)
                                 fail binds k)
-                    ~fail)))))))
+                    ~fail))))))))
 (def~ pat-call-text
   (fn (d) (if (case-pattern? d)
-              (string-append (pat-name-text (car d)) "(" (pat-join (map pat-text (cdr d)) ", ") ")")
+              (string-append (pat-name-text (car d)) "(" (pat-join (map pat-arg-text (cdr d)) ", ") ")")
               (show d))))
 (def~ pat-fails                       ; how many places a pattern's code may fail
   (fn (d)
@@ -855,7 +855,7 @@
   (fn (cs)
     (let* ((hs (map clause-head cs))
            (open (keep-clauses (fn (d) (pat-irrefutable? d)) cs))
-           (cases (filter-list (fn (d) (and (case-pattern? d) (all-of? pat-irrefutable? (cdr d)))) hs)))
+           (cases (filter-list (fn (d) (and (case-pattern? d) (all-of? pat-irrefutable? (cdr (pat-norm d))))) hs)))
       (if (or (pair? open) (null? cases)) nil
           (let missing (match-missing cases)
             (if (pair? missing) (error "match: no clause for" missing) nil))))))
@@ -896,3 +896,102 @@
 (def (keys-of m) (map (fn (k) (make-record 'key-in m k)) (map-keys m)))
 (def (key p) (record-get p 'key-in 1))
 (def (key-proof? p) (record-of? p 'key-in))
+
+;; ================================================================ records: fields, updates (94)
+;;
+;; p.x reads as (%field p x): the field x of whichever record p is, among
+;; the records in scope (declared-records, and the prelude's own) that have
+;; one. The code tries each such record in turn; a value that is none of
+;; them is an error that shows it. No record with a field x is an error
+;; while the file is built. The type checker narrows each try by p's type
+;; where it knows it (lib/types.eb), so a field a point lacks is an error
+;; then too.
+;;
+;; p with x: 3, y: 4, (%with p (x 3) (y 4)): a copy of p with those fields
+;; changed, the same tries among the records with all of them.
+;;
+;; point(x: a) is a pattern by field name (pat-norm makes it point(a, _)),
+;; wherever a pattern goes: = , parameters, for, match.
+
+(def~ pat-norm                        ; point(a, y: b) -> point(a, b): positional fields, then named ones
+  (fn (d)
+    (if (not (and (case-pattern? d) (pair? (cdr d)))) d
+        (let r (try (fn () (case-declared (car d))))
+          (if (not (and (car r) (pair? (cdr r)) (eq? (car (cdr r)) 'record))) d
+              (let* ((fs (map car (desc-fields (cdr r)))) (args (cdr d))
+                     (named (named-suffix args fs)) (pos (take-n args (- (length args) (length named))))
+                     (names (map car named)) (last-arg (last-of args)))
+                (cond ((and (null? named) (named-field? last-arg) (not (car (try (fn () (case-declared (car last-arg)))))))
+                       (error (string-append (pat-text d) ": " (pat-name-text (car d)) " has no field "
+                                             (pat-name-text (car last-arg)))))
+                      ((null? named) d)
+                      ((not (= (length names) (length (dedup names)))) (error (string-append (pat-text d) ": a field is named twice")))
+                      ((any-of? (fn (x) (< (field-at (desc-fields (cdr r)) x 0) (length pos))) names)
+                       (error (string-append (pat-text d) ": a field is given by position and by name")))
+                      (else (cons (car d) (map-index (fn (f i) (if (< i (length pos)) (nth pos i)
+                                                                   (let e (assq f named) (if e (cadr e) '_))))
+                                                     fs 0))))))))))
+(def~ named-suffix                    ; the trailing x: p arguments whose x is a field
+  (fn (args fs)
+    (let rs (foldl (fn (acc a) (cons a acc)) nil args)
+      (letrec go (fn (xs acc) (if (and (pair? xs) (named-field? (car xs)) (memq (car (car xs)) fs)) (go (cdr xs) (cons (car xs) acc)) acc))
+        (go rs nil)))))
+(def~ pat-arg-text                    ; a case's argument: x: p when it names a field, as written
+  (fn (a) (if (and (named-field? a) (not (car (try (fn () (case-declared (car a)))))))
+              (string-append (pat-name-text (car a)) ": " (pat-text (cadr a)))
+              (pat-text a))))
+(def~ take-n (fn (xs n) (if (or (= n 0) (null? xs)) nil (cons (car xs) (take-n (cdr xs) (- n 1))))))
+(def~ named-field? (fn (e) (and (pair? e) (sym? (car e)) (pair? (cdr e)) (null? (cddr e)) (not (memq (car e) pattern-heads)))))
+(def~ dedup (fn (xs) (cond ((null? xs) nil) ((memq (car xs) (cdr xs)) (dedup (cdr xs))) (else (cons (car xs) (dedup (cdr xs)))))))
+
+(def~ records-in-scope                ; the module's records, then the prelude's it doesn't shadow
+  (fn () (let own (declared-records)
+           (append own (filter-list (fn (d) (not (any-of? (fn (o) (eq? (desc-name o) (desc-name d))) own)))
+                                    (map cdr (filter-list (fn (e) (eq? (cadr e) 'record)) builtin-variants)))))))
+(def~ any-of? (fn (ok? xs) (and (pair? xs) (or (ok? (car xs)) (any-of? ok? (cdr xs))))))
+(def~ field-at (fn (fs x i) (cond ((null? fs) #f) ((eq? (car (car fs)) x) i) (else (field-at (cdr fs) x (+ i 1))))))
+(def~ field-names-text (fn (xs) (pat-join (map pat-name-text xs) ", ")))
+;; v's code tried against each record (tag . item): (make item) where it is
+;; one, else an error, "no field x in" v, which names v's record as v
+;; prints. lib/types.eb knows the message: where v's record is known, a
+;; reachable one is an error while the file is built.
+(def~ field-chain
+  (fn (v items make msg)
+    (foldr (fn (it rest) `(if (record-of? ~v ~(lift (car it))) ~(make it) ~rest))
+           `(error ~(lift msg) ~v) items)))
+
+(def~ (%field e x)
+  (let* ((n (syntax->datum x)) (c (code-of e nil))
+         (items (foldr (fn (d acc) (let i (field-at (desc-fields d) n 0) (if i (cons (cons (desc-name d) i) acc) acc)))
+                       nil (records-in-scope))))
+    (if (null? items)
+        (error (string-append (surface-show c) "." (pat-name-text n) ": no record in scope has a field " (pat-name-text n)))
+        (gen-let 'r c (fn (v) (field-chain v items (fn (it) `(record-get ~v ~(lift (car it)) ~(lift (cdr it))))
+                                           (string-append "no field " (pat-name-text n) " in")))))))
+
+(def~ (%with e . changes)
+  (let* ((ps (map syntax-parts changes)) (names (map (fn (p) (syntax->datum (car p))) ps)) (c (code-of e nil))
+         (ds (filter-list (fn (d) (all-of? (fn (x) (field-at (desc-fields d) x 0)) names)) (records-in-scope)))
+         (what (if (null? (cdr names)) (string-append "no field " (pat-name-text (car names)) " in")
+                   (string-append "not all of the fields " (field-names-text names) " in"))))
+    (cond ((not (= (length names) (length (dedup names))))
+           (error (string-append (surface-show c) " with " (field-names-text names) ": a field is changed twice")))
+          ((null? ds)
+           (error (string-append (surface-show c) " with " (field-names-text names) ": no record in scope has "
+                                 (if (null? (cdr names)) "a field " "the fields ") (field-names-text names))))
+          (else
+           (gen-let 'r c
+             (fn (v) (with-values names (map cadr ps) nil
+                       (fn (vals)
+                         (field-chain v (map (fn (d) (cons (desc-name d) d)) ds)
+                           (fn (it) (gen-app `make-record
+                                      (cons (lift (car it))
+                                            (map-index (fn (f i) (let a (assq (car f) vals)
+                                                                   (if a (cdr a) `(record-get ~v ~(lift (car it)) ~(lift i)))))
+                                                       (desc-fields (cdr it)) 0))))
+                           what)))))))))
+(def~ with-values                     ; each new value once, in the order written: ((name . code) ...)
+  (fn (names es acc k)
+    (if (null? names) (k acc)
+        (gen-let (car names) (code-of (car es) nil)
+          (fn (x) (with-values (cdr names) (cdr es) (cons (cons (car names) x) acc) k))))))

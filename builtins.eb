@@ -65,7 +65,7 @@
   c-fork-join c-hosted-call c-hosted-run c-hosted-stats c-image-dump c-image-load c-import c-load
   c-prelude c-run c-temp-path c-time c-write car cdr ceiling check clock-ns code-authority code-const?
   code-of code-of-body code-report code-value code? command-line compiled? compiling? cons cos
-  content-digest content-hash declared dump-trace eb-build empty-map eq? equal? error exp
+  content-digest content-hash declared declared-records dump-trace eb-build empty-map eq? equal? error exp
   float->int float->string float? floor freeze!
   gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or generated genlet
   heap-objects heap-reach host-fn? hosted-c hosted-exe hosted-heap hosted-load image-info image-load

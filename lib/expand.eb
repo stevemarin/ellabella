@@ -885,6 +885,20 @@
 (def (ex-declared name)
   (let* ((c (st 12)) (q (if (null? c) #f (map-get (cx c 7) name #f))) (g (genv-globals (st 6))))
     (if (and q (map-has? g q)) (map-get g q) (lang-error (string-append (show-value name) " is not declared")))))
+;; The record descriptors in the module's stage-1 scope (94): (record name
+;; fields variant), for p.x; in name order, so code built from them is the
+;; same from run to run.
+(def (ex-declared-records)
+  (let* ((c (st 12)) (g (genv-globals (st 6))))
+    (if (null? c) nil
+        (sort-descs (keep (fn (d) (and (pair? d) (eq? (car d) 'record) (pair? (cdr d)) (sym? (cadr d))))
+                          (map (fn (k) (let q (map-get (cx c 7) k) (if (map-has? g q) (map-get g q) #f)))
+                               (map-keys (cx c 7))))))))
+(def (insert-desc d ds)
+  (cond ((null? ds) (list d))
+        ((str<? (symbol->string (cadr d)) (symbol->string (cadr (car ds))) 0) (cons d ds))
+        (else (cons (car ds) (insert-desc d (cdr ds))))))
+(def (sort-descs ds) (if (null? ds) nil (insert-desc (car ds) (sort-descs (cdr ds)))))
 (def (inst<? x y)
   (or (str<? (car x) (car y) 0) (and (equal? (car x) (car y)) (< (cdr x) (cdr y)))))
 (def (insert-inst x xs) (cond ((null? xs) (list x)) ((inst<? x (car xs)) (cons x xs)) (else (cons (car xs) (insert-inst x (cdr xs))))))
@@ -907,6 +921,7 @@
    (list 'gen-def~ 2 (fn (a) (gen-definition 'def~ (vector-ref a 0) (vector-ref a 1) "gen-def~")))
    (list 'gen-global 1 (fn (a) (ex-gen-global (vector-ref a 0))))
    (list 'declared 1 (fn (a) (ex-declared (vector-ref a 0))))
+   (list 'declared-records 0 (fn (a) (ex-declared-records)))
    (list 'splice-generate 2 (fn (a) (splice-generate (vector-ref a 0) (vector-ref a 1))))
    (list 'block-fn 2 (fn (a) (block-fn (vector-ref a 0) (vector-ref a 1))))
    (list 'source-code -1 (fn (a) (source-code (vector-ref a 0) (if (> (vector-length a) 1) (vector-ref a 1) "source.ella"))))

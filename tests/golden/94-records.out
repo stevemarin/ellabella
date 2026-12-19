@@ -1,0 +1,53 @@
+=== p.x reads a field
+p.x, p.y:           3 4
+s.b.y:              8
+[p, s.b][1].x:      6
+a call's field:     2
+width of a rect:    5
+width of a box:     9
+width of a point:   LangError: no field w in #<point 3 4>
+width of 5:         LangError: no field w in 5
+run(s):             3
+
+=== p with x: e is a copy with fields changed
+q:                  #<point 10 4>  p is still #<point 3 4>
+both fields:        #<point 0 0>
+from its own field: #<point 3 8>
+one of several:     #<box 5 2> #<rect 1 7>
+nested:             #<point 0 8> #<point 3 4>
+a point with w:     LangError: no field w in #<point 3 4>
+
+=== record patterns, wherever a pattern goes
+= at the top:       3 4
+= in a block:       #<point 4 3>
+a parameter:        25
+by name:            9
+nested patterns:    25
+a lambda:           (7 2)
+for:                3 4
+for:                1 2
+for, accumulating:  6
+match by name:      12 10
+match, mixed:       on the y axis / on the diagonal / a point / not a point
+
+=== staged: p.x on code tries each record with an x
+`(fn (v_1)
+   (+
+     (if (record-of? v_1 'box)
+       (record-get v_1 'box 0)
+       (if (record-of? v_1 'point)
+         (record-get v_1 'point 0)
+         (error "no field x in" v_1)))
+     1))
+shift[]:            4 5
+
+=== while the file is built
+a known field:         fine
+no record has it:      LangError: p.z: no record in scope has a field z
+a point's w:           line 6: def f: a point has no field w
+a made point's w:      line 7: top level: a point has no field w
+with on a point:       line 6: def f: a point has no field w
+with, twice:           LangError: p with x, x: a field is changed twice
+by an unknown name:    LangError: point(z: a): point has no field z
+every case, by name:   fine
+a case missing:        LangError: match: no clause for (rect)

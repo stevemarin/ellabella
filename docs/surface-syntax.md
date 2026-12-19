@@ -832,6 +832,38 @@ up. `map-get`, `map-has?`, `record-of?`, `record-in?` and `record-get` are lifti
 `match` on a generated option is generated too. [93-known-maps.ella](../experiments/93-known-maps.ella) is the
 acceptance test.
 
+## 24. Records: fields, updates, patterns (94)
+
+```python
+p.x                       # (%field p x)
+p with x: 3, y: 4         # (%with p (x 3) (y 4))
+point(a, b) = p           # a pattern: (%let-pattern (point a b) p ...)
+def height(rect(h: h)): h # by name: (rect (h h)), rect(_, h)
+```
+
+`a.b` with no space on either side of the `.` is a field (a pair is still `a . b`), postfix like a call: `s.b.x`,
+`f(x).y`. `%field` (prelude.eb's records section) tries each record in scope with that field, `declared-records` (an
+expansion builtin since 94: the record descriptors in the module's stage-1 scope, in name order) and the prelude's own
+(`some`'s `value`):
+`(if (record-of? v 'box) (record-get v 'box 0) (if (record-of? v 'point) ... (error "no field x in" v)))`. No record
+with the field is an error while the file is built. `with` comes after an expression, below `>>>`; its fields are
+`name: value`, the list ending at anything else, and a value may be a `with` itself (which takes the fields after it).
+`%with` tries the records that have every field named, and builds each with `make-record`, the new values bound once
+first, in the order written.
+
+A record's case is a pattern wherever 84's patterns go: `point(a, b) = e` at the top of a file (so `f(x) = e` defines
+nothing) and in a block, `for point(x, y) in xs`, parameters, lambdas and `match`. Fields go by position, then by name
+(`segment(p, b: q)`); prelude.eb's `pat-norm` makes a named pattern positional, `_` for the fields it leaves out. A
+parameter `x: t` is a type annotation only where `t` reads as a type, so `point(x: a)` as a parameter is a pattern;
+`point(a)`, one field by position, still reads as a parameter `point` of type `a`.
+
+The checker learns a record from its constructor, `(def make-point (fn (x y) (make-record 'point x y)))`: `point` is a
+record with fields `x` and `y`, and `make_point(...)` is a point. `(record-of? v 'point)` narrows an `if`, so where
+`v`'s record is known one branch is dead and `p.w`'s `(error "no field w in" v)` is reached: an error while the file is
+built. Field types aren't the checker's yet (a field is `any`): `record`'s `num` isn't one of its types, and some
+experiments build records with fields of other types on purpose, to test errors at run time.
+[94-records.ella](../experiments/94-records.ella) is the acceptance test.
+
 ## References
 
 - **[AR18]** Nada Amin and Tiark Rompf. Collapsing Towers of Interpreters. Proc. ACM Program. Lang. 2, POPL, Article

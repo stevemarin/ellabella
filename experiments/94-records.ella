@@ -1,0 +1,141 @@
+# 94 — records: fields, updates, patterns
+#
+#   ./eb experiments/94-records.ella
+#
+# A record is declared, record point(x: num, y: num), and since 94:
+#
+# - p.x reads a field. The reader makes it (%field p x), which tries each
+#   record in scope with a field x; a value that is none of them is an
+#   error that shows it ("no field w in #<point 1 2>"), and a field no
+#   record has is an error while the file is built. Where the checker knows
+#   p's record (p: point, or p made by make_point), a field it lacks is an
+#   error while the file is built too. (Field types aren't checked yet.)
+# - p with x: 3, y: 4 is a copy of p with those fields changed.
+# - point(x, y), and point(y: b) by name, is a pattern wherever a pattern
+#   goes: = (in a block and at the top of a file), parameters, lambdas, for
+#   and match.
+#
+# The acceptance test: field reads, updates and record patterns in =,
+# parameters, for and match; a field a record doesn't have an error naming
+# the record, while the file is built where the record is known and when
+# it runs where it isn't.
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+record point(x: num, y: num)
+record segment(a: point, b: point)
+record box(x: num, w: num)
+variant shape:
+    circle(r: num)
+    rect(w: num, h: num)
+
+p = make_point(3, 4)
+s = make_segment(p, make_point(6, 8))
+
+# ---------------------------------------- fields
+print("=== p.x reads a field")
+print("p.x, p.y:          ", p.x, p.y)
+print("s.b.y:             ", s.b.y)
+print("[p, s.b][1].x:     ", nth([p, s.b], 1).x)
+print("a call's field:    ", make_box(1, 2).w)
+
+# one name, several records: each record with the field is tried
+def width(v): v.w
+print("width of a rect:   ", width(make_rect(5, 1)))
+print("width of a box:    ", width(make_box(0, 9)))
+report("width of a point:  ", fn(): width(p))
+report("width of 5:        ", fn(): width(5))
+
+# typed: the checker knows seg's record
+def run(seg: segment): seg.b.x - seg.a.x
+print("run(s):            ", run(s))
+
+# ---------------------------------------- updates
+print("")
+print("=== p with x: e is a copy with fields changed")
+q = p with x: 10
+print("q:                 ", q, " p is still", p)
+print("both fields:       ", p with x: 0, y: 0)
+print("from its own field:", p with y: p.y * 2)
+print("one of several:    ", make_box(1, 2) with x: 5, make_rect(1, 2) with h: 7)
+moved = s with b: s.b with x: 0
+print("nested:            ", moved.b, moved.a)
+report("a point with w:    ", fn(): unchecked(p) with w: 1)
+
+# ---------------------------------------- patterns
+print("")
+print("=== record patterns, wherever a pattern goes")
+
+point(px, py) = p
+print("= at the top:      ", px, py)
+
+def swap(v):
+    point(a, b) = v
+    make_point(b, a)
+print("= in a block:      ", swap(p))
+
+def norm(point(x, y)): x * x + y * y
+print("a parameter:       ", norm(p))
+
+def height(rect(h: h)): h
+print("by name:           ", height(make_rect(2, 9)))
+
+def length2(segment(point(x1, y1), b: point(x2, y2))): (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1)
+print("nested patterns:   ", length2(s))
+
+print("a lambda:          ", map(point(x, y) => x + y, [p, make_point(1, 1)]))
+
+for point(x, y) in [p, make_point(1, 2)]:
+    print("for:               ", x, y)
+
+total = for point(y: y) in [p, make_point(1, 2)], acc = 0: acc + y
+print("for, accumulating: ", total)
+
+def area(sh):
+    match sh:
+        circle(r: r): 3 * r * r
+        rect(h: h, w: w): w * h
+print("match by name:     ", area(make_circle(2)), area(make_rect(2, 5)))
+
+def describe(v):
+    match v:
+        point(x: 0): "on the y axis"
+        point(x, y) if x == y: "on the diagonal"
+        point(_, _): "a point"
+        else: "not a point"
+print("match, mixed:      ", describe(make_point(0, 3)), "/", describe(make_point(2, 2)), "/", describe(p), "/",
+      describe(5))
+
+# ---------------------------------------- staged
+print("")
+print("=== staged: p.x on code tries each record with an x")
+def shift[](v): v.x + 1
+print(generated(shift, []))
+print("shift[]:           ", shift[](p), shift[](make_box(4, 5)))
+
+# ---------------------------------------- while the file is built
+print("")
+print("=== while the file is built")
+def building(label, src):
+    r = try(fn(): check(src, "records.ella"))
+    print(label, verdict(r))
+def verdict(r):
+    if not car(r): first_line(cdr(r), 0)
+    elif null?(cdr(r)): "fine"
+    else: first_line(car(cdr(r)), 0)
+
+decl = "record point(x: num, y: num)\nrecord box(x: num, w: num)\nvariant shape:\n    circle(r: num)\n    rect(w: num, h: num)\n"
+building("a known field:        ", string_append(decl, "def f(p: point): p.x\n"))
+building("no record has it:     ", string_append(decl, "def f(p): p.z\n"))
+building("a point's w:          ", string_append(decl, "def f(p: point): p.w\n"))
+building("a made point's w:     ", string_append(decl, "p = make_point(1, 2)\nprint(p.w)\n"))
+building("with on a point:      ", string_append(decl, "def f(p: point): p with w: 1\n"))
+building("with, twice:          ", string_append(decl, "def f(p): p with x: 1, x: 2\n"))
+building("by an unknown name:   ", string_append(decl, "def f(point(z: a)): a\n"))
+building("every case, by name:  ", string_append(decl, "def f(s):\n    match s:\n        circle(r: r): r\n        rect(w: w): w\n"))
+building("a case missing:       ", string_append(decl, "def f(s):\n    match s:\n        circle(r: r): r\n"))
