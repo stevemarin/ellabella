@@ -11,7 +11,7 @@
 #   all?(ok?, xs)          ... for every x? (true for nil)
 #   find(ok?, xs)          some(x), the first x for which ok?(x), or none()
 #   count(ok?, xs)         how many x have ok?(x)
-#   counts(xs)             a map: each x to how many times it occurs (no floats)
+#   counts(xs)             a map: each x to how many times it occurs
 #   take(xs, n)            the first n of xs (all of them if fewer)
 #   drop(xs, n)            xs without its first n
 #   last(xs)               xs's last element; an error for nil
@@ -22,8 +22,8 @@
 #   sort_by(key, xs)       xs in order of key(x), compared by compare; stable
 #   min_by(key, xs)        the first x with the least key(x); an error for nil
 #   max_by(key, xs)        the first x with the greatest key(x); an error for nil
-#   group_by(key, xs)      a map: each key(x) to the xs with that key, in order
-#                          (the keys are a map's: integers, strings or symbols)
+#   group_by(key, xs)      a map: each key(x) to the xs with that key, in order;
+#                          the keys in the order they first occur (any data, 94b)
 #   partition(ok?, xs)     [the xs for which ok?(x), the others], each in order
 #   windows(xs, n)         each run of n consecutive elements: windows([1, 2, 3], 2)
 #                          is [[1, 2], [2, 3]]; nil if xs has fewer than n
@@ -61,14 +61,14 @@
 #   map_from(pairs)        a map of [cons(k, v), ...]; a later pair wins
 #   map_update(m, k, f, d) m with k's value v replaced by f(v), or by f(d)
 #                          if m has no k
-# Sets (89): a set is a map from each element's text, show(x), to the
-# element, so an element may be any data, positions and lists too (a map's
-# keys are atoms), and == compares two sets.
+# Sets (89): a set is a map from each element to itself, so an element may
+# be any data, positions and lists too (94b: a map's keys are), and ==
+# compares two sets.
 #   set(xs)                the set of xs's elements
 #   add(s, x)  remove(s, x)   s with x, or without it
 #   has?(s, x)             is x in s?
 #   union(a, b)  intersection(a, b)  difference(a, b)   (difference: a's not in b)
-#   set_items(s)           the elements, in the order of their texts' map keys
+#   set_items(s)           the elements, in the order they were added
 #   set_size(s)            how many
 # Queues (89), each a value: an operation returns a new one. Taking from an
 # empty one is an error; a pop returns a list, so [x, q2] = dequeue(q).
@@ -312,8 +312,9 @@ def best_by[t, k](who: str, better?: (int) -> bool, key: (t) -> k, xs: list[t]) 
 def min_by[t, k: ord](key: (t) -> k, xs: list[t]) -> t: best_by("min_by", fn(c): c < 0, key, xs)
 def max_by[t, k: ord](key: (t) -> k, xs: list[t]) -> t: best_by("max_by", fn(c): c > 0, key, xs)
 
-def group_by[t, k: key](key: (t) -> k, xs: list[t]) -> map[k, list[t]]:                  # from the last x, so each group is in order
-    foldl(fn(m, x): map_update(m, key(x), fn(g): cons(x, g), nil), empty_map, reverse(xs))
+def group_by[t, k: key](key: (t) -> k, xs: list[t]) -> map[k, list[t]]:   # keys in the order they first occur (94b)
+    m = foldl(fn(m, x): map_update(m, key(x), fn(g): cons(x, g), nil), empty_map, xs)
+    foldl(fn(acc, k): map_set(acc, k, reverse(map_get(m, k))), m, map_keys(m))
 
 def partition[t](ok?: (t) -> bool, xs: list[t]) -> [list[t], list[t]]:
     [yes, no] = for x in reverse(xs), yes = nil, no = nil:
@@ -396,10 +397,10 @@ def boolean?(x) -> bool: x == true or x == false
 def string_less?(a: str, b: str) -> bool: string_compare(a, b) < 0
 
 # ---------------------------------------------------------------- sets (89)
-def add[t](s: set[t], x: t) -> set[t]: map_set(s, show(x), x)
-def set[t](xs: list[t]) -> set[t]: foldl(add, empty_map, xs)
-def remove[t](s: set[t], x: t) -> set[t]: map_remove(s, show(x))
-def has?[t](s: set[t], x: t) -> bool: map_has?(s, show(x))
+def add[t: key](s: set[t], x: t) -> set[t]: map_set(s, x, x)
+def set[t: key](xs: list[t]) -> set[t]: foldl(add, empty_map, xs)
+def remove[t: key](s: set[t], x: t) -> set[t]: map_remove(s, x)
+def has?[t: key](s: set[t], x: t) -> bool: map_has?(s, x)
 def union[t](a: set[t], b: set[t]) -> set[t]: foldl(fn(s, k): map_set(s, k, map_get(b, k)), a, map_keys(b))
 def intersection[t](a: set[t], b: set[t]) -> set[t]: foldl(fn(s, k): if map_has?(b, k): s else: map_remove(s, k), a, map_keys(a))
 def difference[t](a: set[t], b: set[t]) -> set[t]: foldl(map_remove, a, map_keys(b))

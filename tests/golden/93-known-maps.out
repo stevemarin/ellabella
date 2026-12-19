@@ -1,23 +1,23 @@
 === a small map: unrolled
 `(fn (c_1)
    (let k_2 c_1
-     (if (equal? k_2 "green")
-       1
-       (if (equal? k_2 "blue") 2 (if (equal? k_2 "red") 0 -1)))))
+     (if (equal? k_2 "red")
+       0
+       (if (equal? k_2 "green") 1 (if (equal? k_2 "blue") 2 -1)))))
 `(fn (c_1)
    (let k_2 c_1
-     (if (equal? k_2 "green")
-       (% #<some 1>)
-       (if (equal? k_2 "blue")
-         (% #<some 2>)
-         (if (equal? k_2 "red")
-           (% #<some 0>)
-           (index (% #{"green" 1, "blue" 2, "red" 0}) k_2))))))
+     (if (equal? k_2 "red")
+       (% #<some 0>)
+       (if (equal? k_2 "green")
+         (% #<some 1>)
+         (if (equal? k_2 "blue")
+           (% #<some 2>)
+           (index (% #{"red" 0, "green" 1, "blue" 2}) k_2))))))
 map_get, a default: (0 1 2 -1 -1) agrees
 map_has?:           (#t #t #t #f #f) agrees
 m[k]:               (#<some 0> #<some 1> #<some 2> #<none> #<none>) agrees
 map_get, no default: (0 1 2 nil nil) agrees
-a key proof:         1  (the value, not an option)
+a key proof:         0  (the value, not an option)
 
 === integer keys compare with =
 `(fn (c_1)
@@ -29,7 +29,7 @@ map_get:            ("one" "two" "three" -1 -1) agrees
 entries: 20
 `(fn (c_1)
    (map-has?
-     (% #{1 1, 13 169, 0 0, 7 49, 9 81, 2 4, 11 121, 19 361, 4 16, 12 144, 5 25, 16 256, 15 225, 10 100, 8 64, 14 196, 3 9, 18 324, 17 289, 6 36})
+     (% #{0 0, 1 1, 2 4, 3 9, 4 16, 5 25, 6 36, 7 49, 8 64, 9 81, 10 100, 11 121, 12 144, 13 169, 14 196, 15 225, 16 256, 17 289, 18 324, 19 361})
      c_1))
 map_get:            (0 49 361 -1 -1) agrees
 m[k]:               (#<some 9> #<none>) agrees
@@ -38,13 +38,13 @@ m[k]:               (#<some 9> #<none>) agrees
 `(fn (c_1)
    (let v_2
      (let k_3 c_1
-       (if (equal? k_3 "green")
-         (% #<some 1>)
-         (if (equal? k_3 "blue")
-           (% #<some 2>)
-           (if (equal? k_3 "red")
-             (% #<some 0>)
-             (index (% #{"green" 1, "blue" 2, "red" 0}) k_3)))))
+       (if (equal? k_3 "red")
+         (% #<some 0>)
+         (if (equal? k_3 "green")
+           (% #<some 1>)
+           (if (equal? k_3 "blue")
+             (% #<some 2>)
+             (index (% #{"red" 0, "green" 1, "blue" 2}) k_3)))))
      (if (record-of? v_2 'some)
        (let x_4 (record-get v_2 'some 0) (* x_4 10))
        (if (record-of? v_2 'none) -1 (error "match: no clause matches" v_2)))))
@@ -52,5 +52,5 @@ gap:                (0 10 20 -1 -1) agrees
 distance:           (6 4 2 0) agrees
 
 === a kernel indexing a known map
-`(fn (d_1) (let k_2 d_1 (if (= k_2 1) 4 (if (= k_2 0) 6 (if (= k_2 2) 2 1)))))
+`(fn (d_1) (let k_2 d_1 (if (= k_2 0) 6 (if (= k_2 1) 4 (if (= k_2 2) 2 1)))))
 in C:               (6 4 2 1 1) agrees

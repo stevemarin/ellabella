@@ -174,7 +174,8 @@ symbols, booleans and lists (element by element), so a key may be a list: `sort_
 
 ## Sets, queues and heaps
 
-From std.ella; each is a value, and an operation returns a new one. A pop returns a list, for a pattern:
+From std.ella; each is a value, and an operation returns a new one. A pop returns a list, for a pattern. A set is a map
+from each element to itself:
 
 ```python
 seen = set([start])                  # any data: positions, lists, strings
@@ -310,8 +311,10 @@ total = for p in keys_of(prices), acc = 0: acc + prices[p]
 - **A map known while the file is built is unrolled** in a staged function: with `def f[m](c): map_get(m, c, 0)`,
   `f[colors]` compares `c` with each key (up to 16 keys; past that it looks the key up in the map as a constant), so a
   kernel can index a known map too.
-- **Keys are atoms**: integers, strings or symbols. A list, pair or float can't be a key. For a grid, make a key of a
-  position: `y * 1000 + x`, or `show([x, y])`; a set (above) takes any data.
+- **A key may be any data** (94b): an integer, string, symbol, float, `nil`, a boolean, a list or pair (a position
+  `[x, y]`), a vector, a record or a map, compared by `==`. A function can't be a key.
+- **Keys come out in the order they were added**: `map_keys`, printing and `for` follow it. Setting a key the map has
+  keeps its place; a removed key added again goes last. `==` on maps ignores the order.
 
 ## Strings
 
@@ -472,4 +475,4 @@ results are planned.
 - Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
   ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match, 92 options, 93 known maps, 94
-  records).
+  records, 94b map keys).

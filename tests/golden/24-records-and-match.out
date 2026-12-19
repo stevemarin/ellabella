@@ -20,8 +20,8 @@ LangError: match: (lit n m) binds 2 fields, but lit has 1
   at prelude.eb:197
   expanding (match e ((lit n m) n) (else 0)) at check:1
 #(1 2 3) 2 #(1 20 3) #(1 2 3)
-#{and 1, dog 1, saw 1, the 3, ran 1, cat 2}
-(and dog saw the ran cat) 3 #f
+#{the 3, cat 2, saw 1, dog 1, and 1, ran 1}
+(the cat saw dog and ran) 3 #f
 (shape-set name: "tri" points: #((point x: 0 y: 0) (point x: 4 y: 0) (point x: 0 y: 3))) #t #f
 97 32 97 #t
 6 195 169 hi LangError: substring: 0..2 splits a UTF-8 character

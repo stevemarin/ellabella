@@ -186,6 +186,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   key that is code (`known-map-limit` 16 unrolled, else the map a constant); native.eb's `lifted` calls it, and
   `staged-index`. `map-get`, `map-has?`, `record-of?`, `record-in?` and `record-get` are in `lifting` (and hosted.eb's
   copy, `hosted-lifting`).
+- Since 94b a map's key is any data: runtime/eb.c's `eb_key_hash` hashes structurally, `equal?` compares, and
+  `eb_trie_hash` is its top 50 bits (the trie's, which `eb_trie_build`'s sort must match). A trie slot is three words
+  (key, value, the entry's number), a K_MAP two raw words (count, next number) and its root, a builder's table three
+  words a slot; `eb_map_entries` sorts by number, so keys come out in the order added. An image's maps are built after
+  every other object is filled in, inner maps first (`eb_unimg_build`), since a key's hash is of its whole value. The
+  key digests (`eb_key_digest`, `eb_text_repr`) are gone; `eb_digest48` stays for content digests.
 - Since 94 the reader makes `a.b` `(%field a b)` and `p with x: e` `(%with p (x e))`; prelude.eb's records section
   expands them over expand.eb's `declared-records` (the record descriptors in a module's stage-1 scope). types.eb
   learns a record from its constructor's `(fn (x y) (make-record 'point x y))` (`record-constructor!`), and `if-arms`
@@ -213,8 +219,8 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   prototype's reading of the experiments, recorded then (`tests/golden/reader.out`). A failed run exits 1
   (runtime/eb.c's `c-exit`), a usage error 2.
 - A string inside a value prints in double quotes, as the readers read it (`\\ \" \n \t` escaped): printer.py's
-  `show_str`, code.eb's `show-str!` and runtime/eb.c's `eb_show` must agree. runtime/eb.c's `eb_text_repr` stays
-  Python's `repr`: map keys' content digests are of that text.
+  `show_str`, code.eb's `show-str!` and runtime/eb.c's `eb_show` must agree. (Until 94b, runtime/eb.c's `eb_text_repr`
+  stayed Python's `repr`, since map keys' content digests were of that text.)
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-done.md record results.
 - `tests/golden/`: expected output of every experiment, interpreted (`NN.out`) and compiled where that differs

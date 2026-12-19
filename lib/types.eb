@@ -254,8 +254,7 @@
           ((rigid? tc t) (let b (assq-sym t (tc-get tc 'bounds)) (and b (implies-trait? (cadr b) trait))))
           ((eq? trait 'number) (memq-sym t '(int float)))
           ((eq? trait 'ord) (or (memq-sym t '(int float str sym bool)) (and (pair? t) (memq-sym (car t) '(list tuple pair vector)))))
-          ((eq? trait 'key) (memq-sym t '(int str sym bool)))
-          ((memq-sym trait '(eq hash)) (not (and (pair? t) (eq? (car t) 'fn))))
+          ((memq-sym trait '(eq hash key)) (not (and (pair? t) (eq? (car t) 'fn))))   ; a key is any data (94b)
           (else #t))))
 (def (implies-trait? have want) (or (eq? have want) (and (eq? have 'number) (eq? want 'ord))))
 

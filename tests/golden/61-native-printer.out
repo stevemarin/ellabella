@@ -1,15 +1,15 @@
 === maps, in stage 0's order
-a map:      #{nil 5, "it's" 7, #t 4, 100000000000 8, "x y" 2, 3 three, -7 6, a 1}
-its keys:   (nil "it's" #t 100000000000 "x y" 3 -7 a)
-set the other way round, the same: #t
-24 symbols: (k21 k13 k8 k15 k14 k7 k20 k19 k9 k11 k1 k22 k2 k5 k3 k4 k6 k10 k18 k0 k16 k17 k12 k23)
+a map:      #{a 1, "x y" 2, 3 three, #t 4, nil 5, -7 6, "it's" 7, 100000000000 8}
+its keys:   (a "x y" 3 #t nil -7 "it's" 100000000000)
+set the other way round: equal?, printed alike (94b: no, its keys are in the order set): (#t #f)
+24 symbols: (k0 k1 k2 k3 k4 k5 k6 k7 k8 k9 k10 k11 k12 k13 k14 k15 k16 k17 k18 k19 k20 k21 k22 k23)
 in data:    #(#{n 1} (#{}))
 in a record: #<point #{"q" `(+ 1 2)} 0>
 === builders
 so far:     #<vector builder, 3 so far>
 frozen:     #(10 20 30)  the builder: #<frozen vector builder>
 a map one:  #<map builder, 2 so far>
-frozen:     #{y 2, z 1}  the builder: #<frozen map builder>
+frozen:     #{z 1, y 2}  the builder: #<frozen map builder>
 a string one: #<string builder, 3 so far>
 === code
 `(fn (x_1)

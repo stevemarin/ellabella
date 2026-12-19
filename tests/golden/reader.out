@@ -2231,7 +2231,7 @@
 (33: print "a map:     " m)
 (34: print "its keys:  " (34: map-keys m))
 (35: def (35: rev xs) (35: foldl (35: fn (35: acc x) (35: cons x acc)) nil xs))
-(36: print "set the other way round, the same:" (37: equal? (37: show m) (37: show (37: map-of (37: rev (37: list (37: cons (37: quote a) 1) (37: cons "x y" 2) (37: cons 3 (37: quote three)) (37: cons #t 4) (38: cons nil 5) (38: cons -7 6) (38: cons "it's" 7) (38: cons 100000000000 8)))))))
+(36: print "set the other way round: equal?, printed alike (94b: no, its keys are in the order set):" (37: let m2 (37: map-of (37: rev (37: list (37: cons (37: quote a) 1) (37: cons "x y" 2) (37: cons 3 (37: quote three)) (37: cons #t 4) (38: cons nil 5) (38: cons -7 6) (38: cons "it's" 7) (38: cons 100000000000 8)))) (38: list (38: equal? m m2) (38: equal? (38: show m) (38: show m2)))))
 (39: def wide (39: foldl (39: fn (39: m i) (39: map-set m (39: string->symbol (39: string-append "k" (39: show i))) i)) empty-map (39: range 0 24)))
 (40: print "24 symbols:" (40: map-keys wide))
 (41: print "in data:   " (41: vector (41: map-of (41: list (41: cons (41: quote n) 1))) (41: list empty-map)))
@@ -2425,7 +2425,7 @@
 (51: def churned (51: foldl (51: fn (51: m i) (51: map-remove m i)) (51: by-sets 600) (51: range 300 600)))
 (52: def frozen (52: let b (52: transient empty-map) (52: do (52: map (52: fn (52: i) (52: map-set! b i (52: * i i))) (52: keys-to 300)) (52: freeze! b))))
 (53: print "equal?:" (53: equal? up down) (53: equal? up churned) (53: equal? up frozen))
-(54: print "same keys, same order:" (54: equal? (54: map-keys up) (54: map-keys down)) (54: equal? (54: map-keys up) (54: map-keys churned)) (55: equal? (55: map-keys up) (55: map-keys frozen)))
+(54: print "keys in the same order (the order set, 94b: down's are reversed):" (54: equal? (54: map-keys up) (54: map-keys down)) (54: equal? (54: map-keys up) (54: map-keys churned)) (55: equal? (55: map-keys up) (55: map-keys frozen)))
 (56: print "a transient of a map, then frozen:" (57: let b (57: transient up) (57: do (57: map-set! b (57: quote extra) 1) (57: map-remove! b 0) (57: map-size (57: freeze! b)))) (57: map-size up))
 == experiments/68-shared-heap.msp
 (23: def (23: spin n a) (23: if (23: = n 0) a (23: spin (23: - n 1) (23: + a 1))))

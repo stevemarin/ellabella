@@ -18,7 +18,7 @@ grid_find:      #<some (0 . 1)> #<none>
 
 === key proofs
 total:          10
-keys:           ("apples" "plums" "pears")
+keys:           ("apples" "pears" "plums")
 pears, proved:  3
 kiwis:          #<none>
 words, m[k]:    2  (its some)

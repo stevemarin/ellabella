@@ -5,9 +5,9 @@
 ; code as printer.py does (flat, pretty, canonical names, 59), and now the
 ; rest of it:
 ;
-;   a map          #{k v, ...}, its keys in stage 0's order: that of their
-;                  content digests (blake2b of the key's type and value, as
-;                  values.key_hash), so the same on every run. The runtime
+;   a map          #{k v, ...}, its keys in the order they were set (94b;
+;                  until then that of their content digests, blake2b of the
+;                  key's type and value), the same on every run. The runtime
 ;                  has map-keys (runtime/eb.c), so the hosted tier does too
 ;   a builder      #<vector builder, 3 so far>, #<frozen map builder>
 ;   surface-show   46's printer, lib/surface-print.eb, compiled into the
@@ -33,9 +33,9 @@
 (print "a map:     " m)
 (print "its keys:  " (map-keys m))
 (def (rev xs) (foldl (fn (acc x) (cons x acc)) nil xs))
-(print "set the other way round, the same:"
-       (equal? (show m) (show (map-of (rev (list (cons 'a 1) (cons "x y" 2) (cons 3 'three) (cons #t 4)
-                                                 (cons nil 5) (cons -7 6) (cons "it's" 7) (cons 100000000000 8)))))))
+(print "set the other way round: equal?, printed alike (94b: no, its keys are in the order set):"
+       (let m2 (map-of (rev (list (cons 'a 1) (cons "x y" 2) (cons 3 'three) (cons #t 4)
+                                  (cons nil 5) (cons -7 6) (cons "it's" 7) (cons 100000000000 8)))) (list (equal? m m2) (equal? (show m) (show m2)))))
 (def wide (foldl (fn (m i) (map-set m (string->symbol (string-append "k" (show i))) i)) empty-map (range 0 24)))
 (print "24 symbols:" (map-keys wide))
 (print "in data:   " (vector (map-of (list (cons 'n 1))) (list empty-map)))

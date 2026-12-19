@@ -5,7 +5,7 @@ sum-to 100000:    5000050000
 twice:            63
 adder:            7
 given a builder:  #(3 2 1)
-data across:      #{b 1, a 3, "c" 1}
+data across:      #{a 3, "c" 1, b 1}
 === run
 power5 3:         243 #<fn power5>
 given code:       `(fn (y_1) (* y_1 (* y_1 1)))

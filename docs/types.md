@@ -299,6 +299,11 @@ ordered structure later: `sorted_map[k, v, o: ord[k] = ord[k]]`.
 This changes roadmap 94b, which planned the hash per key type; 94b is the default (structural, xxHash or wyhash, over
 any data) and the key instances.
 
+As built (94b): the default only. A key is any data but a function, hashed structurally by runtime/eb.c's `eb_key_hash`
+(wyhash's mixing) and compared by `equal?`; the `key` trait holds for every type but a function's. A map's keys come
+out in the order they were added, so "a map prints in its instance's hash order" above no longer holds: no order
+follows a hash. A program's own instances, and a map keeping its instance in its type, wait for 94c's traits.
+
 ## 7. Checking
 
 ### 7.1 As early as the values are known
@@ -563,8 +568,8 @@ What writing them down shows:
   that tells which is "a bound on a structure's type parameter comes from the structure's type", to be checked against
   real programs.
 - **Specializing an instance or passing it** in ordinary code (§4.3): which by default, and whether the tiers choose.
-- **The default hash's order** (94b): maps print in hash order, so a new default reorders every printed map and the
-  goldens; whether printing should follow the hash at all (insertion order, or `compare`'s) is to decide before 94b.
+- **The default hash's order** (94b), decided: a map's keys come out in the order they were added, whatever the hash,
+  so changing the hash reorders nothing.
 
 ## 15. Prior art
 

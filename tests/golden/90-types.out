@@ -31,8 +31,8 @@ a type parameter is opaque:
 a bound:
      line 1: def b: biggest wants a number, but this is a str
       in: (list "a" "b")
-     line 2: def c: counts wants a key, but this is a float
-      in: (list 1.5 2.5)
+     line 2: def c: counts wants a key, but this is a (any) -> any
+      in: (list (fn (x) x) (fn (x) x))
 arity:
      line 1: def a: area takes 1 argument, but is given 2
       in: (area (list 1 2) 3)

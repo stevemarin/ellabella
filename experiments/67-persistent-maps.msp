@@ -51,7 +51,7 @@
 (def churned (foldl (fn (m i) (map-remove m i)) (by-sets 600) (range 300 600)))
 (def frozen (let b (transient empty-map) (do (map (fn (i) (map-set! b i (* i i))) (keys-to 300)) (freeze! b))))
 (print "equal?:" (equal? up down) (equal? up churned) (equal? up frozen))
-(print "same keys, same order:" (equal? (map-keys up) (map-keys down)) (equal? (map-keys up) (map-keys churned))
+(print "keys in the same order (the order set, 94b: down's are reversed):" (equal? (map-keys up) (map-keys down)) (equal? (map-keys up) (map-keys churned))
        (equal? (map-keys up) (map-keys frozen)))
 (print "a transient of a map, then frozen:"
        (let b (transient up) (do (map-set! b 'extra 1) (map-remove! b 0) (map-size (freeze! b)))) (map-size up))

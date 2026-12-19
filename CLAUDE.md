@@ -33,7 +33,9 @@ or file you are changing, don't read it whole.
   it a function). Test a string prefix with code.eb's `bytes-at?`, not `substring`.
 - A check for a literal atom (`int?`, then `str?`) needs `float?` too; integers and floats never mix.
 - A string inside a value prints in double quotes: printer.py's `show_str`, code.eb's `show-str!` and runtime/eb.c's
-  `eb_show` must agree; `eb_text_repr` stays Python's `repr` (map keys' digests are of it).
+  `eb_show` must agree.
+- A map's keys come out in the order they were added (94b), not by hash: runtime/eb.c's `eb_trie_build` sorts by
+  `eb_trie_hash`, which must be exactly the trie's 50 bits.
 - New runtime state goes in runtime/eb.c's `eb_shared` struct. A unit's text must depend on its functions alone.
 - A unit that fails to build leaves its function interpreted silently: surface the error when one should compile.
 - A change to native-main's parameters or to build-source is one the seed runs: refresh the seed first

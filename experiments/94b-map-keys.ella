@@ -1,0 +1,93 @@
+# 94b — map keys of any data, in the order they were added
+#
+#   ./eb experiments/94b-map-keys.ella
+#
+# A map's key may be any data since 94b: an integer, a string, a symbol,
+# nil or a boolean as before, and now a float, a pair or list, a vector, a
+# record or a map, compared by ==. A function isn't data: it can't be a
+# key. A key is hashed by its value (runtime/eb.c's eb_key_hash, a fast
+# structural hash in place of a BLAKE2b digest of its text), and a map's
+# keys come out in the order they were added: map_keys, printing, for,
+# images. Setting a key a map has keeps its place; a removed key added
+# again goes last. == on maps doesn't look at the order.
+#
+# std.ella's sets are maps from each element to itself, and counts and
+# group_by take any keys.
+#
+# The acceptance test: positions, lists, records and floats as keys,
+# interpreted and compiled; the order kept through builders and updates;
+# lookups in a map of 1,000,000 integers (runtime/eb.c's own time per
+# lookup is in docs/roadmap-done.md: 410 ns before, 120 ns after).
+
+import "../lib/std.ella"
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+record point(x: num, y: num)
+
+# ---------------------------------------- keys of any data
+print("=== keys of any data")
+places = {[0, 0]: "origin", [2, 3]: "treasure", [1, -1]: "pit"}
+print("positions:      ", places[[2, 3]], places[[5, 5]])
+paths = {["a", "b"]: 1, ["a"]: 2, nil: 3}
+print("lists and nil:  ", map_get(paths, ["a", "b"]), map_get(paths, ["a"]), map_get(paths, nil))
+pts = map_set(map_set(empty_map, make_point(1, 2), "p"), make_point(2, 1), "q")
+print("records:        ", map_get(pts, make_point(1, 2)), map_get(pts, make_point(2, 1)), map_has?(pts, make_point(1, 1)))
+fl = {0.5: "half", 0.0: "zero", -0.0: "minus zero"}
+print("floats:         ", map_get(fl, 0.5), "/", map_get(fl, 0.0), "/", map_get(fl, -0.0), "/", map_has?(fl, 1.0))
+nan = 0.0 / 0.0
+print("NaN:            ", map_get(map_set(empty_map, nan, "nan"), 0.0 / 0.0))
+print("int 1, float 1.0:", map_size({1: "int", 1.0: "float"}))
+inner = {"a": 1}
+print("a map as a key: ", map_get(map_set(empty_map, inner, "found"), {"a": 1}))
+print("a vector:       ", map_get(map_set(empty_map, list->vector([1, 2]), "v"), list->vector([1, 2])))
+report("a function:     ", fn(): map_set(empty_map, unchecked(fn(x): x), 1))
+
+# ---------------------------------------- order
+print("")
+print("=== keys in the order they were added")
+m = {"pear": 1, "apple": 2, "fig": 3}
+print("map_keys:       ", map_keys(m))
+print("printed:        ", m)
+print("set keeps place:", map_keys(map_set(m, "apple", 20)), map_set(m, "apple", 20)["apple"])
+print("removed, added: ", map_keys(map_set(map_remove(m, "pear"), "pear", 1)))
+def squares(ks):
+    b = transient(empty_map)
+    for k in ks: map_set!(b, k, k * k)
+    freeze!(b)
+built = squares([30, 10, 20])
+print("a builder:      ", map_keys(built))
+def plus_five(mm):
+    b = transient(mm)
+    map_set!(b, 5, 25)
+    freeze!(b)
+print("transient again:", map_keys(plus_five(built)))
+for k in map_keys(places): print("for:            ", k, places[k])
+print("== ignores order:", {1: "a", 2: "b"} == {2: "b", 1: "a"})
+
+# ---------------------------------------- the library
+print("")
+print("=== sets, counts, group_by")
+visited = set([[0, 0], [1, 0], [0, 0], [0, 1]])
+print("a set of positions:", set_items(visited), set_size(visited), has?(visited, [1, 0]), has?(visited, [1, 1]))
+print("set operations:    ", set_items(union(visited, set([[5, 5]]))), set_items(difference(visited, set([[0, 0]]))))
+print("counts of lists:   ", counts([["a"], ["b"], ["a"]]))
+print("counts of floats:  ", counts([0.5, 1.5, 0.5]))
+print("group_by:          ", group_by(fn(w): string_length(w), ["fig", "pear", "kiwi", "apple", "plum", "yam"]))
+print("group_by records:  ", map_keys(group_by(fn(p): make_point(car(p) % 2, 0), [[1, 0], [2, 0], [3, 0]])))
+
+# ---------------------------------------- a big map
+print("")
+print("=== a map of 1,000,000 integers")
+def filled(n):
+    bb = transient(empty_map)
+    for i in range(0, n): map_set!(bb, i, i * 2)
+    freeze!(bb)
+def total(mm, n): while i < n, i = 0, s = 0: (i + 1, s + map_get(mm, i))
+big = filled(1000000)
+print("size:", map_size(big), " sum of every lookup:", cadr(total(big, 1000000)), " first keys:", take(map_keys(big), 5))
