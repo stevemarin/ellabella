@@ -206,6 +206,17 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   the table (`type-check-forms`'s fourth argument): `satisfies?` asks it for records and a program's traits, and
   `ty-equal` checks `==`. cgen.eb's `instance` is `kernel-instance` (a library function can't share a prelude splice's
   name; nor can a variable, so `trait` is `tr` in the libraries).
+- Since 94d an instance is also a value, prelude.eb's `(%instance trait tags methods name)`: a named one
+  (`instance n: tr[type]`, the reader's `(instance (%named n) ...)`) is the global `n`, and a type's own is what its
+  `tr/type/%instance` function makes, entered in state 45 as `(%tr-instance . tag)`. A K_MAP made by the primitive
+  `map-keyed` has a second field, its instance; `map-set`/`map-remove` keep it, and every operation on its keys runs
+  with `eb_shared`'s `key_inst` set (`EB_KEYS_OF`), which `eb_mkey_hash`/`eb_mkey_eq` in the trie use. A typed def
+  whose type parameters have bounds has its body wrapped by the reader in `with-bounds`, which, when the body uses a
+  bound's names, starts with `(take-instances f)` and runs a copy of the body with those names bound to functions that
+  try the instance first; `apply-with-instances` (the reader's `f[ord: i](a)`, inside `[ ]` read as `(%label ord i)`)
+  leaves the instances in `eb_shared` for the call's first `take-instances`. A body using `zero()` or `one()` declares
+  `(%takes . f)`, and the checker's `type-check-program` returns the forms with each call of such an f whose type it
+  knows rewritten to pass the instance, which `run-source` runs (`checked` now returns forms).
 - Since 94 the reader makes `a.b` `(%field a b)` and `p with x: e` `(%with p (x e))`; prelude.eb's records section
   expands them over expand.eb's `declared-records` (the record descriptors in a module's stage-1 scope). types.eb
   learns a record from its constructor's `(fn (x y) (make-record 'point x y))` (`record-constructor!`), and `if-arms`

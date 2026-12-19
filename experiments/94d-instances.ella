@@ -1,0 +1,137 @@
+# 94d — instances chosen, not found
+#
+#   ./eb experiments/94d-instances.ella
+#
+# 94c finds a method's instance from its first argument's type. Some
+# instances can't be found that way:
+#
+#   instance case_blind: key[str]:          # a named instance: no type's own
+#       def hash(s): ...
+#       def eq(a, b): ...
+#   m = empty_map[h: case_blind]            # a map keyed by it, from then on
+#   sort_by[ord: by_length](key, words)     # an instance given to one call
+#   def total[t: number](xs: list[t]) -> t: foldl(fn(a, x): a + x, zero(), xs)
+#   trait ranked[t: ord]:                   # a trait requiring another
+#
+# A map made with an instance keeps it: map_set, map_get, m[k] and the rest
+# hash and compare its keys by it, typed code and untyped alike, and == or
+# union of two maps keyed differently is an error. A function whose type
+# parameters have bounds may be given instances (f[ord: i](...)): in its
+# body, a bound's names (compare and < for ord, + * zero one for number)
+# are the instance's for a value of its type. zero() and one() take no
+# argument to dispatch on, so they need an instance: the checker gives a
+# call one where it knows the type, and without one zero() is an error when
+# it runs. Resolving typed calls to the instance's functions while building
+# is 94e's.
+#
+# The acceptance test: a case-blind map of strings, sort_by with an explicit
+# instance, a generic sum written with zero() on ints, floats and a record,
+# and a trait requiring another, interpreted and compiled.
+
+import "../lib/std.ella"
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+# ---------------------------------------- a map keyed by a named instance
+print("=== a case-blind map: its keys hashed and compared by case_blind")
+instance case_blind: key[str]:
+    def hash(s): hash(downcase(s))
+    def eq(a, b): downcase(a) == downcase(b)
+
+m = map_set(map_set(map_set(empty_map[h: case_blind], "Apple", 1), "banana", 2), "APPLE", 3)
+print("two keys:          ", map_size(m), map_keys(m))
+print("found any case:    ", m["apple"], m["BANANA"], map_has?(m, "aPPle"), m["cherry"])
+print("removed:           ", map_keys(map_remove(m, "BANANA")))
+seen = set(["x"])
+print("a default map:     ", map_size(map_set(map_set(empty_map, "Apple", 1), "APPLE", 3)))
+def count_words(ws, start):                      # untyped: the map keeps its instance
+    foldl(fn(acc, w): map_update(acc, w, fn(n): n + 1, 0), start, ws)
+print("counted, untyped:  ", count_words(["The", "cat", "THE", "the"], empty_map[h: case_blind]))
+report("== with a default:  ", fn(): unchecked(m == map_set(empty_map, "apple", 3)))
+blind = add(empty_map[h: case_blind], "x")
+report("union with one:     ", fn(): union(blind, seen))
+report("not empty:          ", fn(): map_set(empty_map, 1, 2)[h: case_blind])
+
+# ---------------------------------------- an instance given to a call
+print("")
+print("=== sort_by[ord: by_length]: an instance for one call")
+instance by_length: ord[str]:
+    def compare(a, b): compare(string_length(a), string_length(b))
+words = ["pear", "fig", "banana", "kiwi"]
+print("its own order:     ", sort_by(fn(w): w, words))
+print("by length:         ", sort_by[ord: by_length](fn(w): w, words))
+report("a map keyed by it:  ", fn(): empty_map[h: by_length])
+print("other keys as ever:", sort_by[ord: by_length](fn(w): string_length(w), words))
+def sort_pairs[t, k: ord](xs: list[[k, t]]) -> list[[k, t]]:
+    sort(fn(a, b): car(a) < car(b), xs)
+print("< by it too:       ", sort_pairs[ord: by_length]([["ccc", 1], ["a", 2], ["bb", 3]]))
+
+# ---------------------------------------- zero() and one()
+print("")
+print("=== zero() and one(): number's, with nothing to dispatch on")
+def total[t: number](xs: list[t]) -> t: foldl(fn(a, x): a + x, zero(), xs)
+def times_all[t: number](xs: list[t]) -> t: foldl(fn(a, x): a * x, one(), xs)
+record vec2(x: num, y: num)
+instance number[vec2]:
+    def add(a, b): make_vec2(a.x + b.x, a.y + b.y)
+    def sub(a, b): make_vec2(a.x - b.x, a.y - b.y)
+    def mul(a, b): make_vec2(a.x * b.x, a.y * b.y)
+    def neg(a): make_vec2(0 - a.x, 0 - a.y)
+    def zero(): make_vec2(0, 0)
+    def one(): make_vec2(1, 1)
+instance show[vec2]:
+    def show(v): string_append("<", show(v.x), " ", show(v.y), ">")
+ints: list[int] = [1, 2, 3, 4]
+vs: list[vec2] = [make_vec2(1, 2), make_vec2(3, 4)]
+print("ints, floats:      ", total(ints), total([1.5, 2.25]), times_all(ints), times_all([0.5, 4.0]))
+print("a record:          ", total(vs), times_all(vs))
+no_ints: list[int] = nil
+no_floats: list[float] = nil
+print("empty, still typed:", total(no_ints), times_all(no_floats))
+instance mod7: number[int]:                     # a named number instance
+    def add(a, b): mod(a + b, 7)
+    def sub(a, b): mod(a - b, 7)
+    def mul(a, b): mod(a * b, 7)
+    def neg(a): mod(0 - a, 7)
+    def zero(): 0
+    def one(): 1
+print("given mod7:        ", total[number: mod7]([5, 4, 6]), times_all[number: mod7]([3, 5]))
+def untyped_total(xs): total(xs)
+report("no type known:      ", fn(): untyped_total([1, 2]))
+print("std's sum:         ", sum(ints), sum([0.5, 0.25]))
+
+# ---------------------------------------- a trait requiring another
+print("")
+print("=== trait ranked[t: ord]: an instance needs ord's first")
+trait ranked[t: ord]:
+    def rank(x: t) -> int
+@derive(eq, ord, show)
+record card(value: num, suit: str)
+instance ranked[card]:
+    def rank(c): c.value
+def better[t: ranked](a: t, b: t) -> t: if a < b: b else: a    # < is ord's, which ranked requires
+c1 = make_card(10, "hearts")
+c2 = make_card(3, "spades")
+print("rank, better:      ", rank(c1), rank(c2), better(c1, c2))
+
+# ---------------------------------------- while the file is built
+print("")
+print("=== while the file is built")
+def building(label, src):
+    r = try(fn(): check(src, "instances.ella"))
+    print(label, verdict(r))
+def verdict(r):
+    if not car(r): first_line(cdr(r), 0)
+    elif null?(cdr(r)): "fine"
+    else: first_line(car(cdr(r)), 0)
+building("ranked without ord: ", "trait ranked[t: ord]:\n    def rank(x: t) -> int\nrecord cell(v: num)\ninstance ranked[cell]:\n    def rank(c): c.v\n")
+building("ranked with ord:    ", "trait ranked[t: ord]:\n    def rank(x: t) -> int\n@derive(ord)\nrecord cell(v: num)\ninstance ranked[cell]:\n    def rank(c): c.v\n")
+building("requires no trait:  ", "trait ranked[t: rank]:\n    def rank(x: t) -> int\n")
+building("a key lacking eq:   ", "instance blind: key[str]:\n    def hash(s): 0\n")
+building("a method not its:   ", "instance blind: key[str]:\n    def hash(s): 0\n    def eq(a, b): true\n    def show(s): s\n")
+building("a named one anywhere:", "instance shout: show[int]:\n    def show(n): \"N\"\n")

@@ -242,6 +242,8 @@
         ;; traits (94c): an instance's method, the order, the key hash
         (list 'instance-method 2 (bin "eb_instance_method"))
         (list 'compare 2 (bin "eb_compare")) (list 'hash 1 (bin1 "eb_hash_value"))
+        (list 'map-keyed 1 (bin1 "eb_map_keyed")) (list 'map-key-instance 1 (bin1 "eb_map_key_instance"))   ; (94d)
+        (list 'apply-with-instances 3 (bin "eb_apply_with_instances")) (list 'take-instances 1 (bin1 "eb_take_instances"))
         ;; a unit on the native program's heap (69): a form its evaluator runs, and R2's test
         (list '%island -1 (varargs "eb_island")) (list '%code? 1 (bool "eb_is_code"))
         (list '%deopt? 0 (fn (as) "EB_BOOL(eb_deopt())"))

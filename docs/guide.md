@@ -449,6 +449,33 @@ def label[t: pretty](x: t) -> str: pretty(x)   # a bound: t has an instance
 - An instance goes in the file that declares the trait or the type (`instance ord[str]` in your file is an error),
   once.
 
+Instances you choose rather than find:
+
+```python
+instance case_blind: key[str]:              # a named instance, no type's own: allowed in any file
+    def hash(s): hash(downcase(s))
+    def eq(a, b): downcase(a) == downcase(b)
+m = empty_map[h: case_blind]                # keyed by it: "Apple" and "APPLE" are one key
+instance by_length: ord[str]:
+    def compare(a, b): compare(string_length(a), string_length(b))
+sort_by[ord: by_length](fn(w): w, words)    # given to this one call
+
+def total[t: number](xs: list[t]) -> t: foldl(fn(a, x): a + x, zero(), xs)
+total([1, 2, 3])                            # 6: the checker gives the call int's instance
+trait ranked[t: ord]:                       # an instance of ranked needs one of ord first
+    def rank(x: t) -> int
+```
+
+- A map made with an instance keeps it through `map_set`, `map_remove` and the rest, in untyped code too. `==` or
+  `union` of two maps or sets keyed by different instances is an error. Such a map has no builder (`transient`) and
+  can't go in an image yet.
+- `f[ord: i](...)` gives `f` the instance for that call: in `f`'s body, the bound's names (`compare` and `<` for `ord`,
+  `==` for `eq`, `+`, `*`, `zero()` and `one()` for `number`, a trait's own methods) use `i` for a value of `i`'s type.
+  It doesn't pass on to the functions `f` calls, and `-` isn't one of the names (unary `-` reads as the same call).
+- `zero()` and `one()` have no argument to find an instance from: they work in a function whose bound is given an
+  instance, which the checker does at a call where it knows the type. Called where nothing knows it (from untyped
+  code), they are an error when they run.
+
 ## Memory
 
 **What ella does for you.** There is nothing to free and no garbage collector pausing at random. All memory is one
@@ -509,4 +536,4 @@ results are planned.
 - Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
   ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match, 92 options, 93 known maps, 94
-  records, 94b map keys, 94c traits).
+  records, 94b map keys, 94c traits, 94d chosen instances).

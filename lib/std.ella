@@ -69,7 +69,8 @@
 #   set(xs)                the set of xs's elements
 #   add(s, x)  remove(s, x)   s with x, or without it
 #   has?(s, x)             is x in s?
-#   union(a, b)  intersection(a, b)  difference(a, b)   (difference: a's not in b)
+#   union(a, b)  intersection(a, b)  difference(a, b)   (difference: a's not in b);
+#                          an error for two sets keyed by different instances (94d)
 #   set_items(s)           the elements, in the order they were added
 #   set_size(s)            how many
 # Queues (89), each a value: an operation returns a new one. Taking from an
@@ -390,9 +391,17 @@ def add[t: key](s: set[t], x: t) -> set[t]: map_set(s, x, x)
 def set[t: key](xs: list[t]) -> set[t]: foldl(add, empty_map, xs)
 def remove[t: key](s: set[t], x: t) -> set[t]: map_remove(s, x)
 def has?[t: key](s: set[t], x: t) -> bool: map_has?(s, x)
-def union[t](a: set[t], b: set[t]) -> set[t]: foldl(fn(s, k): map_set(s, k, map_get(b, k)), a, map_keys(b))
-def intersection[t](a: set[t], b: set[t]) -> set[t]: foldl(fn(s, k): if map_has?(b, k): s else: map_remove(s, k), a, map_keys(a))
-def difference[t](a: set[t], b: set[t]) -> set[t]: foldl(map_remove, a, map_keys(b))
+def union[t](a: set[t], b: set[t]) -> set[t]:
+    keyed_alike("union", a, b)
+    foldl(fn(s, k): map_set(s, k, map_get(b, k)), a, map_keys(b))
+def intersection[t](a: set[t], b: set[t]) -> set[t]:
+    keyed_alike("intersection", a, b)
+    foldl(fn(s, k): if map_has?(b, k): s else: map_remove(s, k), a, map_keys(a))
+def difference[t](a: set[t], b: set[t]) -> set[t]:
+    keyed_alike("difference", a, b)
+    foldl(map_remove, a, map_keys(b))
+def keyed_alike(who, a, b):             # two sets keyed by different instances (94d) don't mix
+    if not eq?(map_key_instance(a), map_key_instance(b)): error(string_append(who, ": two sets keyed by different instances"))
 def set_items[t](s: set[t]) -> list[t]: map_values(s)
 def set_size[t](s: set[t]) -> int: map_size(s)
 

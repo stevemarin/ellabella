@@ -263,9 +263,11 @@
                      (list 'assert (cadr items) (fail-form line)))   ; its error is at this line (85)
                     ((and (pair? items) (eq? (car items) 'match) (= (length items) 3) (head? (caddr items) '%block))
                      (list 'match (cadr items) (with-nomatch line (caddr items))))   ; its no-match error is here (91)
+                    ((and (pair? items) (one-of-names? (car items) '(trait instance)) (pair? (cdr items)))
+                     (cons (car items) (map (fn (x) (if (head? x '%block) x (unlabel x))) (cdr items))))   ; trait ranked[t: ord] (94d)
                     ((and (pair? items) (one-of-names? (car items) '(def splice)) (pair? (cdr items)))
-                     (cons (car items) (cons (if (eq? (car items) 'def) (typed-header line (header-of (cadr items)))
-                                                 (header-of (cadr items)))
+                     (cons (car items) (cons (if (eq? (car items) 'def) (typed-header line (unlabel (header-of (cadr items))))
+                                                 (unlabel (header-of (cadr items))))
                                              (cddr items))))
                     (else items)))))
 (def (with-nomatch line b) (mk (cadr b) (append (items b) (list (mk line (list '%nomatch (fail-form line)))))))
@@ -480,7 +482,7 @@
            (let a (args p (+ i 1) 'rp nil)
              (postfix p (cons (mk (lno p i) (cons (car r) (car a))) (cdr a)))))
           ((op? p i 'lb)
-           (let k (args p (+ i 1) 'rb nil)
+           (let k (key-args p (+ i 1) 'rb nil)
              (let key (mk (lno p i) (cons square-name (car k)))
                (if (op? p (cdr k) 'lp)
                    (let a (args p (+ (cdr k) 1) 'rp nil)   ; f[k]() calls f[k]: (f [k]) alone is f[k]
@@ -497,6 +499,22 @@
         (cond ((op? p (cdr a) 'comma) (args p (+ (cdr a) 1) close (cons (car a) acc)))
               ((op? p (cdr a) close) (cons (rev (cons (car a) acc)) (+ (cdr a) 1)))
               (else (fail p (cdr a) "expected , or a closing bracket"))))))
+(def (key-args p i close acc)            ; f[a, l: e]: l: e is (%label l e) (94d), as a call's x: e isn't
+  (if (op? p i close)
+      (cons (rev acc) (+ i 1))
+      (let a (key-arg p i)
+        (cond ((op? p (cdr a) 'comma) (key-args p (+ (cdr a) 1) close (cons (car a) acc)))
+              ((op? p (cdr a) close) (cons (rev (cons (car a) acc)) (+ (cdr a) 1)))
+              (else (fail p (cdr a) "expected , or a closing bracket"))))))
+(def (key-arg p i)
+  (let e (expr p i)
+    (if (op? p (cdr e) 'colon)
+        (let v (type-expr p (+ (cdr e) 1)) (cons (mk (lno p i) (list '%label (car e) (car v))) (cdr v)))
+        e)))
+(def (unlabel f)                        ; a def's header: its [t: ord] as (t ord), as types read them
+  (cond ((head? f '%label) (mk (cadr f) (cdr (items f))))
+        ((form? f) (cons (car f) (cons (cadr f) (map unlabel (items f)))))
+        (else f)))
 (def (arg p i)
   (let e (expr p i)
     (if (op? p (cdr e) 'colon)
@@ -645,8 +663,22 @@
              (mk (cadr f) (list 'set! (cadr (items f)) (resolve (caddr (items f)) vars)))
              (error (string-append "line " (show (cadr f)) ": " (show (cadr (items f)))
                                    " = ... binds a name nothing can use here: assign a var, or write a block"))))
+        ((and (head? f 'def) (pair? (cdr (items f))) (form? (cadr (items f))))
+         (cons (car f) (cons (cadr f) (cons 'def (cons (cadr (items f)) (map (fn (x) (resolve x vars)) (cddr (items f))))))))
+        ((instance-call? f)             ; f[ord: by_length](a): f given the instance (94d)
+         (let xs (map (fn (x) (resolve x vars)) (items f))
+           (mk (cadr f) (list 'apply-with-instances (car xs)
+                              (mk (cadr f) (cons 'list (map (fn (l) (resolve (caddr (items l)) vars)) (cdr (items (cadr (items f)))))))
+                              (mk (cadr f) (cons 'list (cddr xs)))))))
+        ((and (head? f 'index) (= (length (items f)) 3) (labelled? (caddr (items f))))   ; empty_map[h: case_blind]
+         (mk (cadr f) (list 'with-instance (resolve (cadr (items f)) vars) (resolve (caddr (items (caddr (items f)))) vars))))
+        ((head? f '%label) (resolve (mk (cadr f) (cdr (items f))) vars))   ; trait ranked[t: ord], instance[t: b]: as (t ord)
         ((form? f) (cons (car f) (cons (cadr f) (map (fn (x) (resolve x vars)) (items f)))))
         (else f)))
+(def (labelled? x) (head? x '%label))   ; l: e, in a call's [ ]
+(def (instance-call? f)
+  (and (form? f) (pair? (items f)) (pair? (cdr (items f))) (head? (cadr (items f)) square-name) (pair? (cdr (items (cadr (items f)))))
+       (all? labelled? (cdr (items (cadr (items f)))))))
 ;; A local def's function: (fn (x) b), or for def f[k](x), a staged
 ;; function, as a top-level one is (later.py's staged_def): (staged-fn 'f
 ;; '(#t #f) (fn (k x) b)).
@@ -745,6 +777,10 @@
         ((and (head? f '%=) (or (pattern-form? (cadr (items f))) (record-pattern? (cadr (items f))))) (top-pattern f))
         ((head? f '%=) (list (at-build (mk (cadr f) (cons 'def (cdr (items f)))))))
         ((head? f 'splice) (list (splice-def f)))
+        ((named-instance? f)             ; instance case_blind: key[str]: defs (94d)
+         (let c (caddr (items f))
+           (list (decl-block (mk (cadr f) (list 'instance (mk (cadr f) (list '%named (cadr (items f))))
+                                                (car (items c)) (cadr (items c))))))))
         ((head? f 'instance) (list (decl-block f)))
         ((head? f 'trait)                ; a default's body, after the trait, sees its methods
          (let d (decl-block f)
@@ -758,6 +794,10 @@
 ;; trait t[a]: defs and instance t[type]: defs (94c): the block's defs are
 ;; the form's last arguments, each a def as at the top of a file; a trait's
 ;; def with a body is also (trait-default t def), after it.
+(def (named-instance? f)
+  (let xs (items f)
+    (and (head? f 'instance) (= (length xs) 3) (sym? (cadr xs)) (form? (caddr xs))
+         (= (length (items (caddr xs))) 2) (head? (cadr (items (caddr xs))) '%block))))
 (def (decl-block f)
   (let xs (items f)
     (if (and (pair? (cdr xs)) (head? (last xs) '%block))
@@ -974,9 +1014,13 @@
          (r (params-go line (map untyped ps) body)))
     (if (or (pair? sigs) (ty-any? has-type? ps))
         (let* ((s (if (pair? sigs) (cadr (items (cadr (items (car sigs))))) (list 'fn nil 'any)))
-               (sig (list (car s) (cadr s) (flat-types ps 1) (caddr s))))
+               (sig (list (car s) (cadr s) (flat-types ps 1) (caddr s)))
+               (bounds (ty-keep pair? (cadr s)))
+               (body (if (pair? bounds)   ; (94d) a bound's methods in the body may be an instance it is given
+                         (mk line (list 'with-bounds (car s) (mk line (list 'quote bounds)) (cdr r)))
+                         (cdr r))))
           (cons (car r) (mk line (list 'do (mk line (cons 'typed-entry (cons (mk line (list 'quote sig)) (flat-names (car r)))))
-                                       (cdr r)))))
+                                       body))))
         r)))
 ;; some(v) as a parameter (92): a record's case, taken apart by %let-pattern as a match clause is
 (def (case-param? q)

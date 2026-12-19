@@ -32,6 +32,8 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 - A map's keys come out in the order they were added (94b), not by hash: runtime/eb.c's `eb_trie_build` sorts by
   `eb_trie_hash`, which must be exactly the trie's 50 bits.
 - A string inside a value prints in double quotes: code.eb's `show-str!` and runtime/eb.c's `eb_show` must agree.
+- A map keyed by an instance (94d) has a second field: read it with `EB_MAP_INST` (shown fields, as tracing adds one),
+  and run any operation on its keys under `EB_KEYS_OF`, so the trie's hash and eq are the instance's.
 - Image byte counts in goldens (32, 33) are the native program's image text, so a change to what an image holds changes
   them.
 
@@ -39,6 +41,9 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 
 - A check for a literal atom (`int?`, then `str?`) needs `float?` too; integers and floats never mix.
 - Variants' fields need types.
+- Inside `[ ]` after a name, `l: e` reads as `(%label l e)` (94d), since a call `l(e)` reads as `(l e)`: `stmt`
+  unlabels a def's, a splice's, a trait's and an instance's head, and `resolve` makes the rest instances given to a
+  call.
 - An S-expression `match` of plain cases generates the `cond` it did (24 and 37 print it); `.ella` matches take 91's
   patterns path.
 - A module defines each name once (47): an experiment can't redefine a name it defined or one a file it loads defined;

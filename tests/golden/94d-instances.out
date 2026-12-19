@@ -1,0 +1,35 @@
+=== a case-blind map: its keys hashed and compared by case_blind
+two keys:           2 ("APPLE" "banana")
+found any case:     #<some 3> #<some 2> #t #<none>
+removed:            ("APPLE")
+a default map:      2
+counted, untyped:   #{"the" 3, "cat" 1}
+== with a default:   LangError: ==: two maps keyed by different instances (94d)
+union with one:      LangError: union: two sets keyed by different instances
+not empty:           LangError: x[h: i]: only an empty map, or a call (f[ord: i](a)), takes an instance, not #{1 2}
+
+=== sort_by[ord: by_length]: an instance for one call
+its own order:      ("banana" "fig" "kiwi" "pear")
+by length:          ("fig" "pear" "kiwi" "banana")
+a map keyed by it:   LangError: map-keyed: expected an instance of key, its hash and eq (instance name: key[t])
+other keys as ever: ("fig" "pear" "kiwi" "banana")
+< by it too:        (("a" 2) ("bb" 3) ("ccc" 1))
+
+=== zero() and one(): number's, with nothing to dispatch on
+ints, floats:       10 3.75 24 2.0
+a record:           <4 6> <3 8>
+empty, still typed: 0 1.0
+given mod7:         1 1
+no type known:       LangError: zero: no number instance known here, as nothing it is given has a type: give the call's type, or pass the instance (f[number: i](...))
+std's sum:          10 0.75
+
+=== trait ranked[t: ord]: an instance needs ord's first
+rank, better:       10 3 (card value: 10 suit: "hearts")
+
+=== while the file is built
+ranked without ord:  LangError: instance ranked[cell]: ranked requires ord, and cell has no ord instance yet: derive it (@derive(ord)) or write one (instance ord[cell]) before this one
+ranked with ord:     fine
+requires no trait:   LangError: trait ranked: it requires rank, which isn't a trait
+a key lacking eq:    LangError: instance blind: key[str] lacks eq
+a method not its:    LangError: instance blind: key[str]: key has no method show
+a named one anywhere: fine

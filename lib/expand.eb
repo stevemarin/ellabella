@@ -735,7 +735,8 @@
       (let pc (new-ctx file 0 #t (st 16) #t)
         (do (st-set! 27 pc)
             (let forms (expand-forms (source-forms text file) pc)
-              (if (or (not checked) (checked forms)) (ex-run-forms forms) nil))))))
+              (let fs (if checked (checked forms) forms)   ; (checked forms): the forms to run, or #f
+                (if fs (ex-run-forms fs) nil)))))))
 
 ;; (source-code "e" [file]) (46): the code of expression e, as a bracket in
 ;; this module builds it, in a copy of its scope that defines nothing
@@ -947,6 +948,8 @@
       nil))
 (def (ex-declare-typed! tags) (do (ex-each (fn (t) (instances-set! (cons '%typed t) #t)) tags) nil))
 (def (ex-instance-declared? tr t) (map-has? (st 45) (cons '%instance (cons tr t))))
+(def (ex-declare-trait! tr reqs) (do (instances-set! (cons '%requires tr) reqs) nil))   ; (94d)
+(def (ex-declare-instance-taker! f names) (do (instances-set! (cons '%takes f) names) nil))
 
 ;; (name arity f), as native.eb's: f takes the frame of the arguments
 (def (opt a i) (if (> (vector-length a) i) (vector-ref a i) nil))
@@ -963,6 +966,8 @@
    (list 'code-of-body -1 (fn (a) (ex-code-of-body (vector-ref a 0) (opt a 1))))
    (list 'gen-def 2 (fn (a) (gen-definition 'def (vector-ref a 0) (vector-ref a 1) "gen-def")))
    (list 'gen-def~ 2 (fn (a) (gen-definition 'def~ (vector-ref a 0) (vector-ref a 1) "gen-def~")))
+   (list 'declare-trait! 2 (fn (a) (ex-declare-trait! (vector-ref a 0) (vector-ref a 1))))
+   (list 'declare-instance-taker! 2 (fn (a) (ex-declare-instance-taker! (vector-ref a 0) (vector-ref a 1))))
    (list 'gen-global 1 (fn (a) (ex-gen-global (vector-ref a 0))))
    (list 'declared 1 (fn (a) (ex-declared (vector-ref a 0))))
    (list 'declared-records 0 (fn (a) (ex-declared-records)))

@@ -83,6 +83,8 @@ typedef struct {
   V **pins; /* shared units' constants: each one's (low, high), 2 a unit */
   long npins, cappins, fork_pins;
   const char *pos; /* compiled code's position: what it does now, "at file:line" (82), or 0 */
+  V key_inst; /* the key instance of the map an operation is in now (94d), or 0: its keys' own */
+  V pend_f, pend_insts; /* apply-with-instances's: the function and the instances it is given, until it takes them */
 } eb_shared;
 #ifdef EB_SHARED_UNIT
 static eb_shared *eb_shp; /* the program's: eb_shared_run sets it */
@@ -1237,11 +1239,14 @@ static long eb_cap_for(long n) { /* a table's capacity for n keys */
 #define EB_MAP_N(m) ((long)EB_OBJ(m)[1])
 #define EB_MAP_NEXT(m) ((long)EB_OBJ(m)[2])     /* the next entry's number */
 #define EB_MAP_ROOT(m) (EB_OBJ(m)[3])
+#define EB_MAP_INST(m) (EB_NSHOWN(EB_OBJ(m)) > 1 ? EB_OBJ(m)[4] : EB_NIL) /* a keyed map's instance (94d) */
 #define EB_HN_NS(p) (EB_NFIELDS(p) / 3)        /* a node's slots */
 #define EB_HN_SLOT(p, i) ((p) + 2 + 3 * (i))   /* its slot i: key (or EB_UNSET), value (or node), number */
 /* the trie's 50 bits of a key's hash: eb_trie_build sorts entries by it,
    which must be the trie's order, top five bits first */
-static inline uint64_t eb_trie_hash(V k, const char *who) { return eb_key_hash(k, who) >> 14; }
+static uint64_t eb_mkey_hash(V k, const char *who);
+static int eb_mkey_eq(V a, V b);
+static inline uint64_t eb_trie_hash(V k, const char *who) { return eb_mkey_hash(k, who) >> 14; }
 static void *eb_grow(void *p, long *cap, long need, long size);
 /* the words of the trie nodes made so far, as values.py's (words thunk)
    counted them: a word a slot and one for the bitmap (49; natively 67) */
@@ -1251,11 +1256,13 @@ static V *eb_hnode(V bits, long ns) {
   eb_map_words += ns + 1;
   return p;
 }
-static V eb_map_make(long n, long next, V root) {
-  V *p = eb_alloc(K_MAP, 2, 1);
+static V eb_map_make_in(long n, long next, V root, V inst) { /* inst: EB_NIL, or a keyed map's (94d) */
+  V *p = eb_alloc(K_MAP, 2, inst == EB_NIL ? 1 : 2);
   p[1] = (V)n, p[2] = (V)next, p[3] = root;
+  if (inst != EB_NIL) p[4] = inst;
   return (V)p;
 }
+static V eb_map_make(long n, long next, V root) { return eb_map_make_in(n, next, root, EB_NIL); }
 static V eb_empty_map(void) {
   V *root = eb_alloc(K_HNODE, 1, 0); /* not counted: values.py's is a constant */
   root[1] = 0;
@@ -1269,13 +1276,13 @@ static V *eb_trie_find(V root, uint64_t h, V k) { /* k's value's place, or 0 */
   for (int lvl = 0;; lvl++) {
     if (lvl == EB_MAP_LEVELS) {
       for (long i = 0, ns = EB_HN_NS(p); i < ns; i++)
-        if (eb_equal(EB_HN_SLOT(p, i)[0], k)) return EB_HN_SLOT(p, i) + 1;
+        if (eb_mkey_eq(EB_HN_SLOT(p, i)[0], k)) return EB_HN_SLOT(p, i) + 1;
       return 0;
     }
     V bit = (V)1 << eb_trie_at(h, lvl);
     if (!(p[1] & bit)) return 0;
     V *s = EB_HN_SLOT(p, __builtin_popcountl(p[1] & (bit - 1)));
-    if (s[0] != EB_UNSET) return eb_equal(s[0], k) ? s + 1 : 0;
+    if (s[0] != EB_UNSET) return eb_mkey_eq(s[0], k) ? s + 1 : 0;
     p = EB_OBJ(s[1]);
   }
 }
@@ -1297,7 +1304,7 @@ static V eb_trie_set(V node, int lvl, uint64_t h, V k, V v, V seq, int *added) {
   if (lvl == EB_MAP_LEVELS) {
     long ns = EB_HN_NS(p);
     for (long i = 0; i < ns; i++)
-      if (eb_equal(EB_HN_SLOT(p, i)[0], k)) return *added = 0, (V)eb_hn_copy(p, 0, i, 0, k, v, EB_HN_SLOT(p, i)[2]);
+      if (eb_mkey_eq(EB_HN_SLOT(p, i)[0], k)) return *added = 0, (V)eb_hn_copy(p, 0, i, 0, k, v, EB_HN_SLOT(p, i)[2]);
     return *added = 1, (V)eb_hn_copy(p, 0, ns, 1, k, v, seq);
   }
   V bit = (V)1 << eb_trie_at(h, lvl);
@@ -1305,7 +1312,7 @@ static V eb_trie_set(V node, int lvl, uint64_t h, V k, V v, V seq, int *added) {
   if (!(p[1] & bit)) return *added = 1, (V)eb_hn_copy(p, p[1] | bit, pos, 1, k, v, seq);
   V *s = EB_HN_SLOT(p, pos), child;
   if (s[0] == EB_UNSET) child = eb_trie_set(s[1], lvl + 1, h, k, v, seq, added);
-  else if (eb_equal(s[0], k)) return *added = 0, (V)eb_hn_copy(p, p[1], pos, 0, k, v, s[2]);
+  else if (eb_mkey_eq(s[0], k)) return *added = 0, (V)eb_hn_copy(p, p[1], pos, 0, k, v, s[2]);
   else { /* two keys share this slot: a node one level down holds both */
     int one;
     child = eb_trie_set((V)eb_hnode(0, 0), lvl + 1, eb_trie_hash(s[0], "map"), s[0], s[1], s[2], &one);
@@ -1317,7 +1324,7 @@ static V eb_trie_remove(V node, int lvl, uint64_t h, V k) { /* node without k, w
   V *p = EB_OBJ(node);
   if (lvl == EB_MAP_LEVELS) {
     for (long i = 0, ns = EB_HN_NS(p); i < ns; i++)
-      if (eb_equal(EB_HN_SLOT(p, i)[0], k)) return (V)eb_hn_copy(p, 0, i, -1, 0, 0, 0);
+      if (eb_mkey_eq(EB_HN_SLOT(p, i)[0], k)) return (V)eb_hn_copy(p, 0, i, -1, 0, 0, 0);
     return node;
   }
   V bit = (V)1 << eb_trie_at(h, lvl);
@@ -1374,6 +1381,8 @@ static V eb_trie_build(const eb_ent *e, long n, int lvl) { /* e sorted by hash *
   return (V)q;
 }
 static V eb_map_of(eb_ents *es) { /* a map of es's entries, whose keys differ, numbered; frees es */
+  V outer = EB_SH.key_inst;
+  EB_SH.key_inst = 0;
   long next = 0;
   for (long i = 0; i < es->n; i++) {
     es->e[i].h = eb_trie_hash(es->e[i].k, "map");
@@ -1382,6 +1391,7 @@ static V eb_map_of(eb_ents *es) { /* a map of es's entries, whose keys differ, n
   qsort(es->e, (size_t)es->n, sizeof(eb_ent), eb_ent_cmp);
   V m = es->n ? eb_map_make(es->n, next, eb_trie_build(es->e, es->n, 0)) : eb_empty_map();
   free(es->e);
+  EB_SH.key_inst = outer;
   return m;
 }
 
@@ -1400,8 +1410,17 @@ static eb_bld *eb_map_bld(V m, const char *who) {
   return b;
 }
 /* k's value's place in a map or a map builder, or 0 */
+/* an operation on map m's keys runs with its key instance (94d): saved,
+   set, and put back, so a key's own hash or eq may use maps */
+#define EB_KEYS_OF(m) V outer_inst = EB_SH.key_inst; EB_SH.key_inst = EB_MAP_INST(m) == EB_NIL ? 0 : EB_MAP_INST(m)
+#define EB_KEYS_BACK() (EB_SH.key_inst = outer_inst)
 static V *eb_map_place(V m, V k, const char *who) {
-  if (eb_kind_is(m, K_MAP)) return eb_trie_find(EB_MAP_ROOT(m), eb_trie_hash(k, who), k);
+  if (eb_kind_is(m, K_MAP)) {
+    EB_KEYS_OF(m);
+    V *at = eb_trie_find(EB_MAP_ROOT(m), eb_trie_hash(k, who), k);
+    EB_KEYS_BACK();
+    return at;
+  }
   eb_bld *b = eb_map_bld(m, who);
   long i = eb_find(b->slots, b->cap, k, who);
   return i < 0 ? 0 : &b->slots[EB_TS * i + 1];
@@ -1432,14 +1451,21 @@ static V eb_map_size(V m) { return EB_FIX(eb_map_count(m, "map-size")); }
 static V eb_map_set(V m, V k, V v) {
   if (!eb_kind_is(m, K_MAP)) eb_trap("map-set: not a map");
   int added;
-  V root = eb_trie_set(EB_MAP_ROOT(m), 0, eb_trie_hash(k, "map-set"), k, v, EB_FIX(EB_MAP_NEXT(m)), &added);
-  return eb_map_make(EB_MAP_N(m) + added, EB_MAP_NEXT(m) + added, root);
+  EB_KEYS_OF(m);
+  uint64_t h = eb_trie_hash(k, "map-set");
+  V root = eb_trie_set(EB_MAP_ROOT(m), 0, h, k, v, EB_FIX(EB_MAP_NEXT(m)), &added);
+  EB_KEYS_BACK();
+  return eb_map_make_in(EB_MAP_N(m) + added, EB_MAP_NEXT(m) + added, root, EB_MAP_INST(m));
 }
 static V eb_map_remove(V m, V k) {
   if (!eb_kind_is(m, K_MAP)) eb_trap("map-remove: not a map");
+  EB_KEYS_OF(m);
   uint64_t h = eb_trie_hash(k, "map-remove");
-  if (!eb_trie_find(EB_MAP_ROOT(m), h, k)) return m;
-  return eb_map_make(EB_MAP_N(m) - 1, EB_MAP_NEXT(m), eb_trie_remove(EB_MAP_ROOT(m), 0, h, k));
+  V r = m;
+  if (eb_trie_find(EB_MAP_ROOT(m), h, k))
+    r = eb_map_make_in(EB_MAP_N(m) - 1, EB_MAP_NEXT(m), eb_trie_remove(EB_MAP_ROOT(m), 0, h, k), EB_MAP_INST(m));
+  EB_KEYS_BACK();
+  return r;
 }
 static V eb_map_words_now(void) { return EB_FIX(eb_map_words); } /* (map-words) */
 
@@ -1585,6 +1611,7 @@ static V eb_transient(V v) { /* a builder starting from vector, map or string v 
     return h;
   }
   if (eb_kind_is(v, K_MAP)) {
+    if (EB_MAP_INST(v) != EB_NIL) eb_trap("transient: a map with its own key instance has no builder (94d): use map-set");
     V h = eb_bld_new(B_MAP);
     eb_bld *b = eb_bld_of(h);
     long cap = eb_cap_for(EB_MAP_N(v));
@@ -1884,6 +1911,67 @@ static long eb_order(V a, V b, const char *who) {
 static V eb_compare(V a, V b) { return EB_FIX(eb_order(a, b, "compare")); }
 /* (hash x): x's key hash (94b's, or its type's instance), as an int */
 static V eb_hash_value(V x) { return EB_FIX((long)(eb_key_hash(x, "hash") >> 3)); }
+/* Instances as values (94d): prelude.eb's (%instance trait tags methods
+   name), methods ((method . function) ...). A map made by (map-keyed i)
+   hashes and compares its keys by i's hash and eq; one made by map-set
+   or map-remove from it keeps i. */
+static int eb_is_instance(V i) {
+  static V tag;
+  return eb_kind_is(i, K_REC) && EB_OBJ(i)[1] == eb_sym_of("%instance", &tag) && EB_NFIELDS(EB_OBJ(i)) >= 5;
+}
+static V eb_inst_fn(V i, const char *method, V *cache) { /* i's function for method, or 0 */
+  V m = eb_sym_of(method, cache);
+  for (V ms = EB_OBJ(i)[4]; eb_kind_is(ms, K_PAIR); ms = EB_OBJ(ms)[2]) {
+    V e = EB_OBJ(ms)[1];
+    if (eb_kind_is(e, K_PAIR) && EB_OBJ(e)[1] == m) return EB_OBJ(e)[2];
+  }
+  return 0;
+}
+static uint64_t eb_mkey_hash(V k, const char *who) {
+  if (!EB_SH.key_inst) return eb_key_hash(k, who);
+  static V hash_sym;
+  V f = eb_inst_fn(EB_SH.key_inst, "hash", &hash_sym);
+  if (!f) eb_trap("map: its key instance has no hash");
+  return eb_mum((uint64_t)eb_ival(eb_call_fn(f, 1, &k), "hash") ^ EB_H2, EB_H3);
+}
+static int eb_mkey_eq(V a, V b) {
+  if (!EB_SH.key_inst) return eb_equal(a, b);
+  static V eq_sym;
+  V f = eb_inst_fn(EB_SH.key_inst, "eq", &eq_sym);
+  if (!f) eb_trap("map: its key instance has no eq");
+  return EB_TRUTHY(eb_call_fn(f, 2, (V[]){a, b}));
+}
+static V eb_map_keyed(V i) { /* (map-keyed i): an empty map keyed by instance i */
+  static V key_sym;
+  if (!eb_is_instance(i) || EB_OBJ(i)[2] != eb_sym_of("key", &key_sym))
+    eb_trap("map-keyed: expected an instance of key, its hash and eq (instance name: key[t])");
+  V e = eb_empty_map();
+  return eb_map_make_in(0, 0, EB_MAP_ROOT(e), i);
+}
+static V eb_map_key_instance(V m) { /* (map-key-instance m): m's key instance, or #f */
+  if (!eb_kind_is(m, K_MAP)) eb_trap("map-key-instance: not a map");
+  return EB_MAP_INST(m) == EB_NIL ? EB_FALSE : EB_MAP_INST(m);
+}
+/* (apply-with-instances f instances args): f called with args, given
+   instances, which a function with bounds takes as it starts
+   (take-instances f, prelude.eb's with-bounds); no other function does */
+static V eb_apply_with_instances(V f, V insts, V args) {
+  long n = 0;
+  for (V a = args; eb_kind_is(a, K_PAIR); a = EB_OBJ(a)[2]) n++;
+  V xs[16];
+  if (n > 16) eb_trap("apply-with-instances: at most 16 arguments");
+  n = 0;
+  for (V a = args; eb_kind_is(a, K_PAIR); a = EB_OBJ(a)[2]) xs[n++] = EB_OBJ(a)[1];
+  EB_SH.pend_f = f, EB_SH.pend_insts = insts;
+  V r = eb_call_fn(f, n, xs);
+  EB_SH.pend_f = 0, EB_SH.pend_insts = 0;
+  return r;
+}
+static V eb_take_instances(V f) { /* (take-instances f): the instances f was just given, or () */
+  V r = EB_SH.pend_f && EB_SH.pend_f == f ? EB_SH.pend_insts : EB_NIL;
+  EB_SH.pend_f = 0, EB_SH.pend_insts = 0;
+  return r;
+}
 static V eb_island(long n, const V *xs) { /* (%island unit-key index value ...) */
   V vs = EB_NIL;
   for (long i = n - 1; i >= 2; i--) vs = eb_cons(xs[i], vs);
@@ -2613,7 +2701,10 @@ static V eb_image_dump(V v, V prims, V fork) {
       long n = EB_NSHOWN(p);
       eb_text_put(&w.t, num, snprintf(num, sizeof num, "%c %ld", kind == K_VEC ? 'V' : 'R', n));
       for (long i = 0; i < n; i++) eb_img_item(&w, p[1 + EB_RAW(p) + i]);
-    } else if (kind == K_MAP) eb_img_table(&w, x, "M");
+    } else if (kind == K_MAP) {
+      if (EB_MAP_INST(x) != EB_NIL) eb_trap("an image can't hold a map with its own key instance (94d)");
+      eb_img_table(&w, x, "M");
+    }
     else if (kind == K_BLD) {
       eb_bld *b = eb_bld_of(x);
       if (b->kind == B_VEC) {
@@ -2965,6 +3056,7 @@ static int eb_equal(V a, V b) {
     return 1;
   }
   if (eb_kind_is(a, K_MAP) && eb_kind_is(b, K_MAP)) {
+    if (EB_MAP_INST(a) != EB_MAP_INST(b)) eb_trap("==: two maps keyed by different instances (94d)");
     if (EB_MAP_N(a) != EB_MAP_N(b)) return 0;
     eb_ents es = eb_map_entries(a, "equal?");
     int same = 1;

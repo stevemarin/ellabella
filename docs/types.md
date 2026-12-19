@@ -270,8 +270,9 @@ so the lookup is a table from type to instance. Typed code resolves the instance
 
 ### 5.7 As built (94c)
 
-Every method call dispatches when it runs, typed code too: resolving typed calls while building, explicit instances at
-a call, `number`'s `zero` and `one` (which take no argument to dispatch on) and a trait requiring another are 94d's.
+Every method call dispatches when it runs, typed code too: explicit instances at a call, `number`'s `zero` and `one`
+(which take no argument to dispatch on) and a trait requiring another came with 94d (§5.8); resolving typed calls while
+building is 94e's.
 
 - `trait pretty[t]:` and its defs bind `pretty-trait` at stage −1 to a descriptor and define each method as a function
   that asks `instance_method('pretty, x)` for its first argument's instance, and errors if there is none
@@ -295,6 +296,26 @@ a call, `number`'s `zero` and `one` (which take no argument to dispatch on) and 
   first), and `(point x: 1 y: 2)`.
 - `compare` is a primitive (it was std.ella's), and `<` has its order: strings, symbols, booleans, lists and vectors as
   well as numbers, and records through `ord`.
+
+### 5.8 As built (94d)
+
+Instances chosen rather than found, at run time as 94c's are; resolving typed calls to an instance's functions while
+building, and passing a body's instances on to what it calls, are 94e's.
+
+- `instance case_blind: key[str]:` defines a named instance: its methods, and `case_blind`, an instance as a value
+  (`(%instance key (str) ((hash . f) (eq . g)) case_blind)`). It is no type's, so no orphan rule applies; the trait's
+  methods it lacks are errors, as for a type's own.
+- `f[ord: by_length](a)` calls `f` with the instance (the label is the reader's, for the reader of the call). The bound
+  is not an extra parameter, as §5.2 planned: `f` stays a function of its own arguments, first-class, and a call
+  without instances is the call it was. Instead a typed def whose type parameters have bounds checks, when its body
+  uses a bound's names, whether its call was given instances, and if so runs its body with those names trying the
+  instance first for a value of the instance's type. The names: `compare < <= > >=` for `ord`, `==` for `eq`, `hash`,
+  `show`, `+ * zero one` for `number` (not `-`, which is also unary `-`), and a program's trait's methods.
+- `zero()` and `one()` are `number`'s, with no argument to dispatch on: without an instance they are an error when they
+  run. The checker gives a call of a function whose body uses them the instance of each bound whose type it knows,
+  `int`'s and `float`'s too; 90's rule that a number's literals fit a `t: number` stays, for `sum`'s `0`.
+- `trait ranked[t: ord]:` requires `ord`: `instance ranked[card]` is an error until `card` has `ord`, and a bound
+  `[t: ranked]` gives `t` `<`.
 
 ## 6. Structures keep their instance in their type
 
@@ -331,7 +352,14 @@ As built (94b): the default only. A key is any data but a function, hashed struc
 (wyhash's mixing) and compared by `equal?`; the `key` trait holds for every type but a function's. A map's keys come
 out in the order they were added, so "a map prints in its instance's hash order" above no longer holds: no order
 follows a hash. A program's own instances came with 94c (§5.7): a record's `eq` and `hash` decide which keys a map
-holds as one. A map keeping an instance other than its keys' own in its type is 94d's.
+holds as one.
+
+As built (94d): a map's instance is in the map, not its type. `empty_map[h: case_blind]` makes a map keyed by
+`case_blind` (the primitive `map-keyed`), which every operation on it uses, typed or not: untyped code uses the map's
+instance rather than erring, so a lookup never misses by using the wrong hash. `==` of two maps keyed differently, and
+std's `union`, `intersection` and `difference` of such sets, are errors when they run. The map holds the instance
+itself, not its name, so it has no builder and an image can't hold it yet. Keeping the instance in the map's type, so
+those are errors while building, is 94e's with typed calls.
 
 ## 7. Checking
 

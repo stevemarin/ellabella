@@ -15,7 +15,7 @@
 ;;   (sig-of-fn f)                  a Core (fn params body)'s signature, or #f
 
 (import "code.eb")
-(export typed-entry-check typed-value-check type-text type-check-forms sig-of-fn)
+(export typed-entry-check typed-value-check type-text type-check-forms type-check-program sig-of-fn)
 
 ;; ---------------------------------------------------------------- printing
 (def (type-text t)
@@ -252,14 +252,16 @@
 (def (satisfies? tc t tr)
   (let t (walk tc t)
     (cond ((or (tvar? t) (any-type? t)) #t)
-          ((rigid? tc t) (let b (assq-sym t (tc-get tc 'bounds)) (and b (implies-trait? (cadr b) tr))))
+          ((rigid? tc t) (let b (assq-sym t (tc-get tc 'bounds)) (and b (implies-trait? tc (cadr b) tr))))
           ((record-type-tag tc t) (record-satisfies? tc (record-type-tag tc t) tr))
           ((not (memq-sym tr '(number ord eq hash key show))) (kind-has-instance? tc t tr))
           ((eq? tr 'number) (memq-sym t '(int float)))
           ((eq? tr 'ord) (or (memq-sym t '(int float str sym bool)) (and (pair? t) (memq-sym (car t) '(list tuple pair vector)))))
           ((memq-sym tr '(eq hash key)) (not (and (pair? t) (eq? (car t) 'fn))))   ; a key is any data (94b)
           (else #t))))
-(def (implies-trait? have want) (or (eq? have want) (and (eq? have 'number) (eq? want 'ord))))
+(def (implies-trait? tc have want)      ; trait ranked[t: ord] gives its bound ord's (94d)
+  (or (eq? have want) (and (eq? have 'number) (eq? want 'ord))
+      (any-of? (fn (r) (implies-trait? tc r want)) (map-get (tc-get tc 'instances) (cons '%requires have) nil))))
 ;; A program's instances (94c): (ex-instances), expand.eb's table. A record
 ;; type the program declared has a trait only through an instance (key:
 ;; eq and hash); another record has eq, hash, key and show built in. A
@@ -517,8 +519,41 @@
     (let bounds (map (fn (p) (cons (cdr (assq-sym (car p) vars)) (cadr p))) (keep pair? (car sig)))
       (if (and (each-arg-ok? (fn (a t k) (or (thead? a 'fn) (arg-ok? tc a t k labels fname env bounds))) args wants 1)
                (each-arg-ok? (fn (a t k) (or (not (thead? a 'fn)) (arg-ok? tc a t k labels fname env bounds))) args wants 1))
-          result
+          (do (supply! tc name sig vars e) result)
           'any))))
+;; A call of a function whose body asks for an instance it can't find from
+;; an argument (zero(), one(): prelude.eb's with-bounds declared it, state
+;; 45's (%takes . f)) is given its type parameters' instances when their
+;; types are known here (94d): (f a) becomes (apply-with-instances f
+;; (list (number/point/%instance)) (list a)), once the forms are checked.
+(def (supply! tc name sig vars e)
+  (let takes (and name (map-get (tc-get tc 'instances) (cons '%takes name) #f))
+    (if (not takes) nil
+        (let gs (keep (fn (g) g)
+                      (map (fn (p) (and (pair? p) (memq-sym (car p) takes)
+                                        (instance-global tc (cadr p) (zonk tc (walk tc (cdr (assq-sym (car p) vars)))))))
+                           (car sig)))
+          (if (null? gs) nil (tc-set! tc 'supplied (cons (cons e gs) (tc-get tc 'supplied))))))))
+(def (instance-global tc tr t)          ; the function that makes t's tr instance, or #f
+  (let tag (cond ((memq-sym t '(int float str sym bool)) t)
+                 ((record-name? tc t) t)
+                 ((assq-sym t (tc-get tc 'variants)) (let cs (cdr (assq-sym t (tc-get tc 'variants))) (if (pair? cs) (car cs) #f)))
+                 ((sym? t) t)
+                 (else #f))
+    (and tag (map-get (tc-get tc 'instances) (cons (string->symbol (string-concat (list "%" (symbol->string tr) "-instance"))) tag) #f))))
+(def (supply-forms forms sup) (if (null? sup) forms (map (fn (f) (supply-in f sup)) forms)))
+(def (supply-in e sup)
+  (if (not (core? e)) e
+      (let* ((xs (core-items e))
+             (ys (list->vector (map (fn (x) (supply-in x sup)) (vec->list xs))))
+             (hit (assq-eq e sup))
+             (zs (if hit
+                     (vector 'apply-with-instances (vector-ref ys 0)
+                             (core (list->vector (cons 'list (map (fn (g) (core (vector g) (core-where e))) (cdr hit)))) (core-where e))
+                             (core (list->vector (cons 'list (cdr (vec->list ys)))) (core-where e)))
+                     ys)))
+        (if (= (length (record-fields e)) 3) (make-record 'core zs (core-where e) (record-get e 'core 2)) (core zs (core-where e))))))
+(def (assq-eq x al) (cond ((null? al) #f) ((eq? x (car (car al))) (car al)) (else (assq-eq x (cdr al)))))
 ;; [1, "a"] is fine for a vector[t]: arguments for an unbounded type
 ;; parameter's rest, t their join; typed once, here, so wanted as %typed.
 (def (rest-joined tc wants names rest vars tps args env)
@@ -563,10 +598,12 @@
 (def (nth-of xs i) (if (= i 0) (car xs) (nth-of (cdr xs) (- i 1))))
 
 ;; ---------------------------------------------------------------- forms
-(def (type-check-forms forms sigs prims instances)
+(def (type-check-forms forms sigs prims instances) (car (type-check-program forms sigs prims instances)))
+;; -> (errors . forms): the forms with the instances the checker supplied (94d)
+(def (type-check-program forms sigs prims instances)
   (let tc (transient empty-map)
     (do (tc-set! tc 'errors (transient (vector))) (tc-set! tc 'ctx "") (tc-set! tc 'line "") (tc-set! tc 'n 0) (tc-set! tc 'n-errors 0)
-        (tc-set! tc 'instances instances)
+        (tc-set! tc 'instances instances) (tc-set! tc 'supplied nil)
         (tc-set! tc 'strict #f) (tc-set! tc 'lenient #f) (tc-set! tc 'prims prims)
         (tc-set! tc 'subst (transient empty-map)) (tc-set! tc 'rigid nil) (tc-set! tc 'bounds nil)
         (tc-set! tc 'records nil) (tc-set! tc 'variants nil) (tc-set! tc 'fields (transient empty-map))
@@ -576,7 +613,7 @@
         (each-of-list (fn (f) (let r (try (fn () (check-top tc f)))
                                 (if (car r) nil (tc-err tc (string-append "the type checker failed: " (cdr r)) f))))
                       forms)
-        (vec->list (freeze! (tc-get tc 'errors))))))
+        (cons (vec->list (freeze! (tc-get tc 'errors))) (supply-forms forms (tc-get tc 'supplied))))))
 (def (def-fn f)                         ; (def (f x ...) body) or (def f (fn ...)) -> (name params body), or #f
   (cond ((and (thead? f 'def) (core? (titem f 1)))
          (list (titem (titem f 1) 0) (tfrom (titem f 1) 1) (if (= (tlen f) 3) (titem f 2) (core (list->vector (cons 'do (tfrom f 2))) ""))))
