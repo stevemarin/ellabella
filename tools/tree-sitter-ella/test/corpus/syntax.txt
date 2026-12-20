@@ -404,3 +404,28 @@ print(x)
 ---
 
 (source_file)
+
+============================================================
+a trailing comma, in a call, a list, a map and keys
+============================================================
+
+f(a, [1, 2,], {"k": 1,}, m[k,],)
+
+---
+
+(source_file
+  (call
+    (identifier)
+    (arguments
+      (identifier)
+      (list
+        (number)
+        (number))
+      (map
+        (labeled
+          (string)
+          (number)))
+      (index
+        (identifier)
+        (keys
+          (identifier))))))

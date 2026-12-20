@@ -5,6 +5,8 @@
 #   ./eb [--interpret] [flags] file [arg ...]   run file, compiling as it runs (65, 71); the args
 #                                          after it are the program's (command-line, 101)
 #   ./eb [flags] build file [dir/name]     run it, then write its kernels as C (41, 64)
+#   ./eb fmt [--check] file.ella ...       format the files in place (106); --check: name
+#                                          those it would change, status 1 if any
 #   ./eb --self ...                        with eb1, the native program built by the native program (62)
 #
 # What it runs is eb0, build/native/eb-native-KEY (build/native/eb links to
@@ -110,7 +112,7 @@ FLAGS=()
 FILES=()
 PROGRAM_ARGS=()  # after a program's file: its own (101)
 for a in ${ARGS[@]+"${ARGS[@]}"}; do
-  if ((${#FILES[@]} == 1)) && [[ ${FILES[0]} != build ]]; then
+  if ((${#FILES[@]} == 1)) && [[ ${FILES[0]} != build && ${FILES[0]} != fmt ]]; then
     PROGRAM_ARGS+=("$a")
     continue
   fi
@@ -135,6 +137,14 @@ run() {
   fi
   return "$status"
 }
+
+if [[ ${FILES[0]:-} == fmt ]]; then
+  if ((${#FILES[@]} < 2)); then
+    echo "usage: eb fmt [--check] file.ella ..."
+    exit 2
+  fi
+  exec "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} --fmt "${FILES[@]:1}"
+fi
 
 if [[ ${FILES[0]:-} == build ]]; then
   if ((${#FILES[@]} < 2 || ${#FILES[@]} > 3)); then

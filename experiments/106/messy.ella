@@ -1,0 +1,39 @@
+# 106/messy.ella: a program laid out by hand, and badly; 106-formatter.ella
+# formats a copy of it.
+
+
+import "../../lib/std.ella" split_spaces filter sort
+
+
+
+def   area( w,h ):   w*h      # a one-line def stays on one line
+def  classify(n):
+  if n<0 :   "negative"
+  elif n==0: "zero"
+  else:
+      # a comment in the else block
+      "positive"
+     # a comment past its block's indentation, at the block's
+def total_of(xs):
+   foldl(fn(total, x):
+           t = total+x   # trailing comments
+           t - 1 # on lines in a row are aligned
+     , 0, xs)
+
+
+print( area(3,4), classify( - 2 ),classify(0) , classify(7))
+squares = map(fn(x): x*x,
+                 1 .. 6)          # a line inside brackets: just after the bracket
+table = [
+       ["one", 1],
+          ["two", 2],
+  ]
+doubled = map(fn(x):
+          y = x * 2
+          y + 1
+   , [1, 2, 3])
+print(squares, table, doubled, total_of(squares))
+words = "the quick brown fox jumps over the lazy dog and keeps running past the end of a line that is too long"
+counts = words >>> split_spaces >>> map(string_length) >>> filter(n => n > 3) >>> sort((<)) >>> map(n => n * 10 - 1) >>> map(n => n + 1)
+print(counts)
+print("a call too long for a line:", area(100000, 200000), classify(-1), classify(area(3, 4) - area(4, 3)), "and the end")

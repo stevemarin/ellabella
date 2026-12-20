@@ -7,6 +7,8 @@ form means exactly, see [reference.md](reference.md); for why things are the way
 ```bash
 ./eb program.ella            # run it (compiling as it runs)
 ./eb --interpret program.ella
+./eb fmt program.ella        # lay it out: 4-space blocks, spacing, aligned comments, lines to 120 (106)
+./eb fmt --check *.ella      # name the files fmt would change (status 1 if any)
 ```
 
 ## A program

@@ -9,9 +9,10 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   links them (primitives, `native-main`, the compiler); `lib/expand.eb` expansion and modules; `lib/eval.eb`/`core.eb`
   the evaluator; `lib/bracket.eb`/`place.eb`/`code.eb`/`later.eb` brackets and generation; `lib/hosted.eb` Core to C;
   `lib/cgen.eb` kernels to C; `lib/bigint.eb` integers past i64 (99); `lib/surface.eb` the `.ella` reader,
-  `lib/surface-print.eb` its printer; `lib/errors.eb` how an error in a `.ella` file is reported (104); `lib/types.eb`
-  the type checker (90); `lib/std.ella` the standard library for programs; `lib/unicode.ella` graphemes and
-  normalization (100), its tables `lib/unicode-tables.ella`, which `lib/unicode-gen.ella` writes from the UCD.
+  `lib/surface-print.eb` its printer; `lib/errors.eb` how an error in a `.ella` file is reported (104);
+  `lib/formatter.eb` the formatter (106, `./eb fmt`); `lib/types.eb` the type checker (90); `lib/std.ella` the standard
+  library for programs; `lib/unicode.ella` graphemes and normalization (100), its tables `lib/unicode-tables.ella`,
+  which `lib/unicode-gen.ella` writes from the UCD.
 - `builtins.eb`: effects, privileged names, the primitives' names (`prims`) and types (`types`). `base.eb`: the Python
   prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed.
 - `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one
@@ -49,6 +50,9 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 
 - The surface syntax has two parsers: surface.eb, which is the language, and tools/tree-sitter-ella, for editors. A
   change to what surface.eb reads changes grammar.js (or the scanner) too: tests/grammar.py says where they disagree.
+  lib/formatter.eb's lexer keeps surface.eb's state (brackets, blocks, blocks in brackets) to place each line: a change
+  to where surface.eb's blocks start or end changes it too, and tests/format.py (or the formatter's own check that a
+  formatted file reads to the same forms) says so.
 
 - A check for a literal atom (`int?`, then `str?`) needs `float?` too; integers and floats never mix.
 - Variants' fields need types.
@@ -72,6 +76,7 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 ./eb [--cache=DIR [--cache-trace]] [--erase-check] [--check-proofs] [--check-core] [--unchecked] file.msp
 ./eb -v file.ella                           # an error with every position it names, the prelude's too (104)
 ./eb build file.msp [dir/name]              # run it, then write its kernels as C (41, 64)
+./eb fmt [--check] file.ella ...            # format in place (106); --check: name those it would change, status 1
 build/native/eb --build | --seed            # the native program builds itself (62b), or writes bootstrap/eb-seed.c
 python3 tests/all.py [--self] [--no-verify] [NAME ...]  # every harness at once (self if asked), mypy, ruff; reuses unchanged runs
 python3 tests/golden.py [--interpret | --compile] [-v] [NN ...]  # every experiment, both modes, vs tests/golden/; --update rewrites; --self: with eb1, and eb1 builds eb2 (S4)
@@ -80,6 +85,7 @@ python3 tests/cache.py [--compile] [NN ...] # two runs with --cache: all hits, s
 python3 tests/reader.py [--update]          # lib/read.eb, compiled, reads the experiments as recorded (56)
 python3 tests/reference.py [--update]       # docs/reference.md's examples print what it says; it covers the experiments' constructs (102)
 python3 tests/grammar.py [-v] [FILE ...]    # tree-sitter-ella on every .ella file: no ERROR where surface.eb reads it, the same statements, blocks and operators (105)
+python3 tests/format.py [-v] [FILE ...]     # ./eb fmt on a copy of every .ella file: the same forms and comments, no ERROR, idempotent (106)
 (cd tools/tree-sitter-ella && npm install && cd node_modules/tree-sitter-cli && node install.js)  # the tree-sitter CLI, once: npm skips its install script
 (cd tools/tree-sitter-ella && npx tree-sitter generate && npx tree-sitter test)  # after a change to grammar.js: src/parser.c again, then test/corpus/
 (cd tools/vscode-ella && npm install && npm run build && npm test)  # the extension: the parser as wasm, the queries, its providers on every .ella file

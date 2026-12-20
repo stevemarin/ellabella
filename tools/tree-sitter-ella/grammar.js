@@ -36,6 +36,7 @@ const PREC = {
 
 const sep1 = (rule, by) => seq(rule, repeat(seq(by, rule)));
 const sep = (rule, by) => optional(sep1(rule, by));
+const sepTrailing = (rule, by) => optional(seq(sep1(rule, by), optional(by)));  // f(a, b,): the reader's args, seq
 
 module.exports = grammar({
   name: 'ella',
@@ -223,9 +224,9 @@ module.exports = grammar({
     field_access: $ =>
       prec(PREC.postfix, seq(field('object', $._expression), token.immediate('.'), field('field', $.identifier))),
 
-    arguments: $ => seq(alias($._lparen, '('), sep($._argument, ','), alias($._rparen, ')')),
+    arguments: $ => seq(alias($._lparen, '('), sepTrailing($._argument, ','), alias($._rparen, ')')),
 
-    keys: $ => seq(alias($._lbracket, '['), sep($._argument, ','), alias($._rbracket, ']')),
+    keys: $ => seq(alias($._lbracket, '['), sepTrailing($._argument, ','), alias($._rbracket, ']')),
 
     _argument: $ => choice($._expression, $.labeled),
 
@@ -313,9 +314,9 @@ module.exports = grammar({
         alias($._rparen, ')'),
       ),
 
-    list: $ => seq(alias($._lbracket, '['), sep(choice($._argument, $.spread), ','), alias($._rbracket, ']')),
+    list: $ => seq(alias($._lbracket, '['), sepTrailing(choice($._argument, $.spread), ','), alias($._rbracket, ']')),
 
-    map: $ => seq(alias($._lbrace, '{'), sep(choice($._argument, $.spread), ','), alias($._rbrace, '}')),
+    map: $ => seq(alias($._lbrace, '{'), sepTrailing(choice($._argument, $.spread), ','), alias($._rbrace, '}')),
 
     // .. or ..rest in a list or map pattern (84)
     spread: $ => seq('..', optional(field('name', choice($.identifier, $.it)))),

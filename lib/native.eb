@@ -39,6 +39,7 @@
 (import "types.eb")
 (import "bigint.eb")
 (import "errors.eb")
+(import "formatter.eb")
 (export native-main native-links)
 
 ;; ---------------------------------------------------------------- surface-show
@@ -625,6 +626,9 @@
 ;;                           program was built from (the seed's has none)
 ;;   --verbose               an error in a .ella file names every position
 ;;                           it has, the prelude's too (104; ./eb -v)
+;;   --fmt [--check]         the files after it formatted in place (106; ./eb
+;;                           fmt): with --check, only named if they would
+;;                           change, the status 1 if any would
 (def (native-main out read args built-stdlib compile-c run-c load-c clock call-c write-c io)
   (let* ((split (split-at-file (args) nil))   ; eb's flags, then the file, then the program's own arguments (101)
          (flags (car split))
@@ -633,7 +637,8 @@
          (program-args (if (null? files) nil (cdr files)))
          (dirs (keep (fn (a) (bytes-at? a "--stdlib=" 0)) flags))
          (stdlib (if (null? dirs) built-stdlib (substring (car dirs) 9 (string-length (car dirs)))))
-         (mode (cond ((in-list? "--build" flags) 'build) ((in-list? "--seed" flags) 'seed) (else 'run)))
+         (mode (cond ((in-list? "--build" flags) 'build) ((in-list? "--seed" flags) 'seed) ((in-list? "--fmt" flags) 'fmt)
+                     (else 'run)))
          (seed (path-join stdlib "bootstrap/eb-seed.c"))
          (quiet (transient (vector 0)))   ; print's quiet depth: (%quiet), and erasing (later.eb's)
          ;; --check-proofs: every C built a debug build, a false proof trapping (42, 73)
@@ -682,15 +687,18 @@
             (st-set! 37 (fn (op a b c) (unit-service op a b c)))   ; and asking (69): instances too (94c)
             (st-set! 48 (fn (op a b) (big-op op a b)))       ; integers past i64 (99, runtime/eb.c's EB_BIGNUM_SLOT)
             (if compiling (st-set! 29 (compiler read cc load-c)) nil)
-            (let r (try (fn () (if (eq? mode 'run)
+            (let r (try (fn () (cond
+                               ((eq? mode 'fmt)                   ; ./eb fmt (106)
+                                (if (> (format-files files (in-list? "--check" flags) out read write-c) 0) (c-exit 1) nil))
+                               ((eq? mode 'run)
                                    (do (run-program file (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out))))
                                        ;; --emit=dir/name: then its kernels as C (ellabella2 build, 41)
                                        (let e (keep (fn (f) (bytes-at? f "--emit=" 0)) flags)
                                          (if (null? e) nil
-                                             (eb-build-files (substring (car e) 7 (string-length (car e))) read write-c))))
-                                   ;; --build: its path; --seed: the seed's, built with no path in it
-                                   (out (run-source (path-join stdlib "lib/native-build")
-                                                    (build-source stdlib (if (eq? mode 'seed) "" stdlib)) #f)))))
+                                             (eb-build-files (substring (car e) 7 (string-length (car e))) read write-c)))))
+                               ;; --build: its path; --seed: the seed's, built with no path in it
+                               (else (out (run-source (path-join stdlib "lib/native-build")
+                                                      (build-source stdlib (if (eq? mode 'seed) "" stdlib)) #f))))))
               (do (if (car r) nil (report-error out (cdr r) read (in-list? "--verbose" flags)))
                   (erase-report out)
                   (cache-report out)

@@ -299,6 +299,15 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   and calls its `lex` and `groups` (the lines and blocks, before `top`, `resolve` and `depattern`), and compares
   positions: a form's is its operator's or its start (104), so a statement, a block and an operator are each where the
   reader puts them. A change to what surface.eb reads changes grammar.js too, and the test says where they part.
+- Since 106 lib/formatter.eb formats `.ella` files (`./eb fmt`, native-main's `--fmt`). Its lexer keeps each token's
+  text and whether a space was before it, and comments, and its layout pass keeps surface.eb's lexer state: the block
+  stack (`#(blk w indent)`, the source's indentation and the output's, with `#(mark n)` under a block in brackets), and
+  the open brackets with their column and their line's indentation. Each line is placed as the lexer would read it (a
+  new block, the same, a dedent, a line inside brackets, a `>>>` step), so the output's indentation opens the same
+  blocks; a line inside brackets after a `:` that didn't open a block is kept at or before its block's indentation, so
+  it doesn't open one, and a dedent that closes a block in brackets before it. A line too long is split into lines of
+  its tokens, and the pass runs again, until no line breaks. The check that the output reads to the same forms drops
+  positions and renumbers the `%dN` names a top-level pattern takes from its line.
 - Since 94e types.eb's `resolve!` rewrites, among the forms `type-check-program` returns, a call of a prelude trait's
   name (`builtin-resolved`) or a program's trait's method whose bounded type parameter it knows as a type with the
   instance into a call of the instance's global, from state 45. `with-bounds` takes the def's arity, declares the def

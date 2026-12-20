@@ -1,0 +1,59 @@
+# 106 — a formatter
+#
+#   ./eb experiments/106-formatter.ella
+#
+# ./eb fmt file.ella ... lays out .ella files in one layout, with no
+# options (lib/formatter.eb); ./eb fmt --check file.ella ... only names the
+# files it would change, its status 1 if there are any. The line breaks a
+# file has are kept, as gofmt keeps them, and around them:
+#
+#   indentation   4 spaces a block; inside brackets, 4 past the line that
+#                 opened them if the bracket ends its line, else just after
+#                 the bracket; a closing bracket that starts a line, as the
+#                 line that opened it; a >>> step, 4 past its statement
+#   spacing       after , and : and around a binary operator; none inside
+#                 brackets, after a prefix (- $ ` @) or around a range's ..
+#   comments      kept, a line's own at its block's indentation; trailing
+#                 ones on lines in a row aligned
+#   blank lines   one at most, none at the start or the end
+#   width         120, Prettier's: a longer line is broken, a pipeline a
+#                 step to a line, else at the outermost bracket the 121st
+#                 column is in, an item to a line
+#
+# A file is formatted only if the reader reads it, and what it writes must
+# read to the same forms, with the same comments, or the file is left as
+# it was. tests/format.py formats every .ella file in the repository: the
+# result reads to the same forms, keeps every comment, parses with the
+# tree-sitter grammar (105), and formatting it again changes nothing.
+#
+# The acceptance test, here: a program laid out badly (106/messy.ella),
+# formatted, printing what it printed before; formatting it again changes
+# nothing; and a file the reader rejects, left as it was, with the reader's
+# error.
+
+import "../lib/std.ella" split_lines
+
+# its copies in build/, one set a mode: golden.py runs it interpreted and compiled at once
+made = run_process(["mkdir", "-p", "build"], "")
+copy = if compiling?(): "build/106-messy-compiled.ella" else: "build/106-messy.ella"
+unclosed = if compiling?(): "build/106-unclosed-compiled.ella" else: "build/106-unclosed.ella"
+def named(output, file): map(fn(l): if l == file: "the copy" else: l, split_lines(output))
+write_file(copy, read_file("106/messy.ella"))
+check = run_process(["../eb", "fmt", "--check", copy], "")
+print("--check, before:", car(check), named(cdr(check), copy))
+formatted = run_process(["../eb", "fmt", copy], "")
+print("fmt:", car(formatted), named(cdr(formatted), copy))
+print("=== the file, formatted")
+print(read_file(copy))
+again = run_process(["../eb", "fmt", "--check", copy], "")
+print("--check, after:", car(again), named(cdr(again), copy))
+before = run_process(["../eb", "106/messy.ella"], "")
+after = run_process(["../eb", copy], "")
+print("it prints what it printed:", before == after, car(after))
+print(split_lines(cdr(after)))
+
+print("=== a file the reader rejects")
+write_file(unclosed, read_file("104/syntax-bracket.ella"))
+rejected = run_process(["../eb", "fmt", unclosed], "")
+print("fmt:", car(rejected), map(fn(l): substring(l, string_length(unclosed) + 3, string_length(l)), split_lines(cdr(rejected))))
+print("left as it was:", read_file(unclosed) == read_file("104/syntax-bracket.ella"))

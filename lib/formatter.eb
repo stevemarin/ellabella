@@ -1,0 +1,412 @@
+;; formatter.eb — the formatter (106): ./eb fmt [--check] file.ella ... lays
+;; out .ella files in one layout, with no options. The line breaks a file
+;; has are kept, as gofmt keeps them; around them:
+;;
+;;   indentation   4 spaces a block (the blocks surface.eb's lexer opens: a
+;;                 line indented past the one before, inside brackets too
+;;                 after a line ending in `:`); a line inside brackets is
+;;                 indented 4 past the line that opened them, if the bracket
+;;                 ends its line, else just after the bracket; a closing
+;;                 bracket that starts a line, as the line that opened it;
+;;                 a line starting with >>>, 4 past its statement
+;;   spacing       a space after `,` and `:` and around a binary operator,
+;;                 none inside brackets, before `,` and `:`, after a prefix
+;;                 (- $ ` @) or around a range's .. (0..n, [a, ..rest]); a
+;;                 bracket after a name or a bracket keeps the space it has
+;;                 (f(x), but assert (a) == b)
+;;   comments      kept: a line's own at its block's indentation (or the
+;;                 next line's, in brackets or before a block); trailing
+;;                 ones on lines in a row aligned, two spaces past the
+;;                 longest
+;;   blank lines   one at most, none at the start or end of the file
+;;   width         120 (Prettier's): a longer line is broken, a pipeline
+;;                 before each of its >>> steps, else at the outermost
+;;                 bracket the 121st column is in: a line after it, one
+;;                 after each of its commas and one before its closing
+;;                 bracket; what has no place to break (a long string)
+;;                 stays long
+;;
+;; A file is formatted only if surface.eb reads it, and the result is kept
+;; only if it reads to the same forms (positions aside) and has the same
+;; comments: else the file is left as it was and the error says why.
+;;
+;; (format-source text) -> the formatted text, or an error;
+;; (format-files paths check out read write) formats each file in place
+;; (with check, only names those it would change) -> how many failed or,
+;; with check, would change.
+
+(import "code.eb")
+(import "surface.eb")
+(export format-files format-source)
+
+(def fmt-width 120)
+(def (rev xs) (foldl (fn (acc x) (cons x acc)) nil xs))
+(def (fmt-min a b) (if (< a b) a b))
+(def (fmt-max a b) (if (> a b) a b))
+(def (str-in? x xs) (and (pair? xs) (or (equal? x (car xs)) (str-in? x (cdr xs)))))
+(def (sym-in? x xs) (and (pair? xs) (or (eq? x (car xs)) (sym-in? x (cdr xs)))))
+(def (spaces n) (if (<= n 0) "" (string-append " " (spaces (- n 1)))))
+(def (join-lines ls)               ; ls as lines, each ended with a newline
+  (string-concat (foldr (fn (l acc) (cons l (cons "\n" acc))) nil ls)))
+
+;; ------------------------------------------------------------------ bytes
+(def (at s i) (if (< i (string-length s)) (string-ref s i) -1))
+(def (digit? c) (and (>= c #\0) (<= c #\9)))
+(def (letter? c) (or (and (>= c #\a) (<= c #\z)) (and (>= c #\A) (<= c #\Z)) (= c #\_)))
+(def (name-byte? c) (or (letter? c) (digit? c)))
+(def (op-byte? c) (or (= c #\+) (= c #\-) (= c #\*) (= c #\/) (= c #\%) (= c #\<) (= c #\>) (= c #\=) (= c #\!)))
+(def (spaced? c) (or (= c #\space) (= c #\newline) (= c -1)))
+(def (spaces-end s i) (if (= (at s i) #\space) (spaces-end s (+ i 1)) i))
+(def (end-of-line s i) (if (or (= (at s i) -1) (= (at s i) #\newline)) i (end-of-line s (+ i 1))))
+(def (digits-end s i) (if (digit? (at s i)) (digits-end s (+ i 1)) i))
+(def (float-end s j)                  ; as surface.eb's: 1.5, 1e9, 1.5e-3
+  (let k (if (and (= (at s j) #\.) (digit? (at s (+ j 1)))) (digits-end s (+ j 1)) j)
+    (cond ((and (= (at s k) #\e) (digit? (at s (+ k 1)))) (digits-end s (+ k 1)))
+          ((and (= (at s k) #\e) (or (= (at s (+ k 1)) #\+) (= (at s (+ k 1)) #\-)) (digit? (at s (+ k 2))))
+           (digits-end s (+ k 2)))
+          (else k))))
+(def (name-end s i)                   ; vector->list is a name: -> followed by a letter
+  (cond ((name-byte? (at s i)) (name-end s (+ i 1)))
+        ((and (= (at s i) #\-) (= (at s (+ i 1)) #\>) (letter? (at s (+ i 2)))) (name-end s (+ i 2)))
+        ((or (= (at s i) #\?) (= (at s i) #\!)) (+ i 1))
+        (else i)))
+(def (op-end s i) (if (op-byte? (at s i)) (op-end s (+ i 1)) i))
+(def (string-end s i)                 ; after a string's opening quote: just past its closing one
+  (let c (at s i)
+    (cond ((= c -1) i) ((= c #\\) (string-end s (+ i 2))) ((= c #\") (+ i 1)) (else (string-end s (+ i 1))))))
+(def (datum-end s i n)                ; inside '( at depth n: just past its closing )
+  (let c (at s i)
+    (cond ((= c -1) i)
+          ((= c #\") (datum-end s (datum-string-end s (+ i 1)) n))
+          ((= c #\() (datum-end s (+ i 1) (+ n 1)))
+          ((= c #\)) (if (= n 1) (+ i 1) (datum-end s (+ i 1) (- n 1))))
+          (else (datum-end s (+ i 1) n)))))
+(def (datum-string-end s i) (cond ((= (at s i) -1) i) ((= (at s i) #\") (+ i 1)) (else (datum-string-end s (+ i 1)))))
+(def (quoted-end s i)                 ; after ': 'x, '%block, '+, '(a b)
+  (let c (at s i)
+    (cond ((letter? c) (name-end s i))
+          ((and (= c #\%) (letter? (at s (+ i 1)))) (name-end s (+ i 1)))
+          ((op-byte? c) (op-end s i))
+          ((= c #\() (datum-end s (+ i 1) 1))
+          (else i))))
+(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".."))
+(def (token-end s j)
+  (let c (at s j)
+    (cond ((digit? c) (float-end s (digits-end s j)))
+          ((letter? c) (name-end s j))
+          ((= c #\") (string-end s (+ j 1)))
+          ((= c #\') (quoted-end s (+ j 1)))
+          ((or (bytes-at? s ">>>" j) (bytes-at? s "..=" j)) (+ j 3))
+          ((and (< (+ j 1) (string-length s)) (str-in? (substring s j (+ j 2)) two-byte-ops)) (+ j 2))
+          (else (+ j 1)))))
+(def (token-kind s j e)               ; num name str quoted op, or field: p.x, a . without spaces
+  (let c (at s j)
+    (cond ((digit? c) 'num)
+          ((letter? c) 'name)
+          ((= c #\") 'str)
+          ((= c #\') 'quoted)
+          ((and (= c #\.) (= e (+ j 1)) (not (or (= j 0) (spaced? (at s (- j 1))))) (not (spaced? (at s (+ j 1))))) 'field)
+          (else 'op))))
+(def (trim-end t)                     ; t without its trailing spaces
+  (letrec go (fn (k) (if (and (> k 0) (= (string-ref t (- k 1)) #\space)) (go (- k 1)) k))
+    (substring t 0 (go (string-length t)))))
+
+;; ------------------------------------------------------------------ lines
+;; A file's lines: #(blank), #(comment w text), or #(code w tokens comment):
+;; w its indentation, comment a trailing one or #f. A token is #(kind text
+;; spaced), spaced whether white space is before it on its line. A string
+;; or a '( datum may hold line breaks: it is one token, and the line it ends
+;; on goes on as the line it started on.
+(def (file-lines s)
+  (letrec go (fn (i acc)
+               (if (>= i (string-length s)) (rev acc)
+                   (let* ((j (spaces-end s i)) (c (at s j)))
+                     (cond ((or (= c -1) (= c #\newline)) (go (+ j 1) (cons (vector 'blank 0) acc)))
+                           ((= c #\#) (let e (end-of-line s j)
+                                        (go (+ e 1) (cons (vector 'comment (- j i) (trim-end (substring s j e))) acc))))
+                           (else (let r (line-tokens s j nil)
+                                   (go (caddr r) (cons (vector 'code (- j i) (car r) (cadr r)) acc))))))))
+    (go 0 nil)))
+(def (line-tokens s i acc)            ; -> (tokens comment next-line's-start)
+  (let* ((j (spaces-end s i)) (c (at s j)))
+    (cond ((= c -1) (list (rev acc) #f j))
+          ((= c #\newline) (list (rev acc) #f (+ j 1)))
+          ((= c #\#) (let e (end-of-line s j) (list (rev acc) (trim-end (substring s j e)) (+ e 1))))
+          (else (let e (token-end s j)
+                  (line-tokens s e (cons (vector (token-kind s j e) (substring s j e) (> j i)) acc)))))))
+(def (line-kind l) (vector-ref l 0))
+(def (line-w l) (vector-ref l 1))
+(def (comments-of lines)              ; every comment's text, in order
+  (foldr (fn (l acc) (cond ((eq? (line-kind l) 'comment) (cons (vector-ref l 2) acc))
+                           ((and (eq? (line-kind l) 'code) (vector-ref l 3)) (cons (vector-ref l 3) acc))
+                           (else acc)))
+         nil lines))
+
+;; ------------------------------------------------------------------ tokens
+;; A token's class, from its text and the class before it: open close
+;; comma colon field, binop (- after an operand, ., =, >>> ...), range (..
+;; after an operand), prefix (- $ ` @, a .. that starts), keyword (and or
+;; not in if elif else for while with match), operand.
+(def fmt-keywords '("and" "or" "not" "in" "if" "elif" "else" "for" "while" "with" "match"))
+(def (token-class tk prev)
+  (let* ((k (vector-ref tk 0)) (t (vector-ref tk 1)))
+    (cond ((eq? k 'field) 'field)
+          ((eq? k 'op)
+           (cond ((str-in? t '("(" "[" "{")) 'open)
+                 ((str-in? t '(")" "]" "}")) 'close)
+                 ((equal? t ",") 'comma)
+                 ((equal? t ":") 'colon)
+                 ((str-in? t '("$" "`" "@")) 'prefix)
+                 ((str-in? t '("-" ".." "..="))
+                  (if (sym-in? prev '(operand close)) (if (equal? t "-") 'binop 'range) 'prefix))
+                 (else 'binop)))
+          ((and (eq? k 'name) (str-in? t fmt-keywords)) 'keyword)
+          (else 'operand))))
+(def (gap prev cls spaced)            ; spaces between a token of class prev and one of class cls
+  (cond ((eq? prev 'open) 0)
+        ((sym-in? cls '(close comma colon)) 0)
+        ((sym-in? prev '(comma colon)) 1)
+        ((eq? prev 'prefix) 0)
+        ((or (sym-in? cls '(field range)) (sym-in? prev '(field range))) 0)
+        ((eq? cls 'open) (if (or (eq? prev 'binop) spaced) 1 0))
+        (else 1)))
+(def (text-width t)                   ; characters, not bytes
+  (letrec go (fn (k n) (cond ((= k (string-length t)) n)
+                             ((= (/ (string-ref t k) 64) 2) (go (+ k 1) n))
+                             (else (go (+ k 1) (+ n 1)))))
+    (go 0 0)))
+(def (last-newline t k) (cond ((< k 0) -1) ((= (string-ref t k) #\newline) k) (else (last-newline t (- k 1)))))
+(def (closer? tk) (and (eq? (vector-ref tk 0) 'op) (str-in? (vector-ref tk 1) '(")" "]" "}"))))
+(def (pipe? tk) (and (eq? (vector-ref tk 0) 'op) (equal? (vector-ref tk 1) ">>>")))
+
+;; ------------------------------------------------------------------ layout
+;; The lexer's state, as surface.eb keeps it: blocks, innermost first, each
+;; #(blk w indent) (w the source's indentation, indent the output's), or
+;; #(mark n) under a block in brackets, n the brackets open when it opened;
+;; brackets, innermost first, each #(column indent hanging): its column, the
+;; indentation of its line, and whether it ends that line.
+(def (blk? b) (eq? (vector-ref b 0) 'blk))
+(def (blk-w b) (vector-ref b 1))
+(def (blk-indent b) (vector-ref b 2))
+(def (mark-depth bs) (cond ((null? bs) 0) ((blk? (car bs)) (mark-depth (cdr bs))) (else (vector-ref (car bs) 1))))
+(def (marked? bs) (and (pair? bs) (or (not (blk? (car bs))) (marked? (cdr bs)))))
+(def (past-mark bs) (if (blk? (car bs)) (past-mark (cdr bs)) (cdr bs)))
+(def (depth-in bs brs) (- (length brs) (mark-depth bs)))   ; brackets open in the innermost block
+(def (bracket-indent brs closing)      ; a line inside brackets
+  (let b (car brs)
+    (cond (closing (vector-ref b 1))
+          ((vector-ref b 2) (+ (vector-ref b 1) 4))
+          (else (+ (vector-ref b 0) 1)))))
+;; A line at depth 0 (surface.eb's indent): -> (indent blocks closed opened),
+;; closed the block in brackets a dedent closed (the line goes on inside
+;; its brackets), or #f.
+(def (line-indent w bs)
+  (let top (car bs)
+    (cond ((> w (blk-w top)) (let t (+ (blk-indent top) 4) (list t (cons (vector 'blk w t) bs) #f #t)))
+          ((= w (blk-w top)) (list (blk-indent top) bs #f #f))
+          ((and (pair? (cdr bs)) (not (blk? (cadr bs)))) (list #f (cddr bs) top #f))
+          ((and (pair? (cdr bs)) (<= w (blk-w (cadr bs)))) (line-indent w (cdr bs)))
+          (else (error "the indentation matches no enclosing block")))))
+
+;; One pass over the lines: each laid out, a record each:
+;;   #(blank)
+;;   #(comment w text blocks in-brackets)
+;;   #(code indent text comment infos closing piped opened top-w end start-depth)
+;; infos, a token's #(column depth text class multi-line), depth the
+;; brackets open before it; end the column after the code.
+(def (layout lines)
+  (letrec go (fn (ls bs brs colon stmt last acc)
+               (if (null? ls) (rev acc)
+                   (let l (car ls)
+                     (cond ((eq? (line-kind l) 'blank) (go (cdr ls) bs brs colon stmt last (cons (vector 'blank) acc)))
+                           ((eq? (line-kind l) 'comment)
+                            (go (cdr ls) bs brs colon stmt last
+                                (cons (vector 'comment (line-w l) (vector-ref l 2) bs (> (depth-in bs brs) 0)) acc)))
+                           (else (let r (layout-code l bs brs colon stmt last)   ; (record blocks brackets colon stmt)
+                                   (go (cdr ls) (cadr r) (caddr r) (cadddr r) (car (cddddr r)) (vector-ref (car r) 1)
+                                       (cons (car r) acc))))))))
+    (go lines (list (vector 'blk 0 0)) nil #f 0 0 nil)))
+(def (cddddr x) (cdr (cdr (cdr (cdr x)))))
+(def (fmt-cdar x) (cdr (car x)))
+(def (fmt-caar x) (car (car x)))
+(def (layout-code l bs brs colon stmt last)
+  (let* ((w (line-w l)) (toks (vector-ref l 2)) (closing (closer? (car toks))) (piped (pipe? (car toks)))
+         (d (depth-in bs brs)) (top-w (blk-w (car bs)))
+         (place (cond ((and (> d 0) colon (> w top-w))              ; a block in brackets opens
+                       (let t (+ last 4) (list t (cons (vector 'blk w t) (cons (vector 'mark (length brs)) bs)) t #t)))
+                      ((> d 0) (let t (bracket-indent brs closing)     ; not past a block: after a `:`, not a block's
+                                 (list (if colon (fmt-min t (blk-indent (car bs))) t) bs stmt #f)))
+                      (piped (list (+ stmt 4) bs stmt #f))
+                      (else (let r (line-indent w bs)
+                              (if (caddr r)                           ; a block in brackets closed: its brackets go on
+                                  (list (fmt-min (bracket-indent brs closing) (- (blk-indent (caddr r)) 4)) (cadr r) stmt #f)
+                                  (list (car r) (cadr r) (car r) (cadddr r)))))))
+         (t (car place))
+         (e (emit toks t (cadr place) brs)))     ; (text infos blocks brackets last-class end)
+    (list (vector 'code t (car e) (vector-ref l 3) (cadr e) closing piped (cadddr place) top-w (list-ref e 5) (length brs))
+          (caddr e) (cadddr e) (eq? (list-ref e 4) 'colon) (caddr place))))
+(def (list-ref xs k) (if (= k 0) (car xs) (list-ref (cdr xs) (- k 1))))
+(def (emit toks t bs brs)
+  (letrec go (fn (ts i col prev pieces infos bs brs)
+               (if (null? ts)
+                   (list (string-concat (rev pieces)) (rev infos) bs
+                         (if (and (eq? prev 'open) (pair? brs)) (cons (vector (vector-ref (car brs) 0) (vector-ref (car brs) 1) #t) (cdr brs)) brs)
+                         prev col)
+                   (let* ((tk (car ts)) (cls (token-class tk prev))
+                          (g (if (= i 0) 0 (gap prev cls (vector-ref tk 2))))
+                          (c0 (+ col g)) (s (vector-ref tk 1))
+                          (nl (last-newline s (- (string-length s) 1)))
+                          (c1 (if (< nl 0) (+ c0 (text-width s)) (text-width (substring s (+ nl 1) (string-length s)))))
+                          (info (vector c0 (length brs) s cls (>= nl 0)))
+                          (bs2 (if (and (sym-in? cls '(close comma)) (= (depth-in bs brs) 0) (marked? bs)) (past-mark bs) bs))
+                          (brs2 (cond ((eq? cls 'open) (cons (vector c0 t #f) brs))
+                                      ((and (eq? cls 'close) (pair? brs)) (cdr brs))
+                                      (else brs))))
+                     (go (cdr ts) (+ i 1) c1 cls (cons s (cons (spaces g) pieces)) (cons info infos) bs2 brs2))))
+    (go toks 0 t 'start nil nil bs brs)))
+
+;; ------------------------------------------------------------------ width
+;; Where a line too long breaks: the indexes of the tokens that start a
+;; line, or nil.
+(def (info-col x) (vector-ref x 0))
+(def (info-depth x) (vector-ref x 1))
+(def (info-text x) (vector-ref x 2))
+(def (info-class x) (vector-ref x 3))
+(def (indexed xs) (letrec go (fn (xs k) (if (null? xs) nil (cons (cons k (car xs)) (go (cdr xs) (+ k 1))))) (go xs 0)))
+(def (breaks r)
+  (let* ((infos (indexed (vector-ref r 4))) (start (vector-ref r 10)))
+    (if (or (<= (vector-ref r 9) fmt-width) (pair? (keep (fn (x) (vector-ref (cdr x) 4)) infos))) nil
+        (let pipes (keep (fn (x) (and (> (car x) 0) (equal? (info-text (cdr x)) ">>>") (eq? (info-class (cdr x)) 'binop)
+                                      (= (info-depth (cdr x)) start)))
+                         infos)
+          (if (pair? pipes) (map car pipes) (group-breaks infos))))))
+;; The outermost bracket the first column past the width is in (from its
+;; opening to its closing bracket, or the line's end): after it, after each
+;; of its commas, before its closing bracket.
+(def (group-breaks infos)
+  (let* ((n (length infos)) (gs (groups-of infos nil nil))
+         (in (keep (fn (g) (and (< (info-col (fmt-cdar g)) fmt-width)
+                                (or (not (cdr g)) (>= (info-col (cddr g)) fmt-width))
+                                (< (+ (fmt-caar g) 1) (if (cdr g) (cadr g) n))))
+                   gs)))
+    (if (null? in) nil
+        (let* ((g (foldl (fn (best g) (if (< (info-depth (fmt-cdar g)) (info-depth (fmt-cdar best))) g best)) (car in) (cdr in)))
+               (o (fmt-caar g)) (end (if (cdr g) (cadr g) n)) (d (+ (info-depth (fmt-cdar g)) 1))
+               (commas (keep (fn (x) (and (> (car x) o) (< (car x) end) (eq? (info-class (cdr x)) 'comma)
+                                          (= (info-depth (cdr x)) d) (< (+ (car x) 1) n)))
+                             infos)))
+          (append (cons (+ o 1) (map (fn (x) (+ (car x) 1)) commas)) (if (cdr g) (list end) nil))))))
+(def (groups-of xs stack acc)         ; each bracket: (opening . closing), closing #f if not on the line
+  (cond ((null? xs) (append acc (map (fn (o) (cons o #f)) stack)))
+        ((eq? (info-class (fmt-cdar xs)) 'open) (groups-of (cdr xs) (cons (car xs) stack) acc))
+        ((and (eq? (info-class (fmt-cdar xs)) 'close) (pair? stack))
+         (groups-of (cdr xs) (cdr stack) (cons (cons (car stack) (car xs)) acc)))
+        (else (groups-of (cdr xs) stack acc))))
+(def (split-line l ks)                ; a code line, broken before the tokens at ks
+  (letrec go (fn (toks k ks cur acc)
+               (cond ((null? toks) (rev (cons (vector 'code (line-w l) (rev cur) (vector-ref l 3)) acc)))
+                     ((and (pair? ks) (= k (car ks)))
+                      (go toks k (cdr ks) nil (cons (vector 'code (line-w l) (rev cur) #f) acc)))
+                     (else (go (cdr toks) (+ k 1) ks (cons (car toks) cur) acc))))
+    (go (vector-ref l 2) 0 ks nil nil)))
+(def (rebroken lines recs)            ; -> (changed . lines)
+  (letrec go (fn (ls rs changed acc)
+               (if (null? ls) (cons changed (rev acc))
+                   (let ks (if (eq? (vector-ref (car rs) 0) 'code) (breaks (car rs)) nil)
+                     (if (null? ks) (go (cdr ls) (cdr rs) changed (cons (car ls) acc))
+                         (go (cdr ls) (cdr rs) #t (append (rev (split-line (car ls) ks)) acc))))))
+    (go lines recs #f nil)))
+(def (laid-out lines n)
+  (let recs (layout lines)
+    (let r (rebroken lines recs)
+      (if (and (car r) (< n 100)) (laid-out (cdr r) (+ n 1)) recs))))
+
+;; ------------------------------------------------------------------ text
+;; The records as lines: comments placed, blank lines collapsed, trailing
+;; comments aligned. An output line is #(indent code comment end), code ""
+;; for a comment of its own, or #f for a blank line.
+(def (comment-indent r next)
+  (let* ((c (vector-ref r 1)) (t (if next (vector-ref next 1) 0)))
+    (cond ((and (vector-ref r 4) next) (if (vector-ref next 5) (+ t 4) t))   ; in brackets
+          ((and next (vector-ref next 6)) t)                                  ; before a >>> step
+          ((and next (vector-ref next 7) (> c (vector-ref next 8))) t)          ; in the block the next line opens
+          (else (block-indent c (vector-ref r 3) 0)))))
+(def (block-indent c bs fallback)     ; the innermost block not past column c
+  (cond ((null? bs) fallback)
+        ((not (blk? (car bs))) fallback)
+        ((<= (blk-w (car bs)) c) (blk-indent (car bs)))
+        (else (block-indent c (cdr bs) (blk-indent (car bs))))))
+(def (next-code rs) (cond ((null? rs) #f) ((eq? (vector-ref (car rs) 0) 'code) (car rs)) (else (next-code (cdr rs)))))
+(def (out-lines recs)
+  (letrec go (fn (rs acc)
+               (if (null? rs) (rev acc)
+                   (let r (car rs)
+                     (go (cdr rs)
+                         (cons (cond ((eq? (vector-ref r 0) 'blank) #f)
+                                     ((eq? (vector-ref r 0) 'comment)
+                                      (let t (comment-indent r (next-code (cdr rs))) (vector t "" (vector-ref r 2) t)))
+                                     (else (vector (vector-ref r 1) (vector-ref r 2) (vector-ref r 3) (vector-ref r 9))))
+                               acc)))))
+    (go recs nil)))
+(def (collapsed ls)                   ; one blank line at most, none first or last
+  (letrec go (fn (ls blank acc)
+               (cond ((null? ls) (rev acc))
+                     ((not (car ls)) (go (cdr ls) (pair? acc) acc))
+                     (blank (go (cdr ls) #f (cons (car ls) (cons #f acc))))
+                     (else (go (cdr ls) #f (cons (car ls) acc)))))
+    (go ls #f nil)))
+(def (trailing? l) (and l (not (equal? (vector-ref l 1) "")) (vector-ref l 2)))
+(def (run-of ls) (if (and (pair? ls) (trailing? (car ls))) (cons (car ls) (run-of (cdr ls))) nil))
+(def (drop-n xs k) (if (= k 0) xs (drop-n (cdr xs) (- k 1))))
+(def (texts ls)
+  (cond ((null? ls) nil)
+        ((trailing? (car ls))
+         (let* ((run (run-of ls)) (col (+ (foldl (fn (m l) (fmt-max m (vector-ref l 3))) 0 run) 2)))
+           (append (map (fn (l) (string-append (spaces (vector-ref l 0)) (vector-ref l 1)
+                                               (spaces (- col (vector-ref l 3))) (vector-ref l 2)))
+                        run)
+                   (texts (drop-n ls (length run))))))
+        ((not (car ls)) (cons "" (texts (cdr ls))))
+        (else (let l (car ls)
+                (cons (string-append (spaces (vector-ref l 0)) (vector-ref l 1) (if (vector-ref l 2) (vector-ref l 2) ""))
+                      (texts (cdr ls)))))))
+(def (formatted lines) (join-lines (texts (collapsed (out-lines (laid-out lines 0))))))
+
+;; ------------------------------------------------------------------ checks
+(def (bare d)                          ; a form without its positions
+  (cond ((and (pair? d) (or (eq? (car d) '%at) (eq? (car d) '%stmt)) (pair? (cdr d))) (cons (car d) (bare (cddr d))))
+        ((pair? d) (cons (bare (car d)) (bare (cdr d))))
+        (else d)))
+;; A pattern at the top of a file binds a name its line makes, %d12: the
+;; same forms number them in order instead.
+(def (renumbered d m)
+  (cond ((and (sym? d) (bytes-at? (symbol->string d) "%d" 0))
+         (if (map-has? m d) (map-get m d)
+             (let x (string->symbol (string-append "%d#" (show (map-size m)))) (do (map-set! m d x) x))))
+        ((pair? d) (let a (renumbered (car d) m) (cons a (renumbered (cdr d) m))))
+        (else d)))
+(def (same-forms a b) (equal? (renumbered (bare a) (transient empty-map)) (renumbered (bare b) (transient empty-map))))
+(def (format-source src)
+  (let before (try (fn () (surface-read src)))
+    (if (not (car before)) (error (unclassed (show-message (cdr before))))
+        (let* ((lines (file-lines src)) (text (formatted lines)) (after (try (fn () (surface-read text)))))
+          (cond ((not (car after)) (error (string-append ": the formatted text doesn't read (" (unclassed (show-message (cdr after)))
+                                                         "): a formatter's bug, the file is left as it was")))
+                ((not (same-forms (cdr before) (cdr after)))
+                 (error ": the formatted text reads to other forms: a formatter's bug, the file is left as it was"))
+                ((not (equal? (comments-of lines) (comments-of (file-lines text))))
+                 (error ": the formatted text lost a comment: a formatter's bug, the file is left as it was"))
+                (else text))))))
+(def (show-message m) (if (str? m) m (show m)))
+(def (unclassed m) (if (bytes-at? m "LangError: " 0) (unclassed (substring m 11 (string-length m))) m))
+;; A file's error: path:line:column: what, the reader's, or path: what
+(def (format-files paths check out read write)
+  (foldl (fn (n p)
+           (let r (try (fn () (let src (read p) (cons src (format-source src)))))
+             (cond ((not (car r))
+                    (let m (unclassed (show-message (cdr r)))
+                      (do (out (string-append "!! " p (cond ((bytes-at? m ":" 0) "") ((digit? (at m 0)) ":") (else ": ")) m)) (+ n 1))))
+                   ((equal? (cadr r) (cddr r)) n)
+                   (check (do (out p) (+ n 1)))
+                   (else (do (write p (cddr r)) n)))))
+         0 paths))
