@@ -1,0 +1,956 @@
+# The ella language reference
+
+What a program means, exactly: the syntax a file is read in, what each form becomes, the stages, the effects, the
+values and their operations, and the errors. [guide.md](guide.md) is the quick reference for writing programs;
+[surface-syntax.md](surface-syntax.md) is the design and its history; [types.md](types.md) is the type language. Where
+they and this disagree, this is the language, and the others are wrong.
+
+Every example here is a whole program. `tests/reference.py` runs each one with `./eb` and checks that it prints what
+the block after it says, so the examples are true of the implementation as it is. It also checks that every construct
+the experiments use is in the [index](#index) at the end, and that every operation the language gives a program is
+named here. A block marked `python` is a `.ella` file, one marked `scheme` a `.msp` file, and the `text` block after
+each is its output.
+
+## 1. Programs
+
+A program is a file, read in one of two syntaxes: `.ella`, the surface syntax, indented as Python is, or `.eb` and
+`.msp`, S-expressions. The two are one language. The `.ella` reader turns each statement into the S-expression an `.eb`
+file would have (§4), and everything after reading is shared: a module in either syntax imports the other.
+
+```python
+print("hello,", "world")
+```
+
+```text
+hello, world
+```
+
+```scheme
+(print "hello," "world")
+```
+
+```text
+hello, world
+```
+
+`./eb file arg ...` runs a file. Four things happen, in order, and each can stop the program with an error (§13):
+
+1. **Reading** turns the text into forms.
+2. **Building** (stage −1) expands each top-level form: splices run and return code, a `$e` at the top runs `e`, names
+   are resolved, and the result is Core (§6). The level and scope checks and the type check (§12) run here, on the
+   whole file, before any of it runs.
+3. **Running** (stage 0) evaluates the forms top to bottom. Generated code (stage 1 and up) runs when stage 0 runs it.
+4. **Ending**: the program's status is 0, the status `exit` gave, or 1 after an error.
+
+A file is a bracket (23): its top-level forms are code that building makes and running runs. So a top-level `$e` (`~e`
+in S-expressions) is that bracket's escape, run while the file is built, and the code it returns is the form:
+
+```python
+three = $lift(1 + 2)
+print(three)
+```
+
+```text
+3
+```
+
+## 2. Lexical structure
+
+This section is the `.ella` reader's ([lib/surface.eb](../lib/surface.eb)); §5 gives the S-expression reader's.
+
+**Lines and indentation.** A line is a statement. A line ending in `:` opens a block: the lines after it indented
+further, ended by a line indented less. Indentation is spaces; a tab anywhere outside a string is an error ("a tab:
+indent with spaces"), and a line indented to no enclosing block's level is one too. Blank lines and lines holding only
+a comment don't count. Inside `( )`, `[ ]` and `{ }` line breaks don't count, except that a line in brackets ending in
+`:` and followed by a line indented past the enclosing block opens a block there (47b), ended by a line dedented past
+it or by the `)`, `]` or `,` that ends the item. A line that starts with `>>>` continues the line before it.
+
+**Comments.** `#` to the end of the line, outside a string.
+
+**Names.** A name is a letter or `_`, then letters, digits and `_`. It may end in one `?` or `!`, and `->` followed by
+a letter continues it (`vector->list`, `string->number`). Every `_` in a name of two or more bytes reads as `-`, so
+`vector_ref` is `vector-ref` and names written in either syntax are the same names; `_` alone stays `_`. `a-b` is
+subtraction, never a name.
+
+**Numbers.** An integer is digits (`42`); integers have no size limit (§11). A float has a `.` and digits after it, an
+exponent, or both: `1.5`, `2.5e-3`, `1e10`. `1.` is not a float. A minus sign is the unary operator, applied to a
+literal at reading (`-1.5` is the literal). The infinities and NaN have no literal.
+
+**Strings.** `"..."` holds bytes. `\n` is a newline, `\t` a tab, and `\` before any other byte is that byte (`\"`,
+`\\`). A string may run over several lines, and holds any UTF-8 text.
+
+**Symbols and data.** `'name` is a symbol (with `_` read as `-` as in names), `'%name` one starting with `%`, `'+` and
+`'<=` an operator's name, and `'(a (b 1) "s")` an S-expression datum, read by the S-expression rules (§5).
+
+**Operators and punctuation**, all the reader knows:
+
+```text
++  -  *  /  %  +%  -%  *%  ==  !=  <  <=  >  >=  =  =>  ->  >>>  ..  ..=  .
+(  )  [  ]  {  }  ,  :  `  $  @
+```
+
+A `.` with a space on both sides makes a pair (`a . b`); with neither, a field (`p.x`); with a space on one side only,
+it is an error.
+
+**Words.** These are never names: `if`, `elif`, `else`, `fn`, `var`, `quote`, `for`, `while`, `and`, `or`, `not`,
+`true`, `false`, `nil`, `it` and `inspect`. `with` after an expression and `in` after a pattern are operators. Every
+other statement word (`def`, `match`, `record`, ...) is a splice's name, which a program can't rebind (§7).
+
+## 3. Grammar
+
+The `.ella` grammar, as the reader parses it. `INDENT`, `DEDENT` and `NL` are the tokens indentation and line ends
+make; `{x}` is zero or more `x`, `[x]` an optional one.
+
+```text
+file       = { group NL }
+group      = "@" expr NL group                         decorator
+           | "var" name "=" expr                        a kernel's variable
+           | name ":" type "=" expr                     typed binding
+           | expr "if" expr ":" body                    guarded clause
+           | expr "=" expr                              binding, or assignment to a var
+           | expr { expr } [ "->" type ] [ ":" body ]   statement, clause or expression
+body       = NL INDENT group { NL group } DEDENT | group
+
+expr       = pipeline [ "with" field { "," field } ]
+field      = name ":" expr
+pipeline   = ">>>" step { ">>>" step } | step { ">>>" step }
+step       = lambda
+lambda     = disjunct [ "=>" lambda ]
+disjunct   = conjunct { "or" conjunct }
+conjunct   = negation { "and" negation }
+negation   = "not" negation | comparison
+comparison = pair [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" ) pair ]
+pair       = range [ "." pair ]
+range      = sum [ ( ".." | "..=" ) sum ]
+sum        = term { ( "+" | "-" | "+%" | "-%" ) term }
+term       = unary { ( "*" | "/" | "%" | "*%" ) unary }
+unary      = "-" unary | "$" unary | postfix
+postfix    = primary { "(" [ args ] ")" | "[" [ keys ] "]" [ "(" [ args ] ")" ] | "." name }
+args       = arg { "," arg }          arg = expr [ ":" type ]
+keys       = key { "," key }          key = expr [ ":" type ]
+primary    = number | string | "'" quoted | "true" | "false" | "nil" | name | "it"
+           | "if" expr ":" body { "elif" expr ":" body } [ "else" ":" body ]
+           | "fn" "(" [ args ] ")" [ "->" type ] ":" body
+           | ( "for" | "while" ) expr { "," name "=" expr } ":" body
+           | "quote" ":" body
+           | "inspect" [ "(" [ args ] ")" ]
+           | "`" "(" expr ")"
+           | "(" operator ")"  |  "(" ")"  |  "(" expr { "," expr } ")"
+           | "[" [ item { "," item } ] "]"
+           | "{" [ item { "," item } ] "}"
+item       = arg | ".." [ name ]
+operator   = "+" | "-" | "*" | "/" | "%" | "+%" | "-%" | "*%" | "==" | "<" | "<=" | ">" | ">=" | "="
+type       = expr [ "->" type ]
+```
+
+What the grammar leaves to the forms: `elif` and `else` continue the `if` on the line before; comparisons and ranges
+don't chain (`a < b < c` is an error); a statement whose first expression isn't a name is an error ("two expressions
+side by side: a call is f(x)") unless the rest are trailing lambdas (`f(a) fn(x):` and a block); a block can't end with
+a `def`. An expression that ends in a block ends its line. `[` after `for` or `assert`, and `(` after `assert`, start
+the statement's argument, not an index or a call: `for [a, b] in ps`, `assert [x] == y`, `assert (xs >>> sum) == 30`.
+
+## 4. From the surface to S-expressions
+
+Each `.ella` statement becomes one S-expression, the same way every time:
+
+| surface                                 | S-expression                                                           |
+| --------------------------------------- | ---------------------------------------------------------------------- |
+| `h a b`, `h` a name                     | `(h a b)`: `h` must be a splice or Core form                           |
+| `h a: block`                            | `(h a (%block line ...))`                                              |
+| `h a: e` (one line)                     | `(h a e)`                                                              |
+| `e: block`, `e` one expression          | `(e (%block ...))`: a clause                                           |
+| `p if g: e`                             | `((%guard p g) e)`: a guarded clause                                   |
+| `f(a, b)`, `f[k](x)`, `f[k]()`, `e[k]`  | `(f a b)`, `(f ([] k) x)`, `((f ([] k)))`, `(index e k)`               |
+| `f(x: t)` in a def's header             | `(f (x t))`                                                            |
+| `f[ord: i](x)`                          | `(apply-with-instances f (list i) (list x))`                           |
+| `m[h: i]`                               | `(with-instance m i)`                                                  |
+| `x = e`, `var x = e`                    | `(%= x e)`, `(var x e)`                                                |
+| `x = e`, `x` a `var` of a block above   | `(set! x e)`                                                           |
+| `x: t = e`                              | `(%= x (typed-value 'x 't e))`                                         |
+| `if c: a elif d: b else: e`             | `(if c a (if d b e))`                                                  |
+| `fn(x): e`, `x => e`, `(x, y) => e`     | `(fn (x) e)`, `(fn (x) e)`, `(fn (x y) e)`                             |
+| `f(a) fn(x):` and a block               | `(f a (fn (x) ...))`                                                   |
+| `` `(e) ``, `quote:` and a block, `$e`  | `(code e)`, `(code (%block ...))`, `(esc e)`                           |
+| `'x`, `'(a b)`, `[a, b]`, `nil`         | `(quote x)`, `(quote (a b))`, `(list a b)`, `()`                       |
+| `a . b`, `[a, ..r]`, `[a, .., z]`       | `(cons a b)`, `(cons a r)`, `(%ends (list a) (list z))`                |
+| `{k: v}`, `{k: v, ..}`, `{k: v, ..r}`   | `(%map (k v))`, `(%map-open (k v))`, `(%map-rest r (k v))`             |
+| `a == b`, `a != b`, `a % b`, `x in s`   | `(equal? a b)`, `(not (equal? a b))`, `(mod a b)`, `(in x s)`          |
+| `p.x`, `p with x: 1`                    | `(%field p x)`, `(%with p (x 1))`                                      |
+| `x >>> f >>> g(it)`, `>>> f`            | `(%pipe x f (g %it))`, `(fn (%pv) (%pipe %pv f))`                      |
+| `inspect`, `inspect(a, x)`              | `(%inspect print)`, `(%inspect print a x)`                             |
+| `a..b`, `a..=b`                         | `(range a b)`, `(range a (+ b 1))`                                     |
+| `for x in xs: body`                     | `(for (in x xs) body)`                                                 |
+| `for x in xs, a = e: body`              | `(for (in x xs) (%acc a e) body)`                                      |
+| `while c: body`, `while c, a = e: body` | `(while c body)`, `(%while c (%acc a e) body)`                         |
+| `(+)`, `(=)`, `()`, `(a, b)`            | `+`, `=`, `(%tuple)`, `(%tuple a b)`                                   |
+| `x = e` at the top of a file            | `(def x e)`                                                            |
+| `[a, b] = e` at the top of a file       | `(def %dN (%let-pattern ...))`, then a `def` per name                  |
+| a top-level form holding a `$`          | `(esc (code form))`: the form, quoted (45)                             |
+| `splice f(p, ...): b`                   | `(def~ (f . %args) (splice-args 'f '(spec ...) %args (fn (p ...) b)))` |
+| `@d(a)` then `def f...`                 | `(d a (def f ...))`                                                    |
+| `@d(a)` then another declaration of `x` | the declaration, then `(d a x)`                                        |
+| `import static "m" x`                   | `(import~ "m" x)`                                                      |
+| `record r(...)`, `variant v: ...`       | the declaration, then `(typed-record r)`                               |
+| `trait t[a]: ...`                       | the trait, then `(trait-default t m)` per default                      |
+| `instance i: t[a]: ...`                 | `(instance (%named i) t[a] ...)`                                       |
+
+The reader also makes forms and names a program never writes. Each list it makes is `(%at line item ...)`, which the
+command line turns into a form that knows its line; a statement is `(%stmt line h ...)`, so building can tell `print x`
+(a statement, an error unless `print` is a splice) from `print(x)`. A parameter that is a pattern becomes a name `%p1`,
+`%p2`, ... bound by `%let-pattern`; a pipeline step's value is `%it`, and a pipeline with nothing first a function of
+`%pv`; an error a pattern or `assert` raises is `(error %pm %pv)`, made at the source's line, and a `match` ends with
+`(%nomatch ...)` for a value no clause takes. A typed header carries `(%sig 'sig)`, read from `(%result t)` and the
+parameters' types; `a -> b` in a type is `(%arrow a b)`; `instance[t: b] ...` heads its instance with `(%where ...)`;
+`.. name` in a list or map is `(%dots name)`; `[k, l: e]` keeps `l: e` as `(%label l e)` until it is resolved; `@d` is
+`(%decorated d decl)` until the top of the file places it; a splice's parameters are `%args` and its patterns' specs
+`(%pat ...)`.
+
+## 5. The S-expression syntax
+
+[lib/read.eb](../lib/read.eb) reads `.eb` and `.msp` files. `( ... )` is a list; `;` comments to the end of the line.
+An atom is `#t`, `#f`, `nil` (the empty list), an integer (digits with an optional sign, single `_` allowed between
+digits), a float, a string as in `.ella` (§2), `#\a` (the byte 97; `#\space`, `#\newline`, `#\tab` and `#\nul` name
+bytes too), or a symbol: any other run of bytes up to white space, `(`, `)`, `[`, `]`, `` ` ``, `'`, `;` or `"`, so
+`def~` is one symbol. `'e` reads as `(quote e)`, `` `e `` as `(code e)`, `~e` as `(esc e)`, and `[a b]` as `([] a b)`.
+
+```scheme
+(print '(1 _2 #\a "s" sym) 1_000 2.5e-3)
+```
+
+```text
+(1 _2 97 "s" sym) 1000 0.0025
+```
+
+## 6. Core: what a program means
+
+Building turns every form into Core, the language every consumer of code reads: the evaluator, the compilers to C (the
+hosted tier for programs, cgen for kernels), content hashes and images. [core.md](core.md) wrote it down (22c); it is
+this:
+
+```text
+e ::= x                         a variable a binder below made
+    | g                         a global or primitive name
+    | literal                   integer, float, boolean, string, nil
+    | (% v)                     a value persisted from generation time
+    | (quote d)                 a datum
+    | (fn (x ...) e)            the x distinct
+    | (let x e e)
+    | (letrec x e e) | (letrec ((x e) ...) e)
+    | (if e e) | (if e e e)
+    | (cond (e e) ... [(else e)])
+    | (and e ...) | (or e ...)
+    | (do e e ...)
+    | (run e)                   run code
+    | (code e')                 code: e' is Core one level up
+    | (e e ...)                 application
+    | (set! x e) | (while e e e ...)    kernels only
+e' ::= the same, and (esc e), e one level down
+top ::= (def x e) | (def~ x e) | (do top ...) | e
+```
+
+Binders are always fresh variables, never source names, so no Core program can capture a name: hygiene is a property of
+the grammar. The keywords (`fn`, `let`, `letrec`, `if`, `quote`, `code`, `esc`, `run`, `def`, `do`, `cond`, `and`,
+`or`, `else`, `unchecked`, `set!`, `while`, `def~`, `import`, `import~` and `export`) are never variables. What each
+form means:
+
+- **Values.** A literal is itself; `(quote d)` is the datum `d`; a variable is the value its binder gave it. Nothing is
+  mutable at stage 0 but a builder (§11).
+- **`fn`** makes a closure over the variables in scope. **Application** evaluates the function, then the arguments left
+  to right, then calls; a wrong number of arguments is an error. A call in tail position doesn't grow the stack, so
+  recursion is the loop.
+- **`let x e body`** binds `x` to `e`'s value in `body`. **`letrec`** binds names the right-hand sides can see, so
+  functions in a group can call each other.
+- **`if`** evaluates the test; `#f` and `nil` are false, and every other value true (`0` and `""` are true). With no
+  else branch its value is `nil` when the test is false. **`cond`** tries its clauses in order. **`and`** and **`or`**
+  short-circuit and give the value that decided: `1 and 2` is `2`, `false or 3` is `3`.
+- **`do`** evaluates each form in order and is the last one's value.
+- **`code e`**, a bracket, is the code for `e`; **`esc e`** inside a bracket evaluates `e` one stage down, and the code
+  it gives takes its place; **`run c`** evaluates code `c` (§9).
+- **`def`** at the top level defines a module-level name; **`def~`** a stage −1 one (a splice, §9.6).
+- **`unchecked e`** is `e`, with the level and type checks not looking inside (§13).
+- **`set!`** and **`while`** exist in kernels only (§9.8); stage 0 refuses them.
+
+```python
+def f(x): print("arg", x)
+print(cons(f(1), f(2)))
+print(if nil: "true" else: "false", if 0: "true" else: "false", 1 and 2, false or 3)
+```
+
+```text
+arg 1
+arg 2
+(nil)
+false true 2 3
+```
+
+## 7. Definitions and modules
+
+**Top-level definitions.** `x = e` defines `x` (`(def x e)`); `def f(x, y): body` defines a function
+(`(def (f x y) body)`, in S-expressions also `(def f (fn (x y) body))`). A file runs top to bottom, so a function is
+defined before a line that calls it runs, though a function may call one defined after it. A module defines each name
+once (47): a second definition of a name, in the file or one it `load`s, is an error, and so is defining a name a
+splice has.
+
+```python
+x = 1
+x = 2
+```
+
+```text
+!! StageError: x is defined twice (first at example.ella:1): rename one of them
+  at example.ella:2
+```
+
+**Modules.** A file is a module, and a module is a `letrec*` of its definitions. `import "path" a b` reads the module
+at `path` (relative to the importing file) and binds the names it lists; with no names it binds everything the module
+exports. A module says what it exports with `export a b`; an `.eb` library lists them as `(export a b)`. Each module is
+instantiated once per stage that uses it (25): `import` makes its names available to stage 0 and, since 95, to stage −1
+code (a `$`, a splice's body), its stage −1 instance made the first time one is used there; `import static "path" a`
+(`import~`) makes them available to stage −1 only. `load "path"` reads a file's forms into this module, as if written
+here, where a later `load` may redefine an earlier one's names.
+
+```python
+import "lib/std.ella" sum split
+print(sum([1, 2, 3]), split("a,b", ","))
+```
+
+```text
+6 ("a" "b")
+```
+
+**Names.** A name means its innermost binder: a parameter, a block's `=`, a local `def`, a module-level definition, an
+import, then the prelude's and the primitives'. A name the prelude or a module defines as a splice can't be bound as a
+variable where the splice is visible: `def`, `match`, `for` and the rest are splices, and that is why the reader needs
+no keyword list for statements. Names in a `.ella` file and an `.eb` file are the same names (`_` is `-`).
+
+## 8. Derived forms
+
+Everything a program writes beyond Core is a splice: `prelude.eb` defines the language's own, and a library may define
+more (std.ella's `fmt`, `regex`, `memo` and `with_memo`). Each expands to Core while the file is built, so its meaning
+is the Core it makes, and an error in its use is reported at the line that used it.
+
+### 8.1 Blocks, `=` and `var`
+
+A block (`%block`) is an expression: its lines run in order and its value is its last line's. `x = e` binds `x` for the
+lines after it, as nested `let`s; binding a name twice in one block is an error, so `=` never changes anything. Local
+`def`s in a row are one `letrec`, so they may call each other. `var x = e` (a kernel's variable) and `x = e` on a `var`
+of an enclosing block (`set!`) are for kernels (§9.8). `let*` is the S-expression form of a block's bindings, with
+patterns.
+
+```python
+def hyp2(a, b):
+    aa = a * a
+    bb = b * b
+    def even?(n): if n == 0: true else: odd?(n - 1)
+    def odd?(n): if n == 0: false else: even?(n - 1)
+    [aa + bb, even?(aa + bb)]
+print(hyp2(3, 4))
+```
+
+```text
+(25 #f)
+```
+
+```scheme
+(print (let* ((x 1) ((a b . rest) (list 2 3 4 5))) (list x a b rest)))
+```
+
+```text
+(1 2 3 (4 5))
+```
+
+### 8.2 Patterns
+
+A pattern may stand wherever a name is bound: `x = e` (at the top of a file too), a function's or a lambda's
+parameters, `for`, and `match`. `%let-pattern` binds them; a value that doesn't match is an error at the pattern's
+line, naming both.
+
+| pattern                                     | matches                                                     |
+| ------------------------------------------- | ----------------------------------------------------------- |
+| `x`, `_`                                    | anything: binds `x`; ignores it                             |
+| `1`, `"s"`, `'k`, `nil`, `true`             | a value equal to the literal                                |
+| `[a, b]`                                    | a list of exactly two                                       |
+| `[a, ..rest]`, `[a, ..]`                    | a list of at least one; `rest` the others                   |
+| `[a, .., y, z]` (`%ends`)                   | a list of at least three: the first and the last two        |
+| `a . b`                                     | a pair                                                      |
+| `{"k": p}`, `{"k": p, ..}`, `{"k": p, ..r}` | a map with exactly these keys; at least these; `r` the rest |
+| `point(a, b)`, `point(x: a)`                | a record of that case, its fields by position or name       |
+| `some(v)`, `none()`                         | an option                                                   |
+
+```python
+[first, ..rest] = [1, 2, 3]
+k . v = cons('a, 1)
+{"name": n, ..} = {"name": "ada", "age": 36}
+print(first, rest, k, v, n)
+[a, b] = [1, 2, 3]
+```
+
+```text
+1 (2 3) a 1 ada
+!! LangError: [a, b] doesn't match (1 2 3)
+  at example.ella:5
+```
+
+### 8.3 `case` and `match`
+
+`case e: k: body ...` compares `e` with literal keys (`eq?` on numbers, strings and symbols), `else` last. `match e:`
+tries patterns in order, the first that matches winning; a clause `p if g:` is guarded, tested once `p` matches. A
+value no clause matches is an error at the `match`'s line, and a `match` over a variant must cover every case unless a
+clause matches anything (checked while building).
+
+```python
+def kind(c):
+    case c:
+        "r": "red"
+        else: "other"
+
+def describe(v):
+    match v:
+        0: "zero"
+        [x, ..]: "a list"
+        n if int?(n) and n < 0: "negative"
+        _: "something else"
+
+print(kind("r"), kind("x"), describe(0), describe(-2), describe([1]), describe("s"))
+```
+
+```text
+red other zero negative a list something else
+```
+
+In S-expressions, `case` takes clauses of keys, and `match` matches records and variants by case:
+
+```scheme
+(print (case 'b ((a) 1) ((b c) 2) (else 3)))
+```
+
+```text
+2
+```
+
+### 8.4 Records and variants
+
+`record point(x: num, y: num)` declares a record type: `make_point`, `point?`, `point_x` and `point_y`, a case pattern
+`point(a, b)`, fields `p.x` (`%field`) and copies `p with x: 1` (`%with`). `variant shape:` declares cases, each a
+record. Field types are `num str sym bool any`, lists and vectors of them, or another record or variant. A record has
+no `==`, hash, order or `show` of its own (94c): `@derive(eq, hash, ord, show)` writes instances for them (`derive`,
+and `typed-record`, which the reader adds after each declaration, registers the type).
+
+```python
+@derive(eq, show)
+record point(x: num, y: num)
+
+variant shape:
+    circle(r: num)
+    rect(w: num, h: num)
+
+def area(s):
+    match s:
+        circle(r): 3 * r * r
+        rect(w, h): w * h
+
+p = make_point(3, 4)
+q = p with x: 10
+print(p.x + p.y, q, p == make_point(3, 4), area(make_circle(2)), area(make_rect(2, 5)))
+```
+
+```text
+7 (point x: 10 y: 4) #t 12 10
+```
+
+### 8.5 Loops: `for` and `while`
+
+`for p in xs: body` runs `body` for each element of the list `xs` (`in` is part of `for`, not an expression), and is
+`nil`. With accumulators, `for x in xs, a = e: body` builds a value: the body's value is the accumulator's next value,
+and the loop's value the last; with several, the body gives a tuple and the loop is their list. `while c, a = e: body`
+(`%while`) does the same with a test in place of the list. Both are tail calls. `while` without accumulators is a
+kernel's loop (§9.8).
+
+```python
+for [a, b] in [[1, 2], [3, 4]]: print(a + b)
+total = for x in 1..=4, acc = 0: acc + x
+[n, steps] = while n > 1, n = 27, steps = 0:
+    (if n % 2 == 0: n / 2 else: 3 * n + 1, steps + 1)
+print(total, n, steps)
+```
+
+```text
+3
+7
+10 1 111
+```
+
+### 8.6 Pipelines, `inspect` and `assert`
+
+`x >>> f >>> g(a)` (`%pipe`) passes each step's value to the next: a name or lambda is called on it, a call gets it as
+its last argument, and a step that mentions `it` gets it only where `it` is. `>>> f` with nothing first is a function.
+`inspect` prints the value and passes it on (`%inspect`). `assert e` is an error at its line if `e` is false, showing
+the two sides of a comparison. `>>>` is the loosest operator, so a pipeline in a comparison is parenthesized:
+`assert (xs >>> sum) == 30`.
+
+```python
+import "lib/std.ella" sum take
+xs = [1, 2, 3] >>> map(x => x * 10) >>> inspect("tens:") >>> take(it, 2)
+print(xs, xs >>> sum)
+assert (xs >>> sum) == 30
+def wrong(): assert (xs >>> sum) == 31
+print(car(try(wrong)))
+assert sum(xs) == 31
+```
+
+```text
+tens: (10 20 30)
+(10 20) 30
+#f
+!! LangError: assert failed: sum(xs) == 31: the sides are (30 31)
+  at example.ella:7
+```
+
+### 8.7 Traits and instances
+
+`trait name[t]: def m(x: t) -> r ...` declares a trait, its methods and their defaults (`trait-default`);
+`instance name[type]: def m(x): ...` writes one, in the file that declares the trait or the type;
+`instance n: name[type]:` is a named instance, given explicitly (`f[ord: n](...)`, `empty_map[h: n]`). A method finds
+its instance by its first argument's type when it runs; where the checker knows the type, the call is direct. A bound
+`[t: name]` on a function says `t` has an instance, and `with-bounds` passes a given one on. The prelude's traits are
+`eq`, `hash`, `key` (`eq` and `hash`), `ord`, `show` and `number`. [guide.md](guide.md)'s "Traits" has the rules.
+
+```python
+record version(major: num, minor: num)
+instance show[version]:
+    def show(v): string_append("v", show(v.major), ".", show(v.minor))
+
+trait pretty[t]:
+    def pretty(x: t) -> str
+instance pretty[int]:
+    def pretty(n): string_append("#", show(n))
+
+print(make_version(1, 2), pretty(7))
+```
+
+```text
+v1.2 #7
+```
+
+### 8.8 The library's splices
+
+std.ella's splices read their argument while the file is built: `fmt("x = {x}")` checks its names and widths and builds
+the string's code; `regex("^a+$")` compiles a matcher; `@memo` before a `def` keeps each call's result for the call
+from outside that made it; `with_memo(f, () => e)` shares one table among `e`'s calls of `f`.
+
+```python
+import "lib/std.ella" fmt regex memo
+x = 7
+print(fmt("x = {x}, padded: [{x:3}]"))
+is_word = regex("^[a-z]+$")
+print(is_word("hello"), is_word("Hi"))
+
+@memo
+def fib(n): if n < 2: n else: fib(n - 1) + fib(n - 2)
+print(fib(80))
+```
+
+```text
+x = 7, padded: [  7]
+#t #f
+23416728348467685
+```
+
+## 9. Stages
+
+A value is known at a stage. Stage 0 is when the program runs; stage −1 is when the file is built; stage 1 is code that
+stage 0 holds, to run later. A bracket moves up a stage and an escape down; the level check (11) rejects a program that
+uses a value at a stage it doesn't exist at.
+
+### 9.1 Brackets, escapes and `run`
+
+`` `(e) `` (`code`) is the code for `e`; inside it `$e` (`esc`) evaluates `e` now and splices the code it gives;
+`run(c)` runs code. A value used inside a bracket is persisted (cross-stage persistence, R5): a number, string, symbol
+or boolean becomes a literal, a list or vector of them is rebuilt, and anything else is embedded by reference. `lift`
+makes a value code explicitly. A module-level name inside a bracket stays a reference to it.
+
+```python
+def add_code(a, b): `($a + $b)
+c = add_code(`(1), `(2))
+k = 10
+print(c, run(c), `(k + 1), code?(c))
+```
+
+```text
+`(+ 1 2) 3 `(+ k 1) #t
+```
+
+```scheme
+(def (power n x) (if (= n 0) `1 `(* ~x ~(power (- n 1) x))))
+(def c `(fn (y) ~(power 3 `y)))
+(print c)
+(print ((run c) 2))
+```
+
+```text
+`(fn (y_1) (* y_1 (* y_1 (* y_1 1))))
+8
+```
+
+An escape that isn't given code is an error, found before anything runs:
+
+```scheme
+(print `(+ 1 ~(+ 2 3)))
+```
+
+```text
+!! level check failed for example.msp:
+  - line 1: top-level form 1: ~ expects code, but this expression has type num
+      in: ~(+ 2 3)
+```
+
+### 9.2 Code as later values
+
+A code value stands for a value known later (43). A pure primitive given code builds code; `if`, `and`, `or` and
+`match` on code generate every branch; while generating, a name bound to code is a `genlet`, placed where its uses are
+(13); a value given where code is wanted is made code. While generating, an effect isn't performed: its call is
+generated (R6). [surface-syntax.md](surface-syntax.md) §2 states the six rules. `genlet` names code explicitly, and
+`gen-let`, `gen-fn`, `gen-app` and the other `gen-` functions build Core directly.
+
+```python
+def twice(x): x + x
+print(`(fn(y): $twice(`(y))), twice(3))
+```
+
+```text
+`(fn (y_1) (+ y_1 y_1)) 6
+```
+
+### 9.3 Staged functions
+
+A function with a `[]` group, `def f[k](x)`, is staged: the `[]` parameters are known now and the `()` ones later. A
+call `f[k](x)` with code among its `()` arguments is generated, once per distinct key `k` (a call that meets its own
+key again while being generated is recursion in the generated code); `f[k]` is the generated function, compiled and
+memoised; `generated(f, k)` is its code; and `f(k, x)`, the erasure, computes the same with nothing staged. A `[]`
+argument that is itself code is an error ("n must be known now"). Locally, `staged-fn` makes one.
+
+```python
+def power[n](x):
+    if n == 0: 1
+    elif n % 2 == 0:
+        half = power[n / 2](x)
+        half * half
+    else: x * power[n - 1](x)
+
+print(surface_show(generated(power, 5)))
+print(power[5](2), power(5, 2))
+```
+
+```text
+fn(x):
+    half = x * 1
+    half2 = half * half
+    x * (half2 * half2)
+32 32
+```
+
+### 9.4 Building: stage −1 and `$`
+
+At the top of a file, a line that is `$e` runs `e` while the file is built and is the code it returns; in any other
+top-level form a `$` quotes the form (`x = $e` is ``~`(def x ~e)``), so it runs while building and the form gets its
+code. `quote:` and a block is the code of the block. Stage −1 code has no effects but `read_file` of the program's own
+package (26), so a build is deterministic and can be cached (`--cache=DIR`); it sees the file's imports, not its own
+definitions, which exist only when it runs.
+
+```python
+import "lib/std.ella" sum
+six = $lift(sum([1, 2, 3]))
+c = quote:
+    a = 1
+    a + 1
+print(six, run(c))
+```
+
+```text
+6 2
+```
+
+### 9.5 The erasure
+
+Moving every `[]` argument into the parentheses, and dropping brackets and escapes, gives the unstaged program, the
+erasure (31): staging changes when work is done, never what is computed. `./eb --erase-check` compares each `run` with
+its erasure. A binding nothing uses is dropped from generated code, so a trap in dead code doesn't happen.
+
+### 9.6 Splices
+
+A splice runs while the file is built: it is given its arguments as code and returns the code that replaces the call.
+`splice name(params): body` declares one (`def~` and `splice-args`); each parameter has a kind:
+
+| kind            | the splice is given                                                     |
+| --------------- | ----------------------------------------------------------------------- |
+| (none), `code`  | the argument's code, built in the caller's scope                        |
+| `block`         | a block's code                                                          |
+| `block(x, ...)` | a function from code to code: the block, with `x` bound to its argument |
+| `name`          | the name written                                                        |
+| `syntax`        | the syntax closure: the source and its scope                            |
+| a pattern       | `i in range(n)`: the parts of an argument of that shape                 |
+
+The prelude's stage −1 helpers are visible to a splice's body, among them `concat`, `memq`, `assq`, `filter-list` and
+`dispatch` (the function `derive` writes a method's dispatch with). A splice body follows the same rules as any code:
+given code, `not test` is code and an `if` generates both branches. A syntax closure is read with `syntax_datum`
+(`syntax->datum`) and `syntax-parts`, built in its own scope with `code_of` (`code-of`, `code-of-body`), made from a
+name written where it was with `datum->syntax`, tested with `syntax-bound?`, and `syntax-error` reports an error at the
+call's line. A block sees only the names its kind binds, so a splice's own names can't capture the caller's: splices
+are hygienic. In S-expressions, `(def~ (name . params) body)` defines a splice given syntax closures, and
+`(def~ name e)` a stage −1 value.
+
+```python
+splice unless(test, body: block):
+    if not test: body else: nil
+
+splice repeat(i in range(n), body: block(i)):
+    quote:
+        def go(k): if k < $n: do($body(`(k)), go(k + 1)) else: nil
+        go(0)
+
+unless 1 > 2: print("one isn't more than two")
+repeat j in range(2): print("j =", j)
+```
+
+```text
+one isn't more than two
+j = 0
+j = 1
+```
+
+```scheme
+(def~ (swap-args f a b) `(~(code-of f) ~(code-of b) ~(code-of a)))
+(def~ (show-source e) `(print ~(lift (show (syntax->datum e))) "is" ~(code-of e)))
+(print (swap-args - 1 10))
+(show-source (* 6 7))
+```
+
+```text
+9
+(* 6 7) is 42
+```
+
+### 9.7 Decorators
+
+`@d(a)` on the line before a declaration of `x` is the declaration, then the splice call `d(a, x)`; before a `def`, it
+is `d(a, def ...)`, and the code the splice returns is defined in the def's place (98). `derive` and `memo` are used
+so.
+
+### 9.8 Kernels
+
+Code given to `offshore` (or `kernel`, or a library such as [lib/c.eb](../lib/c.eb)) is compiled to C by cgen, where
+Core's `set!` and `while` exist: `var x = e` declares a variable a kernel assigns, `while c: body` loops, integers are
+`i64` (their `+ - *` trap on overflow, and `+% -% *%` wrap), sized integers (`u8` ... `i32`, `u64`) are storage
+narrowed with `as-u8` ... (`as-t` traps when a value doesn't fit) or `wrap-u8` ... (`wrap-t` wraps), a slice is a
+vector the kernel reads and writes in place (`inout`), and proofs remove bounds checks (`index-proof`, `trust-index`,
+`unchecked-ref`, which only the standard library may name). The experiments that define kernels are 20, 27, 36–42, 48,
+79 and 81; [examples/07-proofs.ella](../examples/07-proofs.ella) is one in the surface syntax.
+
+## 10. Effects and capabilities
+
+An effect is a primitive that acts on the world. Only the program's own stage-0 code, the file `./eb` was given, can
+name one (26): a library that names one is an error where it is imported, so a library is given the effects it uses as
+arguments (and a test can give it a fake). Stage −1 code (a splice's body, a `$`) has none but `read_file` of the
+program's package. While generating code, an effect is generated, not performed (R6). The effects, from builtins.eb:
+
+| effect                                                                                                                            | what it does                                                                |
+| --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `print`                                                                                                                           | prints its arguments, separated by spaces, and a newline                    |
+| `read-file`, `write-file`, `list-dir`                                                                                             | a file's bytes; write a file; a directory's names, sorted                   |
+| `read-line`, `read-stdin`                                                                                                         | `some(line)` of stdin or `none()` at its end; the rest of stdin             |
+| `command-line`, `env-var`, `exit`                                                                                                 | the arguments after the file; `some(value)` or `none()`; end, with a status |
+| `run-process`                                                                                                                     | `run_process([prog, arg ...], input)`: `(status . output)`                  |
+| `clock-ns`, `wall-time`, `time-per-call`, `bench`                                                                                 | the clocks                                                                  |
+| `load`, `check`, `compiled?`, `compiling?`                                                                                        | load a module at run time; type-check a source; ask the tier                |
+| `trust-index`                                                                                                                     | an index proof, trusted (42)                                                |
+| `c-compile`, `c-exe`, `c-exec`, `c-run`, `c-load`, `c-call`, `c-import`, `c-write`, `c-emit`, `c-debug`, `c-time`, `c-hosted-run` | compile and run C (20, 27, 41, 62)                                          |
+| `hosted-exe`, `hosted-heap`, `hosted-load`, `eb-build`                                                                            | build programs with the hosted tier; the native program builds itself       |
+| `image-save`, `image-load`                                                                                                        | write and read an image of values (32)                                      |
+| `allocs`, `steps`, `words`, `regions`, `live-peak`, `trace-regions`, `dump-trace`, `par-stats`, `module-instances`, `%quiet`      | the implementation's meters (21, 33, 34)                                    |
+
+```python
+args = command_line()
+print(args, env_var("NO_SUCH_VARIABLE_HERE"))
+r = run_process(["echo", "hi"], "")
+print(r)
+```
+
+```text
+nil #<none>
+(0 . "hi\n")
+```
+
+A library may not name an effect:
+
+```python
+import "lib/std.ella" sum
+x = $print("while building")
+```
+
+```text
+!! StageError: print is an effect, and stage -1 code has none: a build must be deterministic (read-file reads only the package)
+  at example.ella:2
+```
+
+**Privileged names** (28) are what only the standard library (lib/ and the prelude) may name, as only Rust's std may
+use `unsafe`: `index-proof`, `unchecked-add`, `unchecked-ref` and `unchecked-set!`. The evaluator's interface to the
+implementation (builtins.eb's `eval-prims`, all named `%...`) is privileged too.
+
+## 11. Values and their operations
+
+| value          | written                                     | tested with                 |
+| -------------- | ------------------------------------------- | --------------------------- |
+| integer        | `42`, `-7`: any size, a bignum past 64 bits | `int?`, `num?`              |
+| float          | `1.5`, `2.5e-3`: IEEE double                | `float?`, `num?`            |
+| boolean        | `true`, `false` (`#t`, `#f`)                |                             |
+| string         | `"text"`: bytes                             | `str?`                      |
+| symbol         | `'oslo`                                     | `sym?`                      |
+| the empty list | `nil`                                       | `null?`                     |
+| pair, list     | `a . b`, `[1, 2]`                           | `pair?`                     |
+| vector         | `vector(1, 2)`                              | `vector?`                   |
+| map            | `{"a": 1}`, `empty_map`                     | `map?`                      |
+| record         | `make_point(1, 2)`                          | `record?`, `point?`         |
+| function       | `fn(x): e`, `x => e`, `(+)`                 |                             |
+| code           | `` `(e) ``                                  | `code?`                     |
+| syntax closure | a splice's `syntax` parameter               | `syntax?`                   |
+| builder        | `transient(v)`, `string_builder()`          | `transient?`                |
+| option         | `some(v)`, `none()`                         | `option?`, `some?`, `none?` |
+| key proof      | `keys_of(m)`, `key_in(m, k)`                | `key-proof?`                |
+| index proof    | the standard library's (28)                 | `proof?`                    |
+
+Values are immutable: an operation returns a new value. The one exception is a **builder**: `transient(v)` makes a
+mutable copy of a vector, map or string, `push!`, `map-set!`, `map-remove!` and `vector-set!` change it, and `freeze!`
+makes it an ordinary value again. A builder is written only in the arena it was made in, each top-level form or
+`with-arena` (49). Integers and floats never mix: `1 + 1.5` is an error. **Equality**: `==` (`equal?`) compares
+structurally (a record by its `eq` instance), `eq?` compares identity (and small values: numbers, symbols, booleans),
+and `=` is numeric; `1 == 1.0` is false.
+
+```python
+print(1 == 1.0, [1, [2]] == [1, [2]], eq?('a, 'a), 7 / 2, -7 / 2, -7 % 2)
+print(foldl((a, b) => a * b, 1, 1..=25), 2.0 * 1.5)
+```
+
+```text
+#f #t #t 3 -4 1
+15511210043330985984000000 3.0
+```
+
+The operations, by what they work on. Each is a primitive of builtins.eb (`prims`, typed in its `types`), or a function
+base.eb or the prelude defines.
+
+| on                               | operations                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| numbers                          | `+ - * /` (integer `/` rounds down), `mod` (`%`), `+% -% *%` (wrapping), `negate`, `< <= > >= =`, `compare`                                                                                                                                                                                                                    |
+| floats                           | `sqrt exp log sin cos tan atan atan2 pow floor ceiling truncate round`, `int->float float->int`, `float->string string->float`                                                                                                                                                                                                 |
+| sized integers                   | `as-i8 as-i16 as-i32 as-u8 as-u16 as-u32 as-u64` (trap if it doesn't fit), `wrap-i8 wrap-i16 wrap-i32 wrap-u8 wrap-u16 wrap-u32`                                                                                                                                                                                               |
+| any value                        | `eq? equal? not hash show print error try`, `int? float? num? str? sym? pair? null? vector? map? record? code?`                                                                                                                                                                                                                |
+| pairs and lists                  | `cons car cdr list cadr cddr caddr cadddr`, `map foldl foldr length nth range append assoc lookup apply`                                                                                                                                                                                                                       |
+| strings                          | `string-length string-ref substring string-append string-concat string-find string`, `symbol->string string->symbol symbol-append`                                                                                                                                                                                             |
+| vectors                          | `vector vector-ref vector-length vector-set list->vector vector->list`                                                                                                                                                                                                                                                         |
+| maps                             | `empty-map map-get map-set map-has? map-remove map-size map-keys`, `map-keyed map-key-instance`, `index`                                                                                                                                                                                                                       |
+| builders                         | `transient transient? push! freeze! map-set! map-remove! vector-set! with-builder builder-arena builder-arena! builder-info with-arena`                                                                                                                                                                                        |
+| options and keys                 | `some none some? none? option? some-value value-or`, `key-in keys-of key key-proof?`                                                                                                                                                                                                                                           |
+| records                          | `make-record record-get record-tag record-fields record? record-of? record-in? declared declared-records declared-here?`                                                                                                                                                                                                       |
+| traits and instances             | `declare-trait! declare-instance! declare-instance-taker! instance-declared? instance-method instance-method-of instance? instance-trait instance-in make-instance inst-fn inst-fn0 value-kind in-syms? zero one number-int-instance number-float-instance with-instance apply-with-instances take-instances instance-lookups` |
+| types                            | `typed-value typed-entry declare-typed! declare-bounded! bounded-of check`                                                                                                                                                                                                                                                     |
+| code                             | `code? lift genlet mkgenlet run generated staged-fn same-code? code-const? code-value code-report code-authority source-code surface-show content-hash content-digest qualified-name`, `gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or`                                                              |
+| syntax                           | `code-of code-of-body syntax-parts syntax->datum datum->syntax syntax-bound? syntax-error syntax? splice-generate block-fn`                                                                                                                                                                                                    |
+| proofs                           | `index-proof proof? proof-for? proof-index proof-lo proof-hi proof-vectors proof-trusted? trust-index unchecked-ref unchecked-add unchecked-set!`                                                                                                                                                                              |
+| kernels and C                    | `offshore kernel c-prelude c-temp-path c-exit c-fork-join c-hosted-call c-hosted-stats c-image-dump c-image-load hosted-c host-fn? par-map`                                                                                                                                                                                    |
+| images                           | `image-save image-load image-info`                                                                                                                                                                                                                                                                                             |
+| the implementation's instruments | `ticks tick! heap-objects heap-reach object-words map-words program-state scope-check with-locus with-locus-rec trace-floor! trace-id trace-mark trace-reach`: what the experiments measure the implementation with                                                                                                            |
+
+`apply(f, xs)` calls `f` on a list of arguments; `assoc(k, pairs)` is the first `(k . v)` whose key is `eq?` to `k`, or
+`#f`, and `lookup(k, pairs)` its `v`, an error if there is none; `bench(label, thunk)` prints what a thunk returns with
+its cost, steps or time. std.ella's functions (`filter`, `sort`, `split`, sets, queues, heaps, grids, ...) are a
+library, listed in its header and in [guide.md](guide.md).
+
+## 12. Types
+
+Annotations are optional, and code without them means what it did. `def f[t](x: t, n: int) -> list[t]: e` types a
+function, `x: int = e` a binding; the types are `int float str sym bool nil any`, `list[t]`, `vector[t]`, `map[k, v]`
+(`map[k, v, h]` with a key instance), `set[t]`, `option[t]`, tuples `[a, b]`, pairs `a . b`, functions `(a, b) -> r`, a
+record's or variant's name, and type parameters, bounded by traits (`[t: ord]`). The checker (90,
+[lib/types.eb](../lib/types.eb)) runs while the file is built, and its errors stop the program before it runs; an
+annotated function also checks its arguments when it is called, so untyped code passing the wrong value fails there.
+`unchecked(e)` skips the checks for `e`. [types.md](types.md) is the design.
+
+```python
+def first[t](xs: list[t]) -> t: car(xs)
+def area([w, h]: [int, int]) -> int: w * h
+print(first([5, 6]), area([2, 3]))
+print(area(["2", 3]))
+```
+
+```text
+!! type check failed for example.ella:
+  - line 4: top level: area's argument 1 is a [int, int], but this is a [str, int]
+      in: (list "2" 3)
+```
+
+## 13. Errors
+
+An error stops the program, printed as `!! kind: message` and where it was, and its status is 1. There are three times
+one can happen:
+
+- **Reading**: the text isn't the grammar (`line 3: expected an expression, at *`, a tab, an unclosed bracket).
+- **Building**: a name defined twice or unbound, a value at the wrong stage (`level check failed`), a statement that
+  isn't a splice, an effect where there are none (`StageError`), a type error (`type check failed`), or an error a
+  splice raised with `syntax_error`. Nothing has run yet.
+- **Running**: `error(...)`, a failed `assert` or pattern, a primitive given the wrong kind of value (`car of nil`), an
+  integer and a float mixed, a kernel's trap (an index out of bounds, an overflow). Each is a `LangError`, at the line
+  of the source that raised it.
+
+```python
+print("before")
+print(car(nil))
+```
+
+```text
+before
+!! LangError: car of nil
+  at example.ella:2
+```
+
+```python
+print x
+```
+
+```text
+!! StageError: print isn't a splice, so `(print x)` isn't a statement: a call is written print(...)
+  at example.ella:1
+```
+
+An error at run time is not a value: `error` raises, unwinding to the nearest `try`, which gives `(true . value)` or
+`(false . message)`. A lookup that may miss gives an option instead (`m[k]`).
+
+```python
+r = try(() => error("bad input:", 42))
+print(r, try(() => 1 + 1))
+```
+
+```text
+(#f . "LangError: bad input: 42\n  at example.ella:1") (#t . 2)
+```
+
+## Index
+
+Every construct the experiments use (as `tests/reference.py` finds them), and where it is described.
+
+| construct                                                                                   | section                                                                |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `fn`, `let`, `letrec`, `if`, `cond`, `and`, `or`, `else`, `do`, `quote`                     | [6](#6-core-what-a-program-means)                                      |
+| `code`, `esc`, `run`                                                                        | [6](#6-core-what-a-program-means), [9.1](#91-brackets-escapes-and-run) |
+| `set!`, `while`, `var`, `unchecked`                                                         | [6](#6-core-what-a-program-means), [9.8](#98-kernels)                  |
+| `def`, `def~`, `import`, `import~`, `export`, `load`                                        | [7](#7-definitions-and-modules)                                        |
+| `%at`, `%stmt`, `%block`, `%=`, `let*`                                                      | [4](#4-from-the-surface-to-s-expressions), [8.1](#81-blocks--and-var)  |
+| `%let-pattern`, `%p1`, `%pm`, `%pv`, `%ends`, `%map`, `%map-open`, `%map-rest`, `%dots`     | [8.2](#82-patterns)                                                    |
+| `case`, `match`, `%guard`, `%nomatch`, `%pat`                                               | [8.3](#83-case-and-match)                                              |
+| `record`, `variant`, `derive`, `typed-record`, `%field`, `%with`                            | [8.4](#84-records-and-variants)                                        |
+| `for`, `in`, `%acc`, `%while`                                                               | [8.5](#85-loops-for-and-while)                                         |
+| `%pipe`, `%it`, `%inspect`, `assert`, `%tuple`                                              | [8.6](#86-pipelines-inspect-and-assert)                                |
+| `trait`, `instance`, `trait-default`, `with-bounds`, `%named`, `%where`, `%label`           | [8.7](#87-traits-and-instances)                                        |
+| `fmt`, `regex`, `memo`, `with-memo`                                                         | [8.8](#88-the-librarys-splices)                                        |
+| `splice-args`, `%args`, `syntax-datum`, `concat`, `memq`, `assq`, `filter-list`, `dispatch` | [9.6](#96-splices)                                                     |
+| `%decorated`                                                                                | [9.7](#97-decorators)                                                  |
+| `%sig`, `%result`, `%arrow`                                                                 | [12](#12-types)                                                        |

@@ -474,6 +474,7 @@
   (let i (cdr r)
     (cond ((eq? (kind p (- i 1)) 'dedent) r)                       ; a block ends its expression (89)
           ((and (op? p i 'lb) (member? (car r) '(for assert))) r)   ; for [a, b] in xs, assert [x] == y (87)
+          ((and (op? p i 'lp) (eq? (car r) 'assert)) r)             ; assert (xs >>> f) == y: not assert(...) == y (102)
           ((op? p i 'field)                                       ; p.x (94): (%field p x)
            (if (eq? (kind p (+ i 1)) 'name)
                (postfix p (cons (mk (lno p i) (list '%field (car r) (val p (+ i 1)))) (+ i 2)))

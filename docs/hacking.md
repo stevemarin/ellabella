@@ -17,7 +17,8 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 - `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one
   only imports). `tests/golden/NN.out` (interpreted) and `NN--compile.out` (compiled, where different).
 - Docs: README.md (results table), docs/roadmap-usable.md (plan, §6.1 the open steps), docs/roadmap-done.md (the
-  finished steps' rows), docs/guide.md, docs/surface-syntax.md, docs/types.md.
+  finished steps' rows), docs/reference.md (the language, its examples run by tests/reference.py), docs/guide.md,
+  docs/surface-syntax.md, docs/types.md.
 
 ## Native libraries
 
@@ -70,6 +71,7 @@ python3 tests/golden.py [--interpret | --compile] [-v] [NN ...]  # every experim
 python3 tests/erasure.py [NN ...]           # every run against its erasure (31-builders has 1 expected mismatch)
 python3 tests/cache.py [--compile] [NN ...] # two runs with --cache: all hits, same output
 python3 tests/reader.py [--update]          # lib/read.eb, compiled, reads the experiments as recorded (56)
+python3 tests/reference.py [--update]       # docs/reference.md's examples print what it says; it covers the experiments' constructs (102)
 python3 tests/verify.py [--fast]            # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~7 min, --fast skips WP on every experiment
 uv run mypy                                 # strict, tests/
 uv run ruff check tests

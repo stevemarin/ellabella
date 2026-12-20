@@ -271,6 +271,14 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   a genlet doesn't move them. The seed's build-source called native-main with the old parameters, so the seed was
   refreshed by having the old eb0 run the new build program (build-source's text, as a file), whose native program then
   wrote the seed (eb0 writes it back the same).
+- Since 102 docs/reference.md is checked: tests/reference.py runs each `python` and `scheme` block as a program in a
+  directory of its own under build/reference/ (with a `lib` link, so `import "lib/std.ella"` reads the repository's;
+  memo keys each by its text), and compares its output with the `text` block after it. Its coverage reads the
+  experiments with lib/read.eb and lib/surface.eb (a driver run by ./eb), keeps the heads that are constructs
+  (code.eb's `keywords`, the prelude's `def~`s, std.ella's splices, surface.eb's `'%` symbols, `var`, `in`,
+  `splice-args`), and wants each in the reference's last section. A new splice, keyword or reader form an experiment
+  uses, or a new primitive, fails it until the reference describes it. surface.eb's `postfix` doesn't make `assert (` a
+  call.
 - Since 94e types.eb's `resolve!` rewrites, among the forms `type-check-program` returns, a call of a prelude trait's
   name (`builtin-resolved`) or a program's trait's method whose bounded type parameter it knows as a type with the
   instance into a call of the instance's global, from state 45. `with-bounds` takes the def's arity, declares the def
