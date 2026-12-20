@@ -768,12 +768,14 @@
 ;; A file is a block at indentation 0: x = e there is (def x e), and the
 ;; forms above are rewritten. -> a list of forms
 (def (top f)
-  (cond ((head? f '%decorated)
+  (cond ((head? f '%decorated)             ; before a def, d is given the def, and its code replaces it (98)
          (let d (cadr (items f))
            (let decl (caddr (items f))
-             (append (top decl)
-                     (list (stmt (cadr f) (append (if (form? d) (items d) (list d))
-                                                  (list (declared-name decl)))))))))
+             (if (head? decl 'def)
+                 (list (stmt (cadr f) (append (if (form? d) (items d) (list d)) (list decl))))
+                 (append (top decl)
+                         (list (stmt (cadr f) (append (if (form? d) (items d) (list d))
+                                                      (list (declared-name decl))))))))))
         ((and (head? f '%=) (or (pattern-form? (cadr (items f))) (record-pattern? (cadr (items f))))) (top-pattern f))
         ((head? f '%=) (list (at-build (mk (cadr f) (cons 'def (cdr (items f)))))))
         ((head? f 'splice) (list (splice-def f)))

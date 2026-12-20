@@ -67,6 +67,15 @@
 #   regex("^[a-z]+$")      a matcher, a function of a string: does the pattern
 #                          match it somewhere? (lib/regex.eb's patterns: bytes,
 #                          ., [a-z], [^...], \c, *, +, ?, ^ and $)
+# Memoization (98), splices too:
+#   @memo                  before def f(x, y): body, f keeps what each call
+#                          returned in a table, keyed by its arguments (as a map's
+#                          keys are: any data), so a call it has made returns at
+#                          once. The table belongs to one call of f from outside:
+#                          its calls of itself share it, and it is gone when that
+#                          call returns. Parameters may have types, not [ ]
+#   with_memo(f, () => e)  e's value, the calls of f written in e sharing one table
+#                          (gone when e is done): with_memo(ways, () => ways(a) * ways(b))
 # Maps:
 #   map_entries(m)         [cons(k, v), ...] in map_keys's order
 #   map_values(m)          the values, in the same order
@@ -120,6 +129,7 @@ export empty_queue enqueue dequeue queue_empty? empty_deque push_front push_back
 export empty_heap heap_push heap_pop heap_empty?
 export grid grid_width grid_height grid_in? grid_get grid_set neighbours neighbours8 grid_positions grid_find
 export fmt regex to_text pad_left pad_right
+export memo with_memo
 
 # ---------------------------------------------------------------- lists
 def filter[t](ok?: (t) -> bool, xs: list[t]) -> list[t]:
@@ -559,3 +569,59 @@ splice regex(p: syntax):
     if not str?(s): syntax_error(p, string_append("regex: expected a string literal, got ", show(s)))
     m = regex_problem(s)
     if m: syntax_error(p, string_append("regex(", show(s), "): ", m)) else: compile_regex(s)
+
+# ---------------------------------------------------------------- memoization (98)
+# @memo before def f(x, y): body reads as memo(def f(x, y): body): a
+# decorator before a def is given the def, and the code it returns is
+# defined instead. memo returns three definitions:
+#
+#   f%memo(table, x, y)  the body, each f in it a call of f%memo with the
+#                        same table; a call kept in table under [x, y] (x
+#                        alone for one parameter) returns what it returned
+#   f%with(table)        fn(x, y): f%memo(table, x, y)
+#   f(x, y)              f%memo with a table of its own, made in an arena of
+#                        its own (with_arena) and dropped with it
+#
+# The table is a map builder (49), written only in the arena it was made
+# in, so it can't outlive the call that made it. Its code, transient(
+# empty_map), is written where it is made: passed to a function here, a
+# value that isn't a variable is let-bound, and a closed let floats to
+# the top, above the defs, where one table would serve every call.
+splice memo(d: syntax):
+    def bad(what): syntax_error(d, string_append("memo: ", what))
+    if not pair?(syntax_datum(d)): bad(string_append("@memo goes before a def, not before ", show(syntax_datum(d))))
+    parts = syntax_parts(d)
+    if not (syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
+        bad("expected def f(x, ...): body after @memo")
+    hs = syntax_parts(cadr(parts))
+    body = caddr(parts)
+    name = syntax_datum(car(hs))
+    ps = map(syntax_datum, cdr(hs))
+    def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
+    if not sym?(name) or not names?(ps):
+        bad(string_append("def ", show(name), "'s parameters are names (a [ ] one is staged): it can't be memoized"))
+    inner = symbol_append(name, "%memo")
+    def call(t, vs): gen_app(gen_global(inner), cons(t, vs))
+    def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
+    def key(vs): if null?(vs): lift(nil) elif null?(cdr(vs)): car(vs) else: gen_app(`(list), vs)
+    def compute(t, vs, k):         # the body, its f the table's; kept under k
+        def kept(v): gen_do([`(map_set!($t, $k, $v)), v])
+        def with_self(s): gen_let('v, code_of(body, cons(cons(name, s), binds(ps, vs))), kept)
+        gen_let('self, gen_fn(ps, fn(ws): call(t, ws)), with_self)
+    def entry(tvs):
+        t = car(tvs)
+        def look(k): gen_let('kept, `(map_get($t, $k, $t)), fn(h): gen_cond([cons(`(eq?($h, $t)), compute(t, cdr(tvs), k)), cons('else, h)]))
+        gen_let('key, key(cdr(tvs)), look)
+    gen_do([gen_def(inner, gen_fn(cons('table, ps), entry)),
+            gen_def(symbol_append(name, "%with"), gen_fn(['table], fn(t): gen_fn(ps, fn(ws): call(car(t), ws)))),
+            gen_def(name, gen_fn(ps, fn(ws): `(with_arena(() => $(gen_app(gen_global(inner), cons(`(transient(empty_map)), ws)))))))])
+
+# with_memo(f, thunk) calls thunk with the calls of f written in it sharing
+# one table, f%with's, made in an arena of its own.
+splice with_memo(f: syntax, thunk: syntax):
+    name = syntax_datum(f)
+    if not sym?(name): syntax_error(f, string_append("with_memo: expected the name of an @memo function, got ", show(name)))
+    w = datum->syntax(f, symbol_append(name, "%with"))
+    if not syntax_bound?(w): syntax_error(f, string_append("with_memo: ", show(name), " isn't an @memo function"))
+    def run(m): gen_app(code_of(thunk, [cons(name, m)]), nil)
+    `(with_arena(() => $(gen_let('memoized, gen_app(code_of(w), [`(transient(empty_map))]), run))))

@@ -1,0 +1,95 @@
+# 98 — memoization, scoped
+#
+#   ./eb experiments/98-memo.ella
+#
+# An AoC dynamic program counts paths through a graph: the paths from a
+# node are the sum of the paths from each node it leads to. Written as
+# that recursion it is exponential, since it walks every path, one at a
+# time. @memo makes it linear: a call keeps what it returned in a table,
+# keyed by its arguments, so each node is counted once.
+#
+#   @memo
+#   def ways(n, goal): if n == goal: 1 else: sum(map(fn(m): ways(m, goal), exits(n)))
+#
+# Stage 0 is immutable, and the table isn't: it is a map builder (49),
+# made by the outermost call in an arena of its own and passed along
+# through the calls of itself (std.ella's memo generates the code that
+# passes it). It is gone when that call returns, so no table outlives
+# the call tree it serves. with_memo(ways, () => e) shares one table
+# among the calls of ways written in e, gone when e is done.
+#
+# The acceptance test: the evaluator's steps (77) for the recursion
+# without @memo multiplying with each step farther from out, and with it
+# growing by about the same few hundred each; the same counts both ways;
+# a second call costing what the first did (its table is new); and the
+# mistakes errors while the file is built.
+
+import "../lib/std.ella" memo with_memo sum split split_lines map_from trim reverse
+
+# ---------------------------------------- the graph
+# Each line is a node and the nodes it leads to: "you: bbb ccc".
+def parse(text):
+    def node(line):
+        p = split(line, ":")
+        cons(trim(car(p)), split(trim(cadr(p)), " "))
+    map_from(map(node, split_lines(text)))
+graph = parse(read_file("98/day11.txt"))
+def exits(n): map_get(graph, n, nil)
+print("nodes:", map_size(graph) + 1)
+
+def plain_ways(n, goal): if n == goal: 1 else: sum(map(fn(m): plain_ways(m, goal), exits(n)))
+
+@memo
+def ways(n, goal): if n == goal: 1 else: sum(map(fn(m): ways(m, goal), exits(n)))
+
+print("")
+print("=== the answers")
+print("part 1, paths from you to out:", ways("you", "out"))
+# Part 2: the paths from svr to out through both dac and fft, in either
+# order. One table serves the six counts, since its key has the goal too.
+print("part 2, through dac and fft:  ",
+      with_memo(ways, () => ways("svr", "dac") * ways("dac", "fft") * ways("fft", "out")
+                            + ways("svr", "fft") * ways("fft", "dac") * ways("dac", "out")))
+
+# ---------------------------------------- exponential and linear
+# A walk from you to out along each node's first exit; from its nodes
+# 2, 4, ... steps short of out, count the paths to out both ways.
+print("")
+print("=== steps, without @memo and with it")
+def walk(n): if n == "out": ["out"] else: cons(n, walk(car(exits(n))))
+chain = reverse(walk("you"))
+def cost(thunk): cdr(steps(thunk))
+for k in [2, 4, 6, 8, 10, 12]:
+    n = nth(chain, k)
+    plain = steps(() => plain_ways(n, "out"))
+    memoized = steps(() => ways(n, "out"))
+    print("  ", k, "steps from out:", car(plain), "paths;  without", cdr(plain), "steps, with", cdr(memoized),
+          " same:", car(plain) == car(memoized))
+print("   the whole graph, from svr:", ways("svr", "out"), "paths in", cost(() => ways("svr", "out")), "steps")
+
+# ---------------------------------------- the table's scope
+print("")
+print("=== the table lasts one call")
+once = cost(() => ways("svr", "out"))
+again = cost(() => ways("svr", "out"))
+print("a call:", once, "steps; the next:", again, "(a new table):", once == again)
+shared = cost(() => with_memo(ways, () => ways("svr", "out") + ways("svr", "out")))
+print("two calls in one with_memo:", shared, "steps: the second finds the first's count,", shared < 2 * once)
+print(`(with_memo(ways, () => ways("you", "out"))))
+
+# ---------------------------------------- while the file is built
+print("")
+print("=== mistakes, while the file is built")
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+def building(label, src):
+    r = try(fn(): check(src, "98.ella"))
+    print(label, if not car(r): first_line(cdr(r), 0) elif null?(cdr(r)): "fine" else: first_line(car(cdr(r)), 0))
+pre = "import \"../lib/std.ella\" memo with_memo\n\n"
+building("@memo on a def:      ", string_append(pre, "@memo\ndef f(n): if n < 2: n else: f(n - 1) + f(n - 2)\n"))
+building("typed parameters:    ", string_append(pre, "@memo\ndef f(n: int) -> int: n\n"))
+building("a pattern parameter: ", string_append(pre, "@memo\ndef f([a, b]): a + b\n"))
+building("a staged parameter:  ", string_append(pre, "@memo\ndef f[k](x): x + k\n"))
+building("@memo on a record:   ", string_append(pre, "@memo\nrecord point(x: int)\n"))
+building("with_memo, no @memo: ", string_append(pre, "def f(n): n\nx = with_memo(f, () => f(1))\n"))

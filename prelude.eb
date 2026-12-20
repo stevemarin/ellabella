@@ -415,7 +415,7 @@
 ;; ------------------------------------------------------------------ decorators
 ;; @derive(eq, show) before a declaration of point reads as the declaration,
 ;; then derive(eq, show, point): a decorator is a splice given the name the
-;; declaration made, once it is declared.
+;; declaration made, once it is declared (before a def, the def itself: 98).
 (def~ (derive . args)
   (let* ((ds (map syntax->datum args))
          (r (foldl (fn (acc x) (cons x acc)) nil ds))

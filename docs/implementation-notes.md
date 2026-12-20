@@ -232,6 +232,11 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `regex-problem` finds them first. expand.eb's `expand-def` keeps `(def (f x) ...)` a function def only when the body
   built to a `fn`; a genlet needing none of the parameters lands around it, `(let t e (fn ...))`, and the def becomes
   `(def f (let ...))`.
+- Since 98 surface.eb's `top` gives a decorator before a `def` the def itself, `(d a ... (def ...))`, and defines what
+  it returns instead; before anything else it is still the declaration, then `(d a ... name)`. std.ella's `memo` builds
+  its defs with `gen-def` in one `gen-do`, so `gen-global` of `f%memo` resolves (top-forms defines a `do`'s defs before
+  resolving). Code passed to a stage −1 function is let-bound unless it is a variable, and a closed let floats to the
+  top form: write a builder's code where it is made, as `memo`'s `transient(empty_map)` is.
 - Since 97 bracket.eb's `%ev` is expand.eb's `ex-ev`, which under `--cache` hands an escape to `cached-esc` when a
   top-level `~` is running (state 46, set by `expand`'s `esc` branch) and the escape's environment is the globals
   themselves (no binder around it). `esc-hash` is `def-node` and `def-hash` for one expression: `core-canon` of its

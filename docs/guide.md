@@ -105,6 +105,28 @@ def sum_squares(n):                      # local helpers; loops are tail calls
   building a list, is fine for lists of 100,000 or so.
 - A multi-line function value is a local `def`, or `fn(x):` with a block below it.
 
+**Memoization.** `@memo` before a top-level `def` keeps what each call returned, so a recursion that would redo the
+same calls (counting paths, a dynamic program) does each once:
+
+```python
+import "lib/std.ella" memo with_memo
+
+@memo
+def ways(n, goal): if n == goal: 1 else: sum(map(fn(m): ways(m, goal), exits(n)))
+
+ways("you", "out")                                    # one table, for this call and the calls under it
+with_memo(ways, () => ways("a", "b") * ways("b", "c"))   # one table shared by both calls
+```
+
+- The table is keyed by the arguments, as a map's keys are (any data, compared by `==`), and belongs to one call from
+  outside: it is gone when that call returns, so the next call starts with an empty one. `with_memo(f, () => e)` shares
+  one table among the calls of `f` written in `e` (not calls inside functions `e` calls: pass them `f`).
+- Parameters may have types or be patterns; a staged one (`def f[k](x)`) can't be memoized.
+- A key is hashed on every call, so keep the arguments small (a node, a position) and the big data (the graph) a
+  top-level name. With more than one parameter the key is a list made by each call, and a table of keys or values made
+  during the call is rescanned whenever memory is collected, so it slows as it grows (a 300 × 300 grid of positions: 12
+  s); one integer or an existing string as the key doesn't.
+
 ## Types
 
 ```python
@@ -567,4 +589,4 @@ results are planned.
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
   ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match, 92 options, 93 known maps, 94
   records, 94b map keys, 94c traits, 94d chosen instances, 94e instances resolved while building, 95 a file's imports
-  while it is built, 96 checked formats, 97 input parsed while building).
+  while it is built, 96 checked formats, 97 input parsed while building, 98 memoization).

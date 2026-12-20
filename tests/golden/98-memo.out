@@ -1,0 +1,30 @@
+nodes: 193
+
+=== the answers
+part 1, paths from you to out: 172726109
+part 2, through dac and fft:   248137984
+
+=== steps, without @memo and with it
+   2 steps from out: 3 paths;  without 396 steps, with 588  same: #t
+   4 steps from out: 6 paths;  without 975 steps, with 1189  same: #t
+   6 steps from out: 24 paths;  without 3999 steps, with 2568  same: #t
+   8 steps from out: 342 paths;  without 55323 steps, with 6175  same: #t
+   10 steps from out: 1874 paths;  without 301349 steps, with 8179  same: #t
+   12 steps from out: 5136 paths;  without 825765 steps, with 9275  same: #t
+   the whole graph, from svr: 8455810186 paths in 28416 steps
+
+=== the table lasts one call
+a call: 28416 steps; the next: 28416 (a new table): #t
+two calls in one with_memo: 28451 steps: the second finds the first's count, #t
+`(with-arena
+   (fn ()
+     (let memoized_1 (ways%with (transient empty-map))
+       ((fn () (memoized_1 "you" "out"))))))
+
+=== mistakes, while the file is built
+@memo on a def:       fine
+typed parameters:     fine
+a pattern parameter:  fine
+a staged parameter:   LangError: memo: def f's parameters are names (a [ ] one is staged): it can't be memoized
+@memo on a record:    LangError: memo: @memo goes before a def, not before point
+with_memo, no @memo:  LangError: with_memo: f isn't an @memo function
