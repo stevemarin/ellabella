@@ -28,6 +28,17 @@ print("part 1:", part1(xs))
 - Indentation is 4 spaces (a tab is an error). A line ending in `:` opens a block.
 - A block's last line is its value. There is no `return`.
 
+Input that doesn't change can be read and parsed while the file is built, with `$` (put `parse` in a library: a `$`
+calls what the file imports, not what it defines):
+
+```python
+import "day01-parse.ella" parse
+xs = $lift(parse(read_file("day01.txt")))   # xs is a constant in the program
+```
+
+Run it with `./eb --cache=DIR program.ella` and later runs take `xs` from the cache instead of reading and parsing
+again; an edit to `day01.txt` or to `parse` makes the next run parse it again.
+
 ## Values
 
 | Write                        | It is                                                 |
@@ -556,4 +567,4 @@ results are planned.
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
   ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match, 92 options, 93 known maps, 94
   records, 94b map keys, 94c traits, 94d chosen instances, 94e instances resolved while building, 95 a file's imports
-  while it is built).
+  while it is built, 96 checked formats, 97 input parsed while building).

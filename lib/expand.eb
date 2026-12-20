@@ -57,7 +57,9 @@
 ;; is every bracket checked against Core's grammar (later.eb's; the
 ;; prototype's MSP_CHECK_CORE)? 42 --erase-check's state, or #f, 43 print's
 ;; quiet depth, a builder (later.eb's), 44 --cache's state, or #f (below),
-;; 45 the instances the program declared (94c, "instances" below).
+;; 45 the instances the program declared (94c, "instances" below), 46 is
+;; a top-level ~ running (its $s are cached, 97), 47 the files stage -1
+;; code read while a cached $ ran, a builder of (path . digest), or #f.
 
 (import "read.eb")
 (import "code.eb")
@@ -75,7 +77,7 @@
         ex-basename ex-statement? ex-clip-flat ex-splice-of ex-splice-fn ex-splice-fixed ex-here
         ex-splice-located ex-syntax ex-syntax-env ex-syntax-datum ex-syntax-n ex-syntax-module
         ex-nth ex-var-binding? ex-splice? ex-module-build? ex-config ex-fn-asts ex-source-path ex-check-forms path-join
-        ex-instance ex-instance-fn ex-instances)
+        ex-instance ex-instance-fn ex-instances ex-ev)
 
 ;; ---------------------------------------------------------------- state
 (def (ex-init! cfg read)
@@ -97,6 +99,7 @@
         (push! s #f) (push! s #f)          ; 42, 43: --erase-check, print's quiet depth (later.eb's)
         (push! s #f)                       ; 44: --cache=DIR (the generation cache, 32)
         (push! s empty-map)                ; 45: the instances (94c, below)
+        (push! s #f) (push! s #f)          ; 46, 47: a top-level ~ running, a $'s reads (97)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -327,7 +330,7 @@
                    (cx! c 15 (append (if (eq? (cx c 15) 'all) nil (cx c 15)) (vec-from f 1)))
                    nil))
               ((eq? h 'esc)
-               (let v (ev-now (build-module (vector-ref f 1) -1))
+               (let v (with-slot 46 #t (fn () (ev-now (build-module (vector-ref f 1) -1))))
                  (do (if (code-value? v) nil
                          (lang-error (string-append "a top-level ~ must return code, got " (show-value v))))
                      (check-closed v)
@@ -618,6 +621,65 @@
                                           (show-int (/ (+ (vector-ref s 5) 500000) 1000000)) " ms to load")))
                 nil)))
       nil))
+;; A $ in a top-level form (x = $lift(parse(read_file("input.txt"))), 97):
+;; its value taken from DIR too, made from the same code and what it
+;; reaches (def-hash's), and from files that read-file gave it then with
+;; the same content. An entry is "NS\nN\n" (how long it took, how many
+;; files), N lines "digest path", then the image. bracket.eb's %ev: an
+;; escape's code, now; cached when it is a top-level ~'s and binds nothing
+;; (its environment the globals), so it depends on nothing but its code.
+(def (ex-ev ast env)
+  (if (and (st 46) (st 44) (eq? env (st 6))) (cached-esc ast env) (eb-ev ast env)))
+(def (esc-read! path text)         ; read-file at stage -1: what a cached $ read
+  (do (if (st 47) (push! (st 47) (cons path (content-digest text))) nil) text))
+(def (esc-name ast)                ; $ where it is, as one word: $97.ella:12
+  (let w (core-where ast)
+    (letrec go (fn (i) (cond ((< i 0) w) ((= (string-ref w i) 32) (substring w (+ i 1) (string-length w))) (else (go (- i 1)))))
+      (string->symbol (string-append "$" (go (- (string-length w) 1)))))))
+(def (esc-hash ast)                ; -> (hash . impure?), as def-node and def-hash make a def's
+  (let* ((deps (transient empty-map)) (flags (transient (vector #f))) (gm (transient empty-map))
+         (canon (core-canon ast gm deps flags 0))
+         (globals (genv-globals (st 6)))
+         (parts (map (fn (d) (cond ((map-has? (cache-st 2) d)
+                                    (let h (def-hash d) (do (if (cdr h) (impure! flags) nil) (car h))))
+                                   ((map-has? globals d)
+                                    (string-concat (list (symbol->string d) "=" (value-canon (map-get globals d) flags))))
+                                   (else (symbol->string d))))
+                     (sort-syms (map-keys deps)))))
+    (cons (content-digest (string-concat (list canon " | " (string-join-with " " parts)))) (vector-ref flags 0))))
+(def (cached-esc ast env)
+  (with-slot 46 #f
+    (fn () (let* ((name (esc-name ast)) (h (esc-hash ast)))
+             (if (cdr h)
+                 (do (cache-bump! 2 1) (cache-trace name "effects") (eb-ev ast env))
+                 (let* ((key (content-digest (string-concat (list (cache-st 10) " $ " (car h)))))
+                        (path (path-join (cache-st 0) (string-append key ".img")))
+                        (r (try (fn () (read-text path))))
+                        (entry (if (car r) (esc-entry (cdr r)) #f)))
+                   (if entry
+                       (let* ((t0 ((cache-st 9))) (v ((cache-st 7) (cdr entry))))
+                         (do (cache-bump! 0 1) (cache-bump! 4 (car entry)) (cache-bump! 5 (- ((cache-st 9)) t0))
+                             (cache-trace name "hit")
+                             v))
+                       (let* ((reads (transient (vector))) (t0 ((cache-st 9)))
+                              (v (with-slot 47 reads (fn () (eb-ev ast env))))
+                              (t (- ((cache-st 9)) t0)) (img ((cache-st 6) v)))
+                         (if (not img)
+                             (do (cache-bump! 3 1) (cache-trace name "not imageable") v)
+                             (do ((cache-st 8) path
+                                  (string-concat (cons (show-int t) (cons "\n" (cons (show-int (vector-length reads)) (cons "\n"
+                                    (append (flat-map (fn (p) (list (cdr p) " " (car p) "\n")) (vec->list reads)) (list img))))))))
+                                 (cache-bump! 1 1) (cache-trace name "stored") v))))))))))
+(def (esc-entry text)              ; -> (ns . image) if every file it read is as it was, else #f
+  (let* ((a (cache-newline text 0)) (b (cache-newline text (+ a 1)))
+         (n (string->number-or-0 (substring text (+ a 1) b))))
+    (letrec go (fn (i k)
+                 (if (= k 0) (cons (string->number-or-0 (substring text 0 a)) (substring text i (string-length text)))
+                     (let* ((e (cache-newline text i)) (sp (esc-space text i))
+                            (r (try (fn () (content-digest (read-text (substring text (+ sp 1) e)))))))
+                       (if (and (car r) (equal? (cdr r) (substring text i sp))) (go (+ e 1) (- k 1)) #f))))
+      (go (+ b 1) n))))
+(def (esc-space s i) (if (= (string-ref s i) 32) i (esc-space s (+ i 1))))
 ;; A definition's hash: its canonical text with what it reaches, the
 ;; definitions in one strongly connected component (Tarjan) hashed together
 ;; (Interp.def_hash) -> (hash . impure?)
@@ -808,7 +870,7 @@
   (let d (cx c 5)
     (make-prim 'read-file
                (fn (a) (let* ((p (vector-ref a 0)) (full (path-join d p)))
-                         (if (starts-with? full (string-append d "/")) (read-text full)
+                         (if (starts-with? full (string-append d "/")) (esc-read! full (read-text full))
                              (lang-error (string-append "read-file at stage -1: " p " is outside the package")))))
                1)))
 (def (ex-generated-effect e name)  ; an effect named in a surface splice's body: generated (R6)

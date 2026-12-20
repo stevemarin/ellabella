@@ -232,6 +232,13 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `regex-problem` finds them first. expand.eb's `expand-def` keeps `(def (f x) ...)` a function def only when the body
   built to a `fn`; a genlet needing none of the parameters lands around it, `(let t e (fn ...))`, and the def becomes
   `(def f (let ...))`.
+- Since 97 bracket.eb's `%ev` is expand.eb's `ex-ev`, which under `--cache` hands an escape to `cached-esc` when a
+  top-level `~` is running (state 46, set by `expand`'s `esc` branch) and the escape's environment is the globals
+  themselves (no binder around it). `esc-hash` is `def-node` and `def-hash` for one expression: `core-canon` of its
+  Core, each def it names by `def-hash`, other globals by `value-canon`. While a missed `$` runs, state 47 collects
+  `(path . digest)` for each file the package reader (`ex-package-reader`, through `esc-read!`) gives it; its entry
+  holds them before the image, and `esc-entry` takes it only if each file still has that digest. A `$` file's own
+  `def~` function is a closure, which `value-canon` makes impure: such a `$` runs every time.
 - Since 94e types.eb's `resolve!` rewrites, among the forms `type-check-program` returns, a call of a prelude trait's
   name (`builtin-resolved`) or a program's trait's method whose bounded type parameter it knows as a type with the
   instance into a call of the instance's global, from state 45. `with-bounds` takes the def's arity, declares the def

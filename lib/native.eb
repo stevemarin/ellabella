@@ -247,7 +247,7 @@
      (%bind . later-bind) (%code-if . later-code-if) (%code-andor . later-code-andor)
      (%ev-do . later-ev-do) (%effect-call . later-effect-call) (%hook-apply . core-hook-apply)
      ;; bracket.eb's and place.eb's -> code.eb's
-     (%bound? . core-bound?) (%env-ref . core-env-ref) (%ev . eb-ev) (%guarded . guarded)
+     (%bound? . core-bound?) (%env-ref . core-env-ref) (%ev . ex-ev) (%guarded . guarded)
      ;; bracket.eb's names and splices -> names.eb's (60)
      (%global-name . global-name) (%splice-call . splice-call) (%statement-check . check-statement)
      (%splice? . ex-splice?) (%module-build? . ex-module-build?)

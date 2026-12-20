@@ -1,0 +1,34 @@
+# 97 — input parsed while building
+#
+#   ./eb --cache=DIR --cache-trace experiments/97-parsed-input.ella
+#
+# An AoC program reads its input and parses it, every run, though the
+# input never changes. Written with a $, the parse runs while the file is
+# built, and the program has the parsed value in it as a constant:
+#
+#   input = $lift(parse(read_file("97/day02.txt")))
+#
+# With --cache=DIR the generation cache (32) keeps that $'s value too: a
+# second run takes it from its image, so the program's read_file and
+# parse don't run. The entry is keyed by the $'s code and what it reaches
+# (parse, and std.ella's functions under it, by content), and it records
+# each file read_file gave it, by content: an edit to day02.txt, or to
+# parse, makes the next run parse again.
+#
+# The acceptance test: tests/cache.py runs this file twice with one cache,
+# the $ stored by the first run and a hit in the second, then edits
+# day02.txt and checks that the $ is the one miss, and that the output is
+# what an empty cache gives.
+
+import "../lib/std.ella" sum minimum maximum last
+import "97/day02.ella" parse
+
+# 1000 rows of 8 numbers, parsed while the file is built
+input = $lift(parse(read_file("97/day02.txt")))
+
+def spread(r): maximum(r) - minimum(r)
+def ends(r): car(r) * last(r)
+
+print("rows:", length(input), " numbers in the first:", length(car(input)))
+print("part 1:", sum(map(spread, input)))
+print("part 2:", sum(map(ends, input)))

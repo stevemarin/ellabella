@@ -7,10 +7,12 @@ stored by the first run; hits, and misses, in the second; defs that reach an
 effect, and values that are resources (both evaluated every time); how long
 the hits took to generate in the first run, and to load in the second.
 
-Then each edit in EDITS (35): run the experiment, edit it in place, and run
-it again with the same cache. The defs that miss must be exactly the ones
-expected, those that reach the edit, and the output must be what a run of
-the edited program with an empty cache prints.
+Then each edit in EDITS (35): run the experiment, edit it (or a file of its
+own directory, experiments/NN/) in place, and run it again with the same
+cache. The defs that miss must be exactly the ones expected, those that
+reach the edit, and the output must be what a run of the edited program
+with an empty cache prints. A $ in a top-level form is cached too (97),
+named $file:line.
 
   python3 tests/cache.py                 every experiment, interpreted
   python3 tests/cache.py --compile 18    only 18, compiled
@@ -21,6 +23,7 @@ on stdout).
 
 import os
 import re
+import shutil
 import sys
 import tempfile
 
@@ -40,14 +43,23 @@ type Run = tuple[str, Stats | None, Times]
 TIMES = re.compile(r"the hits took (\d+) ms to generate, (\d+) ms to load")
 TRACE = re.compile(r"^cache: (\S+): (hit|stored|effects|not imageable)$")
 
-# experiment -> (text, its replacement, the defs that must miss after it).
-# 18's orders: the data, and expected, which interprets the queries over it;
-# the compiled queries take the tables as arguments, so they hit.
-EDITS: dict[str, tuple[str, str, list[str]]] = {
+# experiment -> (the file edited, None for the experiment's own, else a
+# path under experiments/; text; its replacement; the defs that must miss
+# after it). 18's orders: the data, and expected, which interprets the
+# queries over it; the compiled queries take the tables as arguments, so
+# they hit. 97's input: the $ that parses it, which read it.
+EDITS: dict[str, tuple[str | None, str, str, list[str]]] = {
     "18-query-compiler": (
+        None,
         "(def orders (mk-orders 0 200 20))",
         "(def orders (mk-orders 0 201 20))",
         ["orders", "expected"],
+    ),
+    "97-parsed-input": (
+        "97/day02.txt",
+        "147 8 625 238 455 876 989 786\n",
+        "147 8 625 238 455 876 989 787\n",
+        ["$97-parsed-input.ella:27"],
     ),
 }
 
@@ -88,7 +100,7 @@ def run_file(path: str, mode: list[str], cache: str, cwd: str) -> tuple[Run, lis
 def run_edit(name: str, mode: list[str]) -> tuple[list[str], list[str], bool]:
     """-> (the defs that missed after the edit, those expected, and whether
     the output was what an empty cache gives)."""
-    old, new, expected = EDITS[name]
+    edited, old, new, expected = EDITS[name]
     with (
         tempfile.TemporaryDirectory() as tree,
         tempfile.TemporaryDirectory() as cache,
@@ -96,14 +108,17 @@ def run_edit(name: str, mode: list[str]) -> tuple[list[str], list[str], bool]:
     ):
         os.makedirs(os.path.join(tree, "experiments"))
         os.symlink(os.path.join(ROOT, "lib"), os.path.join(tree, "lib"))
-        path = os.path.join(tree, "experiments", name + ".msp")
-        with open(experiment(name)) as f:
+        path = os.path.join(tree, "experiments", os.path.basename(experiment(name)))
+        own = os.path.join(os.path.dirname(experiment(name)), name.split("-")[0])
+        if os.path.isdir(own):
+            shutil.copytree(own, os.path.join(tree, "experiments", os.path.basename(own)))
+        shutil.copy(experiment(name), path)
+        target = path if edited is None else os.path.join(tree, "experiments", edited)
+        with open(target) as f:
             src = f.read()
         assert src.count(old) == 1, f"{name}: the edit's text isn't there once"
-        with open(path, "w") as f:
-            f.write(src)
         run_file(path, mode, cache, tree)
-        with open(path, "w") as f:
+        with open(target, "w") as f:
             f.write(src.replace(old, new))
         (warm, _, _), missed = run_file(path, mode, cache, tree)
         (cold, _, _), _ = run_file(path, mode, empty, tree)
