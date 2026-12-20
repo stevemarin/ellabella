@@ -1,0 +1,2 @@
+# a library: it names write_file, an effect, which it must be given
+def tidy(path): write_file(path, "")

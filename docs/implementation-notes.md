@@ -279,6 +279,19 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `splice-args`), and wants each in the reference's last section. A new splice, keyword or reader form an experiment
   uses, or a new primitive, fails it until the reference describes it. surface.eb's `postfix` doesn't make `assert (` a
   call.
+- Since 104 a surface position is (line . column), the column in characters: surface.eb's tokens are (kind val (line .
+  column)), `lno` gives the pair, and a form is `(%at (line . column) ...)`; expand.eb's `surface->core` makes
+  `at file:line:column`, so what reads a position (expand.eb's `where-file`, check.eb's `line-of`, types.eb's
+  `line-of-form`, cgen.eb's `where-pos`) takes the first colon after the file, not the last. A reader error is
+  `line:column: what`, and `source-forms` prefixes the file. A line break's token is where the line ends (it was the
+  next line's), so a block is at its indent token. A call is at its callee's start (`postfix`'s `start`), an operator
+  at the operator. check.eb's `check-forms-located` and types.eb's `type-check-program` keep each error with the
+  position of the innermost form around it; native.eb's `report-error` and `report-checked` hand an error to
+  lib/errors.eb's `render-error`, which takes the first `.ella` position the message names (a reader's prefix, `at`,
+  `expanding ... at`), and prints the old way when there is none. State 49 says how `error` shows a value: 'value in a
+  `.ella` program (run-source sets it), 'code while a splice called from a `.ella` file runs (`ex-splice-located`);
+  runtime/eb.c's `eb_error` asks the evaluator (`'error-text`, the service of 69) when it is set and a value is given.
+  State 50 is each `.ella` file's path by base name, for its lines; 51 `--verbose`.
 - Since 94e types.eb's `resolve!` rewrites, among the forms `type-check-program` returns, a call of a prelude trait's
   name (`builtin-resolved`) or a program's trait's method whose bounded type parameter it knows as a type with the
   instance into a call of the instance's global, from state 45. `with-bounds` takes the def's arity, declares the def

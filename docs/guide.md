@@ -606,6 +606,39 @@ An error isn't a value: `error` raises, unwinding to the nearest `try`, and the 
 is what turns one into a value. A lookup that may miss gives an option instead (see Maps); `ok(v)` and `err(msg)`
 results are planned.
 
+An error that stops a program is reported where the file has it: its line and column, the line, a caret under what is
+wrong, a short code for its kind, and a hint for a known slip (the Gotchas below):
+
+```text
+!! b.ella:2:7: error[unbound]: unbound variable lenght
+    2 | print(lenght(xs))
+      |       ^^^^^^
+      = hint: did you mean length?
+```
+
+A value in the message is written as you would write it (`[1, 2]`), and a splice's error is at its call; `./eb -v` adds
+every position the error names, the prelude's too. The codes:
+
+| code         | what went wrong                                                                                     |
+| ------------ | --------------------------------------------------------------------------------------------------- |
+| `syntax`     | the file doesn't read: a bracket or string not closed, an indentation, a missing `:`                |
+| `unbound`    | a name nothing defines here; the hint is the nearest name in scope                                  |
+| `reserved`   | `it` or `inspect` where they mean nothing: `it` is a pipeline step's value                          |
+| `statement`  | a line that starts with a function, `print x`: a call is `print(x)`                                 |
+| `splice`     | a splice (`for`, `match`, `record`, your own) refused what it was given                             |
+| `arity`      | a function or splice given the wrong number of arguments                                            |
+| `twice`      | a name defined twice in one file, or bound twice in a pattern                                       |
+| `stage`      | a value used at the wrong stage: a bracket's variable outside it, code where a value must be known  |
+| `effect`     | a library names an effect (`print`, `read_file` ...): only the program has them; pass one in        |
+| `privileged` | a name only the standard library may use                                                            |
+| `type`       | a value of the wrong type: the type check's, or an integer and a float mixed                        |
+| `instance`   | a type with no instance of the trait an operation needs (`==` on a record that doesn't derive `eq`) |
+| `no-match`   | no clause of a `match`, or a pattern, matches the value                                             |
+| `index`      | an index out of range, or a list indexed                                                            |
+| `zero`       | division by zero                                                                                    |
+| `assert`     | an `assert` failed: its sides are shown                                                             |
+| `error`      | the program's own `error(...)`, and anything else                                                   |
+
 ## Gotchas
 
 - **`=` binds; it doesn't assign.** A variable never changes; `var` and `while` without accumulators exist only in
@@ -613,7 +646,9 @@ results are planned.
   "for and assert".
 - **`m[k]` on a map is an option**, `some(v)` or `none()`, not the value: match it, or index with a key proof.
 - **`f [x]` with a space is still `f[x]`**, an index. `for [a, b] in` and `assert [x] == y` are the exceptions.
-- **`in` is only part of `for`.** `x in xs` isn't an expression.
+- **`in` is only part of `for`.** `x in xs` isn't an expression: `has?(s, x)` tests a set.
+- **`print x` isn't a call**: write `print(x)`.
+- **`xs[k]` indexes a vector, not a list**: `nth(xs, k)`, or `list->vector(xs)` once.
 - **A record you declare has no `==`, hash, order or `+` until it derives or writes them** (`@derive(eq, hash)`): see
   Traits.
 - **Lambdas are one line.** For more, use a local `def`.

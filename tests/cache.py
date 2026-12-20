@@ -59,7 +59,7 @@ EDITS: dict[str, tuple[str | None, str, str, list[str]]] = {
         "97/day02.txt",
         "147 8 625 238 455 876 989 786\n",
         "147 8 625 238 455 876 989 787\n",
-        ["$97-parsed-input.ella:27"],
+        ["$97-parsed-input.ella:27:10"],
     ),
 }
 

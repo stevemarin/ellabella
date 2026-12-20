@@ -9,9 +9,9 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   links them (primitives, `native-main`, the compiler); `lib/expand.eb` expansion and modules; `lib/eval.eb`/`core.eb`
   the evaluator; `lib/bracket.eb`/`place.eb`/`code.eb`/`later.eb` brackets and generation; `lib/hosted.eb` Core to C;
   `lib/cgen.eb` kernels to C; `lib/bigint.eb` integers past i64 (99); `lib/surface.eb` the `.ella` reader,
-  `lib/surface-print.eb` its printer; `lib/types.eb` the type checker (90); `lib/std.ella` the standard library for
-  programs; `lib/unicode.ella` graphemes and normalization (100), its tables `lib/unicode-tables.ella`, which
-  `lib/unicode-gen.ella` writes from the UCD.
+  `lib/surface-print.eb` its printer; `lib/errors.eb` how an error in a `.ella` file is reported (104); `lib/types.eb`
+  the type checker (90); `lib/std.ella` the standard library for programs; `lib/unicode.ella` graphemes and
+  normalization (100), its tables `lib/unicode-tables.ella`, which `lib/unicode-gen.ella` writes from the UCD.
 - `builtins.eb`: effects, privileged names, the primitives' names (`prims`) and types (`types`). `base.eb`: the Python
   prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed.
 - `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one
@@ -64,6 +64,7 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 ```bash
 ./eb [--interpret] file.msp                 # the native program runs it, compiling as it runs (71); --self: eb1 does (62)
 ./eb [--cache=DIR [--cache-trace]] [--erase-check] [--check-proofs] [--check-core] [--unchecked] file.msp
+./eb -v file.ella                           # an error with every position it names, the prelude's too (104)
 ./eb build file.msp [dir/name]              # run it, then write its kernels as C (41, 64)
 build/native/eb --build | --seed            # the native program builds itself (62b), or writes bootstrap/eb-seed.c
 python3 tests/all.py [--self] [--no-verify] [NAME ...]  # every harness at once (self if asked), mypy, ruff; reuses unchanged runs

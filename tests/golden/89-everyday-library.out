@@ -90,7 +90,7 @@ min_by of nil:   LangError: min_by: an empty list
 windows of 0:    LangError: windows: n must be at least 1, not 0
 a base of 1:     LangError: string->int: a base is 2 to 36, not 1
 compare 1, "a":  LangError: compare: no order between (1 "a")
-grid_set out:    LangError: grid_set: outside the grid (5 . 5)
+grid_set out:    LangError: grid_set: outside the grid cons(5, 5)
 
 === shortest paths over a grid
   maze steps: 15

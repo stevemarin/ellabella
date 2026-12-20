@@ -842,10 +842,11 @@
 (def (where-pos w)                 ; "at file:line" or "in code generated at file:line" -> (file . line), or #f
   (let k (cond ((bytes-at? w "at " 0) 3) ((bytes-at? w "in code generated at " 0) 21) (else #f))
     (if k
-        (let i (last-colon w (- (string-length w) 1))
-          (if (> i k) (cons (substring w k i) (text-int (substring w (+ i 1) (string-length w)))) #f))
+        (let i (colon-from w k)        ; file:line, or file:line:column (104)
+          (if (> i k) (cons (substring w k i) (text-int (substring w (+ i 1) (colon-or-end w (+ i 1))))) #f))
         #f)))
-(def (last-colon s i) (cond ((< i 0) -1) ((= (string-ref s i) 58) i) (else (last-colon s (- i 1)))))
+(def (colon-from s i) (cond ((>= i (string-length s)) -1) ((= (string-ref s i) 58) i) (else (colon-from s (+ i 1)))))
+(def (colon-or-end s i) (let j (colon-from s i) (if (< j 0) (string-length s) j)))
 (def (text-int s) (letrec go (fn (i n) (if (= i (string-length s)) n (go (+ i 1) (+ (* n 10) (- (string-ref s i) 48))))) (go 0 0)))
 (def (mark cg e)                   ; a #line directive for e's position, if it moves (29)
   (let pos (and (cg-get cg 'lines) (node? e) (where-pos (n-where e)))

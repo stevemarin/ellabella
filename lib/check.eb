@@ -18,16 +18,24 @@
 ;;
 ;;   (check-forms forms globals? eval-prims)  -> the errors, a list of strings
 ;;   globals?: whether a name is a global; eval-prims: eb's interface's names
+;;   (check-forms-located forms globals? eval-prims) -> each error as
+;;     #(text where what names): text check-forms's, where the position of
+;;     the innermost form around it, what the message alone, names the
+;;     local names in scope at an unbound variable (104), else nil
 
 (import "code.eb")
-(export check-forms)
+(export check-forms check-forms-located)
 
 ;; ---------------------------------------------------------------- state: a map builder
 (def (ck-get ck k) (map-get ck k))
 (def (ck-set! ck k v) (map-set! ck k v))
 (def (ck-err ck msg e)
-  (let where (cut-chars (flat e) 90)
-    (push! (ck-get ck 'errors) (string-concat (list (ck-get ck 'ctx) ": " msg "\n      in: " where)))))
+  (let* ((where (cut-chars (flat e) 90))
+         (text (string-concat (list (ck-get ck 'ctx) ": " msg "\n      in: " where)))
+         (at (if (and (core? e) (> (string-length (core-where e)) 0)) (core-where e) (ck-get ck 'where))))
+    (do (push! (ck-get ck 'errors) text)
+        (push! (ck-get ck 'located) (vector text at msg (ck-get ck 'scope)))
+        (ck-set! ck 'scope nil))))
 (def (cut-chars s n)               ; s, or its first n-3 characters and ...
   (if (<= (char-count s 0 0) n) s (string-append (substring s 0 (char-end s 0 (- n 3))) "...")))
 (def (char-count s i k)            ; the characters of s from byte i
@@ -87,16 +95,21 @@
 (def (line-of f)                   ; "line N: ", for a form from a file other than check's
   (let w (core-where f)
     (if (bytes-at? w "at " 0)
-        (let i (last-colon w (- (string-length w) 1))
+        (let i (colon-from w 3)        ; at file:line, or file:line:column (104)
           (if (and (> i 3) (not (equal? (substring w 3 i) "check")))
-              (string-concat (list "line " (substring w (+ i 1) (string-length w)) ": "))
+              (string-concat (list "line " (substring w (+ i 1) (colon-or-end w (+ i 1))) ": "))
               ""))
         "")))
-(def (last-colon s i) (cond ((< i 0) -1) ((= (string-ref s i) 58) i) (else (last-colon s (- i 1)))))
+(def (colon-from s i) (cond ((>= i (string-length s)) -1) ((= (string-ref s i) 58) i) (else (colon-from s (+ i 1)))))
+(def (colon-or-end s i) (let j (colon-from s i) (if (< j 0) (string-length s) j)))
 
-(def (check-forms forms globals? eval-prims)
+(def (check-forms forms globals? eval-prims) (vec->list (freeze! (ck-get (check-run forms globals? eval-prims) 'errors))))
+(def (check-forms-located forms globals? eval-prims)
+  (vec->list (freeze! (ck-get (check-run forms globals? eval-prims) 'located))))
+(def (check-run forms globals? eval-prims)
   (let ck (transient empty-map)
     (do (ck-set! ck 'errors (transient (vector))) (ck-set! ck 'ctx "") (ck-set! ck 'n-ids 0)
+        (ck-set! ck 'located (transient (vector))) (ck-set! ck 'where "") (ck-set! ck 'scope nil)
         (ck-set! ck 'names (transient empty-map)) (ck-set! ck 'staged 0)
         (ck-set! ck 'globals? globals?) (ck-set! ck 'eval-prims eval-prims)
         (ck-set! ck 'g (transient empty-map))
@@ -108,7 +121,8 @@
         (letrec go (fn (fs i)
                      (if (null? fs) nil
                          (let f (car fs)
-                           (do (cond ((and (head? f 'def) (core? (item f 1)))
+                           (do (ck-set! ck 'where (core-where f))
+                               (cond ((and (head? f 'def) (core? (item f 1)))
                                       (do (ck-set! ck 'ctx (string-concat (list (line-of f) "def " (symbol-name (item (item f 1) 0)))))
                                           (chk ck (core (vector 'fn (core (list->vector (from (item f 1) 1)) "")
                                                                 (if (= (vector-length (items f)) 3) (item f 2) (core (list->vector (cons 'do (from f 2))) "")))
@@ -122,10 +136,16 @@
                                           (chk ck f empty-map 0))))
                                (go (cdr fs) (+ i 1))))))
           (go forms 1))
-        (vec->list (freeze! (ck-get ck 'errors))))))
+        ck)))
 (def (each-form f xs) (if (null? xs) nil (do (f (car xs)) (each-form f (cdr xs)))))
 
-(def (chk ck e env n)              ; -> (type . M)
+(def (chk ck e env n)              ; -> (type . M), an error at the innermost form with a position
+  (if (and (core? e) (> (string-length (core-where e)) 0))
+      (let saved (ck-get ck 'where)
+        (do (ck-set! ck 'where (core-where e))
+            (let r (chk-at ck e env n) (do (ck-set! ck 'where saved) r))))
+      (chk-at ck e env n)))
+(def (chk-at ck e env n)
   (cond ((sym? e) (chk-var ck e env n))
         ((or (eq? e #t) (eq? e #f)) (cons "bool" nil))
         ((or (int? e) (float? e)) (cons "num" nil))
@@ -145,7 +165,8 @@
         (((ck-get ck 'globals?) e) (cons "?" nil))
         ((in-list? e (ck-get ck 'eval-prims)) (cons "?" nil))   ; eb's interface: linked natively (58-62)
         ((eq? e '%it) (do (ck-err ck "it is a pipeline step's value (x >>> f(it)); there's no pipeline here" e) (cons "?" nil)))
-        (else (do (ck-err ck (string-append "unbound variable " (symbol-name e)) e) (cons "?" nil)))))
+        (else (do (ck-set! ck 'scope (append (map-keys env) (map-keys (ck-get ck 'g))))
+                  (ck-err ck (string-append "unbound variable " (symbol-name e)) e) (cons "?" nil)))))
 (def (chk-all ck xs env n)         ; -> (the last one's type . the union of M)
   (letrec go (fn (xs t m) (if (null? xs) (cons t m)
                               (let r (chk ck (car xs) env n) (go (cdr xs) (car r) (union m (cdr r))))))

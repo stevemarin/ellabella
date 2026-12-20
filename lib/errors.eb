@@ -1,0 +1,263 @@
+;; errors.eb — how an error in a .ella file is reported (104): at its line
+;; and column, with the source line and a caret, a short code for its kind
+;; (docs/guide.md's "Errors" explains each) and, where the slip is a known
+;; one, a hint:
+;;
+;;   !! b.ella:2:7: error[unbound]: unbound variable lenght
+;;       2 | print(lenght(xs))
+;;         |       ^^^^^^
+;;         = hint: did you mean length?
+;;
+;; (render-error msg text-of verbose hints) -> the lines to print, or #f when
+;; msg names no position in a .ella file (an S-expression program's errors
+;; are printed as they were). msg is an error's message: "Class: what", then
+;; detail lines, "  at file:line:column" among them, or a reader's
+;; "file:line:column: what"; a splice's error names the prelude's line and
+;; then "  expanding ... at" its call, which is where it is reported.
+;; text-of gives a file's text by its base name, or #f; verbose (-v) keeps
+;; every detail line; hints are the caller's (did you mean ...).
+;;
+;; (nearest name names) -> the name of names nearest name by edit distance,
+;; close enough to be a slip, or #f.
+
+(import "code.eb")
+(export render-error nearest surface-spelling)
+
+(def (rev xs) (foldl (fn (acc x) (cons x acc)) nil xs))
+(def (lines-of s)                  ; s split at its newlines
+  (letrec go (fn (i j acc) (cond ((= i (string-length s)) (rev (cons (substring s j i) acc)))
+                                 ((= (string-ref s i) 10) (go (+ i 1) (+ i 1) (cons (substring s j i) acc)))
+                                 (else (go (+ i 1) j acc))))
+    (go 0 0 nil)))
+(def (spaces n) (if (<= n 0) "" (string-append " " (spaces (- n 1)))))
+(def (repeat-text t n) (if (<= n 0) "" (string-append t (repeat-text t (- n 1)))))
+(def (index-of s t i)              ; t's first byte index in s from i, or -1
+  (cond ((> (+ i (string-length t)) (string-length s)) -1)
+        ((bytes-at? s t i) i)
+        (else (index-of s t (+ i 1)))))
+(def (last-index-of s t i)         ; t's last byte index in s at or before i, or -1
+  (cond ((< i 0) -1) ((bytes-at? s t i) i) (else (last-index-of s t (- i 1)))))
+(def (digit-byte? c) (and (>= c 48) (<= c 57)))
+(def (name-byte? c) (or (and (>= c 97) (<= c 122)) (and (>= c 65) (<= c 90)) (digit-byte? c) (= c 95) (= c 63) (= c 33)))
+(def (text-int s) (foldl (fn (n c) (+ (* n 10) (- c 48))) 0 (map (fn (i) (string-ref s i)) (range 0 (string-length s)))))
+(def (all-digits? s) (and (> (string-length s) 0) (all-digits-from? s 0)))
+(def (all-digits-from? s i) (or (= i (string-length s)) (and (digit-byte? (string-ref s i)) (all-digits-from? s (+ i 1)))))
+(def (ends-with? s t)
+  (and (>= (string-length s) (string-length t)) (bytes-at? s t (- (string-length s) (string-length t)))))
+(def (nth-of xs i) (if (= i 0) (car xs) (nth-of (cdr xs) (- i 1))))
+
+;; ---------------------------------------------------------------- positions
+;; "file:line:column" or "file:line" -> (file line column), column 0 if
+;; there is none; #f unless file is a .ella file
+(def (parse-where w)
+  (let i (index-of w ":" 0)
+    (if (< i 1) #f
+        (let* ((file (substring w 0 i)) (rest (substring w (+ i 1) (string-length w))) (j (index-of rest ":" 0))
+               (l (if (< j 0) rest (substring rest 0 j))) (c (if (< j 0) "" (substring rest (+ j 1) (string-length rest)))))
+          (if (and (ends-with? file ".ella") (all-digits? l) (or (equal? c "") (all-digits? c)))
+              (list file (text-int l) (if (equal? c "") 0 (text-int c)))
+              #f)))))
+;; a detail line's position: "  at w", "  in code generated at w", "  expanding ... at w"
+(def (detail-where d)
+  (cond ((bytes-at? d "  at " 0) (parse-where (substring d 5 (string-length d))))
+        ((bytes-at? d "  in code generated at " 0) (parse-where (substring d 23 (string-length d))))
+        ((bytes-at? d "  expanding " 0)
+         (let i (last-index-of d " at " (- (string-length d) 4))
+           (if (< i 0) #f (parse-where (substring d (+ i 4) (string-length d))))))
+        (else #f)))
+(def (located-detail? d)
+  (or (bytes-at? d "  at " 0) (bytes-at? d "  in code generated at " 0) (bytes-at? d "  expanding " 0)))
+;; a reader's "file:line:column: what" -> (where . what), or #f
+(def (reader-where head)
+  (let i (index-of head ": " 0)
+    (if (< i 0) #f
+        (let w (parse-where (substring head 0 i))
+          (if (and w (> (caddr w) 0)) (cons w (substring head (+ i 2) (string-length head))) #f)))))
+(def (first-where ds) (cond ((null? ds) #f) ((detail-where (car ds)) (detail-where (car ds))) (else (first-where (cdr ds)))))
+
+;; "LangError: what" -> what; a class is one word ending in Error, and
+;; there may be two (LangError: ZeroDivisionError: ...)
+(def (unclassed m)
+  (let i (index-of m ": " 0)
+    (if (and (> i 5) (ends-with? (substring m 0 i) "Error") (< (index-of (substring m 0 i) " " 0) 0))
+        (unclassed (substring m (+ i 2) (string-length m)))
+        m)))
+;; The name an error is about, in eb's spelling, as the file spells it:
+;; unbound variable vector_ref, write_file is an effect
+(def (respelled what)
+  (let n (named-in what)
+    (if (not n) what
+        (let i (word-at what n 0)
+          (if (< i 0) what
+              (string-append (substring what 0 i) (surface-spelling n) (substring what (+ i (string-length n)) (string-length what))))))))
+
+;; ---------------------------------------------------------------- the report
+(def (render-error msg text-of verbose hints)
+  (let* ((ls (lines-of (unclassed msg))) (head (car ls)) (details (cdr ls))
+         (rw (reader-where head))
+         (w (if rw (car rw) (first-where details)))
+         (what (respelled (if rw (cdr rw) head))))
+    (if (not w) #f
+        (let* ((file (car w)) (line (cadr w)) (col (caddr w))
+               (text (text-of file))
+               (src (if (and (str? text) (> line 0)) (let tl (lines-of text) (if (<= line (length tl)) (nth-of tl (- line 1)) #f)) #f))
+               (code (error-code what details rw))
+               (focus (focus-of what src col))
+               (col2 (if focus (car focus) col))
+               (width (if focus (cdr focus) (word-width src col)))
+               (hs (append hints (hints-of what src col2))))
+          (append
+           (list (string-append "!! " file ":" (show-int line) (if (> col2 0) (string-append ":" (show-int col2)) "")
+                                ": error[" code "]: " what))
+           (append
+            (if src
+                (let g (spaces (string-length (show-int line)))
+                  (append (list (string-append "    " (show-int line) " | " src))
+                          (if (> col2 0) (list (string-append "    " g " | " (spaces (- col2 1)) (repeat-text "^" width))) nil)))
+                nil)
+            (append
+             (map (fn (h) (string-append "    " (spaces (string-length (show-int line))) " = hint: " h)) hs)
+             (if verbose details (keep (fn (d) (not (located-detail? d))) details)))))))))
+
+;; the characters from col (1-based) of src: a name's width, or 1
+(def (byte-of-col s col)           ; the byte where character col starts
+  (letrec go (fn (i k) (cond ((>= i (string-length s)) i)
+                             ((= (/ (string-ref s i) 64) 2) (go (+ i 1) k))
+                             ((= k col) i)
+                             (else (go (+ i 1) (+ k 1)))))
+    (go 0 1)))
+(def (col-of-byte s b)             ; the column of byte b
+  (foldl (fn (n i) (if (= (/ (string-ref s i) 64) 2) n (+ n 1))) 1 (range 0 b)))
+(def (word-width src col)
+  (if (or (not src) (< col 1)) 1
+      (let b (byte-of-col src col)
+        (letrec go (fn (i) (if (and (< i (string-length src)) (name-byte? (string-ref src i))) (go (+ i 1)) i))
+          (let e (go b) (if (> e b) (- (col-of-byte src e) col) 1))))))
+;; a name the message is about, found in the line at or after col (else
+;; the last before it: x + 1's position is its +): (column . width), or #f
+(def (focus-of what src col)
+  (let n (named-in what)
+    (if (or (not n) (not src)) #f
+        (let* ((b (byte-of-col src (if (> col 0) col 1)))
+               (i (word-at src n b)) (i (if (< i 0) (last-word-before src n b -1 0) i)))
+          (if (< i 0) #f (cons (col-of-byte src i) (- (col-of-byte src (+ i (string-length n))) (col-of-byte src i))))))))
+(def (word-at s n i)               ; n as a whole name in s from byte i, or -1
+  (let j (index-of s n i)
+    (cond ((< j 0) -1)
+          ((and (or (= j 0) (not (name-byte? (string-ref s (- j 1)))))
+                (or (= (+ j (string-length n)) (string-length s)) (not (name-byte? (string-ref s (+ j (string-length n)))))))
+           j)
+          (else (word-at s n (+ j 1))))))
+(def (last-word-before s n b found i)   ; n's last whole-name place in s before byte b, or found
+  (let j (word-at s n i) (if (or (< j 0) (>= j b)) found (last-word-before s n b j (+ j 1)))))
+(def (named-in what)               ; the name an error is about: unbound variable n, n is an effect ...
+  (let i (index-of what "unbound variable " 0)
+    (if (>= i 0)
+        (let* ((s (substring what (+ i 17) (string-length what))) (e (index-of s " " 0)))
+          (if (< e 0) s (substring s 0 e)))
+        (let e (index-of what " " 0)
+          (if (and (> e 0) (any-at? what e '(" is an effect" " is privileged" " is defined twice" " is defined here for when"
+                                              " isn't a splice" " is a pipeline step's value" " is bound at level")))
+              (substring what 0 e)
+              #f)))))
+(def (any-at? s i ts) (and (pair? ts) (or (bytes-at? s (car ts) i) (any-at? s i (cdr ts)))))
+
+;; ---------------------------------------------------------------- codes
+;; The kinds, first match wins: docs/guide.md's "Errors" lists them.
+(def code-table
+  '(("unbound" "unbound variable ")
+    ("effect" "is an effect, and")
+    ("privileged" "is privileged")
+    ("twice" "is defined twice" "is bound twice")
+    ("statement" "isn't a statement" "side by side")
+    ("stage" "but used at level" "at a later stage" "scope extrusion" "run of open code" "~ expects a code value"
+     "must be known now" "stage -1 code" "but it is code" "in a bracket, when its code was built")
+    ("no-match" "doesn't match" "no clause")
+    ("reserved" "is a pipeline step's value" "is reserved")
+    ("arity" "arity:" "arguments, got" "takes one index" "positional argument")
+    ("instance" " instance")
+    ("type" "but this is" "mixes an integer and a float" "expects numbers" "expects integers" "expects a float"
+     "wants a" "expected a point" "not a function" "has type" "car of " "cdr of ")
+    ("index" "out of range" "indexes a vector")
+    ("zero" "division by zero" "by zero")
+    ("assert" "assert failed")))
+(def (error-code what details rw)
+  (if rw "syntax"
+      (let hit (letrec go (fn (t) (cond ((null? t) #f)
+                                        ((any-in? what (cdr (car t))) (car (car t)))
+                                        (else (go (cdr t)))))
+                 (go code-table))
+        (cond (hit hit)
+              ((any-detail? details "  expanding ") "splice")
+              (else "error")))))
+(def (any-in? s ts) (and (pair? ts) (or (contains? s (car ts) 0) (any-in? s (cdr ts)))))
+(def (any-detail? ds p) (and (pair? ds) (or (bytes-at? (car ds) p 0) (any-detail? (cdr ds) p))))
+
+;; ---------------------------------------------------------------- hints
+;; The slips met writing AoC 2026 (docs/guide.md's "Gotchas").
+(def (hints-of what src col)
+  (cond ((equal? (named-in what) "in")
+         (list "x in xs is part of a for (for x in xs: body), not an expression: has?(s, x) tests a set"))
+        ((and (contains? what "has no number instance" 0) (or (bytes-at? what "some " 0) (bytes-at? what "none " 0)))
+         (list "m[k] on a map is an option, some(v) or none(): value_or(m[k], default), match it, or map_get(m, k, default)"))
+        ((contains? what "wants a key, but this is a" 0)
+         (list "a record is a map key once it has == and a hash: @derive(eq, hash) on the line before it"))
+        ((contains? what "indexes a vector" 0)
+         (list "a list is walked, not indexed: nth(xs, k), or list->vector(xs) once and index that"))
+        ((contains? what "isn't a statement: a call is written" 0) (call-hint src col))
+        ((bytes-at? what "for: expected for x in xs" 0)
+         (list "for x in xs: body, x a name or a pattern ([a, b], a . b); xs a list"))
+        (else nil)))
+(def (call-hint src col)           ; print x -> write print(x)
+  (if (or (not src) (< col 1)) nil
+      (let* ((b (byte-of-col src col)) (s (substring src b (string-length src)))
+             (i (index-of s " " 0)))
+        (if (< i 0) nil
+            (list (string-append "write " (substring s 0 i) "(" (trim (substring s (+ i 1) (string-length s))) ")"))))))
+(def (trim s)
+  (letrec l (fn (i) (if (and (< i (string-length s)) (= (string-ref s i) 32)) (l (+ i 1)) i))
+    (letrec r (fn (j) (if (and (> j 0) (= (string-ref s (- j 1)) 32)) (r (- j 1)) j))
+      (let a (l 0) (let b (r (string-length s)) (if (< b a) "" (substring s a b)))))))
+
+;; ---------------------------------------------------------------- did you mean
+(def (surface-spelling t)          ; an eb name as a .ella file spells it: - is _, but in ->
+  (if (<= (string-length t) 1) t
+      (let b (transient "")
+        (letrec go (fn (k) (cond ((= k (string-length t)) (freeze! b))
+                                 ((and (= (string-ref t k) 45) (< (+ k 1) (string-length t)) (= (string-ref t (+ k 1)) 62))
+                                  (do (push! b "->") (go (+ k 2))))
+                                 ((= (string-ref t k) 45) (do (push! b "_") (go (+ k 1))))
+                                 (else (do (push! b (substring t k (+ k 1))) (go (+ k 1))))))
+          (go 0)))))
+(def (base-name t)                 ; a module's name name·qN as the file wrote it
+  (let i (index-of t "·" 0) (if (< i 0) t (substring t 0 i))))
+(def (nearest name names)
+  (let* ((n (string-length name)) (limit (cond ((<= n 2) 0) ((<= n 4) 1) ((<= n 8) 2) (else 3))))
+    (letrec go (fn (xs best d)
+                 (if (null? xs) best
+                     (let x (car xs)
+                       (if (or (equal? x name) (= (string-length x) 0) (= (string-ref x 0) 37)
+                               (> (abs-diff (string-length x) n) limit))
+                           (go (cdr xs) best d)
+                           (let e (edit-distance name x)
+                             (if (or (< e d) (and (= e d) best (str-less? x best))) (go (cdr xs) x e) (go (cdr xs) best d)))))))
+      (go names #f (+ limit 1)))))
+(def (abs-diff a b) (if (< a b) (- b a) (- a b)))
+(def (str-less? a b)
+  (letrec go (fn (i) (cond ((= i (string-length a)) (< i (string-length b)))
+                           ((= i (string-length b)) #f)
+                           ((< (string-ref a i) (string-ref b i)) #t)
+                           ((> (string-ref a i) (string-ref b i)) #f)
+                           (else (go (+ i 1)))))
+    (go 0)))
+(def (edit-distance a b)           ; Levenshtein's, over bytes, a row at a time
+  (letrec row (fn (i prev) (if (= i (string-length a)) (last-of prev) (row (+ i 1) (next-row a b i prev))))
+    (row 0 (range 0 (+ (string-length b) 1)))))
+(def (next-row a b i prev)         ; prev: the row for a's first i bytes; -> the row for i + 1
+  (letrec go (fn (j prev left acc)
+               (if (null? (cdr prev)) (rev (cons left acc))
+                   (let v (min3 (+ (cadr prev) 1) (+ left 1) (+ (car prev) (if (= (string-ref a i) (string-ref b j)) 0 1)))
+                     (go (+ j 1) (cdr prev) v (cons left acc)))))
+    (go 0 prev (+ i 1) nil)))
+(def (min3 a b c) (if (< a b) (if (< a c) a c) (if (< b c) b c)))
+(def (last-of xs) (if (null? (cdr xs)) (car xs) (last-of (cdr xs))))

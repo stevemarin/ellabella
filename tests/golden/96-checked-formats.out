@@ -41,11 +41,11 @@ agrees with the matcher by hand: #t
 
 === mistakes, while the file is built
 a name in scope:    fine
-a name not in scope: LangError: fmt("{y}"): {y} names no variable in scope  [expanding (fmt "{y}") at 96.ella:4]
-an unclosed brace:  LangError: fmt("{x"): a { at byte 0 isn't closed  [expanding (fmt "{x") at 96.ella:4]
-a stray brace:      LangError: fmt("x}"): a } at byte 1 closes nothing (}} writes one)  [expanding (fmt "x}") at 96.ella:4]
-a bad width:        LangError: fmt("{x:wide}"): {x:wide}: a width is digits, as {x:8} or {x:<8}  [expanding (fmt "{x:wide}") at 96.ella:4]
-not a name:         LangError: fmt("{x + 1}"): {x + 1} isn't a name  [expanding (fmt "{x + 1}") at 96.ella:4]
-not a literal:      LangError: fmt: expected a string literal, got x  [expanding (fmt x) at 96.ella:4]
-a regex's [:        LangError: regex("[a-z"): a [ at byte 0 has no ]  [expanding (regex "[a-z") at 96.ella:3]
-a regex's *:        LangError: regex("a**"): * at byte 2 has nothing to repeat  [expanding (regex "a**") at 96.ella:3]
+a name not in scope: LangError: fmt("{y}"): {y} names no variable in scope  [expanding (fmt "{y}") at 96.ella:4:5]
+an unclosed brace:  LangError: fmt("{x"): a { at byte 0 isn't closed  [expanding (fmt "{x") at 96.ella:4:5]
+a stray brace:      LangError: fmt("x}"): a } at byte 1 closes nothing (}} writes one)  [expanding (fmt "x}") at 96.ella:4:5]
+a bad width:        LangError: fmt("{x:wide}"): {x:wide}: a width is digits, as {x:8} or {x:<8}  [expanding (fmt "{x:wide}") at 96.ella:4:5]
+not a name:         LangError: fmt("{x + 1}"): {x + 1} isn't a name  [expanding (fmt "{x + 1}") at 96.ella:4:5]
+not a literal:      LangError: fmt: expected a string literal, got x  [expanding (fmt x) at 96.ella:4:5]
+a regex's [:        LangError: regex("[a-z"): a [ at byte 0 has no ]  [expanding (regex "[a-z") at 96.ella:3:5]
+a regex's *:        LangError: regex("a**"): * at byte 2 has nothing to repeat  [expanding (regex "a**") at 96.ella:3:5]

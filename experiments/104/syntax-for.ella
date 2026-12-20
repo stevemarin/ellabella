@@ -1,0 +1,4 @@
+# a for whose header lost its in
+xs = [1, 2, 3]
+for x xs:
+    print(x)

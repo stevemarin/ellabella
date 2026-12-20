@@ -1,0 +1,172 @@
+--- the reader
+=== a for without in (syntax-for.ella, status 1)
+!! syntax-for.ella:3:7: error[syntax]: expected :, at xs
+    3 | for x xs:
+      |       ^^
+=== a bracket not closed: at its ( (syntax-bracket.ella, status 1)
+!! syntax-bracket.ella:2:12: error[syntax]: a bracket isn't closed
+    2 | total = sum(map(fn(x): x * 2, [1, 2, 3])
+      |            ^
+=== a dedent to no block (syntax-indent.ella, status 1)
+!! syntax-indent.ella:3:3: error[syntax]: the indentation matches no enclosing block
+    3 |   y
+      |   ^
+=== a string not closed (syntax-string.ella, status 1)
+!! syntax-string.ella:1:8: error[syntax]: a string isn't closed
+    1 | name = "ella
+      |        ^
+=== a line that ends too soon (syntax-end-of-line.ella, status 1)
+!! syntax-end-of-line.ella:1:8: error[syntax]: expected an expression, at the end of the line
+    1 | x = 1 +
+      |        ^
+=== a pair without its spaces (syntax-pair.ella, status 1)
+!! syntax-pair.ella:1:7: error[syntax]: a pair is a . b, with a space on both sides of the .
+    1 | p = 1 .2
+      |       ^
+=== two expressions side by side (syntax-side-by-side.ella, status 1)
+!! syntax-side-by-side.ella:2:9: error[syntax]: expected , or a closing bracket, at 1
+    2 | print(f 1)
+      |         ^
+--- the level check
+=== a misspelt name (unbound-typo.ella, status 1)
+!! unbound-typo.ella:2:7: error[unbound]: unbound variable lenght
+    2 | print(lenght(xs))
+      |       ^^^^^^
+      = hint: did you mean length?
+=== a misspelt parameter (unbound-local.ella, status 1)
+!! unbound-local.ella:1:34: error[unbound]: unbound variable hieght
+    1 | def area(width, height): width * hieght
+      |                                  ^^^^^^
+      = hint: did you mean height?
+=== a name like none in scope (unbound-far.ella, status 1)
+!! unbound-far.ella:1:7: error[unbound]: unbound variable frobnicate
+    1 | print(frobnicate(1))
+      |       ^^^^^^^^^^
+=== a variable used before its stage (stage-level.ella, status 1)
+!! stage-level.ella:1:21: error[stage]: x is bound at level 1 but used at level 0: it does not exist yet at this stage
+    1 | f = `(fn(x): $(lift(x + 1)))
+      |                     ^
+=== it outside a pipeline (stage-it.ella, status 1)
+!! stage-it.ella:3:7: error[reserved]: it is a pipeline step's value (x >>> f(it)); there's no pipeline here
+    3 | print(it + 1)
+      |       ^^
+--- the type check
+=== == on a record without eq (slip-record-eq.ella, status 1)
+!! slip-record-eq.ella:2:24: error[instance]: == compares a point, which has no eq instance: derive it (@derive(eq)) or write one (instance eq[point])
+    2 | print(make_point(1, 2) == make_point(1, 2))
+      |                        ^
+=== a record as a map key (slip-record-key.ella, status 1)
+!! slip-record-key.ella:2:27: error[type]: map_set wants a key, but this is a point
+    2 | seen = map_set(empty_map, make_point(1, 2), true)
+      |                           ^^^^^^^^^^
+      = hint: a record is a map key once it has == and a hash: @derive(eq, hash) on the line before it
+--- expanding
+=== a for over a non-name (splice-for.ella, status 1)
+!! splice-for.ella:2:1: error[splice]: for: expected for x in xs: body, got 3 in xs
+    2 | for 3 in xs:
+      | ^^^
+      = hint: for x in xs: body, x a name or a pattern ([a, b], a . b); xs a list
+=== the same, with -v: the prelude's line too (splice-for.ella, status 1)
+!! splice-for.ella:2:1: error[splice]: for: expected for x in xs: body, got 3 in xs
+    2 | for 3 in xs:
+      | ^^^
+      = hint: for x in xs: body, x a name or a pattern ([a, b], a . b); xs a list
+  at prelude.eb:659
+  expanding (for (in 3 xs) (%block (print 3))) at splice-for.ella:2:1
+=== a for whose body isn't its tuple (splice-for-acc.ella, status 1)
+!! splice-for-acc.ella:2:5: error[splice]: for: 2 accumulators, so the body ends in a tuple, (a, b), in each branch; it ends in a + x
+    2 | r = for x in xs, a = 0, b = 0:
+      |     ^^^
+=== a splice given too many arguments (splice-args.ella, status 1)
+!! splice-args.ella:3:1: error[arity]: unless: takes 2 arguments, got 3
+    3 | unless 1 > 2 3: print("no")
+      | ^^^^^^
+=== a splice's own syntax_error (splice-syntax-error.ella, status 1)
+!! splice-syntax-error.ella:4:9: error[splice]: twice: expected a name
+    4 | twice(1 + 2)
+      |         ^
+=== a name defined twice (twice.ella, status 1)
+!! twice.ella:2:1: error[twice]: x is defined twice (first at twice.ella:1:1): rename one of them
+    2 | x = 2
+      | ^
+=== a library naming an effect (effect.ella, status 1)
+!! tidy.ella:2:17: error[effect]: write_file is an effect, and only the program has it: tidy.ella must take it as an argument
+    2 | def tidy(path): write_file(path, "")
+      |                 ^^^^^^^^^^
+=== a privileged name (privileged.ella, status 1)
+!! privileged.ella:1:7: error[privileged]: unchecked_add is privileged: only the standard library (lib/) may use it. Index with at, which drops the check given an index proof
+    1 | print(unchecked_add(1, 2))
+      |       ^^^^^^^^^^^^^
+=== $ calling the file's own def (stage-own-def.ella, status 1)
+!! stage-own-def.ella:2:14: error[stage]: double is defined here for when the program runs, so stage -1 code can't call it: put it in a library and import it
+    2 | four = $lift(double(2))
+      |              ^^^^^^
+--- running
+=== no clause matches (no-match.ella, status 1)
+3
+!! no-match.ella:2:5: error[no-match]: match: no clause matches [1, 2, 3]
+    2 |     match x:
+      |     ^^^^^
+=== a pattern that doesn't match (no-match-pattern.ella, status 1)
+!! no-match-pattern.ella:2:1: error[no-match]: [a, b] doesn't match [1, 2, 3]
+    2 | [a, b] = pair
+      | ^
+=== too few arguments (arity.ella, status 1)
+!! arity.ella:2:7: error[arity]: arity: #<fn add> wants 2 got 1
+    2 | print(add(1))
+      |       ^^^
+=== an index out of range (index-range.ella, status 1)
+!! index-range.ella:2:7: error[index]: vector-ref: index 5 out of range for length 2
+    2 | print(v[5])
+      |       ^
+=== division by zero (zero.ella, status 1)
+!! zero.ella:1:20: error[zero]: division by zero
+    1 | def ratio(a, b): a / b
+      |                    ^
+=== an assert (assert.ella, status 1)
+!! assert.ella:1:1: error[assert]: assert failed: 2 + 2 == 5: the sides are [4, 5]
+    1 | assert 2 + 2 == 5
+      | ^^^^^^
+=== error(...) with a value (raised.ella, status 1)
+!! raised.ella:2:20: error[error]: parse: an empty line in ["a", "", "b"]
+    2 |     if line == "": error("parse: an empty line in", ["a", "", "b"])
+      |                    ^^^^^
+=== in the standard library (in-std.ella, status 1)
+!! std.ella:189:19: error[error]: last: an empty list
+    189 |     if null?(xs): error("last: an empty list")
+        |                   ^^^^^
+=== car of a number (run-type.ella, status 1)
+!! run-type.ella:1:17: error[type]: car of 5
+    1 | print(unchecked(car(5)))
+      |                 ^^^
+=== error(...) in compiled code (compiled.ella, status 1)
+#t
+!! compiled.ella:2:16: error[error]: ran out with [1, [2, 3]]
+    2 |     if n == 0: error("ran out with", xs)
+      |                ^^^^^
+--- the slips AoC 2026 met, each with its hint
+=== x in xs outside a for (slip-in.ella, status 1)
+!! slip-in.ella:2:11: error[unbound]: unbound variable in
+    2 | found = 2 in xs
+      |           ^^
+      = hint: x in xs is part of a for (for x in xs: body), not an expression: has?(s, x) tests a set
+=== print x (slip-print.ella, status 1)
+!! slip-print.ella:2:1: error[statement]: print isn't a splice, so a line that starts with it isn't a statement: a call is written print(...)
+    2 | print xs
+      | ^^^^^
+      = hint: write print(xs)
+=== m[k] on a map is an option (slip-option.ella, status 1)
+!! slip-option.ella:2:19: error[instance]: some has no number instance, so no add: write one (instance number[some])
+    2 | print(counts["a"] + 1)
+      |                   ^
+      = hint: m[k] on a map is an option, some(v) or none(): value_or(m[k], default), match it, or map_get(m, k, default)
+=== a list indexed (slip-list-index.ella, status 1)
+!! slip-list-index.ella:2:7: error[index]: xs[k] indexes a vector, a string or a map, not a list: [10, 20, 30]
+    2 | print(xs[1])
+      |       ^^
+      = hint: a list is walked, not indexed: nth(xs, k), or list->vector(xs) once and index that
+=== a float and an integer (slip-float.ella, status 1)
+!! slip-float.ella:2:9: error[type]: * mixes an integer and a float: 1.5 and 2 (convert one with int->float or float->int)
+    2 | print(x * 2)
+      |         ^
+--- every report has its line, column and caret: #t

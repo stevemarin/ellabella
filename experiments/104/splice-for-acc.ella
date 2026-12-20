@@ -1,0 +1,4 @@
+xs = [1, 2]
+r = for x in xs, a = 0, b = 0:
+    a + x
+print(r)

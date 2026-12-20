@@ -216,7 +216,7 @@
 ;; operands bind tighter
 (def binary-ops
   '((or "or" 1) (and "and" 2)
-    (equal? "==" 4) (< "<" 4) (<= "<=" 4) (> ">" 4) (>= ">=" 4)
+    (equal? "==" 4) (< "<" 4) (<= "<=" 4) (> ">" 4) (>= ">=" 4) (in "in" 4)   ; for's x in xs (104)
     (+ "+" 5) (- "-" 5) (+% "+%" 5) (-% "-%" 5)
     (* "*" 6) (/ "/" 6) (mod "%" 6) (*% "*%" 6)))
 (def operator-fns                      ; an operator as a value: (+)

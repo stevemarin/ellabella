@@ -38,6 +38,7 @@
 (import "check.eb")
 (import "types.eb")
 (import "bigint.eb")
+(import "errors.eb")
 (export native-main native-links)
 
 ;; ---------------------------------------------------------------- surface-show
@@ -290,6 +291,17 @@
 (def (fold-args f z a i) (if (= i (vector-length a)) z (fold-args f (f z (vector-ref a i)) a (+ i 1))))
 (def (message a)                   ; error's and print's arguments, joined
   (show-print (frame->list a 0)))
+;; error's: in a .ella program a value as the file would write it, and in a
+;; splice called from one, code (state 49, expand.eb's; 104)
+(def (error-text a)
+  (let mode (st 49)
+    (if (not mode) (message a) (show-print (map (fn (x) (if (str? x) x (surface-text x mode))) (frame->list a 0))))))
+(def (surface-text x mode)         ; x as a .ella file writes it, or as show does if it can't be;
+  (let r (try (fn () (cond ((sym? x) (surface-spelling (symbol->string x)))   ; a name given to error is a word
+                           ((and (eq? mode 'code) (not (code-value? x))) (show-code x nil))
+                           (else (surface-show x)))))
+    (if (car r) (cdr r) (show-value x))))
+(def (err-show x) (if (st 49) (surface-text x (st 49)) (show-value x)))
 ;; The prototype's messages, where they are the program's
 (def (nonzero b) (if (eq? b 0) (error "ZeroDivisionError: division by zero") b))   ; a float's / is IEEE's (80)
 (def (in-range who i n)
@@ -431,6 +443,9 @@
                              (cond (r r)
                                    ((map? (a0 a)) (index-map (a0 a) (a1 a)))
                                    ((str? (a0 a)) (string-ref (a0 a) (in-range "string-ref" (a1 a) (string-length (a0 a)))))
+                                   ((or (pair? (a0 a)) (null? (a0 a)))   ; (104)
+                                    (error (string-append "xs[k] indexes a vector, a string or a map, not a list: "
+                                                          (clip (err-show (a0 a)) 40))))
                                    (else (vector-ref (a0 a) (in-range "vector-ref" (a1 a) (vector-length (a0 a)))))))))
    (list 'code-value 1 (fn (a) (code-const-value (a0 a))))
    (list 'scope-check 1 (fn (a) (if (in-list? (a0 a) '(eager off))
@@ -491,7 +506,7 @@
    (list '%quiet 1 (fn (a) (do (vector-set! quiet 0 (+ (vector-ref quiet 0) (if (a0 a) 1 -1))) nil)))
    (list 'show 1 (fn (a) (do (if (code-value? (a0 a)) (check-scope (a0 a) "show") nil) (show-value (a0 a)))))
    (list 'surface-show 1 (fn (a) (surface-show (a0 a))))
-   (list 'error -1 (fn (a) (error (message a))))
+   (list 'error -1 (fn (a) (error (error-text a))))
    (list 'try 1 (fn (a) (let f (a0 a) (try (fn () (call-value f nil))))))
    (list 'apply 2 (fn (a) (call-value (a0 a) (a1 a))))
    (list 'steps 1 (fn (a) (let* ((f (a0 a)) (before (ticks)) (r (call-value f nil)))
@@ -608,6 +623,8 @@
 ;;                           summary, and what disagreed, printed last
 ;;   --stdlib=DIR            the standard library is in DIR, not where the
 ;;                           program was built from (the seed's has none)
+;;   --verbose               an error in a .ella file names every position
+;;                           it has, the prelude's too (104; ./eb -v)
 (def (native-main out read args built-stdlib compile-c run-c load-c clock call-c write-c io)
   (let* ((split (split-at-file (args) nil))   ; eb's flags, then the file, then the program's own arguments (101)
          (flags (car split))
@@ -648,6 +665,7 @@
             (ex-init! (native-config read stdlib) read)
             (map-set! g 'c-prelude (off-c-prelude))
           (st-set! 41 (in-list? "--check-core" flags))     ; every bracket checked as Core (tests)
+          (st-set! 51 (in-list? "--verbose" flags))        ; an error's every position (104)
           (st-set! 43 quiet)
           (let cd (keep (fn (a) (bytes-at? a "--cache=" 0)) flags)   ; the generation cache (32)
             (if (null? cd) nil
@@ -673,7 +691,7 @@
                                    ;; --build: its path; --seed: the seed's, built with no path in it
                                    (out (run-source (path-join stdlib "lib/native-build")
                                                     (build-source stdlib (if (eq? mode 'seed) "" stdlib)) #f)))))
-              (do (if (car r) nil (out (string-append "!! " (cdr r))))
+              (do (if (car r) nil (report-error out (cdr r) read (in-list? "--verbose" flags)))
                   (erase-report out)
                   (cache-report out)
                   (if (car r) nil (c-exit 1))))   ; it failed: the status says so, as the prototype's
@@ -700,23 +718,68 @@
                                       '("runtime/eb.c" "runtime/prelude.h" "base.eb" "builtins.eb" "prelude.eb"
                                         "lib/native.eb" "lib/expand.eb" "lib/eval.eb" "lib/core.eb" "lib/code.eb" "lib/later.eb"
                                         "lib/bracket.eb" "lib/place.eb" "lib/names.eb" "lib/read.eb" "lib/hosted.eb"
-                                        "lib/cgen.eb" "lib/check.eb" "lib/types.eb" "lib/surface.eb" "lib/surface-print.eb" "lib/bigint.eb")))))
+                                        "lib/cgen.eb" "lib/check.eb" "lib/types.eb" "lib/surface.eb" "lib/surface-print.eb" "lib/bigint.eb" "lib/errors.eb")))))
 ;; The level check of the whole program before it runs (cli.py's): -> the
 ;; forms to run, with the instances the type checker supplied (94d); else
 ;; its errors printed, and the program ends (status 1)
 (def (program-checked? forms file out)
   (let* ((gl (genv-globals (st 6))) (ps (st 24))   ; the prototype's names too, as its check sees them (cli.py)
-         (errors (check-forms forms (fn (x) (or (map-has? gl x) (map-has? ps x))) (ex-config 'eval-prims))))
+         (errors (check-forms-located forms (fn (x) (or (map-has? gl x) (map-has? ps x))) (ex-config 'eval-prims))))
     (if (null? errors)
         (let* ((r (type-check-program forms (program-sigs) (prim-sig-names) (ex-instances)))   ; then the types (90)
                (errors (car r)))
           (if (null? errors) (cdr r)   ; with the instances it supplied (94d)
-              (do (out (string-append "!! type check failed for " file ":"))
-                  (each-of (fn (m) (out (string-append "  - " m))) errors)
+              (do (report-checked out "type" file errors (fn (e) nil))
                   (c-exit 1))))
-        (do (out (string-append "!! level check failed for " file ":"))
-            (each-of (fn (m) (out (string-append "  - " m))) errors)
+        (do (report-checked out "level" file errors (fn (e) (unbound-hints e (append (map-keys gl) (map-keys ps)))))
             (c-exit 1)))))
+;; A checker's errors, #(text where msg ...) (check.eb's, types.eb's): in a
+;; .ella file each at its line and column (104), else as they were
+(def (report-checked out kind file errors hints)
+  (if (ella-file? file)
+      (each-of (fn (e) (let ls (render-error (string-append (vector-ref e 2) "\n  " (vector-ref e 1)) source-text
+                                             (st-verbose) (hints e))
+                         (if ls (each-of out (if (st-verbose) (append ls (list (string-append "      " (vector-ref e 0)))) ls))
+                             (out (string-append "!! " (vector-ref e 0))))))
+               errors)
+      (do (out (string-append "!! " kind " check failed for " file ":"))
+          (each-of (fn (e) (out (string-append "  - " (vector-ref e 0)))) errors))))
+(def (unbound-hints e globals)     ; did you mean: the nearest name in scope
+  (let m (vector-ref e 2)
+    (if (and (bytes-at? m "unbound variable " 0) (> (vector-length e) 3))
+        (let* ((name (substring m 17 (string-length m)))
+               (names (map (fn (x) (base-name-of (symbol->string x))) (append (vector-ref e 3) globals)))
+               (near (nearest name names)))
+          (if (and near (not (equal? name "in"))) (let t (surface-spelling near)   ; str? quoted, so its ? isn't the question's
+                                                           (list (string-append "did you mean " (if (or (bytes-at? t "?" (- (string-length t) 1)) (bytes-at? t "!" (- (string-length t) 1)))
+                                                                                                    (string-append "`" t "`") t)
+                                                                                "?"))) nil))
+        nil)))
+(def (base-name-of t)              ; a module's name name·qN as the file wrote it
+  (let i (string-index-of t "·" 0) (if (< i 0) t (substring t 0 i))))
+(def (string-index-of s t i)
+  (cond ((> (+ i (string-length t)) (string-length s)) -1) ((bytes-at? s t i) i) (else (string-index-of s t (+ i 1)))))
+;; The error the program stopped with: in a .ella file at its line and
+;; column, with the line and a caret (104); --verbose (-v) keeps every
+;; position it names, the prelude's too
+(def (report-error out msg read verbose)
+  (let ls (render-error msg source-text verbose (run-unbound-hints msg))
+    (if ls (each-of out ls) (out (string-append "!! " msg)))))
+(def (run-unbound-hints msg)       ; an unbound name met while expanding or running: the nearest global
+  (let i (string-index-of msg "unbound variable " 0)
+    (if (< i 0) nil
+        (let* ((s (substring msg (+ i 17) (string-length msg)))
+               (e (first-of-index s '(" " "\n")))
+               (name (substring s 0 e)))
+          (unbound-hints (vector "" "" (string-append "unbound variable " name) nil)
+                         (map-keys (genv-globals (st 6))))))))
+(def (first-of-index s ts)         ; where the first of ts is in s, or its end
+  (foldl (fn (k t) (let j (string-index-of s t 0) (if (and (>= j 0) (< j k)) j k))) (string-length s) ts))
+(def (source-text f)               ; a .ella file's text by its base name, or #f
+  (let p (map-get (st 50) f #f)
+    (if (not p) #f (let r (try (fn () ((st 23) p))) (if (car r) (cdr r) #f)))))
+(def (st-verbose) (st 51))
+(def (ella-file? f) (and (>= (string-length f) 5) (bytes-at? f ".ella" (- (string-length f) 5))))
 (def (prim-sig-names)
   (let m (transient empty-map) (do (each-of (fn (t) (map-set! m (car t) #t)) (ex-config 'types)) m)))
 ;; The signatures the checker knows (90): the primitives' (builtins.eb's
@@ -2028,6 +2091,9 @@
         ((eq? op 'do) (later-do-values a #f))   ; a: a do's values, last first
         ((eq? op 'instance) (ex-instance a b))   ; (94c) a record's method: its function, #t or #f
         ((eq? op 'instance-method) (ex-instance-fn a b))
+        ((eq? op 'error-text)            ; (104) error's message, its arguments a, in a .ella program
+         (let r (try (fn () (show-print (map (fn (x) (if (str? x) x (surface-text x (st 49)))) a))))
+           (if (car r) (cdr r) #f)))
         (else (error "hosted: a unit asked for" op))))
 
 ;; What a unit can be given (to-unit): data, not the implementation's own

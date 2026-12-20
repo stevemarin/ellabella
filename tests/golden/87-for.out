@@ -19,8 +19,8 @@
   _
   _
    1
-  a mismatch: LangError: [a, b] doesn't match (3)
-  at 87-for.ella:54
+  a mismatch: LangError: [a, b] doesn't match [3]
+  at 87-for.ella:54:38
 
 === nested, in functions, generated
    1 1
@@ -52,12 +52,12 @@
 === misuse
 no in:            LangError: for: expected for x in xs: body, got xs
   at prelude.eb:659
-  expanding (for xs (print 1)) at check.ella:1
-not a name:       LangError: for: expected for x in xs: body, got (in 3 xs)
+  expanding (for xs (print 1)) at check.ella:1:12
+not a name:       LangError: for: expected for x in xs: body, got 3 in xs
   at prelude.eb:659
-  expanding (for (in 3 xs) (print 1)) at check.ella:1
+  expanding (for (in 3 xs) (print 1)) at check.ella:1:12
 it:               LangError: it is reserved: a pipeline step's value, not a name to bind
   at prelude.eb:660
-  expanding (for (in %it xs) (print %it)) at check.ella:1
+  expanding (for (in %it xs) (print %it)) at check.ella:1:12
 a var changed:    line 1: def f: set! is only for kernels (code that is offshored): stage 0 is immutable
       in: (set! n (+ n x))

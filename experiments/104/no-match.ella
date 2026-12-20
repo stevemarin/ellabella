@@ -1,0 +1,6 @@
+def describe(x):
+    match x:
+        [a, b]: a + b
+        []: 0
+print(describe([1, 2]))
+print(describe([1, 2, 3]))

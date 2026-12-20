@@ -85,9 +85,9 @@ slen[]: `(fn (xs_1)
    (letrec slen_2
      (fn (xs_3) (if (null? xs_3) 0 (+ 1 (slen_2 (cdr xs_3)))))
      (slen_2 xs_1)))
-an open bracket: LangError: line 3: a bracket isn't closed
-a bad dedent:    LangError: line 3: the indentation matches no enclosing block
-print x reads as: ((%stmt 1 print x))
-a tab:           LangError: line 2: a tab: indent with spaces
+an open bracket: LangError: 2:5: a bracket isn't closed
+a bad dedent:    LangError: 3:3: the indentation matches no enclosing block
+print x reads as: ((%stmt (1 . 1) print x))
+a tab:           LangError: 2:1: a tab: indent with spaces
   positive: 1
 an if with no else, then a line: the line after the line after

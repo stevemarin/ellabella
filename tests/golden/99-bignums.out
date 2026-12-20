@@ -32,12 +32,12 @@ fact compiled, when compiling: #t
      in C: 2432902008176640000
    21 at stage 0: 51090942171709440000
      in C: LangError: kfact: integer overflow in *
-  at 99-bignums.ella:84
+  at 99-bignums.ella:84:39
    25 at stage 0: 15511210043330985984000000
      in C: LangError: kfact: integer overflow in *
-  at 99-bignums.ella:84
+  at 99-bignums.ella:84:39
 a bignum given to it: LangError: kernel: 18446744073709551616 doesn't fit in 64 bits
-  at 99-bignums.ella:86
+  at 99-bignums.ella:86:46
 
 === fixnums, timed
 0 + 1 + ... in fixnums: 19999900000 in #time

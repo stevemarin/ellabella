@@ -63,9 +63,9 @@ positive(-1): LangError: ensure failed: positive
 valid: #t #f
 
 === errors
-a pattern that doesn't match: LangError: kfor: expected (range n) but got v
+a pattern that doesn't match: LangError: kfor: expected range(n) but got v
 a name that isn't:            LangError: kfor: i must be a name, got 3
 too many arguments:           LangError: unless: takes 2 arguments, got 3
-not a parameter:              LangError: check.ella: line 1: a splice parameter is a name, x: kind or a pattern, not 1
-a decorator on an expression: LangError: check.ella: line 2: a decorator goes before a declaration
+not a parameter:              LangError: check.ella:1:1: a splice parameter is a name, x: kind or a pattern, not 1
+a decorator on an expression: LangError: check.ella:2:3: a decorator goes before a declaration
 a library splice and print:   StageError: print is an effect, and only the program has it: noisy.ella must take it as an argument

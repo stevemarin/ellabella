@@ -1,0 +1,4 @@
+splice twice(e: syntax):
+    if not sym?(syntax_datum(e)): syntax_error(e, "twice: expected a name")
+    else: nil
+twice(1 + 2)

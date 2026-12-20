@@ -1,0 +1,2 @@
+import "lib/tidy.ella" tidy
+tidy("out.txt")

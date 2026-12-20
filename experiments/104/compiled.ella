@@ -1,0 +1,6 @@
+def f(xs, n):
+    if n == 0: error("ran out with", xs)
+    else: f(xs, n - 1)
+warm = try(() => f([1], 3000000))
+print(compiled?(f))
+f([1, [2, 3]], 10)

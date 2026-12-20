@@ -1,0 +1,3 @@
+# a call not closed: the error is at its (
+total = sum(map(fn(x): x * 2, [1, 2, 3])
+print(total)

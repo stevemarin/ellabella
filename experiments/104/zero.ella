@@ -1,0 +1,2 @@
+def ratio(a, b): a / b
+print(ratio(1, 0))

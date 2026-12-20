@@ -23,18 +23,18 @@ def area({"w": w, "h": h}): 12
 () => e:     42
 
 === a value that doesn't match
-[a, b] of three:    LangError: [a, b] doesn't match (1 2 3)
-  at 84-patterns.ella:95
+[a, b] of three:    LangError: [a, b] doesn't match [1, 2, 3]
+  at 84-patterns.ella:95:1
 [a, ..] of nil:     LangError: [a, ..] doesn't match nil
-  at 84-patterns.ella:96
-[f, .., y, z] of 2: LangError: [first, .., y, z] doesn't match (1 2)
-  at 84-patterns.ella:65
+  at 84-patterns.ella:96:1
+[f, .., y, z] of 2: LangError: [first, .., y, z] doesn't match [1, 2]
+  at 84-patterns.ella:65:5
 {"x": v} with more:  LangError: {"x": v} doesn't match #{"x" 1, "y" 2}
-  at 84-patterns.ella:97
+  at 84-patterns.ella:97:1
 {"x": v} of 5:       LangError: {"x": v} doesn't match 5
-  at 84-patterns.ella:97
-a literal:          LangError: ['tag, n] doesn't match (other 1)
-  at 84-patterns.ella:98
+  at 84-patterns.ella:97:1
+a literal:          LangError: ['tag, n] doesn't match ['other, 1]
+  at 84-patterns.ella:98:1
 
 === in a bracket
 `(fn (q_1)
@@ -47,11 +47,11 @@ run: 42
 
 === misuse
 a.b:               LangError: a.b: no record in scope has a field b
-a .b:              LangError: check.ella: line 1: a pair is a . b, with a space on both sides of the .
+a .b:              LangError: check.ella:1:13: a pair is a . b, with a space on both sides of the .
 a name twice:      LangError: a is bound twice in one pattern
 a key that's a name: LangError: a map pattern's keys are literals: {k: v}
-two ..:            LangError: check.ella: line 1: a list has one .., at lb
-a named .. inside: LangError: check.ella: line 1: a named .. goes last: [a, ..rest], at lb
+two ..:            LangError: check.ella:1:7: a list has one .., at [
+a named .. inside: LangError: check.ella:1:5: a named .. goes last: [a, ..rest], at [
 [a, .., z] built:  LangError: [a, .., z] is a pattern, not a value: .. in the middle of a list matches; it builds nothing
 {k: v, ..} built:  LangError: {k: v, ..} is a pattern, not a value
 (a, b) built:      LangError: (a, b) is a lambda's parameters, (a, b) => e, not a value: a list is [a, b]

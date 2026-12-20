@@ -1,0 +1,86 @@
+# 104 — better error messages
+#
+#   ./eb experiments/104-errors.ella
+#
+# An error was reported in the implementation's words: a .ella program saw
+# S-expressions (for: expected for x in xs: body, got (in 3 xs)), a splice's
+# error was located in the prelude (at prelude.eb:659, expanding ...),
+# "unbound variable in" for x in xs outside a for, and a line with no
+# column. Now an error in a .ella file is reported where the file has it:
+#
+#   !! b.ella:2:7: error[unbound]: unbound variable lenght
+#       2 | print(lenght(xs))
+#         |       ^^^^^^
+#         = hint: did you mean length?
+#
+# Its line and column (surface.eb's tokens and forms have both), the line
+# and a caret under what is wrong (a name the message is about, else the
+# form), a short code for its kind (docs/guide.md's "Errors" explains each),
+# and a hint for the slips writing AoC 2026 met (the guide's "Gotchas"). A
+# value in the message is written as the file would write it ([1, 2], not
+# (1 2)), and code too (3 in xs); a splice's error is at its call, and -v
+# keeps the prelude's line.
+#
+# The acceptance test: each kind of error the experiments provoke, each in
+# a file of its own in 104/ run as a program, with its line, column and
+# caret; and each AoC slip with its hint.
+
+import "../lib/std.ella" split_lines contains? any? all?
+
+# -> whether the report has a line:column and a caret
+def report(title, flags, file):
+    r = run_process(append(["../eb"], append(flags, [string_append("104/", file)])), "")
+    print("===", title, string_append("(", file, ", status ", show(car(r)), ")"))
+    ls = split_lines(cdr(r))
+    for l in ls: print(l)
+    any?(fn(l): contains?(l, ": error["), ls) and any?(fn(l): contains?(l, "| ") and contains?(l, "^"), ls)
+
+# a heading, or [title, flags, file]
+cases = [
+    "--- the reader",
+    ["a for without in", [], "syntax-for.ella"],
+    ["a bracket not closed: at its (", [], "syntax-bracket.ella"],
+    ["a dedent to no block", [], "syntax-indent.ella"],
+    ["a string not closed", [], "syntax-string.ella"],
+    ["a line that ends too soon", [], "syntax-end-of-line.ella"],
+    ["a pair without its spaces", [], "syntax-pair.ella"],
+    ["two expressions side by side", [], "syntax-side-by-side.ella"],
+    "--- the level check",
+    ["a misspelt name", [], "unbound-typo.ella"],
+    ["a misspelt parameter", [], "unbound-local.ella"],
+    ["a name like none in scope", [], "unbound-far.ella"],
+    ["a variable used before its stage", [], "stage-level.ella"],
+    ["it outside a pipeline", [], "stage-it.ella"],
+    "--- the type check",
+    ["== on a record without eq", [], "slip-record-eq.ella"],
+    ["a record as a map key", [], "slip-record-key.ella"],
+    "--- expanding",
+    ["a for over a non-name", [], "splice-for.ella"],
+    ["the same, with -v: the prelude's line too", ["-v"], "splice-for.ella"],
+    ["a for whose body isn't its tuple", [], "splice-for-acc.ella"],
+    ["a splice given too many arguments", [], "splice-args.ella"],
+    ["a splice's own syntax_error", [], "splice-syntax-error.ella"],
+    ["a name defined twice", [], "twice.ella"],
+    ["a library naming an effect", [], "effect.ella"],
+    ["a privileged name", [], "privileged.ella"],
+    ["$ calling the file's own def", [], "stage-own-def.ella"],
+    "--- running",
+    ["no clause matches", [], "no-match.ella"],
+    ["a pattern that doesn't match", [], "no-match-pattern.ella"],
+    ["too few arguments", [], "arity.ella"],
+    ["an index out of range", [], "index-range.ella"],
+    ["division by zero", [], "zero.ella"],
+    ["an assert", [], "assert.ella"],
+    ["error(...) with a value", [], "raised.ella"],
+    ["in the standard library", [], "in-std.ella"],
+    ["car of a number", [], "run-type.ella"],
+    ["error(...) in compiled code", [], "compiled.ella"],
+    "--- the slips AoC 2026 met, each with its hint",
+    ["x in xs outside a for", [], "slip-in.ella"],
+    ["print x", [], "slip-print.ella"],
+    ["m[k] on a map is an option", [], "slip-option.ella"],
+    ["a list indexed", [], "slip-list-index.ella"],
+    ["a float and an integer", [], "slip-float.ella"]
+]
+results = map(fn(c): if str?(c): do(print(c), true) else: report(car(c), cadr(c), caddr(c)), cases)
+print("--- every report has its line, column and caret:", all?(fn(ok): ok, results))

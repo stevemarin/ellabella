@@ -73,8 +73,8 @@
 (def (check-statement e h)         ; a statement (44) must start with a splice or a Core form
   (if (and (%statement? e) (not (%keyword? h)))
       (let name (if (sym? h) (symbol->string h) (%clip-flat h 1000000))
-        (%stage-error (string-append name " isn't a splice, so `" (%clip-flat e 40)
-                                     "` isn't a statement: a call is written " name "(...)")))
+        (%stage-error (string-append name " isn't a splice, so a line that starts with it isn't a statement: "
+                                     "a call is written " name "(...)")))
       nil))
 
 ;; ---------------------------------------------------------------- splices

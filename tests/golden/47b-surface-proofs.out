@@ -68,6 +68,6 @@ if, elif, else:   (f (if c (%block a) (if d b e)))
 nested:           (f (fn (a) (%block (g a (fn (b) (%block (+ a b)))))))
 in a block:       (def (h a) (%block (f (fn (b) (%block (+ b a))))))
 not a block:      (f (fn (x) (* x x)))
-not closed:       LangError: line 3: a bracket isn't closed
+not closed:       LangError: 1:2: a bracket isn't closed
 '%block:          (def x (list (quote %block) (quote %at-line) (quote %) (quote %=)))
 printed, read back: (quote %block)

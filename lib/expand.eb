@@ -61,7 +61,11 @@
 ;; a top-level ~ running (its $s are cached, 97), 47 the files stage -1
 ;; code read while a cached $ ran, a builder of (path . digest), or #f, 48
 ;; integers past i64's arithmetic, (op a b) (bigint.eb's; runtime/eb.c's
-;; EB_BIGNUM_SLOT, 99), or #f.
+;; EB_BIGNUM_SLOT, 99), or #f, 49 how an error shows a value it is given
+;; (104): #f as show does, 'value as a .ella file writes it (the program is
+;; one), 'code as code (a splice called in one is running), 50 each .ella
+;; file's path by its base name, as positions give it (native.eb's error
+;; report reads its lines), 51 --verbose (-v): an error's every position.
 
 (import "read.eb")
 (import "code.eb")
@@ -103,6 +107,8 @@
         (push! s empty-map)                ; 45: the instances (94c, below)
         (push! s #f) (push! s #f)          ; 46, 47: a top-level ~ running, a $'s reads (97)
         (push! s #f)                       ; 48: bignums (99, native.eb's)
+        (push! s #f) (push! s (transient empty-map))   ; 49, 50: errors in a .ella file's words (104)
+        (push! s #f)                       ; 51: --verbose: an error's every position (104)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -178,9 +184,10 @@
       x))
 (def (source-forms text path)      ; a file's forms: a .ella file in the surface syntax (44)
   (if (ends-with? path ".ella")
-      (let r (try (fn () (surface-read text)))
+      (let r (do (map-set! (st 50) (basename path) path) (try (fn () (surface-read text))))
         (if (car r) (map (fn (d) (surface->core d (basename path))) (cdr r))
-            (lang-error (string-append (basename path) ": " (error-message (cdr r))))))
+            (let m (error-message (cdr r))   ; "line:column: ..." -> "file:line:column: ..." (104)
+              (lang-error (string-append (basename path) (if (and (> (string-length m) 0) (digit-byte? (string-ref m 0))) ":" ": ") m)))))
       (do (map-set! (st 30) (basename path) path)
           (map src->core (read-forms text (basename path))))))
 ;; The surface reader's data as Core: each list (%at line item ...) is a
@@ -190,11 +197,14 @@
   (if (pair? d)
       (if (or (eq? (car d) '%at) (eq? (car d) '%stmt))
           (let* ((items (list->vector (map (fn (x) (surface->core x file)) (cddr d))))
-                 (w (string-append "at " file ":" (show-int (cadr d)))))
+                 (w (string-append "at " file ":" (pos-string (cadr d)))))
             (if (eq? (car d) '%at) (core items w) (make-record 'core items w #t)))
           (core (list->vector (map (fn (x) (surface->core x file)) d)) ""))
       d))
 
+(def (pos-string at)               ; a surface position, (line . column) (104): "line:column"
+  (if (pair? at) (string-append (show-int (car at)) ":" (show-int (cdr at))) (show-int at)))
+(def (digit-byte? c) (and (>= c 48) (<= c 57)))
 (def (at e x)                      ; x with e's position, if e has one
   (if (and (core? x) (> (string-length (core-where e)) 0)) (core (core-items x) (core-where e)) x))
 (def (head? x h) (and (core? x) (> (vector-length (core-items x)) 0) (eq? (vector-ref (core-items x) 0) h)))
@@ -204,9 +214,9 @@
 (def (where-file w)                ; the file a position names
   (let* ((a (if (starts-with? w "in code generated ") (substring w 18 (string-length w)) w))
          (b (if (starts-with? a "at ") (substring a 3 (string-length a)) a))
-         (i (colon-at b (- (string-length b) 1))))
+         (i (first-colon b 0)))      ; file:line, or file:line:column (104)
     (if (< i 0) b (substring b 0 i))))
-(def (colon-at s i) (cond ((< i 0) -1) ((= (string-ref s i) 58) i) (else (colon-at s (- i 1)))))
+(def (first-colon s i) (cond ((>= i (string-length s)) -1) ((= (string-ref s i) 58) i) (else (first-colon s (+ i 1)))))
 
 ;; An error in a top-level form gets its position, if it has none yet.
 (def (located-at e thunk)
@@ -807,6 +817,7 @@
             (st-set! 16 (box-map (cx pc 8)))))
       (let pc (new-ctx file 0 #t (st 16) #t)
         (do (st-set! 27 pc)
+            (st-set! 49 (if (ends-with? file ".ella") 'value #f))   ; (104)
             (let forms (expand-forms (source-forms text file) pc)
               (let fs (if checked (checked forms) forms)   ; (checked forms): the forms to run, or #f
                 (if fs (ex-run-forms fs) nil)))))))
@@ -891,7 +902,9 @@
 (def (ex-module-build?) (st 11))
 (def (ex-here) (vector (st 12) (st 13)))
 (def (ex-splice-located e thunk)   ; a splice's error names the call too (Interp.splice_call)
-  (let r (try thunk)
+  (let r (try (if (and (st 49) (ends-with? (where-file (core-where e)) ".ella"))   ; its data shown as code (104)
+                  (fn () (with-slot 49 'code thunk))
+                  thunk))
     (if (car r) (cdr r)
         (let msg (cdr r)
           (if (stage-error? msg) (error msg)

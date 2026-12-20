@@ -1,0 +1,3 @@
+pair = [1, 2, 3]
+[a, b] = pair
+print(a)

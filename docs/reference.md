@@ -194,16 +194,16 @@ Each `.ella` statement becomes one S-expression, the same way every time:
 | `trait t[a]: ...`                       | the trait, then `(trait-default t m)` per default                      |
 | `instance i: t[a]: ...`                 | `(instance (%named i) t[a] ...)`                                       |
 
-The reader also makes forms and names a program never writes. Each list it makes is `(%at line item ...)`, which the
-command line turns into a form that knows its line; a statement is `(%stmt line h ...)`, so building can tell `print x`
-(a statement, an error unless `print` is a splice) from `print(x)`. A parameter that is a pattern becomes a name `%p1`,
-`%p2`, ... bound by `%let-pattern`; a pipeline step's value is `%it`, and a pipeline with nothing first a function of
-`%pv`; an error a pattern or `assert` raises is `(error %pm %pv)`, made at the source's line, and a `match` ends with
-`(%nomatch ...)` for a value no clause takes. A typed header carries `(%sig 'sig)`, read from `(%result t)` and the
-parameters' types; `a -> b` in a type is `(%arrow a b)`; `instance[t: b] ...` heads its instance with `(%where ...)`;
-`.. name` in a list or map is `(%dots name)`; `[k, l: e]` keeps `l: e` as `(%label l e)` until it is resolved; `@d` is
-`(%decorated d decl)` until the top of the file places it; a splice's parameters are `%args` and its patterns' specs
-`(%pat ...)`.
+The reader also makes forms and names a program never writes. Each list it makes is `(%at (line . column) item ...)`,
+which the command line turns into a form that knows its line and column; a statement is
+`(%stmt (line . column) h ...)`, so building can tell `print x` (a statement, an error unless `print` is a splice) from
+`print(x)`. A parameter that is a pattern becomes a name `%p1`, `%p2`, ... bound by `%let-pattern`; a pipeline step's
+value is `%it`, and a pipeline with nothing first a function of `%pv`; an error a pattern or `assert` raises is
+`(error %pm %pv)`, made at the source's line, and a `match` ends with `(%nomatch ...)` for a value no clause takes. A
+typed header carries `(%sig 'sig)`, read from `(%result t)` and the parameters' types; `a -> b` in a type is
+`(%arrow a b)`; `instance[t: b] ...` heads its instance with `(%where ...)`; `.. name` in a list or map is
+`(%dots name)`; `[k, l: e]` keeps `l: e` as `(%label l e)` until it is resolved; `@d` is `(%decorated d decl)` until
+the top of the file places it; a splice's parameters are `%args` and its patterns' specs `(%pat ...)`.
 
 ## 5. The S-expression syntax
 
@@ -297,8 +297,9 @@ x = 2
 ```
 
 ```text
-!! StageError: x is defined twice (first at example.ella:1): rename one of them
-  at example.ella:2
+!! example.ella:2:1: error[twice]: x is defined twice (first at example.ella:1:1): rename one of them
+    2 | x = 2
+      | ^
 ```
 
 **Modules.** A file is a module, and a module is a `letrec*` of its definitions. `import "path" a b` reads the module
@@ -387,8 +388,9 @@ print(first, rest, k, v, n)
 
 ```text
 1 (2 3) a 1 ada
-!! LangError: [a, b] doesn't match (1 2 3)
-  at example.ella:5
+!! example.ella:5:1: error[no-match]: [a, b] doesn't match [1, 2, 3]
+    5 | [a, b] = [1, 2, 3]
+      | ^
 ```
 
 ### 8.3 `case` and `match`
@@ -502,8 +504,9 @@ assert sum(xs) == 31
 tens: (10 20 30)
 (10 20) 30
 #f
-!! LangError: assert failed: sum(xs) == 31: the sides are (30 31)
-  at example.ella:7
+!! example.ella:7:1: error[assert]: assert failed: sum(xs) == 31: the sides are [30, 31]
+    7 | assert sum(xs) == 31
+      | ^^^^^^
 ```
 
 ### 8.7 Traits and instances
@@ -788,8 +791,9 @@ x = $print("while building")
 ```
 
 ```text
-!! StageError: print is an effect, and stage -1 code has none: a build must be deterministic (read-file reads only the package)
-  at example.ella:2
+!! example.ella:2:6: error[effect]: print is an effect, and stage -1 code has none: a build must be deterministic (read-file reads only the package)
+    2 | x = $print("while building")
+      |      ^^^^^
 ```
 
 **Privileged names** (28) are what only the standard library (lib/ and the prelude) may name, as only Rust's std may
@@ -883,17 +887,21 @@ print(area(["2", 3]))
 ```
 
 ```text
-!! type check failed for example.ella:
-  - line 4: top level: area's argument 1 is a [int, int], but this is a [str, int]
-      in: (list "2" 3)
+!! example.ella:4:12: error[type]: area's argument 1 is a [int, int], but this is a [str, int]
+    4 | print(area(["2", 3]))
+      |            ^
 ```
 
 ## 13. Errors
 
-An error stops the program, printed as `!! kind: message` and where it was, and its status is 1. There are three times
-one can happen:
+An error stops the program and its status is 1. In a `.ella` file it is printed at its line and column,
+`!! file:line:column: error[code]: message`, then the line and a caret under what is wrong, and a hint where the slip
+is a known one; the codes are the guide's (docs/guide.md, "Errors"). A value in the message is written as the file
+would write it, a splice's error is at its call, and `./eb -v` adds every position the error names. An S-expression
+program's error is printed as `!! Kind: message` and where it was. There are three times one can happen:
 
-- **Reading**: the text isn't the grammar (`line 3: expected an expression, at *`, a tab, an unclosed bracket).
+- **Reading**: the text isn't the grammar (`expected an expression, at the end of the line`, a tab, an unclosed
+  bracket, at its opening bracket).
 - **Building**: a name defined twice or unbound, a value at the wrong stage (`level check failed`), a statement that
   isn't a splice, an effect where there are none (`StageError`), a type error (`type check failed`), or an error a
   splice raised with `syntax_error`. Nothing has run yet.
@@ -908,8 +916,9 @@ print(car(nil))
 
 ```text
 before
-!! LangError: car of nil
-  at example.ella:2
+!! example.ella:2:7: error[type]: car of nil
+    2 | print(car(nil))
+      |       ^^^
 ```
 
 ```python
@@ -917,8 +926,10 @@ print x
 ```
 
 ```text
-!! StageError: print isn't a splice, so `(print x)` isn't a statement: a call is written print(...)
-  at example.ella:1
+!! example.ella:1:1: error[statement]: print isn't a splice, so a line that starts with it isn't a statement: a call is written print(...)
+    1 | print x
+      | ^^^^^
+      = hint: write print(x)
 ```
 
 An error at run time is not a value: `error` raises, unwinding to the nearest `try`, which gives `(true . value)` or
@@ -930,7 +941,7 @@ print(r, try(() => 1 + 1))
 ```
 
 ```text
-(#f . "LangError: bad input: 42\n  at example.ella:1") (#t . 2)
+(#f . "LangError: bad input: 42\n  at example.ella:1:15") (#t . 2)
 ```
 
 ## Index

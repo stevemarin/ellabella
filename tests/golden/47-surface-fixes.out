@@ -1,5 +1,5 @@
 === 1. defined once
-twice in one file:       StageError: f is defined twice (first at check.ella:1): rename one of them
+twice in one file:       StageError: f is defined twice (first at check.ella:1:1): rename one of them
 over a loaded name:      StageError: optimise is defined twice (first at 18-query-compiler.msp:124): rename one of them
 a splice named check:    StageError: check is a function here, so a splice can't take its name: rename the splice
 a splice named show:     StageError: show is a function here, so a splice can't take its name: rename the splice
@@ -45,7 +45,7 @@ int64_t count_zeros(msp_slice_i64 xs_1) {
 }
 
 zeros in 0 1 0 3 0: 3
-a binding nothing uses:  LangError: check.ella: line 1: y = ... binds a name nothing can use here: assign a var, or write a block
+a binding nothing uses:  LangError: check.ella:1:17: y = ... binds a name nothing can use here: assign a var, or write a block
 (=)(a, b) on a line of its own: #t #f
 
 === 5. = prints as ==

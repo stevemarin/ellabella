@@ -5,7 +5,7 @@ s.b.y:              8
 a call's field:     2
 width of a rect:    5
 width of a box:     9
-width of a point:   LangError: no field w in #<point 3 4>
+width of a point:   LangError: no field w in make_point(3, 4)
 width of 5:         LangError: no field w in 5
 run(s):             3
 
@@ -15,7 +15,7 @@ both fields:        #<point 0 0>
 from its own field: #<point 3 8>
 one of several:     #<box 5 2> #<rect 1 7>
 nested:             #<point 0 8> #<point 3 4>
-a point with w:     LangError: no field w in #<point 3 4>
+a point with w:     LangError: no field w in make_point(3, 4)
 
 === record patterns, wherever a pattern goes
 = at the top:       3 4
@@ -50,4 +50,4 @@ with on a point:       line 6: def f: a point has no field w
 with, twice:           LangError: p with x, x: a field is changed twice
 by an unknown name:    LangError: point(z: a): point has no field z
 every case, by name:   fine
-a case missing:        LangError: match: no clause for (rect)
+a case missing:        LangError: match: no clause for rect()

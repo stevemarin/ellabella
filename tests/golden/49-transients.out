@@ -18,9 +18,9 @@ string_join: a, bc, d
   equal? on a builder:   LangError: equal?: a builder has no equality: freeze it first
 
 === 4. only the current arena's builders are written
-from a later form:    LangError: push!: the builder was made in another arena (the top-level form at 49-transients.ella:104; this is the top-level form at 49-transients.ella:105): only the current arena's builders can be written
-  inside with_arena, a builder made outside: LangError: push!: the builder was made in another arena (the top-level form at 49-transients.ella:115; this is a with-arena): only the current arena's builders can be written
-  after with_arena, a builder made inside:   LangError: push!: the builder was made in another arena (a with-arena; this is the top-level form at 49-transients.ella:115): only the current arena's builders can be written
+from a later form:    LangError: push!: the builder was made in another arena (the top-level form at 49-transients.ella:104:1; this is the top-level form at 49-transients.ella:105:1): only the current arena's builders can be written
+  inside with_arena, a builder made outside: LangError: push!: the builder was made in another arena (the top-level form at 49-transients.ella:115:1; this is a with-arena): only the current arena's builders can be written
+  after with_arena, a builder made inside:   LangError: push!: the builder was made in another arena (a with-arena; this is the top-level form at 49-transients.ella:115:1): only the current arena's builders can be written
   made and frozen inside, the value is fine: #(1)
   and outer is still writable here: #(9)
 

@@ -8,9 +8,9 @@ with no file: status 2  printed: ("usage: filter.ella out-file < lines")
 === a process, run and faked
 words: 4
 ((#t . 3) #((("wc" "-w") "a b c")))
-((#f . "LangError: wc failed with status 1\n  at lines.ella:18") #((("wc" "-w") "a b c")))
+((#f . "LangError: wc failed with status 1\n  at lines.ella:18:11") #((("wc" "-w") "a b c")))
 === a library that names an effect
-status 1  printed: ("!! StageError: write-file is an effect, and only the program has it: tidy.ella must take it as an argument" "  at tidy.ella:4")
+status 1  printed: ("!! tidy.ella:4:17: error[effect]: write_file is an effect, and only the program has it: tidy.ella must take it as an argument" "    4 | def tidy(path): write_file(path, \"\")" "      |                 ^^^^^^^^^^")
 === stdin, the environment, a directory, the arguments
 status 3  printed: ("arguments: (\"one\" \"--two\")" "first line: #<some \"first\">" "the rest: (\"second\" \"third\")" "then: #<none>")
 #<none> #t

@@ -1,0 +1,4 @@
+def parse(line):
+    if line == "": error("parse: an empty line in", ["a", "", "b"])
+    else: line
+print(parse(""))

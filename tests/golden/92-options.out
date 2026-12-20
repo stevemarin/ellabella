@@ -6,7 +6,7 @@ counts:    ("3 left" "sold out" "none recorded" "not stocked")
 value_or:  0 3
 a step:    30
 a lambda:  (2 3)
-no match:  LangError: some(n) doesn't match #<none>
+no match:  LangError: some(n) doesn't match make_none()
 map_get:   0
 
 === std.ella's lookups
@@ -36,5 +36,5 @@ a proof is the value:   fine
 another map's proof:    line 1: def f: a key proof for n indexes m: prove the key for this map
 keys_of's proofs:       fine
 a proof isn't a key:    line 1: def f: f's result is a str, but this is a key_of[m]
-none() is uncovered:    LangError: match: no clause for (none)
+none() is uncovered:    LangError: match: no clause for none()
 some's one field:       LangError: match: some(a, b) binds 2 fields, but some has 1

@@ -1,0 +1,2 @@
+record point(x: int, y: int)
+print(make_point(1, 2) == make_point(1, 2))

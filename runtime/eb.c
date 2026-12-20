@@ -3457,8 +3457,30 @@ static V eb_print(long n, const V *xs) {
   fputc('\n', stdout);
   return EB_NIL;
 }
+/* error's message. In a .ella program (program state slot
+   EB_ERROR_MODE_SLOT set, expand.eb's), a value in it is written as the
+   file would write it: the evaluator's 'error-text makes the message (104). */
+#define EB_ERROR_MODE_SLOT 49
 static V eb_error(long n, const V *xs) {
   static char buf[4096];
+  static int asking;
+  eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
+  long values = 0;
+  for (long i = 0; i < n; i++) values += !eb_kind_is(xs[i], K_STR);
+  if (values && !asking && s && s->n > EB_ERROR_MODE_SLOT && s->slots[EB_ERROR_MODE_SLOT] != EB_FALSE &&
+      eb_kind_is(s->slots[EB_SERVICE_SLOT], K_CLO)) {
+    V l = EB_NIL;
+    for (long i = n; i-- > 0;) l = eb_cons(xs[i], l);
+    asking = 1;
+    V t = eb_service("error-text", l, EB_NIL, EB_NIL);
+    asking = 0;
+    if (eb_kind_is(t, K_STR)) {
+      long k = EB_STR_LEN(t) < (long)sizeof buf - 1 ? EB_STR_LEN(t) : (long)sizeof buf - 1;
+      memcpy(buf, EB_STR_BYTES(t), k);
+      buf[k] = 0;
+      eb_trap(buf);
+    }
+  }
   FILE *o = fmemopen(buf, sizeof buf - 1, "w");
   for (long i = 0; i < n; i++) {
     if (i) fputc(' ', o);

@@ -17,9 +17,9 @@ sum(1..=100):     5050
 the code:         `(fn (m_1) (range 1 (+ m_1 1)))
 
 === misuse
-ranges chained:   LangError: check.ella: line 1: ranges don't chain: a..b is a list, from a up to b, at ..
-  at 86-ranges.ella:25
-no end:           LangError: check.ella: line 2: expected an expression, at nl
-  at 86-ranges.ella:25
+ranges chained:   LangError: check.ella:1:9: ranges don't chain: a..b is a list, from a up to b, at ..
+  at 86-ranges.ella:25:19
+no end:           LangError: check.ella:1:8: expected an expression, at the end of the line
+  at 86-ranges.ella:25:19
 floats:            LangError: + mixes an integer and a float: 1.0 and 1 (convert one with int->float or float->int)
   at prelude:7
