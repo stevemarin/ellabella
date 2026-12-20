@@ -1,0 +1,6 @@
+# a program the editor has open: what ./eb check knows of its names
+import "../../lib/std.ella" split_lines sum
+
+def total(text): text >>> split_lines >>> map(string_length) >>> sum
+
+print(total("ab\ncde"))

@@ -23,7 +23,9 @@
 ;;   fixed)), 9 own (name -> (stage . binding)), 10 own names, newest first,
 ;;   11 own splices, newest first, 12 and 13 what it defined at stage 0 and
 ;;   -1 (name -> (file . where)), 14 the file of its own source, if not
-;;   path's, 15 exports ('all, or a list).
+;;   path's, 15 exports ('all, or a list), 16 a plain import's names for
+;;   stage -1 code, 17 where each of its splices is defined (name -> where,
+;;   107's index).
 ;; A module's name, defined at stage s of an instance for phase p, is the
 ;; symbol name·qN, N numbering (path, p): no source text can write it, and
 ;; it prints as name.
@@ -65,7 +67,9 @@
 ;; (104): #f as show does, 'value as a .ella file writes it (the program is
 ;; one), 'code as code (a splice called in one is running), 50 each .ella
 ;; file's path by its base name, as positions give it (native.eb's error
-;; report reads its lines), 51 --verbose (-v): an error's every position.
+;; report reads its lines), 51 --verbose (-v): an error's every position,
+;; 52 prelude.eb's module and 53 how many globals there were before the
+;; Python prelude ran (ex-index's, 107).
 
 (import "read.eb")
 (import "code.eb")
@@ -83,7 +87,7 @@
         ex-basename ex-statement? ex-clip-flat ex-splice-of ex-splice-fn ex-splice-fixed ex-here
         ex-splice-located ex-syntax ex-syntax-env ex-syntax-datum ex-syntax-n ex-syntax-module
         ex-nth ex-var-binding? ex-splice? ex-module-build? ex-config ex-fn-asts ex-source-path ex-check-forms path-join
-        ex-instance ex-instance-fn ex-instances ex-ev)
+        ex-instance ex-instance-fn ex-instances ex-ev ex-index)
 
 ;; ---------------------------------------------------------------- state
 (def (ex-init! cfg read)
@@ -109,6 +113,7 @@
         (push! s #f)                       ; 48: bignums (99, native.eb's)
         (push! s #f) (push! s (transient empty-map))   ; 49, 50: errors in a .ella file's words (104)
         (push! s #f)                       ; 51: --verbose: an error's every position (104)
+        (push! s #f) (push! s 0)           ; 52, 53: prelude.eb's module, the globals before base.eb (107)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -244,6 +249,7 @@
         (push! c empty-map) (push! c nil) (push! c nil) (push! c empty-map) (push! c empty-map)
         (push! c #f) (push! c 'all)
         (push! c empty-map)        ; 16: a plain import's names for stage -1 code (95), by name: (path . name)
+        (push! c empty-map)        ; 17: where its splices are defined (107)
         c)))
 
 (def (inst-key path phase) (string-append path "|" (show-int phase)))
@@ -366,7 +372,9 @@
                               v)))
               (do (box-set! (st 14) name (cons named (if (< dot 0) nil dot)))
                   (let c (st 12)
-                    (if (or (null? c) (in-list? name (cx c 11))) nil (cx! c 11 (cons name (cx c 11)))))
+                    (if (null? c) nil
+                        (do (if (in-list? name (cx c 11)) nil (cx! c 11 (cons name (cx c 11))))
+                            (cx! c 17 (map-set (cx c 17) name (core-where form))))))
                   nil))))
       (let q (define-here (vector-ref f 1) -1 form)
         (do (define-global! q (ev-now (build-module (vector-ref f 2) -1))) nil))))
@@ -810,10 +818,12 @@
 ;; forms) -> #t to run them: the level check of the whole program, once it
 ;; is expanded (cli.py's, check.eb's check-forms).
 (def (run-source file text checked)
-  (do (ex-run-forms (expand-forms (source-forms (config 'prelude) "prelude") nil))
+  (do (st-set! 53 (map-size (genv-globals (st 6))))
+      (ex-run-forms (expand-forms (source-forms (config 'prelude) "prelude") nil))
       (let* ((pp (string-append (config 'stdlib) "/prelude.eb"))
              (pc (new-ctx pp 0 #f (splices-here) #f)))
-        (do (ex-run-forms (expand-forms (source-forms (read-text pp) pp) pc))
+        (do (st-set! 52 pc)
+            (ex-run-forms (expand-forms (source-forms (read-text pp) pp) pc))
             (st-set! 16 (box-map (cx pc 8)))))
       (let pc (new-ctx file 0 #t (st 16) #t)
         (do (st-set! 27 pc)
@@ -821,6 +831,45 @@
             (let forms (expand-forms (source-forms text file) pc)
               (let fs (if checked (checked forms) forms)   ; (checked forms): the forms to run, or #f
                 (if fs (ex-run-forms fs) nil)))))))
+
+;; What expansion knows of a program, for the language server (107; native
+;; .eb's ./eb check --json), as far as it got: (modules scope splices
+;; globals). modules: #(path defs splices exports) for prelude.eb, each
+;; module instance and the program, defs each (name q where stage), splices
+;; each (name . where), exports 'all or the names; scope: the program's
+;; names at stage 0, (name . q); splices: those in its scope, (name . the
+;; path of the module that defined it, or #f); globals: the names the
+;; language gives a program (the primitives, the effects, the Python
+;; prelude's), its splices aside. A where is a file's path, then
+;; ":line:column".
+(def (ex-index)
+  (let* ((prog (st 27))
+         (insts (keep (fn (c) c) (map (fn (pp) (map-get (st 17) (inst-key (car pp) (cdr pp)) #f)) (rev (st 22)))))
+         (mods (append (if (st 52) (list (st 52)) nil) (append insts (if (null? prog) nil (list prog)))))
+         (gl (genv-globals (st 6))))
+    (list (map index-module mods)
+          (if (null? prog) nil (map (fn (k) (cons k (map-get (cx prog 6) k))) (map-keys (cx prog 6))))
+          (if (null? prog) nil
+              (let sp (box-map (cx prog 8))
+                (map (fn (k) (cons k (splice-home mods k (map-get sp k)))) (map-keys sp))))
+          (append (config 'prims)
+                  (append (config 'effects)
+                          (keep (fn (x) (not (contains? (symbol->string x) "·" 0))) (vec-from (list->vector (map-keys gl)) (st 53))))))))
+(def (index-module c)
+  (let defs (fn (i stage) (map (fn (k) (let o (map-get (cx c 9) k #f)
+                                         (list k (if o (cdr o) k) (where-path (cdr (map-get (cx c i) k))) stage)))
+                              (map-keys (cx c i))))
+    (vector (cx c 0) (append (defs 12 0) (defs 13 -1))
+            (map (fn (k) (cons k (where-path (map-get (cx c 17) k)))) (map-keys (cx c 17)))
+            (cx c 15))))
+(def (splice-home mods k v)        ; the module whose own splice k is v
+  (cond ((null? mods) #f)
+        ((and (in-list? k (cx (car mods) 11)) (eq? (map-get (box-map (cx (car mods) 8)) k #f) v)) (cx (car mods) 0))
+        (else (splice-home (cdr mods) k v))))
+(def (where-path w)                ; "at f.ella:3:5" -> "/path/f.ella:3:5"
+  (let* ((b (where-file w)) (a (if (starts-with? w "at ") (substring w 3 (string-length w)) w))
+         (p (or (map-get (st 50) b #f) (map-get (st 30) b #f) b)))
+    (string-append p (substring a (string-length b) (string-length a)))))
 
 ;; (source-code "e" [file]) (46): the code of expression e, as a bracket in
 ;; this module builds it, in a copy of its scope that defines nothing

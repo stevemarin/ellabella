@@ -1,6 +1,7 @@
 build.js
 test.js
-node_modules/**
+*.vsix
+node_modules/web-tree-sitter/**
 !node_modules/web-tree-sitter/web-tree-sitter.cjs
 !node_modules/web-tree-sitter/web-tree-sitter.wasm
 !node_modules/web-tree-sitter/package.json

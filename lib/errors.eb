@@ -17,11 +17,14 @@
 ;; text-of gives a file's text by its base name, or #f; verbose (-v) keeps
 ;; every detail line; hints are the caller's (did you mean ...).
 ;;
+;; (error-parts msg text-of hints) -> the same as data, for the language
+;; server (107).
+;;
 ;; (nearest name names) -> the name of names nearest name by edit distance,
 ;; close enough to be a slip, or #f.
 
 (import "code.eb")
-(export render-error nearest surface-spelling)
+(export render-error error-parts nearest surface-spelling)
 
 (def (rev xs) (foldl (fn (acc x) (cons x acc)) nil xs))
 (def (lines-of s)                  ; s split at its newlines
@@ -93,19 +96,11 @@
 
 ;; ---------------------------------------------------------------- the report
 (def (render-error msg text-of verbose hints)
-  (let* ((ls (lines-of (unclassed msg))) (head (car ls)) (details (cdr ls))
-         (rw (reader-where head))
-         (w (if rw (car rw) (first-where details)))
-         (what (respelled (if rw (cdr rw) head))))
-    (if (not w) #f
-        (let* ((file (car w)) (line (cadr w)) (col (caddr w))
-               (text (text-of file))
-               (src (if (and (str? text) (> line 0)) (let tl (lines-of text) (if (<= line (length tl)) (nth-of tl (- line 1)) #f)) #f))
-               (code (error-code what details rw))
-               (focus (focus-of what src col))
-               (col2 (if focus (car focus) col))
-               (width (if focus (cdr focus) (word-width src col)))
-               (hs (append hints (hints-of what src col2))))
+  (let p (error-parts msg text-of hints)
+    (if (not p) #f
+        (let* ((file (vector-ref p 0)) (line (vector-ref p 1)) (col2 (vector-ref p 2)) (width (vector-ref p 3))
+               (code (vector-ref p 4)) (what (vector-ref p 5)) (hs (vector-ref p 6)) (details (vector-ref p 7))
+               (src (vector-ref p 8)))
           (append
            (list (string-append "!! " file ":" (show-int line) (if (> col2 0) (string-append ":" (show-int col2)) "")
                                 ": error[" code "]: " what))
@@ -118,7 +113,42 @@
             (append
              (map (fn (h) (string-append "    " (spaces (string-length (show-int line))) " = hint: " h)) hs)
              (if verbose details (keep (fn (d) (not (located-detail? d))) details)))))))))
+;; What render-error prints, as data (the language server's, 107): #(file
+;; line column width code what hints details src), the column 0 if there is
+;; none, src the line or #f; or #f when msg names no position in a .ella file
+(def (error-parts msg text-of hints)
+  (let* ((ls (lines-of (unclassed msg))) (head (car ls)) (details (cdr ls))
+         (rw (reader-where head))
+         (w (if rw (car rw) (first-where details)))
+         (what (respelled (if rw (cdr rw) head))))
+    (if (not w) #f
+        (let* ((file (car w)) (line0 (cadr w)) (col0 (caddr w))
+               (text (text-of file))
+               (tl (if (and (str? text) (> line0 0)) (lines-of text) nil))
+               (src0 (if (and (> line0 0) (<= line0 (length tl))) (nth-of tl (- line0 1)) #f))
+               ;; a name not on its form's line may be on a line continuing it (a >>> step's, 107)
+               (on (if (or (not src0) (focus-of what src0 col0)) #f (continued-at what tl line0 (indent-of src0))))
+               (line (if on on line0)) (col (if on 1 col0))
+               (src (if on (nth-of tl (- on 1)) src0))
+               (code (error-code what details rw))
+               (focus (focus-of what src col))
+               (col2 (if focus (car focus) col))
+               (width (if focus (cdr focus) (word-width src col)))
+               (hs (append hints (hints-of what src col2))))
+          (vector file line col2 width code what hs details src)))))
 
+;; the first line after line (from 1) of the lines tl, while they are
+;; indented past indent, that has the name what is about, or #f
+(def (continued-at what tl line indent)
+  (let n (named-in what)
+    (letrec go (fn (k) (if (> k (length tl)) #f
+                           (let t (nth-of tl (- k 1))
+                             (cond ((equal? (trim t) "") (go (+ k 1)))
+                                   ((<= (indent-of t) indent) #f)
+                                   ((>= (word-at t n 0) 0) k)
+                                   (else (go (+ k 1)))))))
+      (if n (go (+ line 1)) #f))))
+(def (indent-of t) (letrec go (fn (i) (if (and (< i (string-length t)) (= (string-ref t i) 32)) (go (+ i 1)) i)) (go 0)))
 ;; the characters from col (1-based) of src: a name's width, or 1
 (def (byte-of-col s col)           ; the byte where character col starts
   (letrec go (fn (i k) (cond ((>= i (string-length s)) i)

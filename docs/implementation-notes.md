@@ -308,6 +308,17 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   it doesn't open one, and a dedent that closes a block in brackets before it. A line too long is split into lines of
   its tokens, and the pass runs again, until no line breaks. The check that the output reads to the same forms drops
   positions and renumbers the `%dN` names a top-level pattern takes from its line.
+- Since 107 `./eb check` (native-main's `--check-only`) is run-source with a `checked` that collects the level check's
+  errors, else the type check's, and returns #f, so nothing runs; an error expansion stops at is one more. `--json`
+  prints them through errors.eb's `error-parts` (what `render-error` prints, as data) and expand.eb's `ex-index`, as
+  lib/lsp.eb's JSON: every module instance (state 22, 17), prelude.eb's (state 52, kept by run-source) and the
+  program's, with its definitions (a module's 12 and 13, name -> where), its splices' positions (a module's new slot
+  17, set by expand-def-splice), its exports; the program's stage-0 scope (slot 6, name -> instance name, so the server
+  matches a name with its definition); the splices in its scope, each with the module whose own it is; and the globals
+  the Python prelude and prelude.eb added (those past state 53, the count before base.eb ran) with builtins' prims and
+  effects. An error's name not on its form's line is looked for on the lines continuing it (indented further), so a
+  misspelt `>>>` step is underlined where it is. tools/vscode-ella/server.js reads that and tree-sitter's tree; what it
+  knows of the language's binding forms (def, fn, `=>`, for, while, a match's clauses) is in its `bindingsAt`.
 - Since 94e types.eb's `resolve!` rewrites, among the forms `type-check-program` returns, a call of a prelude trait's
   name (`builtin-resolved`) or a program's trait's method whose bounded type parameter it knows as a type with the
   instance into a call of the instance's global, from state 45. `with-bounds` takes the def's arity, declares the def

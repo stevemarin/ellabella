@@ -40,6 +40,7 @@
 (import "bigint.eb")
 (import "errors.eb")
 (import "formatter.eb")
+(import "lsp.eb")
 (export native-main native-links)
 
 ;; ---------------------------------------------------------------- surface-show
@@ -629,6 +630,14 @@
 ;;   --fmt [--check]         the files after it formatted in place (106; ./eb
 ;;                           fmt): with --check, only named if they would
 ;;                           change, the status 1 if any would
+;;   --stdin                 the program's text from stdin, not its file
+;;                           (107: the language server's generated code)
+;;   --check-only [--json] [--stdin]   the file built, not run (107; ./eb
+;;                           check): read, expanded (its splices, $ and
+;;                           import~ run) and checked, every error printed,
+;;                           the status 1 if any; --json: the errors and what
+;;                           expansion knew of its names, for the language
+;;                           server (lsp.eb); --stdin: its text from stdin
 (def (native-main out read args built-stdlib compile-c run-c load-c clock call-c write-c io)
   (let* ((split (split-at-file (args) nil))   ; eb's flags, then the file, then the program's own arguments (101)
          (flags (car split))
@@ -638,7 +647,7 @@
          (dirs (keep (fn (a) (bytes-at? a "--stdlib=" 0)) flags))
          (stdlib (if (null? dirs) built-stdlib (substring (car dirs) 9 (string-length (car dirs)))))
          (mode (cond ((in-list? "--build" flags) 'build) ((in-list? "--seed" flags) 'seed) ((in-list? "--fmt" flags) 'fmt)
-                     (else 'run)))
+                     ((in-list? "--check-only" flags) 'check) (else 'run)))
          (seed (path-join stdlib "bootstrap/eb-seed.c"))
          (quiet (transient (vector 0)))   ; print's quiet depth: (%quiet), and erasing (later.eb's)
          ;; --check-proofs: every C built a debug build, a false proof trapping (42, 73)
@@ -690,8 +699,14 @@
             (let r (try (fn () (cond
                                ((eq? mode 'fmt)                   ; ./eb fmt (106)
                                 (if (> (format-files files (in-list? "--check" flags) out read write-c) 0) (c-exit 1) nil))
+                               ((eq? mode 'check)                 ; ./eb check (107)
+                                (let text (if (in-list? "--stdin" flags) ((caddr (assoc 'read-stdin io))) (read file))
+                                  (if (> (check-program file text (in-list? "--json" flags) out) 0) (c-exit 1) nil)))
                                ((eq? mode 'run)
-                                   (do (run-program file (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out))))
+                                   (do (let checked (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out)))
+                                         (if (in-list? "--stdin" flags)   ; its text from stdin (107's generated code)
+                                             (run-source file ((caddr (assoc 'read-stdin io))) checked)
+                                             (run-program file checked)))
                                        ;; --emit=dir/name: then its kernels as C (ellabella2 build, 41)
                                        (let e (keep (fn (f) (bytes-at? f "--emit=" 0)) flags)
                                          (if (null? e) nil
@@ -741,6 +756,30 @@
                   (c-exit 1))))
         (do (report-checked out "level" file errors (fn (e) (unbound-hints e (append (map-keys gl) (map-keys ps)))))
             (c-exit 1)))))
+;; ./eb check (107): the program built as a run builds it, then checked,
+;; but not run -> how many errors. Each is printed as a run prints it, or
+;; with json the errors and ex-index's names as lsp.eb's JSON. The text is
+;; the file's or the editor's (stdin): its lines are the ones shown.
+(def (check-program file text json out)
+  (let* ((found (transient (vector nil)))   ; the errors, newest first, each (msg . hints)
+         (r (try (fn () (run-source file text (fn (forms) (do (check-collect! forms found) #f))))))
+         (text-of (fn (f) (if (equal? f (basename file)) text (source-text f)))))
+    (do (if (car r) nil (vector-set! found 0 (cons (cons (cdr r) (run-unbound-hints (cdr r))) (vector-ref found 0))))
+        (let ds (reverse-of (vector-ref found 0))
+          (do (if json
+                  (out (check-json ds (ex-index) text-of (fn (b) (map-get (st 50) b b))))
+                  (each-of (fn (d) (let ls (render-error (car d) text-of (st-verbose) (cdr d))
+                                     (if ls (each-of out ls) (out (string-append "!! " (car d))))))
+                           ds))
+              (length ds))))))
+(def (check-collect! forms found)  ; the level check's errors, else the type check's, as program-checked? finds them
+  (let* ((gl (genv-globals (st 6))) (ps (st 24))
+         (errors (check-forms-located forms (fn (x) (or (map-has? gl x) (map-has? ps x))) (ex-config 'eval-prims)))
+         (add (fn (e hints) (vector-set! found 0 (cons (cons (string-append (vector-ref e 2) "\n  " (vector-ref e 1)) hints)
+                                                       (vector-ref found 0))))))
+    (if (null? errors)
+        (each-of (fn (e) (add e nil)) (car (type-check-program forms (program-sigs) (prim-sig-names) (ex-instances))))
+        (each-of (fn (e) (add e (unbound-hints e (append (map-keys gl) (map-keys ps))))) errors))))
 ;; A checker's errors, #(text where msg ...) (check.eb's, types.eb's): in a
 ;; .ella file each at its line and column (104), else as they were
 (def (report-checked out kind file errors hints)

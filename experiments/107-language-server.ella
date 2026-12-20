@@ -1,0 +1,101 @@
+# 107 — a language server
+#
+#   ./eb experiments/107-language-server.ella
+#
+# An error was found by running the program, and nothing answered "where is
+# this defined" or "what can go here". Now ./eb check file.ella builds a
+# file as a run builds it (the reader, expansion with its splices, $ and
+# import~, the level and the type checks) and doesn't run it: it prints each
+# error as a run would, its status 1 if there is one. With --stdin the text
+# is the editor's, not the file's; with --json it prints the errors and what
+# expansion knew of every name (lib/lsp.eb): each module's definitions and
+# splices with their positions, the program's scope, the language's names.
+#
+# tools/vscode-ella/server.js is the language server, LSP over stdio, which
+# the VS Code extension starts: syntax from tree-sitter-ella's tree (105),
+# meaning from ./eb check --json. Diagnostics as the text changes (a check
+# past its budget, a splice that doesn't end, is stopped), go to definition
+# and references (locals by the tree, the rest by the check), hover (a
+# def's head and its comment, std.ella's header entry), completion (locals,
+# imports, splices, the language's names; after an import's file, what the
+# module exports), document symbols, formatting by ./eb fmt (106), and a
+# command for the code a staged function generates for a key.
+# tests/lsp.py drives it as an editor does, on the AoC files.
+#
+# The acceptance test here: on every file of 104's errors, ./eb check
+# reports what a run reports before the program runs, and nothing for an
+# error only running finds; the editor's text; a file checked is not run;
+# every level error at once; and what --json says of a program's names.
+
+import "../lib/std.ella" split_lines split join filter starts_with? ends_with? contains? string_index
+
+# a run's report: its lines from the first !! on (a program prints before it fails)
+def report(out):
+    def from_report(ls):
+        if ls == nil: nil
+        elif starts_with?(car(ls), "!! "): ls
+        else: from_report(cdr(ls))
+    from_report(split_lines(out))
+def code_of(ls):
+    if ls == nil: "none"
+    else:
+        l = car(ls)
+        i = string_index(l, "error[")
+        if i < 0: "?" else: substring(l, i + 6, string_index(l, "]:"))
+
+print("=== 104's errors: ./eb check against a run")
+files = filter(fn(f): ends_with?(f, ".ella"), list_dir("104"))
+def verdict(f):
+    run = report(cdr(run_process(["../eb", string_append("104/", f)], "")))
+    check = run_process(["../eb", "check", string_append("104/", f)], "")
+    found = report(cdr(check))
+    kind = if found == nil and car(check) == 0: "only a run finds it"
+    elif found == run: "the same report"
+    else: "a different report"
+    print("  ", f, "->", kind, string_append("[", code_of(run), "]"))
+    if kind == "a different report":
+        print("      run:  ", run)
+        print("      check:", found)
+    kind
+kinds = map(verdict, files)
+print("same:", length(filter(fn(k): k == "the same report", kinds)),
+      "run time only:", length(filter(fn(k): k == "only a run finds it", kinds)),
+      "different:", length(filter(fn(k): k == "a different report", kinds)), "of", length(files))
+
+print("")
+print("=== the editor's text, from stdin")
+edited = join(split(read_file("107/main.ella"), ">>> split_lines"), ">>> split_line")
+typed = run_process(["../eb", "check", "--stdin", "107/main.ella"], edited)
+print("status", car(typed))
+for l in split_lines(cdr(typed)): print(l)
+
+print("")
+print("=== checked, not run")
+made = run_process(["mkdir", "-p", "build"], "")
+unrun = run_process(["../eb", "check", "107/effects.ella"], "")
+print("status", car(unrun), "printed:", split_lines(cdr(unrun)), "written:", car(run_process(["test", "-e", "build/107-never-written.txt"], "")) == 0)
+
+print("")
+print("=== every level error at once")
+both = run_process(["../eb", "check", "107/two-errors.ella"], "")
+print("status", car(both))
+for l in split_lines(cdr(both)): print(l)
+
+print("")
+print("=== --json: what expansion knew of the names")
+here = car(split_lines(cdr(run_process(["pwd"], ""))))
+root = substring(here, 0, string_length(here) - 12)   # less /experiments
+json = join(split(cdr(run_process(["../eb", "check", "--json", "107/main.ella"], "")), root), "")
+def entry(section, prefix):        # the first JSON object in section that starts with prefix
+    s = substring(json, string_index(json, section), string_length(json))
+    i = string_index(s, prefix)
+    if i < 0: "none"
+    else:
+        rest = substring(s, i, string_length(s))
+        substring(rest, 0, string_index(rest, "}") + 1)
+print("no diagnostics:", contains?(json, "{\"diagnostics\":[],"))
+print("total, the program's: ", entry("\"modules\"", "{\"name\":\"total\""))
+print("split_lines, std.ella's:", entry("\"modules\"", "{\"name\":\"split_lines\""))
+print("in the program's scope:", entry("\"scope\"", "{\"name\":\"split_lines\""))
+print("a splice in scope:", entry("\"scope\"", "{\"name\":\"record\",\"module\""))
+print("a global:", contains?(json, "\"string_length\""))

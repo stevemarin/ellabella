@@ -1,26 +1,62 @@
 {
   "name": "ella",
   "displayName": "ellabella2 (.ella)",
-  "description": "Highlighting and folding for .ella files, from tree-sitter-ella",
+  "description": "Highlighting, folding and a language server for .ella files",
   "version": "0.1.0",
   "publisher": "ellabella2",
   "private": true,
   "license": "UNLICENSED",
-  "engines": { "vscode": "^1.90.0" },
-  "categories": ["Programming Languages"],
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
   "main": "./extension.js",
-  "activationEvents": [],
+  "activationEvents": [
+    "onLanguage:ella"
+  ],
   "contributes": {
     "languages": [
       {
         "id": "ella",
-        "aliases": ["ellabella2", "ella"],
-        "extensions": [".ella"],
+        "aliases": [
+          "ellabella2",
+          "ella"
+        ],
+        "extensions": [
+          ".ella"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
     "configurationDefaults": {
-      "[ella]": { "editor.semanticHighlighting.enabled": true }
+      "[ella]": {
+        "editor.semanticHighlighting.enabled": true,
+        "editor.formatOnSave": true
+      }
+    },
+    "commands": [
+      {
+        "command": "ella.showGenerated",
+        "title": "Show Generated Code",
+        "category": "ella"
+      }
+    ],
+    "configuration": {
+      "title": "ellabella2",
+      "properties": {
+        "ella.eb": {
+          "type": "string",
+          "default": "",
+          "description": "The ./eb to check and format with; empty: the nearest above the file (beside lib/std.ella), else this extension's checkout."
+        },
+        "ella.budget": {
+          "type": "number",
+          "default": 10000,
+          "description": "Milliseconds a check may take: past it a splice or a $ that doesn't end is stopped."
+        }
+      }
     }
   },
   "scripts": {
@@ -29,6 +65,7 @@
     "package": "node build.js && npx @vscode/vsce package --allow-missing-repository --skip-license"
   },
   "dependencies": {
+    "vscode-languageclient": "9.0.1",
     "web-tree-sitter": "0.27.3"
   }
 }

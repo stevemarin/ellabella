@@ -2,6 +2,9 @@
 // tree (tools/tree-sitter-ella), through its queries, highlights.scm as
 // semantic tokens and folds.scm as folding ranges. Indentation is
 // language-configuration.json's: a line that ends with `:` opens a block.
+// The rest is the language server's (server.js, 107): diagnostics as you
+// type, definitions, references, hover, completion, symbols, formatting,
+// and `ella: Show Generated Code` for a staged function's key.
 
 const fs = require('fs');
 const path = require('path');
@@ -102,6 +105,36 @@ class Ella {
   }
 }
 
+let client = null;
+
+// the language server, over stdio (vscode-languageclient)
+function startServer(context) {
+  const { LanguageClient, TransportKind } = require('vscode-languageclient/node');
+  const config = vscode.workspace.getConfiguration('ella');
+  const server = { module: context.asAbsolutePath('server.js'), transport: TransportKind.stdio };
+  client = new LanguageClient('ella', 'ellabella2 (.ella)', { run: server, debug: server }, {
+    documentSelector: [{ scheme: 'file', language: 'ella' }],
+    initializationOptions: { eb: config.get('eb') || null, budget: config.get('budget') },
+  });
+  context.subscriptions.push(
+    vscode.commands.registerCommand('ella.showGenerated', async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor || editor.document.languageId !== 'ella') return;
+      const word = editor.document.getText(editor.document.getWordRangeAtPosition(editor.selection.active, /[A-Za-z_][A-Za-z0-9_]*[?!]?/));
+      const call = await vscode.window.showInputBox({
+        prompt: "A staged function and its keys: the code it generates (the file's definitions run)",
+        value: word ? `${word}[]` : '', valueSelection: word ? [word.length + 1, word.length + 1] : undefined,
+      });
+      if (!call) return;
+      const r = await client.sendRequest('workspace/executeCommand', { command: 'ella.generatedCode', arguments: [editor.document.uri.toString(), call] });
+      if (!r || r.error) { vscode.window.showErrorMessage(`ella: ${r ? r.error : 'no answer'}`); return; }
+      const doc = await vscode.workspace.openTextDocument({ language: 'ella', content: `# ${call}\n${r.code}\n` });
+      vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: true });
+    }),
+  );
+  client.start();
+}
+
 async function activate(context) {
   const here = context.extensionPath;
   await Parser.init({ locateFile: () => path.join(here, 'node_modules', 'web-tree-sitter', 'web-tree-sitter.wasm') });
@@ -122,8 +155,9 @@ async function activate(context) {
     }),
     vscode.workspace.onDidCloseTextDocument(document => ella.forget(document)),
   );
+  startServer(context);
 }
 
-function deactivate() {}
+function deactivate() { return client ? client.stop() : undefined; }
 
 module.exports = { activate, deactivate, Ella, CAPTURES };

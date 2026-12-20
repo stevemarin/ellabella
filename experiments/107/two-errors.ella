@@ -1,0 +1,3 @@
+# the level check's errors, every one
+def f(xs): lenght(xs) + sume(xs)
+print(f([1, 2]))

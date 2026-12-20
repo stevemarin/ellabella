@@ -7,6 +7,9 @@
 #   ./eb [flags] build file [dir/name]     run it, then write its kernels as C (41, 64)
 #   ./eb fmt [--check] file.ella ...       format the files in place (106); --check: name
 #                                          those it would change, status 1 if any
+#   ./eb check [--json] [--stdin] file     build it without running it (107): its errors, status 1
+#                                          if any; --json: them and its names, for the language
+#                                          server; --stdin: its text from stdin
 #   ./eb --self ...                        with eb1, the native program built by the native program (62)
 #
 # What it runs is eb0, build/native/eb-native-KEY (build/native/eb links to
@@ -112,7 +115,7 @@ FLAGS=()
 FILES=()
 PROGRAM_ARGS=()  # after a program's file: its own (101)
 for a in ${ARGS[@]+"${ARGS[@]}"}; do
-  if ((${#FILES[@]} == 1)) && [[ ${FILES[0]} != build && ${FILES[0]} != fmt ]]; then
+  if ((${#FILES[@]} == 1)) && [[ ${FILES[0]} != build && ${FILES[0]} != fmt && ${FILES[0]} != check ]]; then
     PROGRAM_ARGS+=("$a")
     continue
   fi
@@ -144,6 +147,15 @@ if [[ ${FILES[0]:-} == fmt ]]; then
     exit 2
   fi
   exec "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} --fmt "${FILES[@]:1}"
+fi
+
+if [[ ${FILES[0]:-} == check ]]; then
+  if ((${#FILES[@]} != 2)); then
+    echo "usage: eb check [--json] [--stdin] file"
+    exit 2
+  fi
+  run "${FILES[1]}" --check-only
+  exit
 fi
 
 if [[ ${FILES[0]:-} == build ]]; then

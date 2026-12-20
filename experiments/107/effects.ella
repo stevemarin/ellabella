@@ -1,0 +1,3 @@
+# checked, not run: nothing printed, no file written
+print("this runs")
+write_file("build/107-never-written.txt", "it ran")

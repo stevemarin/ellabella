@@ -1,0 +1,68 @@
+=== 104's errors: ./eb check against a run
+   arity.ella -> only a run finds it [arity]
+   assert.ella -> only a run finds it [assert]
+   compiled.ella -> only a run finds it [error]
+   effect.ella -> the same report [effect]
+   in-std.ella -> only a run finds it [error]
+   index-range.ella -> only a run finds it [index]
+   no-match-pattern.ella -> only a run finds it [no-match]
+   no-match.ella -> only a run finds it [no-match]
+   privileged.ella -> the same report [privileged]
+   raised.ella -> only a run finds it [error]
+   run-type.ella -> only a run finds it [type]
+   slip-float.ella -> only a run finds it [type]
+   slip-in.ella -> the same report [unbound]
+   slip-list-index.ella -> only a run finds it [index]
+   slip-option.ella -> only a run finds it [instance]
+   slip-print.ella -> the same report [statement]
+   slip-record-eq.ella -> the same report [instance]
+   slip-record-key.ella -> the same report [type]
+   splice-args.ella -> the same report [arity]
+   splice-for-acc.ella -> the same report [splice]
+   splice-for.ella -> the same report [splice]
+   splice-syntax-error.ella -> the same report [splice]
+   stage-it.ella -> the same report [reserved]
+   stage-level.ella -> the same report [stage]
+   stage-own-def.ella -> the same report [stage]
+   syntax-bracket.ella -> the same report [syntax]
+   syntax-end-of-line.ella -> the same report [syntax]
+   syntax-for.ella -> the same report [syntax]
+   syntax-indent.ella -> the same report [syntax]
+   syntax-pair.ella -> the same report [syntax]
+   syntax-side-by-side.ella -> the same report [syntax]
+   syntax-string.ella -> the same report [syntax]
+   twice.ella -> the same report [twice]
+   unbound-far.ella -> the same report [unbound]
+   unbound-local.ella -> the same report [unbound]
+   unbound-typo.ella -> the same report [unbound]
+   zero.ella -> only a run finds it [zero]
+same: 24 run time only: 13 different: 0 of 37
+
+=== the editor's text, from stdin
+status 1
+!! main.ella:4:27: error[unbound]: unbound variable split_line
+    4 | def total(text): text >>> split_line >>> map(string_length) >>> sum
+      |                           ^^^^^^^^^^
+      = hint: did you mean split_lines?
+
+=== checked, not run
+status 0 printed: nil written: #f
+
+=== every level error at once
+status 1
+!! two-errors.ella:2:12: error[unbound]: unbound variable lenght
+    2 | def f(xs): lenght(xs) + sume(xs)
+      |            ^^^^^^
+      = hint: did you mean length?
+!! two-errors.ella:2:25: error[unbound]: unbound variable sume
+    2 | def f(xs): lenght(xs) + sume(xs)
+      |                         ^^^^
+      = hint: did you mean some?
+
+=== --json: what expansion knew of the names
+no diagnostics: #t
+total, the program's:  {"name":"total","id":"total·q0","at":"/experiments/107/main.ella:4:1","stage":0}
+split_lines, std.ella's: {"name":"split_lines","id":"split-lines·q1","at":"/lib/std.ella:274:1","stage":0}
+in the program's scope: {"name":"split_lines","id":"split-lines·q1"}
+a splice in scope: {"name":"record","module":"/prelude.eb"}
+a global: #t

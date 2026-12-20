@@ -9,7 +9,11 @@ form means exactly, see [reference.md](reference.md); for why things are the way
 ./eb --interpret program.ella
 ./eb fmt program.ella        # lay it out: 4-space blocks, spacing, aligned comments, lines to 120 (106)
 ./eb fmt --check *.ella      # name the files fmt would change (status 1 if any)
+./eb check program.ella      # its errors, without running it (107)
 ```
+
+In VS Code, tools/vscode-ella's extension highlights `.ella` files and runs the language server (107): errors as you
+type, go to definition, hover, completion, formatting on save (docs/hacking.md has how to build and install it).
 
 ## A program
 

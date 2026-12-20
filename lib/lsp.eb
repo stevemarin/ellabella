@@ -1,0 +1,89 @@
+;; lsp.eb — what ./eb check --json tells the language server (107): a
+;; file's errors and what expansion knows of its names, as one JSON object.
+;;
+;;   {"diagnostics": [{"file", "line", "column", "width", "code",
+;;                     "message", "hints"}],
+;;    "modules": [{"path", "defs": [{"name", "id", "at", "stage"}],
+;;                 "splices": [{"name", "at"}], "exports": "all" | [name]}],
+;;    "scope": [{"name", "id"}], "splices": [{"name", "module"}],
+;;    "globals": [name]}
+;;
+;; A name is as a .ella file spells it (errors.eb's surface-spelling); an
+;; id is the name a module's definition has (name·qN), so a scope's names
+;; are matched with their definitions; an "at" is "path:line" or
+;; "path:line:column". A diagnostic with no position in a .ella file has
+;; "file" null and line 0; a column of 0 is none.
+;;
+;; (check-json diags index path-of): diags each (msg . hints), an error's
+;; message as report-error is given it; index ex-index's (modules scope
+;; splices globals); path-of a file's path by its base name.
+
+(import "code.eb")
+(import "errors.eb")
+(export check-json)
+
+(def (json-str s)                  ; s as a JSON string: " \ and control bytes escaped, runs between them copied
+  (let b (transient "\"")             ; (a run ends at an ASCII byte, so it never splits a character)
+    (letrec go (fn (i j) (cond ((= j (string-length s)) (do (push! b (substring s i j)) (push! b "\"") (freeze! b)))
+                               ((json-plain? (string-ref s j)) (go i (+ j 1)))
+                               (else (do (push! b (substring s i j)) (push! b (json-escape (string-ref s j)))
+                                         (go (+ j 1) (+ j 1))))))
+      (go 0 0))))
+(def (json-plain? c) (and (>= c 32) (not (= c 34)) (not (= c 92))))
+(def (json-escape c)
+  (cond ((= c 34) "\\\"") ((= c 92) "\\\\") ((= c 10) "\\n") ((= c 9) "\\t")
+        (else (string-append "\\u00" (json-hex2 c)))))
+(def (json-hex2 c) (string-append (json-hex-digit (/ c 16)) (json-hex-digit (- c (* 16 (/ c 16))))))
+(def (json-hex-digit d) (substring "0123456789abcdef" d (+ d 1)))
+(def (json-list xs) (string-append "[" (join-comma xs) "]"))
+(def (join-comma xs)
+  (let b (transient "")
+    (letrec go (fn (xs) (cond ((null? xs) (freeze! b))
+                              (else (do (push! b (car xs)) (if (null? (cdr xs)) nil (push! b ",")) (go (cdr xs))))))
+      (go xs))))
+(def (json-obj kvs)                ; ((key . json) ...)
+  (string-append "{" (join-comma (map (fn (kv) (string-append (json-str (car kv)) ":" (cdr kv))) kvs)) "}"))
+(def (fourth xs) (car (cdr (cdr (cdr xs)))))
+(def (lsp-name x)                  ; a generated name (x·g3) as it is: surface-spelling goes by bytes
+  (if (sym? x) (let t (symbol->string x) (if (ascii? t 0) (surface-spelling t) t)) (if (str? x) x "")))
+(def (ascii? t i) (or (= i (string-length t)) (and (< (string-ref t i) 128) (ascii? t (+ i 1)))))
+(def (id-text x) (if (sym? x) (symbol->string x) ""))
+(def (lsp-first-line s) (let i (newline-at s 0) (substring s 0 i)))
+(def (newline-at s i) (if (or (= i (string-length s)) (= (string-ref s i) 10)) i (newline-at s (+ i 1))))
+(def (drop-class m)                ; "LangError: what" -> what, as errors.eb's report shows it
+  (if (bytes-at? m "LangError: " 0) (drop-class (substring m 11 (string-length m))) m))
+
+(def (diagnostic-json d text-of path-of)
+  (let p (error-parts (car d) text-of (cdr d))
+    (if p
+        (json-obj (list (cons "file" (json-str (path-of (vector-ref p 0)))) (cons "line" (show-int (vector-ref p 1)))
+                        (cons "column" (show-int (vector-ref p 2))) (cons "width" (show-int (vector-ref p 3)))
+                        (cons "code" (json-str (vector-ref p 4))) (cons "message" (json-str (vector-ref p 5)))
+                        (cons "hints" (json-list (map json-str (vector-ref p 6))))))
+        (json-obj (list (cons "file" "null") (cons "line" "0") (cons "column" "0") (cons "width" "0")
+                        (cons "code" (json-str "error")) (cons "message" (json-str (drop-class (lsp-first-line (car d)))))
+                        (cons "hints" (json-list (map json-str (cdr d)))))))))
+
+(def (module-json m)
+  (json-obj (list (cons "path" (json-str (vector-ref m 0)))
+                  (cons "defs" (json-list (map (fn (d) (json-obj (list (cons "name" (json-str (lsp-name (car d))))
+                                                                       (cons "id" (json-str (id-text (cadr d))))
+                                                                       (cons "at" (json-str (caddr d)))
+                                                                       (cons "stage" (show-int (fourth d))))))
+                                               (vector-ref m 1))))
+                  (cons "splices" (json-list (map (fn (s) (json-obj (list (cons "name" (json-str (lsp-name (car s))))
+                                                                          (cons "at" (json-str (cdr s))))))
+                                                  (vector-ref m 2))))
+                  (cons "exports" (if (eq? (vector-ref m 3) 'all) (json-str "all")
+                                      (json-list (map (fn (x) (json-str (lsp-name x))) (vector-ref m 3))))))))
+
+(def (check-json diags index text-of path-of)
+  (json-obj (list (cons "diagnostics" (json-list (map (fn (d) (diagnostic-json d text-of path-of)) diags)))
+                  (cons "modules" (json-list (map module-json (car index))))
+                  (cons "scope" (json-list (map (fn (s) (json-obj (list (cons "name" (json-str (lsp-name (car s))))
+                                                                        (cons "id" (json-str (id-text (cdr s)))))))
+                                                (cadr index))))
+                  (cons "splices" (json-list (map (fn (s) (json-obj (list (cons "name" (json-str (lsp-name (car s))))
+                                                                          (cons "module" (if (cdr s) (json-str (cdr s)) "null")))))
+                                                  (caddr index))))
+                  (cons "globals" (json-list (map (fn (x) (json-str (lsp-name x))) (fourth index)))))))
