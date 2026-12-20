@@ -2,7 +2,7 @@
 equal by id:       #t #f
 hashed by id:      #t
 one key for 7:     2 #<some "closed">
-its key, the first: written again
+its key, the first: first
 a set of tickets:  2
 
 === derived and written instances

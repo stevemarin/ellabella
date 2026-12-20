@@ -1263,13 +1263,14 @@
   (if (and (map? x) (= (map-size x) 0)) (map-keyed i)
       (error "x[h: i]: only an empty map, or a call (f[ord: i](a)), takes an instance, not" x)))
 
-;; (with-bounds f '((k ord) ...) body): a typed def's body, whose type
-;; parameters have bounds (surface.eb writes it). The names a bound's trait
-;; gives that the body uses (ord: compare < <= > >=, eq: ==, number: + *
-;; zero one, a program's trait: its methods) are, when f is given
-;; instances (f[ord: by_length](...), or the checker's), the instance's for
-;; a value of its type and the usual ones for any other; when it is given
-;; none, the body is as written, and costs nothing more.
+;; (with-bounds f '((k ord) ...) body n): a typed def's body, whose type
+;; parameters have bounds, n its parameters (surface.eb writes it). The
+;; names a bound's trait gives that the body uses (ord: compare < <= > >=,
+;; eq: ==, number: + - * zero one, a program's trait: its methods) are,
+;; when f is given instances (f[ord: by_length](...), or the checker's),
+;; the instance's for a value of its type and the usual ones for any other;
+;; and a typed def with bounds it calls (max_by's best_by) is given them in
+;; turn (94e). Given none, the body is as written, and costs nothing more.
 (def~ bound-shadows                   ; trait -> ((name method arity compared-by) ...)
   (fn (tr)
     (cond ((eq? tr 'eq) '((equal? eq 2 #f)))
@@ -1277,33 +1278,74 @@
           ((eq? tr 'key) '((hash hash 1 #f) (equal? eq 2 #f)))
           ((eq? tr 'ord) '((compare compare 2 #f) (< compare 2 <) (<= compare 2 <=) (> compare 2 >) (>= compare 2 >=)))
           ((eq? tr 'show) '((show show 1 #f)))
-          ((eq? tr 'number) '((+ add 2 #f) (* mul 2 #f) (zero zero 0 #f) (one one 0 #f)))
+          ((eq? tr 'number) '((+ add 2 #f) (- sub 2 #f) (negate neg 1 #f) (* mul 2 #f) (zero zero 0 #f) (one one 0 #f)))
           (else (map (fn (m) (list (car m) (car m) (cadr m) 'dispatch)) (cadddr (trait-desc tr)))))))
 (def~ symbols-in (fn (d acc) (cond ((sym? d) (cons d acc)) ((pair? d) (symbols-in (car d) (symbols-in (cdr d) acc))) (else acc))))
-(def~ (with-bounds f bounds body)
+(def~ (with-bounds f bounds body . more)
   (let* ((q (syntax->datum bounds)) (bs (if (and (pair? q) (eq? (car q) 'quote)) (cadr q) q))
+         (name (syntax->datum f))
+         (n (if (pair? more) (syntax->datum (car more)) #f))
+         (traits (map cadr bs))
          (used (symbols-in (syntax->datum body) nil))
          (per (filter-list (fn (b) (pair? (cadr b)))
                            (map (fn (b) (list (cadr b) (filter-list (fn (s) (memq (car s) used)) (bound-shadows (cadr b)))))
-                                bs))))
-    (if (null? per) (code-of body nil)
-        (do (if (filter-list (fn (b) (filter-list (fn (s) (= (caddr s) 0)) (cadr b))) per)
-                (declare-instance-taker! (qualified-name (syntax->datum f))
-                                         (map car (filter-list (fn (b) (memq (cadr b) (map car per))) bs)))
-                nil)
-            (gen-let 'insts `(take-instances ~(code-of f nil))
-              (fn (is) `(if (null? ~is) ~(code-of body nil) ~(bind-bounds is per nil nil body))))))))
+                                bs)))
+         (zeros (pair? (filter-list (fn (b) (filter-list (fn (s) (= (caddr s) 0)) (cadr b))) per))))
+    (do (if n (declare-bounded! name (list (qualified-name name) n traits zeros)) nil)   ; first, for a call of itself
+        (let* ((cs (bounded-callees body (dedup-syms used nil) traits))
+               (takes (or zeros (pair? (filter-list (fn (c) (cadddr c)) cs)))))
+          (do (if (and takes (not zeros) n) (declare-bounded! name (list (qualified-name name) n traits #t)) nil)
+              (if takes   ; zero() needs an instance, given by the checker where it knows the type (94d), in turn here
+                  (declare-instance-taker! (qualified-name name)
+                                           (map car (filter-list (fn (b) (or (memq (cadr b) (map car per))
+                                                                             (pair? cs)))
+                                                                 bs)))
+                  nil)
+              (if (and (null? per) (null? cs)) (code-of body nil)
+                  (gen-let 'insts `(take-instances ~(code-of f nil))
+                    (fn (is) `(if (null? ~is) ~(code-of body nil) ~(bind-bounds is per nil nil body cs))))))))))
+(def~ dedup-syms (fn (xs acc) (cond ((null? xs) acc) ((memq (car xs) acc) (dedup-syms (cdr xs) acc))
+                                    (else (dedup-syms (cdr xs) (cons (car xs) acc))))))
+;; the typed defs with bounds that body calls, sharing a trait with ours:
+;; ((name code arity takes?) ...), code the body's reference to it
+(def~ bounded-callees
+  (fn (body used traits)
+    (filter-list (fn (c) c)
+      (map (fn (s) (let infos (filter-list (fn (i) (filter-list (fn (t) (memq t traits)) (caddr i))) (bounded-of s))
+                     (if (null? infos) #f
+                         (let part (name-part body s)   ; a code value is a later one: not tested for #f
+                           (if (not part) #f
+                               (let* ((c (code-of part nil))
+                                      (hit (filter-list (fn (i) (same-code? c (gen-global (car i)))) infos)))
+                                 (if (pair? hit) (list s c (cadr (car hit)) (cadddr (car hit))) #f)))))))
+           used))))
+(def~ name-part                       ; the syntax of name s in stx, or #f
+  (fn (stx s)
+    (let d (syntax->datum stx)
+      (cond ((eq? d s) stx)
+            ((and (pair? d) (not (eq? (car d) 'quote)) (symbols-in d nil) (memq s (symbols-in d nil)))
+             (letrec go (fn (ps) (cond ((null? ps) #f) ((name-part (car ps) s) (name-part (car ps) s)) (else (go (cdr ps)))))
+               (go (syntax-parts stx))))
+            (else #f)))))
 (def~ bind-bounds
-  (fn (is per names vs body)
-    (if (null? per) (apply (block-fn body names) vs)
+  (fn (is per names vs body cs)
+    (if (null? per) (bind-callees is cs names vs body)
         (gen-let 'inst `(instance-in ~is ~(lift (car (car per))))
-          (fn (b) (bind-shadows is b (car (car per)) (cadr (car per)) (cdr per) names vs body))))))
+          (fn (b) (bind-shadows is b (car (car per)) (cadr (car per)) (cdr per) names vs body cs))))))
+(def~ arg-names (fn (n i) (if (= i n) nil (cons (symbol-append 'a (show i)) (arg-names n (+ i 1))))))
+(def~ bind-callees                    ; each callee, called with the instances is
+  (fn (is cs names vs body)
+    (if (null? cs) (apply (block-fn body names) vs)
+        (let* (((s c arity takes) (car cs))
+               (xs (arg-names arity 0)))
+          (gen-let s (gen-fn xs (fn (ys) `(apply-with-instances ~c ~is ~(gen-app `list ys))))
+            (fn (v) (bind-callees is (cdr cs) (append names (list s)) (append vs (list v)) body)))))))
 (def~ bind-shadows
-  (fn (is b tr ss per names vs body)
-    (cond ((null? ss) (bind-bounds is per names vs body))
-          ((memq (car (car ss)) names) (bind-shadows is b tr (cdr ss) per names vs body))
+  (fn (is b tr ss per names vs body cs)
+    (cond ((null? ss) (bind-bounds is per names vs body cs))
+          ((memq (car (car ss)) names) (bind-shadows is b tr (cdr ss) per names vs body cs))
           (else (gen-let (car (car ss)) (shadow-code b tr (car ss))
-                  (fn (v) (bind-shadows is b tr (cdr ss) per (append names (list (car (car ss)))) (append vs (list v)) body)))))))
+                  (fn (v) (bind-shadows is b tr (cdr ss) per (append names (list (car (car ss)))) (append vs (list v)) body cs)))))))
 (def~ shadow-code                     ; (fn (x ...) ...): b's method for x's type, else what the name was
   (fn (b tr s)
     (let* (((name m arity by) s)
@@ -1327,5 +1369,6 @@
       (cond ((eq? name '<) `(< ~a ~b)) ((eq? name '<=) `(<= ~a ~b)) ((eq? name '>) `(> ~a ~b)) ((eq? name '>=) `(>= ~a ~b))
             ((eq? name 'compare) `(compare ~a ~b)) ((eq? name 'equal?) `(equal? ~a ~b)) ((eq? name 'hash) `(hash ~a))
             ((eq? name 'show) `(show ~a)) ((eq? name '+) `(+ ~a ~b)) ((eq? name '*) `(* ~a ~b))
+            ((eq? name '-) `(- ~a ~b)) ((eq? name 'negate) `(negate ~a))
             ((eq? name 'zero) `(zero)) ((eq? name 'one) `(one))
             (else (error "with-bounds: not a prelude trait's name:" name))))))

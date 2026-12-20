@@ -1,0 +1,127 @@
+# 94e — instances resolved while building
+#
+#   ./eb experiments/94e-resolved.ella
+#
+# 94d chose instances when the program runs. Now the build does what it
+# can know:
+#
+#   def later(a: card, b: card) -> bool: a < b    # (< (card_compare a b) 0): no lookup
+#   max_by[ord: by_length](key, words)            # max_by passes by_length on to best_by
+#   def opp[t: number](a: t) -> t: -a             # number's neg, apart from a - b's sub
+#   set[str, case_blind]                          # a map's instance in its type
+#
+# A call of a trait's name (compare, <, ==, + - *, a program's trait's
+# method) on a value whose type the checker knows and that has the
+# instance calls the instance's function, with no lookup when it runs.
+# A typed def with bounds given instances gives them in turn to the typed
+# defs with bounds it calls. -x in such a body is negate(x), so number's
+# instance gives it neg and a - b sub. A map made with an instance has it
+# in its type, map[k, v, case_blind], and map[k, v] is keyed by k's own,
+# so mixing the two is an error while building. And a map set with a key
+# equal to one it holds keeps the key it had, as Python's and Rust's do.
+#
+# The acceptance test: a typed call to compare on records compiled to the
+# instance's function, max_by[ord: by_length], and union of differently
+# keyed sets refused while building, interpreted and compiled.
+
+import "../lib/std.ella"
+
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+# ---------------------------------------- typed calls, resolved while building
+print("=== typed calls: the instance's function, no lookup")
+@derive(eq, ord, show)
+record card(value: num, suit: str)
+c1 = make_card(10, "hearts")
+c2 = make_card(3, "spades")
+def lookups(thunk):                              # how many instances were looked up as thunk ran
+    n = instance_lookups()
+    r = thunk()
+    [r, instance_lookups() - n]
+def later(a: card, b: card) -> bool: a < b
+def order(a: card, b: card) -> int: compare(a, b)
+def same(a: card, b: card) -> bool: a == b
+def later_untyped(a, b): a < b
+print("typed <, compare, ==:", lookups(fn(): later(c2, c1)), lookups(fn(): order(c1, c2)), lookups(fn(): same(c1, c1)))
+print("untyped <:           ", lookups(fn(): later_untyped(c2, c1)))
+print("known at top level:  ", lookups(fn(): compare(c1, c2)))
+
+record vec2(x: num, y: num)
+instance number[vec2]:
+    def add(a, b): make_vec2(a.x + b.x, a.y + b.y)
+    def sub(a, b): make_vec2(a.x - b.x, a.y - b.y)
+    def mul(a, b): make_vec2(a.x * b.x, a.y * b.y)
+    def neg(a): make_vec2(0 - a.x, 0 - a.y)
+instance show[vec2]:
+    def show(v): string_append("<", show(v.x), " ", show(v.y), ">")
+def plus(a: vec2, b: vec2) -> vec2: a + b
+def plus_untyped(a, b): a + b
+v = make_vec2(1, 2)
+print("typed +, untyped +:  ", lookups(fn(): plus(v, v)), lookups(fn(): plus_untyped(v, v)))
+
+trait pretty[t]:
+    def pretty(x: t) -> str
+instance pretty[card]:
+    def pretty(c): string_append(show(c.value), " of ", c.suit)
+def label(c: card) -> str: pretty(c)
+print("a program's trait:   ", lookups(fn(): label(c1)))
+
+# ---------------------------------------- instances passed on
+print("")
+print("=== a body's instances, passed on to what it calls")
+instance by_length: ord[str]:
+    def compare(a, b): compare(string_length(a), string_length(b))
+words = ["pear", "fig", "banana", "kiwi"]
+print("max_by, min_by:      ", max_by(fn(w): w, words), min_by(fn(w): w, words))
+print("given by_length:     ", max_by[ord: by_length](fn(w): w, words), min_by[ord: by_length](fn(w): w, words))
+def longest(xs: list[str]) -> str: max_by[ord: by_length](fn(w): w, xs)
+print("from a typed def:    ", longest(words))
+def total[t: number](xs: list[t]) -> t: foldl(fn(a, x): a + x, zero(), xs)
+def mean_ish[t: number](xs: list[t]) -> t: total(xs)        # zero() is total's: mean_ish passes it on
+ints: list[int] = [1, 2, 3, 4]
+floats: list[float] = [0.5, 0.25]
+print("zero() through one:  ", mean_ish(ints), mean_ish(floats))
+def larger[t: ord](a: t, b: t) -> t: if a < b: b else: a
+def largest[t: ord](a: t, b: t, c: t) -> t: larger(larger(a, b), c)   # larger, defined before it, is given its ord
+print("two deep:            ", largest("bb", "a", "c"), largest[ord: by_length]("bb", "a", "c"))
+
+# ---------------------------------------- unary -, apart from subtraction
+print("")
+print("=== -x and a - b: number's neg and sub")
+instance flip: number[int]:                      # sub backwards, neg doing nothing: to tell them apart
+    def add(a, b): a + b
+    def sub(a, b): b - a
+    def mul(a, b): a * b
+    def neg(a): a
+def diff[t: number](a: t, b: t) -> t: a - b
+def opp[t: number](a: t) -> t: -a
+print("int's:               ", diff(5, 2), opp(3))
+print("flip's:              ", diff[number: flip](5, 2), opp[number: flip](3))
+print("a vec2's:            ", diff(v, make_vec2(5, 5)), opp(v))
+
+# ---------------------------------------- a map's instance in its type
+print("")
+print("=== map[k, v, h]: a map's instance in its type")
+instance case_blind: key[str]:
+    def hash(s): hash(downcase(s))
+    def eq(a, b): downcase(a) == downcase(b)
+def blind_words(ws: list[str]) -> set[str, case_blind]: foldl(add, empty_map[h: case_blind], ws)
+b = blind_words(["Apple", "APPLE", "pear"])
+print("a case-blind set:    ", set_items(b), has?(b, "PEAR"), set_items(union(b, blind_words(["PEAR", "fig"]))))
+def building(label, src):
+    r = try(fn(): check(string_append(prelude, src), "keyed.ella"))
+    print(label, if not car(r): first_line(cdr(r), 0) elif null?(cdr(r)): "fine" else: first_line(car(cdr(r)), 0))
+prelude = "import \"../lib/std.ella\"\ninstance case_blind: key[str]:\n    def hash(s): hash(downcase(s))\n    def eq(a, b): downcase(a) == downcase(b)\n"
+building("union, keyed alike:  ", "def both() -> set[str, case_blind]: union(add(empty_map[h: case_blind], \"x\"), add(empty_map[h: case_blind], \"y\"))\n")
+building("union, keyed apart:  ", "def mixed() -> set[str]: union(add(empty_map[h: case_blind], \"x\"), set([\"x\"]))\n")
+building("== of the two:       ", "def same() -> bool: map_set(empty_map[h: case_blind], \"x\", 1) == map_set(empty_map, \"x\", 1)\n")
+building("returned as default: ", "def plain() -> map[str, int]: map_set(empty_map[h: case_blind], \"x\", 1)\n")
+building("a default map:       ", "def plain() -> map[str, int]: map_set(empty_map, \"x\", 1)\n")
+
+# ---------------------------------------- the key a map keeps
+print("")
+print("=== a map set with an equal key keeps the key it had")
+m = map_set(map_set(empty_map[h: case_blind], "Apple", 1), "APPLE", 2)
+print("its key, its value:  ", map_keys(m), m["apple"])

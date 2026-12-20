@@ -61,16 +61,16 @@
 (prims
   %quiet * *% + +% - -% / < <= = > >= allocs apply as-i16 as-i32 as-i8 as-u16 as-u32 as-u64 as-u8
   atan atan2
-  block-fn builder-arena builder-arena! builder-info c-call c-compile c-debug c-emit c-exe c-exec c-exit
+  block-fn bounded-of builder-arena builder-arena! builder-info c-call c-compile c-debug c-emit c-exe c-exec c-exit
   c-fork-join c-hosted-call c-hosted-run c-hosted-stats c-image-dump c-image-load c-import c-load
   apply-with-instances c-prelude c-run c-temp-path c-time c-write car cdr ceiling check clock-ns code-authority code-const?
   code-of code-of-body code-report code-value code? command-line compare compiled? compiling? cons cos
-  content-digest content-hash declare-instance! declare-instance-taker! declare-trait! declare-typed! declared declared-here? declared-records dump-trace eb-build empty-map eq? equal? error exp
+  content-digest content-hash declare-bounded! declare-instance! declare-instance-taker! declare-trait! declare-typed! declared declared-here? declared-records dump-trace eb-build empty-map eq? equal? error exp
   float->int float->string float? floor freeze!
   gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or generated genlet
   hash heap-objects heap-reach host-fn? hosted-c hosted-exe hosted-heap hosted-load image-info image-load
-  image-save index index-proof instance-declared? instance-method int->float int? kernel lift list list->vector live-peak log make-record map-get
-  map-has? map-key-instance map-keyed map-keys map-remove map-remove! map-set map-set! map-size map-words map? mkgenlet mod
+  image-save index index-proof instance-declared? instance-lookups instance-method int->float int? kernel lift list list->vector live-peak log make-record map-get
+  map-has? map-key-instance map-keyed map-keys negate map-remove map-remove! map-set map-set! map-size map-words map? mkgenlet mod
   module-instances not null? num? object-words offshore pair? par-map par-stats pow print program-state
   proof-for? proof-hi proof-index proof-lo proof-trusted? proof-vectors proof? push! qualified-name read-file
   record-fields record-get record-in? record-of? record-tag record? regions round same-code? scope-check
@@ -96,7 +96,8 @@
   (>= ((t ord)) (t t) bool) (= ((t number)) (t t) bool)
   (compare ((t ord)) (t t) int) (hash ((t hash)) (t) int) (instance-method () (sym any) any)
   (apply-with-instances () (any list any) any) (take-instances () (any) list)   ; (94d)
-  (map-keyed (k v) (any) (map k v)) (map-key-instance () (any) any)
+  (map-keyed (k v h) (any) (map k v h)) (map-key-instance () (any) any)
+  (instance-lookups () () int) (negate ((t number)) (t) t)   ; (94e)
   (not () (any) bool) (eq? () (any any) bool) (equal? () (any any) bool)
   (null? () (any) bool) (pair? () (any) bool) (sym? () (any) bool) (num? () (any) bool) (int? () (any) bool)
   (str? () (any) bool) (float? () (any) bool) (vector? () (any) bool) (map? () (any) bool) (code? () (any) bool)
@@ -113,9 +114,9 @@
   (vector (t) ((.. t)) (vector t)) (vector-length (t) ((vector t)) int) (vector-ref (t) ((vector t) int) t)
   (vector-set (t) ((vector t) int t) (vector t)) (list->vector (t) ((list t)) (vector t))
   (vector->list (t) ((vector t)) (list t))
-  (map-get (k v) ((map k v) k (.. any)) v) (map-set ((k key) v) ((map k v) k v) (map k v))
-  (map-has? (k v) ((map k v) k) bool) (map-remove (k v) ((map k v) k) (map k v))
-  (map-size (k v) ((map k v)) int) (map-keys (k v) ((map k v)) (list k))
+  (map-get (k v h) ((map k v h) k (.. any)) v) (map-set ((k key) v h) ((map k v h) k v) (map k v h))   ; h: its key instance (94e)
+  (map-has? (k v h) ((map k v h) k) bool) (map-remove (k v h) ((map k v h) k) (map k v h))
+  (map-size (k v h) ((map k v h)) int) (map-keys (k v h) ((map k v h)) (list k))
   (print () ((.. any)) nil) (error () ((.. any)) any)
   (map (a b) ((fn (a) b) (list a)) (list b))
   (foldl (a r) ((fn (r a) r) r (list a)) r) (foldr (a r) ((fn (a r) r) r (list a)) r)

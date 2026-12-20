@@ -470,8 +470,16 @@ trait ranked[t: ord]:                       # an instance of ranked needs one of
   `union` of two maps or sets keyed by different instances is an error. Such a map has no builder (`transient`) and
   can't go in an image yet.
 - `f[ord: i](...)` gives `f` the instance for that call: in `f`'s body, the bound's names (`compare` and `<` for `ord`,
-  `==` for `eq`, `+`, `*`, `zero()` and `one()` for `number`, a trait's own methods) use `i` for a value of `i`'s type.
-  It doesn't pass on to the functions `f` calls, and `-` isn't one of the names (unary `-` reads as the same call).
+  `==` for `eq`, `+`, `-`, `*`, `zero()` and `one()` for `number`, a trait's own methods) use `i` for a value of `i`'s
+  type, and the generic functions with bounds `f` calls are given it too (`max_by[ord: i]` passes it to `best_by`), if
+  they are defined before `f`. In such a body `-x` is `number`'s `neg` and `a - b` its `sub`.
+- Where the types are known, `compare(a, b)`, `a < b`, `a == b`, `a + b` and a trait's methods call the instance's
+  function directly, with nothing looked up as the program runs.
+- A map keyed by an instance has it in its type: `empty_map[h: case_blind]` is a `map[str, int, case_blind]`, and
+  `map[str, int]` is keyed by `str`'s own, so `union` or `==` of the two is an error before the program runs. A generic
+  function over maps takes the instance as a type parameter: `def keys_of[k, v, h](m: map[k, v, h])`.
+- A map set with a key equal to one it holds keeps the key it had (Python's and Rust's rule): the case-blind map above
+  keeps `"Apple"` after `"APPLE"` is set.
 - `zero()` and `one()` have no argument to find an instance from: they work in a function whose bound is given an
   instance, which the checker does at a call where it knows the type. Called where nothing knows it (from untyped
   code), they are an error when they run.
@@ -536,4 +544,4 @@ results are planned.
 - Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
   ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match, 92 options, 93 known maps, 94
-  records, 94b map keys, 94c traits, 94d chosen instances).
+  records, 94b map keys, 94c traits, 94d chosen instances, 94e instances resolved while building).

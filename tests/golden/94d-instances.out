@@ -1,9 +1,9 @@
 === a case-blind map: its keys hashed and compared by case_blind
-two keys:           2 ("APPLE" "banana")
+two keys:           2 ("Apple" "banana")
 found any case:     #<some 3> #<some 2> #t #<none>
-removed:            ("APPLE")
+removed:            ("Apple")
 a default map:      2
-counted, untyped:   #{"the" 3, "cat" 1}
+counted, untyped:   #{"The" 3, "cat" 1}
 == with a default:   LangError: ==: two maps keyed by different instances (94d)
 union with one:      LangError: union: two sets keyed by different instances
 not empty:           LangError: x[h: i]: only an empty map, or a call (f[ord: i](a)), takes an instance, not #{1 2}

@@ -44,6 +44,8 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 - Inside `[ ]` after a name, `l: e` reads as `(%label l e)` (94d), since a call `l(e)` reads as `(l e)`: `stmt`
   unlabels a def's, a splice's, a trait's and an instance's head, and `resolve` makes the rest instances given to a
   call.
+- In a typed def with bounds, `-x` reads as `(negate x)` (94e), so `-` there is subtraction only; elsewhere it is still
+  `(- x)`. A map type is `(map k v)` or `(map k v h)`: code reading one takes `cadr`/`caddr`, not its length.
 - An S-expression `match` of plain cases generates the `cond` it did (24 and 37 print it); `.ella` matches take 91's
   patterns path.
 - A module defines each name once (47): an experiment can't redefine a name it defined or one a file it loads defined;

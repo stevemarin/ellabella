@@ -1017,11 +1017,18 @@
                (sig (list (car s) (cadr s) (flat-types ps 1) (caddr s)))
                (bounds (ty-keep pair? (cadr s)))
                (body (if (pair? bounds)   ; (94d) a bound's methods in the body may be an instance it is given
-                         (mk line (list 'with-bounds (car s) (mk line (list 'quote bounds)) (cdr r)))
+                         (mk line (list 'with-bounds (car s) (mk line (list 'quote bounds)) (negate-unary (cdr r)) (length (car r))))
                          (cdr r))))
           (cons (car r) (mk line (list 'do (mk line (cons 'typed-entry (cons (mk line (list 'quote sig)) (flat-names (car r)))))
                                        body))))
         r)))
+;; -x in a body with bounds is (negate x), apart from a - b, so number's
+;; instance gives each its own method, neg and sub (94e)
+(def (negate-unary f)
+  (cond ((and (head? f '-) (= (length (items f)) 2)) (mk (cadr f) (list 'negate (negate-unary (cadr (items f))))))
+        ((head? f 'quote) f)
+        ((form? f) (cons (car f) (cons (cadr f) (map negate-unary (items f)))))
+        (else f)))
 ;; some(v) as a parameter (92): a record's case, taken apart by %let-pattern as a match clause is
 (def (case-param? q)
   (and (form? q) (pair? (items q)) (sym? (car (items q))) (not (typed? q)) (not (head? q square-name))

@@ -85,6 +85,7 @@ typedef struct {
   const char *pos; /* compiled code's position: what it does now, "at file:line" (82), or 0 */
   V key_inst; /* the key instance of the map an operation is in now (94d), or 0: its keys' own */
   V pend_f, pend_insts; /* apply-with-instances's: the function and the instances it is given, until it takes them */
+  long inst_lookups; /* instances looked up for a value as the program runs (94e's (instance-lookups)) */
 } eb_shared;
 #ifdef EB_SHARED_UNIT
 static eb_shared *eb_shp; /* the program's: eb_shared_run sets it */
@@ -1298,13 +1299,14 @@ static V *eb_hn_copy(V *p, V bits, long pos, int mode, V k, V v, V seq) { /* mod
   memcpy(to + 3 * (pos + (mode >= 0)), from + 3 * (pos + (mode <= 0)), (size_t)(3 * rest) * sizeof(V));
   return q;
 }
-/* node with k set to v: an entry k has keeps its number; a new one is seq */
+/* node with k set to v: an entry k has keeps its number and its key; a new one is seq */
 static V eb_trie_set(V node, int lvl, uint64_t h, V k, V v, V seq, int *added) {
   V *p = EB_OBJ(node);
   if (lvl == EB_MAP_LEVELS) {
     long ns = EB_HN_NS(p);
     for (long i = 0; i < ns; i++)
-      if (eb_mkey_eq(EB_HN_SLOT(p, i)[0], k)) return *added = 0, (V)eb_hn_copy(p, 0, i, 0, k, v, EB_HN_SLOT(p, i)[2]);
+      if (eb_mkey_eq(EB_HN_SLOT(p, i)[0], k)) /* the key it has stays (94e), as a builder's does */
+        return *added = 0, (V)eb_hn_copy(p, 0, i, 0, EB_HN_SLOT(p, i)[0], v, EB_HN_SLOT(p, i)[2]);
     return *added = 1, (V)eb_hn_copy(p, 0, ns, 1, k, v, seq);
   }
   V bit = (V)1 << eb_trie_at(h, lvl);
@@ -1312,7 +1314,7 @@ static V eb_trie_set(V node, int lvl, uint64_t h, V k, V v, V seq, int *added) {
   if (!(p[1] & bit)) return *added = 1, (V)eb_hn_copy(p, p[1] | bit, pos, 1, k, v, seq);
   V *s = EB_HN_SLOT(p, pos), child;
   if (s[0] == EB_UNSET) child = eb_trie_set(s[1], lvl + 1, h, k, v, seq, added);
-  else if (eb_mkey_eq(s[0], k)) return *added = 0, (V)eb_hn_copy(p, p[1], pos, 0, k, v, s[2]);
+  else if (eb_mkey_eq(s[0], k)) return *added = 0, (V)eb_hn_copy(p, p[1], pos, 0, s[0], v, s[2]);
   else { /* two keys share this slot: a node one level down holds both */
     int one;
     child = eb_trie_set((V)eb_hnode(0, 0), lvl + 1, eb_trie_hash(s[0], "map"), s[0], s[1], s[2], &one);
@@ -1823,6 +1825,7 @@ static V eb_instance_of(V method, V x) {
   if (eb_plain_cap && eb_plain_tab[2 * eb_plain_slot(method, tag)]) return EB_TRUE;
   eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
   if (!s || s->n <= EB_SERVICE_SLOT || !eb_kind_is(s->slots[EB_SERVICE_SLOT], K_CLO)) return EB_TRUE;
+  EB_SH.inst_lookups++;
   V r = eb_service("instance", method, x, EB_NIL);
   if (r == EB_TRUE) eb_plain_add(method, tag);
   return r;
@@ -1841,8 +1844,10 @@ static V eb_instance_method(V m, V x) {
   if (!EB_ISSYM(m)) eb_trap("instance-method: the method must be a symbol");
   eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
   if (!s || s->n <= EB_SERVICE_SLOT || !eb_kind_is(s->slots[EB_SERVICE_SLOT], K_CLO)) return EB_FALSE;
+  EB_SH.inst_lookups++;
   return eb_service("instance-method", m, x, EB_NIL);
 }
+static V eb_instance_lookups(void) { return EB_FIX(EB_SH.inst_lookups); } /* (instance-lookups) (94e) */
 static V eb_number_op(const char *method, V a, V b) {
   static V syms[4];
   int k = method[0] == 'a' ? 0 : method[0] == 's' ? 1 : method[0] == 'm' ? 2 : 3;

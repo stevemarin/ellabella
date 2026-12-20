@@ -950,6 +950,11 @@
 (def (ex-instance-declared? tr t) (map-has? (st 45) (cons '%instance (cons tr t))))
 (def (ex-declare-trait! tr reqs) (do (instances-set! (cons '%requires tr) reqs) nil))   ; (94d)
 (def (ex-declare-instance-taker! f names) (do (instances-set! (cons '%takes f) names) nil))
+;; (declare-bounded! name info) (94e): a typed def with bounds, name as
+;; its source writes it, info (global arity traits takes?); (bounded-of
+;; name) its infos, so a body passes its instances on to the ones it calls
+(def (ex-declare-bounded! n info)
+  (do (instances-set! (cons '%bounded n) (cons info (map-get (st 45) (cons '%bounded n) nil))) nil))
 
 ;; (name arity f), as native.eb's: f takes the frame of the arguments
 (def (opt a i) (if (> (vector-length a) i) (vector-ref a i) nil))
@@ -968,6 +973,8 @@
    (list 'gen-def~ 2 (fn (a) (gen-definition 'def~ (vector-ref a 0) (vector-ref a 1) "gen-def~")))
    (list 'declare-trait! 2 (fn (a) (ex-declare-trait! (vector-ref a 0) (vector-ref a 1))))
    (list 'declare-instance-taker! 2 (fn (a) (ex-declare-instance-taker! (vector-ref a 0) (vector-ref a 1))))
+   (list 'declare-bounded! 2 (fn (a) (ex-declare-bounded! (vector-ref a 0) (vector-ref a 1))))
+   (list 'bounded-of 1 (fn (a) (map-get (st 45) (cons '%bounded (vector-ref a 0)) nil)))
    (list 'gen-global 1 (fn (a) (ex-gen-global (vector-ref a 0))))
    (list 'declared 1 (fn (a) (ex-declared (vector-ref a 0))))
    (list 'declared-records 0 (fn (a) (ex-declared-records)))

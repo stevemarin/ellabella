@@ -271,8 +271,8 @@ so the lookup is a table from type to instance. Typed code resolves the instance
 ### 5.7 As built (94c)
 
 Every method call dispatches when it runs, typed code too: explicit instances at a call, `number`'s `zero` and `one`
-(which take no argument to dispatch on) and a trait requiring another came with 94d (§5.8); resolving typed calls while
-building is 94e's.
+(which take no argument to dispatch on) and a trait requiring another came with 94d (§5.8); typed calls are resolved
+while building since 94e (§5.9).
 
 - `trait pretty[t]:` and its defs bind `pretty-trait` at stage −1 to a descriptor and define each method as a function
   that asks `instance_method('pretty, x)` for its first argument's instance, and errors if there is none
@@ -300,7 +300,7 @@ building is 94e's.
 ### 5.8 As built (94d)
 
 Instances chosen rather than found, at run time as 94c's are; resolving typed calls to an instance's functions while
-building, and passing a body's instances on to what it calls, are 94e's.
+building, and passing a body's instances on to what it calls, came with 94e (§5.9).
 
 - `instance case_blind: key[str]:` defines a named instance: its methods, and `case_blind`, an instance as a value
   (`(%instance key (str) ((hash . f) (eq . g)) case_blind)`). It is no type's, so no orphan rule applies; the trait's
@@ -316,6 +316,19 @@ building, and passing a body's instances on to what it calls, are 94e's.
   `int`'s and `float`'s too; 90's rule that a number's literals fit a `t: number` stays, for `sum`'s `0`.
 - `trait ranked[t: ord]:` requires `ord`: `instance ranked[card]` is an error until `card` has `ord`, and a bound
   `[t: ranked]` gives `t` `<`.
+
+### 5.9 As built (94e)
+
+- A call of `compare`, `<`, `<=`, `>`, `>=`, `==`, `+`, `-` or `*`, or of a program's trait's method, whose first
+  argument's type the checker knows, and whose type has the instance, calls the instance's function: `a < b` on cards
+  is `(< (card_compare a b) 0)`, `pretty(c)` is `pretty/card/pretty(c)`. Nothing is looked up when it runs (the
+  primitive `instance_lookups()` counts the lookups runtime/eb.c makes, for a test). Untyped code dispatches as in 94c.
+- A typed def with bounds that is given instances gives them in turn to the typed defs with bounds it calls that share
+  one of its traits, and to itself: `max_by[ord: by_length]` reaches `best_by`'s `compare`, and a function whose callee
+  takes `zero()` is given the checker's instance and passes it on. A callee must be defined before its caller (the
+  caller's expansion asks which of its names are such defs).
+- In such a body `-x` reads as `negate(x)`, apart from `a - b`, so `-` is among `number`'s names: `neg` for one, `sub`
+  for the other.
 
 ## 6. Structures keep their instance in their type
 
@@ -359,7 +372,15 @@ As built (94d): a map's instance is in the map, not its type. `empty_map[h: case
 instance rather than erring, so a lookup never misses by using the wrong hash. `==` of two maps keyed differently, and
 std's `union`, `intersection` and `difference` of such sets, are errors when they run. The map holds the instance
 itself, not its name, so it has no builder and an image can't hold it yet. Keeping the instance in the map's type, so
-those are errors while building, is 94e's with typed calls.
+those are errors while building, came with 94e.
+
+As built (94e): `map[k, v, h]`, `h` a named instance (`set[t, h]` for a set). `empty_map[h: case_blind]` is a
+`map[str, v, case_blind]`, its key type the instance's; `map[k, v]` written, and `empty_map`, are keyed by `k`'s own.
+The primitives on maps and std's map and set functions take `h` as a type parameter (`map_set[k: key, v, h]`,
+`union[t, h](a: set[t, h], b: set[t, h])`), so an instance goes through them, and `union` of a case-blind set and a
+default one, `==` of two such maps, or a case-blind map where a `map[str, int]` is wanted are errors while building.
+The checker learns a named instance from the file it checks; one from an imported module is unknown, so its maps are
+`any`. A map set with a key equal to one it holds keeps the key it had, as Python's and Rust's do.
 
 ## 7. Checking
 

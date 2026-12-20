@@ -1,0 +1,29 @@
+=== typed calls: the instance's function, no lookup
+typed <, compare, ==: (#t 0) (1 0) (#t 0)
+untyped <:            (#t 1)
+known at top level:   (1 0)
+typed +, untyped +:   (<2 4> 0) (<2 4> 1)
+a program's trait:    ("10 of hearts" 0)
+
+=== a body's instances, passed on to what it calls
+max_by, min_by:       pear banana
+given by_length:      banana fig
+from a typed def:     banana
+zero() through one:   10 0.75
+two deep:             c bb
+
+=== -x and a - b: number's neg and sub
+int's:                3 -3
+flip's:               -3 3
+a vec2's:             <-4 -3> <-1 -2>
+
+=== map[k, v, h]: a map's instance in its type
+a case-blind set:     ("Apple" "pear") #t ("Apple" "pear" "fig")
+union, keyed alike:   fine
+union, keyed apart:   line 5: def mixed: union's b is a set[str, case_blind], but this is a set[str]
+== of the two:        line 5: def same: == compares a map[str, int, case_blind] and a map[str, int], keyed by different instances
+returned as default:  line 5: def plain: plain's result is a map[str, int], but this is a map[str, int, case_blind]
+a default map:        fine
+
+=== a map set with an equal key keeps the key it had
+its key, its value:   ("Apple") #<some 2>

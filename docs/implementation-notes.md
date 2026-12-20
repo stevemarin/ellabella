@@ -217,6 +217,15 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   leaves the instances in `eb_shared` for the call's first `take-instances`. A body using `zero()` or `one()` declares
   `(%takes . f)`, and the checker's `type-check-program` returns the forms with each call of such an f whose type it
   knows rewritten to pass the instance, which `run-source` runs (`checked` now returns forms).
+- Since 94e types.eb's `resolve!` rewrites, among the forms `type-check-program` returns, a call of a prelude trait's
+  name (`builtin-resolved`) or a program's trait's method whose bounded type parameter it knows as a type with the
+  instance into a call of the instance's global, from state 45. `with-bounds` takes the def's arity, declares the def
+  in state 45 as `(%bounded . name)` (the new stage −1 primitives `declare-bounded!` and `bounded-of`), and binds each
+  name its body uses that is such a def sharing a trait, checked by `same-code?` (which now compares globals) against
+  the body's own reference, to a function that calls it through `apply-with-instances` with the body's instances.
+  surface.eb's `negate-unary` makes `-x` in such a body `(negate x)`. A map type may be `(map k v h)` (`set t h`), `h`
+  a named instance the checker scans from `(def n (make-instance ...))`, `%default` when left out; `inst-fits?`
+  compares them. `eb_trie_set` keeps the key a map has.
 - Since 94 the reader makes `a.b` `(%field a b)` and `p with x: e` `(%with p (x e))`; prelude.eb's records section
   expands them over expand.eb's `declared-records` (the record descriptors in a module's stage-1 scope). types.eb
   learns a record from its constructor's `(fn (x y) (make-record 'point x y))` (`record-constructor!`), and `if-arms`
