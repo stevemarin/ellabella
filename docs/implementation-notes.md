@@ -217,6 +217,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   leaves the instances in `eb_shared` for the call's first `take-instances`. A body using `zero()` or `one()` declares
   `(%takes . f)`, and the checker's `type-check-program` returns the forms with each call of such an f whose type it
   knows rewritten to pass the instance, which `run-source` runs (`checked` now returns forms).
+- Since 95 a module ctx has slot 16, the names a plain import gave its stage-0 code, each `(path . name)`. expand.eb's
+  `ex-ctx-lookup` at stage −1 tries the stage −1 scope (slot 7), then `stage-1-view`, which instantiates the library
+  one phase down (running it, as `import~` does) and returns its stage-0 name there; it raises a stage error for the
+  module's own stage-0 definition in a qualified module (the prelude's splices call its functions, so not there).
+  names.eb's `global-name` looks a name up at stage 0 when the code it is in runs at stage 0 or later
+  (`stage + n >= 1`), so names in a stage −1 bracket are the module's stage-0 ones.
 - Since 94e types.eb's `resolve!` rewrites, among the forms `type-check-program` returns, a call of a prelude trait's
   name (`builtin-resolved`) or a program's trait's method whose bounded type parameter it knows as a type with the
   instance into a call of the instance's global, from state 45. `with-bounds` takes the def's arity, declares the def

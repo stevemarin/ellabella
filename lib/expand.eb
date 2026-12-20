@@ -227,6 +227,7 @@
         (push! c empty-map) (push! c empty-map) (push! c (splice-box splices))
         (push! c empty-map) (push! c nil) (push! c nil) (push! c empty-map) (push! c empty-map)
         (push! c #f) (push! c 'all)
+        (push! c empty-map)        ; 16: a plain import's names for stage -1 code (95), by name: (path . name)
         c)))
 
 (def (inst-key path phase) (string-append path "|" (show-int phase)))
@@ -477,7 +478,10 @@
                             (stage-error (string-append (symbol-name new) " is defined here and imported from "
                                                         (vector-ref f 1) ": rename the import"))
                             nil)
-                        (cx! c (scope-slot to) (map-set (cx c (scope-slot to)) new q))))
+                        (cx! c (scope-slot to) (map-set (cx c (scope-slot to)) new q))
+                        (if (and (= stage 0) (= to 0))   ; stage -1 code sees it too, from an instance made when used (95)
+                            (cx! c 16 (map-set (cx c 16) new (cons (cx inst 0) old)))
+                            nil)))
                   nil))))))
 
 ;; The instance of module path for phase, made the first time: its forms
@@ -767,7 +771,22 @@
 (def (ex-state-set! name v) (st-set! (state-slot name) v))
 (def (ex-protect thunk after) (protect thunk after))
 (def (ex-ctx-splices c) (cx c 8))
-(def (ex-ctx-lookup c stage e) (map-get (cx c (scope-slot stage)) e #f))
+(def (ex-ctx-lookup c stage e)
+  (or (map-get (cx c (scope-slot stage)) e #f) (if (= stage -1) (stage-1-view c e) #f)))
+;; A name a plain import gave the module's stage-0 code, used by its stage
+;; -1 code (95): the library's instance one phase down, made (and run) the
+;; first time a $ or a splice's body uses one of its names.
+(def (stage-1-view c e)
+  (let l (map-get (cx c 16) e #f)
+    (if l
+        (let* ((inst (car (instantiate (car l) (- (cx c 1) 1)))) (old (cdr l)) (o (map-get (cx inst 9) old #f)))
+          (if o (if (= (car o) 0) (cdr o) #f) (map-get (cx inst 6) old old)))
+        (let o (map-get (cx c 9) e #f)
+          (if (and o (= (car o) 0) (cx c 2))   ; its own stage-0 definition (the prelude's run first: it may)
+              (stage-error (string-append (symbol-name e) " is defined here for when the "
+                                          (if (cx c 3) "program runs" "module's code runs")
+                                          ", so stage -1 code can't call it: put it in a library and import it"))
+              #f)))))
 (def (ex-ctx-stdlib? c) (cx c 4))
 (def (ex-ctx-program? c) (cx c 3))
 (def (ex-ctx-path c) (cx c 0))

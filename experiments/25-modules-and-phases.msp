@@ -15,8 +15,8 @@
 ; module is instantiated once for each phase it is used at, and the
 ; instances share nothing: the stage -1 instance runs while this file is
 ; built and is gone when it runs, the stage-0 one runs with the program.
-; Imported names are bound per stage, so a stage-0 name can't be used at
-; stage -1 or the reverse, and the checker says so.
+; Imported names are bound per stage: an import~ name can't be used at stage
+; 0, and the checker says so; a plain import's serve stage -1 too (95).
 ;
 ; The acceptance test is the stream library of 17, now lib/streams.eb,
 ; used both ways in one program.
@@ -46,7 +46,7 @@
 
 ;; ---------------------------------------- the phases are kept apart
 ;; This program imported s-count only for stage -1, so its stage-0 code
-;; can't call it; and s-sum only for stage 0, so its stage -1 code can't.
+;; can't call it; s-sum for stage 0, which its stage -1 code may use (95).
 (print "")
 (print "=== phase errors")
 (print (check "(def (f n) (s-count (s-range `0 `n)))"))

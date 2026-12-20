@@ -18,8 +18,7 @@ instances (file phase): (("25-unless.eb" 0) ("streams.eb" -1) ("streams.eb" 0))
 
 === phase errors
 ("def f: unbound variable s-count\n      in: s-count")
-LangError: unbound variable s-sum
-  at check:1
+nil
 
 === splices, exports, clashes
 unless: 1 isn't 2

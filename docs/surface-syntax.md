@@ -232,7 +232,10 @@ At the top level, `$e` is the escape of the bracket a file is: it runs `e` while
 form, as S-expressions write ``~`(def x ~e)``, so its `$` runs while the file is built and the form gets the code it
 returns. Such code may read files in its own package (26). A function with `[]` parameters can't be quoted so: name the
 value first (`k = $e`). A decorator `@d(a)` before a declaration of `x` is the declaration followed by the splice call
-`d(a, x)`, made once `x` is declared, so `derive` can read its descriptor (45). `import static` is `import~`.
+`d(a, x)`, made once `x` is declared, so `derive` can read its descriptor (45). A `$`, like a splice's body, sees the
+file's imports (95: `six = $lift(sum([1, 2, 3]))` under `import "std.ella" sum`), from the library's instance for stage
+−1, made when first used; the file's own definitions exist only when it runs, so a `$` can't call them. `import static`
+is `import~`, for names only the build uses.
 
 ## 5. The surface syntax
 

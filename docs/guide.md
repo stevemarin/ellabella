@@ -535,6 +535,8 @@ results are planned.
 - **Lambdas are one line.** For more, use a local `def`.
 - **`a.b` (without spaces) is a record's field**; a pair is `a . b`, with spaces.
 - **Floats and integers don't mix.** `x + 1` on a float is an error; write `x + 1.0`.
+- **A `$` can call what the file imports, not what it defines.** `$lift(sum(xs))` runs `sum` while the file is built;
+  the file's own functions exist only when it runs, so move one a `$` needs into a library and import it.
 
 ## More
 
@@ -544,4 +546,5 @@ results are planned.
 - Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
 - Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
   ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match, 92 options, 93 known maps, 94
-  records, 94b map keys, 94c traits, 94d chosen instances, 94e instances resolved while building).
+  records, 94b map keys, 94c traits, 94d chosen instances, 94e instances resolved while building, 95 a file's imports
+  while it is built).

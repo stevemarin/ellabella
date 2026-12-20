@@ -1,0 +1,12 @@
+# A library of splices for experiment 95. Its one import of std.ella serves
+# both its code and its splice's body, which runs while the caller's file
+# is built: std.ella's instance for stage -1 is made then.
+
+export primes_below
+
+import "../../lib/std.ella" filter all?
+
+# primes_below(30) is the list of primes below 30, found while the caller
+# is built, so the code in its place is a constant.
+splice primes_below(n: syntax):
+    lift(filter(k => all?(d => k % d != 0, range(2, k)), range(2, syntax_datum(n))))

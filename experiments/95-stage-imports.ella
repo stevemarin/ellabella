@@ -1,0 +1,76 @@
+# 95 — stage −1 sees a file's imports
+#
+#   ./eb experiments/95-stage-imports.ella
+#
+# $e runs e while the file is built, at stage −1. Until now that code saw
+# only import static's names, so a program using a library both when it
+# runs and in a $ imported it twice, once for each stage (Racket's
+# for-syntax). Now a plain import serves both:
+#
+#   import "../lib/std.ella" sum
+#   six = $lift(sum([1, 2, 3]))       # sum, while the file is built
+#   print(sum([six, 4]))              # sum, when the program runs
+#
+# The library's instance for stage −1 is made the first time stage −1
+# code uses one of its names, so an import no $ uses costs the build
+# nothing. A library has no effects of its own (26), so every one can be
+# used this way. import static stays for code only the build runs.
+#
+# The acceptance test: a $ calling std.ella's functions under one import,
+# std.ella's stage −1 instance made only when a $ uses it, and the
+# generation cache (32) unchanged (tests/cache.py runs this file twice).
+
+import "../lib/std.ella" sum filter split_lines string->number unique sort
+import "95/primes.ella" primes_below
+import "95/words.ella" word_count
+
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+# ---------------------------------------- one import, both stages
+print("=== one import, both stages")
+squares = $lift(map(x => x * x, range(0, 8)))
+print("squares, built:      ", squares)
+total = $lift(sum(map(s => some_value(string->number(s)), split_lines("199\n200\n208\n210"))))
+print("data parsed, built:  ", total)
+print("the same, at run time:", sum(map(s => some_value(string->number(s)), split_lines("199\n200\n208\n210"))))
+# The form around a $ is code for stage 0, so sum there is the program's.
+both = $lift(sum([1, 2, 3])) + sum([10, 20])
+print("both stages, one line:", both)
+evens = $lift(unique(sort((a, b) => a < b, filter(n => n % 2 == 0, [8, 2, 6, 2, 4, 8]))))
+print("evens, built:        ", evens)
+
+# ---------------------------------------- a library's splice
+# primes.ella's splice body calls std.ella's filter and all? under the
+# library's one import.
+print("")
+print("=== a library's splice")
+print("primes below 30:     ", primes_below(30))
+print("their sum, at run time:", sum(primes_below(30)))
+print("words:               ", word_count("one import serves both stages"))
+
+# ---------------------------------------- instances
+# std.ella has an instance for stage −1, made by the $s above and the
+# splice; words.ella, which only stage-0 code uses, doesn't.
+print("")
+print("=== instances (file phase)")
+print(module_instances())
+
+# ---------------------------------------- while the file is built
+print("")
+print("=== while the file is built")
+def building(label, src):
+    r = try(fn(): check(src, "95.ella"))
+    print(label, verdict(r))
+def verdict(r):
+    if not car(r): first_line(cdr(r), 0)
+    elif null?(cdr(r)): "fine"
+    else: first_line(car(cdr(r)), 0)
+
+building("a $ using sum:       ", "x = $lift(sum([1, 2]))\n")
+# The program's own definitions exist only when it runs.
+building("a $ using first_line:", "x = $lift(first_line(\"a\", 0))\n")
+# import static's names are still the build's alone.
+building("import static, used at stage 0:",
+         "import static \"../lib/std.ella\" product\nx = product([2, 3])\n")

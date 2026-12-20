@@ -1,0 +1,8 @@
+# A library for experiment 95 that only its importer's stage-0 code uses,
+# so it has no instance for stage -1.
+
+export word_count
+
+import "../../lib/std.ella" split_spaces
+
+def word_count(s): length(split_spaces(s))

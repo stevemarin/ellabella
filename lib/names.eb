@@ -37,10 +37,13 @@
                                    (%state-set! 'stage st) (%state-set! 'splices sp)))))))
 
 ;; ---------------------------------------------------------------- names
+;; Stage -1 code's brackets build code that runs at stage 0 or later, so a
+;; name in one is the module's stage-0 name (95): x = $e + f(y) is
+;; ~`(def x (+ ~e (f y))), and f there is the program's.
 (def (global-name e n)             ; code for e at stage n, bound by no binder around it
   (let ctx (%state 'ctx)
     (if (and (%state 'module_build) (not (null? ctx)))
-        (let q (%ctx-lookup ctx (%state 'stage) e)   ; a module's own or imported name
+        (let q (%ctx-lookup ctx (if (< (+ (%state 'stage) n) 1) (%state 'stage) 0) e)   ; a module's own or imported name
           (cond (q q)
                 ((%effect-name? e) (effect e (- (+ (%state 'stage) n) 1)))
                 ((and (%privileged? e) (not (%ctx-stdlib? ctx)))

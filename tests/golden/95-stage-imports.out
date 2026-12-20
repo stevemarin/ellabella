@@ -1,0 +1,19 @@
+=== one import, both stages
+squares, built:       (0 1 4 9 16 25 36 49)
+data parsed, built:   817
+the same, at run time: 817
+both stages, one line: 36
+evens, built:         (2 4 6 8)
+
+=== a library's splice
+primes below 30:      (2 3 5 7 11 13 17 19 23 29)
+their sum, at run time: 129
+words:                5
+
+=== instances (file phase)
+(("primes.ella" 0) ("words.ella" 0) ("build.eb" -1) ("build.eb" 0) ("std.ella" -1) ("std.ella" 0))
+
+=== while the file is built
+a $ using sum:        fine
+a $ using first_line: StageError: first-line is defined here for when the program runs, so stage -1 code can't call it: put it in a library and import it
+import static, used at stage 0: line 2: def x: unbound variable product

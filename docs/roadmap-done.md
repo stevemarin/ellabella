@@ -226,4 +226,18 @@ follow 29. Steps 32 and 33 test what immutability buys beyond freeing memory
 ([arenas-and-immutability.md](arenas-and-immutability.md) §2); they and 34 can go anywhere after 25.
 
 **From now on, freeze the Python back end.** `PyGen` keeps working, so the `--compile` columns of the golden tests stay
-meaningful, but it gets no new features. New features go into the semantics, `prelude.eb` and the C back end.
+meaningful, but it gets no new features. New features go into the semantics, `prelude.eb` and the C back end. | 95 |
+stage −1 sees a file's imports (done) | `$e` runs at stage −1, which saw only `import static`'s names, so a program
+using a library both when it runs and in a `$` imported it twice (`import "std.ella" zip` and
+`import static "std.ella" zip`), as Racket's `for-syntax`. Now a plain import's names serve stage −1 code too, a `$`
+and a splice's body: expand.eb's `import-spec` records each in the importer's new ctx slot 16, and `ex-ctx-lookup` at
+stage −1, after the stage −1 scope, makes the library's instance one phase down (and runs it) the first time one of its
+names is used, so an import no `$` uses builds nothing. A library has no effects of its own (26), so every one
+qualifies; `import static` stays for code only the build runs. Found on the way: a name inside a `$` form's bracket
+(`y = $lift(e) + sum(xs)`, ``~`(def y (+ ~e (sum xs)))``) was looked up in the stage −1 scope, so it worked only when
+`import static` happened to bind it too; names.eb's `global-name` now looks up stage −1 code's brackets in the stage-0
+scope. A `$` calling the file's own definition is a stage error naming it (it exists only when the file runs). 25's
+check of `s-sum` at stage −1 now passes. 95-stage-imports: `$` calling std.ella's `map`, `sum`, `filter`, `sort` and
+`unique` under one import, both stages in one line, a library's splice using its plain import, std.ella's −1 instance
+present and words.ella's absent, and the errors; tests/cache.py's two runs all hits. Left: what a library with effects
+would give a `$` (none can have them now) |
