@@ -267,6 +267,11 @@
         (list 'print -1 (varargs "eb_print")) (list 'error -1 (varargs "eb_error"))
         ;; for the native evaluator (58)
         (list 'command-line 0 (fn (as) "eb_command_line()"))
+        ;; a program's effects (101): stdin, files, directories, the environment, processes, exit
+        (list 'read-line 0 (fn (as) "eb_read_line()")) (list 'read-stdin 0 (fn (as) "eb_read_stdin()"))
+        (list 'write-file 2 (bin "eb_write_file")) (list 'list-dir 1 (bin1 "eb_list_dir"))
+        (list 'env-var 1 (bin1 "eb_env_var")) (list 'run-process 2 (bin "eb_run_process"))
+        (list 'exit 1 (bin1 "eb_c_exit"))
         ;; for the native hosted tier (62): building and running C programs
         (list 'c-compile -1 (varargs "eb_c_compile")) (list 'c-exec -1 (varargs "eb_c_exec"))
         (list 'c-hosted-run 1 (bin1 "eb_c_hosted_run")) (list 'c-hosted-call 3 (bin "eb_c_hosted_call"))

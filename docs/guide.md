@@ -576,6 +576,24 @@ never change once made: nothing old can point at something new, so there is noth
 Roadmap 119 (fast compiled `v[i]`, which today is slower than `vector_ref(v, i)` in compiled code), 126 (packed lists
 with O(1) `nth`) and 127 (builders that grow in place) make some of this automatic.
 
+## Effects
+
+```python
+args = command_line()                 # the arguments after the file: ./eb prog.ella a b
+line = read_line()                    # some(the next line of stdin), or none() at its end
+text = read_stdin()                   # the rest of stdin
+write_file("out.txt", text)           # the file's bytes; read_file reads one
+names = list_dir(".")                 # a directory's names, sorted
+home = env_var("HOME")                # some(value), or none()
+r = run_process(["wc", "-w"], text)   # (status . output), text its stdin
+exit(2)                               # end, with a status
+```
+
+Only the program's own code can name these. A library takes the ones it uses as arguments, so a test can hand it a
+fake: `count_words(fn(cmd, input): cons(0, "3"), "a b c")` where the program passes `run_process`. A library that names
+one itself is an error where it is imported (`write-file is an effect, and only the program has it`). A `$` has none
+but `read_file` of the program's own directory. See [experiments/101-effects.ella](../experiments/101-effects.ella).
+
 ## Errors
 
 ```python

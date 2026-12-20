@@ -2,7 +2,8 @@
 # The command: run a program with the native program, building it first if
 # its sources changed since it was last built.
 #
-#   ./eb [--interpret] [flags] file ...    run each file, compiling as it runs (65, 71)
+#   ./eb [--interpret] [flags] file [arg ...]   run file, compiling as it runs (65, 71); the args
+#                                          after it are the program's (command-line, 101)
 #   ./eb [flags] build file [dir/name]     run it, then write its kernels as C (41, 64)
 #   ./eb --self ...                        with eb1, the native program built by the native program (62)
 #
@@ -106,7 +107,12 @@ fi
 
 FLAGS=()
 FILES=()
+PROGRAM_ARGS=()  # after a program's file: its own (101)
 for a in ${ARGS[@]+"${ARGS[@]}"}; do
+  if ((${#FILES[@]} == 1)) && [[ ${FILES[0]} != build ]]; then
+    PROGRAM_ARGS+=("$a")
+    continue
+  fi
   case $a in
     --cache=*) FLAGS+=("--cache=$(realpath -m "${a#--cache=}")") ;;  # the program runs in its own directory
     --*) FLAGS+=("$a") ;;
@@ -114,13 +120,15 @@ for a in ${ARGS[@]+"${ARGS[@]}"}; do
   esac
 done
 
-# one run, in the program's directory -> its exit status
+# one run, in the program's directory -> its exit status: a trap's (70) or a
+# signal's said, since a program chooses its own (exit, 101)
 run() {
   local path status=0
   path=$(realpath "$1")
   shift
-  (cd "$(dirname "$path")" && exec "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} "$@" "$path") || status=$?
-  if ((status > 1)); then
+  (cd "$(dirname "$path")" && exec "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} "$@" "$path" \
+    ${PROGRAM_ARGS[@]+"${PROGRAM_ARGS[@]}"}) || status=$?
+  if ((status == 70 || status > 128)); then
     echo "!! native: the native program exited with status $status"
   fi
   return "$status"
@@ -143,8 +151,6 @@ if [[ ${FILES[0]:-} == build ]]; then
   exit "$status"
 fi
 
-for f in ${FILES[@]+"${FILES[@]}"}; do
-  status=0
-  run "$f" || status=$?
-  ((status == 0)) || exit "$status"
-done
+if ((${#FILES[@]})); then
+  run "${FILES[0]}" || exit
+fi

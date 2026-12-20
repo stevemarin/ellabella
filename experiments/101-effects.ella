@@ -1,0 +1,65 @@
+# 101 — effects for real programs
+#
+#   ./eb experiments/101-effects.ella
+#
+# A program had print, read_file and command_line (26). A real one reads
+# stdin, writes files, lists a directory, reads the environment, runs other
+# programs and says how it ended. Each is an effect: the program's own code
+# (main's scope) names it, and a library gets one only as an argument, so a
+# test can give the library a fake instead (111), and a run's effects are
+# all calls a log could record (114):
+#
+#   read_line()            some(the next line of stdin), or none() at its end
+#   read_stdin()           the rest of stdin
+#   write_file(path, s)    s is the file's bytes
+#   list_dir(path)         the directory's names, sorted
+#   env_var(name)          some(its value), or none()
+#   run_process(cmd, in)   (status . output): cmd, [program, arg ...], run
+#                          with in as its stdin; output what it printed
+#   exit(status)           the program ends, its output flushed
+#   command_line()         the program's arguments: ./eb [flags] file arg ...
+#
+# The acceptance test: a filter reading stdin and writing a file
+# (101/filter.ella), and a program running a process, each run for real and
+# each given fakes in a test; and a library that names an effect refused.
+
+import "../lib/std.ella" split_lines
+import "101/lines.ella" sort_lines count_words
+
+print("=== the filter, run as a process")
+# ../eb runs a program in its own directory, experiments/101
+made = run_process(["mkdir", "-p", "build"], "")
+r = run_process(["../eb", "101/filter.ella", "../build/101-sorted.txt"], "pear\napple\nfig\n")
+print("status:", car(r), " printed:", split_lines(cdr(r)))
+print("the file it wrote:", split_lines(read_file("build/101-sorted.txt")))
+u = run_process(["../eb", "101/filter.ella"], "")
+print("with no file: status", car(u), " printed:", split_lines(cdr(u)))
+
+print("=== the filter, given fakes")
+# a fake stdin, and a fake write_file that keeps what it was given
+def filter_faked(input):
+    written = transient(empty_map)
+    n = sort_lines(fn(): input, fn(path, text): map_set!(written, path, text), "out.txt")
+    [n, freeze!(written)]
+print(filter_faked("b\nc\na\n"))
+print(filter_faked(""))
+
+print("=== a process, run and faked")
+print("words:", count_words(run_process, "the quick brown fox"))
+def count_faked(status, output):
+    calls = transient(vector())
+    n = try(fn(): count_words(fn(cmd, input): do(push!(calls, [cmd, input]), cons(status, output)), "a b c"))
+    [n, freeze!(calls)]
+print(count_faked(0, "      3\n"))
+print(count_faked(1, ""))
+
+print("=== a library that names an effect")
+t = run_process(["../eb", "101/tidy-main.ella"], "")
+print("status", car(t), " printed:", split_lines(cdr(t)))
+
+print("=== stdin, the environment, a directory, the arguments")
+cat = run_process(["../eb", "101/echo.ella", "one", "--two"], "first\nsecond\nthird")
+print("status", car(cat), " printed:", split_lines(cdr(cat)))
+print(env_var("EB_NO_SUCH_VARIABLE"), some?(env_var("PATH")))
+print(list_dir("101"))
+print(command_line())

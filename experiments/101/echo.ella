@@ -1,0 +1,9 @@
+# echo.ella — 101's: its arguments, then stdin's first line and the rest
+
+import "../../lib/std.ella" split_lines
+
+print("arguments:", command_line())
+print("first line:", read_line())
+print("the rest:", split_lines(read_stdin()))
+print("then:", read_line())
+exit(3)

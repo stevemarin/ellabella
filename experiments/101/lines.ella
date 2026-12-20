@@ -1,0 +1,18 @@
+# lines.ella — 101's library: what its programs do, each given the effects
+# it uses as arguments, since a library has none of its own (26). A test
+# gives it fakes.
+
+import "../../lib/std.ella" sort_by split_lines join enumerate trim string->int
+
+# The filter: the lines read_all gives, sorted and numbered, written to
+# path with write. -> how many
+def sort_lines(read_all, write, path):
+    lines = sort_by(fn(l): l, split_lines(read_all()))
+    write(path, join(map(fn(p): string_append(show(car(p) + 1), " ", cdr(p), "\n"), enumerate(lines)), ""))
+    length(lines)
+
+# Words counted by wc, run with run (run_process): its status checked
+def count_words(run, text):
+    r = run(["wc", "-w"], text)
+    if car(r) == 0: value_or(string->int(trim(cdr(r)), 10), -1)
+    else: error("wc failed with status", car(r))

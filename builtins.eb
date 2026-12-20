@@ -12,7 +12,8 @@
   %quiet allocs bench c-call c-compile c-write clock-ns c-debug c-emit c-exe c-exec c-hosted-run c-import c-load
   c-run c-time check command-line compiled? compiling? dump-trace eb-build hosted-exe hosted-heap hosted-load
   image-load image-save live-peak load module-instances par-stats print read-file regions steps
-  time-per-call trace-regions trust-index wall-time words)
+  time-per-call trace-regions trust-index wall-time words
+  env-var exit list-dir read-line read-stdin run-process write-file)
 
 ;; privileged (28): what only the standard library (lib/ and the prelude) may
 ;; name, as only Rust's std may use unsafe. An index proof says an index is
@@ -81,7 +82,8 @@
   unchecked-add unchecked-ref
   unchecked-set! vector vector->list vector-length vector-ref vector-set vector-set! vector?
   wall-time with-arena with-builder with-locus with-locus-rec words wrap-i16 wrap-i32 wrap-i8
-  wrap-u16 wrap-u32 wrap-u8)
+  wrap-u16 wrap-u32 wrap-u8
+  env-var exit list-dir read-line read-stdin run-process write-file)
 
 ;; types (90, docs/types.md §9): the primitives' and base.eb's functions'
 ;; types, (name (tparams) (params) result), in the datums lib/types.eb reads
@@ -125,4 +127,8 @@
   (append (t) ((list t) (list t)) (list t))
   (some (t) (t) (option t)) (none (t) () (option t)) (some? () (any) bool) (none? () (any) bool)
   (option? () (any) bool) (some-value (t) ((option t)) t) (value-or (t) ((option t) t) t)
-  (key-proof? () (any) bool))
+  (key-proof? () (any) bool)
+  ;; a program's effects (101)
+  (command-line () () (list str)) (read-line () () (option str)) (read-stdin () () str)
+  (write-file () (str str) nil) (list-dir () (str) (list str)) (env-var () (str) (option str))
+  (run-process () ((list str) str) (pair int str)) (exit () (int) any))

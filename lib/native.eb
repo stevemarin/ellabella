@@ -16,10 +16,11 @@
 ;;
 ;; A library has no effects (26), so the program that builds it hands it
 ;; its output, its input and its arguments, and where the standard library
-;; is (build-source below, and native.py's BUILD):
+;; is (build-source below, and native.py's BUILD), and last the effects a
+;; program is given (101: stdin, write-file, run-process ...):
 ;;
 ;;   (hosted-exe `(native-main (fn (s) (print s)) (fn (p) (read-file p))
-;;                             (fn () (command-line)) "stdlib" ...)
+;;                             (fn () (command-line)) "stdlib" ... io)
 ;;               native-links)
 
 (import "read.eb")
@@ -607,10 +608,12 @@
 ;;                           summary, and what disagreed, printed last
 ;;   --stdlib=DIR            the standard library is in DIR, not where the
 ;;                           program was built from (the seed's has none)
-(def (native-main out read args built-stdlib compile-c run-c load-c clock call-c write-c)
-  (let* ((flags (keep (fn (a) (bytes-at? a "--" 0)) (args)))
-         (files (keep (fn (a) (not (bytes-at? a "--" 0))) (args)))
+(def (native-main out read args built-stdlib compile-c run-c load-c clock call-c write-c io)
+  (let* ((split (split-at-file (args) nil))   ; eb's flags, then the file, then the program's own arguments (101)
+         (flags (car split))
+         (files (cdr split))
          (file (if (null? files) "" (car files)))
+         (program-args (if (null? files) nil (cdr files)))
          (dirs (keep (fn (a) (bytes-at? a "--stdlib=" 0)) flags))
          (stdlib (if (null? dirs) built-stdlib (substring (car dirs) 9 (string-length (car dirs)))))
          (mode (cond ((in-list? "--build" flags) 'build) ((in-list? "--seed" flags) 'seed) (else 'run)))
@@ -628,11 +631,12 @@
      (else
       (let g (install-prims! (transient empty-map)
                              (append (native-prims out read quiet)
-                                     (append (list (list 'compiling? 0 (fn (a) compiling))
-                                                   (list 'compiled? 1 (fn (a) (compiled-value? (a0 a))))
-                                                   (list 'wall-time 1 (fn (a) (wall-time (a0 a) clock)))
-                                                   (list 'clock-ns 0 (fn (a) (clock)))
-                                                   (list 'time-per-call 1 (fn (a) (time-per-call (a0 a) clock))))
+                                     (append (append (io-prims io program-args)
+                                                     (list (list 'compiling? 0 (fn (a) compiling))
+                                                           (list 'compiled? 1 (fn (a) (compiled-value? (a0 a))))
+                                                           (list 'wall-time 1 (fn (a) (wall-time (a0 a) clock)))
+                                                           (list 'clock-ns 0 (fn (a) (clock)))
+                                                           (list 'time-per-call 1 (fn (a) (time-per-call (a0 a) clock)))))
                                              (append (ex-prims)
                                                      (append (append (proof-prims)
                                                                      (hosted-prims read (if (eq? mode 'seed) (fn (src shared) (write-c seed src)) cc)
@@ -674,6 +678,21 @@
                   (cache-report out)
                   (if (car r) nil (c-exit 1))))   ; it failed: the status says so, as the prototype's
             nil))))))
+;; (args) as eb's flags (those before the file) and the rest: the file, then
+;; the program's arguments, which may look like flags (101)
+(def (split-at-file as before)
+  (if (or (null? as) (not (bytes-at? (car as) "--" 0))) (cons (reverse-of before) as)
+      (split-at-file (cdr as) (cons (car as) before))))
+;; A program's effects (101) as primitives: io, what build-source hands in,
+;; each (name arity f), f called on the arguments; command-line, the
+;; program's own arguments (those after its file)
+(def (io-prims io program-args)
+  (cons (list 'command-line 0 (fn (a) program-args))
+        (map (fn (e) (let* ((n (cadr e)) (f (caddr e)))
+                       (list (car e) n (cond ((= n 0) (fn (a) (f)))
+                                             ((= n 1) (fn (a) (f (a0 a))))
+                                             (else (fn (a) (f (a0 a) (a1 a))))))))
+             io)))
 ;; What made a cache entry (32): the native program's sources, by content
 ;; (the prototype's msp_version)
 (def (implementation-digest read stdlib)
@@ -734,7 +753,11 @@
          (string-lit built) "\n"
          "                         (fn (src shared) (c-compile src shared)) (fn (exe args) (c-exec exe args))\n"
          "                         (fn (path) (c-hosted-run path)) (fn () (clock-ns))\n"
-         "                         (fn (path name args) (c-call path name args)) (fn (path text) (c-write path text)))\n"
+         "                         (fn (path name args) (c-call path name args)) (fn (path text) (c-write path text))\n"
+         "                         (list (list 'read-line 0 (fn () (read-line))) (list 'read-stdin 0 (fn () (read-stdin)))\n"
+         "                               (list 'write-file 2 (fn (p t) (write-file p t))) (list 'list-dir 1 (fn (p) (list-dir p)))\n"
+         "                               (list 'env-var 1 (fn (n) (env-var n))) (list 'run-process 2 (fn (c i) (run-process c i)))\n"
+         "                               (list 'exit 1 (fn (s) (exit s)))))\n"
          "            native-links hosted-unit)\n")))
 (def (string-lit s) (string-concat (list "\"" (lit-escaped s 0 0) "\"")))  ; as read.eb reads it
 (def (lit-escaped s i j)           ; s from j, scanned to i: " and \ escaped

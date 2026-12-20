@@ -106,7 +106,8 @@
 
 ;; ---------------------------------------------------------------- R3
 (def effect-names '(print read-file command-line load check c-load hosted-load hosted-heap hosted-exe
-                    c-time c-run c-import c-emit eb-build trust-index error))
+                    c-time c-run c-import c-emit eb-build trust-index error
+                    read-line read-stdin write-file list-dir env-var run-process exit))
 (def (mentions? a names)
   (cond ((sym? a) (in-list? a names))
         ((cv-slot? a) (mentions? (cv-slot-ast a) names))

@@ -1,0 +1,5 @@
+# tidy-main.ella — a program importing tidy.ella (101)
+
+import "tidy.ella" tidy
+
+tidy("notes.txt")

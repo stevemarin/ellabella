@@ -1,0 +1,13 @@
+# filter.ella — 101's filter: stdin's lines, sorted and numbered, written
+# to the file its argument names
+#
+#   ./eb experiments/101/filter.ella out.txt < lines.txt
+
+import "lines.ella" sort_lines
+
+args = command_line()
+if null?(args):
+    print("usage: filter.ella out-file < lines")
+    exit(2)
+n = sort_lines(read_stdin, write_file, car(args))
+print(n, "lines, sorted")

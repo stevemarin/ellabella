@@ -37,6 +37,7 @@
 #pragma GCC diagnostic ignored "-Wunused-label"
 #include <limits.h>
 #include <math.h>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <setjmp.h>
 #include <stdint.h>
@@ -2326,6 +2327,120 @@ static V eb_c_exec(long n, const V *xs) { /* (c-exec exe [args]) */
   V r = eb_string(o.s ? o.s : "", o.n);
   free(o.s);
   return r;
+}
+
+/* ------------------------------------------------------------- a program's effects */
+/* (101) What a program's main is given besides print, read-file and
+   command-line: stdin, writing a file, a directory's names, the
+   environment, running a process, its exit status. The native program is
+   handed them (build-source's io), as a library has no effects. What may be
+   missing is an option, some(v) or none() (92). Reading stdin flushes stdout
+   first, so a prompt shows. */
+static V eb_option(V v, int some) {
+  static V tags[2];
+  if (!tags[0]) tags[0] = eb_intern("none"), tags[1] = eb_intern("some");
+  V xs[2] = {tags[some], v};
+  return eb_make_record(some ? 2 : 1, xs);
+}
+static V eb_read_line(void) { /* (read-line) -> some(the next line, its newline dropped), or none() at the end */
+  fflush(stdout);
+  eb_text t = {0, 0, 0};
+  int c, any = 0;
+  while ((c = getchar()) != EOF) {
+    any = 1;
+    if (c == '\n') break;
+    char ch = (char)c;
+    eb_text_put(&t, &ch, 1);
+  }
+  if (!any) return eb_option(EB_NIL, 0);
+  V r = eb_string(t.s ? t.s : "", t.n);
+  free(t.s);
+  return eb_option(r, 1);
+}
+static V eb_read_stdin(void) { /* (read-stdin) -> the rest of stdin */
+  fflush(stdout);
+  eb_text t = {0, 0, 0};
+  char buf[4096];
+  size_t k;
+  while ((k = fread(buf, 1, sizeof buf, stdin)) > 0) eb_text_put(&t, buf, (long)k);
+  V r = eb_string(t.s ? t.s : "", t.n);
+  free(t.s);
+  return r;
+}
+static V eb_write_file(V path, V text) { /* (write-file path text): text is path's bytes */
+  if (!eb_kind_is(path, K_STR) || !eb_kind_is(text, K_STR)) eb_trap("write-file: expected a path and a string");
+  FILE *f = fopen(EB_STR_BYTES(path), "wb");
+  int ok = f && fwrite(EB_STR_BYTES(text), 1, (size_t)EB_STR_LEN(text), f) == (size_t)EB_STR_LEN(text);
+  if (f && fclose(f) != 0) ok = 0;
+  if (!ok) {
+    char m[1200];
+    snprintf(m, sizeof m, "write-file: can't write %s", EB_STR_BYTES(path));
+    eb_trap(m);
+  }
+  return EB_NIL;
+}
+static int eb_name_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static V eb_list_dir(V path) { /* (list-dir path) -> the names in the directory, sorted, but . and .. */
+  if (!eb_kind_is(path, K_STR)) eb_trap("list-dir: expected a path");
+  DIR *d = opendir(EB_STR_BYTES(path));
+  if (!d) {
+    char m[1200];
+    snprintf(m, sizeof m, "list-dir: can't read the directory %s", EB_STR_BYTES(path));
+    eb_trap(m);
+  }
+  char **names = NULL;
+  long n = 0, cap = 0;
+  for (struct dirent *e; (e = readdir(d));) {
+    if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    if (n == cap) names = realloc(names, (size_t)(cap = cap ? 2 * cap : 16) * sizeof *names);
+    names[n++] = strdup(e->d_name);
+  }
+  closedir(d);
+  if (n) qsort(names, (size_t)n, sizeof *names, eb_name_cmp);
+  V r = EB_NIL;
+  for (long i = n - 1; i >= 0; i--) r = eb_cons(eb_string(names[i], (long)strlen(names[i])), r), free(names[i]);
+  free(names);
+  return r;
+}
+static V eb_env_var(V name) { /* (env-var name) -> some(its value), or none() */
+  if (!eb_kind_is(name, K_STR)) eb_trap("env-var: expected a name");
+  const char *v = getenv(EB_STR_BYTES(name));
+  return v ? eb_option(eb_string(v, (long)strlen(v)), 1) : eb_option(EB_NIL, 0);
+}
+/* (run-process (program arg ...) input) -> (status . output): the program
+   run (found on PATH) with input as its stdin, what it wrote to stdout, and
+   its exit status (128 + the signal that ended it; 127: it didn't start).
+   Its stderr is the program's. */
+static V eb_run_process(V cmd, V input) {
+  if (!eb_kind_is(cmd, K_PAIR) || !eb_kind_is(input, K_STR))
+    eb_trap("run-process: expected a program and its arguments, as a list of strings, and its input");
+  const char *tmp = getenv("TMPDIR");
+  char in[600];
+  snprintf(in, sizeof in, "%s/eb-run-%ld-%ld-%ld.in", tmp && *tmp ? tmp : "/tmp", (long)getuid(), (long)getpid(),
+           eb_temps++);
+  FILE *f = fopen(in, "wb");
+  if (!f || fwrite(EB_STR_BYTES(input), 1, (size_t)EB_STR_LEN(input), f) != (size_t)EB_STR_LEN(input) || fclose(f) != 0)
+    eb_trap("run-process: can't write its input");
+  eb_text c = {0, 0, 0}, o = {0, 0, 0};
+  for (V p = cmd; p != EB_NIL; p = eb_cdr(p)) {
+    if (!eb_kind_is(eb_car(p), K_STR)) remove(in), eb_trap("run-process: an argument must be a string");
+    if (p != cmd) eb_text_puts(&c, " ");
+    eb_text_quote(&c, EB_STR_BYTES(eb_car(p)));
+  }
+  eb_text_puts(&c, " < "), eb_text_quote(&c, in), eb_text_put(&c, "", 1);
+  fflush(stdout), fflush(stderr);
+  FILE *pf = popen(c.s, "r");
+  free(c.s);
+  if (!pf) remove(in), eb_trap("run-process: can't run the program");
+  char buf[4096];
+  size_t k;
+  while ((k = fread(buf, 1, sizeof buf, pf)) > 0) eb_text_put(&o, buf, (long)k);
+  int rc = pclose(pf);
+  remove(in);
+  long status = WIFEXITED(rc) ? WEXITSTATUS(rc) : WIFSIGNALED(rc) ? 128 + WTERMSIG(rc) : 127;
+  V r = eb_string(o.s ? o.s : "", o.n);
+  free(o.s);
+  return eb_cons(EB_FIX(status), r);
 }
 
 /* ------------------------------------------------------------- hosted units */

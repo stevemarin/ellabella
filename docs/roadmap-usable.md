@@ -1018,9 +1018,7 @@ features are types (91's exhaustive `match`, 92's options, 94's records, 99's on
 comes before 93 (a miss in a known map is what a miss is then), and 94b, keys of any data hashed by type, after 94's
 records.
 
-| exp | step                      | acceptance test                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| --- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 101 | effects for real programs | A program has `print`, `read-file` and `command-line` (26). Plan, each an effect `main` is given and passes on, so 111's fakes and 114's replay cover them: reading stdin (a line, all of it), writing a file, listing a directory, environment variables, running a process (its output and status), and exit codes; the network later, with 140's tasks. The language server (107) needs stdin first. The acceptance test: a filter reading stdin and writing a file, a program running a process, each replaced by a fake in a test |
+All of it is done (88–101): its rows are in [roadmap-done.md](roadmap-done.md).
 
 #### B. Saying what the language is
 

@@ -2297,7 +2297,7 @@
 (83: def grow (83: hosted-load (83: code (83: fn (83: n) (83: letrec go (83: fn (83: i acc) (83: if (83: = i n) (83: length acc) (83: go (83: + i 1) (83: cons i acc)))) (83: go 0 nil))))))
 (84: print "its heap:          " (84: grow 10000) (84: map car (84: hosted-heap grow)))
 (87: print "=== 3. lib/native.eb, compiled")
-(88: def self (88: hosted-c (88: code (88: native-main (88: fn (88: s) (88: print s)) (88: fn (88: p) (88: read-file p)) (88: fn (88:) (88: command-line)) "lib" (89: fn (89: src shared) (89: c-compile src shared)) (89: fn (89: exe args) (89: c-exec exe args)) (90: fn (90: path) (90: c-hosted-run path)) (90: fn (90:) (90: clock-ns)) (91: fn (91: path name args) (91: c-call path name args)) (91: fn (91: path text) (91: c-write path text)))) native-links))
+(88: def self (88: hosted-c (88: code (88: native-main (88: fn (88: s) (88: print s)) (88: fn (88: p) (88: read-file p)) (88: fn (88:) (88: command-line)) "lib" (89: fn (89: src shared) (89: c-compile src shared)) (89: fn (89: exe args) (89: c-exec exe args)) (90: fn (90: path) (90: c-hosted-run path)) (90: fn (90:) (90: clock-ns)) (91: fn (91: path name args) (91: c-call path name args)) (91: fn (91: path text) (91: c-write path text)) nil)) native-links))
 (93: def (93: line-start s i) (94: cond (94: (94: = i 0) 0) (94: (94: = (94: string-ref s (94: - i 1)) 10) i) (94: else (94: line-start s (94: - i 1)))))
 (95: def (95: last-lines s end n) (96: if (96: = n 0) nil (97: let a (97: line-start s end) (98: append (98: last-lines s (98: - a 1) (98: - n 1)) (98: list (98: substring s a end))))))
 (99: def (99: text-end s i) (99: if (99: and (99: > i 0) (99: = (99: string-ref s (99: - i 1)) 10)) (99: text-end s (99: - i 1)) i))

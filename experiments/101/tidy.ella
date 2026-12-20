@@ -1,0 +1,4 @@
+# tidy.ella — a library that names an effect it wasn't given (101): an
+# error where its file is expanded, whoever imports it
+
+def tidy(path): write_file(path, "")

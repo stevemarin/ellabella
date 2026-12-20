@@ -263,6 +263,14 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   writing it: under `./eb`'s tiers, a `for` over a top-level list of about 40,000 elements, in a function that calls
   one that gets compiled, never finishes (a `for` over a range, or a recursion, is fine), so unicode-gen.ella runs with
   `--interpret`; and compiled, `string_append` in a loop is about 4× slower than interpreted.
+- Since 101 a program's effects past print and read-file (stdin, `write-file`, `list-dir`, `env-var`, `run-process`,
+  `exit`) are runtime/eb.c functions the hosted tier calls (`eb_read_line` ... `eb_run_process`; an option is a
+  `some`/`none` record made in C), and the native program gets them from build-source as `native-main`'s last
+  parameter, `io`, a list of (name arity f) that native.eb's `io-prims` installs with `command-line` (the arguments
+  after the program's file; `split-at-file`: eb's flags are those before it). They are in later.eb's `effect-names`, so
+  a genlet doesn't move them. The seed's build-source called native-main with the old parameters, so the seed was
+  refreshed by having the old eb0 run the new build program (build-source's text, as a file), whose native program then
+  wrote the seed (eb0 writes it back the same).
 - Since 94e types.eb's `resolve!` rewrites, among the forms `type-check-program` returns, a call of a prelude trait's
   name (`builtin-resolved`) or a program's trait's method whose bounded type parameter it knows as a type with the
   instance into a call of the instance's global, from state 45. `with-bounds` takes the def's arity, declares the def

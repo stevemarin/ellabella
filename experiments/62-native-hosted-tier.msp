@@ -88,7 +88,7 @@
 (def self (hosted-c `(native-main (fn (s) (print s)) (fn (p) (read-file p)) (fn () (command-line)) "lib"
                                   (fn (src shared) (c-compile src shared)) (fn (exe args) (c-exec exe args))
                                   (fn (path) (c-hosted-run path)) (fn () (clock-ns))
-                                  (fn (path name args) (c-call path name args)) (fn (path text) (c-write path text)))
+                                  (fn (path name args) (c-call path name args)) (fn (path text) (c-write path text)) nil)
                     native-links))
 (def (line-start s i)              ; where the line ending before i starts
   (cond ((= i 0) 0) ((= (string-ref s (- i 1)) 10) i) (else (line-start s (- i 1)))))

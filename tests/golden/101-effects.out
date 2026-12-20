@@ -1,0 +1,18 @@
+=== the filter, run as a process
+status: 0  printed: ("3 lines, sorted")
+the file it wrote: ("1 apple" "2 fig" "3 pear")
+with no file: status 2  printed: ("usage: filter.ella out-file < lines")
+=== the filter, given fakes
+(3 #{"out.txt" "1 a\n2 b\n3 c\n"})
+(0 #{"out.txt" ""})
+=== a process, run and faked
+words: 4
+((#t . 3) #((("wc" "-w") "a b c")))
+((#f . "LangError: wc failed with status 1\n  at lines.ella:18") #((("wc" "-w") "a b c")))
+=== a library that names an effect
+status 1  printed: ("!! StageError: write-file is an effect, and only the program has it: tidy.ella must take it as an argument" "  at tidy.ella:4")
+=== stdin, the environment, a directory, the arguments
+status 3  printed: ("arguments: (\"one\" \"--two\")" "first line: #<some \"first\">" "the rest: (\"second\" \"third\")" "then: #<none>")
+#<none> #t
+("echo.ella" "filter.ella" "lines.ella" "tidy-main.ella" "tidy.ella")
+nil
