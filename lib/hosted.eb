@@ -233,7 +233,7 @@
         (list 'string-append -1 (varargs "eb_string_append")) (list 'substring 3 (bin "eb_substring"))
         (list 'symbol->string 1 (bin1 "eb_symbol_string")) (list 'string->symbol 1 (bin1 "eb_string_symbol"))
         (list 'list->vector 1 (bin1 "eb_list_to_vector")) (list 'vector->list 1 (bin1 "eb_vector_to_list")) (list 'read-file 1 (bin1 "eb_read_file"))
-        (list 'string-concat 1 (bin1 "eb_string_concat"))
+        (list 'string-concat 1 (bin1 "eb_string_concat")) (list 'string-find 3 (bin "eb_string_find"))
         ;; records (51): a tag, then the fields
         (list 'make-record -1 (varargs "eb_make_record"))
         (list 'record-get 3 (bin "eb_record_get"))

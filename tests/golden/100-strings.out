@@ -1,0 +1,33 @@
+=== what a character is (Unicode 18.0.0)
+ascii    bytes: 5  code points: 5  chars: 5  graphemes: 5
+né       bytes: 3  code points: 2  chars: 2  graphemes: 2
+e+acute  bytes: 4  code points: 3  chars: 3  graphemes: 2
+flag     bytes: 8  code points: 2  chars: 2  graphemes: 1
+family   bytes: 18  code points: 5  chars: 5  graphemes: 1
+crlf     bytes: 2  code points: 2  chars: 2  graphemes: 1
+code_points("né"): (110 233)  from_code_points([110, 233]): né
+graphemes of flags, a family, an accent: ("🇳🇴" "🇸🇪" "👨‍👩‍👧" "é" "!")
+two flags written together: ("🇳🇴" "🇸🇪")  three regional indicators: 2
+Hangul jamo (L V T) are one syllable: 1
+Devanagari ksha with its vowel sign: 4 code points, 1 grapheme
+
+=== one text, two spellings
+é as one code point (233) and as two (101 769)  == #f
+normalized (NFC): (233) (233)  == #t
+decomposed (NFD): (101 769) (101 769)
+marks in either order: #f #t (113 803 775)
+Hangul jamo compose: (44033) and decompose: (4352 4449 4520)
+ASCII is left as it is: #t  so is an NFC string: #t
+
+=== Unicode's own tests
+GraphemeBreakTest.txt: 853 of 853 strings split as the file says
+NormalizationTest.txt: 20171 of 20171 lines with NFC as the file says
+
+=== a string of many pieces
+builder, 100,000 pieces: 500000 bytes in #time
+builder, 200,000 pieces: 1000000 bytes in #time #×
+linear (twice the pieces, under 3 times the time): #t
+string_append, 4,000 pieces: 20000 bytes in #time
+string_append, 8,000: 40000 bytes in #time #×
+string_append, 16,000: 80000 bytes in #time #×
+built == appended: #t  append! shows what isn't a string: n = 42(1 2)

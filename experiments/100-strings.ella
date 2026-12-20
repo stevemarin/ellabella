@@ -1,0 +1,155 @@
+# 100 — strings and Unicode
+#
+#   ./eb experiments/100-strings.ella
+#
+# A string is UTF-8 bytes (24): string_length counts bytes, and std.ella's
+# chars splits by code point. But what a reader calls a character can be
+# several code points (a flag is two, a family emoji five, an accented
+# letter one or two), and one text can be spelled more than one way (é as
+# U+00E9 or as e and U+0301), so == says two spellings differ. And a string
+# built by string_append in a loop is copied at each step: n pieces take
+# time n^2.
+#
+# Now lib/unicode.ella has graphemes(s), s's user-perceived characters
+# (UAX #29's extended grapheme clusters), and normalize(s), NFC (UAX #15),
+# with decompose(s), NFD, from Unicode 18.0's tables in eb: unicode-gen.ella
+# writes them (lib/unicode-tables.ella) from the Unicode Character
+# Database. std.ella has char_count, code_points and from_code_points, and
+# a string builder (string_builder, append!, freeze!, on 49's transient
+# strings). std.ella's split, string_index and contains? use a new
+# primitive, string_find(s, t, i), a search in C (memchr, memcmp).
+#
+# The acceptance test: Unicode's own test files, every line of each passing
+# (100/GraphemeBreakTest.txt, 853 strings split into clusters, and
+# 100/NormalizationTest.txt, 20171 lines of five strings, NFC checked on
+# each: c2 == NFC(c1) == NFC(c2) == NFC(c3), c4 == NFC(c4) == NFC(c5)); and a
+# string of 100,000 pieces built in linear time: twice the pieces, about
+# twice the time, where string_append's quadruples.
+
+import "../lib/std.ella" chars char_count code_points from_code_points string_builder append! split_lines
+import "../lib/std.ella" split_spaces string_index trim string->int reverse count append_all filter
+import "../lib/unicode.ella" graphemes normalize decompose
+import "../lib/unicode-tables.ella" unicode_version
+
+def u(cs): from_code_points(cs)
+acute = u([769])                          # COMBINING ACUTE ACCENT
+zwj = u([8205])                           # ZERO WIDTH JOINER
+
+def show_text(name, s):
+    print(name, "bytes:", string_length(s), " code points:", char_count(s), " chars:", length(chars(s)),
+          " graphemes:", length(graphemes(s)))
+
+# ---------------------------------------- what a character is
+print("=== what a character is (Unicode", string_append(unicode_version, ")"))
+show_text("ascii   ", "hello")
+show_text("né      ", "né")
+show_text("e+acute ", string_append("ne", acute))
+show_text("flag    ", "🇳🇴")
+family = string_append("👨", zwj, "👩", zwj, "👧")
+show_text("family  ", family)
+show_text("crlf    ", u([13, 10]))
+print("code_points(\"né\"):", code_points("né"), " from_code_points([110, 233]):", u([110, 233]))
+print("graphemes of flags, a family, an accent:", graphemes(string_append("🇳🇴🇸🇪", family, "e", acute, "!")))
+print("two flags written together:", graphemes("🇳🇴🇸🇪"), " three regional indicators:", length(graphemes("🇳🇴🇸")))
+print("Hangul jamo (L V T) are one syllable:", length(graphemes(u([4352, 4449, 4520]))))
+ksha = u([2325, 2381, 2359, 2367])        # क्षि: KA VIRAMA SSA I, a conjunct (GB9c)
+print("Devanagari ksha with its vowel sign:", length(chars(ksha)), "code points,", length(graphemes(ksha)), "grapheme")
+
+# ---------------------------------------- normalization
+print("")
+print("=== one text, two spellings")
+one = "é"
+two = string_append("e", acute)
+print("é as one code point", code_points(one), "and as two", code_points(two), " ==", one == two)
+print("normalized (NFC):", code_points(normalize(one)), code_points(normalize(two)), " ==", normalize(one) == normalize(two))
+print("decomposed (NFD):", code_points(decompose(one)), code_points(decompose(two)))
+dot_below = u([803])
+dot_above = u([775])
+qa = string_append("q", dot_below, dot_above)
+qb = string_append("q", dot_above, dot_below)
+print("marks in either order:", qa == qb, normalize(qa) == normalize(qb), code_points(normalize(qb)))
+print("Hangul jamo compose:", code_points(normalize(u([4352, 4449, 4520]))), "and decompose:", code_points(decompose(u([44033]))))
+print("ASCII is left as it is:", normalize("plain") == "plain", " so is an NFC string:", eq?(normalize(one), one))
+
+# ---------------------------------------- Unicode's test files
+print("")
+print("=== Unicode's own tests")
+def hex(s): value_or(string->int(s, 16), -1)
+def content(line):                        # the line without its comment
+    i = string_index(line, "#")
+    trim(if i < 0: line else: substring(line, 0, i))
+
+# GraphemeBreakTest.txt: "÷ 0020 × 0308 ÷ 0020 ÷", ÷ a boundary, × none
+def clusters(ws):                         # its clusters, each a list of code points
+    def go(ws, cur, acc):
+        if null?(ws): reverse(acc)
+        elif car(ws) == "÷": go(cdr(ws), nil, if null?(cur): acc else: cons(reverse(cur), acc))
+        elif car(ws) == "×": go(cdr(ws), cur, acc)
+        else: go(cdr(ws), cons(hex(car(ws)), cur), acc)
+    go(ws, nil, nil)
+def grapheme_case(line):
+    want = clusters(split_spaces(content(line)))
+    got = map(code_points, graphemes(u(append_all(want))))
+    if got != want: print("  failed:", line, "got", got)
+    got == want
+breaks = read_file("100/GraphemeBreakTest.txt") >>> split_lines >>> filter(fn(l): string_length(content(l)) > 0)
+print("GraphemeBreakTest.txt:", count(grapheme_case, breaks), "of", length(breaks), "strings split as the file says")
+
+# NormalizationTest.txt: "1E0A;1E0A;0044 0307;1E0A;0044 0307; # ...", five
+# strings of hex code points; read a byte at a time, each column's code
+# points pushed onto a builder of its own
+def utf8!(b, c):
+    if c < 128: push!(b, c)
+    elif c < 2048: push!(push!(b, 192 + c / 64), 128 + c % 64)
+    elif c < 65536: push!(push!(push!(b, 224 + c / 4096), 128 + c / 64 % 64), 128 + c % 64)
+    else: push!(push!(push!(push!(b, 240 + c / 262144), 128 + c / 4096 % 64), 128 + c / 64 % 64), 128 + c % 64)
+def scan(s, i, c, b, cols):
+    x = string_ref(s, i)
+    if x == 35: cols                                                          # #: the comment
+    elif x == 59: scan(s, i + 1, 0, transient(""), cons(freeze!(utf8!(b, c)), cols))  # ;
+    elif x == 32: scan(s, i + 1, 0, utf8!(b, c), cols)
+    elif x <= 57: scan(s, i + 1, c * 16 + x - 48, b, cols)
+    else: scan(s, i + 1, c * 16 + x - 55, b, cols)
+def columns(line): reverse(scan(line, 0, 0, transient(""), nil))
+def normalization_case(line):
+    [c1, c2, c3, c4, c5] = columns(line)
+    ok = c2 == normalize(c1) and c2 == normalize(c2) and c2 == normalize(c3) and c4 == normalize(c4) and c4 == normalize(c5)
+    if not ok: print("  failed:", line)
+    ok
+def data?(line): string_length(line) > 0 and string_ref(line, 0) != 35 and string_ref(line, 0) != 64   # not # or @Part
+cases = read_file("100/NormalizationTest.txt") >>> split_lines >>> filter(data?)
+print("NormalizationTest.txt:", count(normalization_case, cases), "of", length(cases), "lines with NFC as the file says")
+
+# ---------------------------------------- building a string
+print("")
+print("=== a string of many pieces")
+def built(n):
+    b = string_builder()
+    for i in 0..n: append!(b, "piece")
+    freeze!(b)
+def appended(n):
+    def go(i, acc): if i == n: acc else: go(i + 1, string_append(acc, "piece"))
+    go(0, "")
+def timed(f, n):                          # cons(f(n)'s length, the nanoseconds it took)
+    t0 = clock_ns()
+    s = f(n)
+    cons(string_length(s), clock_ns() - t0)
+def ms(t): string_append(show(t / 1000000), " ms")
+def ratio(a, b): string_append(show((10 * b / a) / 10), ".", show((10 * b / a) % 10), "×")
+built(200000)                             # once first: compiling it (./eb's tiers) isn't timed below
+def fastest(f, n):                        # timed's least of three runs: a busy machine slows some
+    def faster(a, b): if cdr(a) <= cdr(b): a else: b
+    faster(timed(f, n), faster(timed(f, n), timed(f, n)))
+b1 = fastest(built, 100000)
+b2 = fastest(built, 200000)
+print("builder, 100,000 pieces:", car(b1), "bytes in", ms(cdr(b1)))
+print("builder, 200,000 pieces:", car(b2), "bytes in", ms(cdr(b2)), ratio(cdr(b1), cdr(b2)))
+print("linear (twice the pieces, under 3 times the time):", cdr(b2) < 3 * cdr(b1))
+a1 = timed(appended, 4000)
+a2 = timed(appended, 8000)
+a3 = timed(appended, 16000)
+print("string_append, 4,000 pieces:", car(a1), "bytes in", ms(cdr(a1)))
+print("string_append, 8,000:", car(a2), "bytes in", ms(cdr(a2)), ratio(cdr(a1), cdr(a2)))
+print("string_append, 16,000:", car(a3), "bytes in", ms(cdr(a3)), ratio(cdr(a2), cdr(a3)))
+print("built == appended:", built(1000) == appended(1000), " append! shows what isn't a string:",
+      freeze!(append!(append!(append!(string_builder(), "n = "), 42), [1, 2])))

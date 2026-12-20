@@ -180,6 +180,13 @@
      (list 'c-exec -1 (fn (a) (run-c (a0 a) (if (> (vector-length a) 1) (a1 a) nil)))))))
 (def (the-string s)                ; as prims.py's utf8: string-length, string-ref and substring's message
   (if (str? s) s (lang-error (string-append "not a string: " (show-value s)))))
+(def (string-find-from s t i)       ; (string-find s t i) (100): the first j >= i with t at j in s, or -1
+  (if (and (int? i) (>= i 0) (<= i (string-length s)))
+      (letrec go (fn (j) (cond ((> (+ j (string-length t)) (string-length s)) -1)
+                               ((bytes-at? s t j) j)
+                               (else (go (+ j 1)))))
+        (go i))
+      (error (string-append "string-find: index " (show-value i) " out of range for length " (show-int (string-length s))))))
 (def (zip-names ns vs) (if (null? ns) nil (cons (cons (car ns) (car vs)) (zip-names (cdr ns) (cdr vs)))))
 
 ;; Since 78 a hosted-load unit is on this program's heap, as the compiler's
@@ -443,6 +450,7 @@
    (list 'string-ref 2 (fn (a) (string-ref (a0 a) (in-range "string-ref" (a1 a) (string-length (the-string (a0 a)))))))
    (list 'string-append -1 (fn (a) (string-concat (frame->list a 0))))
    (list 'string-concat 1 (fn (a) (string-concat (a0 a))))
+   (list 'string-find 3 (fn (a) (string-find-from (the-string (a0 a)) (the-string (a1 a)) (a2 a))))
    (list 'substring 3 (fn (a) (substring (the-string (a0 a)) (a1 a) (a2 a))))
    (list 'string -1 bytes->string)
    (list 'symbol->string 1 (fn (a) (symbol-name (a0 a))))

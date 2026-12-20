@@ -254,6 +254,15 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `(path . digest)` for each file the package reader (`ex-package-reader`, through `esc-read!`) gives it; its entry
   holds them before the image, and `esc-entry` takes it only if each file still has that digest. A `$` file's own
   `def~` function is a closure, which `value-canon` makes impure: such a `$` runs every time.
+- Since 100 Unicode's tables are eb data: lib/unicode-gen.ella (run by hand, on UCD files copied to build/ucd/) writes
+  lib/unicode-tables.ella, five strings of hex (`s:v` ranges, each up to the next `s`; `c=a+b` decompositions; `a+b=c`
+  compositions), and lib/unicode.ella turns them into maps keyed by code point when it is imported (a few thousand
+  `map-set!`s; a Hangul syllable's class and its composition are arithmetic, not entries). A pair of code points is one
+  integer key, `a * 2^21 + b`. The primitive `string-find` is runtime/eb.c's `eb_string_find` for compiled code and
+  native.eb's `string-find-from` (code.eb's `bytes-at?` in a loop, compiled by the hosted tier) at stage 0. Found while
+  writing it: under `./eb`'s tiers, a `for` over a top-level list of about 40,000 elements, in a function that calls
+  one that gets compiled, never finishes (a `for` over a range, or a recursion, is fine), so unicode-gen.ella runs with
+  `--interpret`; and compiled, `string_append` in a loop is about 4× slower than interpreted.
 - Since 94e types.eb's `resolve!` rewrites, among the forms `type-check-program` returns, a call of a prelude trait's
   name (`builtin-resolved`) or a program's trait's method whose bounded type parameter it knows as a type with the
   instance into a call of the instance's global, from state 45. `with-bounds` takes the def's arity, declares the def

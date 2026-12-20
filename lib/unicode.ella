@@ -1,0 +1,222 @@
+# unicode.ella — graphemes and normalization (100), from Unicode 18.0's
+# tables (lib/unicode-tables.ella, which lib/unicode-gen.ella writes from
+# the Unicode Character Database). Import what you use:
+#
+#   import "lib/unicode.ella" graphemes normalize
+#
+#   graphemes(s)           s's user-perceived characters (extended grapheme clusters,
+#                          UAX #29), each a string: a flag (two regional indicators), a
+#                          family emoji (people joined by ZWJs), a letter and its accents,
+#                          CR LF, a Hangul syllable written as jamo are one each: of e, U+0301
+#                          (an acute accent) and !, chars makes 3 strings and graphemes 2
+#   normalize(s)           s in Normalization Form C (UAX #15): each character composed
+#                          where Unicode composes it, its marks in canonical order, so two
+#                          spellings of one text, é as one code point or as e and an
+#                          accent, are == once normalized
+#   decompose(s)           s in Normalization Form D: each character decomposed, marks in
+#                          canonical order (normalize composes this)
+#
+# A string is UTF-8 bytes (24); std.ella's code_points and from_code_points
+# convert. Importing this module reads its tables (some 14,000 entries),
+# so a program that doesn't need them doesn't import it. Its maps are
+# keyed by code point: decompositions one level deep (applied until none
+# is left), compositions keyed by a pair as one integer.
+
+import "std.ella" split code_points from_code_points sort_by reverse map_from
+import "unicode-tables.ella" ccc_ranges class_ranges decompositions compositions nfc_quick_check
+
+export graphemes normalize decompose
+
+# ---------------------------------------------------------------- reading the tables
+def digit(b): if b <= 57: b - 48 else: b - 87
+def hex(s):
+    def go(i, n): if i == string_length(s): n else: go(i + 1, n * 16 + digit(string_ref(s, i)))
+    go(0, 0)
+
+# a map of "s:v ..." (unicode-gen.ella's ranges): each code point in a range
+# with a value other than 0 to it, but for those skip?(v) says to leave out
+def range_entry(e):                     # "s:v": cons(s, v)
+    [a, x] = split(e, ":")
+    cons(hex(a), hex(x))
+
+def ranges->map(text, skip?):
+    m = transient(empty_map)
+    def fill(c, stop, x):
+        if c < stop:
+            map_set!(m, c, x)
+            fill(c + 1, stop, x)
+    def go(es):                         # each range ends where the next starts; the last's value is 0
+        if not null?(es) and not null?(cdr(es)):
+            x = cdr(car(es))
+            if x != 0 and not skip?(x): fill(car(car(es)), car(car(cdr(es))), x)
+            go(cdr(es))
+    go(map(range_entry, split(text, " ")))
+    freeze!(m)
+
+hangul_class = 14                     # a Hangul syllable: LV or LVT, by its number
+ccc_of = ranges->map(ccc_ranges, fn(v): false)
+class_of = ranges->map(class_ranges, fn(v): v == hangul_class)
+
+def pair_key(a, b): a * 2097152 + b  # a pair of code points as one key
+def decomposition_entry(e):             # "c=a+b": cons(c, [a, b])
+    [c, d] = split(e, "=")
+    cons(hex(c), map(hex, split(d, "+")))
+def composition_entry(e):               # "a+b=c": cons(pair_key(a, b), c)
+    [ab, c] = split(e, "=")
+    [a, b] = split(ab, "+")
+    cons(pair_key(hex(a), hex(b)), hex(c))
+decomposition_of = map_from(map(decomposition_entry, split(decompositions, " ")))
+composition_of = map_from(map(composition_entry, split(compositions, " ")))
+
+def ccc(c): if c < 768: 0 else: map_get(ccc_of, c, 0)
+
+# ---------------------------------------------------------------- Hangul (Unicode §3.12)
+s_base = 44032                        # U+AC00, the first syllable
+l_base = 4352
+v_base = 4449
+t_base = 4519
+v_count = 21
+t_count = 28
+s_count = 11172
+def syllable?(c): c >= s_base and c < s_base + s_count
+
+# ---------------------------------------------------------------- normalization
+# acc (reversed) with c's full canonical decomposition added
+def decompose_onto(acc, c):
+    if c < 192: cons(c, acc)
+    elif syllable?(c):
+        i = c - s_base
+        lv = cons(v_base + i % (v_count * t_count) / t_count, cons(l_base + i / (v_count * t_count), acc))
+        if i % t_count == 0: lv else: cons(t_base + i % t_count, lv)
+    else:
+        d = map_get(decomposition_of, c, false)
+        if d: foldl(decompose_onto, acc, d) else: cons(c, acc)
+
+# cs with each run of marks (ccc other than 0) sorted by ccc, stably
+def canonical_order(cs):
+    def flush(run, out):                # run: the marks, reversed
+        if null?(run): out
+        elif null?(cdr(run)): cons(car(run), out)
+        else: append(reverse(sort_by(ccc, reverse(run))), out)
+    def go(cs, run, out):               # out reversed
+        if null?(cs): reverse(flush(run, out))
+        elif ccc(car(cs)) == 0: go(cdr(cs), nil, cons(car(cs), flush(run, out)))
+        else: go(cdr(cs), cons(car(cs), run), out)
+    go(cs, nil, nil)
+
+def decomposed(cs): canonical_order(reverse(foldl(decompose_onto, nil, cs)))
+
+def compose_pair(a, b):                 # the primary composite of a and b, or false
+    if a >= l_base and a < l_base + 19 and b >= v_base and b < v_base + v_count:
+        s_base + ((a - l_base) * v_count + b - v_base) * t_count
+    elif syllable?(a) and (a - s_base) % t_count == 0 and b > t_base and b < t_base + t_count:
+        a + b - t_base
+    else: map_get(composition_of, pair_key(a, b), false)
+
+# Canonical composition: each mark (or starter) c joins the last starter if
+# nothing between them blocks it (a starter, or a mark with ccc at least
+# c's) and the two compose. starter: the last starter, or false before the
+# first; marks: what followed it, reversed; last: the ccc of marks' first,
+# 0 if marks is empty, 256 before the first starter.
+def composed(cs):
+    def go(cs, starter, marks, last, out):   # out reversed
+        if null?(cs): reverse(append(marks, if starter: cons(starter, out) else: out))
+        else:
+            c = car(cs)
+            k = ccc(c)
+            both = if starter and (last < k or last == 0): compose_pair(starter, c) else: false
+            if both: go(cdr(cs), both, marks, last, out)
+            elif k == 0: go(cdr(cs), c, nil, 0, append(marks, if starter: cons(starter, out) else: out))
+            else: go(cdr(cs), starter, cons(c, marks), k, out)
+    go(cs, false, nil, 256, nil)
+
+# The quick check (UAX #15 §9): is s as normalizing would leave it? It is
+# if no code point's ccc is less than the one before it (but 0) and none is
+# one the form changes, or may: no?(c). If it isn't, normalize to see.
+def quick?(s, no?):
+    n = string_length(s)
+    def more(i, c, k): if k == 0: c else: more(i + 1, c * 64 + string_ref(s, i) - 128, k - 1)
+    def go(i, last):
+        if i >= n: true
+        else:
+            b = string_ref(s, i)
+            if b < 128: go(i + 1, 0)
+            else:
+                c = if b < 224: more(i + 1, b - 192, 1) elif b < 240: more(i + 1, b - 224, 2) else: more(i + 1, b - 240, 3)
+                k = ccc(c)
+                if (k != 0 and k < last) or no?(c): false
+                else: go(i + (if b < 224: 2 elif b < 240: 3 else: 4), k)
+    go(0, 0)
+
+nfc_may_change = ranges->map(nfc_quick_check, fn(x): false)     # NFC_QC No or Maybe
+def nfd_changes?(c): syllable?(c) or map_has?(decomposition_of, c)
+def nfc_changes?(c): map_has?(nfc_may_change, c)
+
+def decompose(s: str) -> str: if quick?(s, nfd_changes?): s else: from_code_points(decomposed(code_points(s)))
+def normalize(s: str) -> str: if quick?(s, nfc_changes?): s else: from_code_points(composed(decomposed(code_points(s))))
+
+# ---------------------------------------------------------------- graphemes (UAX #29)
+# A code point's class, as unicode-gen.ella writes it: the Grapheme_Cluster_Break
+# (gcb, below), plus 16 times the Indic_Conjunct_Break, plus 64 if it is
+# Extended_Pictographic.
+other = 0
+cr = 1
+lf = 2
+control = 3
+extend = 4
+zwj = 5
+ri = 6
+prepend = 7
+spacing_mark = 8
+hangul_l = 9
+hangul_v = 10
+hangul_t = 11
+hangul_lv = 12
+hangul_lvt = 13
+linker = 1                            # Indic_Conjunct_Break
+consonant = 2
+conjunct_extend = 3
+
+def class_of_code_point(c):
+    if c < 128: if c == 13: cr elif c == 10: lf elif c < 32 or c == 127: control else: other
+    elif syllable?(c): if (c - s_base) % t_count == 0: hangul_lv else: hangul_lvt
+    else: map_get(class_of, c, 0)
+
+# Is there a boundary between a code point of gcb p and one of class k?
+# odd_ri: an odd number of regional indicators run up to it; pict_zwj: the
+# code points before it are ExtPict Extend* ZWJ; after_linker: they are
+# ConjunctLinker ConjunctExtender*.
+def boundary?(p, k, odd_ri, pict_zwj, after_linker):
+    g = k % 16
+    if p == cr and g == lf: false                                                # GB3
+    elif p == cr or p == lf or p == control: true                                # GB4
+    elif g == cr or g == lf or g == control: true                                # GB5
+    elif p == hangul_l and (g == hangul_l or g == hangul_v or g == hangul_lv or g == hangul_lvt): false   # GB6
+    elif (p == hangul_lv or p == hangul_v) and (g == hangul_v or g == hangul_t): false                     # GB7
+    elif (p == hangul_lvt or p == hangul_t) and g == hangul_t: false                                       # GB8
+    elif g == extend or g == zwj or g == spacing_mark: false                     # GB9, GB9a
+    elif p == prepend: false                                                     # GB9b
+    elif after_linker and k / 16 % 4 == consonant: false                         # GB9c
+    elif pict_zwj and k >= 64: false                                             # GB11
+    elif p == ri and g == ri and odd_ri: false                                   # GB12, GB13
+    else: true
+
+def graphemes(s: str) -> list[str]:
+    n = string_length(s)
+    def more(i, c, k): if k == 0: c else: more(i + 1, c * 64 + string_ref(s, i) - 128, k - 1)
+    # i: the next byte; start: where the cluster being read began; p: the
+    # gcb before i; pict: the code points before i are ExtPict Extend*
+    def go(i, start, p, odd_ri, pict, pict_zwj, after_linker):
+        if i >= n: if i > start: [substring(s, start, n)] else: nil
+        else:
+            b = string_ref(s, i)
+            w = if b < 128: 1 elif b < 224: 2 elif b < 240: 3 else: 4
+            k = class_of_code_point(if b < 128: b elif b < 224: more(i + 1, b - 192, 1) elif b < 240: more(i + 1, b - 224, 2) else: more(i + 1, b - 240, 3))
+            g = k % 16
+            ic = k / 16 % 4
+            def on(from):               # on to the next code point, the cluster begun at from
+                go(i + w, from, g, g == ri and not odd_ri, k >= 64 or (pict and g == extend), g == zwj and pict,
+                   ic == linker or (after_linker and ic == conjunct_extend))
+            if i > start and boundary?(p, k, odd_ri, pict_zwj, after_linker): cons(substring(s, start, i), on(i))
+            else: on(start)
+    go(0, 0, other, false, false, false, false)

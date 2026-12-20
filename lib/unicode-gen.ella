@@ -1,0 +1,135 @@
+# unicode-gen.ella — writes lib/unicode-tables.ella (100) from the Unicode
+# Character Database, run once for each new version of Unicode:
+#
+#   ./eb --interpret lib/unicode-gen.ella > lib/unicode-tables.ella
+#
+# (interpreted: compiled, its for loops over long lists hang, 100's note)
+#
+# It reads five of the UCD's files from build/ucd/ (copy them there from
+# https://www.unicode.org/Public/UCD/latest/ucd/): UnicodeData.txt,
+# DerivedNormalizationProps.txt, DerivedCoreProperties.txt,
+# GraphemeBreakProperty.txt (from auxiliary/) and emoji-data.txt (from emoji/).
+#
+# The tables are strings of hex numbers, which lib/unicode.ella reads when
+# it is imported:
+#
+#   ccc_ranges         "s:v ...": from code point s up to the next s, the
+#                      canonical combining class v
+#   class_ranges       "s:v ...": the same for what graphemes needs: v is the
+#                      Grapheme_Cluster_Break (unicode.ella's gcb numbers; a
+#                      Hangul syllable 14, LV or LVT by its number), plus 16
+#                      times Indic_Conjunct_Break (1 Linker, 2 Consonant, 3
+#                      Extend), plus 64 if Extended_Pictographic
+#   decompositions     "c=a+b ..." or "c=a": each canonical decomposition, one
+#                      level (a may decompose further); Hangul's are arithmetic
+#   compositions       "a+b=c ...": each pair that composes, c a primary
+#                      composite (not Full_Composition_Exclusion)
+#   nfc_quick_check    "s:v ...", ranges as above: NFC_QC, 1 No, 2 Maybe, 0 Yes
+
+import "std.ella" split split_lines trim string->int int->string string_index sort_by filter join reverse
+
+files = "../build/ucd/"
+def ucd(name): read_file(string_append(files, name))
+
+def hex(s): value_or(string->int(trim(s), 16), -1)
+def hexs(n): int->string(n, 16)
+
+def content(line):                      # line without its comment
+    i = string_index(line, "#")
+    trim(if i < 0: line else: substring(line, 0, i))
+
+# a file's lines that say something, each its ;-separated fields
+def records(text): filter(fn(fs): string_length(car(fs)) > 0, map(fn(l): map(trim, split(content(l), ";")), split_lines(text)))
+
+def span(s):                            # "0300..036F" or "0300": cons(first, last)
+    i = string_index(s, "..")
+    if i < 0: cons(hex(s), hex(s))
+    else: cons(hex(substring(s, 0, i)), hex(substring(s, i + 2, string_length(s))))
+
+# m with v added to the value of each code point in r (an entry of
+# records): a map builder, so 0 for a code point it doesn't have
+def mark!(m, r, v):
+    a = car(span(car(r)))
+    b = cdr(span(car(r)))
+    def go(c):
+        if c <= b:
+            map_set!(m, c, map_get(m, c, 0) + v)
+            go(c + 1)
+    go(a)
+
+# "s:v ...", from a map from code point to value: a run of consecutive
+# code points with one value is one entry, and so is a gap (value 0)
+def ranges(m):
+    def entry(c, w): string_append(hexs(c), ":", hexs(w))
+    def go(cs, prev, v, acc):           # prev: the last code point seen, v its value
+        if null?(cs): if v == 0: acc else: cons(entry(prev + 1, 0), acc)
+        else:
+            c = car(cs)
+            w = map_get(m, c)
+            if c == prev + 1 and w == v: go(cdr(cs), c, v, acc)
+            elif c == prev + 1 or v == 0: go(cdr(cs), c, w, cons(entry(c, w), acc))
+            else: go(cdr(cs), c, w, cons(entry(c, w), cons(entry(prev + 1, 0), acc)))
+    keys = sort_by(fn(c): c, filter(fn(c): map_get(m, c) != 0, map_keys(m)))
+    join(reverse(go(keys, -1, 0, nil)), " ")
+
+# ---------------------------------------------------------------- normalization
+data = map(fn(l): split(l, ";"), filter(fn(l): string_length(l) > 0, split_lines(ucd("UnicodeData.txt"))))
+
+def ccc_map():
+    m = transient(empty_map)
+    for fs in data:
+        ccc = value_or(string->int(nth(fs, 3), 10), 0)
+        if ccc != 0: map_set!(m, hex(car(fs)), ccc)
+    freeze!(m)
+
+# each canonical decomposition, cons(c, [a] or [a, b])
+def decomposition(fs):
+    d = nth(fs, 5)
+    if string_length(d) == 0 or string_ref(d, 0) == 60: cons(hex(car(fs)), nil)    # none, or <compat>
+    else: cons(hex(car(fs)), map(hex, split(d, " ")))
+canonical = filter(fn(d): not null?(cdr(d)), map(decomposition, data))
+
+def add_span(s, r): foldl(fn(s, c): map_set(s, c, true), s, range(car(span(car(r))), cdr(span(car(r))) + 1))
+normalization_props = records(ucd("DerivedNormalizationProps.txt"))
+excluded = foldl(fn(s, r): if nth(r, 1) == "Full_Composition_Exclusion": add_span(s, r) else: s, empty_map, normalization_props)
+
+def nfc_quick_check():                  # NFC_QC: 1 No, 2 Maybe (Yes is 0, not in the map)
+    m = transient(empty_map)
+    for r in normalization_props:
+        if nth(r, 1) == "NFC_QC": mark!(m, r, if nth(r, 2) == "N": 1 else: 2)
+    freeze!(m)
+
+def decomposition_text(d): string_append(hexs(car(d)), "=", join(map(hexs, cdr(d)), "+"))
+def composition_text(d): string_append(join(map(hexs, cdr(d)), "+"), "=", hexs(car(d)))
+composes = filter(fn(d): length(cdr(d)) == 2 and not map_has?(excluded, car(d)), canonical)
+
+# ---------------------------------------------------------------- graphemes
+gcb = {"CR": 1, "LF": 2, "Control": 3, "Extend": 4, "ZWJ": 5, "Regional_Indicator": 6, "Prepend": 7,
+       "SpacingMark": 8, "L": 9, "V": 10, "T": 11, "LV": 12, "LVT": 13}
+incb = {"Linker": 1, "Consonant": 2, "Extend": 3}
+
+def class_map():
+    m = transient(empty_map)
+    for r in records(ucd("GraphemeBreakProperty.txt")):
+        v = map_get(gcb, nth(r, 1))
+        if v == 12 or v == 13: nil
+        else: mark!(m, r, v)
+    mark!(m, ["AC00..D7A3"], 14)            # Hangul syllables: LV or LVT by number
+    for r in records(ucd("DerivedCoreProperties.txt")):
+        if nth(r, 1) == "InCB": mark!(m, r, 16 * map_get(incb, nth(r, 2)))
+    for r in records(ucd("emoji-data.txt")):
+        if nth(r, 1) == "Extended_Pictographic": mark!(m, r, 64)
+    freeze!(m)
+
+# ---------------------------------------------------------------- the module
+print("# unicode-tables.ella — Unicode 18.0.0's tables for lib/unicode.ella (100),")
+print("# written by lib/unicode-gen.ella, which says what they hold: don't edit.")
+print("")
+print("export unicode_version ccc_ranges class_ranges decompositions compositions nfc_quick_check")
+print("")
+print("unicode_version = \"18.0.0\"")
+print(string_append("ccc_ranges = \"", ranges(ccc_map()), "\""))
+print(string_append("class_ranges = \"", ranges(class_map()), "\""))
+print(string_append("decompositions = \"", join(map(decomposition_text, canonical), " "), "\""))
+print(string_append("compositions = \"", join(map(composition_text, composes), " "), "\""))
+print(string_append("nfc_quick_check = \"", ranges(nfc_quick_check()), "\""))

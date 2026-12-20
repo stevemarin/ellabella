@@ -10,7 +10,8 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   the evaluator; `lib/bracket.eb`/`place.eb`/`code.eb`/`later.eb` brackets and generation; `lib/hosted.eb` Core to C;
   `lib/cgen.eb` kernels to C; `lib/bigint.eb` integers past i64 (99); `lib/surface.eb` the `.ella` reader,
   `lib/surface-print.eb` its printer; `lib/types.eb` the type checker (90); `lib/std.ella` the standard library for
-  programs.
+  programs; `lib/unicode.ella` graphemes and normalization (100), its tables `lib/unicode-tables.ella`, which
+  `lib/unicode-gen.ella` writes from the UCD.
 - `builtins.eb`: effects, privileged names, the primitives' names (`prims`) and types (`types`). `base.eb`: the Python
   prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed.
 - `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one

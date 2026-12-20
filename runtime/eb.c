@@ -871,6 +871,24 @@ static V eb_substring(V s, V a, V z) {
   }
   return eb_string(EB_STR_BYTES(s) + i, j - i);
 }
+static V eb_string_find(V s, V t, V i) { /* (string-find s t i) (100): the first j >= i with t at j in s, or -1 */
+  if (!eb_kind_is(s, K_STR) || !eb_kind_is(t, K_STR)) eb_trap("string-find: not a string");
+  long k = eb_ival(i, "string-find"), n = EB_STR_LEN(s), m = EB_STR_LEN(t);
+  if (k < 0 || k > n) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "string-find: index %ld out of range for length %ld", k, n);
+    eb_trap(msg);
+  }
+  const char *b = EB_STR_BYTES(s), *p = EB_STR_BYTES(t);
+  if (m == 0) return EB_FIX(k);
+  for (long j = k; j + m <= n; j++) {
+    const char *q = memchr(b + j, p[0], (size_t)(n - m - j + 1));
+    if (!q) break;
+    j = q - b;
+    if (memcmp(q, p, (size_t)m) == 0) return EB_FIX(j);
+  }
+  return EB_FIX(-1);
+}
 static V eb_string_concat(V xs) { /* the strings of list xs, joined */
   long len = 0;
   for (V p = xs; p != EB_NIL; p = eb_cdr(p)) {

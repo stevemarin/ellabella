@@ -360,6 +360,7 @@ string_length(s)               # in bytes
 string_ref(s, i)               # byte i, a number: string_ref("a", 0) is 97
 substring(s, i, j)             # bytes i up to j
 string_append("a", "b", "c")   # any number of arguments
+string_find(s, t, i)           # the first byte from i where t occurs in s, or -1
 show(value)                    # any value as text
 string->symbol("q")  symbol->string('q)
 string(104, 105)               # "hi", from bytes
@@ -368,9 +369,30 @@ string(104, 105)               # "hi", from bytes
 From std.ella: `split(s, sep)`, `split_spaces`, `split_lines`, `join(strs, sep)`, `chars(s)` (a list of one-character
 strings, UTF-8 aware), `trim`, `starts_with?`, `ends_with?`, `contains?`, `string_index`, `repeat_string`, `upcase`,
 `downcase`, `string->number` (`false` if it isn't one), `number->string`, `string->int(s, base)` and
-`int->string(n, base)` (bases 2 to 36), and `string_less?` and `compare` for order.
+`int->string(n, base)` (bases 2 to 36), and `string_less?` and `compare` for order. `char_count(s)` counts code points
+(`string_length` counts bytes), `code_points(s)` is a list of numbers and `from_code_points(cs)` the string again.
 
-Go through a string's characters with `chars(s)`.
+Go through a string's characters with `chars(s)`. A character there is a code point; what a reader sees as one
+character may be several (a flag, a family emoji, a letter and its accent), and one text may be spelled two ways (`é`
+as one code point, or `e` and a combining accent). For those, lib/unicode.ella (Unicode 18.0):
+
+```python
+import "lib/unicode.ella" graphemes normalize
+graphemes(s)                   # the user-perceived characters, each a string: a flag is one
+normalize(a) == normalize(b)   # NFC: true for the two spellings of é; decompose(s) is NFD
+```
+
+Build a long string with a **string builder**, not `string_append` in a loop (which copies what it has built at every
+step, so time grows with the square of the pieces):
+
+```python
+def csv_line(xs):
+    b = string_builder()
+    for x in xs:
+        append!(b, x)                  # a string as it is, anything else as show(x)
+        append!(b, ",")
+    freeze!(b)
+```
 
 `fmt` and `regex` (std.ella) read their string while the file is built, so a mistake in it is an error at that line
 before anything runs, and nothing is parsed when the program runs:

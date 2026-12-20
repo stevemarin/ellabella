@@ -48,7 +48,12 @@
 #   split_spaces(s)        the words of s: runs of anything but whitespace
 #   split_lines(s)         s's lines, without their newlines
 #   join(strs, sep)        the strings of strs with sep between them
-#   chars(s)               s's characters, each a string: chars("né") is ["n", "é"]
+#   chars(s)               s's characters (code points), each a string: chars("né") is ["n", "é"]
+#                          (a flag or an accented letter written as two code points is more than
+#                          one: lib/unicode.ella's graphemes(s) splits by what a reader sees, 100)
+#   char_count(s)          how many code points s has (string_length counts bytes)
+#   code_points(s)         s's code points, numbers: code_points("né") is [110, 233]
+#   from_code_points(cs)   the string of code points cs, in UTF-8: from_code_points([233]) is "é"
 #   trim(s)                s without whitespace at either end
 #   starts_with?(s, p)     ends_with?(s, p)  contains?(s, t)
 #   string_index(s, t)     the index where t first occurs in s, or -1
@@ -59,6 +64,15 @@
 #   (in another base: string->int, int->string, under Numbers)
 #   to_text(x)             x if it is a string, show(x) if not
 #   pad_left(s, n)  pad_right(s, n)   s with spaces before or after it, to n bytes
+# Building a string (100): string_append(acc, piece) copies acc each time, so
+# a string built that way from n pieces takes time n^2; a builder doesn't.
+#   string_builder()       an empty string builder, b
+#   append!(b, x)          b with x added at its end: a string as it is, anything else as show(x)
+#   freeze!(b)             the string b holds; b takes nothing more. A builder is
+#                          filled where it was made (guide.md, "for and assert"):
+#                              b = string_builder()
+#                              for x in xs: append!(b, x)
+#                              freeze!(b)
 # Checked while building (96): splices over a string literal, which they
 # read while the caller's file is built, a mistake in it an error there:
 #   fmt("x = {x}, total = {t:8}")   string_append("x = ", to_text(x), ", total = ",
@@ -121,6 +135,7 @@ export filter reject reverse any? all? find count counts take drop last zip appe
 export sum product abs min max minimum maximum
 export split split_spaces split_lines join chars trim starts_with? ends_with? contains? string_index
 export repeat_string upcase downcase string->number number->string
+export char_count code_points from_code_points string_builder append!
 export map_entries map_values map_from map_update
 export sort_by min_by max_by group_by partition windows enumerate
 export string->int int->string string_less?
@@ -228,12 +243,7 @@ def bytes_at?(s: str, i: int, t: str) -> bool:                 # does t occur in
         else: false
     i >= 0 and i + string_length(t) <= string_length(s) and go(0)
 
-def string_index(s: str, t: str) -> int:
-    def go(i):
-        if i + string_length(t) > string_length(s): -1
-        elif bytes_at?(s, i, t): i
-        else: go(i + 1)
-    go(0)
+def string_index(s: str, t: str) -> int: string_find(s, t, 0)
 
 def starts_with?(s: str, p: str) -> bool: bytes_at?(s, 0, p)
 def ends_with?(s: str, p: str) -> bool: bytes_at?(s, string_length(s) - string_length(p), p)
@@ -242,11 +252,11 @@ def contains?(s: str, t: str) -> bool: string_index(s, t) >= 0
 def split(s: str, sep: str) -> list[str]:
     if string_length(sep) == 0: error("split: an empty separator")
     else:
-        def go(i, start):
-            if i + string_length(sep) > string_length(s): [substring(s, start, string_length(s))]
-            elif bytes_at?(s, i, sep): cons(substring(s, start, i), go(i + string_length(sep), i + string_length(sep)))
-            else: go(i + 1, start)
-        go(0, 0)
+        def go(start):
+            i = string_find(s, sep, start)
+            if i < 0: [substring(s, start, string_length(s))]
+            else: cons(substring(s, start, i), go(i + string_length(sep)))
+        go(0)
 
 def space?(b: int) -> bool: b == 32 or b == 9 or b == 10 or b == 13
 
@@ -293,6 +303,49 @@ def map_bytes(f: (int) -> int, s: str) -> str:                    # s with each 
             push!(b, f(string_ref(s, i)))
             go(i + 1)
     go(0)
+
+def char_count(s: str) -> int:                           # the bytes that start a character
+    def go(i, n):
+        if i == string_length(s): n
+        elif string_ref(s, i) >= 128 and string_ref(s, i) < 192: go(i + 1, n)
+        else: go(i + 1, n + 1)
+    go(0, 0)
+
+def code_points(s: str) -> list[int]:                    # UTF-8 decoded: a first byte, then 6 bits a byte
+    def more(i, c, k): if k == 0: c else: more(i + 1, c * 64 + string_ref(s, i) - 128, k - 1)
+    def go(i):
+        if i >= string_length(s): nil
+        else:
+            b = string_ref(s, i)
+            if b < 128: cons(b, go(i + 1))
+            elif b < 224: cons(more(i + 1, b - 192, 1), go(i + 2))
+            elif b < 240: cons(more(i + 1, b - 224, 2), go(i + 3))
+            else: cons(more(i + 1, b - 240, 3), go(i + 4))
+    go(0)
+
+def push_utf8!(b, c: int):                              # c's UTF-8 bytes, onto string builder b
+    if c < 0 or c > 1114111: error("from_code_points: not a code point:", c)
+    elif c < 128: push!(b, c)
+    elif c < 2048:
+        push!(b, 192 + c / 64)
+        push!(b, 128 + c % 64)
+    elif c < 65536:
+        push!(b, 224 + c / 4096)
+        push!(b, 128 + c / 64 % 64)
+        push!(b, 128 + c % 64)
+    else:
+        push!(b, 240 + c / 262144)
+        push!(b, 128 + c / 4096 % 64)
+        push!(b, 128 + c / 64 % 64)
+        push!(b, 128 + c % 64)
+
+def from_code_points(cs: list[int]) -> str:
+    b = transient("")
+    for c in cs: push_utf8!(b, c)
+    freeze!(b)
+
+def string_builder(): transient("")
+def append!(b, x): push!(b, to_text(x))
 
 def upcase(s: str) -> str: map_bytes(fn(c): if c >= 97 and c <= 122: c - 32 else: c, s)
 def downcase(s: str) -> str: map_bytes(fn(c): if c >= 65 and c <= 90: c + 32 else: c, s)
