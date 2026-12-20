@@ -777,7 +777,7 @@ one, `x: t = e`. A type is an expression read in a type position and made a datu
 symbol `nil`; `->` is the one new form, and `fn(x: int) -> bool: e` is a lambda's. In `[ ]`, a bare name that a later
 type mentions is a type parameter (`[t]`), and so is `[t: ord]` with a built-in trait (`number`, `ord`, `eq`, `hash`,
 `key`, `show`); both are erased, so `def first[t](xs)` is an ordinary function, and the other bracket parameters stay
-keys (`[n: int]`, checked when generating). `[t: type]` waits for 118.
+keys (`[n: int]`, checked when generating). `[t: type]` waits for 118b.
 
 The reader lowers an annotated function's body to `(do (typed-entry 'SIG x ...) body)`, SIG
 `(f tparams ((x t) ...) result)`, and `x: t = e` to `(typed-value 'x 't e)`: two primitives, so no Core form is new, a

@@ -4,8 +4,8 @@
 
 Design note for experiment 90, agreed 18 December 2026. The roadmap's 90 is two things: this design, the type language
 written down with 91–94's features and std.ella's functions in it, and a checker for annotations only. This note is the
-first; nothing in it is implemented yet. Inference of unannotated code is 118's, and kernels, `code[t]` and stage −1
-follow it there (§13). When the language reference (102) is written, this note is folded into it.
+first; nothing in it is implemented yet. Inference of unannotated code is 118a's, and kernels, `code[t]` and stage −1
+are 118b's (§13). When the language reference (102) is written, this note is folded into it.
 
 ## 1. Summary
 
@@ -26,7 +26,7 @@ follow it there (§13). When the language reference (102) is written, this note 
 - **Checks happen as early as the values are known**: while building for annotations and literals, while generating for
   what a staged key decides, and at a call's entry (a shallow check) for what is known only then.
 - **Gradual.** Code without annotations is unchanged: an unknown type is `any`, which matches everything. 90's checker
-  propagates, instantiates and checks lambdas against what they're passed to; it doesn't infer (118 does).
+  propagates, instantiates and checks lambdas against what they're passed to; it doesn't infer (118a does).
 - **Missing is `option[t]`**, not `false` or `nil` (92), and a proof that a key is present is a value, as an index
   proof is.
 
@@ -422,7 +422,7 @@ It finds:
   error.
 
 It doesn't find what flows through code without annotations: `def g(x): x + 1` has an unknown type, so `g("a")` passes
-while building and fails when it runs. Inferring `g`'s type is 118's.
+while building and fails when it runs. Inferring `g`'s type is 118a's.
 
 What 90 settled while building it:
 
@@ -439,7 +439,7 @@ What 90 settled while building it:
   traits have methods; until then a literal of the wrong kind (an `int` for a `float` list) is caught when it runs.
 - **`<` and the arithmetic are `number`'s, not `ord`'s**, as the runtime's are: `min`, `max`, `minimum`, `maximum` and
   `abs` are `[t: number]`; `compare` and what takes `[k: ord]` (`sort_by`) are `ord`'s.
-- **`[t: type]` is refused** until 118 specializes on types; a `[n: int]` key is checked when generating.
+- **`[t: type]` is refused** until 118b specializes on types; a `[n: int]` key is checked when generating.
 - **Only built-in traits** bound a parameter in 90: a program's traits and instances came with 94c (§5.7).
 
 It needs the primitives' types (builtins.eb, §10), the prelude's traits (§5.4) and std.ella's signatures (§11).
@@ -623,17 +623,17 @@ What writing them down shows:
 
 ## 13. What is 118's, not 90's
 
-- **Inference**: Hindley–Milner with records and variants for unannotated code, std.ella's types read from its
+- **Inference** (118a): Hindley–Milner with records and variants for unannotated code, std.ella's types read from its
   signatures rather than declared, and the language server (107) showing them.
-- **Kernels as the subset**: the kernel checker (cgen.eb's unification over `i64`, `f64`, slices, index proofs) becomes
-  this language's check of kernel code; `i64` is an `int` with a range refinement, which is how 99's `int` past 64 bits
-  and kernels' trapping `i64` fit together.
-- **`code[t]` for generators**: a splice and a staged function say what they take and generate, and a well-typed
+- **Kernels as the subset** (118b): the kernel checker (cgen.eb's unification over `i64`, `f64`, slices, index proofs)
+  becomes this language's check of kernel code; `i64` is an `int` with a range refinement, which is how 99's `int` past
+  64 bits and kernels' trapping `i64` fit together.
+- **`code[t]` for generators** (118b): a splice and a staged function say what they take and generate, and a well-typed
   generator builds only well-typed code, as MetaOCaml's and Scala 3's do [Stu21]. Here `code[t]` is `t` one stage
   later, not a separate kind of type.
-- **Stage −1**: splices' and `$`'s code checked when it runs at first (its errors already come while building), and
-  statically later; typing it fully is research (typed macros, open code under let-insertion) that would hold up the
-  rest.
+- **Stage −1** (118b): splices' and `$`'s code checked when it runs at first (its errors already come while building),
+  and statically later; typing it fully is research (typed macros, open code under let-insertion) that would hold up
+  the rest.
 
 ## 14. Open questions
 
