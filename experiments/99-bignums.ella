@@ -1,0 +1,95 @@
+# 99 — integers past 64 bits
+#
+#   ./eb experiments/99-bignums.ella
+#
+# Integers were i64 (24), and an overflow trapped, so a program whose
+# numbers outgrew 64 bits stopped with an error instead of an answer.
+# Now an integer that outgrows an i64 becomes a bignum, as Python's do,
+# and a result that is back within i64 is an i64 again: int is still one
+# type, and equal integers are alike (=, equal?, hash, compare). The
+# arithmetic is eb, lib/bigint.eb: limbs base 10^9, schoolbook
+# multiplication, long division. runtime/eb.c asks it when an i64
+# operation overflows or an operand is a bignum, so stage 0 and compiled
+# code, which share that runtime, are the same. Kernels keep i64 and its
+# trap, since their C has no bignums.
+#
+# The acceptance test: 2^200 and 100! exact; the trap gone at stage 0 and
+# kept in kernels; and arithmetic on fixnums no slower: its path is the
+# code it was, and the native program's own run times are the same
+# (timed below and in docs/implementation-notes.md).
+
+import "../lib/std.ella" product sum int->string string->int sort_by
+
+def pow(b, n): if n == 0: 1 else: b * pow(b, n - 1)
+def digit_sum(n): if n == 0: 0 else: mod(n, 10) + digit_sum(n / 10)
+
+# ---------------------------------------- exact
+print("=== exact")
+print("2^200 =", pow(2, 200))
+f100 = product(range(1, 101))
+print("100!  =", f100)
+print("100! has", string_length(show(f100)), "digits, summing to", digit_sum(f100))
+print("2^1000's digits sum to", digit_sum(pow(2, 1000)))
+print("100! / 98! =", f100 / product(range(1, 99)))
+
+# Division rounds towards minus infinity and mod takes the divisor's
+# sign, as for i64s: q * b + r is a, whatever the signs.
+a = pow(10, 30) + 7
+b = pow(10, 12) + 3
+def divided(p):
+    x = car(p)
+    y = cadr(p)
+    print("  ", x, "/", y, "=", x / y, " mod:", mod(x, y), " q*b + r = a:", (x / y) * y + mod(x, y) == x)
+map(divided, [[a, b], [-a, b], [a, -b], [-a, -b], [a, 7], [-a, 7], [b, a], [-b, a]])
+
+print("back in i64:", pow(2, 100) / pow(2, 90), pow(2, 64) - pow(2, 64) + 5, pow(2, 64) == pow(2, 32) * pow(2, 32))
+m = map_set(empty_map, pow(2, 80), "two to the 80")
+print("a map key:", map_get(m, pow(2, 40) * pow(2, 40)), map_has?(m, pow(2, 80) + 1),
+      hash(pow(2, 80)) == hash(pow(4, 40)))
+print("in order:", sort_by(fn(x): x, [pow(2, 70), -pow(2, 70), 5, pow(3, 50), -9223372036854775808]))
+print("a literal:", 123456789012345678901234567890 + 1, -123456789012345678901234567890)
+print("base 16:", int->string(pow(2, 100), 16), some_value(string->int("10000000000000000000000000", 16)))
+print("floats:", int->float(pow(2, 100)), float->int(1e30), float->int(-1e19))
+
+# ---------------------------------------- the trap gone at stage 0
+print("")
+print("=== the trap gone at stage 0")
+print("i64's largest + 1:", 9223372036854775807 + 1)
+print("its least - 1:    ", -9223372036854775808 - 1)
+print("its least / -1:   ", -9223372036854775808 / -1)
+print("its least squared:", -9223372036854775808 * -9223372036854775808)
+def fact(n): if n == 0: 1 else: n * fact(n - 1)
+def warm(k):                          # call fact until it is compiled (when compiling)
+    if k == 0 or not compiling?() or compiled?(fact): k
+    else:
+        fact(300)
+        warm(k - 1)
+warm(3000)
+print("fact compiled, when compiling:", not compiling?() or compiled?(fact))
+print("25! from it:", fact(25))
+
+# ---------------------------------------- kernels keep the trap
+print("")
+print("=== kernels keep i64, and its trap")
+def kfact[](n):                       # a loop in C
+    var acc = 1
+    var k = 1
+    while k <= n:
+        acc = acc * k
+        k = k + 1
+    acc
+fact_c = c_load(kernel('kfact, '(i64), 'i64, generated(kfact)))
+def both(n):
+    print("  ", n, "at stage 0:", fact(n))
+    print("     in C:", cdr(try(fn(): fact_c(n))))
+map(both, [20, 21, 25])
+print("a bignum given to it:", cdr(try(fn(): fact_c(pow(2, 64)))))
+
+# ---------------------------------------- fixnums, timed
+print("")
+print("=== fixnums, timed")
+def count_up(i, n, acc): if i == n: acc else: count_up(i + 1, n, acc + i)
+fix = wall_time(fn(): count_up(0, 200000, 0))
+print("0 + 1 + ... in fixnums:", car(fix), "in", cdr(fix))
+big = wall_time(fn(): count_up(0, 200000, pow(2, 64)))
+print("the same from 2^64:    ", car(big), "in", cdr(big))

@@ -60,8 +60,9 @@ gets them as arguments, and stage −1 has none except `read-file` within its pa
 
 `apply`, `string->symbol` and `symbol->string` are primitives, and so are immutable vectors (`vector`, `vector-ref`,
 `vector-set`) and persistent maps (`map-set`, `map-get`, `map-keys`, whose keys come in the same order on every run).
-Strings are UTF-8 bytes: `string-ref` returns a byte, an integer, and `#\a` reads as 97. Integers are `i64` and
-overflow is an error. `eq?` compares atoms and `equal?` contents (27).
+Strings are UTF-8 bytes: `string-ref` returns a byte, an integer, and `#\a` reads as 97. Integers were `i64` and
+overflow an error; since 99 an integer past `i64` is a bignum (kernels keep `i64` and the trap). `eq?` compares atoms
+and `equal?` contents (27).
 
 Until 22b, one more extension sat on top: `shift`/`reset`, delimited control, on threads, made multi-shot by replay. It
 let 05, 08 and 16 be written in direct style. 22b deleted it (roadmap decision 12), and those experiments are now in
@@ -610,6 +611,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 96  | format strings checked while building               | yes            | `fmt("x = {x}, total = {t:8}")` generates the `string_append` written by hand, nothing parsed at run time; `regex("^ab*$")` a matcher agreeing with one written by hand on 364 strings; a placeholder naming no variable in scope, a bad brace or width and a malformed pattern are errors at the call's line while building; `datum->syntax`, `syntax_bound?` and `syntax_error` for splices of one's own |
 | 97  | input parsed while building                         | yes            | under `--cache`, a top-level `$` is cached as a def is: a second run takes the parsed input from its image (0.6–2.5 s of parsing, a 1 ms load) without running `read_file` or `parse`; an edit to the input file, or to `parse`, regenerates it, and one elsewhere in the program doesn't                                                                                                                  |
 | 98  | memoization, scoped                                 | yes            | `@memo def ways(n, goal)` counts a DAG's 8,455,810,186 paths in 28,416 evaluator steps, where the plain recursion's steps multiply with each step from the goal (825,765 at 12 steps out, against 9,275); the table is the outermost call's, gone when it returns, and `with_memo` shares one among the calls written in it                                                                                |
+| 99  | integers past 64 bits                               | yes            | an integer past i64 is a bignum, its arithmetic eb (lib/bigint.eb) that runtime/eb.c asks when i64 overflows, the same at stage 0 and compiled: 2^200 and 100! exact; kernels keep i64 and trap; the fixnum path untouched (a compiled fixnum loop 597–601 ms, against 600–607 ms before)                                                                                                                  |
 
 ### What plain MSP can do
 

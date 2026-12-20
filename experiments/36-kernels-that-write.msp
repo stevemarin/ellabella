@@ -75,8 +75,8 @@
 
 ;; ---------------------------------------- traps where stage 0 raises
 ;; A product of 1..n: a tail-recursive letrec, so run takes it as it is, and
-;; C makes it a loop. 21! doesn't fit in 64 bits. (With --compile, run makes
-;; Python, which doesn't check: the Python back end is frozen.)
+;; C makes it a loop. 21! doesn't fit in 64 bits: the kernel traps, and run
+;; gives the bignum stage 0 has since 99, which is the agreement C can give.
 (def fact-code
   `(fn (n) (letrec f (fn (k acc) (if (> k n) acc (f (+ k 1) (* acc k)))) (f 1 1))))
 (c-export fact (i64) i64 fact-code)
@@ -90,7 +90,7 @@
     (let s (outcome (fn () (apply (run code) args)))
       (print "  " label args "->" c
              (cond ((equal? c s) "(agrees)")
-                   ((compiling?) (list "run, compiled to Python, doesn't trap:" s))
+                   ((and (eq? c 'error) (int? s) (or (> s 9223372036854775807) (< s -9223372036854775808))) "(agrees: past i64, C traps)")
                    (else (list "DIFFERS: run gives" s)))))))
 (print "")
 (print "=== overflow and division")

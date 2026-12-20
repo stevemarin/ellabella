@@ -54,12 +54,9 @@ values:
    [make_point(1, -2), 'exec_stmt, #<prim>, #<fn spower>]
    #{b 2, a 1}
 === messages
-overflow:   LangError: integer overflow in *: 9223372037000250000 doesn't fit in 64 bits
-  at 61-native-printer.msp:82
-            LangError: integer overflow in +: 9223372036854775808 doesn't fit in 64 bits
-  at 61-native-printer.msp:83
-            LangError: integer overflow in -: -9223372036854775809 doesn't fit in 64 bits
-  at 61-native-printer.msp:84
+overflow:   9223372037000250000
+            9223372036854775808
+            -9223372036854775809
 the least:  -9223372036854775808 -9223372036854775808
 a split:    LangError: substring: 0..2 splits a UTF-8 character
   at 61-native-printer.msp:86 hé

@@ -1,0 +1,146 @@
+;; bigint.eb — integers past 64 bits (99): what runtime/eb.c's arithmetic
+;; calls when a result doesn't fit in an i64 or an operand is a bignum.
+;;
+;; A number here is (sign . magnitude): sign -1, 0 or 1, the magnitude a
+;; vector of limbs base 10^9, least significant first, its last limb not 0
+;; (zero's is #()). A limb, and everything computed from limbs here (a limb
+;; times a limb plus two limbs is below 10^18), is a fixnum, so this code
+;; never comes back to itself through the runtime. Base 10^9 makes a
+;; bignum's decimal text its limbs' (runtime/eb.c prints and reads them).
+;;
+;;   (big-op op a b)   a op b, a (sign . magnitude), op one of add sub mul
+;;                     div mod: div rounds towards minus infinity and mod
+;;                     takes the divisor's sign, as / and mod do; b isn't
+;;                     zero for div and mod (the runtime traps first)
+;;
+;; Schoolbook multiplication, and long division finding each quotient limb
+;; by bisection between bounds the top limbs give.
+
+(export big-op)
+
+(def (big-base) 1000000000)
+
+(def (big-op op a b)
+  (cond ((eq? op 'add) (big-add a b))
+        ((eq? op 'sub) (big-add a (cons (- 0 (car b)) (cdr b))))
+        ((eq? op 'mul) (big-make (* (car a) (car b)) (mag-mul (cdr a) (cdr b))))
+        ((eq? op 'div) (car (big-divmod a b)))
+        (else (cdr (big-divmod a b)))))
+
+(def (big-make sign m) (if (= (vector-length m) 0) (cons 0 m) (cons sign m)))
+
+(def (big-add a b)
+  (cond ((= (car a) 0) b)
+        ((= (car b) 0) a)
+        ((= (car a) (car b)) (cons (car a) (mag-add (cdr a) (cdr b))))
+        (else (let c (mag-cmp (cdr a) (cdr b))
+                (cond ((= c 0) (cons 0 (vector)))
+                      ((> c 0) (cons (car a) (mag-sub (cdr a) (cdr b))))
+                      (else (cons (car b) (mag-sub (cdr b) (cdr a)))))))))
+
+(def (big-divmod a b)              ; (quotient . remainder), floored
+  (let* ((qr (mag-divmod (cdr a) (cdr b))) (q (car qr)) (r (cdr qr)))
+    (cond ((= (car a) (car b)) (cons (big-make 1 q) (big-make (car a) r)))
+          ((= (vector-length r) 0) (cons (big-make -1 q) (cons 0 r)))
+          (else (cons (big-make -1 (mag-add q (vector 1))) (big-make (car b) (mag-sub (cdr b) r)))))))
+
+;; ---------------------------------------------------------------- magnitudes
+(def (limb m i) (if (< i (vector-length m)) (vector-ref m i) 0))
+
+(def (mag-trim b)                  ; builder b frozen, without its high zero limbs
+  (let v (freeze! b)
+    (letrec go (fn (n) (if (and (> n 0) (= (vector-ref v (- n 1)) 0)) (go (- n 1))
+                           (if (= n (vector-length v)) v (mag-take v n))))
+      (go (vector-length v)))))
+(def (mag-take v n)
+  (let b (transient (vector))
+    (letrec go (fn (i) (if (= i n) (freeze! b) (do (push! b (vector-ref v i)) (go (+ i 1)))))
+      (go 0))))
+(def (mag-zeros! b n) (if (= n 0) b (do (push! b 0) (mag-zeros! b (- n 1)))))
+
+(def (mag-cmp x y)                 ; -1, 0 or 1
+  (if (= (vector-length x) (vector-length y))
+      (letrec go (fn (i) (cond ((< i 0) 0)
+                               ((< (vector-ref x i) (vector-ref y i)) -1)
+                               ((> (vector-ref x i) (vector-ref y i)) 1)
+                               (else (go (- i 1)))))
+        (go (- (vector-length x) 1)))
+      (if (< (vector-length x) (vector-length y)) -1 1)))
+
+(def (mag-add x y)
+  (let* ((n (if (> (vector-length x) (vector-length y)) (vector-length x) (vector-length y)))
+         (b (transient (vector))))
+    (letrec go (fn (i carry)
+                 (if (= i n) (do (if (> carry 0) (push! b carry) nil) (freeze! b))
+                     (let s (+ (limb x i) (limb y i) carry)
+                       (if (>= s (big-base)) (do (push! b (- s (big-base))) (go (+ i 1) 1))
+                           (do (push! b s) (go (+ i 1) 0))))))
+      (go 0 0))))
+
+(def (mag-sub x y)                 ; x - y, x >= y
+  (let b (transient (vector))
+    (letrec go (fn (i borrow)
+                 (if (= i (vector-length x)) (mag-trim b)
+                     (let d (- (vector-ref x i) (limb y i) borrow)
+                       (if (< d 0) (do (push! b (+ d (big-base))) (go (+ i 1) 1))
+                           (do (push! b d) (go (+ i 1) 0))))))
+      (go 0 0))))
+
+(def (mag-mul x y)
+  (if (or (= (vector-length x) 0) (= (vector-length y) 0)) (vector)
+      (let b (mag-zeros! (transient (vector)) (+ (vector-length x) (vector-length y)))
+        (do (mag-mul-rows! b x y 0) (mag-trim b)))))
+(def (mag-mul-rows! b x y i)       ; b plus x's limbs from i times y, each shifted by its place
+  (if (= i (vector-length x)) nil
+      (do (if (= (vector-ref x i) 0) nil (mag-mul-row! b (vector-ref x i) y i 0 0))
+          (mag-mul-rows! b x y (+ i 1)))))
+(def (mag-mul-row! b xi y i j carry)   ; b[i + len y] is still 0: the row before ended one lower
+  (if (= j (vector-length y)) (vector-set! b (+ i j) carry)
+      (let t (+ (vector-ref b (+ i j)) (* xi (vector-ref y j)) carry)
+        (do (vector-set! b (+ i j) (mod t (big-base)))
+            (mag-mul-row! b xi y i (+ j 1) (/ t (big-base)))))))
+(def (mag-mul-small y q)           ; y times q, one limb
+  (if (= q 0) (vector)
+      (let b (transient (vector))
+        (letrec go (fn (j carry)
+                     (if (= j (vector-length y)) (do (if (> carry 0) (push! b carry) nil) (freeze! b))
+                         (let t (+ (* q (vector-ref y j)) carry)
+                           (do (push! b (mod t (big-base))) (go (+ j 1) (/ t (big-base)))))))
+          (go 0 0)))))
+
+(def (mag-divmod x y)              ; (quotient . remainder), y not zero
+  (cond ((< (mag-cmp x y) 0) (cons (vector) x))
+        ((= (vector-length y) 1) (mag-divmod-small x (vector-ref y 0)))
+        (else (mag-divmod-long x y))))
+(def (mag-divmod-small x d)        ; d one limb
+  (let b (mag-zeros! (transient (vector)) (vector-length x))
+    (letrec go (fn (i r)
+                 (if (< i 0) (cons (mag-trim b) (if (= r 0) (vector) (vector r)))
+                     (let c (+ (* r (big-base)) (vector-ref x i))
+                       (do (vector-set! b i (/ c d)) (go (- i 1) (mod c d))))))
+      (go (- (vector-length x) 1) 0))))
+(def (mag-divmod-long x y)         ; x's limbs from the top shifted into r, r < y throughout
+  (let b (mag-zeros! (transient (vector)) (vector-length x))
+    (letrec go (fn (i r)
+                 (if (< i 0) (cons (mag-trim b) r)
+                     (let* ((r1 (mag-shift-in r (vector-ref x i))) (q (mag-qdigit r1 y)))
+                       (do (vector-set! b i q)
+                           (go (- i 1) (if (= q 0) r1 (mag-sub r1 (mag-mul-small y q))))))))
+      (go (- (vector-length x) 1) (vector)))))
+(def (mag-shift-in r l)            ; r times the base, plus l
+  (if (and (= (vector-length r) 0) (= l 0)) (vector)
+      (let b (transient (vector l))
+        (letrec go (fn (i) (if (= i (vector-length r)) (freeze! b) (do (push! b (vector-ref r i)) (go (+ i 1)))))
+          (go 0)))))
+;; The quotient limb of r by y, r < y times the base, y of n >= 2 limbs:
+;; with t = r's limbs from n - 1 up (below 10^18) and yt = y's top limb,
+;; it is at least t / (yt + 1) and at most t / yt.
+(def (mag-qdigit r y)
+  (let* ((n (vector-length y)) (yt (vector-ref y (- n 1)))
+         (t (+ (* (limb r n) (big-base)) (limb r (- n 1))))
+         (hi (/ t yt)))
+    (mag-bisect r y (/ t (+ yt 1)) (if (< hi (big-base)) hi (- (big-base) 1)))))
+(def (mag-bisect r y lo hi)        ; the largest q in lo..hi with y times q <= r, given y times lo <= r
+  (if (>= lo hi) lo
+      (let mid (/ (+ lo hi 1) 2)
+        (if (> (mag-cmp (mag-mul-small y mid) r) 0) (mag-bisect r y lo (- mid 1)) (mag-bisect r y mid hi)))))

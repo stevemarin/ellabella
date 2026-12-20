@@ -43,7 +43,7 @@ again; an edit to `day01.txt` or to `parse` makes the next run parse it again.
 
 | Write                        | It is                                                 |
 | ---------------------------- | ----------------------------------------------------- |
-| `42`, `-7`                   | an integer (64-bit)                                   |
+| `42`, `-7`                   | an integer (any size: past 64 bits a bignum)          |
 | `1.5`, `2.5e-3`              | a float: needs a digit after the point                |
 | `"text"`, `"a\tb\n\"q\""`    | a string (bytes; `\\ \" \n \t` escapes)               |
 | `'oslo`                      | a symbol                                              |
@@ -57,7 +57,9 @@ again; an edit to `day01.txt` or to `parse` makes the next run parse it again.
 | `(+)`, `(<)`                 | an operator as a function: `foldl((+), 0, xs)`        |
 
 Integers and floats never mix: `1 + 1.5` is an error. Convert with `int->float(n)` and `float->int(x)`. Integer `/` and
-`%` round toward minus infinity: `-7 / 2` is `-4` and `-7 % 2` is `1`.
+`%` round toward minus infinity: `-7 / 2` is `-4` and `-7 % 2` is `1`. Integers don't overflow: one that outgrows 64
+bits is a bignum, exact (`product(range(1, 101))` is 100!, all 158 digits), as in Python (99). A kernel's integers are
+`i64`, and its arithmetic traps on overflow.
 
 Test a value's type with `int?`, `float?`, `str?`, `sym?`, `pair?`, `null?`, `map?` and `vector?`.
 

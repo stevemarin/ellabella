@@ -65,7 +65,7 @@
   (let c (outcome (fn () (ev-c e env)))
     (let r (outcome (fn () (ev-run e env)))
       (print "  " c (cond ((equal? c r) "agrees")
-                          ((compiling?) (list "run, compiled to Python, doesn't trap:" r))
+                          ((and (eq? c 'error) (int? r) (or (> r 9223372036854775807) (< r -9223372036854775808))) "agrees: past i64, C traps")
                           (else (list "DIFFERS: run says" r)))))))
 
 (def x0 (make-var 0))

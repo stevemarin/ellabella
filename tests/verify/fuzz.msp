@@ -2,32 +2,36 @@
 ;; over x, y (i64) and a slice a: checked and wrapping arithmetic, floor
 ;; division and mod, if, let, vector reads and a loop, from a fixed seed. Each
 ;; program runs at stage 0 (run) and as a C kernel (c-load) on edge-case
-;; inputs: both must give the same value, or both raise. Prints
-;; (ok N no-kernel N mismatch N) and the first mismatches.
+;; inputs: both must give the same value, or both raise. Stage 0's integers
+;; grow past i64 (99) where a kernel's trap, so the program run there has
+;; each + - * / checked to i64. Prints (ok N no-kernel N mismatch N) and the
+;; first mismatches.
 (def (rng s) (mod (+ (* s 1103515245) 12345) 2147483648))
 ;; -> code; each child gets its own seed, split from s
 (def (nth xs n) (if (= n 0) (car xs) (nth (cdr xs) (- n 1))))
 (def (pick s xs) (nth xs (mod (/ s 7) (length xs))))
 (def lits (list 0 1 -1 2 3 -7 255 256 4294967296 9223372036854775807 (- -9223372036854775807 1)))
 (def (child s j) (rng (+ s (* 7919 j))))
-(def (gen d s vs a)
+(def (i64-checked e)                 ; e, an error past i64, as a kernel traps
+  `(let r ~e (if (or (> r 9223372036854775807) (< r (- -9223372036854775807 1))) (error "integer overflow") r)))
+(def (gen d s vs a ck)                 ; ck: i64-checked, for stage 0, or (fn (e) e)
   (let k (if (<= d 0) (mod s 3) (mod s 17))
-    (let l (fn (j) (gen (- d 1) (child s j) vs a))
+    (let l (fn (j) (gen (- d 1) (child s j) vs a ck))
       (cond ((= k 0) (lift (pick s lits)))
             ((< k 3) (pick s vs))
-            ((= k 3) `(+ ~(l 1) ~(l 2)))  ((= k 4) `(- ~(l 1) ~(l 2)))
-            ((= k 5) `(* ~(l 1) ~(l 2)))  ((= k 6) `(/ ~(l 1) ~(l 2)))
+            ((= k 3) (ck `(+ ~(l 1) ~(l 2))))  ((= k 4) (ck `(- ~(l 1) ~(l 2))))
+            ((= k 5) (ck `(* ~(l 1) ~(l 2))))  ((= k 6) (ck `(/ ~(l 1) ~(l 2))))
             ((= k 7) `(mod ~(l 1) ~(l 2))) ((= k 8) `(+% ~(l 1) ~(l 2)))
             ((= k 9) `(*% ~(l 1) ~(l 2))) ((= k 10) `(-% ~(l 1) ~(l 2)))
             ((= k 11) `(if (< ~(l 1) ~(l 2)) ~(l 3) ~(l 4)))
             ((= k 12) `(if (= ~(l 1) 0) ~(l 2) ~(l 3)))
-            ((= k 13) `(let z ~(l 1) ~(gen (- d 1) (child s 2) (cons `z vs) a)))
+            ((= k 13) `(let z ~(l 1) ~(gen (- d 1) (child s 2) (cons `z vs) a ck)))
             ((= k 14) `(vector-ref ~a ~(l 1)))
             ((= k 15) `(vector-length ~a))
             (else                                  ; a loop over a's indices
              `(letrec loop (fn (i acc)
                              (if (>= i (vector-length ~a)) acc
-                                 (loop (+ i 1) ~(gen (- d 2) (child s 1) (cons `i (cons `acc vs)) a))))
+                                 (loop (+ i 1) ~(gen (- d 2) (child s 1) (cons `i (cons `acc vs)) a ck))))
                 (loop 0 0)))))))
 (def (outcome thunk) (let r (try thunk) (if (car r) (cdr r) 'error)))
 (def inputs
@@ -36,12 +40,12 @@
         (list (- -9223372036854775807 1) -1 (vector 0 0 0 0 0 0 0))
         (list 256 255 (vector 9223372036854775807 1)) (list 3 0 (vector 2))))
 (def (test-one n seed)
-  (let code `(fn (x y a) ~(gen 4 seed (list `x `y) `a))
+  (let code `(fn (x y a) ~(gen 4 seed (list `x `y) `a (fn (e) e)))
     (let k (outcome (fn () (kernel 'fz '(i64 i64 (slice i64)) 'i64 code)))
       (if (eq? k 'error)
           (list 'no-kernel seed)
           (let f (c-load k)
-            (let r (run code)
+            (let r (run `(fn (x y a) ~(gen 4 seed (list `x `y) `a i64-checked)))
               (letrec go (fn (ins bad)
                            (if (null? ins) bad
                                (let c (outcome (fn () (apply f (car ins))))

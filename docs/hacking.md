@@ -8,8 +8,9 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 - `prelude.eb`: the prelude, mostly splices (`def~`); `lib/`: the native program's libraries, in eb. `lib/native.eb`
   links them (primitives, `native-main`, the compiler); `lib/expand.eb` expansion and modules; `lib/eval.eb`/`core.eb`
   the evaluator; `lib/bracket.eb`/`place.eb`/`code.eb`/`later.eb` brackets and generation; `lib/hosted.eb` Core to C;
-  `lib/cgen.eb` kernels to C; `lib/surface.eb` the `.ella` reader, `lib/surface-print.eb` its printer; `lib/types.eb`
-  the type checker (90); `lib/std.ella` the standard library for programs.
+  `lib/cgen.eb` kernels to C; `lib/bigint.eb` integers past i64 (99); `lib/surface.eb` the `.ella` reader,
+  `lib/surface-print.eb` its printer; `lib/types.eb` the type checker (90); `lib/std.ella` the standard library for
+  programs.
 - `builtins.eb`: effects, privileged names, the primitives' names (`prims`) and types (`types`). `base.eb`: the Python
   prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed.
 - `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one
@@ -31,6 +32,8 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 - A unit that fails to build leaves its function interpreted silently: surface the error when one should compile.
 - A map's keys come out in the order they were added (94b), not by hash: runtime/eb.c's `eb_trie_build` sorts by
   `eb_trie_hash`, which must be exactly the trie's 50 bits.
+- An integer may be a bignum (99): `eb_isint` is true of one, and `eb_ival` traps on it, so C that treats an integer as
+  a value (compares, hashes, prints, saves it) tests `eb_isbig` first.
 - A string inside a value prints in double quotes: code.eb's `show-str!` and runtime/eb.c's `eb_show` must agree.
 - A map keyed by an instance (94d) has a second field: read it with `EB_MAP_INST` (shown fields, as tracing adds one),
   and run any operation on its keys under `EB_KEYS_OF`, so the trie's hash and eq are the instance's.

@@ -19,8 +19,7 @@ no traps: +inf.0 -inf.0 +nan.0 +inf.0 +nan.0
 (mod 7.0 2.0): error: LangError: mod expects integers
   at 80-floats.msp:57
 converted: 2.5 2 -2 1000000000000000000
-(float->int 1e19): error: LangError: float->int: 1e+19 is out of the integer range
-  at 80-floats.msp:59
+(float->int 1e19): 10000000000000000000
 (float->int +nan.0): error: LangError: float->int: +nan.0 is out of the integer range
   at 80-floats.msp:60
 (int->float 1.5): error: LangError: int->float expects an integer, got 1.5

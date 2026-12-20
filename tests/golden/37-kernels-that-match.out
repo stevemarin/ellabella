@@ -168,7 +168,7 @@ int64_t eval_expr(const struct expr * e_1, msp_slice_i64 env_2) {
    -17 agrees
    48 agrees
    error agrees
-   error agrees
+   error agrees: past i64, C traps
    error agrees
    error agrees
    4650783 agrees

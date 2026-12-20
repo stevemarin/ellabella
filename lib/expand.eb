@@ -59,7 +59,9 @@
 ;; quiet depth, a builder (later.eb's), 44 --cache's state, or #f (below),
 ;; 45 the instances the program declared (94c, "instances" below), 46 is
 ;; a top-level ~ running (its $s are cached, 97), 47 the files stage -1
-;; code read while a cached $ ran, a builder of (path . digest), or #f.
+;; code read while a cached $ ran, a builder of (path . digest), or #f, 48
+;; integers past i64's arithmetic, (op a b) (bigint.eb's; runtime/eb.c's
+;; EB_BIGNUM_SLOT, 99), or #f.
 
 (import "read.eb")
 (import "code.eb")
@@ -100,6 +102,7 @@
         (push! s #f)                       ; 44: --cache=DIR (the generation cache, 32)
         (push! s empty-map)                ; 45: the instances (94c, below)
         (push! s #f) (push! s #f)          ; 46, 47: a top-level ~ running, a $'s reads (97)
+        (push! s #f)                       ; 48: bignums (99, native.eb's)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))

@@ -237,6 +237,16 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   its defs with `gen-def` in one `gen-do`, so `gen-global` of `f%memo` resolves (top-forms defines a `do`'s defs before
   resolving). Code passed to a stage −1 function is let-bound unless it is a variable, and a closed let floats to the
   top form: write a builder's code where it is made, as `memo`'s `transient(empty_map)` is.
+- Since 99 an integer is a fixnum, a box (an i64 past 63 bits) or a bignum, runtime/eb.c's `K_BIG` (fields: the sign,
+  `EB_FIX(1)` or `EB_FIX(-1)`, and a vector of fixnum limbs base 10^9, least significant first, the last not 0), never
+  one that fits in i64 (`eb_big_make` normalizes). `eb_isint` is true of all three; `eb_ival` traps on a bignum
+  (`who: N doesn't fit in 64 bits`), so C that needs a machine integer (an index, a kernel's argument) refuses one.
+  `eb_add`/`eb_sub`/`eb_mul`/`eb_div`/`eb_mod` keep their fixnum and i64 paths; on overflow, or a bignum operand,
+  `eb_big_op` calls program state 48 (`EB_BIGNUM_SLOT`; native-main sets it to lib/bigint.eb's `big-op`) with each
+  operand as `(sign . limbs)`, and normalizes what comes back. Without that slot (a hosted program on its own heap)
+  overflow traps as before. Comparisons, `eq?`, hashing, printing, images (`I` and the digits), `int->float` and
+  `float->int` are C over the limbs; hosted.eb writes a literal past i64 as `eb_big_lit("digits")`, and cgen.eb refuses
+  one in a kernel.
 - Since 97 bracket.eb's `%ev` is expand.eb's `ex-ev`, which under `--cache` hands an escape to `cached-esc` when a
   top-level `~` is running (state 46, set by `expand`'s `esc` branch) and the escape's environment is the globals
   themselves (no binder around it). `esc-hash` is `def-node` and `def-hash` for one expression: `core-canon` of its

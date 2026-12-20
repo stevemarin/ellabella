@@ -502,9 +502,13 @@
 (def (show-nat n)
   (let b (transient "")
     (do (digits! b n) (freeze! b))))
-(def (digits! b n)
-  (do (if (>= n 10) (digits! b (/ n 10)) nil)
-      (push! b (+ 48 (mod n 10)))))
+(def (digits! b n)                 ; past i64 (99), nine digits at a time
+  (if (> n 9223372036854775807)
+      (do (digits! b (/ n 1000000000)) (digits9! b (mod n 1000000000) 100000000))
+      (do (if (>= n 10) (digits! b (/ n 10)) nil)
+          (push! b (+ 48 (mod n 10))))))
+(def (digits9! b n p)              ; n's digits from place p down, with leading zeros
+  (do (push! b (+ 48 (/ n p))) (if (> p 1) (digits9! b (mod n p) (/ p 10)) nil)))
 
 (def (signed n) (if (< n 0) (show-int n) (string-append "+" (show-int n))))
 (def (show-value v)

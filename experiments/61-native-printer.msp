@@ -77,7 +77,7 @@
 (print "  " (surface-show (map-of (list (cons 'b 2) (cons 'a 1)))))
 
 ;; ---------------------------------------- messages
-;; (--compile doesn't check overflow: pygen is frozen, 24)
+;; overflow: past i64, a bignum since 99 (an error before)
 (print "=== messages")
 (print "overflow:  " (cdr (try (fn () (* 3037000500 3037000500)))))
 (print "           " (cdr (try (fn () (+ 9223372036854775807 1)))))

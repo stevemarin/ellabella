@@ -5,8 +5,7 @@ car of 5: LangError: car of 5
 scaled compiled: #t
 out of range: LangError: vector-ref: index 5 out of range for length 2
   at 82-positions-in-compiled-code.msp:54
-overflow:     LangError: integer overflow in *: 9223372036854775808 doesn't fit in 64 bits
-  at 82-positions-in-compiled-code.msp:54
+overflow:     9223372036854775808
 
 === 2. (error ...) in compiled code: the evaluator's primitive, at its call
 checked-sqrt compiled: #t

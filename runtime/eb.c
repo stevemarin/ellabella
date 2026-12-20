@@ -5,7 +5,8 @@
    with this file in front of it.
 
    Values are words:
-     ...xx1   a fixnum: 63 bits; an i64 outside that range is a box
+     ...xx1   a fixnum: 63 bits; an i64 outside that range is a box, and
+              an integer outside i64 a bignum (99)
      ...010   nil 0x02, #f 0x0a, #t 0x12
      ...110   a symbol: its number << 3
      ...000   a pointer to an object in the arena (never 0); a float (80)
@@ -145,7 +146,7 @@ static eb_shared eb_sh_own = {.fp = &eb_sh_own.root};
 #define EB_BOOL(c) ((c) ? EB_TRUE : EB_FALSE)
 #define EB_TRUTHY(v) ((v) != EB_FALSE && (v) != EB_NIL)
 
-enum { K_PAIR = 1, K_BOX, K_STR, K_CLO, K_VEC, K_REC, K_BLD, K_MAP, K_HNODE, K_FLT }; /* K_HNODE: a map's trie node (67); K_FLT: a float (80) */
+enum { K_PAIR = 1, K_BOX, K_STR, K_CLO, K_VEC, K_REC, K_BLD, K_MAP, K_HNODE, K_FLT, K_BIG }; /* K_HNODE: a map's trie node (67); K_FLT: a float (80); K_BIG: a bignum (99) */
 
 /* ------------------------------------------------------------- traps */
 /* A trap: stage 0 raises an error. Loaded (hosted-load), a guard around
@@ -333,13 +334,93 @@ static V eb_int(long n) {
   p[1] = (V)n;
   return (V)p;
 }
+/* A bignum (99): an integer outside i64, K_BIG with fields (sign, limbs),
+   the sign EB_FIX(1) or EB_FIX(-1), the limbs a vector of fixnums base
+   10^9, least significant first, the last not 0. An integer that fits in
+   an i64 is never one, so equal integers are alike. lib/bigint.eb, eb,
+   computes with them: the runtime asks it (op a b) through program state
+   slot EB_BIGNUM_SLOT (native.eb's), a and b as (sign . limbs). With no
+   such slot (a hosted program on its own heap) i64 overflow traps, as in
+   a kernel. */
+#define EB_BIG_BASE 1000000000L
+#define EB_BIGNUM_SLOT 48
+static inline int eb_isbig(V v) { return EB_ISPTR(v) && EB_KIND(EB_OBJ(v)) == K_BIG; }
 static inline int eb_isint(V v) {
-  return EB_ISFIX(v) || (EB_ISPTR(v) && EB_KIND(EB_OBJ(v)) == K_BOX);
+  return EB_ISFIX(v) || (EB_ISPTR(v) && (EB_KIND(EB_OBJ(v)) == K_BOX || EB_KIND(EB_OBJ(v)) == K_BIG));
+}
+static inline long eb_big_sign(V v) { return EB_UNFIX(EB_OBJ(v)[1]); }
+static inline V *eb_big_limbs(V v, long *n) { /* its limbs, n of them */
+  V *m = EB_OBJ(EB_OBJ(v)[2]);
+  *n = EB_NSHOWN(m);
+  return m + 1;
+}
+/* a bignum's decimal text, malloc'd */
+static char *eb_big_text(V v) {
+  long n;
+  V *l = eb_big_limbs(v, &n);
+  char *t = malloc((size_t)n * 9 + 3), *q = t;
+  if (!t) eb_trap("out of memory");
+  if (eb_big_sign(v) < 0) *q++ = '-';
+  q += sprintf(q, "%ld", (long)EB_UNFIX(l[n - 1]));
+  for (long i = n - 2; i >= 0; i--) q += sprintf(q, "%09ld", (long)EB_UNFIX(l[i]));
+  return t;
+}
+/* sign and limbs (of n, base 10^9, least first) as an integer: a fixnum or
+   a box when it fits in an i64 */
+static V eb_big_make(long sign, const long *l, long n) {
+  while (n > 0 && l[n - 1] == 0) n--;
+  if (n == 0) return EB_FIX(0);
+  if (n <= 3) {
+    __int128 x = 0;
+    for (long i = n - 1; i >= 0; i--) x = x * EB_BIG_BASE + l[i];
+    if (sign < 0) x = -x;
+    if (x >= LONG_MIN && x <= LONG_MAX) return eb_int((long)x);
+  }
+  V *m = eb_alloc(K_VEC, 0, n);
+  for (long i = 0; i < n; i++) m[1 + i] = EB_FIX(l[i]);
+  V *p = eb_alloc(K_BIG, 0, 2);
+  p[1] = EB_FIX(sign < 0 ? -1 : 1), p[2] = (V)m;
+  return (V)p;
+}
+/* decimal text, [+-]digits, as an integer */
+static V eb_big_of_text(const char *s, long len) {
+  long sign = 1, i = 0;
+  if (i < len && (s[i] == '-' || s[i] == '+')) sign = s[i++] == '-' ? -1 : 1;
+  long nd = len - i, n = (nd + 8) / 9;
+  long *l = calloc((size_t)(n ? n : 1), sizeof(long));
+  if (!l) eb_trap("out of memory");
+  for (long k = 0; k < n; k++) { /* limb k: the 9 digits ending 9k from the end */
+    long end = len - 9 * k, start = end - 9 < i ? i : end - 9, x = 0;
+    for (long j = start; j < end; j++) x = x * 10 + (s[j] - '0');
+    l[k] = x;
+  }
+  V r = eb_big_make(sign, l, n);
+  free(l);
+  return r;
+}
+static V eb_big_lit(const char *s) { return eb_big_of_text(s, (long)strlen(s)); } /* a literal in hosted C */
+static long eb_big_cmp(V a, V b) { /* integers, one a bignum: -1, 0 or 1 */
+  long sa = eb_isbig(a) ? eb_big_sign(a) : 0, sb = eb_isbig(b) ? eb_big_sign(b) : 0;
+  if (!eb_isbig(b)) return sa; /* a bignum is past every i64, on its sign's side */
+  if (!eb_isbig(a)) return -sb;
+  if (sa != sb) return sa < sb ? -1 : 1;
+  long na, nb, c = 0;
+  V *la = eb_big_limbs(a, &na), *lb = eb_big_limbs(b, &nb);
+  if (na != nb) c = na < nb ? -1 : 1;
+  for (long i = na - 1; !c && i >= 0; i--)
+    if (la[i] != lb[i]) c = (long)la[i] < (long)lb[i] ? -1 : 1;
+  return sa * c;
 }
 static long eb_ival(V v, const char *who) {
   if (EB_ISFIX(v)) return EB_UNFIX(v);
   if (EB_ISPTR(v) && EB_KIND(EB_OBJ(v)) == K_BOX) return (long)EB_OBJ(v)[1];
   char m[96];
+  if (eb_isbig(v)) {
+    char *t = eb_big_text(v), mt[200];
+    snprintf(mt, sizeof mt, "%s: %.40s%s doesn't fit in 64 bits", who, t, strlen(t) > 40 ? "..." : "");
+    free(t);
+    eb_trap(mt);
+  }
   snprintf(m, sizeof m, "%s expects integers", who);
   eb_trap(m);
   return 0;
@@ -373,8 +454,14 @@ static inline double eb_fval_of(V v) {
   return x;
 }
 static int eb_float_text(double x, char *out);
-static int eb_num_text(V v, char *out) { /* an integer or a float, as show prints it */
+static int eb_num_text(V v, char *out) { /* an integer or a float, as show prints it; out has 40 bytes */
   if (eb_isflt(v)) return eb_float_text(eb_fval_of(v), out);
+  if (eb_isbig(v)) {
+    char *t = eb_big_text(v);
+    int n = strlen(t) > 39 ? sprintf(out, "%.36s...", t) : sprintf(out, "%s", t);
+    free(t);
+    return n;
+  }
   return sprintf(out, "%ld", eb_ival(v, "show"));
 }
 static int eb_flt_pair(V a, V b, const char *op) {
@@ -390,14 +477,16 @@ static int eb_flt_pair(V a, V b, const char *op) {
   return 0;
 }
 static V eb_number_op(const char *method, V a, V b);
+static V eb_big_op(const char *op, const char *sym, V a, V b);
 static V eb_add(V a, V b) {
   long r;
   if (EB_ISFIX(a) && EB_ISFIX(b) && !__builtin_add_overflow((long)a, (long)b - 1, &r))
     return (V)r;
   if (eb_flt_pair(a, b, "+")) return eb_flt(eb_fval_of(a) + eb_fval_of(b));
   if (EB_ISPTR(a) && EB_KIND(EB_OBJ(a)) == K_REC) return eb_number_op("add", a, b);
+  if (eb_isbig(a) || eb_isbig(b)) return eb_big_op("add", "+", a, b);
   long x = eb_ival(a, "+"), y = eb_ival(b, "+");
-  if (__builtin_add_overflow(x, y, &r)) eb_overflow("+", (__int128)x + y);
+  if (__builtin_add_overflow(x, y, &r)) return eb_big_op("add", "+", a, b);
   return eb_int(r);
 }
 static V eb_sub(V a, V b) {
@@ -406,8 +495,9 @@ static V eb_sub(V a, V b) {
     return (V)r;
   if (eb_flt_pair(a, b, "-")) return eb_flt(eb_fval_of(a) - eb_fval_of(b));
   if (EB_ISPTR(a) && EB_KIND(EB_OBJ(a)) == K_REC) return eb_number_op("sub", a, b);
+  if (eb_isbig(a) || eb_isbig(b)) return eb_big_op("sub", "-", a, b);
   long x = eb_ival(a, "-"), y = eb_ival(b, "-");
-  if (__builtin_sub_overflow(x, y, &r)) eb_overflow("-", (__int128)x - y);
+  if (__builtin_sub_overflow(x, y, &r)) return eb_big_op("sub", "-", a, b);
   return eb_int(r);
 }
 static V eb_neg(V a) { /* (- a): a float's sign flipped, so (- 0.0) is -0.0 */
@@ -418,8 +508,9 @@ static V eb_neg(V a) { /* (- a): a float's sign flipped, so (- 0.0) is -0.0 */
 static V eb_mul(V a, V b) {
   if (eb_flt_pair(a, b, "*")) return eb_flt(eb_fval_of(a) * eb_fval_of(b));
   if (EB_ISPTR(a) && EB_KIND(EB_OBJ(a)) == K_REC) return eb_number_op("mul", a, b);
+  if (eb_isbig(a) || eb_isbig(b)) return eb_big_op("mul", "*", a, b);
   long r, x = eb_ival(a, "*"), y = eb_ival(b, "*");
-  if (__builtin_mul_overflow(x, y, &r)) eb_overflow("*", (__int128)x * y);
+  if (__builtin_mul_overflow(x, y, &r)) return eb_big_op("mul", "*", a, b);
   return eb_int(r);
 }
 /* +% -% *% (36): the i64 result modulo 2^64, as C's unsigned arithmetic gives it */
@@ -428,13 +519,17 @@ static V eb_sub_wrap(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "-%")
 static V eb_mul_wrap(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "*%") * (uint64_t)eb_ival(b, "*%"))); }
 static V eb_div(V a, V b) { /* rounds towards minus infinity, as msp's /; a float's is IEEE's */
   if (eb_flt_pair(a, b, "/")) return eb_flt(eb_fval_of(a) / eb_fval_of(b));
+  if (b == EB_FIX(0) && eb_isint(a)) eb_trap("ZeroDivisionError: division by zero");
+  if (eb_isbig(a) || eb_isbig(b)) return eb_big_op("div", "/", a, b);
   long x = eb_ival(a, "/"), y = eb_ival(b, "/");
   if (y == 0) eb_trap("ZeroDivisionError: division by zero");
-  if (x == LONG_MIN && y == -1) eb_overflow("/", -(__int128)x);
+  if (x == LONG_MIN && y == -1) return eb_big_op("div", "/", a, b);
   long q = x / y;
   return eb_int((x % y != 0 && (x < 0) != (y < 0)) ? q - 1 : q);
 }
 static V eb_mod(V a, V b) {
+  if (b == EB_FIX(0) && eb_isint(a)) eb_trap("ZeroDivisionError: division by zero");
+  if (eb_isbig(a) || eb_isbig(b)) return eb_big_op("mod", "mod", a, b);
   long x = eb_ival(a, "mod"), y = eb_ival(b, "mod");
   if (y == 0) eb_trap("ZeroDivisionError: division by zero");
   if (y == -1) return EB_FIX(0);
@@ -568,10 +663,21 @@ static double eb_fval(V v, const char *who) {
 }
 static V eb_int_to_float(V n) {
   if (!eb_isint(n)) eb_trap_got("int->float expects an integer", n);
+  if (eb_isbig(n)) { /* its text, read as C reads a double: rounded correctly (99) */
+    char *t = eb_big_text(n);
+    double x = strtod(t, NULL);
+    free(t);
+    return eb_flt(x);
+  }
   return eb_flt((double)eb_ival(n, "int->float"));
 }
 static V eb_float_to_int(V v) {
   double x = eb_fval(v, "float->int");
+  if (isfinite(x) && !(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) { /* a bignum (99): x is whole */
+    char t[400];
+    int n = snprintf(t, sizeof t, "%.0f", x);
+    return eb_big_of_text(t, n);
+  }
   if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) { /* NaN fails both */
     char t[40], m[120];
     eb_float_text(x, t);
@@ -1152,6 +1258,13 @@ static uint64_t eb_sym_hash(V k) {
    string by its bytes, a symbol by its name; a pair, vector or record by
    its parts in order, a map by its entries in any order. */
 static uint64_t eb_key_hash(V k, const char *who) {
+  if (eb_isbig(k)) { /* by its sign and limbs (99) */
+    long n;
+    V *l = eb_big_limbs(k, &n);
+    uint64_t h = eb_mum((uint64_t)eb_big_sign(k) ^ EB_H3, EB_H1);
+    for (long i = 0; i < n; i++) h = eb_hash_join(h, eb_mum((uint64_t)l[i] ^ EB_H1, EB_H2));
+    return h;
+  }
   if (eb_isint(k)) return eb_mum((uint64_t)eb_ival(k, who) ^ EB_H1, EB_H2);
   if (EB_ISSYM(k)) return eb_sym_hash(k);
   if (k == EB_NIL || k == EB_TRUE || k == EB_FALSE) return eb_mum((uint64_t)k ^ EB_H3, EB_H1);
@@ -1860,6 +1973,46 @@ static V eb_number_op(const char *method, V a, V b) {
   }
   return b == EB_UNSET ? eb_call_fn(f, 1, &a) : eb_call_fn(f, 2, (V[]){a, b});
 }
+/* a op b for integers past i64 (99): lib/bigint.eb's, asked through
+   EB_BIGNUM_SLOT, with each operand as (sign . limbs); a result that fits
+   in an i64 comes back as one. sym is the operation as the program names
+   it, for its errors. */
+static V eb_big_parts(V x) {
+  if (eb_isbig(x)) return eb_cons(EB_OBJ(x)[1], EB_OBJ(x)[2]);
+  long n = eb_ival(x, "bignum"), k = 0;
+  unsigned long u = n < 0 ? -(unsigned long)n : (unsigned long)n;
+  V l[3];
+  for (; u; u /= EB_BIG_BASE) l[k++] = EB_FIX((long)(u % EB_BIG_BASE));
+  return eb_cons(EB_FIX(n < 0 ? -1 : n > 0), eb_vector(k, l));
+}
+static V eb_big_op(const char *op, const char *sym, V a, V b) {
+  if (!eb_isint(a)) eb_ival(a, sym);
+  if (!eb_isint(b)) eb_ival(b, sym);
+  eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
+  if (!s || s->n <= EB_BIGNUM_SLOT || !eb_kind_is(s->slots[EB_BIGNUM_SLOT], K_CLO)) {
+    if (eb_isbig(a) || eb_isbig(b)) eb_trap("integer overflow: a bignum here has no lib/bigint.eb to compute with");
+    __int128 x = eb_ival(a, sym), y = eb_ival(b, sym);
+    eb_overflow(sym, op[0] == 'a' ? x + y : op[0] == 's' ? x - y : op[0] == 'm' && op[1] == 'u' ? x * y : -x);
+  }
+  V f = s->slots[EB_BIGNUM_SLOT];
+  V pa = eb_big_parts(a);
+  V pb = eb_big_parts(b);
+  V r = EB_CALL3(f, eb_intern(op), pa, pb);
+  if (!eb_kind_is(r, K_PAIR) || !EB_ISFIX(EB_OBJ(r)[1]) || !eb_kind_is(EB_OBJ(r)[2], K_VEC))
+    eb_trap("bignum: lib/bigint.eb's result isn't (sign . limbs)");
+  long sign = EB_UNFIX(EB_OBJ(r)[1]);
+  V mv = EB_OBJ(r)[2];
+  long n = EB_NSHOWN(EB_OBJ(mv));
+  if (sign == 0 || n == 0) return EB_FIX(0);
+  if (n <= 3) {
+    long l[3];
+    for (long i = 0; i < n; i++) l[i] = EB_UNFIX(EB_OBJ(mv)[1 + i]);
+    return eb_big_make(sign, l, n);
+  }
+  V *p = eb_alloc(K_BIG, 0, 2);
+  p[1] = EB_FIX(sign < 0 ? -1 : 1), p[2] = mv;
+  return (V)p;
+}
 /* compare's order (89), and <'s: numbers, strings by their bytes, symbols
    by their names, #f before #t, nil before a pair, lists and vectors
    element by element, a declared type's records by its ord instance */
@@ -1869,6 +2022,7 @@ static long eb_order(V a, V b, const char *who) {
     return x < y ? -1 : x > y;
   }
   if (eb_isint(a) && eb_isint(b)) {
+    if (eb_isbig(a) || eb_isbig(b)) return eb_big_cmp(a, b);
     long x = eb_ival(a, who), y = eb_ival(b, who);
     return x < y ? -1 : x != y;
   }
@@ -2638,7 +2792,12 @@ static void eb_img_item(eb_imager *w, V v) {
   if (v == EB_NIL) eb_text_puts(t, " n");
   else if (v == EB_TRUE) eb_text_puts(t, " t");
   else if (v == EB_FALSE) eb_text_puts(t, " f");
-  else if (eb_isint(v)) eb_text_put(t, num, snprintf(num, sizeof num, " i%ld", eb_ival(v, "image")));
+  else if (eb_isbig(v)) { /* a bignum (99): I, then its digits */
+    char *d = eb_big_text(v);
+    eb_text_puts(t, " I");
+    eb_text_puts(t, d);
+    free(d);
+  } else if (eb_isint(v)) eb_text_put(t, num, snprintf(num, sizeof num, " i%ld", eb_ival(v, "image")));
   else if (eb_isflt(v)) eb_text_put(t, num, snprintf(num, sizeof num, " d%016lx", (unsigned long)EB_OBJ(v)[1])); /* its bits (80) */
   else if (EB_ISSYM(v)) {
     const char *s = eb_sym_name(v);
@@ -2782,6 +2941,13 @@ static V eb_unimg_item(eb_unimager *r) {
   case 'f': return EB_FALSE;
   case 'G': return r->genv;
   case 'i': return eb_int(eb_unimg_num(r));
+  case 'I': { /* a bignum (99) */
+    long s = r->i;
+    if (r->i < r->n && r->s[r->i] == '-') r->i++;
+    while (r->i < r->n && r->s[r->i] >= '0' && r->s[r->i] <= '9') r->i++;
+    if (r->i == s) eb_unimg_bad();
+    return eb_big_of_text(r->s + s, r->i - s);
+  }
   case 'd': { /* a float's bits (80) */
     if (r->i + 16 > r->n) eb_unimg_bad();
     char hex[17];
@@ -3027,6 +3193,7 @@ static V eb_fork_join(V nv, V task) {
 /* ------------------------------------------------------------- equality */
 static int eb_eqv(V a, V b) { /* eq?: atoms by value, as stage 0 does */
   if (a == b) return 1;
+  if (eb_isbig(a) || eb_isbig(b)) return eb_isbig(a) && eb_isbig(b) && eb_big_cmp(a, b) == 0;
   if (eb_isint(a) && eb_isint(b)) return eb_ival(a, "eq?") == eb_ival(b, "eq?");
   if (eb_isflt(a) && eb_isflt(b)) { /* the same value, -0.0 apart from 0.0, every NaN one (80) */
     double x = eb_fval_of(a), y = eb_fval_of(b);
@@ -3093,7 +3260,11 @@ static void eb_show(FILE *o, V v, int top) {
   if (v == EB_NIL) fputs("nil", o);
   else if (v == EB_TRUE) fputs("#t", o);
   else if (v == EB_FALSE) fputs("#f", o);
-  else if (eb_isint(v)) fprintf(o, "%ld", eb_ival(v, "show"));
+  else if (eb_isbig(v)) {
+    char *t = eb_big_text(v);
+    fputs(t, o);
+    free(t);
+  } else if (eb_isint(v)) fprintf(o, "%ld", eb_ival(v, "show"));
   else if (eb_isflt(v)) {
     char t[40];
     eb_float_text(eb_fval_of(v), t);

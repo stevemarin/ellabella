@@ -100,8 +100,8 @@
 (print #\a #\space (string-ref "abc" 0) (eq? (string-ref "abc" 0) #\a))
 (print (string-length "héllo") (string-ref "héllo" 1) (string-ref "héllo" 2)
        (string #\h #\i) (cdr (try (fn () (substring "héllo" 0 2)))))
-;; Integers are i64, and overflow traps instead of growing or wrapping.
-;; (Not under --compile: compiled Python arithmetic is unchecked, since the
-;; Python back end is frozen. The C back end will use __builtin_*_overflow.)
+;; Integers were i64, and overflow trapped instead of growing or wrapping.
+;; Since 99 an integer past i64 is a bignum, as Python's are; a kernel's
+;; arithmetic is still i64, and traps (36).
 (print (* 3037000499 3037000499))
 (print (cdr (try (fn () (* 3037000500 3037000500)))))

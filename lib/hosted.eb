@@ -117,7 +117,8 @@
   (cond ((null? d) "EB_NIL")
         ((eq? d #t) "EB_TRUE")
         ((eq? d #f) "EB_FALSE")
-        ((int? d) (string-append "eb_int(" (c-long d) ")"))
+        ((i64? d) (string-append "eb_int(" (c-long d) ")"))
+        ((int? d) (string-append "eb_big_lit(\"" (show d) "\")"))   ; past i64 (99)
         ((float? d) (string-append "eb_flt(" (c-double d) ")"))
         ((str? d) (string-append "eb_string(" (c-string d) ", " (show (string-length d)) ")"))
         ((sym? d) (string-append "eb_intern(" (c-string (symbol->string d)) ")"))
@@ -144,6 +145,7 @@
               k)))))
 
 (def (fixnum? n) (and (>= n -4611686018427387904) (< n 4611686018427387904)))
+(def (i64? n) (and (int? n) (>= n -9223372036854775808) (<= n 9223372036854775807)))
 
 ;; ---------------------------------------------------------------- scopes
 ;; env: ((symbol . entry) ...), innermost first. An entry is

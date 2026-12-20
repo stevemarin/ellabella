@@ -36,6 +36,7 @@
 (import "cgen.eb")
 (import "check.eb")
 (import "types.eb")
+(import "bigint.eb")
 (export native-main native-links)
 
 ;; ---------------------------------------------------------------- surface-show
@@ -649,6 +650,7 @@
               nil)
             (st-set! 36 (fn (f args) (unit-apply f args)))    ; compiled code calling back (68), and hosted-load's (78)
             (st-set! 37 (fn (op a b c) (unit-service op a b c)))   ; and asking (69): instances too (94c)
+            (st-set! 48 (fn (op a b) (big-op op a b)))       ; integers past i64 (99, runtime/eb.c's EB_BIGNUM_SLOT)
             (if compiling (st-set! 29 (compiler read cc load-c)) nil)
             (let r (try (fn () (if (eq? mode 'run)
                                    (do (run-program file (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out))))
@@ -671,7 +673,7 @@
                                       '("runtime/eb.c" "runtime/prelude.h" "base.eb" "builtins.eb" "prelude.eb"
                                         "lib/native.eb" "lib/expand.eb" "lib/eval.eb" "lib/core.eb" "lib/code.eb" "lib/later.eb"
                                         "lib/bracket.eb" "lib/place.eb" "lib/names.eb" "lib/read.eb" "lib/hosted.eb"
-                                        "lib/cgen.eb" "lib/check.eb" "lib/types.eb" "lib/surface.eb" "lib/surface-print.eb")))))
+                                        "lib/cgen.eb" "lib/check.eb" "lib/types.eb" "lib/surface.eb" "lib/surface-print.eb" "lib/bigint.eb")))))
 ;; The level check of the whole program before it runs (cli.py's): -> the
 ;; forms to run, with the instances the type checker supplied (94d); else
 ;; its errors printed, and the program ends (status 1)

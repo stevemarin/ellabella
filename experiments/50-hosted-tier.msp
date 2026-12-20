@@ -101,7 +101,7 @@
 (print "        C:  " ((hosted-load shapes) '(1 2 3)))
 (def big `(fn (x) (list (* x 2) (+ x x) (- 0 x))))
 (print "past 63 bits, still i64:" ((hosted-load big) 3458764513820540928))
-(report "i64 overflow, run:" (fn () ((run big) 9223372036854775807)))   ; --compile: no trap (PyGen is frozen)
+(report "i64 overflow, run:" (fn () ((run big) 9223372036854775807)))   ; a bignum since 99, in both
 (report "i64 overflow, C:  " (fn () ((hosted-load big) 9223372036854775807)))
 (report "car of nil, C:    " (fn () ((hosted-load `(fn (x) (car x))) nil)))
 (report "error, C:         " (fn () ((hosted-load `(fn (x) (error "bad" x))) 7)))
