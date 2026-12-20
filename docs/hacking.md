@@ -77,6 +77,9 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 
 ## Commands
 
+The Makefile names the common ones (`make help` lists them: `make run FILE=...`, `test`, `docs`, `lsp-install`, `seed`,
+...); all of them:
+
 ```bash
 ./eb [--interpret] file.msp                 # the native program runs it, compiling as it runs (71); --self: eb1 does (62)
 ./eb [--cache=DIR [--cache-trace]] [--erase-check] [--check-proofs] [--check-core] [--unchecked] file.msp
