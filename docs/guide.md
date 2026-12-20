@@ -2,7 +2,8 @@
 
 A guide to keep open while writing `.ella` programs. It covers what works today (through experiment 89). For what each
 form means exactly, see [reference.md](reference.md); for why things are the way they are,
-[surface-syntax.md](surface-syntax.md); for the library, the header of [lib/std.ella](../lib/std.ella).
+[surface-syntax.md](surface-syntax.md); for the library, [std.md](std.md), written from
+[lib/std.ella](../lib/std.ella)'s doc comments (108).
 
 ```bash
 ./eb program.ella            # run it (compiling as it runs)

@@ -1,132 +1,16 @@
 # std.ella — the standard library for programs (experiment 74), in the
-# surface syntax. Import what you use:
+# surface syntax. Its reference, docs/std.md, is written from the ##
+# comments here by ./eb doc (108), and their examples are run by the tests:
 #
-#   import "lib/std.ella" filter split join
-#
-# Lists (xs a list, ok? a function to a truth value):
-#   filter(ok?, xs)        the x of xs for which ok?(x), in order
-#   reject(ok?, xs)        the others
-#   reverse(xs)            xs, last first
-#   any?(ok?, xs)          does ok?(x) hold for some x?
-#   all?(ok?, xs)          ... for every x? (true for nil)
-#   find(ok?, xs)          some(x), the first x for which ok?(x), or none()
-#   count(ok?, xs)         how many x have ok?(x)
-#   counts(xs)             a map: each x to how many times it occurs
-#   take(xs, n)            the first n of xs (all of them if fewer)
-#   drop(xs, n)            xs without its first n
-#   last(xs)               xs's last element; an error for nil
-#   zip(xs, ys)            [cons(x1, y1), ...], as long as the shorter
-#   append_all(xss)        the lists of xss, one after another
-#   unique(xs)             xs with each value once, where it first occurs
-#   sort(less?, xs)        xs in order: less?(a, b) when a goes first; stable
-#   sort_by(key, xs)       xs in order of key(x), compared by compare; stable
-#   min_by(key, xs)        the first x with the least key(x); an error for nil
-#   max_by(key, xs)        the first x with the greatest key(x); an error for nil
-#   group_by(key, xs)      a map: each key(x) to the xs with that key, in order;
-#                          the keys in the order they first occur (any data, 94b)
-#   partition(ok?, xs)     [the xs for which ok?(x), the others], each in order
-#   windows(xs, n)         each run of n consecutive elements: windows([1, 2, 3], 2)
-#                          is [[1, 2], [2, 3]]; nil if xs has fewer than n
-#   enumerate(xs)          [cons(0, x0), cons(1, x1), ...]
-# Numbers:
-#   sum(xs) product(xs) abs(n)  min(a, b)  max(a, b)
-#   minimum(xs)  maximum(xs)    the least and greatest of xs; an error for nil
-#   (integers or floats, but not both at once: 1 + 1.5 is an error, 80)
-#   string->int(s, base)   the integer s spells in base 2 to 36 ("ff", 16 is 255;
-#                          letters either case, a leading -), as some(n), or none()
-#   int->string(n, base)   n's digits in base 2 to 36, lower case
-# Order (89):
-#   compare(a, b)          -1, 0 or 1: a before, the same as, or after b. Numbers
-#                          (of one kind), strings (by bytes, so by code point),
-#                          symbols (by name), booleans (false first), lists,
-#                          pairs and vectors, element by element (a prefix
-#                          first), a record by its ord instance: a primitive
-#                          (94c), <'s order
-#   string_less?(a, b)     is a before b? sort(string_less?, names) sorts names
-# Strings (bytes, 24: string_ref is a byte, lengths count bytes):
-#   split(s, sep)          the pieces of s between occurrences of sep
-#   split_spaces(s)        the words of s: runs of anything but whitespace
-#   split_lines(s)         s's lines, without their newlines
-#   join(strs, sep)        the strings of strs with sep between them
-#   chars(s)               s's characters (code points), each a string: chars("né") is ["n", "é"]
-#                          (a flag or an accented letter written as two code points is more than
-#                          one: lib/unicode.ella's graphemes(s) splits by what a reader sees, 100)
-#   char_count(s)          how many code points s has (string_length counts bytes)
-#   code_points(s)         s's code points, numbers: code_points("né") is [110, 233]
-#   from_code_points(cs)   the string of code points cs, in UTF-8: from_code_points([233]) is "é"
-#   trim(s)                s without whitespace at either end
-#   starts_with?(s, p)     ends_with?(s, p)  contains?(s, t)
-#   string_index(s, t)     the index where t first occurs in s, or -1
-#   repeat_string(s, n)    s, n times over
-#   upcase(s)  downcase(s) with ASCII letters changed, other bytes as they are
-#   string->number(s)      some of the integer ("-42") or float ("2.5e-3") s spells, or none()
-#   number->string(n)      n's digits; a float's, the shortest that read back
-#   (in another base: string->int, int->string, under Numbers)
-#   to_text(x)             x if it is a string, show(x) if not
-#   pad_left(s, n)  pad_right(s, n)   s with spaces before or after it, to n bytes
-# Building a string (100): string_append(acc, piece) copies acc each time, so
-# a string built that way from n pieces takes time n^2; a builder doesn't.
-#   string_builder()       an empty string builder, b
-#   append!(b, x)          b with x added at its end: a string as it is, anything else as show(x)
-#   freeze!(b)             the string b holds; b takes nothing more. A builder is
-#                          filled where it was made (guide.md, "for and assert"):
-#                              b = string_builder()
-#                              for x in xs: append!(b, x)
-#                              freeze!(b)
-# Checked while building (96): splices over a string literal, which they
-# read while the caller's file is built, a mistake in it an error there:
-#   fmt("x = {x}, total = {t:8}")   string_append("x = ", to_text(x), ", total = ",
-#                          pad_left(to_text(t), 8)): {x} a name in scope, {x:8}
-#                          padded on the left, {x:<8} on the right, {{ and }} braces
-#   regex("^[a-z]+$")      a matcher, a function of a string: does the pattern
-#                          match it somewhere? (lib/regex.eb's patterns: bytes,
-#                          ., [a-z], [^...], \c, *, +, ?, ^ and $)
-# Memoization (98), splices too:
-#   @memo                  before def f(x, y): body, f keeps what each call
-#                          returned in a table, keyed by its arguments (as a map's
-#                          keys are: any data), so a call it has made returns at
-#                          once. The table belongs to one call of f from outside:
-#                          its calls of itself share it, and it is gone when that
-#                          call returns. Parameters may have types, not [ ]
-#   with_memo(f, () => e)  e's value, the calls of f written in e sharing one table
-#                          (gone when e is done): with_memo(ways, () => ways(a) * ways(b))
-# Maps:
-#   map_entries(m)         [cons(k, v), ...] in map_keys's order
-#   map_values(m)          the values, in the same order
-#   map_from(pairs)        a map of [cons(k, v), ...]; a later pair wins
-#   map_update(m, k, f, d) m with k's value v replaced by f(v), or by f(d)
-#                          if m has no k
-# Sets (89): a set is a map from each element to itself, so an element may
-# be any data, positions and lists too (94b: a map's keys are), and ==
-# compares two sets.
-#   set(xs)                the set of xs's elements
-#   add(s, x)  remove(s, x)   s with x, or without it
-#   has?(s, x)             is x in s?
-#   union(a, b)  intersection(a, b)  difference(a, b)   (difference: a's not in b);
-#                          an error for two sets keyed by different instances (94d),
-#                          while building where their types say so (94e)
-#   set_items(s)           the elements, in the order they were added
-#   set_size(s)            how many
-# Queues (89), each a value: an operation returns a new one. Taking from an
-# empty one is an error; a pop returns a list, so [x, q2] = dequeue(q).
-#   empty_queue            first in, first out
-#   enqueue(q, x)  dequeue(q) -> [x, rest]  queue_empty?(q)
-#   empty_deque            both ends
-#   push_front(d, x)  push_back(d, x)  pop_front(d) -> [x, rest]
-#   pop_back(d) -> [x, rest]  deque_empty?(d)
-#   empty_heap             a priority queue (a pairing heap): least priority first
-#   heap_push(h, priority, x)  heap_pop(h) -> [priority, x, rest]  heap_empty?(h)
-#                          (priorities are numbers; equal ones in no set order)
-# Grids (89): a vector of rows, each a vector of cells; x the column and y
-# the row, from 0 at the top left; a position is cons(x, y).
-#   grid(text)             a grid of text's lines, a cell each character, as a string
-#   grid_width(g)  grid_height(g)  grid_in?(g, x, y)
-#   grid_get(g, x, y)      some(cell), or none() outside the grid
-#   grid_set(g, x, y, v)   g with that cell v (it copies the row and the rows' vector)
-#   neighbours(g, x, y)    the positions above, right, below and left that are in g
-#   neighbours8(g, x, y)   the eight around, diagonals too, those in g
-#   grid_positions(g)      every position, row by row
-#   grid_find(g, v)        some of the first position whose cell is v, row by row, or none()
+#   ./eb doc lib/std.ella docs/std.md
+#   ./eb doc --test lib/std.ella
+
+## The standard library for programs, in the surface syntax (74). Import what you use:
+##
+##     import "lib/std.ella" filter split join
+##
+## `import "lib/std.ella"` with no names imports all of them. An example's `# =>` says what its line is: the tests
+## check that it is (`./eb doc --test lib/std.ella`).
 
 import "build.eb" string_join list->map
 import static "regex.eb" regex(compile_regex) regex_problem
@@ -147,55 +31,105 @@ export fmt regex to_text pad_left pad_right
 export memo with_memo
 
 # ---------------------------------------------------------------- lists
+## Lists
+##
+## xs is a list, ok? a function to a truth value.
+
+## The x of xs for which ok?(x), in order.
+##
+##     filter(fn(x): x > 1, [1, 2, 3])  # => [2, 3]
 def filter[t](ok?: (t) -> bool, xs: list[t]) -> list[t]:
     if null?(xs): nil
     elif ok?(car(xs)): cons(car(xs), filter(ok?, cdr(xs)))
     else: filter(ok?, cdr(xs))
 
+## The x of xs for which ok?(x) doesn't hold, in order: filter's others.
+##
+##     reject(fn(x): x > 1, [1, 2, 3])  # => [1]
 def reject[t](ok?: (t) -> bool, xs: list[t]) -> list[t]: filter(fn(x): not ok?(x), xs)
 
+## xs, last first.
+##
+##     reverse([1, 2, 3])  # => [3, 2, 1]
 def reverse[t](xs: list[t]) -> list[t]:
     def go(xs, acc): if null?(xs): acc else: go(cdr(xs), cons(car(xs), acc))
     go(xs, nil)
 
+## Does ok?(x) hold for some x of xs?
+##
+##     any?(fn(x): x > 2, [1, 2, 3])  # => true
+##     any?(fn(x): x > 2, [])         # => false
 def any?[t](ok?: (t) -> bool, xs: list[t]) -> bool:
     if null?(xs): false
     elif ok?(car(xs)): true
     else: any?(ok?, cdr(xs))
 
+## Does ok?(x) hold for every x of xs? True for nil.
+##
+##     all?(fn(x): x > 0, [1, 2, 3])  # => true
+##     all?(fn(x): x > 1, [1, 2, 3])  # => false
 def all?[t](ok?: (t) -> bool, xs: list[t]) -> bool:
     if null?(xs): true
     elif ok?(car(xs)): all?(ok?, cdr(xs))
     else: false
 
+## `some(x)`, the first x of xs for which ok?(x), or `none()`.
+##
+##     find(fn(x): x > 1, [1, 2, 3])  # => some(2)
+##     find(fn(x): x > 5, [1, 2, 3])  # => none()
 def find[t](ok?: (t) -> bool, xs: list[t]) -> option[t]:
     if null?(xs): none()
     elif ok?(car(xs)): some(car(xs))
     else: find(ok?, cdr(xs))
 
+## How many x of xs have ok?(x).
+##
+##     count(fn(x): x > 1, [1, 2, 3])  # => 2
 def count[t](ok?: (t) -> bool, xs: list[t]) -> int: foldl(fn(n, x): if ok?(x): n + 1 else: n, 0, xs)
 
+## A map from each x of xs to how many times it occurs, its keys in the order they first occur.
+##
+##     counts(["a", "b", "a"]) == map_from(["a" . 2, "b" . 1])  # => true
 def counts[t: key](xs: list[t]) -> map[t, int]: foldl(fn(m, x): map_update(m, x, fn(n): n + 1, 0), empty_map, xs)
 
+## The first n of xs: all of them if xs has fewer.
+##
+##     take([1, 2, 3], 2)  # => [1, 2]
+##     take([1, 2, 3], 5)  # => [1, 2, 3]
 def take[t](xs: list[t], n: int) -> list[t]:
     if n <= 0 or null?(xs): nil
     else: cons(car(xs), take(cdr(xs), n - 1))
 
+## xs without its first n.
+##
+##     drop([1, 2, 3], 2)  # => [3]
 def drop[t](xs: list[t], n: int) -> list[t]:
     if n <= 0 or null?(xs): xs
     else: drop(cdr(xs), n - 1)
 
+## xs's last element; an error for nil.
+##
+##     last([1, 2, 3])  # => 3
 def last[t](xs: list[t]) -> t:
     if null?(xs): error("last: an empty list")
     elif null?(cdr(xs)): car(xs)
     else: last(cdr(xs))
 
+## The pairs of xs's and ys's elements, in order, as long as the shorter.
+##
+##     zip([1, 2, 3], ["a", "b"])  # => [1 . "a", 2 . "b"]
 def zip[a, b](xs: list[a], ys: list[b]) -> list[a . b]:
     if null?(xs) or null?(ys): nil
     else: cons(cons(car(xs), car(ys)), zip(cdr(xs), cdr(ys)))
 
+## The lists of xss, one after another.
+##
+##     append_all([[1], [], [2, 3]])  # => [1, 2, 3]
 def append_all[t](xss: list[list[t]]) -> list[t]: foldr(append, nil, xss)
 
+## xs with each value once, where it first occurs.
+##
+##     unique([1, 2, 1, 3, 2])  # => [1, 2, 3]
 def unique[t: eq](xs: list[t]) -> list[t]:
     def go(xs, seen):
         if null?(xs): nil
@@ -205,6 +139,10 @@ def unique[t: eq](xs: list[t]) -> list[t]:
 
 # A merge sort: split in halves, sort each, merge. Stable, since a tie
 # takes from the left half first.
+## xs in order, where less?(a, b) when a goes before b. Stable: equal elements keep their order.
+##
+##     sort((<), [3, 1, 2])                                # => [1, 2, 3]
+##     sort(fn(a, b): car(a) < car(b), [2 . "x", 1 . "y", 2 . "z"])  # => [1 . "y", 2 . "x", 2 . "z"]
 def sort[t](less?: (t, t) -> bool, xs: list[t]) -> list[t]:
     def merge(a, b):
         if null?(a): b
@@ -219,21 +157,53 @@ def sort[t](less?: (t, t) -> bool, xs: list[t]) -> list[t]:
     go(xs, length(xs))
 
 # ---------------------------------------------------------------- numbers
+## Numbers
+##
+## Integers or floats, but not both at once: `1 + 1.5` is an error (80).
+
+## The sum of xs; 0 for nil.
+##
+##     sum([1, 2, 3])  # => 6
+##     sum([0.5, 1.5])  # => 2.0
 def sum[t: number](xs: list[t]) -> t: if null?(xs): 0 else: foldl((+), car(xs), cdr(xs))
+## The product of xs; 1 for nil.
+##
+##     product([2, 3, 4])  # => 24
 def product[t: number](xs: list[t]) -> t: if null?(xs): 1 else: foldl((*), car(xs), cdr(xs))
+## n without its sign.
+##
+##     abs(-3)   # => 3
+##     abs(2.5)  # => 2.5
 def abs[t: number](n: t) -> t: if (if float?(n): n < 0.0 else: n < 0): -n else: n
+## The lesser of a and b.
+##
+##     min(2, 1)  # => 1
 def min[t: number](a: t, b: t) -> t: if b < a: b else: a
+## The greater of a and b.
+##
+##     max(2, 1)  # => 2
 def max[t: number](a: t, b: t) -> t: if b > a: b else: a
 
+## The least of xs; an error for nil.
+##
+##     minimum([3, 1, 2])  # => 1
 def minimum[t: number](xs: list[t]) -> t:
     if null?(xs): error("minimum: an empty list")
     else: foldl(min, car(xs), cdr(xs))
 
+## The greatest of xs; an error for nil.
+##
+##     maximum([3, 1, 2])  # => 3
 def maximum[t: number](xs: list[t]) -> t:
     if null?(xs): error("maximum: an empty list")
     else: foldl(max, car(xs), cdr(xs))
 
 # ---------------------------------------------------------------- strings
+## Strings
+##
+## A string is bytes (24): `string_ref` is a byte, and lengths count bytes. In another base than 10, numbers are
+## `string->int` and `int->string` (under Bases).
+
 # Comparing bytes rather than taking substrings: substring refuses to split
 # a UTF-8 character, and a candidate match may start inside one.
 def bytes_at?(s: str, i: int, t: str) -> bool:                 # does t occur in s at i?
@@ -243,12 +213,28 @@ def bytes_at?(s: str, i: int, t: str) -> bool:                 # does t occur in
         else: false
     i >= 0 and i + string_length(t) <= string_length(s) and go(0)
 
+## The index of the byte where t first occurs in s, or -1.
+##
+##     string_index("banana", "na")  # => 2
+##     string_index("banana", "x")   # => -1
 def string_index(s: str, t: str) -> int: string_find(s, t, 0)
 
+## Does s start with p?
+##
+##     starts_with?("banana", "ban")  # => true
 def starts_with?(s: str, p: str) -> bool: bytes_at?(s, 0, p)
+## Does s end with p?
+##
+##     ends_with?("banana", "na")  # => true
 def ends_with?(s: str, p: str) -> bool: bytes_at?(s, string_length(s) - string_length(p), p)
+## Does t occur in s?
+##
+##     contains?("banana", "nan")  # => true
 def contains?(s: str, t: str) -> bool: string_index(s, t) >= 0
 
+## The pieces of s between the occurrences of sep, which isn't empty.
+##
+##     split("a,b,,c", ",")  # => ["a", "b", "", "c"]
 def split(s: str, sep: str) -> list[str]:
     if string_length(sep) == 0: error("split: an empty separator")
     else:
@@ -260,6 +246,9 @@ def split(s: str, sep: str) -> list[str]:
 
 def space?(b: int) -> bool: b == 32 or b == 9 or b == 10 or b == 13
 
+## The words of s: its runs of anything but whitespace (space, tab, newline, return).
+##
+##     split_spaces("  one two\tthree ")  # => ["one", "two", "three"]
 def split_spaces(s: str) -> list[str]:
     def word(i, start):                 # in a word that began at start
         if i == string_length(s): [substring(s, start, i)]
@@ -271,13 +260,23 @@ def split_spaces(s: str) -> list[str]:
         else: word(i + 1, i)
     gap(0)
 
+## s's lines, without their newlines; a last newline ends a line, not starts one.
+##
+##     split_lines("a\nb\n")  # => ["a", "b"]
 def split_lines(s: str) -> list[str]:
     if string_length(s) == 0: nil
     elif ends_with?(s, "\n"): split(substring(s, 0, string_length(s) - 1), "\n")
     else: split(s, "\n")
 
+## The strings of strs with sep between them.
+##
+##     join(["a", "b", "c"], ", ")  # => "a, b, c"
 def join(strs: list[str], sep: str) -> str: string_join(strs, sep)
 
+## s's characters (code points), each a string. A flag or an accented letter written as two code points
+## is more than one: lib/unicode.ella's `graphemes(s)` splits s by what a reader sees (100).
+##
+##     chars("né")  # => ["n", "é"]
 def chars(s: str) -> list[str]:                           # a UTF-8 character's first byte says its length
     def width(b): if b < 192: 1 elif b < 224: 2 elif b < 240: 3 else: 4
     def go(i):
@@ -287,13 +286,33 @@ def chars(s: str) -> list[str]:                           # a UTF-8 character's 
             cons(substring(s, i, j), go(j))
     go(0)
 
+## s without the whitespace at either end.
+##
+##     trim("  a b \n")  # => "a b"
 def trim(s: str) -> str:
     def from(i): if i < string_length(s) and space?(string_ref(s, i)): from(i + 1) else: i
     def upto(j, i): if j > i and space?(string_ref(s, j - 1)): upto(j - 1, i) else: j
     start = from(0)
     substring(s, start, upto(string_length(s), start))
 
+## s, n times over.
+##
+##     repeat_string("ab", 3)  # => "ababab"
 def repeat_string(s: str, n: int) -> str: if n <= 0: "" else: string_append(s, repeat_string(s, n - 1))
+
+## x if it is a string, `show(x)` if not.
+##
+##     to_text("a")     # => "a"
+##     to_text([1, 2])  # => "(1 2)"
+def to_text(x): if str?(x): x else: show(x)
+## s with spaces before it, to n bytes.
+##
+##     pad_left("7", 3)  # => "  7"
+def pad_left(s: str, n: int) -> str: string_append(repeat_string(" ", n - string_length(s)), s)
+## s with spaces after it, to n bytes.
+##
+##     pad_right("7", 3)  # => "7  "
+def pad_right(s: str, n: int) -> str: string_append(s, repeat_string(" ", n - string_length(s)))
 
 def map_bytes(f: (int) -> int, s: str) -> str:                    # s with each byte b replaced by f(b)
     b = transient("")
@@ -304,6 +323,9 @@ def map_bytes(f: (int) -> int, s: str) -> str:                    # s with each 
             go(i + 1)
     go(0)
 
+## How many code points s has (`string_length` counts bytes).
+##
+##     char_count("né")  # => 2
 def char_count(s: str) -> int:                           # the bytes that start a character
     def go(i, n):
         if i == string_length(s): n
@@ -311,6 +333,9 @@ def char_count(s: str) -> int:                           # the bytes that start 
         else: go(i + 1, n + 1)
     go(0, 0)
 
+## s's code points, as numbers.
+##
+##     code_points("né")  # => [110, 233]
 def code_points(s: str) -> list[int]:                    # UTF-8 decoded: a first byte, then 6 bits a byte
     def more(i, c, k): if k == 0: c else: more(i + 1, c * 64 + string_ref(s, i) - 128, k - 1)
     def go(i):
@@ -339,17 +364,41 @@ def push_utf8!(b, c: int):                              # c's UTF-8 bytes, onto 
         push!(b, 128 + c / 64 % 64)
         push!(b, 128 + c % 64)
 
+## The string of the code points cs, in UTF-8; an error for a number that isn't a code point.
+##
+##     from_code_points([110, 233])  # => "né"
 def from_code_points(cs: list[int]) -> str:
     b = transient("")
     for c in cs: push_utf8!(b, c)
     freeze!(b)
 
+## Building a string (100)
+
+## An empty string builder. A string built with `string_append(acc, piece)` is copied each time,
+## so one built from n pieces takes time n²; a builder doesn't. It is filled where it was made (the guide's "for and
+## assert"), and `freeze!(b)` gives the string it holds, after which it takes nothing more.
+##
+##     b = string_builder()
+##     for x in [1, 2, 3]: append!(b, x)
+##     freeze!(b)  # => "123"
 def string_builder(): transient("")
+## b with x added at its end: a string as it is, anything else as `show(x)`.
 def append!(b, x): push!(b, to_text(x))
 
+## s with its ASCII letters in upper case, its other bytes as they are.
+##
+##     upcase("née")  # => "NéE"
 def upcase(s: str) -> str: map_bytes(fn(c): if c >= 97 and c <= 122: c - 32 else: c, s)
+## s with its ASCII letters in lower case, its other bytes as they are.
+##
+##     downcase("ABC")  # => "abc"
 def downcase(s: str) -> str: map_bytes(fn(c): if c >= 65 and c <= 90: c + 32 else: c, s)
 
+## `some` of the integer or float s spells, or `none()`. (In another base: `string->int`.)
+##
+##     string->number("-42")     # => some(-42)
+##     string->number("2.5e-3")  # => some(0.0025)
+##     string->number("4x")      # => none()
 def string->number(s) -> option[any]:
     def digits(i, n):
         if i == string_length(s): n
@@ -367,17 +416,42 @@ def string->number(s) -> option[any]:
     f = if n: n else: string->float(s)
     if f: some(f) else: none()
 
+## n's digits; a float's, the shortest that read back as n. (In another base: `int->string`.)
+##
+##     number->string(42)   # => "42"
+##     number->string(0.1)  # => "0.1"
 def number->string[t: number](n: t) -> str: show(n)
 
 # ---------------------------------------------------------------- maps
+## Maps
+
+## m's keys and values, `[k . v, ...]`, in map_keys's order.
+##
+##     map_entries(map_from([1 . "a", 2 . "b"]))  # => [1 . "a", 2 . "b"]
 def map_entries[k, v, h](m: map[k, v, h]) -> list[k . v]: map(fn(k): cons(k, map_get(m, k)), map_keys(m))
+## m's values, in map_keys's order.
+##
+##     map_values(map_from([1 . "a", 2 . "b"]))  # => ["a", "b"]
 def map_values[k, v, h](m: map[k, v, h]) -> list[v]: map(fn(k): map_get(m, k), map_keys(m))
+## The map of the pairs `[k . v, ...]`; of two pairs with one key, the later wins.
+##
+##     map_get(map_from([1 . "a", 1 . "b"]), 1)  # => "b"
 def map_from[k: key, v](pairs: list[k . v]) -> map[k, v]: list->map(pairs)
+## m with x's value v replaced by f(v), or set to f(d) if m has no x.
+##
+##     m = map_from(["a" . 1])
+##     map_get(map_update(m, "a", fn(n): n + 1, 0), "a")  # => 2
+##     map_get(map_update(m, "b", fn(n): n + 1, 0), "b")  # => 1
 def map_update[k: key, v, h](m: map[k, v, h], x: k, f: (v) -> v, d: v) -> map[k, v, h]:
     map_set(m, x, f(if map_has?(m, x): map_get(m, x) else: d))
 
 # ---------------------------------------------------------------- lists, by a key (89)
+## Lists, by a key (89)
+
 # Each key is computed once: xs decorated with its keys, sorted, undecorated.
+## xs in order of key(x), compared by `compare`; stable. Each key is computed once.
+##
+##     sort_by(fn(s): string_length(s), ["ccc", "a", "bb"])  # => ["a", "bb", "ccc"]
 def sort_by[t, k: ord](key: (t) -> k, xs: list[t]) -> list[t]:
     map(cdr, sort(fn(a, b): compare(car(a), car(b)) < 0, map(fn(x): cons(key(x), x), xs)))
 
@@ -388,18 +462,35 @@ def best_by[t, k: ord](who: str, better?: (int) -> bool, key: (t) -> k, xs: list
             kx = key(x)
             if better?(compare(kx, k)): (x, kx) else: (best, k)
         best
+## The first x of xs with the least key(x); an error for nil.
+##
+##     min_by(fn(p): cdr(p), ["a" . 2, "b" . 1, "c" . 1])  # => "b" . 1
 def min_by[t, k: ord](key: (t) -> k, xs: list[t]) -> t: best_by("min_by", fn(c): c < 0, key, xs)
+## The first x of xs with the greatest key(x); an error for nil.
+##
+##     max_by(fn(p): cdr(p), ["a" . 2, "b" . 1, "c" . 2])  # => "a" . 2
 def max_by[t, k: ord](key: (t) -> k, xs: list[t]) -> t: best_by("max_by", fn(c): c > 0, key, xs)
 
+## A map from each key(x) to the xs with that key, in order; its keys in the order they first occur (any
+## data, 94b).
+##
+##     map_entries(group_by(fn(n): n % 2, [1, 2, 3]))  # => [1 . [1, 3], 0 . [2]]
 def group_by[t, k: key](key: (t) -> k, xs: list[t]) -> map[k, list[t]]:   # keys in the order they first occur (94b)
     m = foldl(fn(m, x): map_update(m, key(x), fn(g): cons(x, g), nil), empty_map, xs)
     foldl(fn(acc, k): map_set(acc, k, reverse(map_get(m, k))), m, map_keys(m))
 
+## `[the xs for which ok?(x), the others]`, each in order.
+##
+##     partition(fn(x): x > 1, [1, 2, 3, 0])  # => [[2, 3], [1, 0]]
 def partition[t](ok?: (t) -> bool, xs: list[t]) -> [list[t], list[t]]:
     [yes, no] = for x in reverse(xs), yes = nil, no = nil:
         if ok?(x): (x . yes, no) else: (yes, x . no)
     [yes, no]
 
+## Each run of n consecutive elements of xs, in order; nil if xs has fewer than n.
+##
+##     windows([1, 2, 3], 2)  # => [[1, 2], [2, 3]]
+##     windows([1], 2)        # => []
 def windows[t](xs: list[t], n: int) -> list[list[t]]:
     if n <= 0: error("windows: n must be at least 1, not", n)
     else:
@@ -408,11 +499,16 @@ def windows[t](xs: list[t], n: int) -> list[list[t]]:
             else: go(cdr(ys), k - 1, cons(take(ys, n), acc))
         go(xs, length(xs), nil)
 
+## Each x of xs with its index, from 0: `[0 . x0, 1 . x1, ...]`.
+##
+##     enumerate(["a", "b"])  # => [0 . "a", 1 . "b"]
 def enumerate[t](xs: list[t]) -> list[int . t]:
     [n, acc] = for x in xs, i = 0, acc = nil: (i + 1, cons(i, x) . acc)
     reverse(acc)
 
 # ---------------------------------------------------------------- bases (89)
+## Bases (89)
+
 def digit_value(b: int) -> int:                     # a digit's value in any base up to 36, or 99
     if b >= 48 and b <= 57: b - 48
     elif b >= 97 and b <= 122: b - 87
@@ -423,6 +519,12 @@ def check_base(who: str, base) -> nil:
     if not int?(base) or base < 2 or base > 36: error(string_append(who, ": a base is 2 to 36, not"), base)
     else: nil
 
+## `some` of the integer s spells in base 2 to 36 (its letters either case, with a leading - for a
+## negative), or `none()`.
+##
+##     string->int("ff", 16)  # => some(255)
+##     string->int("-101", 2)  # => some(-5)
+##     string->int("12", 2)   # => none()
 def string->int(s, base) -> option[int]:
     check_base("string->int", base)
     neg = string_length(s) > 0 and string_ref(s, 0) == 45
@@ -436,6 +538,10 @@ def string->int(s, base) -> option[int]:
         n = go(start, 0)
         if n == false: none() elif neg: some(0 - n) else: some(n)
 
+## n's digits in base 2 to 36, its letters lower case.
+##
+##     int->string(255, 16)  # => "ff"
+##     int->string(-5, 2)    # => "-101"
 def int->string(n: int, base) -> str:
     check_base("int->string", base)
     def digit(d): if d < 10: d + 48 else: d + 87
@@ -449,6 +555,16 @@ def int->string(n: int, base) -> str:
     else: text(go(n, nil))
 
 # ---------------------------------------------------------------- order (89)
+## Order (89)
+##
+## `compare(a, b)`, a primitive (94c), is -1, 0 or 1: a before, the same as, or after b. Numbers (of one kind),
+## strings (by bytes, so by code point), symbols (by name), booleans (false first), lists, pairs and vectors, element by
+## element (a prefix first), and a record by its `ord` instance. It is `<`'s order.
+##
+##     compare(1, 2)             # => -1
+##     compare([1, 2], [1])      # => 1
+##     compare("b", "b")         # => 0
+
 def sign[t: number](n: t) -> int: if n < 0: -1 elif n > 0: 1 else: 0
 
 def string_compare(a: str, b: str) -> int:
@@ -460,33 +576,88 @@ def string_compare(a: str, b: str) -> int:
     go(0)
 
 def boolean?(x) -> bool: x == true or x == false
+## Is a before b, by bytes (so by code point)? `sort(string_less?, names)` sorts names.
+##
+##     string_less?("apple", "banana")  # => true
+##     sort(string_less?, ["b", "a", "ab"])  # => ["a", "ab", "b"]
 def string_less?(a: str, b: str) -> bool: string_compare(a, b) < 0
 
 # ---------------------------------------------------------------- sets (89)
+## Sets (89)
+##
+## A set is a map from each element to itself, so an element may be any data, positions and lists too (94b: a map's keys
+## are), and `==` compares two sets.
+
+## s with x.
+##
+##     has?(add(set([1]), 2), 2)  # => true
 def add[t: key, h](s: set[t, h], x: t) -> set[t, h]: map_set(s, x, x)
+## The set of xs's elements.
+##
+##     set([1, 2, 1]) == set([2, 1])  # => true
+##     set_size(set([1, 2, 1]))       # => 2
 def set[t: key](xs: list[t]) -> set[t]: foldl(add, empty_map, xs)
+## s without x.
+##
+##     has?(remove(set([1, 2]), 2), 2)  # => false
 def remove[t: key, h](s: set[t, h], x: t) -> set[t, h]: map_remove(s, x)
+## Is x in s?
+##
+##     has?(set([1, 2]), 2)  # => true
 def has?[t: key, h](s: set[t, h], x: t) -> bool: map_has?(s, x)
+## The elements of a and of b. An error for two sets keyed by different instances (94d), found while
+## building where their types say so (94e); so for intersection and difference too.
+##
+##     set_items(union(set([1, 2]), set([2, 3])))  # => [1, 2, 3]
 def union[t, h](a: set[t, h], b: set[t, h]) -> set[t, h]:
     keyed_alike("union", a, b)
     foldl(fn(s, k): map_set(s, k, map_get(b, k)), a, map_keys(b))
+## The elements of a that are in b.
+##
+##     set_items(intersection(set([1, 2, 3]), set([2, 3, 4])))  # => [2, 3]
 def intersection[t, h](a: set[t, h], b: set[t, h]) -> set[t, h]:
     keyed_alike("intersection", a, b)
     foldl(fn(s, k): if map_has?(b, k): s else: map_remove(s, k), a, map_keys(a))
+## The elements of a that aren't in b.
+##
+##     set_items(difference(set([1, 2, 3]), set([2])))  # => [1, 3]
 def difference[t, h](a: set[t, h], b: set[t, h]) -> set[t, h]:
     keyed_alike("difference", a, b)
     foldl(map_remove, a, map_keys(b))
 def keyed_alike(who, a, b):             # two sets keyed by different instances (94d) don't mix
     if not eq?(map_key_instance(a), map_key_instance(b)): error(string_append(who, ": two sets keyed by different instances"))
+## s's elements, in the order they were added; of equal ones, the first stays (94e).
+##
+##     set_items(set([3, 1, 3]))  # => [3, 1]
 def set_items[t, h](s: set[t, h]) -> list[t]: map_keys(s)        # the first of equal elements stays (94e)
+## How many elements s has.
+##
+##     set_size(set([3, 1, 3]))  # => 2
 def set_size[t, h](s: set[t, h]) -> int: map_size(s)
 
 # ---------------------------------------------------------------- queues (89)
+## Queues (89)
+##
+## Each a value: an operation returns a new one. Taking from an empty one is an error; a pop returns a list, so
+## `[x, q2] = dequeue(q)`.
+
 # A queue is cons(front, back), back last first: a dequeue from an empty
 # front reverses the back, so each element is moved once.
+## An empty queue: first in, first out.
+##
+##     [x, q] = dequeue(enqueue(enqueue(empty_queue, 1), 2))
+##     x                # => 1
+##     [y, rest] = dequeue(q)
+##     y                    # => 2
+##     queue_empty?(rest)   # => true
 empty_queue = cons(nil, nil)
+## q with x at its back.
 def enqueue(q, x): cons(car(q), cons(x, cdr(q)))
+## Is q empty?
+##
+##     queue_empty?(empty_queue)  # => true
 def queue_empty?(q): null?(car(q)) and null?(cdr(q))
+## `[x, rest]`: x the first in, rest the queue without it; an error for an empty queue.
 def dequeue(q):
     if pair?(car(q)): [car(car(q)), cons(cdr(car(q)), cdr(q))]
     elif null?(cdr(q)): error("dequeue: an empty queue")
@@ -494,13 +665,24 @@ def dequeue(q):
 
 # A deque is cons(front, back) too; a pop from an empty end takes half of
 # the other, so a run of pops from one end is amortized O(1).
+## An empty deque, a queue with two ends: a run of pops from one end is amortized O(1).
+##
+##     d = push_back(push_front(empty_deque, 1), 2)
+##     car(pop_front(d))  # => 1
+##     car(pop_back(d))   # => 2
 empty_deque = cons(nil, nil)
+## d with x at its front.
 def push_front(d, x): cons(cons(x, car(d)), cdr(d))
+## d with x at its back.
 def push_back(d, x): cons(car(d), cons(x, cdr(d)))
+## Is d empty?
+##
+##     deque_empty?(empty_deque)  # => true
 def deque_empty?(d): null?(car(d)) and null?(cdr(d))
 def halves(xs):                         # [the first half, the rest reversed]
     n = length(xs) / 2
     [take(xs, n), reverse(drop(xs, n))]
+## `[x, rest]`: x d's front, rest d without it; an error for an empty deque.
 def pop_front(d):
     if pair?(car(d)): [car(car(d)), cons(cdr(car(d)), cdr(d))]
     elif null?(cdr(d)): error("pop_front: an empty deque")
@@ -508,6 +690,7 @@ def pop_front(d):
     else:
         [keep, moved] = halves(cdr(d))
         pop_front(cons(moved, keep))
+## `[x, rest]`: x d's back, rest d without it; an error for an empty deque.
 def pop_back(d):
     if pair?(cdr(d)): [car(cdr(d)), cons(car(d), cdr(cdr(d)))]
     elif null?(car(d)): error("pop_back: an empty deque")
@@ -519,14 +702,27 @@ def pop_back(d):
 # A heap is nil or [priority, x, children], children heaps. A pop merges the
 # children in pairs, left to right, then the pairs right to left (the
 # two-pass pairing heap), both loops tail calls, so a heap of any size pops.
+## An empty heap: a priority queue (a pairing heap), the least priority first. Priorities are numbers;
+## equal ones come out in no set order.
+##
+##     h = heap_push(heap_push(heap_push(empty_heap, 3, "c"), 1, "a"), 2, "b")
+##     [p, x, rest] = heap_pop(h)
+##     [p, x]               # => [1, "a"]
+##     take(heap_pop(rest), 2)  # => [2, "b"]
 empty_heap = nil
+## Is h empty?
+##
+##     heap_empty?(empty_heap)  # => true
 def heap_empty?(h): null?(h)
 def heap_merge(a, b):
     if null?(a): b
     elif null?(b): a
     elif car(b) < car(a): [car(b), car(cdr(b)), cons(a, car(cdr(cdr(b))))]
     else: [car(a), car(cdr(a)), cons(b, car(cdr(cdr(a))))]
+## h with x at priority.
 def heap_push(h, priority, x): heap_merge([priority, x, nil], h)
+## `[priority, x, rest]`: x the element of least priority, rest h without it; an error for an empty
+## heap.
 def heap_pop(h):
     if null?(h): error("heap_pop: an empty heap")
     else:
@@ -537,33 +733,80 @@ def heap_pop(h):
         [car(h), car(cdr(h)), foldl(heap_merge, nil, pairs(car(cdr(cdr(h))), nil))]
 
 # ---------------------------------------------------------------- grids (89)
+## Grids (89)
+##
+## A grid is a vector of rows, each a vector of cells; x is the column and y the row, from 0 at the top left, and a
+## position is `x . y`.
+
+## A grid of text's lines, each cell a character, as a string.
+##
+##     g = grid("ab\ncd")
+##     grid_get(g, 1, 0)  # => some("b")
 def grid(text: str) -> vector[vector[str]]: list->vector(map(fn(line): list->vector(chars(line)), split_lines(text)))
+## How many rows g has.
+##
+##     grid_height(grid("ab\ncd\nef"))  # => 3
 def grid_height[t](g: vector[vector[t]]) -> int: vector_length(g)
+## How many cells g's first row has; 0 for no rows.
+##
+##     grid_width(grid("abc\ndef"))  # => 3
 def grid_width[t](g: vector[vector[t]]) -> int: if vector_length(g) == 0: 0 else: vector_length(vector_ref(g, 0))
+## Is (x, y) a cell of g?
+##
+##     grid_in?(grid("ab\ncd"), 1, 1)  # => true
+##     grid_in?(grid("ab\ncd"), 2, 0)  # => false
 def grid_in?[t](g: vector[vector[t]], x: int, y: int) -> bool: y >= 0 and y < vector_length(g) and x >= 0 and x < vector_length(vector_ref(g, y))
+## `some` of the cell at (x, y), or `none()` outside g.
+##
+##     grid_get(grid("ab\ncd"), 0, 1)  # => some("c")
+##     grid_get(grid("ab\ncd"), 0, 2)  # => none()
 def grid_get[t](g: vector[vector[t]], x: int, y: int) -> option[t]:
     if grid_in?(g, x, y): some(vector_ref(vector_ref(g, y), x)) else: none()
+## g with the cell at (x, y) v; an error outside g. It copies the row and the rows' vector.
+##
+##     grid_get(grid_set(grid("ab\ncd"), 0, 1, "x"), 0, 1)  # => some("x")
 def grid_set[t](g: vector[vector[t]], x: int, y: int, v: t) -> vector[vector[t]]:
     if grid_in?(g, x, y): vector_set(g, y, vector_set(vector_ref(g, y), x, v))
     else: error("grid_set: outside the grid", cons(x, y))
 def in_grid[t](g: vector[vector[t]], x: int, y: int, steps: list[int . int]) -> list[int . int]:
     filter(fn(p): grid_in?(g, car(p), cdr(p)), map(fn(d): cons(x + car(d), y + cdr(d)), steps))
+## The positions above, right of, below and left of (x, y) that are in g.
+##
+##     neighbours(grid("ab\ncd"), 0, 0)  # => [1 . 0, 0 . 1]
 def neighbours[t](g: vector[vector[t]], x: int, y: int) -> list[int . int]: in_grid(g, x, y, [0 . -1, 1 . 0, 0 . 1, -1 . 0])
+## The eight positions around (x, y), diagonals too, that are in g.
+##
+##     neighbours8(grid("ab\ncd"), 0, 0)  # => [1 . 0, 1 . 1, 0 . 1]
 def neighbours8[t](g: vector[vector[t]], x: int, y: int) -> list[int . int]: in_grid(g, x, y, [-1 . -1, 0 . -1, 1 . -1, 1 . 0, 1 . 1, 0 . 1, -1 . 1, -1 . 0])
+## Every position of g, row by row.
+##
+##     grid_positions(grid("ab\ncd"))  # => [0 . 0, 1 . 0, 0 . 1, 1 . 1]
 def grid_positions[t](g: vector[vector[t]]) -> list[int . int]:
     append_all(map(fn(y): map(fn(x): cons(x, y), range(0, vector_length(vector_ref(g, y)))), range(0, vector_length(g))))
+## `some` of the first position, row by row, whose cell is v, or `none()`.
+##
+##     grid_find(grid("ab\ncd"), "c")  # => some(0 . 1)
 def grid_find[t](g: vector[vector[t]], v: t) -> option[int . int]:
     find(fn(p): vector_ref(vector_ref(g, cdr(p)), car(p)) == v, grid_positions(g))
 
 # ---------------------------------------------------------------- checked while building (96)
-def to_text(x): if str?(x): x else: show(x)
-def pad_left(s: str, n: int) -> str: string_append(repeat_string(" ", n - string_length(s)), s)
-def pad_right(s: str, n: int) -> str: string_append(s, repeat_string(" ", n - string_length(s)))
+## Checked while building (96)
+##
+## Splices over a string literal, which they read while the caller's file is built, a mistake in it an error there.
 
 # fmt(f) parses f while the caller is built (the splice's body runs then,
 # so it calls primitives, not this file's functions) and generates
 # string_append of its pieces: text as it is, and for each {x} the code
 # to_text(x), padded for {x:8} and {x:<8}.
+## A string with the values of names in scope in it: `{x}` is `to_text(x)`, `{x:8}` that padded on the
+## left to 8 bytes, `{x:<8}` on the right, and `{{` and `}}` are braces. f is
+## read while the caller's file is built, so a
+## mistake in it, or a name not in scope, is an error there; the code it generates is `string_append` of its pieces.
+##
+##     x = 3
+##     total = 12
+##     fmt("x = {x}, total = {total:4}")  # => "x = 3, total =   12"
+##     fmt("{{x}}")                       # => "{x}"
 splice fmt(f: syntax):
     s = syntax_datum(f)
     if not str?(s): syntax_error(f, string_append("fmt: expected a string literal, got ", show(s)))
@@ -617,6 +860,13 @@ splice fmt(f: syntax):
 
 # regex(p) compiles pattern p (lib/regex.eb's patterns) while the caller is
 # built into a matcher, a function of a string: does p match it somewhere?
+## A matcher, a function of a string: does pattern p match it somewhere? p, a string literal, is
+## compiled while the caller's file is built, and a mistake in it is an error there. Its patterns are lib/regex.eb's, on
+## bytes: `.`, `[a-z]`, `[^...]`, `\c`, `*`, `+`, `?`, `^` and `$`.
+##
+##     word = regex("^[a-z]+$")
+##     word("abc")   # => true
+##     word("ab1")   # => false
 splice regex(p: syntax):
     s = syntax_datum(p)
     if not str?(s): syntax_error(p, string_append("regex: expected a string literal, got ", show(s)))
@@ -624,6 +874,10 @@ splice regex(p: syntax):
     if m: syntax_error(p, string_append("regex(", show(s), "): ", m)) else: compile_regex(s)
 
 # ---------------------------------------------------------------- memoization (98)
+## Memoization (98)
+##
+## Splices too.
+
 # @memo before def f(x, y): body reads as memo(def f(x, y): body): a
 # decorator before a def is given the def, and the code it returns is
 # defined instead. memo returns three definitions:
@@ -640,6 +894,13 @@ splice regex(p: syntax):
 # empty_map), is written where it is made: passed to a function here, a
 # value that isn't a variable is let-bound, and a closed let floats to
 # the top, above the defs, where one table would serve every call.
+## `@memo` before `def f(x, y): body` makes f keep what each call returned in a table, keyed by its
+## arguments (as a map's keys are: any data), so a call it has made returns at once. The table belongs to one call of f
+## from outside: its calls of itself share it, and it is gone when that call returns. f is a module-level def; its
+## parameters may have types, not `[ ]`.
+##
+##     @memo
+##     def ways(n): if n < 2: 1 else: ways(n - 1) + ways(n - 2)
 splice memo(d: syntax):
     def bad(what): syntax_error(d, string_append("memo: ", what))
     if not pair?(syntax_datum(d)): bad(string_append("@memo goes before a def, not before ", show(syntax_datum(d))))
@@ -671,6 +932,10 @@ splice memo(d: syntax):
 
 # with_memo(f, thunk) calls thunk with the calls of f written in it sharing
 # one table, f%with's, made in an arena of its own.
+## The value of `thunk()`, the calls of f (an `@memo` function) written in it sharing one table,
+## which is gone when it returns.
+##
+##     with_memo(ways, () => ways(30) + ways(31))
 splice with_memo(f: syntax, thunk: syntax):
     name = syntax_datum(f)
     if not sym?(name): syntax_error(f, string_append("with_memo: expected the name of an @memo function, got ", show(name)))

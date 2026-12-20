@@ -867,7 +867,7 @@ base.eb or the prelude defines.
 `apply(f, xs)` calls `f` on a list of arguments; `assoc(k, pairs)` is the first `(k . v)` whose key is `eq?` to `k`, or
 `#f`, and `lookup(k, pairs)` its `v`, an error if there is none; `bench(label, thunk)` prints what a thunk returns with
 its cost, steps or time. std.ella's functions (`filter`, `sort`, `split`, sets, queues, heaps, grids, ...) are a
-library, listed in its header and in [guide.md](guide.md).
+library, listed in [std.md](std.md), its reference, and in [guide.md](guide.md).
 
 ## 12. Types
 

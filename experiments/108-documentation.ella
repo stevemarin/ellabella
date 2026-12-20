@@ -1,0 +1,70 @@
+# 108 — documentation tooling
+#
+#   ./eb experiments/108-documentation.ella
+#
+# std.ella's API reference was its header, kept by hand. Now a doc comment
+# is a run of lines starting with ## (lib/doc.eb):
+#
+#   before a definition   a def, a splice, a record, a variant, a trait, an
+#                         instance or a name = value (decorators between):
+#                         it documents that definition
+#   the file's first      the module's introduction
+#   any other             a section: its first line the heading, the rest
+#                         its text
+#
+# The text is Markdown. A block indented 4 more after a blank line is code,
+# and an example if a line of it ends with `# => v`: the tests check that
+# the line's expression == v, the example's other lines run before it.
+#
+#   ./eb doc file.ella [page.md]     the module's page, into page.md or
+#                                    printed: the introduction, then each
+#                                    section and definition in the file's
+#                                    order, a definition's signature (its
+#                                    head, a declaration's whole block) and
+#                                    its comment
+#   ./eb doc --check file.ella page.md    status 1 if page.md isn't that,
+#                                    or an export has no doc comment
+#   ./eb doc --test file.ella        the examples run, as a program that
+#                                    imports the module: each failure, and
+#                                    how many ran; status 1 if one failed
+#
+# The language server's hover (107) shows a definition's doc comment, the
+# text its page has. std.ella's reference is docs/std.md, written by
+# ./eb doc lib/std.ella docs/std.md.
+#
+# The acceptance test, here: docs/std.md is what ./eb doc writes from
+# std.ella's comments, and an edit to a comment makes it out of date;
+# std.ella's examples run, every one as its comment says; a module's page
+# (108/shapes.ella: a variant, defs, a splice, sections), its examples
+# run; and a module whose comment is wrong (108/wrong.ella), its failing
+# example at its line, and its export with no comment.
+
+import "../lib/std.ella" split_lines string_index
+
+def shown(r): print(car(r), split_lines(cdr(r)))
+
+print("=== std.ella's reference, docs/std.md")
+shown(run_process(["../eb", "doc", "--check", "../lib/std.ella", "../docs/std.md"], ""))
+# a copy with one comment edited, a copy a mode: golden.py runs both at once
+dir = if compiling?(): "build/108-compiled" else: "build/108-interpreted"
+made = run_process(["mkdir", "-p", dir], "")
+copy = string_append(dir, "/std.ella")
+std = read_file("../lib/std.ella")
+i = string_index(std, "## xs, last first.")
+write_file(copy, string_append(substring(std, 0, i), "## xs, the last first.", substring(std, i + 18, string_length(std))))
+print("with a comment edited:")
+shown(run_process(["../eb", "doc", "--check", copy, "../docs/std.md"], ""))
+
+print("=== std.ella's examples")
+shown(run_process(["../eb", "doc", "--test", "../lib/std.ella"], ""))
+
+print("=== 108/shapes.ella's page")
+page = run_process(["../eb", "doc", "108/shapes.ella"], "")
+print(car(page))
+print(cdr(page))
+print("its examples:")
+shown(run_process(["../eb", "doc", "--test", "108/shapes.ella"], ""))
+
+print("=== 108/wrong.ella")
+shown(run_process(["../eb", "doc", "--test", "108/wrong.ella"], ""))
+shown(run_process(["../eb", "doc", "--check", "108/wrong.ella", "108/wrong.md"], ""))

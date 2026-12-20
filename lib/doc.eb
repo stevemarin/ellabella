@@ -1,0 +1,333 @@
+;; doc.eb — documentation from doc comments (108): ./eb doc file.ella. A
+;; doc comment is a run of lines starting with ## at the start of a line:
+;;
+;;   before a definition  (def, splice, record, variant, trait, instance,
+;;                        or name = value; decorator lines between, @memo)
+;;                        it documents that definition;
+;;   the file's first     with nothing but # comments before it and a
+;;                        blank line after it: the module's introduction;
+;;   any other            a section: its first line the heading, the rest
+;;                        its text, the definitions after it under it.
+;;
+;; The text is Markdown: a ## and one space are dropped from each line. A
+;; block of lines indented 4 more (after a blank line) is code, and an
+;; example if a line of it ends with `# => v`: that line is an expression,
+;; a statement of the example (not inside one of its blocks), and the
+;; example checks that it is == v. An example is a block's statements, in
+;; a function of its own, so its names are its own.
+;;
+;; (doc-page base text) -> the page: Markdown, its title base, then the
+;; introduction, then the sections and definitions in the file's order,
+;; each definition's signature (its head, a declaration's whole block) and
+;; its comment, the code blocks fenced, paragraphs filled as Prettier fills
+;; them (so a page passes the repository's Markdown checks as written).
+;; (doc-examples base text) -> #(count program): the program that runs the
+;; examples, importing base and printing what failed and how many ran,
+;; its status 1 if one failed; an example's lines are at the file's lines.
+;; (doc-undocumented text) -> the names the file exports that have no doc
+;; comment.
+
+(import "code.eb")
+(export doc-page doc-examples doc-undocumented)
+
+;; ------------------------------------------------------------------ text
+(def (doc-lines s)                 ; s's lines, without their newlines
+  (letrec go (fn (i j acc)
+               (cond ((= j (string-length s)) (doc-rev (if (= i j) acc (cons (substring s i j) acc))))
+                     ((= (string-ref s j) 10) (go (+ j 1) (+ j 1) (cons (substring s i j) acc)))
+                     (else (go i (+ j 1) acc))))
+    (go 0 0 nil)))
+(def (doc-rev xs) (foldl (fn (acc x) (cons x acc)) nil xs))
+(def (doc-join ls)                 ; ls as lines, each ended with a newline
+  (string-concat (foldr (fn (l acc) (cons l (cons "\n" acc))) nil ls)))
+(def (doc-blank? l) (= (doc-indent l) (string-length l)))
+(def (doc-indent l)                ; how many spaces l starts with
+  (letrec go (fn (i) (if (and (< i (string-length l)) (= (string-ref l i) 32)) (go (+ i 1)) i)) (go 0)))
+(def (doc-trim-right l)
+  (letrec go (fn (j) (if (and (> j 0) (= (string-ref l (- j 1)) 32)) (go (- j 1)) j))
+    (substring l 0 (go (string-length l)))))
+(def (doc-trim l) (doc-trim-right (substring l (doc-indent l) (string-length l))))
+(def (doc-drop l n) (if (>= n (string-length l)) "" (substring l n (string-length l))))
+(def (doc-last-index s t)          ; where t last occurs in s, or -1
+  (letrec go (fn (i found) (let j (string-find s t i) (if (< j 0) found (go (+ j 1) j)))) (go 0 -1)))
+(def (doc-comment? l) (bytes-at? l "##" 0))
+(def (doc-text l)                  ; a doc comment line's text: its ## and one space dropped
+  (if (bytes-at? l "## " 0) (doc-drop l 3) (doc-drop l 2)))
+(def (doc-words l)                 ; l's words, split at spaces
+  (letrec go (fn (i j acc)
+               (cond ((= j (string-length l)) (doc-rev (if (= i j) acc (cons (substring l i j) acc))))
+                     ((= (string-ref l j) 32) (go (+ j 1) (+ j 1) (if (= i j) acc (cons (substring l i j) acc))))
+                     (else (go i (+ j 1) acc))))
+    (go 0 0 nil)))
+(def (doc-mem? x xs) (and (pair? xs) (or (equal? x (car xs)) (doc-mem? x (cdr xs)))))
+
+;; ------------------------------------------------------------------ definitions
+(def doc-kinds '(("def " . def) ("splice " . splice) ("record " . record) ("variant " . variant)
+                 ("trait " . trait) ("instance " . instance)))
+(def (doc-kind l)                  ; what definition line l starts, or #f
+  (letrec go (fn (ks)
+               (cond ((null? ks) (if (doc-value-name l) 'value #f))
+                     ((bytes-at? l (car (car ks)) 0) (cdr (car ks)))
+                     (else (go (cdr ks)))))
+    (if (or (= (string-length l) 0) (= (string-ref l 0) 32) (= (string-ref l 0) 35)) #f (go doc-kinds))))
+(def (doc-name-end l i)            ; a name in l from i ends at a bracket, a space or a :
+  (cond ((= i (string-length l)) i)
+        ((doc-mem? (substring l i (+ i 1)) '("(" "[" " " ":")) i)
+        (else (doc-name-end l (+ i 1)))))
+(def (doc-value-name l)            ; name = value: the name, or #f
+  (let e (doc-name-end l 0)
+    (if (and (> e 0) (bytes-at? l " = " e)) (substring l 0 e) #f)))
+(def (doc-def-name l kind)
+  (cond ((eq? kind 'value) (doc-value-name l))
+        ((eq? kind 'instance)      ; instance eq[ticket]: its trait and type
+         (let s (doc-drop l 9) (substring s 0 (let c (doc-head-end s) (if c c (string-length s))))))
+        (else (let s (doc-drop l (+ 1 (string-find l " " 0))) (substring s 0 (doc-name-end s 0))))))
+;; where a line's head ends: the : at depth 0 that starts a body, or #f
+(def (doc-head-end l)
+  (letrec go (fn (i depth)
+               (cond ((= i (string-length l)) #f)
+                     ((= (string-ref l i) 34) (go (doc-string-end l (+ i 1)) depth))
+                     ((= (string-ref l i) 35) #f)   ; a comment
+                     ((doc-mem? (substring l i (+ i 1)) '("(" "[" "{")) (go (+ i 1) (+ depth 1)))
+                     ((doc-mem? (substring l i (+ i 1)) '(")" "]" "}")) (go (+ i 1) (- depth 1)))
+                     ((and (= (string-ref l i) 58) (= depth 0)) i)
+                     (else (go (+ i 1) depth))))
+    (go 0 0)))
+(def (doc-string-end l i)          ; past the " that closes a string begun before i
+  (cond ((>= i (string-length l)) i)
+        ((= (string-ref l i) 92) (doc-string-end l (+ i 2)))
+        ((= (string-ref l i) 34) (+ i 1))
+        (else (doc-string-end l (+ i 1)))))
+(def (doc-depth l)                 ; the brackets l leaves open
+  (letrec go (fn (i depth)
+               (cond ((= i (string-length l)) depth)
+                     ((= (string-ref l i) 34) (go (doc-string-end l (+ i 1)) depth))
+                     ((= (string-ref l i) 35) depth)
+                     ((doc-mem? (substring l i (+ i 1)) '("(" "[" "{")) (go (+ i 1) (+ depth 1)))
+                     ((doc-mem? (substring l i (+ i 1)) '(")" "]" "}")) (go (+ i 1) (- depth 1)))
+                     (else (go (+ i 1) depth))))
+    (go 0 0)))
+;; A definition's signature, from line k of ls (a vector): a def's or a
+;; splice's head (its lines while brackets are open, up to its body's :);
+;; a declaration whole (its line and the block under it); a value's name
+(def (doc-signature ls k kind)
+  (let l (vector-ref ls k)
+    (cond ((eq? kind 'value) (list (doc-value-name l)))
+          ((doc-mem? kind '(record variant trait))
+           (cons (doc-trim-right l) (doc-block ls (+ k 1))))
+          (else (doc-head ls k 0)))))
+(def (doc-head ls k depth)         ; a head's lines from k, depth brackets open before it
+  (let* ((l (vector-ref ls k)) (c (doc-head-end l)))
+    (cond ((and c (= depth 0)) (list (doc-trim-right (substring l 0 c))))
+          ((and (> (+ depth (doc-depth l)) 0) (< (+ k 1) (vector-length ls)))
+           (cons (doc-trim-right l) (doc-head ls (+ k 1) (+ depth (doc-depth l)))))
+          (else (list (doc-trim-right l))))))
+(def (doc-block ls k)              ; the indented lines from k, to the first that isn't
+  (cond ((= k (vector-length ls)) nil)
+        ((doc-blank? (vector-ref ls k))
+         (if (and (< (+ k 1) (vector-length ls)) (> (doc-indent (vector-ref ls (+ k 1))) 0)
+                  (not (doc-blank? (vector-ref ls (+ k 1)))))
+             (cons "" (doc-block ls (+ k 1))) nil))
+        ((> (doc-indent (vector-ref ls k)) 0) (cons (doc-trim-right (vector-ref ls k)) (doc-block ls (+ k 1))))
+        (else nil)))
+
+;; ------------------------------------------------------------------ the file's parts
+;; -> #(intro items exports): intro the introduction's lines (or nil); each
+;; item #(section heading lines line) or #(entry name kind signature lines
+;; line); exports the names export lines list, or 'all. A line is counted
+;; from 1.
+(def (doc-module text)
+  (let* ((ls (list->vector (doc-lines text))) (n (vector-length ls))
+         (items (transient (vector nil))) (intro (transient (vector nil))) (exports (transient (vector nil)))
+         (seen (transient (vector #f))))   ; a line not a comment or blank has been met
+    (letrec go (fn (k)
+                 (cond ((= k n) nil)
+                       ((doc-comment? (vector-ref ls k))
+                        (let* ((j (doc-comment-end ls k)) (d (doc-decorated-end ls j))
+                               (texts (doc-texts ls k j)) (kind (if (< d n) (doc-kind (vector-ref ls d)) #f)))
+                          (do (cond (kind
+                                     (vector-set! items 0
+                                                  (cons (vector 'entry (doc-def-name (vector-ref ls d) kind) kind
+                                                                (append (doc-decorators ls j d) (doc-signature ls d kind))
+                                                                texts (+ k 1))
+                                                        (vector-ref items 0))))
+                                    ((and (not (vector-ref seen 0)) (null? (vector-ref intro 0)) (null? (vector-ref items 0)))
+                                     (vector-set! intro 0 texts))
+                                    (else (vector-set! items 0 (cons (vector 'section (car texts) (cdr texts) (+ k 1))
+                                                                     (vector-ref items 0)))))
+                              (vector-set! seen 0 #t)
+                              (go (if kind d j)))))
+                       ((bytes-at? (vector-ref ls k) "export " 0)
+                        (do (vector-set! exports 0 (append (vector-ref exports 0) (cdr (doc-words (vector-ref ls k)))))
+                            (vector-set! seen 0 #t)
+                            (go (+ k 1))))
+                       ((or (doc-blank? (vector-ref ls k)) (bytes-at? (vector-ref ls k) "#" 0)) (go (+ k 1)))
+                       (else (do (vector-set! seen 0 #t) (go (+ k 1))))))
+      (do (go 0)
+          (vector (vector-ref intro 0) (doc-rev (vector-ref items 0))
+                  (if (null? (vector-ref exports 0)) 'all (vector-ref exports 0)))))))
+(def (doc-comment-end ls k) (if (and (< k (vector-length ls)) (doc-comment? (vector-ref ls k))) (doc-comment-end ls (+ k 1)) k))
+(def (doc-decorated-end ls k) (if (and (< k (vector-length ls)) (bytes-at? (vector-ref ls k) "@" 0)) (doc-decorated-end ls (+ k 1)) k))
+(def (doc-texts ls k j) (if (= k j) nil (cons (doc-trim-right (doc-text (vector-ref ls k))) (doc-texts ls (+ k 1) j))))
+(def (doc-decorators ls j d) (if (= j d) nil (cons (doc-trim-right (vector-ref ls j)) (doc-decorators ls (+ j 1) d))))
+
+(def (doc-undocumented text)
+  (let* ((m (doc-module text)) (exports (vector-ref m 2))
+         (named (map (fn (it) (vector-ref it 1)) (doc-entries (vector-ref m 1)))))
+    (if (eq? exports 'all) nil (keep (fn (x) (not (doc-mem? x named))) exports))))
+(def (doc-entries items) (keep (fn (it) (eq? (vector-ref it 0) 'entry)) items))
+
+;; ------------------------------------------------------------------ the page
+(def (doc-page base text)
+  (let m (doc-module text)
+    (doc-join (append (list (string-append "# " base))
+                      (append (if (null? (vector-ref m 0)) nil (cons "" (doc-markdown (vector-ref m 0))))
+                              (doc-flat (map doc-item-page (vector-ref m 1))))))))
+(def (doc-flat xss) (foldr append nil xss))
+(def (doc-item-page it)
+  (if (eq? (vector-ref it 0) 'section)
+      (append (list "" (string-append "## " (vector-ref it 1)))
+              (if (null? (doc-drop-blank (vector-ref it 2))) nil (cons "" (doc-markdown (doc-drop-blank (vector-ref it 2))))))
+      (append (list "" (string-append "### `" (vector-ref it 1) "`") "" "```python")
+              (append (vector-ref it 3)
+                      (cons "```" (if (null? (vector-ref it 4)) nil (cons "" (doc-markdown (vector-ref it 4)))))))))
+(def (doc-drop-blank ls) (if (and (pair? ls) (equal? (car ls) "")) (doc-drop-blank (cdr ls)) ls))
+;; a comment's lines as Markdown: each code block (a blank line, then lines
+;; indented 4 or more) fenced, its lines 4 less
+(def (doc-markdown ls)
+  (letrec go (fn (ls after-blank)
+               (cond ((null? ls) nil)
+                     ((and after-blank (>= (doc-indent (car ls)) 4) (not (doc-blank? (car ls))))
+                      (let r (doc-code-run ls)
+                        (cons "```python" (append (map (fn (l) (doc-drop l 4)) (car r))
+                                                  (cons "```" (go (cdr r) #f))))))
+                     ((or (doc-blank? (car ls)) (doc-own-line? (car ls))) (cons (car ls) (go (cdr ls) (doc-blank? (car ls)))))
+                     (else (let r (doc-paragraph ls) (append (doc-fill (car r)) (go (cdr r) #f))))))
+    (go ls #t)))
+;; A paragraph's lines filled to 119 columns, as Prettier fills Markdown
+;; (proseWrap always, .prettierrc.json): its words, a `code span` one word
+;; however many spaces it has, as many to a line as fit
+(def doc-width 119)
+(def (doc-own-line? l)             ; a line a paragraph doesn't take in: a list item, a heading, a quote, a table
+  (let t (doc-trim l)
+    (or (> (doc-indent l) 0) (doc-mem? (substring t 0 1) '("-" "*" "+" "#" ">" "|"))
+        (and (>= (string-ref t 0) 48) (<= (string-ref t 0) 57)))))
+(def (doc-paragraph ls)            ; -> (its lines . the rest)
+  (if (or (null? ls) (doc-blank? (car ls)) (doc-own-line? (car ls))) (cons nil ls)
+      (let r (doc-paragraph (cdr ls)) (cons (cons (car ls) (car r)) (cdr r)))))
+(def (doc-fill ls)
+  (letrec go (fn (ws line acc)
+               (cond ((null? ws) (doc-rev (if (equal? line "") acc (cons line acc))))
+                     ((equal? line "") (go (cdr ws) (car ws) acc))
+                     ((<= (+ (doc-chars line) 1 (doc-chars (car ws))) doc-width) (go (cdr ws) (string-append line " " (car ws)) acc))
+                     ((doc-starts-block? (car ws)) (go (cdr ws) (string-append line " " (car ws)) acc))
+                     (else (go (cdr ws) (car ws) (cons line acc)))))
+    (go (doc-span-words (doc-flat (map doc-words ls))) "" nil)))
+(def (doc-starts-block? w)         ; a word that would start a list item or a heading at a line's start
+  (or (doc-mem? w '("-" "*" "+" ">")) (bytes-at? w "#" 0)))
+(def (doc-chars s)                 ; how many characters (code points) s has: its bytes that start one
+  (letrec go (fn (i n) (cond ((= i (string-length s)) n)
+                             ((and (>= (string-ref s i) 128) (< (string-ref s i) 192)) (go (+ i 1) n))
+                             (else (go (+ i 1) (+ n 1)))))
+    (go 0 0)))
+(def (doc-ticks w)                 ; how many backticks w has
+  (letrec go (fn (i n) (if (= i (string-length w)) n (go (+ i 1) (if (= (string-ref w i) 96) (+ n 1) n)))) (go 0 0)))
+(def (doc-span-words ws)           ; words, those inside a code span joined into one
+  (cond ((null? ws) nil)
+        ((and (= (doc-ticks (car ws)) 1) (pair? (cdr ws)))
+         (doc-span-words (cons (string-append (car ws) " " (cadr ws)) (cddr ws))))
+        ((and (= (doc-ticks (car ws)) 3) (pair? (cdr ws)))
+         (doc-span-words (cons (string-append (car ws) " " (cadr ws)) (cddr ws))))
+        (else (cons (car ws) (doc-span-words (cdr ws))))))
+(def (doc-code-run ls)             ; -> (code lines . the rest): indented lines, and blank lines between them
+  (cond ((null? ls) (cons nil nil))
+        ((and (doc-blank? (car ls)) (doc-code-continues? (cdr ls)))
+         (let r (doc-code-run (cdr ls)) (cons (cons "" (car r)) (cdr r))))
+        ((and (not (doc-blank? (car ls))) (>= (doc-indent (car ls)) 4))
+         (let r (doc-code-run (cdr ls)) (cons (cons (car ls) (car r)) (cdr r))))
+        (else (cons nil ls))))
+(def (doc-code-continues? ls)
+  (cond ((null? ls) #f) ((doc-blank? (car ls)) (doc-code-continues? (cdr ls))) (else (>= (doc-indent (car ls)) 4))))
+
+;; ------------------------------------------------------------------ the examples
+;; Every code block of the file's comments, as (line . lines), its first
+;; line's number in the file and its lines 4 less
+(def (doc-code-blocks text)
+  (let* ((ls (list->vector (doc-lines text))) (n (vector-length ls)))
+    (letrec go (fn (k after-blank acc)
+                 (cond ((= k n) (doc-rev acc))
+                       ((not (doc-comment? (vector-ref ls k))) (go (+ k 1) #t acc))
+                       (else
+                        (let t (doc-text (vector-ref ls k))
+                          (if (and after-blank (>= (doc-indent t) 4) (not (doc-blank? t)))
+                              (let e (doc-code-end ls k)
+                                (go e #f (cons (cons (+ k 1) (map (fn (l) (doc-drop (doc-text l) 4)) (doc-slice ls k e))) acc)))
+                              (go (+ k 1) (doc-blank? t) acc))))))
+      (go 0 #t nil))))
+(def (doc-slice ls k e) (if (= k e) nil (cons (vector-ref ls k) (doc-slice ls (+ k 1) e))))
+(def (doc-code-end ls k)           ; past the code block's last indented line
+  (letrec go (fn (j last)
+               (cond ((or (= j (vector-length ls)) (not (doc-comment? (vector-ref ls j)))) last)
+                     ((doc-blank? (doc-text (vector-ref ls j))) (go (+ j 1) last))
+                     ((>= (doc-indent (doc-text (vector-ref ls j))) 4) (go (+ j 1) (+ j 1)))
+                     (else last)))
+    (go k k)))
+(def (doc-expectation l)           ; e  # => v: (e . v), or #f
+  (let i (doc-last-index l "# =>")
+    (if (< i 0) #f (cons (doc-trim-right (substring l 0 i)) (doc-trim (doc-drop l (+ i 4)))))))
+(def (doc-example? b) (pair? (keep doc-expectation (cdr b))))
+;; The program: the file's line count of lines, each example's at its own
+;; lines (so an error in one is at the line the file has it on), its def
+;; on the blank line above it, the import on the first line, and after the
+;; file's lines doc_expect and the calls. An example's lines are its
+;; statements, each `e # => v` a check that e == v, and after its last line
+;; how many of its checks failed.
+(def (doc-examples base text)
+  (let* ((bs (keep doc-example? (doc-code-blocks text))) (n (doc-count bs))
+         (out (transient (vector))))
+    (do (doc-each (fn (l) (push! out "")) (doc-lines text))
+        (push! out "")
+        (vector-set! out 0 (string-append "import \"" base "\"   # " base "'s examples (./eb doc --test): their lines are its"))
+        (doc-each-numbered (fn (k b) (doc-place-example! out base k b)) bs 1)
+        (doc-each (fn (l) (push! out l))
+                   (append (list "def doc_expect(at, got, want):"
+                                 "    if got == want: 0"
+                                 "    else:"
+                                 "        print(string_append(\"!! \", at, \": expected \", show(want), \", got \", show(got)))"
+                                 "        1"
+                                 "doc_failures = foldl((+), 0, [")
+                           (append (doc-calls 1 n)
+                                   (list "])"
+                                         (string-append "if doc_failures == 0: print(\"" base ": "
+                                                        (show-int n) " examples, all as their comments say\")")
+                                         "else:"
+                                         (string-append "    print(string_append(\"" base ": \", show(doc_failures), \" of "
+                                                        (show-int n) " examples not as their comments say\"))")
+                                         "    exit(1)"))))
+        (vector n (doc-join (vec->list (freeze! out)))))))
+(def (doc-each f xs) (if (null? xs) nil (do (f (car xs)) (doc-each f (cdr xs)))))
+(def (doc-each-numbered f xs k) (if (null? xs) nil (do (f k (car xs)) (doc-each-numbered f (cdr xs) (+ k 1)))))
+(def (doc-count xs) (if (null? xs) 0 (+ 1 (doc-count (cdr xs)))))
+(def (doc-place-example! out base k b)   ; b's lines into out at theirs (out's index: its line less 1)
+  (let* ((first (- (car b) 1)) (ls (cdr b)) (checks (transient (vector 0))))
+    (if (< first 2) (error (string-append base ":" (show-int (car b)) ": an example can't start on the file's first two lines"))
+        (do (vector-set! out (- first 1) (string-append "def doc_example_" (show-int k) "():"))
+            (letrec go (fn (ls i)
+                         (cond ((null? ls) i)
+                               ((doc-expectation (car ls))
+                                (let ev (doc-expectation (car ls))
+                                  (if (> (doc-indent (car ls)) 0)
+                                      (error (string-append base ":" (show-int (+ first i 1))
+                                                            ": an example's `# =>` line is one of its statements, not inside a block"))
+                                      (do (vector-set! checks 0 (+ (vector-ref checks 0) 1))
+                                          (vector-set! out (+ first i)
+                                                       (string-append "    doc_failed_" (show-int (vector-ref checks 0)) " = doc_expect(\""
+                                                                      base ":" (show-int (+ first i 1)) "\", " (car ev) ", " (cdr ev) ")"))
+                                          (go (cdr ls) (+ i 1))))))
+                               ((doc-blank? (car ls)) (go (cdr ls) (+ i 1)))
+                               (else (do (vector-set! out (+ first i) (string-append "    " (car ls))) (go (cdr ls) (+ i 1))))))
+              (vector-set! out (+ first (go ls 0)) (string-append "    " (doc-sum "doc_failed_" (vector-ref checks 0)))))))))
+(def (doc-sum prefix n)            ; doc_failed_1 + ... + doc_failed_n
+  (if (= n 1) (string-append prefix "1") (string-append (doc-sum prefix (- n 1)) " + " prefix (show-int n))))
+(def (doc-calls k n)               ; doc_example_k(), ... doc_example_n()
+  (if (> k n) nil (cons (string-append "    doc_example_" (show-int k) "(),") (doc-calls (+ k 1) n))))

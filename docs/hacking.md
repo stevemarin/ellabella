@@ -10,9 +10,10 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   the evaluator; `lib/bracket.eb`/`place.eb`/`code.eb`/`later.eb` brackets and generation; `lib/hosted.eb` Core to C;
   `lib/cgen.eb` kernels to C; `lib/bigint.eb` integers past i64 (99); `lib/surface.eb` the `.ella` reader,
   `lib/surface-print.eb` its printer; `lib/errors.eb` how an error in a `.ella` file is reported (104);
-  `lib/formatter.eb` the formatter (106, `./eb fmt`); `lib/lsp.eb` what `./eb check --json` prints (107);
-  `lib/types.eb` the type checker (90); `lib/std.ella` the standard library for programs; `lib/unicode.ella` graphemes
-  and normalization (100), its tables `lib/unicode-tables.ella`, which `lib/unicode-gen.ella` writes from the UCD.
+  `lib/formatter.eb` the formatter (106, `./eb fmt`); `lib/lsp.eb` what `./eb check --json` prints (107); `lib/doc.eb`
+  doc comments (108, `./eb doc`); `lib/types.eb` the type checker (90); `lib/std.ella` the standard library for
+  programs, its reference `docs/std.md` written from its `##` comments; `lib/unicode.ella` graphemes and normalization
+  (100), its tables `lib/unicode-tables.ella`, which `lib/unicode-gen.ella` writes from the UCD.
 - `builtins.eb`: effects, privileged names, the primitives' names (`prims`) and types (`types`). `base.eb`: the Python
   prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed.
 - `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one
@@ -23,7 +24,8 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   the language server it starts (`server.js`, 107), which runs `./eb check --json` and `./eb fmt`.
 - Docs: README.md (results table), docs/roadmap-usable.md (plan, §6.1 the open steps), docs/roadmap-done.md (the
   finished steps' rows), docs/reference.md (the language, its examples run by tests/reference.py), docs/guide.md,
-  docs/surface-syntax.md, docs/types.md.
+  docs/surface-syntax.md, docs/types.md, docs/std.md (std.ella's reference, generated: edit std.ella's `##` comments,
+  then `./eb doc lib/std.ella docs/std.md`; 108's golden checks it and runs their examples).
 
 ## Native libraries
 
@@ -82,6 +84,7 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 ./eb build file.msp [dir/name]              # run it, then write its kernels as C (41, 64)
 ./eb fmt [--check] file.ella ...            # format in place (106); --check: name those it would change, status 1
 ./eb check [--json] [--stdin] file.ella     # build it, not run it (107): its errors; --json: them and its names; --stdin: the editor's text
+./eb doc [--check | --test] file.ella [page.md]  # its page from its ## comments (108); --check: page.md current, every export documented; --test: its examples
 build/native/eb --build | --seed            # the native program builds itself (62b), or writes bootstrap/eb-seed.c
 python3 tests/all.py [--self] [--no-verify] [NAME ...]  # every harness at once (self if asked), mypy, ruff; reuses unchanged runs
 python3 tests/golden.py [--interpret | --compile] [-v] [NN ...]  # every experiment, both modes, vs tests/golden/; --update rewrites; --self: with eb1, and eb1 builds eb2 (S4)

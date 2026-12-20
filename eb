@@ -10,6 +10,9 @@
 #   ./eb check [--json] [--stdin] file     build it without running it (107): its errors, status 1
 #                                          if any; --json: them and its names, for the language
 #                                          server; --stdin: its text from stdin
+#   ./eb doc [--check | --test] file.ella [page.md]   its page from its doc comments (108), into
+#                                          page.md or printed; --check: status 1 if page.md isn't
+#                                          that or an export has no doc comment; --test: its examples run
 #   ./eb --self ...                        with eb1, the native program built by the native program (62)
 #
 # What it runs is eb0, build/native/eb-native-KEY (build/native/eb links to
@@ -115,7 +118,7 @@ FLAGS=()
 FILES=()
 PROGRAM_ARGS=()  # after a program's file: its own (101)
 for a in ${ARGS[@]+"${ARGS[@]}"}; do
-  if ((${#FILES[@]} == 1)) && [[ ${FILES[0]} != build && ${FILES[0]} != fmt && ${FILES[0]} != check ]]; then
+  if ((${#FILES[@]} == 1)) && [[ ${FILES[0]} != build && ${FILES[0]} != fmt && ${FILES[0]} != check && ${FILES[0]} != doc ]]; then
     PROGRAM_ARGS+=("$a")
     continue
   fi
@@ -147,6 +150,18 @@ if [[ ${FILES[0]:-} == fmt ]]; then
     exit 2
   fi
   exec "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} --fmt "${FILES[@]:1}"
+fi
+
+if [[ ${FILES[0]:-} == doc ]]; then
+  if ((${#FILES[@]} < 2 || ${#FILES[@]} > 3)); then
+    echo "usage: eb doc [--check | --test] file.ella [page.md]"
+    exit 2
+  fi
+  if [[ " ${FLAGS[*]-} " == *" --test "* ]]; then
+    run "${FILES[1]}" --doc
+    exit
+  fi
+  exec "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} --doc "${FILES[@]:1}"
 fi
 
 if [[ ${FILES[0]:-} == check ]]; then

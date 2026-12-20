@@ -1,0 +1,40 @@
+# shapes.ella — a module with doc comments, for 108
+
+## Shapes in the plane, and their areas: a module documented by its `##`
+## comments.
+
+## Kinds
+
+## A shape: a circle of radius r, or a rectangle w by h; `make_circle(r)` and `make_rect(w, h)` make them.
+@derive(eq)
+variant shape:
+    circle(r: int)
+    rect(w: int, h: int)
+
+## The area of s. A circle's uses 3 for pi, which is close enough here.
+##
+##     area(make_rect(2, 3))  # => 6
+##     area(make_circle(1))   # => 3
+def area(s: shape) -> int:
+    match s:
+        circle(r): 3 * r * r
+        rect(w, h): w * h
+
+## s with each length k times as long, so its area k² as large.
+##
+##     s = scale(make_rect(1, 2), 3)
+##     s                          # => make_rect(3, 6)
+##     area(s) == 9 * area(make_rect(1, 2))  # => true
+def scale(s: shape, k: int) -> shape:
+    match s:
+        circle(r): make_circle(r * k)
+        rect(w, h): make_rect(w * k, h * k)
+
+## Splices
+
+## `twice(e)` is `e + e`, e's code written twice.
+##
+##     twice(area(make_rect(1, 2)))  # => 4
+splice twice(e: syntax):
+    c = code_of(e)
+    `($c + $c)

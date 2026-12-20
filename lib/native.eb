@@ -41,6 +41,7 @@
 (import "errors.eb")
 (import "formatter.eb")
 (import "lsp.eb")
+(import "doc.eb")
 (export native-main native-links)
 
 ;; ---------------------------------------------------------------- surface-show
@@ -638,6 +639,11 @@
 ;;                           the status 1 if any; --json: the errors and what
 ;;                           expansion knew of its names, for the language
 ;;                           server (lsp.eb); --stdin: its text from stdin
+;;   --doc [--check | --test] file.ella [page.md]   its doc comments (108;
+;;                           ./eb doc, doc.eb): its page written to page.md,
+;;                           or printed; --check: the status 1 if page.md
+;;                           isn't that or an export has no doc comment;
+;;                           --test: its examples run
 (def (native-main out read args built-stdlib compile-c run-c load-c clock call-c write-c io)
   (let* ((split (split-at-file (args) nil))   ; eb's flags, then the file, then the program's own arguments (101)
          (flags (car split))
@@ -647,7 +653,7 @@
          (dirs (keep (fn (a) (bytes-at? a "--stdlib=" 0)) flags))
          (stdlib (if (null? dirs) built-stdlib (substring (car dirs) 9 (string-length (car dirs)))))
          (mode (cond ((in-list? "--build" flags) 'build) ((in-list? "--seed" flags) 'seed) ((in-list? "--fmt" flags) 'fmt)
-                     ((in-list? "--check-only" flags) 'check) (else 'run)))
+                     ((in-list? "--check-only" flags) 'check) ((in-list? "--doc" flags) 'doc) (else 'run)))
          (seed (path-join stdlib "bootstrap/eb-seed.c"))
          (quiet (transient (vector 0)))   ; print's quiet depth: (%quiet), and erasing (later.eb's)
          ;; --check-proofs: every C built a debug build, a false proof trapping (42, 73)
@@ -702,6 +708,9 @@
                                ((eq? mode 'check)                 ; ./eb check (107)
                                 (let text (if (in-list? "--stdin" flags) ((caddr (assoc 'read-stdin io))) (read file))
                                   (if (> (check-program file text (in-list? "--json" flags) out) 0) (c-exit 1) nil)))
+                               ((eq? mode 'doc)                   ; ./eb doc (108)
+                                (doc-command file (if (null? program-args) #f (car program-args))
+                                             (in-list? "--check" flags) (in-list? "--test" flags) out read write-c))
                                ((eq? mode 'run)
                                    (do (let checked (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out)))
                                          (if (in-list? "--stdin" flags)   ; its text from stdin (107's generated code)
@@ -756,6 +765,29 @@
                   (c-exit 1))))
         (do (report-checked out "level" file errors (fn (e) (unbound-hints e (append (map-keys gl) (map-keys ps)))))
             (c-exit 1)))))
+;; ./eb doc (108): file's page (doc.eb's) printed, written to page, or,
+;; with check, compared with page's text; an export with no doc comment
+;; said. With test, its examples run: doc.eb's program, as file.examples.ella
+;; beside it (so it imports file by its base name), checked and run as a
+;; program is.
+(def (doc-command file page check test out read write)
+  (let* ((text (read file)) (base (basename file)))
+    (if test
+        (let ex (doc-examples base text)
+          (if (= (vector-ref ex 0) 0) (out (string-append base ": no examples"))
+              (let path (string-append (if (ella-file? file) (substring file 0 (- (string-length file) 5)) file) ".examples.ella")
+                (run-source path (vector-ref ex 1) (fn (forms) (program-checked? forms path out))))))
+        (let* ((p (doc-page base text)) (missing (doc-undocumented text)))
+          (do (if (null? missing) nil
+                  (out (string-append "!! " base ": exported, with no doc comment: " (foldl (fn (acc x) (if (equal? acc "") x (string-append acc " " x))) "" missing))))
+              (cond (check
+                     (let r (try (fn () (read page)))
+                       (cond ((not (and (car r) (equal? (cdr r) p)))
+                              (do (out (string-append "!! " page ": not what ./eb doc writes from " base)) (c-exit 1)))
+                             ((pair? missing) (c-exit 1))
+                             (else nil))))
+                    (page (write page p))
+                    (else (out (substring p 0 (- (string-length p) 1))))))))))
 ;; ./eb check (107): the program built as a run builds it, then checked,
 ;; but not run -> how many errors. Each is printed as a run prints it, or
 ;; with json the errors and ex-index's names as lsp.eb's JSON. The text is

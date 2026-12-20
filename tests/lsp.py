@@ -12,7 +12,7 @@ would show:
                 def, a parameter, an assignment and a lambda's parameter go
                 to their binding, the right one of two same-named; a
                 prelude splice (record) goes into prelude.eb
-  hover         std.ella's header entry for its name; a local def's head
+  hover         std.ella's doc comment for its name (108); a local def's head
   completion    after an import's file, what std.ella exports and the
                 import doesn't list yet; in a body, the locals, the imports,
                 the splices and the language's names
@@ -218,7 +218,8 @@ def session() -> list[tuple[str, bool, str]]:
     # ---- hover
     h = c.request("textDocument/hover", {"textDocument": {"uri": u}, "position": pos(text, row + 1, "split_lines")})
     v = h and h["contents"]["value"]
-    expect("hover: std.ella's header entry", v and "split_lines(s)" in v and "without their newlines" in v, v)
+    expect("hover: std.ella's doc comment", v and "def split_lines(s: str) -> list[str]" in v
+           and "without their newlines" in v and '```ella\nsplit_lines("a\\nb\\n")' in v, v)  # fmt: skip
     h = c.request("textDocument/hover", {"textDocument": {"uri": u}, "position": pos(text, sq1 + 1, "hash?")})
     v = h and h["contents"]["value"]
     expect("hover: a local def's head", v and "def hash?(row, col)" in v, v)

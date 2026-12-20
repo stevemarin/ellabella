@@ -132,8 +132,8 @@
     2 |     if line == "": error("parse: an empty line in", ["a", "", "b"])
       |                    ^^^^^
 === in the standard library (in-std.ella, status 1)
-!! std.ella:189:19: error[error]: last: an empty list
-    189 |     if null?(xs): error("last: an empty list")
+!! std.ella:114:19: error[error]: last: an empty list
+    114 |     if null?(xs): error("last: an empty list")
         |                   ^^^^^
 === car of a number (run-type.ella, status 1)
 !! run-type.ella:1:17: error[type]: car of 5

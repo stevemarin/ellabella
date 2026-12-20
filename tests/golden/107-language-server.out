@@ -62,7 +62,7 @@ status 1
 === --json: what expansion knew of the names
 no diagnostics: #t
 total, the program's:  {"name":"total","id":"total·q0","at":"/experiments/107/main.ella:4:1","stage":0}
-split_lines, std.ella's: {"name":"split_lines","id":"split-lines·q1","at":"/lib/std.ella:274:1","stage":0}
+split_lines, std.ella's: {"name":"split_lines","id":"split-lines·q1","at":"/lib/std.ella:266:1","stage":0}
 in the program's scope: {"name":"split_lines","id":"split-lines·q1"}
 a splice in scope: {"name":"record","module":"/prelude.eb"}
 a global: #t

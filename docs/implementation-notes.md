@@ -319,6 +319,15 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   effects. An error's name not on its form's line is looked for on the lines continuing it (indented further), so a
   misspelt `>>>` step is underlined where it is. tools/vscode-ella/server.js reads that and tree-sitter's tree; what it
   knows of the language's binding forms (def, fn, `=>`, for, while, a match's clauses) is in its `bindingsAt`.
+- Since 108 lib/doc.eb reads a file's `##` comments by lines, not through surface.eb: a definition is a line at column
+  0 that starts with a declaring word (`def`, `splice`, `record`, `variant`, `trait`, `instance`) or is `name = ...`,
+  after a doc comment and any decorator lines; its signature is its head (to the `:` at bracket depth 0, over lines
+  while brackets are open) or, for a declaration, its line and the block under it. Its examples program
+  (`./eb doc --test`, native-main's `--doc --test`) is run by run-source as `file.examples.ella` beside the file, never
+  written: it has the file's line count, each example's lines at the file's lines (its `def` on the blank line above),
+  the import on line 1 and `doc_expect` after the last, so an error in an example names its line. The page fills
+  paragraphs at 119 columns, a code span one word, as Prettier does, so docs/std.md needs no ignore rule; the server's
+  hover (server.js's `describe`) reads the same `##` lines.
 - Since 94e types.eb's `resolve!` rewrites, among the forms `type-check-program` returns, a call of a prelude trait's
   name (`builtin-resolved`) or a program's trait's method whose bounded type parameter it knows as a type with the
   instance into a call of the instance's global, from state 45. `with-bounds` takes the def's arity, declares the def

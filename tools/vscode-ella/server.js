@@ -18,8 +18,8 @@
 //                     definition (std.ella's, the prelude's splices ...).
 //   references        the uses of what a name refers to: in the file, and in
 //                     the workspace's .ella files that import its module.
-//   hover             a def's head and the comment above it; for a module
-//                     whose header lists its names (std.ella), its entry.
+//   hover             a def's head and its doc comment (## lines, 108: the
+//                     text ./eb doc writes), else the comment above it.
 //   completion        the names in scope: locals, the program's and its
 //                     imports', splices, the language's; after an import's
 //                     file, what that module exports.
@@ -488,23 +488,50 @@ const locationOf = t => ({
 });
 
 // ------------------------------------------------------------ hover
-// A definition's text: its head, and the comment above it; or its entry in
-// its file's header, where the header lists names (std.ella)
+// A definition's text: its head, and its doc comment (108: the ## lines
+// above it, decorators between, the text ./eb doc puts in its page, code
+// blocks fenced), else the plain comment above it
 function describe(t, name, kind) {
   const lines = linesOf(t.path);
   const ella = t.path.endsWith('.ella');
   const comment = ella ? '#' : ';';
-  const entry = ella ? headerEntry(lines, name) : null;
   const head = headText(lines, t.line, ella);
-  const above = [];
-  for (let i = t.line - 1; i >= 0 && lines[i].trim().startsWith(comment); i--) above.unshift(lines[i].trim().replace(/^[#;]+ ?/, ''));
+  let i = t.line - 1;
+  while (ella && i >= 0 && lines[i].startsWith('@')) i--;
   const parts = [`\`\`\`${ella ? 'ella' : 'scheme'}\n${head}\n\`\`\``];
-  if (entry) parts.push('```\n' + entry + '\n```');
-  else if (above.length && !(t.line < headerEnd(lines) && ella)) parts.push(above.join('\n'));
+  const doc = [];
+  for (let j = i; ella && j >= 0 && lines[j].startsWith('##'); j--) doc.unshift(lines[j].replace(/^## ?/, '').trimEnd());
+  if (doc.length) parts.push(docMarkdown(doc));
+  else {
+    const above = [];
+    for (let j = i; j >= 0 && lines[j].trim().startsWith(comment); j--) above.unshift(lines[j].trim().replace(/^[#;]+ ?/, ''));
+    if (above.length && !(ella && isHeader(lines, i))) parts.push(above.join('\n'));
+  }
   parts.push(`*${kind}*, ${path.basename(t.path)}:${t.line + 1}`);
   return parts.join('\n\n');
 }
-function headerEnd(lines) { let i = 0; while (i < lines.length && lines[i].startsWith('#')) i++; return i; }
+// a comment that runs up to the file's first line is the file's, not a def's
+function isHeader(lines, i) { for (let j = i; j >= 0; j--) if (!lines[j].startsWith('#')) return false; return true; }
+// a doc comment's lines as Markdown, as lib/doc.eb's doc-markdown makes them:
+// a block indented 4 after a blank line is code
+function docMarkdown(ls) {
+  const out = [];
+  let afterBlank = true;
+  for (let k = 0; k < ls.length;) {
+    if (afterBlank && /^ {4}\S/.test(ls[k])) {
+      let end = k; // past its last indented line: blank lines between them are its
+      for (let j = k; j < ls.length && (!ls[j].trim() || /^ {4}/.test(ls[j])); j++) if (ls[j].trim()) end = j + 1;
+      out.push('```ella', ...ls.slice(k, end).map(l => l.slice(4)), '```');
+      k = end;
+      afterBlank = false;
+    } else {
+      out.push(ls[k]);
+      afterBlank = !ls[k].trim();
+      k++;
+    }
+  }
+  return out.join('\n');
+}
 // a def's head: its line up to the : that starts its body (outside brackets)
 function headText(lines, row, ella) {
   const text = (lines[row] || '').trim();
@@ -518,19 +545,6 @@ function headText(lines, row, ella) {
     else if (c === ':' && depth === 0 && text[i + 1] !== ':') return text.slice(0, i);
   }
   return text;
-}
-// std.ella's header: "#   name(args)   what it does", continued on lines indented further
-function headerEntry(lines, name) {
-  const end = headerEnd(lines);
-  const at = new RegExp(`(^|\\s)${name.replace(/[?!*+.^$()[\]{}|\\-]/g, '\\$&')}(\\(|\\s|$)`);
-  for (let i = 0; i < end; i++) {
-    const body = lines[i].slice(1);
-    if (!at.test(body) || !/^ {3}\S/.test(body)) continue;
-    const out = [body.trim()];
-    for (let j = i + 1; j < end && /^ {5,}\S/.test(lines[j].slice(1)); j++) out.push(lines[j].slice(1).trim());
-    return out.join('\n');
-  }
-  return null;
 }
 
 handlers['textDocument/hover'] = ({ textDocument, position }) => {
