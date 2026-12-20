@@ -13,6 +13,8 @@
 #   ./eb doc [--check | --test] file.ella [page.md]   its page from its doc comments (108), into
 #                                          page.md or printed; --check: status 1 if page.md isn't
 #                                          that or an export has no doc comment; --test: its examples run
+#   ./eb repl [session.img]               a REPL (109): stdin's inputs run in a session, which
+#                                          :save writes to session.img, and a start restores
 #   ./eb --self ...                        with eb1, the native program built by the native program (62)
 #
 # What it runs is eb0, build/native/eb-native-KEY (build/native/eb links to
@@ -118,7 +120,7 @@ FLAGS=()
 FILES=()
 PROGRAM_ARGS=()  # after a program's file: its own (101)
 for a in ${ARGS[@]+"${ARGS[@]}"}; do
-  if ((${#FILES[@]} == 1)) && [[ ${FILES[0]} != build && ${FILES[0]} != fmt && ${FILES[0]} != check && ${FILES[0]} != doc ]]; then
+  if ((${#FILES[@]} == 1)) && [[ ${FILES[0]} != build && ${FILES[0]} != fmt && ${FILES[0]} != check && ${FILES[0]} != doc && ${FILES[0]} != repl ]]; then
     PROGRAM_ARGS+=("$a")
     continue
   fi
@@ -162,6 +164,15 @@ if [[ ${FILES[0]:-} == doc ]]; then
     exit
   fi
   exec "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} --doc "${FILES[@]:1}"
+fi
+
+if [[ ${FILES[0]:-} == repl ]]; then
+  if ((${#FILES[@]} > 2)); then
+    echo "usage: eb repl [session.img]"
+    exit 2
+  fi
+  [[ -t 0 && -t 1 ]] && FLAGS+=(--prompt)  # a terminal: prompts; else each input echoed
+  exec "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} --repl "${FILES[@]:1}"
 fi
 
 if [[ ${FILES[0]:-} == check ]]; then

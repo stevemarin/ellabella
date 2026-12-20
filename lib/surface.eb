@@ -1087,4 +1087,12 @@
 (def (surface-read src)
   (let p (list->vector (lex src 0 1 0 (list 0) nil))
     (map (fn (f) (depattern (resolve f nil)))
-         (foldr append nil (map top (car (groups p 0 'eof nil)))))))
+         (foldr append nil (map top (top-groups p 0 nil))))))
+;; The file's lines, as groups reads them; a name or a constant alone on a
+;; line is (do x) there, so it has the line's position (and x, a name, is
+;; in the module's scope, as a form's names are)
+(def (top-groups p i acc)
+  (cond ((eq? (kind p i) 'eof) (rev acc))
+        ((eq? (kind p i) 'nl) (top-groups p (+ i 1) acc))
+        (else (let* ((line (lno p i)) (g (group p i)))
+                (top-groups p (cdr g) (cons (if (form? (car g)) (car g) (mk line (list 'do (car g)))) acc))))))

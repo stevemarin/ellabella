@@ -1,6 +1,7 @@
 # The commands docs/hacking.md lists, by name: make help shows them.
 #
 #   make run FILE=experiments/01-power.msp [ARGS="..."]
+#   make repl [SESSION=session.img]
 #   make test                     every harness (tests/all.py)
 #   make docs lsp-install         docs/std.md, then the VS Code extension
 #
@@ -16,7 +17,7 @@ VSIX = $(VSCODE)/ella-$(shell node -p "require('./$(VSCODE)/package.json').versi
 EMPTY := build/empty.ella
 
 .DEFAULT_GOAL := help
-.PHONY: help build self run check fmt fmt-check test test-self test-fresh golden golden-update \
+.PHONY: help build self run repl check fmt fmt-check test test-self test-fresh golden golden-update \
         docs docs-check docs-test md md-check lsp lsp-test lsp-package lsp-install \
         grammar grammar-cli seed clean
 
@@ -36,6 +37,9 @@ self: $(EMPTY)  ## build eb1, the native program built by the native program (62
 run:  ## run FILE (ARGS: the program's own arguments)
 	@test -n "$(FILE)" || { echo "usage: make run FILE=file.ella [ARGS=...]"; exit 2; }
 	$(EB) $(FILE) $(ARGS)
+
+repl:  ## a REPL (109); SESSION=file.img: restored from it, :save writes it
+	$(EB) repl $(SESSION)
 
 check:  ## build FILE without running it (107): its errors
 	@test -n "$(FILE)" || { echo "usage: make check FILE=file.ella"; exit 2; }

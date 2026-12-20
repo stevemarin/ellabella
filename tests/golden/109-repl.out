@@ -1,0 +1,74 @@
+=== the first session
+> import "../../../lib/std.ella" string_index
+> def square(x): x * x
+> squares = map(square, [1, 2, 3, 4])
+> total = foldl((+), 0, squares)
+> def slow(n):
+.     print("working out", n)
+.     n * 2
+> answer = slow(21)
+working out 21
+> squares
+[1, 4, 9, 16]
+> def square(x): x + x
+  squares: again, as what it reaches changed
+  total: again, as what it reaches changed
+> squares
+[2, 4, 6, 8]
+> total
+20
+> def power[n](x):
+.     if n == 0: 1
+.     elif n % 2 == 0:
+.         half = power[n / 2](x)
+.         half * half
+.     else: x * power[n - 1](x)
+> p5 = generated(power, 5)
+> p5
+fn(x):
+    half = x * 1
+    half2 = half * half
+    x * (half2 * half2)
+> power[5](2)
+32
+> string_index("hello", "l")
+2
+> nope + 1
+!! repl.ella:24:1: error[unbound]: unbound variable nope
+    24 | nope + 1
+       | ^^^^
+       = hint: did you mean none?
+> def wrong(x: int) -> int: x + "a"
+!! repl.ella:25:29: error[type]: + expects numbers, but an argument has type str
+    25 | def wrong(x: int) -> int: x + "a"
+       |                             ^
+> [1, 2,
+.  3]
+[1, 2, 3]
+> :save
+saved 7 definitions to session.img, these as their source (not imageable): power
+
+=== the second, from its image
+restored 7 definitions from session.img: 6 from the image, 1 run
+> answer
+42
+> squares
+[2, 4, 6, 8]
+> p5
+fn(x):
+    half = x * 1
+    half2 = half * half
+    x * (half2 * half2)
+> power[3](3)
+27
+> def square(x): x * 10
+  squares: again, as what it reaches changed
+  total: again, as what it reaches changed
+> squares
+[10, 20, 30, 40]
+> total
+100
+> answer
+42
+> :quit
+

@@ -319,6 +319,17 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   effects. An error's name not on its form's line is looked for on the lines continuing it (indented further), so a
   misspelt `>>>` step is underlined where it is. tools/vscode-ella/server.js reads that and tree-sitter's tree; what it
   knows of the language's binding forms (def, fn, `=>`, for, while, a match's clauses) is in its `bindingsAt`.
+- Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
+  expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
+  in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see
+  the new value). The generation cache's state (44) is always on in a REPL, its directory `#f` unless `--cache` gives
+  one (`cached-def`, `cached-esc` and `cache-report` need a directory): its `def-hash` is what says a value must run
+  again. A REPL runs interpreted, as an image holds an interpreted closure (its environment `G`) but not a compiled
+  one. An input's text is padded with newlines to its line in the session, so positions, errors and hashes (canon
+  includes `where`) are the session's; a restore expands the saved inputs at the same lines, registers each name's last
+  def, runs the imports' forms, defines the functions and then the values, and compares hashes. surface.eb's
+  `top-groups` reads a file's lines as `groups` did, but a name or constant alone on a line becomes `(do x)` at its
+  line, since `top` and `at-build` took every top-level item for a form.
 - Since 108 lib/doc.eb reads a file's `##` comments by lines, not through surface.eb: a definition is a line at column
   0 that starts with a declaring word (`def`, `splice`, `record`, `variant`, `trait`, `instance`) or is `name = ...`,
   after a doc comment and any decorator lines; its signature is its head (to the `:` at bracket depth 0, over lines

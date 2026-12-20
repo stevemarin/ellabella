@@ -25,7 +25,8 @@
 ;;   -1 (name -> (file . where)), 14 the file of its own source, if not
 ;;   path's, 15 exports ('all, or a list), 16 a plain import's names for
 ;;   stage -1 code, 17 where each of its splices is defined (name -> where,
-;;   107's index).
+;;   107's index), and in a REPL's session only, 18 #t: its names may be
+;;   defined again (109).
 ;; A module's name, defined at stage s of an instance for phase p, is the
 ;; symbol name·qN, N numbering (path, p): no source text can write it, and
 ;; it prints as name.
@@ -87,7 +88,8 @@
         ex-basename ex-statement? ex-clip-flat ex-splice-of ex-splice-fn ex-splice-fixed ex-here
         ex-splice-located ex-syntax ex-syntax-env ex-syntax-datum ex-syntax-n ex-syntax-module
         ex-nth ex-var-binding? ex-splice? ex-module-build? ex-config ex-fn-asts ex-source-path ex-check-forms path-join
-        ex-instance ex-instance-fn ex-instances ex-ev ex-index)
+        ex-instance ex-instance-fn ex-instances ex-ev ex-index
+        repl-start! repl-expand repl-def-name repl-own? repl-def-hash repl-run-form repl-register! repl-define!)
 
 ;; ---------------------------------------------------------------- state
 (def (ex-init! cfg read)
@@ -278,7 +280,7 @@
     (if (null? c) name
         (let* ((w (core-where form)) (file (if (= (string-length w) 0) "" (where-file w)))
                (i (if (= stage 0) 12 13)) (prev (map-get (cx c i) name #f)))
-          (do (if prev
+          (do (if (and prev (not (and (> (vector-length c) 18) (cx c 18))))   ; a REPL's session may (109)
                   (let* ((own (if (cx c 14) (cx c 14) (basename (cx c 0))))
                          (loads (and (not (equal? (car prev) "")) (not (equal? (car prev) own))
                                      (not (equal? file "")) (not (equal? file own))
@@ -563,7 +565,7 @@
                 (do (if (and (core? e) (> (vector-length (core-items e)) 0) (eq? (vector-ref (core-items e) 0) 'fn))
                         (map-set! (st 28) x e)
                         (map-remove! (st 28) x))
-                    (let v (if (and (st 44) (core? e) (> (vector-length (core-items e)) 0)
+                    (let v (if (and (st 44) (cache-st 0) (core? e) (> (vector-length (core-items e)) 0)
                                     (not (eq? (vector-ref (core-items e) 0) 'quote)))
                                (cached-def x e genv)
                                (eb-ev e genv))
@@ -633,7 +635,7 @@
                            (let c (string-ref s i) (if (and (>= c 48) (<= c 57)) (go (+ i 1) (+ (* n 10) (- c 48))) n))))
     (go 0 0)))
 (def (cache-report out)            ; cli.py's report_cache
-  (if (st 44)
+  (if (and (st 44) (cache-st 0))
       (let s (cache-st 5)
         (do (out (string-concat (list "cache: " (show-int (vector-ref s 0)) " hits, " (show-int (vector-ref s 1)) " stored, "
                                       (show-int (vector-ref s 2)) " with effects, " (show-int (vector-ref s 3)) " not imageable")))
@@ -650,7 +652,7 @@
 ;; escape's code, now; cached when it is a top-level ~'s and binds nothing
 ;; (its environment the globals), so it depends on nothing but its code.
 (def (ex-ev ast env)
-  (if (and (st 46) (st 44) (eq? env (st 6))) (cached-esc ast env) (eb-ev ast env)))
+  (if (and (st 46) (st 44) (cache-st 0) (eq? env (st 6))) (cached-esc ast env) (eb-ev ast env)))
 (def (esc-read! path text)         ; read-file at stage -1: what a cached $ read
   (do (if (st 47) (push! (st 47) (cons path (content-digest text))) nil) text))
 (def (esc-name ast)                ; $ where it is, as one word: $97.ella:12
@@ -818,19 +820,64 @@
 ;; forms) -> #t to run them: the level check of the whole program, once it
 ;; is expanded (cli.py's, check.eb's check-forms).
 (def (run-source file text checked)
-  (do (st-set! 53 (map-size (genv-globals (st 6))))
-      (ex-run-forms (expand-forms (source-forms (config 'prelude) "prelude") nil))
-      (let* ((pp (string-append (config 'stdlib) "/prelude.eb"))
-             (pc (new-ctx pp 0 #f (splices-here) #f)))
-        (do (st-set! 52 pc)
-            (ex-run-forms (expand-forms (source-forms (read-text pp) pp) pc))
-            (st-set! 16 (box-map (cx pc 8)))))
+  (do (run-preludes!)
       (let pc (new-ctx file 0 #t (st 16) #t)
         (do (st-set! 27 pc)
             (st-set! 49 (if (ends-with? file ".ella") 'value #f))   ; (104)
             (let forms (expand-forms (source-forms text file) pc)
               (let fs (if checked (checked forms) forms)   ; (checked forms): the forms to run, or #f
                 (if fs (ex-run-forms fs) nil)))))))
+
+;; The Python prelude, then prelude.eb, run, its splices the program's
+(def (run-preludes!)
+  (do (st-set! 53 (map-size (genv-globals (st 6))))
+      (ex-run-forms (expand-forms (source-forms (config 'prelude) "prelude") nil))
+      (let* ((pp (string-append (config 'stdlib) "/prelude.eb"))
+             (pc (new-ctx pp 0 #f (splices-here) #f)))
+        (do (st-set! 52 pc)
+            (ex-run-forms (expand-forms (source-forms (read-text pp) pp) pc))
+            (st-set! 16 (box-map (cx pc 8)))))))
+
+;; ---------------------------------------------------------------- a REPL's session (109)
+;; ./eb repl (native.eb's repl-command): the session is the program's
+;; module, file (repl.ella, in the current directory), whose names may be
+;; defined again (its slot 18); each input is expanded in it, then run. The
+;; generation cache's state (44) is on, its directory perhaps #f (no
+;; entries), for its hashes: a definition whose hash an input changed is
+;; run again.
+(def (repl-start! file)
+  (do (run-preludes!)
+      (let pc (new-ctx file 0 #t (st 16) #t)
+        (do (push! pc #t)            ; 18: its names may be defined again
+            (st-set! 27 pc)
+            (st-set! 49 'value)))))
+(def (repl-expand text)            ; an input's text, its lines numbered as the session's -> its forms
+  (let pc (st 27) (expand-forms (source-forms text (cx pc 0)) pc)))
+(def (repl-def-name c)             ; c's name if it is a def of the session's own (not an import's), else #f
+  (and (def-name-of c) (repl-own? c) (def-name-of c)))
+(def (repl-own? c)                 ; is c the session's own form?
+  (let w (if (core? c) (core-where c) "")
+    (and (> (string-length w) 0) (equal? (where-file w) (basename (cx (st 27) 0))))))
+(def (repl-def-hash name) (car (def-hash name)))
+(def (repl-run-form c)             ; as a program's top-level form runs: the cache registers a def
+  (do (cache-register! (list c)) (run-form c)))
+(def (repl-register! c) (cache-register! (list c)))
+(def (repl-define! c v)            ; a def's value, given (an image's): registered as run-form would, not run
+  (let n (def-name-of c)
+    (do (cache-register! (list c))
+        (if (eq? (map-get (cache-st 2) n #f) c) nil (cache-define! n c))
+        (define-global! n v)
+        (let items (core-items c)
+          (if (core? (vector-ref items 1))
+              (let xs (core-items (vector-ref items 1))
+                (map-set! (st 28) n (core (vector 'fn (core (list->vector (vec-from xs 1)) "")
+                                                 (if (= (vector-length items) 3) (vector-ref items 2)
+                                                     (core (list->vector (cons 'do (vec-from items 2))) "")))
+                                    "")))
+              (let e (vector-ref items 2)
+                (if (and (core? e) (> (vector-length (core-items e)) 0) (eq? (vector-ref (core-items e) 0) 'fn))
+                    (map-set! (st 28) n e)
+                    nil)))))))
 
 ;; What expansion knows of a program, for the language server (107; native
 ;; .eb's ./eb check --json), as far as it got: (modules scope splices

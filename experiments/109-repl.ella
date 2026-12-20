@@ -1,0 +1,60 @@
+# 109 — a REPL
+#
+#   ./eb experiments/109-repl.ella
+#
+# There was no interactive way to try code. ./eb repl reads inputs from
+# stdin (lib/native.eb's repl-command):
+#
+#   an input        a line; or, if a line of it ends with `:` (a block) or
+#                   leaves a bracket open, the lines up to a blank one
+#   x               an expression: its value printed, as a .ella file
+#                   writes it, and code in the surface syntax (46)
+#   def, x = e      a definition, which may be made again: the session is
+#                   one module, repl.ella in the current directory, whose
+#                   names may be defined more than once
+#   :save [file]    the session as an image (32), to file or to the one
+#                   ./eb repl was started with
+#   :quit           the end, as the end of stdin is
+#
+# An input is expanded in the session's module, checked as a program is
+# (levels, types) and run. Then the session's other definitions whose hash
+# it changed run again: the generation cache's hash (32), a definition's
+# canonical Core with what it reaches, by content. A value that reaches a
+# function defined again is made again; one that doesn't is left.
+#
+# ./eb repl session.img starts from the image if it is there: its inputs
+# are expanded again (their names, imports and splices), and each
+# definition takes its value from the image if its hash is still the one
+# saved; one that isn't imageable (a staged function's table is a
+# builder), or whose hash changed, runs. On a terminal it prompts (> and .
+# for a block's lines); otherwise it echoes each input, so its output is
+# a transcript.
+#
+# The acceptance test, here: a session (109/first.txt) that defines and
+# redefines functions, stages one and shows its generated code, has
+# errors at their lines, and is saved; then a second start from its image
+# (109/second.txt), whose values come from the image (slow's print isn't
+# run again), and which goes on redefining.
+
+def shown(r):
+    if car(r) != 0: print("status", car(r))
+    print(cdr(r))
+
+dir = if compiling?(): "build/109-compiled" else: "build/109-interpreted"
+made = run_process(["mkdir", "-p", dir], "")
+removed = run_process(["rm", "-f", string_append(dir, "/session.img")], "")
+# the REPL in dir (golden.py runs both modes at once): its repl.ella there
+def repl(input): run_process(
+    ["sh", "-c", string_append("cd ", string_append(dir, " && ../../../eb repl session.img"))],
+    input
+)
+
+first = read_file("109/first.txt")
+
+print("=== the first session")
+shown(repl(first))
+
+second = read_file("109/second.txt")
+
+print("=== the second, from its image")
+shown(repl(second))

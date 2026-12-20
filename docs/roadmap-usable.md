@@ -1031,12 +1031,8 @@ in [roadmap-done.md](roadmap-done.md), and the reference is [reference.md](refer
 
 #### C. Errors and the editor
 
-104, errors in the file's words, 105, a tree-sitter grammar, 106, a formatter, 107, a language server, and 108,
-documentation tooling, are done: their rows are in [roadmap-done.md](roadmap-done.md).
-
-| exp | step   | acceptance test                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| --- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 109 | a REPL | There is no interactive way to try code. Images (32) and the generation cache make one unusual: `./eb repl` keeps the session's definitions as a module, re-expands only what an input changes (the cache's hashes), saves and restores a session as an image, and shows a staged function's generated code (`surface_show`); in the surface syntax, a block ending at a blank line. The acceptance test: a session defining, redefining and staging functions, saved and restored, its second start taking its defs from the image |
+104, errors in the file's words, 105, a tree-sitter grammar, 106, a formatter, 107, a language server, 108,
+documentation tooling, and 109, a REPL, are done: their rows are in [roadmap-done.md](roadmap-done.md).
 
 #### D. Testing and debugging
 

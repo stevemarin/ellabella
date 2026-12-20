@@ -1,0 +1,30 @@
+import "../../../lib/std.ella" string_index
+
+def square(x): x * x
+squares = map(square, [1, 2, 3, 4])
+total = foldl((+), 0, squares)
+def slow(n):
+    print("working out", n)
+    n * 2
+
+answer = slow(21)
+squares
+def square(x): x + x
+squares
+total
+def power[n](x):
+    if n == 0: 1
+    elif n % 2 == 0:
+        half = power[n / 2](x)
+        half * half
+    else: x * power[n - 1](x)
+
+p5 = generated(power, 5)
+p5
+power[5](2)
+string_index("hello", "l")
+nope + 1
+def wrong(x: int) -> int: x + "a"
+[1, 2,
+ 3]
+:save

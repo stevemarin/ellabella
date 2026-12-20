@@ -644,6 +644,10 @@
 ;;                           or printed; --check: the status 1 if page.md
 ;;                           isn't that or an export has no doc comment;
 ;;                           --test: its examples run
+;;   --repl [--prompt] [session.img]   a REPL (109; ./eb repl): its inputs
+;;                           from stdin, the session restored from
+;;                           session.img if it is there; --prompt: prompt
+;;                           for each line, else echo it
 (def (native-main out read args built-stdlib compile-c run-c load-c clock call-c write-c io)
   (let* ((split (split-at-file (args) nil))   ; eb's flags, then the file, then the program's own arguments (101)
          (flags (car split))
@@ -653,14 +657,15 @@
          (dirs (keep (fn (a) (bytes-at? a "--stdlib=" 0)) flags))
          (stdlib (if (null? dirs) built-stdlib (substring (car dirs) 9 (string-length (car dirs)))))
          (mode (cond ((in-list? "--build" flags) 'build) ((in-list? "--seed" flags) 'seed) ((in-list? "--fmt" flags) 'fmt)
-                     ((in-list? "--check-only" flags) 'check) ((in-list? "--doc" flags) 'doc) (else 'run)))
+                     ((in-list? "--check-only" flags) 'check) ((in-list? "--doc" flags) 'doc)
+                     ((in-list? "--repl" flags) 'repl) (else 'run)))
          (seed (path-join stdlib "bootstrap/eb-seed.c"))
          (quiet (transient (vector 0)))   ; print's quiet depth: (%quiet), and erasing (later.eb's)
          ;; --check-proofs: every C built a debug build, a false proof trapping (42, 73)
          (cc (if (in-list? "--check-proofs" flags)
                  (fn (src shared) (compile-c (string-append "#define MSP_CHECK_PROOFS 1\n" src) shared))
                  compile-c))
-         (compiling (not (or (in-list? "--interpret" flags) (not (eq? mode 'run))))))
+         (compiling (not (or (in-list? "--interpret" flags) (not (eq? mode 'run))))))   ; a REPL's interpreted: its values are images
     (cond
      ((equal? stdlib "") (out "!! this native program has no standard library's path: run it with --stdlib=DIR"))
      ((and (eq? mode 'run) (null? files))
@@ -695,6 +700,10 @@
                                     (fn (v) (let r (try (fn () (img-dump v #f))) (if (car r) (vector-ref (cdr r) 0) #f)))
                                     (fn (text) (cache-img-load text))
                                     write-c clock (implementation-digest read stdlib) out)))))
+          (if (and (eq? mode 'repl) (not (st 44)))          ; a REPL's hashes, with no entries (109)
+              (st-set! 44 (transient (vector #f #f (transient empty-map) (transient empty-map) (transient empty-map)
+                                             (transient (vector 0 0 0 0 0 0)) #f #f write-c clock "" out)))
+              nil)
           (if (in-list? "--erase-check" flags)              ; every run compared with its erasure (31)
               (st-set! 42 (transient (vector (transient empty-map) 0 0 0 (transient (vector)) (transient (vector)) #f)))
               nil)
@@ -711,6 +720,10 @@
                                ((eq? mode 'doc)                   ; ./eb doc (108)
                                 (doc-command file (if (null? program-args) #f (car program-args))
                                              (in-list? "--check" flags) (in-list? "--test" flags) out read write-c))
+                               ((eq? mode 'repl)                  ; ./eb repl (109)
+                                (repl-command (if (null? files) #f file)
+                                              (if (in-list? "--prompt" flags) (caddr (assoc 'write-file io)) #f)
+                                              (caddr (assoc 'read-line io)) out read write-c))
                                ((eq? mode 'run)
                                    (do (let checked (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out)))
                                          (if (in-list? "--stdin" flags)   ; its text from stdin (107's generated code)
@@ -788,6 +801,190 @@
                              (else nil))))
                     (page (write page p))
                     (else (out (substring p 0 (- (string-length p) 1))))))))))
+;; ./eb repl (109): a session, the program's module repl.ella (expand.eb's
+;; repl-start!), whose names may be defined again. An input is a line; or
+;; lines, while brackets are open; or, from a line that ends with : (or a
+;; decorator), lines to a blank one. A line :save [file] saves the session
+;; as an image, :quit ends it. Each input is expanded, checked as a program
+;; is and run; an expression's value is printed (code in the surface
+;; syntax). Then the session's values whose hash it changed (the
+;; generation cache's, 32: a definition with what it reaches, by content)
+;; run again; the others are left. Session state, a builder: 0 its inputs,
+;; newest first, but those that failed or are only expressions, each
+;; #(line text); 1 the next input's first line; 2 its definitions' names,
+;; newest first; 3 each one's def form, 4 its hash, by name; 5 the
+;; session's text, every input at its lines (errors show them); 6 the
+;; image's path.
+(def (repl-command image prompt read-line out read write)   ; prompt: #f, or write-file (to write to stdout)
+  (let s (transient (vector nil 1 nil (transient empty-map) (transient empty-map) "" image))
+    (do (repl-start! "repl.ella")
+        (if (and image (file-exists? read image))
+            (let r (try (fn () (repl-restore s (read image) out)))
+              (if (car r) nil (do (repl-report s (cdr r) out) (out (string-append "!! " image ": not restored whole")))))
+            nil)
+        (letrec go (fn ()
+                     (let text (repl-read read-line prompt out)
+                       (cond ((not text) nil)
+                             ((equal? text ":quit") nil)
+                             ((bytes-at? text ":save" 0)
+                              (do (repl-save s (if (> (string-length text) 6) (substring text 6 (string-length text))
+                                                   (or (vector-ref s 6) "session.img"))
+                                             out write)
+                                  (go)))
+                             ((bytes-at? text ":" 0) (do (out (string-append "!! " text ": the commands are :save [file] and :quit")) (go)))
+                             (else (do (repl-input s text out) (go))))))
+          (go)))))
+;; The next line, or #f at the end: with prompt, p written first (stdout is
+;; a terminal, so line-buffered: what print wrote is out); else the line
+;; echoed after p, the output a transcript
+(def (repl-line read-line prompt p out)
+  (do (if prompt (prompt "/dev/stdout" p) nil)
+      (let o (read-line)
+        (if (record-of? o 'some)
+            (let l (record-get o 'some 0) (do (if (or prompt (repl-blank? l)) nil (out (string-append p l))) l))
+            (do (if prompt (out "") nil) #f)))))
+(def (repl-read read-line prompt out)   ; -> the next input's text, or #f at the end; a blank line, ""
+  (let first (repl-line read-line prompt "> " out)
+    (cond ((not first) #f)
+          ((repl-blank? first) "")
+          ((or (bytes-at? first ":" 0) (not (repl-more? first))) first)
+          (else
+           (letrec more (fn (acc block depth)   ; acc: the lines so far, newest first; block: in one?
+                          (let l (repl-line read-line prompt ". " out)
+                            (cond ((or (not l) (and (repl-blank? l) (<= depth 0))) (repl-joined acc))
+                                  (else (let d (+ depth (repl-depth l))
+                                          (if (and (not block) (<= d 0) (not (repl-ends-colon? l)))
+                                              (repl-joined (cons l acc))   ; its brackets closed, and no block
+                                              (more (cons l acc) (or block (repl-ends-colon? l)) d)))))))
+             (more (list first) (or (repl-ends-colon? first) (bytes-at? first "@" 0)) (repl-depth first)))))))
+(def (repl-more? l) (or (repl-ends-colon? l) (bytes-at? l "@" 0) (> (repl-depth l) 0)))
+(def (repl-joined acc) (foldl (fn (t l) (string-append l (string-append "\n" t))) (car acc) (cdr acc)))
+(def (repl-blank? l) (or (= (string-length l) 0) (and (= (string-ref l 0) 32) (repl-blank? (substring l 1 (string-length l))))))
+(def (repl-ends-colon? l)          ; does l end with : (a block follows), spaces and a comment aside?
+  (let e (repl-code-end l 0 #f)
+    (letrec back (fn (i) (cond ((< i 0) #f) ((= (string-ref l i) 32) (back (- i 1))) (else (= (string-ref l i) 58))))
+      (back (- e 1)))))
+(def (repl-code-end l i str)       ; where l's comment starts, or its end; str: in a string?
+  (cond ((>= i (string-length l)) (string-length l))
+        (str (repl-code-end l (+ i (if (= (string-ref l i) 92) 2 1)) (not (= (string-ref l i) 34))))
+        ((= (string-ref l i) 35) i)
+        (else (repl-code-end l (+ i 1) (= (string-ref l i) 34)))))
+(def (repl-depth l)                ; the brackets l opens, less those it closes, its strings and comment aside
+  (let e (repl-code-end l 0 #f)
+    (letrec go (fn (i d str) (cond ((>= i e) d)
+                                   (str (go (+ i (if (= (string-ref l i) 92) 2 1)) d (not (= (string-ref l i) 34))))
+                                   ((= (string-ref l i) 34) (go (+ i 1) d #t))
+                                   ((in-list? (string-ref l i) '(40 91 123)) (go (+ i 1) (+ d 1) #f))
+                                   ((in-list? (string-ref l i) '(41 93 125)) (go (+ i 1) (- d 1) #f))
+                                   (else (go (+ i 1) d #f))))
+      (go 0 0 #f))))
+(def (repl-lines-in t)             ; how many lines t has
+  (letrec go (fn (i n) (cond ((= i (string-length t)) n) ((= (string-ref t i) 10) (go (+ i 1) (+ n 1))) (else (go (+ i 1) n))))
+    (go 0 1)))
+(def (repl-range i n) (if (>= i n) nil (cons i (repl-range (+ i 1) n))))
+(def (repl-padded line text)       ; text, at line: as many newlines before it
+  (string-append (string-concat (map (fn (i) "\n") (repl-range 1 line))) text))
+(def (repl-text-of s)              ; render-error's: repl.ella's text is the session's
+  (fn (f) (if (equal? f "repl.ella") (vector-ref s 5) (source-text f))))
+(def (repl-report s msg out)
+  (let ls (render-error msg (repl-text-of s) (st-verbose) (run-unbound-hints msg))
+    (if ls (each-of out ls) (out (string-append "!! " msg)))))
+;; An input: its forms expanded, checked, then run, the last one's value
+;; printed if it isn't a definition and isn't nil; then the definitions
+;; whose hashes it changed run again
+(def (repl-input s text out)
+  (let* ((line (vector-ref s 1)) (n (repl-lines-in text)))
+    (do (vector-set! s 1 (+ line n))
+        (vector-set! s 5 (string-append (vector-ref s 5) (string-append text "\n")))
+        (let r (try (fn ()
+                      (let* ((forms (repl-expand (repl-padded line text)))
+                             (found (transient (vector nil))))
+                        (do (check-collect! forms found)
+                            (if (pair? (vector-ref found 0))
+                                (each-of (fn (e) (repl-report s (car e) out)) (reverse-of (vector-ref found 0)))
+                                (let* ((defs (keep repl-def-name forms))
+                                       (v (foldl (fn (acc c) (let x (repl-run-form c) (if (and (repl-own? c) (not (repl-def? c))) x nil))) nil forms)))
+                                  (do (if (not (and (pair? forms) (every-of? (fn (c) (and (repl-own? c) (not (repl-def? c)))) forms)))
+                                          (vector-set! s 0 (cons (vector line text) (vector-ref s 0)))
+                                          nil)
+                                      (each-of (fn (c) (repl-defined! s c)) defs)
+                                      (repl-show v out)
+                                      (repl-again s (map repl-def-name defs) out))))))))
+          (if (car r) nil (repl-report s (cdr r) out))))))
+(def (repl-defined! s c)           ; c's name a session definition, c its form
+  (let n (repl-def-name c)
+    (do (if (map-has? (vector-ref s 3) n) nil (vector-set! s 2 (cons n (vector-ref s 2))))
+        (map-set! (vector-ref s 3) n c)
+        (map-set! (vector-ref s 4) n (repl-def-hash n)))))
+(def (repl-def? c) (let xs (core-items c) (and (> (vector-length xs) 2) (eq? (vector-ref xs 0) 'def))))
+(def (repl-value-def? c) (not (core? (vector-ref (core-items c) 1))))   ; x = e, not def f(x)
+(def (repl-again s just out)       ; the others, oldest first, whose hash changed: a value's run again
+  (each-of (fn (n) (if (in-list? n just) nil
+                       (let h (repl-def-hash n)
+                         (if (equal? h (map-get (vector-ref s 4) n)) nil
+                             (let c (map-get (vector-ref s 3) n)
+                               (do (if (repl-value-def? c)
+                                       (do (out (string-append "  " (base-name-of (symbol->string n)) ": again, as what it reaches changed"))
+                                           (repl-run-form c))
+                                       nil)
+                                   (map-set! (vector-ref s 4) n h)))))))
+           (reverse-of (vector-ref s 2))))
+(def (repl-show v out)
+  (cond ((null? v) nil)
+        ((code-value? v) (each-of out (lines-of-text (surface-show v))))
+        (else (out (surface-text v 'value)))))
+(def (lines-of-text t)             ; t's lines, its last newline aside
+  (letrec go (fn (i j acc) (cond ((= i (string-length t)) (reverse-of (if (= j i) acc (cons (substring t j i) acc))))
+                                 ((= (string-ref t i) 10) (go (+ i 1) (+ i 1) (cons (substring t j i) acc)))
+                                 (else (go (+ i 1) j acc))))
+    (go 0 0 nil)))
+;; :save: the session as an image, #(tag inputs defs next-line text):
+;; inputs its inputs (state 0's), oldest first, each #(line text); defs
+;; each #(name hash value), value #f if it isn't imageable (a builder, a
+;; compiled function), (v) if it is
+(def (repl-save s path out write)
+  (let* ((g (genv-globals (st 6)))
+         (names (reverse-of (vector-ref s 2)))
+         (defs (map (fn (n) (let* ((v (map-get g n #f)) (ok (car (try (fn () (img-dump v #f))))))
+                              (vector n (map-get (vector-ref s 4) n) (if ok (list v) #f))))
+                    names))
+         (bad (keep (fn (d) (not (vector-ref d 2))) defs))
+         (text (vector-ref (img-dump (vector "eb repl session" (reverse-of (vector-ref s 0)) defs (vector-ref s 1) (vector-ref s 5)) #f) 0)))
+    (do (write path text)
+        (out (string-concat (list "saved " (show-int (length-of names)) " definitions to " path
+                                  (if (null? bad) ""
+                                      (string-append ", these as their source (not imageable): "
+                                                     (foldl (fn (acc d) (let x (base-name-of (symbol->string (vector-ref d 0)))
+                                                                          (if (equal? acc "") x (string-append acc (string-append ", " x)))))
+                                                            "" bad)))))))))
+;; At the start: the image's inputs expanded, and each name's last
+;; definition (an input may define again) taking its value from the image
+;; if its hash is the one saved, else run: the functions first, then the
+;; values in order, as one may call a function defined after it
+(def (repl-restore s text out)
+  (let* ((img (img-load text #f #f))
+         (saved (transient empty-map)) (last (transient empty-map)) (counts (transient (vector 0 0))))
+    (if (not (and (vector? img) (> (vector-length img) 4) (equal? (vector-ref img 0) "eb repl session")))
+        (out "!! not a session's image: starting afresh")
+        (do (each-of (fn (d) (map-set! saved (base-name-of (symbol->string (vector-ref d 0))) d)) (vector-ref img 2))
+            (let* ((forms (foldl (fn (acc in) (append acc (repl-expand (repl-padded (vector-ref in 0) (vector-ref in 1))))) nil (vector-ref img 1)))
+                   (defs (keep (fn (c) (if (repl-def-name c) (do (map-set! last (repl-def-name c) c) #t) #f)) forms))
+                   (defs (keep (fn (c) (eq? (map-get last (repl-def-name c)) c)) defs))
+                   (define (fn (c) (let* ((n (repl-def-name c)) (d (map-get saved (base-name-of (symbol->string n)) #f)))
+                                     (do (if (and d (vector-ref d 2) (equal? (vector-ref d 1) (repl-def-hash n)))
+                                             (do (repl-define! c (car (vector-ref d 2))) (vector-set! counts 0 (+ (vector-ref counts 0) 1)))
+                                             (do (repl-run-form c) (vector-set! counts 1 (+ (vector-ref counts 1) 1))))
+                                         (repl-defined! s c))))))
+              (do (each-of repl-run-form (keep (fn (c) (not (repl-own? c))) forms))   ; what its imports run
+                  (each-of repl-register! defs)
+                  (each-of define (keep (fn (c) (not (repl-value-def? c))) defs))
+                  (each-of define (keep repl-value-def? defs))))
+            (vector-set! s 0 (reverse-of (vector-ref img 1)))
+            (vector-set! s 1 (vector-ref img 3))
+            (vector-set! s 5 (vector-ref img 4))
+            (out (string-concat (list "restored " (show-int (+ (vector-ref counts 0) (vector-ref counts 1))) " definitions from "
+                                      (vector-ref s 6) ": " (show-int (vector-ref counts 0)) " from the image, "
+                                      (show-int (vector-ref counts 1)) " run")))))))
 ;; ./eb check (107): the program built as a run builds it, then checked,
 ;; but not run -> how many errors. Each is printed as a run prints it, or
 ;; with json the errors and ex-index's names as lsp.eb's JSON. The text is

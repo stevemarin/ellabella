@@ -1,0 +1,9 @@
+answer
+squares
+p5
+power[3](3)
+def square(x): x * 10
+squares
+total
+answer
+:quit
