@@ -1,0 +1,6 @@
+build.js
+test.js
+node_modules/**
+!node_modules/web-tree-sitter/web-tree-sitter.cjs
+!node_modules/web-tree-sitter/web-tree-sitter.wasm
+!node_modules/web-tree-sitter/package.json

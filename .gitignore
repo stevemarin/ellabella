@@ -13,3 +13,10 @@ tests/verify/build/
 build/
 
 aoc/
+
+# tools/: npm's installs, and what the tree-sitter CLI and the extension's build make
+node_modules/
+tools/tree-sitter-ella/*.wasm
+tools/vscode-ella/tree-sitter-ella.wasm
+tools/vscode-ella/queries/
+*.vsix

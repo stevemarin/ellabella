@@ -1,0 +1,406 @@
+============================================================
+a statement: h a b: block
+============================================================
+
+def f(x):
+    y = x + 1
+    y * 2
+
+---
+
+(source_file
+  (statement
+    (identifier)
+    (call
+      (identifier)
+      (arguments
+        (identifier)))
+    (block
+      (assignment
+        (identifier)
+        (binary_expression
+          (identifier)
+          (number)))
+      (binary_expression
+        (identifier)
+        (number)))))
+
+============================================================
+an if on one line, its else on the next
+============================================================
+
+z = if a: 1
+else: 2
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (if_expression
+      (identifier)
+      (number)
+      (else_branch
+        (number)))))
+
+============================================================
+else after a block, and an if inside
+============================================================
+
+if a:
+    if b:
+        x
+else:
+    y
+
+---
+
+(source_file
+  (if_expression
+    (identifier)
+    (block
+      (if_expression
+        (identifier)
+        (block
+          (identifier))))
+    (else_branch
+      (block
+        (identifier)))))
+
+============================================================
+a call followed by a lambda with a block
+============================================================
+
+r_exec(p, ts) fn(row, a):
+    k(row, a)
+print(1)
+
+---
+
+(source_file
+  (statement
+    (call
+      (identifier)
+      (arguments
+        (identifier)
+        (identifier)))
+    (function
+      (arguments
+        (identifier)
+        (identifier))
+      (block
+        (call
+          (identifier)
+          (arguments
+            (identifier)
+            (identifier))))))
+  (call
+    (identifier)
+    (arguments
+      (number))))
+
+============================================================
+a block in brackets, closed by its bracket
+============================================================
+
+sum_code = `(fn(a):
+    $fold(a) fn(acc, i):
+        acc + i)
+print(sum_code)
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (code
+      (function
+        (arguments
+          (identifier))
+        (block
+          (statement
+            (escape
+              (call
+                (identifier)
+                (arguments
+                  (identifier))))
+            (function
+              (arguments
+                (identifier)
+                (identifier))
+              (block
+                (binary_expression
+                  (identifier)
+                  (identifier)))))))))
+  (call
+    (identifier)
+    (arguments
+      (identifier))))
+
+============================================================
+a block in brackets, closed by a dedent
+============================================================
+
+xs = map(fn(x):
+        x + 1
+    , ys)
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (call
+      (identifier)
+      (arguments
+        (function
+          (arguments
+            (identifier))
+          (block
+            (binary_expression
+              (identifier)
+              (number))))
+        (identifier)))))
+
+============================================================
+a pipeline, a step to a line
+============================================================
+
+top = input
+    >>> split_lines   # comments between steps
+    >>> take(it, 3)
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (pipeline
+      (pipeline
+        (identifier)
+        (identifier))
+      (comment)
+      (call
+        (identifier)
+        (arguments
+          (it)
+          (number))))))
+
+============================================================
+with: its fields end at a name that isn't one
+============================================================
+
+f(p with x: 1, y: 2, q)
+
+---
+
+(source_file
+  (call
+    (identifier)
+    (arguments
+      (with_expression
+        (identifier)
+        (field_update
+          (identifier)
+          (number))
+        (field_update
+          (identifier)
+          (number)))
+      (identifier))))
+
+============================================================
+precedence
+============================================================
+
+a = not x == 1 and y . z .. 3 or -k * 2 + $m
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (not_expression
+          (binary_expression
+            (identifier)
+            (number)))
+        (binary_expression
+          (identifier)
+          (binary_expression
+            (identifier)
+            (number))))
+      (binary_expression
+        (binary_expression
+          (unary_expression
+            (identifier))
+          (number))
+        (escape
+          (identifier))))))
+
+============================================================
+a match with clauses, a guard and else
+============================================================
+
+match s:
+    circle(r) if r > 0: 3 * r * r
+    [a, ..rest]: a
+    else: 0
+
+---
+
+(source_file
+  (statement
+    (identifier)
+    (identifier)
+    (block
+      (guarded_clause
+        (call
+          (identifier)
+          (arguments
+            (identifier)))
+        (binary_expression
+          (identifier)
+          (number))
+        (binary_expression
+          (binary_expression
+            (number)
+            (identifier))
+          (identifier)))
+      (statement
+        (list
+          (identifier)
+          (spread
+            (identifier)))
+        (identifier))
+      (else_clause
+        (number)))))
+
+============================================================
+typed bindings and a typed def
+============================================================
+
+n: int = 3
+def zip[a, b](xs: list[a]) -> list[a . b]: xs
+
+---
+
+(source_file
+  (typed_binding
+    (identifier)
+    (identifier)
+    (number))
+  (statement
+    (identifier)
+    (call
+      (index
+        (identifier)
+        (keys
+          (identifier)
+          (identifier)))
+      (arguments
+        (labeled
+          (identifier)
+          (index
+            (identifier)
+            (keys
+              (identifier))))))
+    (index
+      (identifier)
+      (keys
+        (binary_expression
+          (identifier)
+          (identifier))))
+    (identifier)))
+
+============================================================
+a decorator
+============================================================
+
+@derive(eq, show)
+record point(x: num, y: num)
+
+---
+
+(source_file
+  (decorated
+    (call
+      (identifier)
+      (arguments
+        (identifier)
+        (identifier)))
+    (statement
+      (identifier)
+      (call
+        (identifier)
+        (arguments
+          (labeled
+            (identifier)
+            (identifier))
+          (labeled
+            (identifier)
+            (identifier)))))))
+
+============================================================
+quoted data
+============================================================
+
+x = ['a, '%block, '+, '(a (b #t) "c" -1)]
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (list
+      (symbol)
+      (symbol)
+      (symbol)
+      (quoted_list
+        (sexp_list
+          (atom)
+          (sexp_list
+            (atom)
+            (atom))
+          (string)
+          (atom))))))
+
+============================================================
+comments stay in the block they are indented in
+============================================================
+
+def f(x):
+    x
+    # the end of f
+# after f
+g(1)
+
+---
+
+(source_file
+  (statement
+    (identifier)
+    (call
+      (identifier)
+      (arguments
+        (identifier)))
+    (block
+      (identifier)
+      (comment)))
+  (comment)
+  (call
+    (identifier)
+    (arguments
+      (number))))
+
+============================================================
+errors: a line end inside an expression
+:error
+============================================================
+
+x = 1 +
+print(x)
+
+---
+
+(source_file)

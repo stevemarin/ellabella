@@ -1,0 +1,21 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "ella",
+      "camelcase": "Ella",
+      "scope": "source.ella",
+      "path": ".",
+      "file-types": ["ella"],
+      "highlights": "queries/highlights.scm",
+      "injection-regex": "^ella$"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "UNLICENSED",
+    "description": "The surface syntax of ellabella2 (.ella files)",
+    "links": { "repository": "" }
+  },
+  "bindings": { "c": false, "go": false, "node": false, "python": false, "rust": false, "swift": false }
+}

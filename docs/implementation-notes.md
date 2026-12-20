@@ -292,6 +292,13 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `.ella` program (run-source sets it), 'code while a splice called from a `.ella` file runs (`ex-splice-located`);
   runtime/eb.c's `eb_error` asks the evaluator (`'error-text`, the service of 69) when it is set and a value is given.
   State 50 is each `.ella` file's path by base name, for its lines; 51 `--verbose`.
+- Since 105 a second parser reads `.ella` files, tools/tree-sitter-ella, for editors; surface.eb stays the language's.
+  Its scanner (`src/scanner.c`) keeps surface.eb's lexer state, `depth` and the block stack with a marker under a block
+  in brackets, and makes every bracket itself, so it knows the depth; it decides with the parser's valid tokens where
+  the reader looks ahead (`continues`, `with-fields`, `juxtaposed`). tests/grammar.py loads surface.eb into a driver
+  and calls its `lex` and `groups` (the lines and blocks, before `top`, `resolve` and `depattern`), and compares
+  positions: a form's is its operator's or its start (104), so a statement, a block and an operator are each where the
+  reader puts them. A change to what surface.eb reads changes grammar.js too, and the test says where they part.
 - Since 94e types.eb's `resolve!` rewrites, among the forms `type-check-program` returns, a call of a prelude trait's
   name (`builtin-resolved`) or a program's trait's method whose bounded type parameter it knows as a type with the
   instance into a call of the instance's global, from state 45. `with-bounds` takes the def's arity, declares the def

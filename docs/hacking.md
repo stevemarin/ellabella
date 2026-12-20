@@ -16,6 +16,9 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed.
 - `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one
   only imports). `tests/golden/NN.out` (interpreted) and `NN--compile.out` (compiled, where different).
+- `tools/tree-sitter-ella/`: the tree-sitter grammar of `.ella` files (105), for editors: `grammar.js`, the external
+  scanner `src/scanner.c`, the generated `src/parser.c` (committed, so the tests need only cc), `queries/` (highlights,
+  folds, indents) and `test/corpus/`. `tools/vscode-ella/`: the VS Code extension that uses it (`extension.js`).
 - Docs: README.md (results table), docs/roadmap-usable.md (plan, §6.1 the open steps), docs/roadmap-done.md (the
   finished steps' rows), docs/reference.md (the language, its examples run by tests/reference.py), docs/guide.md,
   docs/surface-syntax.md, docs/types.md.
@@ -43,6 +46,9 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   them.
 
 ## The language
+
+- The surface syntax has two parsers: surface.eb, which is the language, and tools/tree-sitter-ella, for editors. A
+  change to what surface.eb reads changes grammar.js (or the scanner) too: tests/grammar.py says where they disagree.
 
 - A check for a literal atom (`int?`, then `str?`) needs `float?` too; integers and floats never mix.
 - Variants' fields need types.
@@ -73,6 +79,11 @@ python3 tests/erasure.py [NN ...]           # every run against its erasure (31-
 python3 tests/cache.py [--compile] [NN ...] # two runs with --cache: all hits, same output
 python3 tests/reader.py [--update]          # lib/read.eb, compiled, reads the experiments as recorded (56)
 python3 tests/reference.py [--update]       # docs/reference.md's examples print what it says; it covers the experiments' constructs (102)
+python3 tests/grammar.py [-v] [FILE ...]    # tree-sitter-ella on every .ella file: no ERROR where surface.eb reads it, the same statements, blocks and operators (105)
+(cd tools/tree-sitter-ella && npm install && cd node_modules/tree-sitter-cli && node install.js)  # the tree-sitter CLI, once: npm skips its install script
+(cd tools/tree-sitter-ella && npx tree-sitter generate && npx tree-sitter test)  # after a change to grammar.js: src/parser.c again, then test/corpus/
+(cd tools/vscode-ella && npm install && npm run build && npm test)  # the extension: the parser as wasm, the queries, its providers on every .ella file
+(cd tools/vscode-ella && npm run package && code --install-extension ella-0.1.0.vsix)  # into VS Code
 python3 tests/verify.py [--fast]            # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~7 min, --fast skips WP on every experiment
 uv run mypy                                 # strict, tests/
 uv run ruff check tests

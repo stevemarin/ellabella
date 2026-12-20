@@ -34,6 +34,7 @@ HARNESSES: dict[str, list[str]] = {
     "self": [PY, f"{T}/golden.py", "--self"],
     "reader": [PY, f"{T}/reader.py"],
     "reference": [PY, f"{T}/reference.py"],
+    "grammar": [PY, f"{T}/grammar.py"],
     "verify": [PY, f"{T}/verify.py"],
     "mypy": ["uv", "run", "mypy"],
     "ruff": ["uv", "run", "ruff", "check", "tests"],

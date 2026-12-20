@@ -1,0 +1,359 @@
+/**
+ * tree-sitter-ella: the surface syntax of ellabella2 (.ella files), as
+ * lib/surface.eb reads it (docs/surface-syntax.md §5, docs/reference.md).
+ *
+ * One shape for every statement, as the reader has: `h a b` and
+ * `h a b: block`, whatever h is, so a splice's call parses as def's does
+ * (highlights.scm knows the prelude's heads by name). The tree keeps
+ * comments, and recovers from errors, where the reader stops at the first.
+ *
+ * src/scanner.c makes the tokens a context-free lexer can't: line ends,
+ * INDENT and DEDENT (as Python's), and every bracket, because a block can
+ * open inside brackets (47b) and a bracket or comma closes it. It also
+ * decides three things the reader decides by looking ahead: a line that
+ * starts with `else`/`elif` continues an `if`, `, name:` continues a
+ * `with`, and a word or literal after a finished expression is the next
+ * part of a statement (juxtaposition), never a call.
+ */
+
+const PREC = {
+  statement: -2,
+  body: -1,
+  with: 1,
+  pipe: 2,
+  lambda: 3,
+  or: 4,
+  and: 5,
+  not: 6,
+  compare: 7,
+  pair: 8,
+  range: 9,
+  sum: 10,
+  term: 11,
+  unary: 12,
+  postfix: 13,
+};
+
+const sep1 = (rule, by) => seq(rule, repeat(seq(by, rule)));
+const sep = (rule, by) => optional(sep1(rule, by));
+
+module.exports = grammar({
+  name: 'ella',
+
+  externals: $ => [
+    $._newline,
+    $._indent,
+    $._dedent,
+    $._continue, // before an else or elif that continues an if
+    $._juxt, // between the parts of a statement, h a b
+    $._with_comma, // before the , of p with x: 1, y: 2
+    $._lparen,
+    $._rparen,
+    $._lbracket,
+    $._rbracket,
+    $._lbrace,
+    $._rbrace,
+    $._stmt_probe, // never made: valid where a statement may start
+    $._error_sentinel, // never made: valid only in error recovery
+  ],
+
+  extras: $ => [/\s/, $.comment],
+
+  word: $ => $.identifier,
+
+  conflicts: $ => [[$.typed_binding, $._primary]],
+
+  rules: {
+    source_file: $ => repeat($._statement),
+
+    // ------------------------------------------------------------ statements
+    _statement: $ => seq(optional($._stmt_probe), $._line, $._newline),
+
+    _line: $ => choice($.decorated, $._group),
+
+    // @d(a) on a line of its own, before the line it decorates
+    decorated: $ =>
+      seq('@', field('decorator', $._expression), $._newline, optional($._stmt_probe), field('declaration', $._line)),
+
+    _group: $ => choice($._inline, $.else_clause),
+
+    // what follows a `:` on its line: a line's group, but a clause's else
+    _inline: $ =>
+      choice(
+        $.var_declaration,
+        $.typed_binding,
+        $.assignment,
+        $.guarded_clause,
+        $.statement,
+        prec(PREC.body, $._expression),
+      ),
+
+    block: $ => seq($._indent, repeat1($._statement), $._dedent),
+
+    _body: $ => choice($.block, $._inline),
+
+    _colon_body: $ => seq(':', field('body', $._body)),
+
+    _result: $ => seq('->', field('result', $._type)),
+
+    // h a b, h a: body, e: body (a clause), def f(x) -> t: body
+    statement: $ =>
+      prec.right(
+        PREC.statement,
+        choice(
+          seq(
+            field('head', $._expression),
+            repeat1(seq($._juxt, field('argument', $._expression))),
+            optional($._result),
+            optional($._colon_body),
+          ),
+          seq(
+            field('head', alias('assert', $.identifier)),
+            field('argument', $._expression),
+            repeat(seq($._juxt, field('argument', $._expression))),
+            optional($._colon_body),
+          ),
+          seq(field('head', $._expression), $._result, optional($._colon_body)),
+          seq(field('head', $._expression), $._colon_body),
+        ),
+      ),
+
+    var_declaration: $ => seq('var', field('name', $.identifier), '=', field('value', $._expression)),
+
+    // x: t = e (90)
+    typed_binding: $ =>
+      prec.dynamic(
+        1,
+        seq(field('name', $.identifier), ':', field('type', $._type), '=', field('value', $._expression)),
+      ),
+
+    assignment: $ => seq(field('left', $._expression), '=', field('right', $._expression)),
+
+    // pattern if test: body, a match's guarded clause (91)
+    guarded_clause: $ =>
+      seq(field('pattern', $._expression), 'if', field('guard', $._expression), $._colon_body),
+
+    // else: body, a case's or a match's last clause
+    else_clause: $ => seq('else', $._colon_body),
+
+    // ------------------------------------------------------------ expressions
+    _expression: $ =>
+      choice(
+        $.with_expression,
+        $.pipeline,
+        $.lambda,
+        $.binary_expression,
+        $.not_expression,
+        $.unary_expression,
+        $.escape,
+        $._postfix,
+      ),
+
+    // p with x: e, y: e (94)
+    with_expression: $ =>
+      prec.right(
+        PREC.with,
+        seq(
+          field('record', $._expression),
+          'with',
+          sep1(field('update', $.field_update), seq($._with_comma, ',')),
+        ),
+      ),
+
+    field_update: $ => seq(field('field', $.identifier), ':', field('value', $._expression)),
+
+    // x >>> f >>> g(it), or >>> f, a function (85)
+    pipeline: $ =>
+      prec.left(PREC.pipe, seq(optional(field('input', $._expression)), '>>>', field('step', $._expression))),
+
+    // x => e, (x, y) => e, () => e (84)
+    lambda: $ => prec.right(PREC.lambda, seq(field('parameters', $._expression), '=>', field('body', $._expression))),
+
+    binary_expression: $ =>
+      choice(
+        ...[
+          ['or', PREC.or],
+          ['and', PREC.and],
+          ['+', PREC.sum],
+          ['-', PREC.sum],
+          ['+%', PREC.sum],
+          ['-%', PREC.sum],
+          ['*', PREC.term],
+          ['/', PREC.term],
+          ['%', PREC.term],
+          ['*%', PREC.term],
+          ['==', PREC.compare],
+          ['!=', PREC.compare],
+          ['<', PREC.compare],
+          ['<=', PREC.compare],
+          ['>', PREC.compare],
+          ['>=', PREC.compare],
+          ['in', PREC.compare],
+          ['..', PREC.range],
+          ['..=', PREC.range],
+        ].map(([op, p]) =>
+          prec.left(p, seq(field('left', $._expression), field('operator', op), field('right', $._expression))),
+        ),
+        // a . b, a pair (84): spaced, where a.b is a field
+        prec.right(
+          PREC.pair,
+          seq(
+            field('left', $._expression),
+            field('operator', alias(token(prec(1, '. ')), '.')),
+            field('right', $._expression),
+          ),
+        ),
+      ),
+
+    not_expression: $ => prec(PREC.not, seq('not', field('operand', $._expression))),
+
+    unary_expression: $ => prec(PREC.unary, seq(field('operator', '-'), field('operand', $._expression))),
+
+    // $e: an escape, the value of e while the code around it is built
+    escape: $ => prec(PREC.unary, seq('$', field('operand', $._expression))),
+
+    _postfix: $ => choice($.call, $.index, $.field_access, $._primary),
+
+    call: $ => prec(PREC.postfix, seq(field('function', $._expression), field('arguments', $.arguments))),
+
+    // e[k], f[k], f[k](x)
+    index: $ => prec(PREC.postfix, seq(field('object', $._expression), field('keys', $.keys))),
+
+    // p.x (94)
+    field_access: $ =>
+      prec(PREC.postfix, seq(field('object', $._expression), token.immediate('.'), field('field', $.identifier))),
+
+    arguments: $ => seq(alias($._lparen, '('), sep($._argument, ','), alias($._rparen, ')')),
+
+    keys: $ => seq(alias($._lbracket, '['), sep($._argument, ','), alias($._rbracket, ']')),
+
+    _argument: $ => choice($._expression, $.labeled),
+
+    // x: e in brackets: a named argument, a typed parameter, a map's entry,
+    // a record's field, a key's label
+    labeled: $ => seq(field('label', $._expression), ':', field('value', $._type)),
+
+    _type: $ => choice(prec(PREC.body, $._expression), $.function_type),
+
+    // (a, b) -> r (90)
+    function_type: $ => prec.right(seq(field('parameters', $._expression), '->', field('result', $._type))),
+
+    _primary: $ =>
+      choice(
+        $.identifier,
+        $.number,
+        $.string,
+        $.symbol,
+        $.quoted_list,
+        $.boolean,
+        $.nil,
+        $.it,
+        $.if_expression,
+        $.function,
+        $.for_expression,
+        $.while_expression,
+        $.quote_expression,
+        $.code,
+        $.parenthesized_expression,
+        $.tuple,
+        $.operator_section,
+        $.list,
+        $.map,
+      ),
+
+    // if c: a elif d: b else: e, on one line or with blocks
+    if_expression: $ =>
+      prec.right(
+        seq(
+          'if',
+          field('condition', $._expression),
+          $._colon_body,
+          repeat(field('alternative', $.elif_branch)),
+          optional(field('alternative', $.else_branch)),
+        ),
+      ),
+
+    elif_branch: $ => seq($._continue, 'elif', field('condition', $._expression), $._colon_body),
+
+    else_branch: $ => seq($._continue, 'else', $._colon_body),
+
+    // fn(x, y) -> t: e
+    function: $ => prec.right(seq('fn', field('parameters', $.arguments), optional($._result), $._colon_body)),
+
+    // for x in xs, acc = a: body (87, 88)
+    for_expression: $ =>
+      prec.right(seq('for', field('header', $._expression), repeat(seq(',', $.accumulator)), $._colon_body)),
+
+    while_expression: $ =>
+      prec.right(seq('while', field('condition', $._expression), repeat(seq(',', $.accumulator)), $._colon_body)),
+
+    accumulator: $ => seq(field('name', $.identifier), '=', field('value', $._expression)),
+
+    // quote: block, code
+    quote_expression: $ => prec.right(seq('quote', $._colon_body)),
+
+    // `(e): code
+    code: $ => seq('`', alias($._lparen, '('), field('body', $._expression), alias($._rparen, ')')),
+
+    parenthesized_expression: $ => seq(alias($._lparen, '('), $._expression, alias($._rparen, ')')),
+
+    // (), (a, b): a lambda's parameters
+    tuple: $ =>
+      seq(
+        alias($._lparen, '('),
+        optional(seq($._expression, repeat1(seq(',', $._argument)))),
+        alias($._rparen, ')'),
+      ),
+
+    // (+): the operator as a function
+    operator_section: $ =>
+      seq(
+        alias($._lparen, '('),
+        field('operator', choice('+', '-', '*', '/', '%', '+%', '-%', '*%', '==', '<', '<=', '>', '>=', '=')),
+        alias($._rparen, ')'),
+      ),
+
+    list: $ => seq(alias($._lbracket, '['), sep(choice($._argument, $.spread), ','), alias($._rbracket, ']')),
+
+    map: $ => seq(alias($._lbrace, '{'), sep(choice($._argument, $.spread), ','), alias($._rbrace, '}')),
+
+    // .. or ..rest in a list or map pattern (84)
+    spread: $ => seq('..', optional(field('name', choice($.identifier, $.it)))),
+
+    // ------------------------------------------------------------ quoted data
+    // 'name, '%name, '+
+    symbol: $ =>
+      token(
+        choice(
+          /'%?[A-Za-z_][A-Za-z0-9_]*(->[A-Za-z_][A-Za-z0-9_]*)*[?!]?/,
+          /'[-+*\/%<>=!]+/,
+        ),
+      ),
+
+    // '(a (b 1) "c"): an S-expression
+    quoted_list: $ => seq("'", $.sexp_list),
+
+    sexp_list: $ => seq(alias($._lparen, '('), repeat($._datum), alias($._rparen, ')')),
+
+    _datum: $ => choice($.sexp_list, $.string, $.atom),
+
+    atom: $ => token(prec(1, /[^\s()"]+/)),
+
+    // ------------------------------------------------------------ tokens
+    // vector->list is a name: -> followed by a letter
+    identifier: $ => /[A-Za-z_][A-Za-z0-9_]*(->[A-Za-z_][A-Za-z0-9_]*)*[?!]?/,
+
+    number: $ => token(/[0-9]+(\.[0-9]+)?(e[+-]?[0-9]+)?/),
+
+    string: $ => token(seq('"', repeat(choice(/[^"\\]/, /\\(.|\n)/)), '"')),
+
+    boolean: $ => choice('true', 'false'),
+
+    nil: $ => 'nil',
+
+    // a pipeline step's value (85)
+    it: $ => 'it',
+
+    comment: $ => token(seq('#', /.*/)),
+  },
+});

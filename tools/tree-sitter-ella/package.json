@@ -1,0 +1,16 @@
+{
+  "name": "tree-sitter-ella",
+  "version": "0.1.0",
+  "description": "The surface syntax of ellabella2 (.ella files)",
+  "private": true,
+  "license": "UNLICENSED",
+  "files": ["grammar.js", "tree-sitter.json", "queries/*", "src/**"],
+  "tree-sitter": [{ "scope": "source.ella", "file-types": ["ella"], "highlights": "queries/highlights.scm" }],
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "wasm": "tree-sitter build --wasm -o tree-sitter-ella.wasm"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "0.27.3"
+  }
+}
