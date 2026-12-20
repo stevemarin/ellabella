@@ -371,9 +371,13 @@
                      (list (at form (core (vector 'def q (build-module (at form sd) 0)) "")))
                      (let* ((fn-ast (build-module (at form (core (vector 'fn (core (list->vector params) "") body) "")) 0))
                             (parts (core-items fn-ast)))
-                       (list (at form (core (vector 'def (core (list->vector (cons q (vec->list (cv-seq (vector-ref parts 1))))) "")
-                                                    (vector-ref parts 2))
-                                            "")))))))
+                       ;; a genlet in the body that needs none of the parameters
+                       ;; (a splice's, 96) lands around the fn: (let t e (fn ...))
+                       (if (eq? (vector-ref parts 0) 'fn)
+                           (list (at form (core (vector 'def (core (list->vector (cons q (vec->list (cv-seq (vector-ref parts 1))))) "")
+                                                        (vector-ref parts 2))
+                                                "")))
+                           (list (at form (core (vector 'def q fn-ast) ""))))))))
               ((and (= (vector-length f) 3) (sym? x))
                (let q (define-here x 0 form)
                  (list (at form (core (vector 'def q (build-module (vector-ref f 2) 0)) "")))))
@@ -895,6 +899,37 @@
                              (fn (env) (code-of s (append direct (map (fn (p) (cons (car p) (to-code (core-env-ref env (car p)))))
                                                                      rest)))))))))
 (def (map2 f xs ys) (if (null? xs) nil (cons (f (car xs) (car ys)) (map2 f (cdr xs) (cdr ys)))))
+;; (datum->syntax s d) (96): d, written where s was, so a name in it means
+;; what that name means there (Racket's datum->syntax). A splice that finds
+;; names in a string literal (fmt's "{x}") builds them so. d is a name, a
+;; literal or a list of them; a list gets s's position.
+(def (datum-core d w)
+  (cond ((pair? d) (core (list->vector (map (fn (x) (datum-core x w)) d)) w))
+        ((or (sym? d) (int? d) (float? d) (str? d) (eq? d #t) (eq? d #f) (null? d)) d)
+        (else (lang-error (string-append "datum->syntax: not a datum: " (show-value d))))))
+(def (ex-datum->syntax s d)
+  (let w (core-where (ex-syntax-datum s))
+    (ex-syntax (datum-core d w) (ex-syntax-env s) (ex-syntax-n s) (ex-syntax-module s))))
+;; (syntax-error s msg): an error while building, raised at once, even in
+;; a surface splice's body, where error is generated (R6): msg, at s's
+;; position if it has one; the splice call's is added (ex-splice-located).
+(def (ex-syntax-error s msg)
+  (let w (core-where (ex-syntax-datum s))
+    (lang-error (if (and (str? msg) (> (string-length w) 0)) (string-append msg "\n  " w)
+                    (if (str? msg) msg (show-value msg))))))
+;; (syntax-bound? s): is s a name bound where it was written, by a binder
+;; around it, the module's scope (its own names and imports), or the
+;; implementation (a primitive, the prelude, an effect)? What global-name
+;; would find, without building it.
+(def (ex-syntax-bound? s)
+  (let e (ex-syntax-datum s)
+    (and (sym? e)
+         (or (core-bound? (ex-syntax-env s) e)
+             (let m (ex-syntax-module s)
+               (and (vector? m) (not (null? (vector-ref m 0)))
+                    (let stage (vector-ref m 1)
+                      (if (ex-ctx-lookup (vector-ref m 0) (if (< (+ stage (ex-syntax-n s)) 1) stage 0) e) #t #f))))
+             (ex-effect-name? e) (ex-global? e) (ex-defined? e)))))
 (def (block-fn s names)
   (do (syntax-of s "block-fn")
       (if (ex-any? (fn (n) (not (sym? n))) names) (lang-error (string-append "block-fn: expected names, got " (show-value names))) nil)
@@ -986,6 +1021,9 @@
                                        (map (fn (x) (ex-syntax x (ex-syntax-env s) (ex-syntax-n s) (ex-syntax-module s)))
                                             (vec->list (core-items (ex-syntax-datum s))))
                                        (lang-error (string-append "syntax-parts: not a list form: " (flat (ex-syntax-datum s))))))))
+   (list 'datum->syntax 2 (fn (a) (ex-datum->syntax (syntax-of (vector-ref a 0) "datum->syntax") (vector-ref a 1))))
+   (list 'syntax-error 2 (fn (a) (ex-syntax-error (syntax-of (vector-ref a 0) "syntax-error") (vector-ref a 1))))
+   (list 'syntax-bound? 1 (fn (a) (ex-syntax-bound? (syntax-of (vector-ref a 0) "syntax-bound?"))))
    (list 'code-of -1 (fn (a) (code-of (syntax-of (vector-ref a 0) "code-of") (opt a 1))))
    (list 'code-of-body -1 (fn (a) (ex-code-of-body (vector-ref a 0) (opt a 1))))
    (list 'gen-def 2 (fn (a) (gen-definition 'def (vector-ref a 0) (vector-ref a 1) "gen-def")))

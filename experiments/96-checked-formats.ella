@@ -1,0 +1,127 @@
+# 96 — format strings checked while building
+#
+#   ./eb experiments/96-checked-formats.ella
+#
+# fmt and regex are splices (std.ella): each reads its string literal
+# while the file is built and puts code in its place, so nothing is
+# parsed when the program runs, and a mistake in the string is an error
+# at the call's line before anything runs.
+#
+#   fmt("x = {x}, total = {t:8}")
+#     is   string_append("x = ", to_text(x), ", total = ", pad_left(to_text(t), 8))
+#
+# {x} is to_text(x): x if it is a string, show(x) if not. {x:8} pads to
+# 8 bytes on the left, {x:<8} on the right; {{ and }} are { and }. A
+# placeholder is a name, and it must name a variable where fmt is
+# called: a parameter, a local, the file's own or an import.
+#
+#   is_word = regex("^[a-z]+$")
+#     is   a function of a string: lib/regex.eb's matcher, made while building
+#
+# A splice sees a name inside a literal as the caller wrote it with three
+# primitives: datum->syntax(s, 'x) is x written where s was,
+# syntax_bound?(s) asks whether that name means anything there, and
+# syntax_error(s, msg) is an error while building (error, in a splice's
+# body, is code it generates: R6).
+#
+# The acceptance test: fmt generating the string_append written by hand,
+# regex a matcher that agrees with one written by hand, and their
+# mistakes errors at the call's line while building.
+
+import "../lib/std.ella" fmt regex to_text pad_left pad_right all? join append_all trim
+
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+
+# ---------------------------------------- fmt
+print("=== fmt")
+def line(x, t): fmt("x = {x}, total = {t:8}")
+print(line(3, 41.5))
+print(line("three", 7))
+by_splice = `(fn(x, t): fmt("x = {x}, total = {t:8}"))
+by_hand = `(fn(x, t): string_append("x = ", to_text(x), ", total = ", pad_left(to_text(t), 8)))
+print(by_splice)
+print("the string_append written by hand:", show(by_splice) == show(by_hand))
+# One placeholder is its to_text alone; no placeholder, the string.
+print(`(fn(n): fmt("{n}")), `(fmt("no braces")))
+
+# The names fmt sees: a parameter, a local, a loop's variable, the file's
+# own definitions (total_count, defined below row) and an import.
+print("")
+print("=== names in scope")
+title = "report"
+def row(name, n):
+    share = n * 100 / total_count
+    fmt("{title}: |{name:<6}|{n:4}|{share:4}%| {{of {total_count}}}")
+total_count = 50
+for p in [cons("apples", 30), cons("pears", 12), cons("figs", 8)]:
+    print(row(car(p), cdr(p)))
+print(fmt("an import: {all?}"))
+print(join(map(fn(k): fmt("<{k}>"), [1, 2, 3]), ""))
+
+# ---------------------------------------- regex
+print("")
+print("=== regex")
+is_word = regex("^[a-z]+$")
+has_date = regex("[0-9][0-9]-[0-9][0-9]")
+print(map(is_word, ["hello", "Hello", "", "two words"]))
+print(map(has_date, ["due 12-19", "due 1-9", "12-19-2026"]))
+print(`(regex("^ab*$")))
+# The same pattern, by hand: an a, then any b's, then the end.
+def ab_star(t):
+    def bs(j): j == string_length(t) or (string_ref(t, j) == 98 and bs(j + 1))
+    string_length(t) > 0 and string_ref(t, 0) == 97 and bs(1)
+ab = regex("^ab*$")
+def exactly(n):                       # every string of a, b and c n bytes long
+    if n == 0: [""]
+    else: append_all(map(fn(s): map(fn(c): string_append(c, s), ["a", "b", "c"]), exactly(n - 1)))
+all = append_all(map(exactly, range(0, 6)))
+print("strings tried:", length(all))
+print("agrees with the matcher by hand:", all?(fn(s): ab(s) == ab_star(s), all))
+
+# ---------------------------------------- a splice of your own
+# A splice that names variables listed in a string: vars("a b") is the
+# list [cons('a, a), cons('b, b)], each name checked where it is called.
+print("")
+print("=== a splice of your own")
+splice vars(names: syntax):
+    s = syntax_datum(names)
+    def words(i, start):
+        if i == string_length(s): if i > start: [substring(s, start, i)] else: nil
+        elif string_ref(s, i) == 32: append(if i > start: [substring(s, start, i)] else: nil, words(i + 1, i + 1))
+        else: words(i + 1, start)
+    def entry(w):
+        x = datum->syntax(names, string->symbol(w))
+        if not syntax_bound?(x): syntax_error(names, string_append("vars: ", w, " isn't a variable here"))
+        `(cons($(lift(string->symbol(w))), $(code_of(x))))
+    gen_app(`(list), map(entry, words(0, 0)))
+def point(x, y): vars("x y")
+print(point(3, 4))
+
+# ---------------------------------------- while the file is built
+print("")
+print("=== mistakes, while the file is built")
+def building(label, src):
+    r = try(fn(): check(src, "96.ella"))
+    print(label, verdict(r))
+def verdict(r):
+    if not car(r): two_lines(cdr(r))
+    elif null?(cdr(r)): "fine"
+    else: two_lines(car(cdr(r)))
+def two_lines(m):                     # the message and the call's line
+    a = first_line(m, 0)
+    rest = substring(m, string_length(a) + 1, string_length(m))
+    b = first_line(rest, 0)
+    c = first_line(substring(rest, string_length(b) + 1, string_length(rest)), 0)
+    string_append(a, "  [", trim(c), "]")
+pre = "import \"../lib/std.ella\" fmt regex\n\n"
+building("a name in scope:   ", string_append(pre, "def f(x):\n    fmt(\"{x}\")\n"))
+building("a name not in scope:", string_append(pre, "def f(x):\n    fmt(\"{y}\")\n"))
+building("an unclosed brace: ", string_append(pre, "def f(x):\n    fmt(\"{x\")\n"))
+building("a stray brace:     ", string_append(pre, "def f(x):\n    fmt(\"x}\")\n"))
+building("a bad width:       ", string_append(pre, "def f(x):\n    fmt(\"{x:wide}\")\n"))
+building("not a name:        ", string_append(pre, "def f(x):\n    fmt(\"{x + 1}\")\n"))
+building("not a literal:     ", string_append(pre, "def f(x):\n    fmt(x)\n"))
+building("a regex's [:       ", string_append(pre, "m = regex(\"[a-z\")\n"))
+building("a regex's *:       ", string_append(pre, "m = regex(\"a**\")\n"))

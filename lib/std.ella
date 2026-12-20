@@ -57,6 +57,16 @@
 #   string->number(s)      some of the integer ("-42") or float ("2.5e-3") s spells, or none()
 #   number->string(n)      n's digits; a float's, the shortest that read back
 #   (in another base: string->int, int->string, under Numbers)
+#   to_text(x)             x if it is a string, show(x) if not
+#   pad_left(s, n)  pad_right(s, n)   s with spaces before or after it, to n bytes
+# Checked while building (96): splices over a string literal, which they
+# read while the caller's file is built, a mistake in it an error there:
+#   fmt("x = {x}, total = {t:8}")   string_append("x = ", to_text(x), ", total = ",
+#                          pad_left(to_text(t), 8)): {x} a name in scope, {x:8}
+#                          padded on the left, {x:<8} on the right, {{ and }} braces
+#   regex("^[a-z]+$")      a matcher, a function of a string: does the pattern
+#                          match it somewhere? (lib/regex.eb's patterns: bytes,
+#                          ., [a-z], [^...], \c, *, +, ?, ^ and $)
 # Maps:
 #   map_entries(m)         [cons(k, v), ...] in map_keys's order
 #   map_values(m)          the values, in the same order
@@ -96,6 +106,7 @@
 #   grid_find(g, v)        some of the first position whose cell is v, row by row, or none()
 
 import "build.eb" string_join list->map
+import static "regex.eb" regex(compile_regex) regex_problem
 
 export filter reject reverse any? all? find count counts take drop last zip append_all unique sort
 export sum product abs min max minimum maximum
@@ -108,6 +119,7 @@ export set add remove has? union intersection difference set_items set_size
 export empty_queue enqueue dequeue queue_empty? empty_deque push_front push_back pop_front pop_back deque_empty?
 export empty_heap heap_push heap_pop heap_empty?
 export grid grid_width grid_height grid_in? grid_get grid_set neighbours neighbours8 grid_positions grid_find
+export fmt regex to_text pad_left pad_right
 
 # ---------------------------------------------------------------- lists
 def filter[t](ok?: (t) -> bool, xs: list[t]) -> list[t]:
@@ -479,3 +491,71 @@ def grid_positions[t](g: vector[vector[t]]) -> list[int . int]:
     append_all(map(fn(y): map(fn(x): cons(x, y), range(0, vector_length(vector_ref(g, y)))), range(0, vector_length(g))))
 def grid_find[t](g: vector[vector[t]], v: t) -> option[int . int]:
     find(fn(p): vector_ref(vector_ref(g, cdr(p)), car(p)) == v, grid_positions(g))
+
+# ---------------------------------------------------------------- checked while building (96)
+def to_text(x): if str?(x): x else: show(x)
+def pad_left(s: str, n: int) -> str: string_append(repeat_string(" ", n - string_length(s)), s)
+def pad_right(s: str, n: int) -> str: string_append(s, repeat_string(" ", n - string_length(s)))
+
+# fmt(f) parses f while the caller is built (the splice's body runs then,
+# so it calls primitives, not this file's functions) and generates
+# string_append of its pieces: text as it is, and for each {x} the code
+# to_text(x), padded for {x:8} and {x:<8}.
+splice fmt(f: syntax):
+    s = syntax_datum(f)
+    if not str?(s): syntax_error(f, string_append("fmt: expected a string literal, got ", show(s)))
+    n = string_length(s)
+    def byte(i): if i < n: string_ref(s, i) else: -1
+    def digit?(c): c >= 48 and c <= 57
+    def name_start?(c): (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95
+    def name_byte?(c): name_start?(c) or digit?(c) or c == 63 or c == 33
+    def bad(what): syntax_error(f, string_append("fmt(", show(s), "): ", what))
+    def close(i): if i >= n: -1 elif byte(i) == 125: i elif byte(i) == 123: -1 else: close(i + 1)
+    def name_end(i): if name_byte?(byte(i)): name_end(i + 1) else: i
+    def digits_end(i): if digit?(byte(i)): digits_end(i + 1) else: i
+    def digits_value(i, j, v): if i == j: v else: digits_value(i + 1, j, v * 10 + byte(i) - 48)
+    def symbol_of(a, b):           # the name s[a..b) spells, _ read as - (as the reader does)
+        if b == a + 1 and byte(a) == 95: string->symbol("_")
+        else:
+            def go(i, acc): if i == b: acc else: go(i + 1, string_append(acc, if byte(i) == 95: "-" else: substring(s, i, i + 1)))
+            string->symbol(go(a, ""))
+    def placeholder(a, b):         # code for {s[a..b)}
+        if a == b: bad("{} names nothing")
+        e = name_end(a)
+        spec = substring(s, a - 1, b + 1)
+        if not name_start?(byte(a)) or (e < b and byte(e) != 58):
+            bad(string_append(spec, " isn't a name"))
+        x = datum->syntax(f, symbol_of(a, e))
+        if not syntax_bound?(x): bad(string_append(spec, " names no variable in scope"))
+        c = code_of(x)                 # a variable: binding it adds no let
+        if e == b: `(to_text($c))
+        else:
+            left = byte(e + 1) == 60
+            w = if left or byte(e + 1) == 62: e + 2 else: e + 1
+            d = digits_end(w)
+            if w == d or d != b: bad(string_append(spec, ": a width is digits, as {x:8} or {x:<8}"))
+            k = lift(digits_value(w, d, 0))
+            if left: `(pad_right(to_text($c), $k)) else: `(pad_left(to_text($c), $k))
+    def text(start, i): if i > start: [lift(substring(s, start, i))] else: nil
+    def pieces(start, i):           # code for each piece of s[start..]
+        if i == n: text(start, i)
+        elif byte(i) == 123 and byte(i + 1) == 123: append(text(start, i + 1), pieces(i + 2, i + 2))
+        elif byte(i) == 125 and byte(i + 1) == 125: append(text(start, i + 1), pieces(i + 2, i + 2))
+        elif byte(i) == 123:
+            j = close(i + 1)
+            if j < 0: bad(string_append("a { at byte ", show(i), " isn't closed"))
+            append(text(start, i), cons(placeholder(i + 1, j), pieces(j + 1, j + 1)))
+        elif byte(i) == 125: bad(string_append("a } at byte ", show(i), " closes nothing (}} writes one)"))
+        else: pieces(start, i + 1)
+    ps = pieces(0, 0)
+    if null?(ps): lift("")
+    elif null?(cdr(ps)): car(ps)
+    else: gen_app(`(string_append), ps)
+
+# regex(p) compiles pattern p (lib/regex.eb's patterns) while the caller is
+# built into a matcher, a function of a string: does p match it somewhere?
+splice regex(p: syntax):
+    s = syntax_datum(p)
+    if not str?(s): syntax_error(p, string_append("regex: expected a string literal, got ", show(s)))
+    m = regex_problem(s)
+    if m: syntax_error(p, string_append("regex(", show(s), "): ", m)) else: compile_regex(s)

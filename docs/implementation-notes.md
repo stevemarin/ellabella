@@ -223,6 +223,15 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   module's own stage-0 definition in a qualified module (the prelude's splices call its functions, so not there).
   names.eb's `global-name` looks a name up at stage 0 when the code it is in runs at stage 0 or later
   (`stage + n >= 1`), so names in a stage −1 bracket are the module's stage-0 ones.
+- Since 96 a surface splice has three more stage −1 primitives, expand.eb's: `datum->syntax` makes a syntax record of a
+  datum with another's env, stage and module (`datum-core` gives a list the syntax's position); `syntax-bound?` asks
+  what names.eb's `global-name` would: the binder env (`core-bound?`), then `ex-ctx-lookup` at the stage `global-name`
+  uses, then effects, globals and defined names; `syntax-error` raises a `lang-error` at once, since `error` is in
+  later.eb's `effect-names` and a splice's body runs while generating, where an effect is generated. A library function
+  a splice's body calls (lib/regex.eb's) runs while generating too, so its `error`s are generated as well: regex.eb's
+  `regex-problem` finds them first. expand.eb's `expand-def` keeps `(def (f x) ...)` a function def only when the body
+  built to a `fn`; a genlet needing none of the parameters lands around it, `(let t e (fn ...))`, and the def becomes
+  `(def f (let ...))`.
 - Since 94e types.eb's `resolve!` rewrites, among the forms `type-check-program` returns, a call of a prelude trait's
   name (`builtin-resolved`) or a program's trait's method whose bounded type parameter it knows as a type with the
   instance into a call of the instance's global, from state 45. `with-bounds` takes the def's arity, declares the def

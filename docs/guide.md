@@ -337,6 +337,15 @@ strings, UTF-8 aware), `trim`, `starts_with?`, `ends_with?`, `contains?`, `strin
 
 Go through a string's characters with `chars(s)`.
 
+`fmt` and `regex` (std.ella) read their string while the file is built, so a mistake in it is an error at that line
+before anything runs, and nothing is parsed when the program runs:
+
+```python
+fmt("x = {x}, total = {t:8}")  # string_append("x = ", to_text(x), ", total = ", pad_left(to_text(t), 8))
+fmt("{name:<6}|{{braces}}")    # padded on the right; {{ and }} are braces; {y}, y not in scope: an error
+is_word = regex("^[a-z]+$")    # a matcher: is_word("hello") is true; ., [a-z], [^...], *, +, ?, ^ and $
+```
+
 ## Grids
 
 ```python

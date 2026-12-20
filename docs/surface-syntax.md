@@ -227,6 +227,11 @@ its kind declares. That is today's `code-of s binds`, written as a type.
 `let*`, `case`, `record` and `match` inspect patterns and keys, so they take `syntax` parameters and use `syntax-parts`
 as now ([roadmap §1](roadmap-usable.md)).
 
+A `syntax` parameter can also carry names the caller wrote inside a literal (96): `datum->syntax(s, 'x)` is `x` written
+where `s` was, so `code_of` of it is the caller's `x`; `syntax_bound?(s)` asks whether that name means anything there;
+and `syntax_error(s, msg)` is an error while building, at the call's line (`error` in a splice's body is code the
+splice generates, R6). std.ella's `fmt("x = {x}")` and `regex("^a+$")` are built so.
+
 At the top level, `$e` is the escape of the bracket a file is: it runs `e` while the file is built. A line that is only
 `$e` is that escape; in any other top-level form (`x = $e`, `def f(x): x + $k`, `print($e)`) the reader quotes the
 form, as S-expressions write ``~`(def x ~e)``, so its `$` runs while the file is built and the form gets the code it

@@ -11,7 +11,7 @@ their sum, at run time: 129
 words:                5
 
 === instances (file phase)
-(("primes.ella" 0) ("words.ella" 0) ("build.eb" -1) ("build.eb" 0) ("std.ella" -1) ("std.ella" 0))
+(("primes.ella" 0) ("words.ella" 0) ("build.eb" -1) ("build.eb" 0) ("regex.eb" -2) ("regex.eb" -1) ("std.ella" -1) ("std.ella" 0))
 
 === while the file is built
 a $ using sum:        fine

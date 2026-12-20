@@ -11,11 +11,16 @@
 ;; characters: a pattern is matched against UTF-8 bytes. A malformed pattern
 ;; is an error while the code is built, never in the code.
 ;;
+;;   (regex-problem "pattern")  what is wrong with the pattern, as a
+;;                          message ("a [ at byte 1 has no ]"), or #f:
+;;                          found without raising an error, for a splice's
+;;                          body, where error is generated (96)
+;;
 ;; The pattern is gone from the code: each atom is a test on a byte, and
 ;; each * a loop, so there is no interpreter left to run (Kernighan and
 ;; Pike's matcher, staged, as in 06).
 
-(export regex)
+(export regex regex-problem)
 
 (def (byte-at re p)                  ; the pattern's byte at p, or an error
   (if (< p (string-length re)) (string-ref re p) (error "regex: pattern ends early:" re)))
@@ -87,3 +92,21 @@
           `(letrec search (fn (i) (or ~(here re 0 `t `i)
                                       (and (< i (string-length t)) (search (+ i 1)))))
              (search 0)))))
+
+(def (regex-problem re)
+  (let n (string-length re)
+    (letrec go (fn (p)
+                 (if (>= p n) #f
+                     (let c (string-ref re p)
+                       (cond ((or (= c 42) (= c 43) (= c 63))   ; * + ?
+                              (string-append (substring re p (+ p 1)) " at byte " (show p) " has nothing to repeat"))
+                             ((and (= c 92) (= (+ p 1) n)) "the pattern ends after \\")
+                             ((and (= c 91) (not (class-closed? re (+ p 1))))
+                              (string-append "a [ at byte " (show p) " has no ]"))
+                             (else
+                              (let e (atom-end re p)
+                                (go (if (and (< e n) (let q (string-ref re e) (or (= q 42) (= q 43) (= q 63))))
+                                        (+ e 1) e))))))))
+      (go (if (and (> n 0) (= (string-ref re 0) 94)) 1 0)))))
+(def (class-closed? re p)
+  (cond ((>= p (string-length re)) #f) ((= (string-ref re p) 93) #t) (else (class-closed? re (+ p 1)))))
