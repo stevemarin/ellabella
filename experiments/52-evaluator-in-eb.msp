@@ -30,9 +30,9 @@
 
 ;; ---------------------------------------- stage-0 Core, form by form
 (print "=== the forms")
-(print "if:     " (if #t 'a 'b) (if nil 'a 'b) (if 0 'a 'b))
+(print "if:     " (if #t 'a 'b) (if #f 'a 'b) (cdr (try (fn () (if 0 'a 'b)))))
 (print "cond:   " (cond (#f 1) ((= 1 1) 2) (else 3)) (cond (#f 1)))
-(print "and/or: " (and) (and 1 2) (and 1 #f 3) (or) (or #f nil 3) (or #f nil))
+(print "and/or: " (and) (and #t #t) (and #t #f #t) (or) (or #f #f #t) (or #f #f) (cdr (try (fn () (or #f nil)))))
 (print "do:     " (do 1 2 3))
 (print "let:    " (let x 1 (let x (+ x 1) x)))
 (print "letrec: " (letrec loop (fn (n acc) (if (= n 0) acc (loop (- n 1) (+ acc n)))) (loop 100 0)))

@@ -1,7 +1,9 @@
 === the forms
-if:      a b a
+if:      a b LangError: if: the condition is 0, not a bool
+  at 58-native-evaluator.msp:37
 cond:    2 nil
-and/or:  #t 2 #f #f 3 #f
+and/or:  #t #t #f #f #t #f LangError: or: the condition is nil, not a bool
+  at 58-native-evaluator.msp:39
 do:      3
 let:     2
 let*:    (1 2 20)

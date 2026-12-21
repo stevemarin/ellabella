@@ -93,7 +93,7 @@
             (if p (cons (cons k (cons row (cdr p))) (remove-key k idx)) (cons (cons k (list row)) idx)))))
          nil (reverse rows)))
 (def (remove-key k al) (cond ((null? al) nil) ((eq? (car (car al)) k) (cdr al)) (else (cons (car al) (remove-key k (cdr al))))))
-(def (lookup-all k idx) (let p (assoc k idx) (if p (cdr p) nil)))
+(def (lookup-all k idx) (let p (assoc k idx) (if (pair? p) (cdr p) nil)))
 (def (reverse xs) (foldl (fn (acc x) (cons x acc)) nil xs))
 
 ;; the whole query: (fn (orders customers) ...) -> list of result rows

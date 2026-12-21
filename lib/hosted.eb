@@ -137,11 +137,11 @@
 
 (def (constant st d)               ; a static made once, at load; one per symbol
   (let key (if (sym? d) (string-append "'" (symbol->string d)) #f)
-    (if (and key (map-has? (st-done st) key)) (map-get (st-done st) key)
+    (if (and (str? key) (map-has? (st-done st) key)) (map-get (st-done st) key)
         (let k (fresh st "k")
           (do (push! (st-consts st) (string-append "static V " k ";"))
               (push! (st-inits st) (string-append "  " k " = " (datum-c d) ";"))
-              (if key (map-set! (st-done st) key k) nil)
+              (if (str? key) (map-set! (st-done st) key k) nil)
               k)))))
 
 (def (fixnum? n) (and (>= n -4611686018427387904) (< n 4611686018427387904)))
@@ -165,7 +165,7 @@
 (def (free e env)
   (cond ((sym? e)
          (let b (assoc e env)
-           (cond ((not b) nil)
+           (cond ((not (pair? b)) nil)
                  ((eq? (cadr b) 'var) (list (caddr b)))
                  ((eq? (cadr b) 'fn) (nth b 4))
                  (else nil))))
@@ -203,7 +203,7 @@
         (list '+% 2 (bin "eb_add_wrap")) (list '-% 2 (bin "eb_sub_wrap")) (list '*% 2 (bin "eb_mul_wrap"))
         (list '< 2 (bin "eb_lt")) (list '> 2 (bin "eb_gt")) (list '<= 2 (bin "eb_le"))
         (list '>= 2 (bin "eb_ge")) (list '= 2 (bin "eb_num_eq"))
-        (list 'not 1 (fn (as) (string-append "EB_BOOL(!EB_TRUTHY(" (car as) "))")))
+        (list 'not 1 (fn (as) (string-append "EB_BOOL(!eb_cond(" (car as) ", \"not\"))")))
         (list 'eq? 2 (bool "eb_eqv")) (list 'equal? 2 (bool "eb_equal"))
         (list 'null? 1 (fn (as) (string-append "EB_BOOL(" (car as) " == EB_NIL)")))
         (list 'pair? 1 (fn (as) (string-append "EB_BOOL(eb_kind_is(" (car as) ", K_PAIR))")))
@@ -319,8 +319,8 @@
          (let h (car e)
            (cond ((one-of? h '(quote %const)) (cons nil (constant (k-st k) (cadr e))))
                  ((eq? h '%where) (comp-at (cadr e) (caddr e) k env tl))
-                 ((eq? h 'if) (comp-if (cadr e) (caddr e) (if (null? (cdr (cddr e))) nil (cadddr e)) k env tl))
-                 ((eq? h 'cond) (comp (cond->if (cdr e)) k env tl))
+                 ((eq? h 'if) (comp-if "if" (cadr e) (caddr e) (if (null? (cdr (cddr e))) nil (cadddr e)) k env tl))
+                 ((eq? h 'cond) (comp-cond (cdr e) k env tl))
                  ((eq? h 'and) (comp-and (cdr e) k env))
                  ((eq? h 'or) (comp-or (cdr e) k env))
                  ((eq? h 'do) (comp-do (cdr e) k env tl))
@@ -339,8 +339,9 @@
            (not (one-of? (car e) '(quote %const %where if cond and or do let letrec fn set! while run code))))
       (comp-call (car e) (cdr e) k env tl w)
       (comp e k env tl)))
-(def (pos-lines at) (if at (list (string-append "eb_pos = " (c-string at) ";")) nil))
-(def (positions? k) ((k-global k) '%shared-unit))   ; only the compiler's units have them
+(def (pos-lines at) (if (str? at) (list (string-append "eb_pos = " (c-string at) ";")) nil))
+(def (positions? k) (shared-unit? k))   ; only the compiler's units have them
+(def (shared-unit? k) (pair? ((k-global k) '%shared-unit)))
 ;; A store of the position just stored is dropped: eb_pos changes only at a
 ;; function's own stores, since what it calls puts eb_pos back as it found
 ;; it. Conservatively, only within a block: a brace, a label or a goto
@@ -363,15 +364,15 @@
 
 (def (comp-var x k env)
   (let b (assoc x env)
-    (cond ((and b (eq? (cadr b) 'var)) (cons nil (caddr b)))
-          ((and b (eq? (cadr b) 'fn)) (closure-of (cdr b) k))   ; a known function as a value
+    (cond ((and (pair? b) (eq? (cadr b) 'var)) (cons nil (caddr b)))
+          ((and (pair? b) (eq? (cadr b) 'fn)) (closure-of (cdr b) k))   ; a known function as a value
           (else (comp-global x k)))))
 
 (def (comp-global x k)             ; a module-level name: a primitive, a function, or data
   (let g (global-entry x k)
     (cond ((eq? (car g) 'prim) (prim-closure x k))
           ((eq? (car g) 'dyn) (temp k (string-append "eb_global_ref(" (cadr g) ")")))   ; looked up when used (69)
-          ((and (eq? (car g) 'fn) (> (caddr g) 4) ((k-global k) '%shared-unit))   ; nothing calls a C closure of 5 (73)
+          ((and (eq? (car g) 'fn) (> (caddr g) 4) (shared-unit? k))   ; nothing calls a C closure of 5 (73)
            (temp k (string-append "eb_global_ref(" (constant (k-st k) x) ")")))
           ((eq? (car g) 'fn) (closure-of g k))
           (else (cons nil (cadr g))))))
@@ -386,12 +387,12 @@
   (let* ((st (k-st k)) (gs (st-globals st)))
     (if (map-has? gs x) (map-get gs x)
         (let g ((k-global k) x)
-          (cond ((and (not (and g (one-of? (car g) '(fn dyn!)))) (assoc x (st-prims st)))
+          (cond ((and (not (and (pair? g) (one-of? (car g) '(fn dyn!)))) (pair? (assoc x (st-prims st))))
                  (do (map-set! gs x (list 'prim)) (list 'prim)))
-                ((and (not g) (eq? x 'empty-map))
+                ((and (not (pair? g)) (eq? x 'empty-map))
                  (let entry (list 'const (constant st empty-map))
                    (do (map-set! gs x entry) entry)))
-                ((not g) (error "hosted: unbound, or a primitive runtime/eb.c doesn't have:" x))
+                ((not (pair? g)) (error "hosted: unbound, or a primitive runtime/eb.c doesn't have:" x))
                 ((one-of? (car g) '(dyn dyn!))    ; dyn!: even a primitive the hosted tier has
                  (let entry (list 'dyn (constant st x))
                    (do (map-set! gs x entry) entry)))
@@ -407,38 +408,40 @@
   (cons (foldr (fn (p acc) (append (car p) acc)) nil parts) (map cdr parts)))
 (def (with-lines ls p) (cons (append ls (car p)) (cdr p)))
 
-(def (comp-if c a b k env tl)
+(def (comp-if form c a b k env tl)  ; form's test c: a bool (90b)
   (let* ((pc (comp c k env #f)) (pa (comp a k env tl)) (pb (comp b k env tl)) (t (fresh (k-st k) "t")))
     (cons (append (car pc)
                   (append (list (string-append "V " t ";")
-                                (string-append "if (EB_TRUTHY(" (cdr pc) ")) {"))
+                                (string-append "if (eb_cond(" (cdr pc) ", \"" form "\")) {"))
                           (append (indent (append (car pa) (list (string-append t " = " (cdr pa) ";"))))
                                   (append (list "} else {")
                                           (append (indent (append (car pb) (list (string-append t " = " (cdr pb) ";"))))
                                                   (list "}"))))))
           t)))
 
-(def (cond->if cs)
-  (cond ((null? cs) nil)
-        ((eq? (car (car cs)) 'else) (cadr (car cs)))
-        (else (list 'if (car (car cs)) (cadr (car cs)) (cond->if (cdr cs))))))
+(def (comp-cond cs k env tl)
+  (cond ((null? cs) (comp nil k env tl))
+        ((eq? (car (car cs)) 'else) (comp (cadr (car cs)) k env tl))
+        (else (comp-if "cond" (car (car cs)) (cadr (car cs)) (cons 'cond (cdr cs)) k env tl))))
 
-(def (comp-and es k env)           ; #f if any is false, else the last
+(def (comp-and es k env)           ; #f if any is false, else the last: bools (90b), the last perhaps code
   (cond ((null? es) (cons nil "EB_TRUE"))
         ((null? (cdr es))
-         (let p (comp (car es) k env #f)
-           (cons (car p) (string-append "(EB_TRUTHY(" (cdr p) ") ? " (cdr p) " : EB_FALSE)"))))
-        (else (comp-if (car es) (cons 'and (cdr es)) #f k env #f))))
+         (let p (comp (car es) k env #f) (cons (car p) (string-append "eb_cond_last(" (cdr p) ", \"and\")"))))
+        (else (comp-if "and" (car es) (cons 'and (cdr es)) #f k env #f))))
 
-(def (comp-or es k env)            ; the first that is true, else #f
-  (if (null? es) (cons nil "EB_FALSE")
-      (let* ((p (comp (car es) k env #f)) (rest (comp-or (cdr es) k env)) (t (fresh (k-st k) "t")))
-        (cons (append (car p)
-                      (append (list (string-append "V " t " = " (cdr p) ";")
-                                    (string-append "if (!EB_TRUTHY(" t ")) {"))
-                              (append (indent (append (car rest) (list (string-append t " = " (cdr rest) ";"))))
-                                      (list "}"))))
-              t))))
+(def (comp-or es k env)            ; #t if any is true, else the last: bools (90b), the last perhaps code
+  (cond ((null? es) (cons nil "EB_FALSE"))
+        ((null? (cdr es))
+         (let p (comp (car es) k env #f) (cons (car p) (string-append "eb_cond_last(" (cdr p) ", \"or\")"))))
+        (else
+         (let* ((p (comp (car es) k env #f)) (rest (comp-or (cdr es) k env)) (t (fresh (k-st k) "t")))
+           (cons (append (car p)
+                         (append (list (string-append "V " t " = " (cdr p) ";")
+                                       (string-append "if (!eb_cond(" t ", \"or\")) {"))
+                                 (append (indent (append (car rest) (list (string-append t " = " (cdr rest) ";"))))
+                                         (list "}"))))
+                 t)))))
 
 (def (comp-do es k env tl)
   (if (null? (cdr es)) (comp (car es) k env tl)
@@ -517,7 +520,7 @@
 
 (def (prim-closure p k)            ; a primitive used as a value
   (let* ((pr (assoc p (st-prims (k-st k)))) (n (prim-arity pr)))
-    (cond ((and (< n 0) ((k-global k) '%shared-unit))   ; the evaluator's, on its heap (70)
+    (cond ((and (< n 0) (shared-unit? k))   ; the evaluator's, on its heap (70)
            (temp k (string-append "eb_global_ref(" (constant (k-st k) p) ")")))
           ((< n 0) (error "hosted: a primitive of any number of arguments can't be a value yet:" p))
           (else
@@ -532,15 +535,15 @@
 
 ;; ---------------------------------------------------------------- calls
 (def (comp-call h args k env tl at)   ; at: the call's position, or #f
-  (let* ((b (and (sym? h) (assoc h env)))
-         (entry (cond ((and b (eq? (cadr b) 'fn)) (cdr b))
-                      ((or b (not (sym? h))) #f)
+  (let* ((b (if (sym? h) (assoc h env) #f))
+         (entry (cond ((and (pair? b) (eq? (cadr b) 'fn)) (cdr b))
+                      ((or (pair? b) (not (sym? h))) #f)
                       (else (global-entry h k)))))
-    (cond ((and entry (eq? (car entry) 'fn))
+    (cond ((and (pair? entry) (eq? (car entry) 'fn))
            (let p (seq (map (fn (a) (comp a k env #f)) args))
              (cond ((not (= (length args) (caddr entry)))
                     (error "hosted:" h "takes" (caddr entry) "arguments, called with" (length args)))
-                   ((and tl (equal? (car tl) (cadr entry)))   ; itself, in tail position: a loop
+                   ((and (pair? tl) (equal? (car tl) (cadr entry)))   ; itself, in tail position: a loop
                     (cons (append (car p)
                                   (list (string-append "eb_tail(&eb_f, " (show (length args)) ", "
                                                        (if (null? args) "0"
@@ -550,12 +553,12 @@
                           "EB_NIL"))
                    (else (with-lines (append (car p) (pos-lines at))
                                      (temp k (string-append (cadr entry) "(" (comma (append (cdr p) (cadddr entry))) ")")))))))
-          ((and entry (eq? (car entry) 'prim))
+          ((and (pair? entry) (eq? (car entry) 'prim))
            (let* ((pr (assoc h (st-prims (k-st k)))) (p (seq (map (fn (a) (comp a k env #f)) args))))
              (if (or (< (prim-arity pr) 0) (= (prim-arity pr) (length args)))
                  (with-lines (append (car p) (pos-lines at)) (temp k (r1-guard h (cdr p) ((prim-c pr) (cdr p)) k)))
                  (error "hosted:" h "takes" (prim-arity pr) "arguments, called with" (length args)))))
-          ((and (> (length args) 4) ((k-global k) '%shared-unit))   ; through the evaluator (70)
+          ((and (> (length args) 4) (shared-unit? k))   ; through the evaluator (70)
            (let* ((ph (comp h k env #f)) (p (seq (map (fn (a) (comp a k env #f)) args))))
              (with-lines (append (car ph) (append (car p) (pos-lines at)))
                          (temp k (string-append "eb_apply_hook(" (cdr ph) ", " (show (length args)) ", " (c-array (cdr p)) ")")))))
@@ -570,7 +573,7 @@
 ;; hands the call to the evaluator's primitive if one is code. The resolver
 ;; says whether the unit is one ((global '%shared-unit)).
 (def (r1-guard h as c k)
-  (if (and (pair? as) (member? h (hosted-lifting)) ((k-global k) '%shared-unit))
+  (if (and (pair? as) (member? h (hosted-lifting)) (shared-unit? k))
       (let xs (string-append "(V[]){" (comma as) "}")
         (string-append "(eb_any_code(" (show (length as)) ", " xs ") ? eb_r1(" (c-string (symbol->string h)) ", "
                        (show (length as)) ", " xs ") : " c ")"))

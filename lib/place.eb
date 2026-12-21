@@ -31,12 +31,12 @@
     (letrec go (fn (i)
                  (if (= i (vector-length rs)) nil
                      (let* ((r (vector-ref rs i)) (v (%vb-var r))
-                            (k (if cand (%dict-get cand v) nil)))
+                            (k (if (null? cand) nil (%dict-get cand v))))
                        (do (cond ((not (%set-has? seen v))
                                   (do (%set-add! seen v)
                                       (%list-push! (%acc-vb acc) r)
-                                      (if k (%dict-set! mine v k) nil)))
-                                 ((not k) (%dict-pop! mine v))
+                                      (if (null? k) nil (%dict-set! mine v k))))
+                                 ((null? k) (%dict-pop! mine v))
                                  ((%dict-has? mine v) (%dict-set! mine v (%union (%dict-get mine v) k)))
                                  (else nil))
                            (go (+ i 1))))))
@@ -151,7 +151,7 @@
 (def (multi-slot here i dest s)    ; the variables bound in more than one slot
   (if (= i (vector-length here)) s
       (let* ((v (%vb-var (vector-ref here i))) (d (%dict-get dest v)))
-        (multi-slot here (+ i 1) dest (if (and d (> (%set-size d) 1)) (%set-add! s v) s)))))
+        (multi-slot here (+ i 1) dest (if (and (not (null? d)) (> (%set-size d) 1)) (%set-add! s v) s)))))
 
 ;; ---------------------------------------------------------------- ASTs
 (def (wrap-lets rs ast)            ; (let var rhs ...) for each binding, the first outermost
@@ -244,7 +244,7 @@
                            (let* ((a (vector-ref accs i)) (key (slot-for a everywhere)))
                              (do (%set-union! (%acc-fv acc) (%acc-fv a))
                                  (add-vb! acc (%acc-vb a) (%acc-cand a))
-                                 (push! out (if key (%make-slot key (vector-ref asts i)) (vector-ref asts i)))
+                                 (push! out (if (int? key) (%make-slot key (vector-ref asts i)) (vector-ref asts i)))
                                  (go (+ i 1))))))
             (go 0))))))
 (def (direct a)                    ; the variables of a's bindings that aren't candidates
@@ -264,7 +264,7 @@
                        (if (or (not (eq? (%vb-kind r) 'let)) (%dict-has? (%acc-cand a) v) (%set-has? everywhere v))
                            (go (+ i 1) key)
                            (if (or (null? (%vb-locus r)) (%set-meets? (%vb-fv r) mine))
-                               (let k (if key key (%slot-key-new))
+                               (let k (if (int? key) key (%slot-key-new))
                                  (do (%dict-set! (%acc-cand a) v (%frozen1 k))
                                      (%set-add! mine v)
                                      (go (+ i 1) k)))

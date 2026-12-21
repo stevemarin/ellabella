@@ -44,7 +44,7 @@
 (def (filter-list p xs)
   (cond ((null? xs) nil) ((p (car xs)) (cons (car xs) (filter-list p (cdr xs)))) (else (filter-list p (cdr xs)))))
 (def (pick names)                  ; 19's definitions of these functions
-  (filter-list (fn (d) (assoc (car (cadr d)) (map (fn (n) (cons n #t)) names))) prog))
+  (filter-list (fn (d) (pair? (assoc (car (cadr d)) (map (fn (n) (cons n #t)) names)))) prog))
 
 ;; ---------------------------------------- 1. the C
 (print "=== 1. 19's compiler, then hosted-c: qsort and the functions it calls")
@@ -96,7 +96,7 @@
 (def adder (hosted-load `(fn (k) (fn (x) (+ x k)))))
 (def add5 (adder 5))
 (print "a closure from C, called from stage 0:" add5 (add5 10))
-(def shapes `(fn (xs) (list (car xs) (cdr xs) 'sym "str" (vector 1 2) (and 1 2) (or #f nil) (not nil))))
+(def shapes `(fn (xs) (list (car xs) (cdr xs) 'sym "str" (vector 1 2) (and #t #f) (or #f #t) (not #f))))
 (print "data:   run:" ((run shapes) '(1 2 3)))
 (print "        C:  " ((hosted-load shapes) '(1 2 3)))
 (def big `(fn (x) (list (* x 2) (+ x x) (- 0 x))))

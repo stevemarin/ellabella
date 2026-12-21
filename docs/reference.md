@@ -260,9 +260,10 @@ form means:
   recursion is the loop.
 - **`let x e body`** binds `x` to `e`'s value in `body`. **`letrec`** binds names the right-hand sides can see, so
   functions in a group can call each other.
-- **`if`** evaluates the test; `#f` and `nil` are false, and every other value true (`0` and `""` are true). With no
-  else branch its value is `nil` when the test is false. **`cond`** tries its clauses in order. **`and`** and **`or`**
-  short-circuit and give the value that decided: `1 and 2` is `2`, `false or 3` is `3`.
+- **`if`** evaluates the test, which is `true` or `false` (90b); any other value is an error naming the form and the
+  value (`if 0:` is "if: the condition is 0, not a bool"). With no else branch its value is `nil` when the test is
+  false. **`cond`** tries its clauses in order. **`and`** and **`or`** short-circuit and give a bool; `not`, `assert`,
+  `while` and a `match` guard take one too. A default is an `if`, or an option's `value_or`, not `x or y`.
 - **`do`** evaluates each form in order and is the last one's value.
 - **`code e`**, a bracket, is the code for `e`; **`esc e`** inside a bracket evaluates `e` one stage down, and the code
   it gives takes its place; **`run c`** evaluates code `c` (§9).
@@ -273,14 +274,14 @@ form means:
 ```python
 def f(x): print("arg", x)
 print(cons(f(1), f(2)))
-print(if nil: "true" else: "false", if 0: "true" else: "false", 1 and 2, false or 3)
+print(if 1 < 2: "yes" else: "no", true and false, false or true, car(try(() => if 0: 1 else: 2)))
 ```
 
 ```text
 arg 1
 arg 2
 (nil)
-false true 2 3
+yes #f #t #f
 ```
 
 ## 7. Definitions and modules

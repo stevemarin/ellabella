@@ -71,7 +71,7 @@
     (else (append (all-cols (left p)) (all-cols (right p))))))
 (def (subst e al)
   (cond ((pair? e) (cons (subst (car e) al) (subst (cdr e) al)))
-        ((and (sym? e) (assoc e al)) (cdr (assoc e al)))
+        ((and (sym? e) (pair? (assoc e al))) (cdr (assoc e al)))
         (else e)))
 (def (to-data pred row)          ; a generator predicate, read as data
   (if (pair? pred) pred (subst (with-builder 'datum (fn () (pred row))) '((eq? . =)))))

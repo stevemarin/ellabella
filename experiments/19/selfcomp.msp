@@ -57,7 +57,7 @@
         (list 'null? null? `null? #t) (list 'pair? pair? `pair? #t)
         (list 'car car `car #f) (list 'cdr cdr `cdr #f) (list 'cons cons `cons #f)
         (list 'list list `list #f)))
-(def (prim? f env) (and (sym? f) (assoc f prims) (not (assoc f env))))
+(def (prim? f env) (and (sym? f) (pair? (assoc f prims)) (not (pair? (assoc f env)))))
 (def (defs-of prog) (map (fn (d) (let* (((_ (name . params) body) d)) (list name params body))) prog))
 (def (bind ps vs env) (if (null? ps) env (cons (cons (car ps) (car vs)) (bind (cdr ps) (cdr vs) env))))
 (def (self-evaluating? e) (or (num? e) (or (str? e) (or (eq? e #t) (eq? e #f)))))
@@ -71,7 +71,7 @@
 (def (cv e env fns)
   (cond
     ((self-evaluating? e) (lift e))
-    ((sym? e) (let* ((p (assoc e env))) (if p (cdr p) (fns e))))
+    ((sym? e) (let* ((p (assoc e env))) (if (pair? p) (cdr p) (fns e))))
     (else
      (case (car e)
        ((quote) (lift (cadr e)))

@@ -747,6 +747,22 @@ static void eb_trap_of(const char *what, V v, const char *after) {
   fclose(o);
   eb_trap(m);
 }
+/* A condition (90b): true or false, else an error naming the form and the value */
+static void eb_cond_fail(V v, const char *form) {
+  char w[64];
+  snprintf(w, sizeof w, "%s: the condition is ", form);
+  eb_trap_of(w, v, ", not a bool");
+}
+static inline int eb_cond(V v, const char *form) {
+  if (v == EB_TRUE) return 1;
+  if (v != EB_FALSE) eb_cond_fail(v, form);
+  return 0;
+}
+static int eb_is_code(V x);
+static V eb_cond_last(V v, const char *form) { /* and/or's last operand: a bool, or code (R2) */
+  if (v != EB_TRUE && v != EB_FALSE && !eb_is_code(v)) eb_cond_fail(v, form);
+  return v;
+}
 static inline V eb_car(V p) {
   if (!eb_kind_is(p, K_PAIR)) eb_trap_of("car of ", p, "");
   return EB_OBJ(p)[1];

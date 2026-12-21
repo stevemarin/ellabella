@@ -259,11 +259,11 @@
   (let* ((k (inst-key path phase)) (ids (st 20))
          (id (if (map-has? ids k) (map-get ids k) (let n (map-size ids) (do (map-set! ids k n) n)))))
     (string->symbol (string-append (symbol->string name) "·q" (show-int id)))))
-(def (own-binding c name) (let o (map-get (cx c 9) name #f) (if o (cdr o) #f)))
+(def (own-binding c name) (let o (map-get (cx c 9) name #f) (if (pair? o) (cdr o) #f)))
 
 (def (ctx-define c name stage)     ; ModCtx.define
   (let* ((i (scope-slot stage)) (prev (map-get (cx c i) name #f)))
-    (do (if (and prev (not (eq? (own-binding c name) prev)))
+    (do (if (and (sym? prev) (not (eq? (own-binding c name) prev)))
             (stage-error (string-append (symbol-name name) " is imported here: rename the import or the definition"))
             nil)
         (let q (if (cx c 2) (qname name (cx c 0) (+ (cx c 1) stage)) name)
@@ -280,8 +280,8 @@
     (if (null? c) name
         (let* ((w (core-where form)) (file (if (= (string-length w) 0) "" (where-file w)))
                (i (if (= stage 0) 12 13)) (prev (map-get (cx c i) name #f)))
-          (do (if (and prev (not (and (> (vector-length c) 18) (cx c 18))))   ; a REPL's session may (109)
-                  (let* ((own (if (cx c 14) (cx c 14) (basename (cx c 0))))
+          (do (if (and (pair? prev) (not (and (> (vector-length c) 18) (cx c 18))))   ; a REPL's session may (109)
+                  (let* ((own (if (str? (cx c 14)) (cx c 14) (basename (cx c 0))))
                          (loads (and (not (equal? (car prev) "")) (not (equal? (car prev) own))
                                      (not (equal? file "")) (not (equal? file own))
                                      (not (equal? (car prev) file)))))
@@ -393,7 +393,7 @@
                (let* ((xs (core-items x)) (q (define-here name 0 form))
                       (params (vec-from xs 1)) (body (body-of f 2))
                       (sd (staged-def name params body)))
-                 (if sd
+                 (if (not (eq? sd #f))
                      (list (at form (core (vector 'def q (build-module (at form sd) 0)) "")))
                      (let* ((fn-ast (build-module (at form (core (vector 'fn (core (list->vector params) "") body) "")) 0))
                             (parts (core-items fn-ast)))
@@ -444,7 +444,7 @@
 (def (resolve-names a)
   (cond ((record-of? a 'globalref)
          (let* ((c (st 12)) (name (record-get a 'globalref 0)) (own (if (null? c) #f (map-get (cx c 9) name #f))))
-           (if (and own (= (car own) 0)) (cdr own)
+           (if (and (pair? own) (= (car own) 0)) (cdr own)
                (stage-error (string-append "gen-global: " (symbol-name name) " isn't defined in this module, and a splice "
                                            "can name only the calling module's own definitions")))))
         ((cv-slot? a) (cv-make-slot (cv-slot-key a) (resolve-names (cv-slot-ast a))))
@@ -495,16 +495,16 @@
                       (box-set! (cx c 8) new theirs)))
                 nil)
             (let* ((o (map-get (cx inst 9) old #f))
-                   (at-stage (if o (car o) 0))
-                   (q (if o (cdr o) (map-get (cx inst 6) old old)))
+                   (at-stage (if (pair? o) (car o) 0))
+                   (q (if (pair? o) (cdr o) (map-get (cx inst 6) old old)))
                    (to (+ stage at-stage)))   ; its stage-0 names to the importing stage; its -1 names one below
               (if (or (= to 0) (= to -1))
                   (let prev (map-get (cx c (scope-slot to)) new #f)
-                    (do (if (and prev (not (eq? prev q)))
+                    (do (if (and (sym? prev) (not (eq? prev q)))
                             (stage-error (string-append (symbol-name new) " is imported twice: rename one, ("
                                                         (symbol-name old) " other)"))
                             nil)
-                        (if (and (= to 0) (let mo (map-get (cx c 9) new #f) (and mo (= (car mo) 0))))
+                        (if (and (= to 0) (let mo (map-get (cx c 9) new #f) (and (pair? mo) (= (car mo) 0))))
                             (stage-error (string-append (symbol-name new) " is defined here and imported from "
                                                         (vector-ref f 1) ": rename the import"))
                             nil)
@@ -546,8 +546,8 @@
   (let* ((saved (new-arena! (string-append "the top-level form " (core-where c)))) (v (run-form-here c)))
     (do (st-set! 33 saved) v)))
 (def (run-form-here c)
-  (do (if (st 44) (let n (def-name-of c)   ; defined again: the cache's hashes recomputed
-                    (if (and n (not (eq? (map-get (cache-st 2) n #f) c))) (cache-define! n c) nil)) nil)
+  (do (if (caching?) (let n (def-name-of c)   ; defined again: the cache's hashes recomputed
+                       (if (and (sym? n) (not (eq? (map-get (cache-st 2) n #f) c))) (cache-define! n c) nil)) nil)
       (run-def-or-form c)))
 (def (run-def-or-form c)
   (let* ((genv (st 6)) (items (if (core? c) (core-items c) (vector))))
@@ -565,19 +565,19 @@
                 (do (if (and (core? e) (> (vector-length (core-items e)) 0) (eq? (vector-ref (core-items e) 0) 'fn))
                         (map-set! (st 28) x e)
                         (map-remove! (st 28) x))
-                    (let v (if (and (st 44) (cache-st 0) (core? e) (> (vector-length (core-items e)) 0)
+                    (let v (if (and (caching?) (str? (cache-st 0)) (core? e) (> (vector-length (core-items e)) 0)
                                     (not (eq? (vector-ref (core-items e) 0) 'quote)))
                                (cached-def x e genv)
                                (eb-ev e genv))
-                      (do (define-global! x (if (and (core-closure? v) (not (record-get v 'closure 3)))
+                      (do (define-global! x (if (and (core-closure? v) (eq? (record-get v 'closure 3) #f))
                                                 (closure-named v x)
                                                 v))
                           (if (map-has? (st 28) x) (compiled-def! x) nil)))))))
         (eb-ev c genv))))
 (def (compiled-def! name)          ; --compile (63): the definition compiled, when first called
-  (let c (st 29) (if c ((cdr c) name) nil)))
+  (let c (st 29) (if (pair? c) ((cdr c) name) nil)))
 (def (ex-run-forms forms)          ; -> the last one's value, as Interp.run_forms
-  (do (if (st 44) (cache-register! forms) nil)
+  (do (if (caching?) (cache-register! forms) nil)
       (ex-run-forms-here forms)))
 (def (ex-run-forms-here forms)
   (cond ((null? forms) nil)
@@ -595,14 +595,16 @@
 ;; loading-ns); dump v -> its image's text or #f, load text -> v
 ;; (native.eb's); version what made the entries (the implementation).
 (def (cache-st i) (vector-ref (st 44) i))
+(def (caching?) (not (eq? (st 44) #f)))   ; --cache=DIR's state (native.eb's)
 (def (cache-bump! i n) (vector-set! (cache-st 5) i (+ (vector-ref (cache-st 5) i) n)))
 (def (def-name-of c)               ; c's name if it is a (def ...), else #f
   (let items (if (core? c) (core-items c) (vector))
-    (and (> (vector-length items) 2) (eq? (vector-ref items 0) 'def)
-         (let x (vector-ref items 1) (if (core? x) (vector-ref (core-items x) 0) x)))))
+    (if (and (> (vector-length items) 2) (eq? (vector-ref items 0) 'def))
+        (let x (vector-ref items 1) (if (core? x) (vector-ref (core-items x) 0) x))
+        #f)))
 (def (cache-register! forms)       ; module scope is letrec*: forward references
   (ex-each (fn (c) (let n (def-name-of c)
-                     (if (and n (not (map-has? (cache-st 2) n))) (cache-define! n c) nil)))
+                     (if (and (sym? n) (not (map-has? (cache-st 2) n))) (cache-define! n c) nil)))
            forms))
 (def (cache-define! n c)
   (do (map-set! (cache-st 2) n c)
@@ -625,7 +627,7 @@
                         (cache-trace name "hit")
                         v))
                   (let* ((t0 ((cache-st 9))) (v (eb-ev e genv)) (t (- ((cache-st 9)) t0)) (img ((cache-st 6) v)))
-                    (if (not img)
+                    (if (not (str? img))
                         (do (cache-bump! 3 1) (cache-trace name "not imageable") v)
                         (do ((cache-st 8) path (string-concat (list (show-int t) "\n" img)))
                             (cache-bump! 1 1) (cache-trace name "stored") v)))))))))
@@ -635,7 +637,7 @@
                            (let c (string-ref s i) (if (and (>= c 48) (<= c 57)) (go (+ i 1) (+ (* n 10) (- c 48))) n))))
     (go 0 0)))
 (def (cache-report out)            ; cli.py's report_cache
-  (if (and (st 44) (cache-st 0))
+  (if (and (caching?) (str? (cache-st 0)))
       (let s (cache-st 5)
         (do (out (string-concat (list "cache: " (show-int (vector-ref s 0)) " hits, " (show-int (vector-ref s 1)) " stored, "
                                       (show-int (vector-ref s 2)) " with effects, " (show-int (vector-ref s 3)) " not imageable")))
@@ -652,9 +654,9 @@
 ;; escape's code, now; cached when it is a top-level ~'s and binds nothing
 ;; (its environment the globals), so it depends on nothing but its code.
 (def (ex-ev ast env)
-  (if (and (st 46) (st 44) (cache-st 0) (eq? env (st 6))) (cached-esc ast env) (eb-ev ast env)))
+  (if (and (st 46) (caching?) (str? (cache-st 0)) (eq? env (st 6))) (cached-esc ast env) (eb-ev ast env)))
 (def (esc-read! path text)         ; read-file at stage -1: what a cached $ read
-  (do (if (st 47) (push! (st 47) (cons path (content-digest text))) nil) text))
+  (do (if (eq? (st 47) #f) nil (push! (st 47) (cons path (content-digest text)))) text))
 (def (esc-name ast)                ; $ where it is, as one word: $97.ella:12
   (let w (core-where ast)
     (letrec go (fn (i) (cond ((< i 0) w) ((= (string-ref w i) 32) (substring w (+ i 1) (string-length w))) (else (go (- i 1)))))
@@ -679,7 +681,7 @@
                         (path (path-join (cache-st 0) (string-append key ".img")))
                         (r (try (fn () (read-text path))))
                         (entry (if (car r) (esc-entry (cdr r)) #f)))
-                   (if entry
+                   (if (pair? entry)
                        (let* ((t0 ((cache-st 9))) (v ((cache-st 7) (cdr entry))))
                          (do (cache-bump! 0 1) (cache-bump! 4 (car entry)) (cache-bump! 5 (- ((cache-st 9)) t0))
                              (cache-trace name "hit")
@@ -687,7 +689,7 @@
                        (let* ((reads (transient (vector))) (t0 ((cache-st 9)))
                               (v (with-slot 47 reads (fn () (eb-ev ast env))))
                               (t (- ((cache-st 9)) t0)) (img ((cache-st 6) v)))
-                         (if (not img)
+                         (if (not (str? img))
                              (do (cache-bump! 3 1) (cache-trace name "not imageable") v)
                              (do ((cache-st 8) path
                                   (string-concat (cons (show-int t) (cons "\n" (cons (show-int (vector-length reads)) (cons "\n"
@@ -748,7 +750,7 @@
 ;; definitions it mentions, leaves the other globals it mentions, by value
 (def (def-node name)
   (let* ((form (map-get (cache-st 2) name)) (memo (cache-st 3)) (m (map-get memo name #f)))
-    (if (and m (eq? (car m) form)) (cdr m)
+    (if (and (pair? m) (eq? (car m) form)) (cdr m)
         (let* ((deps (transient empty-map)) (flags (transient (vector #f))) (gm (transient empty-map))
                (canon (core-canon form gm deps flags 0))
                (names (sort-syms (map-keys deps)))
@@ -825,8 +827,8 @@
         (do (st-set! 27 pc)
             (st-set! 49 (if (ends-with? file ".ella") 'value #f))   ; (104)
             (let forms (expand-forms (source-forms text file) pc)
-              (let fs (if checked (checked forms) forms)   ; (checked forms): the forms to run, or #f
-                (if fs (ex-run-forms fs) nil)))))))
+              (let fs (if (eq? checked #f) forms (checked forms))   ; (checked forms): the forms to run, or #f
+                (if (eq? fs #f) nil (ex-run-forms fs))))))))
 
 ;; The Python prelude, then prelude.eb, run, its splices the program's
 (def (run-preludes!)
@@ -854,7 +856,7 @@
 (def (repl-expand text)            ; an input's text, its lines numbered as the session's -> its forms
   (let pc (st 27) (expand-forms (source-forms text (cx pc 0)) pc)))
 (def (repl-def-name c)             ; c's name if it is a def of the session's own (not an import's), else #f
-  (and (def-name-of c) (repl-own? c) (def-name-of c)))
+  (if (and (sym? (def-name-of c)) (repl-own? c)) (def-name-of c) #f))
 (def (repl-own? c)                 ; is c the session's own form?
   (let w (if (core? c) (core-where c) "")
     (and (> (string-length w) 0) (equal? (where-file w) (basename (cx (st 27) 0))))))
@@ -891,8 +893,8 @@
 ;; ":line:column".
 (def (ex-index)
   (let* ((prog (st 27))
-         (insts (keep (fn (c) c) (map (fn (pp) (map-get (st 17) (inst-key (car pp) (cdr pp)) #f)) (rev (st 22)))))
-         (mods (append (if (st 52) (list (st 52)) nil) (append insts (if (null? prog) nil (list prog)))))
+         (insts (keep (fn (c) (not (eq? c #f))) (map (fn (pp) (map-get (st 17) (inst-key (car pp) (cdr pp)) #f)) (rev (st 22)))))
+         (mods (append (if (eq? (st 52) #f) nil (list (st 52))) (append insts (if (null? prog) nil (list prog)))))
          (gl (genv-globals (st 6))))
     (list (map index-module mods)
           (if (null? prog) nil (map (fn (k) (cons k (map-get (cx prog 6) k))) (map-keys (cx prog 6))))
@@ -904,7 +906,7 @@
                           (keep (fn (x) (not (contains? (symbol->string x) "·" 0))) (vec-from (list->vector (map-keys gl)) (st 53))))))))
 (def (index-module c)
   (let defs (fn (i stage) (map (fn (k) (let o (map-get (cx c 9) k #f)
-                                         (list k (if o (cdr o) k) (where-path (cdr (map-get (cx c i) k))) stage)))
+                                         (list k (if (pair? o) (cdr o) k) (where-path (cdr (map-get (cx c i) k))) stage)))
                               (map-keys (cx c i))))
     (vector (cx c 0) (append (defs 12 0) (defs 13 -1))
             (map (fn (k) (cons k (where-path (map-get (cx c 17) k)))) (map-keys (cx c 17)))
@@ -915,7 +917,7 @@
         (else (splice-home (cdr mods) k v))))
 (def (where-path w)                ; "at f.ella:3:5" -> "/path/f.ella:3:5"
   (let* ((b (where-file w)) (a (if (starts-with? w "at ") (substring w 3 (string-length w)) w))
-         (p (or (map-get (st 50) b #f) (map-get (st 30) b #f) b)))
+         (p (map-get (st 50) b (map-get (st 30) b b))))
     (string-append p (substring a (string-length b) (string-length a)))))
 
 ;; (source-code "e" [file]) (46): the code of expression e, as a bracket in
@@ -927,7 +929,7 @@
         (if (not (= (length forms) 1))
             (lang-error (string-append "source-code: expected one expression, got "
                                        (show-int (length forms)) " forms"))
-            (let* ((c (or (st 12) (st 27)))
+            (let* ((c (if (null? (st 12)) (st 27) (st 12)))
                    (cs (expand-forms (list (core (vector 'code (car forms)) "")) (ctx-child c))))
               (eb-ev (car cs) (st 6)))))))
 (def (ctx-child c)                 ; ModCtx.child: its scope, splices and names copied, made empty
@@ -948,17 +950,18 @@
 (def (ex-protect thunk after) (protect thunk after))
 (def (ex-ctx-splices c) (cx c 8))
 (def (ex-ctx-lookup c stage e)
-  (or (map-get (cx c (scope-slot stage)) e #f) (if (= stage -1) (stage-1-view c e) #f)))
+  (let q (map-get (cx c (scope-slot stage)) e #f)
+    (cond ((not (eq? q #f)) q) ((= stage -1) (stage-1-view c e)) (else #f))))
 ;; A name a plain import gave the module's stage-0 code, used by its stage
 ;; -1 code (95): the library's instance one phase down, made (and run) the
 ;; first time a $ or a splice's body uses one of its names.
 (def (stage-1-view c e)
   (let l (map-get (cx c 16) e #f)
-    (if l
+    (if (pair? l)
         (let* ((inst (car (instantiate (car l) (- (cx c 1) 1)))) (old (cdr l)) (o (map-get (cx inst 9) old #f)))
-          (if o (if (= (car o) 0) (cdr o) #f) (map-get (cx inst 6) old old)))
+          (if (pair? o) (if (= (car o) 0) (cdr o) #f) (map-get (cx inst 6) old old)))
         (let o (map-get (cx c 9) e #f)
-          (if (and o (= (car o) 0) (cx c 2))   ; its own stage-0 definition (the prelude's run first: it may)
+          (if (and (pair? o) (= (car o) 0) (cx c 2))   ; its own stage-0 definition (the prelude's run first: it may)
               (stage-error (string-append (symbol-name e) " is defined here for when the "
                                           (if (cx c 3) "program runs" "module's code runs")
                                           ", so stage -1 code can't call it: put it in a library and import it"))
@@ -998,7 +1001,7 @@
 (def (ex-module-build?) (st 11))
 (def (ex-here) (vector (st 12) (st 13)))
 (def (ex-splice-located e thunk)   ; a splice's error names the call too (Interp.splice_call)
-  (let r (try (if (and (st 49) (ends-with? (where-file (core-where e)) ".ella"))   ; its data shown as code (104)
+  (let r (try (if (and (sym? (st 49)) (ends-with? (where-file (core-where e)) ".ella"))   ; its data shown as code (104)
                   (fn () (with-slot 49 'code thunk))
                   thunk))
     (if (car r) (cdr r)
@@ -1102,7 +1105,7 @@
              (let m (ex-syntax-module s)
                (and (vector? m) (not (null? (vector-ref m 0)))
                     (let stage (vector-ref m 1)
-                      (if (ex-ctx-lookup (vector-ref m 0) (if (< (+ stage (ex-syntax-n s)) 1) stage 0) e) #t #f))))
+                      (not (eq? (ex-ctx-lookup (vector-ref m 0) (if (< (+ stage (ex-syntax-n s)) 1) stage 0) e) #f)))))
              (ex-effect-name? e) (ex-global? e) (ex-defined? e)))))
 (def (block-fn s names)
   (do (syntax-of s "block-fn")
@@ -1114,11 +1117,11 @@
   (do (if (or (not (sym? name)) (cv-gsym? name) (in-list? name keywords))
           (lang-error (string-append "gen-global: expected a name, got " (show-value name))) nil)
       (let* ((c (st 12)) (own (if (null? c) #f (map-get (cx c 9) name #f))))
-        (if (and own (= (car own) 0)) (plain-code (cdr own))
+        (if (and (pair? own) (= (car own) 0)) (plain-code (cdr own))
             (plain-code (make-record 'globalref name))))))   ; maybe defined by the same splice: see top-forms
 (def (ex-declared name)
   (let* ((c (st 12)) (q (if (null? c) #f (map-get (cx c 7) name #f))) (g (genv-globals (st 6))))
-    (if (and q (map-has? g q)) (map-get g q) (lang-error (string-append (show-value name) " is not declared")))))
+    (if (and (sym? q) (map-has? g q)) (map-get g q) (lang-error (string-append (show-value name) " is not declared")))))
 ;; The record descriptors in the module's stage-1 scope (94): (record name
 ;; fields variant), for p.x; in name order, so code built from them is the
 ;; same from run to run.
@@ -1153,10 +1156,10 @@
         ((map? v) 'map) (else 'fn)))
 (def (ex-instance-fn method v)     ; the function an instance gives method for v's type, or #f
   (let n (map-get (st 45) (cons method (instance-type-of v)) #f)
-    (if n (let g (genv-globals (st 6)) (if (map-has? g n) (map-get g n) #f)) #f)))
+    (if (sym? n) (let g (genv-globals (st 6)) (if (map-has? g n) (map-get g n) #f)) #f)))
 (def (ex-instance method v)        ; as ex-instance-fn, but #t for a type of the implementation's own
   (let f (ex-instance-fn method v)
-    (cond (f f)
+    (cond ((not (eq? f #f)) f)
           ((and (record? v) (map-has? (st 45) (cons '%typed (record-tag v)))) #f)
           (else #t))))
 (def (instances-set! k v) (st-set! 45 (map-set (st 45) k v)))
@@ -1164,7 +1167,7 @@
   (let c (st 12)
     (if (or (null? c) (not (cx c 2))) name (qname name (cx c 0) (cx c 1)))))
 (def (ex-declared-here? name)      ; did this module declare name at stage -1 (a trait's, a type's)?
-  (let c (st 12) (and (not (null? c)) (let o (map-get (cx c 9) name #f) (and o (< (car o) 0))))))
+  (let c (st 12) (and (not (null? c)) (let o (map-get (cx c 9) name #f) (and (pair? o) (< (car o) 0))))))
 ;; (declare-instance! trait type tags methods): methods ((method . global)
 ;; ...), for each tag; type is what the error says
 (def (ex-declare-instance! tr type tags methods)

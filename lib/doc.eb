@@ -66,7 +66,7 @@
                  ("trait " . trait) ("instance " . instance)))
 (def (doc-kind l)                  ; what definition line l starts, or #f
   (letrec go (fn (ks)
-               (cond ((null? ks) (if (doc-value-name l) 'value #f))
+               (cond ((null? ks) (if (str? (doc-value-name l)) 'value #f))
                      ((bytes-at? l (car (car ks)) 0) (cdr (car ks)))
                      (else (go (cdr ks)))))
     (if (or (= (string-length l) 0) (= (string-ref l 0) 32) (= (string-ref l 0) 35)) #f (go doc-kinds))))
@@ -80,7 +80,7 @@
 (def (doc-def-name l kind)
   (cond ((eq? kind 'value) (doc-value-name l))
         ((eq? kind 'instance)      ; instance eq[ticket]: its trait and type
-         (let s (doc-drop l 9) (substring s 0 (let c (doc-head-end s) (if c c (string-length s))))))
+         (let s (doc-drop l 9) (substring s 0 (let c (doc-head-end s) (if (int? c) c (string-length s))))))
         (else (let s (doc-drop l (+ 1 (string-find l " " 0))) (substring s 0 (doc-name-end s 0))))))
 ;; where a line's head ends: the : at depth 0 that starts a body, or #f
 (def (doc-head-end l)
@@ -118,7 +118,7 @@
           (else (doc-head ls k 0)))))
 (def (doc-head ls k depth)         ; a head's lines from k, depth brackets open before it
   (let* ((l (vector-ref ls k)) (c (doc-head-end l)))
-    (cond ((and c (= depth 0)) (list (doc-trim-right (substring l 0 c))))
+    (cond ((and (int? c) (= depth 0)) (list (doc-trim-right (substring l 0 c))))
           ((and (> (+ depth (doc-depth l)) 0) (< (+ k 1) (vector-length ls)))
            (cons (doc-trim-right l) (doc-head ls (+ k 1) (+ depth (doc-depth l)))))
           (else (list (doc-trim-right l))))))
@@ -145,7 +145,7 @@
                        ((doc-comment? (vector-ref ls k))
                         (let* ((j (doc-comment-end ls k)) (d (doc-decorated-end ls j))
                                (texts (doc-texts ls k j)) (kind (if (< d n) (doc-kind (vector-ref ls d)) #f)))
-                          (do (cond (kind
+                          (do (cond ((sym? kind)
                                      (vector-set! items 0
                                                   (cons (vector 'entry (doc-def-name (vector-ref ls d) kind) kind
                                                                 (append (doc-decorators ls j d) (doc-signature ls d kind))
@@ -156,7 +156,7 @@
                                     (else (vector-set! items 0 (cons (vector 'section (car texts) (cdr texts) (+ k 1))
                                                                      (vector-ref items 0)))))
                               (vector-set! seen 0 #t)
-                              (go (if kind d j)))))
+                              (go (if (sym? kind) d j)))))
                        ((bytes-at? (vector-ref ls k) "export " 0)
                         (do (vector-set! exports 0 (append (vector-ref exports 0) (cdr (doc-words (vector-ref ls k)))))
                             (vector-set! seen 0 #t)
@@ -275,7 +275,7 @@
 (def (doc-expectation l)           ; e  # => v: (e . v), or #f
   (let i (doc-last-index l "# =>")
     (if (< i 0) #f (cons (doc-trim-right (substring l 0 i)) (doc-trim (doc-drop l (+ i 4)))))))
-(def (doc-example? b) (pair? (keep doc-expectation (cdr b))))
+(def (doc-example? b) (pair? (keep (fn (l) (pair? (doc-expectation l))) (cdr b))))
 ;; The program: the file's line count of lines, each example's at its own
 ;; lines (so an error in one is at the line the file has it on), its def
 ;; on the blank line above it, the import on the first line, and after the
@@ -314,7 +314,7 @@
         (do (vector-set! out (- first 1) (string-append "def doc_example_" (show-int k) "():"))
             (letrec go (fn (ls i)
                          (cond ((null? ls) i)
-                               ((doc-expectation (car ls))
+                               ((pair? (doc-expectation (car ls)))
                                 (let ev (doc-expectation (car ls))
                                   (if (> (doc-indent (car ls)) 0)
                                       (error (string-append base ":" (show-int (+ first i 1))

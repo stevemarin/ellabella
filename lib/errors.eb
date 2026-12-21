@@ -75,8 +75,8 @@
   (let i (index-of head ": " 0)
     (if (< i 0) #f
         (let w (parse-where (substring head 0 i))
-          (if (and w (> (caddr w) 0)) (cons w (substring head (+ i 2) (string-length head))) #f)))))
-(def (first-where ds) (cond ((null? ds) #f) ((detail-where (car ds)) (detail-where (car ds))) (else (first-where (cdr ds)))))
+          (if (and (pair? w) (> (caddr w) 0)) (cons w (substring head (+ i 2) (string-length head))) #f)))))
+(def (first-where ds) (cond ((null? ds) #f) ((pair? (detail-where (car ds))) (detail-where (car ds))) (else (first-where (cdr ds)))))
 
 ;; "LangError: what" -> what; a class is one word ending in Error, and
 ;; there may be two (LangError: ZeroDivisionError: ...)
@@ -89,7 +89,7 @@
 ;; unbound variable vector_ref, write_file is an effect
 (def (respelled what)
   (let n (named-in what)
-    (if (not n) what
+    (if (not (str? n)) what
         (let i (word-at what n 0)
           (if (< i 0) what
               (string-append (substring what 0 i) (surface-spelling n) (substring what (+ i (string-length n)) (string-length what))))))))
@@ -97,7 +97,7 @@
 ;; ---------------------------------------------------------------- the report
 (def (render-error msg text-of verbose hints)
   (let p (error-parts msg text-of hints)
-    (if (not p) #f
+    (if (eq? p #f) #f
         (let* ((file (vector-ref p 0)) (line (vector-ref p 1)) (col2 (vector-ref p 2)) (width (vector-ref p 3))
                (code (vector-ref p 4)) (what (vector-ref p 5)) (hs (vector-ref p 6)) (details (vector-ref p 7))
                (src (vector-ref p 8)))
@@ -105,7 +105,7 @@
            (list (string-append "!! " file ":" (show-int line) (if (> col2 0) (string-append ":" (show-int col2)) "")
                                 ": error[" code "]: " what))
            (append
-            (if src
+            (if (str? src)
                 (let g (spaces (string-length (show-int line)))
                   (append (list (string-append "    " (show-int line) " | " src))
                           (if (> col2 0) (list (string-append "    " g " | " (spaces (- col2 1)) (repeat-text "^" width))) nil)))
@@ -119,21 +119,21 @@
 (def (error-parts msg text-of hints)
   (let* ((ls (lines-of (unclassed msg))) (head (car ls)) (details (cdr ls))
          (rw (reader-where head))
-         (w (if rw (car rw) (first-where details)))
-         (what (respelled (if rw (cdr rw) head))))
-    (if (not w) #f
+         (w (if (pair? rw) (car rw) (first-where details)))
+         (what (respelled (if (pair? rw) (cdr rw) head))))
+    (if (not (pair? w)) #f
         (let* ((file (car w)) (line0 (cadr w)) (col0 (caddr w))
                (text (text-of file))
                (tl (if (and (str? text) (> line0 0)) (lines-of text) nil))
                (src0 (if (and (> line0 0) (<= line0 (length tl))) (nth-of tl (- line0 1)) #f))
                ;; a name not on its form's line may be on a line continuing it (a >>> step's, 107)
-               (on (if (or (not src0) (focus-of what src0 col0)) #f (continued-at what tl line0 (indent-of src0))))
-               (line (if on on line0)) (col (if on 1 col0))
-               (src (if on (nth-of tl (- on 1)) src0))
+               (on (if (or (not (str? src0)) (pair? (focus-of what src0 col0))) #f (continued-at what tl line0 (indent-of src0))))
+               (line (if (int? on) on line0)) (col (if (int? on) 1 col0))
+               (src (if (int? on) (nth-of tl (- on 1)) src0))
                (code (error-code what details rw))
                (focus (focus-of what src col))
-               (col2 (if focus (car focus) col))
-               (width (if focus (cdr focus) (word-width src col)))
+               (col2 (if (pair? focus) (car focus) col))
+               (width (if (pair? focus) (cdr focus) (word-width src col)))
                (hs (append hints (hints-of what src col2))))
           (vector file line col2 width code what hs details src)))))
 
@@ -147,7 +147,7 @@
                                    ((<= (indent-of t) indent) #f)
                                    ((>= (word-at t n 0) 0) k)
                                    (else (go (+ k 1)))))))
-      (if n (go (+ line 1)) #f))))
+      (if (str? n) (go (+ line 1)) #f))))
 (def (indent-of t) (letrec go (fn (i) (if (and (< i (string-length t)) (= (string-ref t i) 32)) (go (+ i 1)) i)) (go 0)))
 ;; the characters from col (1-based) of src: a name's width, or 1
 (def (byte-of-col s col)           ; the byte where character col starts
@@ -159,7 +159,7 @@
 (def (col-of-byte s b)             ; the column of byte b
   (foldl (fn (n i) (if (= (/ (string-ref s i) 64) 2) n (+ n 1))) 1 (range 0 b)))
 (def (word-width src col)
-  (if (or (not src) (< col 1)) 1
+  (if (or (not (str? src)) (< col 1)) 1
       (let b (byte-of-col src col)
         (letrec go (fn (i) (if (and (< i (string-length src)) (name-byte? (string-ref src i))) (go (+ i 1)) i))
           (let e (go b) (if (> e b) (- (col-of-byte src e) col) 1))))))
@@ -167,7 +167,7 @@
 ;; the last before it: x + 1's position is its +): (column . width), or #f
 (def (focus-of what src col)
   (let n (named-in what)
-    (if (or (not n) (not src)) #f
+    (if (or (not (str? n)) (not (str? src))) #f
         (let* ((b (byte-of-col src (if (> col 0) col 1)))
                (i (word-at src n b)) (i (if (< i 0) (last-word-before src n b -1 0) i)))
           (if (< i 0) #f (cons (col-of-byte src i) (- (col-of-byte src (+ i (string-length n))) (col-of-byte src i))))))))
@@ -212,12 +212,12 @@
     ("zero" "division by zero" "by zero")
     ("assert" "assert failed")))
 (def (error-code what details rw)
-  (if rw "syntax"
+  (if (pair? rw) "syntax"
       (let hit (letrec go (fn (t) (cond ((null? t) #f)
                                         ((any-in? what (cdr (car t))) (car (car t)))
                                         (else (go (cdr t)))))
                  (go code-table))
-        (cond (hit hit)
+        (cond ((str? hit) hit)
               ((any-detail? details "  expanding ") "splice")
               (else "error")))))
 (def (any-in? s ts) (and (pair? ts) (or (contains? s (car ts) 0) (any-in? s (cdr ts)))))
@@ -239,7 +239,7 @@
          (list "for x in xs: body, x a name or a pattern ([a, b], a . b); xs a list"))
         (else nil)))
 (def (call-hint src col)           ; print x -> write print(x)
-  (if (or (not src) (< col 1)) nil
+  (if (or (not (str? src)) (< col 1)) nil
       (let* ((b (byte-of-col src col)) (s (substring src b (string-length src)))
              (i (index-of s " " 0)))
         (if (< i 0) nil
@@ -270,7 +270,7 @@
                                (> (abs-diff (string-length x) n) limit))
                            (go (cdr xs) best d)
                            (let e (edit-distance name x)
-                             (if (or (< e d) (and (= e d) best (str-less? x best))) (go (cdr xs) x e) (go (cdr xs) best d)))))))
+                             (if (or (< e d) (and (= e d) (str? best) (str-less? x best))) (go (cdr xs) x e) (go (cdr xs) best d)))))))
       (go names #f (+ limit 1)))))
 (def (abs-diff a b) (if (< a b) (- b a) (- a b)))
 (def (str-less? a b)

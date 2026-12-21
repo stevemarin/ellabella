@@ -44,7 +44,7 @@
   (let ctx (%state 'ctx)
     (if (and (%state 'module_build) (not (null? ctx)))
         (let q (%ctx-lookup ctx (if (< (+ (%state 'stage) n) 1) (%state 'stage) 0) e)   ; a module's own or imported name
-          (cond (q q)
+          (cond ((not (eq? q #f)) q)
                 ((%effect-name? e) (effect e (- (+ (%state 'stage) n) 1)))
                 ((and (%privileged? e) (not (%ctx-stdlib? ctx)))
                  (%stage-error (string-append (symbol->string e)

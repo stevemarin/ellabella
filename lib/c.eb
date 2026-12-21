@@ -92,7 +92,7 @@
 
 (def (c-enum-value d name)
   (let c (assoc name (caddr d))
-    (if c (cadr c) (error "no constant" name "in enum" (cadr d)))))
+    (if (pair? c) (cadr c) (error "no constant" name "in enum" (cadr d)))))
 
 (def (c-string s) (string-append "\"" s "\""))   ; a C string literal (s: no quotes)
 

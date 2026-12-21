@@ -1,0 +1,53 @@
+# 90b — conditions are bools
+#
+#   ./eb experiments/90b-conditions-are-bools.ella
+#
+# Only true and false are conditions. if (and elif), and, or, not, assert,
+# while and a match's guard take a bool, in every tier: the evaluator, the
+# hosted tier's C and compiled code. Anything else (nil, 0, a list) is an
+# error naming the form and the value; and and or give a bool. A default
+# is an if, or an option's value_or (92), not x or y.
+
+def message(thunk):
+    r = try(thunk)
+    if car(r): cdr(r) else: cdr(r)
+
+def by_if(v): if v: 1 else: 2
+def by_elif(v): if false: 1 elif v: 2 else: 3
+def by_and(v): v and true
+def by_or(v): false or v
+def by_not(v): not v
+def by_assert(v):
+    assert v
+def by_guard(v):
+    match 5:
+        x if v: x
+        _: 0
+def by_while(v):                       # true counts to 3
+    def more(n): if n < 3: v else: false
+    while more(n), n = 0:
+        n + 1
+
+forms = [by_if, by_elif, by_and, by_or, by_not, by_assert, by_guard, by_while]
+non_bools = [nil, 0, [1, 2]]
+
+print("=== the evaluator")
+for f in forms:
+    for v in non_bools:
+        print(message(() => f(v)))
+
+print("=== bools are conditions")
+print(map((f) => message(() => f(true)), forms))
+print(map((f) => message(() => f(false)), forms))
+
+print("=== the hosted tier: the same, in C")
+c_forms = hosted_load(`([(v) => if v: 1 else: 2, (v) => if false: 1 elif v: 2 else: 3, (v) => v and true,
+                         (v) => false or v, (v) => not v]))
+for f in c_forms:
+    for v in non_bools:
+        print(message(() => f(v)))
+print(map((f) => message(() => f(true)), c_forms))
+
+print("=== a default")
+m = {"a": 1}
+print(value_or(m["a"], 0), value_or(m["b"], 0), if map_has?(m, "b"): "has b" else: "no b")

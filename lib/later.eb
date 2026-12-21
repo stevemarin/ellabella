@@ -176,7 +176,7 @@
               ((eq? h 'run)
                (let c (eb-ev (vector-ref f 1) env)
                  (cond ((eq? (builder) 'eval) (erased c))   ; erased code is already its value
-                       ((code-value? c) (if (st 42) (check-erasure c (run-code c env)) (run-code c env)))
+                       ((code-value? c) (if (erase-checking?) (check-erasure c (run-code c env)) (run-code c env)))
                        (else (error (string-append "run: not a code value: " (show-value c)))))))
               ((and (eq? h 'set!) (generating?) (core-bound? env (vector-ref f 1))
                     (let var (core-env-ref env (vector-ref f 1))
@@ -199,7 +199,7 @@
 (def (erased v)
   (cond ((not (code-value? v)) v)
         ((code-const? v) (code-const-value v))
-        ((erase-of v) (erase-how (erase-of v)))
+        ((not (eq? (erase-of v) #f)) (erase-how (erase-of v)))
         (else (error (string-append "not erasable: code built without --erase-check, or open code: "
                                     (clip (show-value v) 50))))))
 
@@ -213,16 +213,18 @@
 ;; (staged sf static), a staged function's entry. State 43 is print's
 ;; quiet depth: erasing prints nothing.
 (def (code-serial c) (record-get c 'code 4))
+(def (erase-checking?) (not (eq? (st 42) #f)))
 (def (erase-table) (vector-ref (st 42) 0))
 (def (erase-bump! i) (vector-set! (st 42) i (+ (vector-ref (st 42) i) 1)))
 (def (erase-push! i m) (push! (vector-ref (st 42) i) m))
 (def (erase-note! c how)           ; -> c, how it was made noted under --erase-check
-  (do (if (and (st 42) (code-value? c) (not (erase-of c)))
+  (do (if (and (erase-checking?) (code-value? c) (eq? (erase-of c) #f))
           (map-set! (erase-table) (code-serial c) (cons c how)) nil)
       c))
 (def (erase-of c)                  ; how c was made, or #f: by its serial, and c itself
-  (and (st 42) (map-has? (erase-table) (code-serial c))   ; (a copy, as an image loads it, has none)
-       (let e (map-get (erase-table) (code-serial c)) (and (eq? (car e) c) (cdr e)))))
+  (if (and (erase-checking?) (map-has? (erase-table) (code-serial c)))   ; (a copy, as an image loads it, has none)
+      (let e (map-get (erase-table) (code-serial c)) (if (eq? (car e) c) (cdr e) #f))
+      #f))
 (def (erase-how how)               ; under the eval builder
   (let* ((k (vector-ref how 0)) (saved (st 26)))
     (do (st-set! 26 'eval)
@@ -256,7 +258,7 @@
   (cond ((and (callable? staged) (callable? erased-v))
          (make-record 'prim 'compared (fn (args) (compare-call staged erased-v what (vec->list args))) -1))
         ((or (callable? staged) (callable? erased-v)) staged)
-        (else (let same (let r (try (fn () (erase-equal staged erased-v))) (or (not (car r)) (cdr r)))   ; 'no: not comparable
+        (else (let same (let r (try (fn () (erase-equal staged erased-v))) (if (car r) (not (eq? (cdr r) #f)) #t))   ; 'no: not comparable
                 (do (if (not same)
                         (erase-push! 4 (string-concat (list what ": staged " (clip (show-value staged) 40)
                                                             ", erased " (clip (show-value erased-v) 40))))
@@ -266,7 +268,7 @@
   (cond ((or (code-value? a) (callable? a)) (if (eq? a b) #t 'no))
         ((and (pair? a) (pair? b)) (let r (erase-equal (car a) (car b)) (if (eq? r #t) (erase-equal (cdr a) (cdr b)) r)))
         ((and (vector? a) (vector? b))
-         (and (= (vector-length a) (vector-length b))
+         (if (not (= (vector-length a) (vector-length b))) #f
               (letrec go (fn (i) (if (= i (vector-length a)) #t
                                      (let r (erase-equal (vector-ref a i) (vector-ref b i)) (if (eq? r #t) (go (+ i 1)) r))))
                 (go 0))))
@@ -293,7 +295,7 @@
                 (if (car a) (cdr a) (rethrow (cdr a))))))))
 (def (erase-report out)            ; cli.py's report_erasure, its lines prefixed so a harness finds them
   (let e (st 42)
-    (if (not e) nil
+    (if (eq? e #f) nil
         (do (out (string-concat (list "erasure: " (show-int (vector-ref e 1)) " runs erased, "
                                       (show-int (vector-length (buf->vector (vector-ref e 5)))) " not erasable, "
                                       (show-int (vector-ref e 2)) " calls compared, "
@@ -706,7 +708,7 @@
   (let* ((entries (record-get sf 'staged 5)) (ck (content static)))
     (if (map-has? entries ck) (map-get entries ck)
         (let* ((c (entry-code sf static)) (f (run-code c (st 6)))
-               (f (if (st 42) (check-erasure (erase-note! c (vector 'staged sf static)) f) f)))
+               (f (if (erase-checking?) (check-erasure (erase-note! c (vector 'staged sf static)) f) f)))
           (do (map-set! entries ck f) f)))))
 
 (def (staged-index x ks)           ; (index x k): x[k] in the surface syntax

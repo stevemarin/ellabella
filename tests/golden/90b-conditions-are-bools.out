@@ -1,0 +1,86 @@
+=== the evaluator
+LangError: if: the condition is nil, not a bool
+  at 90b-conditions-are-bools.ella:15:15
+LangError: if: the condition is 0, not a bool
+  at 90b-conditions-are-bools.ella:15:15
+LangError: if: the condition is (1 2), not a bool
+  at 90b-conditions-are-bools.ella:15:15
+LangError: if: the condition is nil, not a bool
+  at 90b-conditions-are-bools.ella:16:29
+LangError: if: the condition is 0, not a bool
+  at 90b-conditions-are-bools.ella:16:29
+LangError: if: the condition is (1 2), not a bool
+  at 90b-conditions-are-bools.ella:16:29
+LangError: and: the condition is nil, not a bool
+  at 90b-conditions-are-bools.ella:17:18
+LangError: and: the condition is 0, not a bool
+  at 90b-conditions-are-bools.ella:17:18
+LangError: and: the condition is (1 2), not a bool
+  at 90b-conditions-are-bools.ella:17:18
+LangError: or: the condition is nil, not a bool
+  at 90b-conditions-are-bools.ella:18:21
+LangError: or: the condition is 0, not a bool
+  at 90b-conditions-are-bools.ella:18:21
+LangError: or: the condition is (1 2), not a bool
+  at 90b-conditions-are-bools.ella:18:21
+LangError: not: the condition is nil, not a bool
+  at 90b-conditions-are-bools.ella:19:16
+LangError: not: the condition is 0, not a bool
+  at 90b-conditions-are-bools.ella:19:16
+LangError: not: the condition is (1 2), not a bool
+  at 90b-conditions-are-bools.ella:19:16
+LangError: assert: the condition is nil, not a bool
+  at 90b-conditions-are-bools.ella:21:5
+LangError: assert: the condition is 0, not a bool
+  at 90b-conditions-are-bools.ella:21:5
+LangError: assert: the condition is (1 2), not a bool
+  at 90b-conditions-are-bools.ella:21:5
+LangError: match: the condition is nil, not a bool
+  at 90b-conditions-are-bools.ella:23:5
+LangError: match: the condition is 0, not a bool
+  at 90b-conditions-are-bools.ella:23:5
+LangError: match: the condition is (1 2), not a bool
+  at 90b-conditions-are-bools.ella:23:5
+LangError: while: the condition is nil, not a bool
+  in code generated at prelude.eb:518
+LangError: while: the condition is 0, not a bool
+  in code generated at prelude.eb:518
+LangError: while: the condition is (1 2), not a bool
+  in code generated at prelude.eb:518
+=== bools are conditions
+(1 2 #t #t #f nil 5 3)
+(2 3 #f #f #t "LangError: assert failed: v, which is false\n  at 90b-conditions-are-bools.ella:21:5" 0 0)
+=== the hosted tier: the same, in C
+LangError: hosted: if: the condition is nil, not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: if: the condition is 0, not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: if: the condition is (1 2), not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: if: the condition is nil, not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: if: the condition is 0, not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: if: the condition is (1 2), not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: and: the condition is nil, not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: and: the condition is 0, not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: and: the condition is (1 2), not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: or: the condition is nil, not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: or: the condition is 0, not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: or: the condition is (1 2), not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: not: the condition is nil, not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: not: the condition is 0, not a bool
+  at 90b-conditions-are-bools.ella:48:29
+LangError: hosted: not: the condition is (1 2), not a bool
+  at 90b-conditions-are-bools.ella:48:29
+(1 2 #t #t #f)
+=== a default
+1 0 no b

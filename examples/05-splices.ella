@@ -23,7 +23,7 @@ describe(-3)
 # an ordinary function, given values, couldn't do.
 splice or_else(value, fallback):
     v = value
-    if v: v else: fallback
+    if v == false: fallback else: v
 
 def loud():
     print("  (fallback computed)")

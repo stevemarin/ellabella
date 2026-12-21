@@ -89,18 +89,19 @@
 ;; sources it builds), or nil: the one compiled in.
 (def (unit-text ast linked key via)
   (let* ((fns (ex-fn-asts)) (globals (genv-globals (st 6)))
-         (unit (if via (fn (d g) (call-value via (list d g))) hosted-unit)))
-    (unit ((if key ast->datum-at ast->datum-q) ast)
+         (unit (if (or (null? via) (eq? via #f)) hosted-unit (fn (d g) (call-value via (list d g)))))
+         (keyed (str? key)))
+    (unit ((if keyed ast->datum-at ast->datum-q) ast)
                  (fn (name)
-                   (let n (let l (assoc name linked) (if l (cdr l) name))
-                     (cond ((eq? n '%shared-unit) (if key (cons 'shared #t) #f))
+                   (let n (let l (assoc name linked) (if (pair? l) (cdr l) name))
+                     (cond ((eq? n '%shared-unit) (if keyed (cons 'shared #t) #f))
                            ((not (sym? n)) #f)
                            ((not (map-has? globals n)) #f)
                            ((let v (map-get globals n) (and (prim? v) (= (length (record-fields v)) 3)))
-                            (if key (list (if (in-list? n (evaluators-own)) 'dyn! 'dyn)) #f))
-                           ((and (map-has? fns n) (or (not key) (plain-fn? (map-get globals n))))
-                            (cons 'fn ((if key ast->datum-at ast->datum-q) (car (canonical (if key (islands (map-get fns n) key) (map-get fns n)))))))
-                           ((and key (or (map-has? fns n) (not (unit-data? (map-get globals n))))) (list 'dyn))
+                            (if keyed (list (if (in-list? n (evaluators-own)) 'dyn! 'dyn)) #f))
+                           ((and (map-has? fns n) (or (not keyed) (plain-fn? (map-get globals n))))
+                            (cons 'fn ((if keyed ast->datum-at ast->datum-q) (car (canonical (if keyed (islands (map-get fns n) key) (map-get fns n)))))))
+                           ((and keyed (or (map-has? fns n) (not (unit-data? (map-get globals n))))) (list 'dyn))
                            (else (cons 'value (map-get globals n)))))))))
 ;; What compiled code calls the evaluator's primitive for even where the
 ;; hosted tier has its own: print (a load is quiet), error (values shown as
@@ -170,11 +171,11 @@
                                           (if (> (vector-length a) 2) (a2 a) nil))
                      (compile-c (string-append (hosted-head) (runtime) "\n" unit "\n" (hosted-main)) #f))))
      (list 'hosted-load -1           ; 'check-proofs: a debug build, a false proof traps (73)
-           (fn (a) (let* ((check (and (> (vector-length a) 1) (a1 a)))
-                          (unit (if (and check (not (eq? check 'check-proofs)))
+           (fn (a) (let* ((check (if (> (vector-length a) 1) (a1 a) #f))
+                          (unit (if (and (not (eq? check #f)) (not (eq? check 'check-proofs)))
                                     (lang-error "hosted-load takes only 'check-proofs")
                                     (hosted-text (a0 a) "hosted-load" nil nil)))
-                          (debug (if check "#define MSP_CHECK_PROOFS 1\n" ""))
+                          (debug (if (eq? check #f) "" "#define MSP_CHECK_PROOFS 1\n"))
                           (path (compile-c (string-append debug (shared-head) (runtime) "\n" unit) #t)))
                      (hosted-fns (cddr (hosted-trap (fn () (load-c path))))))))
      (list 'hosted-heap 1
@@ -255,7 +256,7 @@
      (%closure-params . core-closure-params) (%closure-body . core-closure-body)
      (%closure-env . core-closure-env) (%callable? . core-callable?) (%call . core-call) (%tail-call . core-tail-call)
      (%arity-error . core-arity-error) (%not-a-function . core-not-a-function)
-     (%located . core-located) (%frame . core-frame) (%frame-push . core-frame-push) (code? . core-code?)
+     (%located . core-located) (%not-a-bool . core-not-a-bool) (%frame . core-frame) (%frame-push . core-frame-push) (code? . core-code?)
      (%hooked? . core-hooked?) (%effect? . core-effect?) (%assigns? . later-assigns?)
      (%bind . later-bind) (%code-if . later-code-if) (%code-andor . later-code-andor)
      (%ev-do . later-ev-do) (%effect-call . later-effect-call) (%hook-apply . core-hook-apply)
@@ -298,13 +299,13 @@
 ;; splice called from one, code (state 49, expand.eb's; 104)
 (def (error-text a)
   (let mode (st 49)
-    (if (not mode) (message a) (show-print (map (fn (x) (if (str? x) x (surface-text x mode))) (frame->list a 0))))))
+    (if (not (sym? mode)) (message a) (show-print (map (fn (x) (if (str? x) x (surface-text x mode))) (frame->list a 0))))))
 (def (surface-text x mode)         ; x as a .ella file writes it, or as show does if it can't be;
   (let r (try (fn () (cond ((sym? x) (surface-spelling (symbol->string x)))   ; a name given to error is a word
                            ((and (eq? mode 'code) (not (code-value? x))) (show-code x nil))
                            (else (surface-show x)))))
     (if (car r) (cdr r) (show-value x))))
-(def (err-show x) (if (st 49) (surface-text x (st 49)) (show-value x)))
+(def (err-show x) (if (sym? (st 49)) (surface-text x (st 49)) (show-value x)))
 ;; The prototype's messages, where they are the program's
 (def (nonzero b) (if (eq? b 0) (error "ZeroDivisionError: division by zero") b))   ; a float's / is IEEE's (80)
 (def (in-range who i n)
@@ -314,7 +315,7 @@
 ;; A builder is written only in the arena it was made in (49): b, if it is
 (def (in-arena-of b who)
   (let n (if (transient? b) (builder-arena b) #f)
-    (if (and n (> n 0) (not (= n (st 33))))
+    (if (and (int? n) (> n 0) (not (= n (st 33))))
         (lang-error (string-concat (list who ": the builder was made in another arena (" (arena-what n) "; this is "
                                          (arena-what (st 33)) "): only the current arena's builders can be written")))
         b)))
@@ -443,7 +444,7 @@
                                    (error "generated: expected a function with [] parameters"))))
    (list 'staged-fn 3 (fn (a) (make-staged (a0 a) (a1 a) (a2 a))))
    (list 'index -1 (fn (a) (let r (staged-index (a0 a) (frame->list a 1))
-                             (cond (r r)
+                             (cond ((not (eq? r #f)) r)
                                    ((map? (a0 a)) (index-map (a0 a) (a1 a)))
                                    ((str? (a0 a)) (string-ref (a0 a) (in-range "string-ref" (a1 a) (string-length (a0 a)))))
                                    ((or (pair? (a0 a)) (null? (a0 a)))   ; (104)
@@ -523,7 +524,7 @@
   (if (null? ps) g
       (let* ((p (car ps)) (f (if (in-list? (car p) lifting) (lifted (car p) (caddr p)) (caddr p)))
              (b (assoc (car p) (builder-meanings))))
-        (do (map-set! g (car p) (make-prim (car p) (if b (under-builders (car p) f (cadr b) (caddr b)) f) (cadr p)))
+        (do (map-set! g (car p) (make-prim (car p) (if (pair? b) (under-builders (car p) f (cadr b) (caddr b)) f) (cadr p)))
             (install-prims! g (cdr ps))))))
 
 ;; The code primitives under the eval builder compute what the unstaged
@@ -533,7 +534,7 @@
 (def (under-builders name f ev dm)
   (fn (a) (let b (builder)
             (cond ((eq? b 'eval) (ev (list->vector (map erased-deep (frame->list a 0)))))
-                  ((eq? b 'datum) (if dm (dm a) (error (string-append (symbol->string name) ": the datum builder has no meaning for it"))))
+                  ((eq? b 'datum) (if (eq? dm #f) (error (string-append (symbol->string name) ": the datum builder has no meaning for it")) (dm a)))
                   (else (let c (f a) (if (code-value? c) (erase-note! c (vector 'frame ev (frame->list a 0))) c)))))))
 (def (first-true clauses)
   (cond ((null? clauses) nil) ((or (eq? (caar clauses) 'else) (caar clauses)) (cdar clauses)) (else (first-true (cdr clauses)))))
@@ -700,7 +701,7 @@
                                     (fn (v) (let r (try (fn () (img-dump v #f))) (if (car r) (vector-ref (cdr r) 0) #f)))
                                     (fn (text) (cache-img-load text))
                                     write-c clock (implementation-digest read stdlib) out)))))
-          (if (and (eq? mode 'repl) (not (st 44)))          ; a REPL's hashes, with no entries (109)
+          (if (and (eq? mode 'repl) (eq? (st 44) #f))          ; a REPL's hashes, with no entries (109)
               (st-set! 44 (transient (vector #f #f (transient empty-map) (transient empty-map) (transient empty-map)
                                              (transient (vector 0 0 0 0 0 0)) #f #f write-c clock "" out)))
               nil)
@@ -799,7 +800,7 @@
                               (do (out (string-append "!! " page ": not what ./eb doc writes from " base)) (c-exit 1)))
                              ((pair? missing) (c-exit 1))
                              (else nil))))
-                    (page (write page p))
+                    ((str? page) (write page p))
                     (else (out (substring p 0 (- (string-length p) 1))))))))))
 ;; ./eb repl (109): a session, the program's module repl.ella (expand.eb's
 ;; repl-start!), whose names may be defined again. An input is a line; or
@@ -818,17 +819,17 @@
 (def (repl-command image prompt read-line out read write)   ; prompt: #f, or write-file (to write to stdout)
   (let s (transient (vector nil 1 nil (transient empty-map) (transient empty-map) "" image))
     (do (repl-start! "repl.ella")
-        (if (and image (file-exists? read image))
+        (if (and (str? image) (file-exists? read image))
             (let r (try (fn () (repl-restore s (read image) out)))
               (if (car r) nil (do (repl-report s (cdr r) out) (out (string-append "!! " image ": not restored whole")))))
             nil)
         (letrec go (fn ()
                      (let text (repl-read read-line prompt out)
-                       (cond ((not text) nil)
+                       (cond ((not (str? text)) nil)
                              ((equal? text ":quit") nil)
                              ((bytes-at? text ":save" 0)
                               (do (repl-save s (if (> (string-length text) 6) (substring text 6 (string-length text))
-                                                   (or (vector-ref s 6) "session.img"))
+                                                   (if (str? (vector-ref s 6)) (vector-ref s 6) "session.img"))
                                              out write)
                                   (go)))
                              ((bytes-at? text ":" 0) (do (out (string-append "!! " text ": the commands are :save [file] and :quit")) (go)))
@@ -838,20 +839,20 @@
 ;; a terminal, so line-buffered: what print wrote is out); else the line
 ;; echoed after p, the output a transcript
 (def (repl-line read-line prompt p out)
-  (do (if prompt (prompt "/dev/stdout" p) nil)
+  (do (if (eq? prompt #f) nil (prompt "/dev/stdout" p))
       (let o (read-line)
         (if (record-of? o 'some)
-            (let l (record-get o 'some 0) (do (if (or prompt (repl-blank? l)) nil (out (string-append p l))) l))
-            (do (if prompt (out "") nil) #f)))))
+            (let l (record-get o 'some 0) (do (if (or (not (eq? prompt #f)) (repl-blank? l)) nil (out (string-append p l))) l))
+            (do (if (eq? prompt #f) nil (out "")) #f)))))
 (def (repl-read read-line prompt out)   ; -> the next input's text, or #f at the end; a blank line, ""
   (let first (repl-line read-line prompt "> " out)
-    (cond ((not first) #f)
+    (cond ((not (str? first)) #f)
           ((repl-blank? first) "")
           ((or (bytes-at? first ":" 0) (not (repl-more? first))) first)
           (else
            (letrec more (fn (acc block depth)   ; acc: the lines so far, newest first; block: in one?
                           (let l (repl-line read-line prompt ". " out)
-                            (cond ((or (not l) (and (repl-blank? l) (<= depth 0))) (repl-joined acc))
+                            (cond ((or (not (str? l)) (and (repl-blank? l) (<= depth 0))) (repl-joined acc))
                                   (else (let d (+ depth (repl-depth l))
                                           (if (and (not block) (<= d 0) (not (repl-ends-colon? l)))
                                               (repl-joined (cons l acc))   ; its brackets closed, and no block
@@ -888,7 +889,7 @@
   (fn (f) (if (equal? f "repl.ella") (vector-ref s 5) (source-text f))))
 (def (repl-report s msg out)
   (let ls (render-error msg (repl-text-of s) (st-verbose) (run-unbound-hints msg))
-    (if ls (each-of out ls) (out (string-append "!! " msg)))))
+    (if (pair? ls) (each-of out ls) (out (string-append "!! " msg)))))
 ;; An input: its forms expanded, checked, then run, the last one's value
 ;; printed if it isn't a definition and isn't nil; then the definitions
 ;; whose hashes it changed run again
@@ -902,7 +903,7 @@
                         (do (check-collect! forms found)
                             (if (pair? (vector-ref found 0))
                                 (each-of (fn (e) (repl-report s (car e) out)) (reverse-of (vector-ref found 0)))
-                                (let* ((defs (keep repl-def-name forms))
+                                (let* ((defs (keep (fn (c) (sym? (repl-def-name c))) forms))
                                        (v (foldl (fn (acc c) (let x (repl-run-form c) (if (and (repl-own? c) (not (repl-def? c))) x nil))) nil forms)))
                                   (do (if (not (and (pair? forms) (every-of? (fn (c) (and (repl-own? c) (not (repl-def? c)))) forms)))
                                           (vector-set! s 0 (cons (vector line text) (vector-ref s 0)))
@@ -948,7 +949,7 @@
          (defs (map (fn (n) (let* ((v (map-get g n #f)) (ok (car (try (fn () (img-dump v #f))))))
                               (vector n (map-get (vector-ref s 4) n) (if ok (list v) #f))))
                     names))
-         (bad (keep (fn (d) (not (vector-ref d 2))) defs))
+         (bad (keep (fn (d) (eq? (vector-ref d 2) #f)) defs))
          (text (vector-ref (img-dump (vector "eb repl session" (reverse-of (vector-ref s 0)) defs (vector-ref s 1) (vector-ref s 5)) #f) 0)))
     (do (write path text)
         (out (string-concat (list "saved " (show-int (length-of names)) " definitions to " path
@@ -968,10 +969,10 @@
         (out "!! not a session's image: starting afresh")
         (do (each-of (fn (d) (map-set! saved (base-name-of (symbol->string (vector-ref d 0))) d)) (vector-ref img 2))
             (let* ((forms (foldl (fn (acc in) (append acc (repl-expand (repl-padded (vector-ref in 0) (vector-ref in 1))))) nil (vector-ref img 1)))
-                   (defs (keep (fn (c) (if (repl-def-name c) (do (map-set! last (repl-def-name c) c) #t) #f)) forms))
+                   (defs (keep (fn (c) (if (sym? (repl-def-name c)) (do (map-set! last (repl-def-name c) c) #t) #f)) forms))
                    (defs (keep (fn (c) (eq? (map-get last (repl-def-name c)) c)) defs))
                    (define (fn (c) (let* ((n (repl-def-name c)) (d (map-get saved (base-name-of (symbol->string n)) #f)))
-                                     (do (if (and d (vector-ref d 2) (equal? (vector-ref d 1) (repl-def-hash n)))
+                                     (do (if (and (vector? d) (pair? (vector-ref d 2)) (equal? (vector-ref d 1) (repl-def-hash n)))
                                              (do (repl-define! c (car (vector-ref d 2))) (vector-set! counts 0 (+ (vector-ref counts 0) 1)))
                                              (do (repl-run-form c) (vector-set! counts 1 (+ (vector-ref counts 1) 1))))
                                          (repl-defined! s c))))))
@@ -998,7 +999,7 @@
           (do (if json
                   (out (check-json ds (ex-index) text-of (fn (b) (map-get (st 50) b b))))
                   (each-of (fn (d) (let ls (render-error (car d) text-of (st-verbose) (cdr d))
-                                     (if ls (each-of out ls) (out (string-append "!! " (car d))))))
+                                     (if (pair? ls) (each-of out ls) (out (string-append "!! " (car d))))))
                            ds))
               (length ds))))))
 (def (check-collect! forms found)  ; the level check's errors, else the type check's, as program-checked? finds them
@@ -1015,7 +1016,7 @@
   (if (ella-file? file)
       (each-of (fn (e) (let ls (render-error (string-append (vector-ref e 2) "\n  " (vector-ref e 1)) source-text
                                              (st-verbose) (hints e))
-                         (if ls (each-of out (if (st-verbose) (append ls (list (string-append "      " (vector-ref e 0)))) ls))
+                         (if (pair? ls) (each-of out (if (st-verbose) (append ls (list (string-append "      " (vector-ref e 0)))) ls))
                              (out (string-append "!! " (vector-ref e 0))))))
                errors)
       (do (out (string-append "!! " kind " check failed for " file ":"))
@@ -1026,7 +1027,7 @@
         (let* ((name (substring m 17 (string-length m)))
                (names (map (fn (x) (base-name-of (symbol->string x))) (append (vector-ref e 3) globals)))
                (near (nearest name names)))
-          (if (and near (not (equal? name "in"))) (let t (surface-spelling near)   ; str? quoted, so its ? isn't the question's
+          (if (and (str? near) (not (equal? name "in"))) (let t (surface-spelling near)   ; str? quoted, so its ? isn't the question's
                                                            (list (string-append "did you mean " (if (or (bytes-at? t "?" (- (string-length t) 1)) (bytes-at? t "!" (- (string-length t) 1)))
                                                                                                     (string-append "`" t "`") t)
                                                                                 "?"))) nil))
@@ -1040,7 +1041,7 @@
 ;; position it names, the prelude's too
 (def (report-error out msg read verbose)
   (let ls (render-error msg source-text verbose (run-unbound-hints msg))
-    (if ls (each-of out ls) (out (string-append "!! " msg)))))
+    (if (pair? ls) (each-of out ls) (out (string-append "!! " msg)))))
 (def (run-unbound-hints msg)       ; an unbound name met while expanding or running: the nearest global
   (let i (string-index-of msg "unbound variable " 0)
     (if (< i 0) nil
@@ -1053,7 +1054,7 @@
   (foldl (fn (k t) (let j (string-index-of s t 0) (if (and (>= j 0) (< j k)) j k))) (string-length s) ts))
 (def (source-text f)               ; a .ella file's text by its base name, or #f
   (let p (map-get (st 50) f #f)
-    (if (not p) #f (let r (try (fn () ((st 23) p))) (if (car r) (cdr r) #f)))))
+    (if (not (str? p)) #f (let r (try (fn () ((st 23) p))) (if (car r) (cdr r) #f)))))
 (def (st-verbose) (st 51))
 (def (ella-file? f) (and (>= (string-length f) 5) (bytes-at? f ".ella" (- (string-length f) 5))))
 (def (prim-sig-names)
@@ -1064,7 +1065,7 @@
   (let m (transient empty-map)
     (do (each-of (fn (t) (map-set! m (car t) (cdr t))) (ex-config 'types))
         (let fs (ex-fn-asts)
-          (each-of (fn (k) (let s (sig-of-fn (map-get fs k)) (if s (map-set! m k s) nil))) (map-keys fs)))
+          (each-of (fn (k) (let s (sig-of-fn (map-get fs k)) (if (eq? s #f) nil (map-set! m k s)))) (map-keys fs)))
         m)))
 (def (native-config read stdlib)   ; what native.py handed in before 62b
   (let* ((names (map form->datum (read-forms (read (path-join stdlib "builtins.eb")) "builtins.eb")))
@@ -1145,9 +1146,9 @@
   (if (not (and (code-value? a) (code-value? b))) (lang-error "same-code? expects code")
       (if (cv-gsym? (code-ast a)) (eq? (code-ast a) (code-ast b))
           (let* ((ga (code-name (code-ast a))) (gb (code-name (code-ast b))))
-            (if (or ga gb) (and ga gb (eq? ga gb))
+            (if (or (sym? ga) (sym? gb)) (and (sym? ga) (sym? gb) (eq? ga gb))
                 (let* ((ca (code-const (code-ast a))) (cb (code-const (code-ast b))))
-                  (and ca cb (same-kind? (cdr ca) (cdr cb)) (equal? (cdr ca) (cdr cb)))))))))
+                  (and (pair? ca) (pair? cb) (same-kind? (cdr ca) (cdr cb)) (equal? (cdr ca) (cdr cb)))))))))
 (def (code-name x)                 ; a variable's or a global's name, or #f
   (cond ((record-of? x 'globalref) (record-get x 'globalref 0)) ((and (sym? x) (not (cv-gsym? x))) x) (else #f)))
 (def (code-const x)                ; (#t . its value) if x is a literal, quoted or persisted constant; else #f
@@ -1242,7 +1243,7 @@
     (and (sym? h) (map-has? gl h)
          (let v (map-get gl h)        ; a function --compile compiled (compiled-def) is a prim named so too
            (and (prim? v) (eq? (prim-name v) h) (not (and (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled))))))))
-(def (program-dir) (let c (st 27) (if c (vector-ref c 5) ".")))
+(def (program-dir) (let c (st 27) (if (null? c) "." (vector-ref c 5))))
 (def (closed-kernel-ast c who)     ; c's closed Core, for offshore and kernel
   (do (if (code-value? c) nil (lang-error (string-append who " expects code, got " (show-value c))))
       (check-scope c who)
@@ -1276,7 +1277,7 @@
          (inouts (map (fn (t) (and (pair? t) (eq? (car t) 'inout))) sig))
          ;; _DEFAULT_SOURCE: the glue reads every field of a header's struct,
          ;; as c-import saw them (gnu11: glibc hides tm_gmtoff under -std=c11)
-         (path (compile-c (string-concat (list "#define _DEFAULT_SOURCE 1\n" (if check "#define MSP_CHECK_PROOFS 1\n" "") (cg-trap-jump) (off-c-prelude)
+         (path (compile-c (string-concat (list "#define _DEFAULT_SOURCE 1\n" (if (eq? check #f) "" "#define MSP_CHECK_PROOFS 1\n") (cg-trap-jump) (off-c-prelude)
                                                (record-get k 'c-kernel 1) "\n"
                                                (cg-kernel-glue cname sig (record-get k 'c-kernel 4) (cg-config read))))
                           #t))
@@ -1300,9 +1301,9 @@
 (def (off-c-load args sigs read compile-c call-c)
   (let* ((src (car args)) (name (if (pair? (cdr args)) (cadr args) #f)))
     (if (record-of? src 'c-kernel)
-        (if (and name (not (eq? name 'check-proofs))) (lang-error "c-load of a kernel takes only 'check-proofs")
+        (if (and (not (eq? name #f)) (not (eq? name 'check-proofs))) (lang-error "c-load of a kernel takes only 'check-proofs")
             (load-kernel src name read compile-c call-c))
-    (do (if (and name (sym? name)) nil (lang-error "c-load: expected C source and a function's name"))
+    (do (if (sym? name) nil (lang-error "c-load: expected C source and a function's name"))
         (let* ((cname (cg-c-name name))
                (sig (cond ((pair? (cddr args)) (cons (map symbol->string (caddr args)) (symbol->string (cadddr args))))
                           ((map-has? sigs cname) (let s (map-get sigs cname) (cons (map type-word (car s)) (type-word (cdr s)))))
@@ -1392,7 +1393,7 @@
                (found (transient empty-map)))
           (do (each-of (fn (n)
                          (let* ((kind (jget n "kind" #f)) (name (jget n "name" #f)))
-                           (cond ((not (and name (str-in? name wanted))) nil)
+                           (cond ((not (and (str? name) (str-in? name wanted))) nil)
                                  ((and (equal? kind "RecordDecl") (equal? (jget n "tagUsed" #f) "struct") (eq? (jget n "completeDefinition" #f) #t))
                                   (map-set! found name
                                             (list 'struct (string->symbol name)
@@ -1401,7 +1402,7 @@
                                                   header)))
                                  ((and (equal? kind "EnumDecl") (pair? (jget n "inner" nil)))
                                   (map-set! found name (list 'enum (string->symbol name) (enum-constants n) header)))
-                                 ((and (equal? kind "TypedefDecl") (owned-enum (owned-tag n) enums))
+                                 ((and (equal? kind "TypedefDecl") (not (eq? (owned-enum (owned-tag n) enums) #f)))
                                   (map-set! found name (list 'enum (string->symbol name) (enum-constants (owned-enum (owned-tag n) enums)) header)))
                                  ((and (equal? kind "FunctionDecl") (not (map-has? found name)))
                                   (let* ((qt (jget (jget n "type" empty-map) "qualType" ""))
@@ -1431,7 +1432,7 @@
   (letrec go (fn (cs v)
                (cond ((null? cs) nil)
                      ((not (equal? (jget (car cs) "kind" #f) "EnumConstantDecl")) (go (cdr cs) v))
-                     (else (let* ((vals (keep (fn (x) x) (map (fn (x) (jget x "value" #f)) (jget (car cs) "inner" nil))))
+                     (else (let* ((vals (keep (fn (x) (not (eq? x #f))) (map (fn (x) (jget x "value" #f)) (jget (car cs) "inner" nil))))
                                   (v2 (if (pair? vals) (json-int (car vals)) (+ v 1))))
                              (cons (list (string->symbol (jget (car cs) "name" "")) v2) (go (cdr cs) v2))))))
     (go (jget n "inner" nil) -1)))
@@ -1440,16 +1441,16 @@
   (if (not (map? n)) #f
       (let direct (keep (fn (k) (and (map? (jget n k #f)) (map-has? (jget n k #f) "id"))) (list "ownedTagDecl" "decl"))
         (if (pair? direct) (json-text (jget (jget n (car direct) #f) "id" #f))
-            (letrec go (fn (xs) (if (null? xs) #f (let r (owned-tag (car xs)) (if r r (go (cdr xs))))))
+            (letrec go (fn (xs) (if (null? xs) #f (let r (owned-tag (car xs)) (if (eq? r #f) (go (cdr xs)) r))))
               (go (jget n "inner" nil)))))))
 (def (json-text v) (if (str? v) v (show-value v)))
-(def (owned-enum id enums) (and id (let es (keep (fn (e) (equal? (json-text (jget e "id" #f)) id)) enums) (if (pair? es) (car es) #f))))
+(def (owned-enum id enums) (if (eq? id #f) #f (let es (keep (fn (e) (equal? (json-text (jget e "id" #f)) id)) enums) (if (pair? es) (car es) #f))))
 (def (c-field qt0)                 ; a C field type, as clang spells it, as data
   (let qt (squeeze qt0)
-    (cond ((and (ends-with-str? qt "]") (array-split qt))
+    (cond ((and (ends-with-str? qt "]") (pair? (array-split qt)))
            (let* ((sp (array-split qt)) (elt (car sp)))
              (list 'array (if (or (equal? elt "char") (equal? elt "const char")) 'char (c-field elt)) (cdr sp))))
-          ((c-int qt) (c-int qt))
+          ((sym? (c-int qt)) (c-int qt))
           ((or (equal? qt "_Bool") (equal? qt "bool")) 'bool)
           ((equal? qt "double") 'f64)    ; (81)
           ((bytes-at? qt "enum " 0) 'i32)
@@ -1496,11 +1497,11 @@
         (if (= (length xs) (length (cf-params cf))) nil
             (lang-error (string-concat (list "arity: " name " wants " (show-int (length (cf-params cf))) " got " (show-int (length xs))))))
         (each2-of (fn (x t) (let si (cg-sized-info t)
-                              (if (and si (not (and (int? x) (<= (cadr si) x) (<= x (caddr si)))))
+                              (if (and (pair? si) (not (and (int? x) (<= (cadr si) x) (<= x (caddr si)))))
                                   (lang-error (string-concat (list name ": argument out of " (if (eq? t 'i32) "int" (symbol->string t)) " range")))
                                   nil)))
                   xs (cf-params cf))
-        (each2-of (fn (x pre) (if (and pre (not (and (int? x) (or (and (<= 0 x) (<= x 255)) (= x -1)))))
+        (each2-of (fn (x pre) (if (and (not (eq? pre #f)) (not (and (int? x) (or (and (<= 0 x) (<= x 255)) (= x -1)))))
                                   (lang-error (string-append name ": argument not an unsigned char or EOF")) nil))
                   xs (cf-pre cf))
         (each2-of (fn (x t) (cond ((and (eq? t 'f64) (not (float? x))) (lang-error (string-append name ": argument not a float")))
@@ -1508,7 +1509,7 @@
                                    (lang-error (string-append name ": argument not an integer")))
                                   (else nil)))
                   xs (cf-params cf))
-        (if (vector-ref lib 0) nil
+        (if (str? (vector-ref lib 0)) nil
             (let include (cg-include-line (cf-header cf) (fn (p) (file-exists? read p)) (program-dir))
               (vector-set! lib 0 (compile-c (if (cf-floats? cf) (cf-value-glue cf include) (cf-glue cf include)) #t))))
         (let v (call-c (vector-ref lib 0) (string-append "eb_cf_" name) (if (cf-floats? cf) (list->vector xs) xs))
@@ -1546,7 +1547,7 @@
      (list include "\n#include <stdint.h>\n#include <stdbool.h>\n"
            "int64_t eb_cf_" (cf-name cf) "(const int64_t *a) {\n  (void)a;\n  return (int64_t)"
            (cf-name cf) "(" (comma-join (go (cf-params cf) 0)) ");\n}\n"))))
-(def (c-scalar t) (cond ((eq? t 'bool) "bool") ((cg-sized-info t) (car (cg-sized-info t))) (else "int64_t")))
+(def (c-scalar t) (cond ((eq? t 'bool) "bool") ((pair? (cg-sized-info t)) (car (cg-sized-info t))) (else "int64_t")))
 
 ;; c-emit, eb-build: kernels as a C header and source a C program builds with
 (def (c-emit-files path kernels read write-c)
@@ -1561,11 +1562,11 @@
                                                       (record-get k 'c-kernel 3) (record-get k 'c-kernel 4)))
                                         coded))))
                (h (join-lines (append (list (string-append "#ifndef " guard) (string-append "#define " guard) (off-c-prelude))
-                                      (append (if unit (list (car unit)) nil)
+                                      (append (if (pair? unit) (list (car unit)) nil)
                                               (append (map (fn (k) (record-get k 'c-kernel 2)) texts)
                                                       (list (string-concat (list "#endif /* " guard " */")) ""))))))
                (c (join-lines (append (list (string-concat (list "#include \"" name ".h\"")) "")
-                                      (append (if unit (list (cdr unit)) nil) (map (fn (k) (record-get k 'c-kernel 1)) texts))))))
+                                      (append (if (pair? unit) (list (cdr unit)) nil) (map (fn (k) (record-get k 'c-kernel 1)) texts))))))
           (do (write-c (string-append base ".h") h)
               (write-c (string-append base ".c") c)
               (list (string-append name ".h") (string-append name ".c")))))))
@@ -1581,12 +1582,12 @@
       (go 0))))
 (def (eb-build-files path read write-c)  ; the program's kernels as one C unit (41)
   (let c (st 27)
-    (if (not c) (lang-error "eb-build: no program is running")
+    (if (null? c) (lang-error "eb-build: no program is running")
         (let* ((exports (vector-ref c 15)) (names (if (eq? exports 'all) (reverse-of (vector-ref c 10)) exports))
                (gl (genv-globals (st 6)))
                (ks (keep (fn (v) (record-of? v 'c-kernel))
                          (map (fn (n) (let o (map-get (vector-ref c 9) n #f)
-                                        (if (and o (= (car o) 0) (map-has? gl (cdr o))) (map-get gl (cdr o)) #f)))
+                                        (if (and (pair? o) (= (car o) 0) (map-has? gl (cdr o))) (map-get gl (cdr o)) #f)))
                               names))))
           (if (null? ks) (lang-error "eb-build: the program defines no kernels")
               (c-emit-files path ks read write-c))))))
@@ -1632,19 +1633,19 @@
         (letrec go (fn (lines file)
                      (if (null? lines) nil
                          (let* ((l (car lines)) (at (gdb-at l)))
-                           (if at (go (cdr lines) at)
+                           (if (str? at) (go (cdr lines) at)
                                (let tab (gdb-line l)
-                                 (if (and tab file) (cons (list file (car tab) (cdr tab)) (go (cdr lines) file))
+                                 (if (and (pair? tab) (str? file)) (cons (list file (car tab) (cdr tab)) (go (cdr lines) file))
                                      (go (cdr lines) file)))))))
           (go (split-lines (cdr r)) #f)))))
 (def (gdb-at l)                    ; " at FILE:LINE" ending l -> FILE's basename, or #f
   (letrec back (fn (i) (cond ((< i 0) #f) ((bytes-at? l " at " i) i) (else (back (- i 1)))))
     (let i (back (- (string-length l) 4))
-      (if (not i) #f
+      (if (not (int? i)) #f
           (let* ((rest (substring l (+ i 4) (string-length l)))
                  (c (letrec go (fn (j) (cond ((< j 0) #f) ((= (string-ref rest j) 58) j) (else (go (- j 1)))))
                       (go (- (string-length rest) 1)))))
-            (if (and c (> c 0) (< (+ c 1) (string-length rest)) (all-digits? rest (+ c 1))
+            (if (and (int? c) (> c 0) (< (+ c 1) (string-length rest)) (all-digits? rest (+ c 1))
                      (not (byte-in? rest 32 0 c)))
                 (basename (substring rest 0 c))
                 #f))))))
@@ -1775,7 +1776,7 @@
     (if (car r) (cdr r) (string-append "error\n" (cdr r)))))
 (def (pm-new-names start)          ; the content names numbered from start on
   (let tab (st 2)
-    (keep (fn (e) e)
+    (keep (fn (e) (pair? e))
           (map (fn (k) (let nm (map-get tab k)
                          (if (>= (pm-name-n nm) start) (list k nm (map-get (st 1) nm "?")) #f)))
                (map-keys tab)))))
@@ -1828,7 +1829,7 @@
                                    (list (vector-ref tr 0) (vector-ref s 0) (vector-ref s 2) (vector-ref s 3)
                                          (vector-ref s 4) (mt-escapes tr s)))))
         (list 'trace-regions 3 (fn (a) (let* ((tr (mt-traced (a0 a)))
-                                              (s (mt-replay tr (a1 a) #t (if (a2 a) #t #f) (eq? (a2 a) 'tenure))))
+                                              (s (mt-replay tr (a1 a) #t (not (eq? (a2 a) #f)) (eq? (a2 a) 'tenure))))
                                          (list (vector-ref tr 0) (vector-ref s 0) (vector-ref s 2) (vector-ref s 3)
                                                (vector-ref s 4) (vector-ref s 5) (mt-uaf tr s)))))
         (list 'dump-trace 1 (fn (a) (mt-dump (mt-traced (a0 a)) write-c)))
@@ -1917,7 +1918,7 @@
 (def (mt-add! s i d) (vector-set! s i (+ (vector-ref s i) d)))
 (def (mt-collect s f roots t threshold doubling)   ; -> #(region size survivors collected?)
   (let len (vector-ref f 1)
-    (if (and threshold (> len threshold) (or (not doubling) (>= len (* 2 (vector-ref f 2)))))
+    (if (and (int? threshold) (> len threshold) (or (eq? doubling #f) (>= len (* 2 (vector-ref f 2)))))
         (let kept (mt-reach-in s roots (vector-ref f 0) t)
           (vector (car kept) (cdr kept) (cdr kept) #t))
         (vector (vector-ref f 0) len (vector-ref f 2) #f))))
@@ -1985,7 +1986,7 @@
                                         ((= k 1)
                                          (string-append "e " (if (vector-ref tl (vector-ref e 1)) "1" "0") " "
                                                         (show-int (length-of (vector-ref e 2))) " " (ints (vector-ref e 2))))
-                                        (else (string-append "r " (show-int (let i (trace-id (vector-ref e 3)) (if i i -1)))))))))
+                                        (else (string-append "r " (show-int (let i (trace-id (vector-ref e 3)) (if (int? i) i -1)))))))))
                    evs)
         (let* ((lines (freeze! out)) (path (c-temp-path ".trace")))
           (do (write-c path (string-concat (list "trace " (show-int (vector-ref tr 2)) " " (show-int (vector-length lines)) "\n"
@@ -2006,15 +2007,15 @@
         (cr-walk ast 'entry fns r sites)
         (list (cons 'functions (vector-ref r 0)) (cons 'local (vector-ref r 1)) (cons 'escaping (vector-ref r 2))
               (cons 'constants (vector-ref r 3))
-              (cons 'sites (keep (fn (p) p) (map (fn (k) (if (map-has? sites k) (cons k (map-get sites k)) #f))
+              (cons 'sites (keep (fn (p) (pair? p)) (map (fn (k) (if (map-has? sites k) (cons k (map-get sites k)) #f))
                                                  '(append cons list map range string-append))))
               (cons 'state (map (fn (name) (vector-length (core-items (vector-ref (map-get fns name) 1)))) (vec->list (freeze! order))))
               (cons 'nodes (vector-ref r 4))))))
-(def (cr-items a) (if (core? a) (core-items a) #f))
-(def (cr-fn? a) (let it (cr-items a) (and it (> (vector-length it) 0) (eq? (vector-ref it 0) 'fn))))
+(def (cr-items a) (if (core? a) (core-items a) (vector)))   ; none, if a isn't a form
+(def (cr-fn? a) (let it (cr-items a) (and (> (vector-length it) 0) (eq? (vector-ref it 0) 'fn))))
 (def (cr-collect a fns order)
   (let it (cr-items a)
-    (if (and it (> (vector-length it) 0))
+    (if (> (vector-length it) 0)
         (do (if (eq? (vector-ref it 0) 'letrec)
                 (if (core? (vector-ref it 1))
                     (each-item (fn (b) (let bi (core-items b)
@@ -2030,7 +2031,7 @@
 (def (cr-walk a ctx fns r sites)
   (do (cr-add! r 4)
       (cond ((const? a) (if (pair? (const-value a)) (cr-add! r 3) nil))
-            ((not (and (cr-items a) (> (vector-length (cr-items a)) 0))) nil)
+            ((not (> (vector-length (cr-items a)) 0)) nil)
             (else
              (let* ((it (cr-items a)) (h (vector-ref it 0)))
                (cond ((eq? h 'quote)
@@ -2062,7 +2063,7 @@
   (letrec go (fn (a pos)
                (if (eq? a p) (or (eq? pos 'head) (eq? pos 'same))
                    (let it (cr-items a)
-                     (if (and it (> (vector-length it) 0) (not (eq? (vector-ref it 0) 'quote)))
+                     (if (and (> (vector-length it) 0) (not (eq? (vector-ref it 0) 'quote)))
                          (letrec over (fn (j) (or (= j (vector-length it))
                                                   (and (go (vector-ref it j)
                                                            (cond ((= j 0) 'head)
@@ -2124,7 +2125,7 @@
   (let stage (vector-ref tier 1)
     (cond ((= stage 2) (fast (vector-ref tier 2)))
           ((= stage 3) (slow))
-          ((vector-ref tier 3)          ; inside an outer call: compile now, if it is due
+          ((int? (vector-ref tier 3))   ; inside an outer call: compile now, if it is due
            (do (tier-due! tier (+ (vector-ref tier 0) (- (ticks) (vector-ref tier 3))) get-fast)
                (if (tier-compiled? tier) (fast (vector-ref tier 2)) (slow))))
           (else
@@ -2146,7 +2147,7 @@
         (let text (try text-of)
           (if (not (car text)) (do (map-set! m key 'no) 'no)
               (let path ((cc-lib c) (cdr text))
-                (let fast (if path (let r (try (fn () (load path))) (if (car r) (cdr r) 'no)) 'no)
+                (let fast (if (str? path) (let r (try (fn () (load path))) (if (car r) (cdr r) 'no)) 'no)
                   (do (map-set! m key fast) fast))))))))
 
 (def (compiled-run ast genv c)     ; run: code run once is interpreted; a function is tiered
@@ -2177,7 +2178,7 @@
   (let r (unit-call (fn () ((cc-load c) path)))
     (if (and (eq? (cadr r) 'shared) (host-fn? (cddr r))) (cddr r) 'no)))
 (def (compilable-call? xs)          ; and not while a meter runs: it counts what the evaluator makes
-  (and (not (st 31)) (<= (length xs) 4) (not (any-builder? xs))))
+  (and (eq? (st 31) #f) (<= (length xs) 4) (not (any-builder? xs))))
 (def (any-builder? xs) (and (pair? xs) (or (transient? (car xs)) (any-builder? (cdr xs)))))
 (def (fn-valued? d)                ; (fn ...), or a letrec whose value is one of its functions
   (and (pair? d)

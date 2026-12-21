@@ -17,14 +17,14 @@ evaluate, in C:
    top:;
      V t_77 = EB_BOOL(eb_record_of(v_e_1_76, k_14));
      V t_117;
-     if (EB_TRUTHY(t_77)) {
+     if (eb_cond(t_77, "cond")) {
        V t_78 = eb_record_get(v_e_1_76, k_14, EB_FIX(0L));
        V v_n_3 = t_78;
        t_117 = v_n_3;
      } else {
        V t_79 = EB_BOOL(eb_record_of(v_e_1_76, k_10));
        V t_116;
-       if (EB_TRUTHY(t_79)) {
+       if (eb_cond(t_79, "cond")) {
          V t_80 = eb_record_get(v_e_1_76, k_10, EB_FIX(0L));
          V v_x_4 = t_80;
          V t_89 = g_assoc(v_x_4, v_env_2);
@@ -33,7 +33,7 @@ evaluate, in C:
        } else {
          V t_91 = EB_BOOL(eb_record_of(v_e_1_76, k_27));
          V t_115;
-         if (EB_TRUTHY(t_91)) {
+         if (eb_cond(t_91, "cond")) {
            V t_92 = eb_record_get(v_e_1_76, k_27, EB_FIX(0L));
            V v_a_5 = t_92;
            V t_93 = eb_record_get(v_e_1_76, k_27, EB_FIX(1L));
@@ -45,7 +45,7 @@ evaluate, in C:
          } else {
            V t_97 = EB_BOOL(eb_record_of(v_e_1_76, k_35));
            V t_114;
-           if (EB_TRUTHY(t_97)) {
+           if (eb_cond(t_97, "cond")) {
              V t_98 = eb_record_get(v_e_1_76, k_35, EB_FIX(0L));
              V v_a_7 = t_98;
              V t_99 = eb_record_get(v_e_1_76, k_35, EB_FIX(1L));
@@ -58,7 +58,7 @@ evaluate, in C:
            } else {
              V t_104 = EB_BOOL(eb_record_of(v_e_1_76, k_41));
              V t_113;
-             if (EB_TRUTHY(t_104)) {
+             if (eb_cond(t_104, "cond")) {
                V t_105 = eb_record_get(v_e_1_76, k_41, EB_FIX(0L));
                V v_x_9 = t_105;
                V t_106 = eb_record_get(v_e_1_76, k_41, EB_FIX(1L));
@@ -103,7 +103,7 @@ evaluate, in C:
    top:;
      V t_3 = eb_num_eq(v_n_1_2, EB_FIX(0L));
      V t_15;
-     if (EB_TRUTHY(t_3)) {
+     if (eb_cond(t_3, "if")) {
        t_15 = v_acc_2;
      } else {
        V t_4 = eb_sub(v_n_1_2, EB_FIX(1L));

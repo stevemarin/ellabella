@@ -319,6 +319,14 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   effects. An error's name not on its form's line is looked for on the lines continuing it (indented further), so a
   misspelt `>>>` step is underlined where it is. tools/vscode-ella/server.js reads that and tree-sitter's tree; what it
   knows of the language's binding forms (def, fn, `=>`, for, while, a match's clauses) is in its `bindingsAt`.
+- Since 90b a condition is `#t` or `#f`. eval.eb's `if`, `cond`, `and` and `or` test `eq?` against both and call
+  `%not-a-bool` (core.eb's `core-not-a-bool`) under `%located` at the form; a code value is R2's as before, and as
+  `and`'s or `or`'s last operand it is the value. hosted.eb emits `eb_cond(v, "if")` (`"cond"`, `"and"`, `"or"`,
+  `"not"`), which traps through `eb_trap_of`, and `eb_cond_last` for `and`'s and `or`'s last operand (a bool or code);
+  `comp-cond` replaces `cond->if` so the error says cond. runtime/eb.c's own `EB_TRUTHY` (an `eq` instance's result,
+  the meter's slot) is unchanged. A derived form's test goes through prelude.eb's `bool-test`: kept as it is when its
+  datum is plainly a bool (a comparison, a `?` call, `and`, `or`, `not`), so its steps don't change, else checked under
+  the form's name, at `assert`'s or `match`'s line by `located-error`.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

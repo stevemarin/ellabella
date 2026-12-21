@@ -10,7 +10,7 @@
 (def (caddr x) (car (cdr (cdr x))))
 (def (cadddr x) (car (cdr (cdr (cdr x)))))
 (def (cddr x) (cdr (cdr x)))
-(def (lookup k al) (let p (assoc k al) (if p (cdr p) (error "unbound" k))))
+(def (lookup k al) (let p (assoc k al) (if (pair? p) (cdr p) (error "unbound" k))))
 (def (append xs ys) (if (null? xs) ys (cons (car xs) (append (cdr xs) ys))))
 (def (bench label thunk)
   (let r (steps thunk)

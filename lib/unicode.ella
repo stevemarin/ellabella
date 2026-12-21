@@ -90,7 +90,7 @@ def decompose_onto(acc, c):
         if i % t_count == 0: lv else: cons(t_base + i % t_count, lv)
     else:
         d = map_get(decomposition_of, c, false)
-        if d: foldl(decompose_onto, acc, d) else: cons(c, acc)
+        if pair?(d): foldl(decompose_onto, acc, d) else: cons(c, acc)
 
 # cs with each run of marks (ccc other than 0) sorted by ccc, stably
 def canonical_order(cs):
@@ -120,13 +120,13 @@ def compose_pair(a, b):                 # the primary composite of a and b, or f
 # 0 if marks is empty, 256 before the first starter.
 def composed(cs):
     def go(cs, starter, marks, last, out):   # out reversed
-        if null?(cs): reverse(append(marks, if starter: cons(starter, out) else: out))
+        if null?(cs): reverse(append(marks, if int?(starter): cons(starter, out) else: out))
         else:
             c = car(cs)
             k = ccc(c)
-            both = if starter and (last < k or last == 0): compose_pair(starter, c) else: false
-            if both: go(cdr(cs), both, marks, last, out)
-            elif k == 0: go(cdr(cs), c, nil, 0, append(marks, if starter: cons(starter, out) else: out))
+            both = if int?(starter) and (last < k or last == 0): compose_pair(starter, c) else: false
+            if int?(both): go(cdr(cs), both, marks, last, out)
+            elif k == 0: go(cdr(cs), c, nil, 0, append(marks, if int?(starter): cons(starter, out) else: out))
             else: go(cdr(cs), starter, cons(c, marks), k, out)
     go(cs, false, nil, 256, nil)
 

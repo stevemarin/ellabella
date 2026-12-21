@@ -12,5 +12,6 @@ elem 2 = 30
 elem 3 = 40
 `(let t_1 5 (let t_2 #f (if t_2 t_2 t_1)))
 hygienic my-or => 5
-`(fn (xs_1) (let it_2 (assoc 'b xs_1) (if it_2 (cdr it_2) nil)))
+`(fn (xs_1)
+   (let it_2 (assoc 'b xs_1) (if (not (eq? it_2 #f)) (cdr it_2) nil)))
 2

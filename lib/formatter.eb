@@ -138,7 +138,7 @@
 (def (line-w l) (vector-ref l 1))
 (def (comments-of lines)              ; every comment's text, in order
   (foldr (fn (l acc) (cond ((eq? (line-kind l) 'comment) (cons (vector-ref l 2) acc))
-                           ((and (eq? (line-kind l) 'code) (vector-ref l 3)) (cons (vector-ref l 3) acc))
+                           ((and (eq? (line-kind l) 'code) (str? (vector-ref l 3))) (cons (vector-ref l 3) acc))
                            (else acc)))
          nil lines))
 
@@ -238,7 +238,7 @@
                                  (list (if colon (fmt-min t (blk-indent (car bs))) t) bs stmt #f)))
                       (piped (list (+ stmt 4) bs stmt #f))
                       (else (let r (line-indent w bs)
-                              (if (caddr r)                           ; a block in brackets closed: its brackets go on
+                              (if (not (eq? (caddr r) #f))            ; a block in brackets closed: its brackets go on
                                   (list (fmt-min (bracket-indent brs closing) (- (blk-indent (caddr r)) 4)) (cadr r) stmt #f)
                                   (list (car r) (cadr r) (car r) (cadddr r)))))))
          (t (car place))
@@ -286,16 +286,16 @@
 (def (group-breaks infos)
   (let* ((n (length infos)) (gs (groups-of infos nil nil))
          (in (keep (fn (g) (and (< (info-col (fmt-cdar g)) fmt-width)
-                                (or (not (cdr g)) (>= (info-col (cddr g)) fmt-width))
-                                (< (+ (fmt-caar g) 1) (if (cdr g) (cadr g) n))))
+                                (or (not (pair? (cdr g))) (>= (info-col (cddr g)) fmt-width))
+                                (< (+ (fmt-caar g) 1) (if (pair? (cdr g)) (cadr g) n))))
                    gs)))
     (if (null? in) nil
         (let* ((g (foldl (fn (best g) (if (< (info-depth (fmt-cdar g)) (info-depth (fmt-cdar best))) g best)) (car in) (cdr in)))
-               (o (fmt-caar g)) (end (if (cdr g) (cadr g) n)) (d (+ (info-depth (fmt-cdar g)) 1))
+               (o (fmt-caar g)) (end (if (pair? (cdr g)) (cadr g) n)) (d (+ (info-depth (fmt-cdar g)) 1))
                (commas (keep (fn (x) (and (> (car x) o) (< (car x) end) (eq? (info-class (cdr x)) 'comma)
                                           (= (info-depth (cdr x)) d) (< (+ (car x) 1) n)))
                              infos)))
-          (append (cons (+ o 1) (map (fn (x) (+ (car x) 1)) commas)) (if (cdr g) (list end) nil))))))
+          (append (cons (+ o 1) (map (fn (x) (+ (car x) 1)) commas)) (if (pair? (cdr g)) (list end) nil))))))
 (def (groups-of xs stack acc)         ; each bracket: (opening . closing), closing #f if not on the line
   (cond ((null? xs) (append acc (map (fn (o) (cons o #f)) stack)))
         ((eq? (info-class (fmt-cdar xs)) 'open) (groups-of (cdr xs) (cons (car xs) stack) acc))
@@ -326,10 +326,10 @@
 ;; comments aligned. An output line is #(indent code comment end), code ""
 ;; for a comment of its own, or #f for a blank line.
 (def (comment-indent r next)
-  (let* ((c (vector-ref r 1)) (t (if next (vector-ref next 1) 0)))
-    (cond ((and (vector-ref r 4) next) (if (vector-ref next 5) (+ t 4) t))   ; in brackets
-          ((and next (vector-ref next 6)) t)                                  ; before a >>> step
-          ((and next (vector-ref next 7) (> c (vector-ref next 8))) t)          ; in the block the next line opens
+  (let* ((c (vector-ref r 1)) (some (not (eq? next #f))) (t (if some (vector-ref next 1) 0)))
+    (cond ((and (vector-ref r 4) some) (if (vector-ref next 5) (+ t 4) t))   ; in brackets
+          ((and some (vector-ref next 6)) t)                                  ; before a >>> step
+          ((and some (vector-ref next 7) (> c (vector-ref next 8))) t)          ; in the block the next line opens
           (else (block-indent c (vector-ref r 3) 0)))))
 (def (block-indent c bs fallback)     ; the innermost block not past column c
   (cond ((null? bs) fallback)
@@ -351,11 +351,11 @@
 (def (collapsed ls)                   ; one blank line at most, none first or last
   (letrec go (fn (ls blank acc)
                (cond ((null? ls) (rev acc))
-                     ((not (car ls)) (go (cdr ls) (pair? acc) acc))
+                     ((eq? (car ls) #f) (go (cdr ls) (pair? acc) acc))
                      (blank (go (cdr ls) #f (cons (car ls) (cons #f acc))))
                      (else (go (cdr ls) #f (cons (car ls) acc)))))
     (go ls #f nil)))
-(def (trailing? l) (and l (not (equal? (vector-ref l 1) "")) (vector-ref l 2)))
+(def (trailing? l) (and (not (eq? l #f)) (not (equal? (vector-ref l 1) "")) (str? (vector-ref l 2))))
 (def (run-of ls) (if (and (pair? ls) (trailing? (car ls))) (cons (car ls) (run-of (cdr ls))) nil))
 (def (drop-n xs k) (if (= k 0) xs (drop-n (cdr xs) (- k 1))))
 (def (texts ls)
@@ -366,9 +366,9 @@
                                                (spaces (- col (vector-ref l 3))) (vector-ref l 2)))
                         run)
                    (texts (drop-n ls (length run))))))
-        ((not (car ls)) (cons "" (texts (cdr ls))))
+        ((eq? (car ls) #f) (cons "" (texts (cdr ls))))
         (else (let l (car ls)
-                (cons (string-append (spaces (vector-ref l 0)) (vector-ref l 1) (if (vector-ref l 2) (vector-ref l 2) ""))
+                (cons (string-append (spaces (vector-ref l 0)) (vector-ref l 1) (if (str? (vector-ref l 2)) (vector-ref l 2) ""))
                       (texts (cdr ls)))))))
 (def (formatted lines) (join-lines (texts (collapsed (out-lines (laid-out lines 0))))))
 

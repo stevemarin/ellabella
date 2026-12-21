@@ -44,7 +44,8 @@
                           (do (%step!)
                               (let c (eb-ev (vector-ref f 1) env)
                                 (cond ((code? c) (%code-if c (fn () (eb-ev (vector-ref f 2) env)) (fn () (ev-else f env))))
-                                      (c (eb-ev (vector-ref f 2) env))
+                                      ((eq? c #t) (eb-ev (vector-ref f 2) env))
+                                      ((not (eq? c #f)) (%located e (fn () (%not-a-bool "if" c))))
                                       ((= (vector-length f) 4) (eb-ev (vector-ref f 3) env))
                                       (else nil)))))
                          ((eq? h 'fn) (do (%step!) (%closure (vector-ref f 1) (vector-ref f 2) env)))
@@ -109,25 +110,28 @@
             (let t (eb-ev (vector-ref cl 0) env)
               (cond ((code? t) (%code-if t (fn () (eb-ev (vector-ref cl 1) env))
                                          (fn () (ev-cond-value f (+ j 1) env))))
-                    (t (tail (vector-ref cl 1) env))
-                    (else (ev-cond f (+ j 1) env))))))))
+                    ((eq? t #t) (tail (vector-ref cl 1) env))
+                    ((eq? t #f) (ev-cond f (+ j 1) env))
+                    (else (%located (vector-ref f j) (fn () (%not-a-bool "cond" t))))))))))
 (def (ev-cond-value f j env) (let r (ev-cond f j env) (if (tail? r) (eb-ev (tail-e r) (tail-env r)) r)))
 
-(def (ev-and f e env)              ; R2: code before the last makes the rest code
+(def (ev-and f e env)              ; R2: code before the last makes the rest code; else bools (90b)
   (letrec go (fn (i v)
                (if (= i (vector-length f)) v
                    (let v2 (eb-ev (vector-ref f i) env)
-                     (cond ((and (code? v2) (< i (- (vector-length f) 1))) (%code-andor e i v2 env))
-                           (v2 (go (+ i 1) v2))
-                           (else #f)))))
+                     (cond ((code? v2) (if (< i (- (vector-length f) 1)) (%code-andor e i v2 env) v2))
+                           ((eq? v2 #t) (go (+ i 1) v2))
+                           ((eq? v2 #f) #f)
+                           (else (%located e (fn () (%not-a-bool "and" v2))))))))
     (go 1 #t)))
 (def (ev-or f e env)
   (letrec go (fn (i)
                (if (= i (vector-length f)) #f
                    (let v (eb-ev (vector-ref f i) env)
-                     (cond ((and (code? v) (< i (- (vector-length f) 1))) (%code-andor e i v env))
-                           (v v)
-                           (else (go (+ i 1)))))))
+                     (cond ((code? v) (if (< i (- (vector-length f) 1)) (%code-andor e i v env) v))
+                           ((eq? v #t) #t)
+                           ((eq? v #f) (go (+ i 1)))
+                           (else (%located e (fn () (%not-a-bool "or" v))))))))
     (go 1)))
 
 (def (ev-call f env)               ; R6: an effect, while generating, is generated
@@ -139,7 +143,7 @@
              (do (if (= (vector-length ps) (vector-length args)) nil (%arity-error g (vector-length args)))
                  (tail (%closure-body g) (%extend (%closure-env g) (%closure-params g) args)))))
           (else (let t (%tail-call g args)  ; a tiered function's call inside one of its own: a tail too
-                  (if t t (eb-apply g args)))))))
+                  (if (eq? t #f) (eb-apply g args) t))))))
 (def (ev-args f i env fr)          ; left to right, into the frame fr
   (if (= i (vector-length f)) fr
       (ev-args f (+ i 1) env (%frame-push fr (eb-ev (vector-ref f i) env)))))

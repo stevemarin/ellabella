@@ -80,7 +80,7 @@
                     (x (syntax->datum (cadr p))))
                (cond ((null? (cdr ls)) (error "a block can't end with a binding:" (syntax->datum (car ls))))
                      ((not (sym? x)) (if (eq? (car d) '%=) (block-pattern x p ls binds) (error "= binds a name, not" x)))
-                     ((assoc x binds) (error x "is bound twice in one block: use another name"))
+                     ((pair? (assoc x binds)) (error x "is bound twice in one block: use another name"))
                      (else (gen-let x (code-of (caddr p) binds)
                              (fn (v) (block-lines (cdr ls) (cons (cons x v) binds))))))))
             ((null? (cdr ls)) (code-of (car ls) binds))
@@ -399,7 +399,7 @@
       (cond ((or (eq? k 'code) (eq? k 'block)) (code-of a))
             ((eq? k 'syntax) a)
             ((eq? k 'name) (splice-name who x a))
-            (else (block-fn a (map (fn (y) (let n (assoc y names) (if n (cdr n) y))) (cdr k))))))))
+            (else (block-fn a (map (fn (y) (let n (assoc y names) (if (pair? n) (cdr n) y))) (cdr k))))))))
 
 (def~ splice-args
   (fn (who specs args f)
@@ -464,7 +464,7 @@
                  (cond ((null? ns) #t)
                        ((eq? (car ns) '%it) (error "it is reserved: a pipeline step's value, not a name to bind"))
                        ((memq (car ns) seen) (error (pat-name-text (car ns)) "is bound twice in one pattern"))
-                       ((assoc (car ns) binds) (error (pat-name-text (car ns)) "is bound twice in one block: use another name"))
+                       ((pair? (assoc (car ns) binds)) (error (pat-name-text (car ns)) "is bound twice in one block: use another name"))
                        (else (go (cdr ns) (cons (car ns) seen)))))
       (go (pat-names d) nil))))
 
@@ -515,7 +515,7 @@
                   (fn (v) (pat-match d v (located-error fail (string-append (pat-text d) " doesn't match") v) binds k)))))))
 (def~ located-error                   ; (error msg v), at fail's line if there is one
   (fn (fail msg v)
-    (if fail (code-of fail (list (cons '%pm (lift msg)) (cons '%pv v))) `(error ~(lift msg) ~v))))
+    (if (eq? fail #f) `(error ~(lift msg) ~v) (code-of fail (list (cons '%pm (lift msg)) (cons '%pv v))))))
 
 ;; v is a variable's code; fail the code for a mismatch.
 (def~ pat-match
@@ -645,7 +645,7 @@
             (fn (a) (gen-let 'b (code-of (caddr ps) nil)
                       (fn (b) `(if ~(gen-app (code-of (car ps) nil) (list a b)) nil
                                    ~(gen-let 'sides `(list ~a ~b) (fn (sides) (located-error f (string-append text ": the sides are") sides)))))))))
-        (gen-let 'v c (fn (v) `(if ~v nil ~(located-error f (string-append text ", which is") v)))))))
+        (gen-let 'v c (fn (v) `(if ~(bool-test "assert" d v f) nil ~(located-error f (string-append text ", which is") v)))))))
 
 ;; ------------------------------------------------------------------ for (87)
 ;; for x in xs: body reads as (for (in x xs) body): body once for each x of
@@ -762,7 +762,7 @@
     `(letrec go ~(gen-fn names
                    (fn (vs)
                      (let binds (acc-binds names vs)
-                       `(if ~(code-of test binds) ~(acc-tail "while" body binds n (fn (cs) (gen-app `go cs)))
+                       `(if ~(bool-test "while" (syntax->datum test) (code-of test binds) #f) ~(acc-tail "while" body binds n (fn (cs) (gen-app `go cs)))
                             ~(acc-result vs)))))
        ~(gen-app `go (acc-inits accs)))))
 ;; ================================================================ match on patterns (91)
@@ -846,9 +846,9 @@
                      (clause (fn (no)
                                (do (pat-check d nil)
                                    (pat-match d t no nil
-                                     (fn (binds) (if test `(if ~(code-of test binds) ~(code-of-body body binds) ~no)
+                                     (fn (binds) (if (not (eq? test #f)) `(if ~(bool-test "match" (syntax->datum test) (code-of test binds) fail) ~(code-of-body body binds) ~no)
                                                      (code-of-body body binds))))))))
-                (if (<= (+ (pat-fails d) (if test 1 0)) 1)
+                (if (<= (+ (pat-fails d) (if (eq? test #f) 0 1)) 1)
                     (clause rest)
                     (gen-let 'next `(fn () ~rest) (fn (n) (clause `(~n)))))))))))
 (def~ match-covers!                   ; a variant's every case, unless a clause matches anything
@@ -880,7 +880,7 @@
 (def~ case-declared                   ; declared, or one of the prelude's own variants
   (fn (n) (let r (try (fn () (declared n)))
             (cond ((car r) (cdr r))
-                  ((assq n builtin-variants) (cdr (assq n builtin-variants)))
+                  ((pair? (assq n builtin-variants)) (cdr (assq n builtin-variants)))
                   (else (declared n))))))
 (def~ assq (fn (x xs) (cond ((null? xs) #f) ((eq? (car (car xs)) x) (car xs)) (else (assq x (cdr xs))))))
 
@@ -929,7 +929,7 @@
                       ((any-of? (fn (x) (< (field-at (desc-fields (cdr r)) x 0) (length pos))) names)
                        (error (string-append (pat-text d) ": a field is given by position and by name")))
                       (else (cons (car d) (map-index (fn (f i) (if (< i (length pos)) (nth pos i)
-                                                                   (let e (assq f named) (if e (cadr e) '_))))
+                                                                   (let e (assq f named) (if (pair? e) (cadr e) '_))))
                                                      fs 0))))))))))
 (def~ named-suffix                    ; the trailing x: p arguments whose x is a field
   (fn (args fs)
@@ -962,7 +962,7 @@
 
 (def~ (%field e x)
   (let* ((n (syntax->datum x)) (c (code-of e nil))
-         (items (foldr (fn (d acc) (let i (field-at (desc-fields d) n 0) (if i (cons (cons (desc-name d) i) acc) acc)))
+         (items (foldr (fn (d acc) (let i (field-at (desc-fields d) n 0) (if (int? i) (cons (cons (desc-name d) i) acc) acc)))
                        nil (records-in-scope))))
     (if (null? items)
         (error (string-append (surface-show c) "." (pat-name-text n) ": no record in scope has a field " (pat-name-text n)))
@@ -971,7 +971,7 @@
 
 (def~ (%with e . changes)
   (let* ((ps (map syntax-parts changes)) (names (map (fn (p) (syntax->datum (car p))) ps)) (c (code-of e nil))
-         (ds (filter-list (fn (d) (all-of? (fn (x) (field-at (desc-fields d) x 0)) names)) (records-in-scope)))
+         (ds (filter-list (fn (d) (all-of? (fn (x) (int? (field-at (desc-fields d) x 0))) names)) (records-in-scope)))
          (what (if (null? (cdr names)) (string-append "no field " (pat-name-text (car names)) " in")
                    (string-append "not all of the fields " (field-names-text names) " in"))))
     (cond ((not (= (length names) (length (dedup names))))
@@ -987,7 +987,7 @@
                            (fn (it) (gen-app `make-record
                                       (cons (lift (car it))
                                             (map-index (fn (f i) (let a (assq (car f) vals)
-                                                                   (if a (cdr a) `(record-get ~v ~(lift (car it)) ~(lift i)))))
+                                                                   (if (pair? a) (cdr a) `(record-get ~v ~(lift (car it)) ~(lift i)))))
                                                        (desc-fields (cdr it)) 0))))
                            what)))))))))
 (def~ with-values                     ; each new value once, in the order written: ((name . code) ...)
@@ -1031,10 +1031,10 @@
   (fn (hd body)
     (let* ((ps (filter-list (fn (p) (not (and (pair? p) (eq? (car p) '%sig)))) (cdr hd)))
            (sig (filter-list (fn (p) (and (pair? p) (eq? (car p) '%sig))) (cdr hd)))
-           (b (if body (syntax->datum body) nil))
-           (entry (and (pair? b) (eq? (car b) 'do) (pair? (cdr b)) (pair? (cadr b)) (eq? (car (cadr b)) 'typed-entry)
-                       (cadr (cadr (cadr b))))))
-      (if entry (list (caddr entry) (cadddr entry))
+           (b (if (eq? body #f) nil (syntax->datum body)))
+           (entry (if (and (pair? b) (eq? (car b) 'do) (pair? (cdr b)) (pair? (cadr b)) (eq? (car (cadr b)) 'typed-entry))
+                      (cadr (cadr (cadr b))) #f)))
+      (if (pair? entry) (list (caddr entry) (cadddr entry))
           (list (map (fn (p) (if (sym? p) (list p 'any) (list (car p) (cadr (cadr p))))) ps)
                 (if (pair? sig) (caddr (cadr (cadr (car sig)))) 'any))))))
 (def~ def-parts                       ; a def's syntax -> (name params header body-or-#f)
@@ -1062,7 +1062,7 @@
           (cons (gen-def~ (trait-desc-name name)
                   (lift (list 'trait name tp
                               (map (fn (m) (list (car m) (length (cadr m))
-                                                 (if (cadddr m) (qualified-name (symbol-append name "/default/" (car m))) #f)))
+                                                 (if (eq? (cadddr m) #f) #f (qualified-name (symbol-append name "/default/" (car m))))))
                                    ms)
                               reqs)))
                 (concat (map (fn (m) (trait-method-code name tp m)) ms)))))))
@@ -1076,7 +1076,7 @@
                                                 (if (null? vs)   ; zero(): only an instance it is given (94d)
                                                     `(error ~(lift (no-instance-known f tr)))
                                                     (gen-let 'f `(instance-method ~(lift f) ~(car vs))
-                                                      (fn (g) `(if ~g ~(gen-app g vs) (error ~(lift msg) ~(car vs)))))))))))
+                                                      (fn (g) `(if (not (eq? ~g #f)) ~(gen-app g vs) (error ~(lift msg) ~(car vs)))))))))))
             nil))))
 (def~ no-instance-known
   (fn (f tr) (string-append (symbol->string f) ": no " (symbol->string tr) " instance known here, as nothing it is given"
@@ -1101,8 +1101,8 @@
 
 (def~ (instance . args)
   (let* ((a0 (syntax->datum (car args)))
-         (named (and (pair? a0) (eq? (car a0) '%named) (cadr a0))))
-    (if named (named-instance named (syntax->datum (cadr args)) (cddr args)) (found-instance args a0))))
+         (named (if (and (pair? a0) (eq? (car a0) '%named)) (cadr a0) #f)))
+    (if (eq? named #f) (found-instance args a0) (named-instance named (syntax->datum (cadr args)) (cddr args)))))
 (def~ found-instance                  ; instance ord[point]: the type's own
   (fn (args a0)
   (let* ((where (and (pair? a0) (eq? (car a0) '%where)))
@@ -1120,12 +1120,12 @@
               (requires-check tr d t text)
               (declare-instance! tr type (type-tags t)
                 (cons (cons (symbol-append '% tr "-instance") (qualified-name (symbol-append tr "/" t "/%instance")))
-                      (keep-list (fn (x) (cdr x))
+                      (keep-list (fn (x) (not (eq? (cdr x) #f)))
                         (map (fn (dm) (let mine (assq (car dm) own)
                                         (cons (car dm)
-                                              (cond (mine (qualified-name (symbol-append tr "/" t "/" (car dm))))
+                                              (cond ((pair? mine) (qualified-name (symbol-append tr "/" t "/" (car dm))))
                                                     ((eq? (caddr dm) 'optional) #f)
-                                                    ((caddr dm) (caddr dm))
+                                                    ((not (eq? (caddr dm) #f)) (caddr dm))
                                                     (else (error (string-append "instance " text " lacks "
                                                                                 (symbol->string (car dm)))))))))
                              (cadddr d)))))
@@ -1136,7 +1136,7 @@
                                       `(fn () ~(instance-value tr (type-tags t) own (fn (m) (symbol-append tr "/" t "/" m)) t))))))))))))
 (def~ own-methods-check
   (fn (tr d own text)
-    (map (fn (m) (if (assq (car m) (cadddr d)) nil
+    (map (fn (m) (if (pair? (assq (car m) (cadddr d))) nil
                      (error (string-append "instance " text ": " (symbol->string tr) " has no method " (symbol->string (car m))))))
          own)))
 (def~ requires-check                  ; trait ranked[t: ord]: instance ranked[point] needs ord[point] first
@@ -1168,7 +1168,7 @@
                (own (map (fn (x) (def-parts (string-append "instance " text) x)) defs)))
           (do (own-methods-check tr d own text)
               (requires-check tr d t text)
-              (map (fn (dm) (if (or (assq (car dm) own) (caddr dm)) nil
+              (map (fn (dm) (if (or (pair? (assq (car dm) own)) (not (eq? (caddr dm) #f))) nil
                                 (error (string-append "instance " text " lacks " (symbol->string (car dm))))))
                    (cadddr d))
               (gen-do (append (map (fn (m) (gen-def (symbol-append n "/" (car m)) (method-fn (cadr m) (cadddr m)))) own)
@@ -1245,8 +1245,8 @@
   (letrec go (fn (ms) (cond ((null? ms) #f) ((eq? (car (car ms)) m) (cdr (car ms))) (else (go (cdr ms)))))
     (go (record-get i '%instance 2))))
 (def (inst-fn i m x)                  ; i's m, when x is of i's type; else #f
-  (if (and i (in-syms? (value-kind x) (record-get i '%instance 1))) (instance-method-of i m) #f))
-(def (inst-fn0 i m) (if i (instance-method-of i m) #f))
+  (if (and (record? i) (in-syms? (value-kind x) (record-get i '%instance 1))) (instance-method-of i m) #f))
+(def (inst-fn0 i m) (if (record? i) (instance-method-of i m) #f))
 ;; zero() and one(): number's methods that take nothing to dispatch on, so
 ;; only an instance a function is given has them
 (def (zero) (error "zero: no number instance known here, as nothing it is given has a type: give the call's type, or pass the instance (f[number: i](...))"))
@@ -1290,11 +1290,11 @@
          (per (filter-list (fn (b) (pair? (cadr b)))
                            (map (fn (b) (list (cadr b) (filter-list (fn (s) (memq (car s) used)) (bound-shadows (cadr b)))))
                                 bs)))
-         (zeros (pair? (filter-list (fn (b) (filter-list (fn (s) (= (caddr s) 0)) (cadr b))) per))))
-    (do (if n (declare-bounded! name (list (qualified-name name) n traits zeros)) nil)   ; first, for a call of itself
+         (zeros (pair? (filter-list (fn (b) (pair? (filter-list (fn (s) (= (caddr s) 0)) (cadr b)))) per))))
+    (do (if (int? n) (declare-bounded! name (list (qualified-name name) n traits zeros)) nil)   ; first, for a call of itself
         (let* ((cs (bounded-callees body (dedup-syms used nil) traits))
                (takes (or zeros (pair? (filter-list (fn (c) (cadddr c)) cs)))))
-          (do (if (and takes (not zeros) n) (declare-bounded! name (list (qualified-name name) n traits #t)) nil)
+          (do (if (and takes (not zeros) (int? n)) (declare-bounded! name (list (qualified-name name) n traits #t)) nil)
               (if takes   ; zero() needs an instance, given by the checker where it knows the type (94d), in turn here
                   (declare-instance-taker! (qualified-name name)
                                            (map car (filter-list (fn (b) (or (memq (cadr b) (map car per))
@@ -1310,11 +1310,11 @@
 ;; ((name code arity takes?) ...), code the body's reference to it
 (def~ bounded-callees
   (fn (body used traits)
-    (filter-list (fn (c) c)
-      (map (fn (s) (let infos (filter-list (fn (i) (filter-list (fn (t) (memq t traits)) (caddr i))) (bounded-of s))
+    (filter-list (fn (c) (pair? c))
+      (map (fn (s) (let infos (filter-list (fn (i) (pair? (filter-list (fn (t) (memq t traits)) (caddr i)))) (bounded-of s))
                      (if (null? infos) #f
                          (let part (name-part body s)   ; a code value is a later one: not tested for #f
-                           (if (not part) #f
+                           (if (eq? part #f) #f
                                (let* ((c (code-of part nil))
                                       (hit (filter-list (fn (i) (same-code? c (gen-global (car i)))) infos)))
                                  (if (pair? hit) (list s c (cadr (car hit)) (cadddr (car hit))) #f)))))))
@@ -1323,8 +1323,8 @@
   (fn (stx s)
     (let d (syntax->datum stx)
       (cond ((eq? d s) stx)
-            ((and (pair? d) (not (eq? (car d) 'quote)) (symbols-in d nil) (memq s (symbols-in d nil)))
-             (letrec go (fn (ps) (cond ((null? ps) #f) ((name-part (car ps) s) (name-part (car ps) s)) (else (go (cdr ps)))))
+            ((and (pair? d) (not (eq? (car d) 'quote)) (pair? (symbols-in d nil)) (memq s (symbols-in d nil)))
+             (letrec go (fn (ps) (cond ((null? ps) #f) ((not (eq? (name-part (car ps) s) #f)) (name-part (car ps) s)) (else (go (cdr ps)))))
                (go (syntax-parts stx))))
             (else #f)))))
 (def~ bind-bounds
@@ -1354,12 +1354,12 @@
         (fn (vs)
           (gen-let 'g (if (null? vs) `(inst-fn0 ~b ~(lift m)) `(inst-fn ~b ~(lift m) ~(car vs)))
             (fn (g)
-              `(if ~g
-                   ~(if (and by (not (eq? by 'dispatch))) (builtin-call by (list (gen-app g vs) (lift 0))) (gen-app g vs))
+              `(if (not (eq? ~g #f))
+                   ~(if (and (sym? by) (not (eq? by 'dispatch))) (builtin-call by (list (gen-app g vs) (lift 0))) (gen-app g vs))
                    ~(cond ((eq? by 'dispatch)
                            (if (null? vs) `(error ~(lift (no-instance-known m tr)))
                                (gen-let 'h `(instance-method ~(lift m) ~(car vs))
-                                 (fn (h) `(if ~h ~(gen-app h vs) (error ~(lift (string-append (symbol->string m) ": no "
+                                 (fn (h) `(if (not (eq? ~h #f)) ~(gen-app h vs) (error ~(lift (string-append (symbol->string m) ": no "
                                                                                                  (symbol->string tr) " instance for"))
                                                                          ~(car vs)))))))
                           (else (builtin-call name vs)))))))))))
@@ -1372,3 +1372,23 @@
             ((eq? name '-) `(- ~a ~b)) ((eq? name 'negate) `(negate ~a))
             ((eq? name 'zero) `(zero)) ((eq? name 'one) `(one))
             (else (error "with-bounds: not a prelude trait's name:" name))))))
+
+;; ================================================================ conditions (90b)
+;; A derived form's test is a bool, as an if's is; a non-bool is an error
+;; naming the form (assert, while, a match's guard) and the value. c is the
+;; test's code, d its datum: c itself when d is plainly a bool (a
+;; comparison, a predicate, and, or, not, a bool), else code checking it.
+(def~ bool-heads '(= < <= > >= != eq? equal? not and or))
+(def~ bool-datum?
+  (fn (d)
+    (or (eq? d #t) (eq? d #f)
+        (and (pair? d) (sym? (car d))
+             (or (memq (car d) bool-heads)
+                 (let n (symbol->string (car d)) (and (> (string-length n) 1) (= (string-ref n (- (string-length n) 1)) 63))))))))
+(def~ bool-test                       ; fail: the form's line for the error, as located-error's, or #f
+  (fn (form d c fail)
+    (if (bool-datum? d) c
+        (gen-let 'c c (fn (v) `(if (eq? ~v #t) #t
+                                   (if (eq? ~v #f) #f
+                                       ~(gen-let 'm `(string-append (show ~v) ", not a bool")
+                                          (fn (m) (located-error fail (string-append form ": the condition is") m))))))))))

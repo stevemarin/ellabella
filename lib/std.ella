@@ -410,11 +410,11 @@ def string->number(s) -> option[any]:
             if string_length(s) == 1: false
             else:
                 n = digits(1, 0)
-                if n: 0 - n else: false
+                if int?(n): 0 - n else: false
         else: digits(0, 0)
     n = integer()
-    f = if n: n else: string->float(s)
-    if f: some(f) else: none()
+    f = if int?(n): n else: string->float(s)
+    if int?(f) or float?(f): some(f) else: none()
 
 ## n's digits; a float's, the shortest that read back as n. (In another base: `int->string`.)
 ##
@@ -871,7 +871,7 @@ splice regex(p: syntax):
     s = syntax_datum(p)
     if not str?(s): syntax_error(p, string_append("regex: expected a string literal, got ", show(s)))
     m = regex_problem(s)
-    if m: syntax_error(p, string_append("regex(", show(s), "): ", m)) else: compile_regex(s)
+    if str?(m): syntax_error(p, string_append("regex(", show(s), "): ", m)) else: compile_regex(s)
 
 # ---------------------------------------------------------------- memoization (98)
 ## Memoization (98)

@@ -61,11 +61,11 @@
 ;; its number (trace-mark), and the event (0 number kids kind) records the
 ;; traced objects it points to (trace-reach).
 (def (m-new! x kind)               ; x, just made: counted, and traced if a trace runs
-  (let m (st 31) (if m (m-count! m x kind) x)))
+  (let m (st 31) (if (eq? m #f) x (m-count! m x kind))))
 (def (m-count! m x kind)
   (do (vector-set! m kind (+ (vector-ref m kind) 1))
       (let tr (vector-ref m 4)
-        (if tr
+        (if (not (eq? tr #f))
             (let* ((n (vector-ref m 5)) (y (trace-mark x n)))
               (do (vector-set! m 5 (+ n 1))
                   (push! tr (vector 0 n (trace-reach y #t) kind))
@@ -73,17 +73,17 @@
             x))))
 (def (m-words! x)                  ; x, a vector just made: its words counted
   (let m (st 31)
-    (if m (do (vector-set! m 3 (+ (vector-ref m 3) (object-words x))) x) x)))
+    (if (eq? m #f) x (do (vector-set! m 3 (+ (vector-ref m 3) (object-words x))) x))))
 (def (m-trie! x w0)                ; x, a map just made: the words of the trie nodes made since (map-words) was w0
   (let m (st 31)
-    (if m (do (vector-set! m 3 (+ (vector-ref m 3) (- (map-words) w0))) x) x)))
+    (if (eq? m #f) x (do (vector-set! m 3 (+ (vector-ref m 3) (- (map-words) w0))) x))))
 (def (m-relist xs)                 ; a list a primitive made, made again counted
-  (if (st 31)
+  (if (not (eq? (st 31) #f))
       (letrec go (fn (xs) (if (null? xs) nil (m-new! (cons (car xs) (go (cdr xs))) 0)))
         (go xs))
       xs))
 (def (m-traced-as v x)             ; x, a renamed copy of v: traced as v is
-  (if (st 31) (let n (trace-id v) (if n (trace-mark x n) x)) x))
+  (if (not (eq? (st 31) #f)) (let n (trace-id v) (if (int? n) (trace-mark x n) x)) x))
 
 ;; ---------------------------------------------------------------- forms
 (def (core items where) (make-record 'core items where))
@@ -547,7 +547,7 @@
                (go 0))))
         ((record-of? v 'closure)
          (let name (record-get v 'closure 3)
-           (if name (do (push! b "#<fn ") (push! b (symbol-name name)) (push! b ">")) (push! b "#<fn>"))))
+           (if (sym? name) (do (push! b "#<fn ") (push! b (symbol-name name)) (push! b ">")) (push! b "#<fn>"))))
         ((and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'c-function))
          (do (push! b "#<c-function ") (push! b (record-get (record-get v 'prim 3) 'c-function 0)) (push! b ">")))   ; (39)
         ((record-of? v 'prim)        ; a staged function (43) prints as a function; what run returns compiled, a prim (65)
@@ -568,7 +568,7 @@
                (push! b ">"))))
         ((record? v)                 ; a show instance's text (94c), else #<tag field ...>
          (let f (instance-method 'show v)
-           (if f
+           (if (not (eq? f #f))
                (let t (f v) (if (str? t) (push! b t) (error "show: an instance's show must return a string")))
                (do (push! b "#<")
                    (push! b (symbol-name (record-tag v)))

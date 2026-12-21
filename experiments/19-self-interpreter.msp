@@ -22,7 +22,7 @@
 (def (ev e env fenv)
   (cond
     ((self-evaluating? e) e)
-    ((sym? e) (let* ((p (assoc e env))) (if p (cdr p) (fenv e))))
+    ((sym? e) (let* ((p (assoc e env))) (if (pair? p) (cdr p) (fenv e))))
     (else
      (case (car e)
        ((quote) (cadr e))
@@ -80,7 +80,7 @@
 (def entries '(fib sort-test queens-test calc-test))
 (print "=== generated code: fib, and qsort with the functions it calls")
 (def (pick names)                    ; the definitions of these functions
-  (filter-list (fn (d) (assoc (car (cadr d)) (map (fn (n) (cons n #t)) names))) prog))
+  (filter-list (fn (d) (pair? (assoc (car (cadr d)) (map (fn (n) (cons n #t)) names)))) prog))
 (def (filter-list p xs)
   (cond ((null? xs) nil) ((p (car xs)) (cons (car xs) (filter-list p (cdr xs)))) (else (filter-list p (cdr xs)))))
 (print (comp-prog (pick '(fib)) '(fib)))
@@ -136,7 +136,7 @@
 (print "=== scale: k renamed copies of the program, compiled together")
 (def names (map car (defs-of prog)))
 (def (rename x k)                    ; every top-level name f becomes f/k
-  (cond ((and (sym? x) (assoc x (map (fn (n) (cons n #t)) names)))
+  (cond ((and (sym? x) (pair? (assoc x (map (fn (n) (cons n #t)) names))))
          (string->symbol (string-append (show x) "/" (show k))))
         ((pair? x) (if (eq? (car x) 'quote) x (cons (rename (car x) k) (rename (cdr x) k))))
         (else x)))

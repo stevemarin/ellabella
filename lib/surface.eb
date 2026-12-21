@@ -61,7 +61,7 @@
         ((and (eq? (car (car out)) 'op) (member? (cadr (car out)) '(lp lb lc)))
          (if (= n 0) (caddr (car out)) (open-bracket (cdr out) (- n 1))))
         (else (open-bracket (cdr out) n))))
-(def (unclosed line s i out) (lex-error (or (open-bracket out 0) (pos line s i)) "a bracket isn't closed"))
+(def (unclosed line s i out) (lex-error (let ob (open-bracket out 0) (if (eq? ob #f) (pos line s i) ob)) "a bracket isn't closed"))
 
 (def (tok kind val at) (list kind val at))
 
@@ -193,7 +193,7 @@
          (indent s j line w (cdr stack) (cons (tok 'dedent nil (pos line s j)) out)))
         (else (lex-error (pos line s j) "the indentation matches no enclosing block"))))
 (def (finish at stack out)
-  (let out (if (in-brackets? stack) (lex-error (or (open-bracket out 0) at) "a bracket isn't closed") (newline at out))
+  (let out (if (in-brackets? stack) (lex-error (let ob (open-bracket out 0) (if (eq? ob #f) at ob)) "a bracket isn't closed") (newline at out))
     (rev (cons (tok 'eof nil at)
                (foldl (fn (o w) (cons (tok 'dedent nil at) o)) out (cdr stack))))))
 
@@ -243,7 +243,7 @@
                (list (cond ((equal? text "#t") #t) ((equal? text "#f") #f) ((equal? text "nil") nil)
                            ((all-digits? s (if (= c #\-) (+ i 1) i) j)
                             (if (= c #\-) (- 0 (number s (+ i 1) j 0)) (number s i j 0)))
-                           ((string->float text) (string->float text))   ; (80)
+                           ((float? (string->float text)) (string->float text))   ; (80)
                            (else (string->symbol text)))
                      j line)))))))
 (def (sx-list s i line acc)
@@ -276,7 +276,7 @@
           ((eq? k 'dedent) "the end of a block")
           ((null? (val p i)) (symbol->string k))
           ((eq? k 'name) (surface-name (val p i)))
-          ((and (eq? k 'op) (assoc (val p i) op-texts)) (cadr (assoc (val p i) op-texts)))
+          ((and (eq? k 'op) (pair? (assoc (val p i) op-texts))) (cadr (assoc (val p i) op-texts)))
           (else (show (val p i))))))
 (def op-texts '((lp "(") (rp ")") (lb "[") (rb "]") (lc "{") (rc "}") (comma ",") (colon ":") (tick "`")
                 (dollar "$") (atsign "@") (dot ".") (field ".")))
@@ -462,9 +462,9 @@
 (def (comparison p i)
   (let l (pair-expr p i)
     (let o (op-of p (cdr l) comparisons)
-      (if (not o) l
+      (if (eq? o #f) l
           (let r (pair-expr p (+ (cdr l) 1))
-            (if (op-of p (cdr r) comparisons)
+            (if (sym? (op-of p (cdr r) comparisons))
                 (fail p (cdr r) "comparisons don't chain: write a < b and b < c")
                 (cons (mk (lno p (cdr l))
                           (if (eq? o '!=) (list 'not (mk (lno p (cdr l)) (list 'equal? (car l) (car r))))
@@ -478,7 +478,7 @@
 (def (range-expr p i)                 ; a..b: (range a b); a..=b: (range a (+ b 1)) (86)
   (let l (sum p i)
     (let o (cond ((op? p (cdr l) '..) '..) ((op? p (cdr l) '..=) '..=) (else #f))
-      (if (not o) l
+      (if (eq? o #f) l
           (let r (sum p (+ (cdr l) 1))
             (if (or (op? p (cdr r) '..) (op? p (cdr r) '..=))
                 (fail p (cdr r) "ranges don't chain: a..b is a list, from a up to b")
@@ -488,12 +488,13 @@
 (def (sum p i) (binary p i term '((+ +) (- -) (+% +%) (-% -%))))
 (def (term p i) (binary p i unary '((* *) (/ /) (% mod) (*% *%))))
 (def (op-of p i table)              ; the eb name of the operator at i, or #f
-  (and (or (eq? (kind p i) 'op) (eq? (kind p i) 'name))
-       (let a (assoc (val p i) table) (if a (cadr a) #f))))
+  (if (or (eq? (kind p i) 'op) (eq? (kind p i) 'name))
+      (let a (assoc (val p i) table) (if (pair? a) (cadr a) #f))
+      #f))
 (def (binary p i sub table) (binary-rest p (sub p i) sub table))
 (def (binary-rest p l sub table)
   (let o (op-of p (cdr l) table)
-    (if (not o) l
+    (if (eq? o #f) l
         (let r (sub p (+ (cdr l) 1))
           (binary-rest p (cons (mk (lno p (cdr l)) (list o (car l) (car r))) (cdr r)) sub table)))))
 (def (unary p i)
@@ -622,7 +623,7 @@
              (else (cons (val p i) (+ i 1)))))
           ((op? p i 'lp)
            (let o (op-of p (+ i 1) operator-names)
-             (cond ((and o (op? p (+ i 2) 'rp)) (cons o (+ i 3)))      ; (+): the function
+             (cond ((and (sym? o) (op? p (+ i 2) 'rp)) (cons o (+ i 3)))      ; (+): the function
                    ((op? p (+ i 1) 'rp) (cons (mk (lno p i) (list '%tuple)) (+ i 2)))   ; () => e
                    (else
                     (let e (expr p (+ i 1))
@@ -644,7 +645,7 @@
   (let c (expr p (+ i 1))
     (let a (block-or-line p (expect p (cdr c) 'colon ":"))
       (let j (continues p (cdr a))
-        (let e (cond ((not j) (cons nil (cdr a)))
+        (let e (cond ((eq? j #f) (cons nil (cdr a)))
                      ((word? p j 'elif) (if-expr p j))
                      (else (block-or-line p (expect p (+ j 1) 'colon ":"))))
           (cons (mk (lno p i) (list 'if (car c) (car a) (car e))) (cdr e)))))))
@@ -1027,12 +1028,12 @@
              (rs (ty-keep (fn (q) (head? q '%result)) (cdr (items h))))
              (result (if (pair? rs) (type-datum line (cadr (items (car rs)))) #f))
              (ps (map (fn (q) (with-type line q)) (ty-drop (fn (q) (head? q '%result)) (cdr (items h)))))
-             (named (foldr append (if result (type-names result) nil) (map param-type-names ps)))
+             (named (foldr append (if (eq? result #f) nil (type-names result)) (map param-type-names ps)))
              (tps (foldr append nil (map (fn (q) (type-params line q named)) ps)))
              (ps2 (ty-drop (fn (q) (and (head? q square-name) (null? (cdr (items q)))))
                            (map (fn (q) (without-type-params line q named)) ps))))
-        (if (and (not result) (null? tps) (not (ty-any? has-type? ps))) h
-            (mk (cadr h) (cons f (append ps2 (list (sig-part line f tps (if result result 'any))))))))))
+        (if (and (eq? result #f) (null? tps) (not (ty-any? has-type? ps))) h
+            (mk (cadr h) (cons f (append ps2 (list (sig-part line f tps (if (eq? result #f) 'any result))))))))))
 (def (untyped q)                        ; a parameter without its type
   (cond ((head? q square-name) (mk (cadr q) (cons square-name (map untyped (cdr (items q))))))
         ((typed? q) (car (items q)))

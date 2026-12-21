@@ -44,9 +44,9 @@ optimised: (project (name total) (ijoin cust cid (filter (> total 200) (scan ord
 agree: #t #t
 
 === cost (200 orders x 20 customers)
-interpreted plan             => 15   steps: 1692390
-interpreted, optimised       => 15   steps: 99178
+interpreted plan             => 15   steps: 1717932
+interpreted, optimised       => 15   steps: 100432
 compiled                     => 15   steps: 254592
-compiled, optimised          => 15   steps: 28601
+compiled, optimised          => 15   steps: 28679
 compiled, generator filters  => 15   steps: 71334
-compiled, tagless, optimised => 15   steps: 28601
+compiled, tagless, optimised => 15   steps: 28679
