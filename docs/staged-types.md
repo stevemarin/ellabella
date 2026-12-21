@@ -2,9 +2,10 @@
 
 # Staged types: known values, keys, capabilities and erasure
 
-Design note, proposed 21 December 2026, not yet agreed; nothing in it is implemented. It builds on [types.md](types.md)
-(90's design) and is about what 118a, 118b and the steps after them could be. Four ideas, each from recent work on
-types and staging, and each fitting something ellabella already has:
+Design note, proposed 21 December 2026; nothing in it is implemented. §2, 118a's design, and §3.1, literal types for
+118b, are agreed (21 December 2026); the rest is not yet. It builds on [types.md](types.md) (90's design) and is about
+what 118a, 118b and the steps after them could be. Four ideas, each from recent work on types and staging, and each
+fitting something ellabella already has:
 
 1. **Known values are types** (§3): a value known while building or generating is its own most precise type.
 2. **Keys of any container** (§4): `key_of[x]`, 92's key proofs, generalized to vectors, grids and kernels' slices, so
@@ -24,28 +25,80 @@ capabilities it uses.
 - Most programs still have no annotations. Types appear in hovers, error messages, and signatures where a library wants
   to promise something.
 - Nothing new is a separate language: types are values (types.md §2.1), splices generate code, capabilities are
-  arguments (26). The new syntax is a capability set on a function type, `->{read_file}`, and a container in
-  `key_of[...]` that isn't a map.
-- Code the checker can't type stays dynamic and runs as it does now (§2).
+  arguments (26). The new syntax is unions and literal types (`int | str`, `'north | 'south` in 118a; `5 | 3` in 118b),
+  a capability set on a function type, `->{read_file}`, and a container in `key_of[...]` that isn't a map.
+- Code the checker can't type stays dynamic and runs as it does now (§2), apart from 90b's conditions.
 - Examples here are sketches: function names such as `positions` and `filter_some` are proposed, not std.ella's yet,
   and the AoC program in §7 is rewritten to show the ideas, not today's examples/aoc/2026/day02.ella.
 
 ## 2. The base: gradual inference (118a)
 
-All four ideas assume 118a's checker, as brainstormed on 20 December 2026:
+This section is 118a's checker, agreed on 21 December 2026 after a brainstorm on the 20th, and the one place it is
+described: the roadmap's row says what is built and how it is tested, and types.md describes the type language and 90's
+checker. It replaces the Hindley–Milner inference the roadmap first planned, which rejects programs that run, such as a
+list of mixed types. Four rules, from which the rest follows:
 
-- **Two rules, by where a type comes from.** An annotated type is a promise and is checked by 90's `fits`. An inferred
-  type of unannotated code is `dynamic(t)`: `t` is what inference found, and a use is an error only when `t` and what
-  the use accepts share no value. This is Elixir's rule for its `dynamic()` [CDV23, Eli26]; Dialyzer [LS06] and Luau's
-  new solver [Luau22] report only definite failures too. 7.2's shallow checks at an annotated function's entry are the
-  run-time half, as Elixir's strong arrows are.
-- **Unions inside the checker.** 90 joins two different types to `any` (`join`, `soften!`); here the join is a union
-  (`int | str`), and `none` is the empty type, `error(...)`'s. A union may stay internal and display as `any` (§9).
+1. **An error only where a use can never succeed.** An inferred type is `dynamic(t)`: `t` is what inference found, and
+   a use is an error only when `t` and what the use accepts share no value. This is Elixir's rule for its `dynamic()`
+   [CDV23, Eli26]; Dialyzer [LS06] and Luau's new solver [Luau22] report only definite failures too.
+2. **An annotation is a promise**, checked by 90's `fits` while building and, when the annotated function runs, by
+   types.md §7.2's shallow check at its entry, as Elixir's strong arrows are.
+3. **Conditions are bools** (90b): only `true` and `false` are conditions, so narrowing comes from tests, never from
+   truthiness, and a condition that can't be a bool is a definite error.
+4. **Staging stays dynamic until 118b.** Code in brackets is `code[dynamic]`, and `run`'s and `eval`'s results are
+   dynamic. A splice's output is stage 0 code after expansion, so it is checked like any other, its errors pointing at
+   the splice.
+
+In detail:
+
+- **Unions.** Where 90 joins two types to `any` (`join`, `soften!`), 118a makes a union (`int | str`); `none` is the
+  empty type, `error(...)`'s. A union is shown as it is, in hovers and errors, and a program may write one in an
+  annotation (`x: int | str`): a type fits a union when it fits a member, and a union fits a type when every member
+  does. Missing is still `option[t]` (92), not `t | nil`.
+- **`any` is `dynamic()`.** A written `any` (`print(..xs: any)`, `option[any]`) and an unannotated parameter are the
+  same type: nothing known. There is no separate top type.
+- **Symbols and bools are literal types.** A symbol literal, `true` and `false` are types with one value:
+  `dir: 'north | 'south | 'east | 'west`, and `bool` is `true | false`. A literal fits its base type (`'north` fits
+  `sym`), not the other way, and its shallow check is `==`. A symbol inferred in a variable keeps its literal type; in
+  a container it widens (`['north, 'south]` is a `list[sym]`), so an enum comes from an annotation. Literal types of
+  ints and strings, and computing with them, are 118b's (§3).
+- **Narrowing is on tests**: `null?`, `pair?`, `int?`, `str?`, `sym?`, `record-of?`, `==` against a symbol or a bool,
+  and a `match`'s patterns narrow in the branch they hold in (`if dir == 'north:` gives `dir: 'north` there and takes
+  `'north` out of `dir`'s union in the else branch). Key presence doesn't: a lookup known to hit gets its proof from a
+  value (types.md §8), so `map_has?` narrows nothing.
+- **A branch that can't run** (its condition's type `true` or `false`) reports no errors, as in Dialyzer; the language
+  server says it never runs.
+- **Exhaustive matches** are a rule of the language beside rule 1, as 90b's conditions are: a `match` that leaves out a
+  case is an error when its cases are declared, a variant's (91's rule, as built) or an annotated union's, and not when
+  they were only inferred, since an inferred union is what inference saw, not what may arrive.
+- **Bounds.** A trait isn't a type (`number` is `int`'s and `float`'s trait, and a record's), so a bound is checked by
+  instances: a known type with no instance of the trait is a definite error (`product` given options: `option` has no
+  `number` instance). Instances are all known after expansion (94c's table) and the orphan rule says where they may be,
+  so the set is complete when the checker runs. A union is an error only if no member has an instance, and a dynamic
+  type never is; the run time's dispatch checks it, as now. One instance serves a call, so a bounded `t` bound to two
+  different known types is an error: `max(1, 2.0)`.
+- **Instances resolved while building** (94e) only where they are now, from annotations and literals. Resolving from
+  inferred types waits until a run-time check of inferred types has passed over the corpus, since a wrong inference
+  would then call the wrong instance.
+- **Mutable containers.** A vector's or a transient's element type is `dynamic()` unless annotated, since a
+  `vector-set!` the checker doesn't see may store anything. A variable assigned with `set!` has the union of every
+  value assigned to it, all of which are in its scope. Immutable data (lists, maps, records) is inferred, and a
+  `list[int]` fits a `list[int | str]`. An annotated vector fits a wider one as a list does, at TypeScript's and Java's
+  cost for arrays: a write through the wider view can break the narrower promise, which no shallow check sees, so it is
+  found only by what reads the element.
+- **Widening.** A recursive group's types are found by iterating to a fixpoint, which unions can keep growing
+  (`list[list[...]]`). A type nested deeper than a limit, or a union with more members than another, widens to
+  `dynamic()`; the limits are set by the measurements (a start: depth 4, 8 members; Dialyzer's set limit is 13).
+- **A definite error stops the build**, as 90's errors do (types.md §7.3), in unannotated code too, not a warning as in
+  Dialyzer and Elixir; a test that wants the error when it runs writes `unchecked(e)`.
+- **Run-time errors explained.** The run time's checks stay exact; a type error it finds is explained by the inferred
+  types, naming the call the wrong value came from (`product` got `some(3)`, from `string->int(s, 10)`, which returns
+  `option[int]`).
 - **In levels**, each measured against the corpus: (0) infer what unannotated defs return, per group of mutually
-  recursive defs (expand.eb's Tarjan), parameters `dynamic()`, with narrowing on truthiness, `null?`, `pair?`, `int?`,
-  `str?`, `sym?` and `record-of?`; (1) what a parameter accepts, from its uses: all uses in a straight line, either
-  branch of an `if`, as a success typing; (2) polymorphic signatures for unannotated defs, if the measurements say they
-  pay.
+  recursive defs (expand.eb's Tarjan), parameters `dynamic()`; (1) what a parameter accepts, from its uses: all uses in
+  a straight line, either branch of an `if`, as a success typing; (2) polymorphic signatures for unannotated defs. 118a
+  needs level 0; it builds level 1 and keeps it if the measurements say it finds more than it costs; level 2 waits for
+  those measurements.
 
 The ideas below use level 1 where a parameter's type is inferred from how its body uses it (§3's `distance`).
 
@@ -54,7 +107,38 @@ The ideas below use level 1 where a parameter's type is inferred from how its bo
 A value known while building (a `$e`, a top-level value computed from them) or while generating (a staged function's
 `[k]`) has the most precise type there is: the value itself. Two-level type theory has compile-time values that index
 types [Kov22, Kov24]; ellabella's compile time also includes generating while the program runs (types.md §4.5), so a
-known value's type is checked once per key, when generating, not on every call.
+known value's type is checked once per key, when generating, not on every call. All of this section is 118b's.
+
+### 3.1 Literal types of ints and strings
+
+118a has literal types for symbols and bools (§2). 118b extends them to ints and strings, decided on 21 December 2026
+and moved out of 118a to keep it small; 118a's harness measures what they would find first.
+
+- **Literals.** An int or string literal, or `nil`, is a type with one value: `-> 5 | 3`. It fits its base type (`5`
+  fits `int`), and its shallow check is `==`. Floats have no literal types, as `==` on them isn't equality (NaN,
+  `-0.0`).
+- **Operations run on each member.** A pure primitive (`+ - * < ==`, `string_append`, …) given literal types runs on
+  every combination: `(5 | 3) + 2` is `7 | 5`, `(5 | 3) * (1 | 2)` is `5 | 10 | 3 | 6`, `(5 | 3) > 2` is `true`; an
+  operand of a base type makes the base type (`(5 | 3) + x` with `x: int` is `int`). A member that fails adds nothing
+  (`10 / (5 | 0)` is `2`), and it is a definite error only if every one does. A program's instance (a record's `+`)
+  isn't run until §5 can say it is pure; its result is its type. Dialyzer computes on integer sets the same way [LS06],
+  as Frama-C's Eva [Eva] and Pyright's literal math [Pyr] do.
+- **Containers widen inferred literals**, as TypeScript's array literals do: `[1]` is a `list[int]`. An annotation
+  keeps them: `xs: list[1 | 2] = [1]` is a `list[1 | 2]`. Whether a variable keeps one (`x = 5`: `5` or `int`) is what
+  118a's measurements decide.
+- **Widening** of a union of literals is to their base type, or to a range (`int[3..7]`) with 76's ranges (§9).
+- **A literal in a type position is always a literal type**, a type parameter's argument included: `list[3]` is a list
+  of 3s. A parameter's meaning is its declaration's, so no type is special: `vector[t, n: int]` takes a length that
+  fits `int`, and `vector[float, 3]` has length 3, `vector[float, 3 | 4]` length 3 or 4, `vector[float, int]` (or
+  `vector[float]`) any. `[n: int]` means the same in a function: `power[3]` passes `3`, and a body that uses `n` as a
+  value needs one value (`power[int]` is an error); a shallow check of `vector[t, 3]` checks the length.
+- **90's literal rule goes**: a number's literal no longer fits any `t: number` (`0` fits only `int`), so std.ella's
+  `sum`, `product` and `abs` write `zero()` and `one()` (types.md §5.8).
+
+### 3.2 Known maps and keys
+
+A known map's keys have two types: `map_keys(colors)` gives the union of their literals (`"r" | "o" | ...`), and
+`keys_of(colors)` gives proofs, `key_of[colors]` (§4), which a lookup needs to skip its option.
 
 ```python
 colors = $lift(map_from(zip(chars("roygbv"), 0..6)))
@@ -68,12 +152,14 @@ dist = distance[colors]
 # hover: dist: (key_of[colors], key_of[colors]) -> int
 ```
 
-- **A lookup in a known map** by a key the program wrote is decided while building: `colors["r"]` is `0`, and
-  `colors["x"]` is an error, `colors has no key "x"; its keys are "r" "o" "y" "g" "b" "v"`.
+- **A lookup in a known map** by a key the program wrote has a known type, and returns what it always does:
+  `colors["r"]` is a `some(0)`, and `colors["x"]` a `none()`, an error only where it is used as a value
+  (`colors has no key "x"; its keys are "r" "o" "y" "g" "b" "v"`). Skipping the option needs a proof.
 - **By a key that isn't known**, `colors[at]` is 92's `option[int]` unless `at` is a key of `colors`. `distance`'s body
   uses `colors[at]` as a number, so level 1 infers that `at` must be a `key_of[colors]` (§4), and a caller passes one.
   This is the step from 93's lookups in a known map, an optimization, to a typing fact.
-- **A `match` on a key of a known map** with a clause per key is exhaustive, and one missing is an error.
+- **A `match` on a key of a known map** with a clause per key is exhaustive, and one missing is an error: a known
+  value's keys are declared, by §2's rule for exhaustive matches.
 - **A known type key decides `if t == f64`** while generating (types.md §4.4), and `vector[float, n]` with `n` known is
   the same mechanism (types.md §2.3's dependent types).
 - **A type is then a stage, a value type and refinements** (types.md §2.2), and a known value is the strongest
@@ -163,9 +249,9 @@ semantics, with let-insertion typed as a control effect [TW26]. ellabella alread
   ```python
   def compile[e](x):
       match e:
-          lit(n): show(n)
+          lit(n): n + "px"
           add(a, b): compile[a](x) + compile[b](x)
-  # !! line 3: compile returns an int (from its add clause), but this is a str
+  # !! line 3: + needs one number type, given int and str
   ```
 
 - **Generated code isn't checked again**: its levels are well-formed (check.eb) and its erasure is well-typed, so what
@@ -210,14 +296,16 @@ def main(read_file, print):
 
 - No annotation is required; a type is written where a library wants a promise.
 - Types are values, splices generate code, capabilities are arguments: nothing here is a separate language.
-- Code without known types runs as it does now: `dynamic`, with 7.2's shallow checks where it meets annotated code.
+- Code without known types runs as it does now, apart from 90b's conditions: `dynamic`, with 7.2's shallow checks where
+  it meets annotated code.
 - What a program computes never depends on what the checker inferred: a key is a value at run time (§4), and a
   capability is an argument.
 
 ## 9. Open questions
 
 - **Arithmetic on keys.** `i + 1`, `p - d`: re-earn the key by a test (§4's style), or a small solver (76's ranges, or
-  Liquid Types' qualifiers). Which one decides how pleasant grids are.
+  Liquid Types' qualifiers). Which one decides how pleasant grids are. Literal unions widening to ranges (§3.1) are a
+  start: Frama-C's Eva turns small integer sets into intervals past a limit [Eva].
 - **Large known values** (§3): where the size limit is, and whether a value past it keeps its keys as a type (a map's
   key set by hash) or only its identity.
 - **Capabilities through higher-order functions.** `map(f, xs)` captures what `f` does; Scala needed capture
@@ -227,21 +315,20 @@ def main(read_file, print):
   [TW26] covers; a builder's `append!` may not be); `eval` and `run` of code built from data; effects while building;
   open code stored in a builder and used outside its binder, which gradual metaprogramming checks at run time [CSS+26,
   HSC26].
-- **Unions.** Internal only and shown as `any`, or written by programs (`int | str`) later.
 - **Inferring a parameter's key type** (§3's `distance`) needs level 1 of §2; whether level 0 can give it from a call
   site instead.
 - **Names.** `key_of` for every container (§4), and how a capability set is written in a signature (`->{read_file}`).
 
 ## 10. On the roadmap
 
-| idea            | changes                                                                                |
-| --------------- | -------------------------------------------------------------------------------------- |
-| §2 the base     | is 118a                                                                                |
-| §3 known values | 118a (known maps' lookups, exhaustive matches) and 118b (known type keys); folds in 93 |
-| §4 keys         | generalizes 92; 119's bounds checks, 76's ranges, 118b's kernels, 139's shapes         |
-| §5 capabilities | a step of its own after 118a; 110, 111, 114, 123, 124 build on it                      |
-| §6 erasure      | 118b: `code[t]` and stage −1 by erasure; 113's `--erased` is its tool                  |
-| §11 locality    | to explore, with 125's memory research; 123's memory hints, 127, 129                   |
+| idea            | changes                                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------------------- |
+| §2 the base     | is 118a                                                                                                          |
+| §3 known values | 118b (int and string literal types, known maps' lookups and matches on their keys, known type keys); folds in 93 |
+| §4 keys         | generalizes 92; 119's bounds checks, 76's ranges, 118b's kernels, 139's shapes                                   |
+| §5 capabilities | a step of its own after 118a; 110, 111, 114, 123, 124 build on it                                                |
+| §6 erasure      | 118b: `code[t]` and stage −1 by erasure; 113's `--erased` is its tool                                            |
+| §11 locality    | to explore, with 125's memory research; 123's memory hints, 127, 129                                             |
 
 A first experiment needs no new design: over the corpus's staged programs, compare 118a's types of each erasure with
 the types of what was generated, and count the disagreements. None (or only the §9 cases) is evidence for §6; each
@@ -294,6 +381,8 @@ updates.
 - **Capturing types** [BOL+23, Capless25]: captured capabilities in types, the pure functions those with none; §5.
 - **Gradual set-theoretic types** [CDV23, Eli26], **success typings** [LS06], **Luau** [Luau22]: errors only where
   values certainly disagree; §2.
+- **Sets of values widened past a limit**: Dialyzer's integer sets and ranges [LS06], Frama-C's Eva [Eva], Pyright's
+  literal math [Pyr]; §3.1's literal types. TypeScript has literal unions but no arithmetic on them [TS26382].
 - **Gradual metaprogramming with references** [CSS+26] and **run-time scope checks** [HSC26]: what §6 needs where
   builders hold open code.
 - **Staged type class constraints** [XPL+22]: an instance used at a stage must be available there, as `[t: ord]`'s is.
@@ -312,6 +401,8 @@ updates.
   Metaprogramming. arXiv 2602.19951, 2026. https://arxiv.org/abs/2602.19951
 - **[Eli26]** Elixir v1.20 released: type inference of all constructs. 2026.
   https://elixir-lang.org/blog/2026/06/03/elixir-v1-20-0-released
+- **[Eva]** Frama-C's Eva plugin: small integer sets, converted into intervals past `-eva-ilevel`'s limit.
+  https://frama-c.com/api/frama-c/Frama_c_kernel/Int_set/index.html
 - **[HSC26]** Handling Scope Checks. POPL 2026. https://www.cl.cam.ac.uk/~jdy22/papers/handling-scope-checks.pdf
 - **[Kov22]** András Kovács. Staged Compilation with Two-Level Type Theory. ICFP 2022. https://arxiv.org/abs/2209.09729
 - **[Kov24]** András Kovács. Closure-Free Functional Programming in a Two-Level Type Theory. ICFP 2024.
@@ -326,6 +417,10 @@ updates.
 - **[Noo18]** Matt Noonan. Ghosts of Departed Proofs (Functional Pearl). Haskell Symposium 2018.
 - **[PJW+21]** Adam Paszke, Daniel D. Johnson, David Duvenaud, et al. Getting to the Point: Index Sets and
   Parallelism-Preserving Autodiff for Pointful Array Programming. ICFP 2021. https://arxiv.org/abs/2104.05372
+- **[Pyr]** Pyright's literal math: `2 * 4 + 2 ** 2` inferred as `Literal[12]`, widened to `int` in loops. Discussed in
+  https://discuss.python.org/t/inference-on-literal-types/72018 and https://github.com/python/mypy/issues/11990
+- **[TS26382]** TypeScript issue 26382, Math with Number Literal Type.
+  https://github.com/microsoft/TypeScript/issues/26382
 - **[TW26]** Jun Tan, Guannan Wei. When Do Staging Annotations Preserve Semantics? Mechanizing Typed
   Semantics-Preserving Multi-stage Programming with Let-Insertion. arXiv 2606.30854, 2026.
   https://arxiv.org/abs/2606.30854

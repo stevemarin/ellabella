@@ -5,8 +5,8 @@
 Design note for experiment 90, agreed 18 December 2026. The roadmap's 90 is two things: this design, the type language
 written down with 91–94's features and std.ella's functions in it, and a checker for annotations only. This note is the
 first; nothing in it is implemented yet. Inference of unannotated code is 118a's, and kernels, `code[t]` and stage −1
-are 118b's (§13); [staged-types.md](staged-types.md) proposes what they could be. When the language reference (102) is
-written, this note is folded into it.
+are 118b's (§13); [staged-types.md](staged-types.md) §2 is 118a's design (agreed 21 December 2026), and the rest of it
+proposes what 118b and later could be. When the language reference (102) is written, this note is folded into it.
 
 ## 1. Summary
 
@@ -27,7 +27,8 @@ written, this note is folded into it.
 - **Checks happen as early as the values are known**: while building for annotations and literals, while generating for
   what a staged key decides, and at a call's entry (a shallow check) for what is known only then.
 - **Gradual.** Code without annotations is unchanged: an unknown type is `any`, which matches everything. 90's checker
-  propagates, instantiates and checks lambdas against what they're passed to; it doesn't infer (118a does).
+  propagates, instantiates and checks lambdas against what they're passed to; it doesn't infer (118a does, and there
+  `any` is `dynamic()`: [staged-types.md](staged-types.md) §2).
 - **Missing is `option[t]`**, not `false` or `nil` (92), and a proof that a key is present is a value, as an index
   proof is.
 
@@ -58,7 +59,7 @@ Each binder has a stage, which says when its value is known. There are four plac
 
 The last row is what binding-time analysis calls polyvariance, and ellabella already has it: `square(x)` with `x` code
 is code. Brackets _require_ early; they aren't the only way to be early. The level check (check.eb) is the type system
-of this column, and 118 folds it into the type checker: a type is then a stage, a value type and refinements.
+of this column, and 118b folds it into the type checker: a type is then a stage, a value type and refinements.
 
 ### 2.3 What combining them gives
 
@@ -78,25 +79,27 @@ run-time level is monomorphic.
 
 ## 3. The type language
 
-| type                                                            | values                                                                                              |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `int`                                                           | integers, one type at any size (99)                                                                 |
-| `float`                                                         | IEEE doubles (80); never mixed with `int`                                                           |
-| `str`, `sym`, `bool`                                            | strings (UTF-8 bytes), symbols, `true` and `false`                                                  |
-| `nil`                                                           | the value `nil`: the empty list, and what a function run for its effects returns                    |
-| `list[t]`                                                       | `nil` or `cons(x, xs)` with `x: t`, `xs: list[t]`                                                   |
-| `[t1, t2, ...]`                                                 | a list of exactly those elements: `[x, rest] = dequeue(q)`; a `list[t]` when every element is a `t` |
-| `a . b`                                                         | a pair, `cons(x, y)`: positions are `int . int`                                                     |
-| `vector[t]`, `vector[t, n]`                                     | vectors, of any length or of length `n`                                                             |
-| `map[k, v]`, `map[k, v, h]`                                     | maps, with the default key instance or `h` (§6)                                                     |
-| `set[t]`, `set[t, h]`                                           | sets (§6)                                                                                           |
-| `option[t]`                                                     | `some(value)` or `none()` (§8)                                                                      |
-| `(t1, t2) -> r`, `(..ts: t) -> r`                               | functions, of fixed arity or with a rest parameter (§10)                                            |
-| records and variants                                            | as declared; generic ones take bracket parameters: `pair[int, str]` (§9)                            |
-| `type`                                                          | types                                                                                               |
-| `code[t]`                                                       | code for a `t` (§13)                                                                                |
-| `any`                                                           | anything: what an unannotated name is; it matches every type, both ways                             |
-| `i8` … `i64`, `u8` … `u64`, `f64`, `slice[t]`, `inout slice[t]` | the kernel types (§13), C's                                                                         |
+| type                                                            | values                                                                                                                  |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `int`                                                           | integers, one type at any size (99)                                                                                     |
+| `float`                                                         | IEEE doubles (80); never mixed with `int`                                                                               |
+| `str`, `sym`, `bool`                                            | strings (UTF-8 bytes), symbols, `true` and `false`                                                                      |
+| `nil`                                                           | the value `nil`: the empty list, and what a function run for its effects returns                                        |
+| `list[t]`                                                       | `nil` or `cons(x, xs)` with `x: t`, `xs: list[t]`                                                                       |
+| `[t1, t2, ...]`                                                 | a list of exactly those elements: `[x, rest] = dequeue(q)`; a `list[t]` when every element is a `t`                     |
+| `a . b`                                                         | a pair, `cons(x, y)`: positions are `int . int`                                                                         |
+| `vector[t]`, `vector[t, n]`                                     | vectors, of any length or of length `n`                                                                                 |
+| `map[k, v]`, `map[k, v, h]`                                     | maps, with the default key instance or `h` (§6)                                                                         |
+| `set[t]`, `set[t, h]`                                           | sets (§6)                                                                                                               |
+| `option[t]`                                                     | `some(value)` or `none()` (§8)                                                                                          |
+| `t1 \| t2`                                                      | a value of either type: a union (118a; [staged-types.md](staged-types.md) §2)                                           |
+| `5`, `"r"`, `'north`, `true`, `nil`                             | that one value: a literal type, fitting its base type (staged-types.md §2: symbols and bools in 118a, the rest in 118b) |
+| `(t1, t2) -> r`, `(..ts: t) -> r`                               | functions, of fixed arity or with a rest parameter (§10)                                                                |
+| records and variants                                            | as declared; generic ones take bracket parameters: `pair[int, str]` (§9)                                                |
+| `type`                                                          | types                                                                                                                   |
+| `code[t]`                                                       | code for a `t` (§13)                                                                                                    |
+| `any`                                                           | anything: what an unannotated name is; it matches every type, both ways; from 118a, `dynamic()`                         |
+| `i8` … `i64`, `u8` … `u64`, `f64`, `slice[t]`, `inout slice[t]` | the kernel types (§13), C's                                                                                             |
 
 Records' field types today are `num str sym bool any`, lists and vectors of them, and records; `num` (an integer or a
 float) retires in favour of `int` and `float`, and the rest are this language's.
@@ -106,12 +109,16 @@ float) retires in favour of `int` and `float`, and the rest are this language's.
 - A parameter `x: t`, a result `-> t` after a function's parameters, and a binding `x: t = e`.
 - A type is an expression read in a type position: `list[int]` reads as `(index list int)` already, and the checker
   reads that form back as a type. `[int, str]` is a list of types, `int . int` a pair of them, and `(int) -> bool` the
-  one new form, a function type.
+  one new form, a function type. 118a adds `t1 | t2`, a union: `|` is a new token, read where a type is (as `->` is)
+  and an error elsewhere until types are values a program computes (§2.1), binding tighter than `->`, so
+  `(int) -> int | str` returns a union. A symbol or bool literal in a type position is a literal type
+  (`'north | 'south`); an int's or a string's is 118b's.
 - The reader writes a type as a datum (`list[int]` is `(list int)`, `[a, b]` `(tuple a b)`, `a . b` `(pair a b)`,
-  `(a) -> b` `(fn (a) b)`) and lowers an annotation to an ordinary call, so no Core form is new and code a splice
-  builds keeps its annotations: an annotated function's body starts with `(typed-entry 'SIG x ...)`, SIG
-  `(f tparams ((x t) ...) result)`, and `x: t = e` is `(typed-value 'x 't e)`. The checker reads its signatures from
-  them; when the function runs, `typed-entry` is §7.2's shallow check, and its body stays in tail position.
+  `(a) -> b` `(fn (a) b)`, and from 118a `a | b` `(union a b)`) and lowers an annotation to an ordinary call, so no
+  Core form is new and code a splice builds keeps its annotations: an annotated function's body starts with
+  `(typed-entry 'SIG x ...)`, SIG `(f tparams ((x t) ...) result)`, and `x: t = e` is `(typed-value 'x 't e)`. The
+  checker reads its signatures from them; when the function runs, `typed-entry` is §7.2's shallow check, and its body
+  stays in tail position.
 - `->` is a new token. `vector->list` stays a name: `->` followed by a letter in a name is part of it (surface.eb's
   `name-end`), so a result type is written with spaces, `) -> int`.
 
@@ -314,7 +321,8 @@ building, and passing a body's instances on to what it calls, came with 94e (§5
   `show`, `+ * zero one` for `number` (not `-`, which is also unary `-`), and a program's trait's methods.
 - `zero()` and `one()` are `number`'s, with no argument to dispatch on: without an instance they are an error when they
   run. The checker gives a call of a function whose body uses them the instance of each bound whose type it knows,
-  `int`'s and `float`'s too; 90's rule that a number's literals fit a `t: number` stays, for `sum`'s `0`.
+  `int`'s and `float`'s too; 90's rule that a number's literals fit a `t: number` stays, for `sum`'s `0`, until 118b's
+  literal types ([staged-types.md](staged-types.md) §3.1).
 - `trait ranked[t: ord]:` requires `ord`: `instance ranked[card]` is an error until `card` has `ord`, and a bound
   `[t: ranked]` gives `t` `<`.
 
@@ -396,15 +404,16 @@ The checker learns a named instance from the file it checks; one from an importe
 ### 7.2 Shallow checks at run time
 
 An annotated function checks each parameter whose argument wasn't proved while building, on entry and shallowly: its
-outer shape only (`int?`, `str?`, `pair?` or `null?` for a list, the record's type), not a list's every element. The
-error names the function and the parameter: `first: xs is a list[t], got 3`. This is Reticulated Python's "transient"
-semantics [VSc17]: cheap, and it makes an annotation mean something when untyped code calls typed code. A staged
-parameter is checked once, when generating. A check the build proved is to be dropped, so typed code calling typed code
-pays nothing; 90 checks every annotated parameter on entry, since a callee can't yet tell a proved call from another
-(an entry for typed callers is the later step). A record's name checks the record; a variant's, any record, since a
-case's value doesn't say its variant. While generating, an argument that is code is a later stage's, so a
-specialization's later parameters aren't checked inside it. Deep checks (every element, wrappers for functions, as
-Typed Racket's contracts) are left out: they cost a walk per call.
+outer shape only (`int?`, `str?`, `pair?` or `null?` for a list, the record's type; from 118a, `==` for a literal type
+and any member's check for a union), not a list's every element. The error names the function and the parameter:
+`first: xs is a list[t], got 3`. This is Reticulated Python's "transient" semantics [VSc17]: cheap, and it makes an
+annotation mean something when untyped code calls typed code. A staged parameter is checked once, when generating. A
+check the build proved is to be dropped, so typed code calling typed code pays nothing; 90 checks every annotated
+parameter on entry, since a callee can't yet tell a proved call from another (an entry for typed callers is the later
+step). A record's name checks the record; a variant's, any record, since a case's value doesn't say its variant. While
+generating, an argument that is code is a later stage's, so a specialization's later parameters aren't checked inside
+it. Deep checks (every element, wrappers for functions, as Typed Racket's contracts) are left out: they cost a walk per
+call.
 
 ### 7.3 What 90's checker does
 
@@ -431,13 +440,14 @@ What 90 settled while building it:
   `check(source, file)` returns them as data. A deliberate mistake that a test wants at run time is `unchecked(e)`, as
   a level error is (52, 80, 86).
 - **A primitive's type parameter in untyped code is a join.** `map_set(m, 'a, 1)` then `map_set(m, "b", 2)`, or a fold
-  from `nil`, gives `map_set`'s or `foldl`'s `t` two types; in untyped code that `t` is `any`, not an error. An
-  annotated function's `t`, and every `t` in an annotated function's body, must be one type, so `filter(even?, ["a"])`
-  is an error.
-- **A rest argument of an unbounded `t` is a join** too: `vector(1, "a")` is a `vector[any]`, but `1 + "a"` breaks
-  `+`'s bound.
+  from `nil`, gives `map_set`'s or `foldl`'s `t` two types; in untyped code that `t` is `any`, not an error. 118a makes
+  it a union (staged-types.md §2). An annotated function's `t`, and every `t` in an annotated function's body, must be
+  one type, so `filter(even?, ["a"])` is an error.
+- **A rest argument of an unbounded `t` is a join** too: `vector(1, "a")` is a `vector[any]` (118a's: staged-types.md
+  §2), but `1 + "a"` breaks `+`'s bound.
 - **A number's literals are a `t: number`'s**: `sum[t: number]` may return `0`, as `number`'s `zero` will say when
   traits have methods; until then a literal of the wrong kind (an `int` for a `float` list) is caught when it runs.
+  118b drops this rule (staged-types.md §3.1).
 - **`<` and the arithmetic are `number`'s, not `ord`'s**, as the runtime's are: `min`, `max`, `minimum`, `maximum` and
   `abs` are `[t: number]`; `compare` and what takes `[k: ord]` (`sort_by`) are `ord`'s.
 - **`[t: type]` is refused** until 118b specializes on types; a `[n: int]` key is checked when generating.
@@ -462,9 +472,10 @@ migration is 92's, and it changes experiments 74 and 89.
 
 A lookup that is known to hit is a `v`, not an `option[v]`: where a proof says `k` is in `m`, as an index proof removes
 a bounds check (36–42). The proof is a value, as index proofs are, not a type the checker narrows by following control
-flow: `for k in map_keys(m)` gives `k: key_of[m]`, `map_has?(m, k)` that held gives one, a key just set gives one, and
-`m[k]` with `k: key_of[m]` is a `v`. Flow narrowing (TypeScript's) would make the checker follow every `if`, which is
-more than 90's and 92's checker should; a proof value is something it can read off a type.
+flow (type tests narrow, as 94's `record-of?` does: staged-types.md §2; key presence doesn't): `for k in map_keys(m)`
+gives `k: key_of[m]`, `map_has?(m, k)` that held gives one, a key just set gives one, and `m[k]` with `k: key_of[m]` is
+a `v`. Flow narrowing (TypeScript's) would make the checker follow every `if`, which is more than 90's and 92's checker
+should; a proof value is something it can read off a type.
 
 As built (92): the proof is a value at run time too, a record `(key-in map key)`, so what `m[p]` returns never depends
 on what the checker inferred; `index` sees the proof and returns `v`, after checking its key is in `m` (a proof for
@@ -473,8 +484,8 @@ another map is an error, not a wrong value). So `map_keys(m)` stays a list of ke
 no proof yet. `map_get(m, k)` without a default stays, and so does `assoc`'s `#f`: the implementation's own libraries
 use both. The checker types `keys_of(m)` as `list[key_of[m]]` and `key_in(m, k)` as `option[key_of[m]]` when `m` is a
 variable (`key_of[any]` otherwise, which fits any map), and `m[k]` as `any` when `k`'s type is unknown, since it may be
-either. A proof's type names a variable, so a proof that outlives its map's name (returned from a function) is
-`key_of[any]` there.
+either (from 118a, the union `option[v] | v`). A proof's type names a variable, so a proof that outlives its map's name
+(returned from a function) is `key_of[any]` there.
 
 ## 9. 91–94 in these types
 
@@ -556,7 +567,7 @@ trim(s: str) -> str                                          upcase, downcase: t
 starts_with?(s: str, p: str) -> bool                         ends_with?, contains?: the same
 string_index(s: str, t: str) -> int
 repeat_string(s: str, n: int) -> str
-string->number(s: str) -> option[int]                        (a float's: string->float)
+string->float(s: str) -> option[float]                       (string->number splits: string->int, string->float)
 number->string[t: number + show](n: t) -> str
 
 # maps
@@ -606,7 +617,9 @@ What writing them down shows:
 - 89's heap compares priorities with `<`, so its priorities are numbers; `[p: ord]` lets them be anything ordered, a
   pair of a cost and a tie-breaker included.
 - `string->number` returns an `int` or a `float`, which no single type is; it splits into `string->int` and the
-  existing `string->float`, or returns a variant `number_value`. Splitting is simpler.
+  existing `string->float`, or returns a variant `number_value`. Splitting is simpler, and decided (21 December 2026):
+  118a does it, with `string->float` returning an option; a caller of `string->number` for an integer writes
+  `string->int(s, 10)`.
 - `sum` of an empty list is `zero()`: a `[t: number]` body can't write `0`.
 
 ## 12. Choices this design makes, and their costs
@@ -619,13 +632,14 @@ What writing them down shows:
   now.
 - **Untyped code dispatches trait methods when it runs** (§5.6): a table lookup per call there, nothing in typed code.
 - **Shallow checks** (§7.2) cost a tag test per unproved annotated parameter, and say nothing about a list's elements.
-- **No flow narrowing** (§8): a proof is a value, so `if map_has?(m, k): m[k]` gets its proof from the `map_has?` that
-  held, not from the checker following the `if`.
+- **No narrowing on key presence** (§8; type tests do narrow): a proof is a value, so `if map_has?(m, k): m[k]` gets
+  its proof from the `map_has?` that held, not from the checker following the `if`.
 
-## 13. What is 118's, not 90's
+## 13. What is 118a's and 118b's, not 90's
 
-- **Inference** (118a): Hindley–Milner with records and variants for unannotated code, std.ella's types read from its
-  signatures rather than declared, and the language server (107) showing them.
+- **Inference** (118a): success typing for unannotated code, as [staged-types.md](staged-types.md) §2 describes, with
+  std.ella's annotations and builtins.eb's types as the declared types, and the language server (107) showing them.
+  Hindley–Milner was the first plan, dropped (21 December 2026) because it rejects programs that run.
 - **Kernels as the subset** (118b): the kernel checker (cgen.eb's unification over `i64`, `f64`, slices, index proofs)
   becomes this language's check of kernel code; `i64` is an `int` with a range refinement, which is how 99's `int` past
   64 bits and kernels' trapping `i64` fit together.
@@ -638,11 +652,11 @@ What writing them down shows:
 
 ## 14. Open questions
 
-- **Conditions.** `if` takes any value today, anything but `false` being true. A known type that isn't `bool` as a
-  condition (`if xs:` with a list) could be an error; it would catch mistakes, and std.ella's `if n:` on a number or
-  `false` goes away with options anyway.
-- **A rest parameter's type at a call** when the arguments' types differ: `print(1, "a")` is `any`; `max(1, 2.0)` is an
-  error. Is a rest parameter's element type ever a union?
+- **Conditions**, decided (21 December 2026): only `true` and `false` are conditions, at run time and in the checker
+  (90b), so `if xs:` with a list is an error and narrowing comes only from tests.
+- **A rest parameter's type at a call** when the arguments' types differ, decided with 118a
+  ([staged-types.md](staged-types.md) §2): an unbounded `t` is a union, and a bounded one bound to two different types
+  is an error (`max(1, 2.0)`).
 - **Explicit instances at a call** (`sort_by[ord: by_length]`) are allowed for parameters no structure keeps; the rule
   that tells which is "a bound on a structure's type parameter comes from the structure's type", to be checked against
   real programs.
