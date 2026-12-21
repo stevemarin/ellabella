@@ -25,8 +25,9 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   the language server it starts (`server.js`, 107), which runs `./eb check --json` and `./eb fmt`.
 - Docs: README.md (results table), docs/roadmap-usable.md (plan, §6.1 the open steps), docs/roadmap-done.md (the
   finished steps' rows), docs/reference.md (the language, its examples run by tests/reference.py), docs/guide.md,
-  docs/surface-syntax.md, docs/types.md, docs/std.md (std.ella's reference, generated: edit std.ella's `##` comments,
-  then `./eb doc lib/std.ella docs/std.md`; 108's golden checks it and runs their examples).
+  docs/surface-syntax.md, docs/types.md, docs/staged-types.md (a proposal beyond 118), docs/std.md (std.ella's
+  reference, generated: edit std.ella's `##` comments, then `./eb doc lib/std.ella docs/std.md`; 108's golden checks it
+  and runs their examples).
 
 ## Native libraries
 

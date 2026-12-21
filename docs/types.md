@@ -5,7 +5,8 @@
 Design note for experiment 90, agreed 18 December 2026. The roadmap's 90 is two things: this design, the type language
 written down with 91–94's features and std.ella's functions in it, and a checker for annotations only. This note is the
 first; nothing in it is implemented yet. Inference of unannotated code is 118a's, and kernels, `code[t]` and stage −1
-are 118b's (§13). When the language reference (102) is written, this note is folded into it.
+are 118b's (§13); [staged-types.md](staged-types.md) proposes what they could be. When the language reference (102) is
+written, this note is folded into it.
 
 ## 1. Summary
 
