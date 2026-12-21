@@ -550,18 +550,18 @@ s with its ASCII letters in lower case, its other bytes as they are.
 downcase("ABC")  # => "abc"
 ```
 
-### `string->number`
+### `string->float`
 
 ```python
-def string->number(s) -> option[any]
+def string->float(s: str) -> option[float]
 ```
 
-`some` of the integer or float s spells, or `none()`. (In another base: `string->int`.)
+`some` of the float s spells, or `none()`; an integer's spelling is a float's too. (An integer: `string->int(s, 10)`.)
 
 ```python
-string->number("-42")     # => some(-42)
-string->number("2.5e-3")  # => some(0.0025)
-string->number("4x")      # => none()
+string->float("2.5e-3")  # => some(0.0025)
+string->float("-42")     # => some(-42.0)
+string->float("4x")      # => none()
 ```
 
 ### `number->string`

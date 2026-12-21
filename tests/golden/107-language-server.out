@@ -1,5 +1,5 @@
 === 104's errors: ./eb check against a run
-   arity.ella -> only a run finds it [arity]
+   arity.ella -> the same report [arity]
    assert.ella -> only a run finds it [assert]
    compiled.ella -> only a run finds it [error]
    effect.ella -> the same report [effect]
@@ -13,7 +13,7 @@
    slip-float.ella -> only a run finds it [type]
    slip-in.ella -> the same report [unbound]
    slip-list-index.ella -> only a run finds it [index]
-   slip-option.ella -> only a run finds it [instance]
+   slip-option.ella -> the same report [type]
    slip-print.ella -> the same report [statement]
    slip-record-eq.ella -> the same report [instance]
    slip-record-key.ella -> the same report [type]
@@ -36,7 +36,7 @@
    unbound-local.ella -> the same report [unbound]
    unbound-typo.ella -> the same report [unbound]
    zero.ella -> only a run finds it [zero]
-same: 24 run time only: 13 different: 0 of 37
+same: 26 run time only: 11 different: 0 of 37
 
 === the editor's text, from stdin
 status 1
@@ -61,7 +61,7 @@ status 1
 
 === --json: what expansion knew of the names
 no diagnostics: #t
-total, the program's:  {"name":"total","id":"total·q0","at":"/experiments/107/main.ella:4:1","stage":0}
+total, the program's:  {"name":"total","id":"total·q0","at":"/experiments/107/main.ella:4:1","stage":0,"type":"total(text) -> int"}
 split_lines, std.ella's: {"name":"split_lines","id":"split-lines·q1","at":"/lib/std.ella:266:1","stage":0}
 in the program's scope: {"name":"split_lines","id":"split-lines·q1"}
 a splice in scope: {"name":"record","module":"/prelude.eb"}

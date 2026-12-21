@@ -1,0 +1,8 @@
+# A run-time type error the check can't see (double's x is any), named by
+# where the value came from: parse returns an option.
+import "../../lib/std.ella" string->int
+
+def parse(s): string->int(s, 10)
+def double(x): x * 2
+n = parse("21")
+print(double(n))

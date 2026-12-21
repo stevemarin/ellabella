@@ -772,9 +772,9 @@
   (let* ((gl (genv-globals (st 6))) (ps (st 24))   ; the prototype's names too, as its check sees them (cli.py)
          (errors (check-forms-located forms (fn (x) (or (map-has? gl x) (map-has? ps x))) (ex-config 'eval-prims))))
     (if (null? errors)
-        (let* ((r (type-check-program forms (program-sigs) (prim-sig-names) (ex-instances)))   ; then the types (90)
-               (errors (car r)))
-          (if (null? errors) (cdr r)   ; with the instances it supplied (94d)
+        (let* ((r (type-check-full forms (program-sigs) (prim-sig-names) (ex-instances) (ex-declared-all)))   ; then the types (90)
+               (errors (vector-ref r 0)))
+          (if (null? errors) (do (st-set! 54 (vector-ref r 2)) (vector-ref r 1))   ; with the instances it supplied (94d); what explains a run-time error (118a)
               (do (report-checked out "type" file errors (fn (e) nil))
                   (c-exit 1))))
         (do (report-checked out "level" file errors (fn (e) (unbound-hints e (append (map-keys gl) (map-keys ps)))))
@@ -997,7 +997,7 @@
     (do (if (car r) nil (vector-set! found 0 (cons (cons (cdr r) (run-unbound-hints (cdr r))) (vector-ref found 0))))
         (let ds (reverse-of (vector-ref found 0))
           (do (if json
-                  (out (check-json ds (ex-index) text-of (fn (b) (map-get (st 50) b b))))
+                  (out (check-json ds (ex-index) text-of (fn (b) (map-get (st 50) b b)) (st 54)))
                   (each-of (fn (d) (let ls (render-error (car d) text-of (st-verbose) (cdr d))
                                      (if (pair? ls) (each-of out ls) (out (string-append "!! " (car d))))))
                            ds))
@@ -1008,7 +1008,8 @@
          (add (fn (e hints) (vector-set! found 0 (cons (cons (string-append (vector-ref e 2) "\n  " (vector-ref e 1)) hints)
                                                        (vector-ref found 0))))))
     (if (null? errors)
-        (each-of (fn (e) (add e nil)) (car (type-check-program forms (program-sigs) (prim-sig-names) (ex-instances))))
+        (let r (type-check-full forms (program-sigs) (prim-sig-names) (ex-instances) (ex-declared-all))
+          (do (st-set! 54 (vector-ref r 2)) (each-of (fn (e) (add e nil)) (vector-ref r 0))))
         (each-of (fn (e) (add e (unbound-hints e (append (map-keys gl) (map-keys ps))))) errors))))
 ;; A checker's errors, #(text where msg ...) (check.eb's, types.eb's): in a
 ;; .ella file each at its line and column (104), else as they were
@@ -1042,9 +1043,9 @@
 (def (report-error out msg read verbose)
   (let ls (render-error msg source-text verbose (run-unbound-hints msg))
     (if (pair? ls) (each-of out ls) (out (string-append "!! " msg)))))
-(def (run-unbound-hints msg)       ; an unbound name met while expanding or running: the nearest global
-  (let i (string-index-of msg "unbound variable " 0)
-    (if (< i 0) nil
+(def (run-unbound-hints msg)       ; an unbound name met while expanding or running: the nearest global;
+  (let i (string-index-of msg "unbound variable " 0)   ; else what the type check knows of where a wrong value came from (118a)
+    (if (< i 0) (if (pair? (st 54)) (type-error-hints (st 54) msg) nil)
         (let* ((s (substring msg (+ i 17) (string-length msg)))
                (e (first-of-index s '(" " "\n")))
                (name (substring s 0 e)))
@@ -1204,7 +1205,7 @@
         (ex-check-forms src file
           (fn (forms)
             (let errors (check-forms forms (fn (x) (map-has? gl x)) (ex-config 'eval-prims))
-              (if (null? errors) (type-check-forms forms (program-sigs) (prim-sig-names) (ex-instances)) errors)))))))
+              (if (null? errors) (type-check-forms forms (program-sigs) (prim-sig-names) (ex-instances) (ex-declared-all)) errors)))))))
 (def (code-authority c)            ; prims.py's: what code c can reach besides its own variables (26)
   (do (if (code-value? c) nil (lang-error (string-append "code-authority expects code, got " (show-value c))))
       (let* ((names (transient empty-map)) (persisted (transient (vector 0))))

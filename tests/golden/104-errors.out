@@ -112,7 +112,7 @@
     2 | [a, b] = pair
       | ^
 === too few arguments (arity.ella, status 1)
-!! arity.ella:2:7: error[arity]: arity: #<fn add> wants 2 got 1
+!! arity.ella:2:7: error[arity]: add takes 2 arguments, but is given 1
     2 | print(add(1))
       |       ^^^
 === an index out of range (index-range.ella, status 1)
@@ -156,9 +156,9 @@
       | ^^^^^
       = hint: write print(xs)
 === m[k] on a map is an option (slip-option.ella, status 1)
-!! slip-option.ella:2:19: error[instance]: some has no number instance, so no add: write one (instance number[some])
+!! slip-option.ella:2:7: error[type]: + wants a number, but this is an option[int]
     2 | print(counts["a"] + 1)
-      |                   ^
+      |       ^^^^^^
       = hint: m[k] on a map is an option, some(v) or none(): value_or(m[k], default), match it, or map_get(m, k, default)
 === a list indexed (slip-list-index.ella, status 1)
 !! slip-list-index.ella:2:7: error[index]: xs[k] indexes a vector, a string or a map, not a list: [10, 20, 30]

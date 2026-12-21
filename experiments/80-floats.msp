@@ -23,7 +23,7 @@
 ;   - sqrt exp log sin cos tan atan atan2 pow, and floor ceiling truncate
 ;     round (half to even) are libm's, which the prototype calls too
 ;     (through ctypes), so both give the same bits.
-;   - float->string, string->float; std.ella's string->number reads floats.
+;   - float->string, string->float; std.ella's string->float (an option) reads them.
 ;
 ; The hosted tier compiles floats (a constant is made at load) and
 ; hosted-load passes them across. Kernels refused them: an f64 kernel type

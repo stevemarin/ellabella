@@ -70,7 +70,8 @@
 ;; file's path by its base name, as positions give it (native.eb's error
 ;; report reads its lines), 51 --verbose (-v): an error's every position,
 ;; 52 prelude.eb's module and 53 how many globals there were before the
-;; Python prelude ran (ex-index's, 107).
+;; Python prelude ran (ex-index's, 107), 54 the main file's type check's
+;; info (types.eb's type-check-full), or #f.
 
 (import "read.eb")
 (import "code.eb")
@@ -88,7 +89,7 @@
         ex-basename ex-statement? ex-clip-flat ex-splice-of ex-splice-fn ex-splice-fixed ex-here
         ex-splice-located ex-syntax ex-syntax-env ex-syntax-datum ex-syntax-n ex-syntax-module
         ex-nth ex-var-binding? ex-splice? ex-module-build? ex-config ex-fn-asts ex-source-path ex-check-forms path-join
-        ex-instance ex-instance-fn ex-instances ex-ev ex-index
+        ex-instance ex-instance-fn ex-instances ex-ev ex-index ex-declared-all
         repl-start! repl-expand repl-def-name repl-own? repl-def-hash repl-run-form repl-register! repl-define!)
 
 ;; ---------------------------------------------------------------- state
@@ -116,6 +117,7 @@
         (push! s #f) (push! s (transient empty-map))   ; 49, 50: errors in a .ella file's words (104)
         (push! s #f)                       ; 51: --verbose: an error's every position (104)
         (push! s #f) (push! s 0)           ; 52, 53: prelude.eb's module, the globals before base.eb (107)
+        (push! s #f)                       ; 54: the type check's info, what explains a run-time error (118a)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -1122,6 +1124,15 @@
 (def (ex-declared name)
   (let* ((c (st 12)) (q (if (null? c) #f (map-get (cx c 7) name #f))) (g (genv-globals (st 6))))
     (if (and (sym? q) (map-has? g q)) (map-get g q) (lang-error (string-append (show-value name) " is not declared")))))
+;; Every record and variant descriptor in the module's stage-1 scope, for
+;; the type checker (118a), in name order.
+(def (ex-declared-all)
+  (let* ((c (st 12)) (g (genv-globals (st 6))))
+    (if (null? c) nil
+        (sort-descs (keep (fn (d) (and (pair? d) (memq-of (car d) '(record variant)) (pair? (cdr d)) (sym? (cadr d))))
+                          (map (fn (k) (let q (map-get (cx c 7) k) (if (map-has? g q) (map-get g q) #f)))
+                               (map-keys (cx c 7))))))))
+(def (memq-of x xs) (and (pair? xs) (or (eq? x (car xs)) (memq-of x (cdr xs)))))
 ;; The record descriptors in the module's stage-1 scope (94): (record name
 ;; fields variant), for p.x; in name order, so code built from them is the
 ;; same from run to run.

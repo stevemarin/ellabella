@@ -20,7 +20,7 @@
 # std.ella's stage −1 instance made only when a $ uses it, and the
 # generation cache (32) unchanged (tests/cache.py runs this file twice).
 
-import "../lib/std.ella" sum filter split_lines string->number unique sort
+import "../lib/std.ella" sum filter split_lines string->int unique sort
 import "95/primes.ella" primes_below
 import "95/words.ella" word_count
 
@@ -32,9 +32,9 @@ def first_line(s, i):
 print("=== one import, both stages")
 squares = $lift(map(x => x * x, range(0, 8)))
 print("squares, built:      ", squares)
-total = $lift(sum(map(s => some_value(string->number(s)), split_lines("199\n200\n208\n210"))))
+total = $lift(sum(map(s => some_value(string->int(s, 10)), split_lines("199\n200\n208\n210"))))
 print("data parsed, built:  ", total)
-print("the same, at run time:", sum(map(s => some_value(string->number(s)), split_lines("199\n200\n208\n210"))))
+print("the same, at run time:", sum(map(s => some_value(string->int(s, 10)), split_lines("199\n200\n208\n210"))))
 # The form around a $ is code for stage 0, so sum there is the program's.
 both = $lift(sum([1, 2, 3])) + sum([10, 20])
 print("both stages, one line:", both)

@@ -142,12 +142,12 @@ def form_pos(n: Node, text: Text) -> Pos | None:
     return text.pos((op or n).start_point)
 
 
-TYPE_SHAPED = {"identifier", "number", "nil", "index", "list", "function_type"}
+TYPE_SHAPED = {"identifier", "number", "nil", "boolean", "index", "list", "function_type"}
 
 
 def type_shaped(n: Node) -> bool:
-    """What the reader reads as a type in a parameter (its type-shaped?)."""
-    return n.type in TYPE_SHAPED or (n.type == "binary_expression" and child(n, "operator").type == ".")
+    """What the reader reads as a type in a parameter (its type-shaped?): a | b is a union (118a)."""
+    return n.type in TYPE_SHAPED or (n.type == "binary_expression" and child(n, "operator").type in (".", "|"))
 
 
 def type_nodes(n: Node) -> list[Node]:

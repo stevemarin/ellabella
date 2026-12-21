@@ -216,7 +216,7 @@
         (let c (at s i)
           (let o (cond ((= c #\() 'lp) ((= c #\)) 'rp) ((= c #\[) 'lb) ((= c #\]) 'rb) ((= c #\{) 'lc) ((= c #\}) 'rc)
                        ((= c #\,) 'comma) ((= c #\:) 'colon) ((= c #\`) 'tick) ((= c #\$) 'dollar)
-                       ((= c #\@) 'atsign)
+                       ((= c #\@) 'atsign) ((= c 124) 'bar)   ; a | b, a union type (118a)
                        ((member? c (list #\= #\< #\> #\+ #\- #\* #\/ #\%)) (string->symbol (substring s i (+ i 1))))
                        (else (lex-error (pos line s i) (string-append "unexpected " (show (substring s i (+ i 1)))))))
             (if (and (= depth 0) (member? o '(rp rb rc comma)) (in-brackets? stack))
@@ -403,7 +403,13 @@
 ;; ------------------------------------------------------------------ expressions
 ;; Lowest first: or, and, not, comparison, + -, * / %, unary - and $, then
 ;; calls and indexes.
-(def (expr p i) (with-expr p i))
+(def (expr p i)                         ; a | b: (%union a b), a type's (118a); elsewhere %union is unbound
+  (let e (with-expr p i)
+    (if (op? p (cdr e) 'bar)
+        (letrec go (fn (acc j) (if (op? p j 'bar) (let r (with-expr p (+ j 1)) (go (cons (car r) acc) (cdr r)))
+                                   (cons (mk (lno p i) (cons '%union (rev acc))) j)))
+          (go (list (car e)) (cdr e)))
+        e)))
 ;; p with x: e, y: e (94): (%with p (x e) (y e)), a copy of the record p
 ;; with those fields changed. A field is name: value; the list ends at
 ;; anything else, so f(p with x: 1, q) passes q. A value may be a with
@@ -943,8 +949,10 @@
 ;; body starts with (typed-entry 'SIG x ...), SIG (f tparams ((x t) ...)
 ;; result): it checks its arguments shallowly on entry, and lib/types.eb
 ;; reads it while the file is built. x: t = e is (typed-value 'x 't e).
+;; From 118a, a | b is (union a b), and a symbol or bool literal is a
+;; literal type: 'north is (quote north), true #t.
 (def builtin-traits '(number ord eq hash key show))
-(def (type-expr p i)                    ; a type: an expression, or (a, b) -> r
+(def (type-expr p i)                    ; a type: an expression, or (a, b) -> r; | binds tighter than ->
   (let e (expr p i)
     (if (op? p (cdr e) '->)
         (let r (type-expr p (+ (cdr e) 1))
@@ -952,7 +960,10 @@
         e)))
 (def (type-datum line t)
   (cond ((null? t) nil-name)
-        ((or (sym? t) (int? t)) t)
+        ((or (sym? t) (int? t) (eq? t #t) (eq? t #f)) t)
+        ((and (head? t 'quote) (sym? (cadr (items t)))) (list 'quote (cadr (items t))))   ; 'north (118a)
+        ((head? t '%union)
+         (let ms (map (fn (a) (type-datum line a)) (cdr (items t))) (if (null? (cdr ms)) (car ms) (cons 'union ms))))
         ((and (head? t 'index) (sym? (cadr (items t))))
          (cons (cadr (items t)) (map (fn (a) (type-datum line a)) (cddr (items t)))))
         ((head? t 'list) (cons 'tuple (map (fn (a) (type-datum line a)) (cdr (items t)))))
@@ -987,8 +998,8 @@
        (or (sym? (car (items q))) (pattern-form? (car (items q))))
        (type-shaped? (cadr (items q)))))
 (def (type-shaped? t)                   ; what type-datum reads; point(x: a) isn't, so it's a pattern (94)
-  (or (null? t) (sym? t) (int? t)
-      (and (form? t) (pair? (items t)) (member? (car (items t)) '(index list cons %arrow)))))
+  (or (null? t) (sym? t) (int? t) (eq? t #t) (eq? t #f)
+      (and (form? t) (pair? (items t)) (member? (car (items t)) '(index list cons %arrow %union)))))
 (def (typed? q) (and (form? q) (not (pattern-form? q)) (= (length (items q)) 2) (head? (cadr (items q)) 'quote)))
 (def (type-of q) (cadr (items (cadr (items q)))))
 (def (with-type line q)                 ; (x t) -> (x 't), in a [ ] group too
@@ -1022,12 +1033,17 @@
       q))
 (def (has-type? q)
   (if (head? q square-name) (ty-any? has-type? (cdr (items q))) (typed? q)))
+(def (lone-literal q)                   ; d: 'north, read (d 'north): (d (%union 'north)), so it isn't taken as typed
+  (cond ((head? q square-name) (mk (cadr q) (cons square-name (map lone-literal (cdr (items q))))))
+        ((and (form? q) (not (pattern-form? q)) (= (length (items q)) 2) (head? (cadr (items q)) 'quote))
+         (mk (cadr q) (list (car (items q)) (mk (cadr q) (list '%union (cadr (items q)))))))
+        (else q)))
 (def (typed-header line h)              ; def f(x: t, ...) -> r: the header, its types read
   (if (not (and (form? h) (pair? (items h)) (sym? (car (items h))))) h
       (let* ((f (car (items h)))
              (rs (ty-keep (fn (q) (head? q '%result)) (cdr (items h))))
              (result (if (pair? rs) (type-datum line (cadr (items (car rs)))) #f))
-             (ps (map (fn (q) (with-type line q)) (ty-drop (fn (q) (head? q '%result)) (cdr (items h)))))
+             (ps (map (fn (q) (with-type line (lone-literal q))) (ty-drop (fn (q) (head? q '%result)) (cdr (items h)))))
              (named (foldr append (if (eq? result #f) nil (type-names result)) (map param-type-names ps)))
              (tps (foldr append nil (map (fn (q) (type-params line q named)) ps)))
              (ps2 (ty-drop (fn (q) (and (head? q square-name) (null? (cdr (items q)))))

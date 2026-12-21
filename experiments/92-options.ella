@@ -7,7 +7,7 @@
 # declaration, and which a lambda or a >>> step takes apart too
 # (some(v) => v). m[k] on a map is some(v) or none(), so a stored nil and
 # a missing key are told apart; map_get(m, k, default) stays. std.ella's
-# find, grid_get, grid_find, string->int and string->number return options.
+# find, grid_get, grid_find, string->int and string->float return options.
 #
 # A key proof says its key is in a map: keys_of(m) gives one for each key,
 # key_in(m, k) some(proof) or none(), and key(p) is its key. m[p] is then
@@ -56,7 +56,7 @@ print("")
 print("=== std.ella's lookups")
 print("find:          ", find(fn(x): x > 3, [1, 5, 2, 7]), find(fn(x): x > 9, [1, 5]))
 print("string->int:   ", string->int("ff", 16), string->int("fg", 16))
-print("string->number:", string->number("2.5"), string->number("x"))
+print("string->float: ", string->float("2.5"), string->float("x"))
 g = grid("ab\ncd")
 print("grid_get:      ", grid_get(g, 1, 1), grid_get(g, 2, 0))
 print("grid_find:     ", grid_find(g, "c"), grid_find(g, "z"))
@@ -81,7 +81,7 @@ print("words, keys_of:", cdr(words(fn(): keys_of(prices))), " (a proof is made o
 
 # A proof is checked when used: another map with its key gives that map's
 # value; one without it is an error, not a wrong value.
-print("another map:   ", stock[car(ps)])
+print("another map:   ", unchecked(stock[car(ps)]))   # unchecked: the types find it (118a)
 report("not its key:   ", fn(): {"figs": 1}[car(ps)])
 
 # ---------------------------------------- types

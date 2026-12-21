@@ -12,13 +12,13 @@
 ## `import "lib/std.ella"` with no names imports all of them. An example's `# =>` says what its line is: the tests
 ## check that it is (`./eb doc --test lib/std.ella`).
 
-import "build.eb" string_join list->map
+import "build.eb" string_join list->map read_float
 import static "regex.eb" regex(compile_regex) regex_problem
 
 export filter reject reverse any? all? find count counts take drop last zip append_all unique sort
 export sum product abs min max minimum maximum
 export split split_spaces split_lines join chars trim starts_with? ends_with? contains? string_index
-export repeat_string upcase downcase string->number number->string
+export repeat_string upcase downcase string->float number->string
 export char_count code_points from_code_points string_builder append!
 export map_entries map_values map_from map_update
 export sort_by min_by max_by group_by partition windows enumerate
@@ -394,27 +394,16 @@ def upcase(s: str) -> str: map_bytes(fn(c): if c >= 97 and c <= 122: c - 32 else
 ##     downcase("ABC")  # => "abc"
 def downcase(s: str) -> str: map_bytes(fn(c): if c >= 65 and c <= 90: c + 32 else: c, s)
 
-## `some` of the integer or float s spells, or `none()`. (In another base: `string->int`.)
+## `some` of the float s spells, or `none()`; an integer's spelling is a float's too. (An integer:
+## `string->int(s, 10)`.)
 ##
-##     string->number("-42")     # => some(-42)
-##     string->number("2.5e-3")  # => some(0.0025)
-##     string->number("4x")      # => none()
-def string->number(s) -> option[any]:
-    def digits(i, n):
-        if i == string_length(s): n
-        elif string_ref(s, i) >= 48 and string_ref(s, i) <= 57: digits(i + 1, n * 10 + string_ref(s, i) - 48)
-        else: false
-    def integer():
-        if string_length(s) == 0: false
-        elif string_ref(s, 0) == 45:
-            if string_length(s) == 1: false
-            else:
-                n = digits(1, 0)
-                if int?(n): 0 - n else: false
-        else: digits(0, 0)
-    n = integer()
-    f = if int?(n): n else: string->float(s)
-    if int?(f) or float?(f): some(f) else: none()
+##     string->float("2.5e-3")  # => some(0.0025)
+##     string->float("-42")     # => some(-42.0)
+##     string->float("4x")      # => none()
+def string->float(s: str) -> option[float]:
+    f = read_float(s)
+    n = string->int(s, 10)
+    if float?(f): some(f) elif some?(n): some(int->float(some_value(n))) else: none()
 
 ## n's digits; a float's, the shortest that read back as n. (In another base: `int->string`.)
 ##

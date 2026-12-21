@@ -1,0 +1,114 @@
+# 118a — stage 0 types, inferred
+#
+#   ./eb experiments/118a-inferred-types.ella
+#
+# 90's checker checked annotated code and took the rest as any, so a
+# mistake in unannotated code (m[k] used as its value, an option where a
+# number goes) was found only by running into it. Now the checker infers,
+# by success typing (docs/staged-types.md §2): an error only where a use
+# can never succeed.
+#
+# Level 0: what each unannotated def returns, its parameters any. The
+# file's defs are checked quietly until no inferred result changes (a
+# recursive def's grows each round; one still growing after 8 is any),
+# then once more for the errors. Where 90 joined two types to any, an
+# inferred type is a union, which fits where a member does; a union
+# written in an annotation (x: int | str) fits where every member does.
+# A symbol literal and true and false are types of one value ('north |
+# 'south). Tests narrow (int?(x), x == 'north, record-of?), a branch that
+# can't run reports nothing, a condition must be able to be a bool, and a
+# match over a declared union must take every case. Instances are still
+# resolved only from annotations and literals: a first pass, 90's, does
+# that, so an inferred type never chooses one.
+#
+# Parameters stay any (level 1, what a parameter accepts from its uses,
+# is left for the measurements to justify). tests/typecheck.py measures
+# every program in the repository: its defs inferred past any, its errors
+# (none), and where 118b's literal types of ints and strings would narrow.
+#
+# The acceptance test: every experiment and example type-checks with no
+# annotation it didn't have (tests/typecheck.py); the planted mistakes,
+# each reported at its line; a run-time type error naming the call its
+# value came from; and ./eb check --json giving an unannotated def's type,
+# which the language server shows on hover.
+
+import "../lib/std.ella" split_lines starts_with? contains? filter string_index
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+def errors(label, src):
+    print(label)
+    for e in check(src, "mistake.ella"): print("    ", e)
+def run(args): run_process(cons("../eb", args), "")
+
+# ---------------------------------------- 1. unions and literal types, annotated
+print("=== unions and literal types")
+
+def turn(d: 'north | 'south) -> 'north | 'south: if d == 'north: 'south else: 'north
+def size(x: int | str) -> int: if int?(x): x else: string_length(x)
+def untyped(x): x
+
+print("turn('north):", turn('north), " size(3):", size(3), " size(\"four\"):", size("four"))
+report("turn('west):        ", fn(): turn(untyped('west)))
+report("size(1.5):          ", fn(): size(untyped(1.5)))
+errors("a literal of another value:", "def turn(d: 'north | 'south): d\nt = turn('west)\n")
+errors("a union where a member won't do:", "def size(x: int | str) -> int: string_length(x)\n")
+
+# ---------------------------------------- 2. inferred, and checked
+print("")
+print("=== inferred: what a def returns")
+
+errors(
+    "a def's result, used:",
+    "def parse(s): if s == \"\": none() else: some(string_length(s))\nn = parse(\"1\") + 1\n"
+)
+errors(
+    "through a recursive def:",
+    "def count(xs): if null?(xs): 0 else: 1 + count(cdr(xs))\ns = string_length(count([1]))\n"
+)
+errors("a union is used where a member fits:",
+       "def label(n): if n > 0: 'positive else: \"zero\"\na = symbol->string(label(1))\nb = string_length(label(0))\n")
+errors("a union where no member fits:", "def label(n): if n > 0: 'positive else: \"zero\"\nc = label(1) + 1\n")
+errors(
+    "narrowed by a test:",
+    "def f(x):\n    y = if x: 1 else: \"one\"\n    if int?(y): y + 1 else: string_length(y)\n"
+)
+errors("a branch that can't run, none:", "p = 5\nq = if str?(p): string_length(p) else: p + 1\n")
+errors("a condition that can't be a bool:", "xs = [1]\ndef g(): assert xs\n")
+errors("untyped parameters are still any:", "def u(x): x + 1\nv = u(\"a\")\n")
+
+# ---------------------------------------- 3. the planted mistakes
+print("")
+print("=== the planted mistakes (118a/planted.ella), each at its line")
+
+planted = run(["check", "118a/planted.ella"])
+print("status", car(planted))
+for l in filter(fn(l): starts_with?(l, "!! "), split_lines(cdr(planted))): print(l)
+
+# ---------------------------------------- 4. at run time
+print("")
+print("=== a run-time type error, explained (118a/explained.ella)")
+
+for l in split_lines(cdr(run(["118a/explained.ella"]))): print(l)
+
+# ---------------------------------------- 5. the language server
+print("")
+print("=== ./eb check --json: an unannotated def's inferred type (118a/inferred.ella)")
+
+def type_of(entry):  # "type":"..." in a def's JSON
+    rest = substring(entry, string_index(entry, "\"type\":\"") + 8, string_length(entry))
+    substring(rest, 0, string_index(rest, "\""))
+def split_on_brace(s):
+    def go(i, start, acc):
+        if i == string_length(s): reverse_of(cons(substring(s, start, i), acc))
+        elif string_ref(s, i) == 123: go(i + 1, i, cons(substring(s, start, i), acc))
+        else: go(i + 1, start, acc)
+    go(0, 0, nil)
+def reverse_of(xs): foldl(fn(acc, x): cons(x, acc), nil, xs)
+json = cdr(run(["check", "--json", "118a/inferred.ella"]))
+entries = filter(fn(e): contains?(e, "inferred.ella:") and contains?(e, "\"type\":"), split_on_brace(json))
+for e in entries: print("  ", type_of(e))

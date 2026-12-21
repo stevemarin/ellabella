@@ -12,9 +12,9 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   `lib/surface-print.eb` its printer; `lib/errors.eb` how an error in a `.ella` file is reported (104);
   `lib/formatter.eb` the formatter (106, `./eb fmt`); `lib/lsp.eb` what `./eb check --json` prints (107); `lib/doc.eb`
   doc comments (108, `./eb doc`); the REPL is native.eb's `repl-command` and expand.eb's `repl-*` (109, `./eb repl`);
-  `lib/types.eb` the type checker (90); `lib/std.ella` the standard library for programs, its reference `docs/std.md`
-  written from its `##` comments; `lib/unicode.ella` graphemes and normalization (100), its tables
-  `lib/unicode-tables.ella`, which `lib/unicode-gen.ella` writes from the UCD.
+  `lib/types.eb` the type checker (90; 118a's inference); `lib/std.ella` the standard library for programs, its
+  reference `docs/std.md` written from its `##` comments; `lib/unicode.ella` graphemes and normalization (100), its
+  tables `lib/unicode-tables.ella`, which `lib/unicode-gen.ella` writes from the UCD.
 - `builtins.eb`: effects, privileged names, the primitives' names (`prims`) and types (`types`). `base.eb`: the Python
   prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed.
 - `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one
@@ -64,6 +64,9 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 
 - A check for a literal atom (`int?`, then `str?`) needs `float?` too; integers and floats never mix.
 - Variants' fields need types.
+- The type check (118a) reports only what can never succeed: a program that runs must check with no error
+  (tests/typecheck.py), and a test that wants a type error at run time writes `unchecked(e)`. `|` is read anywhere as
+  `(%union ...)`, a type only where a type is; a change to what it infers changes tests/golden/typecheck.out.
 - Inside `[ ]` after a name, `l: e` reads as `(%label l e)` (94d), since a call `l(e)` reads as `(l e)`: `stmt`
   unlabels a def's, a splice's, a trait's and an instance's head, and `resolve` makes the rest instances given to a
   call.
@@ -101,6 +104,7 @@ python3 tests/reference.py [--update]       # docs/reference.md's examples print
 python3 tests/grammar.py [-v] [FILE ...]    # tree-sitter-ella on every .ella file: no ERROR where surface.eb reads it, the same statements, blocks and operators (105)
 python3 tests/format.py [-v] [FILE ...]     # ./eb fmt on a copy of every .ella file: the same forms and comments, no ERROR, idempotent (106)
 python3 tests/lsp.py [-v]                   # the language server driven over LSP on the AoC files (107); needs the extension's npm install and build
+python3 tests/typecheck.py [--update] [NAME ...]  # the type check on every program (118a): defs inferred, errors (none), literal sites, vs tests/golden/typecheck.out
 (cd tools/tree-sitter-ella && npm install && cd node_modules/tree-sitter-cli && node install.js)  # the tree-sitter CLI, once: npm skips its install script
 (cd tools/tree-sitter-ella && npx tree-sitter generate && npx tree-sitter test)  # after a change to grammar.js: src/parser.c again, then test/corpus/
 (cd tools/vscode-ella && npm install && npm run build && npm test)  # the extension: the parser as wasm, the queries, its providers on every .ella file (tests/lsp.py: its server)

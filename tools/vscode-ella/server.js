@@ -19,7 +19,8 @@
 //   references        the uses of what a name refers to: in the file, and in
 //                     the workspace's .ella files that import its module.
 //   hover             a def's head and its doc comment (## lines, 108: the
-//                     text ./eb doc writes), else the comment above it.
+//                     text ./eb doc writes), else the comment above it; an
+//                     unannotated def's inferred type (118a), the check's.
 //   completion        the names in scope: locals, the program's and its
 //                     imports', splices, the language's; after an import's
 //                     file, what that module exports.
@@ -452,7 +453,7 @@ function wordIndex(text, word, from) { // word as a whole name in text, from ind
 function globalOf(index, name) {
   if (!index) return null;
   const id = index.scopeByName.get(name);
-  if (id && index.byId.has(id)) { const d = index.byId.get(id); return { at: d.at, module: d.module, kind: 'def', name }; }
+  if (id && index.byId.has(id)) { const d = index.byId.get(id); return { at: d.at, module: d.module, kind: 'def', name, type: d.type }; }
   if (index.spliceByName.has(name)) {
     const m = index.modulesByPath.get(index.spliceByName.get(name));
     if (m && m.spliceAt.has(name)) return { at: m.spliceAt.get(name), module: m.path, kind: 'splice', name };
@@ -491,7 +492,7 @@ const locationOf = t => ({
 // A definition's text: its head, and its doc comment (108: the ## lines
 // above it, decorators between, the text ./eb doc puts in its page, code
 // blocks fenced), else the plain comment above it
-function describe(t, name, kind) {
+function describe(t, name, kind, type) {
   const lines = linesOf(t.path);
   const ella = t.path.endsWith('.ella');
   const comment = ella ? '#' : ';';
@@ -499,6 +500,7 @@ function describe(t, name, kind) {
   let i = t.line - 1;
   while (ella && i >= 0 && lines[i].startsWith('@')) i--;
   const parts = [`\`\`\`${ella ? 'ella' : 'scheme'}\n${head}\n\`\`\``];
+  if (type) parts.push(`inferred: \`${type}\``);
   const doc = [];
   for (let j = i; ella && j >= 0 && lines[j].startsWith('##'); j--) doc.unshift(lines[j].replace(/^## ?/, '').trimEnd());
   if (doc.length) parts.push(docMarkdown(doc));
@@ -547,6 +549,13 @@ function headText(lines, row, ella) {
   return text;
 }
 
+// a top-level def of the file's own, by its line: the type the check inferred, or undefined
+function inferredAt(doc, name, t) {
+  const index = indexOf(doc);
+  const m = index && t && index.modulesByPath.get(doc.real);
+  const d = m && m.defs.find(x => x.name === name && x.type && Number((/:(\d+)(?::\d+)?$/.exec(x.at) || [])[1]) === t.line + 1);
+  return d ? d.type : undefined;
+}
 handlers['textDocument/hover'] = ({ textDocument, position }) => {
   const doc = docs.get(textDocument.uri);
   if (!doc) return null;
@@ -557,13 +566,16 @@ handlers['textDocument/hover'] = ({ textDocument, position }) => {
   let value;
   if (r.kind === 'local') {
     const b = r.binding;
-    if (b.kind === 'def' || b.kind === 'splice') value = describe(targetOf(doc, r), r.name, b.kind === 'def' ? 'a local definition' : 'a splice');
+    if (b.kind === 'def' || b.kind === 'splice') {
+      const t = targetOf(doc, r);
+      value = describe(t, r.name, b.kind === 'def' ? 'a local definition' : 'a splice', b.kind === 'def' && inferredAt(doc, r.name, t));
+    }
     else value = `\`${r.name}\`: a ${b.kind}` + (b.owner && DEFINERS.has(headOf(b.owner)) ? ` of \`${headText(doc.text.split('\n'), b.owner.startPosition.row, true)}\`` : '');
   } else if (r.kind === 'global' || !r.at) {
     value = `\`${r.name}\`: ${r.kind === 'splice' ? 'a splice' : 'given by the language (a primitive or an effect)'}`;
   } else {
     const t = targetOf(doc, r);
-    value = describe(t, r.name, r.kind === 'splice' ? 'a splice' : 'a definition');
+    value = describe(t, r.name, r.kind === 'splice' ? 'a splice' : 'a definition', r.type);
   }
   return { contents: { kind: 'markdown', value }, range: rangeOf(id) };
 };

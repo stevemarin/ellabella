@@ -3,9 +3,9 @@
 
 export parse
 
-import "../../lib/std.ella" split_lines split_spaces string->number
+import "../../lib/std.ella" split_lines split_spaces string->int
 
 # "147 8 625\n267 936 857\n" -> [[147, 8, 625], [267, 936, 857]]
 def parse(text): map(row, split_lines(text))
 
-def row(line): map(w => some_value(string->number(w)), split_spaces(line))
+def row(line): map(w => some_value(string->int(w, 10)), split_spaces(line))

@@ -24,9 +24,9 @@ type, go to definition, hover, completion, formatting on save (docs/hacking.md h
 
 ```python
 # a comment
-import "../lib/std.ella" split_lines string->number sum   # name what you use
+import "../lib/std.ella" split_lines string->int sum   # name what you use
 
-def parse(text): text >>> split_lines >>> map(string->number)
+def parse(text): text >>> split_lines >>> map(s => some_value(string->int(s, 10)))
 
 def part1(xs): sum(xs)
 
@@ -87,7 +87,7 @@ def hyp2(a, b):
   name is the way to "update": `total2 = total + x`.
 - **Values are immutable.** `map_set`, `vector_set` and the like return a new value and leave the old one alone.
 - **`_` in a name is `-`**: `string_append` is `string-append`. A name may end in `?` or `!`, and may contain `->`
-  (`string->number`). `a-b` is subtraction, not a name.
+  (`string->int`). `a-b` is subtraction, not a name.
 - **`it` is reserved** for pipelines.
 
 ## Functions
@@ -148,10 +148,16 @@ def area([w, h]: [int, int]) -> int: w * h
 def keep_if(ok?: (int) -> bool, xs: list[int]) -> list[int]: filter(ok?, xs)
 def biggest[t: number](xs: list[t]) -> t: foldl(max, car(xs), cdr(xs))
 limit: int = 10
+def turn(d: 'north | 'south) -> 'north | 'south: if d == 'north: 'south else: 'north
 ```
 
-- Annotations are optional: code without them is unchanged. Types: `int float str sym bool nil any`, `list[t]`,
-  `vector[t]`, `map[k, v]`, `set[t]`, `[a, b]` (a tuple), `a . b` (a pair), `(a, b) -> r`, a record's name.
+- Annotations are optional. Types: `int float str sym bool nil any`, `list[t]`, `vector[t]`, `map[k, v]`, `set[t]`,
+  `option[t]`, `[a, b]` (a tuple), `a . b` (a pair), `(a, b) -> r`, a record's name, a union `int | str`, and a
+  symbol's or a bool's literal type (`'north`, `true`).
+- Code without annotations is checked too (118a): the checker infers what each def returns, and reports a use that can
+  never work, such as `parse(s) + 1` when `parse` returns an option, `m[k] * 2` (an option, not the value), a list as a
+  condition, a call with too few arguments, or a field the record doesn't have. A parameter without a type is `any`.
+  The language server shows the inferred type on hover (`parse(s) -> option[int]`).
 - Mistakes are errors while the file is built (`!! type check failed`): a result or an argument of the wrong type, a
   lambda whose result doesn't fit where it's passed, a type parameter used as a particular type, a bound
   (`[t: number]`) broken, the wrong number of arguments.
@@ -268,12 +274,13 @@ appear twice in one pattern.
 ```python
 p = read_file("input.txt")
     >>> split_lines                  # a name or lambda: called on the value
-    >>> map(string->number)          # a call: the value goes last
+    >>> map(string->float)           # a call: the value goes last
+    >>> map(some_value)
     >>> take(it, 3)                  # it: the value, wherever you write it
     >>> map(k . _ => k)              # a lambda with a pattern
     >>> product
 
-parse = >>> split_lines >>> map(string->number)   # no value first: a function
+parse = >>> split_lines >>> map(string->float)   # no value first: a function
 ```
 
 - `>>> inspect` prints the value and passes it on; `>>> inspect("label:")` prints a label first. Outside a pipeline,
@@ -354,7 +361,7 @@ and `counts(xs)` (each element to how many times it occurs).
 total = for p in keys_of(prices), acc = 0: acc + prices[p]
 ```
 
-- std.ella's lookups return options too: `find`, `grid_get`, `grid_find`, `string->int`, `string->number`.
+- std.ella's lookups return options too: `find`, `grid_get`, `grid_find`, `string->int`, `string->float`.
 - **A map known while the file is built is unrolled** in a staged function: with `def f[m](c): map_get(m, c, 0)`,
   `f[colors]` compares `c` with each key (up to 16 keys; past that it looks the key up in the map as a constant), so a
   kernel can index a known map too.
@@ -379,7 +386,7 @@ string(104, 105)               # "hi", from bytes
 
 From std.ella: `split(s, sep)`, `split_spaces`, `split_lines`, `join(strs, sep)`, `chars(s)` (a list of one-character
 strings, UTF-8 aware), `trim`, `starts_with?`, `ends_with?`, `contains?`, `string_index`, `repeat_string`, `upcase`,
-`downcase`, `string->number` (`false` if it isn't one), `number->string`, `string->int(s, base)` and
+`downcase`, `string->float` (an option), `number->string`, `string->int(s, base)` (an option) and
 `int->string(n, base)` (bases 2 to 36), and `string_less?` and `compare` for order. `char_count(s)` counts code points
 (`string_length` counts bytes), `code_points(s)` is a list of numbers and `from_code_points(cs)` the string again.
 

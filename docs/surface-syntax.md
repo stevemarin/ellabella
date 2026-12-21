@@ -686,7 +686,7 @@ expression above:
 p = "day01.txt"
     >>> read_file
     >>> split_lines
-    >>> map(string->number)      # a call: the value is its last argument
+    >>> map(string->float)       # a call: the value is its last argument
     >>> take(it, 3)              # it: the value, wherever it is written
     >>> map(k . _ => k)          # a lambda with a pattern takes it apart
     >>> product

@@ -12,7 +12,7 @@ map_get:   0
 === std.ella's lookups
 find:           #<some 5> #<none>
 string->int:    #<some 255> #<none>
-string->number: #<some 2.5> #<none>
+string->float:  #<some 2.5> #<none>
 grid_get:       #<some "d"> #<none>
 grid_find:      #<some (0 . 1)> #<none>
 

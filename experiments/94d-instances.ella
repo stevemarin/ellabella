@@ -54,7 +54,7 @@ def count_words(ws, start):                      # untyped: the map keeps its in
 print("counted, untyped:  ", count_words(["The", "cat", "THE", "the"], empty_map[h: case_blind]))
 report("== with a default:  ", fn(): unchecked(m == map_set(empty_map, "apple", 3)))
 blind = add(empty_map[h: case_blind], "x")
-report("union with one:     ", fn(): union(blind, seen))
+report("union with one:     ", fn(): unchecked(union(blind, seen)))
 report("not empty:          ", fn(): map_set(empty_map, 1, 2)[h: case_blind])
 
 # ---------------------------------------- an instance given to a call

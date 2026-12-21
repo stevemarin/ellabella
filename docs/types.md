@@ -4,9 +4,9 @@
 
 Design note for experiment 90, agreed 18 December 2026. The roadmap's 90 is two things: this design, the type language
 written down with 91–94's features and std.ella's functions in it, and a checker for annotations only. This note is the
-first; nothing in it is implemented yet. Inference of unannotated code is 118a's, and kernels, `code[t]` and stage −1
-are 118b's (§13); [staged-types.md](staged-types.md) §2 is 118a's design (agreed 21 December 2026), and the rest of it
-proposes what 118b and later could be. When the language reference (102) is written, this note is folded into it.
+first, built with 90's checker (§7.3). Inference of unannotated code is 118a's, built (§7.4), and kernels, `code[t]`
+and stage −1 are 118b's (§13); [staged-types.md](staged-types.md) §2 is 118a's design, and the rest of it proposes what
+118b and later could be. When the language reference (102) is written, this note is folded into it.
 
 ## 1. Summary
 
@@ -455,6 +455,19 @@ What 90 settled while building it:
 
 It needs the primitives' types (builtins.eb, §10), the prelude's traits (§5.4) and std.ella's signatures (§11).
 
+### 7.4 What 118a adds
+
+Unannotated code is checked by success typing ([staged-types.md](staged-types.md) §2): the checker infers what each def
+returns (level 0: its parameters `any`), joins branches to unions instead of `any`, narrows on tests, skips a branch
+that can't run, and reports only a use that can never succeed. It finds an option used as a number (`parse(s) + 1`
+where `parse` returns `string->int(s, 10)`), `m[k]` used as its value, a list as a key of a map whose keys are strings,
+a condition that can't be a bool, the wrong number of arguments to an unannotated def, a field the record doesn't have,
+and a `match` over an annotated union of literals missing one; a record's declared field types are its fields' types. A
+run-time type error the check can't see (a value through an untyped parameter) is explained by it:
+`x is an option[int] when double is called at line 8, from parse("21") at line 7`. 90's pass runs first and alone
+supplies instances, so they come only from annotations and literals; experiments 52, 58, 92 and 94d mark their
+deliberate run-time errors `unchecked`.
+
 ## 8. Options, and proofs that a key is there
 
 What may be missing is an `option`:
@@ -466,7 +479,7 @@ variant option[t]:
 ```
 
 `m[k]` on a map is an `option[v]`; `map_get(m, k, default)` stays a `v`. std.ella's functions that return a value or
-`false` return an option: `find`, `grid_get`, `grid_find`, `string->number`, `string->int`, and the primitive `assoc`.
+`false` return an option: `find`, `grid_get`, `grid_find`, `string->float`, `string->int`, and the primitive `assoc`.
 `map_get(m, k)` without a default goes, since its `nil` for a missing key can't be told from a stored `nil`. That
 migration is 92's, and it changes experiments 74 and 89.
 
@@ -567,7 +580,7 @@ trim(s: str) -> str                                          upcase, downcase: t
 starts_with?(s: str, p: str) -> bool                         ends_with?, contains?: the same
 string_index(s: str, t: str) -> int
 repeat_string(s: str, n: int) -> str
-string->float(s: str) -> option[float]                       (string->number splits: string->int, string->float)
+string->float(s: str) -> option[float]                       (string->number split, 118a: string->int, string->float)
 number->string[t: number + show](n: t) -> str
 
 # maps
@@ -616,10 +629,9 @@ What writing them down shows:
   instance (94b), and then `set[t]` is `map[t, nil]` underneath.
 - 89's heap compares priorities with `<`, so its priorities are numbers; `[p: ord]` lets them be anything ordered, a
   pair of a cost and a tie-breaker included.
-- `string->number` returns an `int` or a `float`, which no single type is; it splits into `string->int` and the
-  existing `string->float`, or returns a variant `number_value`. Splitting is simpler, and decided (21 December 2026):
-  118a does it, with `string->float` returning an option; a caller of `string->number` for an integer writes
-  `string->int(s, 10)`.
+- `string->number` returned an `int` or a `float`, which no single type is; it split into `string->int` and
+  `string->float` (decided 21 December 2026, done in 118a), std.ella's `string->float` returning an option (the
+  primitive's `#f` for a non-float hidden under it); a caller for an integer writes `string->int(s, 10)`.
 - `sum` of an empty list is `zero()`: a `[t: number]` body can't write `0`.
 
 ## 12. Choices this design makes, and their costs
@@ -637,9 +649,9 @@ What writing them down shows:
 
 ## 13. What is 118a's and 118b's, not 90's
 
-- **Inference** (118a): success typing for unannotated code, as [staged-types.md](staged-types.md) §2 describes, with
-  std.ella's annotations and builtins.eb's types as the declared types, and the language server (107) showing them.
-  Hindley–Milner was the first plan, dropped (21 December 2026) because it rejects programs that run.
+- **Inference** (118a, built: §7.4): success typing for unannotated code, as [staged-types.md](staged-types.md) §2
+  describes, with std.ella's annotations and builtins.eb's types as the declared types, and the language server (107)
+  showing them. Hindley–Milner was the first plan, dropped (21 December 2026) because it rejects programs that run.
 - **Kernels as the subset** (118b): the kernel checker (cgen.eb's unification over `i64`, `f64`, slices, index proofs)
   becomes this language's check of kernel code; `i64` is an `int` with a range refinement, which is how 99's `int` past
   64 bits and kernels' trapping `i64` fit together.

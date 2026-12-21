@@ -327,6 +327,18 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   the meter's slot) is unchanged. A derived form's test goes through prelude.eb's `bool-test`: kept as it is when its
   datum is plainly a bool (a comparison, a `?` call, `and`, `or`, `not`), so its steps don't change, else checked under
   the form's name, at `assert`'s or `match`'s line by `located-error`.
+- Since 118a lib/types.eb's `type-check-full` checks twice: 90's pass (`'infer` off: joins to `any`, no inferred
+  signatures, no declarations) whose `'supplied` instances rewrite the forms, then 118a's, whose errors stop the build.
+  The second gives each unannotated def a signature `(() (any ...) r labels)` (`'inferred`), `r` from `%none`, and runs
+  `check-top` quietly (`'quiet`: errors counted for arg-ok?, not kept) until `note-result!` changes nothing; ty-letrec
+  does the same for a local def (`infer-local`). Inferred joins are `(either ...)` (`mk-union`, which merges proper
+  lists into `list[...]`, pairs by position, literals into their base, and gives `any` past 8 members; `cap-depth` 4),
+  annotations' unions `(union ...)`; narrowing keeps a declared union declared, so `match-exhaustive!` knows what a
+  match's last `(error "match: no clause matches" v)` was left. Errors are located in the def's own file (`'home`): a
+  form a splice generated is at the prelude's. The check's info (`'flows`, `'def-lines`, the inferred defs) is native
+  state 54, which `run-unbound-hints` passes to `type-error-hints` for a run-time error, and `check-json` prints as a
+  def's `"type"` (lsp.eb). expand.eb's `ex-declared-all` gives the records' and variants' descriptors; the type check
+  takes them as `decls`.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

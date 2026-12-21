@@ -12,8 +12,11 @@
 ;;                             pair wins
 ;;   (map-map f m)             m with each value x replaced by (f k x)
 ;;   (string-join strs sep)    the strings of list strs, sep between them
+;;   (read-float s)            the float s spells, or #f: the primitive
+;;                             string->float, for std.ella, whose own
+;;                             string->float (an option, 118a) hides it
 
-(export build-vector vector-map vector-filter vector-append list->map map-map string-join)
+(export build-vector vector-map vector-filter vector-append list->map map-map string-join read-float)
 
 (def (build-vector n f)
   (let b (transient (vector))
@@ -55,3 +58,4 @@
                  (if (null? xs) (freeze! b)
                      (do (if first #f (push! b sep)) (push! b (car xs)) (go (cdr xs) #f))))
       (go strs #t))))
+(def (read-float s) (string->float s))

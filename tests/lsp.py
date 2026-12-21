@@ -12,7 +12,8 @@ would show:
                 def, a parameter, an assignment and a lambda's parameter go
                 to their binding, the right one of two same-named; a
                 prelude splice (record) goes into prelude.eb
-  hover         std.ella's doc comment for its name (108); a local def's head
+  hover         std.ella's doc comment for its name (108); a local def's head;
+                an unannotated def's inferred type (118a)
   completion    after an import's file, what std.ella exports and the
                 import doesn't list yet; in a body, the locals, the imports,
                 the splices and the language's names
@@ -223,6 +224,9 @@ def session() -> list[tuple[str, bool, str]]:
     h = c.request("textDocument/hover", {"textDocument": {"uri": u}, "position": pos(text, sq1 + 1, "hash?")})
     v = h and h["contents"]["value"]
     expect("hover: a local def's head", v and "def hash?(row, col)" in v, v)
+    h = c.request("textDocument/hover", {"textDocument": {"uri": u}, "position": pos(text, line_of("assert part1("), "part1")})
+    v = h and h["contents"]["value"]
+    expect("hover: an unannotated def's inferred type (118a)", v and "inferred: `part1(filename) -> int`" in v, v)
 
     # ---- completion
     def labels(line: int, character: int) -> set[str]:

@@ -1,0 +1,53 @@
+=== unions and literal types
+turn('north): south  size(3): 3  size("four"): 4
+turn('west):         LangError: turn: d is a 'north | 'south, got west
+size(1.5):           LangError: size: x is an int | str, got 1.5
+a literal of another value:
+     line 2: def t: turn's d is a 'north | 'south, but this is a 'west
+      in: 'west
+a union where a member won't do:
+     line 1: def size: string_length's argument 1 is a str, but this is an int | str
+      in: x
+
+=== inferred: what a def returns
+a def's result, used:
+     line 2: def n: + wants a number, but this is an option[any]
+      in: (parse "1")
+through a recursive def:
+     line 2: def s: string_length's argument 1 is a str, but this is an int
+      in: (count (list 1))
+a union is used where a member fits:
+a union where no member fits:
+     line 2: def c: + wants a number, but this is a sym | str
+      in: (label 1)
+narrowed by a test:
+a branch that can't run, none:
+a condition that can't be a bool:
+     line 2: def g: assert: the condition is a [int], not a bool
+      in: v
+untyped parameters are still any:
+
+=== the planted mistakes (118a/planted.ella), each at its line
+status 1
+!! planted.ella:6:9: error[type]: + wants a number, but this is an option[int]
+!! planted.ella:9:8: error[type]: this map's keys are str, not [str]
+!! planted.ella:11:11: error[type]: * wants a number, but this is an option[int]
+!! planted.ella:14:8: error[type]: if: the condition is a [int, int, int], not a bool
+!! planted.ella:17:7: error[arity]: area takes 2 arguments, but is given 1
+!! planted.ella:22:9: error[type]: a point has no field z
+!! planted.ella:25:5: error[no-match]: this match has no clause for 'west
+
+=== a run-time type error, explained (118a/explained.ella)
+!! explained.ella:6:18: error[instance]: some has no number instance, so no mul: write one (instance number[some])
+    6 | def double(x): x * 2
+      |                  ^
+      = hint: x is an option[int] when double is called at line 8, from parse("21") at line 7
+      = hint: m[k] on a map is an option, some(v) or none(): value_or(m[k], default), match it, or map_get(m, k, default)
+
+=== ./eb check --json: an unannotated def's inferred type (118a/inferred.ella)
+   parse(s) -> option[int]
+   lines(text) -> list[str]
+   count(xs) -> int
+   label(n) -> 'positive | 'negative | str
+   pairs(xs) -> list[[any, any]]
+   never() -> none

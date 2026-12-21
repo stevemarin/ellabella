@@ -6,7 +6,10 @@
 ;;    "modules": [{"path", "defs": [{"name", "id", "at", "stage"}],
 ;;                 "splices": [{"name", "at"}], "exports": "all" | [name]}],
 ;;    "scope": [{"name", "id"}], "splices": [{"name", "module"}],
-;;    "globals": [name]}
+;;    "globals": [name], "types": {"literal_sites": [at]}}
+;;
+;; A def of the checked file that has no annotation has "type", what the
+;; type check inferred (118a): its head and result, parse(s) -> option[int].
 ;;
 ;; A name is as a .ella file spells it (errors.eb's surface-spelling); an
 ;; id is the name a module's definition has (name·qN), so a scope's names
@@ -14,12 +17,14 @@
 ;; "path:line:column". A diagnostic with no position in a .ella file has
 ;; "file" null and line 0; a column of 0 is none.
 ;;
-;; (check-json diags index path-of): diags each (msg . hints), an error's
-;; message as report-error is given it; index ex-index's (modules scope
-;; splices globals); path-of a file's path by its base name.
+;; (check-json diags index path-of info): diags each (msg . hints), an
+;; error's message as report-error is given it; index ex-index's (modules
+;; scope splices globals); path-of a file's path by its base name; info
+;; the type check's (types.eb's type-check-full), or #f.
 
 (import "code.eb")
 (import "errors.eb")
+(import "types.eb")
 (export check-json)
 
 (def (json-str s)                  ; s as a JSON string: " \ and control bytes escaped, runs between them copied
@@ -64,12 +69,13 @@
                         (cons "code" (json-str "error")) (cons "message" (json-str (drop-class (lsp-first-line (car d)))))
                         (cons "hints" (json-list (map json-str (cdr d)))))))))
 
-(def (module-json m)
+(def (module-json m types)
   (json-obj (list (cons "path" (json-str (vector-ref m 0)))
-                  (cons "defs" (json-list (map (fn (d) (json-obj (list (cons "name" (json-str (lsp-name (car d))))
-                                                                       (cons "id" (json-str (id-text (cadr d))))
-                                                                       (cons "at" (json-str (caddr d)))
-                                                                       (cons "stage" (show-int (fourth d))))))
+                  (cons "defs" (json-list (map (fn (d) (json-obj (append (list (cons "name" (json-str (lsp-name (car d))))
+                                                                               (cons "id" (json-str (id-text (cadr d))))
+                                                                               (cons "at" (json-str (caddr d)))
+                                                                               (cons "stage" (show-int (fourth d))))
+                                                                         (if (map-has? types (cadr d)) (list (cons "type" (json-str (map-get types (cadr d))))) nil))))
                                                (vector-ref m 1))))
                   (cons "splices" (json-list (map (fn (s) (json-obj (list (cons "name" (json-str (lsp-name (car s))))
                                                                           (cons "at" (json-str (cdr s))))))
@@ -77,13 +83,23 @@
                   (cons "exports" (if (eq? (vector-ref m 3) 'all) (json-str "all")
                                       (json-list (map (fn (x) (json-str (lsp-name x))) (vector-ref m 3))))))))
 
-(def (check-json diags index text-of path-of)
+(def (check-json diags index text-of path-of info)
+  (let types (inferred-types info)
   (json-obj (list (cons "diagnostics" (json-list (map (fn (d) (diagnostic-json d text-of path-of)) diags)))
-                  (cons "modules" (json-list (map module-json (car index))))
+                  (cons "modules" (json-list (map (fn (m) (module-json m types)) (car index))))
                   (cons "scope" (json-list (map (fn (s) (json-obj (list (cons "name" (json-str (lsp-name (car s))))
                                                                         (cons "id" (json-str (id-text (cdr s)))))))
                                                 (cadr index))))
                   (cons "splices" (json-list (map (fn (s) (json-obj (list (cons "name" (json-str (lsp-name (car s))))
                                                                           (cons "module" (if (str? (cdr s)) (json-str (cdr s)) "null")))))
                                                   (caddr index))))
-                  (cons "globals" (json-list (map (fn (x) (json-str (lsp-name x))) (fourth index)))))))
+                  (cons "globals" (json-list (map (fn (x) (json-str (lsp-name x))) (fourth index))))
+                  (cons "types" (types-json info))))))
+(def (inferred-types info)         ; id -> parse(s) -> option[int]
+  (if (not (pair? info)) empty-map
+      (foldl (fn (m d) (map-set m (car d) (inferred-text (car d) (cadr d) (caddr d)))) empty-map (cdr (assq-of 'defs info)))))
+(def (types-json info)
+  (let st (if (pair? info) (cdr (assq-of 'stats info)) (list 0 0 nil))   ; x == 5, x == "r": 118b's to narrow
+    (json-obj (list (cons "literal_sites" (json-list (map (fn (w) (json-str (if (bytes-at? w "at " 0) (substring w 3 (string-length w)) w)))
+                                                          (caddr st))))))))
+(def (assq-of k al) (cond ((null? al) (list k)) ((eq? (car (car al)) k) (car al)) (else (assq-of k (cdr al)))))

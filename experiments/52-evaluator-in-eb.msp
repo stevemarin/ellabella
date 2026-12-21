@@ -30,9 +30,9 @@
 
 ;; ---------------------------------------- stage-0 Core, form by form
 (print "=== the forms")
-(print "if:     " (if #t 'a 'b) (if #f 'a 'b) (cdr (try (fn () (if 0 'a 'b)))))
+(print "if:     " (if #t 'a 'b) (if #f 'a 'b) (cdr (try (fn () (if (unchecked 0) 'a 'b)))))
 (print "cond:   " (cond (#f 1) ((= 1 1) 2) (else 3)) (cond (#f 1)))
-(print "and/or: " (and) (and #t #t) (and #t #f #t) (or) (or #f #f #t) (or #f #f) (cdr (try (fn () (or #f nil)))))
+(print "and/or: " (and) (and #t #t) (and #t #f #t) (or) (or #f #f #t) (or #f #f) (cdr (try (fn () (or #f (unchecked nil))))))
 (print "do:     " (do 1 2 3))
 (print "let:    " (let x 1 (let x (+ x 1) x)))
 (print "letrec: " (letrec loop (fn (n acc) (if (= n 0) acc (loop (- n 1) (+ acc n)))) (loop 100 0)))
@@ -51,7 +51,7 @@
 (print "")
 (print "=== errors")
 (report "unbound:      " (fn () (car (unchecked (undefined-thing 1)))))
-(report "arity:        " (fn () ((adder 1) 1 2)))
+(report "arity:        " (fn () ((unchecked (adder 1)) 1 2)))
 (report "not a fn:     " (fn () (let f 5 (f 1))))
 (report "a primitive's:" (fn () (car (unchecked 5))))   ; unchecked: the types find it (90)
 (report "inner first:  " (fn () (+ 1 (parity (car (unchecked 'x))))))

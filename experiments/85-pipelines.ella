@@ -27,7 +27,7 @@
 # Advent of Code's day 1, as a pipeline; and inspect, which prints a value
 # and passes it on.
 
-import "../lib/std.ella" take split_lines sort string->number map_entries filter sum counts product
+import "../lib/std.ella" take split_lines sort string->int map_entries filter sum counts product
 
 def report(label, thunk):             # a value, or an error's first two lines
     r = try(thunk)
@@ -61,7 +61,7 @@ print("=== a step to a line")
 input = "57\n57\n76\n43\n76\n57\n43\n12"
 top = input
     >>> split_lines
-    >>> map(s => some_value(string->number(s)))   # comments between steps are fine
+    >>> map(s => some_value(string->int(s, 10)))   # comments between steps are fine
     >>> sort((<))
     >>> take(it, 3)
 print("the three least:", top)
@@ -71,7 +71,7 @@ print("")
 print("=== a pipeline with no value first is a function")
 parse =
     >>> split_lines
-    >>> map(s => some_value(string->number(s)))
+    >>> map(s => some_value(string->int(s, 10)))
 print("parse:          ", parse("1\n2\n3"))
 double_inc = >>> inc >>> n => n * 2
 print("composed:       ", map(double_inc, [1, 2, 3]))
@@ -99,7 +99,7 @@ print("")
 print("=== the product of the three most common numbers")
 p = input
     >>> split_lines
-    >>> map(s => some_value(string->number(s)))
+    >>> map(s => some_value(string->int(s, 10)))
     >>> counts
     >>> map_entries
     >>> sort((_ . a, _ . b) => a > b)     # by count, most first

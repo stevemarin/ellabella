@@ -2,10 +2,10 @@
 
 # Staged types: known values, keys, capabilities and erasure
 
-Design note, proposed 21 December 2026; nothing in it is implemented. §2, 118a's design, and §3.1, literal types for
-118b, are agreed (21 December 2026); the rest is not yet. It builds on [types.md](types.md) (90's design) and is about
-what 118a, 118b and the steps after them could be. Four ideas, each from recent work on types and staging, and each
-fitting something ellabella already has:
+Design note, proposed 21 December 2026. §2, 118a's design, is built (118a, 21 December 2026) but for level 1, which
+waits (§2's last point); §3.1, literal types for 118b, is agreed; the rest is not yet. It builds on
+[types.md](types.md) (90's design) and is about what 118a, 118b and the steps after them could be. Four ideas, each
+from recent work on types and staging, and each fitting something ellabella already has:
 
 1. **Known values are types** (§3): a value known while building or generating is its own most precise type.
 2. **Keys of any container** (§4): `key_of[x]`, 92's key proofs, generalized to vectors, grids and kernels' slices, so
@@ -99,6 +99,15 @@ In detail:
   a straight line, either branch of an `if`, as a success typing; (2) polymorphic signatures for unannotated defs. 118a
   needs level 0; it builds level 1 and keeps it if the measurements say it finds more than it costs; level 2 waits for
   those measurements.
+- **As built (118a).** Level 0, over the whole file rather than per group: every unannotated def's result starts at
+  `none` and the file's defs are checked quietly until no result changes (8 rounds at most, then `any`), a local def's
+  the same inside its `letrec` (4 rounds); the run-time check's explanations come from what the calls of each def were
+  given. 90's checker runs first, alone, and supplies the instances (94d, 94e), so an inferred type never chooses one.
+  tests/typecheck.py measures the corpus: no errors in 129 programs, and 868 of 1,996 unannotated defs inferred past
+  `any`; 52 comparisons with an int or string literal are where §3.1's literal types would narrow. Level 1 waits: a use
+  in one branch of an `if` must not constrain a use in the other, which needs a type variable per branch for each
+  parameter, and the corpus's one bug level 0 missed (example day01's options, which ran into `product` through
+  `by_value`'s untyped parameter) is level 1's or level 2's to find.
 
 The ideas below use level 1 where a parameter's type is inferred from how its body uses it (§3's `distance`).
 

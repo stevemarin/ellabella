@@ -68,7 +68,7 @@ it or by the `)`, `]` or `,` that ends the item. A line that starts with `>>>` c
 **Comments.** `#` to the end of the line, outside a string.
 
 **Names.** A name is a letter or `_`, then letters, digits and `_`. It may end in one `?` or `!`, and `->` followed by
-a letter continues it (`vector->list`, `string->number`). Every `_` in a name of two or more bytes reads as `-`, so
+a letter continues it (`vector->list`, `string->int`). Every `_` in a name of two or more bytes reads as `-`, so
 `vector_ref` is `vector-ref` and names written in either syntax are the same names; `_` alone stays `_`. `a-b` is
 subtraction, never a name.
 
@@ -85,12 +85,12 @@ literal at reading (`-1.5` is the literal). The infinities and NaN have no liter
 **Operators and punctuation**, all the reader knows:
 
 ```text
-+  -  *  /  %  +%  -%  *%  ==  !=  <  <=  >  >=  =  =>  ->  >>>  ..  ..=  .
++  -  *  /  %  +%  -%  *%  ==  !=  <  <=  >  >=  =  =>  ->  >>>  ..  ..=  .  |
 (  )  [  ]  {  }  ,  :  `  $  @
 ```
 
 A `.` with a space on both sides makes a pair (`a . b`); with neither, a field (`p.x`); with a space on one side only,
-it is an error.
+it is an error. `|` makes a union, and only a type may be one (§12).
 
 **Words.** These are never names: `if`, `elif`, `else`, `fn`, `var`, `quote`, `for`, `while`, `and`, `or`, `not`,
 `true`, `false`, `nil`, `it` and `inspect`. `with` after an expression and `in` after a pattern are operators. Every
@@ -140,7 +140,7 @@ primary    = number | string | "'" quoted | "true" | "false" | "nil" | name | "i
            | "{" [ item { "," item } ] "}"
 item       = arg | ".." [ name ]
 operator   = "+" | "-" | "*" | "/" | "%" | "+%" | "-%" | "*%" | "==" | "<" | "<=" | ">" | ">=" | "="
-type       = expr [ "->" type ]
+type       = expr { "|" expr } [ "->" type ]
 ```
 
 What the grammar leaves to the forms: `elif` and `else` continue the `if` on the line before; comparisons and ranges
@@ -274,7 +274,7 @@ form means:
 ```python
 def f(x): print("arg", x)
 print(cons(f(1), f(2)))
-print(if 1 < 2: "yes" else: "no", true and false, false or true, car(try(() => if 0: 1 else: 2)))
+print(if 1 < 2: "yes" else: "no", true and false, false or true, car(try(() => if unchecked(0): 1 else: 2)))
 ```
 
 ```text
@@ -875,10 +875,17 @@ library, listed in [std.md](std.md), its reference, and in [guide.md](guide.md).
 Annotations are optional, and code without them means what it did. `def f[t](x: t, n: int) -> list[t]: e` types a
 function, `x: int = e` a binding; the types are `int float str sym bool nil any`, `list[t]`, `vector[t]`, `map[k, v]`
 (`map[k, v, h]` with a key instance), `set[t]`, `option[t]`, tuples `[a, b]`, pairs `a . b`, functions `(a, b) -> r`, a
-record's or variant's name, and type parameters, bounded by traits (`[t: ord]`). The checker (90,
-[lib/types.eb](../lib/types.eb)) runs while the file is built, and its errors stop the program before it runs; an
-annotated function also checks its arguments when it is called, so untyped code passing the wrong value fails there.
-`unchecked(e)` skips the checks for `e`. [types.md](types.md) is the design.
+record's or variant's name, unions `int | str`, a symbol's or a bool's literal type (`'north | 'south`, `true`), and
+type parameters, bounded by traits (`[t: ord]`). The checker (90, 118a, [lib/types.eb](../lib/types.eb)) runs while the
+file is built, and its errors stop the program before it runs; an annotated function also checks its arguments when it
+is called, so untyped code passing the wrong value fails there. `unchecked(e)` skips the checks for `e`.
+[types.md](types.md) is the design.
+
+Code without annotations is checked too (118a): the checker infers what each def returns, its parameters `any`, and
+reports a use only where it can never succeed ([staged-types.md](staged-types.md) §2). An inferred union fits where a
+member does, a written one where every member does; a test (`int?(x)`, `x == 'north`, a pattern) narrows the variable
+in its branches, and a branch that can't run is not checked. A condition must be able to be a bool, and a `match` over
+an annotated union of literals must take every one.
 
 ```python
 def first[t](xs: list[t]) -> t: car(xs)
@@ -891,6 +898,18 @@ print(area(["2", 3]))
 !! example.ella:4:12: error[type]: area's argument 1 is a [int, int], but this is a [str, int]
     4 | print(area(["2", 3]))
       |            ^
+```
+
+```python
+def parse(s): if s == "": none() else: some(string_length(s))
+print(parse("ab") + 1)
+```
+
+```text
+!! example.ella:2:7: error[type]: + wants a number, but this is an option[any]
+    2 | print(parse("ab") + 1)
+      |       ^^^^^
+      = hint: m[k] on a map is an option, some(v) or none(): value_or(m[k], default), match it, or map_get(m, k, default)
 ```
 
 ## 13. Errors

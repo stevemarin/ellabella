@@ -19,6 +19,7 @@
 const PREC = {
   statement: -2,
   body: -1,
+  union: 1,
   with: 1,
   pipe: 2,
   lambda: 3,
@@ -173,6 +174,7 @@ module.exports = grammar({
     binary_expression: $ =>
       choice(
         ...[
+          ['|', PREC.union], // a | b, a union type (118a): the reader takes it where a type is
           ['or', PREC.or],
           ['and', PREC.and],
           ['+', PREC.sum],

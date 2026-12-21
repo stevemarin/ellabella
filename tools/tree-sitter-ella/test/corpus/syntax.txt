@@ -429,3 +429,27 @@ f(a, [1, 2,], {"k": 1,}, m[k,],)
         (identifier)
         (keys
           (identifier))))))
+
+============================================================
+a union type, of literals and of types (118a)
+============================================================
+
+def turn(d: 'north | 'south) -> int | str: 1
+
+---
+
+(source_file
+  (statement
+    (identifier)
+    (call
+      (identifier)
+      (arguments
+        (labeled
+          (identifier)
+          (binary_expression
+            (symbol)
+            (symbol)))))
+    (binary_expression
+      (identifier)
+      (identifier))
+    (number)))
