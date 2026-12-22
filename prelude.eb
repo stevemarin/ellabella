@@ -1476,3 +1476,15 @@
           ((eq? (car t) 'pair) `(and (pair? ~x) ~(valid-code (cadr t) `(car ~x)) ~(valid-code (caddr t) `(cdr ~x))))
           (else (error "derive-validate: unknown field type" t)))))
 
+
+;; ------------------------------------------------------------------ tests (110)
+;; test "name": block reads as (test "name" block), a test: built and
+;; checked with the program, run where it stands by ./eb --test (expand.eb's
+;; run-test, which keeps a passing test's result in the generation cache),
+;; and by nothing else. It is (%test "name" (fn () block)), its value nil.
+(def~ (test name body)
+  (let n (syntax->datum name)
+    (if (str? n) `(%test ~(lift n) (fn () ~(code-of body nil)))
+        (error "test: a test's name is a string, as in test \"name\": ..., not" n))))
+(def (%test name thunk)               ; one not at the top of a file, which only ./eb --test runs
+  (error "a test is a statement at the top of a file, which ./eb --test runs (110):" name))

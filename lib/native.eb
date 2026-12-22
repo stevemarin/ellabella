@@ -625,6 +625,12 @@
 ;;                           (32; --cache-trace: each def's fate printed)
 ;;   --erase-check           every run compared with its erasure (31): a
 ;;                           summary, and what disagreed, printed last
+;;   --test                  its tests run (110, expand.eb's "tests"), each
+;;                           where it stands; one that passed before, its
+;;                           code, what it reaches and the files it read
+;;                           the same, is cached (in --cache=DIR, else
+;;                           .eb-cache): the summary printed last, the
+;;                           status 1 if one failed
 ;;   --check-inferred        each call of an unannotated def, but a tail
 ;;                           call, checks the result the checker inferred
 ;;                           for it (118c, types.eb's with-inferred-checks)
@@ -704,6 +710,16 @@
                                     (fn (v) (let r (try (fn () (img-dump v #f))) (if (car r) (vector-ref (cdr r) 0) #f)))
                                     (fn (text) (cache-img-load text))
                                     write-c clock (implementation-digest read stdlib) out)))))
+          (if (and (eq? mode 'run) (in-list? "--test" flags))   ; the tests run, passing ones kept (110)
+              (do (if (eq? (st 44) #f)                           ; the cache's hashes, no def's entries
+                      (st-set! 44 (transient (vector #f (in-list? "--cache-trace" flags) (transient empty-map) (transient empty-map)
+                                                     (transient empty-map) (transient (vector 0 0 0 0 0 0)) #f #f write-c clock
+                                                     (implementation-digest read stdlib) out)))
+                      nil)
+                  (st-set! 56 (transient (vector (if (str? (vector-ref (st 44) 0)) (vector-ref (st 44) 0) ".eb-cache") out
+                                                 (fn (e) (report-error out e read (in-list? "--verbose" flags)))
+                                                 0 0 0 0 (transient empty-map) (transient empty-map)))))
+              nil)
           (if (and (eq? mode 'repl) (eq? (st 44) #f))          ; a REPL's hashes, with no entries (109)
               (st-set! 44 (transient (vector #f #f (transient empty-map) (transient empty-map) (transient empty-map)
                                              (transient (vector 0 0 0 0 0 0)) #f #f write-c clock "" out)))
@@ -743,7 +759,8 @@
               (do (if (car r) nil (report-error out (cdr r) read (in-list? "--verbose" flags)))
                   (erase-report out)
                   (cache-report out)
-                  (if (car r) nil (c-exit 1))))   ; it failed: the status says so, as the prototype's
+                  (let failed (test-report out)                 ; --test's summary (110)
+                    (if (and (car r) (= failed 0)) nil (c-exit 1)))))   ; it failed: the status says so, as the prototype's
             nil))))))
 ;; (args) as eb's flags (those before the file) and the rest: the file, then
 ;; the program's arguments, which may look like flags (101)
@@ -788,9 +805,9 @@
 ;; said. With test, its examples run: doc.eb's program, as file.examples.ella
 ;; beside it (so it imports file by its base name), checked and run as a
 ;; program is.
-(def (doc-command file page check test out read write)
+(def (doc-command file page check cnd out read write)
   (let* ((text (read file)) (base (basename file)))
-    (if test
+    (if cnd
         (let ex (doc-examples base text)
           (if (= (vector-ref ex 0) 0) (out (string-append base ": no examples"))
               (let path (string-append (if (ella-file? file) (substring file 0 (- (string-length file) 5)) file) ".examples.ella")
@@ -2308,11 +2325,11 @@
              (k (isl-temp "%k" key))
              (pc (if (sym? xs) (re e (vector xs)) xs))
              (bind (re e (list->vector (append (list '%gen-bind key i k) ps))))
-             (test (if (pair? (keep (fn (p) (later-assigns? body p)) ps)) #t
+             (cnd (if (pair? (keep (fn (p) (later-assigns? body p)) ps)) #t
                        (let tests (map (fn (p) (re e (vector '%code? p))) ps)
                          (if (null? (cdr tests)) (car tests) (re e (list->vector (cons 'or tests))))))))
         (re e (vector 'let k (re e (vector 'fn pc body2))
-                      (if (eq? test #t) bind (re e (vector 'if test bind (re e (list->vector (cons k ps)))))))))))
+                      (if (eq? cnd #t) bind (re e (vector 'if cnd bind (re e (list->vector (cons k ps)))))))))))
 ;; (do x ...) while generating: (let t x ... (if (or (%code? t) ...) (%gen-do t ...) t_last))
 (def (isl-do e xs ts scope key)
   (if (null? xs)

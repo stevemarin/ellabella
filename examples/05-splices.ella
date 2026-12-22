@@ -8,8 +8,8 @@
 # `unless test: body` runs body when test is false. Its parameters are
 # code, so `not test` builds the code for a test, and the if builds an if:
 # the splice is written like an ordinary function.
-splice unless(test, body: block):
-    if not test: body else: nil
+splice unless(c, body: block):
+    if not c: body else: nil
 
 def describe(n):
     unless n > 0: print(" ", n, "is not positive")

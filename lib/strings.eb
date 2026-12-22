@@ -22,9 +22,9 @@
 (def (bytes-from lit i s)            ; code: s's bytes from i on are lit's
   ;; nested inside the bracket, not a list joined later: each test runs only
   ;; if the ones before it held, in the erased program too (31)
-  (let test `(= (string-ref ~s ~(lift i)) ~(lift (string-ref lit i)))
-    (if (= (+ i 1) (string-length lit)) test
-        `(and ~test ~(bytes-from lit (+ i 1) s)))))
+  (let cnd `(= (string-ref ~s ~(lift i)) ~(lift (string-ref lit i)))
+    (if (= (+ i 1) (string-length lit)) cnd
+        `(and ~cnd ~(bytes-from lit (+ i 1) s)))))
 
 (def (str-prefix? s lit)
   (if (= (string-length lit) 0) `#t

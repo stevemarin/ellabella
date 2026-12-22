@@ -327,6 +327,20 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   the meter's slot) is unchanged. A derived form's test goes through prelude.eb's `bool-test`: kept as it is when its
   datum is plainly a bool (a comparison, a `?` call, `and`, `or`, `not`), so its steps don't change, else checked under
   the form's name, at `assert`'s or `match`'s line by `located-error`.
+- Since 110 prelude.eb's `test` splice makes `test "name": block` `(%test "name" (fn () block))`, and expand.eb's
+  `run-def-or-form` takes a top-level form of that shape (`test-form?`) as a test: nothing without `--test`, else
+  `run-test`. `%test` itself, a prelude function, is an error: only a top-level test runs. `--test` (native-main) sets
+  state 56 (`#(dir out report passed failed cached ran nodes hashes)`, its dir `--cache=DIR`'s or `.eb-cache`) and,
+  with no `--cache`, state 44 as a REPL has it, its directory `#f`, so `cache-register!` keeps the defs and `def-hash`
+  works. A test's key is `esc-hash` of its thunk under state 57, which makes `core-canon` leave out each form's
+  `core-where` and take `read-file` as the flag `'reads` instead of an effect, with `hash-memo` giving `def-node` and
+  `def-hash` state 56's own memos, since the cache's hold hashes with positions; `cache-strong!` folds the flags
+  (`worse-flag`), and a component that reads and holds a value def (`value-def?`) is impure, since that def read its
+  file before any test ran. While a test runs, state 55 is a builder that runtime/eb.c's `eb_read_file`
+  (`eb_note_read`, `EB_READS_SLOT`) pushes each path it opens to, so a compiled function's reads count too; a passing
+  test's entry is `"0\nN\n"`, N lines `digest path`, then `passed`, which `esc-entry` reads as it does a `$`'s. A name
+  the prelude defines as a splice can't be bound, so lib/'s locals named `test` became `cnd` (and others), and the
+  examples' `unless(test, ...)` `unless(c, ...)`.
 - Since 118a lib/types.eb's `type-check-full` checks twice: 90's pass (`'infer` off: joins to `any`, no inferred
   signatures, no declarations) whose `'supplied` instances rewrite the forms, then 118a's, whose errors stop the build.
   The second gives each unannotated def a signature `(() (any ...) r labels)` (`'inferred`), `r` from `%none`, and runs

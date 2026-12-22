@@ -207,8 +207,8 @@ Each parameter of a splice has a kind:
 | `syntax`      | the syntax closure, to inspect: patterns, case keys, declarations       |
 
 ```python
-splice unless(test, body: block):
-    if not test: body else: nil
+splice unless(c, body: block):
+    if not c: body else: nil
 
 splice for(i in range(n), body: block(i)):     # in a kernel
     var k = 0

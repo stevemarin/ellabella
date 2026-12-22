@@ -301,6 +301,16 @@ assert total == 186276               # an error at this line if false:
                                      # assert failed: total == 186276: the sides are (5 186276)
 ```
 
+A sample's answer is better as a **test**, which only `./eb --test day01.ella` runs:
+
+```python
+test "part 1, the sample": assert part1("day01-sample.txt") == 186276
+```
+
+`--test` runs each test where it stands and reports what failed. A test that passed is kept (in `.eb-cache`), and the
+next `--test` runs it again only if its code, a function it reaches or a file it read has changed: an edit to part 2
+reruns part 2's tests only.
+
 `for`'s value is `nil`, and its body can't reassign a variable (`total = total + x` is an error). To build a value,
 give the loop **accumulators**, `name = start` after its list: the body's value is the next value, and the loop's value
 the last. With several, the body ends in a tuple, one value each (in every branch of an `if`), and the loop's value is

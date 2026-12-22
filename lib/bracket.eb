@@ -140,10 +140,10 @@
 ;; failing. Bindings local to those later clauses go around a nested cond in
 ;; an else clause.
 (def (build-cond f i env n acc fr)
-  (let* ((cl (%items (vector-ref f i))) (test (vector-ref cl 0)) (body (vector-ref cl 1))
+  (let* ((cl (%items (vector-ref f i))) (clause-test (vector-ref cl 0)) (body (vector-ref cl 1))
          (last? (= (+ i 1) (vector-length f))))
-    (if (eq? test 'else) (push! fr (form2 'else (eb-build body env n acc)))
-        (let t (eb-build test env n acc)
+    (if (eq? clause-test 'else) (push! fr (form2 'else (eb-build body env n acc)))
+        (let t (eb-build clause-test env n acc)
           (cond (last? (push! fr (form2 t (vector-ref (%guarded acc (push! (%buf) (part body env n))) 0))))
                 ((eq? (vector-ref (%items (vector-ref f (+ i 1))) 0) 'else)
                  (let bs (%guarded acc (push! (push! (%buf) (part body env n))

@@ -14,6 +14,9 @@ build/
 
 aoc/
 
+# what ./eb --test keeps (110)
+.eb-cache/
+
 # tools/: npm's installs, and what the tree-sitter CLI and the extension's build make
 node_modules/
 tools/tree-sitter-ella/*.wasm

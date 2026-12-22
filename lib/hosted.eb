@@ -571,13 +571,13 @@
       (comp (list 'let '%checked (caddr args) (list 'typed-value (car args) (cadr args) '%checked)) k env #f)
       (let* ((p (comp (caddr args) k env #f))
              (t (cadr (cadr args)))
-             (test (type-test t (cdr p) nil k)))
-        (cond ((or (equal? test "1") (and (equal? test "0") (not (shared-unit? k)))) p)
+             (tcheck (type-test t (cdr p) nil k)))
+        (cond ((or (equal? tcheck "1") (and (equal? tcheck "0") (not (shared-unit? k)))) p)
               ((shared-unit? k)
                (let slow (comp-call-of 'typed-value args k env #f at)
-                 (cons (append (car p) (cons (string-append "if (!(" test ")) {") (append (car slow) (list "}"))))
+                 (cons (append (car p) (cons (string-append "if (!(" tcheck ")) {") (append (car slow) (list "}"))))
                        (cdr p))))
-              (else (cons (append (car p) (list (string-append "if (!(" test ")) eb_error(2, (V[]){"
+              (else (cons (append (car p) (list (string-append "if (!(" tcheck ")) eb_error(2, (V[]){"
                                                                (constant (k-st k) (value-fail-text (cadr (car args)) t))
                                                                ", " (cdr p) "});")))
                           (cdr p)))))))

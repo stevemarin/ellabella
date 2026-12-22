@@ -1,3 +1,3 @@
-splice unless(test, body: block):
-    if not test: body else: nil
+splice unless(c, body: block):
+    if not c: body else: nil
 unless 1 > 2 3: print("no")

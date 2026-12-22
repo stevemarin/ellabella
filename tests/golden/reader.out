@@ -879,7 +879,7 @@
 (68: print (68: cdr (68: try (68: fn (68:) (68: check "(def s-sum 0)")))))
 == experiments/25-unless.eb
 (2: export unless)
-(4: def~ (4: unless test . body) (5: code (5: if (5: esc (5: code-of test)) nil (5: esc (5: code-of-body body)))))
+(4: def~ (4: unless cnd . body) (5: code (5: if (5: esc (5: code-of cnd)) nil (5: esc (5: code-of-body body)))))
 == experiments/26-leaky.eb
 (3: def (3: shout x) (3: print x))
 == experiments/26-lexical-authority.msp

@@ -1188,19 +1188,19 @@
   (if (and (not (infer? tc)) (core? arm))
       (tc-set! tc 'supplied (cons (list e 'arm arm) (tc-get tc 'supplied)))
       nil))
-(def (narrowing90 tc test)              ; (record-of? x 'r), r a record the checker knows -> (x r), else #f
-  (if (and (thead? test 'record-of?) (= (tlen test) 3) (sym? (titem test 1)))
-      (let r (quoted-record tc (titem test 2)) (if (sym? r) (list (titem test 1) r) #f))
+(def (narrowing90 tc cnd)              ; (record-of? x 'r), r a record the checker knows -> (x r), else #f
+  (if (and (thead? cnd 'record-of?) (= (tlen cnd) 3) (sym? (titem cnd 1)))
+      (let r (quoted-record tc (titem cnd 2)) (if (sym? r) (list (titem cnd 1) r) #f))
       #f))
 
 ;; ---------------------------------------------------------------- conditions and narrowing (118a)
 ;; (cond-type tc test env form): test's type; inferring, an error where it
 ;; can't be a bool, named by its form ("if: the condition is an int, not a
 ;; bool"), as 90b's run-time check is.
-(def (cond-type tc test env form)
-  (let t (ty tc test env)
+(def (cond-type tc cnd env form)
+  (let t (ty tc cnd env)
     (do (if (and (infer? tc) (not (can-be-bool? tc t)))
-            (tc-err tc (string-concat (list form ": the condition is " (a-type (zonk tc t)) ", not a bool")) test)
+            (tc-err tc (string-concat (list form ": the condition is " (a-type (zonk tc t)) ", not a bool")) cnd)
             nil)
         (walk tc t))))
 (def (can-be-bool? tc t0)
@@ -1237,27 +1237,27 @@
 ;; (narrowing tc test env) -> (then-env . else-env), #f where that branch
 ;; can't run. A test narrows a variable: int?(x), str?, float?, sym?,
 ;; null?, pair?, record-of?(x, 'r), x == 'north, x == true, and not(test).
-(def (narrowing tc test env)
-  (let n (test-narrows tc test env)
+(def (narrowing tc cnd env)
+  (let n (test-narrows tc cnd env)
     (if (not (pair? n)) (cons env env)
         (let* ((x (car n)) (r (narrow tc (walk tc (ty-name tc x env)) (cadr n))))
           (let yes (if (eq? (car r) '%none) #f (map-set env x (car r)))
             (let no (if (eq? (cdr r) '%none) #f (map-set env x (cdr r)))
               (if (caddr n) (cons no yes) (cons yes no))))))))
 (def kind-tests '((int? . int) (float? . float) (str? . str) (sym? . sym) (null? . nil) (pair? . pair)))
-(def (test-narrows tc test env)         ; -> (x pred negated?), or #f
-  (cond ((not (core? test)) #f)
-        ((and (thead? test 'not) (= (tlen test) 2) (not (map-has? env 'not)))
-         (let n (test-narrows tc (titem test 1) env) (if (pair? n) (list (car n) (cadr n) (not (caddr n))) #f)))
-        ((not (and (= (tlen test) 2) (sym? (titem test 1)) (narrowable? tc (titem test 1) env)))
-         (if (and (= (tlen test) 3) (memq-sym (titem test 0) '(record-of? eq? equal?)) (not (map-has? env (titem test 0))))
-             (two-arg-narrows tc test env) #f))
-        ((map-has? env (titem test 0)) #f)
-        ((pair? (assq-sym (titem test 0) kind-tests)) (list (titem test 1) (list 'kind (cdr (assq-sym (titem test 0) kind-tests))) #f))
+(def (test-narrows tc cnd env)         ; -> (x pred negated?), or #f
+  (cond ((not (core? cnd)) #f)
+        ((and (thead? cnd 'not) (= (tlen cnd) 2) (not (map-has? env 'not)))
+         (let n (test-narrows tc (titem cnd 1) env) (if (pair? n) (list (car n) (cadr n) (not (caddr n))) #f)))
+        ((not (and (= (tlen cnd) 2) (sym? (titem cnd 1)) (narrowable? tc (titem cnd 1) env)))
+         (if (and (= (tlen cnd) 3) (memq-sym (titem cnd 0) '(record-of? eq? equal?)) (not (map-has? env (titem cnd 0))))
+             (two-arg-narrows tc cnd env) #f))
+        ((map-has? env (titem cnd 0)) #f)
+        ((pair? (assq-sym (titem cnd 0) kind-tests)) (list (titem cnd 1) (list 'kind (cdr (assq-sym (titem cnd 0) kind-tests))) #f))
         (else #f)))
 (def (narrowable? tc x env) (or (map-has? env x) (map-has? (tc-get tc 'values) x)))
-(def (two-arg-narrows tc test env)
-  (let* ((h (titem test 0)) (a (titem test 1)) (b (titem test 2)))
+(def (two-arg-narrows tc cnd env)
+  (let* ((h (titem cnd 0)) (a (titem cnd 1)) (b (titem cnd 2)))
     (cond ((and (eq? h 'record-of?) (sym? a) (narrowable? tc a env) (quoted? b) (sym? (quoted-datum b)))
            (list a (list 'record (quoted-datum b)) #f))
           ((eq? h 'record-of?) #f)

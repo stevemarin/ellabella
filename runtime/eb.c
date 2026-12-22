@@ -937,10 +937,16 @@ static V eb_vector_to_list(V v) {
   for (long i = n - 1; i >= 0; i--) r = eb_cons(xs[i], r);
   return r;
 }
+/* While a test runs (110), program state slot EB_READS_SLOT is a builder
+   that read-file pushes each path it reads to (expand.eb's run-test): the
+   test's entry in the cache holds each file's digest. */
+#define EB_READS_SLOT 55
+static void eb_note_read(V path);
 static V eb_read_file(V path) { /* a file's bytes, as a string */
   if (!eb_kind_is(path, K_STR)) eb_trap("read-file: not a string");
   FILE *f = fopen(EB_STR_BYTES(path), "rb");
   if (!f) eb_trap("read-file: can't open the file");
+  eb_note_read(path);
   const char *deps = getenv("EB_DEPS_FILE"); /* the test harnesses' memo (tests/memo.py): what a run read */
   if (deps) {
     char *full = realpath(EB_STR_BYTES(path), NULL);
@@ -1902,6 +1908,10 @@ static V eb_builder_arena_set(V h, V n) {
   return h;
 }
 static void eb_state_init(void) { eb_state = eb_bld_new(B_VEC); }
+static void eb_note_read(V path) { /* before read-file allocates: path doesn't move */
+  eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
+  if (s && s->n > EB_READS_SLOT && eb_kind_is(s->slots[EB_READS_SLOT], K_BLD)) eb_push(s->slots[EB_READS_SLOT], path);
+}
 static V eb_apply_hook(V f, long n, const V *xs) {
   eb_bld *b = eb_state ? eb_bld_of(eb_state) : 0;
   if (!b || b->n <= EB_APPLY_SLOT || !eb_kind_is(b->slots[EB_APPLY_SLOT], K_CLO)) eb_trap("not a function");

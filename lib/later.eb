@@ -91,11 +91,11 @@
       (string-append "a splice that loops on its argument, which is known only when the code runs, doesn't end: "
                      "return the loop as code, quote: def go(k): ... $n ..., instead")
       "a function that recurses on a later value doesn't end unless it has [] parameters (R4), (def (f [k] x) ...)"))
-(def (later-code-if test then else)
+(def (later-code-if cnd then else)
   (let acc (cv-acc-new)
-    (do (cv-acc-add-code! acc test)
+    (do (cv-acc-add-code! acc cnd)
         (let bs (branches acc (list then else))
-          (acc-code acc (core (vector 'if (code-ast test) (vector-ref bs 0) (vector-ref bs 1)) ""))))))
+          (acc-code acc (core (vector 'if (code-ast cnd) (vector-ref bs 0) (vector-ref bs 1)) ""))))))
 (def (later-code-andor e i first env)    ; (and a b ...) whose item i is code: the rest guarded by it
   (let* ((f (core-items e)) (h (vector-ref f 0)) (acc (cv-acc-new))
          (rest (core (list->vector (cons h (drop (vec->list f) (+ i 1)))) "")))
@@ -336,11 +336,11 @@
   (let* ((c (to-code v)) (acc (cv-acc-new)))
     (do (cv-acc-add-code! acc var) (cv-acc-add-code! acc c)
         (acc-code acc (core (vector 'set! (code-ast var) (code-ast c)) "")))))
-(def (code-while test body env)    ; (while test e ...), test code: the body generated once
+(def (code-while cnd body env)    ; (while test e ...), test code: the body generated once
   (let acc (cv-acc-new)
-    (do (cv-acc-add-code! acc test)
+    (do (cv-acc-add-code! acc cnd)
         (let parts (branches acc (list (fn () (ev-do-items body env #t))))
-          (acc-code acc (core (list->vector (cons 'while (cons (code-ast test) (flat-do (vector-ref parts 0))))) ""))))))
+          (acc-code acc (core (list->vector (cons 'while (cons (code-ast cnd) (flat-do (vector-ref parts 0))))) ""))))))
 
 ;; ---------------------------------------------------------------- R6
 (def (flat-do a)                   ; the statements of a, nested do's spliced in
@@ -530,11 +530,11 @@
          (parts (map (fn (cl)
                        (if (not (and (pair? cl) (code-value? (cdr cl))))
                            (error (string-append "gen-cond: a clause must be (test . code), got " (show-value cl)))
-                           (let test (cond ((eq? (car cl) 'else) 'else)
+                           (let cnd (cond ((eq? (car cl) 'else) 'else)
                                            ((code-value? (car cl)) (do (cv-acc-add-code! acc (car cl)) (code-ast (car cl))))
                                            (else (error (string-append "gen-cond: a test must be code or 'else, got "
                                                                        (show-value (car cl))))))
-                             (do (cv-acc-add-code! acc (cdr cl)) (core (vector test (code-ast (cdr cl))) "")))))
+                             (do (cv-acc-add-code! acc (cdr cl)) (core (vector cnd (code-ast (cdr cl))) "")))))
                      clauses)))
     (acc-code acc (core (list->vector (cons 'cond parts)) ""))))
 

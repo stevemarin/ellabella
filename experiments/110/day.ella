@@ -1,0 +1,24 @@
+# An Advent of Code style day (experiment 110): a column of numbers, and
+# the sample's answers as tests, which ./eb --test runs.
+
+import "../../../lib/std.ella" sum minimum maximum split_lines string->int
+
+def numbers(filename):
+    filename
+        >>> read_file
+        >>> split_lines
+        >>> map(s => some_value(string->int(s, 10)))
+
+# part 1: the sum
+def part1(filename): sum(numbers(filename))
+
+test "part 1, the sample": assert part1("sample.txt") == 31
+
+# part 2: the largest times the smallest
+def part2(filename):
+    ns = numbers(filename)
+    maximum(ns) * minimum(ns)
+
+test "part 2, the sample": assert part2("sample.txt") == 9
+
+print("part 1:", part1("sample.txt"), " part 2:", part2("sample.txt"))

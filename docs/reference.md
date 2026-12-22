@@ -563,6 +563,27 @@ x = 7, padded: [  7]
 23416728348467685
 ```
 
+### 8.9 Tests
+
+`test "name": block` is a test (`(%test "name" (fn () block))`, the prelude's `test`): a statement at the top of a
+file, built and checked with the program, which `./eb --test file.ella` runs where it stands, once the definitions
+above it are defined, and nothing else runs. A test fails by raising an error, as a failed `assert` does; `--test`
+reports each test that ran and each failure at its line, prints `tests: N passed, M failed; R ran, C cached` last, and
+exits with 1 if one failed. A test that passed is kept in the generation cache (`--cache=DIR`, else `.eb-cache` in the
+program's directory), keyed by its code and what it reaches, by content and not by position, and by the content of each
+file it read: the next `--test` runs it again only if one of them changed. A test that reaches another effect (`print`,
+the clock), or a value read from a file before it ran, runs every time.
+
+```python
+def double(x): x * 2
+test "doubles": assert double(21) == 42
+print(double(4))
+```
+
+```text
+8
+```
+
 ## 9. Stages
 
 A value is known at a stage. Stage 0 is when the program runs; stage −1 is when the file is built; stage 1 is code that
@@ -707,8 +728,8 @@ are hygienic. In S-expressions, `(def~ (name . params) body)` defines a splice g
 `(def~ name e)` a stage −1 value.
 
 ```python
-splice unless(test, body: block):
-    if not test: body else: nil
+splice unless(c, body: block):
+    if not c: body else: nil
 
 splice repeat(i in range(n), body: block(i)):
     quote:
@@ -988,6 +1009,7 @@ Every construct the experiments use (as `tests/reference.py` finds them), and wh
 | `%pipe`, `%it`, `%inspect`, `assert`, `%tuple`                                              | [8.6](#86-pipelines-inspect-and-assert)                                |
 | `trait`, `instance`, `trait-default`, `with-bounds`, `%named`, `%where`, `%label`           | [8.7](#87-traits-and-instances)                                        |
 | `fmt`, `regex`, `memo`, `with-memo`                                                         | [8.8](#88-the-librarys-splices)                                        |
+| `test`, `%test`                                                                             | [8.9](#89-tests)                                                       |
 | `splice-args`, `%args`, `syntax-datum`, `concat`, `memq`, `assq`, `filter-list`, `dispatch` | [9.6](#96-splices)                                                     |
 | `%decorated`                                                                                | [9.7](#97-decorators)                                                  |
 | `%sig`, `%result`, `%arrow`, `%typed-sig`, `%typed-type`                                    | [12](#12-types)                                                        |

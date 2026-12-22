@@ -1,0 +1,66 @@
+# 110 — tests that run while building, rerun when what they reach changes
+#
+#   ./eb experiments/110-tests.ella
+#
+# A test is a statement: test "name": block, a splice in the prelude
+# (prelude.eb's test). It is built and checked with the program, and
+# ./eb --test file.ella runs each where it stands, once the defs above it
+# are defined; without --test nothing runs it. A failure is assert's (85),
+# reported at its line, and the status is 1.
+#
+# A test that passes is kept in the generation cache (32), in --cache=DIR
+# or else .eb-cache beside the program: its entry is keyed by its code and
+# the content hashes of what it reaches (expand.eb's Tarjan over defs, as a
+# def's is), with positions left out, and holds the digest of each file it
+# read while it ran, as a $'s entry does (97). The next --test takes a test
+# from its entry if all of that is the same, so it runs only the tests
+# whose code, or whose files, changed. read-file is the one effect a test
+# may reach and still be cached; a test that fails runs every time.
+#
+# The acceptance test, here: an AoC style day (110/day.ella) whose sample
+# answers are tests. Its first --test runs both, a second runs none, an
+# edit to part 2 runs only part 2's, part 1 put on two lines (the same
+# code, part 2 a line down) none, an edit to part 1 only part 1's, an
+# edit to the parse both, and one to the sample file (its answers the
+# same) both. A wrong answer fails, and fails again.
+
+import "../lib/std.ella" trim
+
+def shown(r):
+    print(cdr(r))
+    if car(r) != 0: print("status", car(r))
+
+# a directory of its own: golden.py runs both modes at once, and its --self too
+made = run_process(["mkdir", "-p", "build"], "")
+dir = trim(cdr(run_process(["mktemp", "-d", "build/110-XXXXXX"], "")))
+copied = run_process(["cp", "110/day.ella", "110/sample.txt", dir], "")
+def sh(cmd): run_process(["sh", "-c", string_append("cd ", string_append(dir, string_append(" && ", cmd)))], "")
+def eb(flags): sh(string_append("../../../eb ", string_append(flags, " day.ella")))
+def edit(sed): sh(string_append("sed -i '", string_append(sed, "' day.ella")))
+
+print("=== without --test: the program, its tests built but not run")
+shown(eb(""))
+print("=== --test: both run")
+shown(eb("--test"))
+print("=== again: none")
+shown(eb("--test"))
+print("=== part 2 edited: part 2's")
+e2 = edit("s/maximum(ns) \\* minimum(ns)/minimum(ns) * maximum(ns)/")
+shown(eb("--test"))
+print("=== part 1 on two lines, part 2 a line down: none (the same code)")
+e1 = edit("s/^def part1(filename): sum(numbers(filename))$/def part1(filename):\\n    sum(numbers(filename))/")
+shown(eb("--test"))
+print("=== part 1 edited: part 1's")
+e1b = edit("s/^    sum(numbers(filename))$/    foldl((+), 0, numbers(filename))/")
+shown(eb("--test"))
+print("=== the parse edited: both")
+ep = edit("s/string->int(s, 10)/string->int(s, 5 + 5)/")
+shown(eb("--test"))
+print("=== the sample edited: both")
+es = sh("printf '3\\n1\\n4\\n1\\n5\\n9\\n6\\n2\\n' > sample.txt")
+shown(eb("--test"))
+print("=== a wrong answer: it fails, and runs again next time")
+ew = edit("s/== 9$/== 10/")
+shown(eb("--test"))
+shown(eb("--test"))
+removed = run_process(["rm", "-rf", dir], "")

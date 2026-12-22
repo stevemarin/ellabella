@@ -93,8 +93,8 @@ def hyp2(a, b): trace(a * a) + trace(b * b)
 print("hyp2(3, 4) =", hyp2(3, 4))
 
 # ensure's label is a name: a symbol in the code. error is generated too.
-splice ensure(label: name, test):
-    if test: label else: error("ensure failed:", label)
+splice ensure(label: name, holds):
+    if holds: label else: error("ensure failed:", label)
 def positive(x): ensure positive x > 0
 print(`(fn(x): ensure positive x > 0))
 print(positive(2))

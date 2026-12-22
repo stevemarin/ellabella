@@ -71,7 +71,10 @@
 ;; report reads its lines), 51 --verbose (-v): an error's every position,
 ;; 52 prelude.eb's module and 53 how many globals there were before the
 ;; Python prelude ran (ex-index's, 107), 54 the main file's type check's
-;; info (types.eb's type-check-full), or #f.
+;; info (types.eb's type-check-full), or #f, 55 the files a test read
+;; while it ran, a builder of paths (runtime/eb.c's EB_READS_SLOT: its
+;; read-file pushes each), or #f, 56 --test's state, or #f (110, "tests"
+;; below), 57 is a test's key being made (its hashes leave positions out).
 
 (import "read.eb")
 (import "code.eb")
@@ -89,7 +92,7 @@
         ex-basename ex-statement? ex-clip-flat ex-splice-of ex-splice-fn ex-splice-fixed ex-here
         ex-splice-located ex-syntax ex-syntax-env ex-syntax-datum ex-syntax-n ex-syntax-module
         ex-nth ex-var-binding? ex-splice? ex-module-build? ex-config ex-fn-asts ex-source-path ex-check-forms path-join
-        ex-instance ex-instance-fn ex-instances ex-ev ex-index ex-declared-all
+        ex-instance ex-instance-fn ex-instances ex-ev ex-index ex-declared-all test-report
         repl-start! repl-expand repl-def-name repl-own? repl-def-hash repl-run-form repl-register! repl-define!)
 
 ;; ---------------------------------------------------------------- state
@@ -118,6 +121,7 @@
         (push! s #f)                       ; 51: --verbose: an error's every position (104)
         (push! s #f) (push! s 0)           ; 52, 53: prelude.eb's module, the globals before base.eb (107)
         (push! s #f)                       ; 54: the type check's info, what explains a run-time error (118a)
+        (push! s #f) (push! s #f) (push! s #f)   ; 55-57: a test's reads, --test, a test's key being made (110)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -553,6 +557,7 @@
       (run-def-or-form c)))
 (def (run-def-or-form c)
   (let* ((genv (st 6)) (items (if (core? c) (core-items c) (vector))))
+    (if (test-form? items) (if (eq? (st 56) #f) nil (run-test c))
     (if (and (> (vector-length items) 2) (eq? (vector-ref items 0) 'def))
         (let x (vector-ref items 1)
           (if (core? x)              ; (def (f x ...) body ...)
@@ -575,7 +580,7 @@
                                                 (closure-named v x)
                                                 v))
                           (if (map-has? (st 28) x) (compiled-def! x) nil)))))))
-        (eb-ev c genv))))
+        (eb-ev c genv)))))
 (def (compiled-def! name)          ; --compile (63): the definition compiled, when first called
   (let c (st 29) (if (pair? c) ((cdr c) name) nil)))
 (def (ex-run-forms forms)          ; -> the last one's value, as Interp.run_forms
@@ -610,7 +615,8 @@
            forms))
 (def (cache-define! n c)
   (do (map-set! (cache-st 2) n c)
-      (vector-set! (st 44) 4 (transient empty-map))))   ; the hashes, recomputed
+      (vector-set! (st 44) 4 (transient empty-map))   ; the hashes, recomputed
+      (if (eq? (st 56) #f) nil (vector-set! (st 56) 8 (transient empty-map)))))   ; and a test's (110)
 (def (cache-trace name what)
   (if (cache-st 1) ((cache-st 11) (string-concat (list "cache: " (symbol-name name) ": " what))) nil))
 (def (cached-def name e genv)
@@ -668,7 +674,7 @@
          (canon (core-canon ast gm deps flags 0))
          (globals (genv-globals (st 6)))
          (parts (map (fn (d) (cond ((map-has? (cache-st 2) d)
-                                    (let h (def-hash d) (do (if (cdr h) (impure! flags) nil) (car h))))
+                                    (let h (def-hash d) (do (merge-flag! flags (cdr h)) (car h))))
                                    ((map-has? globals d)
                                     (string-concat (list (symbol->string d) "=" (value-canon (map-get globals d) flags))))
                                    (else (symbol->string d))))
@@ -707,11 +713,69 @@
                        (if (and (car r) (equal? (cdr r) (substring text i sp))) (go (+ e 1) (- k 1)) #f))))
       (go (+ b 1) n))))
 (def (esc-space s i) (if (= (string-ref s i) 32) i (esc-space s (+ i 1))))
+;; ---------------------------------------------------------------- tests (110)
+;; test "name": block is (%test "name" (fn () block)) at the top of a file
+;; (prelude.eb's test). Under --test it runs where it is, its value nothing,
+;; once the defs above it are defined; otherwise nothing runs it. A test
+;; that passes is kept as an entry in DIR, keyed by its code and what it
+;; reaches (esc-hash, def-hash), positions left out (state 57), and by each
+;; file it read while it ran (state 55, which runtime/eb.c's read-file
+;; pushes each path to, compiled or not), as a $'s entry (97) is: "0\nN\n",
+;; N lines "digest path", then "passed". An effect but read-file, or a
+;; value def that read a file (before the test ran), makes a test run every
+;; time; a test that fails runs every time. State 56: #(dir out report
+;; passed failed cached ran nodes hashes), report the error's report (native.eb's),
+;; ran how many ran, nodes and hashes a test key's own def-node and def-hash memos.
+(def (test-form? items)
+  (and (= (vector-length items) 3) (eq? (vector-ref items 0) '%test) (str? (test-name items))))
+(def (test-name items) (let n (vector-ref items 1) (if (const? n) (const-value n) n)))
+(def (test-st i) (vector-ref (st 56) i))
+(def (test-bump! i) (vector-set! (st 56) i (+ (test-st i) 1)))
+(def (run-test c)
+  (let* ((items (core-items c)) (name (test-name items)) (thunk (vector-ref items 2))
+         (h (with-slot 57 #t (fn () (esc-hash thunk))))
+         (key (content-digest (string-concat (list (cache-st 10) " test " name " " (car h)))))
+         (path (path-join (test-st 0) (string-append key ".test")))
+         (r (if (eq? (cdr h) #t) (cons #f nil) (try (fn () (read-text path)))))
+         (entry (if (car r) (esc-entry (cdr r)) #f))
+         (label (string-append "test " (show-value name))))
+    (if (pair? entry)
+        (do (test-bump! 5) (test-trace label "cached") nil)
+        (let* ((reads (transient (vector)))
+               (res (with-slot 55 reads (fn () (try (fn () (eb-ev (core (vector thunk) (core-where c)) (st 6))))))))
+          (do (test-bump! 6)
+              (if (car res)
+                  (do (test-bump! 3)
+                      ((test-st 1) (string-append label ": passed"))
+                      (if (eq? (cdr h) #t) (test-trace label "effects: it runs every time") (test-store! path (vec->list reads))))
+                  (do (test-bump! 4)
+                      ((test-st 1) (string-append label ": failed"))
+                      ((test-st 2) (cdr res))))
+              nil)))))
+(def (test-trace label what) (if (cache-st 1) ((test-st 1) (string-concat (list label ": " what))) nil))
+(def (test-store! path reads)      ; its entry, if every file it read is there to digest
+  (let* ((ps (distinct-strs reads nil))
+         (ds (map (fn (p) (try (fn () (content-digest (read-text p))))) ps)))
+    (if (any-in? (fn (d) (not (car d))) ds) nil
+        ((cache-st 8) path (string-concat (cons "0\n" (cons (show-int (length ps)) (cons "\n"
+                          (append (flat-map (fn (pd) (list (cdr (cdr pd)) " " (car pd) "\n")) (zip-pairs ps ds))
+                                  (list "passed"))))))))))
+(def (distinct-strs xs seen)
+  (cond ((null? xs) (rev seen))
+        ((any-in? (fn (s) (equal? s (car xs))) seen) (distinct-strs (cdr xs) seen))
+        (else (distinct-strs (cdr xs) (cons (car xs) seen)))))
+(def (zip-pairs as bs) (if (null? as) nil (cons (cons (car as) (car bs)) (zip-pairs (cdr as) (cdr bs)))))
+(def (test-report out)             ; --test's summary, when it ran -> how many failed
+  (if (eq? (st 56) #f) 0
+      (let* ((p (test-st 3)) (f (test-st 4)) (k (test-st 5)))
+        (do (out (string-concat (list "tests: " (show-int (+ p k)) " passed, " (show-int f) " failed; "
+                                      (show-int (test-st 6)) " ran, " (show-int k) " cached")))
+            f))))
 ;; A definition's hash: its canonical text with what it reaches, the
 ;; definitions in one strongly connected component (Tarjan) hashed together
 ;; (Interp.def_hash) -> (hash . impure?)
 (def (def-hash name)
-  (let memo (cache-st 4)
+  (let memo (hash-memo 4)
     (if (map-has? memo name) (map-get memo name)
         (let* ((index (transient empty-map)) (low (transient empty-map)) (stack (transient (vector nil))) (on (transient empty-map)))
           (do (cache-strong! name memo index low stack on) (map-get memo name))))))
@@ -729,10 +793,12 @@
           (let comp (cache-pop-comp! v stack on)
             (let* ((parts (map (fn (m) (let nd (def-node m) (string-concat (list (symbol->string m) " " (vector-ref nd 0) " " (vector-ref nd 2)))))
                                comp))
-                   (impure (any-in? (fn (m) (vector-ref (def-node m) 3)) comp))
                    (ext (flat-map (fn (m) (keep (fn (d) (not (in-list? d comp))) (vector-ref (def-node m) 1))) comp))
                    (ext-h (map (fn (d) (car (map-get memo d))) ext))
-                   (impure (or impure (any-in? (fn (d) (cdr (map-get memo d))) ext)))
+                   (flag (foldl-flags (append (map (fn (m) (vector-ref (def-node m) 3)) comp)
+                                              (map (fn (d) (cdr (map-get memo d))) ext))))
+                   ;; a file a value def read was read before any test ran: no test's reads have it (110)
+                   (impure (if (and (eq? flag 'reads) (any-in? value-def? comp)) #t flag))
                    (h (content-digest (string-concat (list (join-sorted parts) " | " (join-sorted ext-h))))))
               (ex-each (fn (m) (map-set! memo m (cons (content-digest (string-append h (symbol->string m))) impure))) comp)))
           nil)))
@@ -751,7 +817,7 @@
 ;; A def's node (Interp.def_node): #(canon defs leaves impure?), defs the
 ;; definitions it mentions, leaves the other globals it mentions, by value
 (def (def-node name)
-  (let* ((form (map-get (cache-st 2) name)) (memo (cache-st 3)) (m (map-get memo name #f)))
+  (let* ((form (map-get (cache-st 2) name)) (memo (hash-memo 3)) (m (map-get memo name #f)))
     (if (and (pair? m) (eq? (car m) form)) (cdr m)
         (let* ((deps (transient empty-map)) (flags (transient (vector #f))) (gm (transient empty-map))
                (canon (core-canon form gm deps flags 0))
@@ -767,13 +833,27 @@
 (def (sort-syms xs)
   (letrec ins (fn (x ys) (if (or (null? ys) (str<? (symbol->string x) (symbol->string (car ys)) 0)) (cons x ys) (cons (car ys) (ins x (cdr ys)))))
     (letrec go (fn (xs) (if (null? xs) nil (ins (car xs) (go (cdr xs))))) (go xs))))
+;; A flag: #f pure, #t an effect (the def runs every time), 'reads: it
+;; reads files, and nothing else, while a test's key is made (110).
 (def (impure! flags) (vector-set! flags 0 #t))
+(def (merge-flag! flags f) (vector-set! flags 0 (worse-flag (vector-ref flags 0) f)))
+(def (worse-flag a b) (cond ((or (eq? a #t) (eq? b #t)) #t) ((or (eq? a 'reads) (eq? b 'reads)) 'reads) (else #f)))
+(def (foldl-flags fs) (if (null? fs) #f (worse-flag (car fs) (foldl-flags (cdr fs)))))
+(def (hash-memo i)                 ; 3 the nodes, 4 the hashes: a test's key's own (110), else the cache's
+  (if (st 57) (vector-ref (st 56) (+ i 4)) (cache-st i)))
+(def (value-def? name)             ; is name's def a value, not a function? (it ran before the tests)
+  (let items (core-items (map-get (cache-st 2) name))
+    (let e (vector-ref items 2)
+      (not (or (core? (vector-ref items 1))
+               (and (core? e) (> (vector-length (core-items e)) 0) (eq? (vector-ref (core-items e) 0) 'fn)))))))
 (def (core-canon a gm deps flags level)   ; Interp.core_canon, as text
   (cond ((cv-gsym? a)
          (if (contains? (symbol->string a) "·g" 0)
              (do (if (map-has? gm a) nil (map-set! gm a (map-size gm))) (string-append "g" (show-int (map-get gm a))))
              (string-append "c" (symbol->string a))))
-        ((sym? a) (do (if (or (in-list? a (config 'effects)) (eq? a 'offshore)) (impure! flags) nil)
+        ((sym? a) (do (cond ((and (st 57) (eq? a 'read-file)) (merge-flag! flags 'reads))   ; its reads are a test's key (110)
+                            ((or (in-list? a (config 'effects)) (eq? a 'offshore)) (impure! flags))
+                            (else nil))
                       (map-set! deps a #t)
                       (string-append "s" (symbol->string a))))
         ((const? a) (string-append "k" (value-canon (const-value a) flags)))
@@ -784,7 +864,7 @@
                (string-append "quote " (value-canon (if (pair? (cdr items)) (core-datum (cadr items)) nil) flags))
                (do (if (and (eq? h 'set!) (= level 0)) (impure! flags) nil)
                    (let lv (cond ((eq? h 'code) (+ level 1)) ((eq? h 'esc) (- level 1)) (else level))
-                     (string-concat (list "(" (core-where a) " "
+                     (string-concat (list "(" (if (st 57) "" (core-where a)) " "
                                           (string-join-with " " (map (fn (x) (core-canon x gm deps flags lv)) items)) ")")))))))
         (else (value-canon a flags))))
 (def (value-canon v flags)         ; Interp.value_canon, as text: a stage-0 value by content

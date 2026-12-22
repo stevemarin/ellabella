@@ -90,6 +90,7 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 ./eb [--cache=DIR [--cache-trace]] [--erase-check] [--check-proofs] [--check-core] [--unchecked] file.msp
 ./eb -v file.ella                           # an error with every position it names, the prelude's too (104)
 ./eb --check-inferred file.ella             # each call of an unannotated def checks the result inferred for it (118c)
+./eb --test [--cache=DIR] [--cache-trace] file.ella  # its tests run (110); a passing one is kept in DIR (else .eb-cache), rerun when its code, what it reaches or a file it read changes
 ./eb build file.msp [dir/name]              # run it, then write its kernels as C (41, 64)
 ./eb fmt [--check] file.ella ...            # format in place (106); --check: name those it would change, status 1
 ./eb check [--json] [--stdin] file.ella     # build it, not run it (107): its errors; --json: them and its names; --stdin: the editor's text

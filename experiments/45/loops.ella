@@ -9,8 +9,8 @@ import static "../../lib/streams.eb" s_range s_map s_sum
 
 # test and body are code: not test is code (R1) and the if generates an if
 # (R2). body is used in one branch only: a splice's arguments are lazy.
-splice unless(test, body: block):
-    if not test: body else: nil
+splice unless(c, body: block):
+    if not c: body else: nil
 
 # A kernel's loop, kfor: for is the prelude's (87). k is the splice's own variable: the caller's block sees
 # only i, which block(i) declares, bound to k's value.

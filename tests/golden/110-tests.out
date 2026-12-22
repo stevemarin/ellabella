@@ -1,0 +1,56 @@
+=== without --test: the program, its tests built but not run
+part 1: 31  part 2: 9
+
+=== --test: both run
+test "part 1, the sample": passed
+test "part 2, the sample": passed
+part 1: 31  part 2: 9
+tests: 2 passed, 0 failed; 2 ran, 0 cached
+
+=== again: none
+part 1: 31  part 2: 9
+tests: 2 passed, 0 failed; 0 ran, 2 cached
+
+=== part 2 edited: part 2's
+test "part 2, the sample": passed
+part 1: 31  part 2: 9
+tests: 2 passed, 0 failed; 1 ran, 1 cached
+
+=== part 1 on two lines, part 2 a line down: none (the same code)
+part 1: 31  part 2: 9
+tests: 2 passed, 0 failed; 0 ran, 2 cached
+
+=== part 1 edited: part 1's
+test "part 1, the sample": passed
+part 1: 31  part 2: 9
+tests: 2 passed, 0 failed; 1 ran, 1 cached
+
+=== the parse edited: both
+test "part 1, the sample": passed
+test "part 2, the sample": passed
+part 1: 31  part 2: 9
+tests: 2 passed, 0 failed; 2 ran, 0 cached
+
+=== the sample edited: both
+test "part 1, the sample": passed
+test "part 2, the sample": passed
+part 1: 31  part 2: 9
+tests: 2 passed, 0 failed; 2 ran, 0 cached
+
+=== a wrong answer: it fails, and runs again next time
+test "part 2, the sample": failed
+!! day.ella:23:28: error[assert]: assert failed: part2("sample.txt") == 10: the sides are [9, 10]
+    23 | test "part 2, the sample": assert part2("sample.txt") == 10
+       |                            ^^^^^^
+part 1: 31  part 2: 9
+tests: 1 passed, 1 failed; 1 ran, 1 cached
+
+status 1
+test "part 2, the sample": failed
+!! day.ella:23:28: error[assert]: assert failed: part2("sample.txt") == 10: the sides are [9, 10]
+    23 | test "part 2, the sample": assert part2("sample.txt") == 10
+       |                            ^^^^^^
+part 1: 31  part 2: 9
+tests: 1 passed, 1 failed; 1 ran, 1 cached
+
+status 1
