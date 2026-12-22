@@ -839,6 +839,16 @@ static inline int eb_index_fast(V x, V i, V *out) {
   if (kind == K_STR && k < (unsigned long)EB_STR_LEN(x)) return *out = EB_FIX((unsigned char)EB_STR_BYTES(x)[k]), 1;
   return 0;
 }
+/* x[i] where x is known to be a vector, or a string (120: a site's profile,
+   and a guard on x's kind): i a fixnum in range, or 0 */
+static inline int eb_vec_at(V x, V i, V *out) {
+  if (!EB_ISFIX(i) || (unsigned long)EB_UNFIX(i) >= (unsigned long)EB_NSHOWN(EB_OBJ(x))) return 0;
+  return *out = EB_OBJ(x)[1 + EB_UNFIX(i)], 1;
+}
+static inline int eb_str_at(V x, V i, V *out) {
+  if (!EB_ISFIX(i) || (unsigned long)EB_UNFIX(i) >= (unsigned long)EB_STR_LEN(x)) return 0;
+  return *out = EB_FIX((unsigned char)EB_STR_BYTES(x)[EB_UNFIX(i)]), 1;
+}
 /* unchecked-ref (73): an index a proof says is in bounds, which only the
    standard library emits (28, 40). The vector's kind is still checked, since
    a proof is about its index alone; the index isn't, but in a debug build

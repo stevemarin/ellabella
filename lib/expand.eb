@@ -79,7 +79,10 @@
 ;; the debugger's hook at a call form, (f e env) (core.eb's, 115), or #f,
 ;; 60 under the debugger, each generated binder's name as written (code.eb's
 ;; cv-fresh: x·g12 -> x1), else #f, 61 why a cached def regenerated (117,
-;; "why" below): #(version owns $s), or #f until a miss asks.
+;; "why" below): #(version owns $s), or #f until a miss asks, 62 what each
+;; x[i] site has been given while the compiler is on (120: native.eb's
+;; site profile, a map of position to bits), else #f, and 63 the position
+;; of the x[i] the evaluator is running, or #f (core.eb's core-located).
 
 (import "read.eb")
 (import "code.eb")
@@ -130,6 +133,7 @@
         (push! s #f)                       ; 58: --erased (113)
         (push! s #f) (push! s #f)          ; 59, 60: the debugger's hook and names (115)
         (push! s #f)                       ; 61: why defs regenerated (117)
+        (push! s #f) (push! s #f)          ; 62, 63: what x[i] sites saw, the site running (120)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))

@@ -427,6 +427,14 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   fails, so every other case and every error is `index`'s. A constant of more than `image-limit` (256) objects
   (`datum-count`) is made at load by `eb_datum_image` from its image (`c-image-dump`, 32) as one string literal; one an
   image can't hold is `datum-c`'s calls as before.
+- Since 120, while the compiler is on (state 62 a map builder, set where state 29 is), core.eb's `core-located` makes
+  an `(index x k)` form's position state 63 while its call runs (put back after, so nested sites nest), and native.eb's
+  `index` calls `site-note!`, which ors a bit into the site's entry: 1 a vector and a fixnum, 2 a string and a fixnum,
+  4 anything else. unit-text's resolver answers `(%site . position)` with `site-bits`. hosted.eb's `comp-index` tests
+  only `K_VEC` (`eb_vec_at`) or `K_STR` (`eb_str_at`) for a site of bits 1 or 2; `lift` takes the function's own name
+  (`self`), finds the parameters every self-call outside a `fn` passes on unchanged (`invariant-params`, `passes-on?`),
+  and puts `(%guard cf c)` entries in env, so `kind-guard` uses a flag `gd_c_vec` that `guard-decls` declares before
+  `top:`. tier-call no longer adds a trapped call's steps to what was spent.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

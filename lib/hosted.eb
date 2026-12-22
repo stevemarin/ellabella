@@ -423,7 +423,7 @@
                 ((eq? (car g) 'fn)
                  (let* ((f (cdr g)) (entry (list 'fn (unique st (string-append "g_" (sym-c x))) (length (cadr f)) nil)))
                    (do (map-set! gs x entry)
-                       (lift (cadr entry) (cadr f) nil (caddr f) k nil)
+                       (lift (cadr entry) (cadr f) nil (caddr f) k nil x)
                        entry)))
                 (else (let entry (list 'const (constant st (cdr g)))
                         (do (map-set! gs x entry) entry))))))))
@@ -492,34 +492,82 @@
                                 bs)
                            env)))
         (do (map (fn (b) (let entry (cdr (assoc (car b) env2))
-                           (lift (cadr entry) (cadr (cadr b)) fv (caddr (cadr b)) k env2)))
+                           (lift (cadr entry) (cadr (cadr b)) fv (caddr (cadr b)) k env2 (car b))))
                  bs)
             (comp body k env2 tl)))))
 
 (def (comp-fn e k env)             ; an anonymous function: lifted, then a closure
   (let* ((fv (free e env)) (entry (list 'fn (fresh (k-st k) "lam") (length (cadr e)) fv)))
-    (do (lift (cadr entry) (cadr e) fv (caddr e) k env)
+    (do (lift (cadr entry) (cadr e) fv (caddr e) k env #f)
         (closure-of entry k))))
 
 ;; The C function cf: its parameters, then fv, the C names of its free
 ;; variables, which keep their names inside, so env's entries for them
 ;; still hold. A call to itself in tail position is a jump to top.
-(def (lift cf params fv body k env)
+;; self: the name the function calls itself by, or #f. A parameter that
+;; every call of self that may jump to top passes on unchanged keeps its
+;; value through the loop (passes-on?), so a guard on it (120's,
+;; comp-index) is tested once, before top.
+(def (lift cf params fv body k env self)
   (let* ((st (k-st k))
          (pcs (map (fn (x) (unique st (string-append "v_" (sym-c x)))) params))
-         (env2 (foldl (fn (en pc) (bind-var (car pc) (cdr pc) en)) env (zip params pcs)))
+         (inv (invariant-params self params body))
+         (env2 (cons (list '%fn cf)
+                     (append (map (fn (pc) (list '%guard cf (cdr pc))) (keep-pairs (fn (pc) (member? (car pc) inv)) (zip params pcs)))
+                             (foldl (fn (en pc) (bind-var (car pc) (cdr pc) en)) env (zip params pcs)))))
          (ps (map (fn (c) (string-append "V " c)) (append pcs fv)))
          (head (string-append "static V " cf "(" (if (null? ps) "void" (comma ps)) ")"))
-         (pb (comp body k env2 (list cf pcs))))
+         (pb (comp body k env2 (list cf pcs)))
+         (guards (guard-decls st pcs)))
     (do (push! (st-protos st) (string-append head ";"))
         (push! (st-funs st)
                (string-join (append (cons (string-append head " {")
                                           (cons "  EB_ENTER;" (append (if (positions? k) (list "  EB_POS_ENTER;") nil)
-                                                                      (if (loops? (car pb)) (list "top:;") nil))))
+                                                                      (append guards (if (loops? (car pb)) (list "top:;") nil)))))
                                     (append (indent (if (positions? k) (drop-repeats (car pb)) (car pb)))
                                             (append (if (positions? k) (list "  EB_POS_LEAVE;") nil)
                                                     (list (string-append "  return EB_LEAVE(" (cdr pb) ");") "}"))))
                             "\n")))))
+(def (keep-pairs f xs) (cond ((null? xs) nil) ((f (car xs)) (cons (car xs) (keep-pairs f (cdr xs)))) (else (keep-pairs f (cdr xs)))))
+(def (invariant-params self params body)
+  (if (not (sym? self)) nil
+      (letrec go (fn (ps i)
+                   (cond ((null? ps) nil)
+                         ((passes-on? self i (car ps) body) (cons (car ps) (go (cdr ps) (+ i 1))))
+                         (else (go (cdr ps) (+ i 1)))))
+        (go params 0))))
+;; Does every call (self a ...) that could jump to top pass p on as its
+;; argument i? One inside a fn, or a letrec's function, is a C call that
+;; gets its own guards; one where a let has rebound p passes another value.
+(def (passes-on? self i p e)
+  (cond ((not (pair? e)) #t)
+        ((one-of? (car e) '(quote %const fn)) #t)
+        ((eq? (car e) 'let)
+         (and (passes-on? self i p (caddr e))
+              (if (eq? (cadr e) p) (not (calls? self (cadddr e))) (passes-on? self i p (cadddr e)))))
+        ((eq? (car e) 'letrec)
+         (let b (letrec-body e) (if (member? p (map car (group e))) (not (calls? self b)) (passes-on? self i p b))))
+        ((eq? (car e) self) (and (> (length (cdr e)) i) (eq? (nth (cdr e) i) p) (every-passes-on? self i p (cdr e))))
+        (else (every-passes-on? self i p e))))
+(def (every-passes-on? self i p es)
+  (or (not (pair? es)) (and (passes-on? self i p (car es)) (every-passes-on? self i p (cdr es)))))
+(def (calls? self e)               ; is there a call of self in e, outside a fn?
+  (cond ((not (pair? e)) #f)
+        ((one-of? (car e) '(quote %const fn)) #f)
+        ((eq? (car e) self) #t)
+        (else (any-calls? self e))))
+(def (any-calls? self es) (and (pair? es) (or (calls? self (car es)) (any-calls? self (cdr es)))))
+;; The guards comp-index asked of the function's parameters (120): each a
+;; flag tested once, at entry.
+(def (guard-decls st pcs)
+  (foldr (fn (pc acc)
+           (foldr (fn (kd acc2)
+                    (if (map-has? (st-done st) (guard-name pc kd))
+                        (cons (string-append "  int " (guard-name pc kd) " = eb_kind_is(" pc ", " (car kd) ");") acc2)
+                        acc2))
+                  acc (list (list "K_VEC" "vec") (list "K_STR" "str"))))
+         nil pcs))
+(def (guard-name pc kd) (string-append "gd_" pc "_" (cadr kd)))
 (def (loops? lines)                ; does a body jump back to its start?
   (and (pair? lines) (or (ends-with? (car lines) "goto top;") (loops? (cdr lines)))))
 (def (ends-with? s end)
@@ -569,19 +617,41 @@
 ;; at a fixnum in range is read in place (eb_index_fast); anything else
 ;; calls index as before, its errors included. The arguments are computed
 ;; once, and the call is given their values.
+(def (kind-guard a x kd k env)     ; C: is x of kd's kind? A parameter's flag, if lift may hoist it
+  (let* ((b (if (sym? a) (assoc a env) #f))
+         (c (if (and (pair? b) (eq? (cadr b) 'var)) (caddr b) #f))
+         (cur (assoc '%fn env)))
+    (if (and (str? c) (pair? cur) (guarded? env (cadr cur) c))
+        (let name (guard-name c kd) (do (map-set! (st-done (k-st k)) name #t) name))
+        (string-append "eb_kind_is(" x ", " (car kd) ")"))))
+(def (guarded? env cf c)
+  (and (pair? env) (or (and (eq? (car (car env)) '%guard) (equal? (cadr (car env)) cf) (equal? (caddr (car env)) c))
+                       (guarded? (cdr env) cf c))))
 (def (index-call? h args env k)
   (and (eq? h 'index) (not (pair? (assoc h env))) (= (length args) 2) (shared-unit? k)
        (eq? (car (global-entry 'index k)) 'dyn)))
+;; Since 120 a site that has been given only vectors (or only strings) and
+;; fixnums, by its profile (native.eb's site-bits), tests that kind alone:
+;; once, at the function's entry, when x is a parameter its loop passes on
+;; unchanged (lift's guards), else here. The bounds are still checked;
+;; whatever fails calls index as before.
 (def (comp-index args k env at)
-  (let* ((p (seq (map (fn (a) (comp a k env #f)) args)))
+  (let* ((px (comp (car args) k env #f)) (pi (comp (cadr args) k env #f))
          (ph (comp-global 'index k))
-         (t (fresh (k-st k) "t")))
-    (cons (append (car p)
+         (t (fresh (k-st k) "t"))
+         (bits (if (str? at) ((k-global k) (cons '%site at)) #f))
+         (kd (cond ((eq? bits 1) (list "K_VEC" "vec")) ((eq? bits 2) (list "K_STR" "str")) (else #f)))
+         (x (cdr px)) (i (cdr pi))
+         (fast-test (if (pair? kd)
+                   (string-append "(" (kind-guard (car args) x kd k env) " && eb_" (cadr kd) "_at(" x ", " i ", &" t "))")
+                   (string-append "eb_index_fast(" x ", " i ", &" t ")"))))
+    (cons (append (car px)
+                  (append (car pi)
                   (append (list (string-append "V " t ";")
-                                (string-append "if (!eb_index_fast(" (comma (cdr p)) ", &" t ")) {"))
+                                (string-append "if (!" fast-test ") {"))
                           (append (indent (append (car ph) (pos-lines at)))
-                                  (list (string-append "  " t " = EB_CALL2(" (comma (cons (cdr ph) (cdr p))) ");")
-                                        "}"))))
+                                  (list (string-append "  " t " = EB_CALL2(" (cdr ph) ", " x ", " i ");")
+                                        "}")))))
           t)))
 
 ;; An annotated function's entry, (typed-entry 'SIG x ...) (types.eb, 118c):

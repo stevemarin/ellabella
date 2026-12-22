@@ -1,0 +1,16 @@
+=== a loop over a vector, compiled (120/loop.ella, its own units)
+compiled: #t sum: 499500
+a string, failing the guard: 294
+LangError: vector-ref: index 1000 out of range for length 1000
+  at loop.ella:3:51
+total's C: one test of w's kind: #t
+  at entry, before the loop: #t
+  each access the guard's flag and the bounds: #t
+  not index's tests: #t
+the same output and the same units on two runs: #t
+
+=== a function whose warm-up calls trap
+risky compiled: #f
+safe compiled, when compiling: #t
+risky still says: LangError: risky: no
+  at 120-profile-guided-tiering.ella:54:16

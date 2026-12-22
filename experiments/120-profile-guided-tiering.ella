@@ -1,0 +1,61 @@
+# 120 — profile-guided tiering
+#
+# A function is interpreted until its calls have spent what a compile
+# costs (65, 77). What the interpreter saw was thrown away; now some of it
+# is kept, and compiling specializes on it.
+#
+# While the compiler is on, the evaluator notes what each x[i] site is
+# given, by the site's position (core.eb's core-located, native.eb's
+# site-note!): a vector and a fixnum, a string and a fixnum, or anything
+# else. hosted.eb's comp-index reads a site's profile: one given only
+# vectors (or only strings) tests that kind alone, and when x is a
+# parameter that the loop a tail call makes passes on unchanged, it tests
+# it once, at the function's entry, before the loop. The bounds are still
+# checked at each access, and a value that fails the guard calls index as
+# 119 does, so the output is the same. Noting costs no steps, so a
+# function is compiled when it was before, and the same input compiles the
+# same code.
+#
+# A call that traps is no longer counted: a function whose warm-up calls
+# fail would likely be compiled for nothing.
+#
+# The acceptance test: a loop over a vector compiled with one guard that it
+# is a vector instead of index's tests on each access (its bounds still
+# checked), a guard that fails falling back with the same output, a
+# trapping function not compiled during its warm-up, compiled code the same
+# on two runs, and every experiment's output unchanged (tests/all.py).
+
+import "../lib/std.ella" split_lines
+
+print("=== a loop over a vector, compiled (120/loop.ella, its own units)")
+def units(): split_lines(cdr(run_process(["sh", "120/units.sh"], "")))
+first = units()
+second = units()
+def upto(ls, mark):                   # the lines before mark
+    if null?(ls) or car(ls) == mark: [] else: cons(car(ls), upto(cdr(ls), mark))
+def after(ls, mark):                  # the lines after mark
+    if null?(ls): [] elif car(ls) == mark: cdr(ls) else: after(cdr(ls), mark)
+for l in upto(first, "=== units"): print(l)
+fn_lines = after(first, "=== total")
+def count(ls, s):                     # the lines with s
+    if null?(ls): 0 elif string_find(car(ls), s, 0) >= 0: 1 + count(cdr(ls), s) else: count(cdr(ls), s)
+def place(ls, s, i):                  # the first line with s, counting from i
+    if null?(ls): -1 elif string_find(car(ls), s, 0) >= 0: i else: place(cdr(ls), s, i + 1)
+print("total's C: one test of w's kind:", count(fn_lines, "eb_kind_is(") == 1)
+print("  at entry, before the loop:", place(fn_lines, "gd_v_w_1_vec = eb_kind_is(v_w_1, K_VEC)", 0) >= 0
+      and place(fn_lines, "gd_v_w_1_vec = ", 0) < place(fn_lines, "top:;", 0))
+print("  each access the guard's flag and the bounds:", count(fn_lines, "(gd_v_w_1_vec && eb_vec_at(v_w_1, ") > 0)
+print("  not index's tests:", count(fn_lines, "eb_index_fast(") == 0)
+print("the same output and the same units on two runs:", first == second)
+
+print("")
+print("=== a function whose warm-up calls trap")
+def risky(k, acc):                    # about 100,000 steps a call, then an error
+    if k == 0: error("risky: no") else: risky(k - 1, acc + 1)
+def safe(k, acc):                     # the same, returning
+    if k == 0: acc else: safe(k - 1, acc + 1)
+for k in range(0, 100): try(() => risky(10000, 0))
+for k in range(0, 100): safe(10000, 0)
+print("risky compiled:", compiled?(risky))
+print("safe compiled, when compiling:", not compiling?() or compiled?(safe))
+print("risky still says:", cdr(try(() => risky(3, 0))))

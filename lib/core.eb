@@ -176,14 +176,22 @@
 
 ;; An error gets the position of the innermost form that has one, as
 ;; Interp.ev gives it: a message that has a position already keeps it.
+;; While the compiler is on (state 62), an x[i] form's position is the
+;; site running (state 63) as its call is made, so native.eb's index notes
+;; what the site was given (120); the site before is put back after.
 (def (core-located e thunk)
   (let w (core-where e)
     (if (= (string-length w) 0) (thunk)
-        (let r (try thunk)
-          (if (car r) (cdr r)
-              (let msg (error-message (cdr r))
-                (error (if (or (contains? msg "\n  " 0) (stage-error? msg)) msg
-                           (string-append msg "\n  " w)))))))))
+        (let* ((site? (and (not (eq? (st 62) #f)) (index-form? e)))
+               (saved (if site? (let s (st 63) (do (st-set! 63 w) s)) #f))
+               (r (try thunk)))
+          (do (if site? (st-set! 63 saved) nil)
+              (if (car r) (cdr r)
+                  (let msg (error-message (cdr r))
+                    (error (if (or (contains? msg "\n  " 0) (stage-error? msg)) msg
+                               (string-append msg "\n  " w))))))))))
+(def (index-form? e)
+  (let fs (core-items e) (and (= (vector-length fs) 3) (eq? (vector-ref fs 0) 'index))))
 (def (core-not-a-bool form v)     ; a condition is true or false (90b)
   (error (string-append form ": the condition is " (show-value v) ", not a bool")))
 (def (stage-error? msg)

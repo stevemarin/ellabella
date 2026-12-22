@@ -1,0 +1,8 @@
+# 120's loop: total's w[i] is given only vectors while it warms up
+def total(w, i, n, acc):
+    if i == n: acc else: total(w, i + 1, n, acc + w[i])
+w = list->vector(range(0, 1000))
+for k in range(0, 1000): total(w, 0, 1000, 0)
+print("compiled:", compiled?(total), "sum:", total(w, 0, 1000, 0))
+print("a string, failing the guard:", total("abc", 0, 3, 0))
+print(cdr(try(() => total(w, 0, 1001, 0))))

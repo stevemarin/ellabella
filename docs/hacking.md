@@ -41,7 +41,9 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 
 ## The runtime and generated code
 
-- New runtime state goes in runtime/eb.c's `eb_shared` struct. A unit's text must depend on its functions alone.
+- New runtime state goes in runtime/eb.c's `eb_shared` struct. A unit's text must depend on its functions alone, and on
+  what its `x[i]` sites were given (120's profiles, keyed by position): never on time or on values that vary from run
+  to run. A new state slot goes at the end of expand.eb's `ex-init!` (62 and 63 are 120's).
 - A unit that fails to build leaves its function interpreted silently: surface the error when one should compile.
 - A map's keys come out in the order they were added (94b), not by hash: runtime/eb.c's `eb_trie_build` sorts by
   `eb_trie_hash`, which must be exactly the trie's 50 bits.

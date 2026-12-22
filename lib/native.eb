@@ -95,6 +95,7 @@
                  (fn (name)
                    (let n (let l (assoc name linked) (if (pair? l) (cdr l) name))
                      (cond ((eq? n '%shared-unit) (if keyed (cons 'shared #t) #f))
+                           ((and (pair? n) (eq? (car n) '%site)) (if keyed (site-bits (cdr n)) #f))   ; (120)
                            ((not (sym? n)) #f)
                            ((not (map-has? globals n)) #f)
                            ((let v (map-get globals n) (and (prim? v) (= (length (record-fields v)) 3)))
@@ -329,6 +330,21 @@
     (letrec go (fn (i) (if (= i (vector-length a)) (freeze! b) (do (push! b (vector-ref a i)) (go (+ i 1)))))
       (go 0))))
 (def (name-text x) (if (sym? x) (symbol->string x) x))
+;; A site's profile (120): what the x[i] at a position has been given while
+;; the compiler is on, as bits: 1 a vector and a fixnum, 2 a string and a
+;; fixnum, 4 anything else (a map, a staged function, code, a builder, a
+;; list). hosted.eb's comp-index asks for a site's bits (unit-text's
+;; (%site . position)) and specializes on them. Noting costs no steps, so
+;; when a function is compiled is the same as before.
+(def (site-note! w a)
+  (let* ((m (st 62)) (old (map-get m w 0))
+         (bit (cond ((not (and (= (vector-length a) 2) (fixnum-value? (a1 a)))) 4)
+                    ((vector? (a0 a)) 1)
+                    ((str? (a0 a)) 2)
+                    (else 4))))
+    (if (= (mod (/ old bit) 2) 1) nil (map-set! m w (+ old bit)))))
+(def (fixnum-value? x) (and (int? x) (>= x -4611686018427387904) (< x 4611686018427387904)))
+(def (site-bits w) (let m (st 62) (if (and (not (eq? m #f)) (map-has? m w)) (map-get m w) #f)))
 (def (index-map m k)               ; m[k] (92): some(v) or none(); v itself for a key proof (prelude's key-in)
   (if (record-of? k 'key-in)
       (let kk (record-get k 'key-in 1)
@@ -443,7 +459,7 @@
    (list 'generated -1 (fn (a) (if (staged? (a0 a)) (generated (a0 a) (frame->list a 1))
                                    (error "generated: expected a function with [] parameters"))))
    (list 'staged-fn 3 (fn (a) (make-staged (a0 a) (a1 a) (a2 a))))
-   (list 'index -1 (fn (a) (let r (staged-index (a0 a) (frame->list a 1))
+   (list 'index -1 (fn (a) (let r (do (if (str? (st 63)) (site-note! (st 63) a) nil) (staged-index (a0 a) (frame->list a 1)))
                              (cond ((not (eq? r #f)) r)
                                    ((map? (a0 a)) (index-map (a0 a) (a1 a)))
                                    ((str? (a0 a)) (string-ref (a0 a) (in-range "string-ref" (a1 a) (string-length (a0 a)))))
@@ -756,7 +772,7 @@
             (st-set! 36 (fn (f args) (unit-apply f args)))    ; compiled code calling back (68), and hosted-load's (78)
             (st-set! 37 (fn (op a b c) (unit-service op a b c)))   ; and asking (69): instances too (94c)
             (st-set! 48 (fn (op a b) (big-op op a b)))       ; integers past i64 (99, runtime/eb.c's EB_BIGNUM_SLOT)
-            (if compiling (st-set! 29 (compiler read cc load-c)) nil)
+            (if compiling (do (st-set! 29 (compiler read cc load-c)) (st-set! 62 (transient empty-map))) nil)
             (let r (try (fn () (cond
                                ((eq? mode 'fmt)                   ; ./eb fmt (106)
                                 (if (> (format-files files (in-list? "--check" flags) out read write-c) 0) (c-exit 1) nil))
@@ -2544,6 +2560,12 @@
 (def (cc-load c) (vector-ref c 1))
 (def (cc-memo c) (vector-ref c 2))
 
+;; Since 120 a call that traps isn't counted: a function whose warm-up
+;; calls fail would likely be compiled for nothing, so it waits for calls
+;; that return. And while the compiler is on, the evaluator notes what each
+;; x[i] site is given (core.eb's core-located, site-note! above), which the
+;; compiler specializes on (hosted.eb's comp-index); it costs no steps.
+;;
 ;; A tier: (spent stage fast timing count): steps spent interpreted, the
 ;; stage (0 interpreted, 2 compiled, 3 not compilable; 65's 1, probed and
 ;; not built, is gone since 77), the hosted-fn once compiled, the step count
@@ -2567,7 +2589,7 @@
                   (r (try slow))
                   (spent (+ (vector-ref tier 0) (- (ticks) t0))))
              (do (vector-set! tier 3 #f)
-                 (vector-set! tier 0 spent)
+                 (if (car r) (vector-set! tier 0 spent) nil)   ; a call that trapped isn't counted (120)
                  (if (car r) nil (rethrow (cdr r)))
                  (if (tier-compiled? tier) nil (tier-due! tier spent get-fast))
                  (cdr r)))))))
