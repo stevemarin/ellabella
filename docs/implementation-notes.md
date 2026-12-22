@@ -358,6 +358,16 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   after the run. A divergence is kept in the log's state, so a run whose `try` caught it still fails. `--stop-at=N`
   calls `stop-at!` (runtime/eb.c's `eb_stop_at`: `eb_shared`'s `stop_at`) with `(ticks)` + N before run-program; past
   it every `eb_tick` traps "stopped at step", which `rr-stopped` turns into the run's end.
+- Since 115 eval.eb's call branch asks `(%hooked?)` and calls `(%hook-apply e env)` with the form and its environment
+  before the call; core.eb's `core-hooked?` is a tracing meter or the debugger (state 59, a closure native.eb's
+  `dbg-at` makes), and `core-hook-apply` tells a form (the debugger's) from a function (the meter's, or, with only the
+  debugger on, a closure's body as a `%tail`, so ev-call's tail calls stay). Under the debugger code.eb's `cv-fresh`
+  keeps each generated binder's name in state 60 (`t·g12` was `t0`: base-name drops digits). native.eb's rr has a debug
+  mode (pending entries given back, then calls made, all kept in `done`); `back` writes them and calls `exec-self`
+  (runtime/eb.c: execv of /proc/self/exe, stdin seeked to where stdio read to) with `--replay`, `--record` and
+  `--debug-to=` the step of the call before, which makes print quiet (state 43) until `dbg-at` reaches it.
+  runtime/eb.c's `eb_big_stack` unbuffers stdin when the arguments have `--debug`, so a pipe's unread commands are the
+  new process's.
 - Since 118a lib/types.eb's `type-check-full` checks twice: 90's pass (`'infer` off: joins to `any`, no inferred
   signatures, no declarations) whose `'supplied` instances rewrite the forms, then 118a's, whose errors stop the build.
   The second gives each unannotated def a signature `(() (any ...) r labels)` (`'inferred`), `r` from `%none`, and runs

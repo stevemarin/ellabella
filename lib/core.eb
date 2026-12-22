@@ -225,9 +225,20 @@
 ;; A trace (66) records each closure call eval.eb makes: (1 n roots) as it
 ;; is entered, roots the traced objects the closure and its arguments reach,
 ;; and (2 n results value) as it returns (code.eb's meters).
-(def (core-hooked?) (let m (st 31) (if (eq? m #f) #f (not (eq? (vector-ref m 4) #f)))))
+;; A hook: a meter that traces calls (21, 34), or a debugger (115, state 59:
+;; what it does at a call form, (f e env)). eval.eb asks at each call form,
+;; (%hook-apply e env), and in a call, (%hook-apply g args); with only the
+;; debugger on, a closure's body is still a tail, so a loop stays a loop.
+(def (core-hooked?) (or (core-metered?) (not (eq? (st 59) #f))))
+(def (core-metered?) (let m (st 31) (if (eq? m #f) #f (not (eq? (vector-ref m 4) #f)))))
 (def (core-hook-apply g args)
-  (if (core-closure? g) (m-call g args (fn () (eb-apply g args))) (eb-apply g args)))
+  (cond ((core? g) (if (eq? (st 59) #f) nil ((st 59) g args)))
+        ((core-metered?) (if (core-closure? g) (m-call g args (fn () (eb-apply g args))) (eb-apply g args)))
+        ((and (core-closure? g) (not (core-generating?)))
+         (let ps (core-items (core-closure-params g))
+           (do (if (= (vector-length ps) (vector-length args)) nil (core-arity-error g (vector-length args)))
+               (make-record '%tail (core-closure-body g) (core-extend (core-closure-env g) (core-closure-params g) args)))))
+        (else (eb-apply g args))))
 (def (m-call g args thunk)
   (let* ((m (st 31)) (tr (vector-ref m 4)) (n (vector-ref m 6)))
     (do (vector-set! m 6 (+ n 1))

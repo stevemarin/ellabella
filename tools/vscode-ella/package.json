@@ -1,7 +1,7 @@
 {
   "name": "ella",
   "displayName": "ellabella2 (.ella)",
-  "description": "Highlighting, folding and a language server for .ella files",
+  "description": "Highlighting, folding, a language server and a debugger for .ella files",
   "version": "0.1.0",
   "publisher": "ellabella2",
   "private": true,
@@ -14,7 +14,8 @@
   ],
   "main": "./extension.js",
   "activationEvents": [
-    "onLanguage:ella"
+    "onLanguage:ella",
+    "onDebug"
   ],
   "contributes": {
     "languages": [
@@ -36,6 +37,58 @@
         "editor.formatOnSave": true
       }
     },
+    "breakpoints": [
+      {
+        "language": "ella"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "ella",
+        "label": "ellabella2",
+        "languages": [
+          "ella"
+        ],
+        "program": "./debug-adapter.js",
+        "runtime": "node",
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The .ella file to run",
+                "default": "${file}"
+              },
+              "args": {
+                "type": "array",
+                "description": "Its arguments (command_line())",
+                "default": []
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Stop at its first call",
+                "default": false
+              },
+              "eb": {
+                "type": "string",
+                "description": "The ./eb to run it with; empty: the nearest above the file, else this extension's checkout"
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "ella",
+            "request": "launch",
+            "name": "Debug the .ella file",
+            "program": "${file}"
+          }
+        ]
+      }
+    ],
     "commands": [
       {
         "command": "ella.showGenerated",

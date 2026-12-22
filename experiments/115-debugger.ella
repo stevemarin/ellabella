@@ -1,0 +1,62 @@
+# 115 — a debugger
+#
+#   ./eb debug [--json] [--break=file:line ...] [--replay=LOG] file.ella [arg ...]
+#
+# c-debug steps through a kernel in gdb (29); nothing stepped through
+# ellabella code. ./eb debug runs a program interpreted with a hook at each
+# call that has a position in a .ella file, and stops at a breakpoint's
+# line (the line's first call each time the program reaches it), after a
+# step (the next call), or after back. Stopped, it reads commands from
+# stdin:
+#
+#   break file:line, delete file:line   a breakpoint, set or removed
+#   run (r), continue (c)               on to the next breakpoint
+#   step (s)                            to the next call
+#   back                                to the call before
+#   locals (l)                          the names in scope, innermost first,
+#                                       as the program wrote them
+#   print (p) name                      a local's or a global's value
+#   where (w), help, quit (q)
+#
+# back is 114's replay: the run so far is logged as it goes, and back
+# starts the program again in the same process (stdin and stdout go on)
+# with that log, quiet, until the step of the call before, so it is the
+# same run up to there. --json says each thing as "@" and a JSON object,
+# which tools/vscode-ella/debug-adapter.js turns into the Debug Adapter
+# Protocol, so VS Code drives it (tests/dap.py).
+#
+# The acceptance test: a breakpoint in an AoC program's loop
+# (examples/aoc/2026/day02.ella's part2) hit, its locals shown, a step back
+# to the call before, and on from there.
+
+import "../lib/std.ella" split_lines starts_with? filter string->int
+
+# a session: the commands, one a line, given to ./eb debug on day02 ->
+# what it printed, each stop's step left out (they change with std.ella),
+# then the steps it stopped at
+def session(commands):
+    r = run_process(["sh", "-c", "../eb debug ../examples/aoc/2026/day02.ella"], commands)
+    lines = split_lines(cdr(r))
+    def unstepped(l):
+        i = string_find(l, ", step ", 0)
+        if starts_with?(l, "-- stopped at ") and i >= 0: substring(l, 0, i) else: l
+    def step_of(l): string->int(substring(l, string_find(l, ", step ", 0) + 7, string_length(l)), 10)
+    for l in lines: print(unstepped(l))
+    print("status", car(r))
+    map(
+        fn(l): some_value(step_of(l)),
+        filter(fn(l): starts_with?(l, "-- stopped at ") and string_find(l, ", step ", 0) >= 0, lines)
+    )
+
+print("=== a breakpoint in part2's loop: its locals, a step back, on from there")
+steps = session(
+    "break day02.ella:50\nrun\nlocals\nprint total_counts\nprint dist\nback\nlocals\nback\nwhere\nstep\nstep\ncontinue\nlocals\ndelete day02.ella:50\ncontinue\n"
+)
+# back went to earlier steps, each the one before; step came back to where it was
+print("back went earlier:", nth(steps, 1) < nth(steps, 0) and nth(steps, 2) < nth(steps, 1))
+print("where says the same:", nth(steps, 3) == nth(steps, 2))
+print("stepping on reached the breakpoint's call again:", nth(steps, 5) == nth(steps, 0))
+print("continue went on:", nth(steps, 6) > nth(steps, 5))
+
+print("=== commands before it runs; one that needs a stop; step from the start")
+steps2 = session("locals\nfoo\nhelp\nstep\nwhere\nquit\n")

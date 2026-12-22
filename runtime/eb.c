@@ -973,6 +973,10 @@ static V eb_read_file(V path) { /* a file's bytes, as a string */
    big_stack does, and starts the program again under it. */
 static void eb_big_stack(char **argv) {
   struct rlimit r;
+  /* Under the debugger (--debug, 115) stdin is read a byte at a time, so
+     what this process hasn't used is there for the one exec-self starts. */
+  for (char **a = argv + 1; *a && strncmp(*a, "--", 2) == 0; a++)
+    if (strcmp(*a, "--debug") == 0) setvbuf(stdin, 0, _IONBF, 0);
   if (getrlimit(RLIMIT_STACK, &r) != 0 || r.rlim_cur == r.rlim_max) return;
   r.rlim_cur = r.rlim_max;
   if (setrlimit(RLIMIT_STACK, &r) == 0) execv("/proc/self/exe", argv);
@@ -998,6 +1002,28 @@ static V eb_stop_at(V n) {
   return EB_NIL;
 }
 static V eb_tick_count(void) { return EB_FIX(eb_ticks); }
+/* (exec-self args): this program again, args its arguments (strings), in
+   this process, so its stdin and stdout are this one's (115: the debugger
+   steps back by running to an earlier step). stdin goes on from where this
+   process has read it to, where it can seek. */
+static V eb_exec_self(V args) {
+  long n = 0;
+  for (V p = args; eb_kind_is(p, K_PAIR); p = eb_cdr(p)) n++;
+  char **argv = calloc((size_t)n + 2, sizeof *argv);
+  argv[0] = eb_argv[0];
+  long i = 1;
+  for (V p = args; eb_kind_is(p, K_PAIR); p = eb_cdr(p)) {
+    if (!eb_kind_is(eb_car(p), K_STR)) eb_trap("exec-self: expected a list of strings");
+    argv[i++] = strdup(EB_STR_BYTES(eb_car(p)));
+  }
+  fflush(stdout);
+  fflush(stderr);
+  long pos = ftell(stdin);
+  if (pos >= 0) lseek(0, pos, SEEK_SET);
+  execv("/proc/self/exe", argv);
+  eb_trap("exec-self: the program didn't start again");
+  return EB_NIL;
+}
 /* (clock-ns) (63): a monotonic clock, in nanoseconds: time-per-call's */
 static V eb_clock_ns(void) {
   struct timespec t;

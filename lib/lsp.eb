@@ -25,7 +25,7 @@
 (import "code.eb")
 (import "errors.eb")
 (import "types.eb")
-(export check-json)
+(export check-json json-str json-obj json-list)
 
 (def (json-str s)                  ; s as a JSON string: " \ and control bytes escaped, runs between them copied
   (let b (transient "\"")             ; (a run ends at an ASCII byte, so it never splits a character)

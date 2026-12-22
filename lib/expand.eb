@@ -75,7 +75,10 @@
 ;; while it ran, a builder of paths (runtime/eb.c's EB_READS_SLOT: its
 ;; read-file pushes each), or #f, 56 --test's state, or #f (110, "tests"
 ;; below), 57 is a test's key being made (its hashes leave positions out),
-;; 58 --erased: the program's forms run under the eval builder (113).
+;; 58 --erased: the program's forms run under the eval builder (113), 59
+;; the debugger's hook at a call form, (f e env) (core.eb's, 115), or #f,
+;; 60 under the debugger, each generated binder's name as written (code.eb's
+;; cv-fresh: x·g12 -> x1), else #f.
 
 (import "read.eb")
 (import "code.eb")
@@ -124,6 +127,7 @@
         (push! s #f)                       ; 54: the type check's info, what explains a run-time error (118a)
         (push! s #f) (push! s #f) (push! s #f)   ; 55-57: a test's reads, --test, a test's key being made (110)
         (push! s #f)                       ; 58: --erased (113)
+        (push! s #f) (push! s #f)          ; 59, 60: the debugger's hook and names (115)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))

@@ -22,7 +22,8 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 - `tools/tree-sitter-ella/`: the tree-sitter grammar of `.ella` files (105), for editors: `grammar.js`, the external
   scanner `src/scanner.c`, the generated `src/parser.c` (committed, so the tests need only cc), `queries/` (highlights,
   folds, indents) and `test/corpus/`. `tools/vscode-ella/`: the VS Code extension that uses it (`extension.js`), and
-  the language server it starts (`server.js`, 107), which runs `./eb check --json` and `./eb fmt`.
+  the language server it starts (`server.js`, 107), which runs `./eb check --json` and `./eb fmt`, and the debug
+  adapter (`debug-adapter.js`, 115), which runs `./eb debug --json`.
 - Docs: README.md (results table), docs/roadmap-usable.md (plan, §6.1 the open steps), docs/roadmap-done.md (the
   finished steps' rows), docs/reference.md (the language, its examples run by tests/reference.py), docs/guide.md,
   docs/surface-syntax.md, docs/types.md, docs/staged-types.md (a proposal beyond 118), docs/std.md (std.ella's
@@ -91,6 +92,7 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 ./eb -v file.ella                           # an error with every position it names, the prelude's too (104)
 ./eb --erased file.ella                     # the program run with its staging erased (113): brackets and run the identity, f[k] f called with k
 ./eb --record=LOG | --replay=LOG [--stop-at=N] file.ella  # its effects logged, or given back from the log (114); stopped at evaluator step N
+./eb debug [--json] [--break=file:line ...] [--replay=LOG] file.ella  # run under the debugger (115): commands on stdin (help), back replays
 ./eb --check-inferred file.ella             # each call of an unannotated def checks the result inferred for it (118c)
 ./eb --test [--cache=DIR] [--cache-trace] file.ella  # its tests run (110); a passing one is kept in DIR (else .eb-cache), rerun when its code, what it reaches or a file it read changes
 ./eb build file.msp [dir/name]              # run it, then write its kernels as C (41, 64)
@@ -109,6 +111,7 @@ python3 tests/reference.py [--update]       # docs/reference.md's examples print
 python3 tests/grammar.py [-v] [FILE ...]    # tree-sitter-ella on every .ella file: no ERROR where surface.eb reads it, the same statements, blocks and operators (105)
 python3 tests/format.py [-v] [FILE ...]     # ./eb fmt on a copy of every .ella file: the same forms and comments, no ERROR, idempotent (106)
 python3 tests/lsp.py [-v]                   # the language server driven over LSP on the AoC files (107); needs the extension's npm install and build
+python3 tests/dap.py [-v]                   # the debug adapter driven over DAP on an AoC file (115): a breakpoint, locals, step back; needs node
 python3 tests/typecheck.py [--update] [NAME ...]  # the type check on every program (118a): defs inferred, errors (none), literal sites, vs tests/golden/typecheck.out
 (cd tools/tree-sitter-ella && npm install && cd node_modules/tree-sitter-cli && node install.js)  # the tree-sitter CLI, once: npm skips its install script
 (cd tools/tree-sitter-ella && npx tree-sitter generate && npx tree-sitter test)  # after a change to grammar.js: src/parser.c again, then test/corpus/

@@ -70,6 +70,7 @@
                          ((or (eq? h 'code) (eq? h 'esc) (eq? h 'run) (eq? h 'set!) (eq? h 'while))
                           (%ev-py e env))
                          (else (do (%step!)
+                                   (if (%hooked?) (%hook-apply e env) nil)   ; the call, before it is made (115)
                                    (let r (%located e (fn () (ev-call f env)))
                                      (if (tail? r) (eb-ev (tail-e r) (tail-env r)) r)))))))))
           ((eq? k 'sym) (do (%step!) (%var e env)))

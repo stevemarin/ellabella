@@ -37,6 +37,7 @@ HARNESSES: dict[str, list[str]] = {
     "grammar": [PY, f"{T}/grammar.py"],
     "format": [PY, f"{T}/format.py"],
     "lsp": [PY, f"{T}/lsp.py"],
+    "dap": [PY, f"{T}/dap.py"],
     "typecheck": [PY, f"{T}/typecheck.py"],
     "verify": [PY, f"{T}/verify.py"],
     "mypy": ["uv", "run", "mypy"],

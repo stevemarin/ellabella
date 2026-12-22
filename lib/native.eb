@@ -669,6 +669,11 @@
 ;;                           from stdin, the session restored from
 ;;                           session.img if it is there; --prompt: prompt
 ;;                           for each line, else echo it
+;;   --debug [--json] [--break=file:line ...] [--debug-to=N]   ./eb debug
+;;                           (115): the program run under the debugger,
+;;                           its commands on stdin; --json: what it says as
+;;                           JSON, for the debug adapter; --debug-to=N:
+;;                           stopped first at step N's call (back)
 (def (native-main out read args built-stdlib compile-c run-c load-c clock call-c write-c io)
   (let* ((split (split-at-file (args) nil))   ; eb's flags, then the file, then the program's own arguments (101)
          (flags (car split))
@@ -762,10 +767,19 @@
                                               (caddr (assoc 'read-line io)) out read write-c))
                                ((eq? mode 'run)
                                    (do (if (> stop-n 0) (stop-at! (+ (ticks) stop-n)) nil)   ; (114)
+                                       (if (in-list? "--debug" flags)   ; ./eb debug (115)
+                                           (let d (dbg-state flags out (caddr (assoc 'read-line io)) quiet
+                                                             (fn (target breaks)
+                                                               (do (rr-write rr) (exec-self (dbg-args flags file program-args rr target breaks)))))
+                                             (do (st-set! 59 (fn (e env) (dbg-at d e env)))
+                                                 (st-set! 60 (transient empty-map))
+                                                 (dbg-start! d)))
+                                           nil)
                                        (let checked (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out (in-list? "--check-inferred" flags))))
                                          (if (in-list? "--stdin" flags)   ; its text from stdin (107's generated code)
                                              (run-source file ((caddr (assoc 'read-stdin io))) checked)
                                              (run-program file checked)))
+                                       (if (eq? (st 59) #f) nil (dbg-end out (json? flags)))
                                        ;; --emit=dir/name: then its kernels as C (ellabella2 build, 41)
                                        (let e (keep (fn (f) (bytes-at? f "--emit=" 0)) flags)
                                          (if (null? e) nil
@@ -804,18 +818,25 @@
 ;; call "N\n" and N bytes, an image of (name args ok value), value an
 ;; error's message when ok is #f. A replay's call must be the log's next,
 ;; by name and arguments. Neither touches what stage -1 reads (its imports,
-;; $), which a file's text already fixes. rr: #(mode path entries), entries
-;; the texts so far (newest first) or those left, write write-c, and
-;; diverged a replay's first divergence, which fails the run even if the
-;; program's own try caught it.
+;; $), which a file's text already fixes. rr: #(mode path pending write
+;; diverged done): pending the log's entries not yet given back, write
+;; write-c, diverged a replay's first divergence, which fails the run even
+;; if the program's own try caught it, done the entries so far (newest
+;; first), which the log written is. Under the debugger (115) the mode is
+;; debug: the log's entries given back (--replay's, if any), then the calls
+;; made and logged, so that stepping back can replay the run so far.
 (def (rr-names) '(read-file command-line read-line read-stdin write-file list-dir env-var run-process))
 (def (rr-state flags read write-c)
-  (let* ((rec (keep (fn (a) (bytes-at? a "--record=" 0)) flags))
-         (rep (keep (fn (a) (bytes-at? a "--replay=" 0)) flags)))
-    (cond ((pair? rec) (transient (vector 'record (substring (car rec) 9 (string-length (car rec))) nil write-c #f)))
-          ((pair? rep) (let p (substring (car rep) 9 (string-length (car rep)))
-                         (transient (vector 'replay p (rr-entries (read p) p) write-c #f))))
+  (let* ((rec (rr-flag flags "--record=")) (rep (rr-flag flags "--replay="))
+         (pending (if (eq? rep #f) nil (rr-entries (read rep) rep))))
+    (cond ((in-list? "--debug" flags)
+           (transient (vector 'debug (if (eq? rec #f) (c-temp-path ".ebrr") rec) pending write-c #f nil)))
+          ((str? rec) (transient (vector 'record rec nil write-c #f nil)))
+          ((str? rep) (transient (vector 'replay rep pending write-c #f nil)))
           (else #f))))
+(def (rr-flag flags f)             ; --f=VALUE's value, or #f
+  (let fs (keep (fn (a) (bytes-at? a f 0)) flags)
+    (if (null? fs) #f (substring (car fs) (string-length f) (string-length (car fs))))))
 (def (rr-entries text path)        ; the log's entries' texts, in order
   (if (bytes-at? text "ebrr1\n" 0) (rr-split text 6)
       (error (string-append "replay: " path " is not a log --record wrote"))))
@@ -831,20 +852,21 @@
                          (else p)))
            ps)))
 (def (rr-call rr name args f)      ; f's result, logged; or the log's
-  (if (eq? (vector-ref rr 0) 'record)
-      (let* ((r (try f))
-             (v (if (car r) (cdr r) (rr-message (cdr r)))))
-        (do (vector-set! rr 2 (cons (vector-ref (img-dump (list name args (car r) v) #f) 0) (vector-ref rr 2)))
-            (if (car r) v (error v))))
-      (let es (vector-ref rr 2)
-        (if (null? es)
-            (rr-diverged rr (string-append "replay: the log ends before " (rr-show name args)))
-            (let e (img-load (car es) #f #f)
-              (do (vector-set! rr 2 (cdr es))
-                  (if (and (eq? (car e) name) (equal? (cadr e) args))
-                      (if (caddr e) (cadddr e) (error (cadddr e)))
-                      (rr-diverged rr (string-append "replay: the run calls " (rr-show name args) " where the log has "
-                                                     (rr-show (car e) (cadr e)))))))))))
+  (let es (vector-ref rr 2)
+    (cond ((pair? es)
+           (let e (img-load (car es) #f #f)
+             (do (vector-set! rr 2 (cdr es))
+                 (if (and (eq? (car e) name) (equal? (cadr e) args))
+                     (do (rr-keep! rr (car es)) (if (caddr e) (cadddr e) (error (cadddr e))))
+                     (rr-diverged rr (string-append "replay: the run calls " (rr-show name args) " where the log has "
+                                                    (rr-show (car e) (cadr e))))))))
+          ((eq? (vector-ref rr 0) 'replay)
+           (rr-diverged rr (string-append "replay: the log ends before " (rr-show name args))))
+          (else (let* ((r (try f))
+                       (v (if (car r) (cdr r) (rr-message (cdr r)))))
+                  (do (rr-keep! rr (vector-ref (img-dump (list name args (car r) v) #f) 0))
+                      (if (car r) v (error v))))))))
+(def (rr-keep! rr text) (if (eq? (vector-ref rr 0) 'replay) nil (vector-set! rr 5 (cons text (vector-ref rr 5)))))
 (def (rr-diverged rr m)
   (do (if (eq? (vector-ref rr 4) #f) (vector-set! rr 4 m) nil) (error m)))
 (def (rr-message m)                ; a trap's message as error raises it again
@@ -852,10 +874,10 @@
 (def (rr-show name args)
   (string-append (symbol->string name) "(" (string-concat (rr-commas (map show-value args))) ")"))
 (def (rr-commas xs) (if (or (null? xs) (null? (cdr xs))) xs (cons (car xs) (cons ", " (rr-commas (cdr xs))))))
-(def (rr-write rr)                 ; --record's log, written
-  (if (and (not (eq? rr #f)) (eq? (vector-ref rr 0) 'record))
+(def (rr-write rr)                 ; the log so far, written (--record, the debugger)
+  (if (and (not (eq? rr #f)) (not (eq? (vector-ref rr 0) 'replay)))
       ((vector-ref rr 3) (vector-ref rr 1)
-       (string-concat (cons "ebrr1\n" (rr-framed (vector-ref rr 2) nil))))
+       (string-concat (cons "ebrr1\n" (rr-framed (vector-ref rr 5) nil))))
       nil))
 (def (rr-framed es out)            ; newest first -> "N\ntext" each, in order
   (if (null? es) out (rr-framed (cdr es) (cons (show-int (string-length (car es))) (cons "\n" (cons (car es) out))))))
@@ -866,11 +888,184 @@
 (def (rr-end rr out r)             ; the log written; a replay that finished having used all of it
   (cond ((eq? rr #f) r)
         ((eq? (vector-ref rr 0) 'record) (do (rr-write rr) r))
+        ((eq? (vector-ref rr 0) 'debug) r)
         ((not (car r)) r)
         ((str? (vector-ref rr 4)) (cons #f (vector-ref rr 4)))
         ((or (null? (vector-ref rr 2)) (eq? (cdr r) 'stopped)) r)
         (else (cons #f (string-append "replay: the run ended with " (show-int (length-of (vector-ref rr 2)))
                                       " of the log's calls not made")))))
+
+;; ---------------------------------------------------------------- the debugger (115)
+;; ./eb debug file.ella runs the program interpreted (--debug --interpret)
+;; with a hook at each call form (core.eb's, state 59): it stops there at a
+;; breakpoint (--break=file:line, or break), after step, or at a step
+;; --debug-to names, and reads commands from stdin (dbg-help). A call
+;; counts if it has a position, and it is the call's step that names it
+;; (77's count, from where the program starts). back steps back to the
+;; call before: the log of the run so far written (rr's debug mode), then
+;; the program started again in this process (exec-self) with
+;; --replay=that log and --debug-to=that call's step, print quiet until it
+;; stops there, so it is the same run. --json: each thing it says as a line
+;; "@" and a JSON object, for tools/vscode-ella's debug adapter. d:
+;; #(breaks mode target last base json out read-line quiet restart lastw), breaks
+;; ((spec . prefix) ...), "file:line" and "at file:line:", mode start, run,
+;; step or to, last the step of the call before, restart (fn (target
+;; breaks)) starting again, lastw the call before's position: a
+;; breakpoint stops at its line's first call, not at each call on it.
+(def (dbg-state flags out read-line quiet restart)
+  (let* ((to (rr-flag flags "--debug-to="))
+         (d (transient (vector (map dbg-break (map (fn (f) (substring f 8 (string-length f)))
+                                                    (keep (fn (a) (bytes-at? a "--break=" 0)) flags)))
+                               (if (eq? to #f) 'start 'to) (if (eq? to #f) 0 (string->int to)) #f (ticks)
+                               (in-list? "--json" flags) out read-line quiet restart ""))))
+    (do (if (eq? to #f) nil (vector-set! quiet 0 (+ (vector-ref quiet 0) 1)))
+        d)))
+(def (dbg-break spec) (cons spec (string-append "at " spec ":")))
+(def (dbg-start! d)                ; before the program runs: commands until run, continue or step
+  (if (eq? (vector-ref d 1) 'start)
+      (do (dbg-say d "message" (string-append "debugging: " (show-int (length-of (vector-ref d 0)))
+                                               " breakpoint(s); run, step, or help"))
+          (dbg-commands d #f #f "" 0))
+      nil))
+(def (dbg-at d e env)              ; the hook: at a call form, before it is made
+  (let w (core-where e)
+    (if (or (= (string-length w) 0) (dbg-internal? w)) nil
+        (let now (- (ticks) (vector-ref d 4))
+          (do (if (dbg-stop? d (vector-ref d 1) w now) (dbg-stopped d e env w now) nil)
+              (vector-set! d 3 now)
+              (vector-set! d 10 w))))))
+(def (dbg-internal? w)             ; the implementation's own code (the prelude, lib/'s eb): not stepped into
+  (< (string-index-of w ".ella:" 0) 0))
+(def (dbg-stop? d m w now)
+  (cond ((eq? m 'step) #t)
+        ((eq? m 'to) (>= now (vector-ref d 2)))
+        ((eq? m 'run) (dbg-any-break? (vector-ref d 0) w (vector-ref d 10)))
+        (else #f)))
+(def (dbg-any-break? bs w lastw)
+  (and (pair? bs) (or (and (bytes-at? w (cdr (car bs)) 0) (not (bytes-at? lastw (cdr (car bs)) 0)))
+                      (dbg-any-break? (cdr bs) w lastw))))
+(def (dbg-stopped d e env w now)
+  (do (if (eq? (vector-ref d 1) 'to)
+          (let q (vector-ref d 8) (vector-set! q 0 (- (vector-ref q 0) 1)))
+          nil)
+      (vector-set! d 1 'run)
+      (dbg-say-stop d w now)
+      (dbg-commands d e env w now)))
+(def (dbg-where w)                 ; "at file:line:col ..." -> (file line col)
+  (let* ((s (if (bytes-at? w "at " 0) (substring w 3 (string-length w)) w))
+         (sp (string-index-of s " " 0)) (s (if (< sp 0) s (substring s 0 sp)))
+         (nl (string-index-of s "\n" 0)) (s (if (< nl 0) s (substring s 0 nl)))
+         (c2 (dbg-last-colon s (- (string-length s) 1)))
+         (c1 (dbg-last-colon s (- c2 1))))
+    (if (or (< c1 0) (< c2 0)) (list s 0 0)
+        (list (substring s 0 c1) (string->int (substring s (+ c1 1) c2)) (string->int (substring s (+ c2 1) (string-length s)))))))
+(def (dbg-last-colon s i) (cond ((< i 0) -1) ((= (string-ref s i) 58) i) (else (dbg-last-colon s (- i 1)))))
+(def (dbg-say-stop d w now)
+  (let* ((p (dbg-where w)) (file (car p)) (line (cadr p)) (col (caddr p)))
+    (if (vector-ref d 5)
+        ((vector-ref d 6) (string-append "@" (json-obj (list (cons "event" (json-str "stopped")) (cons "file" (json-str file))
+                                                             (cons "line" (show-int line)) (cons "column" (show-int col))
+                                                             (cons "step" (show-int now))))))
+        (do ((vector-ref d 6) (string-append "-- stopped at " file ":" (show-int line) ":" (show-int col) ", step " (show-int now)))
+            (let t (source-text file)
+              (if (str? t) ((vector-ref d 6) (string-append "   " (show-int line) " | " (dbg-line t line))) nil))))))
+(def (dbg-line text n)             ; text's line n (from 1)
+  (letrec go (fn (i k)
+               (let j (string-index-of text "\n" i)
+                 (cond ((= k n) (substring text i (if (< j 0) (string-length text) j)))
+                       ((< j 0) "")
+                       (else (go (+ j 1) (+ k 1))))))
+    (go 0 1)))
+(def (dbg-say d kind text)         ; a message, an error
+  ((vector-ref d 6) (if (vector-ref d 5) (string-append "@" (json-obj (list (cons kind (json-str text))))) text)))
+(def (dbg-commands d e env w now)  ; until a command resumes the program
+  (let o ((vector-ref d 7))
+    (if (not (record-of? o 'some))
+        (vector-set! d 1 'run)             ; stdin's end: run on
+        (let* ((l (dbg-trim (record-get o 'some 0))) (sp (string-index-of l " " 0))
+               (cmd (if (< sp 0) l (substring l 0 sp))) (arg (if (< sp 0) "" (dbg-trim (substring l (+ sp 1) (string-length l))))))
+          (cond ((or (equal? cmd "continue") (equal? cmd "c") (equal? cmd "run") (equal? cmd "r")) (vector-set! d 1 'run))
+                ((or (equal? cmd "step") (equal? cmd "s")) (vector-set! d 1 'step))
+                ((or (equal? cmd "quit") (equal? cmd "q")) (c-exit 0))
+                (else (do (dbg-command d cmd arg e env w now) (dbg-commands d e env w now))))))))
+(def (dbg-command d cmd arg e env w now)
+  (cond ((equal? cmd "") nil)
+        ((or (equal? cmd "break") (equal? cmd "b"))
+         (do (vector-set! d 0 (append (vector-ref d 0) (list (dbg-break arg))))
+             (dbg-say d "message" (string-append "breakpoint at " arg))))
+        ((equal? cmd "delete")
+         (do (vector-set! d 0 (keep (fn (b) (not (equal? (car b) arg))) (vector-ref d 0)))
+             (dbg-say d "message" (string-append "breakpoint at " arg " deleted"))))
+        ((equal? cmd "help") (dbg-say d "message" (dbg-help)))
+        ((eq? e #f) (if (dbg-known? cmd) (dbg-say d "error" (string-append cmd ": the program hasn't started"))
+                        (dbg-say d "error" (string-append "unknown command " cmd ": help lists them"))))
+        ((or (equal? cmd "locals") (equal? cmd "l")) (dbg-show-locals d (dbg-locals env nil)))
+        ((or (equal? cmd "print") (equal? cmd "p")) (dbg-print d env arg))
+        ((or (equal? cmd "where") (equal? cmd "w")) (dbg-say-stop d w now))
+        ((equal? cmd "back")
+         (if (eq? (vector-ref d 3) #f) (dbg-say d "error" "back: this is the first call")
+             ((vector-ref d 9) (vector-ref d 3) (map car (vector-ref d 0)))))
+        (else (dbg-say d "error" (string-append "unknown command " cmd ": help lists them")))))
+(def (dbg-known? cmd) (in-list? (string->symbol cmd) '(locals l print p where w back)))
+(def (dbg-help)
+  "break file:line, delete file:line, run (r) or continue (c), step (s): to the next call, back: to the call before, locals (l), print (p) name, where (w), quit (q)")
+(def (dbg-trim s)
+  (letrec go (fn (i j) (cond ((and (< i j) (<= (string-ref s i) 32)) (go (+ i 1) j))
+                             ((and (< i j) (<= (string-ref s (- j 1)) 32)) (go i (- j 1)))
+                             (else (substring s i j))))
+    (go 0 (string-length s))))
+(def (dbg-locals env seen)         ; -> ((name . value) ...), innermost first, a shadowed name once (as written)
+  (cond ((record-of? env 'env)
+         (let* ((names (record-get env 'env 0)) (vs (record-get env 'env 1))
+                (here (if (sym? names) (list (cons names (vector-ref vs 0)))
+                          (letrec go (fn (i) (if (= i (vector-length names)) nil
+                                                 (cons (cons (vector-ref names i) (vector-ref vs i)) (go (+ i 1)))))
+                            (go 0))))
+                (new (dbg-unseen here seen)))
+           (append new (dbg-locals (record-get env 'env 2) (append (map (fn (b) (dbg-name (car b))) new) seen)))))
+        ((record-of? env 'renv)
+         (let* ((m (record-get env 'renv 0))
+                (here (map (fn (k) (cons k (map-get m k #f))) (map-keys m)))
+                (new (dbg-unseen here seen)))
+           (append new (dbg-locals (record-get env 'renv 1) (append (map (fn (b) (dbg-name (car b))) new) seen)))))
+        (else nil)))
+(def (dbg-unseen bs seen)          ; bs whose names, as written, aren't in seen (strings) or hidden
+  (cond ((null? bs) nil)
+        ((or (dbg-hidden? (car (car bs))) (dbg-member? (dbg-name (car (car bs))) seen)) (dbg-unseen (cdr bs) seen))
+        (else (cons (car bs) (dbg-unseen (cdr bs) (cons (dbg-name (car (car bs))) seen))))))
+(def (dbg-member? s xs) (and (pair? xs) (or (equal? s (car xs)) (dbg-member? s (cdr xs)))))
+(def (dbg-hidden? x) (let s (symbol->string x) (or (= (string-length s) 0) (= (string-ref s 0) 37))))   ; %names
+(def (dbg-name x)                  ; a name as the program wrote it: hygiene's x·g12 is x1 (state 60)
+  (let o (if (eq? (st 60) #f) #f (map-get (st 60) x #f))
+    (surface-spelling (base-name-of (symbol->string (if (sym? o) o x))))))
+(def (dbg-value v)                 ; v shown, clipped
+  (let s (show-value v) (if (> (string-length s) 200) (string-append (substring s 0 200) "…") s)))
+(def (dbg-show-locals d bs)
+  (if (vector-ref d 5)
+      ((vector-ref d 6) (string-append "@" (json-obj (list (cons "locals" (json-list (map (fn (b) (json-obj (list (cons "name" (json-str (dbg-name (car b))))
+                                                                                                                 (cons "value" (json-str (dbg-value (cdr b)))))))
+                                                                                     bs)))))))
+      (if (null? bs) ((vector-ref d 6) "no locals")
+          (each-of (fn (b) ((vector-ref d 6) (string-append "  " (dbg-name (car b)) " = " (dbg-value (cdr b))))) bs))))
+(def (dbg-print d env name)        ; a local, else a global, by the name the program wrote
+  (let* ((b (dbg-named name (dbg-locals env nil)))
+         (g (if (pair? b) #f (dbg-named name (map (fn (k) (cons k #f)) (map-keys (genv-globals (st 6))))))))
+    (cond ((pair? b) (dbg-say d "value" (dbg-value (cdr b))))
+          ((pair? g) (dbg-say d "value" (dbg-value (map-get (genv-globals (st 6)) (car g) #f))))
+          (else (dbg-say d "error" (string-append name " isn't bound here"))))))
+(def (dbg-named name bs)
+  (cond ((null? bs) #f) ((equal? (dbg-name (car (car bs))) name) (car bs)) (else (dbg-named name (cdr bs)))))
+(def (dbg-args flags file program-args rr target breaks)   ; the arguments to start again with
+  (append (keep (fn (a) (not (or (bytes-at? a "--replay=" 0) (bytes-at? a "--record=" 0) (bytes-at? a "--debug-to=" 0)
+                                 (bytes-at? a "--break=" 0))))
+                flags)
+          (append (list (string-append "--replay=" (vector-ref rr 1)) (string-append "--record=" (vector-ref rr 1))
+                        (string-append "--debug-to=" (show-int target)))
+                  (append (map (fn (b) (string-append "--break=" b)) breaks)
+                          (cons file program-args)))))
+(def (dbg-end out json)            ; the program ended
+  (out (if json (string-append "@" (json-obj (list (cons "event" (json-str "exited"))))) "-- the program ended")))
+(def (json? flags) (in-list? "--json" flags))
 ;; What made a cache entry (32): the native program's sources, by content
 ;; (the prototype's msp_version)
 (def (implementation-digest read stdlib)

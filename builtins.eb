@@ -77,7 +77,7 @@
   record-fields record-get record-in? record-of? record-tag record? regions round same-code? scope-check
   show sin source-code splice-generate sqrt staged-fn steps str? string string->float string->symbol string-append
   string-concat string-find string-length string-ref substring surface-show sym? symbol->string symbol-append
-  syntax->datum syntax-bound? syntax-error datum->syntax syntax-parts syntax? take-instances tan tick! ticks stop-at! time-per-call trace-floor! trace-id trace-mark
+  syntax->datum syntax-bound? syntax-error datum->syntax syntax-parts syntax? take-instances tan tick! ticks stop-at! exec-self time-per-call trace-floor! trace-id trace-mark
   trace-reach trace-regions transient transient? truncate trust-index try typed-entry typed-value
   unchecked-add unchecked-ref
   unchecked-set! vector vector->list vector-length vector-ref vector-set vector-set! vector?

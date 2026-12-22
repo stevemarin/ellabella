@@ -15,6 +15,9 @@
 #                                          that or an export has no doc comment; --test: its examples run
 #   ./eb repl [session.img]               a REPL (109): stdin's inputs run in a session, which
 #                                          :save writes to session.img, and a start restores
+#   ./eb debug [--json] [--break=file:line ...] [--replay=LOG] file [arg ...]
+#                                          the program run interpreted under a debugger (115):
+#                                          its commands on stdin (help lists them)
 #   ./eb --self ...                        with eb1, the native program built by the native program (62)
 #
 # What it runs is eb0, build/native/eb-native-KEY (build/native/eb links to
@@ -122,7 +125,11 @@ FLAGS=()
 FILES=()
 PROGRAM_ARGS=()  # after a program's file: its own (101)
 for a in ${ARGS[@]+"${ARGS[@]}"}; do
-  if ((${#FILES[@]} == 1)) && [[ ${FILES[0]} != build && ${FILES[0]} != fmt && ${FILES[0]} != check && ${FILES[0]} != doc && ${FILES[0]} != repl ]]; then
+  if ((${#FILES[@]} == 1)) && [[ ${FILES[0]} != build && ${FILES[0]} != fmt && ${FILES[0]} != check && ${FILES[0]} != doc && ${FILES[0]} != repl && ${FILES[0]} != debug ]]; then
+    PROGRAM_ARGS+=("$a")
+    continue
+  fi
+  if ((${#FILES[@]} == 2)) && [[ ${FILES[0]} == debug ]]; then
     PROGRAM_ARGS+=("$a")
     continue
   fi
@@ -184,6 +191,15 @@ if [[ ${FILES[0]:-} == check ]]; then
     exit 2
   fi
   run "${FILES[1]}" --check-only
+  exit
+fi
+
+if [[ ${FILES[0]:-} == debug ]]; then
+  if ((${#FILES[@]} != 2)); then
+    echo "usage: eb debug [--json] [--break=file:line ...] [--replay=LOG] file [arg ...]"
+    exit 2
+  fi
+  run "${FILES[1]}" --debug --interpret
   exit
 fi
 

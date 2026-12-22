@@ -4,7 +4,9 @@
 // language-configuration.json's: a line that ends with `:` opens a block.
 // The rest is the language server's (server.js, 107): diagnostics as you
 // type, definitions, references, hover, completion, symbols, formatting,
-// and `ella: Show Generated Code` for a staged function's key.
+// and `ella: Show Generated Code` for a staged function's key. Debugging
+// (115) is debug-adapter.js, which package.json's debuggers names: VS Code
+// runs it for a launch of type ella.
 
 const fs = require('fs');
 const path = require('path');
