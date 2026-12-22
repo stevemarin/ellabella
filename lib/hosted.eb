@@ -785,11 +785,13 @@
 ;; code builds code, so a lifting primitive's call checks its arguments and
 ;; hands the call to the evaluator's primitive if one is code. The resolver
 ;; says whether the unit is one ((global '%shared-unit)).
+;; Since 121a the test is in place, an operand at a time (EB_CODE_MAYBE: a
+;; fixnum answered by its tag), not a call scanning an array.
 (def (r1-guard h as c k)
   (if (and (pair? as) (member? h (hosted-lifting)) (shared-unit? k))
       (let xs (string-append "(V[]){" (comma as) "}")
-        (string-append "(eb_any_code(" (show (length as)) ", " xs ") ? eb_r1(" (c-string (symbol->string h)) ", "
-                       (show (length as)) ", " xs ") : " c ")"))
+        (string-append "((" (string-join (map (fn (a) (string-append "EB_CODE_MAYBE(" a ")")) as) " || ") ") ? eb_r1("
+                       (c-string (symbol->string h)) ", " (show (length as)) ", " xs ") : " c ")"))
       c))
 (def (hosted-lifting)              ; later.eb's lifting
   '(+ - negate * / mod +% -% *% = < > <= >= not eq? equal? null? pair? sym? num? str? car cdr

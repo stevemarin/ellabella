@@ -759,7 +759,7 @@ static inline int eb_cond(V v, const char *form) {
   if (v != EB_FALSE) eb_cond_fail(v, form);
   return 0;
 }
-static int eb_is_code(V x);
+static inline int eb_is_code(V x);
 static V eb_cond_last(V v, const char *form) { /* and/or's last operand: a bool, or code (R2) */
   if (v != EB_TRUE && v != EB_FALSE && !eb_is_code(v)) eb_cond_fail(v, form);
   return v;
@@ -2251,11 +2251,13 @@ static V eb_island(long n, const V *xs) { /* (%island unit-key index value ...) 
   for (long i = n - 1; i >= 2; i--) vs = eb_cons(xs[i], vs);
   return eb_service("island", xs[0], xs[1], vs);
 }
-static int eb_is_code(V x) {
+static inline int eb_is_code(V x) {
   static V code;
   if (!code) code = eb_intern("code");
   return eb_kind_is(x, K_REC) && EB_OBJ(x)[1] == code;
 }
+/* R1's guard in place (121a): a fixnum is never code, answered by its tag */
+#define EB_CODE_MAYBE(x) (!EB_ISFIX(x) && eb_is_code(x))
 static int eb_any_code(long n, const V *xs) {
   for (long i = 0; i < n; i++)
     if (eb_is_code(xs[i])) return 1;

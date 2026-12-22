@@ -458,6 +458,8 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   while the file is built, not by expand.eb's `run-def-or-form`, so `hint!` registers it in state 28 and tiers it
   (`tier-def!`). State 64 is the `@noinline` defs, which unit-text's resolver answers `dyn` for in any unit but the
   def's own. `--no-hints` makes `hint!` nothing.
+- Since 121a R1's guard (hosted.eb's `r1-guard`) is `EB_CODE_MAYBE` per operand, in place, not `eb_any_code` over an
+  array.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see
