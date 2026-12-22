@@ -1,0 +1,67 @@
+# 123 — hints
+#
+# A hint before a def changes how it runs, never what it computes, so a
+# wrong one costs time, not an answer, and ./eb --no-hints runs a program as
+# if it had none. Each is a decorator in lib/std.ella: it returns the def
+# and a call of hint!(name, what), which the native program's tiers read
+# (native.eb's hint!). One that can't be honoured is a warning naming why.
+#
+#   @compile    compiled at once, not when its calls have paid for it
+#   @cold       never patched or compiled: the tiers spend nothing on it
+#   @noinline   a compiled caller calls it through its own tier, not a copy
+#               of it in the caller's unit, so it is compiled on its own
+#   @pure       checked: it names no effect, nor do the defs it calls
+#
+# The acceptance test: each hint changing a measured cost (when a function
+# is compiled, what the tiers compile) and never an output; the program
+# run with --no-hints printing the same; a hint that can't be honoured a
+# warning. Not built (123a): @inline, @static(k) and @dynamic(x), and the
+# memory hints (a builder's capacity, @unboxed, @region).
+
+import "../lib/std.ella" compile cold noinline pure split_lines
+
+print("=== @compile: compiled at its first call")
+@compile
+def square_sum(n, acc): if n == 0: acc else: square_sum(n - 1, acc + n * n)
+def square_sum2(n, acc): if n == 0: acc else: square_sum2(n - 1, acc + n * n)
+print(square_sum(100, 0), square_sum2(100, 0))
+print("compiled, when compiling:", not compiling?() or compiled?(square_sum))
+print("its twin not:", not compiled?(square_sum2))
+
+print("")
+print("=== @cold: never compiled")
+@cold
+def churn(n, acc): if n == 0: acc else: churn(n - 1, acc + n % 7)
+def churn2(n, acc): if n == 0: acc else: churn2(n - 1, acc + n % 7)
+def calls(k): if k == 0: 0 else: churn(2000, 0) + churn2(2000, 0) + calls(k - 1)
+print(calls(1000))
+print("cold, neither patched nor compiled:", not patched?(churn) and not compiled?(churn))
+print("its twin compiled, when compiling:", not compiling?() or compiled?(churn2))
+
+print("")
+print("=== @noinline: compiled on its own, not in its caller's unit")
+def leaf(x): x * 3 + 1
+@noinline
+def leaf2(x): x * 3 + 1
+def caller(n, acc): if n == 0: acc else: caller(n - 1, acc + leaf(n) + leaf2(n))
+def drive(k): if k == 0: 0 else: caller(2000, 0) + drive(k - 1)
+print(drive(1000))
+print("the caller compiled, when compiling:", not compiling?() or compiled?(caller))
+print("leaf, in the caller's unit, not compiled itself:", not compiled?(leaf))
+print("leaf2 compiled itself, when compiling:", not compiling?() or compiled?(leaf2))
+
+print("")
+print("=== @pure: checked")
+@pure
+def twice(x): x + x
+def shout(s): print(s)
+@pure
+def noisy(x):
+  shout("hi")
+  x
+print(twice(4), noisy(5))
+
+print("")
+print("=== --no-hints: the same output (123/no-hints.sh)")
+def outputs(flag): split_lines(cdr(run_process(["sh", "123/no-hints.sh", flag], "")))
+print("the same:", outputs("") == outputs("--no-hints"))

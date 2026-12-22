@@ -1,0 +1,12 @@
+# 123's program with hints, its output what --no-hints must give too (123/no-hints.sh)
+import "../../lib/std.ella" compile cold noinline pure
+@compile
+def tri(n, acc): if n == 0: acc else: tri(n - 1, acc + n)
+@cold
+def rare(x): x * 7
+@noinline
+def leaf(x): x + 1
+def loop(n, acc): if n == 0: acc else: loop(n - 1, acc + leaf(n) + rare(n))
+@pure
+def twice(x): x + x
+print(tri(1000, 0), loop(100000, 0), twice(21))

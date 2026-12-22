@@ -98,6 +98,7 @@
                            ((and (pair? n) (eq? (car n) '%site)) (if keyed (site-bits (cdr n)) #f))   ; (120)
                            ((not (sym? n)) #f)
                            ((not (map-has? globals n)) #f)
+                           ((and keyed (noinline? n) (not (equal? key (symbol->string n)))) (list 'dyn))   ; @noinline (123)
                            ((let v (map-get globals n) (and (prim? v) (= (length (record-fields v)) 3)))
                             (if keyed (list (if (in-list? n (evaluators-own)) 'dyn! 'dyn)) #f))
                            ((and (map-has? fns n) (or (not keyed) (plain-fn? (map-get globals n))))
@@ -728,6 +729,9 @@
                                                      (list (list 'compiling? 0 (fn (a) compiling))
                                                            (list 'compiled? 1 (fn (a) (compiled-value? (a0 a))))
                                                            (list 'patched? 1 (fn (a) (patched-value? (a0 a))))
+                                                           (list 'hint! 3 (fn (a) (if (in-list? "--no-hints" flags) nil   ; (123)
+                                                                                      (hint! (a0 a) (a1 a) (a2 a) compiling
+                                                                                             (fn (m) (out (string-append "!! warning: " m)))))))
                                                            (list 'tier-stats 0 (fn (a) (list (vector-ref tstats 0) (vector-ref tstats 1)
                                                                                              (vector-ref tstats 2) (vector-ref tstats 3))))
                                                            (list 'wall-time 1 (fn (a) (wall-time (a0 a) pclock)))
@@ -2660,7 +2664,7 @@
                                                         (tier-call tier (fn () (call-value v xs))
                                                                    (fn (f) (unit-call (fn () (apply f xs))))
                                                                    get-fast get-patch))))
-                                       -1 (make-record 'compiled v tier))))
+                                       -1 (make-record 'compiled v tier get-fast))))
                 (do (vector-set! me 0 rec) rec)))))))))
 
 ;; Generalization (122): the functions run makes (f[k]'s entries, one a
@@ -2696,7 +2700,7 @@
                                   (tier-call tier (fn () (call-value v xs))
                                              (fn (f) (unit-call (fn () (apply f (cons consts xs)))))
                                              get-fast (fn (limit) #f)))))
-                 -1 (make-record 'compiled v tier))))
+                 -1 (make-record 'compiled v tier get-fast))))
 ;; (fn params body) -> ((fn (%k . params) body') . its constants), or #f:
 ;; when it has none, or what it holds isn't plain Core (staging, set!,
 ;; while), or a name it binds is %k or vector-ref.
@@ -2785,7 +2789,7 @@
                                             (tier-call tier (fn () (call-value f xs))
                                                        (fn (hf) (unit-call (fn () (apply hf xs))))
                                                        get-fast get-patch))))
-                           -1 (make-record 'compiled f tier))))))
+                           -1 (make-record 'compiled f tier get-fast))))))
 (def (prim-or-closure-name f) (if (core-closure? f) (record-get f 'closure 3) 'compiled))
 (def (arity-fits? f xs)
   (or (not (core-closure? f)) (= (vector-length (core-items (core-closure-params f))) (length xs))))
@@ -3197,3 +3201,70 @@
   (let r (patch-steps d self (genv-globals (st 6)))
     (if (eq? r #f) #f
         (c-patch (car r) (vector (cdr r) (vector-length (core-items (vector-ref (core-items d) 1))) limit) slow rec))))
+
+;; ---------------------------------------------------------------- hints (123)
+;; (hint! name what): std.ella's hints, after the def they decorate. They
+;; change how it runs, never what it computes; --no-hints ignores them, and
+;; one that can't be honoured is a warning naming why. The tier hints
+;; (compile, cold, noinline) do nothing while not compiling: the tiers
+;; aren't there, and the output is the same.
+(def (hint! f what shown compiling warn)    ; f the def's value, shown its name as written
+  (let* ((globals (genv-globals (st 6))) (name (global-named f globals))
+         (v (do (if (and compiling (sym? name)) (tier-def! name globals) nil) (if (sym? name) (map-get globals name) #f)))
+         (tier (if (tiered-value? v) (record-get (record-get v 'prim 3) 'compiled 1) #f))
+         (say (fn (why) (warn (string-append "@" (symbol-name what) " " (symbol-name shown) ": " why)))))
+    (cond ((eq? what 'pure) (let why (if (sym? name) (impure-why name) "it isn't a module-level def") (if (str? why) (say why) nil)))
+          ((not (in-list? what '(compile cold noinline))) (say "no such hint"))
+          ((not compiling) nil)
+          ((eq? tier #f) (say "it isn't a function the tiers run (a staged function is the evaluator's)"))
+          ((eq? what 'compile)
+           (do (tier-up! tier ((record-get (record-get v 'prim 3) 'compiled 2)))
+               (if (tier-compiled? tier) nil (say "the hosted tier can't compile it: it stays interpreted"))))
+          ((eq? what 'cold) (vector-set! tier 1 3))
+          (else (map-set! (st 64) name #t)))))
+;; A def a decorator made (gen_def, while the file is built) isn't one
+;; run-def-or-form defined: known by name (state 28) and tiered here.
+(def (tier-def! name globals)
+  (let v (if (map-has? globals name) (map-get globals name) #f)
+    (if (and (core-closure? v) (not (map-has? (ex-fn-asts) name)) (pair? (st 29)))
+        (do (map-set! (ex-fn-asts) name (core (vector 'fn (core-closure-params v) (core-closure-body v)) ""))
+            ((cdr (st 29)) name))
+        nil)))
+(def (global-named v globals)      ; the module-level name whose value is v, or #f
+  (letrec go (fn (ks) (cond ((null? ks) #f) ((eq? (map-get globals (car ks)) v) (car ks)) (else (go (cdr ks)))))
+    (go (map-keys globals))))
+(def (tiered-value? v)             ; a function compiled-def or run tiers
+  (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled)))
+(def (noinline? n) (and (sym? n) (map-has? (st 64) n)))
+;; Why def name isn't pure, or #f: an effect it names, or a def it calls
+;; that names one, the path to it given. A function it is given isn't
+;; checked.
+(def (impure-why name)
+  (if (eq? (fn-core-of name) #f) "it isn't a function" (impure-path name (transient empty-map))))
+(def (fn-core-of n)                ; def n's Core, or #f: run-def-or-form's, or a decorator's closure's
+  (let fns (ex-fn-asts)
+    (if (map-has? fns n) (map-get fns n)
+        (let globals (genv-globals (st 6))
+          (let v (if (map-has? globals n) (map-get globals n) #f)
+            (if (core-closure? v) (core-closure-body v) #f))))))
+(def (impure-path name seen)
+  (do (map-set! seen name #t)
+      (let names (reverse-list (core-names (fn-core-of name) nil) nil)
+        (let eff (keep (fn (n) (map-has? (st 25) n)) names)   ; the effects (expand.eb's state 25)
+          (if (pair? eff) (string-append "it names " (symbol-name (car eff)) ", an effect")
+              (impure-calls (keep (fn (n) (and (not (map-has? seen n)) (not (eq? (fn-core-of n) #f)))) names) seen))))))
+(def (impure-calls ds seen)
+  (if (null? ds) #f
+      (let why (if (map-has? seen (car ds)) #f (impure-path (car ds) seen))
+        (if (str? why)
+            (string-append "it calls " (symbol-name (car ds)) ", and " (symbol-name (car ds)) " "
+                           (substring why 3 (string-length why)))
+            (impure-calls (cdr ds) seen)))))
+(def (reverse-list xs acc) (if (null? xs) acc (reverse-list (cdr xs) (cons (car xs) acc))))
+(def (core-names e acc)            ; the symbols e names, in order, once each
+  (cond ((sym? e) (if (in-list? e acc) acc (cons e acc)))
+        ((core? e) (let f (core-items e)
+                     (if (and (> (vector-length f) 0) (eq? (vector-ref f 0) 'quote)) acc
+                         (letrec go (fn (i acc) (if (= i (vector-length f)) acc (go (+ i 1) (core-names (vector-ref f i) acc))))
+                           (go 0 acc)))))
+        (else acc)))

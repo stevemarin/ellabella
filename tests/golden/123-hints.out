@@ -1,0 +1,23 @@
+=== @compile: compiled at its first call
+338350 338350
+compiled, when compiling: #t
+its twin not: #t
+
+=== @cold: never compiled
+12000000
+cold, neither patched nor compiled: #t
+its twin compiled, when compiling: #t
+
+=== @noinline: compiled on its own, not in its caller's unit
+12010000000
+the caller compiled, when compiling: #t
+leaf, in the caller's unit, not compiled itself: #t
+leaf2 compiled itself, when compiling: #t
+
+=== @pure: checked
+!! warning: @pure noisy: it calls shout, and shout names print, an effect
+hi
+8 5
+
+=== --no-hints: the same output (123/no-hints.sh)
+the same: #t

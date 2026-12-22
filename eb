@@ -26,7 +26,7 @@
 # that builds the program from the sources as they are (`--build
 # --stdlib=DIR`). eb1 is eb0's `--build`. The other flags go to the program
 # (lib/native.eb's native-main): --interpret, --unchecked, --check-proofs,
-# --check-core, --erase-check, --check-inferred, --cache=DIR, --cache-trace,
+# --check-core, --erase-check, --check-inferred, --no-hints (123), --cache=DIR, --cache-trace,
 # --test (a file's tests run, 110), --record=LOG, --replay=LOG and
 # --stop-at=N (a run's effects logged, given back, 114), --profile (where
 # the steps went, 116), --verbose (-v: an error's every

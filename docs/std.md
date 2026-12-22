@@ -1256,3 +1256,49 @@ def total(read_file, print, path):
     n
 with_fakes({"in.txt": "a\nb\n"}, (r, p) => total(r, p, "in.txt"))  # => [2, ["2 lines"]]
 ```
+
+## Hints (123)
+
+A hint before a def changes how it runs, never what it computes: a wrong one costs time, not an answer, and
+`./eb --no-hints` runs the program as if there were none. One the implementation can't honour is a warning that says
+why (`!! warning: ...`), and the program runs on.
+
+### `compile`
+
+```python
+splice compile(d: syntax)
+```
+
+`@compile` before `def f(...)`: f is compiled at once, not when its calls have paid for it.
+
+```python
+@compile
+def step(x): x * 3 + 1
+```
+
+### `cold`
+
+```python
+splice cold(d: syntax)
+```
+
+`@cold` before `def f(...)`: f stays interpreted, never patched or compiled: for code that runs rarely, so the tiers
+spend nothing on it.
+
+### `noinline`
+
+```python
+splice noinline(d: syntax)
+```
+
+`@noinline` before `def f(...)`: a compiled caller calls f through its own tier, not a copy of f in the caller's unit,
+so f is compiled once, on its own, and `compiled?(f)` says so.
+
+### `pure`
+
+```python
+splice pure(d: syntax)
+```
+
+`@pure` before `def f(...)`: a claim, checked when f is defined, that f has no effects: it names none, and neither do
+the defs it calls. A function it is given isn't checked. A false claim is a warning naming the effect.

@@ -44,7 +44,7 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 
 - New runtime state goes in runtime/eb.c's `eb_shared` struct. A unit's text must depend on its functions alone, and on
   what its `x[i]` sites were given (120's profiles, keyed by position): never on time or on values that vary from run
-  to run. A new state slot goes at the end of expand.eb's `ex-init!` (62 and 63 are 120's).
+  to run. A new state slot goes at the end of expand.eb's `ex-init!` (62 and 63 are 120's, 64 123's).
 - A unit that fails to build leaves its function interpreted silently: surface the error when one should compile.
 - A change to runtime/stencils.c is `make stencils` (clang, x86-64 Linux), which rewrites the bytes between
   runtime/eb.c's `stencils:` markers: never edit them by hand. A stencil's holes are absolute 64-bit relocations only.
@@ -98,6 +98,7 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 ./eb [--cache=DIR [--cache-trace]] [--erase-check] [--check-proofs] [--check-core] [--unchecked] file.msp   # --cache-trace: each def's fate, a store's why (117)
 ./eb -v file.ella                           # an error with every position it names, the prelude's too (104)
 ./eb --erased file.ella                     # the program run with its staging erased (113): brackets and run the identity, f[k] f called with k
+./eb --no-hints file.ella                   # the program run with its hints ignored (123): @compile, @cold, @noinline, @pure
 ./eb --record=LOG | --replay=LOG [--stop-at=N] file.ella  # its effects logged, or given back from the log (114); stopped at evaluator step N
 ./eb debug [--json] [--break=file:line ...] [--replay=LOG] file.ella  # run under the debugger (115): commands on stdin (help), back replays
 ./eb --profile file.ella                    # run interpreted, then each def's steps and allocations, the most first (116); .eb-cache/profile/FILE.json for the language server
