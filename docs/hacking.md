@@ -128,6 +128,7 @@ python3 tests/typecheck.py [--update] [NAME ...]  # the type check on every prog
 (cd tools/vscode-ella && npm install && npm run build && npm test)  # the extension: the parser as wasm, the queries, its providers on every .ella file (tests/lsp.py: its server)
 (cd tools/vscode-ella && npm run package && code --install-extension ella-0.1.0.vsix)  # into VS Code
 python3 tests/bench.py [--runs N] [--interpret] [--write] [NAME ...]  # the benchmark suite (121): tests/bench/ as eb, OCaml, Python and C, whole processes timed
+python3 tests/bta.py [--profile] [--write] [FILE ...]                  # what could run while building (124): static statements, `$` and `f[k]` by hand, steps saved; tests/bench/bta.md
 python3 tests/verify.py [--fast]            # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~7 min, --fast skips WP on every experiment
 uv run mypy                                 # strict, tests/
 uv run ruff check tests
