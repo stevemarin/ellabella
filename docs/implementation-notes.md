@@ -460,6 +460,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   def's own. `--no-hints` makes `hint!` nothing.
 - Since 121a R1's guard (hosted.eb's `r1-guard`) is `EB_CODE_MAYBE` per operand, in place, not `eb_any_code` over an
   array.
+- Since 121e hosted.eb's `fixnum-path` compiles `+ - < > <= >= =` of two operands to `EB_FX_*(a, b, slow)`: slow is the
+  primitive's call behind R1's guard, wrapped in `EB_AT(pos, ...)`, which stores the position and restores `eb_pos`
+  after, so no `eb_pos` line comes before them.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

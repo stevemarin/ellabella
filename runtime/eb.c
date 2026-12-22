@@ -2256,6 +2256,19 @@ static inline int eb_is_code(V x) {
   if (!code) code = eb_intern("code");
   return eb_kind_is(x, K_REC) && EB_OBJ(x)[1] == code;
 }
+/* 121e: two fixnums' + - < > <= >= = in place, slow the call for the rest;
+   EB_AT(pos, e) stores pos while e runs and puts eb_pos back after */
+#define EB_FX_ADD(a, b, slow) \
+  ({ long _r; (EB_ISFIX(a) & EB_ISFIX(b)) && !__builtin_add_overflow((long)(a), (long)(b) - 1, &_r) ? (V)_r : (slow); })
+#define EB_FX_SUB(a, b, slow) \
+  ({ long _r; (EB_ISFIX(a) & EB_ISFIX(b)) && !__builtin_sub_overflow((long)(a), (long)(b) - 1, &_r) ? (V)_r : (slow); })
+#define EB_FX_CMP(a, b, op, slow) ((EB_ISFIX(a) & EB_ISFIX(b)) ? EB_BOOL((long)(a) op (long)(b)) : (slow))
+#define EB_FX_LT(a, b, slow) EB_FX_CMP(a, b, <, slow)
+#define EB_FX_GT(a, b, slow) EB_FX_CMP(a, b, >, slow)
+#define EB_FX_LE(a, b, slow) EB_FX_CMP(a, b, <=, slow)
+#define EB_FX_GE(a, b, slow) EB_FX_CMP(a, b, >=, slow)
+#define EB_FX_EQ(a, b, slow) EB_FX_CMP(a, b, ==, slow)
+#define EB_AT(pos, e) ({ const char *_s = eb_pos; eb_pos = (pos); V _v = (e); eb_pos = _s; _v; })
 /* R1's guard in place (121a): a fixnum is never code, answered by its tag */
 #define EB_CODE_MAYBE(x) (!EB_ISFIX(x) && eb_is_code(x))
 static int eb_any_code(long n, const V *xs) {

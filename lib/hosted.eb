@@ -769,7 +769,10 @@
           ((and (pair? entry) (eq? (car entry) 'prim))
            (let* ((pr (assoc h (st-prims (k-st k)))) (p (seq (map (fn (a) (comp a k env #f)) args))))
              (if (or (< (prim-arity pr) 0) (= (prim-arity pr) (length args)))
-                 (with-lines (append (car p) (pos-lines at)) (temp k (r1-guard h (cdr p) ((prim-c pr) (cdr p)) k)))
+                 (let fx (fixnum-path h (cdr p))
+                   (if (str? fx)            ; 121e: the fixnum case in place, the rest out of line at its position
+                       (with-lines (car p) (temp k (fixnum-call fx (cdr p) (at-pos at (r1-guard h (cdr p) ((prim-c pr) (cdr p)) k)))))
+                       (with-lines (append (car p) (pos-lines at)) (temp k (r1-guard h (cdr p) ((prim-c pr) (cdr p)) k)))))
                  (error "hosted:" h "takes" (prim-arity pr) "arguments, called with" (length args)))))
           ((and (> (length args) 4) (shared-unit? k))   ; through the evaluator (70)
            (let* ((ph (comp h k env #f)) (p (seq (map (fn (a) (comp a k env #f)) args))))
@@ -785,6 +788,16 @@
 ;; code builds code, so a lifting primitive's call checks its arguments and
 ;; hands the call to the evaluator's primitive if one is code. The resolver
 ;; says whether the unit is one ((global '%shared-unit)).
+;; Since 121e + - < > <= >= = of two fixnums are computed in place
+;; (runtime/eb.c's EB_FX_*), and only the other cases call the primitive, R1's
+;; guard first; their position is stored only then, and put back after
+;; (EB_AT), so eb_pos is as drop-repeats takes it to be.
+(def (fixnum-path h as)            ; h's EB_FX_ macro for these operands, or #f
+  (if (not (= (length as) 2)) #f
+      (let e (assoc h '((+ "EB_FX_ADD") (- "EB_FX_SUB") (< "EB_FX_LT") (> "EB_FX_GT") (<= "EB_FX_LE") (>= "EB_FX_GE") (= "EB_FX_EQ")))
+        (if (pair? e) (cadr e) #f))))
+(def (fixnum-call fx as slow) (string-append fx "(" (car as) ", " (cadr as) ", " slow ")"))
+(def (at-pos at c) (if (str? at) (string-append "EB_AT(" (c-string at) ", " c ")") c))
 ;; Since 121a the test is in place, an operand at a time (EB_CODE_MAYBE: a
 ;; fixnum answered by its tag), not a call scanning an array.
 (def (r1-guard h as c k)

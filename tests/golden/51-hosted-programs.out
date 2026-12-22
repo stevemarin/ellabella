@@ -40,7 +40,7 @@ evaluate, in C:
            V v_b_6 = t_96;
            V t_97 = g_evaluate(v_a_5, v_env_2);
            V t_98 = g_evaluate(v_b_6, v_env_2);
-           V t_99 = eb_add(t_97, t_98);
+           V t_99 = EB_FX_ADD(t_97, t_98, eb_add(t_97, t_98));
            t_118 = t_99;
          } else {
            V t_100 = EB_BOOL(eb_record_of(v_e_1_79, k_37));
@@ -101,17 +101,17 @@ evaluate, in C:
    static V g_churn(V v_n_1_2, V v_acc_2) {
      EB_ENTER;
    top:;
-     V t_3 = eb_num_eq(v_n_1_2, EB_FIX(0L));
+     V t_3 = EB_FX_EQ(v_n_1_2, EB_FIX(0L), eb_num_eq(v_n_1_2, EB_FIX(0L)));
      V t_15;
      if (eb_cond(t_3, "if")) {
        t_15 = v_acc_2;
      } else {
-       V t_4 = eb_sub(v_n_1_2, EB_FIX(1L));
-       V t_10 = eb_add(v_n_1_2, EB_FIX(1L));
-       V t_11 = eb_add(v_n_1_2, EB_FIX(2L));
+       V t_4 = EB_FX_SUB(v_n_1_2, EB_FIX(1L), eb_sub(v_n_1_2, EB_FIX(1L)));
+       V t_10 = EB_FX_ADD(v_n_1_2, EB_FIX(1L), eb_add(v_n_1_2, EB_FIX(1L)));
+       V t_11 = EB_FX_ADD(v_n_1_2, EB_FIX(2L), eb_add(v_n_1_2, EB_FIX(2L)));
        V t_12 = eb_cons(v_n_1_2, eb_cons(t_10, eb_cons(t_11, EB_NIL)));
        V t_13 = g_length(t_12);
-       V t_14 = eb_add(v_acc_2, t_13);
+       V t_14 = EB_FX_ADD(v_acc_2, t_13, eb_add(v_acc_2, t_13));
        eb_tail(&eb_f, 2, (V *[]){&v_n_1_2, &v_acc_2}, (V[]){t_4, t_14});
        goto top;
        t_15 = EB_NIL;

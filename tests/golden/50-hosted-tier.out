@@ -34,7 +34,7 @@ static V f_append_4(V v_xs_10, V v_ys_11);
 static V f_qsort_1_clo(V self, V a0);
 static V lam_3(V v_x_6, V v_p_3) {
   EB_ENTER;
-  V t_4 = eb_lt(v_x_6, v_p_3);
+  V t_4 = EB_FX_LT(v_x_6, v_p_3, eb_lt(v_x_6, v_p_3));
   return EB_LEAVE(t_4);
 }
 static V lam_3_clo(V self, V a0) {
@@ -42,7 +42,7 @@ static V lam_3_clo(V self, V a0) {
 }
 static V lam_9(V v_x_7, V v_p_3) {
   EB_ENTER;
-  V t_10 = eb_lt(v_x_7, v_p_3);
+  V t_10 = EB_FX_LT(v_x_7, v_p_3, eb_lt(v_x_7, v_p_3));
   V t_11 = EB_BOOL(!eb_cond(t_10, "not"));
   return EB_LEAVE(t_11);
 }
