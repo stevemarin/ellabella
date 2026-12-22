@@ -1,0 +1,18 @@
+# A property that fails only on a deep tree (experiment 112): the case
+# that first fails is large, and shrinking leaves a path four nodes deep.
+
+@derive(random)
+variant tree:
+    leaf()
+    node(left: tree, key: int, right: tree)
+
+def depth(t):
+    match t:
+        leaf(): 0
+        node(l, _, r):
+            a = depth(l)
+            b = depth(r)
+            1 + (if a > b: a else: b)
+
+property "no tree is four deep"(t: tree):
+    depth(t) < 4

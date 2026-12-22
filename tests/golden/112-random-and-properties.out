@@ -1,0 +1,64 @@
+=== points, drawn from one seed and the next
+((point x: 3 y: 8) (point x: 2 y: 5) (point x: -9 y: 9) (point x: 4 y: 5))
+=== y is a u8: at most size, never below 0
+((point x: -165 y: 46) (point x: 46 y: 113) (point x: 223 y: 246) (point x: 115 y: 113))
+=== a point a step smaller: x toward 0, then y
+((point x: 0 y: 3) (point x: -3 y: 3) (point x: 6 y: 3) (point x: -5 y: 3) (point x: -6 y: 0) (point x: -6 y: 1) (point x: -6 y: 2))
+(point x: 0 y: 0)
+=== shapes: a group's shapes at size - 1, so size 0 is never a group
+(group name: "ce" shapes: ((circle at: (point x: -1 y: 0) r: 1)))
+(circle at: (point x: 0 y: 1) r: 3)
+(group name: "ccb" shapes: ((group name: "cb" shapes: nil)))
+((group name: "" shapes: nil) (circle at: (point x: 0 y: 0) r: 0) (dot) (dot))
+=== a shape a step smaller: the least case, its shapes, then its fields
+(dot)
+(group name: "" shapes: ((dot) (circle at: (point x: 2 y: 0) r: 1)))
+(group name: "a" shapes: ((dot) (circle at: (point x: 2 y: 0) r: 1)))
+(group name: "b" shapes: ((dot) (circle at: (point x: 2 y: 0) r: 1)))
+(group name: "aa" shapes: ((dot) (circle at: (point x: 2 y: 0) r: 1)))
+(group name: "ab" shapes: nil)
+(group name: "ab" shapes: ((dot)))
+(group name: "ab" shapes: ((circle at: (point x: 2 y: 0) r: 1)))
+(group name: "ab" shapes: ((dot) (dot)))
+(group name: "ab" shapes: ((dot) (circle at: (point x: 0 y: 0) r: 1)))
+(group name: "ab" shapes: ((dot) (circle at: (point x: 1 y: 0) r: 1)))
+(group name: "ab" shapes: ((dot) (circle at: (point x: 2 y: 0) r: 0)))
+=== the planted bug: found, and shrunk
+test "insert keeps every key": failed
+!! tree.ella:30:1: error[error]: property "insert keeps every key" failed for t = make_node(make_node(make_leaf(), 0, make_leaf()), 0, make_leaf()), k = 0 (case 12 of 100 was t = make_node(make_node(make_leaf(), -1, make_leaf()), 1, make_leaf()), k = 2, shrunk in 3 steps)
+    30 | property "insert keeps every key"(t: tree, k: int):
+       | ^^^^^^^^
+test "insert keeps a search tree ordered": passed
+(2 3)
+tests: 1 passed, 1 failed; 2 ran, 0 cached
+
+status 1
+nodes in the shrunk tree: 2  in the first failing one: 2
+=== again: the failing property runs again, the passing one is cached
+test "insert keeps every key": failed
+!! tree.ella:30:1: error[error]: property "insert keeps every key" failed for t = make_node(make_node(make_leaf(), 0, make_leaf()), 0, make_leaf()), k = 0 (case 12 of 100 was t = make_node(make_node(make_leaf(), -1, make_leaf()), 1, make_leaf()), k = 2, shrunk in 3 steps)
+    30 | property "insert keeps every key"(t: tree, k: int):
+       | ^^^^^^^^
+(2 3)
+tests: 1 passed, 1 failed; 1 ran, 1 cached
+
+status 1
+=== the bug fixed: both pass
+test "insert keeps every key": passed
+test "insert keeps a search tree ordered": passed
+(1 2 3)
+tests: 2 passed, 0 failed; 2 ran, 0 cached
+
+=== again: both cached
+(1 2 3)
+tests: 2 passed, 0 failed; 0 ran, 2 cached
+
+=== a property only a deep tree fails: a large one found, shrunk to a path
+test "no tree is four deep": failed
+!! deep.ella:17:1: error[error]: property "no tree is four deep" failed for t = make_node(make_leaf(), 0, make_node(make_node(make_leaf(), 0, make_node(make_leaf(), 0, make_leaf())), 0, make_leaf())) (case 32 of 100 was t = make_node(make_node(make_node(make_node(make_leaf(), 3, make_node(make_node(make_leaf(), 1, make_leaf()), 2, make_leaf())), 2, make_node(make_node(make_node(make_leaf(), -1, make_leaf()), 0, make_node(make_leaf(), 1, make_leaf())), -1, make_node(make_leaf(), -1, make_leaf()))), -1, make_leaf()), 1, make_node(make_node(make_node(make_node(make_node(make_leaf(), 1, make_leaf()), -1, make_node(make_leaf(), -1, make_leaf())), -1, make_node(make_leaf(), 2, make_node(make_leaf(), 0, make_leaf()))), 3, make_node(make_node(make_leaf(), 0, make_leaf()), -2, make_leaf())), -1, make_leaf())), shrunk in 8 steps)
+    17 | property "no tree is four deep"(t: tree):
+       | ^^^^^^^^
+tests: 0 passed, 1 failed; 1 ran, 0 cached
+
+status 1
+nodes in the shrunk tree: 4  in the first failing one: 21

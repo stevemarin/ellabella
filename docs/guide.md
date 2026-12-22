@@ -311,6 +311,24 @@ test "part 1, the sample": assert part1("day01-sample.txt") == 186276
 next `--test` runs it again only if its code, a function it reaches or a file it read has changed: an edit to part 2
 reruns part 2's tests only.
 
+A **property** is a test of many cases, drawn at random: name the parameters and their types, and the block says what
+must hold. A record or variant used there derives `random` (and `eq` to compare them):
+
+```python
+@derive(eq, random)
+variant tree:
+    leaf()
+    node(left: tree, key: int, right: tree)
+
+property "insert keeps every key"(t: tree, k: int):
+    sort((<), keys(insert(t, k))) == sort((<), cons(k, keys(t)))
+```
+
+When a case fails, it is shrunk (an int toward 0, a list shorter, a tree to a subtree) while a smaller one still fails,
+and the report names the least, as code you can paste into a test:
+`failed for t = make_node(make_node(make_leaf(), 0, make_leaf()), 0, make_leaf()), k = 0`. The cases are the same on
+every run. See [experiments/112-random-and-properties.ella](../experiments/112-random-and-properties.ella).
+
 `for`'s value is `nil`, and its body can't reassign a variable (`total = total + x` is an error). To build a value,
 give the loop **accumulators**, `name = start` after its list: the body's value is the next value, and the loop's value
 the last. With several, the body ends in a tuple, one value each (in every branch of an `if`), and the loop's value is

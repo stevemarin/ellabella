@@ -341,6 +341,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   test's entry is `"0\nN\n"`, N lines `digest path`, then `passed`, which `esc-entry` reads as it does a `$`'s. A name
   the prelude defines as a splice can't be bound, so lib/'s locals named `test` became `cnd` (and others), and the
   examples' `unless(test, ...)` `unless(c, ...)`.
+- Since 112 `@derive(random)` goes through prelude.eb's `derive-more` (derive's own `else`, so its line count is kept)
+  to `derive-random`, whose three `derive-for`s are emitted least, random, shrink: expand.eb's `top-forms` declares a
+  `do`'s `def`s before resolving its parts but not a nested `do`'s, so a `gen-global` can name only a def in its own
+  `do` or an earlier one. The generated code calls stage 0 helpers named `%random-...` and `%shrink-...`; `property` is
+  a splice that makes a `%test` whose thunk calls `%property` (#f, or the failure as text) and raises through the fail
+  form surface.eb's `stmt` gives `property`, as it gives `assert`.
 - Since 118a lib/types.eb's `type-check-full` checks twice: 90's pass (`'infer` off: joins to `any`, no inferred
   signatures, no declarations) whose `'supplied` instances rewrite the forms, then 118a's, whose errors stop the build.
   The second gives each unannotated def a signature `(() (any ...) r labels)` (`'inferred`), `r` from `%none`, and runs

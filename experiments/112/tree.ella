@@ -1,0 +1,36 @@
+# A binary search tree (experiment 112), its insert with a bug planted: a
+# key that goes right loses the left subtree. Its properties are tests
+# (110) that ./eb --test runs on random trees, @derive(random)'s.
+
+import "../../../lib/std.ella" sort
+
+@derive(eq, random)
+variant tree:
+    leaf()
+    node(left: tree, key: int, right: tree)
+
+def insert(t, k):
+    match t:
+        leaf(): make_node(make_leaf(), k, make_leaf())
+        node(l, x, r):
+            if k < x: make_node(insert(l, k), x, r)
+            else: make_node(make_leaf(), x, insert(r, k))
+
+# its keys, in order
+def keys(t):
+    match t:
+        leaf(): []
+        node(l, x, r): append(keys(l), cons(x, keys(r)))
+
+def ordered?(xs):
+    match xs:
+        [a, b, ..rest]: a <= b and ordered?(cons(b, rest))
+        else: true
+
+property "insert keeps every key"(t: tree, k: int):
+    sort((<), keys(insert(t, k))) == sort((<), cons(k, keys(t)))
+
+property "insert keeps a search tree ordered"(t: tree, k: int):
+    if ordered?(keys(t)): ordered?(keys(insert(t, k))) else: true
+
+print(keys(insert(insert(insert(make_leaf(), 2), 1), 3)))

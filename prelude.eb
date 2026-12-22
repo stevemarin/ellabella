@@ -423,7 +423,7 @@
     (gen-do (map (fn (k) (cond ((eq? k 'validate) (derive-validate d))
                                ((memq k '(eq hash ord show)) (derive-instance k d))   ; instances (94c)
                                ((eq? k 'key) (gen-do (list (derive-instance 'eq d) (derive-instance 'hash d))))
-                               (else (error "derive: no" k "- it derives eq, hash, key, ord, show and validate"))))
+                               (else (derive-more k d))))   ; random (112)
                  (foldl (fn (acc x) (cons x acc)) nil (cdr r))))))
 
 ;; ------------------------------------------------------------------ patterns (84)
@@ -1488,3 +1488,295 @@
         (error "test: a test's name is a string, as in test \"name\": ..., not" n))))
 (def (%test name thunk)               ; one not at the top of a file, which only ./eb --test runs
   (error "a test is a statement at the top of a file, which ./eb --test runs (110):" name))
+
+;; ------------------------------------------------------------------ random values, property tests (112)
+;; @derive(random) on point defines point-random, (fn (s size) ...) -> (a
+;; random point . the next seed), point-shrink, (fn (p) ...) -> the points
+;; a step smaller than p, the most smaller first, and point-least, the
+;; least point. Fields are drawn in order, each by its type: an int in
+;; [-size, size], a list of at most size elements, a field whose type
+;; mentions the type itself at size - 1, so a variant at size 0 takes a case
+;; that doesn't recur and the depth is bounded. A shrink is a field shrunk
+;; (an int toward 0, a list shorter, a field of a declared type by its own
+;; shrink); a variant's are its least case first, then the fields of its own
+;; type (a tree's subtrees), then its case's. Seeds are Park and Miller's
+;; minimal standard, so a run draws the same values every time.
+(def~ derive-more                     ; derive's kinds past the instances and validate
+  (fn (k d)
+    (if (eq? k 'random) (derive-random d)
+        (error "derive: no" k "- it derives eq, hash, key, ord, random, show and validate"))))
+
+(def~ random-mentions?                ; does type t name one of ns, under lists and options too if deep?
+  (fn (t ns deep)
+    (cond ((sym? t) (memq t ns))
+          ((not (pair? t)) #f)
+          ((memq (car t) '(pair tuple)) (any-of (fn (u) (random-mentions? u ns deep)) (cdr t)))
+          ((memq (car t) '(list vector option)) (and deep (random-mentions? (cadr t) ns deep)))
+          (else #f))))
+(def~ any-of (fn (ok? xs) (and (pair? xs) (or (ok? (car xs)) (any-of ok? (cdr xs))))))
+(def~ random-own                      ; the names a field of d's type that recurs mentions
+  (fn (d)
+    (let v (desc-variant d)
+      (if (null? v) (list (desc-name d))
+          (cons v (desc-cases (declared v)))))))
+
+(def~ random-code                     ; code: (a random t . the next seed), from s's and size's code
+  (fn (t s size)
+    (cond ((memq t '(int any)) `(%random-int ~s ~size))
+          ((memq t '(float f64)) `(%random-float ~s ~size))
+          ((memq t sized-types) (let r (sized-range t) `(%random-in ~s ~(lift (car r)) ~(lift (cadr r)) ~size)))
+          ((eq? t 'str) `(%random-str ~s ~size))
+          ((eq? t 'sym) `(%random-sym ~s))
+          ((eq? t 'bool) `(%random-bool ~s))
+          ((and (pair? t) (eq? (car t) 'list)) `(%random-list ~s ~size ~(random-fn (cadr t))))
+          ((and (pair? t) (eq? (car t) 'vector))
+           `(%random-vector ~s ~size ~(random-fn (cadr t))))
+          ((and (pair? t) (eq? (car t) 'option)) `(%random-option ~s ~size ~(random-fn (cadr t))))
+          ((and (pair? t) (eq? (car t) 'pair))
+           `(%random-pair ~s ~size ~(random-fn (cadr t)) ~(random-fn (caddr t))))
+          ((and (pair? t) (eq? (car t) 'tuple))
+           (if (null? (cdr t)) `(cons nil ~s)
+               `(%random-pair ~s ~size ~(random-fn (cadr t)) ~(random-fn (cons 'tuple (cddr t))))))
+          ((sym? t) (gen-app (gen-global (symbol-append t "-random")) (list s size)))
+          (else (error "derive-random: can't generate values of type" t)))))
+(def~ random-fn (fn (t) (gen-fn '(s size) (fn (xs) (random-code t (car xs) (cadr xs))))))
+
+(def~ shrink-code                     ; code: the list of values a step smaller than x, a t
+  (fn (t x)
+    (cond ((memq t (cons 'int sized-types)) `(%shrink-int ~x))
+          ((eq? t 'any) `(if (int? ~x) (%shrink-int ~x) nil))
+          ((memq t '(float f64)) `(%shrink-float ~x))
+          ((eq? t 'str) `(%shrink-str ~x))
+          ((eq? t 'sym) (lift nil))
+          ((eq? t 'bool) `(if (eq? ~x #t) (list #f) nil))
+          ((and (pair? t) (eq? (car t) 'list)) `(%shrink-list ~x ~(shrink-fn (cadr t))))
+          ((and (pair? t) (eq? (car t) 'vector))
+           `(map list->vector (%shrink-list (vector->list ~x) ~(shrink-fn (cadr t)))))
+          ((and (pair? t) (eq? (car t) 'option)) `(%shrink-option ~x ~(shrink-fn (cadr t))))
+          ((and (pair? t) (eq? (car t) 'pair)) `(%shrink-pair ~x ~(shrink-fn (cadr t)) ~(shrink-fn (caddr t))))
+          ((and (pair? t) (eq? (car t) 'tuple))
+           (if (null? (cdr t)) (lift nil)
+               `(%shrink-pair ~x ~(shrink-fn (cadr t)) ~(shrink-fn (cons 'tuple (cddr t))))))
+          ((sym? t) (gen-app (gen-global (symbol-append t "-shrink")) (list x)))
+          (else (error "derive-random: can't shrink values of type" t)))))
+(def~ shrink-fn (fn (t) (gen-fn '(x) (fn (xs) (shrink-code t (car xs))))))
+
+(def~ least-code                      ; code: the least t
+  (fn (t)
+    (cond ((memq t (append '(int any) sized-types)) (lift 0))
+          ((memq t '(float f64)) (lift 0.0))
+          ((eq? t 'str) (lift ""))
+          ((eq? t 'sym) `'a)
+          ((eq? t 'bool) `#f)
+          ((and (pair? t) (eq? (car t) 'list)) (lift nil))
+          ((and (pair? t) (eq? (car t) 'vector)) `(vector))
+          ((and (pair? t) (eq? (car t) 'option)) `(none))
+          ((and (pair? t) (eq? (car t) 'pair)) `(cons ~(least-code (cadr t)) ~(least-code (caddr t))))
+          ((and (pair? t) (eq? (car t) 'tuple)) (gen-app `list (map least-code (cdr t))))
+          ((sym? t) (gen-app (gen-global (symbol-append t "-least")) nil))
+          (else (error "derive-random: no least value of type" t)))))
+
+(def~ random-fields                   ; code: (the record . the seed), each field drawn in turn
+  (fn (d fs s size vs)
+    (if (null? fs)
+        `(cons ~(gen-app (gen-global (symbol-append "make-" (desc-name d))) (foldl (fn (acc x) (cons x acc)) nil vs)) ~s)
+        (let t (cadr (car fs))
+          (gen-let 'r (random-code t s (if (random-mentions? t (random-own d) #t) `(- ~size 1) size))
+            (fn (r) (random-fields d (cdr fs) `(cdr ~r) size (cons `(car ~r) vs))))))))
+(def~ random-base?                    ; a case that doesn't recur but through a list or option
+  (fn (v c) (not (any-of (fn (f) (random-mentions? (cadr f) (cons v (desc-cases (declared v))) #f))
+                         (desc-fields (declared c))))))
+(def~ random-pick                     ; code: one of cs's values, chosen by s
+  (fn (cs s size)
+    (if (null? (cdr cs)) (gen-app (gen-global (symbol-append (car cs) "-random")) (list s size))
+        (gen-let 'r `(%random-below ~s ~(lift (length cs)))
+          (fn (r) (gen-cond (map-index (fn (c i) (cons (if (null? (cdr (list-tail-of cs i))) 'else `(= (car ~r) ~(lift i)))
+                                                       (gen-app (gen-global (symbol-append c "-random")) (list `(cdr ~r) size))))
+                                       cs 0)))))))
+(def~ list-tail-of (fn (xs i) (if (= i 0) xs (list-tail-of (cdr xs) (- i 1)))))
+(def~ least-case                      ; the base case with the fewest fields, the first of those
+  (fn (d)
+    (let* ((v (desc-name d)) (bs (filter-list (fn (c) (random-base? v c)) (desc-cases d)))
+           (cs (if (null? bs) (desc-cases d) bs)))
+      (foldl (fn (best c) (if (< (length (desc-fields (declared c))) (length (desc-fields (declared best)))) c best))
+             (car cs) (cdr cs)))))
+
+(def~ derive-random
+  (fn (d)
+    (gen-do                           ; least first: a nested do's names are defined in turn
+      (list
+        (derive-for d "-least" nil
+          (fn (d xs) (gen-app (gen-global (symbol-append "make-" (desc-name d))) (map (fn (f) (least-code (cadr f))) (desc-fields d))))
+          (fn (d xs) (gen-app (gen-global (symbol-append (least-case d) "-least")) nil)))
+        (derive-for d "-random" '(s size)
+          (fn (d xs) (random-fields d (desc-fields d) (car xs) (cadr xs) nil))
+          (fn (d xs)
+            (let* ((v (desc-name d)) (cs (desc-cases d)) (bs (filter-list (fn (c) (random-base? v c)) cs)))
+              (if (or (null? bs) (= (length bs) (length cs))) (random-pick cs (car xs) (cadr xs))
+                  `(if (<= ~(cadr xs) 0) ~(random-pick bs (car xs) (cadr xs)) ~(random-pick cs (car xs) (cadr xs)))))))
+        (derive-for d "-shrink" '(v)
+          (fn (d xs)
+            (let fs (desc-fields d)
+              (if (null? fs) (lift nil)
+                  `(%shrink-fields ~(gen-global (symbol-append "make-" (desc-name d)))
+                                   ~(gen-app `list (map-index (fn (f i) (field-ref (desc-name d) i (car xs))) fs 0))
+                                   ~(gen-app `list (map (fn (f) (shrink-fn (cadr f))) fs))))))
+          (fn (d xs)
+            (let* ((x (car xs)) (v (desc-name d)) (own (cons v (desc-cases d))) (least (least-case d))
+                   (subs (gen-cond
+                           (append
+                             (map (fn (c) (cons `(record-of? ~x ~(lift (tag-of c)))
+                                                (gen-app `list (filter-list (fn (y) (code? y))
+                                                                 (map-index (fn (f i) (if (memq (cadr f) own) (field-ref c i x) #f))
+                                                                            (desc-fields (declared c)) 0)))))
+                                  (desc-cases d))
+                             (list (cons 'else (lift nil)))))))
+              `(%distinct (append (if (record-of? ~x ~(lift (tag-of least))) nil (list ~(gen-app (gen-global (symbol-append v "-least")) nil)))
+                                  (append ~subs ~(dispatch d "-shrink" xs (lift nil))))
+                          nil))))))))
+
+;; The values, at stage 0. A seed is an int in [1, 2147483646].
+(def (%random-next s) (mod (* s 48271) 2147483647))
+(def (%random-below s n)              ; -> (an int in [0, n) . the next seed)
+  (let t (%random-next s) (cons (mod t n) t)))
+(def (%random-in s lo hi size)        ; an int in [lo, hi] and [-size, size]
+  (let* ((a (if (< lo (- 0 size)) (- 0 size) lo)) (b (if (> hi size) size hi)))
+    (if (< b a) (cons a s)
+        (let r (%random-below s (+ (- b a) 1)) (cons (+ a (car r)) (cdr r))))))
+(def (%random-int s size) (%random-in s (- 0 size) size size))
+(def (%random-float s size)           ; a quarter of an int in [-4 size, 4 size]
+  (let r (%random-int s (* 4 size)) (cons (/ (int->float (car r)) 4.0) (cdr r))))
+(def (%random-bool s) (let r (%random-below s 2) (cons (= (car r) 1) (cdr r))))
+(def (%random-sym s) (let r (%random-below s 3) (cons (vector-ref (vector 'a 'b 'c) (car r)) (cdr r))))
+(def (%random-list s size f)          ; at most size elements, each by f
+  (let n (%random-below s (+ (if (< size 0) 0 size) 1))
+    (letrec go (fn (k s acc) (if (= k 0) (cons acc s) (let r (f s size) (go (- k 1) (cdr r) (cons (car r) acc)))))
+      (go (car n) (cdr n) nil))))
+(def (%random-str s size)             ; letters a to e
+  (let r (%random-list s size (fn (s size) (let c (%random-below s 5) (cons (+ 97 (car c)) (cdr c)))))
+    (cons (apply string (car r)) (cdr r))))
+(def (%random-vector s size f) (let r (%random-list s size f) (cons (list->vector (car r)) (cdr r))))
+(def (%random-option s size f)
+  (let r (%random-below s 4)
+    (if (or (<= size 0) (= (car r) 0)) (cons (none) (cdr r))
+        (let x (f (cdr r) (- size 1)) (cons (some (car x)) (cdr x))))))
+(def (%random-pair s size f g)
+  (let* ((a (f s size)) (b (g (cdr a) size))) (cons (cons (car a) (car b)) (cdr b))))
+
+(def (%shrink-int n)                  ; toward 0: 0, n halved, a negative's opposite, one nearer
+  (if (= n 0) nil
+      (%distinct (append (list 0 (/ n 2)) (append (if (< n 0) (list (- 0 n)) nil) (list (if (< n 0) (+ n 1) (- n 1)))))
+                 (list n))))
+(def (%distinct xs seen)              ; xs without repeats or any of seen
+  (cond ((null? xs) nil)
+        ((%in? (car xs) seen) (%distinct (cdr xs) seen))
+        (else (cons (car xs) (%distinct (cdr xs) (cons (car xs) seen))))))
+(def (%in? x xs) (and (pair? xs) (or (%same? x (car xs)) (%in? x (cdr xs)))))
+(def (%same? a b)                     ; the same structure, records field by field (no eq instance needed)
+  (cond ((record? a) (and (record? b) (eq? (record-tag a) (record-tag b)) (%same? (record-fields a) (record-fields b))))
+        ((pair? a) (and (pair? b) (%same? (car a) (car b)) (%same? (cdr a) (cdr b))))
+        ((vector? a) (and (vector? b) (%same? (vector->list a) (vector->list b))))
+        ((record? b) #f) ((pair? b) #f) ((vector? b) #f)
+        (else (equal? a b))))
+(def (%shrink-float x)
+  (cond ((= x 0.0) nil) ((or (< 1.0 x) (< x -1.0)) (list 0.0 (/ x 2.0))) (else (list 0.0))))
+(def (%shrink-list xs f)              ; nil, each half, each element dropped, then shrunk
+  (if (null? xs) nil
+      (let* ((n (length xs)) (h (/ n 2)))
+        (%distinct (append (list nil)
+                           (append (if (> n 1) (list (%take xs h) (%drop xs h)) nil)
+                                   (append (if (> n 1) (%each-dropped xs) nil) (%each-shrunk xs f))))
+                   (list xs)))))
+(def (%take xs n) (if (or (= n 0) (null? xs)) nil (cons (car xs) (%take (cdr xs) (- n 1)))))
+(def (%drop xs n) (if (or (= n 0) (null? xs)) xs (%drop (cdr xs) (- n 1))))
+(def (%each-dropped xs)
+  (if (null? xs) nil (cons (cdr xs) (map (fn (ys) (cons (car xs) ys)) (%each-dropped (cdr xs))))))
+(def (%each-shrunk xs f)              ; xs with one element replaced by one of its shrinks
+  (if (null? xs) nil
+      (append (map (fn (y) (cons y (cdr xs))) (f (car xs)))
+              (map (fn (ys) (cons (car xs) ys)) (%each-shrunk (cdr xs) f)))))
+(def (%shrink-str s)
+  (map (fn (cs) (apply string cs))
+       (%shrink-list (letrec go (fn (i) (if (= i (string-length s)) nil (cons (string-ref s i) (go (+ i 1))))) (go 0))
+                     (fn (c) (if (> c 97) (list 97) nil)))))
+(def (%shrink-option o f)
+  (if (none? o) nil (cons (none) (map some (f (some-value o))))))
+(def (%shrink-pair p f g)
+  (append (map (fn (a) (cons a (cdr p))) (f (car p))) (map (fn (b) (cons (car p) b)) (g (cdr p)))))
+(def (%shrink-fields make xs fs)      ; the record with one field shrunk, by make from its fields
+  (map (fn (ys) (apply make ys)) (%each-shrunk-by xs fs)))
+(def (%each-shrunk-by xs fs)
+  (if (null? xs) nil
+      (append (map (fn (y) (cons y (cdr xs))) ((car fs) (car xs)))
+              (map (fn (ys) (cons (car xs) ys)) (%each-shrunk-by (cdr xs) (cdr fs))))))
+
+;; property "name"(p: point, n: int): block reads as (property ("name" (p
+;; point) (n int)) block fail): a test (110) whose block runs on 100 cases,
+;; each parameter drawn by its type's random (sizes 0 to 19, five cases
+;; each), and holds unless the block is false or an error. The first case
+;; that fails is shrunk: while some shrink of one parameter fails too, that
+;; is the case (at most 2,000 tries). The test fails at the property's
+;; line, naming the shrunk case and the one it came from. The seed is the
+;; name's, so a property draws the same cases every run, and one that
+;; passed is cached as a test is.
+(def~ (property head body . fail)
+  (let* ((h (syntax->datum head))
+         (name (if (and (pair? h) (str? (car h))) (car h)
+                   (error "property: expected property \"name\"(x: type, ...): block (without parameters, a test), got" h)))
+         (ps (map (fn (p) (if (and (pair? p) (sym? (car p)) (pair? (cdr p)) (null? (cddr p))) p
+                              (error "property: a parameter is name: type, got" p)))
+                  (cdr h)))
+         (xs (map car ps))
+         (f (gen-fn xs (fn (vs) (code-of body (map2-list cons xs vs)))))
+         (run `(%property ~(lift name) ~(gen-app `list (map (fn (p) (random-fn (cadr p))) ps))
+                          ~(gen-app `list (map (fn (p) (shrink-fn (cadr p))) ps)) ~(lift (map surface-name xs)) ~f)))
+    `(%test ~(lift name)
+            (fn () ~(gen-let 'failed run
+                      (fn (r) `(if (eq? ~r #f) nil
+                                   ~(if (pair? fail)
+                                        (code-of (car fail) (list (cons '%pm (lift (string-append "property " (show name) " failed for")))
+                                                                  (cons '%pv r)))
+                                        `(error ~(lift (string-append "property " (show name) " failed for")) ~r)))))))))
+(def~ surface-name (fn (x) (let s (surface-show x) (substring s 1 (string-length s)))))   ; 'my_list: my_list
+(def (%property name gens shrinks names f)   ; -> #f if every case holds, else what failed, as text
+  (letrec go (fn (i s)
+               (if (= i 100) #f
+                   (let* ((r (%draw gens s (/ i 5))) (args (car r)) (failed (%fails f args)))
+                     (if (eq? failed #f) (go (+ i 1) (cdr r))
+                         (let least (%shrink-case f shrinks args failed 0 0)
+                           (string-concat
+                             (list (%shown names (car least)) (%why (cadr least)) " (case " (show (+ i 1)) " of 100 was "
+                                   (%shown names args) ", shrunk in " (show (caddr least)) (if (= (caddr least) 1) " step)" " steps)"))))))))
+    (go 0 (%seed-of name))))
+(def (%seed-of name)                  ; in [1, 2147483646]
+  (letrec go (fn (i h) (if (= i (string-length name)) (+ h 1) (go (+ i 1) (mod (+ (* h 31) (string-ref name i)) 2147483646))))
+    (go 0 0)))
+(def (%draw gens s size)              ; -> (the arguments . the next seed)
+  (if (null? gens) (cons nil s)
+      (let* ((a ((car gens) s size)) (rest (%draw (cdr gens) (cdr a) size)))
+        (cons (cons (car a) (car rest)) (cdr rest)))))
+(def (%fails f args)                  ; #f if f holds on args, else 'false or the error's first line
+  (let r (try (fn () (apply f args)))
+    (cond ((not (car r)) (%first-line (%without "LangError: " (cdr r)))) ((eq? (cdr r) #f) 'false) (else #f))))
+(def (%without p s)                   ; s without the prefix p
+  (if (and (>= (string-length s) (string-length p)) (equal? (substring s 0 (string-length p)) p))
+      (substring s (string-length p) (string-length s)) s))
+(def (%first-line s)
+  (letrec go (fn (i) (cond ((= i (string-length s)) s) ((= (string-ref s i) 10) (substring s 0 i)) (else (go (+ i 1)))))
+    (go 0)))
+(def (%shrink-case f shrinks args why steps tries)   ; -> (args why steps): the least failing case found
+  (let next (%first-failing f (%candidates args shrinks) (- 2000 tries))
+    (if (eq? next #f) (list args why steps)
+        (%shrink-case f shrinks (car next) (cadr next) (+ steps 1) (+ tries (caddr next))))))
+(def (%candidates args shrinks)       ; each case with one argument a step smaller
+  (%each-shrunk-by args shrinks))
+(def (%first-failing f cs left)       ; -> (case why tries) for the first of cs that fails, or #f
+  (letrec go (fn (cs k)
+               (cond ((or (null? cs) (>= k left)) #f)
+                     (else (let w (%fails f (car cs)) (if (eq? w #f) (go (cdr cs) (+ k 1)) (list (car cs) w (+ k 1)))))))
+    (go cs 0)))
+(def (%why w) (if (eq? w 'false) "" (string-append " (" w ")")))
+(def (%shown names args)              ; t = ..., k = ..., each as code, as an error shows a value
+  (cond ((null? names) "")
+        ((null? (cdr names)) (string-append (car names) " = " (surface-show (car args))))
+        (else (string-concat (list (car names) " = " (surface-show (car args)) ", " (%shown (cdr names) (cdr args)))))))

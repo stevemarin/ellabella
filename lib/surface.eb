@@ -296,6 +296,8 @@
         (cons line
               (cond ((and (pair? items) (eq? (car items) 'assert) (pair? (cdr items)) (null? (cddr items)))
                      (list 'assert (cadr items) (fail-form line)))   ; its error is at this line (85)
+                    ((and (pair? items) (eq? (car items) 'property) (= (length items) 3))
+                     (list 'property (property-head (cadr items)) (caddr items) (fail-form line)))   ; and a property's (112)
                     ((and (pair? items) (eq? (car items) 'match) (= (length items) 3) (head? (caddr items) '%block))
                      (list 'match (cadr items) (with-nomatch line (caddr items))))   ; its no-match error is here (91)
                     ((and (pair? items) (one-of-names? (car items) '(trait instance)) (pair? (cdr items)))
@@ -889,6 +891,10 @@
       (rebuild-form fl (list (car (items fl)) (type-datum (cadr fl) (cadr (items fl)))))
       fl))
 (def (rebuild-form f xs) (cons (car f) (cons (cadr f) xs)))   ; a form, its tag and line kept
+(def (property-head h)                  ; property "name"(x: list[int]): its types as a field's (112)
+  (if (and (form? h) (pair? (items h)) (str? (car (items h))))
+      (rebuild-form h (cons (car (items h)) (map decl-field-datum (cdr (items h)))))
+      h))
 (def (declared-name decl)               ; def f(x), record point(...), variant t: f, point, t
   (let a (if (and (form? decl) (pair? (cdr (items decl)))) (cadr (items decl)) #f)
     (cond ((sym? a) a)

@@ -1,0 +1,101 @@
+# 112 — @derive(random) and property tests
+#
+#   ./eb experiments/112-random-and-properties.ella
+#
+# @derive(random) reads a record's or a variant's descriptor (24, 45), as
+# the other derives do, and defines three functions (prelude.eb's
+# derive-random): point_random(seed, size) -> [a random point . the next
+# seed], each field drawn by its type (an int in [-size, size], a list of at
+# most size elements, a field of a declared type by that type's random, a
+# field that recurs at size - 1, so a variant at size 0 takes a case that
+# doesn't recur); point_shrink(p), the points a step smaller than p (one
+# field shrunk: an int toward 0, a list shorter; a variant's least case
+# first, then its fields of its own type, a tree's subtrees); point_least(),
+# where shrinking ends.
+#
+# property "name"(t: tree, k: int): block is a test (110) whose block runs
+# on 100 cases, sizes 0 to 19, and fails where it is false or an error. The
+# first case that fails is shrunk, while a step smaller fails too, as
+# QuickCheck and Hypothesis do, and the test fails at the property's line
+# with the least case it found, as code, and the case it started from. The
+# seed comes from the name, so a property draws the same cases on every run,
+# and one that passes is cached as a test is.
+#
+# The acceptance test: a property finding a planted bug in a binary search
+# tree's insert (112/tree.ella), reporting a shrunk tree of at most three
+# nodes; with the bug fixed, it passes, and is cached on the rerun. And a
+# property that fails only on deep trees (112/deep.ella), its first failing
+# tree large, shrunk to a path four deep.
+
+import "../lib/std.ella" trim split split_lines filter contains? string_index
+
+@derive(show, random)
+record point(x: int, y: u8)
+
+@derive(show, random)
+variant shape:
+    dot()
+    circle(at: point, r: int)
+    group(name: str, shapes: list[shape])
+
+print("=== points, drawn from one seed and the next")
+def draws(n, s, size):
+    if n == 0: []
+    else:
+        r = point_random(s, size)
+        cons(car(r), draws(n - 1, cdr(r), size))
+print(draws(4, 1, 10))
+print("=== y is a u8: at most size, never below 0")
+print(draws(4, 7, 300))
+print("=== a point a step smaller: x toward 0, then y")
+print(point_shrink(make_point(-6, 3)))
+print(point_least())
+
+print("=== shapes: a group's shapes at size - 1, so size 0 is never a group")
+def shapes(n, s, size):
+    if n == 0: []
+    else:
+        r = shape_random(s, size)
+        cons(car(r), shapes(n - 1, cdr(r), size))
+for sh in shapes(3, 5, 3): print(sh)
+print(shapes(4, 5, 0))
+print("=== a shape a step smaller: the least case, its shapes, then its fields")
+for sh in shape_shrink(make_group("ab", [make_dot(), make_circle(make_point(2, 0), 1)])): print(sh)
+
+# ---------------------------------------- the acceptance test
+def shown(r):
+    print(cdr(r))
+    if car(r) != 0: print("status", car(r))
+
+# a directory of its own: golden.py runs both modes at once
+made = run_process(["mkdir", "-p", "build"], "")
+dir = trim(cdr(run_process(["mktemp", "-d", "build/112-XXXXXX"], "")))
+copied = run_process(["cp", "112/tree.ella", "112/deep.ella", dir], "")
+def sh(cmd): run_process(["sh", "-c", string_append("cd ", string_append(dir, string_append(" && ", cmd)))], "")
+def eb_on(flags, file): sh(string_append("../../../eb ", string_append(flags, string_append(" ", file))))
+def eb(flags): eb_on(flags, "tree.ella")
+
+# the trees a report names: the least before " (case", the first after "was"
+def nodes(s): length(split(s, "make_node(")) - 1
+def counted(r):
+    failing = car(filter(fn(l): contains?(l, "failed for t = "), split_lines(cdr(r))))
+    at = string_index(failing, " (case")
+    print("nodes in the shrunk tree:", nodes(substring(failing, 0, at)), " in the first failing one:",
+          nodes(substring(failing, at, string_length(failing))))
+
+print("=== the planted bug: found, and shrunk")
+r = eb("--test")
+shown(r)
+counted(r)
+print("=== again: the failing property runs again, the passing one is cached")
+shown(eb("--test"))
+print("=== the bug fixed: both pass")
+fixed = sh("sed -i 's/else: make_node(make_leaf(), x, insert(r, k))/else: make_node(l, x, insert(r, k))/' tree.ella")
+shown(eb("--test"))
+print("=== again: both cached")
+shown(eb("--test"))
+print("=== a property only a deep tree fails: a large one found, shrunk to a path")
+rd = eb_on("--test", "deep.ella")
+shown(rd)
+counted(rd)
+removed = run_process(["rm", "-rf", dir], "")

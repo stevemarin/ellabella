@@ -373,6 +373,7 @@ function bindingsAt(at) {
         break;
       case 'statement':
         if (DEFINERS.has(headOf(n)) && child !== field(n, 'head')) add(paramsOf(n), 'parameter', n);
+        else if (headOf(n) === 'property' && child !== field(n, 'head')) add(paramsOf(n), 'parameter', n); // property "name"(t: tree): (112)
         else if (isClause(n) && inside(at, bodyOf(n))) add(patternNames(field(n, 'head')), 'pattern', n);
         break;
       case 'guarded_clause':
