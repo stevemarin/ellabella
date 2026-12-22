@@ -29,3 +29,7 @@ f patched, when compiling: #t
 6
 `(if (< 1 2) 6 4)
 6
+
+=== one long first call: its inner calls leave the interpreter
+196418
+fib compiled within one call, when compiling: #t

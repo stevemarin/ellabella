@@ -107,3 +107,12 @@ print("f patched, when compiling:", not compiling?() or patched?(f))
 print(f(1, 5))
 print(f(0, 5))
 print(run(f(0, 5)))
+
+print("")
+print("=== one long first call: its inner calls leave the interpreter")
+# Inside an outer call being timed, the evaluator runs an inner call itself
+# but for every 256th (72); a patched function's are the tier's, or a long
+# first call stays interpreted to its end (fib(32): 9.8 s, not 0.15 s).
+def fib(n): if n < 2: n else: fib(n - 1) + fib(n - 2)
+print(fib(27))
+print("fib compiled within one call, when compiling:", not compiling?() or compiled?(fib))

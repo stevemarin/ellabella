@@ -145,7 +145,7 @@
               ((not (= (vector-length (core-items (core-closure-params f))) (vector-length args))) #f)
               ((and (core-generating?) (core-any-code? args 0)) #f)
               ((= stage 3) (core-tail-of f args))
-              ((or (= stage 2) (eq? (vector-ref tier 3) #f)) #f)
+              ((or (= stage 2) (= stage 1) (eq? (vector-ref tier 3) #f)) #f)   ; patched (122) too
               (else (let n (+ (vector-ref tier 4) 1)
                       (do (vector-set! tier 4 n)
                           (if (= (mod n 256) 0) #f (core-tail-of f args)))))))))

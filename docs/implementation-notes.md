@@ -451,6 +451,8 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   record keeps `eb_pos` in `eb_code_other`, so `try` would otherwise give a thunk's error the `try`'s position).
   `steps` counts no patched code, as it counts no compiled code. `c-patch` and `c-patch-count` are privileged;
   `patched?` and `tier-stats` are a program's.
+- Since 122's fix core.eb's `core-tail-call` hands a patched function's inner calls (stage 1) to its tier, as it does a
+  compiled one's: it ran 255 of every 256 itself, so a long first call stayed interpreted (cold fib(32) 9.8 s).
 - Since 123 a compiled record is `(compiled f tier get-fast)`, so `hint!` (native.eb) can compile a def at once.
   std.ella's hints return `(do (def f ...) (hint! f 'what 'f))`, `f` by `gen_global`; a def `gen_def` makes is defined
   while the file is built, not by expand.eb's `run-def-or-form`, so `hint!` registers it in state 28 and tiers it
