@@ -106,10 +106,11 @@
                            ((and keyed (or (map-has? fns n) (not (unit-data? (map-get globals n))))) (list 'dyn))
                            (else (cons 'value (map-get globals n)))))))))
 ;; What compiled code calls the evaluator's primitive for even where the
-;; hosted tier has its own: print (a load is quiet), error (values shown as
-;; the evaluator shows them), and builders' writes (their arena, 49).
+;; hosted tier has its own: print (a load is quiet) and error (values shown
+;; as the evaluator shows them). Builders' writes were too until 121d, for
+;; their arena (49), which hosted.eb's arena-guard now checks in place.
 (def (evaluators-own)              ; and the effects, generated while generating (R6, 70)
-  (append '(print error transient push! vector-set! map-set! map-remove! freeze!) effect-names))
+  (append '(print error) effect-names))
 (def (plain-fn? v)                 ; a closure, or one the compiler has tiered (compiled-def)
   (or (core-closure? v)
       (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled)
@@ -2538,8 +2539,9 @@
 ;; loaded with dlopen. Since 68 a unit is on this program's heap, so values
 ;; cross as they are, closures both ways (a call compiled code makes of a
 ;; function that isn't compiled comes back to the evaluator, program state
-;; 36). A call made while generating, or with a builder, is the interpreted
-;; function's, so R1-R6 and builders' arenas hold. What the hosted tier can't
+;; 36). A call made while generating is the interpreted function's, so
+;; R1-R6 hold; since 121d one with a builder is compiled code's, which
+;; checks a builder's arena as the evaluator does. What the hosted tier can't
 ;; compile (code, run, a module-level closure) is interpreted.
 ;;
 ;; Since 65 (S5) compiling is tiered. Code run once (what run runs, but for
@@ -2764,8 +2766,7 @@
   (let r (unit-call (fn () ((cc-load c) path)))
     (if (and (eq? (cadr r) 'shared) (host-fn? (cddr r))) (cddr r) 'no)))
 (def (compilable-call? xs)          ; and not while a meter runs: it counts what the evaluator makes
-  (and (eq? (st 31) #f) (<= (length xs) 4) (not (any-builder? xs))))
-(def (any-builder? xs) (and (pair? xs) (or (transient? (car xs)) (any-builder? (cdr xs)))))
+  (and (eq? (st 31) #f) (<= (length xs) 4)))   ; a builder too, since 121d (compiled code checks its arena)
 (def (fn-valued? d)                ; (fn ...), or a letrec whose value is one of its functions
   (and (pair? d)
        (or (fn-form? d)

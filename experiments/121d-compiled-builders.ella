@@ -1,0 +1,61 @@
+# 121d — builders in compiled code
+#
+#   ./eb experiments/121d-compiled-builders.ella
+#
+# A call given a builder stayed interpreted (68), and compiled code wrote a
+# builder through the evaluator's primitive, which checks the builder was
+# made in the current arena (49). The sieve benchmark (tests/bench/sieve.ella,
+# primes below 500,000 marked in a vector builder) was interpreted
+# throughout: 6.7 s, against OCaml's 5 ms. Now a call with a builder is
+# compiled code's, and a unit on the native program's heap checks the arena
+# in place (runtime/eb.c's eb_arena_ok); a builder made in another arena is
+# handed to the evaluator's primitive, which refuses it with its message,
+# and transient's builder is made in the current arena. The sieve: 26 ms.
+#
+# What it must keep, interpreted or compiled: the same results, and the
+# same refusals, for a builder made in another top-level form, inside a
+# with_arena, and frozen. Each function is @compile (123), so it is
+# compiled code from its first call.
+
+import "../lib/std.ella" compile
+
+@compile
+def mark(b, j, step, n):
+    if j >= n: b
+    else:
+        vector_set!(b, j, false)
+        mark(b, j + step, step, n)
+@compile
+def sweep(b, i, n, count):
+    if i == n: count
+    elif vector_ref(b, i): sweep(mark(b, i * i, i, n), i + 1, n, count + 1)
+    else: sweep(b, i + 1, n, count)
+def primes(n): sweep(transient(list->vector(map(fn(i): true, range(0, n)))), 2, n, 0)
+
+print("=== a sieve in a vector builder")
+print(primes(20000))
+print("sweep and mark compiled, when compiling:", not compiling?() or (compiled?(sweep) and compiled?(mark)))
+print(primes(100))
+
+print("")
+print("=== writes compiled code makes, refused as the evaluator refuses them")
+@compile
+def fill(b, i, n): if i == n: b else: fill(push!(b, i), i + 1, n)
+print("fill compiled, when compiling:", not compiling?() or compiled?(fill))
+print(freeze!(fill(transient(vector()), 0, 5)))
+outer = transient(vector())
+print(try(() => fill(outer, 0, 3)))
+print(with_arena(() => freeze!(fill(transient(vector()), 0, 3))))
+inner = with_arena(() => fill(transient(vector()), 0, 2))
+print(try(() => fill(inner, 0, 1)))
+def frozen_builder():
+    b = transient(vector())
+    freeze!(b)
+    b
+print(try(() => fill(frozen_builder(), 0, 1)))
+@compile
+def put(m, k, n): if n == 0: m else: put(map_set!(m, k, n), k + 1, n - 1)
+print("put compiled, when compiling:", not compiling?() or compiled?(put))
+print(freeze!(put(transient({}), 0, 3)))
+om = transient({})
+print(try(() => put(om, 0, 1)))

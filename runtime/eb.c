@@ -1975,6 +1975,21 @@ static V eb_builder_arena_set(V h, V n) {
   if (b) b->arena = eb_ival(n, "builder-arena!");
   return h;
 }
+/* 121d: the arena the program runs in (program state 33), 0 without one */
+static long eb_cur_arena(void) {
+  eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
+  return s && s->n > 33 && EB_ISFIX(s->slots[33]) ? EB_UNFIX(s->slots[33]) : 0;
+}
+/* may compiled code write h? Not a builder made in another arena (49) */
+static inline int eb_arena_ok(V h) {
+  eb_bld *b = eb_kind_is(h, K_BLD) ? eb_bld_of(h) : 0;
+  return !b || b->arena <= 0 || b->arena == eb_cur_arena();
+}
+static V eb_transient_here(V h) { /* transient's builder, made in this arena as the evaluator's is */
+  eb_bld *b = eb_kind_is(h, K_BLD) ? eb_bld_of(h) : 0;
+  if (b) b->arena = eb_cur_arena();
+  return h;
+}
 static void eb_state_init(void) { eb_state = eb_bld_new(B_VEC); }
 static void eb_note_read(V path) { /* before read-file allocates: path doesn't move */
   eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;

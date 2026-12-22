@@ -741,7 +741,7 @@
 
 (def (prim-closure p k)            ; a primitive used as a value
   (let* ((pr (assoc p (st-prims (k-st k)))) (n (prim-arity pr)))
-    (cond ((and (< n 0) (shared-unit? k))   ; the evaluator's, on its heap (70)
+    (cond ((and (or (< n 0) (member? p (arena-checked))) (shared-unit? k))   ; the evaluator's, on its heap (70); its arena checks (121d)
            (temp k (string-append "eb_global_ref(" (constant (k-st k) p) ")")))
           ((< n 0) (error "hosted: a primitive of any number of arguments can't be a value yet:" p))
           (else
@@ -936,7 +936,7 @@
                  (let fx (fixnum-path h (cdr p))
                    (if (str? fx)            ; 121e: the fixnum case in place, the rest out of line at its position
                        (with-lines (car p) (temp k (fixnum-call fx (cdr p) (at-pos at (r1-guard h (cdr p) ((prim-c pr) (cdr p)) k)))))
-                       (with-lines (append (car p) (pos-lines at)) (temp k (r1-guard h (cdr p) ((prim-c pr) (cdr p)) k)))))
+                       (with-lines (append (car p) (pos-lines at)) (temp k (r1-guard h (cdr p) (arena-guard h (cdr p) ((prim-c pr) (cdr p)) k) k)))))
                  (error "hosted:" h "takes" (prim-arity pr) "arguments, called with" (length args)))))
           ((and (> (length args) 4) (shared-unit? k))   ; through the evaluator (70)
            (let* ((ph (comp h k env #f)) (p (seq (map (fn (a) (comp a k env #f)) args))))
@@ -964,6 +964,20 @@
         (if (pair? e) (cadr e) #f))))
 (def (fixnum-call fx as slow) (string-append fx "(" (car as) ", " (cadr as) ", " slow ")"))
 (def (at-pos at c) (if (str? at) (string-append "EB_AT(" (c-string at) ", " c ")") c))
+;; Since 121d compiled code is given builders (68 kept their calls in the
+;; evaluator). A builder is written only in the arena it was made in (49):
+;; in a unit on the native program's heap a write tests that in place
+;; (runtime/eb.c's eb_arena_ok, against program state 33), and one made in
+;; another arena is the evaluator's primitive's to refuse, with its message;
+;; transient's builder is made in the current arena (eb_transient_here).
+(def (arena-checked) '(push! vector-set! map-set! map-remove! freeze!))
+(def (arena-guard h as c k)
+  (cond ((not (shared-unit? k)) c)
+        ((eq? h 'transient) (string-append "eb_transient_here(" c ")"))
+        ((and (pair? as) (member? h (arena-checked)))
+         (string-append "(eb_arena_ok(" (car as) ") ? " c " : eb_r1(" (c-string (symbol->string h)) ", " (show (length as))
+                        ", (V[]){" (comma as) "}))"))
+        (else c)))
 ;; Since 121a the test is in place, an operand at a time (EB_CODE_MAYBE: a
 ;; fixnum answered by its tag), not a call scanning an array.
 (def (r1-guard h as c k)
