@@ -43,7 +43,7 @@ experiments/118c-runtime-types.ella                 44         6       0        
 experiments/119-indexing.ella                        8         2       0        3
 experiments/12-scope-check.msp                       6         2       0        0
 experiments/120-profile-guided-tiering.ella          7         4       0        2
-experiments/122-patching.ella                       13         5       0        8
+experiments/122-patching.ella                       14         5       0        8
 experiments/123-hints.ella                          13         6       0        7
 experiments/13-genlet.msp                           15         6       0        0
 experiments/14-binders-and-constants.msp            19         8       0        0
@@ -142,4 +142,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2153       994       0       77
+total                                             2154       994       0       77

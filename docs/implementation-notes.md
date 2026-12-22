@@ -463,6 +463,8 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 121e hosted.eb's `fixnum-path` compiles `+ - < > <= >= =` of two operands to `EB_FX_*(a, b, slow)`: slow is the
   primitive's call behind R1's guard, wrapped in `EB_AT(pos, ...)`, which stores the position and restores `eb_pos`
   after, so no `eb_pos` line comes before them.
+- Since 121b lift skips `EB_ENTER`/`EB_LEAVE` when `keeps-nothing?` holds of the body, and its env gets a `%noframe`
+  entry, so a tail call of itself is `eb_retarget` (no `&eb_f`).
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

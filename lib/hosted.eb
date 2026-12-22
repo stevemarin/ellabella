@@ -513,9 +513,11 @@
   (let* ((st (k-st k))
          (pcs (map (fn (x) (unique st (string-append "v_" (sym-c x)))) params))
          (inv (invariant-params self params body))
-         (env2 (cons (list '%fn cf)
+         (nf (keeps-nothing? body self))
+         (env1 (cons (list '%fn cf)
                      (append (map (fn (pc) (list '%guard cf (cdr pc))) (keep-pairs (fn (pc) (member? (car pc) inv)) (zip params pcs)))
                              (foldl (fn (en pc) (bind-var (car pc) (cdr pc) en)) env (zip params pcs)))))
+         (env2 (if nf (cons (list '%noframe cf) env1) env1))
          (ps (map (fn (c) (string-append "V " c)) (append pcs fv)))
          (head (string-append "static V " cf "(" (if (null? ps) "void" (comma ps)) ")"))
          (pb (comp body k env2 (list cf pcs)))
@@ -523,12 +525,38 @@
     (do (push! (st-protos st) (string-append head ";"))
         (push! (st-funs st)
                (string-join (append (cons (string-append head " {")
-                                          (cons "  EB_ENTER;" (append (if (positions? k) (list "  EB_POS_ENTER;") nil)
+                                          (append (if nf nil (list "  EB_ENTER;")) (append (if (positions? k) (list "  EB_POS_ENTER;") nil)
                                                                       (append guards (if (loops? (car pb)) (list "top:;") nil)))))
                                     (append (indent (if (positions? k) (drop-repeats (car pb)) (car pb)))
                                             (append (if (positions? k) (list "  EB_POS_LEAVE;") nil)
-                                                    (list (string-append "  return EB_LEAVE(" (cdr pb) ");") "}"))))
+                                                    (list (string-append (if nf "  return (" "  return EB_LEAVE(") (cdr pb) ");") "}"))))
                             "\n")))))
+;; Since 121b a function whose body keeps nothing it allocates has no region
+;; of its own (EB_ENTER, EB_LEAVE: §8's collection at returns), which cost
+;; fib more than its arithmetic. Its body: constants, variables, if, cond,
+;; and, or, do, let, calls of itself and of primitives that allocate nothing
+;; (an overflow's bignum, or what the rare staging forms make, goes to the
+;; caller's region: correct, only collected later). A call of itself in
+;; tail position is then a jump with no collection (eb_retarget).
+(def (keeps-nothing? e self)
+  (cond ((not (pair? e)) #t)
+        ((one-of? (car e) '(quote %const)) #t)
+        ((eq? (car e) '%where) (keeps-nothing? (caddr e) self))
+        ((and (eq? (car e) 'if) (pair? (cadr e)) (one-of? (car (cadr e)) '(%deopt? %generating?)) (pair? (cdr (cddr e))))
+         (keeps-nothing? (cadddr e) self))   ; what runs while generating or metered isn't the call's usual cost
+        ((eq? (car e) 'cond) (all-keep-nothing? (map-concat (cdr e)) self))
+        ((one-of? (car e) '(if and or do)) (all-keep-nothing? (cdr e) self))
+        ((eq? (car e) 'let) (and (keeps-nothing? (caddr e) self) (keeps-nothing? (cadddr e) self)))
+        ((one-of? (car e) '(letrec fn set! while run code)) #f)
+        ((and (sym? (car e)) (or (eq? (car e) self) (member? (car e) (allocates-nothing))))
+         (all-keep-nothing? (cdr e) self))
+        (else #f)))
+(def (all-keep-nothing? es self) (or (null? es) (and (keeps-nothing? (car es) self) (all-keep-nothing? (cdr es) self))))
+(def (allocates-nothing)
+  '(+ - * < > <= >= = not eq? null? pair? int? num? sym? str? car cdr vector-ref vector-length string-length
+    string-ref %deopt? %generating? %island %gen-bind %gen-do %code?))
+(def (map-concat xss) (if (null? xss) nil (append (car xss) (map-concat (cdr xss)))))
+(def (frameless? cf env) (let b (assoc '%noframe env) (and (pair? b) (equal? (cadr b) cf))))
 (def (keep-pairs f xs) (cond ((null? xs) nil) ((f (car xs)) (cons (car xs) (keep-pairs f (cdr xs)))) (else (keep-pairs f (cdr xs)))))
 (def (invariant-params self params body)
   (if (not (sym? self)) nil
@@ -758,7 +786,7 @@
                     (error "hosted:" h "takes" (caddr entry) "arguments, called with" (length args)))
                    ((and (pair? tl) (equal? (car tl) (cadr entry)))   ; itself, in tail position: a loop
                     (cons (append (car p)
-                                  (list (string-append "eb_tail(&eb_f, " (show (length args)) ", "
+                                  (list (string-append (if (frameless? (car tl) env) "eb_retarget(" "eb_tail(&eb_f, ") (show (length args)) ", "
                                                        (if (null? args) "0"
                                                            (string-append "(V *[]){" (comma (map (fn (c) (string-append "&" c)) (cadr tl))) "}"))
                                                        ", " (c-array (cdr p)) ");")
