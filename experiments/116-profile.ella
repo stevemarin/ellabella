@@ -1,0 +1,35 @@
+# 116 — --profile: where time goes
+#
+#   ./eb --profile file.ella
+#
+# The tiers count each function's evaluator steps (77), and the meters
+# what code allocates (66). ./eb --profile runs a program interpreted, so
+# every def's count is in the same unit whether or not the tiers would
+# compile it, with the meter on, and at each call with a position in a
+# .ella file gives what was spent since the call before (steps, pairs,
+# closures, the words of vectors and maps) to the def that call was in: a
+# nested def is outer.inner, and a def's steps are its own and those of the
+# prelude's code it calls. When the program ends it prints the defs, the
+# most steps first, and writes them to .eb-cache/profile/FILE.json beside
+# the program, which the language server shows at each def as a code lens
+# (tests/lsp.py). Steps, not time: the report is the same from run to run.
+#
+# The acceptance test: a program's hot function (116/primes.ella's
+# prime?.go, trial division) first in the report, and the report the same
+# from run to run.
+
+import "../lib/std.ella" split_lines starts_with? drop
+
+def profiled():
+    r = run_process(["sh", "-c", "../eb --profile 116/primes.ella"], "")
+    [car(r), split_lines(cdr(r))]
+
+first = profiled()
+print("status", nth(first, 0))
+for l in nth(first, 1): print(l)
+# the line after the header is the hottest def's
+hottest = nth(nth(first, 1), 3)
+print("the hot function first:", string_find(hottest, "primes.ella:7 prime?.go", 0) >= 0)
+print("the same from run to run:", nth(profiled(), 1) == nth(first, 1))
+json = read_file("116/.eb-cache/profile/primes.ella.json")
+print("written for the language server:", starts_with?(json, "{\"file\":\"primes.ella\""))

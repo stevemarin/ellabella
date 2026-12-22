@@ -669,6 +669,9 @@
 ;;                           from stdin, the session restored from
 ;;                           session.img if it is there; --prompt: prompt
 ;;                           for each line, else echo it
+;;   --profile               the program run interpreted, then where its
+;;                           steps and allocations went, by def (116), also
+;;                           as .eb-cache/profile/FILE.json beside it
 ;;   --debug [--json] [--break=file:line ...] [--debug-to=N]   ./eb debug
 ;;                           (115): the program run under the debugger,
 ;;                           its commands on stdin; --json: what it says as
@@ -688,6 +691,7 @@
          (seed (path-join stdlib "bootstrap/eb-seed.c"))
          (quiet (transient (vector 0)))   ; print's quiet depth: (%quiet), and erasing (later.eb's)
          (rr (rr-state flags read write-c))       ; --record or --replay's log (114), or #f
+         (prof (transient (vector #f)))           ; --profile's state, once the program runs (116)
          (pclock (if (eq? rr #f) clock (fn () (rr-call rr 'clock-ns nil (fn () (clock))))))   ; the program's clock
          (stop (keep (fn (a) (bytes-at? a "--stop-at=" 0)) flags))
          (stop-n (if (null? stop) 0 (string->int (substring (car stop) 10 (string-length (car stop))))))
@@ -695,7 +699,7 @@
          (cc (if (in-list? "--check-proofs" flags)
                  (fn (src shared) (compile-c (string-append "#define MSP_CHECK_PROOFS 1\n" src) shared))
                  compile-c))
-         (compiling (not (or (in-list? "--interpret" flags) (not (eq? mode 'run))))))   ; a REPL's interpreted: its values are images
+         (compiling (not (or (in-list? "--interpret" flags) (in-list? "--profile" flags) (not (eq? mode 'run))))))   ; a REPL's interpreted: its values are images; --profile's (116)
     (cond
      ((equal? stdlib "") (out "!! this native program has no standard library's path: run it with --stdlib=DIR"))
      ((and (eq? mode 'run) (null? files))
@@ -775,11 +779,19 @@
                                                  (st-set! 60 (transient empty-map))
                                                  (dbg-start! d)))
                                            nil)
+                                       (if (and (in-list? "--profile" flags) (eq? (st 59) #f))   ; --profile (116)
+                                           (let p (prof-state)
+                                             (do (st-set! 59 (fn (e env) (prof-at p e env)))
+                                                 (st-set! 31 (st 32))   ; the meter on
+                                                 (vector-set! prof 0 p)))
+                                           nil)
                                        (let checked (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out (in-list? "--check-inferred" flags))))
                                          (if (in-list? "--stdin" flags)   ; its text from stdin (107's generated code)
                                              (run-source file ((caddr (assoc 'read-stdin io))) checked)
                                              (run-program file checked)))
-                                       (if (eq? (st 59) #f) nil (dbg-end out (json? flags)))
+                                       (cond ((transient? (vector-ref prof 0)) (do (st-set! 31 #f) (prof-end (vector-ref prof 0) file out write-c)))
+                                             ((eq? (st 59) #f) nil)
+                                             (else (dbg-end out (json? flags))))
                                        ;; --emit=dir/name: then its kernels as C (ellabella2 build, 41)
                                        (let e (keep (fn (f) (bytes-at? f "--emit=" 0)) flags)
                                          (if (null? e) nil
@@ -1066,6 +1078,113 @@
 (def (dbg-end out json)            ; the program ended
   (out (if json (string-append "@" (json-obj (list (cons "event" (json-str "exited"))))) "-- the program ended")))
 (def (json? flags) (in-list? "--json" flags))
+;; ---------------------------------------------------------------- the profile (116)
+;; --profile runs the program interpreted, so every function's count is in
+;; the evaluator's steps (77), and with the meter on (66): at each call with
+;; a position in a .ella file (the debugger's hook, state 59) what was spent
+;; since the call before, in steps, pairs, closures and the words of
+;; vectors and maps, goes to the def the call before was in (prof-fn: the
+;; nearest def above it, less indented than its column; a nested def's name
+;; is outer.inner). So a function's steps are its own and those of the
+;; prelude's code it calls, not those of its .ella callees. When the program
+;; ends the report is printed, the most steps first, and written as JSON to
+;; .eb-cache/profile/FILE.json beside the program, which the language server
+;; shows at each def (107). p: #(last-tick last-counts fn fns lines memo),
+;; fn the def being charged (#(key file line text steps pairs closures
+;; words)), fns them by key, lines each file's lines, memo each position's def.
+(def (prof-state)
+  (transient (vector (ticks) (mt-counts) #f (transient empty-map) (transient empty-map) (transient empty-map))))
+(def (prof-at p e env)
+  (let w (core-where e)
+    (if (or (= (string-length w) 0) (dbg-internal? w)) nil
+        (do (prof-charge! p) (vector-set! p 2 (prof-fn p w))))))
+(def (prof-charge! p)              ; what was spent since the last call, to the def it was in
+  (let* ((now (ticks)) (c (mt-counts)) (b (vector-ref p 1)) (f (vector-ref p 2)))
+    (do (if (eq? f #f) nil
+            (do (vector-set! f 4 (+ (vector-ref f 4) (- now (vector-ref p 0))))
+                (vector-set! f 5 (+ (vector-ref f 5) (- (vector-ref c 0) (vector-ref b 0))))
+                (vector-set! f 6 (+ (vector-ref f 6) (- (vector-ref c 1) (vector-ref b 1))))
+                (vector-set! f 7 (+ (vector-ref f 7) (- (vector-ref c 3) (vector-ref b 3))))))
+        (vector-set! p 0 now)
+        (vector-set! p 1 c))))
+(def (prof-fn p w)                 ; the def a position is in
+  (let m (vector-ref p 5)
+    (if (map-has? m w) (map-get m w)
+        (let* ((pos (dbg-where w)) (file (car pos))
+               (ls (prof-lines p file))
+               (d (prof-def ls (cadr pos) (- (caddr pos) 1)))
+               (key (string-append file " " (cdr d)))
+               (fs (vector-ref p 3))
+               (f (if (map-has? fs key) (map-get fs key)
+                      (let f (transient (vector key file (car d) (if (> (car d) 0) (vector-ref ls (- (car d) 1)) "") 0 0 0 0))
+                        (do (map-set! fs key f) f)))))
+          (do (map-set! m w f) f)))))
+(def (prof-lines p file)           ; file's lines, a vector
+  (let m (vector-ref p 4)
+    (if (map-has? m file) (map-get m file)
+        (let* ((t (source-text file)) (v (list->vector (if (str? t) (prof-split t 0) nil))))
+          (do (map-set! m file v) v)))))
+(def (prof-split t i)
+  (let j (string-index-of t "\n" i)
+    (if (< j 0) (list (substring t i (string-length t))) (cons (substring t i j) (prof-split t (+ j 1))))))
+(def (prof-def ls line col)        ; -> (line . name): the def whose block holds line (from 1) at col; outer.inner
+  (let* ((i (- line 1)) (l (if (< i (vector-length ls)) (vector-ref ls i) "")) (k (prof-indent l 0)))
+    (if (and (bytes-at? l "def " k) (< k col))      ; on the def's own line, after its start
+        (prof-qualified ls (cons line (prof-name l (+ k 4) (+ k 4))) k)
+        (let d (prof-def-above ls (- i 1) (if (prof-blank? l) col k))
+          (if (eq? d #f) (cons 0 "(top level)")
+              (prof-qualified ls d (prof-indent (vector-ref ls (- (car d) 1)) 0)))))))
+(def (prof-qualified ls d k)       ; d, a def at indent k, inside the def above it, if any
+  (let outer (prof-def-above ls (- (car d) 2) k)
+    (if (eq? outer #f) d
+        (let o (prof-qualified ls outer (prof-indent (vector-ref ls (- (car outer) 1)) 0))
+          (cons (car d) (string-append (cdr o) "." (cdr d)))))))
+(def (prof-def-above ls i bound)   ; from line index i up: the first def indented less than bound, every line
+  (if (or (< i 0) (>= i (vector-length ls))) #f   ; passed indented less lowering it -> (line . name), or #f
+      (let* ((l (vector-ref ls i)) (k (prof-indent l 0)))
+        (cond ((prof-blank? l) (prof-def-above ls (- i 1) bound))
+              ((and (< k bound) (bytes-at? l "def " k)) (cons (+ i 1) (prof-name l (+ k 4) (+ k 4))))
+              (else (prof-def-above ls (- i 1) (if (< k bound) k bound)))))))
+(def (prof-blank? l)               ; nothing but spaces, or a comment
+  (let k (prof-indent l 0) (or (= k (string-length l)) (= (string-ref l k) 35))))
+(def (prof-indent l k) (if (and (< k (string-length l)) (= (string-ref l k) 32)) (prof-indent l (+ k 1)) k))
+(def (prof-name l i j)             ; a def's name: to ( [ : or a space
+  (if (or (= j (string-length l)) (in-list? (string-ref l j) '(40 91 58 32))) (substring l i j) (prof-name l i (+ j 1))))
+(def (prof-end p file out write-c)   ; the report, printed and written
+  (do (prof-charge! p)
+      (let* ((fs (prof-sorted (map (fn (k) (map-get (vector-ref p 3) k)) (map-keys (vector-ref p 3)))))
+             (total (foldl (fn (n f) (+ n (vector-ref f 4))) 0 fs)))
+        (do (out (string-append "profile: " (show-int total) " steps in " (show-int (length-of fs))
+                                " defs, interpreted (steps are the evaluator's), the most first"))
+            (out "      steps       %     pairs  closures     words  def")
+            (each-of (fn (f) (out (string-concat (list (prof-pad (show-int (vector-ref f 4)) 11) (prof-pad (prof-percent (vector-ref f 4) total) 8)
+                                                       (prof-pad (show-int (vector-ref f 5)) 10) (prof-pad (show-int (vector-ref f 6)) 10)
+                                                       (prof-pad (show-int (vector-ref f 7)) 10) "  " (vector-ref f 1) ":" (show-int (vector-ref f 2))
+                                                       " " (prof-shown-name f)))))
+                     fs)
+            (write-c (string-append (prof-dir file) "/.eb-cache/profile/" (prof-base file) ".json")
+                     (string-append
+                      (json-obj (list (cons "file" (json-str (prof-base file))) (cons "steps" (show-int total))
+                                      (cons "defs" (json-list (map (fn (f) (json-obj (list (cons "file" (json-str (vector-ref f 1))) (cons "line" (show-int (vector-ref f 2)))
+                                                                                           (cons "name" (json-str (prof-shown-name f))) (cons "text" (json-str (vector-ref f 3)))
+                                                                                           (cons "steps" (show-int (vector-ref f 4))) (cons "pairs" (show-int (vector-ref f 5)))
+                                                                                           (cons "closures" (show-int (vector-ref f 6))) (cons "words" (show-int (vector-ref f 7))))))
+                                                                   fs)))))
+                      "\n"))))))
+(def (prof-slash p i) (cond ((< i 0) -1) ((= (string-ref p i) 47) i) (else (prof-slash p (- i 1)))))
+(def (prof-dir p) (let i (prof-slash p (- (string-length p) 1)) (if (< i 0) "." (substring p 0 i))))
+(def (prof-base p) (substring p (+ (prof-slash p (- (string-length p) 1)) 1) (string-length p)))
+(def (prof-shown-name f) (let k (vector-ref f 0) (substring k (+ (string-index-of k " " 0) 1) (string-length k))))
+(def (prof-sorted fs)              ; the most steps first; a tie by file and line
+  (letrec ins (fn (x ys) (if (or (null? ys) (prof-before? x (car ys))) (cons x ys) (cons (car ys) (ins x (cdr ys)))))
+    (letrec go (fn (xs) (if (null? xs) nil (ins (car xs) (go (cdr xs))))) (go fs))))
+(def (prof-before? a b)
+  (cond ((> (vector-ref a 4) (vector-ref b 4)) #t) ((< (vector-ref a 4) (vector-ref b 4)) #f)
+        ((str<? (vector-ref a 1) (vector-ref b 1) 0) #t) ((not (equal? (vector-ref a 1) (vector-ref b 1))) #f)
+        (else (< (vector-ref a 2) (vector-ref b 2)))))
+(def (prof-percent n total)        ; n of total, to a tenth of a percent
+  (if (= total 0) "0.0%" (let t (/ (+ (* n 1000) (/ total 2)) total) (string-append (show-int (/ t 10)) "." (show-int (mod t 10)) "%"))))
+(def (prof-pad s n) (if (>= (string-length s) n) s (prof-pad (string-append " " s) n)))
 ;; What made a cache entry (32): the native program's sources, by content
 ;; (the prototype's msp_version)
 (def (implementation-digest read stdlib)

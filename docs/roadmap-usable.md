@@ -1046,13 +1046,12 @@ in [roadmap-done.md](roadmap-done.md); its level 1 (a parameter's type from its 
 #### E. Testing and debugging
 
 Each built on what the design already has, and on 118a's types where it helps: the generation cache (110), capabilities
-(111), descriptors (112), erasure (113), record and replay (114) and the debugger (115), all done (their rows are in
-[roadmap-done.md](roadmap-done.md)), the tiers' counts (116), content hashes (117).
+(111), descriptors (112), erasure (113), record and replay (114), the debugger (115) and the profile (116), all done
+(their rows are in [roadmap-done.md](roadmap-done.md)), content hashes (117).
 
-| exp | step                         | acceptance test                                                                                                                                                                                                                                                                                                                                                                                          |
-| --- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 116 | `--profile`: where time goes | The tiers count each function's evaluator steps (77), and the meters what code allocates (66). Plan: `./eb --profile file.ella` prints, when the program ends, the functions by steps and by words allocated, compiled or not, and the language server (107) shows them inline. The acceptance test: a program's hot function first in the report, its counts the same from run to run (steps, not time) |
-| 117 | why a build regenerated      | The generation cache keys each def by its content and what it reaches (32). Plan: `--cache-trace` says why a def regenerated, in the program's words ("distance changed because colors changed"), and the language server shows what a def depends on. The acceptance test: an edit to one def reporting exactly the defs it reaches, each with the change that reached it                               |
+| exp | step                    | acceptance test                                                                                                                                                                                                                                                                                                                                                            |
+| --- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 117 | why a build regenerated | The generation cache keys each def by its content and what it reaches (32). Plan: `--cache-trace` says why a def regenerated, in the program's words ("distance changed because colors changed"), and the language server shows what a def depends on. The acceptance test: an edit to one def reporting exactly the defs it reaches, each with the change that reached it |
 
 #### F. Types for kernels and generators
 

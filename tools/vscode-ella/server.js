@@ -27,6 +27,8 @@
 //   documentSymbol    defs, splices, records, variants, traits, instances,
 //                     and top-level assignments.
 //   formatting        eb fmt.
+//   codeLens          each def's share of the steps, and what it allocated,
+//                     from the newest ./eb --profile beside the file (116).
 //   ella.generatedCode  the code a staged function generates for a key the
 //                     file names (f[k]): the file's definitions run, then
 //                     surface_show(generated(f, k)); a command, since it runs.
@@ -770,6 +772,43 @@ handlers['textDocument/formatting'] = async ({ textDocument }) => {
   }
 };
 
+// ------------------------------------------------------------ the profile
+// ./eb --profile (116) writes .eb-cache/profile/PROGRAM.json beside the
+// program: each def's steps and allocations. A code lens on each def of
+// this file a profile in its directory names, the newest, where the def's
+// line is still the line it profiled.
+function profiled(doc) {
+  const dir = path.join(path.dirname(doc.path), '.eb-cache', 'profile');
+  let best = null;
+  let names = [];
+  try { names = fs.readdirSync(dir).filter(n => n.endsWith('.json')); } catch { return null; }
+  for (const n of names) {
+    try {
+      const f = path.join(dir, n);
+      const t = fs.statSync(f).mtimeMs;
+      const p = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (p.defs.some(d => d.file === path.basename(doc.path)) && (!best || t > best.t)) best = { t, p };
+    } catch { /* a profile being written, or not one */ }
+  }
+  return best && best.p;
+}
+const thousands = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+handlers['textDocument/codeLens'] = ({ textDocument }) => {
+  const doc = docs.get(textDocument.uri);
+  if (!doc) return [];
+  const p = profiled(doc);
+  if (!p) return [];
+  const lines = doc.text.split('\n');
+  return p.defs.filter(d => d.file === path.basename(doc.path) && d.line > 0 && lines[d.line - 1] === d.text).map(d => {
+    const share = p.steps ? (100 * d.steps / p.steps).toFixed(1) : '0.0';
+    const made = [d.pairs && `${thousands(d.pairs)} pairs`, d.closures && `${thousands(d.closures)} closures`, d.words && `${thousands(d.words)} words`].filter(Boolean);
+    return {
+      range: { start: { line: d.line - 1, character: 0 }, end: { line: d.line - 1, character: 0 } },
+      command: { title: `${d.name}: ${share}% of ${p.file}'s steps (${thousands(d.steps)})${made.length ? ', ' + made.join(', ') : ''}`, command: '' },
+    };
+  });
+};
+
 // ------------------------------------------------------------ generated code
 // ella.generatedCode [uri, "f[k, ...]"]: the file's definitions (and imports,
 // records ...: its statements but its plain expressions and assignments) run,
@@ -817,6 +856,7 @@ handlers.initialize = async params => {
       documentFormattingProvider: true,
       completionProvider: { triggerCharacters: [' ', '('] },
       executeCommandProvider: { commands: ['ella.generatedCode'] },
+      codeLensProvider: { resolveProvider: false },
     },
     serverInfo: { name: 'ella', version: '0.1.0' },
   };

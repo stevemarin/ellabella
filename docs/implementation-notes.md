@@ -368,6 +368,11 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `--debug-to=` the step of the call before, which makes print quiet (state 43) until `dbg-at` reaches it.
   runtime/eb.c's `eb_big_stack` unbuffers stdin when the arguments have `--debug`, so a pipe's unread commands are the
   new process's.
+- Since 116 `--profile` (native-main: interpreted, `compiling` off) sets state 59, the debugger's hook, to native.eb's
+  `prof-at` and turns the meter on (state 31 = 32) for the run: each call with a `.ella` position charges the steps and
+  `mt-counts` since the last to the def the last was in (`prof-fn`, by the source's lines: the nearest def above whose
+  indentation is below every line between, memoized by position). `prof-end` prints and writes the JSON with `write-c`;
+  server.js's `textDocument/codeLens` reads the newest profile in the file's directory.
 - Since 118a lib/types.eb's `type-check-full` checks twice: 90's pass (`'infer` off: joins to `any`, no inferred
   signatures, no declarations) whose `'supplied` instances rewrite the forms, then 118a's, whose errors stop the build.
   The second gives each unannotated def a signature `(() (any ...) r labels)` (`'inferred`), `r` from `%none`, and runs

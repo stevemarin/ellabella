@@ -1,0 +1,22 @@
+# primes.ella — 116's program: a hot function (prime?, by trial division),
+# one that calls it, and a cold one
+
+def divides?(d, n): mod(n, d) == 0
+
+def prime?(n):
+    def go(d):
+        if d * d > n: true
+        elif divides?(d, n): false
+        else: go(d + 1)
+    n > 1 and go(2)
+
+def primes_below(n):
+    def go(k, acc):
+        if k == 0: acc
+        elif prime?(k): go(k - 1, cons(k, acc))
+        else: go(k - 1, acc)
+    go(n - 1, nil)
+
+def banner(): "primes below 2000:"
+
+print(banner(), length(primes_below(2000)))

@@ -1,0 +1,13 @@
+status 0
+primes below 2000: 303
+profile: 399119 steps in 6 defs, interpreted (steps are the evaluator's), the most first
+      steps       %     pairs  closures     words  def
+     245102   61.4%         0         0         0  primes.ella:7 prime?.go
+      95474   23.9%         0         0         0  primes.ella:4 divides?
+      42535   10.7%       303      1999         0  primes.ella:14 primes_below.go
+      15988    4.0%         0         0         0  primes.ella:6 prime?
+         12    0.0%         0         1         0  primes.ella:0 (top level)
+          8    0.0%         0         0         0  primes.ella:13 primes_below
+the hot function first: #t
+the same from run to run: #t
+written for the language server: #t

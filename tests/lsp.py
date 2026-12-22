@@ -22,6 +22,8 @@ would show:
   formatting    a file laid out badly comes back as ./eb fmt lays it out,
                 and formatting that changes nothing
   generated     the code a staged function generates for a key
+  profile       ./eb --profile's counts at each def (116); not at a def
+                edited since
 
 The server needs node, tools/vscode-ella's npm install and the parser as
 WebAssembly (npm run build there): without them this says so and fails.
@@ -291,6 +293,25 @@ def session() -> list[tuple[str, bool, str]]:
     c.notify("textDocument/didOpen", {"textDocument": {"uri": uri(staged), "languageId": "ella", "version": 1, "text": stx}})
     g = c.request("workspace/executeCommand", {"command": "ella.generatedCode", "arguments": [uri(staged), "power_at_top[3]"]})
     expect("the code a staged function generates for a key", g and "code" in g and g["code"].count("x *") == 3, g)
+
+    # ---- the profile (116): ./eb --profile beside a file, shown at its defs
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        prog = os.path.join(tmp, "hot.ella")
+        ptext = "def hot(n):\n    if n == 0: 0\n    else: 1 + hot(n - 1)\ndef cold(): string_length(\"ab\")\nprint(hot(300) + cold())\n"
+        with open(prog, "w", encoding="utf-8") as f:
+            f.write(ptext)
+        subprocess.run([*EB, "--profile", prog], capture_output=True, check=False, env=ENV)
+        c.notify("textDocument/didOpen", {"textDocument": {"uri": uri(prog), "languageId": "ella", "version": 1, "text": ptext}})
+        lens = c.request("textDocument/codeLens", {"textDocument": {"uri": uri(prog)}}) or []
+        titles = {ln["range"]["start"]["line"]: ln["command"]["title"] for ln in lens}
+        expect("the profile at each def: hot's share the most", titles.get(0, "").startswith("hot: ") and "cold: " in titles.get(3, "")
+               and float(titles[0].split(": ")[1].split("%")[0]) > float(titles[3].split(": ")[1].split("%")[0]), titles)  # fmt: skip
+        edited = ptext.replace("def cold(): string_length", "def cold(): 1 + string_length")
+        c.notify("textDocument/didChange", {"textDocument": {"uri": uri(prog), "version": 2}, "contentChanges": [{"text": edited}]})
+        lens = c.request("textDocument/codeLens", {"textDocument": {"uri": uri(prog)}}) or []
+        expect("an edited def's line: no profile shown for it", [ln["range"]["start"]["line"] for ln in lens] == [0], lens)
     c.close()
     return out
 
