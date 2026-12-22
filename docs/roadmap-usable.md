@@ -1045,13 +1045,9 @@ in [roadmap-done.md](roadmap-done.md); its level 1 (a parameter's type from its 
 
 #### E. Testing and debugging
 
-Each built on what the design already has, and on 118a's types where it helps: the generation cache (110), capabilities
-(111), descriptors (112), erasure (113), record and replay (114), the debugger (115) and the profile (116), all done
-(their rows are in [roadmap-done.md](roadmap-done.md)), content hashes (117).
-
-| exp | step                    | acceptance test                                                                                                                                                                                                                                                                                                                                                            |
-| --- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 117 | why a build regenerated | The generation cache keys each def by its content and what it reaches (32). Plan: `--cache-trace` says why a def regenerated, in the program's words ("distance changed because colors changed"), and the language server shows what a def depends on. The acceptance test: an edit to one def reporting exactly the defs it reaches, each with the change that reached it |
+All done, each built on what the design already has, and on 118a's types where it helps: the generation cache (110),
+capabilities (111), descriptors (112), erasure (113), record and replay (114), the debugger (115), the profile (116)
+and why a build regenerated (117), by content hashes. Their rows are in [roadmap-done.md](roadmap-done.md).
 
 #### F. Types for kernels and generators
 

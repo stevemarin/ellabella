@@ -1,0 +1,64 @@
+# 117 — why a build regenerated
+#
+#   ./eb --cache=DIR --cache-trace file.ella
+#
+# The generation cache keys each def by its content and what it reaches
+# (32), so an edit regenerates exactly the defs that reach it, but it said
+# only "stored". Now each run with --cache=DIR also writes DIR/why.txt: a
+# digest of each def's own content (its code and the values it names, not
+# the defs it reaches) and of each $'s code. Under --cache-trace a def
+# stored, not hit, says why, by the last run's: "the first time", "because
+# it changed", or the nearest defs it reaches whose own content changed,
+# each with the defs it reaches them through ("dist: stored, because colors
+# changed (through distances, position)"); a $ says which file it read
+# changed, or that its code did. The language server's hover on a def says
+# which of the module's names it uses (tests/lsp.py).
+#
+# The acceptance test: 117/palette.ella built twice with one def edited
+# between: exactly the defs that reach the edit regenerate, each saying
+# the change that reached it; the others hit; a file a $ reads, edited, is
+# named.
+
+import "../lib/std.ella" trim split_lines starts_with? contains?
+
+made = run_process(["mkdir", "-p", "build"], "")
+dir = trim(cdr(run_process(["mktemp", "-d", "build/117-XXXXXX"], "")))
+def sh(cmd): cdr(run_process(["sh", "-c", cmd], ""))
+# a copy to edit, its import from one directory deeper
+copied = sh(
+    string_append(
+        "cp 117/names.txt ",
+        string_append(
+            dir,
+            string_append(
+                " && sed 's|\\.\\./\\.\\./lib|../../../lib|' 117/palette.ella > ",
+                string_append(dir, "/palette.ella")
+            )
+        )
+    )
+)
+def build():
+    out = sh(
+        string_append(
+            "../eb --cache=",
+            string_append(dir, string_append("/cache --cache-trace ", string_append(dir, "/palette.ella")))
+        )
+    )
+    for l in split_lines(out):
+        if starts_with?(l, "cache: ") and not contains?(l, " hits, "): print(" ", l)
+        elif not starts_with?(l, "cache: ") and not starts_with?(l, "  the hits"): print("  printed:", l)
+def edit(what, sed):
+    print(string_append("=== ", what))
+    done = sh(string_append("sed -i '", string_append(sed, string_append("' ", string_append(dir, "/palette.ella")))))
+    build()
+
+print("=== the first build")
+build()
+print("=== again, nothing changed: every def hits")
+build()
+edit("colors edited: what reaches it regenerates, saying how", "s/\"violet\"]/\"violet\", \"pink\"]/")
+edit("distances edited: dist, which reaches it, and distances", "s/position(c) \\* 2/position(c) * 3/")
+edit("widths edited: only widths", "s/\"ccc\"\\]/\"ccc\", \"dddd\"]/")
+print("=== names.txt edited: the $ that read it")
+w = sh(string_append("printf 'ann\\nbob\\ncy\\n' > ", string_append(dir, "/names.txt")))
+build()

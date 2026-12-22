@@ -88,7 +88,7 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 
 ```bash
 ./eb [--interpret] file.msp                 # the native program runs it, compiling as it runs (71); --self: eb1 does (62)
-./eb [--cache=DIR [--cache-trace]] [--erase-check] [--check-proofs] [--check-core] [--unchecked] file.msp
+./eb [--cache=DIR [--cache-trace]] [--erase-check] [--check-proofs] [--check-core] [--unchecked] file.msp   # --cache-trace: each def's fate, a store's why (117)
 ./eb -v file.ella                           # an error with every position it names, the prelude's too (104)
 ./eb --erased file.ella                     # the program run with its staging erased (113): brackets and run the identity, f[k] f called with k
 ./eb --record=LOG | --replay=LOG [--stop-at=N] file.ella  # its effects logged, or given back from the log (114); stopped at evaluator step N

@@ -13,6 +13,7 @@ would show:
                 to their binding, the right one of two same-named; a
                 prelude splice (record) goes into prelude.eb
   hover         std.ella's doc comment for its name (108); a local def's head;
+                what a def uses (117);
                 an unannotated def's inferred type (118a)
   completion    after an import's file, what std.ella exports and the
                 import doesn't list yet; in a body, the locals, the imports,
@@ -229,6 +230,7 @@ def session() -> list[tuple[str, bool, str]]:
     h = c.request("textDocument/hover", {"textDocument": {"uri": u}, "position": pos(text, line_of("assert part1("), "part1")})
     v = h and h["contents"]["value"]
     expect("hover: an unannotated def's inferred type (118a)", v and "inferred: `part1(filename) -> int`" in v, v)
+    expect("hover: what a def uses, the module's names (117)", v and "uses: " in v and "`split_lines`" in v and "`filename`" not in v, v)
 
     # ---- completion
     def labels(line: int, character: int) -> set[str]:

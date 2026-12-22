@@ -41,7 +41,7 @@ type Times = tuple[int, int]
 type Run = tuple[str, Stats | None, Times]
 
 TIMES = re.compile(r"the hits took (\d+) ms to generate, (\d+) ms to load")
-TRACE = re.compile(r"^cache: (\S+): (hit|stored|effects|not imageable)$")
+TRACE = re.compile(r"^cache: (\S+): (hit|stored|effects|not imageable)(, .*)?$")  # a store's why (117) after the comma
 
 # experiment -> (the file edited, None for the experiment's own, else a
 # path under experiments/; text; its replacement; the defs that must miss

@@ -20,7 +20,8 @@
 //                     the workspace's .ella files that import its module.
 //   hover             a def's head and its doc comment (## lines, 108: the
 //                     text ./eb doc writes), else the comment above it; an
-//                     unannotated def's inferred type (118a), the check's.
+//                     unannotated def's inferred type (118a), the check's;
+//                     a top-level def's: the module's names it uses (117).
 //   completion        the names in scope: locals, the program's and its
 //                     imports', splices, the language's; after an import's
 //                     file, what that module exports.
@@ -559,6 +560,24 @@ function inferredAt(doc, name, t) {
   const d = m && m.defs.find(x => x.name === name && x.type && Number((/:(\d+)(?::\d+)?$/.exec(x.at) || [])[1]) === t.line + 1);
   return d ? d.type : undefined;
 }
+// what a top-level def of the file at row uses (117): the names in it that
+// are the module's (its other statements', its imports'), in order
+function usesOf(doc, row) {
+  const stmt = named(doc.tree.rootNode).map(declared).find(s => s.startPosition.row === row && DEFINERS.has(headOf(s)));
+  if (!stmt) return [];
+  const args = field(stmt, 'arguments') || stmt;
+  const own = (named(args)[0] || {}).text;
+  const out = [];
+  const walk = n => {
+    if (n.type === 'identifier' && n.text !== own && !out.includes(n.text)) {
+      const r = resolve(doc, n);
+      if (r && (r.kind === 'local' ? !inside(r.binding.node, stmt) : r.at && r.kind !== 'splice')) out.push(n.text);
+    }
+    for (const c of n.namedChildren) if (c) walk(c);
+  };
+  walk(stmt);
+  return out.filter(x => x !== own && !(stmt.text.startsWith(`def ${x}`)));
+}
 handlers['textDocument/hover'] = ({ textDocument, position }) => {
   const doc = docs.get(textDocument.uri);
   if (!doc) return null;
@@ -580,6 +599,9 @@ handlers['textDocument/hover'] = ({ textDocument, position }) => {
     const t = targetOf(doc, r);
     value = describe(t, r.name, r.kind === 'splice' ? 'a splice' : 'a definition', r.type);
   }
+  const t = targetOf(doc, r);
+  const uses = t && value && real(t.path) === doc.real ? usesOf(doc, t.line) : [];
+  if (uses.length) value += `\n\nuses: ${uses.map(u => `\`${u}\``).join(', ')}`;
   return { contents: { kind: 'markdown', value }, range: rangeOf(id) };
 };
 

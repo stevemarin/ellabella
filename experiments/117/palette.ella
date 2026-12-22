@@ -1,0 +1,17 @@
+# palette.ella — 117's program: defs that reach colors, some through
+# others, one that doesn't, and a $ that reads a file while it is built
+
+import "../../lib/std.ella" sum split_lines
+
+colors = ["red", "orange", "yellow", "green", "blue", "violet"]
+
+def position(c):
+    def go(cs, i): if car(cs) == c: i else: go(cdr(cs), i + 1)
+    go(colors, 0)
+
+distances = map(c => position(c) * 2, colors)
+dist = sum(distances)
+widths = map(string_length, ["a", "bb", "ccc"])
+names = $lift(split_lines(read_file("names.txt")))
+
+print(dist, widths, names)

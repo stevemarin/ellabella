@@ -78,7 +78,8 @@
 ;; 58 --erased: the program's forms run under the eval builder (113), 59
 ;; the debugger's hook at a call form, (f e env) (core.eb's, 115), or #f,
 ;; 60 under the debugger, each generated binder's name as written (code.eb's
-;; cv-fresh: x·g12 -> x1), else #f.
+;; cv-fresh: x·g12 -> x1), else #f, 61 why a cached def regenerated (117,
+;; "why" below): #(version owns $s), or #f until a miss asks.
 
 (import "read.eb")
 (import "code.eb")
@@ -128,6 +129,7 @@
         (push! s #f) (push! s #f) (push! s #f)   ; 55-57: a test's reads, --test, a test's key being made (110)
         (push! s #f)                       ; 58: --erased (113)
         (push! s #f) (push! s #f)          ; 59, 60: the debugger's hook and names (115)
+        (push! s #f)                       ; 61: why defs regenerated (117)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -647,7 +649,7 @@
                     (if (not (str? img))
                         (do (cache-bump! 3 1) (cache-trace name "not imageable") v)
                         (do ((cache-st 8) path (string-concat (list (show-int t) "\n" img)))
-                            (cache-bump! 1 1) (cache-trace name "stored") v)))))))))
+                            (cache-bump! 1 1) (cache-trace name (string-append "stored" (if (cache-st 1) (why-def name) ""))) v)))))))))
 (def (cache-newline s i) (if (or (= i (string-length s)) (= (string-ref s i) 10)) i (cache-newline s (+ i 1))))
 (def (string->number-or-0 s)
   (letrec go (fn (i n) (if (= i (string-length s)) n
@@ -656,13 +658,107 @@
 (def (cache-report out)            ; cli.py's report_cache
   (if (and (caching?) (str? (cache-st 0)))
       (let s (cache-st 5)
-        (do (out (string-concat (list "cache: " (show-int (vector-ref s 0)) " hits, " (show-int (vector-ref s 1)) " stored, "
+        (do (why-write!)
+            (out (string-concat (list "cache: " (show-int (vector-ref s 0)) " hits, " (show-int (vector-ref s 1)) " stored, "
                                       (show-int (vector-ref s 2)) " with effects, " (show-int (vector-ref s 3)) " not imageable")))
             (if (> (vector-ref s 0) 0)
                 (out (string-concat (list "  the hits took " (show-int (/ (+ (vector-ref s 4) 500000) 1000000)) " ms to generate, "
                                           (show-int (/ (+ (vector-ref s 5) 500000) 1000000)) " ms to load")))
                 nil)))
       nil))
+;; Why a def regenerated (117). Each run with --cache=DIR writes DIR/why.txt:
+;; "ebwhy1 VERSION", then a line "name own" for each def whose hash it
+;; computed and each $ it cached, own a digest of the def's own content
+;; (def-node's canon and leaves: its code and the values it names, not what
+;; the defs it reaches are) or of the $'s code. Under --cache-trace a def
+;; stored, not hit, says why, by the last run's: the first time, it changed,
+;; or the defs it reaches that changed (the nearest, each with the defs it
+;; reaches them through); a $ says a file it read changed, or its code, or
+;; the defs it reaches. Each run's owns replace the last's, others kept,
+;; so programs may share DIR. State 61: #(version owns $s), version and
+;; owns (name -> own, by name's text) the last run's, $s this run's.
+(def (why-st)
+  (do (if (eq? (st 61) #f) (st-set! 61 (why-read)) nil) (st 61)))
+(def (why-path) (path-join (cache-st 0) "why.txt"))
+(def (why-read)
+  (let* ((r (try (fn () (read-text (why-path))))) (owns (transient empty-map)))
+    (if (or (not (car r)) (not (bytes-at? (cdr r) "ebwhy1 " 0))) (vector #f owns (transient empty-map))
+        (let* ((t (cdr r)) (nl (cache-newline t 0)))
+          (do (letrec go (fn (i) (if (>= i (string-length t)) nil
+                                     (let* ((e (cache-newline t i)) (sp (why-last-space t (- e 1) i)))
+                                       (do (if (> sp i) (map-set! owns (substring t i sp) (substring t (+ sp 1) e)) nil)
+                                           (go (+ e 1))))))
+                (go (+ nl 1)))
+              (vector (substring t 7 nl) owns (transient empty-map)))))))
+(def (why-last-space t i lo) (cond ((< i lo) lo) ((= (string-ref t i) 32) i) (else (why-last-space t (- i 1) lo))))
+(def (why-own name)                ; a def's own content, by digest
+  (let nd (def-node name) (content-digest (string-concat (list (vector-ref nd 0) " " (vector-ref nd 2))))))
+(def (why-esc-own! name ast)       ; a $'s code, by digest, kept for why.txt
+  (let* ((deps (transient empty-map)) (flags (transient (vector #f))) (gm (transient empty-map))
+         (own (content-digest (core-canon ast gm deps flags 0))))
+    (do (map-set! (vector-ref (why-st) 2) (symbol->string name) own) own)))
+(def (why-def name)                ; ", because ..." or ""
+  (let* ((w (why-st)) (prev (vector-ref w 1)) (k (symbol->string name)))
+    (cond ((eq? (vector-ref w 0) #f) "")
+          ((not (map-has? prev k)) ", the first time")
+          ((not (equal? (map-get prev k) (why-own name))) ", because it changed")
+          (else (why-reached (vector-ref (def-node name) 1) prev w)))))
+(def (why-reached deps prev w)     ; the nearest changed defs deps reach, or the implementation
+  (let roots (why-roots (map (fn (d) (cons d nil)) deps) prev (transient empty-map) nil)
+    (cond ((pair? roots) (string-append ", because " (why-because roots)))
+          ((not (equal? (vector-ref w 0) (cache-st 10))) ", because the implementation changed")
+          (else ""))))
+(def (why-roots queue prev seen out)   ; breadth first: (def . path, nearest first) whose own content changed
+  (cond ((null? queue) (why-rev out nil))
+        ((map-has? seen (car (car queue))) (why-roots (cdr queue) prev seen out))
+        (else (let* ((d (car (car queue))) (path (cdr (car queue))) (k (symbol->string d)))
+                (do (map-set! seen d #t)
+                    (if (or (not (map-has? prev k)) (not (equal? (map-get prev k) (why-own d))))
+                        (why-roots (cdr queue) prev seen (cons (car queue) out))
+                        (why-roots (append (cdr queue) (map (fn (x) (cons x (append path (list d)))) (vector-ref (def-node d) 1)))
+                                   prev seen out)))))))
+(def (why-rev xs acc) (if (null? xs) acc (why-rev (cdr xs) (cons (car xs) acc))))
+(def (why-because roots)           ; colors changed (through distance), and ...
+  (string-join-with ", and "
+    (map (fn (r) (string-append (why-spelled (car r)) " changed"
+                                (if (null? (cdr r)) "" (string-append " (through " (string-join-with ", " (map why-spelled (cdr r))) ")"))))
+         roots)))
+(def (why-spelled x)               ; a def's name as a .ella file spells it: - is _, but in ->
+  (let s (symbol-name x)
+    (letrec go (fn (i) (cond ((= i (string-length s)) nil)
+                             ((and (= (string-ref s i) 45) (< (+ i 1) (string-length s)) (= (string-ref s (+ i 1)) 62))
+                              (cons "->" (go (+ i 2))))
+                             ((= (string-ref s i) 45) (cons "_" (go (+ i 1))))
+                             (else (cons (substring s i (+ i 1)) (go (+ i 1))))))
+      (string-concat (go 0)))))
+(def (why-esc name ast r)          ; a $ stored: r, the try of reading the entry its key names
+  (let* ((w (why-st)) (prev (vector-ref w 1)) (k (symbol->string name)))
+    (cond ((car r) (let f (esc-changed (cdr r)) (if (str? f) (string-append ", because " (why-relative f) " changed") "")))
+          ((eq? (vector-ref w 0) #f) "")
+          ((not (map-has? prev k)) ", the first time")
+          ((not (equal? (map-get prev k) (map-get (vector-ref w 2) k))) ", because its code changed")
+          (else (let* ((deps (transient empty-map)) (flags (transient (vector #f))) (gm (transient empty-map))
+                       (canon (core-canon ast gm deps flags 0)))
+                  (why-reached (keep (fn (d) (map-has? (cache-st 2) d)) (sort-syms (map-keys deps))) prev w))))))
+(def (why-relative p)              ; a path as from the program's directory, if it is under it
+  (let d (if (null? (st 27)) "" (string-append (cx (st 27) 5) "/"))
+    (if (and (> (string-length d) 1) (bytes-at? p d 0)) (substring p (string-length d) (string-length p)) p)))
+(def (esc-changed text)            ; the first file an entry read that isn't as it was, or #f
+  (let* ((a (cache-newline text 0)) (b (cache-newline text (+ a 1)))
+         (n (string->number-or-0 (substring text (+ a 1) b))))
+    (letrec go (fn (i k)
+                 (if (= k 0) #f
+                     (let* ((e (cache-newline text i)) (sp (esc-space text i)) (p (substring text (+ sp 1) e))
+                            (r (try (fn () (content-digest (read-text p))))))
+                       (if (and (car r) (equal? (cdr r) (substring text i sp))) (go (+ e 1) (- k 1)) p))))
+      (go (+ b 1) n))))
+(def (why-write!)                  ; DIR/why.txt: this run's owns over the last's
+  (let* ((w (why-st)) (owns (vector-ref w 1)) (memo (cache-st 4)))
+    (do (ex-each (fn (n) (if (map-has? (cache-st 2) n) (map-set! owns (symbol->string n) (why-own n)) nil)) (map-keys memo))
+        (ex-each (fn (k) (map-set! owns k (map-get (vector-ref w 2) k))) (map-keys (vector-ref w 2)))
+        ((cache-st 8) (why-path)
+         (string-concat (cons "ebwhy1 " (cons (cache-st 10) (cons "\n"
+           (flat-map (fn (k) (list k " " (map-get owns k) "\n")) (sort-strs (map-keys owns)))))))))))
 ;; A $ in a top-level form (x = $lift(parse(read_file("input.txt"))), 97):
 ;; its value taken from DIR too, made from the same code and what it
 ;; reaches (def-hash's), and from files that read-file gave it then with
@@ -694,7 +790,8 @@
     (fn () (let* ((name (esc-name ast)) (h (esc-hash ast)))
              (if (cdr h)
                  (do (cache-bump! 2 1) (cache-trace name "effects") (eb-ev ast env))
-                 (let* ((key (content-digest (string-concat (list (cache-st 10) " $ " (car h)))))
+                 (let* ((own (why-esc-own! name ast))
+                        (key (content-digest (string-concat (list (cache-st 10) " $ " (car h)))))
                         (path (path-join (cache-st 0) (string-append key ".img")))
                         (r (try (fn () (read-text path))))
                         (entry (if (car r) (esc-entry (cdr r)) #f)))
@@ -711,7 +808,7 @@
                              (do ((cache-st 8) path
                                   (string-concat (cons (show-int t) (cons "\n" (cons (show-int (vector-length reads)) (cons "\n"
                                     (append (flat-map (fn (p) (list (cdr p) " " (car p) "\n")) (vec->list reads)) (list img))))))))
-                                 (cache-bump! 1 1) (cache-trace name "stored") v))))))))))
+                                 (cache-bump! 1 1) (cache-trace name (string-append "stored" (if (cache-st 1) (why-esc name ast r) ""))) v))))))))))
 (def (esc-entry text)              ; -> (ns . image) if every file it read is as it was, else #f
   (let* ((a (cache-newline text 0)) (b (cache-newline text (+ a 1)))
          (n (string->number-or-0 (substring text (+ a 1) b))))

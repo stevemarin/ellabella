@@ -373,6 +373,11 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `mt-counts` since the last to the def the last was in (`prof-fn`, by the source's lines: the nearest def above whose
   indentation is below every line between, memoized by position). `prof-end` prints and writes the JSON with `write-c`;
   server.js's `textDocument/codeLens` reads the newest profile in the file's directory.
+- Since 117 expand.eb's "why" section keeps state 61, `#(version owns $s)`, read from `DIR/why.txt` when first asked
+  (`why-st`): `cached-def` and `cached-esc` append `why-def`'s or `why-esc`'s reason to a store's trace line, and
+  `cache-report` writes the file (`why-write!`) from the hash memo's defs (`why-own`: a digest of def-node's canon and
+  leaves) and the `$`s seen (`why-esc-own!`). `why-roots` walks def-node's defs breadth first, stopping at each def
+  whose own digest changed. A `$` whose key still names an entry missed because a file it read changed (`esc-changed`).
 - Since 118a lib/types.eb's `type-check-full` checks twice: 90's pass (`'infer` off: joins to `any`, no inferred
   signatures, no declarations) whose `'supplied` instances rewrite the forms, then 118a's, whose errors stop the build.
   The second gives each unannotated def a signature `(() (any ...) r labels)` (`'inferred`), `r` from `%none`, and runs
