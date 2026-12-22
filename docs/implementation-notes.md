@@ -421,6 +421,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   cgen.eb's `infer-kernel` calls it (cg-config's `'kernel-check`, with `kc-iface`'s callbacks for C functions and
   module functions) before its own unification, which now reports what it can't type as `checker-missed`, a checker
   bug.
+- Since 119 hosted.eb compiles `(index x k)` in a shared unit (`index-call?`: two arguments, `index` the native
+  program's, a `dyn` global) as `comp-index`: its arguments computed once, then `eb_index_fast` (runtime/eb.c: a
+  vector's or a string's element at a fixnum in range), and the call of `index` through `EB_CALL2` only when that
+  fails, so every other case and every error is `index`'s. A constant of more than `image-limit` (256) objects
+  (`datum-count`) is made at load by `eb_datum_image` from its image (`c-image-dump`, 32) as one string literal; one an
+  image can't hold is `datum-c`'s calls as before.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

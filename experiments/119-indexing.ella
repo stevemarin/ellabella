@@ -1,0 +1,76 @@
+# 119 — compiled x[i] as fast as vector_ref
+#
+# x[i] reads as (index x i), the native program's, which tries a staged
+# function, code, a map, a string and a vector in turn. Compiled, it was a
+# call through the evaluator: summing 1,000,000 integers with w[i] took
+# 130 ms, with vector_ref(w, i) 20 ms. hosted.eb now compiles it to a test
+# in place (runtime/eb.c's eb_index_fast): a vector or a string at a
+# fixnum in range is read there, and anything else (a map, a staged
+# function, code, an index out of range) calls index as before, so its
+# results and errors are the same.
+#
+# Also: a compiled function that read a 100,000-element module-level
+# vector took a minute to compile, since the vector was a constant of its
+# unit, built by one C call per element. A constant of more than 256
+# objects is now made at load from its image (32): one string literal.
+#
+# The acceptance test: w[i] within 10% of vector_ref compiled, and a
+# function over a large module-level vector compiling in the usual time.
+
+def sum_idx(w, i, n, acc):
+    if i == n: acc else: sum_idx(w, i + 1, n, acc + w[i])
+def sum_ref(w, i, n, acc):
+    if i == n: acc else: sum_ref(w, i + 1, n, acc + vector_ref(w, i))
+n = 1000000
+w = list->vector(range(0, n))
+def warm(f, k):                       # call f until it is compiled (when compiling)
+    if k == 0 or not compiling?() or compiled?(f): k
+    else:
+        f(w, 0, 1000, 0)
+        warm(f, k - 1)
+warm(sum_idx, 20000)
+warm(sum_ref, 20000)
+print("compiled, when compiling:", not compiling?() or (compiled?(sum_idx) and compiled?(sum_ref)))
+
+def ms(f):
+    t0 = clock_ns()
+    r = f(w, 0, n, 0)
+    [r, clock_ns() - t0]
+def best(k, bi, br):                  # the fastest of k runs of each, alternating
+    if k == 0: [bi, br]
+    else:
+        a = ms(sum_idx)
+        b = ms(sum_ref)
+        best(k - 1, lesser(bi, nth(a, 1)), lesser(br, nth(b, 1)))
+def lesser(a, b): if a < b: a else: b
+times = best(7, 1000000000000, 1000000000000)
+print("the same sums:", car(ms(sum_idx)) == car(ms(sum_ref)), car(ms(sum_idx)))
+print("w[i] within 10% of vector_ref, when compiling:",
+      not compiling?() or nth(times, 0) * 10 <= nth(times, 1) * 11)
+
+print("")
+print("=== the same results and errors as index")
+# sum_idx is compiled: what it is given that isn't a vector reaches index
+s = "hello"
+print("a string's bytes summed:", sum_idx(s, 0, 5, 0))
+print("one past the end:", car(try(() => sum_idx(w, 0, n + 1, 0))))
+print(cdr(try(() => sum_idx(w, 0, n + 1, 0))))
+print(cdr(try(() => sum_idx(s, -1, 0, 0))))
+print(cdr(try(() => sum_idx([1, 2], 0, 2, 0))))
+print(cdr(try(() => sum_idx({0: 1}, 0, 1, 0))))
+
+print("")
+print("=== a large module-level vector")
+big = list->vector(range(0, 100000))
+def sum_big(i, k, acc):
+    if i == k: acc else: sum_big(i + 1, k, acc + big[i])
+t0 = clock_ns()
+def warm_big(k):
+    if k == 0 or not compiling?() or compiled?(sum_big): k
+    else:
+        sum_big(0, 100000, 0)
+        warm_big(k - 1)
+warm_big(100)
+print("sum_big compiled, when compiling:", not compiling?() or compiled?(sum_big))
+print("its sum:", sum_big(0, 100000, 0))
+print("compiled within 20 s:", clock_ns() - t0 < 20000000000)

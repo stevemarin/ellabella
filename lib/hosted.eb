@@ -136,12 +136,34 @@
                           (c-array (cons (datum-c (record-tag d)) (map datum-c fs))) ")")))
         (else (error "hosted: can't make a constant of" d))))
 
+;; A datum of more than image-limit objects (119: a module-level vector of
+;; 100,000 integers was one eb_vector call of 100,000 arguments, which cc
+;; took a minute over) is made at load from its image (32), one string
+;; literal: what it shares, it shares again. One an image can't hold (a map
+;; with its own key instance) is made by datum-c's calls, as before.
+(def (image-limit) 256)
+(def (datum-count d n)             ; d's objects, counted past image-limit no further
+  (cond ((> n (image-limit)) n)
+        ((pair? d) (datum-count (cdr d) (datum-count (car d) (+ n 1))))
+        ((vector? d) (if (> (vector-length d) (image-limit)) (+ n (vector-length d))
+                         (foldl (fn (acc x) (datum-count x acc)) (+ n 1) (vector->list d))))
+        ((map? d) (if (> (map-size d) (image-limit)) (+ n (map-size d))
+                      (foldl (fn (acc x) (datum-count (map-get d x) (datum-count x acc))) (+ n 1) (map-keys d))))
+        ((record? d) (foldl (fn (acc x) (datum-count x acc)) (+ n 1) (record-fields d)))
+        (else (+ n 1))))
+(def (datum-init d)                ; C that makes d at load
+  (let r (if (> (datum-count d 0) (image-limit)) (try (fn () (c-image-dump d empty-map #f))) #f)
+    (if (and (pair? r) (car r) (pair? (cdr r)) (car (cdr r)))
+        (let img (vector-ref (cdr (cdr r)) 0)
+          (string-append "eb_datum_image(" (c-string img) ", " (show (string-length img)) ")"))
+        (datum-c d))))
+
 (def (constant st d)               ; a static made once, at load; one per symbol
   (let key (if (sym? d) (string-append "'" (symbol->string d)) #f)
     (if (and (str? key) (map-has? (st-done st) key)) (map-get (st-done st) key)
         (let k (fresh st "k")
           (do (push! (st-consts st) (string-append "static V " k ";"))
-              (push! (st-inits st) (string-append "  " k " = " (datum-c d) ";"))
+              (push! (st-inits st) (string-append "  " k " = " (datum-init d) ";"))
               (if (str? key) (map-set! (st-done st) key k) nil)
               k)))))
 
@@ -539,7 +561,28 @@
 (def (comp-call h args k env tl at)   ; at: the call's position, or #f
   (cond ((typed-entry-call? h args env) (comp-typed-entry (cadr (car args)) args k env tl at))
         ((typed-value-call? h args env) (comp-typed-value args k env tl at))
+        ((index-call? h args env k) (comp-index args k env at))
         (else (comp-call-of h args k env tl at))))
+
+;; x[k] (119): (index x k) is the native program's, which tries a staged
+;; function, code, a map, a string and a vector in turn. A vector or a string
+;; at a fixnum in range is read in place (eb_index_fast); anything else
+;; calls index as before, its errors included. The arguments are computed
+;; once, and the call is given their values.
+(def (index-call? h args env k)
+  (and (eq? h 'index) (not (pair? (assoc h env))) (= (length args) 2) (shared-unit? k)
+       (eq? (car (global-entry 'index k)) 'dyn)))
+(def (comp-index args k env at)
+  (let* ((p (seq (map (fn (a) (comp a k env #f)) args)))
+         (ph (comp-global 'index k))
+         (t (fresh (k-st k) "t")))
+    (cons (append (car p)
+                  (append (list (string-append "V " t ";")
+                                (string-append "if (!eb_index_fast(" (comma (cdr p)) ", &" t ")) {"))
+                          (append (indent (append (car ph) (pos-lines at)))
+                                  (list (string-append "  " t " = EB_CALL2(" (comma (cons (cdr ph) (cdr p))) ");")
+                                        "}"))))
+          t)))
 
 ;; An annotated function's entry, (typed-entry 'SIG x ...) (types.eb, 118c):
 ;; each parameter's shallow check as a C test of its tag, and the check

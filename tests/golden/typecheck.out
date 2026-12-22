@@ -40,6 +40,7 @@ experiments/117-why-regenerated.ella                 3         3       0        
 experiments/118a-inferred-types.ella                10         8       0        0
 experiments/118b-kernels-and-generators.ella        10         8       0        0
 experiments/118c-runtime-types.ella                 44         6       0        2
+experiments/119-indexing.ella                        8         2       0        3
 experiments/12-scope-check.msp                       6         2       0        0
 experiments/13-genlet.msp                           15         6       0        0
 experiments/14-binders-and-constants.msp            19         8       0        0
@@ -138,4 +139,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2112       977       0       57
+total                                             2120       979       0       60

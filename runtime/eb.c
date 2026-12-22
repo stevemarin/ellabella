@@ -826,6 +826,19 @@ static V eb_vector_ref(V v, V i) {
   if (k < 0 || k >= n) eb_index_trap("vector-ref", k, n);
   return xs[k];
 }
+/* x[i] in compiled code (119): a vector's or a string's element at a fixnum
+   in range, read in place; 0 for anything else, which the call to index
+   (the native program's, through the evaluator) then decides, its errors
+   included */
+static inline int eb_index_fast(V x, V i, V *out) {
+  if (!EB_ISFIX(i) || !EB_ISPTR(x)) return 0;
+  unsigned long k = (unsigned long)EB_UNFIX(i);
+  V *p = EB_OBJ(x);
+  long kind = EB_KIND(p);
+  if (kind == K_VEC && k < (unsigned long)EB_NSHOWN(p)) return *out = p[1 + k], 1;
+  if (kind == K_STR && k < (unsigned long)EB_STR_LEN(x)) return *out = EB_FIX((unsigned char)EB_STR_BYTES(x)[k]), 1;
+  return 0;
+}
 /* unchecked-ref (73): an index a proof says is in bounds, which only the
    standard library emits (28, 40). The vector's kind is still checked, since
    a proof is about its index alone; the index isn't, but in a debug build
@@ -3336,6 +3349,12 @@ static V eb_image_load(long nargs, const V *xs) {
   V v = eb_unimg_item(&r);
   free(at), free(r.objs);
   return eb_cons(v, EB_FIX(r.top));
+}
+/* A unit's large constant (119): its image (hosted.eb's datum-init), read
+   back at load. It holds no primitive and no generator's environment. */
+static V eb_datum_image(const char *s, long n) {
+  V xs[6] = {eb_string(s, n), EB_NIL, EB_NIL, EB_FALSE, EB_FIX(0), EB_FALSE};
+  return eb_car(eb_image_load(6, xs));
 }
 /* (content-digest s) -> 12 hex digits, s's blake2b digest (content-hash's) */
 static V eb_content_digest(V s) {

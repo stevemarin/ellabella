@@ -40,10 +40,11 @@ def shown(r):
     if car(r) != 0: print("status", car(r))
     print(cdr(r))
 
-dir = if compiling?(): "build/109-compiled" else: "build/109-interpreted"
-made = run_process(["mkdir", "-p", dir], "")
-removed = run_process(["rm", "-f", string_append(dir, "/session.img")], "")
-# the REPL in dir (golden.py runs both modes at once): its repl.ella there
+# a directory of this run's own (all.py runs both modes, and eb1's, at once)
+made = run_process(["mkdir", "-p", "build"], "")
+made_dir = cdr(run_process(["mktemp", "-d", "build/109-XXXXXX"], ""))
+dir = substring(made_dir, 0, string_length(made_dir) - 1)
+# the REPL in dir: its repl.ella there
 def repl(input): run_process(
     ["sh", "-c", string_append("cd ", string_append(dir, " && ../../../eb repl session.img"))],
     input
@@ -58,3 +59,4 @@ second = read_file("109/second.txt")
 
 print("=== the second, from its image")
 shown(repl(second))
+cleaned = run_process(["rm", "-rf", dir], "")
