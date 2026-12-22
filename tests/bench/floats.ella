@@ -1,0 +1,10 @@
+# floats: the Mandelbrot set on a 400 x 400 grid, at most 100 iterations
+def escapes(cr, ci, zr, zi, k):
+    if k == 100: 0
+    elif zr * zr + zi * zi > 4.0: 1
+    else: escapes(cr, ci, zr * zr - zi * zi + cr, 2.0 * zr * zi + ci, k + 1)
+def row(y, x, acc):
+    if x == 400: acc
+    else: row(y, x + 1, acc + escapes(int->float(x) / 200.0 - 1.5, int->float(y) / 200.0 - 1.0, 0.0, 0.0, 0))
+def rows(y, acc): if y == 400: acc else: rows(y + 1, row(y, 0, acc))
+print(rows(0, 0))

@@ -1,0 +1,14 @@
+# sieve: primes below 500,000, marked in a vector builder
+def mark(b, j, step, n):
+    if j >= n: b
+    else:
+        vector_set!(b, j, false)
+        mark(b, j + step, step, n)
+def sweep(b, i, n, count):
+    if i == n: count
+    elif vector_ref(b, i): sweep(mark(b, i * i, i, n), i + 1, n, count + 1)
+    else: sweep(b, i + 1, n, count)
+def primes(n):
+    b = transient(list->vector(map(fn(i): true, range(0, n))))
+    sweep(b, 2, n, 0)
+print(primes(500000))

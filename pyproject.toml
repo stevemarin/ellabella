@@ -22,3 +22,7 @@ dev = [
 [tool.mypy]
 files = ["tests"]
 strict = true
+exclude = ["tests/bench/"]   # the benchmarks' Python versions (121): programs measured, not harnesses
+
+[tool.ruff]
+extend-exclude = ["tests/bench"]

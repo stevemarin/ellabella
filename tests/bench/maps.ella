@@ -1,0 +1,8 @@
+# maps: 1,000,000 keys counted into a map of 1,000
+def count(i, n, m):
+    if i == n: m
+    else:
+        k = i * 7919 % 1000
+        count(i + 1, n, map_set(m, k, map_get(m, k, 0) + 1))
+m = count(0, 1000000, empty_map)
+print(map_size(m), map_get(m, 7, 0))

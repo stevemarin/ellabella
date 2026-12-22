@@ -1,0 +1,5 @@
+# lists: map, filter and a fold over 1,000,000 integers, twice
+import "../../lib/std.ella" filter
+def once(k): foldl(fn(a, x): a + x, 0, filter(fn(x): x % 3 == 0, map(fn(x): x * 2 + k, range(0, 1000000))))
+def times(k, acc): if k == 0: acc else: times(k - 1, acc + once(k))
+print(times(2, 0))

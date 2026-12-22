@@ -1,0 +1,5 @@
+# vecsum: x[i] over a vector of 1,000,000 integers, 50 times
+def total(w, i, n, acc): if i == n: acc else: total(w, i + 1, n, acc + w[i])
+w = list->vector(range(0, 1000000))
+def times(k, acc): if k == 0: acc else: times(k - 1, acc + total(w, 0, 1000000, 0))
+print(times(50, 0))
