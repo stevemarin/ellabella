@@ -15,7 +15,7 @@
 # The acceptance test: each hint changing a measured cost (when a function
 # is compiled, what the tiers compile) and never an output; the program
 # run with --no-hints printing the same; a hint that can't be honoured a
-# warning. Not built (123a): @inline, @static(k) and @dynamic(x), and the
+# warning. Not built (123b-d): @inline, @static(k) and @dynamic(x), and the
 # memory hints (a builder's capacity, @unboxed, @region).
 
 import "../lib/std.ella" compile cold noinline pure split_lines

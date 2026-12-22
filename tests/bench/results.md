@@ -9,17 +9,22 @@ below them, what 121 measured by hand.
 Written by `python3 tests/bench.py --write` on x86_64: the least wall time of 3 runs, each a whole process (eb's
 includes warming up and `cc`).
 
-| benchmark |      eb |  OCaml | Python |     C |  eb / C |
-| --------- | ------: | -----: | -----: | ----: | ------: |
-| fib       |  691 ms |   7 ms | 110 ms |  2 ms |  323.1× |
-| floats    | 1328 ms |  30 ms | 266 ms | 12 ms |  110.1× |
-| lists     | 6613 ms | 127 ms |  69 ms | 87 ms |   75.7× |
-| maps      | 1016 ms | 105 ms |  85 ms |  2 ms |  664.3× |
-| sieve     | 6748 ms |   5 ms |  25 ms |  2 ms | 4408.5× |
-| strings   | 4156 ms |  30 ms |  35 ms |  6 ms |  645.3× |
-| vecsum    | 2992 ms |  28 ms | 955 ms | 12 ms |  255.0× |
+| benchmark |      eb |  OCaml | Python |     C | eb / C |
+| --------- | ------: | -----: | -----: | ----: | -----: |
+| fib       |   86 ms |   7 ms | 114 ms |  2 ms |  40.2× |
+| floats    |  781 ms |  32 ms | 280 ms | 13 ms |  61.9× |
+| lists     | 4333 ms | 127 ms |  68 ms | 81 ms |  53.8× |
+| maps      |  529 ms | 102 ms |  84 ms |  1 ms | 489.8× |
+| sieve     |  321 ms |   4 ms |  25 ms |  2 ms | 189.1× |
+| strings   | 2895 ms |  32 ms |  34 ms |  7 ms | 427.1× |
+| vecsum    |  327 ms |  27 ms | 960 ms | 10 ms |  31.3× |
 
 <!-- bench.py: end -->
+
+The table is after 121a–121e and 122's fixes (22 December 2026). Against 121's: fib 691 to 86 ms, floats 1328 to 781,
+lists 6613 to 4333, maps 1016 to 529, sieve 6748 to 321, strings 4156 to 2895, vecsum 2992 to 327. Compiled and warm,
+fib(32) is 12 ms, the floats loop 32 ms and the sieve 16 ms; the rest of each whole process is warming up (121f), and
+the floats benchmark's five-parameter `escapes` compiles only in its caller's unit (121g). The notes below are 121's.
 
 ## Where eb's time goes
 
