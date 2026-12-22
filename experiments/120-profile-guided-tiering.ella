@@ -44,7 +44,7 @@ def place(ls, s, i):                  # the first line with s, counting from i
 print("total's C: one test of w's kind:", count(fn_lines, "eb_kind_is(") == 1)
 print("  at entry, before the loop:", place(fn_lines, "gd_v_w_1_vec = eb_kind_is(v_w_1, K_VEC)", 0) >= 0
       and place(fn_lines, "gd_v_w_1_vec = ", 0) < place(fn_lines, "top:;", 0))
-print("  each access the guard's flag and the bounds:", count(fn_lines, "(gd_v_w_1_vec && eb_vec_at(v_w_1, ") > 0)
+print("  each access the guard's flag and the bounds:", count(fn_lines, "EB_VEC_AT(gd_v_w_1_vec, v_w_1, ") > 0)
 print("  not index's tests:", count(fn_lines, "eb_index_fast(") == 0)
 print("the same output and the same units on two runs:", first == second)
 

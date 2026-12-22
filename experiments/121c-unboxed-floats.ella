@@ -1,0 +1,69 @@
+# 121c — floats unboxed in compiled code
+#
+#   ./eb experiments/121c-unboxed-floats.ella
+#
+# A float is a box, so each operation on one allocated: the floats
+# benchmark (tests/bench/floats.ella, the Mandelbrot set on 400 x 400) was
+# 509 ms compiled, against C's 12 ms. Now a loop over floats runs on C
+# doubles. A function that keeps nothing it allocates (121b) and calls
+# itself in tail position has float parameters: those its tail calls pass
+# float expressions (a float literal, such a parameter, + - * / of two)
+# when they are floats. hosted.eb compiles it a twin taking them as
+# doubles, called when they are all floats: arithmetic and comparisons of
+# doubles are C's, which are IEEE's as stage 0's are, and a double is boxed
+# only where it leaves (a result, a call, a test that is code). The
+# benchmark: 36 ms.
+#
+# What it must keep, interpreted or compiled, each loop warmed until it is
+# compiled: the same results for NaN, -0.0 and infinities, the same error
+# for an integer mixed in, and a loop whose tail call may pass something
+# other than a float getting no twin.
+
+def warm(f, k):
+    if k == 0: nil
+    else:
+        f()
+        warm(f, k - 1)
+
+print("=== a loop over floats")
+def escapes(cr, ci, zr, zi, k):
+    if k == 100: 0
+    elif zr * zr + zi * zi > 4.0: 1
+    else: escapes(cr, ci, zr * zr - zi * zi + cr, 2.0 * zr * zi + ci, k + 1)
+# five parameters: compiled only in a caller's unit, as the benchmark's is
+def point(cr, ci): escapes(cr, ci, 0.0, 0.0, 0)
+warm(() => point(-0.5, 0.5), 3000)
+print("point compiled, when compiling:", not compiling?() or compiled?(point))
+print(point(-0.5, 0.5), point(1.0, 1.0), point(0.25, 0.0), point(-2.0, 0.0))
+
+print("")
+print("=== an accumulator: its float boxed once, at the end")
+def sum_squares(x, step, acc, n): if n == 0: acc else: sum_squares(x + step, step, acc + x * x, n - 1)
+warm(() => sum_squares(0.0, 0.5, 0.0, 100), 3000)
+print("sum_squares compiled, when compiling:", not compiling?() or compiled?(sum_squares))
+print(sum_squares(0.0, 0.5, 0.0, 10), sum_squares(1.0, 0.1, 0.0, 1000))
+
+print("")
+print("=== IEEE, as stage 0 has it")
+def scale(x, f, n): if n == 0: x else: scale(x * f, f, n - 1)
+warm(() => scale(1.0, 1.5, 10), 3000)
+print(scale(1.0, 10.0, 400), scale(-1.0, 10.0, 400), scale(1.0, 0.1, 400), scale(-1.0, 0.1, 400))
+nan = 0.0 / 0.0
+print(scale(nan, 2.0, 3), scale(0.0, -1.0, 1), scale(-0.0, -1.0, 2))
+def below(x, lim, n): if x < lim: below(x + 1.0, lim, n + 1) else: n
+warm(() => below(0.0, 10.0, 0), 3000)
+print(below(0.0, 5.5, 0), below(nan, 5.0, 0), below(0.0, 0.0 / 0.0, 0))
+
+print("")
+print("=== an integer mixed in: the evaluator's error")
+print(try(() => scale(1.0, 2, 3)))
+print(try(() => scale(2, 1.5, 3)))
+
+print("")
+print("=== a tail call passing what may not be a float: no twin, the same results")
+def halve(x, n): if n == 0: x else: halve(if n == 3: x / 2.0 else: x, n - 1)
+warm(() => halve(8.0, 5), 3000)
+print(halve(8.0, 5))
+def swap(x, n): if n == 0: x else: swap(if n == 2: 7 else: x, n - 1)
+warm(() => swap(1.5, 3), 3000)
+print(swap(1.5, 3), swap(1.5, 1))

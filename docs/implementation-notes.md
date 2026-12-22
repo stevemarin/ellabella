@@ -464,7 +464,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   primitive's call behind R1's guard, wrapped in `EB_AT(pos, ...)`, which stores the position and restores `eb_pos`
   after, so no `eb_pos` line comes before them.
 - Since 121b lift skips `EB_ENTER`/`EB_LEAVE` when `keeps-nothing?` holds of the body, and its env gets a `%noframe`
-  entry, so a tail call of itself is `eb_retarget` (no `&eb_f`).
+  entry, so a tail call of itself assigns its parameters and jumps (no `&eb_f`; since 121c not through an array of
+  their addresses, which kept them out of registers).
+- Since 121c lift gives a function `float-params` finds a twin (`float-twin`, `cf_d`): its float parameters doubles,
+  bound in env as `(x dvar "d_x")`, which comp-var boxes; comp-call computes `dtype?` arithmetic with `comp-d` and
+  `dcompare?` comparisons in C; a tail call of itself in the twin is `float-tail`. A frameless loop's tail call assigns
+  its parameters through `n_` temporaries; `x[i]` with a site's kind is `EB_VEC_AT`/`EB_STR_AT`, one expression.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

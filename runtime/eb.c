@@ -328,13 +328,6 @@ static void eb_tail(eb_frame *f, long n, V **ps, const V *vals) {
   for (long i = 0; i < n; i++) *ps[i] = nv[i];
 }
 #define EB_LEAVE(r) eb_leave(&eb_f, (r))
-/* A call to itself in tail position in a function with no region (121b):
-   the parameters take the new values, nothing collected */
-static inline void eb_retarget(long n, V **ps, const V *vals) {
-  V nv[n > 0 ? n : 1];
-  for (long i = 0; i < n; i++) nv[i] = vals[i];
-  for (long i = 0; i < n; i++) *ps[i] = nv[i];
-}
 
 /* ------------------------------------------------------------- integers */
 static V eb_int(long n) {
@@ -852,6 +845,12 @@ static inline int eb_vec_at(V x, V i, V *out) {
   if (!EB_ISFIX(i) || (unsigned long)EB_UNFIX(i) >= (unsigned long)EB_NSHOWN(EB_OBJ(x))) return 0;
   return *out = EB_OBJ(x)[1 + EB_UNFIX(i)], 1;
 }
+/* x[i] as one expression (121c): g, x's kind guard; slow, index's call */
+#define EB_VEC_AT(g, x, i, slow) \
+  ((g) && EB_ISFIX(i) && (unsigned long)EB_UNFIX(i) < (unsigned long)EB_NSHOWN(EB_OBJ(x)) ? EB_OBJ(x)[1 + EB_UNFIX(i)] : (slow))
+#define EB_STR_AT(g, x, i, slow) \
+  ((g) && EB_ISFIX(i) && (unsigned long)EB_UNFIX(i) < (unsigned long)EB_STR_LEN(x) \
+       ? EB_FIX((unsigned char)EB_STR_BYTES(x)[EB_UNFIX(i)]) : (slow))
 static inline int eb_str_at(V x, V i, V *out) {
   if (!EB_ISFIX(i) || (unsigned long)EB_UNFIX(i) >= (unsigned long)EB_STR_LEN(x)) return 0;
   return *out = EB_FIX((unsigned char)EB_STR_BYTES(x)[EB_UNFIX(i)]), 1;

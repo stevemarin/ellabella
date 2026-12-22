@@ -390,6 +390,7 @@
 (def (comp-var x k env)
   (let b (assoc x env)
     (cond ((and (pair? b) (eq? (cadr b) 'var)) (cons nil (caddr b)))
+          ((and (pair? b) (eq? (cadr b) 'dvar)) (temp k (string-append "eb_flt(" (caddr b) ")")))   ; boxed where it leaves (121c)
           ((and (pair? b) (eq? (cadr b) 'fn)) (closure-of (cdr b) k))   ; a known function as a value
           (else (comp-global x k)))))
 
@@ -521,23 +522,142 @@
          (ps (map (fn (c) (string-append "V " c)) (append pcs fv)))
          (head (string-append "static V " cf "(" (if (null? ps) "void" (comma ps)) ")"))
          (pb (comp body k env2 (list cf pcs)))
-         (guards (guard-decls st pcs)))
+         (guards (guard-decls st pcs))
+         (fps (if (and nf (sym? self)) (float-params self params body) nil))
+         (twin (if (pair? fps) (float-twin cf params pcs fv body k env self fps) nil)))
     (do (push! (st-protos st) (string-append head ";"))
         (push! (st-funs st)
                (string-join (append (cons (string-append head " {")
-                                          (append (if nf nil (list "  EB_ENTER;")) (append (if (positions? k) (list "  EB_POS_ENTER;") nil)
+                                          (append (append twin (if nf nil (list "  EB_ENTER;"))) (append (if (positions? k) (list "  EB_POS_ENTER;") nil)
                                                                       (append guards (if (loops? (car pb)) (list "top:;") nil)))))
                                     (append (indent (if (positions? k) (drop-repeats (car pb)) (car pb)))
                                             (append (if (positions? k) (list "  EB_POS_LEAVE;") nil)
                                                     (list (string-append (if nf "  return (" "  return EB_LEAVE(") (cdr pb) ");") "}"))))
                             "\n")))))
+;; Since 121c a loop over floats runs on C doubles. A function that keeps
+;; nothing (121b) and calls itself in tail position has float parameters:
+;; those each such call passes an expression that is a float when they are
+;; (dtype?: a float literal, such a parameter, + - * / of two), found as a
+;; fixpoint from all of them, kept if one is computed (not only passed on).
+;; Its twin, cf_d, takes them as doubles: arithmetic and comparisons of
+;; doubles are C's (IEEE, as stage 0's), a double is boxed only where it
+;; leaves (comp-var's dvar), and a tail call passing something not a float
+;; calls the function itself, boxed. The function calls its twin when they
+;; are all floats and nothing is generating or metered.
+(def (dtype? e env)
+  (cond ((float? e) #t)
+        ((sym? e) (let b (assoc e env) (and (pair? b) (eq? (cadr b) 'dvar))))
+        ((not (pair? e)) #f)
+        ((eq? (car e) '%where) (dtype? (caddr e) env))
+        ((and (one-of? (car e) '(+ - * /)) (pair? (cdr e)) (pair? (cddr e)) (null? (cdr (cddr e))))
+         (and (dtype? (cadr e) env) (dtype? (caddr e) env)))
+        ((and (eq? (car e) '-) (pair? (cdr e)) (null? (cddr e))) (dtype? (cadr e) env))
+        (else #f)))
+(def (dcompare? h args env)
+  (and (one-of? h '(< > <= >= =)) (pair? args) (pair? (cdr args)) (null? (cddr args))
+       (dtype? (car args) env) (dtype? (cadr args) env)))
+(def (comp-d e k env)              ; (lines . a C double, a name or a literal) of a dtype? e
+  (cond ((float? e) (cons nil (float-c e)))
+        ((sym? e) (cons nil (caddr (assoc e env))))
+        ((eq? (car e) '%where) (comp-d (caddr e) k env))
+        ((null? (cddr e)) (let p (comp-d (cadr e) k env) (dtemp k (car p) (string-append "-" (cdr p)))))
+        (else (let* ((pa (comp-d (cadr e) k env)) (pb (comp-d (caddr e) k env)))
+                (dtemp k (append (car pa) (car pb)) (string-append (cdr pa) " " (symbol->string (car e)) " " (cdr pb)))))))
+(def (dtemp k lines c)
+  (let t (fresh (k-st k) "d")
+    (cons (append lines (list (string-append "double " t " = " c ";"))) t)))
+(def (float-c x)                   ; a C literal of float x (show's text is the shortest that reads back as x)
+  (let t (show x) (if (or (has-byte? t 46) (has-byte? t 101)) t (string-append t ".0"))))
+(def (float-params self params body)
+  (let calls (keep-list (fn (as) (= (length as) (length params))) (self-tails self body))
+    (if (null? calls) nil
+        (letrec go (fn (fps)
+                     (let env (map (fn (x) (list x 'dvar "")) fps)
+                       (let keep (keep-list (fn (x) (all-calls-float? calls (index-of x params 0) env)) fps)
+                         (if (= (length keep) (length fps)) fps (go keep)))))
+          (let fps (go params)
+            (if (any-computed? calls fps params) fps nil))))))
+(def (keep-list f xs) (cond ((null? xs) nil) ((f (car xs)) (cons (car xs) (keep-list f (cdr xs)))) (else (keep-list f (cdr xs)))))
+(def (index-of x xs i) (cond ((null? xs) -1) ((eq? x (car xs)) i) (else (index-of x (cdr xs) (+ i 1)))))
+(def (all-calls-float? calls i env)
+  (or (null? calls) (and (dtype? (list-ref (car calls) i) env) (all-calls-float? (cdr calls) i env))))
+(def (any-computed? calls fps params)  ; does a call pass one of fps something other than a name?
+  (and (pair? calls)
+       (or (any-pair-at? (car calls) fps params) (any-computed? (cdr calls) fps params))))
+(def (any-pair-at? args fps params)
+  (and (pair? fps)
+       (or (pair? (strip-where (list-ref args (index-of (car fps) params 0)))) (any-pair-at? args (cdr fps) params))))
+(def (strip-where e) (if (and (pair? e) (eq? (car e) '%where)) (strip-where (caddr e)) e))
+(def (list-ref xs i) (if (= i 0) (car xs) (list-ref (cdr xs) (- i 1))))
+(def (self-tails self e)           ; the argument lists of e's calls of self in tail position
+  (cond ((not (pair? e)) nil)
+        ((eq? (car e) '%where) (self-tails self (caddr e)))
+        ((eq? (car e) 'if) (append (self-tails self (caddr e)) (if (pair? (cdr (cddr e))) (self-tails self (cadddr e)) nil)))
+        ((eq? (car e) 'cond) (foldr (fn (c acc) (append (self-tails self (car (reverse-of c))) acc)) nil (cdr e)))
+        ((eq? (car e) 'do) (self-tails self (car (reverse-of (cdr e)))))
+        ((eq? (car e) 'let) (self-tails self (cadddr e)))
+        ((eq? (car e) self) (list (cdr e)))
+        (else nil)))
+(def (reverse-of xs) (foldl (fn (acc x) (cons x acc)) nil xs))
+(def (ordinary-branch e)           ; e's body when not generating or metered
+  (cond ((and (pair? e) (eq? (car e) '%where)) (ordinary-branch (caddr e)))
+        ((and (pair? e) (eq? (car e) 'if) (pair? (cadr e)) (one-of? (car (cadr e)) '(%deopt? %generating?)) (pair? (cdr (cddr e))))
+         (ordinary-branch (cadddr e)))
+        (else e)))
+;; The twin's C function; the lines the function itself starts with, which call it
+(def (float-twin cf params pcs fv body k env self fps)
+  (let* ((st (k-st k)) (cfd (unique st (string-append cf "_d")))
+         (names (map (fn (pc) (if (member? (car pc) fps) (string-append "d" (substring (cdr pc) 1 (string-length (cdr pc)))) (cdr pc)))
+                     (zip params pcs)))
+         (env1 (foldl (fn (en pn) (if (member? (car pn) fps) (cons (list (car pn) 'dvar (cdr pn)) en) (bind-var (car pn) (cdr pn) en)))
+                      env (zip params names)))
+         (env2 (cons (list '%dfn cf cfd (map (fn (x) (member? x fps)) params) names fv) (cons (list '%noframe cf) env1)))
+         (ps (append (map (fn (pn) (string-append (if (member? (car pn) fps) "double " "V ") (cdr pn))) (zip params names))
+                     (map (fn (c) (string-append "V " c)) fv)))
+         (head (string-append "static V " cfd "(" (comma ps) ")"))
+         (pb (comp (ordinary-branch body) k env2 (list cf names))))
+    (do (push! (st-protos st) (string-append head ";"))
+        (push! (st-funs st)
+               (string-join (append (list (string-append head " {"))
+                                    (append (if (positions? k) (list "  EB_POS_ENTER;") nil)
+                                            (append (if (loops? (car pb)) (list "top:;") nil)
+                                                    (append (indent (if (positions? k) (drop-repeats (car pb)) (car pb)))
+                                                            (append (if (positions? k) (list "  EB_POS_LEAVE;") nil)
+                                                                    (list (string-append "  return " (cdr pb) ";") "}"))))))
+                            "\n"))
+        (list (string-append "  if (!eb_deopt() && !eb_generating() && "
+                             (string-join (map (fn (pc) (string-append "eb_isflt(" (cdr pc) ")")) (keep-list (fn (pc) (member? (car pc) fps)) (zip params pcs))) " && ")
+                             ") return " cfd "("
+                             (comma (append (map (fn (pc) (if (member? (car pc) fps) (string-append "eb_fval_of(" (cdr pc) ")") (cdr pc))) (zip params pcs)) fv))
+                             ");")))))
+;; A tail call of itself in the twin: the doubles' new values computed as
+;; doubles, a value not known to be a float checked, and the function
+;; itself called, boxed, if it isn't one; then a jump to the twin's top.
+(def (float-tail args k env)
+  (let* ((d (cdr (assoc '%dfn env))) (cf (car d)) (flags (caddr d)) (names (cadddr d)) (fv (list-ref d 4))
+         (parts (map (fn (af) (if (and (cdr af) (dtype? (car af) env)) (cons 'd (comp-d (car af) k env)) (cons 'v (comp (car af) k env #f))))
+                     (zip args flags)))
+         (boxed (map (fn (p) (if (eq? (car p) 'd) (string-append "eb_flt(" (cddr p) ")") (cddr p))) parts))
+         (checks (map-concat (map (fn (pf) (if (and (cdr pf) (eq? (car (car pf)) 'v))
+                                               (list (string-append "if (!eb_isflt(" (cddr (car pf)) ")) return " cf "(" (comma (append boxed fv)) ");"))
+                                               nil))
+                                  (zip parts flags))))
+         (vals (map (fn (pf) (if (and (cdr pf) (eq? (car (car pf)) 'v)) (string-append "eb_fval_of(" (cddr (car pf)) ")") (cddr (car pf))))
+                    (zip parts flags))))
+    (cons (append (map-concat (map cadr parts))
+                  (append checks
+                          (append (map (fn (nvf) (string-append (if (cdr nvf) "double " "V ") "n_" (car (car nvf)) " = " (cdr (car nvf)) ";"))
+                                       (zip (zip names vals) flags))
+                                  (append (map (fn (n) (string-append n " = n_" n ";")) names)
+                                          (list "goto top;")))))
+          "EB_NIL")))
 ;; Since 121b a function whose body keeps nothing it allocates has no region
 ;; of its own (EB_ENTER, EB_LEAVE: §8's collection at returns), which cost
 ;; fib more than its arithmetic. Its body: constants, variables, if, cond,
 ;; and, or, do, let, calls of itself and of primitives that allocate nothing
 ;; (an overflow's bignum, or what the rare staging forms make, goes to the
 ;; caller's region: correct, only collected later). A call of itself in
-;; tail position is then a jump with no collection (eb_retarget).
+;; tail position is then a jump with no collection: its parameters assigned.
 (def (keeps-nothing? e self)
   (cond ((not (pair? e)) #t)
         ((one-of? (car e) '(quote %const)) #t)
@@ -553,7 +673,7 @@
         (else #f)))
 (def (all-keep-nothing? es self) (or (null? es) (and (keeps-nothing? (car es) self) (all-keep-nothing? (cdr es) self))))
 (def (allocates-nothing)
-  '(+ - * < > <= >= = not eq? null? pair? int? num? sym? str? car cdr vector-ref vector-length string-length
+  '(+ - * < > <= >= = not eq? equal? null? pair? int? num? sym? str? car cdr vector-ref index vector-length string-length
     string-ref %deopt? %generating? %island %gen-bind %gen-do %code?))
 (def (map-concat xss) (if (null? xss) nil (append (car xss) (map-concat (cdr xss)))))
 (def (frameless? cf env) (let b (assoc '%noframe env) (and (pair? b) (equal? (cadr b) cf))))
@@ -636,7 +756,12 @@
 
 ;; ---------------------------------------------------------------- calls
 (def (comp-call h args k env tl at)   ; at: the call's position, or #f
-  (cond ((typed-entry-call? h args env) (comp-typed-entry (cadr (car args)) args k env tl at))
+  (cond ((dtype? (cons h args) env) (let p (comp-d (cons h args) k env) (temp k (string-append "eb_flt(" (cdr p) ")")) (car p)))
+        ((dcompare? h args env)
+         (let* ((pa (comp-d (car args) k env)) (pb (comp-d (cadr args) k env)))
+           (with-lines (append (car pa) (car pb))
+                       (temp k (string-append "EB_BOOL(" (cdr pa) " " (if (eq? h '=) "==" (symbol->string h)) " " (cdr pb) ")")))))
+        ((typed-entry-call? h args env) (comp-typed-entry (cadr (car args)) args k env tl at))
         ((typed-value-call? h args env) (comp-typed-value args k env tl at))
         ((index-call? h args env k) (comp-index args k env at))
         (else (comp-call-of h args k env tl at))))
@@ -674,6 +799,10 @@
          (fast-test (if (pair? kd)
                    (string-append "(" (kind-guard (car args) x kd k env) " && eb_" (cadr kd) "_at(" x ", " i ", &" t "))")
                    (string-append "eb_index_fast(" x ", " i ", &" t ")"))))
+    (if (pair? kd)                  ; one expression, the call in it (121c: t's address taken cost a loop 18%)
+        (with-lines (append (car px) (car pi))
+              (temp k (string-append "EB_" (if (equal? (car kd) "K_VEC") "VEC" "STR") "_AT(" (kind-guard (car args) x kd k env) ", " x ", " i ", "
+                                          (at-pos at (string-append "({ " (string-join (car ph) " ") " EB_CALL2(" (cdr ph) ", " x ", " i "); })")) ")")))
     (cons (append (car px)
                   (append (car pi)
                   (append (list (string-append "V " t ";")
@@ -681,7 +810,7 @@
                           (append (indent (append (car ph) (pos-lines at)))
                                   (list (string-append "  " t " = EB_CALL2(" (cdr ph) ", " x ", " i ");")
                                         "}")))))
-          t)))
+          t))))
 
 ;; An annotated function's entry, (typed-entry 'SIG x ...) (types.eb, 118c):
 ;; each parameter's shallow check as a C test of its tag, and the check
@@ -784,9 +913,16 @@
            (let p (seq (map (fn (a) (comp a k env #f)) args))
              (cond ((not (= (length args) (caddr entry)))
                     (error "hosted:" h "takes" (caddr entry) "arguments, called with" (length args)))
+                   ((and (pair? tl) (equal? (car tl) (cadr entry)) (pair? (assoc '%dfn env)))   ; itself, from its twin (121c)
+                    (float-tail args k env))
+                   ((and (pair? tl) (equal? (car tl) (cadr entry)) (frameless? (car tl) env))   ; a loop with no region (121b)
+                    (cons (append (car p)
+                                  (append (map (fn (pv) (string-append "V n_" (car pv) " = " (cdr pv) ";")) (zip (cadr tl) (cdr p)))
+                                          (append (map (fn (c) (string-append c " = n_" c ";")) (cadr tl)) (list "goto top;"))))
+                          "EB_NIL"))
                    ((and (pair? tl) (equal? (car tl) (cadr entry)))   ; itself, in tail position: a loop
                     (cons (append (car p)
-                                  (list (string-append (if (frameless? (car tl) env) "eb_retarget(" "eb_tail(&eb_f, ") (show (length args)) ", "
+                                  (list (string-append "eb_tail(&eb_f, " (show (length args)) ", "
                                                        (if (null? args) "0"
                                                            (string-append "(V *[]){" (comma (map (fn (c) (string-append "&" c)) (cadr tl))) "}"))
                                                        ", " (c-array (cdr p)) ");")
@@ -816,13 +952,15 @@
 ;; code builds code, so a lifting primitive's call checks its arguments and
 ;; hands the call to the evaluator's primitive if one is code. The resolver
 ;; says whether the unit is one ((global '%shared-unit)).
-;; Since 121e + - < > <= >= = of two fixnums are computed in place
+;; Since 121e + - < > <= >= = of two fixnums are computed in place (and
+;; since 121c equal? and eq?, which two fixnums answer as = does)
 ;; (runtime/eb.c's EB_FX_*), and only the other cases call the primitive, R1's
 ;; guard first; their position is stored only then, and put back after
 ;; (EB_AT), so eb_pos is as drop-repeats takes it to be.
 (def (fixnum-path h as)            ; h's EB_FX_ macro for these operands, or #f
   (if (not (= (length as) 2)) #f
-      (let e (assoc h '((+ "EB_FX_ADD") (- "EB_FX_SUB") (< "EB_FX_LT") (> "EB_FX_GT") (<= "EB_FX_LE") (>= "EB_FX_GE") (= "EB_FX_EQ")))
+      (let e (assoc h '((+ "EB_FX_ADD") (- "EB_FX_SUB") (< "EB_FX_LT") (> "EB_FX_GT") (<= "EB_FX_LE") (>= "EB_FX_GE") (= "EB_FX_EQ")
+                         (equal? "EB_FX_EQ") (eq? "EB_FX_EQ")))
         (if (pair? e) (cadr e) #f))))
 (def (fixnum-call fx as slow) (string-append fx "(" (car as) ", " (cadr as) ", " slow ")"))
 (def (at-pos at c) (if (str? at) (string-append "EB_AT(" (c-string at) ", " c ")") c))
