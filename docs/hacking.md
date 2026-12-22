@@ -89,6 +89,7 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 ./eb [--interpret] file.msp                 # the native program runs it, compiling as it runs (71); --self: eb1 does (62)
 ./eb [--cache=DIR [--cache-trace]] [--erase-check] [--check-proofs] [--check-core] [--unchecked] file.msp
 ./eb -v file.ella                           # an error with every position it names, the prelude's too (104)
+./eb --erased file.ella                     # the program run with its staging erased (113): brackets and run the identity, f[k] f called with k
 ./eb --check-inferred file.ella             # each call of an unannotated def checks the result inferred for it (118c)
 ./eb --test [--cache=DIR] [--cache-trace] file.ella  # its tests run (110); a passing one is kept in DIR (else .eb-cache), rerun when its code, what it reaches or a file it read changes
 ./eb build file.msp [dir/name]              # run it, then write its kernels as C (41, 64)

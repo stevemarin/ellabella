@@ -126,6 +126,7 @@ for f in experiments/*.msp; do echo "== $f"; ./eb "$f"; done
 ./eb --cache=/tmp/eb some-file.msp              # take defs from the generation cache
 ./eb --check-proofs some-file.msp               # C built with proved indexes checked: a false proof traps
 ./eb --erase-check some-file.msp                # every run compared with its erasure
+./eb --erased some-file.msp                     # the whole program run with its staging erased
 ./eb --self some-file.msp                       # run by eb1, the native program the native program built
 build/native/eb some-file.msp                   # the native program itself, once ./eb has built it
 python3 tests/all.py                            # every harness: goldens, erasure, cache, reader, verify, mypy, ruff
@@ -170,8 +171,10 @@ needs clang and gdb.
 building, so `thunk` returns the value of the unstaged program. `(with-builder 'datum thunk)` returns a bracket's body
 as an s-expression, the escapes' values in place. Code values stay opaque; what becomes readable is a generator run
 under a builder you chose. With `--erase-check`, every `run` compares the staged result with its erasure, on every call
-made through it; `python3 tests/erasure.py` does that for every experiment. Under `datum`, 18's bracketed predicates
-come back as data, and its optimiser turns the join into an index join.
+made through it, and a mismatch names the `run` (or the `f[k]`) whose code disagrees; `./eb --erased` runs the whole
+program erased (113), so a wrong answer there is the logic's and one only staged is a generator's;
+`python3 tests/erasure.py` does that for every experiment. Under `datum`, 18's bracketed predicates come back as data,
+and its optimiser turns the join into an index join.
 
 **Images and the generation cache** (32). `(image-save v "f.img")` writes a stage-0 value as an image: the objects it
 reaches, with the references that leave it (symbols, module-level names, primitives) written as names; `image-load`
@@ -627,6 +630,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 110  | tests that run while building, rerun when what they reach changes | yes            | `test "name": block`, run by `./eb --test`; a passing test kept in the generation cache, keyed by what it reaches (positions left out) and the files it read, so a rerun runs only the tests an edit can affect                                                                                                                                                                                                                                                                      |
 | 111  | fake effects for tests                                            | yes            | `with_fakes(files, run)` in std: `run(read_file, print)` given a fake of each, a map of files and a print that keeps lines, so a test of a file-reading program needs no file; a library has only the effects passed to it                                                                                                                                                                                                                                                           |
 | 112  | `@derive(random)` and property tests                              | yes            | `@derive(random)` writes random, shrink and least from a descriptor; `property "name"(t: tree, k: int): block` runs 100 seeded cases and reports the least failing one as code; a planted bug in a search tree's insert found and shrunk to a 2-node tree, a 21-node counterexample shrunk to 4 nodes                                                                                                                                                                                |
+| 113  | `--erased`: the logic or the staging                              | yes            | `./eb --erased` runs a program with its staging erased (brackets, `run` the identity, `f[k]` `f` called with `k`); `--erase-check` names each mismatch's `run` by its line; a planted bug in a generator's shortcut: right erased, wrong staged, both mismatches named, all three agreeing once fixed                                                                                                                                                                                |
 
 ### What plain MSP can do
 

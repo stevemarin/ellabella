@@ -1,0 +1,19 @@
+# 113's program: a score, a weighted sum, generated for its weights.
+# scale has a planted bug: a shortcut meant for a weight of -1 is taken for
+# any negative weight, and only while generating (v is code), so the
+# program unstaged is right and the generated code is wrong.
+
+def scale(k, v):
+    if code?(v) and k < 0: `(0 - $v)
+    else: k * v
+
+def dot[ws](xs):
+    if null?(ws): 0
+    else: scale(car(ws), car(xs)) + dot[cdr(ws)](cdr(xs))
+
+score = dot[[3, -1, -2]]
+print("score [1, 2, 3]:", score([1, 2, 3]))
+
+def gen_score(ws): `((xs) => $(dot(ws, `(xs))))
+by_hand = run(gen_score([2, -3]))
+print("by hand [1, 1]:", by_hand([1, 1]))

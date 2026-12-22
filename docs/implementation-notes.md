@@ -347,6 +347,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `do` or an earlier one. The generated code calls stage 0 helpers named `%random-...` and `%shrink-...`; `property` is
   a splice that makes a `%test` whose thunk calls `%property` (#f, or the failure as text) and raises through the fail
   form surface.eb's `stmt` gives `property`, as it gives `assert`.
+- Since 113 `--erased` (native.eb sets expand.eb's state 58) has run-source run the expanded forms under the eval
+  builder (state 26 'eval), and `expand-forms` sets the code builder for as long as it expands, restoring the one it
+  found, so splices always build code. later.eb's `entry` (f[k]) gives `staged-erasure` under eval. `check-erasure`
+  takes what names the run: `run at` its form's `core-where`, or `f[k]` with its key.
 - Since 118a lib/types.eb's `type-check-full` checks twice: 90's pass (`'infer` off: joins to `any`, no inferred
   signatures, no declarations) whose `'supplied` instances rewrite the forms, then 118a's, whose errors stop the build.
   The second gives each unannotated def a signature `(() (any ...) r labels)` (`'inferred`), `r` from `%none`, and runs

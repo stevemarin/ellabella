@@ -1,0 +1,26 @@
+=== the planted bug
+staged:
+    score [1, 2, 3]: -2
+    by hand [1, 1]: 1
+--erased:
+    score [1, 2, 3]: -5
+    by hand [1, 1]: -1
+--erase-check:
+    score [1, 2, 3]: -2
+    by hand [1, 1]: 1
+    erasure: 2 runs erased, 0 not erasable, 2 calls compared, 2 mismatches, 0 staging errors
+      MISMATCH dot[(3 -1 -2)], of `(fn (xs_1) (let v_2 (car xs_1) (+ (* 3 v_2) (let… ((1 2 3)): staged -2, erased -5
+      MISMATCH run at weights.ella:18:11, of `(fn (xs_1) (let v_2 (car xs_1) (+ (* 2 v_2) (let… ((1 1)): staged 1, erased -1
+      each erased value is the unstaged program's: where it is the right one, the generator that made the run's code has the bug (./eb --erased runs the whole program unstaged)
+
+=== the shortcut fixed: all three agree
+staged:
+    score [1, 2, 3]: -5
+    by hand [1, 1]: -1
+--erased:
+    score [1, 2, 3]: -5
+    by hand [1, 1]: -1
+--erase-check:
+    score [1, 2, 3]: -5
+    by hand [1, 1]: -1
+    erasure: 2 runs erased, 0 not erasable, 2 calls compared, 0 mismatches, 0 staging errors

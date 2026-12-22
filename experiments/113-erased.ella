@@ -1,0 +1,52 @@
+# 113 — --erased: is the bug in the logic or in the staging?
+#
+#   ./eb experiments/113-erased.ella
+#
+# A staged program has two meanings: the one it computes when its code is
+# generated and run, and its erasure, the unstaged program, with brackets
+# the identity, run the identity and a staged function called with its []
+# arguments as ordinary ones (31's eval builder). They must agree, and
+# where they don't the erasure is the reference: it is the logic without
+# the staging. Two flags use it:
+#
+#   ./eb --erased file.ella        the whole program built as always, then
+#                                  run unstaged (expand.eb's state 58)
+#   ./eb --erase-check file.ella   each run, and each f[k], compared with its
+#                                  erasure, each mismatch named by where the
+#                                  run is (or which f[k] it is)
+#
+# So: a wrong answer under both is the logic's bug; right under --erased
+# and wrong staged is a generator's, at the run the mismatch names. Code a
+# program uses as code (a kernel, C, code printed or compared) has no
+# erasure: --erased is for staging that is a means to the answer.
+#
+# The acceptance test, here: 113/weights.ella, a weighted sum generated for
+# its weights, has a planted bug in a shortcut its generator takes. Staged
+# it is wrong; --erased it is right; --erase-check names the f[k] and the
+# run whose code is wrong. With the shortcut fixed, all three agree.
+
+import "../lib/std.ella" split_lines trim
+
+def shown(label, r):
+    print(label)
+    for l in split_lines(cdr(r)): print("   ", l)
+    if car(r) != 0: print("    status", car(r))
+
+# a copy of its own to fix: golden.py runs both modes at once
+made = run_process(["mkdir", "-p", "build"], "")
+dir = trim(cdr(run_process(["mktemp", "-d", "build/113-XXXXXX"], "")))
+copied = run_process(["cp", "113/weights.ella", dir], "")
+def eb(flags): run_process(["sh", "-c", string_append("cd ", string_append(dir, string_append(" && ../../../eb ", string_append(flags, " weights.ella"))))], "")
+
+print("=== the planted bug")
+shown("staged:", eb(""))
+shown("--erased:", eb("--erased"))
+shown("--erase-check:", eb("--erase-check"))
+
+print("")
+print("=== the shortcut fixed: all three agree")
+fixed = run_process(["sed", "-i", "s/and k < 0:/and k == -1:/", string_append(dir, "/weights.ella")], "")
+shown("staged:", eb(""))
+shown("--erased:", eb("--erased"))
+shown("--erase-check:", eb("--erase-check"))
+removed = run_process(["rm", "-rf", dir], "")

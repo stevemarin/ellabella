@@ -723,7 +723,9 @@ print(six, run(c))
 
 Moving every `[]` argument into the parentheses, and dropping brackets and escapes, gives the unstaged program, the
 erasure (31): staging changes when work is done, never what is computed. `./eb --erase-check` compares each `run` with
-its erasure. A binding nothing uses is dropped from generated code, so a trap in dead code doesn't happen.
+its erasure, a mismatch named by the `run`'s position, and `./eb --erased` runs the whole program erased (113): right
+there and wrong staged is a generator's bug. Code used as code (a kernel, `generated`) has no erasure. A binding
+nothing uses is dropped from generated code, so a trap in dead code doesn't happen.
 
 ### 9.6 Splices
 

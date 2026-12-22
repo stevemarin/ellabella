@@ -176,7 +176,9 @@
               ((eq? h 'run)
                (let c (eb-ev (vector-ref f 1) env)
                  (cond ((eq? (builder) 'eval) (erased c))   ; erased code is already its value
-                       ((code-value? c) (if (erase-checking?) (check-erasure c (run-code c env)) (run-code c env)))
+                       ((code-value? c) (if (erase-checking?)
+                                            (check-erasure c (run-code c env) (string-append "run " (core-where e) ", of "))
+                                            (run-code c env)))
                        (else (error (string-append "run: not a code value: " (show-value c)))))))
               ((and (eq? h 'set!) (generating?) (core-bound? env (vector-ref f 1))
                     (let var (core-env-ref env (vector-ref f 1))
@@ -246,12 +248,12 @@
 (def (first-line m)
   (letrec go (fn (i) (cond ((= i (string-length m)) m) ((= (string-ref m i) 10) (substring m 0 i)) (else (go (+ i 1)))))
     (go 0)))
-(def (check-erasure c staged)
+(def (check-erasure c staged what)   ; what: where the run is, "run at 113.ella:9:5, of ", or f[k]'s
   (let r (quietly (fn () (try (fn () (erased c)))))
     (if (not (car r))
         (do (erase-push! 5 (clip-bytes (first-line (bare-message (cdr r))) 100)) staged)
         (do (erase-bump! 1)
-            (compare-erased staged (cdr r) (string-append "run " (clip (show-value c) 50)))))))
+            (compare-erased staged (cdr r) (string-append what (clip (show-value c) 50)))))))
 (def (clip-bytes s n) (if (> (string-length s) n) (substring s 0 n) s))
 (def (callable? v) (or (core-closure? v) (prim? v) (host-fn? v)))
 (def (compare-erased staged erased-v what)
@@ -302,6 +304,9 @@
                                       (show-int (vector-length (buf->vector (vector-ref e 4)))) " mismatches, "
                                       (show-int (vector-ref e 3)) " staging errors")))
             (erase-each (fn (m) (out (string-append "  MISMATCH " m))) (take 10 (vec->list (buf->vector (vector-ref e 4)))))
+            (if (null? (vec->list (buf->vector (vector-ref e 4)))) nil   ; which is wrong (113)
+                (out (string-append "  each erased value is the unstaged program's: where it is the right one, the generator "
+                                    "that made the run's code has the bug (./eb --erased runs the whole program unstaged)")))
             (erase-each (fn (m) (out (string-append "  not erasable: " m))) (take 10 (sorted-unique (vec->list (buf->vector (vector-ref e 5))))))))))
 (def (take n xs) (if (or (= n 0) (null? xs)) nil (cons (car xs) (take (- n 1) (cdr xs)))))
 (def (erase-each f xs) (if (null? xs) nil (do (f (car xs)) (erase-each f (cdr xs)))))
@@ -704,12 +709,18 @@
                 (do (cv-set-minus! (cv-acc-fv acc) bound)
                     (let c (acc-code acc (core (vector 'fn (core (list->vector qs) "") ast) ""))
                       (do (map-set! codes ck c) c)))))))))
-(def (entry sf static)             ; f[k]: the generated function for k, run, kept
+(def (entry sf static)             ; f[k]: the generated function for k, run, kept; erased (113), f called with k
   (let* ((entries (record-get sf 'staged 5)) (ck (content static)))
-    (if (map-has? entries ck) (map-get entries ck)
-        (let* ((c (entry-code sf static)) (f (run-code c (st 6)))
-               (f (if (erase-checking?) (check-erasure (erase-note! c (vector 'staged sf static)) f) f)))
-          (do (map-set! entries ck f) f)))))
+    (cond ((eq? (builder) 'eval) (staged-erasure sf static))
+          ((map-has? entries ck) (map-get entries ck))
+          (else
+           (let* ((c (entry-code sf static)) (f (run-code c (st 6)))
+                  (f (if (erase-checking?)
+                         (check-erasure (erase-note! c (vector 'staged sf static)) f
+                                        (string-concat (list (sname sf) "[" (join-words (map (fn (k) (clip (show-value k) 20)) static))
+                                                             "], of ")))
+                         f)))
+             (do (map-set! entries ck f) f))))))
 
 (def (staged-index x ks)           ; (index x k): x[k] in the surface syntax
   (cond ((staged? x) (entry (record-get x 'prim 3) ks))

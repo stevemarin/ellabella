@@ -50,7 +50,7 @@
 ;; made on both and compared. tests/erasure.py runs every experiment so:
 ;;   erasure: 14 runs erased, 0 not erasable, 14 calls compared,
 ;;            1 mismatches, 0 staging errors
-;;     MISMATCH run `(fn (x_1) (+ x_1 -7)) (1): staged -6, erased 8
+;;     MISMATCH run at 31-builders.msp:43, of `(fn (x_1) (+ x_1 -7)) (1): staged -6, erased 8
 ;; for this file (18, loaded below, makes most of the runs). Every other experiment agrees with its erasure (12's scope
 ;; extrusions are counted apart: an ill-staged program has no erasure to
 ;; agree with).

@@ -625,6 +625,10 @@
 ;;                           (32; --cache-trace: each def's fate printed)
 ;;   --erase-check           every run compared with its erasure (31): a
 ;;                           summary, and what disagreed, printed last
+;;   --erased                the program run with its staging erased (113):
+;;                           expanded and checked as always, then its forms
+;;                           run under the eval builder (brackets the
+;;                           identity, run too, f[k] f called with k)
 ;;   --test                  its tests run (110, expand.eb's "tests"), each
 ;;                           where it stands; one that passed before, its
 ;;                           code, what it reaches and the files it read
@@ -701,6 +705,7 @@
             (map-set! g 'c-prelude (off-c-prelude))
           (st-set! 41 (in-list? "--check-core" flags))     ; every bracket checked as Core (tests)
           (st-set! 51 (in-list? "--verbose" flags))        ; an error's every position (104)
+          (st-set! 58 (in-list? "--erased" flags))         ; the program run unstaged (113)
           (st-set! 43 quiet)
           (let cd (keep (fn (a) (bytes-at? a "--cache=" 0)) flags)   ; the generation cache (32)
             (if (null? cd) nil

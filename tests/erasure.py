@@ -48,12 +48,13 @@ def run(name: str) -> tuple[str, Counts | None, list[str], bool]:
         return r.stdout + r.stderr, r.returncode
 
     stderr, code = memo.memo(key(name), job, memo.beside(name))
-    m = SUMMARY.search(stderr)
+    found = SUMMARY.findall(stderr)  # the last: a program's own output may show another's (113)
+    m = found[-1] if found else None
     details = [line.strip() for line in stderr.splitlines() if line.startswith(("  MISMATCH ", "  not erasable: "))]
     failed = code != 0
     counts: Counts | None = None
     if m:
-        a, b, c, d, e = (int(x) for x in m.groups())
+        a, b, c, d, e = (int(x) for x in m)
         counts = (a, b, c, d, e)
     return name, counts, details, failed
 
