@@ -10,7 +10,7 @@ part 2, through dac and fft:   248137984
    6 steps from out: 24 paths;  without 5290 steps, with 3262  same: #t
    8 steps from out: 342 paths;  without 73902 steps, with 8077  same: #t
    10 steps from out: 1874 paths;  without 403034 steps, with 10783  same: #t
-   12 steps from out: 5136 paths;  without 1104486 steps, with 12178  same: #t
+   12 steps from out: 5136 paths;  without 1037018 steps, with 12178  same: #t
    the whole graph, from svr: 8455810186 paths in 37165 steps
 
 === the table lasts one call

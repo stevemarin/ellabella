@@ -453,6 +453,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `patched?` and `tier-stats` are a program's.
 - Since 122's fix core.eb's `core-tail-call` hands a patched function's inner calls (stage 1) to its tier, as it does a
   compiled one's: it ran 255 of every 256 itself, so a long first call stayed interpreted (cold fib(32) 9.8 s).
+- Since 122a a tier has a slot 8, `(c-patch-count #f #f)` when its outer call began: `eb_patch_ticks`, the steps
+  patched code would have taken (each entry and tail call its function's `per`, `c-patch`'s fourth info field).
+  `patched-ticks` adds its growth to what a function whose patch was refused (slot 5 `'no`) spends.
 - Since 123 a compiled record is `(compiled f tier get-fast)`, so `hint!` (native.eb) can compile a def at once.
   std.ella's hints return `(do (def f ...) (hint! f 'what 'f))`, `f` by `gen_global`; a def `gen_def` makes is defined
   while the file is built, not by expand.eb's `run-def-or-form`, so `hint!` registers it in state 28 and tiers it

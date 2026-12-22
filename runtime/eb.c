@@ -3890,12 +3890,16 @@ static int eb_j_test(V v, const char *form) { return eb_cond(v, form); }
    frame: its parameters, itself, then its temporaries; its region a
    compiled function's (EB_ENTER, EB_LEAVE). */
 #define EB_JIT_SLOTS 256
-typedef struct { long count, limit; } eb_jit_counts;
+typedef struct { long count, limit, per; } eb_jit_counts; /* per: steps an entry counts (122a) */
+/* The steps patched code would have taken interpreted, each entry and tail
+   call its function's per (122a): what an unpatchable caller's tier counts */
+static long eb_patch_ticks;
 static eb_jit_counts *eb_jit_counts_of(V self) { return (eb_jit_counts *)EB_UNFIX(EB_FIELD(self, 4)); }
 static V eb_jit_enter(V self, const V *args, long n) {
   V code = (V)EB_UNFIX(EB_FIELD(self, 0));
   long nslots = EB_UNFIX(EB_FIELD(self, 1));
   eb_jit_counts_of(self)->count++;
+  eb_patch_ticks += eb_jit_counts_of(self)->per;
   EB_ENTER;
   EB_POS_ENTER;
   V f[nslots];
@@ -3951,6 +3955,7 @@ static V eb_jit_pcall(V f, long n, const V *args) {
 }
 static int eb_jit_tail(void *fr, long n, V *f, long from, V self) { /* 0: hot, the call made as escape */
   eb_jit_counts_of(self)->count++;
+  eb_patch_ticks += eb_jit_counts_of(self)->per;
   if (eb_jit_hot(self) || eb_generating() || eb_deopt() || eb_any_code(n, f + from)) return 0;
   V *ps[8];
   for (long i = 0; i < n; i++) ps[i] = &f[i];
@@ -3984,11 +3989,12 @@ static const struct { const char *name; void *fn; } eb_jit_fns[] = {
   {"island", (void *)eb_island},
 };
 
-/* (c-patch steps (nslots arity limit) slow record) -> the patched function, or #f */
+/* (c-patch steps (nslots arity limit [per]) slow record) -> the patched function, or #f;
+   per, the steps each entry and tail call adds to eb_patch_ticks (122a) */
 static V eb_c_patch(V steps, V info, V slow, V record) {
 #ifdef EB_HAS_PATCH
-  if (!eb_kind_is(steps, K_VEC) || !eb_kind_is(info, K_VEC) || EB_NSHOWN(EB_OBJ(info)) != 3)
-    eb_trap("c-patch: expected a vector of steps and (nslots arity limit)");
+  if (!eb_kind_is(steps, K_VEC) || !eb_kind_is(info, K_VEC) || (EB_NSHOWN(EB_OBJ(info)) != 3 && EB_NSHOWN(EB_OBJ(info)) != 4))
+    eb_trap("c-patch: expected a vector of steps and (nslots arity limit [per])");
   long n = EB_NSHOWN(EB_OBJ(steps)), nslots = EB_UNFIX(EB_FIELD(info, 0)), arity = EB_UNFIX(EB_FIELD(info, 1));
   if (n == 0 || nslots > EB_JIT_SLOTS || arity < 0 || arity > 4 || nslots <= arity) return EB_FALSE;
   unsigned long *at = malloc((size_t)(n + 1) * sizeof *at);
@@ -4049,6 +4055,7 @@ static V eb_c_patch(V steps, V info, V slow, V record) {
   eb_jit_counts *c = malloc(sizeof *c);
   if (!c) eb_trap("out of memory");
   c->count = 0, c->limit = EB_UNFIX(EB_FIELD(info, 2));
+  c->per = EB_NSHOWN(EB_OBJ(info)) > 3 && EB_ISFIX(EB_FIELD(info, 3)) ? EB_UNFIX(EB_FIELD(info, 3)) : 0;
   static void *clos[] = {(void *)eb_jit_clo0, (void *)eb_jit_clo1, (void *)eb_jit_clo2, (void *)eb_jit_clo3,
                          (void *)eb_jit_clo4};
   return eb_closure(clos[arity], arity, 5, (V[]){EB_FIX((long)code), EB_FIX(nslots), slow, record, EB_FIX((long)c)});
@@ -4057,8 +4064,10 @@ static V eb_c_patch(V steps, V info, V slow, V record) {
   return EB_FALSE;
 #endif
 }
-/* (c-patch-count f limit): a patched function's count; limit, an integer, its new limit */
+/* (c-patch-count f limit): a patched function's count; limit, an integer, its new limit;
+   (c-patch-count #f #f), the steps all patched code would have taken interpreted (122a) */
 static V eb_c_patch_count(V f, V limit) {
+  if (f == EB_FALSE) return EB_FIX(eb_patch_ticks);
   if (!eb_is_patched(f)) eb_trap("c-patch-count: not a patched function");
   eb_jit_counts *c = eb_jit_counts_of(f);
   if (EB_ISFIX(limit)) c->limit = EB_UNFIX(limit);

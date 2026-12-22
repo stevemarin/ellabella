@@ -2593,7 +2593,9 @@
 ;; through here may compile the function while the outer one runs (72),
 ;; when what both have spent is enough: the inner call and those it makes
 ;; run compiled, as a loop that is a tail call does.
-(def (tier-new) (transient (vector 0 0 #f #f 0 #f 0 0)))
+(def (tier-new) (transient (vector 0 0 #f #f 0 #f 0 0 0)))
+(def (patched-ticks tier)          ; patched callees' steps since the outer call began, if tier's function can't be patched (122a)
+  (if (eq? (vector-ref tier 5) 'no) (- (c-patch-count #f #f) (vector-ref tier 8)) 0))
 (def (tier-compiled? tier) (= (vector-ref tier 1) 2))
 (def (tier-call tier slow fast get-fast get-patch)
   (let stage (vector-ref tier 1)
@@ -2602,14 +2604,14 @@
           ((= stage 1) (tier-patched tier fast get-fast))
           ((int? (vector-ref tier 3))   ; inside an outer call: compile now, if it is due
            (do (vector-set! tier 6 (+ (vector-ref tier 6) 1))
-               (tier-due! tier (+ (vector-ref tier 0) (- (ticks) (vector-ref tier 3))) get-fast get-patch)
+               (tier-due! tier (+ (vector-ref tier 0) (- (ticks) (vector-ref tier 3)) (patched-ticks tier)) get-fast get-patch)
                (cond ((tier-compiled? tier) (fast (vector-ref tier 2)))
                      ((= (vector-ref tier 1) 1) (fast (vector-ref tier 5)))
                      (else (slow)))))
           (else
-           (let* ((t0 (let t (ticks) (do (vector-set! tier 3 t) (vector-set! tier 6 (+ (vector-ref tier 6) 1)) t)))
+           (let* ((t0 (let t (ticks) (do (vector-set! tier 3 t) (vector-set! tier 8 (c-patch-count #f #f)) (vector-set! tier 6 (+ (vector-ref tier 6) 1)) t)))
                   (r (try slow))
-                  (spent (+ (vector-ref tier 0) (- (ticks) t0))))
+                  (spent (+ (vector-ref tier 0) (- (ticks) t0) (patched-ticks tier))))
              (do (vector-set! tier 3 #f)
                  (if (car r) (vector-set! tier 0 spent) nil)   ; a call that trapped isn't counted (120)
                  (if (car r) nil (rethrow (cdr r)))
@@ -2618,7 +2620,7 @@
 (def (tier-due! tier spent get-fast get-patch)   ; compile once spent pays for it; patch once it pays for that (122)
   (cond ((>= spent (tier-cost)) (tier-up! tier (get-fast)))
         ((and (>= spent (patch-cost)) (eq? (vector-ref tier 5) #f))
-         (let* ((l (patch-limit spent (+ (vector-ref tier 6) (vector-ref tier 4)))) (p (get-patch l)))
+         (let* ((units (+ (vector-ref tier 6) (vector-ref tier 4))) (l (patch-limit spent units)) (p (get-patch l (patch-per spent units))))
            (if (eq? p #f) (vector-set! tier 5 'no) (do (vector-set! tier 5 p) (vector-set! tier 7 l) (vector-set! tier 1 1)))))
         (else nil)))
 (def (tier-up! tier fast)          ; fast: a C closure, or 'no
@@ -2628,8 +2630,17 @@
 ;; or tail call took interpreted, on average; enough for a cc compile and it
 ;; is hot. Its next call through here compiles it, or if cc can't, it stays
 ;; patched for good.
+;; Since 122a each also adds that many steps to a count of its own
+;; ((c-patch-count #f #f)), which the tier of a function that couldn't be
+;; patched adds to what its calls spend (slot 8: the count when its outer
+;; call began), so it is compiled when its patched callees' work would have
+;; paid for it (69's comp-prog). Only then: counted for every caller, a
+;; patchable caller reaches tier-cost first and its unit takes in its
+;; callees, which then never compile on their own (121f), and a patched
+;; caller's per already includes its callees'.
+(def (patch-per spent units) (let p (/ spent (if (> units 0) units 1)) (if (> p 0) p 1)))
 (def (patch-limit spent units)
-  (let per (let p (/ spent (if (> units 0) units 1)) (if (> p 0) p 1))
+  (let per (patch-per spent units)
     (let l (/ (- (tier-cost) spent) per) (if (> l 0) l 1))))
 (def (tier-patched tier fast get-fast)
   (let p (vector-ref tier 5)
@@ -2659,7 +2670,7 @@
                                  (unit-fast c (show-value q) (fn () (do (islands-start! (show-value q))
                                                           (unit-text (car (canonical (islands ast (show-value q)))) nil (show-value q) nil)))
                                             (fn (path) (shared-fn c path)))))
-                     (get-patch (fn (limit) (patch-timed c (fn () (patched-fn d #f v (vector-ref me 0) limit)))))
+                     (get-patch (fn (limit per) (patch-timed c (fn () (patched-fn d #f v (vector-ref me 0) limit per)))))
                      (rec (make-record 'prim 'compiled     ; a primitive, as a compiled function is at stage 0
                                        (fn (args) (let xs (vec->list args)
                                                     (if (not (compilable-call? xs)) (call-value v xs)
@@ -2701,7 +2712,7 @@
                               (if (or (not (compilable-call? (cons consts xs))) (not (= (length xs) arity))) (call-value v xs)
                                   (tier-call tier (fn () (call-value v xs))
                                              (fn (f) (unit-call (fn () (apply f (cons consts xs)))))
-                                             get-fast (fn (limit) #f)))))
+                                             get-fast (fn (limit per) #f)))))
                  -1 (make-record 'compiled v tier get-fast))))
 ;; (fn params body) -> ((fn (%k . params) body') . its constants), or #f:
 ;; when it has none, or what it holds isn't plain Core (staging, set!,
@@ -2777,9 +2788,9 @@
 (def (compiled-def name c)         ; a module-level function, tiered
   (let* ((globals (genv-globals (st 6))) (f (map-get globals name)) (tier (tier-new))
          (get-fast (fn () (unit-fast c name (fn () (do (islands-start! (symbol->string name)) (unit-text name nil (symbol->string name) nil))) (fn (path) (shared-fn c path)))))
-         (get-patch (fn (limit) (let fns (ex-fn-asts)
+         (get-patch (fn (limit per) (let fns (ex-fn-asts)
                                   (if (map-has? fns name)
-                                      (patch-timed c (fn () (patched-fn (car (canonical (map-get fns name))) name f (map-get globals name) limit)))
+                                      (patch-timed c (fn () (patched-fn (car (canonical (map-get fns name))) name f (map-get globals name) limit per)))
                                       #f)))))
     (if (not (core-closure? f)) nil       ; a staged function (43) is the evaluator's
     (map-set! globals name
@@ -3198,10 +3209,10 @@
 ;; Core d's patched function, or #f: slow, the function it is; rec, what
 ;; calls it through its tier; limit, how many entries and tail calls make
 ;; it hot
-(def (patched-fn d self slow rec limit)
+(def (patched-fn d self slow rec limit per)
   (let r (patch-steps d self (genv-globals (st 6)))
     (if (eq? r #f) #f
-        (c-patch (car r) (vector (cdr r) (vector-length (core-items (vector-ref (core-items d) 1))) limit) slow rec))))
+        (c-patch (car r) (vector (cdr r) (vector-length (core-items (vector-ref (core-items d) 1))) limit per) slow rec))))
 
 ;; ---------------------------------------------------------------- hints (123)
 ;; (hint! name what): std.ella's hints, after the def they decorate. They
