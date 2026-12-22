@@ -1,0 +1,5 @@
+# leaky-main.ella — a program importing leaky.ella (111)
+
+import "leaky.ella" summary
+
+summary(print, "scores.txt")

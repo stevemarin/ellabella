@@ -623,6 +623,30 @@ fake: `count_words(fn(cmd, input): cons(0, "3"), "a b c")` where the program pas
 one itself is an error where it is imported (`write-file is an effect, and only the program has it`). A `$` has none
 but `read_file` of the program's own directory. See [experiments/101-effects.ella](../experiments/101-effects.ella).
 
+**Testing code with effects.** Effects are capabilities: the program's code is given them, and a library has only what
+it is passed, so a library imported with none can't touch the world. Write the logic a test fakes to take the effects
+it uses, and give it fakes in the test. std's `with_fakes(files, run)` calls `run(read_file, print)` with a `read_file`
+that looks paths up in the map `files` (a missing one is an error) and a `print` that keeps each value as a line, and
+returns `[run's value, the lines]`:
+
+```python
+import "lib/std.ella" with_fakes fmt split_lines
+
+def report(read_file, print, path):
+    n = length(split_lines(read_file(path)))
+    print(fmt("{n} lines"))
+    n
+
+test "two lines":
+    [n, lines] = with_fakes({"in.txt": "a\nb\n"}, (r, p) => report(r, p, "in.txt"))
+    assert lines == ["2 lines"]
+
+report(read_file, print, "in.txt")    # the program passes the real ones
+```
+
+The fake `print` takes one value: pass it `fmt(...)`. A test that reaches no effect is cached by its code alone (110).
+See [experiments/111-fake-effects.ella](../experiments/111-fake-effects.ella).
+
 ## Errors
 
 ```python

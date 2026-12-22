@@ -28,7 +28,7 @@ export empty_queue enqueue dequeue queue_empty? empty_deque push_front push_back
 export empty_heap heap_push heap_pop heap_empty?
 export grid grid_width grid_height grid_in? grid_get grid_set neighbours neighbours8 grid_positions grid_find
 export fmt regex to_text pad_left pad_right
-export memo with_memo
+export memo with_memo with_fakes
 
 # ---------------------------------------------------------------- lists
 ## Lists
@@ -932,3 +932,33 @@ splice with_memo(f: syntax, thunk: syntax):
     if not syntax_bound?(w): syntax_error(f, string_append("with_memo: ", show(name), " isn't an @memo function"))
     def run(m): gen_app(code_of(thunk, [cons(name, m)]), nil)
     `(with_arena(() => $(gen_let('memoized, gen_app(code_of(w), [`(transient(empty_map))]), run))))
+
+# ---------------------------------------------------------------- fake effects (111)
+## Fake effects (111)
+##
+## A library has no effects of its own: it takes the ones it uses as arguments (26), so a test gives it fakes.
+
+# with_fakes(files, run) calls run(read_file, print), each a fake: read_file
+# looks a path up in files and print pushes onto a builder made here, so
+# run must call them in this arena (not inside a with_arena of its own).
+# It returns [run's value, the lines printed]. Nothing reaches an effect,
+# so a test using it is cached by what it reaches alone (110).
+## `[v, lines]`: v is `run(read_file, print)` given fakes of the two, lines what it printed. The fake read_file
+## gives `files[path]`, and a path files hasn't is an error, as a missing file is; the fake print takes one value
+## (pass it `fmt(...)` or `join(...)`) and keeps it as a line, a string as it is and anything else shown.
+##
+##     def total(read_file, print, path):
+##         n = length(split_lines(read_file(path)))
+##         print(fmt("{n} lines"))
+##         n
+##     with_fakes({"in.txt": "a\nb\n"}, (r, p) => total(r, p, "in.txt"))  # => [2, ["2 lines"]]
+def with_fakes(files: map[str, str], run):
+    printed = transient(vector())
+    def read_file(path):
+        text = map_get(files, path, nil)
+        if str?(text): text else: error("read_file: can't open the file", path)
+    def print(x):
+        push!(printed, to_text(x))
+        nil
+    value = run(read_file, print)
+    [value, vector->list(freeze!(printed))]

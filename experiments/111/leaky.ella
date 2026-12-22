@@ -1,0 +1,5 @@
+# leaky.ella — a library given print that reads a file it wasn't given
+# (111): an error where its file is expanded, whoever imports it
+
+def summary(print, path):
+    print(read_file(path))

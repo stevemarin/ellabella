@@ -1,0 +1,26 @@
+=== the program's tests, no file there: both run, both pass
+("leaky-main.ella" "leaky.ella" "scores.ella")
+test "the report, from a fake file": passed
+test "a missing file is an error": passed
+usage: scores.ella file
+tests: 2 passed, 0 failed; 2 ran, 0 cached
+=== again: both cached (they reach no effect)
+usage: scores.ella file
+tests: 2 passed, 0 failed; 0 ran, 2 cached
+=== the program run on the file: it isn't there
+!! scores.ella:13:28: error[error]: read-file: can't open the file
+    13 |     map(entry, split_lines(read_file(path)))
+       |                            ^^^^^^^^^
+status 1
+=== the program run on a real one
+best: bo
+total: 10
+=== with_fakes: what was printed, and a read of a path it hasn't
+(done ("hello, ada" "hello, bo"))
+(nil ("ada\nbo\n"))
+#f LangError: read_file: can't open the file names.txt
+=== a library that reads a file it wasn't given
+!! leaky.ella:5:11: error[effect]: read_file is an effect, and only the program has it: leaky.ella must take it as an argument
+    5 |     print(read_file(path))
+      |           ^^^^^^^^^
+status 1

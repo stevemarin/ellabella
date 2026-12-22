@@ -1233,3 +1233,25 @@ returns.
 ```python
 with_memo(ways, () => ways(30) + ways(31))
 ```
+
+## Fake effects (111)
+
+A library has no effects of its own: it takes the ones it uses as arguments (26), so a test gives it fakes.
+
+### `with_fakes`
+
+```python
+def with_fakes(files: map[str, str], run)
+```
+
+`[v, lines]`: v is `run(read_file, print)` given fakes of the two, lines what it printed. The fake read_file gives
+`files[path]`, and a path files hasn't is an error, as a missing file is; the fake print takes one value (pass it
+`fmt(...)` or `join(...)`) and keeps it as a line, a string as it is and anything else shown.
+
+```python
+def total(read_file, print, path):
+    n = length(split_lines(read_file(path)))
+    print(fmt("{n} lines"))
+    n
+with_fakes({"in.txt": "a\nb\n"}, (r, p) => total(r, p, "in.txt"))  # => [2, ["2 lines"]]
+```

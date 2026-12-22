@@ -1,0 +1,56 @@
+# 111 — fake effects for tests
+#
+#   ./eb experiments/111-fake-effects.ella
+#
+# Effects are capabilities (26): only the program's own code names print,
+# read_file and the rest, and a library uses only those passed to it, so a
+# library imported with none is sandboxed by construction. Code a test
+# fakes takes its effects as arguments, the program passing the real ones.
+# std's with_fakes(files, run) calls run(read_file, print) with a
+# read_file that looks a path up in the map files and a print that keeps
+# each value as a line, and returns [run's value, the lines]. Nothing a
+# faked test reaches is an effect, so 110 caches it by its code alone.
+#
+# The acceptance test: a program reading a file (111/scores.ella) whose
+# tests run with no file there, and pass; the program itself, run, can't
+# open it; and a library given print that reads a file itself
+# (111/leaky.ella), refused where it is imported.
+
+import "../lib/std.ella" trim split_lines with_fakes fmt filter starts_with?
+
+# what a run printed, its --cache summary left out (cache.py reads such
+# lines as its own)
+def shown(r):
+    def kept?(l): not starts_with?(l, "cache:") and not starts_with?(l, "  the hits")
+    for l in filter(kept?, split_lines(cdr(r))): print(l)
+    if car(r) != 0: print("status", car(r))
+
+# a cache of its own: golden.py runs both modes at once
+made = run_process(["mkdir", "-p", "build"], "")
+dir = trim(cdr(run_process(["mktemp", "-d", "build/111-XXXXXX"], "")))
+def eb(args): run_process(["sh", "-c", string_append("../eb ", args)], "")
+
+print("=== the program's tests, no file there: both run, both pass")
+print(list_dir("111"))
+shown(eb(string_append("--test --cache=", string_append(dir, " 111/scores.ella"))))
+print("=== again: both cached (they reach no effect)")
+shown(eb(string_append("--test --cache=", string_append(dir, " 111/scores.ella"))))
+print("=== the program run on the file: it isn't there")
+shown(eb("111/scores.ella scores.txt"))
+print("=== the program run on a real one")
+written = write_file(string_append(dir, "/scores.txt"), "ada 3\nbo 7\n")
+# ../eb runs a program in its own directory, experiments/111
+shown(eb(string_append("111/scores.ella ../", string_append(dir, "/scores.txt"))))
+
+print("=== with_fakes: what was printed, and a read of a path it hasn't")
+def greet(read_file, print, path):
+    for name in split_lines(read_file(path)): print(fmt("hello, {name}"))
+    'done
+print(with_fakes({"names.txt": "ada\nbo\n"}, (r, p) => greet(r, p, "names.txt")))
+print(with_fakes({"names.txt": "ada\nbo\n"}, (r, p) => p(r("names.txt"))))
+failed = try(() => with_fakes(empty_map, (r, p) => greet(r, p, "names.txt")))
+print(car(failed), car(split_lines(cdr(failed))))
+
+print("=== a library that reads a file it wasn't given")
+shown(eb("111/leaky-main.ella"))
+removed = run_process(["rm", "-rf", dir], "")

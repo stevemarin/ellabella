@@ -30,6 +30,7 @@ experiments/108-documentation.ella                   1         1       0        
 experiments/109-repl.ella                            2         2       0        0
 experiments/11-level-check.msp                       1         1       0        0
 experiments/110-tests.ella                           4         4       0        0
+experiments/111-fake-effects.ella                    3         3       0        0
 experiments/118a-inferred-types.ella                 8         7       0        0
 experiments/118c-runtime-types.ella                 44         6       0        2
 experiments/12-scope-check.msp                       6         1       0        0
@@ -130,4 +131,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2045       878       0       54
+total                                             2048       881       0       54

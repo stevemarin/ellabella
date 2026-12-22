@@ -1,0 +1,34 @@
+# scores.ella — a program that reads a file (experiment 111): its logic
+# takes read_file and print, so its tests give it fakes and need no file.
+#
+#   ./eb scores.ella scores.txt     a line "name score" each
+
+import "../../lib/std.ella" split_lines split_spaces string->int sum max_by fmt with_fakes
+
+# the file's (name . score) pairs
+def scores(read_file, path):
+    def entry(line):
+        [name, n] = split_spaces(line)
+        cons(name, some_value(string->int(n, 10)))
+    map(entry, split_lines(read_file(path)))
+
+def report(read_file, print, path):
+    ss = scores(read_file, path)
+    best = car(max_by(cdr, ss))
+    total = sum(map(cdr, ss))
+    print(fmt("best: {best}"))
+    print(fmt("total: {total}"))
+    total
+
+test "the report, from a fake file":
+    [total, lines] = with_fakes({"s.txt": "ada 3\nbo 7\ncy 2\n"}, (r, p) => report(r, p, "s.txt"))
+    assert total == 12
+    assert lines == ["best: bo", "total: 12"]
+
+test "a missing file is an error":
+    r = try(() => with_fakes(empty_map, (r, p) => report(r, p, "s.txt")))
+    assert not car(r)
+
+args = command_line()
+if null?(args): print("usage: scores.ella file")
+else: report(read_file, print, car(args))
