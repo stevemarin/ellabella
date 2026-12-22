@@ -22,7 +22,7 @@
                                              ((null? (cdr xs)) ~(square `(car xs)))
                                              (else 2))))
 (print "cond, nothing local:" `(fn (xs) (cond ((null? xs) 0) ((pair? xs) 1) (else 2))))
-(print "and, 4 long:       " `(fn (xs) (and (pair? xs) (pair? (cdr xs)) (> ~(square `(cadr xs)) 3) 'yes)))
+(print "and, 4 long:       " (unchecked `(fn (xs) (and (pair? xs) (pair? (cdr xs)) (> ~(square `(cadr xs)) 3) 'yes))))
 (print "or, 3 long:        " `(fn (xs) (or (null? xs) (null? (cdr xs)) ~(square `(cadr xs)))))
 
 ;; ---------------------------------------- one binding, many slots

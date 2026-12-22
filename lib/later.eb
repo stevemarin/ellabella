@@ -177,7 +177,8 @@
                (let c (eb-ev (vector-ref f 1) env)
                  (cond ((eq? (builder) 'eval) (erased c))   ; erased code is already its value
                        ((code-value? c) (if (erase-checking?)
-                                            (check-erasure c (run-code c env) (string-append "run " (core-where e) ", of "))
+                                            (do (erase-type! 'runs (core-where e) c (string-append "run " (core-where e)))
+                                                (check-erasure c (run-code c env) (string-append "run " (core-where e) ", of ")))
                                             (run-code c env)))
                        (else (error (string-append "run: not a code value: " (show-value c)))))))
               ((and (eq? h 'set!) (generating?) (core-bound? env (vector-ref f 1))
@@ -223,6 +224,16 @@
   (do (if (and (erase-checking?) (code-value? c) (eq? (erase-of c) #f))
           (map-set! (erase-table) (code-serial c) (cons c how)) nil)
       c))
+;; The generated code's type against its erasure's (118b, staged-types.md
+;; §6): slot 7 the program's checker, (fn (kind key ast) verdict); 8 the
+;; pieces typed, 9 those agreeing, 10 those untyped, 11 the disagreements.
+(def (erase-type! kind key c what)
+  (let hook (vector-ref (st 42) 7)
+    (if (eq? hook #f) nil
+        (let v (let r (try (fn () (hook kind key (closed-ast c)))) (if (car r) (cdr r) (string-append "the checker failed: " (cdr r))))
+          (cond ((eq? v 'untyped) (erase-bump! 10))
+                ((eq? v 'agree) (do (erase-bump! 8) (erase-bump! 9)))
+                (else (do (erase-bump! 8) (erase-push! 11 (string-concat (list what ": " v))))))))))
 (def (erase-of c)                  ; how c was made, or #f: by its serial, and c itself
   (if (and (erase-checking?) (map-has? (erase-table) (code-serial c)))   ; (a copy, as an image loads it, has none)
       (let e (map-get (erase-table) (code-serial c)) (if (eq? (car e) c) (cdr e) #f))
@@ -307,7 +318,12 @@
             (if (null? (vec->list (buf->vector (vector-ref e 4)))) nil   ; which is wrong (113)
                 (out (string-append "  each erased value is the unstaged program's: where it is the right one, the generator "
                                     "that made the run's code has the bug (./eb --erased runs the whole program unstaged)")))
-            (erase-each (fn (m) (out (string-append "  not erasable: " m))) (take 10 (sorted-unique (vec->list (buf->vector (vector-ref e 5))))))))))
+            (erase-each (fn (m) (out (string-append "  not erasable: " m))) (take 10 (sorted-unique (vec->list (buf->vector (vector-ref e 5))))))
+            (out (string-concat (list "erasure types: " (show-int (vector-ref e 8)) " generated pieces typed, "
+                                      (show-int (vector-ref e 9)) " agree with their erasure, "
+                                      (show-int (vector-length (buf->vector (vector-ref e 11)))) " disagree, "
+                                      (show-int (vector-ref e 10)) " untyped")))
+            (erase-each (fn (m) (out (string-append "  TYPE MISMATCH " m))) (take 10 (vec->list (buf->vector (vector-ref e 11)))))))))
 (def (take n xs) (if (or (= n 0) (null? xs)) nil (cons (car xs) (take (- n 1) (cdr xs)))))
 (def (erase-each f xs) (if (null? xs) nil (do (f (car xs)) (erase-each f (cdr xs)))))
 (def (sorted-unique xs)            ; Python's sorted(set(xs)), of strings
@@ -715,6 +731,11 @@
           ((map-has? entries ck) (map-get entries ck))
           (else
            (let* ((c (entry-code sf static)) (f (run-code c (st 6)))
+                  (f (if (erase-checking?)
+                         (do (erase-type! 'staged (string->symbol (sname sf)) c
+                                          (string-concat (list (sname sf) "[" (join-words (map (fn (k) (clip (show-value k) 20)) static)) "]")))
+                             f)
+                         f))
                   (f (if (erase-checking?)
                          (check-erasure (erase-note! c (vector 'staged sf static)) f
                                         (string-concat (list (sname sf) "[" (join-words (map (fn (k) (clip (show-value k) 20)) static))

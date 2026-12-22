@@ -161,20 +161,21 @@ def sort[t](less?: (t, t) -> bool, xs: list[t]) -> list[t]:
 ##
 ## Integers or floats, but not both at once: `1 + 1.5` is an error (80).
 
-## The sum of xs; 0 for nil.
+## The sum of xs; for nil, `zero()` of the call's type (0 for a `list[int]`, 0.0 for a `list[float]`): an
+## error where the call's type isn't known.
 ##
 ##     sum([1, 2, 3])  # => 6
 ##     sum([0.5, 1.5])  # => 2.0
-def sum[t: number](xs: list[t]) -> t: if null?(xs): 0 else: foldl((+), car(xs), cdr(xs))
-## The product of xs; 1 for nil.
+def sum[t: number](xs: list[t]) -> t: if null?(xs): zero() else: foldl((+), car(xs), cdr(xs))
+## The product of xs; for nil, `one()` of the call's type, as `sum`'s `zero()`.
 ##
 ##     product([2, 3, 4])  # => 24
-def product[t: number](xs: list[t]) -> t: if null?(xs): 1 else: foldl((*), car(xs), cdr(xs))
+def product[t: number](xs: list[t]) -> t: if null?(xs): one() else: foldl((*), car(xs), cdr(xs))
 ## n without its sign.
 ##
 ##     abs(-3)   # => 3
 ##     abs(2.5)  # => 2.5
-def abs[t: number](n: t) -> t: if (if float?(n): n < 0.0 else: n < 0): -n else: n
+def abs[t: number](n: t) -> t: if -n > n: -n else: n
 ## The lesser of a and b.
 ##
 ##     min(2, 1)  # => 1
@@ -554,7 +555,7 @@ def int->string(n: int, base) -> str:
 ##     compare([1, 2], [1])      # => 1
 ##     compare("b", "b")         # => 0
 
-def sign[t: number](n: t) -> int: if n < 0: -1 elif n > 0: 1 else: 0
+def sign[t: number](n: t) -> int: if -n > n: -1 elif n > -n: 1 else: 0
 
 def string_compare(a: str, b: str) -> int:
     def go(i):

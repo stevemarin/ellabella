@@ -1,0 +1,114 @@
+# 118b — kernels, generators and stage −1 typed
+#
+#   ./eb experiments/118b-kernels-and-generators.ella
+#
+# 118a typed stage 0 and left the rest dynamic: brackets were any, kernels
+# had their own checker (cgen.eb's unification over i64, f64 and slices),
+# and an int or string literal was its base type. Now one checker,
+# lib/types.eb, carries 118a's types to the other stages
+# (docs/staged-types.md §3.1, §6):
+#
+# Literal types of ints and strings. 5 and "px" are types of one value, as
+# 'north and true were. A pure primitive given literals runs on each
+# combination of their members: (5 | 3) * 2 is 10 | 6, 1 < 2 is true, so a
+# branch can be known never to run, and 10 / 0 is none. A container widens
+# them ([1] is a list[int]), and a def whose result is still changing after
+# its first round (a recursion's 0, 0 | 1, ...) widens them to the base. 90's
+# literal rule goes: a literal is an int's or a float's, never a t: number's,
+# so std's sum and product write zero() and one(), and abs and sign compare
+# -n with n.
+#
+# Kernels as the subset. A kernel's code is checked by types.eb's
+# kernel-check before cgen.eb translates it, in this language's types: i64
+# is an int, a sized integer an int refined to its range, f64 a float, a
+# slice a vector, inout a mode, so a store is a refinement's inclusion and a
+# literal fits where its value is in range. cgen.eb's unification now only
+# derives the C types: a mismatch there says "the kernel checker (types.eb)
+# passed what C types can't", so each error below, the ones offshoring has
+# always given, is the checker's.
+#
+# Generators by their erasure. Code in brackets has its erasure's type:
+# code[t] is t a stage later, an escape and run are the identity, a staged
+# function f[k](x) is f(k, x). So a generator's mistake is found once, at
+# its definition, and a code[t] annotation is checked as a t. --erase-check
+# then tests §6's claim on every run: each piece of generated code (a run's,
+# a function f[k]) is typed by the checker that typed the program and
+# compared with the type its erasure has there; a disagreement is a
+# counterexample or a checker bug. tests/erasure.py counts them over the
+# corpus.
+#
+# Stage −1 is checked when it runs, as it was: its code runs while the file
+# is built, so its errors come then, at its line. Static types there are
+# left for later.
+#
+# The acceptance test: the kernel checker's programs (36, 48, 81) give the
+# errors they had, from types.eb; literal types computed and shown; a
+# generator's mistakes found at their definitions; and over the corpus's
+# staged programs (tests/erasure.py), every piece of generated code that
+# both sides type agrees with its erasure but one planted here.
+
+import "../lib/std.ella" sum product abs split_lines contains? filter string_index split join
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+def errors(label, src):
+    print(label)
+    es = check(src, "mistake.ella")
+    if null?(es): print("     (none)") else: for e in es: print("    ", e)
+def run_eb(args): run_process(cons("../eb", args), "")
+def untyped(x): x
+
+# ---------------------------------------- 1. literal types of ints and strings
+print("=== 1. literal types of ints and strings")
+
+errors("a literal union, computed on:", "def flag(n): if n > 0: 1 else: 0\nx = string_length(flag(3) + 1)\n")
+errors("arithmetic on literals:", "c = (if 1 < 2: 5 else: 3) * (1 + 1)\nd = string_length(c)\n")
+errors("a branch that can't run, by arithmetic:", "n = 3 * 4\ns = if n > 10: n + 1 else: string_length(n)\n")
+errors("narrowed by ==:", "def f(x: int): if x == 5: string_length(x) else: 0\n")
+errors("90's literal rule, gone:", "def double[t: number](x: t) -> t: x + 1\n")
+
+no_ints: list[int] = nil
+no_floats: list[float] = nil
+print("sum, product of nil:", sum(no_ints), product(no_floats), "  abs:", abs(-3), abs(-2.5), abs(-0.0))
+report("sum of an untyped nil:", fn(): sum(untyped(nil)))
+
+print("inferred, as the language server shows them (118b/literals.ella):")
+def type_of(entry):  # "type":"..." in a def's JSON, a \" in it a "
+    rest = substring(entry, string_index(entry, "\"type\":\"") + 8, string_length(entry))
+    unescape(substring(rest, 0, quote_end(rest, 0)))
+def quote_end(s, i): if string_ref(s, i) == 34: i elif string_ref(s, i) == 92: quote_end(s, i + 2) else: quote_end(s, i + 1)
+def unescape(s): join(split(s, "\\\""), "\"")
+def split_on_brace(s):
+    def go(i, start, acc):
+        if i == string_length(s): reverse_of(cons(substring(s, start, i), acc))
+        elif string_ref(s, i) == 123: go(i + 1, i, cons(substring(s, start, i), acc))
+        else: go(i + 1, start, acc)
+    go(0, 0, nil)
+def reverse_of(xs): foldl(fn(acc, x): cons(x, acc), nil, xs)
+json = cdr(run_eb(["check", "--json", "118b/literals.ella"]))
+for e in filter(fn(e): contains?(e, "literals.ella:") and contains?(e, "\"type\":"), split_on_brace(json)): print("  ", type_of(e))
+
+# ---------------------------------------- 2. kernels, by the one checker
+print("")
+print("=== 2. kernels: their types checked by types.eb (118b/kernels.msp)")
+for l in split_lines(cdr(run_eb(["118b/kernels.msp"]))): print(l)
+
+# ---------------------------------------- 3. generators, by their erasure
+print("")
+print("=== 3. generators: code[t] is t a stage later")
+errors("a generator's mistake, at its definition:", "def gen(n): `($lift(n) + string_length(42))\n")
+errors("a staged function's, through its erasure:", "def pad[n](s): if n == 0: s else: string_append(pad[n - 1](s), 0)\n")
+errors("a code[t] promise, checked as a t:", "def gen(n: int) -> code[str]: `($lift(n) + 1)\n")
+errors("one kept:", "def gen(n: int) -> code[int]: `($lift(n) + 1)\nr = run(gen(2)) + 1\n")
+
+print("--erase-check: each generated piece typed against its erasure (118b/staged.ella):")
+for l in split_lines(cdr(run_eb(["--interpret", "--erase-check", "118b/staged.ella"]))): print("  ", l)
+
+# ---------------------------------------- 4. stage −1
+print("")
+print("=== 4. stage −1: checked when it runs, while the file is built")
+report("a $ whose code is wrong:", fn(): check("x = 1\ny = $(string_length(5))\n", "mistake.ella"))

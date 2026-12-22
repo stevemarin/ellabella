@@ -1,0 +1,63 @@
+=== 1. literal types of ints and strings
+a literal union, computed on:
+     line 2: def x: string_length's argument 1 is a str, but this is a 1 | 2
+      in: (+ (flag 3) 1)
+arithmetic on literals:
+     line 2: def d: string_length's argument 1 is a str, but this is a 10
+      in: c
+a branch that can't run, by arithmetic:
+     (none)
+narrowed by ==:
+     line 1: def f: string_length's argument 1 is a str, but this is a 5
+      in: x
+90's literal rule, gone:
+     line 1: def double: +'s argument 2 is a t, but this is a 1
+      in: 1
+sum, product of nil: 0 1.0   abs: 3 2.5 -0.0
+sum of an untyped nil: LangError: zero: no number instance known here, as nothing it is given has a type: give the call's type, or pass the instance (f[number: i](...))
+inferred, as the language server shows them (118b/literals.ella):
+   flag(n) -> 1 | 0
+   count(xs) -> int
+   unit() -> "px"
+   area() -> 10
+   never() -> none
+   tag(x) -> 'five | 'spelled | 'other
+
+=== 2. kernels: their types checked by types.eb (118b/kernels.msp)
+-- refused, as offshoring refused them
+(+ x 1), x an f64:       OffshoreError: an argument of + (an integer and a float don't mix): i64 where f64 is needed
+sqrt of an i64:          OffshoreError: an argument of sqrt: i64 where f64 is needed
+an f64 result as i64:    OffshoreError: the result of k: f64 where i64 is needed
+an f64 into (slice i64): OffshoreError: the value vector-set! writes: f64 where i64 is needed
+a read-only slice:       OffshoreError: vector-set! writes only a slice the kernel was given as (inout (slice t))
+an i64 into a u8:        OffshoreError: the value vector-set! writes: i64 where u8 is needed
+300 into a u8:           OffshoreError: the value vector-set! writes: 300 doesn't fit in u8
+an i16 into a u8 field:  OffshoreError: field level of sample: i16 where u8 is needed
+an if's test an i64:     OffshoreError: the test of an if: i64 where bool is needed
+-- accepted: a refinement inside another
+255 into a u8:           k
+a u8 into an i16 field:  k
+a u8 read, as an i64:    k
+
+=== 3. generators: code[t] is t a stage later
+a generator's mistake, at its definition:
+     line 1: def gen: string_length's argument 1 is a str, but this is a 42
+      in: 42
+a staged function's, through its erasure:
+     line 1: def pad: string_append's argument 2 is a str, but this is a 0
+      in: 0
+a code[t] promise, checked as a t:
+     line 1: def gen: gen's result is a str, but this is an int
+      in: `(+ ~(lift n) 1)
+one kept:
+     (none)
+--erase-check: each generated piece typed against its erasure (118b/staged.ella):
+   power[5](2): 32  poly[[1, 0, 3]](2): 13  label[1](0): positive
+   run of a sum: 3
+   run(three()): three
+   erasure: 5 runs erased, 0 not erasable, 3 calls compared, 0 mismatches, 0 staging errors
+   erasure types: 2 generated pieces typed, 1 agree with their erasure, 1 disagree, 3 untyped
+     TYPE MISMATCH run at staged.ella:25:24: generated a "three", erasure an int
+
+=== 4. stage −1: checked when it runs, while the file is built
+a $ whose code is wrong: LangError: not a string: 5

@@ -208,7 +208,8 @@ Integers or floats, but not both at once: `1 + 1.5` is an error (80).
 def sum[t: number](xs: list[t]) -> t
 ```
 
-The sum of xs; 0 for nil.
+The sum of xs; for nil, `zero()` of the call's type (0 for a `list[int]`, 0.0 for a `list[float]`): an error where the
+call's type isn't known.
 
 ```python
 sum([1, 2, 3])  # => 6
@@ -221,7 +222,7 @@ sum([0.5, 1.5])  # => 2.0
 def product[t: number](xs: list[t]) -> t
 ```
 
-The product of xs; 1 for nil.
+The product of xs; for nil, `one()` of the call's type, as `sum`'s `zero()`.
 
 ```python
 product([2, 3, 4])  # => 24

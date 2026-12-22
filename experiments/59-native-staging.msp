@@ -45,7 +45,7 @@
 (print "code in code:  " ``(+ 1 ~~`two))
 (print "run:           " (run `(+ ~two 40)) (run (run ``(* 6 7))))
 (print "quoted:        " `(quote (a b . c)) `'(1 "two" #t))
-(print "cond, and, or: " `(cond ((= 1 2) 'a) ((< 1 2) (and 1 2)) (else (or #f 3))))
+(print "cond, and, or: " (unchecked `(cond ((= 1 2) 'a) ((< 1 2) (and 1 2)) (else (or #f 3)))))
 (print "letrec:        " `(letrec ((ev (fn (n) (if (= n 0) #t (od (- n 1)))))
                                    (od (fn (n) (if (= n 0) #f (ev (- n 1))))))
                             (ev 10)))

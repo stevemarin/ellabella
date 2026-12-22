@@ -9,7 +9,10 @@
 # keyed by its arguments, so each node is counted once.
 #
 #   @memo
-#   def ways(n, goal): if n == goal: 1 else: sum(map(fn(m): ways(m, goal), exits(n)))
+#   def ways(n, goal): if n == goal: 1 else: sum(map(fn(m) -> int: ways(m, goal), exits(n)))
+#
+# (The lambda's -> int says what sum adds, so a node with no exits sums
+# to int's zero(): 118b.)
 #
 # Stage 0 is immutable, and the table isn't: it is a map builder (49),
 # made by the outermost call in an arena of its own and passed along
@@ -37,10 +40,10 @@ graph = parse(read_file("98/day11.txt"))
 def exits(n): map_get(graph, n, nil)
 print("nodes:", map_size(graph) + 1)
 
-def plain_ways(n, goal): if n == goal: 1 else: sum(map(fn(m): plain_ways(m, goal), exits(n)))
+def plain_ways(n, goal): if n == goal: 1 else: sum(map(fn(m) -> int: plain_ways(m, goal), exits(n)))
 
 @memo
-def ways(n, goal): if n == goal: 1 else: sum(map(fn(m): ways(m, goal), exits(n)))
+def ways(n, goal): if n == goal: 1 else: sum(map(fn(m) -> int: ways(m, goal), exits(n)))
 
 print("")
 print("=== the answers")

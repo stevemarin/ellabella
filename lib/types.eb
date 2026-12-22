@@ -16,7 +16,7 @@
 
 (import "code.eb")
 (export typed-entry-check typed-value-check entry-fail-text value-fail-text with-inferred-checks type-text type-check-forms type-check-program type-check-full sig-of-fn
-        type-error-hints inferred-text)
+        type-error-hints inferred-text erasure-verdict kernel-check)
 
 ;; ---------------------------------------------------------------- printing
 (def (type-text t)
@@ -24,8 +24,9 @@
         ((int? t) (show t))
         ((eq? t #t) "true") ((eq? t #f) "false")
         ((not (pair? t)) (show t))
-        ((eq? (car t) 'quote) (string-append "'" (surface-name (cadr t))))   ; a literal type (118a)
+        ((eq? (car t) 'quote) (if (sym? (cadr t)) (string-append "'" (surface-name (cadr t))) (show (cadr t))))   ; a literal type (118a; 5, "r": 118b)
         ((eq? (car t) '%variant) (type-text (cadr t)))
+        ((eq? (car t) '%staged) (string-append "staged -> " (type-text (cadddr t))))
         ((memq-sym (car t) '(union either)) (union-text (cdr t)))
         ((eq? (car t) 'tuple) (string-concat (list "[" (type-texts (cdr t)) "]")))
         ((eq? (car t) 'pair) (string-concat (list (type-text (cadr t)) " . " (type-text (caddr t)))))
@@ -74,7 +75,8 @@
 (def (shallow? t v tps)
   (cond ((and (pair? t) (eq? (car t) 'code)) (code-value? v))
         ((and (pair? t) (memq-sym (car t) '(union either))) (or (code-value? v) (any-of? (fn (m) (shallow? m v tps)) (cdr t))))
-        ((and (pair? t) (eq? (car t) 'quote)) (or (code-value? v) (eq? v (cadr t))))   ; a literal type: == (118a)
+        ((and (pair? t) (eq? (car t) 'quote)) (or (code-value? v) (equal? v (cadr t))))   ; a literal type: == (118a)
+        ((or (int? t) (str? t)) (or (code-value? v) (equal? v t)))   ; an annotation's 5 or "r" (118b)
         ((and (pair? t) (eq? (car t) '%variant)) (or (code-value? v) (record-in? v (caddr t))))   ; its cases (118c)
         ((or (eq? t #t) (eq? t #f)) (or (code-value? v) (eq? v t)))
         ((code-value? v) #t)
@@ -164,7 +166,7 @@
 ;; counted, as arg-ok? needs, but not kept.
 (def (tc-err tc msg e)
   (do (tc-set! tc 'n-errors (+ 1 (tc-get tc 'n-errors)))
-      (if (> (tc-get tc 'quiet) 0) nil
+      (if (> (tc-get tc 'quiet) 0) (tc-set! tc 'quiet-msg msg)
           (let text (string-concat (list (tc-get tc 'line) (tc-get tc 'ctx) ": " msg "\n      in: " (cut-text (flat e) 90)))
             (do (push! (tc-get tc 'errors) text)
                 (push! (tc-get tc 'located)
@@ -181,19 +183,24 @@
 ;; ---------------------------------------------------------------- variables
 (def (tvar tc) (let n (+ 1 (tc-get tc 'n)) (do (tc-set! tc 'n n) (list '%tv n))))
 (def (tvar? t) (and (pair? t) (eq? (car t) '%tv)))
-(def (walk tc t)                        ; nil, read in builtins.eb as (), is the type nil
+(def (walk tc t)                        ; nil, read in builtins.eb as (), is the type nil; an annotation's 5 is the literal type 5 (118b)
   (cond ((null? t) nil-type)
+        ((or (int? t) (str? t)) (list 'quote t))
+        ((and (pair? t) (eq? (car t) 'code) (pair? (cdr t))) (walk tc (cadr t)))   ; code[t] is t a stage later (118b)
         ((and (tvar? t) (map-has? (tc-get tc 'subst) (cadr t))) (walk tc (map-get (tc-get tc 'subst) (cadr t))))
         (else t)))
 (def (zonk tc t)                        ; t with its variables' values, to print
   (let t (walk tc t)
     (cond ((tvar? t) 'any)
+          ((literal-type? t) t)
+          ((staged-type? t) (list '%staged (cadr t) (caddr t) (zonk tc (cadddr t))))
           ((pair? t) (if (eq? (car t) 'fn) (list 'fn (map (fn (x) (zonk tc x)) (cadr t)) (zonk tc (caddr t)))
                          (cons (car t) (map (fn (x) (zonk tc x)) (cdr t)))))
           (else t))))
 (def (occurs? tc v t)
   (let t (walk tc t)
     (cond ((tvar? t) (= (cadr t) (cadr v)))
+          ((literal-type? t) #f)
           ((pair? t) (if (eq? (car t) 'fn) (or (any-of? (fn (x) (occurs? tc v x)) (cadr t)) (occurs? tc v (caddr t)))
                          (any-of? (fn (x) (occurs? tc v x)) (cdr t))))
           (else #f))))
@@ -240,7 +247,8 @@
           nil)
       nil))
 (def (fits-shaped tc a b)               ; a and b walked, neither any nor a variable
-  (cond ((and (pair? a) (eq? (car a) 'either)) (any-of? (fn (m) (fits tc m b)) (cdr a)))   ; inferred: a member may (118a)
+  (cond ((or (staged-type? a) (staged-type? b)) #t)   ; a staged function, its erasure's type not yet a function type's (118b)
+        ((and (pair? a) (eq? (car a) 'either)) (any-of? (fn (m) (fits tc m b)) (cdr a)))   ; inferred: a member may (118a)
         ((and (pair? a) (eq? (car a) 'union)) (all-of? (fn (m) (fits tc m b)) (cdr a)))   ; declared: every member
         ((union-type? b) (any-of? (fn (m) (fits tc a m)) (cdr b)))
         ((literal-type? a) (if (literal-type? b) (equal? a b) (fits tc (literal-base a) b)))
@@ -253,17 +261,13 @@
         (else (forms-fit? tc a b))))
 (def (names-fit? tc a b)
   (cond ((eq? a b) #t)
-        ((or (number-literal-fits? tc a b) (number-literal-fits? tc b a)) #t)
         ((or (base? a) (base? b) (rigid? tc a) (rigid? tc b)) #f)
         ((or (variant-has? tc a b) (variant-has? tc b a)) #t)
         ((and (record-name? tc a) (record-name? tc b)) #f)
         (else #t)))                     ; a name the checker doesn't know
-;; A number's literals are a t: number's (sum's 0, abs's 0.0), as number's
-;; zero and one will be when traits have methods; until then a literal of
-;; the wrong kind is caught when the program runs.
-(def (number-literal-fits? tc n t)
-  (and (memq-sym n '(int float)) (rigid? tc t)
-       (let b (assq-sym t (tc-get tc 'bounds)) (and (pair? b) (eq? (cadr b) 'number)))))
+
+;; A number's literal is an int's or a float's, never a t: number's
+;; (118b): such a body writes zero() and one().
 (def (name-fits-form? tc s f)           ; a name and a constructed type
   (cond ((eq? s nil-type) (or (eq? (car f) 'list) (and (eq? (car f) 'tuple) (null? (cdr f)))))
         ((memq-sym s '(some none)) (eq? (car f) 'option))   ; option's cases (92)
@@ -330,7 +334,7 @@
 (def max-depth 4)
 (def (union-type? t) (and (pair? t) (memq-sym (car t) '(union either))))
 (def (literal-type? t) (or (eq? t #t) (eq? t #f) (and (pair? t) (eq? (car t) 'quote))))
-(def (literal-base t) (if (pair? t) 'sym 'bool))
+(def (literal-base t) (cond ((not (pair? t)) 'bool) ((int? (cadr t)) 'int) ((str? (cadr t)) 'str) (else 'sym)))
 (def (widen t)                          ; a literal as its base, a union's members too
   (cond ((literal-type? t) (literal-base t))
         ((union-type? t) (mk-union (car t) (map widen (cdr t))))
@@ -340,6 +344,7 @@
     (cond ((eq? ms 'any) 'any)
           ((null? ms) '%none)
           ((null? (cdr ms)) (car ms))
+          ((and (> (length ms) max-members) (any-of? literal-type? ms)) (mk-union kind (map widen (union-rev ms))))   ; literals: their base (118b)
           ((> (length ms) max-members) 'any)
           (else (cons (if (any-of? (fn (t) (and (pair? t) (eq? (car t) 'either))) ts) 'either kind) (union-rev ms))))))
 (def (union-rev xs) (foldl (fn (acc x) (cons x acc)) nil xs))
@@ -353,7 +358,7 @@
          (cond ((memq-sym (literal-base t) ms) ms)
                ((and (memq-sym t '(#t #f)) (member? (not t) ms)) (cons 'bool (keep (fn (m) (not (eq? m (not t)))) ms)))
                (else (cons t ms))))
-        ((memq-sym t '(sym bool)) (cons t (keep (fn (m) (not (and (literal-type? m) (eq? (literal-base m) t)))) ms)))
+        ((memq-sym t '(sym bool int str)) (cons t (keep (fn (m) (not (and (literal-type? m) (eq? (literal-base m) t)))) ms)))
         ((list-like? t)
          (let ls (keep list-like? ms)
            (if (null? ls) (cons t ms)
@@ -391,6 +396,27 @@
         ((eq? (car t) 'fn) (list 'fn (map (fn (x) (cap-depth x (- d 1))) (cadr t)) (cap-depth (caddr t) (- d 1))))
         ((union-type? t) (cons (car t) (map (fn (x) (cap-depth x d)) (cdr t))))
         (else (cons (car t) (map (fn (x) (cap-depth x (- d 1))) (cdr t))))))
+
+;; A known value's type (118b, staged-types.md §3): a lifted constant's,
+;; or what generated code holds. An int, a string, a symbol or a bool is
+;; its literal type; a container's elements widen, as a literal's do in
+;; a container; one past max-known elements, or nested past max-depth, is
+;; any.
+(def max-known 64)
+(def (value-type tc v d)
+  (cond ((or (int? v) (str? v) (sym? v)) (list 'quote v))
+        ((or (eq? v #t) (eq? v #f)) v)
+        ((float? v) 'float)
+        ((null? v) nil-type)
+        ((>= d max-depth) 'any)
+        ((pair? v) (if (list? v)
+                       (if (> (length v) max-known) (list 'list 'any) (list 'list (elems-type tc v d)))
+                       (list 'pair (widen (value-type tc (car v) (+ d 1))) (widen (value-type tc (cdr v) (+ d 1))))))
+        ((vector? v) (list 'vector (if (> (vector-length v) max-known) 'any (elems-type tc (vec->list v) d))))
+        ((map? v) (list 'map 'any 'any))
+        ((and (record? v) (record-name? tc (record-tag v))) (record-tag v))
+        (else 'any)))
+(def (elems-type tc xs d) (if (null? xs) 'any (mk-union 'either (map (fn (x) (widen (value-type tc x (+ d 1)))) xs))))
 
 ;; ---------------------------------------------------------------- traits (§5): the built-in instances
 (def (satisfies? tc t tr)
@@ -458,7 +484,16 @@
         (let tag (if (pair? ts) (record-type-tag tc (car ts)) #f)   ; a == b on a point: eq[point]'s eq (94e)
           (let g (if (sym? tag) (resolved-fn tc 'eq tag 'eq) #f)
             (if (not (eq? g #f)) (tc-set! tc 'supplied (cons (list e 'resolved g #f) (tc-get tc 'supplied))) nil)))
+        (if (infer? tc) (literal-equal ts) 'bool))))
+(def (literal-equal ts)                 ; two literal types' ==: true, false or bool (118b)
+  (let vs (map literal-members ts)
+    (if (and (= (length vs) 2) (all-of? pair? vs) (<= (* (length (car vs)) (length (cadr vs))) max-combinations))
+        (mk-union 'either (map (fn (xy) (equal? (car xy) (cadr xy))) (combinations vs)))
         'bool)))
+(def (literal-members t)                ; a literal type's values, of a union of them, else #f; true is #t
+  (cond ((literal-type? t) (list (if (pair? t) (cadr t) t)))
+        ((union-type? t) (let vs (map literal-members (cdr t)) (if (all-of? pair? vs) (foldr append nil vs) #f)))
+        (else #f)))
 ;; empty_map[h: case_blind] (with-instance empty-map case_blind): a map
 ;; keyed by case_blind, its keys case_blind's type (94e)
 (def (ty-keyed-by tc args env)
@@ -492,10 +527,11 @@
 (def (ty tc e env)
   (cond ((sym? e) (ty-name tc e env))
         ((or (eq? e #t) (eq? e #f)) (if (infer? tc) e 'bool))   ; a literal type (118a)
-        ((int? e) 'int)
+        ((int? e) (if (infer? tc) (list 'quote e) 'int))   ; 5 and "r" are literal types (118b, staged-types.md §3.1)
         ((float? e) 'float)
-        ((str? e) 'str)
+        ((str? e) (if (infer? tc) (list 'quote e) 'str))
         ((null? e) nil-type)
+        ((and (const? e) (infer? tc)) (value-type tc (const-value e) 0))   ; a value known while building: its own type (§3)
         ((not (and (core? e) (> (tlen e) 0))) 'any)
         (else (let saved (tc-at tc)
                 (do (at-form! tc e)
@@ -525,8 +561,11 @@
 (def (params-of e) (let p (titem e 1) (if (core? p) (vec->list (core-items p)) nil)))
 (def (ty-form tc e h env)
   (cond ((eq? h 'quote)
-         (let d (datum-of (titem e 1)) (cond ((sym? d) (if (infer? tc) (list 'quote d) 'sym)) ((null? d) nil-type) ((int? d) 'int) ((str? d) 'str) (else 'any))))
-        ((memq-sym h '(code unchecked run)) 'any)   ; a bracket's types are its stage's: 118
+         (let d (datum-of (titem e 1)) (cond ((sym? d) (if (infer? tc) (list 'quote d) 'sym)) ((null? d) nil-type) ((int? d) (ty tc d env)) ((str? d) (ty tc d env)) (else 'any))))
+        ((and (memq-sym h '(code esc run)) (infer? tc) (= (tlen e) 2))   ; the erasure's type (118b): code[t] is t
+         (let t (ty tc (titem e 1) env) (do (if (eq? h 'run) (note-site! tc 'runs (core-where e) t) nil) t)))
+        ((and (eq? h 'lift) (infer? tc) (not (map-has? env h)) (= (tlen e) 2)) (ty tc (titem e 1) env))
+        ((memq-sym h '(code unchecked run esc)) 'any)   ; 90's pass: a bracket is any
         ((eq? h 'fn) (ty-lambda tc e env #f "fn returns"))
         ((and (eq? h 'let) (infer? tc) (str? (bool-test-of e))) (do (cond-type tc (titem e 2) env (bool-test-of e)) 'bool))
         ((eq? h 'let) (ty tc (titem e 3) (let-env tc e env)))
@@ -630,7 +669,7 @@
                (env3 (do (tc-set! tc 'quiet (+ q 1))
                          (foldl (fn (en b) (let* ((old (map-get en (car b))) (t (walk tc (ty tc (cdr b) env)))
                                                   (r (if (and (pair? t) (eq? (car t) 'fn)) (caddr t) 'any)))
-                                             (map-set en (car b) (list 'fn (cadr old) (cap-depth (mk-union 'either (list (caddr old) (zonk tc r))) max-depth)))))
+                                             (map-set en (car b) (list 'fn (cadr old) (grown (caddr old) (cap-depth (mk-union 'either (list (caddr old) (zonk tc r))) max-depth))))))
                                 env ls)))
                (same (all-of? (fn (b) (equal? (map-get env3 (car b)) (map-get env (car b)))) ls)))
           (do (tc-set! tc 'quiet q)
@@ -643,11 +682,24 @@
   (let* ((args (tfrom e 1))
          (ft (cond ((and (sym? h) (not (map-has? env h)) (memq-sym h '(car cdr cons list))) h)
                    ((and (sym? h) (not (map-has? env h)) (map-has? (tc-get tc 'sigs) h)) (map-get (tc-get tc 'sigs) h))
-                   (else (let t (walk tc (ty tc h env)) (if (and (pair? t) (eq? (car t) 'fn)) (list nil (cadr t) (caddr t)) #f))))))
+                   (else (let t (walk tc (ty tc h env))
+                           (cond ((and (pair? t) (eq? (car t) 'fn)) (list nil (cadr t) (caddr t)))
+                                 ((staged-type? t) (list nil (n-anys (length args)) (cadddr t)))   ; f[k](x) is (f ([] k) x): any count
+                                 (else #f)))))))
     (cond ((and (sym? h) (not (map-has? env h)) (memq-sym h '(index key-in keys-of key))) (ty-keyed tc h args env e))
           ((and (eq? h 'equal?) (not (map-has? env h)) (= (length args) 2)) (ty-equal tc args env e))
           ((and (eq? h 'with-instance) (not (map-has? env h)) (= (length args) 2)) (ty-keyed-by tc args env))
           ((and (sym? h) (not (map-has? env h)) (record-op? tc h args)) (ty-record tc h args env e))
+          ((and (eq? h 'staged-fn) (infer? tc) (= (length args) 3) (quoted? (car args)) (thead? (caddr args) 'fn))
+           (let t (walk tc (ty tc (caddr args) env))   ; f[k](x)'s erasure: f(k, x) (staged-types.md §6)
+             (if (and (pair? t) (eq? (car t) 'fn))
+                 (do (note-site! tc 'staged (quoted-datum (car args)) (caddr t))
+                     (let mask (datum-of (quoted-datum (cadr args)))
+                       (list '%staged (length (cadr t)) (length (keep (fn (m) (eq? m #f)) (if (core? mask) (vec->list (core-items mask)) (if (list? mask) mask nil))))
+                             (caddr t))))
+                 'any)))
+          ((and (infer? tc) (sym? h) (not (map-has? env h)) (memq-sym h literal-ops) (map-has? (tc-get tc 'prims) h) (pair? ft))
+           (ty-literal-op tc h ft args env e))
           ((sym? ft) (ty-pairs tc ft args env e))
           ((pair? ft) (ty-call tc (if (sym? h) h #f) ft args env e))
           (else (do (each-of-list (fn (a) (ty tc a env)) args) 'any)))))
@@ -673,6 +725,89 @@
                    (else 'any))))
           (else 'any))))
 
+;; A pure primitive given literal types runs on each combination of their
+;; members (118b, staged-types.md §3.1): (5 | 3) + 2 is 7 | 5, (5 | 3) > 2
+;; is true. A member that fails adds nothing, so 10 / 0 is none, a value
+;; that never comes. Given a base type, or a literal of the wrong kind, the
+;; call is checked against the primitive's signature as any call is, its
+;; arguments typed once.
+(def literal-ops '(+ - * / mod < <= > >= = negate string-append string-length))
+(def max-combinations 64)
+(def (ty-literal-op tc h sig args env e)
+  (let* ((ts (map (fn (a) (ty tc a env)) args))   ; not walked: a primitive's variable in untyped code softens (fits)
+         (vs (map (fn (t) (literal-values (walk tc t))) ts))
+         (rs (if (and (pair? vs) (all-of? pair? vs) (<= (foldl (fn (n x) (* n (length x))) 1 vs) max-combinations))
+                 (lit-results h (combinations vs)) #f)))
+    (cond ((null? rs) '%none)
+          ((pair? rs) (mk-union 'either rs))
+          ((any-of? (fn (t) (eq? (walk tc t) '%none)) ts) '%none)   ; an argument that never comes: nor does the call
+          (else (ty-call-known tc h sig args ts e)))))
+(def (literal-values t)                 ; an int's or a string's literal type, or a union of them: its values, else #f
+  (cond ((and (literal-type? t) (memq-sym (literal-base t) '(int str))) (list (cadr t)))
+        ((union-type? t) (let vs (map literal-values (cdr t)) (if (all-of? pair? vs) (foldr append nil vs) #f)))
+        (else #f)))
+(def (combinations vss)                 ; each choice of one member from each
+  (if (null? vss) (list nil)
+      (let rest (combinations (cdr vss))
+        (foldr append nil (map (fn (v) (map (fn (r) (cons v r)) rest)) (car vss))))))
+(def (lit-results h xss)                ; the literal types of h on each of xss that it can run on, or #f where h isn't for their kind
+  (if (not (all-of? (fn (xs) (lit-kind-ok? h xs)) xss)) #f
+      (foldl (fn (acc xs) (let r (try (fn () (lit-apply h xs)))
+                            (if (car r) (let t (value-type #f (cdr r) 0) (if (member? t acc) acc (cons t acc))) acc)))
+             nil xss)))
+(def (lit-kind-ok? h xs)
+  (cond ((eq? h 'string-append) (all-of? str? xs))
+        ((eq? h 'string-length) (and (= (length xs) 1) (str? (car xs))))
+        ((memq-sym h '(negate)) (and (= (length xs) 1) (int? (car xs))))
+        ((memq-sym h '(/ mod < <= > >= =)) (and (= (length xs) 2) (all-of? int? xs)))
+        ((eq? h '-) (and (pair? xs) (all-of? int? xs)))
+        (else (all-of? int? xs))))
+(def (lit-apply h xs)
+  (cond ((eq? h '+) (foldl (fn (a x) (+ a x)) 0 xs))
+        ((eq? h '*) (foldl (fn (a x) (* a x)) 1 xs))
+        ((eq? h '-) (if (null? (cdr xs)) (- 0 (car xs)) (foldl (fn (a x) (- a x)) (car xs) (cdr xs))))
+        ((eq? h 'negate) (- 0 (car xs)))
+        ((eq? h '/) (/ (car xs) (cadr xs)))
+        ((eq? h 'mod) (mod (car xs) (cadr xs)))
+        ((eq? h '<) (< (car xs) (cadr xs)))
+        ((eq? h '<=) (<= (car xs) (cadr xs)))
+        ((eq? h '>) (> (car xs) (cadr xs)))
+        ((eq? h '>=) (>= (car xs) (cadr xs)))
+        ((eq? h '=) (= (car xs) (cadr xs)))
+        ((eq? h 'string-append) (string-concat xs))
+        (else (string-length (car xs)))))
+;; A call checked as ty-call checks one, its arguments' types already
+;; known: ts.
+(def (ty-call-known tc name sig args ts e)
+  (let* ((vars (map (fn (p) (cons (tparam-name p) (tvar tc))) (car sig)))
+         (ps (map (fn (t) (subst-type t vars)) (cadr sig)))
+         (result (subst-type (caddr sig) vars))
+         (fname (surface-name name))
+         (n (length args)) (fixed (count-fixed ps)) (rest (rest-type ps)))
+    (if (or (< n fixed) (and (eq? rest #f) (> n fixed)))
+        (do (tc-err tc (string-concat (list fname " takes " (if (eq? rest #f) "" "at least ") (show-int fixed)
+                                            (if (= fixed 1) " argument" " arguments") ", but is given " (show-int n)))
+                    e)
+            'any)
+        (let* ((saved (tc-get tc 'lenient))
+               (bounds (map (fn (p) (cons (cdr (assq-sym (car p) vars)) (cadr p))) (keep pair? (car sig))))
+               (ok (do (tc-set! tc 'lenient (not (tc-get tc 'strict)))
+                       (known-args-ok? tc args ts (expand-params ps n) 1 fname bounds))))
+          (do (tc-set! tc 'lenient saved) (if ok result 'any))))))
+(def (known-args-ok? tc args ts wants k fname bounds)
+  (cond ((null? args) #t)
+        ((not (fits tc (car ts) (car wants)))
+         (do (tc-err tc (string-concat (list fname "'s " (param-label k) " is " (a-type (zonk tc (car wants))) ", but this is "
+                                             (a-type (zonk tc (car ts)))))
+                     (car args))
+             #f))
+        (else (let bad (keep (fn (b) (not (satisfies? tc (car b) (cdr b)))) bounds)
+                (if (pair? bad)
+                    (do (tc-err tc (string-concat (list fname " wants " (a-trait (cdr (car bad))) ", but this is " (a-type (zonk tc (car (car bad))))))
+                                (car args))
+                        #f)
+                    (known-args-ok? tc (cdr args) (cdr ts) (cdr wants) (+ k 1) fname bounds))))))
+
 ;; m[k] (92): a map's is an option[v], or a v when k is a key proof for m,
 ;; key_of[m], which keys_of(m) and key_in(m, k) make. The proof's type
 ;; names the map's variable, so a proof for another map is an error; a map
@@ -684,9 +819,12 @@
           ((eq? h 'keys-of) (list 'list (list 'key-of (if (sym? (car args)) (base-name (car args)) 'any))))
           ((eq? h 'key-in) (list 'option (list 'key-of (if (sym? (car args)) (base-name (car args)) 'any))))
           (else 'any))))
+(def (n-anys n) (if (<= n 0) nil (cons 'any (n-anys (- n 1)))))
+(def (staged-type? t) (and (pair? t) (eq? (car t) '%staged)))   ; (%staged n-params n-later result): f in def f[k](x) (118b)
 (def (ty-index tc args ts e)
   (let* ((m (walk tc (car ts))) (k (walk tc (cadr ts))))
-    (cond ((and (pair? k) (eq? (car k) 'key-of))
+    (cond ((staged-type? m) (list 'fn (n-anys (caddr m)) (cadddr m)))   ; f[k]: a function of the rest
+          ((and (pair? k) (eq? (car k) 'key-of))
            (let* ((want (cadr k)) (have (if (sym? (car args)) (base-name (car args)) 'any)))
              (cond ((and (sym? want) (not (eq? want 'any)) (not (eq? have 'any)) (not (eq? want have)))
                     (do (tc-err tc (string-concat (list "a key proof for " (surface-name want) " indexes "
@@ -698,10 +836,10 @@
           ((and (pair? m) (eq? (car m) 'map))
            (do (if (fits tc k (cadr m)) nil
                    (tc-err tc (string-concat (list "this map's keys are " (type-text (zonk tc (cadr m))) ", not "
-                                                   (type-text (zonk tc k)))) e))
+                                                   (type-text (widen (zonk tc k))))) e))
                (list 'option (caddr m))))
           ((and (pair? m) (eq? (car m) 'vector)) (cadr m))
-          ((eq? m 'str) 'int)
+          ((eq? (widen m) 'str) 'int)
           (else 'any))))
 
 ;; A call of a known signature (tparams params result [labels]): its type
@@ -870,7 +1008,7 @@
          (tc (new-tc sigs prims instances decls #t)))
     (do (scan-forms! tc0 forms) (check-forms! tc0 forms)
         (scan-forms! tc forms) (infer-defs! tc forms) (check-forms! tc forms)
-        (vector (vec->list (freeze! (tc-get tc 'located))) (supply-forms forms (tc-get tc0 'supplied)) (tc-info tc)))))
+        (vector (vec->list (freeze! (tc-get tc 'located))) (supply-forms forms (tc-get tc0 'supplied)) (tc-info tc) tc))))
 (def (new-tc sigs prims instances decls infer)
   (let tc (transient empty-map)
     (do (tc-set! tc 'errors (transient (vector))) (tc-set! tc 'ctx "") (tc-set! tc 'line "") (tc-set! tc 'n 0) (tc-set! tc 'n-errors 0)
@@ -884,6 +1022,7 @@
         (tc-set! tc 'infer infer) (tc-set! tc 'quiet 0) (tc-set! tc 'inferred (transient empty-map)) (tc-set! tc 'assigned empty-map)
         (tc-set! tc 'decl-fields (transient empty-map)) (tc-set! tc 'changed #f) (tc-set! tc 'flows nil) (tc-set! tc 'def-lines nil)
         (tc-set! tc 'constructors nil) (tc-set! tc 'origins (transient empty-map)) (tc-set! tc 'lit-sites nil) (tc-set! tc 'home #f)
+        (tc-set! tc 'runs nil) (tc-set! tc 'staged nil) (tc-set! tc 'quiet-msg "")
         (each-of-list (fn (k) (map-set! (tc-get tc 'sigs) k (map-get sigs k))) (map-keys sigs))
         (if infer (declare-decls! tc decls) nil)
         tc)))
@@ -930,9 +1069,17 @@
   (let s (map-get (tc-get tc 'sigs) name) (map-set! (tc-get tc 'sigs) name (list (car s) (cadr s) r (cadddr s)))))
 (def (note-result! tc name t)           ; a round's result for name, joined with what it had
   (let* ((s (map-get (tc-get tc 'sigs) name)) (old (caddr s))
-         (new (cap-depth (mk-union 'either (list old (zonk tc t))) max-depth)))
+         (new (grown old (cap-depth (mk-union 'either (list old (zonk tc t))) max-depth))))
     (if (equal? new old) (map-remove! (tc-get tc 'still) name)
         (do (set-result! tc name new) (tc-set! tc 'changed #t) (map-set! (tc-get tc 'still) name #t)))))
+;; A result that changes again after its first round is a recursion's,
+;; which literal types would grow by one each round (count's 0, 0 | 1,
+;; ...): its literals widen to their base (118b), as Pyright's do in a loop.
+(def (grown old new) (if (or (eq? old '%none) (equal? old new)) new (widen-literals new)))
+(def (widen-literals t)
+  (cond ((literal-type? t) (if (memq-sym (literal-base t) '(int str)) (literal-base t) t))   ; symbols and bools don't grow
+        ((union-type? t) (mk-union (car t) (map widen-literals (cdr t))))
+        (else t)))
 (def (note-value! tc x t)               ; a top-level value's type, unless assigned
   (if (or (map-has? (tc-get tc 'assigned) x) (map-has? (tc-get tc 'inferred) x)) nil
       (let t (cap-depth (zonk tc t) max-depth)
@@ -943,13 +1090,20 @@
         ((not (core? e)) acc)
         ((and (thead? e 'set!) (> (tlen e) 1) (sym? (titem e 1))) (assigned-names (tfrom e 2) (map-set acc (titem e 1) #t)))
         (else (foldl (fn (a x) (assigned-names x a)) acc (vec->list (core-items e))))))
+;; Where generated code is run, its erasure's type (118b): each run's, by
+;; its position, and each staged function's result, by its name; what
+;; --erase-check compares the generated code's type with.
+(def (note-site! tc k where t)
+  (if (> (tc-get tc 'quiet) 0) nil
+      (tc-set! tc k (cons (cons where (zonk tc t)) (tc-get tc k)))))
 (def (tc-info tc)
   (list (cons 'defs (map (fn (n) (let s (map-get (tc-get tc 'sigs) n) (list n (cadddr s) (caddr s)))) (map-keys (tc-get tc 'inferred))))
         (cons 'stats (let ns (map-keys (tc-get tc 'inferred))
                        (list (length ns) (length (keep (fn (n) (not (any-type? (caddr (map-get (tc-get tc 'sigs) n))))) ns))
                              (tc-get tc 'lit-sites))))
         (cons 'flows (tc-get tc 'flows))
-        (cons 'def-lines (tc-get tc 'def-lines))))
+        (cons 'def-lines (tc-get tc 'def-lines))
+        (cons 'runs (tc-get tc 'runs)) (cons 'staged (tc-get tc 'staged))))
 (def (def-fn f)                         ; (def (f x ...) body) or (def f (fn ...)) -> (name params body), or #f
   (cond ((and (thead? f 'def) (core? (titem f 1)))
          (list (titem (titem f 1) 0) (tfrom (titem f 1) 1) (if (= (tlen f) 3) (titem f 2) (core (list->vector (cons 'do (tfrom f 2))) ""))))
@@ -997,6 +1151,40 @@
                             (map-set! (tc-get tc 'values) (titem f 1) t))
                            (else nil)))))
               (else (do (tc-set! tc 'ctx "top level") (ty tc f empty-map)))))))
+;; ---------------------------------------------------------------- erasure's types, checked (118b)
+;; staged-types.md §6: a staged program's erasure is well-typed, and what
+;; it generates has its erasure's type. --erase-check tests it: each run's
+;; code, and each function f[k] generated, is typed as stage 0 code is,
+;; by the checker that typed the program (tc, its signatures inferred),
+;; and compared with the type the erasure has there (note-site!'s).
+;;   (erasure-verdict tc kind key ast) -> 'untyped, 'agree, or the disagreement
+;; kind 'runs, key a run's position; kind 'staged, key f's name, ast f[k]'s
+;; (fn (x ...) body). Untyped: the erasure's type or the generated code's
+;; is any (a function's: its result), so nothing is compared.
+(def (erasure-verdict tc kind key ast)
+  (let sites (sites-of kind key (tc-get tc kind))   ; two runs on a line of an .msp file share a position: their union
+    (if (null? sites) 'untyped
+        (let* ((t (mk-union 'either (map cdr sites)))
+               (want (if (eq? kind 'staged) (list 'fn (map (fn (p) 'any) (params-of ast)) t) t))
+               (g (generated-type tc ast)))
+          (cond ((cdr g) (string-concat (list "the generated code has a definite type error (" (tc-get tc 'quiet-msg) "); the erasure is " (a-type want))))
+                ((or (vague? want) (vague? (car g))) 'untyped)
+                ((fits tc (car g) want) 'agree)
+                (else (string-concat (list "generated " (a-type (car g)) ", erasure " (a-type want)))))))))
+(def (sites-of kind key xs)             ; the sites noted for key
+  (cond ((null? xs) nil)
+        ((and (eq? kind 'staged) (sym? (car (car xs))) (sym? key) (equal? (symbol-name (car (car xs))) (symbol-name key)))
+         (cons (car xs) (sites-of kind key (cdr xs))))
+        ((equal? (car (car xs)) key) (cons (car xs) (sites-of kind key (cdr xs))))
+        (else (sites-of kind key (cdr xs)))))
+(def (vague? t) (or (any-type? t) (eq? t '%none) (and (pair? t) (eq? (car t) 'fn) (vague? (caddr t)))))
+(def (generated-type tc ast)            ; -> (type . a definite error?), quietly
+  (let* ((q (tc-get tc 'quiet)) (n (tc-get tc 'n-errors)))
+    (do (tc-set! tc 'quiet (+ q 1))
+        (let r (try (fn () (zonk tc (ty tc ast empty-map))))
+          (do (tc-set! tc 'quiet q)
+              (cons (if (car r) (cdr r) 'any) (> (tc-get tc 'n-errors) n)))))))
+
 ;; ---------------------------------------------------------------- what explains a run-time error (118a)
 ;; While checking, each call of an unannotated def records what it was
 ;; given, where the checker knows: #(callee k type origin line), origin
@@ -1264,8 +1452,9 @@
           ((and (sym? a) (narrowable? tc a env) (pair? (literal-of b))) (list a (list 'lit (car (literal-of b))) #f))
           ((and (sym? b) (narrowable? tc b env) (pair? (literal-of a))) (list b (list 'lit (car (literal-of a))) #f))
           (else #f))))
-(def (literal-of x)                     ; 'north or true as a literal type, or #f
+(def (literal-of x)                     ; 'north, true, 5 or "r" as a literal type, or #f
   (cond ((or (eq? x #t) (eq? x #f)) (list x))
+        ((or (int? x) (str? x)) (list (list 'quote x)))
         ((and (quoted? x) (sym? (quoted-datum x))) (list (list 'quote (quoted-datum x))))
         (else #f)))
 ;; (narrow tc t pred) -> (yes . no): t where pred holds, and where it
@@ -1317,7 +1506,7 @@
   (cond ((memq-sym m '(int float str sym bool)) m)
         ((eq? m nil-type) 'nil)
         ((or (eq? m #t) (eq? m #f)) 'bool)
-        ((and (pair? m) (eq? (car m) 'quote)) 'symlit)
+        ((and (pair? m) (eq? (car m) 'quote)) (if (sym? (cadr m)) 'symlit (literal-base m)))
         ((and (pair? m) (eq? (car m) 'list)) 'list)
         ((and (pair? m) (eq? (car m) 'tuple)) (if (null? (cdr m)) 'nil 'pair))
         ((and (pair? m) (eq? (car m) 'pair)) 'pair)
@@ -1416,3 +1605,334 @@
 (def (ic-rebuild e ys)
   (let zs (list->vector ys)
     (if (= (length (record-fields e)) 3) (make-record 'core zs (core-where e) (record-get e 'core 2)) (core zs (core-where e)))))
+
+;; ---------------------------------------------------------------- kernels (118b)
+;; A kernel's code (cgen.eb's subset, 64) is checked here, in this
+;; language's types, before it is translated: a kernel's i64 is an int, its
+;; sized integers (48) ints refined to a range, (int lo hi), f64 a float, a
+;; slice a vector, (vector t inout) one the kernel may write, a struct a
+;; record, (variant v) a variant. A kernel is first order and monomorphic,
+;; so every type is known: the check is unification, not success typing,
+;; and a parameter the signature leaves out is a variable. A store is a
+;; refinement's inclusion: an i8 fits an i64, an i16 not a u8, a literal
+;; where its value is in range ("300 doesn't fit in u8"); arithmetic is an
+;; i64's (48: sized integers are storage). The errors are said in the
+;; kernel's words (i64, u8, (slice f64)), as offshoring has said them since
+;; 64: cgen.eb's own unification now only derives C types, and a mismatch
+;; there is this checker's bug.
+;;   (kernel-check name e sig result iface) -> nil, or an OffshoreError
+;; e cgen.eb's prepared (fn (x ...) body), its nodes (n id items where);
+;; sig the parameters' kernel types or #f, result its result's or #f;
+;; iface #(orig? module-fn? prepared-fn c-types): whether a name is the
+;; primitive, a module function a kernel may call (38), that function's
+;; prepared code, and a C function's (params result name) (39), or #f.
+(def (kc-get kc k) (map-get kc k))
+(def (kc-set! kc k v) (map-set! kc k v))
+(def (kn? e) (record-of? e 'n))
+(def (kn-items e) (record-get e 'n 1))
+(def (kn@ e i) (vector-ref (kn-items e) i))
+(def (kn-len e) (vector-length (kn-items e)))
+(def (kn-from e i) (letrec go (fn (k) (if (>= k (kn-len e)) nil (cons (kn@ e k) (go (+ k 1))))) (go i)))
+(def (kn-is? e h) (and (kn? e) (> (kn-len e) 0) (eq? (kn@ e 0) h)))
+(def (kc-fail msg) (error (string-append "OffshoreError: " msg)))
+(def (kc-name x) (if (sym? x) (symbol-name x) x))
+(def (kc-cat xs) (string-concat xs))
+(def (kc-each f xs) (if (null? xs) nil (do (f (car xs)) (kc-each f (cdr xs)))))
+(def (kc-each2 f xs ys) (if (or (null? xs) (null? ys)) nil (do (f (car xs) (car ys)) (kc-each2 f (cdr xs) (cdr ys)))))
+(def (kc-last xs) (if (null? (cdr xs)) (car xs) (kc-last (cdr xs))))
+(def (kc-but-last xs) (if (null? (cdr xs)) nil (cons (car xs) (kc-but-last (cdr xs)))))
+(def (kc-nth xs k) (if (= k 0) (car xs) (kc-nth (cdr xs) (- k 1))))
+
+;; types: refinements of int, and variables
+(def kc-sized                           ; (name least greatest): 48's storage types
+  '((i8 -128 127) (i16 -32768 32767) (i32 -2147483648 2147483647) (u8 0 255) (u16 0 65535)
+    (u32 0 4294967295) (u64 0 9223372036854775807)))
+(def kc-wraps '(i8 i16 i32 u8 u16 u32))
+(def (kc-sized-of name) (let r (assq-sym name kc-sized) (if (pair? r) (list 'int (cadr r) (caddr r)) #f)))
+(def (kc-range? t) (and (pair? t) (eq? (car t) 'int)))
+(def (kc-range-name t) (range-name-in t kc-sized))   ; (int 0 255) -> u8
+(def (range-name-in t xs)
+  (cond ((null? xs) (string->symbol "int"))
+        ((and (= (cadr (car xs)) (cadr t)) (= (caddr (car xs)) (caddr t))) (car (car xs)))
+        (else (range-name-in t (cdr xs)))))
+(def (kc-tv kc) (let n (+ 1 (kc-get kc 'n)) (do (kc-set! kc 'n n) (list '%tv n))))
+(def (kc-find kc t)
+  (if (and (tvar? t) (map-has? (kc-get kc 'subst) (cadr t))) (kc-find kc (map-get (kc-get kc 'subst) (cadr t))) t))
+(def (kc-int? kc t) (let t (kc-find kc t) (or (eq? t 'int) (kc-range? t))))
+(def (kc-show kc t)                     ; a type in the kernel's words
+  (let t (kc-find kc t)
+    (cond ((tvar? t) "?")
+          ((eq? t 'int) "i64") ((eq? t 'float) "f64")
+          ((kc-range? t) (symbol->string (kc-range-name t)))
+          ((and (pair? t) (eq? (car t) 'vector))
+           (if (pair? (cddr t)) (kc-cat (list "(inout (slice " (kc-show kc (cadr t)) "))")) (kc-cat (list "(slice " (kc-show kc (cadr t)) ")"))))
+          ((and (pair? t) (eq? (car t) 'variant)) (kc-cat (list "(variant " (kc-name (cadr t)) ")")))
+          ((and (pair? t) (memq-sym (car t) '(record opaque))) (kc-name (cadr t)))
+          ((sym? t) (symbol->string t))
+          (else (show-value t)))))
+(def (kc-unify kc a b where)
+  (let* ((a (kc-find kc a)) (b (kc-find kc b)))
+    (cond ((and (tvar? a) (tvar? b) (= (cadr a) (cadr b))) nil)
+          ((tvar? b) (map-set! (kc-get kc 'subst) (cadr b) a))
+          ((tvar? a) (map-set! (kc-get kc 'subst) (cadr a) b))
+          ((and (pair? a) (pair? b) (= (length a) (length b)) (eq? (car a) (car b)) (not (kc-range? a)))
+           (kc-each2 (fn (x y) (kc-unify kc x y where)) (cdr a) (cdr b)))
+          ((not (equal? a b)) (kc-fail (kc-cat (list where ": " (kc-show kc a) " where " (kc-show kc b) " is needed"))))
+          (else nil))))
+(def (kc-ground kc t)                   ; t resolved, or #f where some of it is unknown
+  (let t (kc-find kc t)
+    (cond ((tvar? t) #f)
+          ((and (pair? t) (eq? (car t) 'vector)) (let x (kc-ground kc (cadr t)) (if (eq? x #f) #f (cons 'vector (cons x (cddr t))))))
+          (else t))))
+(def (kc-want-int kc t where)           ; t where an i64 is needed: any integer, which widens (48)
+  (cond ((tvar? (kc-find kc t)) (kc-set! kc 'ints (cons (cons t where) (kc-get kc 'ints))))
+        ((not (kc-int? kc t)) (kc-unify kc t 'int where))
+        (else nil)))
+(def (kc-in? n t) (and (int? n) (>= n (cadr t)) (<= n (caddr t))))   ; a literal of a range: its value in it
+(def (kc-store kc e t want where)       ; e, of type t, stored where a want is: a refinement's inclusion
+  (let* ((w (kc-find kc want)) (v (kc-find kc t)))
+    (cond ((and (kc-range? w) (int? e))
+           (if (kc-in? e w) nil (kc-fail (kc-cat (list where ": " (show-int e) " doesn't fit in " (kc-show kc w))))))
+          ((and (kc-range? v) (or (eq? w 'int) (and (kc-range? w) (<= (cadr w) (cadr v)) (<= (caddr v) (caddr w))))) nil)
+          (else (kc-unify kc t want where)))))
+(def (kc-join kc a ta b tb where)       ; the type of a value that is a's or b's
+  (let* ((x (kc-find kc ta)) (y (kc-find kc tb)))
+    (if (or (kc-range? x) (kc-range? y))
+        (cond ((and (kc-range? x) (int? b) (kc-in? b x)) x)
+              ((and (kc-range? y) (int? a) (kc-in? a y)) y)
+              ((equal? x y) x)
+              ((and (kc-int? kc x) (kc-int? kc y)) 'int)
+              (else (do (kc-unify kc ta tb where) ta)))
+        (do (kc-unify kc ta tb where) ta))))
+
+;; the signature's types as this language's
+(def (kc-sig-type kc t top)
+  (cond ((eq? t 'i64) 'int) ((eq? t 'f64) 'float) ((memq-sym t '(bool str)) t)
+        ((and (sym? t) (pair? (kc-sized-of t))) (kc-sized-of t))
+        ((and (pair? t) (eq? (car t) 'slice)) (list 'vector (kc-sig-type kc (cadr t) #f)))
+        ((and (pair? t) (eq? (car t) 'inout) top)
+         (let inner (cadr t)
+           (if (and (pair? inner) (eq? (car inner) 'slice)) (list 'vector (kc-sig-type kc (cadr inner) #f) 'inout)
+               (list 'inout (kc-sig-type kc inner #f)))))
+        ((and (pair? t) (eq? (car t) 'struct))
+         (let tag (cadr t)
+           (do (if (map-has? (kc-get kc 'structs) tag) nil
+                   (do (map-set! (kc-get kc 'structs) tag nil)
+                       (if (pair? (cdr (cdr (cdr t)))) (map-set! (kc-get kc 'headers) tag #t) nil)
+                       (map-set! (kc-get kc 'structs) tag (map (fn (f) (cons (car f) (kc-field-type kc (cadr f) tag))) (caddr t)))))
+               (list 'record tag))))
+        ((and (pair? t) (eq? (car t) 'variant))
+         (let v (cadr t)
+           (do (if (and (pair? (cddr t)) (not (map-has? (kc-get kc 'variants) v)))
+                   (do (map-set! (kc-get kc 'variants) v #t)
+                       (kc-each (fn (c) (do (map-set! (kc-get kc 'case-of) (car c) v)
+                                            (map-set! (kc-get kc 'structs) (car c) (map (fn (f) (cons (car f) (kc-sig-type kc (cadr f) #f))) (cadr c)))))
+                                (caddr t)))
+                   nil)
+               (list 'variant v))))
+        (else (kc-tv kc))))             ; cgen.eb says what isn't a kernel type
+(def (kc-field-type kc t tag)
+  (if (and (map-has? (kc-get kc 'headers) tag)
+           (or (eq? t 'cstr) (not (or (memq-sym t '(i64 f64 bool)) (pair? (kc-sized-of t)) (and (pair? t) (eq? (car t) 'struct))))))
+      (list 'opaque (flat t))
+      (kc-sig-type kc t #f)))
+(def (kc-fields kc tag upto)            ; tag's fields, ((field . type) ...); a record the kernel builds grows to upto
+  (do (if (map-has? (kc-get kc 'structs) tag) nil
+          (do (map-set! (kc-get kc 'structs) tag nil) (map-set! (kc-get kc 'built) tag -1)))
+      (if (map-has? (kc-get kc 'built) tag)
+          (let b (map-get (kc-get kc 'built) tag)
+            (do (if (and (>= b 0) (>= upto b)) (kc-fail (kc-cat (list (kc-name tag) " has " (show-int b) " fields"))) nil)
+                (letrec grow (fn () (let fs (map-get (kc-get kc 'structs) tag)
+                                      (if (<= (length fs) upto)
+                                          (do (map-set! (kc-get kc 'structs) tag
+                                                        (append fs (list (cons (string->symbol (string-append "f" (show-int (length fs)))) (kc-tv kc)))))
+                                              (grow))
+                                          nil)))
+                  (grow))))
+          nil)
+      (map-get (kc-get kc 'structs) tag)))
+
+;; the primitives a kernel calls: (arguments . result), arguments n (any
+;; number of i64s), vector, #f (eq?, equal?), or a list of types; result a
+;; type, #f (the element's), or set (cgen.eb's c-prim, in these types)
+(def kc-f64-fns '(sqrt exp log sin cos tan atan floor ceiling truncate round))
+(def (kc-prim name)
+  (cond ((memq-sym name '(+ - *)) (cons 'n 'int))
+        ((memq-sym name '(/ mod +% -% *% unchecked-add)) (cons '(int int) 'int))
+        ((memq-sym name '(= < > <= >=)) (cons '(int int) 'bool))
+        ((memq-sym name '(eq? equal?)) (cons #f 'bool))
+        ((eq? name 'not) (cons '(bool) 'bool))
+        ((eq? name 'string-ref) (cons '(str int) 'int))
+        ((eq? name 'string-length) (cons '(str) 'int))
+        ((memq-sym name '(vector-ref unchecked-ref)) (cons 'vector #f))
+        ((eq? name 'vector-length) (cons 'vector 'int))
+        ((memq-sym name '(vector-set! unchecked-set!)) (cons 'vector 'set))
+        ((memq-sym name kc-f64-fns) (cons '(float) 'float))
+        ((memq-sym name '(atan2 pow)) (cons '(float float) 'float))
+        ((eq? name 'int->float) (cons '(int) 'float))
+        ((eq? name 'float->int) (cons '(float) 'int))
+        ((sym? name)
+         (let s (symbol->string name)
+           (cond ((and (bytes-at? s "as-" 0) (pair? (kc-sized-of (string->symbol (substring s 3 (string-length s))))))
+                  (cons '(int) (kc-sized-of (string->symbol (substring s 3 (string-length s))))))
+                 ((and (bytes-at? s "wrap-" 0) (memq-sym (string->symbol (substring s 5 (string-length s))) kc-wraps))
+                  (cons '(int) (kc-sized-of (string->symbol (substring s 5 (string-length s))))))
+                 (else #f))))
+        (else #f)))
+(def (kc-orig? kc h) ((vector-ref (kc-get kc 'iface) 0) h))
+(def (kc-is-prim? kc h env) (and (sym? h) (not (map-has? env h)) (not (map-has? (kc-get kc 'funs) h)) (pair? (kc-prim h)) (kc-orig? kc h)))
+
+(def (kernel-check name e sig result iface)
+  (let kc (transient empty-map)
+    (do (kc-set! kc 'iface iface) (kc-set! kc 'n 0) (kc-set! kc 'ints nil) (kc-set! kc 'within nil)
+        (map (fn (k) (kc-set! kc k (transient empty-map))) '(subst structs headers variants case-of built funs memo))
+        (let* ((types (if (pair? sig) (map (fn (t) (kc-sig-type kc t #t)) sig) #f))
+               (rtype (if (not (eq? result #f)) (kc-sig-type kc result #f) #f))
+               (ps (kn@ e 1))
+               (env (foldl (fn (env kp) (let t0 (if (pair? types) (kc-nth types (car kp)) (kc-tv kc))
+                                          (map-set env (cdr kp) (if (and (pair? t0) (eq? (car t0) 'inout)) (cadr t0) t0))))
+                           empty-map (number-list-from ps 0))))
+          (if (and (pair? types) (not (= (length types) (length ps)))) nil   ; cgen.eb says so
+              (let rt (kc-infer kc (kn@ e 2) env)
+                (do (if (not (eq? rtype #f)) (kc-store kc (kn@ e 2) rt rtype (string-append "the result of " (kc-name name))) nil)
+                    (kc-each (fn (tw) (if (and (not (tvar? (kc-find kc (car tw)))) (not (kc-int? kc (car tw)))) (kc-unify kc (car tw) 'int (cdr tw)) nil))
+                             (union-rev (kc-get kc 'ints))))))))))
+(def (number-list-from xs k) (if (null? xs) nil (cons (cons k (car xs)) (number-list-from (cdr xs) (+ k 1)))))
+(def (kc-infer kc e env)
+  (cond ((or (eq? e #t) (eq? e #f)) 'bool)
+        ((int? e) 'int)
+        ((float? e) 'float)
+        ((record-of? e 'strlit) 'str)
+        ((sym? e) (if (map-has? env e) (map-get env e) (kc-tv kc)))   ; cgen.eb says what isn't a variable
+        ((not (and (kn? e) (> (kn-len e) 0))) (kc-tv kc))
+        (else (kc-form kc e env (kn@ e 0)))))
+(def (kc-effect kc e env)               ; e for its effect only: an if's branches need no common type
+  (cond ((null? e) nil)
+        ((and (kn-is? e 'if) (= (kn-len e) 4))
+         (do (kc-unify kc (kc-infer kc (kn@ e 1) env) 'bool "the test of an if") (kc-effect kc (kn@ e 2) env) (kc-effect kc (kn@ e 3) env)))
+        ((kn-is? e 'do) (kc-each (fn (x) (kc-effect kc x env)) (kn-from e 1)))
+        (else (do (kc-infer kc e env) nil))))
+(def (kc-form kc e env h)
+  (cond ((and (eq? h 'if) (= (kn-len e) 4))
+         (do (kc-unify kc (kc-infer kc (kn@ e 1) env) 'bool "the test of an if")
+             (let t (kc-infer kc (kn@ e 2) env)
+               (kc-join kc (kn@ e 2) t (kn@ e 3) (kc-infer kc (kn@ e 3) env) "the branches of an if"))))
+        ((memq-sym h '(and or))
+         (do (kc-each (fn (x) (kc-unify kc (kc-infer kc x env) 'bool (string-append "an operand of " (symbol->string h)))) (kn-from e 1)) 'bool))
+        ((eq? h 'let) (kc-infer kc (kn@ e 3) (map-set env (kn@ e 1) (kc-infer kc (kn@ e 2) env))))
+        ((and (eq? h 'set!) (map-has? env (kn@ e 1)))
+         (let x (kn@ e 1)
+           (do (kc-store kc (kn@ e 2) (kc-infer kc (kn@ e 2) env) (map-get env x) (string-append "the value assigned to " (kc-name x)))
+               (map-get env x))))
+        ((eq? h 'while)
+         (do (kc-unify kc (kc-infer kc (kn@ e 1) env) 'bool "the test of a while")
+             (kc-each (fn (x) (kc-effect kc x env)) (kn-from e 2))
+             'bool))
+        ((eq? h 'do)
+         (do (kc-each (fn (x) (kc-effect kc x env)) (kc-but-last (kn-from e 1)))
+             (kc-infer kc (kc-last (kn-from e 1)) env)))
+        ((and (eq? h 'letrec) (all-of? (fn (b) (kn-is? (cdr b) 'fn)) (kn@ e 1)))
+         (do (kc-each (fn (b) (map-set! (kc-get kc 'funs) (car b) (cons (map (fn (p) (kc-tv kc)) (kn@ (cdr b) 1)) (kc-tv kc)))) (kn@ e 1))
+             (kc-each (fn (b) (let* ((f (map-get (kc-get kc 'funs) (car b)))
+                                     (env2 (foldl (fn (en pt) (map-set en (car pt) (cdr pt))) env (zip-types (kn@ (cdr b) 1) (car f)))))
+                                (kc-store kc (kn@ (cdr b) 2) (kc-infer kc (kn@ (cdr b) 2) env2) (cdr f) (string-append "the result of " (kc-name (car b))))))
+                      (kn@ e 1))
+             (kc-infer kc (kn@ e 2) env)))
+        ((eq? h '%get)
+         (let* ((tag (kn@ e 2)) (a-case (map-has? (kc-get kc 'case-of) tag)) (fs (kc-fields kc tag (kn@ e 3))) (f (kc-nth fs (kn@ e 3))))
+           (do (kc-unify kc (kc-infer kc (kn@ e 1) env) (if a-case (list 'variant (map-get (kc-get kc 'case-of) tag)) (list 'record tag))
+                         (kc-cat (list "the record of " (kc-name tag) "-" (kc-name (car f)))))
+               (cdr f))))
+        ((and (eq? h '%is) (map-has? (kc-get kc 'case-of) (kn@ e 2)))
+         (let v (map-get (kc-get kc 'case-of) (kn@ e 2))
+           (do (kc-unify kc (kc-infer kc (kn@ e 1) env) (list 'variant v) (kc-cat (list "the " (kc-name v) " tested for " (kc-name (kn@ e 2)))))
+               'bool)))
+        ((and (eq? h '%make) (not (map-has? (kc-get kc 'case-of) (kn@ e 1))))
+         (let tag (kn@ e 1)
+           (do (if (or (not (map-has? (kc-get kc 'structs) tag)) (< (map-get (kc-get kc 'built) tag 0) 0))
+                   (do (kc-fields kc tag (- (kn-len e) 3)) (map-set! (kc-get kc 'built) tag (- (kn-len e) 2)))
+                   nil)
+               (let fs (kc-fields kc tag 0)
+                 (if (= (length fs) (- (kn-len e) 2))
+                     (do (kc-each2 (fn (f a) (kc-store kc a (kc-infer kc a env) (cdr f) (kc-cat (list "field " (kc-name (car f)) " of " (kc-name tag)))))
+                                   fs (kn-from e 2))
+                         (list 'record tag))
+                     (kc-tv kc))))))   ; cgen.eb says how many fields it takes
+        ((and (not (and (sym? h) (or (map-has? env h) (map-has? (kc-get kc 'funs) h)))) (pair? ((vector-ref (kc-get kc 'iface) 3) h)))
+         (let* ((kt ((vector-ref (kc-get kc 'iface) 3) h)) (cpts (map (fn (t) (kc-sig-type kc t #f)) (car kt))) (cname (caddr kt)))
+           (if (not (= (length cpts) (- (kn-len e) 1))) (kc-tv kc)
+               (do (kc-each2 (fn (a t) (let ta (kc-infer kc a env)
+                                         (if (kc-range? t) (kc-want-int kc ta (string-append "an argument of " cname))
+                                             (kc-unify kc ta t (string-append "an argument of " cname)))))
+                             (kn-from e 1) cpts)
+                   (kc-sig-type kc (cadr kt) #f)))))
+        ((and (sym? h) (not (map-has? env h)) (not (map-has? (kc-get kc 'funs) h)) ((vector-ref (kc-get kc 'iface) 1) h))
+         (kc-instance kc h (map (fn (a) (kc-infer kc a env)) (kn-from e 1))))
+        ((and (sym? h) (map-has? (kc-get kc 'funs) h) (not (map-has? env h)))
+         (let f (map-get (kc-get kc 'funs) h)
+           (if (not (= (length (car f)) (- (kn-len e) 1))) (kc-tv kc)
+               (do (kc-each2 (fn (a t) (kc-store kc a (kc-infer kc a env) t (string-append "an argument of " (kc-name h)))) (kn-from e 1) (car f))
+                   (cdr f)))))
+        ((kc-is-prim? kc h env) (kc-prim-call kc e env h))
+        (else (do (kc-each (fn (a) (kc-infer kc a env)) (kn-from e 1)) (kc-tv kc)))))   ; cgen.eb says what can't be offshored
+(def (zip-types xs ys) (if (or (null? xs) (null? ys)) nil (cons (cons (car xs) (car ys)) (zip-types (cdr xs) (cdr ys)))))
+;; A module function a kernel calls (38): its body checked once for each
+;; set of argument types, as cgen.eb makes one C function for each.
+(def (kc-instance kc g ts)
+  (let mine (keep (fn (i) (eq? (car i) g)) (kc-get kc 'within))
+    (if (pair? mine)
+        (do (kc-unify-args kc g (cadr (car mine)) ts) (caddr (car mine)))
+        (let* ((ground (map (fn (t) (kc-ground kc t)) ts))
+               (key (if (memq-sym #f ground) #f (show (cons g ground)))))
+          (if (and (str? key) (map-has? (kc-get kc 'memo) key))
+              (let i (map-get (kc-get kc 'memo) key) (do (kc-unify-args kc g (car i) ts) (cdr i)))
+              (let f ((vector-ref (kc-get kc 'iface) 2) g)
+                (if (not (kn-is? f 'fn)) (kc-tv kc)
+                    (let* ((pts (map (fn (p) (kc-tv kc)) (kn@ f 1))) (rt (kc-tv kc)))
+                      (do (kc-unify-args kc g pts ts)
+                          (if (str? key) (map-set! (kc-get kc 'memo) key (cons pts rt)) nil)
+                          (kc-set! kc 'within (cons (list g pts rt) (kc-get kc 'within)))
+                          (let r (try (fn () (kc-unify kc (kc-infer kc (kn@ f 2) (foldl (fn (en pt) (map-set en (car pt) (cdr pt))) empty-map (zip-types (kn@ f 1) pts)))
+                                                      rt (string-append "the result of " (kc-name g)))))
+                            (do (kc-set! kc 'within (cdr (kc-get kc 'within)))
+                                (if (car r) rt (error (cdr r))))))))))))))
+(def (kc-unify-args kc g pts ts)
+  (if (= (length pts) (length ts))
+      (kc-each2 (fn (t p) (kc-unify kc t p (string-append "an argument of " (kc-name g)))) ts pts)
+      nil))                             ; cgen.eb says how many it takes
+(def (kc-prim-call kc e env h)
+  (let* ((p (kc-prim h)) (args (car p)) (res (cdr p)) (ts (map (fn (a) (kc-infer kc a env)) (kn-from e 1))) (name (symbol->string h)))
+    (cond ((and (memq-sym h '(+ - * / = < > <= >=)) (any-of? (fn (t) (eq? (kc-find kc t) 'float)) ts))
+           (if (or (null? ts) (and (eq? args 'n) (eq? h '-) (> (length ts) 2)) (and (not (eq? args 'n)) (not (= (length ts) 2))))
+               (kc-tv kc)              ; cgen.eb says how many it takes
+               (do (kc-each (fn (t) (kc-unify kc t 'float (string-append "an argument of " name " (an integer and a float don't mix)"))) ts)
+                   (if (memq-sym h '(= < > <= >=)) 'bool 'float))))
+          ((eq? args 'vector)
+           (let* ((arity (cond ((not (sym? res)) 2) ((eq? res 'set) 3) (else 1))) (elt (kc-tv kc)))
+             (if (not (= (length ts) arity)) (kc-tv kc)
+                 (let s (kc-find kc (car ts))
+                   (cond ((eq? res 'set)
+                          (if (not (and (pair? s) (eq? (car s) 'vector) (pair? (cddr s))))
+                              (kc-fail (string-append name " writes only a slice the kernel was given as (inout (slice t))"))
+                              (do (kc-unify kc s (list 'vector elt 'inout) (string-append "the vector of " name))
+                                  (kc-want-int kc (cadr ts) "an index")
+                                  (kc-store kc (kn@ e 3) (caddr ts) elt (string-append "the value " (string-append name " writes")))
+                                  elt)))
+                         (else
+                          (do (kc-unify kc (car ts) (if (and (pair? s) (eq? (car s) 'vector) (pair? (cddr s))) (list 'vector elt 'inout) (list 'vector elt))
+                                        (string-append "the vector of " name))
+                              (if (not (sym? res)) (do (kc-want-int kc (cadr ts) "an index") elt) res))))))))
+          ((eq? args 'n)
+           (if (or (null? ts) (and (eq? h '-) (> (length ts) 2))) (kc-tv kc)
+               (do (kc-each (fn (t) (kc-want-int kc t (string-append "an argument of " name))) ts) res)))
+          ((eq? args #f)
+           (cond ((not (= (length ts) 2)) (kc-tv kc))
+                 ((or (eq? (kc-find kc (car ts)) 'float) (eq? (kc-find kc (cadr ts)) 'float))
+                  (kc-fail (string-append name " of floats can't be offshored: compare them with =")))
+                 ((and (kc-int? kc (car ts)) (kc-int? kc (cadr ts))) res)
+                 (else (do (kc-unify kc (car ts) (cadr ts) (string-append "the arguments of " name)) res))))
+          ((not (= (length ts) (length args))) (kc-tv kc))
+          (else (do (kc-each2 (fn (t want) (if (eq? want 'int) (kc-want-int kc t (string-append "an argument of " name))
+                                               (kc-unify kc t want (string-append "an argument of " name))))
+                              ts args)
+                    res)))))

@@ -9,7 +9,7 @@ built but not run, as ./eb check --json builds it. For each file:
              programs runs (an error here is a false positive, or a
              mistake the program never reaches)
   literal    x == 5 and x == "r" in it: where 118b's literal types of
-             ints and strings would narrow (§3.1)
+             ints and strings narrow (§3.1)
 
 tests/golden/typecheck.out records the table; a change to what is inferred
 shows as a difference, and any error fails the run.

@@ -95,7 +95,7 @@
   (/ ((t number)) (t t) t) (mod () (int int) int)
   (+% () (int int) int) (-% () (int int) int) (*% () (int int) int)
   (< ((t ord)) (t t) bool) (<= ((t ord)) (t t) bool) (> ((t ord)) (t t) bool)
-  (>= ((t ord)) (t t) bool) (= ((t number)) (t t) bool)
+  (>= ((t ord)) (t t) bool) (= ((t eq)) (t t) bool)   ; = compares what isn't a number as eq? does (63): 18's (= city 'oslo)
   (compare ((t ord)) (t t) int) (hash ((t hash)) (t) int) (instance-method () (sym any) any)
   (apply-with-instances () (any list any) any) (take-instances () (any) list)   ; (94d)
   (map-keyed (k v h) (any) (map k v h)) (map-key-instance () (any) any)

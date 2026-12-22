@@ -12,7 +12,7 @@ a result of the wrong type:
      line 1: def f: f's result is a str, but this is an int
       in: x
 an argument of the wrong type:
-     line 2: def y: g's s is a str, but this is an int
+     line 2: def y: g's s is a str, but this is a 5
       in: 5
 through a binding:
      line 2: def h: h's result is a str, but this is an int
@@ -24,7 +24,7 @@ a lambda, as the type it is passed as:
      line 1: def s: filter's ok? returns a bool, but this is an int
       in: (+ x 1)
 a type parameter is opaque:
-     line 1: def same: same's result is a t, but this is an int
+     line 1: def same: same's result is a t, but this is a 0
       in: 0
      line 2: def size: size's result is an int, but this is a t
       in: x
@@ -37,7 +37,7 @@ arity:
      line 1: def a: area takes 1 argument, but is given 2
       in: (area (list 1 2) 3)
 a typed binding:
-     line 1: def n: n is a str, but this is an int
+     line 1: def n: n is a str, but this is a 3
       in: (+ 1 2)
 untyped code is unchanged:
 

@@ -1,0 +1,34 @@
+; 118b's kernels: the kernel checker's programs (36, 48, 81), each kernel's
+; types checked by lib/types.eb's kernel-check before cgen.eb translates it.
+; A kernel's i64 is an int, a sized integer an int refined to its range, f64
+; a float, a slice a vector, inout a mode: a store is a refinement's
+; inclusion, and a literal fits where its value is in the range.
+
+(import "../../lib/c.eb")
+
+(def (report label thunk)          ; the kernel's name, or the error's first line
+  (let r (try thunk)
+    (print label (if (car r) (kernel-name (cdr r)) (first-line (cdr r) 0)))))
+(def (first-line s i)
+  (cond ((= i (string-length s)) s)
+        ((= (string-ref s i) 10) (substring s 0 i))
+        (else (first-line s (+ i 1)))))
+(def sample (car (c-import "../48/pixels.h" 'sample)))
+(def (field s f) (c-field sample s f))
+(def (make-sample a b c d e) `(make-record 'sample ~a ~b ~c ~d ~e))
+
+(print "-- refused, as offshoring refused them")
+(report "(+ x 1), x an f64:      " (fn () (kernel 'k '(f64) 'f64 `(fn (x) (+ x 1)))))
+(report "sqrt of an i64:         " (fn () (kernel 'k '(i64) 'f64 `(fn (n) (sqrt n)))))
+(report "an f64 result as i64:   " (fn () (kernel 'k '(f64) 'i64 `(fn (x) (* x 2.0)))))
+(report "an f64 into (slice i64):" (fn () (kernel 'k '((inout (slice i64)) f64) 'i64 `(fn (v x) (do (vector-set! v 0 x) 0)))))
+(report "a read-only slice:      " (fn () (kernel 'k '((slice i64)) 'i64 `(fn (xs) (vector-set! xs 0 1)))))
+(report "an i64 into a u8:       " (fn () (kernel 'k '((inout (slice u8))) 'i64 `(fn (d) (do (vector-set! d 0 (+ 1 2)) 0)))))
+(report "300 into a u8:          " (fn () (kernel 'k '((inout (slice u8))) 'i64 `(fn (d) (do (vector-set! d 0 300) 0)))))
+(report "an i16 into a u8 field: " (fn () (kernel 'k (list sample) sample `(fn (s) ~(make-sample (field `s 'delta) `0 `0 `0 `0)))))
+(report "an if's test an i64:    " (fn () (kernel 'k '(i64) 'i64 `(fn (n) (if n 1 2)))))
+
+(print "-- accepted: a refinement inside another")
+(report "255 into a u8:          " (fn () (kernel 'k '((inout (slice u8))) 'i64 `(fn (d) (do (vector-set! d 0 255) 0)))))
+(report "a u8 into an i16 field: " (fn () (kernel 'k (list sample) sample `(fn (s) ~(make-sample `0 (field `s 'level) `0 `0 `0)))))
+(report "a u8 read, as an i64:   " (fn () (kernel 'k '((slice u8)) 'i64 `(fn (d) (+ (vector-ref d 0) 1)))))

@@ -60,7 +60,7 @@
                                           ((null? (cdr xs)) ~(square `(car xs)))
                                           (else ~(square `(cadr xs))))))
 (print "cond, then else:" `(fn (xs) (cond ((null? xs) 0) (else ~(square `(car xs))))))
-(print "and's rest:     " `(fn (xs) (and (pair? xs) (> ~(square `(car xs)) 10) 'big)))
+(print "and's rest:     " (unchecked `(fn (xs) (and (pair? xs) (> ~(square `(car xs)) 10) 'big))))
 (print "or's rest:      " `(fn (xs) (or (null? xs) ~(square `(car xs)))))
 (print "inside a binder:" `(fn (x) (let y (+ x 1) ~(square `(* y 2)))))
 (def g `(fn (xs) (cond ((null? xs) 0) ((null? (cdr xs)) ~(square `(car xs))) (else ~(square `(cadr xs))))))

@@ -1,0 +1,25 @@
+# 118b's staged program, run with --erase-check: each piece of generated
+# code (a run's, a function f[k]) typed by the checker that typed this file,
+# and compared with the type its erasure has there.
+
+def power[n](x):
+    if n == 0: 1
+    elif n % 2 == 0:
+        half = power[n / 2](x)
+        half * half
+    else: x * power[n - 1](x)
+
+def poly[cs](x):
+    if null?(cdr(cs)): car(cs)
+    elif car(cs) == 0: x * poly[cdr(cs)](x)
+    else: car(cs) + x * poly[cdr(cs)](x)
+
+def label[n](x): if n > 0: "positive" else: x
+
+print("power[5](2):", power[5](2), " poly[[1, 0, 3]](2):", poly[[1, 0, 3]](2), " label[1](0):", label[1](0))
+print("run of a sum:", run(`(1 + 2)))
+
+# A promise the generator breaks where the checker was told to look away:
+# three's code is a string, but its type says code[int].
+def three() -> code[int]: unchecked(`("three"))
+print("run(three()):", run(three()))

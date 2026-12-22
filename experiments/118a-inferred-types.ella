@@ -32,7 +32,7 @@
 # value came from; and ./eb check --json giving an unannotated def's type,
 # which the language server shows on hover.
 
-import "../lib/std.ella" split_lines starts_with? contains? filter string_index
+import "../lib/std.ella" split_lines starts_with? contains? filter string_index split join
 
 def report(label, thunk):
     r = try(thunk)
@@ -99,9 +99,11 @@ for l in split_lines(cdr(run(["118a/explained.ella"]))): print(l)
 print("")
 print("=== ./eb check --json: an unannotated def's inferred type (118a/inferred.ella)")
 
-def type_of(entry):  # "type":"..." in a def's JSON
+def type_of(entry):  # "type":"..." in a def's JSON, a \" in it a " (118b's "zero")
     rest = substring(entry, string_index(entry, "\"type\":\"") + 8, string_length(entry))
-    substring(rest, 0, string_index(rest, "\""))
+    unescape(substring(rest, 0, quote_end(rest, 0)))
+def quote_end(s, i): if string_ref(s, i) == 34: i elif string_ref(s, i) == 92: quote_end(s, i + 2) else: quote_end(s, i + 1)
+def unescape(s): join(split(s, "\\\""), "\"")
 def split_on_brace(s):
     def go(i, start, acc):
         if i == string_length(s): reverse_of(cons(substring(s, start, i), acc))

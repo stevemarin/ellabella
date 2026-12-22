@@ -5,8 +5,8 @@
 Design note for experiment 90, agreed 18 December 2026. The roadmap's 90 is two things: this design, the type language
 written down with 91–94's features and std.ella's functions in it, and a checker for annotations only. This note is the
 first, built with 90's checker (§7.3). Inference of unannotated code is 118a's, built (§7.4), and kernels, `code[t]`
-and stage −1 are 118b's (§13); [staged-types.md](staged-types.md) §2 is 118a's design, and the rest of it proposes what
-118b and later could be. When the language reference (102) is written, this note is folded into it.
+and stage −1 are 118b's, built (§13); [staged-types.md](staged-types.md) §2 is 118a's design, and the rest of it
+proposes what 118b and later could be. When the language reference (102) is written, this note is folded into it.
 
 ## 1. Summary
 
@@ -59,7 +59,7 @@ Each binder has a stage, which says when its value is known. There are four plac
 
 The last row is what binding-time analysis calls polyvariance, and ellabella already has it: `square(x)` with `x` code
 is code. Brackets _require_ early; they aren't the only way to be early. The level check (check.eb) is the type system
-of this column, and 118b folds it into the type checker: a type is then a stage, a value type and refinements.
+of this column; 118b types each stage's code by its erasure (§13), the level check staying check.eb's.
 
 ### 2.3 What combining them gives
 
@@ -112,7 +112,7 @@ favour of `int` and `float` (118c), and the sized integers and `f64` are a kerne
   one new form, a function type. 118a adds `t1 | t2`, a union: `|` is a new token, read where a type is (as `->` is)
   and an error elsewhere until types are values a program computes (§2.1), binding tighter than `->`, so
   `(int) -> int | str` returns a union. A symbol or bool literal in a type position is a literal type
-  (`'north | 'south`); an int's or a string's is 118b's.
+  (`'north | 'south`), and since 118b an int's or a string's (`5 | 3`, `"a"`).
 - The reader writes a type as a datum (`list[int]` is `(list int)`, `[a, b]` `(tuple a b)`, `a . b` `(pair a b)`,
   `(a) -> b` `(fn (a) b)`, and from 118a `a | b` `(union a b)`) and lowers an annotation to an ordinary call, so no
   Core form is new and code a splice builds keeps its annotations: an annotated function's body starts with
@@ -321,8 +321,8 @@ building, and passing a body's instances on to what it calls, came with 94e (§5
   `show`, `+ * zero one` for `number` (not `-`, which is also unary `-`), and a program's trait's methods.
 - `zero()` and `one()` are `number`'s, with no argument to dispatch on: without an instance they are an error when they
   run. The checker gives a call of a function whose body uses them the instance of each bound whose type it knows,
-  `int`'s and `float`'s too; 90's rule that a number's literals fit a `t: number` stays, for `sum`'s `0`, until 118b's
-  literal types ([staged-types.md](staged-types.md) §3.1).
+  `int`'s and `float`'s too. 90's rule that a number's literals fit a `t: number` went with 118b's literal types
+  ([staged-types.md](staged-types.md) §3.1): `sum` returns `zero()`, so `sum(nil)` needs the call's type.
 - `trait ranked[t: ord]:` requires `ord`: `instance ranked[card]` is an error until `card` has `ord`, and a bound
   `[t: ranked]` gives `t` `<`.
 
@@ -447,9 +447,8 @@ What 90 settled while building it:
   one type, so `filter(even?, ["a"])` is an error.
 - **A rest argument of an unbounded `t` is a join** too: `vector(1, "a")` is a `vector[any]` (118a's: staged-types.md
   §2), but `1 + "a"` breaks `+`'s bound.
-- **A number's literals are a `t: number`'s**: `sum[t: number]` may return `0`, as `number`'s `zero` will say when
-  traits have methods; until then a literal of the wrong kind (an `int` for a `float` list) is caught when it runs.
-  118b drops this rule (staged-types.md §3.1).
+- **A number's literals were a `t: number`'s** in 90, so `sum[t: number]` could return `0`; 118b dropped the rule with
+  literal types (staged-types.md §3.1), and `sum` returns `zero()`.
 - **`<` and the arithmetic are `number`'s, not `ord`'s**, as the runtime's are: `min`, `max`, `minimum`, `maximum` and
   `abs` are `[t: number]`; `compare` and what takes `[k: ord]` (`sort_by`) are `ord`'s.
 - **`[t: type]` is refused** until 118b specializes on types; a `[n: int]` key is checked when generating.
@@ -666,15 +665,18 @@ What writing them down shows:
 - **Inference** (118a, built: §7.4): success typing for unannotated code, as [staged-types.md](staged-types.md) §2
   describes, with std.ella's annotations and builtins.eb's types as the declared types, and the language server (107)
   showing them. Hindley–Milner was the first plan, dropped (21 December 2026) because it rejects programs that run.
-- **Kernels as the subset** (118b): the kernel checker (cgen.eb's unification over `i64`, `f64`, slices, index proofs)
-  becomes this language's check of kernel code; `i64` is an `int` with a range refinement, which is how 99's `int` past
-  64 bits and kernels' trapping `i64` fit together.
-- **`code[t]` for generators** (118b): a splice and a staged function say what they take and generate, and a well-typed
-  generator builds only well-typed code, as MetaOCaml's and Scala 3's do [Stu21]. Here `code[t]` is `t` one stage
-  later, not a separate kind of type.
-- **Stage −1** (118b): splices' and `$`'s code checked when it runs at first (its errors already come while building),
-  and statically later; typing it fully is research (typed macros, open code under let-insertion) that would hold up
-  the rest.
+- **Literal types of ints and strings** (118b, built): `5`, `"a"`, and the pure primitives run on each combination of
+  members ([staged-types.md](staged-types.md) §3.1).
+- **Kernels as the subset** (118b, built): the kernel checker is types.eb's `kernel-check`, which cgen.eb calls before
+  deriving C types: `i64` is an `int`, a sized int an `int` with a range refinement (`u8` is `int` in 0..255), `f64` a
+  `float`, a slice a `vector[t]`. Its errors are the ones cgen.eb's unification gave; what it passes and C types can't
+  is a checker bug cgen.eb reports as one. Index proofs stay cgen.eb's.
+- **`code[t]` for generators** (118b, built): `code[t]` is `t` one stage later, not a separate kind of type: a bracket
+  and `run` are typed as their erasure, a staged function as its erasure's function, and `--erase-check` types each
+  piece generated (a `run`'s code, `f[k]`'s function) to report where it disagrees with its erasure's type, as
+  MetaOCaml's and Scala 3's well-typed generators would guarantee [Stu21].
+- **Stage −1** (118b): splices' and `$`'s code checked when it runs (its errors come while building); static types
+  there wait, as typing it fully is research (typed macros, open code under let-insertion).
 
 ## 14. Open questions
 

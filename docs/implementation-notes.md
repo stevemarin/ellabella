@@ -407,6 +407,20 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `(e arm form)` that `supply-in` replaces), so `p.x` is one `record-get`. `--check-inferred` (native.eb's
   `program-checked?`) wraps each non-tail call of an inferred def in `typed-value` (types.eb's `with-inferred-checks`);
   hosted.eb's `comp-typed-value` compiles one as it does an entry, its operand bound first when it isn't a name.
+- Since 118b types.eb's ints and strings are literal types `(quote x)` in infer mode (`walk` reads a raw one in an
+  annotation as one), skipped by `zonk` and `occurs?`; `literal-base` widens them, `mk-union` past 8 members and
+  `note-result!`/`infer-local` when a result grows again after the first round (`widen-literals`). `ty-literal-op` runs
+  `literal-ops` (the pure primitives) on each combination of members, at most 64 (`lit-apply` under `try`): no result
+  is `%none`, an operand of a base type `ty-call-known`, the ordinary call's messages. 90's `number-literal-fits?` is
+  gone. In infer mode `code`, `esc`, `run` and `lift` are their operand's type, and a `staged-fn` is
+  `(%staged n-params n-later R)`, which fits anything; each `run` and staged function notes its site (`'runs`,
+  `'staged`, in `tc-info`), and `type-check-full` returns the tc fourth. Under `--erase-check` native.eb's
+  `program-checked?` puts `erasure-verdict` in state 42's slot 7, and later.eb's `erase-type!` types each `run`'s code
+  and each `f[k]`'s generated function against its site's union (`'agree`, `'untyped` when either is vague, or the
+  disagreement's text, slots 8–11, which `erase-report` prints). The kernel checker is types.eb's `kernel-check`:
+  cgen.eb's `infer-kernel` calls it (cg-config's `'kernel-check`, with `kc-iface`'s callbacks for C functions and
+  module functions) before its own unification, which now reports what it can't type as `checker-missed`, a checker
+  bug.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

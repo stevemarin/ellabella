@@ -48,6 +48,6 @@ status 1
    parse(s) -> option[int]
    lines(text) -> list[str]
    count(xs) -> int
-   label(n) -> 'positive | 'negative | str
+   label(n) -> 'positive | 'negative | "zero"
    pairs(xs) -> list[[any, any]]
    never() -> none

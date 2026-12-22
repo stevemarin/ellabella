@@ -12,9 +12,10 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   `lib/surface-print.eb` its printer; `lib/errors.eb` how an error in a `.ella` file is reported (104);
   `lib/formatter.eb` the formatter (106, `./eb fmt`); `lib/lsp.eb` what `./eb check --json` prints (107); `lib/doc.eb`
   doc comments (108, `./eb doc`); the REPL is native.eb's `repl-command` and expand.eb's `repl-*` (109, `./eb repl`);
-  `lib/types.eb` the type checker (90; 118a's inference); `lib/std.ella` the standard library for programs, its
-  reference `docs/std.md` written from its `##` comments; `lib/unicode.ella` graphemes and normalization (100), its
-  tables `lib/unicode-tables.ella`, which `lib/unicode-gen.ella` writes from the UCD.
+  `lib/types.eb` the type checker (90; 118a's inference; 118b's literal types, erasure types and the kernel checker);
+  `lib/std.ella` the standard library for programs, its reference `docs/std.md` written from its `##` comments;
+  `lib/unicode.ella` graphemes and normalization (100), its tables `lib/unicode-tables.ella`, which
+  `lib/unicode-gen.ella` writes from the UCD.
 - `builtins.eb`: effects, privileged names, the primitives' names (`prims`) and types (`types`). `base.eb`: the Python
   prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed.
 - `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one
@@ -105,7 +106,7 @@ build/native/eb --build | --seed            # the native program builds itself (
 python3 tests/all.py [--self] [--no-verify] [NAME ...]  # every harness at once (self if asked), mypy, ruff; reuses unchanged runs
 python3 tests/golden.py [--interpret | --compile] [-v] [NN ...]  # every experiment, both modes, vs tests/golden/; --update rewrites; --self: with eb1, and eb1 builds eb2 (S4)
 python3 tests/golden.py --check-inferred    # every experiment interpreted with --check-inferred (118c): its golden, step counts aside
-python3 tests/erasure.py [NN ...]           # every run against its erasure (31-builders has 1 expected mismatch)
+python3 tests/erasure.py [NN ...]           # every run against its erasure, and what it generated typed (31-builders has 1 expected mismatch)
 python3 tests/cache.py [--compile] [NN ...] # two runs with --cache: all hits, same output
 python3 tests/reader.py [--update]          # lib/read.eb, compiled, reads the experiments as recorded (56)
 python3 tests/reference.py [--update]       # docs/reference.md's examples print what it says; it covers the experiments' constructs (102)

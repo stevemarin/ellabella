@@ -3,9 +3,10 @@
 # Staged types: known values, keys, capabilities and erasure
 
 Design note, proposed 21 December 2026. §2, 118a's design, is built (118a, 21 December 2026) but for level 1, which
-waits (§2's last point); §3.1, literal types for 118b, is agreed; the rest is not yet. It builds on
-[types.md](types.md) (90's design) and is about what 118a, 118b and the steps after them could be. Four ideas, each
-from recent work on types and staging, and each fitting something ellabella already has:
+waits (§2's last point); §3.1's literal types and §6's erasure typing are built (118b, 22 December 2026), with
+`[t: type]` and `vector[t, n]`'s literal parameters left; the rest is not yet. It builds on [types.md](types.md) (90's
+design) and is about what 118a, 118b and the steps after them could be. Four ideas, each from recent work on types and
+staging, and each fitting something ellabella already has:
 
 1. **Known values are types** (§3): a value known while building or generating is its own most precise type.
 2. **Keys of any container** (§4): `key_of[x]`, 92's key proofs, generalized to vectors, grids and kernels' slices, so
@@ -46,8 +47,8 @@ list of mixed types. Four rules, from which the rest follows:
 3. **Conditions are bools** (90b): only `true` and `false` are conditions, so narrowing comes from tests, never from
    truthiness, and a condition that can't be a bool is a definite error.
 4. **Staging stays dynamic until 118b.** Code in brackets is `code[dynamic]`, and `run`'s and `eval`'s results are
-   dynamic. A splice's output is stage 0 code after expansion, so it is checked like any other, its errors pointing at
-   the splice.
+   dynamic. Since 118b they are their erasure's (§6). A splice's output is stage 0 code after expansion, so it is
+   checked like any other, its errors pointing at the splice.
 
 In detail:
 
@@ -61,7 +62,7 @@ In detail:
   `dir: 'north | 'south | 'east | 'west`, and `bool` is `true | false`. A literal fits its base type (`'north` fits
   `sym`), not the other way, and its shallow check is `==`. A symbol inferred in a variable keeps its literal type; in
   a container it widens (`['north, 'south]` is a `list[sym]`), so an enum comes from an annotation. Literal types of
-  ints and strings, and computing with them, are 118b's (§3).
+  ints and strings, and computing with them, are 118b's (§3.1).
 - **Narrowing is on tests**: `null?`, `pair?`, `int?`, `str?`, `sym?`, `record-of?`, `==` against a symbol or a bool,
   and a `match`'s patterns narrow in the branch they hold in (`if dir == 'north:` gives `dir: 'north` there and takes
   `'north` out of `dir`'s union in the else branch). Key presence doesn't: a lookup known to hit gets its proof from a

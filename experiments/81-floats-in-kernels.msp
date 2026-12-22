@@ -161,7 +161,7 @@
 (report "(+ n 1.5), n an i64:  " (fn () (kernel 'k '(i64) 'i64 `(fn (n) (+ n 1.5)))))
 (report "an f64 result as i64: " (fn () (kernel 'k '(f64) 'i64 `(fn (x) (* x 2.0)))))
 (report "eq? of floats:        " (fn () (kernel 'k '(f64) 'bool `(fn (x) (eq? x 0.0)))))
-(report "mod of floats:        " (fn () (kernel 'k '(f64) 'f64 `(fn (x) (mod x 2.0)))))
+(report "mod of floats:        " (fn () (kernel 'k '(f64) 'f64 (unchecked `(fn (x) (mod x 2.0))))))
 (report "an f64 into (slice i64):"
         (fn () (kernel 'k '((inout (slice i64)) f64) 'i64 `(fn (v x) (do (vector-set! v 0 x) 0)))))
 (print "= of floats:" ((c-load (kernel 'k '(f64) 'bool `(fn (x) (= x 0.0)))) -0.0)

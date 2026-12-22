@@ -5,17 +5,17 @@ part 1, paths from you to out: 172726109
 part 2, through dac and fft:   248137984
 
 === steps, without @memo and with it
-   2 steps from out: 3 paths;  without 396 steps, with 588  same: #t
-   4 steps from out: 6 paths;  without 975 steps, with 1189  same: #t
-   6 steps from out: 24 paths;  without 3999 steps, with 2568  same: #t
-   8 steps from out: 342 paths;  without 55323 steps, with 6175  same: #t
-   10 steps from out: 1874 paths;  without 301349 steps, with 8179  same: #t
-   12 steps from out: 5136 paths;  without 825765 steps, with 9275  same: #t
-   the whole graph, from svr: 8455810186 paths in 28416 steps
+   2 steps from out: 3 paths;  without 904 steps, with 1096  same: #t
+   4 steps from out: 6 paths;  without 2245 steps, with 2313  same: #t
+   6 steps from out: 24 paths;  without 9403 steps, with 5248  same: #t
+   8 steps from out: 342 paths;  without 131717 steps, with 13158  same: #t
+   10 steps from out: 1874 paths;  without 718545 steps, with 17620  same: #t
+   12 steps from out: 5136 paths;  without 1969163 steps, with 19875  same: #t
+   the whole graph, from svr: 8455810186 paths in 60619 steps
 
 === the table lasts one call
-a call: 28416 steps; the next: 28416 (a new table): #t
-two calls in one with_memo: 28451 steps: the second finds the first's count, #t
+a call: 60619 steps; the next: 60619 (a new table): #t
+two calls in one with_memo: 60654 steps: the second finds the first's count, #t
 `(with-arena
    (fn ()
      (let memoized_1 (ways%with (transient empty-map))

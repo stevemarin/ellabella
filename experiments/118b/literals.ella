@@ -1,0 +1,8 @@
+# 118b's literal types, as the language server shows them (./eb check --json)
+
+def flag(n): if n > 0: 1 else: 0
+def count(xs): if null?(xs): 0 else: 1 + count(cdr(xs))
+def unit(): "px"
+def area(): (if 1 < 2: 5 else: 3) * 2
+def never(): 10 / 0
+def tag(x): if x == 5: 'five elif x == "five": 'spelled else: 'other

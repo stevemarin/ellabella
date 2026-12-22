@@ -175,8 +175,11 @@
           ((tv? a) (tv-set! a b))
           ((and (pair? a) (pair? b) (= (length a) (length b)) (eq? (car a) (car b)))
            (each2 (fn (x y) (tunify x y where)) (cdr a) (cdr b)))
-          ((not (equal? a b)) (offshore-error (cat (list where ": " (cg-ctshow a) " where " (cg-ctshow b) " is needed"))))
+          ((not (equal? a b)) (checker-missed (cat (list where ": " (cg-ctshow a) " where " (cg-ctshow b) " is needed"))))
           (else nil))))
+;; A kernel's types are checked by types.eb's kernel-check before it is
+;; translated (118b), so a mismatch here is that checker's bug.
+(def (checker-missed msg) (offshore-error (string-append "the kernel checker (types.eb) passed what C types can't: " msg)))
 (def (cg-tres t)                   ; the type t resolved to; what is still unknown, i64
   (let t (tfind t)
     (cond ((tv? t) 'long)
@@ -544,7 +547,7 @@
 (def (store cg e t want where)     ; e, of type t, stored where a want is
   (let* ((w (sized want)) (v (sized t)))
     (cond ((and (sym? w) (an-int? e))
-           (if (fits? w e) nil (offshore-error (cat (list where ": " (int-text e) " doesn't fit in " (symbol->string w))))))
+           (if (fits? w e) nil (checker-missed (cat (list where ": " (int-text e) " doesn't fit in " (symbol->string w))))))
           ((and (sym? v) (or (eq? (tfind want) 'long)
                       (and (sym? w) (<= (cadr (sized-info w)) (cadr (sized-info v))) (<= (caddr (sized-info v)) (caddr (sized-info w))))))
            nil)
@@ -1441,6 +1444,7 @@
             (if (and (pair? types) (not (= (length types) (length (n@ e 1)))))
                 (offshore-error (cat (list "the signature has " (int-text (length types)) " types for " (int-text (length (n@ e 1))) " parameters")))
                 nil)
+            ((cg-cfg cg 'kernel-check) name e (cons sig result) (kc-iface cg))   ; its types, by the one checker (118b)
             (let env (foldl (fn (env kp)
                               (let* ((p (cdr kp)) (t0 (if (pair? types) (list-ref types (car kp)) (tv-new cg)))
                                      (t (if (and (pair? t0) (eq? (car t0) 'inout)) (do (put! cg 'inout p #t) (cadr t0)) t0)))
@@ -1453,6 +1457,20 @@
                         (each (fn (tw) (if (and (not (tv? (tfind (car tw)))) (not (is-int (car tw)))) (tunify (car tw) 'long (cdr tw)) nil))
                               (buf-list (cg-get cg 'ints)))
                         (list (cg-get cg 'name) e env rt)))))))))
+;; What types.eb's kernel-check asks of the kernel's world: whether a name
+;; is the primitive, a module function it may call (38), that function
+;; prepared, and a C function's kernel types (39), or #f.
+(def (kc-iface cg)
+  (vector (cg-cfg cg 'orig?)
+          (fn (h) (is-module-fn? cg h))
+          (fn (g) (prep cg (cg-canonical cg ((cg-cfg cg 'fn-ast) g))))
+          (fn (h) (let cf (cond ((const? h) (cf-of (const-value h)))
+                                ((sym? h) (cf-of ((cg-cfg cg 'global-value) h)))
+                                (else #f))
+                    (if (and (record? cf) (every? kernel-c-type? (cons (cf-result cf) (cf-params cf))))
+                        (list (cf-params cf) (cf-result cf) (cf-name cf))
+                        #f)))))
+(def (kernel-c-type? t) (or (eq? t 'i64) (eq? t 'f64) (eq? t 'bool) (and (sym? t) (pair? (sized-info t)))))
 (def (emit-instances cg)           ; one C function for each module function and set of types (38)
   (let* ((insts (buf-list (cg-get cg 'insts)))
          (firsts (letrec go (fn (is seen) (cond ((null? is) nil)
