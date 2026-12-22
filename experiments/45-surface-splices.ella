@@ -104,12 +104,12 @@ report("positive(-1):", fn(): positive(-1))
 print("")
 print("=== record, variant, @derive")
 @derive(eq, show)
-record point(x: num, y: num)
+record point(x: int, y: int)
 
 @derive(eq, show, validate)
 variant shape:
-    circle(r: num)
-    rect(w: num, h: num)
+    circle(r: int)
+    rect(w: int, h: int)
     dot()
 
 def area(s):

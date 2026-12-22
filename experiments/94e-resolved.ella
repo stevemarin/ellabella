@@ -33,7 +33,7 @@ def first_line(s, i):
 # ---------------------------------------- typed calls, resolved while building
 print("=== typed calls: the instance's function, no lookup")
 @derive(eq, ord, show)
-record card(value: num, suit: str)
+record card(value: int, suit: str)
 c1 = make_card(10, "hearts")
 c2 = make_card(3, "spades")
 def lookups(thunk):                              # how many instances were looked up as thunk ran
@@ -48,7 +48,7 @@ print("typed <, compare, ==:", lookups(fn(): later(c2, c1)), lookups(fn(): order
 print("untyped <:           ", lookups(fn(): later_untyped(c2, c1)))
 print("known at top level:  ", lookups(fn(): compare(c1, c2)))
 
-record vec2(x: num, y: num)
+record vec2(x: int, y: int)
 instance number[vec2]:
     def add(a, b): make_vec2(a.x + b.x, a.y + b.y)
     def sub(a, b): make_vec2(a.x - b.x, a.y - b.y)

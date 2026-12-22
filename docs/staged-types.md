@@ -79,7 +79,7 @@ In detail:
   different known types is an error: `max(1, 2.0)`.
 - **Instances resolved while building** (94e) only where they are now, from annotations and literals. Resolving from
   inferred types waits until a run-time check of inferred types has passed over the corpus, since a wrong inference
-  would then call the wrong instance.
+  would then call the wrong instance: 118c's `--check-inferred` is that check, and every experiment passes it.
 - **Mutable containers.** A vector's or a transient's element type is `dynamic()` unless annotated, since a
   `vector-set!` the checker doesn't see may store anything. A variable assigned with `set!` has the union of every
   value assigned to it, all of which are in its scope. Immutable data (lists, maps, records) is inferred, and a

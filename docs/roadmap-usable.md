@@ -1041,6 +1041,7 @@ The language is designed in 90, before the everyday steps whose features are typ
 narrows on tests alone; 118a infers and checks it at stage 0, ahead of the testing tools, which use what it knows.
 Nearly everything after builds on it and 118b (129's resources, 132's bindings, 139's shapes). 118a is done: its row is
 in [roadmap-done.md](roadmap-done.md); its level 1 (a parameter's type from its uses) waits for a step of its own.
+118c, which joined the checker's types to what a value carries when the program runs, is done too.
 
 #### E. Testing and debugging
 

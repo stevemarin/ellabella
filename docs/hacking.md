@@ -89,6 +89,7 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 ./eb [--interpret] file.msp                 # the native program runs it, compiling as it runs (71); --self: eb1 does (62)
 ./eb [--cache=DIR [--cache-trace]] [--erase-check] [--check-proofs] [--check-core] [--unchecked] file.msp
 ./eb -v file.ella                           # an error with every position it names, the prelude's too (104)
+./eb --check-inferred file.ella             # each call of an unannotated def checks the result inferred for it (118c)
 ./eb build file.msp [dir/name]              # run it, then write its kernels as C (41, 64)
 ./eb fmt [--check] file.ella ...            # format in place (106); --check: name those it would change, status 1
 ./eb check [--json] [--stdin] file.ella     # build it, not run it (107): its errors; --json: them and its names; --stdin: the editor's text
@@ -97,6 +98,7 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 build/native/eb --build | --seed            # the native program builds itself (62b), or writes bootstrap/eb-seed.c
 python3 tests/all.py [--self] [--no-verify] [NAME ...]  # every harness at once (self if asked), mypy, ruff; reuses unchanged runs
 python3 tests/golden.py [--interpret | --compile] [-v] [NN ...]  # every experiment, both modes, vs tests/golden/; --update rewrites; --self: with eb1, and eb1 builds eb2 (S4)
+python3 tests/golden.py --check-inferred    # every experiment interpreted with --check-inferred (118c): its golden, step counts aside
 python3 tests/erasure.py [NN ...]           # every run against its erasure (31-builders has 1 expected mismatch)
 python3 tests/cache.py [--compile] [NN ...] # two runs with --cache: all hits, same output
 python3 tests/reader.py [--update]          # lib/read.eb, compiled, reads the experiments as recorded (56)

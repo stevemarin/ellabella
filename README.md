@@ -37,9 +37,9 @@ bracket. That is stage −1, and it is where syntax is extended, with no separat
 
 It also declares data (24):
 
-- `(record point (x num) (y num))` defines `make-point`, `point?`, `point-x` and `point-y`, and binds `point` at stage
+- `(record point (x int) (y int))` defines `make-point`, `point?`, `point-x` and `point-y`, and binds `point` at stage
   −1 to a _descriptor_, plain data.
-- `(variant expr (lit (n num)) (add (a expr) (b expr)) ...)` declares one record type per case.
+- `(variant expr (lit (n int)) (add (a expr) (b expr)) ...)` declares one record type per case.
 - `(match e ((lit n) ...) ((add a b) ...) (else ...))` dispatches on the type and binds fields. A `match` over a
   variant without `else` must cover every case; that is checked while the file is built.
 - `~(derive-eq point)`, `~(derive-show point)` and `~(derive-validate point)` read the descriptor and define
@@ -623,6 +623,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 108  | documentation tooling                               | yes            | `##` doc comments (lib/doc.eb); `./eb doc file.ella [page.md]` writes a module's page (its sections, each definition's signature and comment), `--check` says whether a page is current and names exports with no comment, `--test` runs the examples (`e  # => v`); hover shows the same text. std.ella's header is now doc comments, its reference [docs/std.md](docs/std.md) is generated from them, and its 86 examples run in 108's golden                                      |
 | 109  | a REPL                                              | yes            | `./eb repl [session.img]`: inputs run in one module whose names may be defined again; an input re-runs only the values whose generation-cache hash it changed; `:save` writes the session as an image, and a start from it takes each definition whose hash is unchanged from the image (6 of 109's 7); code values print in the surface syntax                                                                                                                                      |
 | 118a | stage 0 types, inferred                             | yes            | unannotated code checked by success typing: each def's result inferred, unions and `'north` literal types (`x: int \| str`), narrowing on tests, conditions that must be bools, records' field types, exhaustive matches over declared unions; all 129 programs check with no error, 868 of 1,996 unannotated defs inferred past `any`; the planted mistakes each found at its line; a run-time type error names the call its value came from; hover shows `parse(s) -> option[int]` |
+| 118c | types the run time knows and checks                 | yes            | records tagged by qualified name, field types checked by the constructor, `num` retired for `int`/`float`, signatures resolved to tags so a typed entry compiles to inline tag tests (a typed call costs a plain one's time), `--check-inferred` checks inferred results at run time                                                                                                                                                                                                 |
 
 ### What plain MSP can do
 

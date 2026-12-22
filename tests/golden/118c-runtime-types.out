@@ -1,0 +1,36 @@
+=== two modules' points
+mine:   here  point?(mine): #t
+geo's:  #<point 0 0>  geo_x: 0  point?(geo's): #f
+label(geo's): LangError: label: p is a point, got #<point 0 0> (another module's point)
+geo_x(mine):  LangError: geo_x: p is a point, got #<point "here"> (another module's point)
+side(circle(3)): 6
+side(a point):  LangError: side: s is a shape, got #<point "here">
+
+=== an annotated function's entry, compiled
+annotated:   2000001000000 #time
+unannotated: 2000001000000 #time
+step(1, "a"), compiled: LangError: step: y is an int, got "a"
+
+=== a record's constructor
+mk(1, 2):      #<pt 1 2>
+mk("one", 2): LangError: make_pt: x is an int, got "one"
+
+=== a field of every type, validated
+valid: #t
+a list[int] of strings: #f  a map of the wrong values: #f
+built past the check: #f
+num, retired: LangError: record old: a field's type num is retired (118c): write int or float
+
+=== p.x, known and not
+known:   2 steps: 15
+unknown: 2 steps: 25
+
+=== a planted wrong inference
+run:              status 0
+    100000 calls in tail position, in constant space
+    two
+--check-inferred: status 1
+    100000 calls in tail position, in constant space
+    !! lie.ella:9:7: error[error]: label's inferred result is an int, got "two"
+        9 | print(label("two"))
+          |       ^^^^^

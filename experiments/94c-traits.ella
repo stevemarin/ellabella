@@ -40,7 +40,7 @@ def first_line(s, i):
 
 # ---------------------------------------- a record's own hash and eq
 print("=== a record's own hash and eq: keys equal by them are one key")
-record ticket(id: num, note: str)
+record ticket(id: int, note: str)
 instance eq[ticket]:
     def eq(a, b): a.id == b.id
 instance hash[ticket]:
@@ -59,9 +59,9 @@ print("a set of tickets: ", set_size(set([first, again, make_ticket(8, "x")])))
 print("")
 print("=== derived and written instances")
 @derive(eq, hash, ord, show)
-record point(x: num, y: num)
+record point(x: int, y: int)
 
-record version(major: num, minor: num)
+record version(major: int, minor: int)
 @derive(eq, hash)
 record version_box(v: version)
 instance eq[version]:
@@ -85,8 +85,8 @@ print("a field's own eq: ", make_version_box(make_version(1, 2)) == make_version
 print("derived on a variant:")
 @derive(eq, ord, show)
 variant shape:
-    circle(r: num)
-    rect(w: num, h: num)
+    circle(r: int)
+    rect(w: int, h: int)
 print("  ", sort_by(fn(s): s, [make_rect(1, 2), make_circle(5), make_circle(2)]), make_circle(1) == make_circle(1),
       make_circle(1) == make_rect(1, 1))
 
@@ -94,7 +94,7 @@ print("  ", sort_by(fn(s): s, [make_rect(1, 2), make_circle(5), make_circle(2)])
 print("")
 print("=== number: arithmetic on a record")
 @derive(eq, show)
-record vec2(x: num, y: num)
+record vec2(x: int, y: int)
 instance number[vec2]:
     def add(a, b): make_vec2(a.x + b.x, a.y + b.y)
     def sub(a, b): make_vec2(a.x - b.x, a.y - b.y)
@@ -138,7 +138,7 @@ report("no instance:      ", fn(): unchecked(describe(1.5)))
 # ---------------------------------------- nothing until derived
 print("")
 print("=== a record with no instances")
-record bare(a: num)
+record bare(a: int)
 report("== when it runs:  ", fn(): unchecked(make_bare(1) == make_bare(1)))
 report("a key:            ", fn(): unchecked(map_set(empty_map, make_bare(1), 1)))
 report("<:                ", fn(): unchecked(make_bare(1) < make_bare(2)))
@@ -156,13 +156,13 @@ def verdict(r):
     elif null?(cdr(r)): "fine"
     else: first_line(car(cdr(r)), 0)
 
-decl = "record cell(v: num)\n"
+decl = "record cell(v: int)\n"
 building("== without eq:      ", string_append(decl, "print(make_cell(1) == make_cell(1))\n"))
 building("== with eq:         ", string_append(decl, "instance eq[cell]:\n    def eq(a, b): a.v == b.v\nprint(make_cell(1) == make_cell(1))\n"))
-building("a key without hash: ", string_append(decl, "@derive(eq)\nrecord d(v: num)\nm = map_set(empty_map, make_d(1), 1)\n"))
+building("a key without hash: ", string_append(decl, "@derive(eq)\nrecord d(v: int)\nm = map_set(empty_map, make_d(1), 1)\n"))
 building("< without ord:      ", string_append(decl, "print(make_cell(1) < make_cell(2))\n"))
 building("a bound it lacks:   ", "trait size[t]:\n    def size(x: t) -> int\ninstance size[str]:\n    def size(s): string_length(s)\nprint(size(1.5))\n")
 building("an orphan instance: ", "instance ord[str]:\n    def compare(a, b): 0\n")
-building("an instance twice:  ", string_append(decl, "@derive(eq)\nrecord e(v: num)\ninstance eq[e]:\n    def eq(a, b): true\n"))
+building("an instance twice:  ", string_append(decl, "@derive(eq)\nrecord e(v: int)\ninstance eq[e]:\n    def eq(a, b): true\n"))
 building("a method left out:  ", "trait two[t]:\n    def one(x: t) -> int\n    def other(x: t) -> int\ninstance two[int]:\n    def one(x): 1\n")
 building("a method not its:   ", string_append(decl, "instance eq[cell]:\n    def same(a, b): true\n"))

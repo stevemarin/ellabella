@@ -36,7 +36,7 @@
         (else (first-line s (+ i 1)))))
 
 ;; ---------------------------------------- the program: an evaluator over a variant
-(variant expr (lit (n num)) (ref (name sym)) (add (a expr) (b expr))
+(variant expr (lit (n int)) (ref (name sym)) (add (a expr) (b expr))
               (mul (a expr) (b expr)) (bind (name sym) (e expr) (body expr)))
 
 (def (evaluate e env)

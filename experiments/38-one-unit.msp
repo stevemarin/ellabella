@@ -26,7 +26,7 @@
 (import "../lib/streams.eb")
 
 ;; ---------------------------------------- module functions
-(record point (x num) (y num))
+(record point (x int) (y int))
 (def (sq x) (* x x))
 (def (clamp lo hi x) (if (< x lo) lo (if (> x hi) hi x)))
 (def (last v) (vector-ref v (- (vector-length v) 1)))     ; any vector

@@ -35,6 +35,7 @@
 ;; only the standard library emits) has no bounds check, as in a kernel.
 
 (import "build.eb")
+(import "types.eb")
 (export hosted-unit)
 
 ;; ---------------------------------------------------------------- names
@@ -535,6 +536,103 @@
 
 ;; ---------------------------------------------------------------- calls
 (def (comp-call h args k env tl at)   ; at: the call's position, or #f
+  (cond ((typed-entry-call? h args env) (comp-typed-entry (cadr (car args)) args k env tl at))
+        ((typed-value-call? h args env) (comp-typed-value args k env tl at))
+        (else (comp-call-of h args k env tl at))))
+
+;; An annotated function's entry, (typed-entry 'SIG x ...) (types.eb, 118c):
+;; each parameter's shallow check as a C test of its tag, and the check
+;; itself (the native program's typed-entry, through the evaluator) only
+;; when a test fails, to say what failed, or for a value a test can't
+;; decide (code while generating, a function, a type it has no test for):
+;; a test is true only of a value the check accepts.
+(def (typed-entry-call? h args env)
+  (and (eq? h 'typed-entry) (not (pair? (assoc h env))) (pair? args) (pair? (car args))
+       (one-of? (car (car args)) '(quote %const)) (pair? (cadr (car args))) (all-syms? (cdr args))))
+(def (all-syms? xs) (or (null? xs) (and (sym? (car xs)) (all-syms? (cdr xs)))))
+(def (comp-typed-entry sig args k env tl at)
+  (let* ((tps (map (fn (p) (if (pair? p) (car p) p)) (cadr sig)))
+         (p (seq (map (fn (a) (comp a k env #f)) (cdr args))))
+         (tests (entry-tests (caddr sig) (cdr p) tps k)))
+    (cond ((null? tests) (cons (car p) "EB_NIL"))
+          ((shared-unit? k)
+           (let slow (comp-call-of 'typed-entry args k env tl at)
+             (cons (append (car p) (cons (string-append "if (!(" (and-c tests) ")) {") (append (car slow) (list "}"))))
+                   "EB_NIL")))
+          (else (cons (append (car p) (standalone-checks sig (caddr sig) (cdr p) tps k)) "EB_NIL")))))
+;; A binding's or an inferred result's check, (typed-value 'x 'T e): the
+;; same test, on e's value (bound first when e isn't a name).
+(def (typed-value-call? h args env)
+  (and (eq? h 'typed-value) (not (pair? (assoc h env))) (= (length args) 3)
+       (pair? (car args)) (eq? (car (car args)) 'quote) (sym? (cadr (car args)))
+       (pair? (cadr args)) (one-of? (car (cadr args)) '(quote %const))))
+(def (comp-typed-value args k env tl at)
+  (if (not (sym? (caddr args)))
+      (comp (list 'let '%checked (caddr args) (list 'typed-value (car args) (cadr args) '%checked)) k env #f)
+      (let* ((p (comp (caddr args) k env #f))
+             (t (cadr (cadr args)))
+             (test (type-test t (cdr p) nil k)))
+        (cond ((or (equal? test "1") (and (equal? test "0") (not (shared-unit? k)))) p)
+              ((shared-unit? k)
+               (let slow (comp-call-of 'typed-value args k env #f at)
+                 (cons (append (car p) (cons (string-append "if (!(" test ")) {") (append (car slow) (list "}"))))
+                       (cdr p))))
+              (else (cons (append (car p) (list (string-append "if (!(" test ")) eb_error(2, (V[]){"
+                                                               (constant (k-st k) (value-fail-text (cadr (car args)) t))
+                                                               ", " (cdr p) "});")))
+                          (cdr p)))))))
+;; A program the hosted tier builds alone (50, 62) has no evaluator to ask:
+;; each test that fails is the error the check would give, and a type with
+;; no test is left unchecked there.
+(def (standalone-checks sig ps as tps k)
+  (if (or (null? ps) (null? as)) nil
+      (let t (type-test (cadr (car ps)) (car as) tps k)
+        (append (if (or (equal? t "1") (equal? t "0")) nil
+                    (list (string-append "if (!(" t ")) eb_error(2, (V[]){" (constant (k-st k) (entry-fail-text sig (car ps)))
+                                         ", " (car as) "});")))
+                (standalone-checks sig (cdr ps) (cdr as) tps k)))))
+(def (entry-tests ps as tps k)        ; the tests that aren't always true
+  (if (or (null? ps) (null? as)) nil
+      (let t (type-test (cadr (car ps)) (car as) tps k)
+        (if (equal? t "1") (entry-tests (cdr ps) (cdr as) tps k) (cons t (entry-tests (cdr ps) (cdr as) tps k))))))
+(def (and-c ts) (if (null? (cdr ts)) (car ts) (string-append (car ts) " && " (and-c (cdr ts)))))
+(def (or-c ts) (if (null? (cdr ts)) (car ts) (string-append (car ts) " || " (or-c (cdr ts)))))
+(def (prim-test name as k)            ; a predicate primitive's C, as a C truth value
+  (string-append "(" ((prim-c (assoc name (st-prims (k-st k)))) as) " == EB_TRUE)"))
+(def (type-test t a tps k)            ; C: is a surely a t? "1" always, "0" never sure
+  (cond ((sym? t)
+         (cond ((or (one-of? t '(any type)) (member? t tps)) "1")
+               ((eq? t 'int) (prim-test 'int? (list a) k))
+               ((eq? t 'float) (string-append "eb_isflt(" a ")"))
+               ((eq? t 'str) (prim-test 'str? (list a) k))
+               ((eq? t 'sym) (prim-test 'sym? (list a) k))
+               ((eq? t 'bool) (string-append "(" a " == EB_TRUE || " a " == EB_FALSE)"))
+               ((eq? t (string->symbol "nil")) (string-append "(" a " == EB_NIL)"))
+               ((qualified-tag? t) (prim-test 'record-of? (list a (constant (k-st k) t)) k))
+               (else "0")))
+        ((eq? t #t) (string-append "(" a " == EB_TRUE)"))
+        ((eq? t #f) (string-append "(" a " == EB_FALSE)"))
+        ((not (pair? t)) "0")
+        ((eq? (car t) 'quote) (if (sym? (cadr t)) (string-append "(" a " == " (constant (k-st k) (cadr t)) ")") "0"))
+        ((one-of? (car t) '(union either))
+         (let ts (map (fn (m) (type-test m a tps k)) (cdr t))
+           (cond ((member? "1" ts) "1") ((null? ts) "0") (else (string-append "(" (or-c ts) ")")))))
+        ((eq? (car t) 'list) (string-append "(" a " == EB_NIL || " (prim-test 'pair? (list a) k) ")"))
+        ((eq? (car t) 'tuple) (if (null? (cdr t)) (string-append "(" a " == EB_NIL)") (prim-test 'pair? (list a) k)))
+        ((eq? (car t) 'pair) (prim-test 'pair? (list a) k))
+        ((eq? (car t) 'vector) (prim-test 'vector? (list a) k))
+        ((one-of? (car t) '(map set)) (prim-test 'map? (list a) k))
+        ((eq? (car t) 'option) (prim-test 'record-in? (list a (constant (k-st k) '(some none))) k))
+        ((eq? (car t) '%variant) (prim-test 'record-in? (list a (constant (k-st k) (caddr t))) k))
+        (else "0")))
+(def (qualified-tag? t)               ; name·qN: a declared record's tag (118c)
+  (let s (symbol->string t)
+    (letrec go (fn (i) (cond ((>= (+ i 1) (string-length s)) #f)
+                             ((and (= (string-ref s i) 194) (= (string-ref s (+ i 1)) 183)) #t)
+                             (else (go (+ i 1)))))
+      (go 0))))
+
+(def (comp-call-of h args k env tl at)
   (let* ((b (if (sym? h) (assoc h env) #f))
          (entry (cond ((and (pair? b) (eq? (cadr b) 'fn)) (cdr b))
                       ((or (pair? b) (not (sym? h))) #f)

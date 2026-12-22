@@ -40,7 +40,7 @@ maps:    1 gone #t #t
 length of 50000: 50000
 queens 6: 4  queens 7: 40
 an evaluator over a tree of depth 12: -8178
-steps: 1309
+steps: 1394
 
 === errors
 unbound:       LangError: unbound variable undefined-thing

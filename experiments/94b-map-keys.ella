@@ -29,7 +29,7 @@ def first_line(s, i):
     else: first_line(s, i + 1)
 
 @derive(eq, hash)
-record point(x: num, y: num)                 # a key needs eq and hash (94c)
+record point(x: int, y: int)                 # a key needs eq and hash (94c)
 
 # ---------------------------------------- keys of any data
 print("=== keys of any data")

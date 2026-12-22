@@ -3,7 +3,7 @@
 (import~ "table.eb" squares)
 (export make-circle make-rect area describe twice square-of)
 
-(variant shape (circle (r num)) (rect (w num) (h num)))
+(variant shape (circle (r int)) (rect (w int) (h int)))
 (def (helper x) (* 3 x))           ; its own: the program's helper is another
 (def (area s)
   (match s

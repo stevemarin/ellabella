@@ -117,8 +117,9 @@ def child(n: Node, name: str) -> Node:
 def operator_token(n: Node) -> Node | None:
     """The token an operator's form is at, or None if n isn't an operator."""
     t = n.type
-    if t == "binary_expression":
-        return child(n, "operator")
+    if t == "binary_expression":  # a | b is a type's union, a form at a, not an operator's (118a)
+        op = child(n, "operator")
+        return None if op.text == b"|" else op
     if t == "unary_expression":
         return None if folded(child(n, "operand")) else n
     if t in ("not_expression", "escape", "code"):

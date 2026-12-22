@@ -832,7 +832,7 @@
            (cons d (map (fn (m) (stmt (cadr m) (list 'trait-default (declared-name (cadr (items d))) m)))
                         (ty-keep (fn (m) (and (head? m 'def) (pair? (cddr (items m))))) (cddr (items d)))))))
         ((or (head? f 'record) (head? f 'variant))      ; a type the program declares (94c)
-         (list f (stmt (cadr f) (list 'typed-record (declared-name f)))))
+         (list (decl-types f) (stmt (cadr f) (list 'typed-record (declared-name f)))))
         ((and (head? f 'import) (pair? (cdr (items f))) (eq? (cadr (items f)) 'static))
          (list (stmt (cadr f) (cons 'import~ (cddr (items f))))))
         (else (list (at-build f)))))
@@ -870,6 +870,25 @@
         ((pair? x) (esc-in? x))
         (else #f)))
 (def (esc-in? xs) (and (pair? xs) (or (free-esc? (car xs)) (esc-in? (cdr xs)))))
+;; A record's or a variant's field types, read as the checker reads an
+;; annotation's (type-datum: list[int] is (list int), [a, b] (tuple a b)), so
+;; the descriptor says what an annotation would (118c).
+(def (decl-types f)
+  (cond ((head? f 'record) (rebuild-form f (list 'record (case-types (cadr (items f))))))
+        ((head? f 'variant)
+         (rebuild-form f (cons 'variant (cons (cadr (items f))
+                                         (map (fn (c) (if (head? c '%block) (rebuild-form c (cons '%block (map case-types (cdr (items c))))) (case-types c)))
+                                              (cddr (items f)))))))
+        (else f)))
+(def (case-types c)                     ; point(x: int, ...): its fields' types as data
+  (if (and (form? c) (pair? (items c)) (sym? (car (items c))))
+      (rebuild-form c (cons (car (items c)) (map decl-field-datum (cdr (items c)))))
+      c))
+(def (decl-field-datum fl)
+  (if (and (form? fl) (= (length (items fl)) 2) (sym? (car (items fl))))
+      (rebuild-form fl (list (car (items fl)) (type-datum (cadr fl) (cadr (items fl)))))
+      fl))
+(def (rebuild-form f xs) (cons (car f) (cons (cadr f) xs)))   ; a form, its tag and line kept
 (def (declared-name decl)               ; def f(x), record point(...), variant t: f, point, t
   (let a (if (and (form? decl) (pair? (cdr (items decl)))) (cadr (items decl)) #f)
     (cond ((sym? a) a)
@@ -979,7 +998,7 @@
   (and (eq? (kind p i) 'name) (not (member? (val p i) '(else elif it))) (op? p (+ i 1) 'colon)
        (starts-expr? p (+ i 2)) (op? p (cdr (type-expr p (+ i 2))) '=)))
 (def (typed-value line x t e)
-  (mk line (list 'typed-value (mk line (list 'quote x)) (mk line (list 'quote (type-datum line t))) e)))
+  (mk line (list 'typed-value (mk line (list 'quote x)) (mk line (list '%typed-type (type-datum line t))) e)))
 (def (with-result p line parts i)       ; def f(x) -> t: the header gets (%result t)
   (if (op? p i '->)
       (if (and (eq? (car parts) 'def) (pair? (cdr parts)) (form? (header-of (cadr parts))))
@@ -1074,7 +1093,7 @@
                (body (if (pair? bounds)   ; (94d) a bound's methods in the body may be an instance it is given
                          (mk line (list 'with-bounds (car s) (mk line (list 'quote bounds)) (negate-unary (cdr r)) (length (car r))))
                          (cdr r))))
-          (cons (car r) (mk line (list 'do (mk line (cons 'typed-entry (cons (mk line (list 'quote sig)) (flat-names (car r)))))
+          (cons (car r) (mk line (list 'do (mk line (cons 'typed-entry (cons (mk line (list '%typed-sig sig)) (flat-names (car r)))))
                                        body))))
         r)))
 ;; -x in a body with bounds is (negate x), apart from a - b, so number's

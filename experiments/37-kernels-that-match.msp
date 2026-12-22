@@ -31,8 +31,8 @@
 
 ;; ---------------------------------------- a tree, as C reads it
 (variant expr
-  (num (n num))
-  (var (i num))                      ; the i-th of the kernel's inputs
+  (num (n int))
+  (var (i int))                      ; the i-th of the kernel's inputs
   (add (l expr) (r expr))
   (mul (l expr) (r expr))
   (div (l expr) (r expr))
@@ -107,7 +107,7 @@
 ;; ---------------------------------------- a record the kernel builds
 ;; The smallest and largest input a tree reads, in one pass: a helper
 ;; returns both, as a record no caller sees.
-(record seen (lo num) (hi num))
+(record seen (lo int) (hi int))
 (def range-code
   `(fn (e env)
      (letrec ((sp (fn (e)

@@ -1,0 +1,9 @@
+# 118c: a planted wrong inference. lie's annotation promises an int, which
+# nothing checks when lie returns (an annotated result is trusted, types.md
+# §7.2), so label's inferred result, int, is wrong: --check-inferred says so
+# where label is called.
+def lie(x) -> int: x
+def label(s): lie(s)
+def count(xs, n): if xs == nil: n else: count(cdr(xs), n + 1)
+print(count(range(0, 100000), 0), "calls in tail position, in constant space")
+print(label("two"))

@@ -38,9 +38,9 @@ def first_line(s, i):
     else: first_line(s, i + 1)
 
 variant shape:
-    circle(r: num)
-    rect(w: num, h: num)
-    triangle(base: num, height: num)
+    circle(r: int)
+    rect(w: int, h: int)
+    triangle(base: int, height: int)
 
 # ---------------------------------------- each kind of pattern
 print("=== each kind of pattern")
@@ -144,7 +144,7 @@ def verdict(r):
     elif null?(cdr(r)): "fine"
     else: cdr(r)
 
-head = "variant shape:\n    circle(r: num)\n    rect(w: num, h: num)\ndef f(s):\n    match s:\n"
+head = "variant shape:\n    circle(r: int)\n    rect(w: int, h: int)\ndef f(s):\n    match s:\n"
 building("every case:            ", string_append(head, "        circle(r): r\n        rect(w, h): w\n"))
 building("a case missing:        ", string_append(head, "        circle(r): r\n"))
 building("a guarded case:        ", string_append(head, "        circle(r): r\n        rect(w, h) if w > 1: w\n"))

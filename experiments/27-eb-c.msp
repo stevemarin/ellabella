@@ -59,7 +59,7 @@
 (agree "empty     " dot dot-code (list (vector) w))
 
 ;; ---------------------------------------- structs round-trip
-(record point (x num) (y num))
+(record point (x int) (y int))
 (record box (lo point) (hi point))
 (def (min2 a b) (if (< a b) a b))
 (def (max2 a b) (if (< a b) b a))
@@ -81,7 +81,7 @@
 ;; ---------------------------------------- loops and inout
 ;; Written by hand, as stage-1 code: a while loop over mutable locals, and
 ;; an inout struct the caller keeps. run refuses it: stage 0 is immutable.
-(record stats (n num) (sum num) (hi num))
+(record stats (n int) (sum int) (hi int))
 (def add-all-code
   `(fn (st xs)
      (let i 0

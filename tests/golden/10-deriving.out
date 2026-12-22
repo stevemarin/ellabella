@@ -3,7 +3,7 @@
      (and
        (record-of? v_1 'person)
        (str? (record-get v_1 'person 0))
-       (num? (record-get v_1 'person 1))
+       (int? (record-get v_1 'person 1))
        (letrec all_2
          (fn (ys_3)
            (or (null? ys_3) (and (str? (car ys_3)) (all_2 (cdr ys_3)))))

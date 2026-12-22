@@ -65,7 +65,7 @@
 (print "made by ~:    " (times-2 5) (times-3 5))
 
 ;; record and derive: the prelude's splices, which define with gen-global
-(record point (x num) (y num))
+(record point (x int) (y int))
 ~(derive-eq point)
 ~(derive-show point)
 (print "derived:      " (point-eq? (make-point 1 2) (make-point 1 2)) (point-show (make-point 1 2)))

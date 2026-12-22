@@ -42,7 +42,7 @@
 
 (def~ c-field-type                 ; a record field's declared type -> a C type
   (fn (t seen)                     ; seen: the variants being laid out (37)
-    (cond ((eq? t 'num) 'i64)
+    (cond ((memq t '(int float)) (if (eq? t 'int) 'i64 'f64))   ; the checker's (118c)
           ((memq t (cons 'f64 (cons 'str (cons 'bool sized-types)))) t)
           ((and (pair? t) (eq? (car t) 'vector)) (list 'slice (c-field-type (cadr t) seen)))
           ((sym? t) (c-struct t seen))
@@ -58,11 +58,11 @@
              (if (memq n seen)
                  (list 'variant n)          ; inside itself: named, laid out once
                  (list 'variant n
-                       (map (fn (c) (list c (c-fields (declared c) (cons n seen))))
+                       (map (fn (c) (list (tag-of c) (c-fields (declared c) (cons n seen))))   ; by tag (118c)
                             (desc-cases d)))))
             ((not (null? (desc-variant d)))
              (error "c-export:" n "is a case of" (desc-variant d) "- use" (desc-variant d)))
-            (else (list 'struct n (c-fields d seen)))))))
+            (else (list 'struct (desc-tag d) (c-fields d seen)))))))
 
 (def~ c-type
   (fn (t)

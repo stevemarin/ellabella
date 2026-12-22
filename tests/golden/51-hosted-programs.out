@@ -2,88 +2,88 @@
    static V g_make_ref(V v_name_1);
    static V g_make_lit(V v_n_1);
    static V g_make_add(V v_a_1, V v_b_2);
-   static V g_make_mul(V v_a_1_33, V v_b_2_34);
-   static V g_make_bind(V v_name_1_40, V v_e_2, V v_body_3);
+   static V g_make_mul(V v_a_1_35, V v_b_2_36);
+   static V g_make_bind(V v_name_1_42, V v_e_2, V v_body_3);
    static V g_build(V v_depth_1_2, V v_seed_2_3);
    static V g_size(V v_e_1);
    static V g_assoc(V v_k_1, V v_al_2);
-   static V g_evaluate(V v_e_1_76, V v_env_2);
+   static V g_evaluate(V v_e_1_79, V v_env_2);
    static V g_run_tree(V v_depth_1, V v_seed_2);
    static V lam_1(V v_d_1, V v_s_2);
    static V lam_1_clo(V self, V a0, V a1);
 evaluate, in C:
-   static V g_evaluate(V v_e_1_76, V v_env_2) {
+   static V g_evaluate(V v_e_1_79, V v_env_2) {
      EB_ENTER;
    top:;
-     V t_77 = EB_BOOL(eb_record_of(v_e_1_76, k_14));
-     V t_117;
-     if (eb_cond(t_77, "cond")) {
-       V t_78 = eb_record_get(v_e_1_76, k_14, EB_FIX(0L));
-       V v_n_3 = t_78;
-       t_117 = v_n_3;
+     V t_80 = EB_BOOL(eb_record_of(v_e_1_79, k_16));
+     V t_120;
+     if (eb_cond(t_80, "cond")) {
+       V t_81 = eb_record_get(v_e_1_79, k_16, EB_FIX(0L));
+       V v_n_3 = t_81;
+       t_120 = v_n_3;
      } else {
-       V t_79 = EB_BOOL(eb_record_of(v_e_1_76, k_10));
-       V t_116;
-       if (eb_cond(t_79, "cond")) {
-         V t_80 = eb_record_get(v_e_1_76, k_10, EB_FIX(0L));
-         V v_x_4 = t_80;
-         V t_89 = g_assoc(v_x_4, v_env_2);
-         V t_90 = eb_cdr(t_89);
-         t_116 = t_90;
+       V t_82 = EB_BOOL(eb_record_of(v_e_1_79, k_11));
+       V t_119;
+       if (eb_cond(t_82, "cond")) {
+         V t_83 = eb_record_get(v_e_1_79, k_11, EB_FIX(0L));
+         V v_x_4 = t_83;
+         V t_92 = g_assoc(v_x_4, v_env_2);
+         V t_93 = eb_cdr(t_92);
+         t_119 = t_93;
        } else {
-         V t_91 = EB_BOOL(eb_record_of(v_e_1_76, k_27));
-         V t_115;
-         if (eb_cond(t_91, "cond")) {
-           V t_92 = eb_record_get(v_e_1_76, k_27, EB_FIX(0L));
-           V v_a_5 = t_92;
-           V t_93 = eb_record_get(v_e_1_76, k_27, EB_FIX(1L));
-           V v_b_6 = t_93;
-           V t_94 = g_evaluate(v_a_5, v_env_2);
-           V t_95 = g_evaluate(v_b_6, v_env_2);
-           V t_96 = eb_add(t_94, t_95);
-           t_115 = t_96;
+         V t_94 = EB_BOOL(eb_record_of(v_e_1_79, k_29));
+         V t_118;
+         if (eb_cond(t_94, "cond")) {
+           V t_95 = eb_record_get(v_e_1_79, k_29, EB_FIX(0L));
+           V v_a_5 = t_95;
+           V t_96 = eb_record_get(v_e_1_79, k_29, EB_FIX(1L));
+           V v_b_6 = t_96;
+           V t_97 = g_evaluate(v_a_5, v_env_2);
+           V t_98 = g_evaluate(v_b_6, v_env_2);
+           V t_99 = eb_add(t_97, t_98);
+           t_118 = t_99;
          } else {
-           V t_97 = EB_BOOL(eb_record_of(v_e_1_76, k_35));
-           V t_114;
-           if (eb_cond(t_97, "cond")) {
-             V t_98 = eb_record_get(v_e_1_76, k_35, EB_FIX(0L));
-             V v_a_7 = t_98;
-             V t_99 = eb_record_get(v_e_1_76, k_35, EB_FIX(1L));
-             V v_b_8 = t_99;
-             V t_100 = g_evaluate(v_a_7, v_env_2);
-             V t_101 = g_evaluate(v_b_8, v_env_2);
-             V t_102 = eb_mul(t_100, t_101);
-             V t_103 = eb_mod(t_102, EB_FIX(1000003L));
-             t_114 = t_103;
+           V t_100 = EB_BOOL(eb_record_of(v_e_1_79, k_37));
+           V t_117;
+           if (eb_cond(t_100, "cond")) {
+             V t_101 = eb_record_get(v_e_1_79, k_37, EB_FIX(0L));
+             V v_a_7 = t_101;
+             V t_102 = eb_record_get(v_e_1_79, k_37, EB_FIX(1L));
+             V v_b_8 = t_102;
+             V t_103 = g_evaluate(v_a_7, v_env_2);
+             V t_104 = g_evaluate(v_b_8, v_env_2);
+             V t_105 = eb_mul(t_103, t_104);
+             V t_106 = eb_mod(t_105, EB_FIX(1000003L));
+             t_117 = t_106;
            } else {
-             V t_104 = EB_BOOL(eb_record_of(v_e_1_76, k_41));
-             V t_113;
-             if (eb_cond(t_104, "cond")) {
-               V t_105 = eb_record_get(v_e_1_76, k_41, EB_FIX(0L));
-               V v_x_9 = t_105;
-               V t_106 = eb_record_get(v_e_1_76, k_41, EB_FIX(1L));
-               V v_v_10 = t_106;
-               V t_107 = eb_record_get(v_e_1_76, k_41, EB_FIX(2L));
-               V v_body_11 = t_107;
-               V t_108 = g_evaluate(v_v_10, v_env_2);
-               V t_109 = eb_cons(v_x_9, t_108);
-               V t_110 = eb_cons(t_109, v_env_2);
-               eb_tail(&eb_f, 2, (V *[]){&v_e_1_76, &v_env_2}, (V[]){v_body_11, t_110});
+             V t_107 = EB_BOOL(eb_record_of(v_e_1_79, k_44));
+             V t_116;
+             if (eb_cond(t_107, "cond")) {
+               V t_108 = eb_record_get(v_e_1_79, k_44, EB_FIX(0L));
+               V v_x_9 = t_108;
+               V t_109 = eb_record_get(v_e_1_79, k_44, EB_FIX(1L));
+               V v_v_10 = t_109;
+               V t_110 = eb_record_get(v_e_1_79, k_44, EB_FIX(2L));
+               V v_body_11 = t_110;
+               V t_111 = g_evaluate(v_v_10, v_env_2);
+               V t_112 = eb_cons(v_x_9, t_111);
+               V t_113 = eb_cons(t_112, v_env_2);
+               eb_tail(&eb_f, 2, (V *[]){&v_e_1_79, &v_env_2}, (V[]){v_body_11, t_113});
                goto top;
-               t_113 = EB_NIL;
+               t_116 = EB_NIL;
              } else {
-               V t_112 = eb_error(2, (V[]){k_111, v_e_1_76});
-               t_113 = t_112;
+               V t_115 = eb_error(2, (V[]){k_114, v_e_1_79});
+               t_116 = t_115;
              }
-             t_114 = t_113;
+             t_117 = t_116;
            }
-           t_115 = t_114;
+           t_118 = t_117;
          }
-         t_116 = t_115;
+         t_119 = t_118;
        }
-       t_117 = t_116;
+       t_120 = t_119;
      }
-     return EB_LEAVE(t_117);
+     return EB_LEAVE(t_120);
    }
 
 === 2. run and the hosted C agree

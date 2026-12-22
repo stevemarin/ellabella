@@ -128,8 +128,10 @@
 (show-lines "struct vec2 {" (kernel-header rotate))
 (print "C:  " (vec2-show ((c-load rotate) (make-vec2 1.0 2.0) 0.5)))
 (print "run:" (vec2-show ((run rotate-code) (make-vec2 1.0 2.0) 0.5)))
-(print "valid (1.0 2.0):" (vec2-valid? (make-vec2 1.0 2.0)) "  valid (1 2.0):" (vec2-valid? (make-vec2 1 2.0)))
-(report "C, an integer field:" (fn () ((c-load rotate) (make-vec2 1 2.0) 0.5)))
+(def (bad-vec2) (make-record (record-tag (make-vec2 0.0 0.0)) 1 2.0))   ; past make-vec2's check of its fields (118c)
+(print "valid (1.0 2.0):" (vec2-valid? (make-vec2 1.0 2.0)) "  valid (1 2.0):" (vec2-valid? (bad-vec2)))
+(report "C, an integer field:" (fn () ((c-load rotate) (bad-vec2) 0.5)))
+(report "make-vec2 1 2.0:" (fn () (make-vec2 1 2.0)))
 
 ;; ---------------------------------------- 5. C's doubles
 (print "")

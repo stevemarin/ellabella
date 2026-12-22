@@ -6,7 +6,7 @@
 # interpreter left in it.
 
 variant expr:
-    lit(n: num)
+    lit(n: int)
     arg()
     add(a: expr, b: expr)
     mul(a: expr, b: expr)

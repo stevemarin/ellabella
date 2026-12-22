@@ -39,7 +39,7 @@
 (def wide (foldl (fn (m i) (map-set m (string->symbol (string-append "k" (show i))) i)) empty-map (range 0 24)))
 (print "24 symbols:" (map-keys wide))
 (print "in data:   " (vector (map-of (list (cons 'n 1))) (list empty-map)))
-(record point (x num) (y num))
+(record point (x any) (y int))
 (print "in a record:" (make-point (map-of (list (cons "q" `(+ 1 2)))) 0))
 
 ;; ---------------------------------------- builders

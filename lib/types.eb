@@ -15,7 +15,7 @@
 ;;   (sig-of-fn f)                  a Core (fn params body)'s signature, or #f
 
 (import "code.eb")
-(export typed-entry-check typed-value-check type-text type-check-forms type-check-program type-check-full sig-of-fn
+(export typed-entry-check typed-value-check entry-fail-text value-fail-text with-inferred-checks type-text type-check-forms type-check-program type-check-full sig-of-fn
         type-error-hints inferred-text)
 
 ;; ---------------------------------------------------------------- printing
@@ -25,6 +25,7 @@
         ((eq? t #t) "true") ((eq? t #f) "false")
         ((not (pair? t)) (show t))
         ((eq? (car t) 'quote) (string-append "'" (surface-name (cadr t))))   ; a literal type (118a)
+        ((eq? (car t) '%variant) (type-text (cadr t)))
         ((memq-sym (car t) '(union either)) (union-text (cdr t)))
         ((eq? (car t) 'tuple) (string-concat (list "[" (type-texts (cdr t)) "]")))
         ((eq? (car t) 'pair) (string-concat (list (type-text (cadr t)) " . " (type-text (caddr t)))))
@@ -74,6 +75,7 @@
   (cond ((and (pair? t) (eq? (car t) 'code)) (code-value? v))
         ((and (pair? t) (memq-sym (car t) '(union either))) (or (code-value? v) (any-of? (fn (m) (shallow? m v tps)) (cdr t))))
         ((and (pair? t) (eq? (car t) 'quote)) (or (code-value? v) (eq? v (cadr t))))   ; a literal type: == (118a)
+        ((and (pair? t) (eq? (car t) '%variant)) (or (code-value? v) (record-in? v (caddr t))))   ; its cases (118c)
         ((or (eq? t #t) (eq? t #f)) (or (code-value? v) (eq? v t)))
         ((code-value? v) #t)
         ((sym? t)
@@ -84,6 +86,7 @@
                ((eq? t 'sym) (sym? v))
                ((eq? t 'bool) (or (eq? v #t) (eq? v #f)))
                ((eq? t (string->symbol "nil")) (null? v))
+               ((tag? t) (record-of? v t))   ; a declared record (118c)
                (else (or (record-of? v t) (user-record? v)))))
         ((not (pair? t)) #t)
         ((eq? (car t) 'list) (or (null? v) (pair? v)))
@@ -95,6 +98,14 @@
         ((eq? (car t) 'key-of) (record-of? v 'key-in))
         ((eq? (car t) 'fn) (or (record-of? v 'closure) (record-of? v 'prim) (host-fn? v)))
         (else #t)))
+(def (tag? t) (< (module-name-end (symbol->string t) 0) (string-length (symbol->string t))))   ; name·qN
+;; An annotation's variant is (%variant tag case-tags) (prelude.eb's
+;; type-with-tags): its cases are the shallow check's; the checker reads tag.
+(def (variants-as-tags t)
+  (cond ((not (pair? t)) t)
+        ((eq? (car t) 'quote) t)
+        ((eq? (car t) '%variant) (cadr t))
+        (else (map variants-as-tags t))))
 (def (user-record? v)
   (and (record? v) (not (record-in? v '(closure prim code locus syntax globalref)))))
 (def (memq-sym x xs) (and (pair? xs) (or (eq? x (car xs)) (memq-sym x (cdr xs)))))
@@ -107,15 +118,25 @@
                        ((shallow? (cadr (car ps)) (car as) tps) (go (cdr ps) (cdr as)))
                        (else (error (string-concat
                                      (list (surface-name (car sig)) ": " (param-label (car (car ps))) " is "
-                                           (a-type (cadr (car ps))) ", got " (show-value (car as))))))))
+                                           (a-type (cadr (car ps))) ", got " (show-value (car as)) (same-name-note (cadr (car ps)) (car as))))))))
       (go (caddr sig) args))))
+;; A record of another declaration with the type's name (118c): say so, as
+;; "a point, got #<point 0 0>" alone reads as no error.
+(def (same-name-note t v)
+  (if (and (sym? t) (record? v) (not (eq? (record-tag v) t)) (equal? (surface-name (record-tag v)) (surface-name t)))
+      (string-append " (another module's " (surface-name t) ")")
+      ""))
+(def (entry-fail-text sig p)            ; "f: x is an int, got": a compiled check's message, before the value (118c)
+  (string-concat (list (surface-name (car sig)) ": " (param-label (car p)) " is " (a-type (cadr p)) ", got")))
+(def (value-fail-text x t)             ; "x is an int, got": the same for a binding's check
+  (string-concat (list (surface-name x) " is " (a-type t) ", got")))
 (def (param-label x) (if (int? x) (string-append "argument " (show x)) (surface-name x)))
 (def (a-type t)                         ; "an int", "a list[t]"
   (let s (type-text t)
     (string-append (if (memq-sym (string->symbol (substring s 0 1)) '(a e i o u)) "an " "a ") s)))
 (def (typed-value-check x t v)
   (if (shallow? t v nil) v
-      (error (string-concat (list (surface-name x) " is " (a-type t) ", got " (show-value v))))))
+      (error (string-concat (list (surface-name x) " is " (a-type t) ", got " (show-value v) (same-name-note t v))))))
 
 ;; ---------------------------------------------------------------- the checker (§7.3)
 ;; (type-check-forms forms sigs prims instances) -> the errors, a list of
@@ -454,7 +475,7 @@
 ;; ---------------------------------------------------------------- signatures
 (def (sig-of-entry e)                   ; a def's body (do (typed-entry 'SIG x ...) ...): SIG, or #f
   (if (and (thead? e 'do) (> (tlen e) 1) (thead? (titem e 1) 'typed-entry))
-      (let q (titem (titem e 1) 1) (if (quoted? q) (quoted-datum q) #f))   ; a splice's is a constant (94c)
+      (let q (titem (titem e 1) 1) (if (quoted? q) (variants-as-tags (quoted-datum q)) #f))   ; a splice's is a constant (94c)
       #f))
 (def (entry-sig s)                      ; SIG (f tparams ((x t) ...) result) -> (tparams params result labels)
   (list (cadr s) (map cadr (caddr s)) (cadddr s) (map car (caddr s))))
@@ -527,7 +548,7 @@
          (do (match-exhaustive! tc (tfrom e 1) env e) (each-of-list (fn (a) (ty tc a env)) (tfrom e 1)) '%none))
         ((eq? h 'typed-entry) nil-type)
         ((and (eq? h 'typed-value) (= (tlen e) 4) (quoted? (titem e 2)))
-         (let t (quoted-datum (titem e 2))
+         (let t (variants-as-tags (quoted-datum (titem e 2)))
            (do (check tc (titem e 3) t env (string-append (surface-name (quoted-datum (titem e 1))) " is")) t)))
         (else (ty-app tc e h env))))
 (def (last-type tc xs env) (if (null? xs) nil-type (let t (ty tc (car xs) env) (if (null? (cdr xs)) t (last-type tc (cdr xs) env)))))
@@ -768,7 +789,11 @@
     (if (sym? tag) (map-get (tc-get tc 'instances) (cons (string->symbol (string-concat (list "%" (symbol->string tr) "-instance"))) tag) #f) #f)))
 (def (supply-forms forms sup) (if (null? sup) forms (map (fn (f) (supply-in f sup)) forms)))
 (def (supply-in e sup)
-  (if (not (core? e)) e
+  (cond ((not (core? e)) e)
+        ((let hit (assq-eq e sup) (and (pair? hit) (eq? (cadr hit) 'arm))) (supply-in (caddr (assq-eq e sup)) sup))   ; (118c)
+        (else (supply-call e sup))))
+(def (supply-call e sup)
+  (if #f e
       (let* ((xs (core-items e))
              (ys (list->vector (map (fn (x) (supply-in x sup)) (vec->list xs))))
              (hit (assq-eq e sup))
@@ -933,9 +958,11 @@
         (else #f)))
 (def (scan-form! tc f)                  ; the file's signatures, records and variants, before any body
   (let d (def-fn f)
-    (cond ((and (pair? d) (pair? (sig-of-entry (caddr d)))) (map-set! (tc-get tc 'sigs) (car d) (entry-sig (sig-of-entry (caddr d)))))
+    (cond ((and (thead? f 'def) (= (tlen f) 3) (sym? (titem f 1)) (record-constructor? (titem f 1) (titem f 2)))
+           (record-constructor! tc (titem f 1) (titem f 2)))
+          ((and (pair? d) (pair? (sig-of-entry (caddr d)))) (map-set! (tc-get tc 'sigs) (car d) (entry-sig (sig-of-entry (caddr d)))))
           ((and (thead? f 'def) (= (tlen f) 3) (thead? (titem f 2) 'typed-value) (quoted? (titem (titem f 2) 2)))
-           (map-set! (tc-get tc 'values) (titem f 1) (quoted-datum (titem (titem f 2) 2))))
+           (map-set! (tc-get tc 'values) (titem f 1) (variants-as-tags (quoted-datum (titem (titem f 2) 2)))))
           ((pair? (named-instance-def tc f)) (map-set! (tc-get tc 'named) (titem f 1) (named-instance-def tc f)))
           ((and (thead? f 'def) (= (tlen f) 3) (sym? (titem f 1))) (record-constructor! tc (titem f 1) (titem f 2)))
           (else nil))))
@@ -1019,7 +1046,7 @@
 ;; (type-error-hints info msg) -> hints for a run-time error's message
 (def (type-error-hints info msg)
   (let* ((lines (cdr (assq-sym 'def-lines info))) (flows (cdr (assq-sym 'flows info)))
-         (at (if (type-error-message? msg) (error-site msg lines) #f)))
+         (at (if (and (type-error-message? msg) (< (string-find msg "'s inferred result is " 0) 0)) (error-site msg lines) #f)))   ; --check-inferred's says itself (118c)
     (if (not (pair? at)) nil
         (let* ((d (car at))
                (fs (keep (fn (f) (and (eq? (vector-ref f 0) (caddr d)) (pair? (vector-ref f 3)) (type-named? (vector-ref f 2) msg))) flows)))
@@ -1061,30 +1088,39 @@
 
 ;; ---------------------------------------------------------------- declarations (118a)
 ;; The records and variants in the file's scope, from their descriptors:
-;; (record name ((field type) ...) variant), (variant name (case ...)).
-;; A field's type is as declared (num any, a sized integer int); option's
-;; cases are the prelude's (92).
+;; (record name ((field type) ...) variant tag), (variant name (case ...)
+;; tag case-tags), each known by its tag (118c; a descriptor without one by
+;; its name). A field's type is as declared (a sized integer int, f64 float,
+;; a record's or variant's name in scope its tag); option's cases are the
+;; prelude's (92).
 (def (declare-decls! tc decls)
-  (do (each-of-list (fn (d) (cond ((and (pair? d) (eq? (car d) 'record) (sym? (cadr d)) (list? (caddr d)))
-                                   (declare-record! tc (cadr d) (map (fn (f) (if (and (pair? f) (pair? (cdr f))) (decl-field-type (cadr f)) 'any)) (caddr d))
-                                                    (map (fn (f) (if (pair? f) (car f) f)) (caddr d))))
-                                  ((and (pair? d) (eq? (car d) 'variant) (sym? (cadr d)) (list? (caddr d)))
-                                   (tc-set! tc 'variants (cons (cons (cadr d) (caddr d)) (tc-get tc 'variants))))
-                                  (else nil)))
-                    decls)
-      (declare-record! tc 'some '(any) '(value))
-      (declare-record! tc 'none nil nil)
-      (tc-set! tc 'variants (cons '(option some none) (tc-get tc 'variants)))))
+  (let tags (foldl (fn (m d) (if (and (pair? d) (memq-sym (car d) '(record variant)) (pair? (cdr d)) (sym? (cadr d)))
+                                 (map-set m (cadr d) (decl-tag d)) m))
+                   empty-map decls)
+    (do (each-of-list (fn (d) (cond ((and (pair? d) (eq? (car d) 'record) (sym? (cadr d)) (list? (caddr d)))
+                                     (declare-record! tc (decl-tag d)
+                                                      (map (fn (f) (if (and (pair? f) (pair? (cdr f))) (decl-field-type (cadr f) tags) 'any)) (caddr d))
+                                                      (map (fn (f) (if (pair? f) (car f) f)) (caddr d))))
+                                    ((and (pair? d) (eq? (car d) 'variant) (sym? (cadr d)) (list? (caddr d)))
+                                     (tc-set! tc 'variants (cons (cons (decl-tag d) (if (> (length d) 4) (nth-of d 4) (caddr d)))
+                                                                 (tc-get tc 'variants))))
+                                    (else nil)))
+                      decls)
+        (declare-record! tc 'some '(any) '(value))
+        (declare-record! tc 'none nil nil)
+        (tc-set! tc 'variants (cons '(option some none) (tc-get tc 'variants))))))
+(def (decl-tag d) (let i (if (eq? (car d) 'record) 4 3) (if (> (length d) i) (nth-of d i) (cadr d))))
 (def (list? x) (or (null? x) (and (pair? x) (list? (cdr x)))))
 (def (declare-record! tc r ts names)
   (do (tc-set! tc 'records (cons r (tc-get tc 'records)))
       (map-set! (tc-get tc 'decl-fields) r ts)
       (map-set! (tc-get tc 'fields) r (map-pairs (fn (x t) (list x t)) names ts))))
-(def (decl-field-type t)
+(def (decl-field-type t tags)
   (cond ((memq-sym t '(i8 i16 i32 i64 u8 u16 u32 u64)) 'int)
-        ((eq? t 'num) 'any)
-        ((pair? t) (cons (car t) (map decl-field-type (cdr t))))
-        ((or (sym? t) (null? t)) (if (null? t) nil-type t))
+        ((eq? t 'f64) 'float)
+        ((pair? t) (cons (car t) (map (fn (a) (decl-field-type a tags)) (cdr t))))
+        ((null? t) nil-type)
+        ((sym? t) (map-get tags t t))
         (else 'any)))
 
 ;; ---------------------------------------------------------------- records (94)
@@ -1096,11 +1132,25 @@
 ;; already known to be a record, one branch is dead and not checked. p.x
 ;; tries each record with a field x and ends in (error "no field x in" v),
 ;; so on a known record, a field it lacks is an error now.
+;; A constructor's body is (make-record 'tag x ...), after its fields'
+;; check when it has one, (do (typed-entry 'SIG x ...) (make-record ...))
+;; (118c); -> the make-record, or #f.
+(def (constructor-make f)
+  (if (and (thead? f 'fn) (= (tlen f) 3))
+      (let b (titem f 2)
+        (cond ((thead? b 'make-record) b)
+              ((and (thead? b 'do) (= (tlen b) 3) (thead? (titem b 1) 'typed-entry) (thead? (titem b 2) 'make-record)) (titem b 2))
+              (else #f)))
+      #f))
+(def (record-constructor? name f)
+  (let m (constructor-make f)
+    (and (not (eq? m #f)) (quoted? (titem m 1)) (sym? (quoted-datum (titem m 1)))
+         (eq? (base-name name) (string->symbol (string-append "make-" (symbol->string (base-name (quoted-datum (titem m 1)))))))
+         (equal? (params-of f) (tfrom m 2)))))
 (def (record-constructor! tc name f)
-  (if (and (thead? f 'fn) (= (tlen f) 3) (thead? (titem f 2) 'make-record) (quoted? (titem (titem f 2) 1)))
-      (let* ((r (quoted-datum (titem (titem f 2) 1))) (ps (params-of f)))
-        (if (and (sym? r) (eq? (base-name name) (string->symbol (string-append "make-" (symbol->string r))))
-                 (equal? ps (tfrom (titem f 2) 2)))
+  (if (record-constructor? name f)
+      (let* ((m (constructor-make f)) (r (quoted-datum (titem m 1))) (ps (params-of f)))
+        (if #t
             (let ts (map-get (tc-get tc 'decl-fields) r (map (fn (x) 'any) ps))   ; declared field types, inferring (118a)
               (let ts (if (= (length ts) (length ps)) ts (map (fn (x) 'any) ps))
                 (do (tc-set! tc 'records (cons r (tc-get tc 'records)))
@@ -1127,8 +1177,17 @@
           (if (not (pair? n)) (list (cons th env) (cons el env))
               (let have (walk tc (ty-name tc (car n) env))
                 (cond ((not (record-name? tc have)) (list (cons th (map-set env (car n) (cadr n))) (cons el env)))
-                      ((eq? have (cadr n)) (list (cons th env)))
-                      (else (list (cons el env))))))))))
+                      ((eq? have (cadr n)) (do (known-arm! tc e th) (list (cons th env))))
+                      (else (do (known-arm! tc e el) (list (cons el env)))))))))))
+;; The arm such an if takes, its test's record known from annotations (90's
+;; pass only): the form becomes that arm (118c), so p.x on a known record is
+;; its one record-get, not prelude.eb's field-chain of a test per record
+;; with an x. record-get checks the tag, so an annotated result that broke
+;; its promise is an error there, not a wrong value.
+(def (known-arm! tc e arm)
+  (if (and (not (infer? tc)) (core? arm))
+      (tc-set! tc 'supplied (cons (list e 'arm arm) (tc-get tc 'supplied)))
+      nil))
 (def (narrowing90 tc test)              ; (record-of? x 'r), r a record the checker knows -> (x r), else #f
   (if (and (thead? test 'record-of?) (= (tlen test) 3) (sym? (titem test 1)))
       (let r (quoted-record tc (titem test 2)) (if (sym? r) (list (titem test 1) r) #f))
@@ -1312,3 +1371,48 @@
                              e))
                    nil)
                'any)))))
+
+;; ---------------------------------------------------------------- --check-inferred (118c)
+;; (with-inferred-checks forms info): forms, each call of an unannotated
+;; top-level def whose result was inferred past any (info's defs, tc-info)
+;; checked against that type when it returns, shallowly, by typed-value:
+;; "parse's inferred result is an int, got #<some 3>". Only a call that
+;; isn't in tail position: a tail call's value is its caller's, checked
+;; where that is called, and a loop keeps running in constant space. Code
+;; in brackets is left alone. staged-types.md §2 asks this of the corpus
+;; before instances are resolved from inferred types.
+(def (with-inferred-checks forms info)
+  (let rs (foldl (fn (m d) (let r (caddr d) (if (checkable-inferred? r) (map-set m (car d) (if (eq? r '%none) '(union) r)) m)))
+                 empty-map (let ds (assq-sym 'defs info) (if (pair? ds) (cdr ds) nil)))
+    (if (= (map-size rs) 0) forms (map (fn (f) (ic-walk f rs #f)) forms))))
+(def (checkable-inferred? r) (and (not (any-type? r)) (datum-type? r)))
+(def (datum-type? t) (cond ((tvar? t) #f) ((pair? t) (and (datum-type? (car t)) (datum-type? (cdr t)))) (else #t)))
+(def (ic-walk e rs tail)
+  (if (not (core? e)) e
+      (let* ((xs (vec->list (core-items e))) (h (if (pair? xs) (car xs) #f)))
+        (cond ((null? xs) e)
+              ((memq-sym h '(quote %const code)) e)
+              ((eq? h 'fn) (ic-rebuild e (cons 'fn (cons (cadr xs) (ic-last (cddr xs) rs #t)))))
+              ((eq? h 'def) (ic-rebuild e (cons 'def (cons (cadr xs) (map (fn (x) (ic-walk x rs #f)) (cddr xs))))))
+              ((eq? h 'if) (ic-rebuild e (cons 'if (cons (ic-walk (cadr xs) rs #f) (map (fn (x) (ic-walk x rs tail)) (cddr xs))))))
+              ((memq-sym h '(do and or)) (ic-rebuild e (cons h (ic-last (cdr xs) rs tail))))
+              ((and (eq? h 'let) (= (length xs) 4))
+               (ic-rebuild e (list 'let (cadr xs) (ic-walk (caddr xs) rs #f) (ic-walk (cadddr xs) rs tail))))
+              ((eq? h 'letrec) (ic-rebuild e (cons 'letrec (ic-last (cdr xs) rs tail))))
+              ((eq? h 'cond) (ic-rebuild e (cons 'cond (map (fn (c) (if (core? c) (ic-rebuild c (ic-clause (vec->list (core-items c)) rs tail)) c)) (cdr xs)))))
+              (else
+               (let call (ic-rebuild e (map (fn (x) (ic-walk x rs #f)) xs))
+                 (if (and (not tail) (sym? h) (map-has? rs h))
+                     (core (vector 'typed-value (core (vector 'quote (string->symbol (string-append (surface-name h) "'s inferred result"))) (core-where e))
+                                   (core (vector 'quote (map-get rs h)) (core-where e)) call)
+                           (core-where e))
+                     call)))))))
+(def (ic-last xs rs tail)               ; each non-tail, the last as the form is
+  (cond ((null? xs) nil)
+        ((null? (cdr xs)) (list (ic-walk (car xs) rs tail)))
+        (else (cons (ic-walk (car xs) rs #f) (ic-last (cdr xs) rs tail)))))
+(def (ic-clause xs rs tail)             ; a cond's (test body ...)
+  (if (null? xs) nil (cons (if (eq? (car xs) 'else) 'else (ic-walk (car xs) rs #f)) (ic-last (cdr xs) rs tail))))
+(def (ic-rebuild e ys)
+  (let zs (list->vector ys)
+    (if (= (length (record-fields e)) 3) (make-record 'core zs (core-where e) (record-get e 'core 2)) (core zs (core-where e)))))

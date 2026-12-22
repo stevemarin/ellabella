@@ -2,7 +2,7 @@
 #
 #   ./eb experiments/94-records.ella
 #
-# A record is declared, record point(x: num, y: num), and since 94:
+# A record is declared, record point(x: int, y: int), and since 94:
 #
 # - p.x reads a field. The reader makes it (%field p x), which tries each
 #   record in scope with a field x; a value that is none of them is an
@@ -27,12 +27,12 @@ def first_line(s, i):
     if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
     else: first_line(s, i + 1)
 
-record point(x: num, y: num)
+record point(x: int, y: int)
 record segment(a: point, b: point)
-record box(x: num, w: num)
+record box(x: int, w: int)
 variant shape:
-    circle(r: num)
-    rect(w: num, h: num)
+    circle(r: int)
+    rect(w: int, h: int)
 
 p = make_point(3, 4)
 s = make_segment(p, make_point(6, 8))
@@ -129,7 +129,7 @@ def verdict(r):
     elif null?(cdr(r)): "fine"
     else: first_line(car(cdr(r)), 0)
 
-decl = "record point(x: num, y: num)\nrecord box(x: num, w: num)\nvariant shape:\n    circle(r: num)\n    rect(w: num, h: num)\n"
+decl = "record point(x: int, y: int)\nrecord box(x: int, w: int)\nvariant shape:\n    circle(r: int)\n    rect(w: int, h: int)\n"
 building("a known field:        ", string_append(decl, "def f(p: point): p.x\n"))
 building("no record has it:     ", string_append(decl, "def f(p): p.z\n"))
 building("a point's w:          ", string_append(decl, "def f(p: point): p.w\n"))

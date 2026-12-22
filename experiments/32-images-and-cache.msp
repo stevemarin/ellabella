@@ -26,7 +26,7 @@
 ; whose value is a resource. tests/cache.py runs experiments twice with an
 ; empty cache and compares both runs with the golden output.
 
-(record point (x num) (y num))
+(record point (x int) (y int))
 (def (power n x) (if (= n 0) `1 `(* ~x ~(power (- n 1) x))))
 (def (gen-cube) (gen-fn '(x) (fn (xs) (power 3 (car xs)))))
 

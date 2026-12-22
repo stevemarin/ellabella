@@ -120,21 +120,21 @@
 
 ;; ================================================================ records (24)
 ;;
-;;   (record point (x num) (y num))
+;;   (record point (x int) (y int))
 ;;       defines make-point, point?, point-x, point-y, and binds point at
-;;       stage -1 to its descriptor, (record point ((x num) (y num)) ()).
-;;   (variant shape (circle (r num)) (rect (w num) (h num)))
+;;       stage -1 to its descriptor, (record point ((x int) (y int)) () tag).
+;;   (variant shape (circle (r int)) (rect (w int) (h int)))
 ;;       one record type per case (make-circle, circle-r, ...), shape?, and
-;;       shape's descriptor, (variant shape (circle rect)).
+;;       shape's descriptor, (variant shape (circle rect) tag case-tags).
 ;;   (match e ((circle r) body ...) ((rect w _) body ...) (else body ...))
 ;;       dispatches on the record type and binds fields by position. Without
 ;;       an else, a match over a variant must handle every case, checked
 ;;       while the file is built.
 ;;   ~(derive-eq point)  ~(derive-show point)  ~(derive-validate point)
 ;;       define point-eq?, point-show and point-valid? by reading the
-;;       descriptor. Field types: num str sym bool any (list t) (vector t),
-;;       the sized integers i8 i16 i32 u8 u16 u32 u64 (48: a num in its
-;;       range, a C type when exported) and declared record or variant names.
+;;       descriptor. Field types: the checker's (int float str sym bool any,
+;;       list[t] and the rest: 118c), the sized integers i8 ... u64 (48: an
+;;       int in its range, a C type when exported), f64, declared names.
 ;;
 ;; A descriptor is plain data, read at stage -1 with (declared 'name). That
 ;; is the whole of reflection: no program text is inspected, only what the
@@ -159,19 +159,19 @@
 
 (def~ record-defs
   (fn (d)
-    (let* ((n (desc-name d)) (fs (desc-fields d)))
+    (let* ((n (desc-name d)) (fs (desc-fields d)) (t (qualified-name n)))   ; its tag: the declaration's own (118c)
       (gen-do
         (append
-          (list (gen-def~ n (lift d))
+          (list (gen-def~ n (lift (list 'record n fs (desc-variant d) t)))
                 (gen-def (symbol-append "make-" n)
                   (gen-fn (map car fs)
-                    (fn (xs) (gen-app `make-record (cons (lift n) xs)))))
-                (gen-def (symbol-append n "?") `(fn (v) (record-of? v ~(lift n)))))
+                    (fn (xs) (checked-make n fs t xs))))
+                (gen-def (symbol-append n "?") `(fn (v) (record-of? v ~(lift t)))))
           (map-index (fn (f i) (gen-def (name-of n (car f))
-                                 `(fn (r) (record-get r ~(lift n) ~(lift i)))))
+                                 `(fn (r) (record-get r ~(lift t) ~(lift i)))))
                      fs 0))))))
 
-(def~ (record name . fields)       ; the surface syntax's record point(x: num): (record (point (x num)))
+(def~ (record name . fields)       ; the surface syntax's record point(x: int): (record (point (x int)))
   (let d (syntax->datum name)
     (if (pair? d)
         (record-defs (list 'record (car d) (cdr d) nil))
@@ -182,8 +182,8 @@
          (cs (map syntax->datum (clauses-of cases)))
          (names (map car cs)))
     (gen-do
-      (cons (gen-def~ n (lift (list 'variant n names)))
-        (cons (gen-def (symbol-append n "?") `(fn (v) (record-in? v ~(lift names))))
+      (cons (gen-def~ n (lift (list 'variant n names (qualified-name n) (map (fn (c) (qualified-name c)) names))))
+        (cons (gen-def (symbol-append n "?") `(fn (v) (record-in? v ~(lift (map (fn (c) (qualified-name c)) names)))))
           (map (fn (c) (record-defs (list 'record (car c) (cdr c) n))) cs))))))
 
 ;; ------------------------------------------------------------------ match
@@ -195,8 +195,8 @@
           (let* ((d (case-declared (car p))) (n (desc-name d)) (fs (desc-fields d)))
             (if (not (= (length (cdr p)) (length fs)))
                 (error "match:" p "binds" (length (cdr p)) "fields, but" n "has" (length fs))
-                (cons `(record-of? ~t ~(lift n))
-                      (match-bind t n (cdr p) 0 nil body))))))))
+                (cons `(record-of? ~t ~(lift (desc-tag d)))
+                      (match-bind t (desc-tag d) (cdr p) 0 nil body))))))))
 
 (def~ match-bind                   ; bind the pattern's fields, then the body
   (fn (t n vars i binds body)
@@ -236,7 +236,7 @@
 ;; variant, one per case plus one that dispatches on the case. A field of a
 ;; declared type calls that type's derived function, so derive the field
 ;; types too.
-(def~ field-ref (fn (n i r) `(record-get ~r ~(lift n) ~(lift i))))
+(def~ field-ref (fn (n i r) `(record-get ~r ~(lift (tag-of n)) ~(lift i))))   ; n a record's name
 
 (def~ list-all                     ; code: does (ok x) hold for each x of xs?
   (fn (ok xs)
@@ -259,7 +259,7 @@
   (fn (d suffix xs default)
     (gen-cond
       (append
-        (map (fn (c) (cons `(record-of? ~(car xs) ~(lift c))
+        (map (fn (c) (cons `(record-of? ~(car xs) ~(lift (tag-of c)))
                            (gen-app (gen-global (symbol-append c suffix)) xs)))
              (desc-cases d))
         (list (cons 'else default))))))
@@ -267,7 +267,7 @@
 ;; eq: field by field
 (def~ eq-code
   (fn (t a b)
-    (cond ((memq t (cons 'num (cons 'f64 sized-types))) `(= ~a ~b))
+    (cond ((memq t (append '(int float f64) sized-types)) `(= ~a ~b))
           ((memq t '(str sym bool)) `(eq? ~a ~b))
           ((and (pair? t) (eq? (car t) 'list))
            `(letrec same (fn (xs ys)
@@ -286,7 +286,7 @@
     (derive-for d "-eq?" '(a b)
       (fn (d xs)
         (let* ((n (desc-name d)) ((a b) xs))
-          (gen-and (cons `(record-of? ~b ~(lift n))
+          (gen-and (cons `(record-of? ~b ~(lift (desc-tag d)))
                          (map-index (fn (f i) (eq-code (cadr f) (field-ref n i a) (field-ref n i b)))
                                     (desc-fields d) 0)))))
       (fn (d xs) `(and (eq? (record-tag ~(car xs)) (record-tag ~(cadr xs)))
@@ -295,7 +295,7 @@
 ;; show: (point x: 1 y: 2)
 (def~ show-code
   (fn (t x)
-    (cond ((memq t (append '(num f64 str sym bool any) sized-types)) `(show ~x))
+    (cond ((memq t (append '(int float f64 str sym bool any) sized-types)) `(show ~x))
           ((and (pair? t) (memq (car t) '(list vector)))
            (let xs (if (eq? (car t) 'list) x `(vector->list ~x))
              `(string-append ~(lift (if (eq? (car t) 'list) "(" "#("))
@@ -326,8 +326,8 @@
 ;; validate: is v a well-formed value of the type, all the way down?
 (def~ valid-code
   (fn (t x)
-    (cond ((eq? t 'num) `(num? ~x))
-          ((eq? t 'f64) `(float? ~x))
+    (cond ((eq? t 'int) `(int? ~x))
+          ((memq t '(float f64)) `(float? ~x))
           ((memq t sized-types)
            (let r (sized-range t)
              `(and (int? ~x) (<= ~(lift (car r)) ~x) (<= ~x ~(lift (cadr r))))))
@@ -340,14 +340,14 @@
           ((and (pair? t) (eq? (car t) 'vector))
            `(and (vector? ~x) ~(list-all (fn (y) (valid-code (cadr t) y)) `(vector->list ~x))))
           ((sym? t) (gen-app (gen-global (symbol-append t "-valid?")) (list x)))
-          (else (error "derive-validate: unknown field type" t)))))
+          (else (valid-code-more t x)))))   ; the checker's other types (118c)
 
 (def~ derive-validate
   (fn (d)
     (derive-for d "-valid?" '(v)
       (fn (d xs)
         (let n (desc-name d)
-          (gen-and (cons `(record-of? ~(car xs) ~(lift n))
+          (gen-and (cons `(record-of? ~(car xs) ~(lift (desc-tag d)))
                          (map-index (fn (f i) (valid-code (cadr f) (field-ref n i (car xs))))
                                     (desc-fields d) 0)))))
       (fn (d xs) (dispatch d "-valid?" xs `#f)))))
@@ -808,7 +808,7 @@
              (error "match:" (pat-text d) "binds" (length (cdr d)) "fields, but" (pat-name-text (car d))
                     "has" (length (desc-fields (cdr r)))))
             (else
-             (let n (desc-name (cdr r))
+             (let n (desc-tag (cdr r))
                `(if (record-of? ~v ~(lift n))
                     ~(pat-items (map-index (fn (p i) (cons p `(record-get ~v ~(lift n) ~(lift i)))) (cdr d) 0)
                                 fail binds k)
@@ -962,7 +962,7 @@
 
 (def~ (%field e x)
   (let* ((n (syntax->datum x)) (c (code-of e nil))
-         (items (foldr (fn (d acc) (let i (field-at (desc-fields d) n 0) (if (int? i) (cons (cons (desc-name d) i) acc) acc)))
+         (items (foldr (fn (d acc) (let i (field-at (desc-fields d) n 0) (if (int? i) (cons (cons (desc-tag d) i) acc) acc)))
                        nil (records-in-scope))))
     (if (null? items)
         (error (string-append (surface-show c) "." (pat-name-text n) ": no record in scope has a field " (pat-name-text n)))
@@ -983,7 +983,7 @@
            (gen-let 'r c
              (fn (v) (with-values names (map cadr ps) nil
                        (fn (vals)
-                         (field-chain v (map (fn (d) (cons (desc-name d) d)) ds)
+                         (field-chain v (map (fn (d) (cons (desc-tag d) d)) ds)
                            (fn (it) (gen-app `make-record
                                       (cons (lift (car it))
                                             (map-index (fn (f i) (let a (assq (car f) vals)
@@ -1072,7 +1072,7 @@
            (sig (list f (list (list tp tr)) (car types) (cadr types)))
            (msg (string-append (symbol->string f) ": no " (symbol->string tr) " instance for")))
       (cons (gen-def f (gen-fn params
-                         (fn (vs) (gen-do (list (gen-app `typed-entry (cons (lift sig) vs))
+                         (fn (vs) (gen-do (list (gen-app `typed-entry (cons (lift (sig-types sig)) vs))
                                                 (if (null? vs)   ; zero(): only an instance it is given (94d)
                                                     `(error ~(lift (no-instance-known f tr)))
                                                     (gen-let 'f `(instance-method ~(lift f) ~(car vs))
@@ -1089,7 +1089,7 @@
   (fn (t)
     (cond ((memq t kind-types) (list t))
           ((eq? t 'option) '(some none))
-          (else (let d (declared t) (if (eq? (desc-kind d) 'record) (list (desc-name d)) (desc-cases d)))))))
+          (else (let d (declared t) (if (eq? (desc-kind d) 'record) (list (desc-tag d)) (desc-case-tags d)))))))
 (def~ type-text-of (fn (t) (if (and (pair? t) (eq? (car t) 'index)) (type-text-of (cons (cadr t) (cddr t)))
                                (if (pair? t) (string-append (type-text-of (car t)) "[" (type-text-of (cadr t)) "]")
                                    (symbol->string t)))))
@@ -1192,7 +1192,7 @@
       (do (declare-instance! k n (type-tags n) (list (cons method (qualified-name (symbol-append n suffix)))))
           (cond ((eq? k 'eq)
                  (derive-for d suffix '(a b)
-                   (fn (d xs) (gen-and (cons `(record-of? ~(cadr xs) ~(lift (desc-name d)))
+                   (fn (d xs) (gen-and (cons `(record-of? ~(cadr xs) ~(lift (desc-tag d)))
                                              (map2-list (fn (p q) `(equal? ~p ~q))
                                                         (fields (desc-name d) (car xs)) (fields (desc-name d) (cadr xs))))))
                    (fn (d xs) `(and (eq? (record-tag ~(car xs)) (record-tag ~(cadr xs))) ~(dispatch d suffix xs `#f)))))
@@ -1202,7 +1202,7 @@
                    (fn (d xs) (dispatch d suffix xs `(error "hash: not a" ~(lift (desc-name d)) ~(car xs))))))
                 ((eq? k 'ord)
                  (derive-for d suffix '(a b)
-                   (fn (d xs) `(if (record-of? ~(cadr xs) ~(lift (desc-name d)))
+                   (fn (d xs) `(if (record-of? ~(cadr xs) ~(lift (desc-tag d)))
                                    (compare ~(gen-app `list (fields (desc-name d) (car xs)))
                                             ~(gen-app `list (fields (desc-name d) (cadr xs))))
                                    (error "compare: no order between" ~(car xs) ~(cadr xs))))
@@ -1221,7 +1221,7 @@
                    (fn (d xs) (dispatch d suffix xs `(error "show: not a" ~(lift (desc-name d)) ~(car xs)))))))))))
 (def~ map2-list (fn (f xs ys) (if (null? xs) nil (cons (f (car xs) (car ys)) (map2-list f (cdr xs) (cdr ys))))))
 (def~ case-index                      ; code: which of d's cases x is, counting from 0
-  (fn (d x) (gen-cond (append (map-index (fn (c i) (cons `(record-of? ~x ~(lift c)) (lift i))) (desc-cases d) 0)
+  (fn (d x) (gen-cond (append (map-index (fn (c i) (cons `(record-of? ~x ~(lift c)) (lift i))) (desc-case-tags d) 0)
                               (list (cons 'else (lift -1)))))))
 ;; ================================================================ instances chosen (94d)
 ;; An instance as a value: (%instance trait tags ((method . function) ...)
@@ -1392,3 +1392,87 @@
                                    (if (eq? ~v #f) #f
                                        ~(gen-let 'm `(string-append (show ~v) ", not a bool")
                                           (fn (m) (located-error fail (string-append form ": the condition is") m))))))))))
+
+;; ================================================================ tags (118c)
+;; A record's tag is its declaration's own name, the record's name qualified
+;; by its module (qualified-name), so two modules' points are two types: the
+;; descriptor keeps it, (record name fields variant tag), and a variant its
+;; own and its cases', (variant name cases tag case-tags). A descriptor
+;; without one (a C struct's, the prelude's option) is tagged by its name.
+(def~ desc-tag
+  (fn (d) (let i (if (eq? (desc-kind d) 'record) 4 3) (if (> (length d) i) (nth-of d i) (desc-name d)))))
+(def~ desc-case-tags (fn (d) (if (> (length d) 4) (nth-of d 4) (desc-cases d))))
+(def~ nth-of (fn (xs i) (if (= i 0) (car xs) (nth-of (cdr xs) (- i 1)))))
+(def~ tag-of (fn (n) (desc-tag (case-declared n))))   ; a record's name in scope -> its tag
+;; An annotation names a record as its module's scope does: its signature,
+;; surface.eb's (typed-entry (%typed-sig SIG) x ...), and a binding's type,
+;; (typed-value 'x (%typed-type t) e), are quoted with each record's or
+;; variant's name its tag, so the shallow check and lib/types.eb see the
+;; declaration, not a name; a variant's is (%variant tag case-tags), its
+;; cases for the shallow check, which the checker reads as tag.
+(def~ type-with-tags                  ; t, its declared names their tags; tps: type parameters
+  (fn (t tps)
+    (cond ((sym? t)
+           (if (memq t tps) t
+               (let* ((r (try (fn () (case-declared t)))) (d (if (car r) (cdr r) #f)))
+                 (cond ((not (and (pair? d) (> (length d) 3))) t)   ; not declared by the program: as written
+                       ((eq? (desc-kind d) 'record) (desc-tag d))
+                       ((eq? (desc-kind d) 'variant) (list '%variant (desc-tag d) (desc-case-tags d)))
+                       (else t)))))
+          ((not (pair? t)) t)
+          ((eq? (car t) 'quote) t)
+          ((eq? (car t) 'fn) (list 'fn (map (fn (a) (type-with-tags a tps)) (cadr t)) (type-with-tags (caddr t) tps)))
+          (else (cons (type-with-tags (car t) tps) (map (fn (a) (type-with-tags a tps)) (cdr t)))))))
+(def~ sig-types                       ; (f tparams ((x t) ...) result ...), its types with tags
+  (fn (s)
+    (let tps (map (fn (p) (if (pair? p) (car p) p)) (cadr s))
+      (cons (car s)
+            (cons (cadr s)
+                  (cons (map (fn (p) (cons (car p) (cons (type-with-tags (cadr p) tps) (cddr p)))) (caddr s))
+                        (cons (type-with-tags (cadddr s) tps) (cdr (cdr (cdr (cdr s)))))))))))
+(def~ (%typed-sig s) (lift (sig-types (syntax->datum s))))
+(def~ (%typed-type t) (lift (type-with-tags (syntax->datum t) nil)))
+;; A record's constructor checks its fields' declared types shallowly, as an
+;; annotated function checks its parameters (types.md §7.2): its body starts
+;; with (typed-entry 'SIG x ...), SIG (make-point () ((x int) ...) tag). A
+;; field's type is the checker's (field-check-type): a sized integer int,
+;; f64 float, the record itself its tag, a name the module doesn't declare
+;; any; num, retired, is an error. A record with no field to check makes the
+;; record alone.
+(def~ checked-make
+  (fn (n fs t xs)
+    (let* ((ts (map (fn (f) (field-check-type (cadr f) n t)) fs))
+           (make (gen-app `make-record (cons (lift t) xs))))
+      (if (all-of? (fn (x) (eq? x 'any)) ts) make
+          (gen-do (list (gen-app `typed-entry (cons (lift (list (symbol-append "make-" n) nil (map2-list (fn (x y) (list x y)) (map car fs) ts) t)) xs))
+                        make))))))
+(def~ field-check-type
+  (fn (ft n t)
+    (cond ((eq? ft 'num) (error (string-append "record " (symbol->string n) ": a field's type num is retired (118c): write int or float")))
+          ((memq ft sized-types) 'int)
+          ((eq? ft 'f64) 'float)
+          ((eq? ft n) t)
+          ((and (pair? ft) (memq (car ft) '(list vector))) (list (car ft) (field-check-type (cadr ft) n t)))
+          ((and (sym? ft) (not (memq ft '(int float str sym bool any))))
+           (let r (type-with-tags ft nil) (if (eq? r ft) 'any r)))   ; not declared here: unchecked
+          (else (type-with-tags ft nil)))))
+;; derive-validate's code for the checker's types past valid-code's: maps
+;; and sets, options, tuples, pairs, unions, a symbol's or a bool's literal
+(def~ valid-code-more
+  (fn (t x)
+    (cond ((or (eq? t #t) (eq? t #f)) `(eq? ~x ~(lift t)))
+          ((not (pair? t)) (error "derive-validate: unknown field type" t))
+          ((eq? (car t) 'quote) `(eq? ~x ~(lift (cadr t))))
+          ((memq (car t) '(union either)) (gen-or (map (fn (m) (valid-code m x)) (cdr t))))
+          ((eq? (car t) 'map)
+           `(and (map? ~x) ~(list-all (fn (k) `(and ~(valid-code (cadr t) k) ~(valid-code (caddr t) `(map-get ~x ~k))))
+                                      `(map-keys ~x))))
+          ((eq? (car t) 'set) `(and (map? ~x) ~(list-all (fn (k) (valid-code (cadr t) k)) `(map-keys ~x))))
+          ((eq? (car t) 'option)
+           `(or (record-of? ~x 'none) (and (record-of? ~x 'some) ~(valid-code (cadr t) `(record-get ~x 'some 0)))))
+          ((eq? (car t) 'tuple)
+           (if (null? (cdr t)) `(null? ~x)
+               `(and (pair? ~x) ~(valid-code (cadr t) `(car ~x)) ~(valid-code (cons 'tuple (cddr t)) `(cdr ~x)))))
+          ((eq? (car t) 'pair) `(and (pair? ~x) ~(valid-code (cadr t) `(car ~x)) ~(valid-code (caddr t) `(cdr ~x))))
+          (else (error "derive-validate: unknown field type" t)))))
+

@@ -193,6 +193,12 @@
   (let b (transient "")
     (letrec go (fn (bs) (if (null? bs) (freeze! b) (do (push! b (car bs)) (go (cdr bs)))))
       (go bs))))
+(def (tag-source-name s)               ; a record's tag point·qN (118c) is point as written
+  (let t (symbol->string s)
+    (letrec go (fn (i) (cond ((>= (+ i 1) (string-length t)) s)
+                             ((and (= (string-ref t i) 194) (= (string-ref t (+ i 1)) 183)) (string->symbol (substring t 0 i)))
+                             (else (go (+ i 1)))))
+      (go 0))))
 (def (name-str s)                      ; vector-ref -> vector_ref; vector->list stays
   (let t (symbol->string s)
     (byte-text (map (fn (i) (let b (string-ref t i)
@@ -392,7 +398,7 @@
     (if (str? o) o
         (let sv (fn (x) (surface-value x opaque))
           (cond ((code? v) (error "show-data: code goes to show-code"))
-                ((record? v) (string-append "make_" (name-str (record-tag v)) "("
+                ((record? v) (string-append "make_" (name-str (tag-source-name (record-tag v))) "("
                                             (join ", " (map sv (record-fields v))) ")"))
                 ((vector? v) (string-append "vector(" (join ", " (map sv (vector->list v))) ")"))
                 ((and (pair? v) (proper? v)) (string-append "[" (join ", " (map sv v)) "]"))

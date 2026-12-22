@@ -9,7 +9,7 @@ sieve 10000: same
 
 === maps
 the prelude's heads: same
-  keys: 433  def~: 166  fn: 334  quote: 267
+  keys: 445  def~: 177  fn: 356  quote: 293
 tally: same
   the: 5  and: 2
 persistent: same
@@ -27,12 +27,12 @@ trying: same
    #f
    #(before (1 2))
 moved 100: same
-   #((99 169830) (198))
+   #((99 181354) (198))
 
 === dead builders are freed
 many 20000: same
   heap: ((allocated . 12080000) (collections . 2857) (copied . 0) (peak . 4228) (builders . 1))
 
 === a native program
-((49 2401 "j") 168 334 3 (#f . "LangError: divide 7 by zero") (66 nil 297 66))
-((49 2401 "j") 168 334 3 (#f . "LangError: divide 7 by zero") (66 nil 297 66))
+((49 2401 "j") 168 356 3 (#f . "LangError: divide 7 by zero") (66 nil 297 66))
+((49 2401 "j") 168 356 3 (#f . "LangError: divide 7 by zero") (66 nil 297 66))

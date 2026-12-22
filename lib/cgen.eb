@@ -349,6 +349,9 @@
 (def (prep-list cg e items h w)
   (let n (vector-length items)
     (cond ((eq? h 'cond) (prep-cond cg (vec-from items 1) w))
+          ((and (eq? h 'do) (> n 2) (entry-check? cg (vector-ref items 1)))   ; a kernel's types are checked when it is made
+           (if (= n 3) (prep cg (vector-ref items 2))
+               (mk cg (list->vector (cons 'do (map (fn (x) (prep cg x)) (vec-from items 2)))) w)))
           ((and (eq? h 'letrec) (not (core? (vector-ref items 1))))
            (mk cg (vector 'letrec (list (cons (vector-ref items 1) (prep cg (vector-ref items 2)))) (prep cg (vector-ref items 3))) w))
           ((eq? h 'letrec)
@@ -376,6 +379,9 @@
            (let hh (prep cg h)
              (mk cg (vector 'letrec (n@ hh 1) (mk cg (list->vector (cons (n@ hh 2) (map (fn (x) (prep cg x)) (vec-from items 1)))) "")) w)))
           (else (mk cg (list->vector (map (fn (x) (prep cg x)) (vec->list items))) w)))))
+;; (typed-entry 'SIG x ...): an annotated function's, or a record
+;; constructor's (118c), shallow check of what it is given
+(def (entry-check? cg x) (and (core? x) (> (vector-length (citems x)) 0) (orig? cg (citem x 0) 'typed-entry)))
 (def (vec-from v i) (letrec go (fn (k) (if (>= k (vector-length v)) nil (cons (vector-ref v k) (go (+ k 1))))) (go i)))
 (def (prep-cond cg clauses w)
   (cond ((null? clauses) (offshore-error "an empty cond can't be offshored"))

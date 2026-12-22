@@ -6,7 +6,7 @@
 # (point_show).
 
 @derive(eq, show)
-record point(x: num, y: num)
+record point(x: int, y: int)
 
 p = make_point(3, 4)
 q = make_point(3, 4)
@@ -15,9 +15,9 @@ print("its x:", point_x(p))
 
 @derive(show)
 variant shape:
-    circle(r: num)
-    rect(w: num, h: num)
-    triangle(base: num, height: num)
+    circle(r: int)
+    rect(w: int, h: int)
+    triangle(base: int, height: int)
 
 # match takes a value apart by its case, binding the fields to names.
 def area(s):
@@ -34,7 +34,7 @@ map(fn(s): print(shape_show(s), "has area", area(s)), shapes)
 # it didn't touch.
 variant tree:
     leaf()
-    node(left: tree, key: num, right: tree)
+    node(left: tree, key: int, right: tree)
 
 def insert(t, k):
     match t:

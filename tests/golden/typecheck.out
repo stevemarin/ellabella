@@ -30,6 +30,7 @@ experiments/108-documentation.ella                   1         1       0        
 experiments/109-repl.ella                            2         2       0        0
 experiments/11-level-check.msp                       1         1       0        0
 experiments/118a-inferred-types.ella                 8         7       0        0
+experiments/118c-runtime-types.ella                 44         6       0        2
 experiments/12-scope-check.msp                       6         1       0        0
 experiments/13-genlet.msp                           15         6       0        0
 experiments/14-binders-and-constants.msp            19         6       0        0
@@ -101,7 +102,7 @@ experiments/77-repeatable-tiers.msp                  5         1       0        
 experiments/78-hosted-load-shared.msp                1         1       0        0
 experiments/79-slices.msp                            6         4       0        0
 experiments/80-floats.msp                            5         3       0        0
-experiments/81-floats-in-kernels.msp                14         9       0        0
+experiments/81-floats-in-kernels.msp                15         9       0        0
 experiments/82-positions-in-compiled-code.msp        9         5       0        0
 experiments/84-patterns.ella                        14         6       0        1
 experiments/85-pipelines.ella                        7         5       0        1
@@ -128,4 +129,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             1996       868       0       52
+total                                             2041       874       0       54

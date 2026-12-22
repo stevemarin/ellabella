@@ -1,0 +1,119 @@
+# 118c — types the run time knows and checks
+#
+#   ./eb experiments/118c-runtime-types.ella
+#
+# A type was written down four times: lib/types.eb's datums, prelude.eb's
+# descriptors, runtime/eb.c's tags and cgen.eb's C types, and they met
+# twice: the checker read the descriptors, and an annotated function's
+# entry read its quoted signature through the evaluator at every call.
+#
+# (A) A record is its declaration: its tag is its name qualified by its
+#     module (point·qN, printed point), the checker keys on the same, and
+#     an annotation's record names are their tags, so two modules' points
+#     are two types. A variant's annotation checks its cases.
+# (B) An annotated function's entry check, compiled, is a C test of each
+#     parameter's tag; the check itself runs only when a test fails.
+# (C) A record's constructor checks its fields' declared types, shallowly.
+# (D) One vocabulary: a field is int or float (num is retired), and
+#     derive-validate takes the checker's types.
+# (E) p.x on a record an annotation gives is its one record-get.
+# (F) ./eb --check-inferred checks each call's inferred result, but a tail
+#     call's; tests/golden.py --check-inferred runs every experiment so.
+#
+# The acceptance test: each module's p.x its own record's and each check
+# its own type; the annotated step as fast as the unannotated one,
+# compiled, and a call from untyped code still checked; a constructor's
+# error naming its field; derive-validate over a record of every field
+# type; p.x on a known record in fewer steps; a planted wrong inference
+# reported by --check-inferred.
+
+import "../lib/std.ella" split_lines starts_with?
+import "118c/geo.ella" origin geo_x
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r), 0))
+def first_line(s, i):
+    if i == string_length(s) or string_ref(s, i) == 10: substring(s, 0, i)
+    else: first_line(s, i + 1)
+def untyped(x): x
+def run(args): run_process(cons("../eb", args), "")
+
+# ---------------------------------------- A. a record is its declaration
+print("=== two modules' points")
+record point(name: str)
+def label(p: point) -> str: p.name
+
+print("mine:  ", label(make_point("here")), " point?(mine):", point?(make_point("here")))
+print("geo's: ", origin(), " geo_x:", geo_x(origin()), " point?(geo's):", point?(origin()))
+report("label(geo's):", fn(): label(untyped(origin())))
+report("geo_x(mine): ", fn(): geo_x(untyped(make_point("here"))))
+
+variant shape:
+    circle(r: int)
+    square(s: int)
+def side(s: shape) -> int:
+    match s:
+        circle(r): 2 * r
+        square(n): n
+print("side(circle(3)):", side(make_circle(3)))
+report("side(a point): ", fn(): side(untyped(make_point("here"))))
+
+# ---------------------------------------- B. entry checks, compiled
+print("")
+print("=== an annotated function's entry, compiled")
+def step(x: int, y: int) -> int: x + y
+def plain(x, y): x + y
+def typed_loop(i, acc): if i == 0: acc else: typed_loop(i - 1, step(acc, i))
+def plain_loop(i, acc): if i == 0: acc else: plain_loop(i - 1, plain(acc, i))
+def timed(f):
+    t0 = clock_ns()
+    r = f(2000000, 0)
+    cons(r, (clock_ns() - t0) / 1000000)
+typed_loop(2000000, 0)                # once first: compiling isn't timed
+plain_loop(2000000, 0)
+print("annotated:  ", car(timed(typed_loop)), cdr(timed(typed_loop)), "ms")
+print("unannotated:", car(timed(plain_loop)), cdr(timed(plain_loop)), "ms")
+report("step(1, \"a\"), compiled:", fn(): step(1, untyped("a")))
+
+# ---------------------------------------- C. a constructor checks its fields
+print("")
+print("=== a record's constructor")
+record pt(x: int, y: int)
+def mk(a, b): make_pt(a, b)
+print("mk(1, 2):     ", mk(1, 2))
+report("mk(\"one\", 2):", fn(): mk(untyped("one"), 2))
+
+# ---------------------------------------- D. one vocabulary
+print("")
+print("=== a field of every type, validated")
+@derive(validate)
+record every(i: int, f: float, s: str, y: sym, b: bool, a: any, l: list[int], v: vector[str],
+             m: map[str, int], o: option[int], t: [int, str], p: int . str, u: int | str, d: 'north | 'south)
+e = make_every(1, 2.5, "s", 'y, true, nil, [1, 2], vector("v"), {"k": 1}, some(3), [1, "x"], 1 . "x", "u", 'north)
+print("valid:", every_valid?(e))
+print("a list[int] of strings:", every_valid?(e with l: ["no"]), " a map of the wrong values:", every_valid?(e with m: {"k": "no"}))
+print("built past the check:", every_valid?(make_record(record_tag(e), "1", 2.5, "s", 'y, true, nil, [], vector(), {}, none(), [1, "x"], 1 . "x", 1, 'south)))
+report("num, retired:", fn(): check("record old(x: num)\n", "old.ella"))
+
+# ---------------------------------------- E. p.x on a known record
+print("")
+print("=== p.x, known and not")
+record one(x: int)
+record two(x: int, y: int)
+record three(w: int, x: int)
+def known(p: three) -> int: p.x
+def unknown(p): p.x
+q = make_three(1, 2)
+print("known:  ", known(q), "steps:", cdr(steps(fn(): known(q))))
+print("unknown:", unknown(q), "steps:", cdr(steps(fn(): unknown(q))))
+
+# ---------------------------------------- F. --check-inferred
+print("")
+print("=== a planted wrong inference")
+plain_run = run(["118c/lie.ella"])
+print("run:              status", car(plain_run))
+for l in split_lines(cdr(plain_run)): print("   ", l)
+checked = run(["--check-inferred", "118c/lie.ella"])
+print("--check-inferred: status", car(checked))
+for l in split_lines(cdr(checked)): print("   ", l)

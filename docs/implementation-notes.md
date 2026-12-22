@@ -339,6 +339,23 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   state 54, which `run-unbound-hints` passes to `type-error-hints` for a run-time error, and `check-json` prints as a
   def's `"type"` (lsp.eb). expand.eb's `ex-declared-all` gives the records' and variants' descriptors; the type check
   takes them as `decls`.
+- Since 118c a record's tag is its declaration's: prelude.eb's `record-defs` tags it `(qualified-name n)` (name·qN,
+  which code.eb's `symbol-name`, runtime/eb.c's `eb_show` and surface-print.eb's `tag-source-name` print as name), and
+  the descriptor keeps it, `(record name fields variant tag)`, `(variant name cases tag case-tags)`; `desc-tag`,
+  `desc-case-tags` and `tag-of` read it, the name standing in where a descriptor has none (a C struct's, `option`).
+  surface.eb writes an annotated body's `(typed-entry (%typed-sig SIG) x ...)` and a binding's
+  `(typed-value 'x (%typed-type t) e)`, splices that quote the types with each record's name its tag and a variant's
+  `(%variant tag case-tags)` (`type-with-tags`), which types.eb's `variants-as-tags` reads as the tag; its records and
+  variants are keyed by tag (`declare-decls!`, `record-constructor?`), and `shallow?` checks a qualified tag exactly.
+  surface.eb reads a record's or variant's field types with `type-datum` (`decl-types`), as an annotation's. A
+  constructor checks its fields (prelude.eb's `checked-make`: `(do (typed-entry 'SIG x ...) (make-record ...))` when a
+  field has a type to check), which cgen.eb's `prep` drops in a kernel. hosted.eb compiles `(typed-entry 'SIG x ...)`
+  to a C test per parameter (`type-test`, from the primitives' own C) and calls the check through the evaluator only
+  when one fails; a unit built alone calls `eb_error` with types.eb's `entry-fail-text`. In 90's pass, an `if` on
+  `(record-of? v 'T)` whose `v` is a known record becomes the arm it takes (`known-arm!`, a `'supplied` entry
+  `(e arm form)` that `supply-in` replaces), so `p.x` is one `record-get`. `--check-inferred` (native.eb's
+  `program-checked?`) wraps each non-tail call of an inferred def in `typed-value` (types.eb's `with-inferred-checks`);
+  hosted.eb's `comp-typed-value` compiles one as it does an entry, its operand bound first when it isn't a name.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

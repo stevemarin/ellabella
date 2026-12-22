@@ -1,5 +1,5 @@
 === 1. hosted-c and hosted-exe
-lines of C: 74   its functions:
+lines of C: 81   its functions:
    static V g_abs(V v_n_1);
    static V g_point_x(V v_r_1);
    static V g_point_y(V v_r_1_8);
@@ -18,10 +18,10 @@ a closure of ours:   LangError: hosted: + expects integers
 a trap in the unit:  LangError: hosted: + expects integers
 its heap:           10000 (allocated collections copied peak builders)
 === 3. lib/native.eb, compiled
-bytes of C: 3458487
+bytes of C: 3530346
 first: /* a hosted unit (experiments 50, 51): lib/hosted.eb's C, over runtime/eb.c */
 last:
-         V t_47776 = eb_closure(lam_47773_clo, 2, 0, 0);
-         V t_47777 = g_native_main(t_47745, t_47749, t_47752, k_47753, t_47757, t_47761, t_47765, t_47768, t_47772, t_47776, EB_NIL);
-         return EB_LEAVE(t_47777);
+         V t_48757 = eb_closure(lam_48754_clo, 2, 0, 0);
+         V t_48758 = g_native_main(t_48726, t_48730, t_48733, k_48734, t_48738, t_48742, t_48746, t_48749, t_48753, t_48757, EB_NIL);
+         return EB_LEAVE(t_48758);
        }

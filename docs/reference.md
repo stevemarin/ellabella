@@ -166,7 +166,7 @@ Each `.ella` statement becomes one S-expression, the same way every time:
 | `m[h: i]`                               | `(with-instance m i)`                                                  |
 | `x = e`, `var x = e`                    | `(%= x e)`, `(var x e)`                                                |
 | `x = e`, `x` a `var` of a block above   | `(set! x e)`                                                           |
-| `x: t = e`                              | `(%= x (typed-value 'x 't e))`                                         |
+| `x: t = e`                              | `(%= x (typed-value 'x (%typed-type t) e))`                            |
 | `if c: a elif d: b else: e`             | `(if c a (if d b e))`                                                  |
 | `fn(x): e`, `x => e`, `(x, y) => e`     | `(fn (x) e)`, `(fn (x) e)`, `(fn (x y) e)`                             |
 | `f(a) fn(x):` and a block               | `(f a (fn (x) ...))`                                                   |
@@ -200,10 +200,12 @@ which the command line turns into a form that knows its line and column; a state
 `print(x)`. A parameter that is a pattern becomes a name `%p1`, `%p2`, ... bound by `%let-pattern`; a pipeline step's
 value is `%it`, and a pipeline with nothing first a function of `%pv`; an error a pattern or `assert` raises is
 `(error %pm %pv)`, made at the source's line, and a `match` ends with `(%nomatch ...)` for a value no clause takes. A
-typed header carries `(%sig 'sig)`, read from `(%result t)` and the parameters' types; `a -> b` in a type is
-`(%arrow a b)`; `instance[t: b] ...` heads its instance with `(%where ...)`; `.. name` in a list or map is
-`(%dots name)`; `[k, l: e]` keeps `l: e` as `(%label l e)` until it is resolved; `@d` is `(%decorated d decl)` until
-the top of the file places it; a splice's parameters are `%args` and its patterns' specs `(%pat ...)`.
+typed header carries `(%sig 'sig)`, read from `(%result t)` and the parameters' types, and its body starts with
+`(typed-entry (%typed-sig sig) x ...)`; `(%typed-sig sig)` and `(%typed-type t)` quote their types with each record's
+or variant's name its declaration's tag (118c), as the module's scope names it; `a -> b` in a type is `(%arrow a b)`;
+`instance[t: b] ...` heads its instance with `(%where ...)`; `.. name` in a list or map is `(%dots name)`; `[k, l: e]`
+keeps `l: e` as `(%label l e)` until it is resolved; `@d` is `(%decorated d decl)` until the top of the file places it;
+a splice's parameters are `%args` and its patterns' specs `(%pat ...)`.
 
 ## 5. The S-expression syntax
 
@@ -433,19 +435,20 @@ In S-expressions, `case` takes clauses of keys, and `match` matches records and 
 
 ### 8.4 Records and variants
 
-`record point(x: num, y: num)` declares a record type: `make_point`, `point?`, `point_x` and `point_y`, a case pattern
+`record point(x: int, y: int)` declares a record type: `make_point`, `point?`, `point_x` and `point_y`, a case pattern
 `point(a, b)`, fields `p.x` (`%field`) and copies `p with x: 1` (`%with`). `variant shape:` declares cases, each a
-record. Field types are `num str sym bool any`, lists and vectors of them, or another record or variant. A record has
-no `==`, hash, order or `show` of its own (94c): `@derive(eq, hash, ord, show)` writes instances for them (`derive`,
-and `typed-record`, which the reader adds after each declaration, registers the type).
+record. Field types are the checker's (`int float str sym bool any`, `list[int]` and the rest of the type language), or
+another record or variant, and a record's constructor checks them when it is called (118c). A record has no `==`, hash,
+order or `show` of its own (94c): `@derive(eq, hash, ord, show)` writes instances for them (`derive`, and
+`typed-record`, which the reader adds after each declaration, registers the type).
 
 ```python
 @derive(eq, show)
-record point(x: num, y: num)
+record point(x: int, y: int)
 
 variant shape:
-    circle(r: num)
-    rect(w: num, h: num)
+    circle(r: int)
+    rect(w: int, h: int)
 
 def area(s):
     match s:
@@ -520,7 +523,7 @@ its instance by its first argument's type when it runs; where the checker knows 
 `eq`, `hash`, `key` (`eq` and `hash`), `ord`, `show` and `number`. [guide.md](guide.md)'s "Traits" has the rules.
 
 ```python
-record version(major: num, minor: num)
+record version(major: int, minor: int)
 instance show[version]:
     def show(v): string_append("v", show(v.major), ".", show(v.minor))
 
@@ -878,8 +881,11 @@ function, `x: int = e` a binding; the types are `int float str sym bool nil any`
 record's or variant's name, unions `int | str`, a symbol's or a bool's literal type (`'north | 'south`, `true`), and
 type parameters, bounded by traits (`[t: ord]`). The checker (90, 118a, [lib/types.eb](../lib/types.eb)) runs while the
 file is built, and its errors stop the program before it runs; an annotated function also checks its arguments when it
-is called, so untyped code passing the wrong value fails there. `unchecked(e)` skips the checks for `e`.
-[types.md](types.md) is the design.
+is called, so untyped code passing the wrong value fails there, and a record's constructor checks its fields
+(`make_point: x is an int, got "one"`). A record's or variant's name is its declaration: two modules' `point`s are two
+types, and the error says so when their names agree (`got #<point 0 0> (another module's point)`). `unchecked(e)` skips
+the build's checks for `e`; `./eb --check-inferred` adds, where each unannotated def is called, a check of the result
+the checker inferred (118c). [types.md](types.md) is the design.
 
 Code without annotations is checked too (118a): the checker infers what each def returns, its parameters `any`, and
 reports a use only where it can never succeed ([staged-types.md](staged-types.md) §2). An inferred union fits where a
@@ -984,4 +990,4 @@ Every construct the experiments use (as `tests/reference.py` finds them), and wh
 | `fmt`, `regex`, `memo`, `with-memo`                                                         | [8.8](#88-the-librarys-splices)                                        |
 | `splice-args`, `%args`, `syntax-datum`, `concat`, `memq`, `assq`, `filter-list`, `dispatch` | [9.6](#96-splices)                                                     |
 | `%decorated`                                                                                | [9.7](#97-decorators)                                                  |
-| `%sig`, `%result`, `%arrow`                                                                 | [12](#12-types)                                                        |
+| `%sig`, `%result`, `%arrow`, `%typed-sig`, `%typed-type`                                    | [12](#12-types)                                                        |

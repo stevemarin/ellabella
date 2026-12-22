@@ -17,6 +17,10 @@ what it prints.
   python3 tests/golden.py --update     write the current outputs as golden
   python3 tests/golden.py 06 17        only the experiments whose names start so
   python3 tests/golden.py --interpret  only interpreted (--compile: only compiled)
+  python3 tests/golden.py --check-inferred  interpreted, each inferred result
+                                       checked (118c): the interpreted golden,
+                                       step counts and error locations aside;
+                                       51, 57, 62 (they print their own C) skipped
   python3 tests/golden.py --self       run by eb1, the native program the native
                                        program builds itself (62), not by eb0,
                                        which the seed builds (./eb); and eb1
@@ -50,7 +54,10 @@ GOLD = os.path.join(ROOT, "tests", "golden")
 CACHE = os.path.join(ROOT, "build", "native")
 EB = [os.path.join(ROOT, "eb")]  # the command: the native program, built first if its sources changed
 ENV = dict(os.environ)
-MODES = {"": ["--interpret"], "--compile": []}  # the golden's suffix -> the flags
+MODES = {"": ["--interpret"], "--compile": [], "--check-inferred": ["--interpret", "--check-inferred"]}  # the golden's suffix -> the flags
+ASKED = {"--check-inferred"}  # run only when asked
+# what these print is the native program's own C or heap, which the checks change: not compared there
+OWN_CODE = {"51-hosted-programs", "57-native-state", "62-native-hosted-tier"}
 
 
 def experiments(only: list[str]) -> list[str]:
@@ -128,6 +135,11 @@ def as_interpreted(text: str) -> str:
     return "\n".join(line for line in text.splitlines() if not re.match(r"\s+(at|in code generated at) ", line))
 
 
+def steps_aside(text: str) -> str:
+    """text, the numbers on a line that counts steps masked."""
+    return "\n".join(re.sub(r"\d+", "#", ln) if "step" in ln else ln for ln in text.splitlines())
+
+
 def ends_in_error(text: str) -> bool:
     """Does the output end in an error ("!! ..." and where it was)?"""
     tail = [ln for ln in text.splitlines() if ln.strip()][-4:]
@@ -185,11 +197,11 @@ def main(argv: list[str]) -> int:
     verbose = "-v" in argv
     if "--self" in argv:
         SELF[:] = ["--self"]
-    picked = {"": "--interpret" in argv, "--compile": "--compile" in argv}
-    modes = [m for m in MODES if picked[m] or not any(picked.values())]
+    picked = {m or "--interpret": (m or "--interpret") in argv for m in MODES}
+    modes = [m for m in MODES if picked[m or "--interpret"] or (not any(picked.values()) and m not in ASKED)]
     only = [a for a in argv[1:] if not a.startswith("-")]
     names = experiments(only)
-    jobs = [(n, m) for n in names for m in modes]
+    jobs = [(n, m) for n in names for m in modes if not (m in ASKED and n in OWN_CODE)]
     # the first job that runs builds the native program (and with --self, eb1), alone
     results = memo.pmap(lambda j: run(*j), jobs, lambda j: key(*j), first=True)
     outs = {(n, m): out for n, m, out in results}
@@ -211,6 +223,14 @@ def main(argv: list[str]) -> int:
             if verbose and not same:
                 n, w, g = first_difference(as_interpreted(interpreted), as_interpreted(out))
                 print(f"{name:34} compiled differs from interpreted at line {n + 1}: {g[:60]}  (interpreted: {w[:60]})")
+        if mode in ASKED:  # the checks it adds cost steps: a line that counts them, its numbers aside
+            want, now = (steps_aside(as_interpreted(t)) for t in (golden(name, ""), out))
+            if now != want:
+                failed += 1
+                print(f"FAIL {name} {mode}")
+                diff = difflib.unified_diff(want.splitlines(True), now.splitlines(True), "golden", "now", n=1)
+                sys.stdout.writelines(list(diff)[:40])
+            continue
         path = os.path.join(GOLD, name + mode + ".out")
         if update:
             if mode == "--compile" and out == interpreted:

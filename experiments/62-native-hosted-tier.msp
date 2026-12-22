@@ -45,7 +45,7 @@
 
 ;; ---------------------------------------- C from a program, natively
 (print "=== 1. hosted-c and hosted-exe")
-(record point (x num) (y num))
+(record point (x int) (y int))
 (def (norm1 p) (+ (abs (point-x p)) (abs (point-y p))))
 (def (abs n) (if (< n 0) (- 0 n) n))
 (def (walk n p) (if (= n 0) p (walk (- n 1) (make-point (+ (point-x p) 3) (- (point-y p) 5)))))

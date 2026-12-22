@@ -274,10 +274,10 @@ expressions completely and splices receive them parsed. This avoids Rhombus's en
 
 ```python
 @derive(eq, show)
-record point(x: num, y: num)
+record point(x: int, y: int)
 
 variant term:
-    lit(n: num)
+    lit(n: int)
     arg()
     add(a: term, b: term)
     mul(a: term, b: term)
@@ -869,9 +869,9 @@ parameter `x: t` is a type annotation only where `t` reads as a type, so `point(
 The checker learns a record from its constructor, `(def make-point (fn (x y) (make-record 'point x y)))`: `point` is a
 record with fields `x` and `y`, and `make_point(...)` is a point. `(record-of? v 'point)` narrows an `if`, so where
 `v`'s record is known one branch is dead and `p.w`'s `(error "no field w in" v)` is reached: an error while the file is
-built. Field types aren't the checker's yet (a field is `any`): `record`'s `num` isn't one of its types, and some
-experiments build records with fields of other types on purpose, to test errors at run time.
-[94-records.ella](../experiments/94-records.ella) is the acceptance test.
+built. Field types weren't the checker's then (a field was `any`); since 118c they are, read as an annotation's, and a
+record's constructor checks them, so an experiment that wants a record with a wrong field builds it with `make-record`
+and the record's tag. [94-records.ella](../experiments/94-records.ella) is the acceptance test.
 
 ## References
 

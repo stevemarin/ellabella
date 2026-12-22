@@ -23,8 +23,8 @@
 # that builds the program from the sources as they are (`--build
 # --stdlib=DIR`). eb1 is eb0's `--build`. The other flags go to the program
 # (lib/native.eb's native-main): --interpret, --unchecked, --check-proofs,
-# --check-core, --erase-check, --cache=DIR, --cache-trace, --verbose (-v:
-# an error's every position, 104). A program runs in
+# --check-core, --erase-check, --check-inferred, --cache=DIR, --cache-trace,
+# --verbose (-v: an error's every position, 104). A program runs in
 # its own directory, with the deepest stack the machine allows, since the
 # evaluator recurses as the program does.
 #

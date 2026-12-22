@@ -450,14 +450,14 @@ building one element at a time is slow; build a list, then `list->vector`.
 
 ```python
 @derive(eq, show)
-record point(x: num, y: num)
+record point(x: int, y: int)
 
 p = make_point(3, 4)
 point_x(p)  point?(p)  point_eq?(p, q)  point_show(p)
 
 variant shape:
-    circle(r: num)
-    rect(w: num, h: num)
+    circle(r: int)
+    rect(w: int, h: int)
 
 def area(s):
     match s:
@@ -465,7 +465,8 @@ def area(s):
         rect(w, _): w * w
 ```
 
-Field types are `num str sym bool any`, lists and vectors of them, or another record or variant.
+Field types are the checker's (`int float str sym bool any`, `list[int]` and the rest of the type language), or another
+record or variant, and a record's constructor checks them when it is called (118c).
 
 A field is read with `p.x`, and `p with x: 10` is a copy of `p` with fields changed (`p with x: 0, y: 0` changes two).
 A record's case is a pattern wherever a pattern goes, its fields by position or by name:
@@ -506,9 +507,9 @@ def describe(v):
 
 ```python
 @derive(eq, hash, ord, show)                # instances written field by field
-record point(x: num, y: num)
+record point(x: int, y: int)
 
-record version(major: num, minor: num)
+record version(major: int, minor: int)
 instance show[version]:                     # or written by hand
     def show(v): string_append("v", show(v.major), ".", show(v.minor))
 

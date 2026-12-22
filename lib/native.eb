@@ -625,6 +625,9 @@
 ;;                           (32; --cache-trace: each def's fate printed)
 ;;   --erase-check           every run compared with its erasure (31): a
 ;;                           summary, and what disagreed, printed last
+;;   --check-inferred        each call of an unannotated def, but a tail
+;;                           call, checks the result the checker inferred
+;;                           for it (118c, types.eb's with-inferred-checks)
 ;;   --stdlib=DIR            the standard library is in DIR, not where the
 ;;                           program was built from (the seed's has none)
 ;;   --verbose               an error in a .ella file names every position
@@ -726,7 +729,7 @@
                                               (if (in-list? "--prompt" flags) (caddr (assoc 'write-file io)) #f)
                                               (caddr (assoc 'read-line io)) out read write-c))
                                ((eq? mode 'run)
-                                   (do (let checked (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out)))
+                                   (do (let checked (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out (in-list? "--check-inferred" flags))))
                                          (if (in-list? "--stdin" flags)   ; its text from stdin (107's generated code)
                                              (run-source file ((caddr (assoc 'read-stdin io))) checked)
                                              (run-program file checked)))
@@ -768,13 +771,14 @@
 ;; The level check of the whole program before it runs (cli.py's): -> the
 ;; forms to run, with the instances the type checker supplied (94d); else
 ;; its errors printed, and the program ends (status 1)
-(def (program-checked? forms file out)
+(def (program-checked? forms file out inferred)   ; inferred: --check-inferred (118c)
   (let* ((gl (genv-globals (st 6))) (ps (st 24))   ; the prototype's names too, as its check sees them (cli.py)
          (errors (check-forms-located forms (fn (x) (or (map-has? gl x) (map-has? ps x))) (ex-config 'eval-prims))))
     (if (null? errors)
         (let* ((r (type-check-full forms (program-sigs) (prim-sig-names) (ex-instances) (ex-declared-all)))   ; then the types (90)
                (errors (vector-ref r 0)))
-          (if (null? errors) (do (st-set! 54 (vector-ref r 2)) (vector-ref r 1))   ; with the instances it supplied (94d); what explains a run-time error (118a)
+          (if (null? errors) (do (st-set! 54 (vector-ref r 2))   ; what explains a run-time error (118a)
+                                 (if inferred (with-inferred-checks (vector-ref r 1) (vector-ref r 2)) (vector-ref r 1)))   ; with the instances it supplied (94d)
               (do (report-checked out "type" file errors (fn (e) nil))
                   (c-exit 1))))
         (do (report-checked out "level" file errors (fn (e) (unbound-hints e (append (map-keys gl) (map-keys ps)))))
@@ -790,7 +794,7 @@
         (let ex (doc-examples base text)
           (if (= (vector-ref ex 0) 0) (out (string-append base ": no examples"))
               (let path (string-append (if (ella-file? file) (substring file 0 (- (string-length file) 5)) file) ".examples.ella")
-                (run-source path (vector-ref ex 1) (fn (forms) (program-checked? forms path out))))))
+                (run-source path (vector-ref ex 1) (fn (forms) (program-checked? forms path out #f))))))
         (let* ((p (doc-page base text)) (missing (doc-undocumented text)))
           (do (if (null? missing) nil
                   (out (string-append "!! " base ": exported, with no doc comment: " (foldl (fn (acc x) (if (equal? acc "") x (string-append acc " " x))) "" missing))))

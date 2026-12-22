@@ -67,8 +67,8 @@
 ;; ---------------------------------------- records, variants, match
 (print "")
 (print "=== records and variants")
-(record point (x num) (y num))
-(variant shape (circle (r num)) (rect (w num) (h num)) (tri (a num) (b num) (c num)))
+(record point (x int) (y int))
+(variant shape (circle (r int)) (rect (w int) (h int)) (tri (a int) (b int) (c int)))
 (def (area s)
   (match s
     ((circle r) (* 3 (* r r)))
@@ -128,7 +128,7 @@
                                         0 (range 0 n))))))
     (place 0 nil)))
 (print "queens 6:" (queens 6) " queens 7:" (queens 7))
-(variant expr (num (n num)) (add (l expr) (r expr)) (mul (l expr) (r expr)) (neg (x expr)))
+(variant expr (num (n int)) (add (l expr) (r expr)) (mul (l expr) (r expr)) (neg (x expr)))
 (def (ev e)
   (match e ((num n) n) ((add l r) (+ (ev l) (ev r))) ((mul l r) (* (ev l) (ev r))) ((neg x) (- 0 (ev x)))))
 (def (tree d) (if (= d 0) (make-num d) (make-add (make-mul (tree (- d 1)) (make-num 2)) (make-neg (make-num d)))))

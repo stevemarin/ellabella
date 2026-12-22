@@ -76,7 +76,7 @@ print("")
 print("=== zero() and one(): number's, with nothing to dispatch on")
 def total[t: number](xs: list[t]) -> t: foldl(fn(a, x): a + x, zero(), xs)
 def times_all[t: number](xs: list[t]) -> t: foldl(fn(a, x): a * x, one(), xs)
-record vec2(x: num, y: num)
+record vec2(x: int, y: int)
 instance number[vec2]:
     def add(a, b): make_vec2(a.x + b.x, a.y + b.y)
     def sub(a, b): make_vec2(a.x - b.x, a.y - b.y)
@@ -111,7 +111,7 @@ print("=== trait ranked[t: ord]: an instance needs ord's first")
 trait ranked[t: ord]:
     def rank(x: t) -> int
 @derive(eq, ord, show)
-record card(value: num, suit: str)
+record card(value: int, suit: str)
 instance ranked[card]:
     def rank(c): c.value
 def better[t: ranked](a: t, b: t) -> t: if a < b: b else: a    # < is ord's, which ranked requires
@@ -129,8 +129,8 @@ def verdict(r):
     if not car(r): first_line(cdr(r), 0)
     elif null?(cdr(r)): "fine"
     else: first_line(car(cdr(r)), 0)
-building("ranked without ord: ", "trait ranked[t: ord]:\n    def rank(x: t) -> int\nrecord cell(v: num)\ninstance ranked[cell]:\n    def rank(c): c.v\n")
-building("ranked with ord:    ", "trait ranked[t: ord]:\n    def rank(x: t) -> int\n@derive(ord)\nrecord cell(v: num)\ninstance ranked[cell]:\n    def rank(c): c.v\n")
+building("ranked without ord: ", "trait ranked[t: ord]:\n    def rank(x: t) -> int\nrecord cell(v: int)\ninstance ranked[cell]:\n    def rank(c): c.v\n")
+building("ranked with ord:    ", "trait ranked[t: ord]:\n    def rank(x: t) -> int\n@derive(ord)\nrecord cell(v: int)\ninstance ranked[cell]:\n    def rank(c): c.v\n")
 building("requires no trait:  ", "trait ranked[t: rank]:\n    def rank(x: t) -> int\n")
 building("a key lacking eq:   ", "instance blind: key[str]:\n    def hash(s): 0\n")
 building("a method not its:   ", "instance blind: key[str]:\n    def hash(s): 0\n    def eq(a, b): true\n    def show(s): s\n")

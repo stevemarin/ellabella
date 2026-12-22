@@ -1,7 +1,7 @@
 ; 24 — Records, variants, match and derive-*, as splices over descriptors.
 ;
-;   (record point (x num) (y num))      make-point, point?, point-x, point-y
-;   (variant expr (lit (n num)) ...)    a record type per case, and expr?
+;   (record point (x int) (y int))      make-point, point?, point-x, point-y
+;   (variant expr (lit (n int)) ...)    a record type per case, and expr?
 ;   (match e ((lit n) ...) ... (else ...))   dispatch and bind fields
 ;   ~(derive-eq t) ~(derive-show t) ~(derive-validate t)
 ;
@@ -16,7 +16,7 @@
 ; equality is whatever derive-eq says, field by field.
 
 ;; ------------------------------------------------ records
-(record point (x num) (y num))
+(record point (x int) (y int))
 ~(derive-eq point)
 ~(derive-show point)
 ~(derive-validate point)
@@ -24,14 +24,14 @@
 (def p (make-point 3 4))
 (print p (point-x p) (point? p) (point? 7))
 (print (point-show p) (point-eq? p (make-point 3 4)) (eq? p (make-point 3 4)))
-(print (point-valid? p) (point-valid? (make-point 3 "4")))
+(print (point-valid? p) (point-valid? (make-record (record-tag p) 3 "4")))   ; past make-point's check (118c)
 (print (cdr (try (fn () (point-x 7)))))
 
 ;; ------------------------------------------------ variants and match
 ;; The AST of a small language, as a variant. Its cases refer to the variant
 ;; itself, so derive-* recurse through it.
 (variant expr
-  (lit (n num))
+  (lit (n int))
   (var (name sym))
   (add (a expr) (b expr))
   (mul (a expr) (b expr)))

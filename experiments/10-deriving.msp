@@ -10,7 +10,7 @@
 ; stage -1 functions that read the descriptor and return the definition of a
 ; specialised function, which a top-level ~ puts in the file.
 
-(record person (name str) (age num) (tags (list str)))
+(record person (name str) (age int) (tags (list str)))
 ~(derive-validate person)
 ~(derive-show person)
 ~(derive-eq person)
@@ -21,7 +21,7 @@
 
 (def ann (make-person "ann" 41 (list "x" "y")))
 (print (person-valid? ann))
-(print (person-valid? (make-person "bob" "41" nil)))   ; age is a string
+(print (person-valid? (make-record (record-tag ann) "bob" "41" nil)))   ; age is a string, past make-person's check (118c)
 (print (person-show ann))
 (print (person-eq? ann (make-person "ann" 41 (list "x" "y")))
        (person-eq? ann (make-person "ann" 41 (list "x"))))

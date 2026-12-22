@@ -1979,11 +1979,18 @@ static V eb_instance_of(V method, V x) {
   return r;
 }
 static V eb_call_fn(V f, long n, const V *a) { return eb_kind_is(f, K_CLO) ? eb_call(f, n, a) : eb_apply_hook(f, n, a); }
+/* A symbol's source name: a module's name·qN (a record's tag, 118c) or a
+   generated name·gN is name, as code.eb's symbol-name prints it. */
+static int eb_source_len(const char *s) {
+  const char *d = strstr(s, "\xc2\xb7");
+  return d ? (int)(d - s) : (int)strlen(s);
+}
 static void eb_no_instance(const char *trait, V x) {
   const char *t = eb_sym_name(EB_OBJ(x)[1]);
+  int n = eb_source_len(t);
   char m[400];
-  snprintf(m, sizeof m, "%s has no %s instance: derive it (@derive(%s)) or write one (instance %s[%s])", t, trait,
-           strcmp(trait, "hash") == 0 ? "eq, hash" : trait, trait, t);
+  snprintf(m, sizeof m, "%.*s has no %s instance: derive it (@derive(%s)) or write one (instance %s[%.*s])", n, t, trait,
+           strcmp(trait, "hash") == 0 ? "eq, hash" : trait, trait, n, t);
   eb_trap(m);
 }
 /* (instance-method m x): the function an instance gives method m for x's
@@ -2002,8 +2009,9 @@ static V eb_number_op(const char *method, V a, V b) {
   V f = eb_instance_of(eb_sym_of(method, &syms[k]), a);
   if (f == EB_TRUE || f == EB_FALSE) {
     const char *t = eb_sym_name(EB_OBJ(a)[1]);
+    int n = eb_source_len(t);
     char m[300];
-    snprintf(m, sizeof m, "%s has no number instance, so no %s: write one (instance number[%s])", t, method, t);
+    snprintf(m, sizeof m, "%.*s has no number instance, so no %s: write one (instance number[%.*s])", n, t, method, n, t);
     eb_trap(m);
   }
   return b == EB_UNSET ? eb_call_fn(f, 1, &a) : eb_call_fn(f, 2, (V[]){a, b});
@@ -3418,7 +3426,7 @@ static void eb_show(FILE *o, V v, int top) {
     char t[40];
     eb_float_text(eb_fval_of(v), t);
     fputs(t, o);
-  } else if (EB_ISSYM(v)) fputs(eb_sym_name(v), o);
+  } else if (EB_ISSYM(v)) fwrite(eb_sym_name(v), 1, eb_source_len(eb_sym_name(v)), o);   /* as code.eb's symbol-name */
   else if (eb_kind_is(v, K_STR)) {
     if (top) fwrite(EB_STR_BYTES(v), 1, EB_STR_LEN(v), o);
     else {

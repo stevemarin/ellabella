@@ -75,7 +75,7 @@
 ;; ---------------------------------------- module bindings, not names
 ;; This program's own concat doesn't change what the prelude's match means.
 (def (concat a b) (error "the program's concat"))
-(record pt (x num))
+(record pt (x int))
 (print "")
 (print "=== the program's names are its own")
 (print "match still works:" (match (make-pt 5) ((pt x) x)))

@@ -101,8 +101,8 @@ run-time level is monomorphic.
 | `any`                                                           | anything: what an unannotated name is; it matches every type, both ways; from 118a, `dynamic()`                         |
 | `i8` … `i64`, `u8` … `u64`, `f64`, `slice[t]`, `inout slice[t]` | the kernel types (§13), C's                                                                                             |
 
-Records' field types today are `num str sym bool any`, lists and vectors of them, and records; `num` (an integer or a
-float) retires in favour of `int` and `float`, and the rest are this language's.
+A record's field types are this language's, read as an annotation's are; `num` (an integer or a float) is retired in
+favour of `int` and `float` (118c), and the sized integers and `f64` are a kernel's (an `int` in its range, a `float`).
 
 ### 3.1 In the surface syntax
 
@@ -410,10 +410,12 @@ and any member's check for a union), not a list's every element. The error names
 annotation mean something when untyped code calls typed code. A staged parameter is checked once, when generating. A
 check the build proved is to be dropped, so typed code calling typed code pays nothing; 90 checks every annotated
 parameter on entry, since a callee can't yet tell a proved call from another (an entry for typed callers is the later
-step). A record's name checks the record; a variant's, any record, since a case's value doesn't say its variant. While
-generating, an argument that is code is a later stage's, so a specialization's later parameters aren't checked inside
-it. Deep checks (every element, wrappers for functions, as Typed Racket's contracts) are left out: they cost a walk per
-call.
+step). A record's name checks the record, its declaration's own (118c: two modules' `point`s are two types); a
+variant's, its cases, which the annotation carries, since a case's value doesn't say its variant. Compiled, each check
+is a C test of the value's tag, and the check itself runs only when one fails (118c), so it costs a test, not a call. A
+record's constructor checks its fields' declared types the same way. While generating, an argument that is code is a
+later stage's, so a specialization's later parameters aren't checked inside it. Deep checks (every element, wrappers
+for functions, as Typed Racket's contracts) are left out: they cost a walk per call.
 
 ### 7.3 What 90's checker does
 
@@ -467,6 +469,18 @@ run-time type error the check can't see (a value through an untyped parameter) i
 `x is an option[int] when double is called at line 8, from parse("21") at line 7`. 90's pass runs first and alone
 supplies instances, so they come only from annotations and literals; experiments 52, 58, 92 and 94d mark their
 deliberate run-time errors `unchecked`.
+
+### 7.5 What 118c adds
+
+The run time knows the checker's types. A record is its declaration: its tag is its name qualified by its module
+(printed as the name), and an annotation's record names are their tags, so the checker and the shallow check agree on
+which `point` is meant. A constructor checks its fields; an annotated function's entry checks compile to tag tests; a
+field read on a record an annotation gives is its one `record-get` (which checks the tag, so an annotated result that
+broke its promise is an error there, not a wrong value). `./eb --check-inferred` checks, where each unannotated def is
+called (not in tail position, so loops keep running in constant space), the result the checker inferred for it, and
+`tests/golden.py --check-inferred` runs every experiment so: none fails, which staged-types.md §2 asked before
+instances are resolved from inferred types. An annotated result isn't checked when it returns, and it is what a planted
+wrong inference (experiments/118c/lie.ella) breaks.
 
 ## 8. Options, and proofs that a key is there
 

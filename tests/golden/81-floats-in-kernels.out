@@ -37,6 +37,7 @@ C:   (vec2 x: -1.0 y: 0.5)
 run: (vec2 x: -1.0 y: 0.5)
 valid (1.0 2.0): #t   valid (1 2.0): #f
 C, an integer field: LangError: expected a float, got 1
+make-vec2 1 2.0: LangError: make_vec2: x is a float, got 1
 
 === 5. a C header's doubles
 (struct body ((mass f64) (x f64) (v f64) (id i64)) "81/body.h")
