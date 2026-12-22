@@ -1,0 +1,11 @@
+# 122's cc, timed: one staged entry, warmed until its tier compiles it, in
+# a process of its own with an empty unit cache (122/cold.sh)
+def scale[k](x): x * k + 1
+def warm(n, acc): if n == 0: acc else: warm(n - 1, acc + scale[3](n))
+def until_compiled(k):
+  if compiled?(scale[3]) or k > 100000: k
+  else:
+    warm(100, 0)
+    until_compiled(k + 1)
+until_compiled(0)
+for x in tier_stats(): print(x)

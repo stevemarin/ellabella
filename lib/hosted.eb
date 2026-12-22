@@ -297,6 +297,7 @@
         (list 'exit 1 (bin1 "eb_c_exit"))
         ;; for the native hosted tier (62): building and running C programs
         (list 'c-compile -1 (varargs "eb_c_compile")) (list 'c-exec -1 (varargs "eb_c_exec"))
+        (list 'c-patch 4 (bin "eb_c_patch")) (list 'c-patch-count 2 (bin "eb_c_patch_count"))   ; (122): copy and patch
         (list 'c-hosted-run 1 (bin1 "eb_c_hosted_run")) (list 'c-hosted-call 3 (bin "eb_c_hosted_call"))
         (list 'c-hosted-stats 1 (bin1 "eb_c_hosted_stats")) (list 'c-call 3 (bin "eb_c_call"))
         (list 'c-write 2 (bin "eb_c_write"))

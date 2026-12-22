@@ -804,20 +804,20 @@ name one (26): a library that names one is an error where it is imported, so a l
 arguments (and a test can give it a fake). Stage −1 code (a splice's body, a `$`) has none but `read_file` of the
 program's package. While generating code, an effect is generated, not performed (R6). The effects, from builtins.eb:
 
-| effect                                                                                                                            | what it does                                                                |
-| --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `print`                                                                                                                           | prints its arguments, separated by spaces, and a newline                    |
-| `read-file`, `write-file`, `list-dir`                                                                                             | a file's bytes; write a file; a directory's names, sorted                   |
-| `read-line`, `read-stdin`                                                                                                         | `some(line)` of stdin or `none()` at its end; the rest of stdin             |
-| `command-line`, `env-var`, `exit`                                                                                                 | the arguments after the file; `some(value)` or `none()`; end, with a status |
-| `run-process`                                                                                                                     | `run_process([prog, arg ...], input)`: `(status . output)`                  |
-| `clock-ns`, `wall-time`, `time-per-call`, `bench`                                                                                 | the clocks                                                                  |
-| `load`, `check`, `compiled?`, `compiling?`                                                                                        | load a module at run time; type-check a source; ask the tier                |
-| `trust-index`                                                                                                                     | an index proof, trusted (42)                                                |
-| `c-compile`, `c-exe`, `c-exec`, `c-run`, `c-load`, `c-call`, `c-import`, `c-write`, `c-emit`, `c-debug`, `c-time`, `c-hosted-run` | compile and run C (20, 27, 41, 62)                                          |
-| `hosted-exe`, `hosted-heap`, `hosted-load`, `eb-build`                                                                            | build programs with the hosted tier; the native program builds itself       |
-| `image-save`, `image-load`                                                                                                        | write and read an image of values (32)                                      |
-| `allocs`, `steps`, `words`, `regions`, `live-peak`, `trace-regions`, `dump-trace`, `par-stats`, `module-instances`, `%quiet`      | the implementation's meters (21, 33, 34)                                    |
+| effect                                                                                                                            | what it does                                                                                                                                                                    |
+| --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `print`                                                                                                                           | prints its arguments, separated by spaces, and a newline                                                                                                                        |
+| `read-file`, `write-file`, `list-dir`                                                                                             | a file's bytes; write a file; a directory's names, sorted                                                                                                                       |
+| `read-line`, `read-stdin`                                                                                                         | `some(line)` of stdin or `none()` at its end; the rest of stdin                                                                                                                 |
+| `command-line`, `env-var`, `exit`                                                                                                 | the arguments after the file; `some(value)` or `none()`; end, with a status                                                                                                     |
+| `run-process`                                                                                                                     | `run_process([prog, arg ...], input)`: `(status . output)`                                                                                                                      |
+| `clock-ns`, `wall-time`, `time-per-call`, `bench`                                                                                 | the clocks                                                                                                                                                                      |
+| `load`, `check`, `compiled?`, `compiling?`, `patched?`, `tier-stats`                                                              | load a module at run time; type-check a source; ask the tier (`patched?` and `tier-stats`: 122's copy-and-patch tier, and the counts and nanoseconds of patching and compiling) |
+| `trust-index`                                                                                                                     | an index proof, trusted (42)                                                                                                                                                    |
+| `c-compile`, `c-exe`, `c-exec`, `c-run`, `c-load`, `c-call`, `c-import`, `c-write`, `c-emit`, `c-debug`, `c-time`, `c-hosted-run` | compile and run C (20, 27, 41, 62)                                                                                                                                              |
+| `hosted-exe`, `hosted-heap`, `hosted-load`, `eb-build`                                                                            | build programs with the hosted tier; the native program builds itself                                                                                                           |
+| `image-save`, `image-load`                                                                                                        | write and read an image of values (32)                                                                                                                                          |
+| `allocs`, `steps`, `words`, `regions`, `live-peak`, `trace-regions`, `dump-trace`, `par-stats`, `module-instances`, `%quiet`      | the implementation's meters (21, 33, 34)                                                                                                                                        |
 
 ```python
 args = command_line()
@@ -845,8 +845,9 @@ x = $print("while building")
 ```
 
 **Privileged names** (28) are what only the standard library (lib/ and the prelude) may name, as only Rust's std may
-use `unsafe`: `index-proof`, `unchecked-add`, `unchecked-ref` and `unchecked-set!`. The evaluator's interface to the
-implementation (builtins.eb's `eval-prims`, all named `%...`) is privileged too.
+use `unsafe`: `index-proof`, `unchecked-add`, `unchecked-ref` and `unchecked-set!`, and the copy-and-patch tier's
+`c-patch` and `c-patch-count` (122), which make and count machine code. The evaluator's interface to the implementation
+(builtins.eb's `eval-prims`, all named `%...`) is privileged too.
 
 ## 11. Values and their operations
 

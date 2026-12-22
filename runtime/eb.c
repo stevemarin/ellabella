@@ -3655,6 +3655,381 @@ const char *eb_host_call(V f, long n, const V *args, V *out) {
   return 0;
 }
 
+#ifndef EB_SHARED_UNIT
+/* ------------------------------------------------- copy and patch (122)
+   The native program's cheaper tier: a function compiled by copying
+   stencils (runtime/stencils.c's machine code, its bytes below) and
+   patching their holes, in tens of microseconds, where cc takes a second.
+   Its steps are native.eb's patch-steps: (c-patch steps (nslots arity
+   limit) slow record), each step a vector #(stencil a b c d k fn next
+   else): a, b, c and d slots or counts, k a constant (an immediate value,
+   or a string: a position, a form's name, copied out of the heap), fn a
+   runtime function's name (eb_jit_fns), next and else the steps that
+   follow (-1: the next one). The result is a C closure (below). Code is
+   never freed, as a shared unit's constants aren't. x86-64 Linux only:
+   elsewhere c-patch is #f and the tiers go on to cc. */
+#if defined(__x86_64__) && defined(__linux__)
+#define EB_HAS_PATCH 1
+typedef struct { unsigned long off; int hole; long addend; } eb_hole;
+typedef struct { const char *name; const unsigned char *code; unsigned long size; const eb_hole *holes; int nholes; } eb_stencil;
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-const-variable"
+/* stencils: begin (make stencils writes what is between these: do not edit it) */
+/* written by runtime/stencils-gen.c from runtime/stencils.c (make stencils): do not edit.
+   Each stencil's x86-64 code, and its holes: (offset, hole, addend), the hole one of
+   A B C D K FN NEXT ELSE (0-7), patched with an absolute 64-bit value. */
+static const unsigned char eb_stc_const[] = {
+  0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x48,0xb9,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x48,0x89,0x0c,0xc7,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0xff,0xe0};
+static const eb_hole eb_sth_const[] = {{2, 0, 0}, {12, 4, 0}, {26, 6, 0}};
+#define EB_STN_const 3
+static const unsigned char eb_stc_move[] = {
+  0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x48,0x8b,0x04,0xc7,0x48,0xb9,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x48,0x89,0x04,0xcf,0x48,0xb8,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0xff,0xe0};
+static const eb_hole eb_sth_move[] = {{2, 1, 0}, {16, 0, 0}, {30, 6, 0}};
+#define EB_STN_move 3
+static const unsigned char eb_stc_call1[] = {
+  0x41,0x56,0x53,0x50,0x48,0x89,0xf3,0x49,0x89,0xfe,0x48,0xb8,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x48,0x8b,0x3c,0xc7,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0xff,0xd0,0x48,0xb9,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x49,0x89,
+  0x04,0xce,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x4c,0x89,0xf7,0x48,
+  0x89,0xde,0x48,0x83,0xc4,0x08,0x5b,0x41,0x5e,0xff,0xe0};
+static const eb_hole eb_sth_call1[] = {{12, 1, 0}, {26, 5, 0}, {38, 0, 0}, {52, 6, 0}};
+#define EB_STN_call1 4
+static const unsigned char eb_stc_call2[] = {
+  0x41,0x56,0x53,0x50,0x48,0x89,0xf3,0x49,0x89,0xfe,0x48,0xb8,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x48,0x8b,0x3c,0xc7,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x49,0x8b,0x34,0xc6,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0xff,0xd0,0x48,0xb9,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x49,0x89,0x04,0xce,
+  0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x4c,0x89,0xf7,0x48,0x89,0xde,
+  0x48,0x83,0xc4,0x08,0x5b,0x41,0x5e,0xff,0xe0};
+static const eb_hole eb_sth_call2[] = {{12, 1, 0}, {26, 2, 0}, {40, 5, 0}, {52, 0, 0}, {66, 6, 0}};
+#define EB_STN_call2 5
+static const unsigned char eb_stc_call3[] = {
+  0x41,0x56,0x53,0x50,0x48,0x89,0xf3,0x49,0x89,0xfe,0x48,0xb8,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x48,0x8b,0x3c,0xc7,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x49,0x8b,0x34,0xc6,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x49,0x8b,0x14,0xc6,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xff,0xd0,
+  0x48,0xb9,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x49,0x89,0x04,0xce,0x48,0xb8,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x4c,0x89,0xf7,0x48,0x89,0xde,0x48,0x83,
+  0xc4,0x08,0x5b,0x41,0x5e,0xff,0xe0};
+static const eb_hole eb_sth_call3[] = {{12, 1, 0}, {26, 2, 0}, {40, 3, 0}, {54, 5, 0}, {66, 0, 0}, {80, 6, 0}};
+#define EB_STN_call3 6
+static const unsigned char eb_stc_callk[] = {
+  0x41,0x56,0x53,0x50,0x48,0x89,0xf3,0x49,0x89,0xfe,0x48,0xbf,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xff,0xd0,
+  0x48,0xb9,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x49,0x89,0x04,0xce,0x48,0xb8,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x4c,0x89,0xf7,0x48,0x89,0xde,0x48,0x83,
+  0xc4,0x08,0x5b,0x41,0x5e,0xff,0xe0};
+static const eb_hole eb_sth_callk[] = {{12, 4, 0}, {22, 5, 0}, {34, 0, 0}, {48, 6, 0}};
+#define EB_STN_callk 4
+static const unsigned char eb_stc_callv[] = {
+  0x41,0x56,0x53,0x50,0x48,0x89,0xf3,0x49,0x89,0xfe,0x48,0xb8,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x48,0x8d,0x34,0xc7,0x48,0xbf,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xff,0xd0,0x48,0xb9,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x49,0x89,0x04,0xce,0x48,0xb8,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x4c,0x89,0xf7,0x48,0x89,0xde,0x48,0x83,0xc4,0x08,
+  0x5b,0x41,0x5e,0xff,0xe0};
+static const eb_hole eb_sth_callv[] = {{12, 2, 0}, {26, 1, 0}, {36, 5, 0}, {48, 0, 0}, {62, 6, 0}};
+#define EB_STN_callv 5
+static const unsigned char eb_stc_apply[] = {
+  0x41,0x56,0x53,0x50,0x48,0x89,0xf3,0x49,0x89,0xfe,0x48,0xb8,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x48,0x8b,0x3c,0xc7,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x49,0x8d,0x14,0xc6,0x48,0xbe,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xff,0xd0,0x48,0xb9,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x49,0x89,0x04,0xce,0x48,0xb8,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x4c,0x89,0xf7,0x48,0x89,0xde,0x48,0x83,0xc4,0x08,0x5b,0x41,
+  0x5e,0xff,0xe0};
+static const eb_hole eb_sth_apply[] = {{12, 1, 0}, {26, 3, 0}, {40, 2, 0}, {50, 5, 0}, {62, 0, 0}, {76, 6, 0}};
+#define EB_STN_apply 6
+static const unsigned char eb_stc_tail[] = {
+  0x41,0x56,0x53,0x50,0x48,0x89,0xf3,0x49,0x89,0xfe,0x48,0xb8,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x4c,0x8b,0x04,0xc7,0x48,0xbe,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x48,0xb9,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x48,0xb8,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x48,0x89,0xdf,0x4c,0x89,0xf2,0xff,0xd0,0x85,0xc0,
+  0x74,0x0c,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xeb,0x0a,0x48,0xb8,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x4c,0x89,0xf7,0x48,0x89,0xde,0x48,0x83,
+  0xc4,0x08,0x5b,0x41,0x5e,0xff,0xe0};
+static const eb_hole eb_sth_tail[] = {{12, 0, 0}, {26, 1, 0}, {36, 2, 0}, {46, 5, 0}, {68, 6, 0}, {80, 7, 0}};
+#define EB_STN_tail 6
+static const unsigned char eb_stc_pos[] = {
+  0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x48,0xb9,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x48,0x89,0x01,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0xff,0xe0};
+static const eb_hole eb_sth_pos[] = {{2, 4, 0}, {12, 5, 0}, {25, 6, 0}};
+#define EB_STN_pos 3
+static const unsigned char eb_stc_branch[] = {
+  0x41,0x56,0x53,0x50,0x48,0x89,0xf3,0x49,0x89,0xfe,0x48,0xb8,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x48,0x8b,0x3c,0xc7,0x48,0xbe,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xff,0xd0,0x85,0xc0,
+  0x74,0x0c,0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xeb,0x0a,0x48,0xb8,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x4c,0x89,0xf7,0x48,0x89,0xde,0x48,0x83,
+  0xc4,0x08,0x5b,0x41,0x5e,0xff,0xe0};
+static const eb_hole eb_sth_branch[] = {{12, 0, 0}, {26, 4, 0}, {36, 5, 0}, {52, 6, 0}, {64, 7, 0}};
+#define EB_STN_branch 5
+static const unsigned char eb_stc_jump[] = {
+  0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xff,0xe0};
+static const eb_hole eb_sth_jump[] = {{2, 6, 0}};
+#define EB_STN_jump 1
+static const unsigned char eb_stc_ret[] = {
+  0x48,0xb8,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x48,0x8b,0x04,0xc7,0xc3};
+static const eb_hole eb_sth_ret[] = {{2, 0, 0}};
+#define EB_STN_ret 1
+enum { EB_ST_const, EB_ST_move, EB_ST_call1, EB_ST_call2, EB_ST_call3, EB_ST_callk, EB_ST_callv, EB_ST_apply, EB_ST_tail, EB_ST_pos, EB_ST_branch, EB_ST_jump, EB_ST_ret, EB_ST_COUNT };
+static const eb_stencil eb_stencils[] = {
+  {"const", eb_stc_const, sizeof eb_stc_const, eb_sth_const, EB_STN_const},
+  {"move", eb_stc_move, sizeof eb_stc_move, eb_sth_move, EB_STN_move},
+  {"call1", eb_stc_call1, sizeof eb_stc_call1, eb_sth_call1, EB_STN_call1},
+  {"call2", eb_stc_call2, sizeof eb_stc_call2, eb_sth_call2, EB_STN_call2},
+  {"call3", eb_stc_call3, sizeof eb_stc_call3, eb_sth_call3, EB_STN_call3},
+  {"callk", eb_stc_callk, sizeof eb_stc_callk, eb_sth_callk, EB_STN_callk},
+  {"callv", eb_stc_callv, sizeof eb_stc_callv, eb_sth_callv, EB_STN_callv},
+  {"apply", eb_stc_apply, sizeof eb_stc_apply, eb_sth_apply, EB_STN_apply},
+  {"tail", eb_stc_tail, sizeof eb_stc_tail, eb_sth_tail, EB_STN_tail},
+  {"pos", eb_stc_pos, sizeof eb_stc_pos, eb_sth_pos, EB_STN_pos},
+  {"branch", eb_stc_branch, sizeof eb_stc_branch, eb_sth_branch, EB_STN_branch},
+  {"jump", eb_stc_jump, sizeof eb_stc_jump, eb_sth_jump, EB_STN_jump},
+  {"ret", eb_stc_ret, sizeof eb_stc_ret, eb_sth_ret, EB_STN_ret},
+};
+/* stencils: end */
+#pragma GCC diagnostic pop
+#endif
+
+/* what patched code calls: R1 (43) as compiled code has it, a fixnum's
+   arithmetic answered first, and the evaluator's index */
+#define EB_J1(name, op, e)                                                          \
+  static V eb_j_##name(V a) {                                                       \
+    if (!EB_ISFIX(a) && eb_is_code(a)) return eb_r1(op, 1, (V[]){a});               \
+    return e;                                                                       \
+  }
+#define EB_J2(name, op, e)                                                          \
+  static V eb_j_##name(V a, V b) {                                                  \
+    if (!(EB_ISFIX(a) & EB_ISFIX(b)) && eb_any_code(2, (V[]){a, b}))                \
+      return eb_r1(op, 2, (V[]){a, b});                                             \
+    return e;                                                                       \
+  }
+EB_J2(add, "+", eb_add(a, b))
+EB_J2(sub, "-", eb_sub(a, b))
+EB_J2(mul, "*", eb_mul(a, b))
+EB_J2(div, "/", eb_div(a, b))
+EB_J2(mod, "mod", eb_mod(a, b))
+EB_J2(lt, "<", eb_lt(a, b))
+EB_J2(gt, ">", eb_gt(a, b))
+EB_J2(le, "<=", eb_le(a, b))
+EB_J2(ge, ">=", eb_ge(a, b))
+EB_J2(num_eq, "=", eb_num_eq(a, b))
+EB_J2(eqv, "eq?", EB_BOOL(eb_eqv(a, b)))
+EB_J2(equal, "equal?", EB_BOOL(eb_equal(a, b)))
+EB_J2(vector_ref, "vector-ref", eb_vector_ref(a, b))
+EB_J2(string_ref, "string-ref", eb_string_ref(a, b))
+EB_J1(neg, "negate", eb_neg(a))
+EB_J1(not, "not", EB_BOOL(!eb_cond(a, "not")))
+EB_J1(null, "null?", EB_BOOL(a == EB_NIL))
+EB_J1(pair, "pair?", EB_BOOL(eb_kind_is(a, K_PAIR)))
+EB_J1(car, "car", eb_car(a))
+EB_J1(cdr, "cdr", eb_cdr(a))
+EB_J1(vector_length, "vector-length", eb_vector_length(a))
+EB_J1(string_length, "string-length", eb_string_length(a))
+static V eb_j_cons(V a, V d) { return eb_cons(a, d); }
+static V eb_j_int_p(V a) { return EB_BOOL(eb_isint(a)); }
+static V eb_j_vector_p(V a) { return EB_BOOL(eb_kind_is(a, K_VEC)); }
+static V eb_j_code_p(V a) { return EB_BOOL(eb_is_code(a)); }
+static V eb_j_index(V x, V i) { /* x[i]: 119's test in place, else the native program's index */
+  V r;
+  if (eb_index_fast(x, i, &r)) return r;
+  V f = eb_global_ref(eb_intern("index"));
+  return EB_CALL2(f, x, i);
+}
+static V eb_j_cond_last_and(V v) { return eb_cond_last(v, "and"); }
+static V eb_j_cond_last_or(V v) { return eb_cond_last(v, "or"); }
+static int eb_j_test(V v, const char *form) { return eb_cond(v, form); }
+
+/* A patched function: a C closure of its code, its frame's size, the
+   function it is patched from (slow), what calls it through its tier (the
+   record native.eb makes), and its counts, off the heap: the entries and
+   tail calls it has made, and how many make it hot. Hot, its calls to
+   itself go through the record, whose tier then compiles it with cc. Its
+   frame: its parameters, itself, then its temporaries; its region a
+   compiled function's (EB_ENTER, EB_LEAVE). */
+#define EB_JIT_SLOTS 256
+typedef struct { long count, limit; } eb_jit_counts;
+static eb_jit_counts *eb_jit_counts_of(V self) { return (eb_jit_counts *)EB_UNFIX(EB_FIELD(self, 4)); }
+static V eb_jit_enter(V self, const V *args, long n) {
+  V code = (V)EB_UNFIX(EB_FIELD(self, 0));
+  long nslots = EB_UNFIX(EB_FIELD(self, 1));
+  eb_jit_counts_of(self)->count++;
+  EB_ENTER;
+  EB_POS_ENTER;
+  V f[nslots];
+  for (long i = 0; i < n; i++) f[i] = args[i];
+  f[n] = self; /* older than its region: a collection doesn't move it */
+  for (long i = n + 1; i < nslots; i++) f[i] = EB_NIL;
+  V r = ((V(*)(V *, void *))code)(f, &eb_f);
+  EB_POS_LEAVE;
+  return EB_LEAVE(r);
+}
+static int eb_jit_hot(V self) {
+  eb_jit_counts *c = eb_jit_counts_of(self);
+  return c->count >= c->limit && EB_FIELD(self, 3) != EB_FALSE;
+}
+static V eb_jit_run(V self, long n, const V *args) {
+  if (eb_generating() || eb_deopt() || eb_any_code(n, args)) return eb_call(EB_FIELD(self, 2), n, args);
+  return eb_jit_enter(self, args, n);
+}
+static V eb_jit_selfcall(V self, long n, const V *args) { /* a call to itself, not a tail */
+  if (eb_jit_hot(self)) return eb_call(EB_FIELD(self, 3), n, args);
+  return eb_jit_run(self, n, args);
+}
+static V eb_jit_escape(V self, long n, const V *args) { return eb_call(EB_FIELD(self, 3), n, args); }
+/* A call from patched code of a function the evaluator may run, or a
+   primitive's record: its errors located as the evaluator locates them
+   (82): eb_pos clear while it runs, so what it runs locates its own, and
+   one that comes back with no position gets the call's (set before it,
+   as compiled code sets it), as core-located gives a primitive's error the
+   application's. */
+static V eb_jit_pcall(V f, long n, const V *args) {
+  jmp_buf jb, *saved = eb_trap_to;
+  eb_frame *fp = eb_fp;
+  const char *pos = eb_pos;
+  eb_trap_to = &jb;
+  if (setjmp(jb)) {
+    eb_trap_to = saved;
+    eb_fp = fp;
+    if (pos && !strstr(eb_trap_msg, "\n  ") && strncmp(eb_trap_msg, "StageError: ", 12)) {
+      size_t m = strlen(eb_trap_msg);
+      snprintf(eb_trap_msg + m, sizeof eb_trap_msg - m, "\n  %s", pos);
+    }
+    eb_pos = pos;
+    if (saved) longjmp(*saved, 1);
+    static char msg[sizeof eb_trap_msg];
+    memcpy(msg, eb_trap_msg, sizeof msg);
+    eb_trap(msg);
+  }
+  eb_pos = 0;
+  V r = eb_call(f, n, args);
+  eb_trap_to = saved;
+  eb_pos = pos;
+  return r;
+}
+static int eb_jit_tail(void *fr, long n, V *f, long from, V self) { /* 0: hot, the call made as escape */
+  eb_jit_counts_of(self)->count++;
+  if (eb_jit_hot(self) || eb_generating() || eb_deopt() || eb_any_code(n, f + from)) return 0;
+  V *ps[8];
+  for (long i = 0; i < n; i++) ps[i] = &f[i];
+  eb_tail((eb_frame *)fr, n, ps, f + from);
+  return 1;
+}
+static V eb_jit_clo0(V self) { return eb_jit_run(self, 0, 0); }
+static V eb_jit_clo1(V self, V a) { return eb_jit_run(self, 1, (V[]){a}); }
+static V eb_jit_clo2(V self, V a, V b) { return eb_jit_run(self, 2, (V[]){a, b}); }
+static V eb_jit_clo3(V self, V a, V b, V c) { return eb_jit_run(self, 3, (V[]){a, b, c}); }
+static V eb_jit_clo4(V self, V a, V b, V c, V d) { return eb_jit_run(self, 4, (V[]){a, b, c, d}); }
+static int eb_is_patched(V f) {
+  if (!eb_kind_is(f, K_CLO)) return 0;
+  void *c = (void *)EB_OBJ(f)[1];
+  return c == (void *)eb_jit_clo0 || c == (void *)eb_jit_clo1 || c == (void *)eb_jit_clo2 || c == (void *)eb_jit_clo3 ||
+         c == (void *)eb_jit_clo4;
+}
+
+static const struct { const char *name; void *fn; } eb_jit_fns[] = {
+  {"add", (void *)eb_j_add}, {"sub", (void *)eb_j_sub}, {"mul", (void *)eb_j_mul}, {"div", (void *)eb_j_div},
+  {"mod", (void *)eb_j_mod}, {"lt", (void *)eb_j_lt}, {"gt", (void *)eb_j_gt}, {"le", (void *)eb_j_le},
+  {"ge", (void *)eb_j_ge}, {"num_eq", (void *)eb_j_num_eq}, {"eqv", (void *)eb_j_eqv}, {"equal", (void *)eb_j_equal},
+  {"vector_ref", (void *)eb_j_vector_ref}, {"string_ref", (void *)eb_j_string_ref}, {"neg", (void *)eb_j_neg},
+  {"not", (void *)eb_j_not}, {"null", (void *)eb_j_null}, {"pair", (void *)eb_j_pair}, {"car", (void *)eb_j_car},
+  {"cdr", (void *)eb_j_cdr}, {"vector_length", (void *)eb_j_vector_length},
+  {"string_length", (void *)eb_j_string_length}, {"cons", (void *)eb_j_cons}, {"int_p", (void *)eb_j_int_p},
+  {"vector_p", (void *)eb_j_vector_p}, {"index", (void *)eb_j_index}, {"cond_last_and", (void *)eb_j_cond_last_and},
+  {"cond_last_or", (void *)eb_j_cond_last_or}, {"test", (void *)eb_j_test}, {"global", (void *)eb_global_ref},
+  {"call", (void *)eb_jit_pcall}, {"self", (void *)eb_jit_selfcall}, {"tail", (void *)eb_jit_tail},
+  {"escape", (void *)eb_jit_escape}, {"vector", (void *)eb_vector}, {"code_p", (void *)eb_j_code_p},
+  {"island", (void *)eb_island},
+};
+
+/* (c-patch steps (nslots arity limit) slow record) -> the patched function, or #f */
+static V eb_c_patch(V steps, V info, V slow, V record) {
+#ifdef EB_HAS_PATCH
+  if (!eb_kind_is(steps, K_VEC) || !eb_kind_is(info, K_VEC) || EB_NSHOWN(EB_OBJ(info)) != 3)
+    eb_trap("c-patch: expected a vector of steps and (nslots arity limit)");
+  long n = EB_NSHOWN(EB_OBJ(steps)), nslots = EB_UNFIX(EB_FIELD(info, 0)), arity = EB_UNFIX(EB_FIELD(info, 1));
+  if (n == 0 || nslots > EB_JIT_SLOTS || arity < 0 || arity > 4 || nslots <= arity) return EB_FALSE;
+  unsigned long *at = malloc((size_t)(n + 1) * sizeof *at);
+  if (!at) eb_trap("out of memory");
+  at[0] = 0;
+  for (long i = 0; i < n; i++) {
+    V s = EB_OBJ(steps)[1 + i];
+    long st = EB_UNFIX(EB_FIELD(s, 0));
+    if (st < 0 || st >= EB_ST_COUNT) eb_trap("c-patch: not a stencil");
+    at[i + 1] = at[i] + eb_stencils[st].size;
+  }
+  size_t page = 4096, len = (at[n] + page - 1) / page * page;
+  unsigned char *code = mmap(0, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (code == MAP_FAILED) eb_trap("out of memory");
+  for (long i = 0; i < n; i++) {
+    V s = EB_OBJ(steps)[1 + i];
+    const eb_stencil *st = &eb_stencils[EB_UNFIX(EB_FIELD(s, 0))];
+    memcpy(code + at[i], st->code, st->size);
+    for (int h = 0; h < st->nholes; h++) {
+      const eb_hole *hp = &st->holes[h];
+      uint64_t v = 0;
+      if (hp->hole < 0) continue;
+      if (hp->hole <= 3) v = (uint64_t)EB_UNFIX(EB_FIELD(s, 1 + hp->hole)); /* A B C D */
+      else if (hp->hole == 4) {                                               /* K */
+        V k = EB_FIELD(s, 5);
+        if (eb_kind_is(k, K_STR)) { /* a position or a form's name: out of the heap, for good */
+          char *c = malloc((size_t)EB_STR_LEN(k) + 1);
+          if (!c) eb_trap("out of memory");
+          memcpy(c, EB_STR_BYTES(k), (size_t)EB_STR_LEN(k)), c[EB_STR_LEN(k)] = 0;
+          v = (uint64_t)c;
+        } else if (EB_ISPTR(k)) {
+          munmap(code, len), free(at);
+          return EB_FALSE; /* a constant on the heap moves: the tiers go on to cc */
+        } else v = (uint64_t)k;
+      } else if (hp->hole == 5) { /* FN: a runtime function, or eb_pos's address */
+        V name = EB_FIELD(s, 6);
+        if (!eb_kind_is(name, K_STR)) eb_trap("c-patch: a step's function is a name");
+        if (EB_STR_LEN(name) == 3 && memcmp(EB_STR_BYTES(name), "pos", 3) == 0) v = (uint64_t)&eb_pos;
+        else {
+          for (unsigned long j = 0; j < sizeof eb_jit_fns / sizeof eb_jit_fns[0]; j++)
+            if ((long)strlen(eb_jit_fns[j].name) == EB_STR_LEN(name) &&
+                memcmp(eb_jit_fns[j].name, EB_STR_BYTES(name), (size_t)EB_STR_LEN(name)) == 0)
+              v = (uint64_t)eb_jit_fns[j].fn;
+          if (!v) eb_trap("c-patch: no such runtime function");
+        }
+      } else { /* NEXT, ELSE: a step's address */
+        long to = EB_UNFIX(EB_FIELD(s, hp->hole == 6 ? 7 : 8));
+        if (to < 0) to = i + 1;
+        if (to >= n) eb_trap("c-patch: a step past the last");
+        v = (uint64_t)(code + at[to]);
+      }
+      v += (uint64_t)hp->addend;
+      memcpy(code + at[i] + hp->off, &v, sizeof v);
+    }
+  }
+  free(at);
+  if (mprotect(code, len, PROT_READ | PROT_EXEC) != 0) eb_trap("c-patch: mprotect failed");
+  eb_jit_counts *c = malloc(sizeof *c);
+  if (!c) eb_trap("out of memory");
+  c->count = 0, c->limit = EB_UNFIX(EB_FIELD(info, 2));
+  static void *clos[] = {(void *)eb_jit_clo0, (void *)eb_jit_clo1, (void *)eb_jit_clo2, (void *)eb_jit_clo3,
+                         (void *)eb_jit_clo4};
+  return eb_closure(clos[arity], arity, 5, (V[]){EB_FIX((long)code), EB_FIX(nslots), slow, record, EB_FIX((long)c)});
+#else
+  (void)steps, (void)info, (void)slow, (void)record;
+  return EB_FALSE;
+#endif
+}
+/* (c-patch-count f limit): a patched function's count; limit, an integer, its new limit */
+static V eb_c_patch_count(V f, V limit) {
+  if (!eb_is_patched(f)) eb_trap("c-patch-count: not a patched function");
+  eb_jit_counts *c = eb_jit_counts_of(f);
+  if (EB_ISFIX(limit)) c->limit = EB_UNFIX(limit);
+  return EB_FIX(c->count);
+}
+#endif
+
 /* A unit defines these: its constants, made at load, and its expression. */
 static void eb_unit_init(void);
 static V eb_unit_main(void);

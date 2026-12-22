@@ -33,10 +33,10 @@
 
 import "../lib/std.ella" split_lines
 
-# its copies in build/, one set a mode: golden.py runs it interpreted and compiled at once
-made = run_process(["mkdir", "-p", "build"], "")
-copy = if compiling?(): "build/106-messy-compiled.ella" else: "build/106-messy.ella"
-unclosed = if compiling?(): "build/106-unclosed-compiled.ella" else: "build/106-unclosed.ella"
+# its copies in build/, named for this run alone: all.py runs both modes, and eb1's, at once
+made = cdr(run_process(["sh", "-c", "mkdir -p build && mktemp build/106-XXXXXX | tr -d '\\n'"], ""))
+copy = string_append(made, "-messy.ella")
+unclosed = string_append(made, "-unclosed.ella")
 def named(output, file): map(fn(l): if l == file: "the copy" else: l, split_lines(output))
 write_file(copy, read_file("106/messy.ella"))
 check = run_process(["../eb", "fmt", "--check", copy], "")
@@ -57,3 +57,4 @@ write_file(unclosed, read_file("104/syntax-bracket.ella"))
 rejected = run_process(["../eb", "fmt", unclosed], "")
 print("fmt:", car(rejected), map(fn(l): substring(l, string_length(unclosed) + 3, string_length(l)), split_lines(cdr(rejected))))
 print("left as it was:", read_file(unclosed) == read_file("104/syntax-bracket.ella"))
+removed = run_process(["rm", "-f", made, copy, unclosed], "")

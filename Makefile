@@ -19,7 +19,7 @@ EMPTY := build/empty.ella
 .DEFAULT_GOAL := help
 .PHONY: help build self run repl check fmt fmt-check test test-self test-fresh golden golden-update \
         docs docs-check docs-test md md-check lsp lsp-test lsp-package lsp-install \
-        grammar grammar-cli seed clean
+        grammar grammar-cli seed stencils clean
 
 help:  ## this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:[^#]*## /\t/' | expand -t 16
@@ -61,6 +61,16 @@ seed:  ## refresh bootstrap/eb-seed.c, and check eb0 writes the same seed back
 	build/native/eb --seed
 	@cmp -s build/eb-seed.c.before bootstrap/eb-seed.c && echo "the seed is a fixed point" \
 	  || { echo "!! eb0 built from the new seed wrote a different seed"; exit 1; }
+
+stencils:  ## rewrite runtime/eb.c's stencils from runtime/stencils.c (122: needs clang and x86-64)
+	@mkdir -p build
+	clang -O2 -mcmodel=large -fno-pic -fno-pie -ffunction-sections -fno-asynchronous-unwind-tables \
+	  -fno-stack-protector -fcf-protection=none -c runtime/stencils.c -o build/stencils.o
+	cc -O2 -o build/stencils-gen runtime/stencils-gen.c
+	build/stencils-gen build/stencils.o > build/stencils.h
+	awk 'FNR == NR { gen = gen $$0 "\n"; next } /^\/\* stencils: end/ { skip = 0 } !skip { print } \
+	  /^\/\* stencils: begin/ { printf "%s", gen; skip = 1 }' build/stencils.h runtime/eb.c > build/eb.c.new
+	mv build/eb.c.new runtime/eb.c
 
 # ---------------------------------------------------------------- tests
 test:  ## every harness, reusing unchanged runs (NAMES: only these)

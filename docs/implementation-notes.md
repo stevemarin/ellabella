@@ -435,6 +435,22 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   (`self`), finds the parameters every self-call outside a `fn` passes on unchanged (`invariant-params`, `passes-on?`),
   and puts `(%guard cf c)` entries in env, so `kind-guard` uses a flag `gd_c_vec` that `guard-decls` declares before
   `top:`. tier-call no longer adds a trapped call's steps to what was spent.
+- Since 122 the compiler's `c` is `(lib load memo shapes clock tier-stats)`. compiled-run gives a closure whose shape
+  (`generalized`: its literals as `(vector-ref %k i)`) has been seen more than `generalize-after` (4) times the shape's
+  tier (`shared-shape`), called with its constants (`generalized-fn`). A tier is
+  `(spent stage fast timing count patched calls limit)`: stage 1 is patched, slot 5 the patched closure (or `'no`), 6
+  the calls counted while interpreted, 7 the count that makes it hot; tier-call and tier-due! take a `get-patch` beside
+  `get-fast`. native.eb's `patch-steps` turns a function's Core into `c-patch` steps (a frame: the parameters, the
+  function itself, then temporaries; island forms registered in `(st 38)` under `%patch-N`, counted by its `%patches`
+  entry); runtime/eb.c's `eb_c_patch` copies runtime/stencils.c's stencils, whose bytes `make stencils` writes between
+  eb.c's `stencils: begin` and `end` markers (runtime/stencils-gen.c reads clang's object file), and patches their
+  holes. A patched function is a C closure of `eb_jit_clo0`..`4`: its code, frame size, the interpreted function
+  (called while generating, under a meter, or given code), the tier's record (called once hot) and its counts
+  (`eb_jit_counts`, malloc'd). A call from patched code to anything but itself is `eb_jit_pcall`: `eb_pos` clear while
+  it runs, and an error back with no position given the call's, as `core-located` locates a primitive's (a primitive's
+  record keeps `eb_pos` in `eb_code_other`, so `try` would otherwise give a thunk's error the `try`'s position).
+  `steps` counts no patched code, as it counts no compiled code. `c-patch` and `c-patch-count` are privileged;
+  `patched?` and `tier-stats` are a program's.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

@@ -1,0 +1,31 @@
+=== 1,000 keys, the same up to constants
+584332750000
+entries compiled, when compiling: #t
+cc compiles for them, at most 3 (one for the entries): #t
+133 3001
+LangError: * expects integers
+  at 122-patching.ella:51:21
+
+=== a warm staged entry, patched
+14009000
+patched, not compiled, when compiling: #t
+compiled by cc once hot: #t
+14009000
+
+=== patching, 1,000x faster than cc (122/cold.sh: an empty unit cache)
+patched and compiled, when compiling: #t
+cc's time over patching's, at least 1,000: #t
+
+=== errors, patched, where the interpreter has them
+sum patched, when compiling: #t
+10
+(#f . "LangError: + expects integers\n  at 122-patching.ella:80:59")
+(#f . "LangError: cdr of 5\n  at 122-patching.ella:80:46")
+(#f . "LangError: vector-ref: index 5 out of range for length 2\n  at 122-patching.ella:79:15")
+(#t . 98)
+
+=== a test that is code, patched: an island, the evaluator's (R2)
+f patched, when compiling: #t
+6
+`(if (< 1 2) 6 4)
+6

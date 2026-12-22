@@ -1,0 +1,109 @@
+# 122 — specialization by patching, not regenerating
+#
+# A staged function makes an entry per key, each compiled by cc on its own
+# once its calls pay for it: a second each. Two of the plan's three layers
+# are built.
+#
+# Generalization (native.eb's shared-shape): an entry's shape is its Core
+# with its number and string literals taken out, as elements of a vector
+# it is given first. Once four entries have had a shape, the next with it
+# shares the shape's tier and unit: one compile for every key, each
+# calling it with its own constants, their calls all counting toward it.
+#
+# Copy and patch (runtime/stencils.c, native.eb's patch-steps, runtime/
+# eb.c's eb_c_patch): the native program carries machine-code stencils,
+# one per step of a function (a constant, a move, a primitive's call, a
+# call, a branch, a jump, a return), compiled by clang once (make
+# stencils) and kept in runtime/eb.c as bytes, with holes for slots,
+# constants, runtime functions and the next step's address. A function's
+# Core becomes steps, copied and patched in tens of microseconds. A tier
+# now patches a function once its calls have spent about what patching
+# costs (patch-cost), then counts its patched entries and tail calls and
+# compiles it with cc once they would have spent what that costs; a hot
+# function's calls to itself go back through its tier, so a long call is
+# compiled while it runs, as before. What isn't patched (a string or float
+# constant, an inner fn, letrec, staging) goes on to cc. A test whose value
+# may be code is an island (R2), the evaluator running the form; given
+# code, generating or under a meter, the function runs interpreted.
+#
+# The acceptance test: a staged function over 1,000 keys differing only in
+# constants generating one function, not 1,000; a copy-and-patch tier
+# 1,000x faster than cc, chosen for warm code, with errors where the
+# interpreter has them. Not built: a kernel over two records of the same
+# layout sharing one instance (cgen's C names a record's fields), and
+# copy and patch elsewhere than x86-64 Linux, where the tiers go to cc.
+
+import "../lib/std.ella" split_lines string->int
+
+print("=== 1,000 keys, the same up to constants")
+def poly[k](x): x * x + k * x + k
+def drive(key, j, acc): if j == 0: acc else: drive(key, j - 1, acc + poly[key](j))
+def keys(key, acc): if key == 1000: acc else: keys(key + 1, acc + drive(key, 1000, 0))
+before = tier_stats()
+print(keys(0, 0))
+def compiled_count(key, acc):
+  if key == 1000: acc
+  else: compiled_count(key + 1, if compiled?(poly[key]): acc + 1 else: acc)
+print("entries compiled, when compiling:", not compiling?() or compiled_count(0, 0) > 990)
+compiles = nth(tier_stats(), 2) - nth(before, 2)
+print("cc compiles for them, at most 3 (one for the entries):", compiles <= 3)
+print(poly[3](10), poly[999](2))
+print(cdr(try(() => poly[3]("a"))))
+
+print("")
+print("=== a warm staged entry, patched")
+def scale[k](x): x * k + 1
+def warm(n, acc): if n == 0: acc else: warm(n - 1, acc + scale[7](n))
+print(warm(2000, 0))
+print("patched, not compiled, when compiling:", not compiling?() or (patched?(scale[7]) and not compiled?(scale[7])))
+def until_compiled(k):
+  if compiled?(scale[7]) or not compiling?() or k > 100000: k
+  else:
+    warm(100, 0)
+    until_compiled(k + 1)
+print("compiled by cc once hot:", not compiling?() or until_compiled(0) < 100000)
+print(warm(2000, 0))
+
+print("")
+print("=== patching, 1,000x faster than cc (122/cold.sh: an empty unit cache)")
+stats = map((s) => value_or(string->int(s, 10), 0), split_lines(cdr(run_process(["sh", "122/cold.sh"], ""))))
+def per(n, ns): if n == 0: 0 else: ns / n
+patch_ns = per(nth(stats, 0), nth(stats, 1))
+cc_ns = per(nth(stats, 2), nth(stats, 3))
+print("patched and compiled, when compiling:", not compiling?() or (nth(stats, 0) > 0 and nth(stats, 2) > 0))
+print("cc's time over patching's, at least 1,000:", not compiling?() or cc_ns >= 1000 * patch_ns)
+
+print("")
+print("=== errors, patched, where the interpreter has them")
+def add1(x): x + 1
+def at(v, i): v[i]
+def sum(xs, acc): if xs == []: acc else: sum(cdr(xs), acc + car(xs))
+def warm2(k):
+  if k == 0: nil
+  else:
+    add1(k)
+    at(list->vector([1, 2, 3]), 1)
+    sum([1, 2, 3], 0)
+    warm2(k - 1)
+warm2(3000)
+print("sum patched, when compiling:", not compiling?() or patched?(sum) or compiled?(sum))
+print(sum([1, 2, 3, 4], 0))
+print(try(() => sum([1, "b"], 0)))
+print(try(() => sum(5, 0)))
+print(try(() => at(list->vector([1, 2]), 5)))
+print(try(() => at("ab", 1)))
+
+print("")
+print("=== a test that is code, patched: an island, the evaluator's (R2)")
+def g(x): if x == 0: `(1 < 2) else: true
+def f(x, y): if g(x): y + 1 else: y - 1
+def warm3(k):
+  if k == 0: nil
+  else:
+    f(1, k)
+    warm3(k - 1)
+warm3(3000)
+print("f patched, when compiling:", not compiling?() or patched?(f))
+print(f(1, 5))
+print(f(0, 5))
+print(run(f(0, 5)))

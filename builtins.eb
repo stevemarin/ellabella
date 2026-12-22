@@ -10,7 +10,7 @@
 ;; is a base.eb function built from them.
 (effects
   %quiet allocs bench c-call c-compile c-write clock-ns c-debug c-emit c-exe c-exec c-hosted-run c-import c-load
-  c-run c-time check command-line compiled? compiling? dump-trace eb-build hosted-exe hosted-heap hosted-load
+  c-run c-time check command-line compiled? compiling? dump-trace patched? tier-stats eb-build hosted-exe hosted-heap hosted-load
   image-load image-save live-peak load module-instances par-stats print read-file regions steps
   time-per-call trace-regions trust-index wall-time words
   env-var exit list-dir read-line read-stdin run-process write-file)
@@ -20,7 +20,7 @@
 ;; in bounds; unchecked-ref trusts one. unchecked-add is + where the library
 ;; knows the sum fits (36); unchecked-set! is vector-set! given a proof (42).
 (privileged
-  index-proof unchecked-add unchecked-ref unchecked-set!)
+  index-proof unchecked-add unchecked-ref unchecked-set! c-patch c-patch-count)
 
 ;; eval-prims: the evaluator and builder in eb's interface to the
 ;; implementation's data (52-55: lib/eval.eb ..., ebeval.py), so privileged
@@ -63,9 +63,9 @@
   %quiet * *% + +% - -% / < <= = > >= allocs apply as-i16 as-i32 as-i8 as-u16 as-u32 as-u64 as-u8
   atan atan2
   block-fn bounded-of builder-arena builder-arena! builder-info c-call c-compile c-debug c-emit c-exe c-exec c-exit
-  c-fork-join c-hosted-call c-hosted-run c-hosted-stats c-image-dump c-image-load c-import c-load
+  c-fork-join c-hosted-call c-hosted-run c-hosted-stats c-image-dump c-image-load c-import c-load c-patch c-patch-count
   apply-with-instances c-prelude c-run c-temp-path c-time c-write car cdr ceiling check clock-ns code-authority code-const?
-  code-of code-of-body code-report code-value code? command-line compare compiled? compiling? cons cos
+  code-of code-of-body code-report code-value code? command-line compare compiled? compiling? patched? tier-stats cons cos
   content-digest content-hash declare-bounded! declare-instance! declare-instance-taker! declare-trait! declare-typed! declared declared-here? declared-records dump-trace eb-build empty-map eq? equal? error exp
   float->int float->string float? floor freeze!
   gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or generated genlet
@@ -128,6 +128,8 @@
   (some (t) (t) (option t)) (none (t) () (option t)) (some? () (any) bool) (none? () (any) bool)
   (option? () (any) bool) (some-value (t) ((option t)) t) (value-or (t) ((option t) t) t)
   (key-proof? () (any) bool)
+  (c-patch () ((vector any) (vector int) any any) any)   ; (122): a function's copy-and-patch steps
+  (c-patch-count () (any any) int)
   ;; a program's effects (101)
   (command-line () () (list str)) (read-line () () (option str)) (read-stdin () () str)
   (write-file () (str str) nil) (list-dir () (str) (list str)) (env-var () (str) (option str))

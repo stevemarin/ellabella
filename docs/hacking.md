@@ -17,7 +17,8 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   `lib/unicode.ella` graphemes and normalization (100), its tables `lib/unicode-tables.ella`, which
   `lib/unicode-gen.ella` writes from the UCD.
 - `builtins.eb`: effects, privileged names, the primitives' names (`prims`) and types (`types`). `base.eb`: the Python
-  prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed.
+  prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed. `runtime/stencils.c`: the
+  copy-and-patch tier's stencils (122), whose bytes `runtime/stencils-gen.c` writes into runtime/eb.c.
 - `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one
   only imports). `tests/golden/NN.out` (interpreted) and `NN--compile.out` (compiled, where different).
 - `tools/tree-sitter-ella/`: the tree-sitter grammar of `.ella` files (105), for editors: `grammar.js`, the external
@@ -45,6 +46,9 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   what its `x[i]` sites were given (120's profiles, keyed by position): never on time or on values that vary from run
   to run. A new state slot goes at the end of expand.eb's `ex-init!` (62 and 63 are 120's).
 - A unit that fails to build leaves its function interpreted silently: surface the error when one should compile.
+- A change to runtime/stencils.c is `make stencils` (clang, x86-64 Linux), which rewrites the bytes between
+  runtime/eb.c's `stencils:` markers: never edit them by hand. A stencil's holes are absolute 64-bit relocations only.
+  A function patched code calls goes in eb.c's `eb_jit_fns`.
 - A map's keys come out in the order they were added (94b), not by hash: runtime/eb.c's `eb_trie_build` sorts by
   `eb_trie_hash`, which must be exactly the trie's 50 bits.
 - An integer may be a bignum (99): `eb_isint` is true of one, and `eb_ival` traps on it, so C that treats an integer as
@@ -105,6 +109,7 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 ./eb doc [--check | --test] file.ella [page.md]  # its page from its ## comments (108); --check: page.md current, every export documented; --test: its examples
 ./eb repl [session.img]                     # a REPL (109): stdin's inputs in one session; :save writes session.img, which a start restores
 build/native/eb --build | --seed            # the native program builds itself (62b), or writes bootstrap/eb-seed.c
+make stencils                               # runtime/stencils.c compiled by clang, its bytes into runtime/eb.c (122)
 python3 tests/all.py [--self] [--no-verify] [NAME ...]  # every harness at once (self if asked), mypy, ruff; reuses unchanged runs
 python3 tests/golden.py [--interpret | --compile] [-v] [NN ...]  # every experiment, both modes, vs tests/golden/; --update rewrites; --self: with eb1, and eb1 builds eb2 (S4)
 python3 tests/golden.py --check-inferred    # every experiment interpreted with --check-inferred (118c): its golden, step counts aside
