@@ -351,6 +351,13 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   builder (state 26 'eval), and `expand-forms` sets the code builder for as long as it expands, restoring the one it
   found, so splices always build code. later.eb's `entry` (f[k]) gives `staged-erasure` under eval. `check-erasure`
   takes what names the run: `run at` its form's `core-where`, or `f[k]` with its key.
+- Since 114 `--record=LOG` and `--replay=LOG` (paths made absolute by ./eb, as `--cache=`'s) wrap, in native-main, the
+  primitives named by native.eb's `rr-names` and the clock the program's `clock-ns`, `wall-time` and `time-per-call`
+  use (`pclock`; the cache keeps the real one): `rr-call` logs `(name args ok value)` as an image (`img-dump`), or
+  loads the next and checks name and arguments with `equal?`. `exit` writes the log first; otherwise `rr-end` writes it
+  after the run. A divergence is kept in the log's state, so a run whose `try` caught it still fails. `--stop-at=N`
+  calls `stop-at!` (runtime/eb.c's `eb_stop_at`: `eb_shared`'s `stop_at`) with `(ticks)` + N before run-program; past
+  it every `eb_tick` traps "stopped at step", which `rr-stopped` turns into the run's end.
 - Since 118a lib/types.eb's `type-check-full` checks twice: 90's pass (`'infer` off: joins to `any`, no inferred
   signatures, no declarations) whose `'supplied` instances rewrite the forms, then 118a's, whose errors stop the build.
   The second gives each unannotated def a signature `(() (any ...) r labels)` (`'inferred`), `r` from `%none`, and runs

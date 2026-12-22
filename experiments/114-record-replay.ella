@@ -1,0 +1,119 @@
+# 114 — record and replay
+#
+#   ./eb experiments/114-record-replay.ella
+#
+# Every effect goes through a capability and values never change, so a
+# run is determined by what its effects returned. --record=LOG logs each
+# call of an effect main is given (read_file, command_line, read_line,
+# read_stdin, write_file, list_dir, env_var, run_process, and the clock
+# under clock_ns, wall_time and time_per_call): its arguments, and its
+# result or the error it raised. --replay=LOG makes none of those calls:
+# each returns, or raises, what the log has, so the run prints what the
+# recorded one printed, whatever the clock, the files, stdin and the
+# arguments are now. A replay's call that isn't the log's next (another
+# name or other arguments) is an error where the program makes it.
+# --stop-at=N stops a run at its Nth evaluator step (77's count, from
+# where the program starts), so a debugger (115) can step back by
+# replaying to an earlier step.
+#
+# The acceptance test: a program using the clock and files (114/clocked.ella)
+# recorded, then replayed with the same output though its file, stdin and
+# arguments are gone or changed; replays stopped at steps, each printing
+# the start of that output; and a program that has changed, refused.
+
+import "../lib/std.ella" trim split_lines starts_with? take
+
+made = run_process(["mkdir", "-p", "build"], "")
+dir = trim(cdr(run_process(["mktemp", "-d", "build/114-XXXXXX"], "")))
+log = string_append(dir, "/run.log")
+file = string_append("../", string_append(dir, "/words.txt"))
+def eb(flags, args, input):
+    r = run_process(
+        ["sh", "-c", string_append("../eb ", string_append(flags, string_append(" 114/clocked.ella ", args)))],
+        input
+    )
+    [car(r), split_lines(cdr(r))]
+def clockless(lines): take(lines, length(lines) - 1)  # its last line is the clock's
+
+print("=== recorded")
+rec = eb(string_append("--record=", log), string_append(file, " alpha"), "first line\nsecond\n")
+print("status", nth(rec, 0))
+for l in clockless(nth(rec, 1)): print(l)
+print("the clock's line:", starts_with?(nth(nth(rec, 1), length(nth(rec, 1)) - 1), "took "))
+
+print("=== run again: the clock differs")
+again = eb("", string_append(file, " alpha"), "first line\n")
+print("same output:", nth(again, 1) == nth(rec, 1))
+
+print("=== replayed, its file removed, no stdin, other arguments")
+gone = run_process(["rm", string_append(dir, "/words.txt")], "")
+rep = eb(string_append("--replay=", log), "elsewhere.txt beta", "")
+print("status", nth(rep, 0), " same output:", nth(rep, 1) == nth(rec, 1))
+print("the file written again:", list_dir(dir))
+
+print("=== replays stopped at a step: the start of that output")
+# -> [status, the step it said it stopped at (or "" if it didn't), the
+# lines it printed before]
+def stopped(n):
+    r = eb(string_append("--replay=", string_append(log, string_append(" --stop-at=", show(n)))), "", "")
+    out = nth(r, 1)
+    last = nth(out, length(out) - 1)
+    if starts_with?(last, "-- stopped at step "): [nth(r, 0), last, take(out, length(out) - 1)]
+    else: [nth(r, 0), "", out]
+def begins?(lines): lines == take(nth(rec, 1), length(lines))
+for n in [10, 1000000000]:
+    s = stopped(n)
+    print(
+        n,
+        ": status",
+        nth(s, 0),
+        " said:",
+        nth(s, 1),
+        " printed the start of the output:",
+        begins?(nth(s, 2)),
+        " lines:",
+        length(nth(s, 2))
+    )
+# a step where the output has begun and not ended, by halving
+def partway(lo, hi):
+    m = (lo + hi) / 2
+    s = stopped(m)
+    k = length(nth(s, 2))
+    if hi - lo < 2: [m, s]
+    elif k == 0: partway(m, hi)
+    elif k >= length(nth(rec, 1)): partway(lo, m)
+    else: [m, s]
+p = partway(10, 1000000000)
+s = nth(p, 1)
+print(
+    "partway: status",
+    nth(s, 0),
+    " said its step:",
+    nth(s, 1) == string_append("-- stopped at step ", show(nth(p, 0))),
+    " the start of the output:",
+    begins?(nth(s, 2)),
+    " some of it, not all:",
+    length(nth(s, 2)) > 0 and length(nth(s, 2)) < length(nth(rec, 1))
+)
+
+# a copy of 114/clocked.ella with one change, replayed from its log
+def changed(what, sed):
+    print(string_append("=== a program that changed since its log, replayed: ", what))
+    path = string_append(dir, "/changed.ella")
+    made = run_process(
+        [
+            "sh",
+            "-c",
+            string_append(
+                "sed '",
+                string_append(sed, string_append("; s|\\.\\./\\.\\./lib|../../../lib|' 114/clocked.ella > ", path))
+            )
+        ],
+        ""
+    )
+    c = run_process(["sh", "-c", string_append("../eb --replay=", string_append(log, string_append(" ", path)))], "")
+    print("status", car(c))
+    for l in split_lines(cdr(c)):
+        if not starts_with?(l, "took "): print(l)  # the recorded clock's line
+changed("it reads all of stdin", "s/read_line()/read_stdin()/")
+changed("another file, in its own try", "s/no-such-file/other-file/")

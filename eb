@@ -24,7 +24,8 @@
 # --stdlib=DIR`). eb1 is eb0's `--build`. The other flags go to the program
 # (lib/native.eb's native-main): --interpret, --unchecked, --check-proofs,
 # --check-core, --erase-check, --check-inferred, --cache=DIR, --cache-trace,
-# --test (a file's tests run, 110), --verbose (-v: an error's every
+# --test (a file's tests run, 110), --record=LOG, --replay=LOG and
+# --stop-at=N (a run's effects logged, given back, 114), --verbose (-v: an error's every
 # position, 104). A program runs in its own directory, with the deepest
 # stack the machine allows, since the evaluator recurses as the program
 # does.
@@ -127,6 +128,7 @@ for a in ${ARGS[@]+"${ARGS[@]}"}; do
   fi
   case $a in
     --cache=*) FLAGS+=("--cache=$(realpath -m "${a#--cache=}")") ;;  # the program runs in its own directory
+    --record=* | --replay=*) FLAGS+=("${a%%=*}=$(realpath -m "${a#*=}")") ;;  # its log (114), as --cache's
     -v) FLAGS+=("--verbose") ;;  # an error's every position (104)
     --*) FLAGS+=("$a") ;;
     *) FILES+=("$a") ;;

@@ -638,6 +638,13 @@
 ;;   --check-inferred        each call of an unannotated def, but a tail
 ;;                           call, checks the result the checker inferred
 ;;                           for it (118c, types.eb's with-inferred-checks)
+;;   --record=LOG            the effects main is given logged to LOG (114):
+;;                           each call's arguments and result
+;;   --replay=LOG            those effects given back from LOG, not made:
+;;                           the run is the logged one's (a call the log
+;;                           doesn't have next is an error)
+;;   --stop-at=N             the run stopped at its Nth evaluator step
+;;                           (77's count, from where the program starts)
 ;;   --stdlib=DIR            the standard library is in DIR, not where the
 ;;                           program was built from (the seed's has none)
 ;;   --verbose               an error in a .ella file names every position
@@ -675,6 +682,10 @@
                      ((in-list? "--repl" flags) 'repl) (else 'run)))
          (seed (path-join stdlib "bootstrap/eb-seed.c"))
          (quiet (transient (vector 0)))   ; print's quiet depth: (%quiet), and erasing (later.eb's)
+         (rr (rr-state flags read write-c))       ; --record or --replay's log (114), or #f
+         (pclock (if (eq? rr #f) clock (fn () (rr-call rr 'clock-ns nil (fn () (clock))))))   ; the program's clock
+         (stop (keep (fn (a) (bytes-at? a "--stop-at=" 0)) flags))
+         (stop-n (if (null? stop) 0 (string->int (substring (car stop) 10 (string-length (car stop))))))
          ;; --check-proofs: every C built a debug build, a false proof trapping (42, 73)
          (cc (if (in-list? "--check-proofs" flags)
                  (fn (src shared) (compile-c (string-append "#define MSP_CHECK_PROOFS 1\n" src) shared))
@@ -686,13 +697,13 @@
       (do (out "usage: eb [--interpret] file.msp | --build | --seed [--stdlib=DIR]") (c-exit 2)))
      (else
       (let g (install-prims! (transient empty-map)
-                             (append (native-prims out read quiet)
-                                     (append (append (io-prims io program-args)
+                             (append (rr-prims rr (native-prims out read quiet))
+                                     (append (append (rr-prims rr (io-prims io program-args))
                                                      (list (list 'compiling? 0 (fn (a) compiling))
                                                            (list 'compiled? 1 (fn (a) (compiled-value? (a0 a))))
-                                                           (list 'wall-time 1 (fn (a) (wall-time (a0 a) clock)))
-                                                           (list 'clock-ns 0 (fn (a) (clock)))
-                                                           (list 'time-per-call 1 (fn (a) (time-per-call (a0 a) clock)))))
+                                                           (list 'wall-time 1 (fn (a) (wall-time (a0 a) pclock)))
+                                                           (list 'clock-ns 0 (fn (a) (pclock)))
+                                                           (list 'time-per-call 1 (fn (a) (time-per-call (a0 a) pclock)))))
                                              (append (ex-prims)
                                                      (append (append (proof-prims)
                                                                      (hosted-prims read (if (eq? mode 'seed) (fn (src shared) (write-c seed src)) cc)
@@ -750,7 +761,8 @@
                                               (if (in-list? "--prompt" flags) (caddr (assoc 'write-file io)) #f)
                                               (caddr (assoc 'read-line io)) out read write-c))
                                ((eq? mode 'run)
-                                   (do (let checked (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out (in-list? "--check-inferred" flags))))
+                                   (do (if (> stop-n 0) (stop-at! (+ (ticks) stop-n)) nil)   ; (114)
+                                       (let checked (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out (in-list? "--check-inferred" flags))))
                                          (if (in-list? "--stdin" flags)   ; its text from stdin (107's generated code)
                                              (run-source file ((caddr (assoc 'read-stdin io))) checked)
                                              (run-program file checked)))
@@ -761,11 +773,12 @@
                                ;; --build: its path; --seed: the seed's, built with no path in it
                                (else (out (run-source (path-join stdlib "lib/native-build")
                                                       (build-source stdlib (if (eq? mode 'seed) "" stdlib)) #f))))))
+              (let r (rr-end rr out (rr-stopped r stop-n out))   ; a stop is the run's end; the log written or used up (114)
               (do (if (car r) nil (report-error out (cdr r) read (in-list? "--verbose" flags)))
                   (erase-report out)
                   (cache-report out)
                   (let failed (test-report out)                 ; --test's summary (110)
-                    (if (and (car r) (= failed 0)) nil (c-exit 1)))))   ; it failed: the status says so, as the prototype's
+                    (if (and (car r) (= failed 0)) nil (c-exit 1))))))   ; it failed: the status says so, as the prototype's
             nil))))))
 ;; (args) as eb's flags (those before the file) and the rest: the file, then
 ;; the program's arguments, which may look like flags (101)
@@ -782,6 +795,82 @@
                                              ((= n 1) (fn (a) (f (a0 a))))
                                              (else (fn (a) (f (a0 a) (a1 a))))))))
              io)))
+;; Record and replay (114). A run is determined by the results of its
+;; effects, since values never change: --record logs each call of an effect
+;; main is given (those in rr-names, and the clock under clock-ns, wall-time
+;; and time-per-call), its arguments and its result or error, and --replay
+;; gives the results back in order without making the calls, so a replay
+;; prints what the recorded run printed. The log: "ebrr1\n", then for each
+;; call "N\n" and N bytes, an image of (name args ok value), value an
+;; error's message when ok is #f. A replay's call must be the log's next,
+;; by name and arguments. Neither touches what stage -1 reads (its imports,
+;; $), which a file's text already fixes. rr: #(mode path entries), entries
+;; the texts so far (newest first) or those left, write write-c, and
+;; diverged a replay's first divergence, which fails the run even if the
+;; program's own try caught it.
+(def (rr-names) '(read-file command-line read-line read-stdin write-file list-dir env-var run-process))
+(def (rr-state flags read write-c)
+  (let* ((rec (keep (fn (a) (bytes-at? a "--record=" 0)) flags))
+         (rep (keep (fn (a) (bytes-at? a "--replay=" 0)) flags)))
+    (cond ((pair? rec) (transient (vector 'record (substring (car rec) 9 (string-length (car rec))) nil write-c #f)))
+          ((pair? rep) (let p (substring (car rep) 9 (string-length (car rep)))
+                         (transient (vector 'replay p (rr-entries (read p) p) write-c #f))))
+          (else #f))))
+(def (rr-entries text path)        ; the log's entries' texts, in order
+  (if (bytes-at? text "ebrr1\n" 0) (rr-split text 6)
+      (error (string-append "replay: " path " is not a log --record wrote"))))
+(def (rr-split text i)
+  (if (>= i (string-length text)) nil
+      (let* ((nl (string-index-of text "\n" i)) (n (string->int (substring text i nl))) (from (+ nl 1)))
+        (cons (substring text from (+ from n)) (rr-split text (+ from n))))))
+(def (rr-prims rr ps)              ; ps, each effect of rr-names's logged or replayed; exit writes the log first
+  (if (eq? rr #f) ps
+      (map (fn (p) (cond ((in-list? (car p) (rr-names))
+                          (list (car p) (cadr p) (fn (a) (rr-call rr (car p) (frame->list a 0) (fn () ((caddr p) a))))))
+                         ((eq? (car p) 'exit) (list 'exit 1 (fn (a) (do (rr-write rr) ((caddr p) a)))))
+                         (else p)))
+           ps)))
+(def (rr-call rr name args f)      ; f's result, logged; or the log's
+  (if (eq? (vector-ref rr 0) 'record)
+      (let* ((r (try f))
+             (v (if (car r) (cdr r) (rr-message (cdr r)))))
+        (do (vector-set! rr 2 (cons (vector-ref (img-dump (list name args (car r) v) #f) 0) (vector-ref rr 2)))
+            (if (car r) v (error v))))
+      (let es (vector-ref rr 2)
+        (if (null? es)
+            (rr-diverged rr (string-append "replay: the log ends before " (rr-show name args)))
+            (let e (img-load (car es) #f #f)
+              (do (vector-set! rr 2 (cdr es))
+                  (if (and (eq? (car e) name) (equal? (cadr e) args))
+                      (if (caddr e) (cadddr e) (error (cadddr e)))
+                      (rr-diverged rr (string-append "replay: the run calls " (rr-show name args) " where the log has "
+                                                     (rr-show (car e) (cadr e)))))))))))
+(def (rr-diverged rr m)
+  (do (if (eq? (vector-ref rr 4) #f) (vector-set! rr 4 m) nil) (error m)))
+(def (rr-message m)                ; a trap's message as error raises it again
+  (if (bytes-at? m "LangError: " 0) (substring m 11 (string-length m)) m))
+(def (rr-show name args)
+  (string-append (symbol->string name) "(" (string-concat (rr-commas (map show-value args))) ")"))
+(def (rr-commas xs) (if (or (null? xs) (null? (cdr xs))) xs (cons (car xs) (cons ", " (rr-commas (cdr xs))))))
+(def (rr-write rr)                 ; --record's log, written
+  (if (and (not (eq? rr #f)) (eq? (vector-ref rr 0) 'record))
+      ((vector-ref rr 3) (vector-ref rr 1)
+       (string-concat (cons "ebrr1\n" (rr-framed (vector-ref rr 2) nil))))
+      nil))
+(def (rr-framed es out)            ; newest first -> "N\ntext" each, in order
+  (if (null? es) out (rr-framed (cdr es) (cons (show-int (string-length (car es))) (cons "\n" (cons (car es) out))))))
+(def (rr-stopped r n out)          ; --stop-at's trap: the run's end, said
+  (if (and (> n 0) (not (car r)) (>= (string-index-of (cdr r) "stopped at step " 0) 0))
+      (do (stop-at! 0) (out (string-append "-- stopped at step " (show-int n))) (cons #t 'stopped))
+      r))
+(def (rr-end rr out r)             ; the log written; a replay that finished having used all of it
+  (cond ((eq? rr #f) r)
+        ((eq? (vector-ref rr 0) 'record) (do (rr-write rr) r))
+        ((not (car r)) r)
+        ((str? (vector-ref rr 4)) (cons #f (vector-ref rr 4)))
+        ((or (null? (vector-ref rr 2)) (eq? (cdr r) 'stopped)) r)
+        (else (cons #f (string-append "replay: the run ended with " (show-int (length-of (vector-ref rr 2)))
+                                      " of the log's calls not made")))))
 ;; What made a cache entry (32): the native program's sources, by content
 ;; (the prototype's msp_version)
 (def (implementation-digest read stdlib)

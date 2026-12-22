@@ -88,6 +88,7 @@ typedef struct {
   V key_inst; /* the key instance of the map an operation is in now (94d), or 0: its keys' own */
   V pend_f, pend_insts; /* apply-with-instances's: the function and the instances it is given, until it takes them */
   long inst_lookups; /* instances looked up for a value as the program runs (94e's (instance-lookups)) */
+  long stop_at; /* --stop-at's step (114): the evaluator traps once its count reaches it; 0: never */
 } eb_shared;
 #ifdef EB_SHARED_UNIT
 static eb_shared *eb_shp; /* the program's: eb_shared_run sets it */
@@ -982,8 +983,20 @@ static V eb_command_line(void) {
   for (int i = eb_argc - 1; i >= 1; i--) r = eb_cons(eb_string(eb_argv[i], (long)strlen(eb_argv[i])), r);
   return r;
 }
-/* A counter (58): the native evaluator's steps. */
-static V eb_tick(void) { eb_ticks++; return EB_NIL; }
+/* A counter (58): the native evaluator's steps. Past (stop-at! n)'s step
+   every step traps (114), so a program's own try can't run on. */
+static V eb_tick(void) {
+  if (++eb_ticks >= EB_SH.stop_at && EB_SH.stop_at) {
+    char m[64];
+    snprintf(m, sizeof m, "stopped at step %ld", EB_SH.stop_at);
+    eb_trap(m);
+  }
+  return EB_NIL;
+}
+static V eb_stop_at(V n) {
+  EB_SH.stop_at = eb_ival(n, "stop-at!");
+  return EB_NIL;
+}
 static V eb_tick_count(void) { return EB_FIX(eb_ticks); }
 /* (clock-ns) (63): a monotonic clock, in nanoseconds: time-per-call's */
 static V eb_clock_ns(void) {
