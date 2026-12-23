@@ -473,7 +473,7 @@
         ((and (sym? h) (not (map-has? env h)) (not (has? cg 'funs h))) (cf-of ((cg-cfg cg 'global-value) h)))
         (else #f)))
 (def (cf-kernel-types cf)          ; -> (parameter types . result type), or an OffshoreError
-  (let kt (fn (t what) (cond ((eq? t 'i64) 'long) ((eq? t 'f64) 'f64) ((eq? t 'bool) 'bool) ((and (sym? t) (pair? (sized-info t))) t)
+  (let kt (fn (t what) (cond ((or (eq? t 'i64) (eq? t 'ptr)) 'long) ((eq? t 'f64) 'f64) ((eq? t 'bool) 'bool) ((and (sym? t) (pair? (sized-info t))) t)
                              (else (offshore-error (cat (list (cf-name cf) ": its " what " is C type " (show-value t) ", which no kernel type is"))))))
     (cons (map (fn (t) (kt t "parameter")) (cf-params cf)) (kt (cf-result cf) "result"))))
 (def (cg-c-preconditions header name)  ; cgen.py's C_PRECONDITIONS
@@ -968,16 +968,16 @@
                           (pad (cf-pre cf) (length args)))))
              (do (each2 (fn (pre x) (if (and (str? pre) (not (pre-meets? cg pre x))) (decl-default! cg (string-append "#pre " pre) (pre-check-c pre)) nil))
                         pres (n-from e 1))
-                 (cons stmts
-                       (cat (list (cf-name cf) "("
+                 (cons stmts         ; a ptr crosses as an address: cast through intptr_t (129b)
+                       (cat (list (if (eq? (cf-result cf) 'ptr) "((long)(intptr_t)" "") (cf-name cf) "("
                                   (join ", " (map (fn (atxp)
                                                     (let* ((a (car atxp)) (t (cadr atxp)) (x (caddr atxp)) (pre (cadddr atxp)) (si (sized-info t)))
                                                       (cond ((and (str? pre) (not (pre-meets? cg pre x))) (cat (list "msp_" pre "(" a ")")))
-                                                            ((or (not (pair? si)) (and (int? x) (<= (cadr si) x) (<= x (caddr si)))) a)
+                                                            ((eq? t 'ptr) (cat (list "(void *)(intptr_t)(" a ")"))) ((or (not (pair? si)) (and (int? x) (<= (cadr si) x) (<= x (caddr si)))) a)
                                                             ((eq? t 'i32) (cat (list "msp_i32(" a ")")))
                                                             (else (cat (list "msp_as_" (symbol->string t) "(" a ")"))))))
                                                   (zip4 args (cf-params cf) (n-from e 1) pres)))
-                                  ")"))))))
+                                  (if (eq? (cf-result cf) 'ptr) "))" ")")))))))
           ((and (sym? name) (has? cg 'lifted name))
            (cons stmts (cat (list (at cg 'cnames name) "(" (join ", " (append args (map cg-c-name (at cg 'lifted name)))) ")"))))
           ((has? cg 'f64-op (n-id e))    ; a float's arithmetic or comparison: C's (81)
@@ -1468,9 +1468,9 @@
                                 ((sym? h) (cf-of ((cg-cfg cg 'global-value) h)))
                                 (else #f))
                     (if (and (record? cf) (every? kernel-c-type? (cons (cf-result cf) (cf-params cf))))
-                        (list (cf-params cf) (cf-result cf) (cf-name cf))
+                        (let as-i64 (fn (t) (if (eq? t 'ptr) 'i64 t)) (list (map as-i64 (cf-params cf)) (as-i64 (cf-result cf)) (cf-name cf)))
                         #f)))))
-(def (kernel-c-type? t) (or (eq? t 'i64) (eq? t 'f64) (eq? t 'bool) (and (sym? t) (pair? (sized-info t)))))
+(def (kernel-c-type? t) (or (eq? t 'i64) (eq? t 'ptr) (eq? t 'f64) (eq? t 'bool) (and (sym? t) (pair? (sized-info t)))))
 (def (emit-instances cg)           ; one C function for each module function and set of types (38)
   (let* ((insts (buf-list (cg-get cg 'insts)))
          (firsts (letrec go (fn (is seen) (cond ((null? is) nil)

@@ -806,13 +806,14 @@ vector the kernel reads and writes in place (`inout`), and proofs remove bounds 
 79 and 81; [examples/07-proofs.ella](../examples/07-proofs.ella) is one in the surface syntax.
 
 A C function `c-import` reads may take and return pointers, `ptr`: an address, which a program holds as an integer and
-never follows (129). lib/c.eb's `(with-resource open close body)` scopes such an object as a builder is scoped:
-`open()` makes it, `body` is given a handle, in an arena of its own, and `close` frees it when `body` returns or fails.
-`(resource-address h)` is the address, refused once the scope has ended, and a result that reaches the handle is
-refused. With `EB_FOREIGN_CHECK=1` in the environment, each string C is handed is a copy in pages of its own, unmapped
-when the call returns, so C that keeps the pointer faults when it uses it. The deep walk for an escaping handle is a
-warm-up check (120c): `(warming-up?)` is true where the evaluator runs code and false in compiled code, so it runs only
-while `with-resource` is interpreted.
+never follows (129), at stage 0 and in a kernel too, where it is an `i64` cast through `intptr_t` at the C call (129b).
+A `void` result is a kernel's only refusal. lib/c.eb's `(with-resource open close body)` scopes such an object as a
+builder is scoped: `open()` makes it, `body` is given a handle, in an arena of its own, and `close` frees it when
+`body` returns or fails. `(resource-address h)` is the address, refused once the scope has ended, and a result that
+reaches the handle is refused. With `EB_FOREIGN_CHECK=1` in the environment, each string C is handed is a copy in pages
+of its own, unmapped when the call returns, so C that keeps the pointer faults when it uses it. The deep walk for an
+escaping handle is a warm-up check (120c): `(warming-up?)` is true where the evaluator runs code and false in compiled
+code, so it runs only while `with-resource` is interpreted.
 
 ## 10. Effects and capabilities
 

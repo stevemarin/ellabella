@@ -17,10 +17,11 @@
 
 (import "../lib/c.eb")
 (def (version n inner)              ; the header: answer() through a header it includes
-  (do (write-file "build/129c/answer.h" (string-append "#include \"inner.h\"\nstatic inline long answer(void) { return inner() * " (show n) "; }\n"))
-      (write-file "build/129c/inner.h" (string-append "static inline long inner(void) { return " (show inner) "; }\n"))))
-(c-exec "sh" (list "-c" "mkdir -p build/129c"))
-(def (answer) ((car (c-import "build/129c/answer.h" 'answer))))
+  (do (write-file (string-append dir "/answer.h") (string-append "#include \"inner.h\"\nstatic inline long answer(void) { return inner() * " (show n) "; }\n"))
+      (write-file (string-append dir "/inner.h") (string-append "static inline long inner(void) { return " (show inner) "; }\n"))))
+;; a directory of its own: the harnesses run this file in several processes at once
+(def dir (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/129c.XXXXXX")))
+(def (answer) ((car (c-import (string-append dir "/answer.h") 'answer))))
 
 (version 1 7)
 (print "answer() as written:" (answer))
@@ -30,3 +31,4 @@
 (print "the header it includes edited:" (answer))
 (version 1 7)
 (print "edited back:" (answer))
+(c-exec "sh" (list "-c" (string-append "rm -r " dir)))

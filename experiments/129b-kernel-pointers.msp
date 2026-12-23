@@ -1,0 +1,68 @@
+; 129b — a kernel takes and returns C's pointers
+;
+;   ./eb experiments/129b-kernel-pointers.msp
+;
+; Since 129 a C function c-import reads may take and return pointers (ptr,
+; an address ellabella holds as an integer and never follows), but only at
+; stage 0 and from compiled code: a kernel refused one (cgen.eb's
+; cf-kernel-types). Now ptr is a kernel type too. In the kernel it is an
+; i64, as at stage 0, which the kernel only passes on; at the C call it is
+; cast through intptr_t, to void * for C and back for a result.
+;
+; The acceptance test: a kernel looping over a scoped resource calls its C
+; functions directly, printing what stage 0 prints, and a kernel that
+; returns one opens a resource with-resource scopes.
+
+(import "../lib/c.eb")
+(def (report label x) (print label (cdr (try x))))
+
+(def c (c-import "129/counter.h" 'counter_new 'counter_add 'counter_adds 'counter_free))
+(def counter-new (car c))
+(def counter-add (cadr c))
+(def counter-adds (caddr c))
+(def counter-free (cadddr c))
+
+;; ---------------------------------------- a kernel over a scoped resource
+;; It names no C function: it is handed counter_add and counter_adds.
+(def (add-up add adds)               ; adds 0 .. n-1 to the counter at p: how many adds it made
+  `(fn (p n)
+     (let before (~(lift adds) p)
+       (letrec ((go (fn (i) (if (>= i n) (- (~(lift adds) p) before)
+                                (do (~(lift add) p i) (go (+ i 1)))))))
+         (go 0)))))
+(c-export add-up-k (i64 i64) i64 (add-up counter-add counter-adds))
+(print "=== the kernel's calls")
+;; the lines of its C that call counter.h
+(def (lines-from s start i)          ; s's lines, from start on
+  (cond ((= i (string-length s)) (if (< start i) (list (substring s start i)) nil))
+        ((= (string-ref s i) 10) (cons (substring s start i) (lines-from s (+ i 1) (+ i 1))))
+        (else (lines-from s start (+ i 1)))))
+(def (has? p s i)                    ; whether p is in s at i or after
+  (cond ((> (+ i (string-length p)) (string-length s)) #f)
+        ((equal? (substring s i (+ i (string-length p))) p) #t)
+        (else (has? p s (+ i 1)))))
+(map (fn (l) (if (has? "counter_add" l 0) (print l) nil)) (lines-from (kernel-source add-up-k) 0 0))
+
+(print "=== a kernel over a scoped resource, and stage 0")
+(def (scoped f n) (with-resource counter-new counter-free (fn (h) (f (resource-address h) n))))
+(def k (scoped (c-load add-up-k) 100000))
+(def s (scoped (run (add-up counter-add counter-adds)) 100000))
+(print "  the kernel:" k)
+(print "  stage 0:   " s (if (equal? k s) "agrees" "DIFFERS"))
+;; the same counter, kernel and stage 0 taking turns on it
+(print "  one counter, both:"
+       (with-resource counter-new counter-free
+         (fn (h) (do ((c-load add-up-k) (resource-address h) 10)
+                     ((run (add-up counter-add counter-adds)) (resource-address h) 10)
+                     (counter-adds (resource-address h))))))
+
+(print "=== a pointer returned")
+;; a kernel that makes one: with-resource opens with it and frees it at stage 0
+(c-export make-counter () i64 `(fn () (~(lift counter-new))))
+(map (fn (l) (if (has? "counter_new" l 0) (print l) nil)) (lines-from (kernel-source make-counter) 0 0))
+(print "  opened by the kernel, 5 adds:"
+       (with-resource (c-load make-counter) counter-free (fn (h) ((c-load add-up-k) (resource-address h) 5))))
+
+(print "=== still refused")
+;; void isn't a kernel type: counter_free's result is nil at stage 0
+(report "  counter_free in a kernel:" (fn () (kernel (quote free-k) (quote (i64)) (quote i64) `(fn (p) (~(lift counter-free) p)))))

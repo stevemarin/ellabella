@@ -1,0 +1,14 @@
+=== the kernel's calls
+  int64_t before_3 = counter_adds((void *)(intptr_t)(p_1));
+        return msp_sub(counter_adds((void *)(intptr_t)(p_1)), before_3);
+        (void)counter_add((void *)(intptr_t)(p_1), i_5);
+=== a kernel over a scoped resource, and stage 0
+  the kernel: 100000
+  stage 0:    100000 agrees
+  one counter, both: 20
+=== a pointer returned
+  return ((long)(intptr_t)counter_new());
+  opened by the kernel, 5 adds: 5
+=== still refused
+  counter_free in a kernel: OffshoreError: counter_free: its result is C type void, which no kernel type is
+  at 129b-kernel-pointers.msp:68

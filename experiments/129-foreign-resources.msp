@@ -64,8 +64,8 @@
 ;; copy of a counter's address can keep it reachable, so a close that frees
 ;; nothing need not be reported. (And until 129a the scoped run stopped at
 ;; its first failing body, so it made one counter, not 1000.)
-(def counter-lib (string-append (c-exec "sh" (list "-c" "pwd")) "/build/libcounter129.so"))
-(c-exec "sh" (list "-c" (string-append "mkdir -p build && cc -shared -fPIC -o " counter-lib " 129/counter-live.c")))
+(def counter-lib (string-append (c-exec "sh" (list "-c" "pwd")) "/" (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/counter129.XXXXXX")) "/libcounter129.so"))  ; its own: a run at once rebuilding one would split the count
+(c-exec "sh" (list "-c" (string-append "cc -shared -fPIC -o " counter-lib " 129/counter-live.c")))
 (def (live how)                    ; the counters leak.msp leaves live, counted in C
   (c-exec "sh" (list "-c" (string-append "cd 129 && COUNTER129_LIB=" counter-lib " ../../build/native/eb \"$PWD/leak.msp\" " how
                                          " 2>&1 | awk '/live, counted in C:/ { print $NF }'"))))
@@ -90,4 +90,5 @@
 (def (kept env)
   (c-exec "sh" (list "-c" (string-append env " ../build/native/eb \"$PWD/129/kept.msp\" 2>&1 | head -1; true"))))
 (print "  as it is:" (kept ""))
+(c-exec "sh" (list "-c" (string-append "rm -r \"$(dirname " counter-lib ")\"")))
 (print "  EB_FOREIGN_CHECK=1:" (if (equal? (kept "EB_FOREIGN_CHECK=1") "") "it faults: the kept pointer is unmapped" (kept "EB_FOREIGN_CHECK=1")))
