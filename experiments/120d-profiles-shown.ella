@@ -1,0 +1,27 @@
+# 120d — what the tiers saw, shown
+#
+#   ./eb --profile file.ella
+#
+# 120's site profiles (what each x[i] was given: a vector, a string,
+# something else) were the compiler's alone. ./eb --profile (116) now
+# notes them too, as the compiler does (state 62: noting costs no steps),
+# prints each site with what it was given, by position, and writes them to
+# its JSON, where the language server shows a site's in hover on the x of
+# x[i] (tests/lsp.py), with how compiled code reads it: one kind tested, or
+# index called. Not shown: 121c's float loops, which come from what a loop
+# passes, not from a profile, and a hint to 118's inference where it
+# inferred any (120f).
+#
+# The acceptance test: the sites in --profile's report and its JSON, the
+# defs' steps as before, and the program's output unchanged.
+
+import "../lib/std.ella" split_lines starts_with?
+
+r = run_process(["sh", "-c", "../eb --profile 120d/sites.ella"], "")
+print("status", car(r))
+for l in split_lines(cdr(r)): print(l)
+plain = run_process(["sh", "-c", "../eb --interpret 120d/sites.ella"], "")
+print("its output as without --profile:", car(split_lines(cdr(plain))) == car(split_lines(cdr(r))))
+json = read_file("120d/.eb-cache/profile/sites.ella.json")
+print("written for the language server:",
+      string_find(json, "\"sites\":[{\"file\":\"sites.ella\",\"line\":2,\"col\":72,\"kinds\":[\"vector\"]}", 0) >= 0)

@@ -21,7 +21,8 @@
 //   hover             a def's head and its doc comment (## lines, 108: the
 //                     text ./eb doc writes), else the comment above it; an
 //                     unannotated def's inferred type (118a), the check's;
-//                     a top-level def's: the module's names it uses (117).
+//                     a top-level def's: the module's names it uses (117);
+//                     on x in x[i], what the newest profile saw it given (120d).
 //   completion        the names in scope: locals, the program's and its
 //                     imports', splices, the language's; after an import's
 //                     file, what that module exports.
@@ -583,8 +584,9 @@ handlers['textDocument/hover'] = ({ textDocument, position }) => {
   if (!doc) return null;
   const id = identifierAt(doc, position);
   if (!id) return null;
+  const site = siteAt(doc, id);
   const r = resolve(doc, id);
-  if (!r) return null;
+  if (!r) return site ? { contents: { kind: 'markdown', value: site }, range: rangeOf(id) } : null;
   let value;
   if (r.kind === 'local') {
     const b = r.binding;
@@ -602,8 +604,22 @@ handlers['textDocument/hover'] = ({ textDocument, position }) => {
   const t = targetOf(doc, r);
   const uses = t && value && real(t.path) === doc.real ? usesOf(doc, t.line) : [];
   if (uses.length) value += `\n\nuses: ${uses.map(u => `\`${u}\``).join(', ')}`;
-  return { contents: { kind: 'markdown', value }, range: rangeOf(id) };
+  if (site) value = value ? `${value}\n\n${site}` : site;
+  return value ? { contents: { kind: 'markdown', value }, range: rangeOf(id) } : null;
 };
+// x[i] at id, as the newest profile saw it (120d): what it was given, and so
+// how compiled code reads it (one kind tested, else index called)
+function siteAt(doc, id) {
+  const p = profiled(doc);
+  if (!p || !p.sites) return null;
+  const row = id.startPosition.row, col = id.startPosition.column;
+  const line = doc.text.split('\n')[row] || '';
+  if (!/^\s*\[/.test(line.slice(id.endPosition.column))) return null;
+  const s = p.sites.find(s => s.file === path.basename(doc.path) && s.line === row + 1 && s.col === col + 1);
+  if (!s) return null;
+  const how = s.kinds.length === 1 && s.kinds[0] !== 'other' ? `compiled for ${s.kinds[0]}s alone` : 'compiled as a call of index';
+  return `\`${id.text}[...]\`: given ${s.kinds.map(k => k === 'other' ? 'something else (a map, a list ...)' : `a ${k}`).join(', ')} (the newest profile); ${how}`;
+}
 
 // ------------------------------------------------------------ definition, references
 handlers['textDocument/definition'] = ({ textDocument, position }) => {

@@ -810,6 +810,7 @@
                                        (if (and (in-list? "--profile" flags) (eq? (st 59) #f))   ; --profile (116)
                                            (let p (prof-state)
                                              (do (st-set! 59 (fn (e env) (prof-at p e env)))
+                                                 (st-set! 62 (transient empty-map))   ; x[i] sites noted, as when compiling (120d)
                                                  (st-set! 31 (st 32))   ; the meter on
                                                  (vector-set! prof 0 p)))
                                            nil)
@@ -1190,6 +1191,7 @@
                                                        (prof-pad (show-int (vector-ref f 7)) 10) "  " (vector-ref f 1) ":" (show-int (vector-ref f 2))
                                                        " " (prof-shown-name f)))))
                      fs)
+            (prof-sites-out out (prof-sites))
             (write-c (string-append (prof-dir file) "/.eb-cache/profile/" (prof-base file) ".json")
                      (string-append
                       (json-obj (list (cons "file" (json-str (prof-base file))) (cons "steps" (show-int total))
@@ -1197,8 +1199,36 @@
                                                                                            (cons "name" (json-str (prof-shown-name f))) (cons "text" (json-str (vector-ref f 3)))
                                                                                            (cons "steps" (show-int (vector-ref f 4))) (cons "pairs" (show-int (vector-ref f 5)))
                                                                                            (cons "closures" (show-int (vector-ref f 6))) (cons "words" (show-int (vector-ref f 7))))))
-                                                                   fs)))))
+                                                                   fs)))
+                                      (cons "sites" (json-list (map (fn (s) (json-obj (list (cons "file" (json-str (car s))) (cons "line" (show-int (cadr s)))
+                                                                                            (cons "col" (show-int (caddr s))) (cons "kinds" (json-list (map json-str (site-kinds (cadddr s))))))))
+                                                                    (prof-sites))))))
                       "\n"))))))
+;; What each x[i] site was given (120d): (file line col bits), by position;
+;; bits as site-note! has them. hosted.eb's comp-index tests one kind, given
+;; only vectors or only strings; else it calls index.
+(def (prof-sites)
+  (let m (st 62)
+    (if (eq? m #f) nil
+        (prof-sites-sorted (map (fn (w) (append (dbg-where w) (list (map-get m w)))) (map-keys m))))))
+(def (prof-sites-sorted ss)
+  (letrec ins (fn (x ys) (if (or (null? ys) (site-before? x (car ys))) (cons x ys) (cons (car ys) (ins x (cdr ys)))))
+    (letrec go (fn (xs) (if (null? xs) nil (ins (car xs) (go (cdr xs))))) (go ss))))
+(def (site-before? a b)
+  (cond ((str<? (car a) (car b) 0) #t) ((not (equal? (car a) (car b))) #f)
+        ((< (cadr a) (cadr b)) #t) ((> (cadr a) (cadr b)) #f)
+        (else (< (caddr a) (caddr b)))))
+(def (site-kinds bits)
+  (append (if (= (mod bits 2) 1) (list "vector") nil)
+          (append (if (= (mod (/ bits 2) 2) 1) (list "string") nil) (if (= (mod (/ bits 4) 2) 1) (list "other") nil))))
+(def (prof-sites-out out ss)
+  (if (null? ss) nil
+      (do (out "sites: x[i], what each was given (compiled code tests one kind, else calls index)")
+          (each-of (fn (s) (out (string-concat (list "  " (prof-pad-right (prof-words (site-kinds (cadddr s))) 22)
+                                                     (car s) ":" (show-int (cadr s)) ":" (show-int (caddr s))))))
+                   ss))))
+(def (prof-words ws) (cond ((null? ws) "") ((null? (cdr ws)) (car ws)) (else (string-append (car ws) (string-append " " (prof-words (cdr ws)))))))
+(def (prof-pad-right s n) (if (>= (string-length s) n) (string-append s " ") (prof-pad-right (string-append s " ") n)))
 (def (prof-slash p i) (cond ((< i 0) -1) ((= (string-ref p i) 47) i) (else (prof-slash p (- i 1)))))
 (def (prof-dir p) (let i (prof-slash p (- (string-length p) 1)) (if (< i 0) "." (substring p 0 i))))
 (def (prof-base p) (substring p (+ (prof-slash p (- (string-length p) 1)) 1) (string-length p)))

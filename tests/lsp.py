@@ -24,7 +24,7 @@ would show:
                 and formatting that changes nothing
   generated     the code a staged function generates for a key
   profile       ./eb --profile's counts at each def (116); not at a def
-                edited since
+                edited since; an x[i] site's kinds in hover (120d)
 
 The server needs node, tools/vscode-ella's npm install and the parser as
 WebAssembly (npm run build there): without them this says so and fails.
@@ -314,6 +314,19 @@ def session() -> list[tuple[str, bool, str]]:
         c.notify("textDocument/didChange", {"textDocument": {"uri": uri(prog), "version": 2}, "contentChanges": [{"text": edited}]})
         lens = c.request("textDocument/codeLens", {"textDocument": {"uri": uri(prog)}}) or []
         expect("an edited def's line: no profile shown for it", [ln["range"]["start"]["line"] for ln in lens] == [0], lens)
+        # x[i] sites (120d): what each was given, in hover on its x
+        sprog = os.path.join(tmp, "sites.ella")
+        stext = "def at(v, i): v[i]\ndef any_at(x): x[0]\nprint(at(list->vector([1, 2]), 1), any_at(list->vector([3])), any_at(\"z\"))\n"
+        with open(sprog, "w", encoding="utf-8") as f:
+            f.write(stext)
+        subprocess.run([*EB, "--profile", sprog], capture_output=True, check=False, env=ENV)
+        c.notify("textDocument/didOpen", {"textDocument": {"uri": uri(sprog), "languageId": "ella", "version": 1, "text": stext}})
+        h = c.request("textDocument/hover", {"textDocument": {"uri": uri(sprog)}, "position": {"line": 0, "character": 14}})
+        v = h and h["contents"]["value"]
+        expect("hover on x in x[i]: what the profile saw (120d)", v and "given a vector" in v and "compiled for vectors alone" in v, v)
+        h = c.request("textDocument/hover", {"textDocument": {"uri": uri(sprog)}, "position": {"line": 1, "character": 15}})
+        v = h and h["contents"]["value"]
+        expect("hover on a site given two kinds: index called", v and "a vector, a string" in v and "a call of index" in v, v)
     c.close()
     return out
 

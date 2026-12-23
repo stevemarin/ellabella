@@ -1,0 +1,14 @@
+status 0
+10 394 1 122
+profile: 207 steps in 4 defs, interpreted (steps are the evaluator's), the most first
+      steps       %     pairs  closures     words  def
+         85   41.1%         0         0         0  sites.ella:2 total
+         85   41.1%         0         0         0  sites.ella:3 codes
+         30   14.5%         4         0         4  sites.ella:0 (top level)
+          7    3.4%         0         0         0  sites.ella:4 first
+sites: x[i], what each was given (compiled code tests one kind, else calls index)
+  vector                 sites.ella:2:72
+  string                 sites.ella:3:72
+  vector string          sites.ella:4:15
+its output as without --profile: #t
+written for the language server: #t

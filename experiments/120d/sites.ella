@@ -1,0 +1,6 @@
+# 120d's program: three x[i] sites, given a vector, a string, and both
+def total(v, i, n, acc): if i == n: acc else: total(v, i + 1, n, acc + v[i])
+def codes(s, i, n, acc): if i == n: acc else: codes(s, i + 1, n, acc + s[i])
+def first(x): x[0]
+xs = list->vector([1, 2, 3, 4])
+print(total(xs, 0, 4, 0), codes("abcd", 0, 4, 0), first(xs), first("z"))

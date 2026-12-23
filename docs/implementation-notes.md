@@ -495,6 +495,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   has slots 9 and 10, the guards failed in its compiled calls and its deopts; `tier-compiled-call` adds each call's,
   and `tier-guards-failed!` drops the compiled code and the patch (stage 0, nothing spent) after `deopt-after`, up to
   `deopt-limit` times. `deopt-key` gives the unit a new memo key, so it is generated again from the new profile.
+- Since 120d `--profile` sets state 62 to a map, so the evaluator notes x[i] sites as when compiling; `prof-end` prints
+  them (`prof-sites`, by position, `site-kinds` of their bits) and writes them as the JSON's `sites`. server.js's
+  `siteAt` adds a site's kinds to the hover on the x of x[i].
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see
