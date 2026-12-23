@@ -265,7 +265,7 @@ function diagnosticsOf(doc, result) {
   if (result.error) return [{ range: whole(0), severity: 1, source: 'ella', code: result.budget ? 'budget' : 'eb', message: result.error }];
   const later = buildTimeOf(doc).map(s => ({
     range: whole(s.line - 1), severity: 3, source: 'ella', code: 'build-time',
-    message: `static, and ${thousands(s.steps)} steps in the newest profile: ${(s.own || []).length ? `with ${s.own.join(', ')} moved into a library (a $ sees only imports), ` : ''}$lift(...) around ${s.printed ? 'its arguments' : 'it'} runs it while the file is built (124a)`,
+    message: `static, and ${thousands(s.steps)} steps in the newest profile: ${(s.own || []).length ? `with ${s.own.join(', ')} moved into a library (a $ sees only imports), ` : ''}$lift(...) around ${s.printed ? 'its arguments' : 'it'} runs it while the file is built (124a)${s.prints ? '; it prints, so its lines would be printed while building (124c)' : ''}`,
   }));
   return later.concat(result.diagnostics.map(d => {
     const hints = d.hints.map(h => `\nhint: ${h}`).join('');

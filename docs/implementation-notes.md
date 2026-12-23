@@ -525,6 +525,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `with-instance`, `apply-with-instances`) goes into slot 9, and slot 10 holds the file's own names, those a suggestion
   names (`own`) said as to move into a library, since a `$` doesn't see them. The JSON has `suggestions` and `keys`;
   server.js's `buildTimeOf` makes them diagnostics and `lifted` the quick fix's line.
+- Since 124c `static-name?` takes `in-def`: a `print` a def the statement reaches names is static, noted in its `seen`
+  as `%prints`, so `static-form?` answers `'prints`; a suggestion's slot 6 and the JSON's `prints` say so, and
+  `prof-suggest-out` and server.js's diagnostic add that its lines would be printed while building.
 - Since 123c a staged function's record (later.eb's `make-staged`) has a slot 8, its hints: `@static` sets its 0, and
   `staged-apply2` runs a call with values through `entry`, not the erasure, unless generating or erasing (the
   `staged-erasure` prim counts as erasing); `@dynamic` puts its parameters in its 1, and `entry` is then

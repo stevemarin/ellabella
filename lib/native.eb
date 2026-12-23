@@ -1222,7 +1222,8 @@
                                                                     (prof-hints p (prof-sites)))))
                                       (cons "suggestions" (json-list (map (fn (s) (json-obj (list (cons "line" (show-int (vector-ref s 0))) (cons "steps" (show-int (vector-ref s 1)))
                                                                                                   (cons "printed" (if (eq? (vector-ref s 4) #t) "true" "false")) (cons "text" (json-str (vector-ref s 3)))
-                                                                                                  (cons "own" (json-list (map (fn (x) (json-str (prof-surface-name x))) (vector-ref s 5)))))))
+                                                                                                  (cons "own" (json-list (map (fn (x) (json-str (prof-surface-name x))) (vector-ref s 5))))
+                                                                                                  (cons "prints" (if (eq? (vector-ref s 6) #t) "true" "false")))))
                                                                           (keep (fn (s) (<= (vector-ref s 2) (suggest-words))) (vector->list ss)))))
                                       (cons "keys" (json-list (map (fn (k) (json-obj (list (cons "line" (show-int (vector-ref k 0))) (cons "known" (if (eq? (vector-ref k 1) #t) "true" "false")))))
                                                                    (vector->list ks))))))
@@ -1299,8 +1300,9 @@
 ;; what it names is pure, the language's, or set by a static statement)
 ;; and spent more than suggest-steps, its result under suggest-words (a
 ;; literal in the built code). A print's arguments count, not the print. A
-;; suggestion, never a rewrite: only the author knows a statement that must
-;; run at run time.
+;; def that prints is static too (124c), but the statement says it prints:
+;; staged, its lines would be printed while building. A suggestion, never a
+;; rewrite: only the author knows a statement that must run at run time.
 (def (suggest-steps) 10000)
 (def (suggest-words) 200000)
 (def (prof-statement p base c run)
@@ -1315,7 +1317,7 @@
          (fn-def (and (>= (vector-length fs) 3) (eq? (vector-ref fs 0) 'def) (not assign)))
          (printed (and (> (vector-length fs) 1) (eq? (vector-ref fs 0) 'print)))
          (e (cond (assign (vector-ref fs 2)) (printed (core (list->vector (cons 'list (cdr (vector->list fs)))) "")) (else c)))
-         (static (and (not fn-def) (static-form? p e)))
+         (how (if fn-def #f (static-form? p e))) (static (not (eq? how #f)))   ; how: #t, 'prints (124c) or #f
          (counted (or assign printed (in-list? 'error (core-names c nil))))   ; an assert; a value dropped isn't (a warm-up)
          (words (if assign (value-words (let g (genv-globals (st 6)) (map-get g (vector-ref fs 1) #f)) (+ (suggest-words) 1)) 0))
          (own (prof-dedup (keep (fn (x) (map-has? (vector-ref p 10) x)) (core-names e nil)) nil))   ; a $ can't see them (9.4)
@@ -1325,17 +1327,20 @@
         (if assign (map-set! (vector-ref p (if (and static (<= words (suggest-words))) 7 8)) (vector-ref fs 1) #t) nil)
         (bta p c nil line)
         (if (and static counted (> n (suggest-steps)))
-            (push! (vector-ref p 6) (vector line n words (vector-ref (prof-lines p file) (- line 1)) printed own))
+            (push! (vector-ref p 6) (vector line n words (vector-ref (prof-lines p file) (- line 1)) printed own (eq? how 'prints)))
             nil))))
 (def (prof-dedup xs seen) (cond ((null? xs) nil) ((in-list? (car xs) seen) (prof-dedup (cdr xs) seen))
                                 (else (cons (car xs) (prof-dedup (cdr xs) (cons (car xs) seen))))))
-(def (static-form? p e) (every? (fn (x) (static-name? p x (transient empty-map))) (core-names e nil)))
-(def (static-name? p x seen)
-  (cond ((map-has? (st 25) x) (in-list? (symbol-name x) '("read-file" "read_file" "error")))   ; an effect: reading the package's files, or an assert's error
+(def (static-form? p e)            ; #t, 'prints: static, but a def it reaches prints (124c), or #f
+  (let seen (transient empty-map)
+    (if (every? (fn (x) (static-name? p x seen #f)) (core-names e nil)) (if (map-has? seen '%prints) 'prints #t) #f)))
+(def (static-name? p x seen in-def)   ; in-def: x is named by a def the statement reaches
+  (cond ((and in-def (map-has? (st 25) x) (equal? (symbol-name x) "print")) (do (map-set! seen '%prints #t) #t))   ; a def's print
+        ((map-has? (st 25) x) (in-list? (symbol-name x) '("read-file" "read_file" "error")))   ; an effect: reading the package's files, or an assert's error
         ((map-has? (vector-ref p 8) x) #f)   ; set by a statement that isn't static
         ((map-has? seen x) #t)
         ((and (map-has? (ex-fn-asts) x) (not (eq? (fn-core-of x) #f)))   ; the program's def: what it names
-         (do (map-set! seen x #t) (every? (fn (y) (static-name? p y seen)) (core-names (fn-core-of x) nil))))
+         (do (map-set! seen x #t) (every? (fn (y) (static-name? p y seen #t)) (core-names (fn-core-of x) nil))))
         (else #t)))
 (def (value-words v budget)        ; about v's words, counting no further than budget
   (letrec go (fn (v b)
@@ -1355,7 +1360,8 @@
                 (each-of (fn (s) (out (string-concat (list "  line " (show-int (vector-ref s 0)) ", " (show-int (vector-ref s 1)) " steps: "
                                                            (cond ((pair? (vector-ref s 5)) (string-append "move " (prof-commas (map prof-surface-name (vector-ref s 5))) " into a library, then "))
                                                                  (else ""))
-                                                           (if (eq? (vector-ref s 4) #t) "$lift(...) around its arguments: " "$lift(...) around it: ")
+                                                           (if (eq? (vector-ref s 4) #t) "$lift(...) around its arguments" "$lift(...) around it")
+                                                           (if (eq? (vector-ref s 6) #t) " (it prints: staged, its lines are printed while building): " ": ")
                                                            (prof-clip (prof-trim (vector-ref s 3)) 60)))))
                          ok)))
         (if (null? big) nil

@@ -32,17 +32,32 @@ found.
 | experiments/118c-runtime-types.ella          |         38 |     12 |             |       |             |        |             |
 | experiments/119-indexing.ella                |         25 |     15 |             |       |             |        |             |
 | experiments/120-profile-guided-tiering.ella  |         17 |      4 |             |       |             |        |             |
-| experiments/122-patching.ella                |         37 |     21 |             |       |           9 |      9 |             |
+| experiments/120d-profiles-shown.ella         |          7 |      3 |             |       |             |        |             |
+| experiments/120e-deoptimization.ella         |         18 |     10 |             |       |             |        |             |
+| experiments/120f-profile-hints.ella          |          5 |      3 |             |       |             |        |             |
+| experiments/121c-unboxed-floats.ella         |         27 |     19 |             |       |             |        |             |
+| experiments/121d-compiled-builders.ella      |         18 |     15 |             |       |             |        |      663368 |
+| experiments/121f-callees-compiled.ella       |         14 |      9 |             |       |             |        |     2400250 |
+| experiments/121g-many-parameters.ella        |         20 |     12 |             |       |             |        |             |
+| experiments/121h-arity-located.ella          |         10 |      6 |             |       |             |        |             |
+| experiments/122-patching.ella                |         41 |     24 |             |       |           9 |      9 |       19005 |
+| experiments/122b-more-patching.ella          |         30 |     12 |             |       |           4 |      4 |         245 |
 | experiments/123-hints.ella                   |         21 |     12 |             |       |             |        |       43010 |
+| experiments/123b-inline.ella                 |         19 |      8 |             |       |             |        |          60 |
+| experiments/123c-static-dynamic.ella         |          2 |        |             |       |           3 |        |             |
+| experiments/123f-hints-combine.ella          |         18 |      6 |             |       |             |        |         177 |
+| experiments/124a-profile-suggests.ella       |          1 |        |             |       |             |        |             |
+| experiments/124b-binding-times.ella          |          2 |      1 |             |       |             |        |             |
+| experiments/124c-profile-prints.ella         |          4 |      2 |             |       |             |        |             |
 | experiments/44-surface-syntax.ella           |         42 |     21 |             |       |          17 |      7 |          41 |
-| experiments/45-surface-splices.ella          |         45 |     20 |             |       |             |        |             |
-| experiments/46-surface-printer.ella          |         42 |     17 |             |       |          14 |      5 |             |
+| experiments/45-surface-splices.ella          |         45 |     20 |             |       |             |        |          27 |
+| experiments/46-surface-printer.ella          |         42 |     17 |             |       |          14 |      5 |        3157 |
 | experiments/47-surface-fixes.ella            |         30 |     16 |             |       |           5 |      3 |         207 |
 | experiments/47b-surface-proofs.ella          |         45 |     13 |             |       |             |        |             |
 | experiments/49-transients.ella               |         24 |     11 |             |       |             |        |         126 |
 | experiments/74-standard-library.ella         |         80 |     18 |             |       |             |        |             |
 | experiments/75-local-staged-functions.ella   |         12 |      8 |             |       |           1 |      1 |          50 |
-| experiments/84-patterns.ella                 |         51 |     30 |             |       |             |        |             |
+| experiments/84-patterns.ella                 |         51 |     30 |             |       |             |        |          18 |
 | experiments/85-pipelines.ella                |         54 |     39 |             |       |             |        |         179 |
 | experiments/86-ranges.ella                   |         26 |     21 |             |       |             |        |          99 |
 | experiments/87-for.ella                      |         30 |     12 |             |       |             |        |             |
@@ -59,21 +74,21 @@ found.
 | experiments/94d-instances.ella               |         52 |     12 |             |       |           3 |        |             |
 | experiments/94e-resolved.ella                |         45 |     15 |             |       |           3 |        |          80 |
 | experiments/95-stage-imports.ella            |         23 |     19 |           4 |     4 |             |        |             |
-| experiments/96-checked-formats.ella          |         41 |     31 |             |       |             |        |             |
+| experiments/96-checked-formats.ella          |         41 |     31 |             |       |             |        |       22144 |
 | experiments/97-parsed-input.ella             |          4 |      4 |           1 |     1 |             |        |       19000 |
-| experiments/98-memo.ella                     |         28 |     15 |             |       |             |        |             |
+| experiments/98-memo.ella                     |         28 |     15 |             |       |             |        |         423 |
 | experiments/99-bignums.ella                  |         37 |     26 |             |       |             |        |        7830 |
 | examples/01-basics.ella                      |         13 |     13 |             |       |             |        |         817 |
 | examples/02-data.ella                        |         12 |      2 |             |       |             |        |         689 |
-| examples/03-staging.ella                     |         12 |     10 |             |       |           6 |      6 |             |
+| examples/03-staging.ella                     |         12 |     10 |             |       |           6 |      6 |         412 |
 | examples/04-interpreter-to-compiler.ella     |          6 |      5 |             |       |           6 |      6 |        2725 |
-| examples/05-splices.ella                     |          8 |      2 |             |       |             |        |             |
+| examples/05-splices.ella                     |          8 |      2 |             |       |             |        |          29 |
 | examples/06-reading-files.ella               |         14 |      7 |           1 |     1 |           3 |      2 |           5 |
 | examples/07-proofs.ella                      |         44 |     11 |             |       |             |        |             |
 | examples/aoc/2026/day01.ella                 |          4 |      4 |             |       |             |        |       28482 |
 | examples/aoc/2026/day02.ella                 |         11 |     11 |           2 |     2 |           4 |      4 |       93168 |
 | examples/aoc/2026/day03.ella                 |         15 |     15 |             |       |             |        |             |
-| all 61                                       |       1841 |    820 |           8 |     8 |          86 |     58 |    38684460 |
+| all 76                                       |       2040 |    929 |           8 |     8 |          93 |     62 |    41793775 |
 
 <!-- bta.py: end -->
 
@@ -103,6 +118,17 @@ they do to the tiers or the clock. A first version counted them, and 118c's and 
 looked like the biggest savings of all.
 
 The AoC rows are from the files under examples/aoc/, which aren't in the repository: another checkout's will differ.
+
+## Rerun after 126 (124c)
+
+The table above is the rerun, on 76 files where 124 had 60. Of 2040 statements, 929 could run while building; 62 of the
+93 `f[k]` keys are known, and the 8 `$` by hand are found. The statements spent 41,793,775 steps, 38,000,128 of them
+still 94b's map. The rest, 3,793,647, are mostly the new tier experiments' loops, which drive functions up the tiers as
+123's do (121f's 2,400,250, 121d's 663,368, 122's 19,005): running them early would defeat them too. 96's (22,144) is
+new above 10,000; 100's, 97's and the AoC days' are as 124 found. 126's `length`, a jump, changed none of the scan's
+figures. `--profile` (124a) measures each statement as it runs, and there 97's line-32 statement fell under the
+10,000-step threshold after 126; since 124c it also names a statement whose defs print, so 100's grapheme check (line
+96, 3,292,470 steps) is named with a note that its lines would be printed while building.
 
 ## The recommendation
 

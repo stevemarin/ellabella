@@ -1,0 +1,10 @@
+# 124c's program: a check that prints what failed, run over many cases
+def collatz(n, k): if n == 1: k elif n % 2 == 0: collatz(n / 2, k + 1) else: collatz(3 * n + 1, k + 1)
+def check(n):
+    ok = collatz(n, 0) >= 0
+    if not ok: print("  failed:", n)
+    ok
+def count_ok(n, acc): if n == 0: acc elif check(n): count_ok(n - 1, acc + 1) else: count_ok(n - 1, acc)
+print("cases that pass:", count_ok(300, 0))
+total = count_ok(300, 0)
+print("again:", total)

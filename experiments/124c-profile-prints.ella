@@ -1,0 +1,25 @@
+# 124c — --profile's suggestions, current
+#
+#   ./eb --profile file.ella
+#
+# 124a named a statement static only if every def it reaches names no
+# effect but read_file and an assert's error, so a check that prints what
+# failed (100's grapheme and normalization cases) made its statement
+# dynamic, though all it does is compute and say so. Now a def's print
+# keeps it static, and the suggestion says that it prints: staged, its lines
+# would be printed while building, not when the program runs. A print
+# statement's own print was never counted (its arguments are what runs).
+# And tests/bench/bta.md is rerun after 126, which made length a jump: 97's
+# line-32 statement fell under the threshold, as 124a's golden shows.
+#
+# The acceptance test: a statement whose check prints, named with the
+# $lift that would stage it and that it prints; 100's grapheme lines in
+# 124a's golden.
+
+import "../lib/std.ella" split_lines
+
+r = run_process(["sh", "-c", "../eb --profile 124c/checks.ella"], "")
+def from(ls): if null?(ls) or string_find(car(ls), "could run while building", 0) == 0: ls else: from(cdr(ls))
+for l in from(split_lines(cdr(r))): print(l)
+json = read_file("124c/.eb-cache/profile/checks.ella.json")
+print("written for the language server, that it prints:", string_find(json, "\"prints\":true", 0) >= 0)
