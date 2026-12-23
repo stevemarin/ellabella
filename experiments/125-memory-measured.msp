@@ -1,0 +1,95 @@
+; 125 — research: memory with arenas and staging, measured
+;
+;   ./eb experiments/125-memory-measured.msp
+;
+; The costs docs/roadmap-usable.md §8's model leaves, each measured in a
+; hosted unit (62's hosted-load: compiled C with a heap of its own), whose
+; meters are exact: words allocated, collections, words copied, the peak,
+; builders live. Times are this machine's, the best of three.
+;
+;   1. a builder older than the region it is written from, rescanned whole
+;      at each collection there (98's memo table keyed by lists): a table of
+;      n * n positions, keyed by a list and by an integer
+;   2. a list's cells against a vector's slots: words per element
+;   3. nth on a list: a walk (126)
+;   4. push! into one growable builder (127, 128): its storage malloc'd,
+;      outside the arena, grown by realloc
+;   5. a loop's garbage at tail calls: what 21c's collection keeps
+;
+; tests/bench/memory.md has the survey and what §8 takes from it.
+
+(def (best3 f n)                   ; -> (ns . value): the fastest of three calls
+  (letrec go (fn (k best v)
+               (if (= k 0) (cons best v)
+                   (let* ((t0 (clock-ns)) (r (f n)) (t (- (clock-ns) t0)))
+                     (go (- k 1) (if (or (< best 0) (< t best)) t best) r))))
+    (go 3 -1 nil)))
+(def (ms ns) (string-append (show (/ ns 1000000)) "." (show (/ (mod ns 1000000) 100000)) " ms"))
+(def (heap f) (map cdr (hosted-heap f)))   ; (allocated collections copied peak builders), since last asked
+(def (once f n)                    ; one call's meters
+  (do (hosted-heap f) (f n) (heap f)))
+
+;; ---------------------------------------- 1. an older builder rescanned
+(print "=== 1. a memo table in a builder older than the calls that fill it")
+(def by-list (hosted-load `(fn (n)
+  (let t (transient empty-map)
+    (letrec paths (fn (r c)
+                    (if (= r 0) 1 (if (= c 0) 1
+                        (let k (list r c)
+                          (if (map-has? t k) (map-get t k)
+                              (let v (mod (+ (paths (- r 1) c) (paths r (- c 1))) 1000003)
+                                (do (map-set! t k v) v)))))))
+      (paths n n))))))
+(def by-int (hosted-load `(fn (n)
+  (let t (transient empty-map)
+    (letrec paths (fn (r c)
+                    (if (= r 0) 1 (if (= c 0) 1
+                        (let k (+ (* r 100000) c)
+                          (if (map-has? t k) (map-get t k)
+                              (let v (mod (+ (paths (- r 1) c) (paths r (- c 1))) 1000003)
+                                (do (map-set! t k v) v)))))))
+      (paths n n))))))
+(print "the same answers:" (= (by-list 60) (by-int 60)))
+(map (fn (n)
+        (let* ((a (best3 by-list n)) (ma (once by-list n)) (b (best3 by-int n)) (mb (once by-int n)))
+          (print (string-append "  " (show n) " square:")
+                 "keyed by a list" (ms (car a)) (show (cadr ma)) "collections," (show (caddr ma)) "words copied;"
+                 "by an integer" (ms (car b)) (show (cadr mb)) "collections")))
+      '(50 100 200 300))
+
+;; ---------------------------------------- 2. words per element
+(print "=== 2. words per element")
+(def a-list (hosted-load `(fn (n) (letrec go (fn (i acc) (if (= i 0) acc (go (- i 1) (cons i acc)))) (length (go n nil))))))
+(def a-vector (hosted-load `(fn (n) (let b (transient (vector))
+                                     (letrec go (fn (i) (if (= i 0) (vector-length (freeze! b)) (do (push! b i) (go (- i 1)))))
+                                       (go n))))))
+(let* ((ml (once a-list 100000)) (mv (once a-vector 100000)))
+  (print "  a list of 100000: " (show (car ml)) "words allocated in the arena")
+  (print "  a vector of 100000:" (show (car mv)) "words (its builder's storage malloc'd, then copied in by freeze!)"))
+
+;; ---------------------------------------- 3. nth walks
+(print "=== 3. nth on a list of 500000")
+(def nth-end (hosted-load `(fn (n)
+  (let xs (letrec go (fn (i acc) (if (= i 0) acc (go (- i 1) (cons i acc)))) (go 500000 nil))
+    (letrec walk (fn (k ys) (if (= k 0) (car ys) (walk (- k 1) (cdr ys))))
+      (letrec rep (fn (j s) (if (= j 0) s (rep (- j 1) (+ s (walk 499999 xs)))))
+        (rep n 0)))))))
+(let* ((one (best3 nth-end 1)) (hundred (best3 nth-end 101)))
+  (print "  100 walks to the end:" (ms (- (car hundred) (car one))) "(a vector-ref: a load)"))
+
+;; ---------------------------------------- 4. push! into one builder
+(print "=== 4. push! 10000000 times into one builder")
+(def pushes (hosted-load `(fn (n) (let b (transient (vector))
+                                   (letrec go (fn (i) (if (= i 0) (vector-length (freeze! b)) (do (push! b i) (go (- i 1)))))
+                                     (go n))))))
+(let* ((r (best3 pushes 10000000)) (m (once pushes 10000000)))
+  (print "  " (ms (car r)) "for" (show (cdr r)) "elements;" (show (car m)) "words allocated in the arena (freeze!'s vector)"))
+
+;; ---------------------------------------- 5. a loop's garbage
+(print "=== 5. a loop that makes garbage each step, at its tail calls")
+(def churn (hosted-load `(fn (n) (letrec go (fn (i acc) (if (= i 0) acc
+                                                             (let tmp (list i i i i) (go (- i 1) (+ acc (car tmp))))))
+                                   (go n 0)))))
+(let m (once churn 1000000)
+  (print "  1000000 steps:" (show (car m)) "words allocated," (show (cadr m)) "collections," (show (caddr m)) "copied,"
+         "peak" (show (cadddr m)) "words"))

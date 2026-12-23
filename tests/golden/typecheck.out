@@ -56,6 +56,7 @@ experiments/123b-inline.ella                        10         3       0        
 experiments/123c-static-dynamic.ella                 6         3       0        1
 experiments/124a-profile-suggests.ella               1         0       0        0
 experiments/124b-binding-times.ella                  3         3       0        0
+experiments/125-memory-measured.msp                  4         4       0        0
 experiments/13-genlet.msp                           15         6       0        0
 experiments/14-binders-and-constants.msp            19         8       0        0
 experiments/15-wall-clock.msp                        3         2       0        0
@@ -153,4 +154,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2217      1019       0      110
+total                                             2221      1023       0      110

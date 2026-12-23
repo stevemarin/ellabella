@@ -136,9 +136,9 @@ with_memo(ways, () => ways("a", "b") * ways("b", "c"))   # one table shared by b
   one table among the calls of `f` written in `e` (not calls inside functions `e` calls: pass them `f`).
 - Parameters may have types or be patterns; a staged one (`def f[k](x)`) can't be memoized.
 - A key is hashed on every call, so keep the arguments small (a node, a position) and the big data (the graph) a
-  top-level name. With more than one parameter the key is a list made by each call, and a table of keys or values made
-  during the call is rescanned whenever memory is collected, so it slows as it grows (a 300 × 300 grid of positions: 12
-  s); one integer or an existing string as the key doesn't.
+  top-level name. With more than one parameter the key is a list made by each call, hashed and copied out of each
+  call's memory, and a table holding them is rescanned when memory is collected: a 300 × 300 grid of positions takes
+  2.3× as long keyed by a list as by one integer (125); an existing string as the key costs no more.
 
 ## Types
 
