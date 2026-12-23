@@ -69,7 +69,7 @@
   content-digest content-hash declare-bounded! declare-instance! declare-instance-taker! declare-trait! declare-typed! declared declared-here? declared-records dump-trace eb-build empty-map eq? equal? error exp
   float->int float->string float? floor freeze!
   gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or generated genlet
-  hash heap-objects heap-reach host-fn? hosted-c hosted-exe hosted-heap hosted-load image-info image-load list-drop list-length reserve! builder-growths
+  hash heap-objects heap-reach host-fn? hosted-c hosted-exe hosted-heap hosted-load image-info image-load list-drop list-length reserve! builder-growths warming-up?
   image-save index index-proof instance-declared? instance-lookups instance-method int->float int? kernel lift list list->vector live-peak log make-record map-get
   map-has? map-key-instance map-keyed map-keys negate map-remove map-remove! map-set map-set! map-size map-words map? mkgenlet mod
   module-instances not null? num? object-words offshore pair? par-map par-stats pow print program-state
@@ -100,7 +100,7 @@
   (apply-with-instances () (any list any) any) (take-instances () (any) list)   ; (94d)
   (map-keyed (k v h) (any) (map k v h)) (map-key-instance () (any) any)
   (instance-lookups () () int) (negate ((t number)) (t) t)   ; (94e)
-  (not () (any) bool) (eq? () (any any) bool) (equal? () (any any) bool)
+  (warming-up? () () bool) (not () (any) bool) (eq? () (any any) bool) (equal? () (any any) bool)
   (null? () (any) bool) (pair? () (any) bool) (sym? () (any) bool) (num? () (any) bool) (int? () (any) bool)
   (str? () (any) bool) (float? () (any) bool) (vector? () (any) bool) (map? () (any) bool) (code? () (any) bool)
   (record? () (any) bool)

@@ -480,6 +480,7 @@
    (list 'car 1 (fn (a) (car (pair-of "car" (a0 a)))))
    (list 'reserve! 2 (fn (a) (reserve! (in-arena-of (a0 a) "reserve!") (a1 a))))   ; a builder's capacity (123d)
    (list 'builder-growths 1 (fn (a) (builder-growths (a0 a))))
+   (list 'warming-up? 0 (fn (a) #t))   ; the evaluator runs it: a function not compiled yet (120c)
    (list 'list-drop 2 (fn (a) (list-drop (a0 a) (a1 a))))   ; base.eb's nth and length (126): a jump in a run
    (list 'list-length 1 (fn (a) (list-length (a0 a))))
    (list 'cdr 1 (fn (a) (cdr (pair-of "cdr" (a0 a)))))

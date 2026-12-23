@@ -549,6 +549,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   set by `hint!`'s `region`. `reserve!` grows a builder's storage once (a vector's to exactly n, a map's table through
   `eb_map_regrow`, which growing on `map-set!` shares), and `eb_bld`'s `growths` counts each growth
   (`builder-growths`). Programs may ask `(c-hosted-stats #f)`, their own heap's meters.
+- Since 120c `warming-up?` is a primitive the evaluator answers `#t` (native.eb's prims) and hosted.eb compiles to
+  `EB_FALSE`, so a check under it is made while a function is interpreted and is constant-false C once it is compiled.
+  lib/c.eb's `with-resource` walks its result for the handle (`resource-in?`) only then; compiled, it compares the
+  result itself (`resource-is?`).
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

@@ -1,0 +1,12 @@
+=== warming up: with-resource interpreted
+  with-resource compiled: #f
+  the handle itself: LangError: with-resource: a handle escapes its scope in its result
+  at c.eb:169
+  the handle deep in a list: LangError: with-resource: a handle escapes its scope in its result
+  at c.eb:169
+=== warmed up: with-resource compiled
+  with-resource compiled, when compiling: #t
+  the handle itself, still: LangError: with-resource: a handle escapes its scope in its result
+  at c.eb:169
+  the handle deep in a list, not walked for, when compiling: #t
+  (warming-up?) here, at the top level, interpreted: #t

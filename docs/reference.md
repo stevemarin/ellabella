@@ -809,7 +809,9 @@ never follows (129). lib/c.eb's `(with-resource open close body)` scopes such an
 `open()` makes it, `body` is given a handle, in an arena of its own, and `close` frees it when `body` returns or fails.
 `(resource-address h)` is the address, refused once the scope has ended, and a result that reaches the handle is
 refused. With `EB_FOREIGN_CHECK=1` in the environment, each string C is handed is a copy in pages of its own, unmapped
-when the call returns, so C that keeps the pointer faults when it uses it.
+when the call returns, so C that keeps the pointer faults when it uses it. The deep walk for an escaping handle is a
+warm-up check (120c): `(warming-up?)` is true where the evaluator runs code and false in compiled code, so it runs only
+while `with-resource` is interpreted.
 
 ## 10. Effects and capabilities
 
@@ -926,7 +928,7 @@ base.eb or the prelude defines.
 | proofs                           | `index-proof proof? proof-for? proof-index proof-lo proof-hi proof-vectors proof-trusted? trust-index unchecked-ref unchecked-add unchecked-set!`                                                                                                                                                                                                                                                                                                                                                                               |
 | kernels and C                    | `offshore kernel c-prelude c-temp-path c-exit c-fork-join c-hosted-call c-hosted-stats c-image-dump c-image-load hosted-c host-fn? par-map`                                                                                                                                                                                                                                                                                                                                                                                     |
 | images                           | `image-save image-load image-info`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| the implementation's instruments | `hint! ticks tick! stop-at! exec-self heap-objects heap-reach object-words map-words program-state scope-check with-locus with-locus-rec trace-floor! trace-id trace-mark trace-reach`: what the experiments measure the implementation with                                                                                                                                                                                                                                                                                    |
+| the implementation's instruments | `warming-up? hint! ticks tick! stop-at! exec-self heap-objects heap-reach object-words map-words program-state scope-check with-locus with-locus-rec trace-floor! trace-id trace-mark trace-reach`: what the experiments measure the implementation with                                                                                                                                                                                                                                                                        |
 
 `apply(f, xs)` calls `f` on a list of arguments; `assoc(k, pairs)` is the first `(k . v)` whose key is `eq?` to `k`, or
 `#f`, and `lookup(k, pairs)` its `v`, an error if there is none; `bench(label, thunk)` prints what a thunk returns with

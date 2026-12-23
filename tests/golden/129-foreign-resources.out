@@ -5,9 +5,9 @@
   add-up compiled: #t
 === 2. a handle never outlives its scope
   returned: LangError: with-resource: a handle escapes its scope in its result
-  at c.eb:165
+  at c.eb:169
   returned in a list: LangError: with-resource: a handle escapes its scope in its result
-  at c.eb:165
+  at c.eb:169
   stored in a builder made outside: LangError: vector-set!: the builder was made in another arena (the top-level form at 129-foreign-resources.msp:51; this is a with-arena): only the current arena's builders can be written
   at 129-foreign-resources.msp:52
   a failing body still closes it, and its error goes on: LangError: the body failed

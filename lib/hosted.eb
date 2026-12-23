@@ -274,6 +274,7 @@
         ;; a unit on the native program's heap (69): a form its evaluator runs, and R2's test
         (list '%island -1 (varargs "eb_island")) (list '%code? 1 (bool "eb_is_code"))
         (list '%deopt? 0 (fn (as) "EB_BOOL(eb_deopt())"))
+        (list 'warming-up? 0 (fn (as) "EB_FALSE"))   ; compiled: warmed up (120c)
         ;; and while generating (70): a binding by the evaluator's rules, a do's statements
         (list '%generating? 0 (fn (as) "EB_BOOL(eb_generating())"))
         (list '%gen-bind -1 (varargs "eb_gen_bind")) (list '%gen-do -1 (varargs "eb_gen_do"))

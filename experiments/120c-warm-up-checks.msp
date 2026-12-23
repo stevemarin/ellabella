@@ -1,0 +1,41 @@
+; 120c — warm-up checks
+;
+;   ./eb experiments/120c-warm-up-checks.msp
+;
+; Some checks cost too much to make on every call. 120's plan: make them
+; while a function warms up, interpreted, before the tiers compile it, as a
+; sample of its calls (at most 131's "tested", never "proved"). The
+; primitive (warming-up?) is #t where the evaluator runs it and the constant
+; #f in compiled code (hosted.eb's table), so a check under it is not in
+; compiled code at all.
+;
+; The first such check is 129's: with-resource walks its body's whole
+; result for the handle (a handle in a list, a vector, a record), which
+; costs the size of the result. Warming up, it walks; compiled, only a
+; result that is the handle itself is refused. The checks 130 makes
+; possible (a C function declared pure giving the same result twice, a
+; __counted_by length against its object) are 120g's.
+;
+; The acceptance test: a handle escaping deep in a result refused while
+; with-resource warms up, and no walk left once it is compiled.
+
+(import "../lib/c.eb")
+(def (report label x) (print label (cdr (try x))))
+(def c (c-import "129/counter.h" 'counter_new 'counter_add 'counter_free))
+(def counter-new (car c))
+(def counter-free (caddr c))
+(def (scope body) (with-resource counter-new counter-free body))
+
+(print "=== warming up: with-resource interpreted")
+(print "  with-resource compiled:" (compiled? with-resource))
+(report "  the handle itself:" (fn () (scope (fn (h) h))))
+(report "  the handle deep in a list:" (fn () (scope (fn (h) (list 1 (list 2 (vector 3 h)))))))
+
+(print "=== warmed up: with-resource compiled")
+(hint! with-resource 'compile 'with-resource)
+(print "  with-resource compiled, when compiling:" (or (not (compiling?)) (compiled? with-resource)))
+(report "  the handle itself, still:" (fn () (scope (fn (h) h))))
+;; a deep escape is no longer walked for: compiled, the sample is over
+(print "  the handle deep in a list, not walked for, when compiling:"
+       (or (not (compiling?)) (car (try (fn () (scope (fn (h) (list 1 (list 2 (vector 3 h))))))))))
+(print "  (warming-up?) here, at the top level, interpreted:" (warming-up?))

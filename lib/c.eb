@@ -152,7 +152,10 @@
 ;; a builder made outside the scope is refused as writing another arena's
 ;; builder is. C is only ever given integers for it: C holds no ellabella
 ;; pointer, and EB_FOREIGN_CHECK=1 checks the pointers it is given (a
-;; string's bytes) by unmapping them after each call.
+;; string's bytes) by unmapping them after each call. The deep walk of the
+;; result for the handle is a warm-up check (120c): it runs while
+;; with-resource is interpreted, and compiled, only a result that is the
+;; handle itself is refused.
 (def (with-resource open close body)
   (with-arena
    (fn ()
@@ -162,7 +165,8 @@
          (do (vector-set! h 2 #f)
              (close addr)
              (cond ((not (car r)) (error (unclassed (cdr r))))   ; body's error goes on
-                   ((resource-in? (cdr r) h) (error "with-resource: a handle escapes its scope in its result"))
+                   ((if (warming-up?) (resource-in? (cdr r) h) (resource-is? (cdr r) h))
+                    (error "with-resource: a handle escapes its scope in its result"))
                    (else (cdr r)))))))))
 (def (unclassed m)                 ; a message try gave, without its class, to raise again
   (if (and (> (string-length m) 11) (equal? (substring m 0 11) "LangError: ")) (substring m 11 (string-length m)) m))
@@ -172,6 +176,7 @@
   (cond ((not (resource? h)) (error "resource-address: not a resource handle:" h))
         ((not (vector-ref h 2)) (error "resource-address: the resource was closed at the end of its scope"))
         (else (vector-ref h 1))))
+(def (resource-is? v h) (and (resource? v) (= (vector-ref v 1) (vector-ref h 1)) (not (vector-ref v 2))))
 (def (resource-in? v h)            ; does v reach the handle h?
   (cond ((resource? v) (and (= (vector-ref v 1) (vector-ref h 1)) (not (vector-ref v 2))))
         ((pair? v) (or (resource-in? (car v) h) (resource-in? (cdr v) h)))
