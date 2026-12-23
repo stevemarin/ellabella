@@ -15,15 +15,15 @@ of three.
 
 ## What the model costs now
 
-| what                                                                | measured                                                                                       |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| a memo table (a builder) older than the calls filling it, 300 × 300 | keyed by a list: 24.0 ms, 12 collections, 1,094,400 words copied; keyed by an integer: 10.6 ms |
-| the same, 50, 100 and 200 square                                    | by a list 0.6, 2.6 and 11.3 ms; by an integer 0.2, 1.0 and 4.6 ms                              |
-| the same, interpreted (experiments/125/grid.ella)                   | 300 × 300 by a list 0.2–1.0 s, by an integer 0.03–0.9 s, as the tiers compile it               |
-| a list of 100,000 against a vector of 100,000                       | 300,000 words against 100,005                                                                  |
-| `nth` to the end of a list of 500,000                               | 0.5 ms a walk                                                                                  |
-| 10,000,000 `push!`es into one builder, then `freeze!`               | 53.9 ms (5.4 ns a push); `freeze!` copies all 10,000,005 words into the arena                  |
-| a loop making 12 words of garbage a step, 1,000,000 steps           | 12,000,000 words allocated, 2,923 collections, 0 copied, a peak of 4,104 words                 |
+| what                                                                | 125                                                                                            | now (125c)                                                                              | changed by                                    |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------- |
+| a memo table (a builder) older than the calls filling it, 300 × 300 | keyed by a list: 24.0 ms, 12 collections, 1,094,400 words copied; keyed by an integer: 10.6 ms | keyed by a list: 30.4 ms, 17 collections, 1,274,400 words copied; by an integer: 9.4 ms | 126: its keys are packed lists                |
+| the same, 50, 100 and 200 square                                    | by a list 0.6, 2.6 and 11.3 ms; by an integer 0.2, 1.0 and 4.6 ms                              | by a list 0.7, 3.1 and 12.1 ms; by an integer 0.2, 1.0 and 4.1 ms                       | 126                                           |
+| the same, interpreted (experiments/125/grid.ella)                   | 300 × 300 by a list 0.2–1.0 s, by an integer 0.03–0.9 s, as the tiers compile it               | by a list 0.28–1.3 s, by an integer 0.04–1.0 s                                          | as before: when the tiers compile it          |
+| a list of 100,000 against a vector of 100,000                       | 300,000 words against 100,005                                                                  | 300,000 words against 5 (the vector's storage outside the arena)                        | 127                                           |
+| `nth` to the end of a list of 500,000                               | 0.5 ms a walk                                                                                  | 0.66 ms a walk                                                                          | no step changed it: this machine's difference |
+| 10,000,000 `push!`es into one builder, then `freeze!`               | 53.9 ms (5.4 ns a push); `freeze!` copies all 10,000,005 words into the arena                  | 43.8 ms (4.4 ns a push); `freeze!` copies nothing, 5 words in the arena                 | 127                                           |
+| a loop making 12 words of garbage a step, 1,000,000 steps           | 12,000,000 words allocated, 2,923 collections, 0 copied, a peak of 4,104 words                 | the same                                                                                |                                               |
 
 What this says:
 
@@ -39,6 +39,13 @@ What this says:
 - **`push!` is cheap, `freeze!` copies everything.** Growing in place by `realloc` (glibc maps a large block anew, not
   copying) costs 5.4 ns a push. Then `freeze!` copies the storage into a vector in the arena, 10,000,005 words. The
   copy that 127 and 128 can remove is this one, not the growth.
+
+What changed since (125c, from the experiment's current output and its golden's history): 126's packed lists made the
+memo table keyed by lists 27% slower at 300 × 300, with 17 collections where it had 12 and 16% more words copied, so it
+is now 3.2× the table keyed by integers where it was 2.3×; its keys are packed lists, and why they cost more here isn't
+measured. 127 made the vector the builder's own block, so a vector of 100,000 is 5 words in the arena and `freeze!`
+copies nothing. The `nth` walk is slower with no step that changed it. The bullets below the table are 125's reading;
+these numbers leave it as it was but for the ratio and `freeze!`'s copy, gone.
 
 ## What others do
 
