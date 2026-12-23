@@ -1,0 +1,290 @@
+;; compress.eb — zlib and zstd, compressing strings of bytes (132).
+;;
+;;   (zlib-c compile call)  zlib, the machine's libz, reached through glue
+;;                    built with c-compile and called with c-call, the
+;;                    program's own effects, which it hands over; #f where
+;;                    there is no libz. (zstd-c compile call) is libzstd.
+;;   (zlib-compress c s level)      s compressed, in zlib's format (RFC
+;;                    1950), at level 0 to 9. With c #f, stored: valid, and
+;;                    a little longer than s.
+;;   (zlib-decompress c s max)      the bytes s holds, or an error: s is
+;;                    damaged, has bytes after its end, or holds more than
+;;                    max bytes. With c #f the inflate here reads it.
+;;   (zstd-compress c s level) (zstd-decompress c s max)
+;;                    the same in zstd's format, level 1 to 19. There is no
+;;                    zstd here without the library: c #f is an error.
+;;
+;; max is asked for because a few bytes can hold gigabytes. What zlib
+;; refuses is read again by the inflate here, so an error is the same with
+;; the library and without it.
+
+(export zlib-c zlib-compress zlib-decompress zstd-c zstd-compress zstd-decompress)
+
+(def (zlib-c compile call) (library-of "zlib" (zlib-glue) compile call))
+(def (zstd-c compile call) (library-of "zstd" (zstd-glue) compile call))
+(def (library-of name glue compile call)   ; #(name glue's-path call), or #f
+  (let r (try (fn () (compile (string-append (glue-head) glue) #t)))
+    (if (and (car r) (call (cdr r) "eb_there" (vector))) (vector name (cdr r) call) #f)))
+(def (level-ok level lo hi who)
+  (if (and (int? level) (and (<= lo level) (<= level hi))) level
+      (error (string-append who ": a level is from " (string-append (show lo) (string-append " to " (show hi)))) "not" level)))
+(def (max-ok max who)
+  (if (and (int? max) (and (>= max 0) (<= max 1099511627776))) max (error (string-append who ": max is a count of bytes, not") max)))
+
+(def (zlib-compress c s level0)
+  (let level (level-ok level0 0 9 "zlib-compress")
+    (if (eq? c #f) (stored s) ((vector-ref c 2) (vector-ref c 1) "eb_pack" (vector s level)))))
+(def (zlib-decompress c s max0)
+  (let max (max-ok max0 "zlib-decompress")
+    (if (eq? c #f) (inflated s max)
+        (let v ((vector-ref c 2) (vector-ref c 1) "eb_unpack" (vector s max))
+          (if (null? v) (inflated s max) v)))))
+(def (zstd-compress c s level0)
+  (let level (level-ok level0 1 19 "zstd-compress")
+    (if (eq? c #f) (error "zstd: this machine has no libzstd") ((vector-ref c 2) (vector-ref c 1) "eb_pack" (vector s level)))))
+(def (zstd-decompress c s max0)
+  (let max (max-ok max0 "zstd-decompress")
+    (if (eq? c #f) (error "zstd: this machine has no libzstd")
+        (let v ((vector-ref c 2) (vector-ref c 1) "eb_unpack" (vector s max))
+          (if (null? v) (error "zstd: the data is damaged, or holds more than" max "bytes") v)))))
+
+;; ---------------------------------------------------------------- the C
+;; Neither library's header is needed: the functions called are declared
+;; here, as their stable interfaces have them, and found with dlsym.
+(def (glue-head)
+  "#include <dlfcn.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+typedef uintptr_t eb_v;
+typedef struct {                          /* runtime/eb.c's eb_kh, as far as it is used */
+  long (*kind)(eb_v);
+  int64_t (*ival)(eb_v);
+  eb_v (*mkint)(int64_t);
+  eb_v (*boolean)(int);
+  const char *(*sbytes)(eb_v);
+  int64_t (*slen)(eb_v);
+  eb_v (*string)(const char *, int64_t);
+  int64_t (*vlen)(eb_v);
+  eb_v (*vref)(eb_v, int64_t);
+  eb_v (*vector)(int64_t, const eb_v *);
+  const char *(*rtag)(eb_v);
+  int64_t (*rlen)(eb_v);
+  eb_v (*rfield)(eb_v, int64_t);
+  eb_v (*record)(const char *, int64_t, const eb_v *);
+  eb_v (*cons)(eb_v, eb_v);
+  const char *(*show)(eb_v);
+  eb_v (*nil)(void);
+} eb_kh;
+static void *lib;
+static void *sym(const char *name) { return lib ? dlsym(lib, name) : 0; }
+/* s's bytes unpacked by one, which answers 0 for done with *n set, 1 for
+   too little room, 2 for damaged: into a block that doubles up to max */
+static const char *grow(const eb_kh *h, const eb_v *xs, eb_v *out, size_t first, int (*one)(char *, size_t *, const char *, size_t)) {
+  size_t max = (size_t)h->ival(xs[1]), cap = first < max ? first : max, len = (size_t)h->slen(xs[0]);
+  const char *s = h->sbytes(xs[0]);
+  *out = h->nil();                        /* unless it is done */
+  for (;;) {
+    char *b = malloc(cap ? cap : 1);
+    if (!b) return \"out of memory\";
+    size_t n = cap;
+    int r = one(b, &n, s, len);
+    if (r == 0) *out = h->string(b, (int64_t)n);
+    free(b);
+    if (r == 0) return 0;
+    if (r == 2 || cap == max) return 0;
+    cap = cap > max / 2 ? max : 2 * cap;
+  }
+}
+")
+(def (zlib-glue)
+  "static int (*z_pack)(unsigned char *, unsigned long *, const unsigned char *, unsigned long, int);
+static unsigned long (*z_bound)(unsigned long);
+static int (*z_unpack)(unsigned char *, unsigned long *, const unsigned char *, unsigned long *);
+static int there(void) {
+  if (!lib && !(lib = dlopen(\"libz.so.1\", RTLD_NOW | RTLD_LOCAL))) return 0;
+  *(void **)&z_pack = sym(\"compress2\"), *(void **)&z_bound = sym(\"compressBound\"), *(void **)&z_unpack = sym(\"uncompress2\");
+  return z_pack && z_bound && z_unpack;
+}
+const char *eb_there(const eb_kh *h, const eb_v *xs, eb_v *out) { (void)xs; *out = h->boolean(there()); return 0; }
+const char *eb_pack(const eb_kh *h, const eb_v *xs, eb_v *out) {
+  unsigned long len = (unsigned long)h->slen(xs[0]), n = z_bound(len);
+  unsigned char *b = malloc(n ? n : 1);
+  if (!b) return \"out of memory\";
+  int r = z_pack(b, &n, (const unsigned char *)h->sbytes(xs[0]), len, (int)h->ival(xs[1]));
+  if (r == 0) *out = h->string((const char *)b, (int64_t)n);
+  free(b);
+  return r == 0 ? 0 : \"zlib-compress: zlib failed\";
+}
+static int one(char *b, size_t *n, const char *s, size_t len) {
+  unsigned long dn = *n, sn = len;
+  int r = z_unpack((unsigned char *)b, &dn, (const unsigned char *)s, &sn);
+  if (r == 0) *n = dn;
+  return r == 0 ? (sn == len ? 0 : 2) : r == -5 ? 1 : 2;
+}
+const char *eb_unpack(const eb_kh *h, const eb_v *xs, eb_v *out) {
+  return grow(h, xs, out, 4 * (size_t)h->slen(xs[0]) + 64, one);
+}
+")
+(def (zstd-glue)
+  "static size_t (*z_pack)(void *, size_t, const void *, size_t, int);
+static size_t (*z_bound)(size_t);
+static size_t (*z_unpack)(void *, size_t, const void *, size_t);
+static unsigned (*z_bad)(size_t);
+static int (*z_code)(size_t);
+static unsigned long long (*z_size)(const void *, size_t);
+static int there(void) {
+  if (!lib && !(lib = dlopen(\"libzstd.so.1\", RTLD_NOW | RTLD_LOCAL))) return 0;
+  *(void **)&z_pack = sym(\"ZSTD_compress\"), *(void **)&z_bound = sym(\"ZSTD_compressBound\");
+  *(void **)&z_unpack = sym(\"ZSTD_decompress\"), *(void **)&z_bad = sym(\"ZSTD_isError\");
+  *(void **)&z_code = sym(\"ZSTD_getErrorCode\"), *(void **)&z_size = sym(\"ZSTD_getFrameContentSize\");
+  return z_pack && z_bound && z_unpack && z_bad && z_code && z_size;
+}
+const char *eb_there(const eb_kh *h, const eb_v *xs, eb_v *out) { (void)xs; *out = h->boolean(there()); return 0; }
+const char *eb_pack(const eb_kh *h, const eb_v *xs, eb_v *out) {
+  size_t len = (size_t)h->slen(xs[0]), cap = z_bound(len);
+  char *b = malloc(cap ? cap : 1);
+  if (!b) return \"out of memory\";
+  size_t n = z_pack(b, cap, h->sbytes(xs[0]), len, (int)h->ival(xs[1]));
+  int bad = z_bad(n) != 0;
+  if (!bad) *out = h->string(b, (int64_t)n);
+  free(b);
+  return bad ? \"zstd-compress: zstd failed\" : 0;
+}
+static int one(char *b, size_t *n, const char *s, size_t len) {
+  size_t r = z_unpack(b, *n, s, len);
+  if (!z_bad(r)) return *n = r, 0;
+  return z_code(r) == 70 ? 1 : 2;         /* ZSTD_error_dstSize_tooSmall */
+}
+const char *eb_unpack(const eb_kh *h, const eb_v *xs, eb_v *out) {
+  size_t len = (size_t)h->slen(xs[0]);
+  unsigned long long says = z_size(h->sbytes(xs[0]), len);   /* the frame's claim, which only sizes the first try */
+  size_t first = says < (1ull << 30) ? (size_t)says : 4 * len + 64;
+  return grow(h, xs, out, first, one);
+}
+")
+
+;; ---------------------------------------------------------------- zlib's format, here (RFC 1950, 1951)
+(def (zlib-fail what) (error (string-append "zlib: " what)))
+(def (adler s)                       ; Adler-32 of s's bytes
+  (letrec go (fn (i a b) (if (= i (string-length s)) (+ (* b 65536) a)
+                             (let a2 (mod (+ a (string-ref s i)) 65521) (go (+ i 1) a2 (mod (+ b a2) 65521)))))
+    (go 0 1 0)))
+(def (push-be32! b n)
+  (do (push! b (/ n 16777216)) (push! b (mod (/ n 65536) 256)) (push! b (mod (/ n 256) 256)) (push! b (mod n 256))))
+(def (stored s)                      ; s in blocks of at most 65535 bytes as they are
+  (let* ((b (transient "")) (len (string-length s)))
+    (do (push! b 120) (push! b 1)
+        (letrec go (fn (i) (let* ((n (if (> (- len i) 65535) 65535 (- len i))) (last (= (+ i n) len)))
+                             (do (push! b (if last 1 0))
+                                 (push! b (mod n 256)) (push! b (/ n 256)) (push! b (- 255 (mod n 256))) (push! b (- 255 (/ n 256)))
+                                 (push-bytes! b s i (+ i n))
+                                 (if last nil (go (+ i n))))))
+          (go 0))
+        (push-be32! b (adler s))
+        (freeze! b))))
+(def (push-bytes! b s i end) (if (= i end) nil (do (push! b (string-ref s i)) (push-bytes! b s (+ i 1) end))))
+
+;; Inflate. st: #(the next byte's index, bits read but not used, how many);
+;; out: a builder of the bytes so far, which copies look back into.
+(def (inflated s max)
+  (let* ((len (string-length s)) (st (transient (vector 2 0 0))) (out (transient (vector))))
+    (do (if (< len 2) (zlib-fail "the data ends early") nil)
+        (let* ((cmf (string-ref s 0)) (flg (string-ref s 1)))
+          (if (or (not (= (mod cmf 16) 8)) (or (> (/ cmf 16) 7) (or (not (= (mod (+ (* cmf 256) flg) 31) 0)) (= (mod (/ flg 32) 2) 1))))
+              (zlib-fail "not zlib's format") nil))
+        (blocks s st out max)
+        (let* ((at (vector-ref st 0)) (text (bytes-of out)))
+          (cond ((< len (+ at 4)) (zlib-fail "the data ends early"))
+                ((not (= (be32 s at) (adler text))) (zlib-fail "the data is damaged: its checksum is another"))
+                ((> len (+ at 4)) (zlib-fail "bytes after the end"))
+                (else text))))))
+(def (be32 s i)
+  (+ (* 16777216 (string-ref s i)) (+ (* 65536 (string-ref s (+ i 1))) (+ (* 256 (string-ref s (+ i 2))) (string-ref s (+ i 3))))))
+(def (bytes-of out)
+  (let* ((n (vector-length out)) (b (transient "")))
+    (letrec go (fn (i) (if (= i n) (freeze! b) (do (push! b (vector-ref out i)) (go (+ i 1))))) (go 0))))
+(def powers (vector 1 2 4 8 16 32 64 128 256 512 1024 2048 4096 8192 16384 32768 65536))
+(def (bits s st n)                   ; the next n bits, the first the lowest
+  (if (< (vector-ref st 2) n)
+      (let at (vector-ref st 0)
+        (if (= at (string-length s)) (zlib-fail "the data ends early")
+            (do (vector-set! st 1 (+ (vector-ref st 1) (* (string-ref s at) (vector-ref powers (vector-ref st 2)))))
+                (vector-set! st 2 (+ (vector-ref st 2) 8)) (vector-set! st 0 (+ at 1))
+                (bits s st n))))
+      (let* ((buf (vector-ref st 1)) (p (vector-ref powers n)))
+        (do (vector-set! st 1 (/ buf p)) (vector-set! st 2 (- (vector-ref st 2) n)) (mod buf p)))))
+(def (blocks s st out max)
+  (let* ((last (bits s st 1)) (kind (bits s st 2)))
+    (do (cond ((= kind 0) (stored-block s st out max))
+              ((= kind 1) (coded-block s st out max (code-of-lengths (fixed-lengths) 'full) (code-of-lengths (n-of 30 5) 'any)))
+              ((= kind 2) (dynamic-block s st out max))
+              (else (zlib-fail "the data is damaged: no such block")))
+        (if (= last 1) nil (blocks s st out max)))))
+(def (emit! out byte max) (if (>= (vector-length out) max) (error (string-append "zlib: the data holds more than " (string-append (show max) " bytes"))) (push! out byte)))
+(def (stored-block s st out max)     ; from the next whole byte: its length, that inverted, its bytes
+  (do (vector-set! st 1 0) (vector-set! st 2 0)
+      (let* ((n (bits s st 16)) (inv (bits s st 16)) (at (vector-ref st 0)))
+        (cond ((not (= (+ n inv) 65535)) (zlib-fail "the data is damaged: a block's length"))
+              ((> (+ at n) (string-length s)) (zlib-fail "the data ends early"))
+              (else (letrec go (fn (i) (if (= i n) (vector-set! st 0 (+ at n)) (do (emit! out (string-ref s (+ at i)) max) (go (+ i 1)))))
+                      (go 0)))))))
+
+;; a canonical code: #(how many codes have each length, the symbols in order)
+(def (n-of n x) (letrec go (fn (i acc) (if (= i 0) acc (go (- i 1) (cons x acc)))) (go n nil)))
+(def (fixed-lengths) (append (n-of 144 8) (append (n-of 112 9) (append (n-of 24 7) (n-of 8 8)))))
+(def (code-of-lengths ls rule)       ; rule: full, a code uses every pattern; one, or it has at most one symbol, of one bit; any
+  (let* ((lens (list->vector ls)) (count (transient (list->vector (n-of 16 0)))) (n (vector-length lens)) (syms (transient (vector))))
+    (do (letrec go (fn (i) (if (= i n) nil (do (vector-set! count (vector-ref lens i) (+ 1 (vector-ref count (vector-ref lens i)))) (go (+ i 1))))) (go 0))
+        (let left (letrec go (fn (l left) (if (or (= l 16) (< left 0)) left (go (+ l 1) (- (* 2 left) (vector-ref count l))))) (go 1 1))
+          (if (or (< left 0) (and (> left 0) (or (eq? rule 'full) (and (eq? rule 'one) (not (= (+ (vector-ref count 0) (vector-ref count 1)) n))))))
+              (zlib-fail "the data is damaged: a code") nil))
+        (letrec go (fn (l i) (cond ((= l 16) nil) ((= i n) (go (+ l 1) 0))
+                                   (else (do (if (= (vector-ref lens i) l) (push! syms i) nil) (go l (+ i 1))))))
+          (go 1 0))
+        (vector (freeze! count) (freeze! syms)))))
+(def (symbol s st code)              ; the next symbol, a bit at a time
+  (letrec go (fn (l c first index)
+               (if (= l 16) (zlib-fail "the data is damaged: no such symbol")
+                   (let* ((c (+ c (bits s st 1))) (k (vector-ref (vector-ref code 0) l)))
+                     (if (< (- c first) k) (vector-ref (vector-ref code 1) (+ index (- c first)))
+                         (go (+ l 1) (* 2 c) (* 2 (+ first k)) (+ index k))))))
+    (go 1 0 0 0)))
+(def length-base (vector 3 4 5 6 7 8 9 10 11 13 15 17 19 23 27 31 35 43 51 59 67 83 99 115 131 163 195 227 258))
+(def length-more (vector 0 0 0 0 0 0 0 0 1 1 1 1 2 2 2 2 3 3 3 3 4 4 4 4 5 5 5 5 0))
+(def distance-base (vector 1 2 3 4 5 7 9 13 17 25 33 49 65 97 129 193 257 385 513 769 1025 1537 2049 3073 4097 6145 8193 12289 16385 24577))
+(def distance-more (vector 0 0 0 0 1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10 11 11 12 12 13 13))
+(def (coded-block s st out max codes distances)
+  (let x (symbol s st codes)
+    (cond ((< x 256) (do (emit! out x max) (coded-block s st out max codes distances)))
+          ((= x 256) nil)
+          ((> x 285) (zlib-fail "the data is damaged: no such length"))
+          (else (let* ((n (+ (vector-ref length-base (- x 257)) (bits s st (vector-ref length-more (- x 257))))) (d (symbol s st distances)))
+                  (if (> d 29) (zlib-fail "the data is damaged: no such distance")
+                      (let back (+ (vector-ref distance-base d) (bits s st (vector-ref distance-more d)))
+                        (if (> back (vector-length out)) (zlib-fail "the data is damaged: a copy from before the start")
+                            (do (letrec go (fn (i) (if (= i n) nil (do (emit! out (vector-ref out (- (vector-length out) back)) max) (go (+ i 1))))) (go 0))
+                                (coded-block s st out max codes distances))))))))))
+(def length-order (vector 16 17 18 0 8 7 9 6 10 5 11 4 12 3 13 2 14 1 15))
+(def (dynamic-block s st out max)
+  (let* ((nl (+ 257 (bits s st 5))) (nd (+ 1 (bits s st 5))) (nc (+ 4 (bits s st 4))) (cl (transient (list->vector (n-of 19 0)))))
+    (do (if (or (> nl 286) (> nd 30)) (zlib-fail "the data is damaged: too many codes") nil)
+        (letrec go (fn (i) (if (= i nc) nil (do (vector-set! cl (vector-ref length-order i) (bits s st 3)) (go (+ i 1))))) (go 0))
+        (let* ((code (code-of-lengths (vector->list (freeze! cl)) 'full)) (ls (code-lengths s st code (+ nl nd))))
+          (if (= (vector-ref ls 256) 0) (zlib-fail "the data is damaged: no end of block")
+              (coded-block s st out max (code-of-lengths (part ls 0 nl) 'one) (code-of-lengths (part ls nl (+ nl nd)) 'one)))))))
+(def (part v i end) (if (= i end) nil (cons (vector-ref v i) (part v (+ i 1) end))))
+(def (code-lengths s st code n)      ; n lengths, runs of them written as 16, 17 and 18
+  (let b (transient (vector))
+    (letrec go (fn ()
+                 (if (= (vector-length b) n) (freeze! b)
+                     (let x (symbol s st code)
+                       (do (cond ((< x 16) (push! b x))
+                                 ((= x 16) (if (= (vector-length b) 0) (zlib-fail "the data is damaged: a length repeats none")
+                                               (again! b n (vector-ref b (- (vector-length b) 1)) (+ 3 (bits s st 2)))))
+                                 ((= x 17) (again! b n 0 (+ 3 (bits s st 3))))
+                                 (else (again! b n 0 (+ 11 (bits s st 7)))))
+                           (go)))))
+      (go))))
+(def (again! b n x k)
+  (if (= k 0) nil (if (= (vector-length b) n) (zlib-fail "the data is damaged: too many lengths") (do (push! b x) (again! b n x (- k 1))))))

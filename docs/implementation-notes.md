@@ -528,6 +528,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 124c `static-name?` takes `in-def`: a `print` a def the statement reaches names is static, noted in its `seen`
   as `%prints`, so `static-form?` answers `'prints`; a suggestion's slot 6 and the JSON's `prints` say so, and
   `prof-suggest-out` and server.js's diagnostic add that its lines would be printed while building.
+- Since 132 glue can make every kind of value: `eb_kh` (runtime/eb.c) ends in `sym`, `tagged` (a record, its tag a
+  symbol), `map` and `list` (packed, 126). cgen.eb's copy of the table stops before them; vendor/yyjson/eb_yyjson.h's
+  has them all, and the two must agree in order. A record's tag goes to C as a value, since `symbol->string` drops the
+  qualifier of its name (118c). `c-call`, listed as an effect since 64, is bound for programs. `eb_c_includes` records
+  the headers it reads in `EB_DEPS_FILE`, so the tests' memo sees a vendored source change. `derive-json` (prelude.eb)
+  makes data only; lib/json.eb's `json-shape-c` makes the C.
 - Since 131a the `c-function` record has eleven fields: parameter names (8), the result bounds of an
   `ensures P <= \result <= Q` (9, `result-bounds`) and the `requires` C can say (10, `requires-checks`), from
   `contract-extras`. The value glue calls `cf-requires-fn`'s `eb_req_NAME` first. cgen.eb's `c-call-name` calls

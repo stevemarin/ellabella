@@ -20,6 +20,8 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed. `runtime/stencils.c`: the
   copy-and-patch tier's stencils (122), whose bytes `runtime/stencils-gen.c` writes into runtime/eb.c.
   `runtime/contracts/`: the ACSL contracts ellabella keeps for system headers' functions (131), `<ctype.h>`'s.
+- `lib/json.eb`, `lib/compress.eb`: JSON, zlib and zstd for programs, each a reference in eb and glue to the C library
+  (132). `vendor/yyjson/`: yyjson 0.13.0 as released (yyjson.c, yyjson.h, LICENSE), and `eb_yyjson.h`, ellabella's own.
 - `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one
   only imports). `tests/golden/NN.out` (interpreted) and `NN--compile.out` (compiled, where different).
 - `tools/tree-sitter-ella/`: the tree-sitter grammar of `.ella` files (105), for editors: `grammar.js`, the external

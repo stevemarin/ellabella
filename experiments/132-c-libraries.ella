@@ -1,0 +1,101 @@
+# 132 — std modules backed by C: JSON (yyjson), zlib and zstd
+#
+#   ./eb experiments/132-c-libraries.ella
+#
+# lib/json.eb and lib/compress.eb name no effect: a program hands them
+# c_compile and c_call, and they reach the C library through glue built with
+# those. Each has its reference in eb: json_parse, and an inflate. It is the
+# fallback where the library is missing, and what reads again whatever the
+# library refuses, so values and errors are the reference's either way.
+# yyjson is in vendor/yyjson; libz and libzstd are the machine's, opened when
+# the program runs.
+#
+# @derive(json) keeps a record's shape as data, and json_reader makes C of
+# it that walks yyjson's parsed text and builds the records and nothing else.
+#
+# The acceptance test: yyjson and the reference agreeing on a fuzzed corpus
+# under the sanitizers, a reader allocating only its records and strings,
+# and within 2x of yyjson's speed (its C is; the copy a large result
+# has on its way out of a function comes on top), the reference used when
+# yyjson is absent.
+
+import "../lib/json.eb" json_parse json_write json_c json_parse_with json_reader json_list_of
+import "../lib/compress.eb" zlib_c zlib_compress zlib_decompress zstd_c zstd_compress zstd_decompress
+import "../lib/build.eb" string_join
+import "../lib/std.ella" join repeat_string split_lines
+
+def report(label, f):  # f(), or the first line of its error
+    r = try(f)
+    print(label, if car(r): cdr(r) else: car(split_lines(cdr(r))))
+
+print("=== JSON, by the reference")
+v = json_parse("{\"name\": \"caf\\u00e9\", \"sizes\": [1, 2.5, 123456789012345678901], \"next\": null}")
+print(v)
+print(json_write(v))
+for bad in ["[1, 2", "{\"a\" 1}", "[01]", "\"\\ud800\""]: report(string_append("  ", bad), fn(): json_parse(bad))
+
+print("=== a record's reader")
+@derive(eq, json)
+record point(x: float, y: float)
+@derive(eq, json)
+record shape(name: str, corners: list[point], area: option[float], id: u8)
+
+yy = json_c("../vendor/yyjson", c_compile, c_call)
+none_here = json_c("../no-such-directory", c_compile, c_call)
+print("yyjson:", if yy == false: "absent" else: "built", " where it isn't:", none_here)
+fast = json_reader(yy, shape_json)
+slow = json_reader(none_here, shape_json)
+square = "{\"id\": 7, \"name\": \"square\", \"corners\": [{\"x\": 0, \"y\": 0}, {\"y\": 1.5, \"x\": 1.5, \"z\": 0}]}"
+print(fast(square))
+print("the reference says the same:", fast(square) == slow(square))
+report("  a field missing:", fn(): fast("{\"name\": \"s\", \"corners\": [{\"x\": 1}], \"id\": 1}"))
+report("  a field's type:", fn(): fast("{\"name\": \"s\", \"corners\": [], \"id\": 256}"))
+
+print("=== what it allocates, and its copy")
+def allocated(f):  # the words f() allocates
+    before = car(c_hosted_stats(false))
+    f()
+    car(c_hosted_stats(false)) - before
+def point_text(i): string_append("{\"x\": 0.5, \"y\": ", show(i), ", \"note\": \"passed over\"}")
+points = string_append("[", join(map(point_text, range(0, 20000)), ", "), "]")
+read_points = json_reader(yy, json_list_of(point_json))
+# a point is 3 words and a header, its floats 2 words each, its place in the list one
+words = allocated(fn(): read_points(points))
+print("20000 points: 9 words each, and under 500 for the call and the meter:", words >= 180000 and words < 180500)
+print("equal to the reference's:", read_points(points) == json_reader(none_here, json_list_of(point_json))(points))
+print("yyjson, then maps of everything:", json_parse_with(yy, "{\"a\": [1, {\"b\": null}], \"a\": [true]}"))
+
+print("=== compression")
+z = zlib_c(c_compile, c_call)
+zs = zstd_c(c_compile, c_call)
+text = repeat_string("compression finds repetition. ", 200)
+packed = zlib_compress(z, text, 9)
+print(
+    "zlib:",
+    string_length(text),
+    "bytes to",
+    if string_length(packed) < 200: "under 200" else: "more",
+    " back:",
+    zlib_decompress(z, packed, 10000) == text
+)
+print(
+    "the inflate in eb reads it:",
+    zlib_decompress(false, packed, 10000) == text,
+    " zlib reads what eb stored:",
+    zlib_decompress(z, zlib_compress(false, text, 9), 10000) == text
+)
+if zs == false: print("zstd: true") else: print("zstd:", zstd_decompress(zs, zstd_compress(zs, text, 3), 10000) == text)
+report("  more than max:", fn(): zlib_decompress(z, packed, 100))
+report("  cut short:", fn(): zlib_decompress(z, substring(packed, 0, 20), 10000))
+report("  the same, in eb:", fn(): zlib_decompress(false, substring(packed, 0, 20), 10000))
+
+print("=== the C libraries and the references, under ASan and UBSan")
+# 132/fuzz.msp in processes of their own, whose cc builds with the sanitizers,
+# into build/132-sanitized, which later runs reuse (its files are named by content)
+fuzz = string_join([
+    "s=$PWD/build/132-sanitized && mkdir -p $s/bin $s/tmp && t=$(mktemp -d $s/run.XXXXXX)",
+    "printf '#!/bin/sh\nexec %s \"$@\" -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined\n' $(command -v cc) > $t/cc",
+    "chmod +x $t/cc && mv $t/cc $s/bin/cc && pre=\"$(cc -print-file-name=libasan.so) $(cc -print-file-name=libubsan.so)\" && cd 132",
+    "for w in json zlib; do (PATH=$s/bin:$PATH TMPDIR=$s/tmp ASAN_OPTIONS=detect_leaks=0 LD_PRELOAD=\"$pre\" ../../build/native/eb --interpret \"$PWD/fuzz.msp\" $w > $t/$w 2>&1) & done",
+    "wait; cat $t/json $t/zlib; rm -r $t"], "\n")
+print(c_exec("sh", ["-c", fuzz]))

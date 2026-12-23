@@ -75,6 +75,7 @@ experiments/130-c-attributes.msp                     5         4       0        
 experiments/130a-c-claims.msp                        4         3       0        0
 experiments/131-proofs-for-c.msp                     3         1       0        0
 experiments/131a-c-proofs-in-kernels.msp             5         4       0        0
+experiments/132-c-libraries.ella                    13         4       0        0
 experiments/14-binders-and-constants.msp            19         8       0        0
 experiments/15-wall-clock.msp                        3         2       0        0
 experiments/16-the-trick.msp                         6         2       0        0
@@ -171,4 +172,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2305      1059       0      115
+total                                             2318      1063       0      115

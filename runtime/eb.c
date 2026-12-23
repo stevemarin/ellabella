@@ -974,7 +974,7 @@ static V eb_string_float(V s) { /* #f, if s isn't a float's text */
 }
 static V eb_vector(long n, const V *xs) {
   V *p = eb_alloc(K_VEC, 0, n);
-  memcpy(p + 1, xs, n * sizeof(V));
+  if (n) memcpy(p + 1, xs, n * sizeof(V));
   return (V)p;
 }
 /* a vector, or what a vector builder holds so far (49) */
@@ -1142,9 +1142,7 @@ static V eb_list_to_vector(V xs) {
   for (V p = xs; p != EB_NIL; p = eb_pcdr(p)) v[i++] = eb_pcar(p);
   return (V)v;
 }
-static V eb_vector_to_list(V v) {
-  long n;
-  const V *xs = eb_vec_view(v, &n, "vector->list");
+static V eb_list_of(long n, const V *xs) {
   V r = EB_NIL;
   while (n >= 2) { /* runs of at most EB_RUN_MAX, the last first (126); allocating never collects */
     long k = n > EB_RUN_MAX ? EB_RUN_MAX : n;
@@ -1157,26 +1155,33 @@ static V eb_vector_to_list(V v) {
   if (n == 1) r = eb_cons(xs[0], r);
   return r;
 }
+static V eb_vector_to_list(V v) {
+  long n;
+  const V *xs = eb_vec_view(v, &n, "vector->list");
+  return eb_list_of(n, xs);
+}
 /* While a test runs (110), program state slot EB_READS_SLOT is a builder
    that read-file pushes each path it reads to (expand.eb's run-test): the
    test's entry in the cache holds each file's digest. */
 #define EB_READS_SLOT 55
 static void eb_note_read(V path);
+static void eb_note_dep(const char *path) { /* the test harnesses' memo (tests/memo.py): what a run read */
+  const char *deps = getenv("EB_DEPS_FILE");
+  if (!deps) return;
+  char *full = realpath(path, NULL);
+  FILE *d = full ? fopen(deps, "a") : NULL;
+  if (d) {
+    fprintf(d, "%s\n", full);
+    fclose(d);
+  }
+  free(full);
+}
 static V eb_read_file(V path) { /* a file's bytes, as a string */
   if (!eb_kind_is(path, K_STR)) eb_trap("read-file: not a string");
   FILE *f = fopen(EB_STR_BYTES(path), "rb");
   if (!f) eb_trap("read-file: can't open the file");
   eb_note_read(path);
-  const char *deps = getenv("EB_DEPS_FILE"); /* the test harnesses' memo (tests/memo.py): what a run read */
-  if (deps) {
-    char *full = realpath(EB_STR_BYTES(path), NULL);
-    FILE *d = full ? fopen(deps, "a") : NULL;
-    if (d) {
-      fprintf(d, "%s\n", full);
-      fclose(d);
-    }
-    free(full);
-  }
+  eb_note_dep(EB_STR_BYTES(path));
   fseek(f, 0, SEEK_END);
   long n = ftell(f);
   fseek(f, 0, SEEK_SET);
@@ -1437,7 +1442,7 @@ static V eb_string_symbol(V s) {
 static V eb_closure(void *code, long arity, long n, const V *fv) {
   V *p = eb_alloc(K_CLO, 2, n);
   p[1] = (V)code, p[2] = (V)arity;
-  memcpy(p + 3, fv, n * sizeof(V));
+  if (n) memcpy(p + 3, fv, n * sizeof(V));
   return (V)p;
 }
 static void *eb_code_other(V f, long arity); /* below: a function of the native program's evaluator */
@@ -2665,6 +2670,7 @@ static void eb_c_includes(eb_text *t, const char *s, long n, const char *from, i
     if (path[0]) eb_text_file(&f, path);
     if (!f.n) snprintf(path, sizeof path, "%s", h), eb_text_file(&f, path);
     if (f.n) {
+      eb_note_dep(path);
       eb_text_puts(t, h), eb_text_put(t, "\n", 1), eb_text_put(t, f.s, f.n);
       eb_c_includes(t, f.s, f.n, path, depth + 1);
     }
@@ -3149,6 +3155,10 @@ typedef struct {
   V (*nil)(void);
   double (*fval)(V);                        /* a float's (81) */
   V (*mkflt)(double);
+  V (*sym)(const char *);                   /* 132: a symbol, a record given its tag as one, a map of n keys and values */
+  V (*tagged)(V, int64_t, const V *);
+  V (*map)(int64_t, const V *);
+  V (*list)(int64_t, const V *);            /* a list, packed (126) */
 } eb_kh;
 static long eb_kh_kind(V v) {
   if (v == EB_TRUE || v == EB_FALSE) return 1;
@@ -3217,10 +3227,23 @@ static const char *eb_kh_show(V v) {
 static V eb_kh_nil(void) { return EB_NIL; }
 static double eb_kh_fval(V v) { return eb_fval(v, "kernel"); }
 static V eb_kh_mkflt(double x) { return eb_flt(x); }
+static V eb_kh_sym(const char *s) { return eb_intern(s); }
+static V eb_kh_tagged(V tag, int64_t n, const V *fs) {
+  V *p = eb_alloc(K_REC, 0, n + 1);
+  p[1] = tag;
+  for (int64_t i = 0; i < n; i++) p[2 + i] = fs[i];
+  return (V)p;
+}
+static V eb_kh_list(int64_t n, const V *xs) { return eb_list_of(n, xs); }
+static V eb_kh_map(int64_t n, const V *kvs) {
+  V m = eb_transient(eb_empty_map());
+  for (int64_t i = 0; i < n; i++) eb_map_set_x(m, kvs[2 * i], kvs[2 * i + 1]);
+  return eb_freeze(m);
+}
 static const eb_kh eb_kh_table = {
   eb_kh_kind, eb_kh_ival, eb_kh_mkint, eb_kh_boolean, eb_kh_sbytes, eb_kh_slen, eb_kh_string,
   eb_kh_vlen, eb_kh_vref, eb_kh_vector, eb_kh_rtag, eb_kh_rlen, eb_kh_rfield, eb_kh_record,
-  eb_kh_cons, eb_kh_show, eb_kh_nil, eb_kh_fval, eb_kh_mkflt};
+  eb_kh_cons, eb_kh_show, eb_kh_nil, eb_kh_fval, eb_kh_mkflt, eb_kh_sym, eb_kh_tagged, eb_kh_map, eb_kh_list};
 static V eb_c_call(V path, V name, V args) {
   if (!eb_kind_is(path, K_STR) || !eb_kind_is(name, K_STR)) eb_trap("c-call: expected a library's path and a function's name");
   void *h = 0;

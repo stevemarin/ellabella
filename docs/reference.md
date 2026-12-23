@@ -442,7 +442,8 @@ another record or variant, and a record's constructor checks them when it is cal
 order or `show` of its own (94c): `@derive(eq, hash, ord, show)` writes instances for them (`derive`, and
 `typed-record`, which the reader adds after each declaration, registers the type). `@derive(random)` writes
 `point_random(seed, size)` (a random point and the next seed), `point_shrink(p)` (the points a step smaller) and
-`point_least()`, which a property draws and shrinks its cases with (§8.9).
+`point_least()`, which a property draws and shrinks its cases with (§8.9). `@derive(json)` defines `point_json`, the
+record's shape, which `json_reader` (§9.8) makes a reader of.
 
 ```python
 @derive(eq, show)
@@ -851,6 +852,21 @@ reaches the handle is refused. With `EB_FOREIGN_CHECK=1` in the environment, eac
 of its own, unmapped when the call returns, so C that keeps the pointer faults when it uses it. The deep walk for an
 escaping handle is a warm-up check (120c): `(warming-up?)` is true where the evaluator runs code and false in compiled
 code, so it runs only while `with-resource` is interpreted.
+
+Two libraries reach C libraries this way (132). They name no effect: the program hands them its `c_compile` and
+`c_call`.
+
+- [lib/json.eb](../lib/json.eb): `json_parse(s)` and `json_write(v)` are written in eb. An object is a map, an array a
+  list, `null` the symbol `null`, and an integer may have any size. `c = json_c(dir, c_compile, c_call)` builds yyjson
+  from `dir` (vendor/yyjson, named from the program's directory), or is `false`. `json_parse_with(c, s)` parses by it,
+  and `json_reader(c, point_json)` is a function from text to a `point`, compiled for the shape;
+  `json_list_of(point_json)` is the shape of a list of them. A key the record has no field for is passed over; a
+  missing one is an error, or `none()` for an `option` field.
+- [lib/compress.eb](../lib/compress.eb): `zlib_compress(c, s, level)` and `zlib_decompress(c, s, max)`, with
+  `c = zlib_c(c_compile, c_call)`, and the same for `zstd`. `max` bounds the bytes that come out.
+
+With `c` `false`, or for text the C library refuses, the reference in eb does the work, so values and errors are the
+same; zstd has no reference.
 
 ## 10. Effects and capabilities
 

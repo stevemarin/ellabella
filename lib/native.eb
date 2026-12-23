@@ -1912,6 +1912,7 @@
      (list 'c-load -1 (fn (a) (off-c-load (vec->list a) sigs read compile-c call-c)))
      (list 'c-time 3 (fn (a) (off-c-time (a0 a) (vector-ref a 1) (vector-ref a 2) compile-c run-c)))
      (list 'c-import -1 (fn (a) (c-import-names (vec->list a) read compile-c run-c call-c)))
+     (list 'c-call 3 (fn (a) (call-c (a0 a) (a1 a) (vector-ref a 2))))   ; named in builtins.eb since 64, bound since 132
      (list 'c-emit 2 (fn (a) (c-emit-files (a0 a) (a1 a) read write-c)))
      (list 'eb-build 1 (fn (a) (eb-build-files (a0 a) read write-c)))
      (list 'c-exe -1 (fn (a) (c-exe-of (a0 a) (c-exe-flags a) read run-c)))
