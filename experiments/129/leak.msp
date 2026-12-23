@@ -1,19 +1,27 @@
-; 129: run by 129-foreign-resources.msp under LeakSanitizer. With the
-; argument "scoped", 1000 counters are made in with-resource scopes, a tenth
-; of whose bodies fail; with "lost", 1000 are made and lost in C, which the
-; leak check must report. (Its scan is conservative: a counter whose address
-; ellabella was handed may be kept reachable by a stale copy of it, a
-; register saved by try's setjmp, say, so the control loses its counters in
-; C, where nothing copies them.)
+; 129: run by 129-foreign-resources.msp, under LeakSanitizer and not. With
+; the argument "scoped", 1000 counters are made in with-resource scopes, a
+; tenth of whose bodies fail; with "noclose", the same with a close that
+; frees nothing (129a); with "lost", 1000 are made and lost in C. It prints
+; how many counter.h counts live at the end ($COUNTER129_LIB, the shared
+; library the count is in), which is exact: LeakSanitizer's scan is
+; conservative, and a counter whose address ellabella was handed may be kept
+; reachable by a stale copy of it (a register saved by try's setjmp, say),
+; which is why its control loses its counters in C, where nothing copies
+; them.
 (import "../../lib/c.eb")
-(def c (c-import "counter.h" 'counter_new 'counter_add 'counter_free 'counter_lost))
+(def c (c-import "counter.h" 'counter_new 'counter_add 'counter_free 'counter_lost 'counter_live))
 (def counter-new (car c))
 (def counter-add (cadr c))
 (def counter-free (caddr c))
 (def counter-lost (cadddr c))
-(def (scoped i s)
+(def counter-live (car (cdr (cdr (cdr (cdr c))))))
+(def (keep-it a) nil)                  ; a close that frees nothing (129a)
+(def (scoped close i s)
   (if (= i 1000) s
-      (scoped (+ i 1) (+ s (cdr (try (fn () (with-resource counter-new counter-free
-                                               (fn (h) (if (= (mod i 10) 0) (error "failed") (counter-add (resource-address h) i)))))))))))
+      (scoped close (+ i 1) (let r (try (fn () (with-resource counter-new close
+                                                (fn (h) (if (= (mod i 10) 0) (error "failed") (counter-add (resource-address h) i))))))
+                              (if (car r) (+ s (cdr r)) s)))))   ; a failed body adds nothing (until 129a its error stopped the run)
 (def (lost i s) (if (= i 1000) s (lost (+ i 1) (+ s (counter-lost i)))))
-(print "1000 counters:" (if (equal? (car (command-line)) "lost") (lost 0 0) (scoped 0 0)))
+(def how (car (command-line)))
+(print "1000 counters:" (cond ((equal? how "lost") (lost 0 0)) ((equal? how "noclose") (scoped keep-it 0 0)) (else (scoped counter-free 0 0))))
+(print "live, counted in C:" (counter-live))

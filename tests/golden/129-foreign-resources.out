@@ -7,11 +7,14 @@
   returned: LangError: with-resource: a handle escapes its scope in its result
   at c.eb:169
   returned in a list: refused, or with-resource compiled (120c): #t
-  stored in a builder made outside: LangError: vector-set!: the builder was made in another arena (the top-level form at 129-foreign-resources.msp:53; this is a with-arena): only the current arena's builders can be written
-  at 129-foreign-resources.msp:54
+  stored in a builder made outside: LangError: vector-set!: the builder was made in another arena (the top-level form at 129-foreign-resources.msp:54; this is a with-arena): only the current arena's builders can be written
+  at 129-foreign-resources.msp:55
   a failing body still closes it, and its error goes on: LangError: the body failed
-  at 129-foreign-resources.msp:56
-=== 3. freed at its scope's end, under LeakSanitizer
+  at 129-foreign-resources.msp:57
+=== 3. freed at its scope's end, counted in C and under LeakSanitizer
+  1000 counters, each in a scope, a tenth of the bodies failing: live after 0
+  the same, closed by a function that frees nothing: live after 1000
+  1000 counters lost in C: live after 1000
   1000 counters, each in a scope, a tenth of the bodies failing: counters leaked 0
   eb's own blocks leaked (122e): 0
   1000 counters lost in C, the control: counters leaked 1000

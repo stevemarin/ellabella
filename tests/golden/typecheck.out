@@ -67,7 +67,7 @@ experiments/125-memory-measured.msp                  4         4       0        
 experiments/125a-sized-allocation.msp                1         1       0        0
 experiments/126-packed-lists.msp                     5         5       0        0
 experiments/127-growables.msp                        5         3       0        0
-experiments/129-foreign-resources.msp                4         1       0        1
+experiments/129-foreign-resources.msp                5         1       0        1
 experiments/13-genlet.msp                           15         6       0        0
 experiments/14-binders-and-constants.msp            19         8       0        0
 experiments/15-wall-clock.msp                        3         2       0        0
@@ -165,4 +165,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2280      1043       0      115
+total                                             2281      1043       0      115

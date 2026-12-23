@@ -23,7 +23,8 @@
 ; unmapped when the call returns, so C that keeps one faults when it uses it.
 ;
 ; The acceptance test: a loop over a scoped resource compiled, the resource
-; freed at its scope's end under LeakSanitizer, a handle returned from its
+; freed at its scope's end (counted in C since 129a, and under
+; LeakSanitizer), a handle returned from its
 ; scope refused, and C holding no ellabella pointer past a call, checked.
 
 (import "../lib/c.eb")
@@ -55,10 +56,25 @@
 (report "  a failing body still closes it, and its error goes on:"
         (fn () (with-resource counter-new counter-free (fn (h) (do (counter-add (resource-address h) 1) (error "the body failed"))))))
 
-(print "=== 3. freed at its scope's end, under LeakSanitizer")
-;; 129/leak.msp run in a process of its own, liblsan preloaded: the objects
-;; it reports leaked from calloc, the counters, and from eb's own malloc
-;; (122's patcher's blocks leaked until 122e)
+(print "=== 3. freed at its scope's end, counted in C and under LeakSanitizer")
+;; 129/leak.msp run in a process of its own. First counted in C (129a):
+;; counter.h counts the counters made and not freed in one shared library
+;; (129/counter-live.c, built here) that every function's glue dlopens, so
+;; the count is exact, where LeakSanitizer's scan is conservative: a stale
+;; copy of a counter's address can keep it reachable, so a close that frees
+;; nothing need not be reported. (And until 129a the scoped run stopped at
+;; its first failing body, so it made one counter, not 1000.)
+(def counter-lib (string-append (c-exec "sh" (list "-c" "pwd")) "/build/libcounter129.so"))
+(c-exec "sh" (list "-c" (string-append "mkdir -p build && cc -shared -fPIC -o " counter-lib " 129/counter-live.c")))
+(def (live how)                    ; the counters leak.msp leaves live, counted in C
+  (c-exec "sh" (list "-c" (string-append "cd 129 && COUNTER129_LIB=" counter-lib " ../../build/native/eb \"$PWD/leak.msp\" " how
+                                         " 2>&1 | awk '/live, counted in C:/ { print $NF }'"))))
+(print "  1000 counters, each in a scope, a tenth of the bodies failing: live after" (live "scoped"))
+(print "  the same, closed by a function that frees nothing: live after" (live "noclose"))
+(print "  1000 counters lost in C: live after" (live "lost"))
+;; then with liblsan preloaded: the objects it reports leaked from calloc,
+;; the counters, and from eb's own malloc (122's patcher's blocks leaked
+;; until 122e)
 (def lsan (c-exec "sh" (list "-c" "f=$(cc -print-file-name=liblsan.so); [ -f \"$f\" ] && echo \"$f\" || echo none")))
 (def (leaked how from by)          ; the objects leaked from calloc or malloc, called by by; exitcode=0: cc and clang, run with it too, go on
   (c-exec "sh" (list "-c" (string-append "cd 129 && LSAN_OPTIONS=exitcode=0 LD_PRELOAD=" lsan " ../../build/native/eb \"$PWD/leak.msp\" " how
