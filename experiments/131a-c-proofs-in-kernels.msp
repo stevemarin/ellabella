@@ -1,0 +1,79 @@
+; 131a — contracts a kernel's proof uses
+;
+;   ./eb experiments/131a-c-proofs-in-kernels.msp
+;
+; 131 graded an imported C function and checked a requires on one
+; parameter at stage 0. Now:
+;
+;   requires            every one C can say is checked: at stage 0 in the
+;                       glue, before the call (lo <= hi, on two parameters,
+;                       too), and in a debug kernel's wrapper,
+;                       msp_c_req_NAME, under MSP_CHECK_PROOFS
+;   (c-index f args vs g)
+;                       code for (let j (f ...) ~(g p)): p a proof (28,
+;                       42) that j indexes vs, from f's contract: an
+;                       ensures L <= \result <= H on parameters c-index
+;                       passes 0 and (- (vector-length vs) 1), args the
+;                       others, after one test that vs isn't empty. A kernel's read
+;                       through p is unchecked, so it rests on the ensures:
+;                       f must be verified
+;   (c-index-trusting trust f args vs g)
+;                       the same for a function graded less, with main's
+;                       trust-index: a trusted proof, checked in a debug
+;                       build, as any (42)
+;   the fuzzer          draws arrays of 64 for an access parameter, its
+;                       count within them; \valid is what they are
+;
+; The acceptance test: a kernel whose unchecked read rests on clamp's
+; ensures, which WP proves, agreeing with stage 0; the same refused for a
+; clamp that is only tested, unless trusted; lo <= hi checked at both
+; tiers; and a fuzzed access function's wrong contract found.
+
+(import "../lib/c.eb")
+(import "../lib/slices.eb")
+(def (report label x) (print label (cdr (try x))))
+(def (filter-lines s w)              ; the lines of s with w in them
+  (letrec ((has? (fn (p s i) (cond ((> (+ i (string-length p)) (string-length s)) #f)
+                                   ((equal? (substring s i (+ i (string-length p))) p) #t)
+                                   (else (has? p s (+ i 1))))))
+           (go (fn (i start acc)
+                 (cond ((= i (string-length s)) acc)
+                       ((= (string-ref s i) 10) (go (+ i 1) (+ i 1) (if (has? w (substring s start i) 0) (cons (substring s start i) acc) acc)))
+                       (else (go (+ i 1) start acc))))))
+    (go 0 0 nil)))
+(def (checks k) (list "checked:" (cdr (assoc 'bounds-checks (kernel-report k))) "unchecked:" (cdr (assoc 'unchecked (kernel-report k)))))
+
+(def cs (c-import "131a/clamps.h" 'clamp 'clamp_slow))
+(def clamp (car cs))
+(def clamp-slow (cadr cs))
+(print "=== the grades")
+(print "  clamp:" (c-grade clamp) " clamp_slow:" (c-grade clamp-slow))
+
+(print "=== requires, at stage 0 and in a debug kernel")
+(report "  clamp(5, 10, 0):" (fn () (clamp 5 10 0)))
+(c-export clamp-k (i64 i64 i64) i64 `(fn (x lo hi) (~(lift clamp) x lo hi)))
+(print "  the kernel calls:" (if (pair? (filter-lines (kernel-source clamp-k) "msp_c_req_clamp(")) "msp_c_req_clamp" "clamp"))
+(print "  the kernel, released:" ((c-load clamp-k) 5 0 10))
+(report "  the kernel, a debug build, lo > hi:" (fn () ((c-load clamp-k 'check-proofs) 5 10 0)))
+
+(print "=== an index from clamp's ensures")
+;; vs[clamp(x, 0, n-1)]: clamp's ensures says the index is in range, so
+;; the read is unchecked
+(def (pick f) `(fn (vs x) ~(c-index f (list `x) `vs (fn (p) (at `vs p)))))
+(print "  " (pick clamp))
+(c-export pick-k ((slice i64) i64) i64 (pick clamp))
+(print "  pick-k" (checks pick-k))
+(def vs (vector 10 20 30 40))
+(print "  x = -3, 2, 9:" (map (fn (x) ((c-load pick-k) vs x)) (list -3 2 9))
+       "run:" (map (fn (x) ((run (pick clamp)) vs x)) (list -3 2 9)))
+(report "  an empty vector:" (fn () ((c-load pick-k) (vector) 1)))
+(report "  from clamp_slow, tested:" (fn () (pick clamp-slow)))
+(def (pick-trusting f) `(fn (vs x) ~(c-index-trusting trust-index f (list `x) `vs (fn (p) (at `vs p)))))
+(c-export pick-slow-k ((slice i64) i64) i64 (pick-trusting clamp-slow))
+(print "  from clamp_slow, trusted:" (checks pick-slow-k) ((c-load pick-slow-k) vs 7))
+(report "  given the bounds too:" (fn () `(fn (vs x) ~(c-index clamp (list `x `0 `5) `vs (fn (p) (at `vs p))))))
+
+(print "=== the fuzzer, over arrays")
+(def sum-all (car (c-import "131a/sums.h" 'sum_all)))
+(print "  sum_all:" (c-grade sum-all) (sum-all (vector 1 2 3) 3))
+(report "  sum_pos, ensures \\result >= 0:" (fn () (c-import "131a/sums.h" 'sum_pos)))

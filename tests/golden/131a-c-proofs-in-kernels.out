@@ -1,0 +1,28 @@
+=== the grades
+  clamp: verified  clamp_slow: tested
+=== requires, at stage 0 and in a debug kernel
+  clamp(5, 10, 0): LangError: clamp: its requires lo <= hi doesn't hold
+  at 131a-c-proofs-in-kernels.msp:53
+  the kernel calls: msp_c_req_clamp
+  the kernel, released: 5
+  the kernel, a debug build, lo > hi: LangError: clamp_k: clamp: its requires lo <= hi doesn't hold
+  at 131a-c-proofs-in-kernels.msp:57
+=== an index from clamp's ensures
+   `(fn (vs_1 x_2)
+   (if (= (vector-length vs_1) 0)
+     (error "c-index: an empty vector")
+     (let j_3 ((% #<c-function clamp>) x_2 0 (- (vector-length vs_1) 1))
+       (unchecked-ref vs_1 j_3))))
+  pick-k ("checked:" 0 "unchecked:" 1)
+  x = -3, 2, 9: (10 30 40) run: (10 30 40)
+  an empty vector: LangError: pick_k: c-index: an empty vector
+  at 131a-c-proofs-in-kernels.msp:69
+  from clamp_slow, tested: LangError: c-index: clamp_slow is tested, so its ensures isn't proved and a kernel can't rest on it: (c-index-trusting trust-index ...) takes it on trust
+  at c.eb:262
+  from clamp_slow, trusted: ("checked:" 0 "unchecked:" 1) 40
+  given the bounds too: LangError: c-index: clamp takes the bounds and 1 more arguments
+  at c.eb:260
+=== the fuzzer, over arrays
+  sum_all: tested 6
+  sum_pos, ensures \result >= 0: LangError: c-import: sum_pos's contract is wrong: for n = 64, sum_pos returns -726, which ensures \result >= 0 says it can't
+  at 131a-c-proofs-in-kernels.msp:79

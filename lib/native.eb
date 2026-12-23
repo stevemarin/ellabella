@@ -2142,9 +2142,9 @@
                                                (own (cpp-contract cpp chunks name))
                                                (contract (if (str? own) own (if local #f (kept-contract header name read))))
                                                (pre (if (= (length names) (length params)) (contract-preconditions (if (str? contract) (acsl-clauses contract) nil) names) nil))
-                                               (grade (cf-grade name contract (and local (str? own)) (has-body? decls name) params result names header cpp run-c)))
+                                               (grade (cf-grade name contract (and local (str? own)) (has-body? decls name) params result names header cpp run-c attrs)))
                                           (map-set! found name (c-function-value name params result header pre attrs contract grade
-                                                                                 read compile-c call-c))))))
+                                                                                 (contract-extras contract names) read compile-c call-c))))))
                                  (else nil))))
                        decls)
               (each-of (fn (w) (if (map-has? found w) nil (let m (cpp-macro cpp w) (if (eq? m #f) nil (map-set! found w (macro-value w m header))))))   ; 130
@@ -2202,7 +2202,7 @@
         (else t)))
 (def (cf-stage0-types cf)          ; cf-kernel-types, for a call at stage 0: ptr an i64, a void result too
   (let as (fn (t) (if (or (eq? t 'ptr) (eq? t 'void)) 'i64 t))
-    (cf-kernel-types (make-record 'c-function (cf-name cf) (map as (cf-params cf)) (as (cf-result cf)) (cf-header cf) (cf-pre cf) (cf-attributes cf) #f #f))))
+    (cf-kernel-types (make-record 'c-function (cf-name cf) (map as (cf-params cf)) (as (cf-result cf)) (cf-header cf) (cf-pre cf) (cf-attributes cf) #f #f nil #f nil))))
 (def (array-split qt)              ; "t [n]" -> ("t" . n), as re.fullmatch(r"(.*?) ?\[(\d+)\]")
   (let i (last-byte qt 91 (- (string-length qt) 1))
     (if (< i 0) #f
@@ -2567,6 +2567,8 @@
                                  ((equal? (car ts) "\\true") (cons "1" (go (cdr ts))))
                                  ((equal? (car ts) "\\false") (cons "0" (go (cdr ts))))
                                  ((equal? (car ts) "\\old") (go (cdr ts)))       ; a scalar parameter is its old value
+                                 ((and (str-in? (car ts) '("\\valid" "\\valid_read")) (pair? (cdr ts)) (equal? (cadr ts) "("))   ; the fuzzer's arrays are (131a)
+                                  (cons "1" (go (cdr (split-args (cddr ts))))))
                                  ((or (bytes-at? (car ts) "\\" 0) (equal? (car ts) "..")) (list #f))
                                  (else (cons (car ts) (go (cdr ts))))))
                 (let xs (go ts) (if (any-of? (fn (x) (not (str? x))) xs) #f (join-with xs " ")))))))
@@ -2614,16 +2616,16 @@
                  (else (car found)))))
        names))
 ;; grading
-(def (cf-grade name contract local body? params result names header cpp run-c)   ; -> (grade . how), or an error for a wrong contract
+(def (cf-grade name contract local body? params result names header cpp run-c attrs)   ; -> (grade . how), or an error for a wrong contract
   (cond ((not (str? contract)) (cons 'trusted "no contract"))
         ((not local) (cons 'trusted "a contract ellabella keeps"))
         (else
-         (let* ((key (content-digest (string-concat (list (if body? "wp\001" "fuzz\001") name "\001" cpp))))
+         (let* ((key (content-digest (string-concat (list grader-version (if body? "wp\001" "fuzz\001") name "\001" cpp))))
                 (dir (dir-of (c-temp-path ".grade")))
                 (file (string-concat (list dir "/grade-" key)))
                 (kept (cdr (try (fn () (run-c "sh" (list "-c" "cat \"$1\" 2>/dev/null || true" "sh" file)))))))
            (if (and (str? kept) (> (string-length kept) 0)) (grade-of kept "cached")
-               (let v (if body? (wp-grade name contract params result names header run-c) (fuzz-grade name contract params result names header run-c))
+               (let v (if body? (wp-grade name contract params result names header run-c attrs) (fuzz-grade name contract params result names header run-c attrs))
                  (do (if (bytes-at? v "wrong c-import: the fuzzer of" 0) nil   ; its harness failed: no verdict to keep
                          (try (fn () (run-c "sh" (list "-c" "printf '%s' \"$2\" > \"$1\"" "sh" file v)))))
                      (grade-of v #f))))))))
@@ -2633,7 +2635,7 @@
     (let* ((g (substring v 0 i)) (how (if (< i (string-length v)) (substring v (+ i 1) (string-length v)) "")))
       (if (equal? g "wrong") (lang-error how)
           (cons (string->symbol g) (if (str? cached) (string-append how ", cached") how))))))
-(def (wp-grade name contract params result names header run-c)   ; Frama-C's WP on the header's body, or else the fuzzer
+(def (wp-grade name contract params result names header run-c attrs)   ; Frama-C's WP on the header's body, or else the fuzzer
   (let* ((c (c-temp-path ".c"))
          (out (cdr (try (fn () (run-c "sh" (list "-c" (string-append "command -v frama-c > /dev/null || { echo no-frama-c; exit 0; }; case \"$2\" in /*) h=\"$2\";; *) h=\"$PWD/$2\";; esac; printf '#include \"%s\"\\n' \"$h\" > \"$1\" && "
                                                                       "frama-c -wp -wp-rte -wp-timeout 10 -wp-fct \"$3\" \"$1\" 2>&1 | grep 'Proved goals' ; rm -f \"$1\"")
@@ -2642,20 +2644,21 @@
       (if (and (bytes-at? t "[wp] Proved goals: " 0) (< k (string-length t)))
           (let* ((proved (squeeze (substring t 19 k))) (all (squeeze (substring t (+ k 1) (string-length t)))))
             (if (equal? proved all) (string-concat (list "verified by WP: " all " of " all " goals"))
-                (let f (fuzz-grade name contract params result names header run-c)
+                (let f (fuzz-grade name contract params result names header run-c attrs)
                   (if (bytes-at? f "tested " 0) (string-concat (list f "; WP proved " proved " of " all " goals")) f))))
-          (fuzz-grade name contract params result names header run-c)))))
+          (fuzz-grade name contract params result names header run-c attrs)))))
 (def (fuzz-int? t) (or (eq? t 'i64) (eq? t 'bool) (and (sym? t) (pair? (cg-sized-info t)))))
-(def (fuzz-grade name contract params result names header run-c)   ; the harness, under ASan and UBSan
+(def (fuzz-grade name contract params result names header run-c attrs)   ; the harness, under ASan and UBSan
   (let* ((clauses (acsl-clauses contract))
          (reqs (map (fn (c) (acsl-c (caddr c))) (keep (fn (c) (equal? (car c) "requires")) clauses)))
          (enss (map (fn (c) (list (cadr c) (acsl-c (caddr c)) (map acsl-c (nth-of c 3)) (caddr c))) (keep (fn (c) (equal? (car c) "ensures")) clauses))))
-    (cond ((not (and (every-of? fuzz-int? params) (fuzz-int? result))) "trusted its parameters aren't all integers, which the fuzzer draws")
+    (cond ((not (and (every-of? (fn (t) (or (fuzz-int? t) (and (pair? t) (eq? (car t) 'slice) (fuzz-int? (cadr t))))) params) (fuzz-int? result)))
+           "trusted its parameters aren't all integers or slices of them, which the fuzzer draws")
           ((or (any-of? (fn (r) (not (str? r))) reqs) (any-of? (fn (e) (or (not (str? (cadr e))) (any-of? (fn (a) (not (str? a))) (caddr e)))) enss))
            "trusted its contract has what the fuzzer can't evaluate")
           ((null? enss) "trusted its contract ensures nothing to test")
           (else
-           (let* ((src (fuzz-harness name clauses reqs enss params result names header))
+           (let* ((src (fuzz-harness name clauses reqs enss params result names header attrs))
                   (c (c-temp-path ".c"))
                   (out (cdr (try (fn () (run-c "sh" (list "-c" (string-append "printf '%s' \"$2\" > \"$1\" && cc -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I . -o \"$1.x\" \"$1\" 2>&1 && ASAN_OPTIONS=detect_leaks=0 \"$1.x\" 2>&1; rm -f \"$1\" \"$1.x\"")
                                                           "sh" c src))))))
@@ -2663,14 +2666,16 @@
              (cond ((bytes-at? t "ok " 0) (string-concat (list "tested by the fuzzer: " (squeeze (substring t 3 (string-length t))) " calls under ASan and UBSan")))
                    ((bytes-at? t "fail " 0) (string-concat (list "wrong c-import: " name "'s contract is wrong: " (squeeze (substring t 5 (string-length t))))))
                    (else (string-concat (list "wrong c-import: the fuzzer of " name " failed: " (clip-chars (squeeze t) 300))))))))))
-(def (fuzz-harness name clauses reqs enss params result names header)
+(def (fuzz-harness name clauses reqs enss params result names header attrs)
   (let* ((ivs (map (fn (p) (let found (keep pair? (map (fn (c) (if (equal? (car c) "requires") (let iv (acsl-intervals (caddr c)) (if (and (pair? iv) (equal? (car iv) p)) (cdr iv) #f)) #f)) clauses))
-                             (if (null? found) #f (car found))))
+                             (if (null? found) (chain-bounds clauses p) (car found))))
                    names))
-         (decls (map2-of (fn (p tiv) (string-concat (list "    long long " p " = eb_pick(k, " (fuzz-ranges (cdr tiv) (car tiv)) ");\n"))) names (map2-of cons params ivs)))
+         (counted (fuzz-counted params attrs))   ; the parameters that count a slice (131a)
+         (decls (map2-of (fn (p tiv) (fuzz-decl p (car tiv) (cdr tiv) (in-list? p (map (fn (k) (nth-of names k)) counted)))) names (map2-of cons params ivs)))
          (call (string-concat (list name "(" (join-with (if (null? names) (list "") names) ", ") ")")))
-         (shown (string-concat (list "\"" (join-with (if (null? names) (list "") (map (fn (p) (string-append p " = %lld")) names)) ", ") "\""
-                                     (string-concat (map (fn (p) (string-append ", " p)) names))))))
+         (scalars (keep (fn (p) (not (pair? (nth-of params (index-of p names 0))))) names))
+         (shown (string-concat (list "\"" (join-with (if (null? scalars) (list "") (map (fn (p) (string-append p " = %lld")) scalars)) ", ") "\""
+                                     (string-concat (map (fn (p) (string-append ", " p)) scalars))))))
     (string-concat
      (list "#include \"" header "\"\n#include <stdio.h>\n#include <limits.h>\n"
            "static unsigned long long eb_s = 0x9E3779B97F4A7C15ull;\n"
@@ -2680,16 +2685,16 @@
            "  if (k < 4) return k % 2 ? hi : lo;\n"
            "  unsigned long long w = (unsigned long long)hi - (unsigned long long)lo + 1;\n"
            "  return w ? (long long)((unsigned long long)lo + (unsigned long long)eb_rand() % w) : eb_rand();\n}\n"
-           "int main(void) {\n  long n = 0;\n  for (long k = 0; k < 10000; k++) {\n"
+           "int main(void) {\n  long eb_n = 0;\n  for (long k = 0; k < 10000; k++) {\n"
            (string-concat decls)
            "    if (!(" (if (null? reqs) "1" (join-with reqs " && ")) ")) continue;\n"
-           "    long long eb_r = (long long)" call ";\n    n++;\n"
+           "    long long eb_r = (long long)" call ";\n    eb_n++;\n"
            (string-concat (map (fn (e) (string-concat (list "    if (" (if (null? (caddr e)) "1" (join-with (caddr e) " && ")) ") if (!(" (cadr e) ")) {\n"
                                                          "      printf(\"fail for \");\n      printf(" shown ");\n"
                                                          "      printf(\", " name " returns %lld, which ensures " (c-text (acsl-shown (nth-of e 3))) " says it can't\\n\", eb_r);\n"
                                                          "      return 0;\n    }\n")))
                                enss))
-           "  }\n  printf(\"ok %ld\\n\", n);\n  return 0;\n}\n"))))
+           "  }\n  printf(\"ok %ld\\n\", eb_n);\n  return 0;\n}\n"))))
 (def (map2-of f xs ys) (if (or (null? xs) (null? ys)) nil (cons (f (car xs) (car ys)) (map2-of f (cdr xs) (cdr ys)))))
 (def (fuzz-ranges iv t)            ; a C array of ranges and its length: its requires', or near 0 and the type's
   (let* ((si (cg-sized-info t))
@@ -2717,8 +2722,8 @@
 
 ;; A C function as a value (39): called at stage 0 through glue compiled
 ;; with its header, the arguments checked as C will narrow them.
-(def (c-function-value name params result header pre attrs contract grade read compile-c call-c)
-  (let* ((cf (make-record 'c-function name params result header pre attrs contract grade))
+(def (c-function-value name params result header pre attrs contract grade extras read compile-c call-c)
+  (let* ((cf (make-record 'c-function name params result header pre attrs contract grade (car extras) (cadr extras) (caddr extras)))
          (lib (transient (vector #f))))
     (make-record 'prim (string->symbol name)
                  (fn (xs) (cf-call cf (vec->list xs) lib read compile-c call-c))
@@ -2774,7 +2779,8 @@
 ;; A C function that takes or returns a double (81) is called through glue
 ;; that converts values as a kernel's does (runtime/eb.c's eb_kh), not
 ;; through an array of int64s
-(def (cf-floats? cf) (or (eq? (cf-result cf) 'f64) (in-list? 'f64 (cf-params cf)) (any-of? (fn (t) (or (pair? t) (eq? t 'str))) (cf-params cf))))   ; and slices (130)
+(def (cf-floats? cf) (or (eq? (cf-result cf) 'f64) (in-list? 'f64 (cf-params cf)) (any-of? (fn (t) (or (pair? t) (eq? t 'str))) (cf-params cf))   ; and slices (130)
+                          (pair? (cg-requires-checks cf))))   ; and requires to check (131a)
 (def (slice-elt t) (if (eq? (car t) 'inout) (cadr (cadr t)) (cadr t)))
 (def (cf-written cf) (any-of? (fn (t) (and (pair? t) (eq? (car t) 'inout))) (cf-params cf)))
 (def (cf-value-glue cf include)
@@ -2790,8 +2796,9 @@
     (let* ((call (string-concat (list (cf-name cf) "(" (comma-join (go (cf-params cf) 0)) ")")))
            (r (cf-result cf)))
       (string-concat
-       (list include "\n#include <stdint.h>\n#include <stdbool.h>\n" (cg-kh-typedef)
-             "const char *eb_cf_" (cf-name cf) "(const eb_kh *h, const eb_v *xs, eb_v *out) {\n  (void)xs;\n" (cf-slice-copies (cf-params cf) 0) "  *out = "
+       (list include "\n#include <stdint.h>\n#include <stdbool.h>\n" (cg-kh-typedef) (cf-requires-fn cf)
+             "const char *eb_cf_" (cf-name cf) "(const eb_kh *h, const eb_v *xs, eb_v *out) {\n  (void)xs;\n" (cf-slice-copies (cf-params cf) 0)
+             (cf-requires-glue cf (go (cf-params cf) 0)) "  *out = "
              (cond ((eq? r 'f64) (string-concat (list "h->mkflt(" call ")")))
                    ((eq? r 'bool) (string-concat (list "h->boolean(" call ")")))
                    ((eq? r 'void) (string-concat (list "(" call ", h->nil())")))
@@ -4214,3 +4221,80 @@
                          (letrec go (fn (i acc) (if (= i (vector-length f)) acc (go (+ i 1) (core-names (vector-ref f i) acc))))
                            (go 0 acc)))))
         (else acc)))
+
+;; ---------------------------------------------------------------- contracts, further (131a)
+(def grader-version "131a\001")    ; in a verdict's cache key: a grader that changes makes its verdicts again
+(def (contract-extras contract names)   ; (names, (lo . hi) of an ensures lo <= \result <= hi, requires as C)
+  (if (not (and (str? contract) (pair? names))) (list names #f nil)
+      (let cls (acsl-clauses contract)
+        (list names (result-bounds cls names) (requires-checks cls names)))))
+(def (index-of x xs k) (cond ((null? xs) #f) ((equal? x (car xs)) k) (else (index-of x (cdr xs) (+ k 1)))))
+(def (result-bounds cls names)     ; the parameter indexes of an ensures P <= \result <= Q outside any behavior
+  (letrec go (fn (cs)
+               (if (null? cs) #f
+                   (let c (car cs)
+                     (let ts (caddr c)
+                       (if (and (equal? (car c) "ensures") (null? (nth-of c 3)) (= (length ts) 5) (equal? (cadr ts) "<=") (equal? (caddr ts) "\\result")
+                                (equal? (nth-of ts 3) "<=") (int? (index-of (car ts) names 0)) (int? (index-of (nth-of ts 4) names 0)))
+                           (cons (index-of (car ts) names 0) (index-of (nth-of ts 4) names 0))
+                           (go (cdr cs)))))))
+    (go cls)))
+(def (requires-checks cls names)   ; ((label . C) ...): each requires C can say, but <ctype.h>'s unsigned char or EOF
+  (keep pair?
+        (map (fn (c) (if (equal? (car c) "requires")
+                         (let* ((iv (acsl-intervals (caddr c))) (pre (if (pair? iv) (contract-preconditions (list c) (list (car iv))) nil)) (t (acsl-c (caddr c))))
+                           (if (and (str? t) (not (and (pair? pre) (equal? (car pre) "uchar_or_eof"))))
+                               (cons (if (str? (cadr c)) (cadr c) (acsl-shown (caddr c))) t) #f))
+                         #f))
+             cls)))
+(def (cf-requires-glue cf args)    ; the glue's check of each requires, before the call (131a)
+  (if (not (cf-req-able? cf)) ""
+      (string-concat (list "  { const char *eb_m = eb_req_" (cf-name cf) "(" (comma-join args) "); if (eb_m) return eb_m; }\n"))))
+(def (cf-req-able? cf) (and (pair? (cg-requires-checks cf)) (= (length (cg-param-names cf)) (length (cf-params cf)))))
+(def (cf-req-c-type t)             ; a parameter's C type in the check
+  (cond ((eq? t 'f64) "double") ((eq? t 'bool) "bool") ((eq? t 'str) "const char *") ((eq? t 'ptr) "void *")
+        ((and (pair? t) (eq? (car t) 'inout)) (string-append (fuzz-c-type (cadr (cadr t))) " *"))
+        ((pair? t) (string-append (if (eq? (cadr t) 'f64) "const double" (string-append "const " (fuzz-c-type (cadr t)))) " *"))
+        (else "int64_t")))
+(def (cf-requires-fn cf)           ; static const char *eb_req_NAME(params): what doesn't hold, or 0
+  (if (not (cf-req-able? cf)) ""
+      (string-concat
+       (append (list "static const char *eb_req_" (cf-name cf) "("
+                     (comma-join (map2-of (fn (n t) (string-concat (list (cf-req-c-type t) " " n))) (cg-param-names cf) (cf-params cf))) ") {\n")
+               (append (map (fn (n) (string-concat (list "  (void)" n ";\n"))) (cg-param-names cf))
+                       (append (map (fn (c) (string-concat (list "  if (!(" (cdr c) ")) return \"" (cf-name cf) ": its requires " (c-text (car c)) " doesn't hold\";\n")))
+                                    (cg-requires-checks cf))
+                               (list "  return 0;\n}\n")))))))
+(def (fuzz-counted params attrs)   ; the indexes of parameters that count a slice parameter, by access
+  (keep int? (map (fn (a) (if (and (eq? (car a) 'access) (= (length a) 4) (int? (caddr a)) (int? (nth-of a 3))
+                                   (pair? (nth-of-or params (- (caddr a) 1))))
+                              (- (nth-of a 3) 1) #f))
+                  attrs)))
+(def (nth-of-or xs k) (cond ((null? xs) #f) ((= k 0) (car xs)) (else (nth-of-or (cdr xs) (- k 1)))))
+(def (fuzz-decl p t iv count?)     ; the harness's draw of parameter p: a scalar, or an array of 64
+  (cond ((pair? t)
+         (let ct (fuzz-c-type (cadr t))
+           (string-concat (list "    " ct " " p "[64];\n    for (int eb_q = 0; eb_q < 64; eb_q++) " p "[eb_q] = (" ct ")eb_pick(4 + eb_q, (const long long[]){-1000LL, 1000LL}, 1);\n"))))
+        (count? (string-concat (list "    long long " p " = eb_pick(k, " (fuzz-ranges (fuzz-cap iv) t) ");\n")))
+        (else (string-concat (list "    long long " p " = eb_pick(k, " (fuzz-ranges iv t) ");\n")))))
+(def (fuzz-cap iv)                 ; a count's ranges, within the arrays' 64
+  (let rs (keep pair? (map (fn (r) (let* ((lo (if (< (car r) 0) 0 (car r))) (hi (if (> (cdr r) 64) 64 (cdr r)))) (if (<= lo hi) (cons lo hi) #f)))
+                           (if (pair? iv) iv (list (cons 0 64)))))
+    (if (pair? rs) rs (list (cons 0 0)))))
+(def (fuzz-c-type t) (cond ((eq? t 'i64) "long") ((eq? t 'u64) "unsigned long") (else (c-scalar t))))
+(def (chain-bounds clauses p)      ; ((lo . hi)) for p from a requires chain of <= such as 0 <= lo <= hi <= 1000, or #f
+  (letrec go (fn (cs)
+               (if (null? cs) #f
+                   (let* ((c (car cs)) (ps (if (equal? (car c) "requires") (split-relations (strip-parens (caddr c)) nil nil 0) nil)))
+                     (if (and (pair? ps) (pair? (cdr ps)) (every-of? (fn (x) (or (pair? x) (null? x) (equal? x "<="))) ps) (any-of? (fn (x) (equal? x (list p))) ps))
+                         (let* ((terms (keep (fn (x) (not (str? x))) ps))
+                                (at (index-of (list p) terms 0))
+                                (before (keep int? (map acsl-const (take-of terms at))))
+                                (after (keep int? (map acsl-const (drop-of terms (+ at 1))))))
+                           (if (and (pair? before) (pair? after)) (list (cons (max-of before) (min-of after))) (go (cdr cs))))
+                         (go (cdr cs))))))
+    (go clauses)))
+(def (take-of xs k) (if (or (= k 0) (null? xs)) nil (cons (car xs) (take-of (cdr xs) (- k 1)))))
+(def (drop-of xs k) (if (or (= k 0) (null? xs)) xs (drop-of (cdr xs) (- k 1))))
+(def (max-of xs) (if (null? (cdr xs)) (car xs) (let m (max-of (cdr xs)) (if (> (car xs) m) (car xs) m))))
+(def (min-of xs) (if (null? (cdr xs)) (car xs) (let m (min-of (cdr xs)) (if (< (car xs) m) (car xs) m))))

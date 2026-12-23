@@ -22,7 +22,7 @@
 ;;                                       kernel: cgen.py's CGen.function
 
 (import "code.eb")
-(export split-lines cg-sized-info cf-of cf-name cf-params cf-result cf-header cf-pre cf-attributes cf-counts cf-nonnull cf-kernel-types cg-include-line cg-new cg-function cg-units cg-kernel-glue cg-kh-typedef cg-trap-jump cg-header cg-report cg-c-name cg-get cg-ctshow cg-tres)
+(export split-lines cg-sized-info cf-of cf-name cf-params cf-result cf-header cf-pre cf-attributes cf-counts cf-nonnull cg-param-names cg-requires-checks cf-kernel-types cg-include-line cg-new cg-function cg-units cg-kernel-glue cg-kh-typedef cg-trap-jump cg-header cg-report cg-c-name cg-get cg-ctshow cg-tres)
 
 ;; ---------------------------------------------------------------- state
 (def (cg-get cg k) (map-get cg k))
@@ -969,7 +969,7 @@
              (do (each2 (fn (pre x) (if (and (str? pre) (not (pre-meets? cg pre x))) (decl-default! cg (string-append "#pre " pre) (pre-check-c pre)) nil))
                         pres (n-from e 1))
                  (cons stmts         ; a ptr crosses as an address: cast through intptr_t (129b)
-                       (cat (list (if (eq? (cf-result cf) 'ptr) "((long)(intptr_t)" "") (if (returns-nonnull? cf) (do (decl-default! cg "#c-claims" (c-claims-c)) "msp_c_nonnull(") "") (cf-name cf) "("
+                       (cat (list (if (eq? (cf-result cf) 'ptr) "((long)(intptr_t)" "") (if (returns-nonnull? cf) (do (decl-default! cg "#c-claims" (c-claims-c)) "msp_c_nonnull(") "") (c-call-name cg cf) "("
                                   (join ", " (map (fn (atxp)
                                                     (let* ((a (car atxp)) (t (cadr atxp)) (x (caddr atxp)) (pre (car (cadddr atxp))) (role (cdr (cadddr atxp))))
                                                       (cond ((and (str? pre) (not (pre-meets? cg pre x))) (cat (list "msp_" pre "(" a ")")))
@@ -1850,3 +1850,30 @@
         ((and (node? a) (> (n-len a) 1) (sym? (n@ a 0)) (in-list? (n@ a 0) '(vector-length string-length + - *)) (orig? cg (n@ a 0) (n@ a 0)))
          (every? (fn (x) (invariant? cg x vars)) (n-from a 1)))
         (else #f)))
+
+;; ---------------------------------------------------------------- requires in a kernel (131a)
+;; A C function's contract's requires, as C (native.eb's requires-checks,
+;; the record's eleventh field): checked before the call in a debug build,
+;; through a wrapper, msp_c_req_NAME, when its parameters are all scalars.
+(def (cg-param-names cf) (if (> (length (record-fields cf)) 8) (record-get cf 'c-function 8) nil))
+(def (cg-requires-checks cf) (if (> (length (record-fields cf)) 10) (record-get cf 'c-function 10) nil))
+(def (req-wrapped? cf)
+  (and (pair? (cg-requires-checks cf)) (= (length (cg-param-names cf)) (length (cf-params cf)))
+       (every? (fn (t) (or (eq? t 'i64) (eq? t 'bool) (eq? t 'f64) (pair? (sized-info t)))) (cons (cf-result cf) (cf-params cf)))))
+(def (req-c-type t) (cond ((eq? t 'i64) "int64_t") ((eq? t 'f64) "double") ((eq? t 'bool) "bool") (else (car (sized-info t)))))
+(def (req-wrapper-c cf)
+  (let ps (zip-names (cg-param-names cf) (cf-params cf))
+    (string-concat
+     (list "#ifndef MSP_C_REQ_" (cf-name cf) "\n#define MSP_C_REQ_" (cf-name cf) "\n/* " (cf-name cf) "'s requires, checked in a debug build (131a), and its contract */\n" (let c (cg-contract cf) (if (str? c) (cat (list "/*@" c "*/\n")) ""))
+           "static inline " (req-c-type (cf-result cf)) " msp_c_req_" (cf-name cf) "("
+           (join ", " (map (fn (nt) (cat (list (req-c-type (cdr nt)) " " (car nt)))) ps)) ") {\n"
+           "#ifdef MSP_CHECK_PROOFS\n"
+           (cat (map (fn (c) (cat (list "  if (!(" (cdr c) ")) MSP_TRAP(\"" (cf-name cf) ": its requires " (c-escape (car c)) " doesn't hold\");\n")))
+                     (cg-requires-checks cf)))
+           "#endif\n  return " (cf-name cf) "(" (join ", " (map car ps)) ");\n}\n#endif\n"))))
+(def (zip-names ns ts) (if (or (null? ns) (null? ts)) nil (cons (cons (car ns) (car ts)) (zip-names (cdr ns) (cdr ts)))))
+(def (c-call-name cg cf)           ; the name a kernel calls cf by
+  (if (req-wrapped? cf)
+      (do (decl-default! cg (string-append "#req " (cf-name cf)) (req-wrapper-c cf)) (string-append "msp_c_req_" (cf-name cf)))
+      (cf-name cf)))
+(def (cg-contract cf) (if (> (length (record-fields cf)) 6) (record-get cf 'c-function 6) #f))

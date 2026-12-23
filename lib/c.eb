@@ -38,7 +38,7 @@
 ;; except set! and while, which only kernels have.
 
 (export c-export c-type kernel-name kernel-source kernel-header kernel-report c-field c-printer
-        c-enum-value with-resource resource-address c-attributes c-const? c-fold c-contract c-grade c-grade-reason c-needs c-closer)
+        c-enum-value with-resource resource-address c-attributes c-const? c-fold c-contract c-grade c-grade-reason c-needs c-closer c-index c-index-trusting)
 
 (def~ c-field-type                 ; a record field's declared type -> a C type
   (fn (t seen)                     ; seen: the variants being laid out (37)
@@ -236,3 +236,38 @@
         (error (string-append "with-resource: " (record-get (record-get open 'prim 3) 'c-function 0) "'s header says " want
                               " frees what it makes, not " (record-get (record-get close 'prim 3) 'c-function 0)))
         nil)))
+;; ---------------------------------------- an index from a contract (131a)
+;;   (c-index f args vs g)   code for (let j (f ...) ~(g p)), p a proof that
+;;                           j indexes vs, from f's contract: an ensures
+;;                           L <= \result <= H on its parameters L and H,
+;;                           which c-index passes 0 and (- (vector-length
+;;                           vs) 1); args are the other arguments, in
+;;                           order. One test first: vs isn't empty. f must
+;;                           be verified, its ensures proved by WP: a
+;;                           kernel's unchecked read rests on it
+;;   (c-index-trusting trust f args vs g)
+;;                           the same for a function graded less, taken on
+;;                           trust, main's trust-index: the proof is
+;;                           trusted, and a debug build checks it (42)
+(def (c-index f args vs g) (c-index-from #f f args vs g))
+(def (c-index-trusting trust f args vs g) (c-index-from trust f args vs g))
+(def (c-index-from trust f args vs g)
+  (let* ((name (record-get (c-function-record f) 'c-function 0))
+         (b (c-record-field f 9))
+         (arity (length (record-get (c-function-record f) 'c-function 1))))
+    (cond ((not (pair? b)) (error (string-append "c-index: " name "'s contract ensures no L <= \\result <= H on its parameters")))
+          ((not (= (length args) (- arity 2)))
+           (error (string-append "c-index: " name " takes the bounds and " (show (- arity 2)) " more arguments")))
+          ((and (eq? trust #f) (not (eq? (c-grade f) 'verified)))
+           (error (string-append "c-index: " name " is " (symbol->string (c-grade f))
+                                 ", so its ensures isn't proved and a kernel can't rest on it: (c-index-trusting trust-index ...) takes it on trust")))
+          (else
+           (let all (letrec go (fn (k rest)
+                                 (cond ((= k arity) nil)
+                                       ((= k (car b)) (cons `0 (go (+ k 1) rest)))
+                                       ((= k (cdr b)) (cons `(- (vector-length ~vs) 1) (go (+ k 1) rest)))
+                                       (else (cons (car rest) (go (+ k 1) (cdr rest))))))
+                      (go 0 args))
+             `(if (= (vector-length ~vs) 0) (error "c-index: an empty vector")
+                  (let j ~(gen-app (lift f) all)
+                    ~(g (if (eq? trust #f) (index-proof `j vs) (trust `j vs))))))))))

@@ -96,7 +96,9 @@ WP_CGEN_LEFT = {"gather": "assert_rte_mem_access_3"}
 # left). What is left: loops whose termination isn't a counted range (27,
 # 41), 29's hand-written C (c-printer's tm_print), and 42's gather, through
 # trust-index. 37's variants prove through msp_ok_V and msp_size_V, and 39's
-# <ctype.h> calls through msp_uchar_or_eof.
+# <ctype.h> calls through msp_uchar_or_eof. 131a's pick_k proves its unchecked
+# read from clamp's ensures; what is left there is clamp_k, called with any lo
+# and hi, the trusted pick_slow_k, and clamp_slow's body, graded tested.
 WP_EXPERIMENTS: dict[str, tuple[int, int, list[str]]] = {
     "27-eb-c": (324, 326, ["accumulate_terminates_part2", "inversions_terminates_part2"]),
     "28-proofs": (226, 226, []),
@@ -111,6 +113,7 @@ WP_EXPERIMENTS: dict[str, tuple[int, int, list[str]]] = {
     "43-code-as-later-values": (153, 153, []),
     "47-surface-fixes": (130, 130, []),
     "48-sized-integers": (247, 247, []),
+    "131a-c-proofs-in-kernels": (152, 160, ["clamp_k_call_msp_c_req_clamp_requires", "clamp_slow_assigns_part1", "clamp_slow_assigns_part2", "clamp_slow_ensures", "clamp_slow_terminates_part1", "clamp_slow_terminates_part2", "pick_slow_k_call_msp_c_req_clamp_slow_requires", "pick_slow_k_call_msp_c_req_clamp_slow_requires_2"]),
 }
 
 Result = tuple[str, str]  # (status, detail): status is ok, CHANGED or skipped

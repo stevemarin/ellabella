@@ -818,6 +818,13 @@ The verdict is cached by the digest of the header's preprocessed text. `(c-contr
 `(c-grade-reason f)` read the result. `(c-needs grade f)` refuses a function graded below `grade`;
 `(c-needs 'trusted f)` accepts any.
 
+Since 131a every `requires` C can express is checked: at stage 0 in the glue before the call, and in a debug kernel
+through `msp_c_req_NAME`, a wrapper that also carries the contract for WP. `(c-index f args vs g)` gives code for
+`(let j (f ...) ~(g p))`, where `p` is a proof that `j` indexes `vs`. The proof comes from an
+`ensures L <= \result <= H` on two of `f`'s parameters; `c-index` passes them `0` and `(- (vector-length vs) 1)`, and
+`args` are the rest. It requires `f` to be verified. `(c-index-trusting trust-index f args vs g)` takes a lesser grade
+on trust, and the proof is trusted. The fuzzer draws arrays of 64 for `access` parameters.
+
 `c-import` also reads what a header says a function does (130), from the declarations `cc -E -dD` shows:
 `(c-attributes f)` is the list of claims it kept: `(const)`, `(pure)`, `(nonnull k ...)`, `(returns_nonnull)`,
 `(noreturn)`, `(warn_unused_result)`, `(malloc)` and `(access read_only p n)`. For an `access read_only` parameter with

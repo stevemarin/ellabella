@@ -528,6 +528,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 124c `static-name?` takes `in-def`: a `print` a def the statement reaches names is static, noted in its `seen`
   as `%prints`, so `static-form?` answers `'prints`; a suggestion's slot 6 and the JSON's `prints` say so, and
   `prof-suggest-out` and server.js's diagnostic add that its lines would be printed while building.
+- Since 131a the `c-function` record has eleven fields: parameter names (8), the result bounds of an
+  `ensures P <= \result <= Q` (9, `result-bounds`) and the `requires` C can say (10, `requires-checks`), from
+  `contract-extras`. The value glue calls `cf-requires-fn`'s `eb_req_NAME` first. cgen.eb's `c-call-name` calls
+  `req-wrapper-c`'s `msp_c_req_NAME`, which carries the contract, so WP proves a kernel's use of its `ensures`. c.eb's
+  `c-index` makes `index-proof`s from field 9. The fuzzer draws arrays (`fuzz-decl`, `fuzz-cap`) and bounds from
+  `requires` chains (`chain-bounds`). `grader-version` is part of a verdict's cache key.
 - Since 130a cgen.eb's `while` emission starts with `hoist-calls!`. It collects the `const` and `pure` C calls whose
   arguments are `invariant?` in the loop (`loop-binds`: the variables the loop binds or assigns, and whether it writes
   memory), declares `eb_h<id>` and `eb_h<id>_made` before the loop, and `call-expr` emits `hoisted-expr`'s memo for
