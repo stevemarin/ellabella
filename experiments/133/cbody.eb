@@ -1,0 +1,288 @@
+;; cbody.eb — a C function's body as Core, specialized (133's prototype).
+;;
+;;   (c-decls header exec parse)   the functions with bodies in header, by
+;;                    name: clang's AST, got with c-exec, handed in, and
+;;                    read with parse (lib/json.eb's)
+;;   (c-body decls bits name args) code for the call name(args ...): an
+;;                    argument is an integer, known now, or code. bits is
+;;                    133/bits.h's functions, c-imported, by name.
+;;
+;; A staged interpreter: a known value is an integer and what depends only
+;; on known values is computed here; the rest is generated. A loop whose
+;; test is known is unrolled; one whose test isn't is a letrec over the
+;; variables it assigns. After an if that isn't known, what follows is one
+;; function both branches call. So the code has no set!, and run takes it.
+;;
+;; Values: an integer in its C type's range, code for one (a uint64_t as the
+;; int64_t of its bits), code for a slice (a pointer parameter), or a vector
+;; of integers (a table). Types: (signed? . bits), (ptr) or (array).
+;;
+;; Undefined behaviour is an error: signed overflow here and in the code
+;; (as-i32, and + - * trap), a read outside a slice, a division by zero. C
+;; this doesn't know (a pointer stored or moved, a struct, goto, switch, an
+;; assignment inside an expression) is refused by name.
+
+(export c-decls c-body)
+
+(def (get n k) (map-get n k #f))
+(def (kind n) (get n "kind"))
+(def (inner n) (map-get n "inner" nil))
+(def (first n) (car (inner n)))
+(def (second n) (cadr (inner n)))
+(def (type-text n) (let t (get n "type") (map-get t "desugaredQualType" (map-get t "qualType" ""))))
+(def (refuse what) (error (string-append "c-body: " what)))
+(def (undefined what) (error (string-append "c-body: undefined behaviour: " what)))
+
+(def (c-decls header exec parse)
+  (let* ((ast (parse (exec "sh" (list "-c" (string-append "echo '#include \"'\"$1\"'\"' | clang -x c -std=gnu11 -fsyntax-only -I . -Xclang -ast-dump=json -") "sh" header))))
+         (b (transient empty-map)))
+    (letrec go (fn (ds) (if (null? ds) (freeze! b)
+                            (let d (car ds)
+                              (do (if (and (equal? (kind d) "FunctionDecl") (pair? (body-of d))) (map-set! b (get d "name") d) nil) (go (cdr ds))))))
+      (go (inner ast)))))
+(def (keep ok? xs) (if (null? xs) nil (if (ok? (car xs)) (cons (car xs) (keep ok? (cdr xs))) (keep ok? (cdr xs)))))
+(def (body-of d) (keep (fn (x) (equal? (kind x) "CompoundStmt")) (inner d)))
+(def (params-of d) (keep (fn (x) (equal? (kind x) "ParmVarDecl")) (inner d)))
+
+;; ---------------------------------------------------------------- types and values
+(def (has-end? s t) (let k (- (string-length s) (string-length t)) (and (>= k 0) (equal? (substring s k (string-length s)) t))))
+(def (without-const s) (if (and (> (string-length s) 6) (equal? (substring s 0 6) "const ")) (substring s 6 (string-length s)) s))
+(def (c-type s0)
+  (let* ((s (without-const s0)) (r (assoc s '(("int" #t . 32) ("unsigned int" #f . 32) ("long" #t . 64) ("unsigned long" #f . 64) ("long long" #t . 64)
+                               ("unsigned long long" #f . 64) ("short" #t . 16) ("unsigned short" #f . 16) ("char" #t . 8) ("signed char" #t . 8)
+                               ("unsigned char" #f . 8) ("_Bool" #f . 1) ("uint8_t" #f . 8) ("uint16_t" #f . 16) ("uint32_t" #f . 32) ("uint64_t" #f . 64)
+                               ("int32_t" #t . 32) ("int64_t" #t . 64) ("__u16" #f . 16) ("__u32" #f . 32) ("__u64" #f . 64)))))
+    (cond ((pair? r) (cdr r))
+          ((has-end? s "*") '(ptr))
+          ((has-end? s "]") '(array))
+          (else (refuse (string-append "a value of type " s))))))
+(def (signed? t) (car t))
+(def (bits t) (cdr t))
+(def (pow2 n) (if (= n 0) 1 (* 2 (pow2 (- n 1)))))
+(def (low t) (if (signed? t) (- 0 (pow2 (- (bits t) 1))) 0))
+(def (high t) (if (signed? t) (- (pow2 (- (bits t) 1)) 1) (- (pow2 (bits t)) 1)))
+(def (in-type? t v) (and (<= (low t) v) (<= v (high t))))
+(def (wrapped t v)                   ; v modulo 2^bits, in t's range
+  (let* ((m (pow2 (bits t))) (r (mod v m)) (r (if (< r 0) (+ r m) r))) (if (> r (high t)) (- r m) r)))
+(def (code-for v)                    ; a value as code: an integer as the i64 of its bits
+  (if (int? v) (lift (if (> v 9223372036854775807) (- v (pow2 64)) v)) v))
+(def (known t c) (if (and (code? c) (code-const? c)) (wrapped t (code-value c)) c))
+
+(def (convert bs to v)               ; C's conversion of an integer value to type to
+  (cond ((int? v) (if (= (bits to) 1) (if (= v 0) 0 1) (wrapped to v)))
+        ((= (bits to) 64) v)
+        ((= (bits to) 1) `(if (= ~v 0) 0 1))
+        (else (let f (cdr (assoc (cdr (assoc (bits to) (if (signed? to) '((32 . b_i32) (16 . b_i16) (8 . b_i8)) '((32 . b_u32) (16 . b_u16) (8 . b_u8))))) bs))
+                `(~(lift f) ~v)))))
+(def (widens? from to) (and (<= (low to) (low from)) (>= (high to) (high from))))
+
+(def (bit bits name a b)             ; an operator of 133/bits.h, computed here if both are known
+  (let f (cdr (assoc name bits))
+    (if (and (int? a) (int? b)) (f (word a) (word b)) `(~(lift f) ~(code-for a) ~(code-for b)))))
+(def (word v) (if (> v 9223372036854775807) (- v (pow2 64)) v))
+
+(def (arith bs op t a b)             ; a op b, both already of type t
+  (let* ((both (and (int? a) (int? b))) (u64 (and (not (signed? t)) (= (bits t) 64))) (x (code-for a)) (y (code-for b)))
+    (cond ((equal? op "+") (cond (both (checked t (+ a b))) ((is? a 0) b) ((is? b 0) a) ((signed? t) (narrowed bs t `(+ ~x ~y))) (else (narrowed bs t `(+% ~x ~y)))))
+          ((equal? op "-") (cond (both (checked t (- a b))) ((is? b 0) a) ((signed? t) (narrowed bs t `(- ~x ~y))) (else (narrowed bs t `(-% ~x ~y)))))
+          ((equal? op "*") (cond (both (checked t (* a b))) ((or (is? a 0) (is? b 0)) 0) ((is? a 1) b) ((is? b 1) a)
+                                 ((signed? t) (narrowed bs t `(* ~x ~y))) (else (narrowed bs t `(*% ~x ~y)))))
+          ((equal? op "/") (cond ((is? b 0) (undefined "a division by zero")) (both (checked t (quotient a b))) (u64 (bit bs 'b_udiv a (nonzero-check b)))
+                                 ((signed? t) (let b (positive b) `(let a ~x (if (< a 0) (- 0 (/ (- 0 a) ~b)) (/ a ~b))))) (else `(/ ~x ~y))))
+          ((equal? op "%") (cond ((is? b 0) (undefined "a division by zero")) (both (- a (* b (quotient a b)))) (u64 (bit bs 'b_umod a (nonzero-check b)))
+                                 ((signed? t) (let b (positive b) `(let a ~x (if (< a 0) (- 0 (mod (- 0 a) ~b)) (mod a ~b))))) (else `(mod ~x ~y))))
+          ((equal? op "&") (if (or (is? a 0) (is? b 0)) 0 (settle t (bit bs 'b_and a b))))
+          ((equal? op "|") (cond ((is? a 0) b) ((is? b 0) a) (else (settle t (bit bs 'b_or a b)))))
+          ((equal? op "^") (cond ((is? a 0) b) ((is? b 0) a) (else (settle t (bit bs 'b_xor a b)))))
+          (else (refuse (string-append "the operator " op))))))
+(def (positive b) (if (and (int? b) (> b 0)) (lift b) (refuse "a signed division by a value not known, or negative")))   ; eb's / rounds down, C's toward zero
+(def (nonzero-check b) (if (int? b) b (refuse "a uint64_t divided by a value not known")))
+(def (is? v n) (and (int? v) (= v n)))
+(def (settle t v) (if (int? v) (wrapped t v) v))
+(def (quotient a b) (let q (/ (if (< a 0) (- 0 a) a) (if (< b 0) (- 0 b) b)) (if (eq? (< a 0) (< b 0)) q (- 0 q))))
+(def (checked t v) (cond ((in-type? t v) v) ((signed? t) (undefined "a signed overflow")) (else (wrapped t v))))
+(def (narrowed bs t c) (cond ((= (bits t) 64) c) ((signed? t) `(~(lift (cdr (assoc 'b_word bs))) (as-i32 ~c))) (else (convert bs t c))))
+(def (shifted bs op t a n)
+  (cond ((not (int? n)) (refuse "a shift by an amount not known"))
+        ((or (< n 0) (>= n (bits t))) (undefined "a shift by the type's width or more"))
+        ((= n 0) a)
+        ((equal? op "<<") (cond ((signed? t) (if (int? a) (checked t (* (if (< a 0) (undefined "a negative value shifted left") a) (pow2 n)))
+                                                 (narrowed bs t `(* (let a ~a (if (< a 0) (error "a negative value shifted left") a)) ~(lift (pow2 n))))))
+                                ((int? a) (wrapped t (* a (pow2 n)))) ((= (bits t) 64) (bit bs 'b_shl a n)) (else (convert bs t (bit bs 'b_shl a n)))))
+        ((signed? t) (settle t (bit bs 'b_sar a n)))
+        (else (settle t (bit bs 'b_shr a n)))))
+(def (compared bs op t a b)          ; -> #t, #f or code for a bool
+  (let less (fn (a b) (cond ((and (int? a) (int? b)) (< a b))
+                            ((and (= (bits t) 64) (not (signed? t))) (let r (bit bs 'b_ult a b) `(not (= ~r 0))))
+                            (else `(< ~(code-for a) ~(code-for b)))))
+    (cond ((equal? op "<") (less a b)) ((equal? op ">") (less b a))
+          ((equal? op "<=") (opposite (less b a))) ((equal? op ">=") (opposite (less a b)))
+          (else (let same (if (and (int? a) (int? b)) (= a b) `(= ~(code-for a) ~(code-for b))) (if (equal? op "==") same (opposite same)))))))
+(def (opposite b) (if (code? b) `(not ~b) (not b)))
+
+;; ---------------------------------------------------------------- expressions
+;; cx: #(decls bits). env: ((name . value) ...), the innermost first.
+(def (cx-decls cx) (vector-ref cx 0))
+(def (cx-bits cx) (vector-ref cx 1))
+(def (is-op? op ops) (and (pair? ops) (or (equal? op (car ops)) (is-op? op (cdr ops)))))
+(def comparisons '("<" ">" "<=" ">=" "==" "!="))
+
+(def (value cx env e)
+  (let k (kind e)
+    (cond ((equal? k "IntegerLiteral") (json-int (get e "value")))
+          ((equal? k "CharacterLiteral") (get e "value"))
+          ((or (equal? k "ParenExpr") (equal? k "ConstantExpr")) (value cx env (first e)))
+          ((equal? k "DeclRefExpr") (let r (assoc (get (get e "referencedDecl") "name") env)
+                                      (if (pair? r) (cdr r) (refuse (string-append "a name not of the function: " (get (get e "referencedDecl") "name"))))))
+          ((or (equal? k "ImplicitCastExpr") (equal? k "CStyleCastExpr")) (cast cx env e))
+          ((equal? k "ArraySubscriptExpr") (element (value cx env (first e)) (value cx env (second e))))
+          ((equal? k "UnaryExprOrTypeTraitExpr") (/ (bits (c-type (map-get (map-get e "argType" empty-map) "qualType" (type-text (if (pair? (inner e)) (first e) e))))) 8))
+          ((equal? k "ConditionalOperator") (let c (truth cx env (first e))
+                                              (cond ((code? c) (let t (c-type (type-text e)) (known t `(if ~c ~(code-for (value cx env (second e))) ~(code-for (value cx env (caddr (inner e))))))))
+                                                    (c (value cx env (second e))) (else (value cx env (caddr (inner e)))))))
+          ((equal? k "UnaryOperator") (unary cx env e (get e "opcode")))
+          ((equal? k "BinaryOperator") (binary cx env e (get e "opcode")))
+          ((equal? k "CallExpr") (called cx (callee-of (first e)) (map (fn (a) (value cx env a)) (cdr (inner e)))))
+          (else (refuse (string-append "C's " k))))))
+(def (json-int v) (if (int? v) v (letrec go (fn (i n) (if (= i (string-length v)) n (go (+ i 1) (+ (* 10 n) (- (string-ref v i) 48))))) (go 0 0))))
+(def (cast cx env e)
+  (let c (get e "castKind")
+    (cond ((is-op? c '("LValueToRValue" "NoOp" "ArrayToPointerDecay" "FunctionToPointerDecay")) (value cx env (first e)))
+          ((is-op? c '("IntegralCast" "IntegralToBoolean"))
+           (let* ((v (value cx env (first e))) (from (c-type (type-text (first e)))) (to (c-type (type-text e))))
+             (if (and (code? v) (widens? from to)) v (convert (cx-bits cx) to v))))
+          (else (refuse (string-append "the conversion " c))))))
+(def (unary cx env e op)
+  (let t (c-type (type-text e))
+    (cond ((equal? op "-") (arith (cx-bits cx) "-" t 0 (value cx env (first e))))
+          ((equal? op "+") (value cx env (first e)))
+          ((equal? op "~") (arith (cx-bits cx) "^" t (value cx env (first e)) (if (signed? t) -1 (high t))))
+          ((equal? op "!") (bool->int (truth cx env e)))
+          ((equal? op "*") (element (value cx env (first e)) 0))
+          (else (refuse (string-append "inside an expression, " op))))))
+(def (bool->int b) (if (code? b) `(if ~b 1 0) (if b 1 0)))
+(def (binary cx env e op)
+  (cond ((or (is-op? op comparisons) (is-op? op '("&&" "||"))) (bool->int (truth cx env e)))
+        ((is-op? op '("=" ",")) (refuse (string-append "inside an expression, " op)))
+        (else (operate cx op (c-type (type-text e)) (value cx env (first e)) (value cx env (second e))))))
+(def (operate cx op t a b) (if (is-op? op '("<<" ">>")) (shifted (cx-bits cx) op t a b) (arith (cx-bits cx) op t a b)))
+(def (truth cx env e)                ; e as a condition -> #t, #f or code for a bool
+  (let* ((k (kind e)) (op (get e "opcode")))
+    (cond ((equal? k "ParenExpr") (truth cx env (first e)))
+          ((and (equal? k "BinaryOperator") (is-op? op comparisons))
+           (compared (cx-bits cx) op (c-type (type-text (first e))) (value cx env (first e)) (value cx env (second e))))
+          ((and (equal? k "BinaryOperator") (is-op? op '("&&" "||")))
+           (let* ((a (truth cx env (first e))) (and? (equal? op "&&")))
+             (if (code? a) (let b (truth cx env (second e)) (let y (if (code? b) b (lift b)) (if and? `(and ~a ~y) `(or ~a ~y))))
+                 (if (eq? a and?) (truth cx env (second e)) a))))
+          ((and (equal? k "UnaryOperator") (equal? op "!")) (opposite (truth cx env (first e))))
+          (else (let v (value cx env e) (if (int? v) (not (= v 0)) `(not (= ~v 0))))))))
+(def (element a i)
+  (cond ((and (vector? a) (int? i)) (if (and (<= 0 i) (< i (vector-length a))) (vector-ref a i) (undefined "a read outside a table")))
+        ((vector? a) `(- (string-ref ~(lift (table-text a)) ~i) 35))
+        ((code? a) `(+ (vector-ref ~a ~(code-for i)) 0))        ; + 0: a u8 read is no argument of a C function's long
+        (else (refuse "a pointer to one value"))))
+(def (table-text v)                  ; a table read at an index not known: its values and 35 as a string's bytes, printable ones, which kernels take
+  (let b (transient "")
+    (letrec go (fn (i) (cond ((= i (vector-length v)) (freeze! b))
+                             ((and (<= 0 (vector-ref v i)) (< (vector-ref v i) 92)) (do (push! b (+ 35 (vector-ref v i))) (go (+ i 1))))
+                             (else (refuse "a table of values past 91, read at an index not known"))))
+      (go 0))))
+(def (callee-of e) (if (equal? (kind e) "DeclRefExpr") (get (get e "referencedDecl") "name") (callee-of (first e))))
+
+;; ---------------------------------------------------------------- calls and statements
+(def (called cx name args)           ; the value of name(args ...)
+  (let d (map-get (cx-decls cx) name #f)
+    (if (eq? d #f) (refuse (string-append name " has no body here"))
+        (let t (c-type (result-text (map-get (get d "type") "qualType" "")))
+          (known t (once args nil
+                         (fn (args) (block cx (inner (car (body-of d))) (bind-params (params-of d) args)
+                                           (vector (fn (env) (undefined (string-append name " ends with no return"))) (fn (v) (code-for v)) #f #f)))))))))
+(def (once args done f)              ; f's code, each argument that is code computed once, before it
+  (cond ((null? args) (f (foldl (fn (acc x) (cons x acc)) nil done)))
+        ((code? (car args)) `(let a ~(car args) ~(once (cdr args) (cons `a done) f)))
+        (else (once (cdr args) (cons (car args) done) f))))
+(def (bind-params ps args)
+  (cond ((and (null? ps) (null? args)) nil)
+        ((or (null? ps) (null? args)) (refuse "a call with another number of arguments"))
+        (else (cons (cons (get (car ps) "name") (car args)) (bind-params (cdr ps) (cdr args))))))
+(def (result-text s) (letrec go (fn (i) (if (= (string-ref s i) 40) (substring s 0 (- i 1)) (go (+ i 1)))) (go 0)))
+
+;; k: what follows, #(next return break continue), next, break and continue
+;; from the variables there, return from the value
+(def (next k env) ((vector-ref k 0) env))
+(def (with-next k f) (vector f (vector-ref k 1) (vector-ref k 2) (vector-ref k 3)))
+(def (block cx ss env k)             ; statements, then k: the names they declare end with them
+  (let n (length env)
+    (letrec go (fn (ss env) (if (null? ss) (next k (last-n env n)) (statement cx (car ss) env (with-next k (fn (env) (go (cdr ss) env))))))
+      (go ss env))))
+(def (last-n xs n) (if (= (length xs) n) xs (last-n (cdr xs) n)))
+(def (statement cx s env k)
+  (let sk (kind s)
+    (cond ((eq? sk #f) (next k env))                       ; an absent clause of a for
+          ((equal? sk "NullStmt") (next k env))
+          ((equal? sk "CompoundStmt") (block cx (inner s) env k))
+          ((equal? sk "DeclStmt") (declared cx (inner s) env k))
+          ((equal? sk "ReturnStmt") (if (null? (inner s)) (refuse "a function returning nothing") ((vector-ref k 1) (value cx env (first s)))))
+          ((equal? sk "BreakStmt") ((vector-ref k 2) env))
+          ((equal? sk "ContinueStmt") ((vector-ref k 3) env))
+          ((equal? sk "IfStmt") (branch cx s env k))
+          ((equal? sk "WhileStmt") (looped cx (first s) (second s) nil env k #t 0))
+          ((equal? sk "DoStmt") (looped cx (second s) (first s) nil env k #f 0))
+          ((equal? sk "ForStmt") (let* ((ps (inner s)) (n (length env)))
+                                   (statement cx (car ps) env
+                                              (with-next k (fn (env2) (looped cx (caddr ps) (car (cddr (cddr ps))) (cadddr ps) env2 (with-next k (fn (e) (next k (last-n e n)))) #t 0))))))
+          ((equal? sk "ParenExpr") (statement cx (first s) env k))
+          ((and (equal? sk "BinaryOperator") (equal? (get s "opcode") ",")) (statement cx (first s) env (with-next k (fn (env) (statement cx (second s) env k)))))
+          ((and (equal? sk "BinaryOperator") (equal? (get s "opcode") "=")) (assign (target s) (value cx env (second s)) env k))
+          ((equal? sk "CompoundAssignOperator")
+           (let* ((x (target s)) (t (c-type (type-text (first s)))) (w (map-get (get s "computeResultType") "desugaredQualType" (get (get s "computeResultType") "qualType"))) (wt (c-type w))
+                  (op (let o (get s "opcode") (substring o 0 (- (string-length o) 1)))) (old (cdr (assoc x env))) (r (operate cx op wt (if (widens? t wt) old (convert (cx-bits cx) wt old)) (value cx env (second s)))))
+             (assign x (if (and (code? r) (widens? wt t)) r (convert (cx-bits cx) t r)) env k)))
+          ((and (equal? sk "UnaryOperator") (is-op? (get s "opcode") '("++" "--")))
+           (let* ((x (target s)) (t (c-type (type-text (first s)))) (wt (if (< (bits t) 32) '(#t . 32) t)) (r (arith (cx-bits cx) (if (equal? (get s "opcode") "++") "+" "-") wt (cdr (assoc x env)) 1)))
+             (assign x (if (and (code? r) (widens? wt t)) r (convert (cx-bits cx) t r)) env k)))
+          (else (refuse (string-append "the statement " sk))))))
+(def (target s) (let x (first s) (if (equal? (kind x) "DeclRefExpr") (get (get x "referencedDecl") "name") (refuse "a store through a pointer"))))
+(def (assign x v env k)
+  (if (code? v) `(let v ~v ~(next k (set-in env x `v))) (next k (set-in env x v))))
+(def (set-in env x v) (if (equal? (car (car env)) x) (cons (cons x v) (cdr env)) (cons (car env) (set-in (cdr env) x v))))
+(def (declared cx ds env k)
+  (if (null? ds) (next k env)
+      (let* ((d (car ds)) (x (get d "name")) (go (fn (v) (declared cx (cdr ds) (cons (cons x v) env) k))))
+        (cond ((null? (inner d)) (go 'unset))
+              ((equal? (kind (first d)) "InitListExpr") (go (list->vector (map (fn (e) (value cx env e)) (inner (first d))))))
+              (else (let v (value cx env (first d)) (if (code? v) `(let v ~v ~(go `v)) (go v))))))))
+(def (branch cx s env k)
+  (let* ((c (truth cx env (first s))) (then (second s)) (rest (cddr (inner s))) (other (if (null? rest) empty-map (car rest))))
+    (cond ((not (code? c)) (statement cx (if c then other) env k))
+          (else (let xs (assigned (list then other) env)    ; what follows, once, from the variables a branch changes
+                  `(letrec after ~(gen-fn (map string->symbol (if (null? xs) (list "none") xs)) (fn (vs) (next k (if (null? xs) env (set-all env xs vs)))))
+                     ~(let k2 (with-next k (fn (e) (gen-app `after (if (null? xs) (list `0) (values-of e xs)))))
+                        `(if ~c ~(statement cx then env k2) ~(statement cx other env k2)))))))))
+(def (set-all env xs vs) (if (null? xs) env (set-all (set-in env (car xs) (car vs)) (cdr xs) (cdr vs))))
+(def (values-of env xs) (map (fn (x) (let v (cdr (assoc x env)) (cond ((code? v) v) ((eq? v 'unset) `0) (else (code-for v))))) xs))
+
+(def (looped cx while? body step env k tested? n)   ; tested? is #f in a do's first round
+  (let* ((c (if (or (not tested?) (eq? (kind while?) #f)) #t (truth cx env while?)))
+         (round (fn (env again) (let after (fn (e) (statement cx (if (null? step) empty-map step) (last-n e (length env)) (vector again #f #f #f)))
+                                  (statement cx body env (vector after (vector-ref k 1) (vector-ref k 0) after))))))
+    (cond ((and (not (code? c)) (not c)) (next k env))
+          ((and (not (code? c)) (< n 4096)) (round env (fn (e) (looped cx while? body step e k #t (+ n 1)))))
+          ((not (code? c)) (refuse "a loop known to run past 4096 rounds"))
+          (else (let xs (assigned (list body step while?) env)
+                  `(letrec loop ~(gen-fn (map string->symbol xs)
+                                         (fn (vs) (let* ((e (set-all env xs vs)) (c (truth cx e while?)))
+                                                    `(if ~(if (code? c) c (lift c)) ~(round e (fn (e2) (gen-app `loop (values-of e2 xs)))) ~(next k e)))))
+                     ~(gen-app `loop (values-of env xs))))))))
+(def (assigned ss env)               ; env's names that ss assign to
+  (let b (transient empty-map)
+    (letrec go (fn (s) (cond ((pair? s) (do (go (car s)) (go (cdr s))))
+                             ((not (map? s)) nil)
+                             (else (do (if (or (equal? (kind s) "CompoundAssignOperator") (or (and (equal? (kind s) "BinaryOperator") (equal? (get s "opcode") "="))
+                                                (and (equal? (kind s) "UnaryOperator") (is-op? (get s "opcode") '("++" "--")))))
+                                           (map-set! b (target s) #t) nil)
+                                       (go (inner s))))))
+      (do (go ss) (let m (freeze! b) (keep (fn (x) (map-has? m x)) (map car env)))))))
+
+(def (c-body decls bits name args) (code-for (called (vector decls bits) name args)))

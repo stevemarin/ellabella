@@ -1,0 +1,84 @@
+; 133 — research: C bodies as Core, specialized
+;
+;   ./eb experiments/133-c-bodies.msp
+;
+; A C function whose body a header gives (static inline) is translated into
+; Core by a staged interpreter over clang's AST (133/cbody.eb): what is known
+; is computed while generating, the rest is code for run and for kernels, as
+; C-Mix and Tempo specialized C by its known arguments. What it takes, what
+; it refuses and what follows from it: docs/c-bodies.md.
+;
+; The acceptance test: a real header's inline functions (<linux/swab.h>'s)
+; and 133/codes.h's (a hash, a checksum, loops, a table) translated and
+; specialized, agreeing with the C they came from on random inputs, by run
+; and as kernels.
+
+(import "../lib/c.eb")
+(import "../lib/json.eb")
+(import "133/cbody.eb")
+(def (report label f) (print label (cdr (try f))))
+(def (zip a b) (if (null? a) nil (cons (cons (car a) (car b)) (zip (cdr a) (cdr b)))))
+(def names '(b_and b_or b_xor b_shl b_shr b_sar b_ult b_udiv b_umod b_u32 b_u16 b_u8 b_i32 b_i16 b_i8 b_word))
+(def bits (zip names (apply c-import (cons "133/bits.h" names))))
+(def yy (json-c "../vendor/yyjson" c-compile c-call))
+(def (parse s) (json-parse-with yy s))
+(def codes (c-decls "133/codes.h" c-exec parse))
+(def swab (c-decls "linux/swab.h" c-exec parse))
+(def (body name args) (c-body codes bits name args))
+
+(print "=== everything known: computed while generating")
+(print "  fmix32(1):" (body "fmix32" (list 1)) " digits(12345):" (body "digits" (list 12345)) " power(3, 20):" (body "power" (list 3 20)))
+(print "=== x to the 5th: the loop on the exponent is gone")
+(print `(fn (x) ~(body "power" (list `x 5))))
+(print "=== the exponent not known: the loop is there")
+(print `(fn (x n) ~(body "power" (list `x `n))))
+(print "=== a real header: <linux/swab.h>'s __fswahw32, x's halves exchanged")
+(print `(fn (x) ~(c-body swab bits "__fswahw32" (list `x))))
+
+(print "=== the C, run and the kernel, on random inputs")
+(def more (if (and (pair? (command-line)) (equal? (car (command-line)) "more")) 10 1))   ; ./eb 133-c-bodies.msp more: ten times the inputs
+(def (next s) (mod (* s 48271) 2147483647))
+(def (word s) (mod (+ (* s 65536) (/ (next s) 7)) 4294967296))      ; 32 bits
+(def (agree name types given code argsf n)
+  (let* ((r (run code)) (k (c-load (kernel 'k types 'i64 code))))
+    (letrec go (fn (i s same) (if (= i n) (print " " name n "inputs:" same "agree")
+                                  (let* ((as (argsf s)) (a (apply given as)))
+                                    (go (+ i 1) (next (next (next s))) (if (and (= a (apply r as)) (= a (apply k as))) (+ same 1) same)))))
+      (go 0 1 0))))
+(def c (c-import "133/codes.h" 'fmix32 'power 'digits 'average))
+(def l (c-import "133/given.h" 'given_swahw32 'given_swahb32))
+(def (one s) (list (word s)))
+(agree "fmix32" '(i64) (car c) `(fn (h) ~(body "fmix32" (list `h))) one (* more 100))
+(agree "power(x, 13)" '(i64) (fn (x) ((cadr c) x 13)) `(fn (x) ~(body "power" (list `x 13))) one (* more 100))
+(agree "power(x, n)" '(i64 i64) (cadr c) `(fn (x n) ~(body "power" (list `x `n))) (fn (s) (list (word s) (mod (next s) 100))) (* more 100))
+(agree "digits" '(i64) (caddr c) `(fn (x) ~(body "digits" (list `x))) one (* more 100))
+(agree "average(a, b)" '(i64 i64) (cadddr c) `(fn (a b) ~(body "average" (list `a `b))) (fn (s) (list (- (mod s 2000001) 1000000) (- (mod (next s) 2000001) 1000000))) (* more 100))
+(agree "__fswahw32" '(i64) (car l) `(fn (x) ~(c-body swab bits "__fswahw32" (list `x))) one (* more 100))
+(agree "__fswahb32" '(i64) (cadr l) `(fn (x) ~(c-body swab bits "__fswahb32" (list `x))) one (* more 100))
+(def g (c-import "133/given.h" 'given_fnv1a 'given_crc32 'given_find))
+(def (some-bytes s n) (let b (transient (vector)) (letrec go (fn (i s) (if (= i n) (freeze! b) (do (push! b (mod (/ s 9) 256)) (go (+ i 1) (next s))))) (go 0 s))))
+(def (buffer s) (list (some-bytes s (mod s 60))))
+(def poly 3988292384)                ; CRC-32's, reflected
+(def crc-code `(fn (s) ~(body "crc32_bits" (list `s `(vector-length s) poly))))
+(agree "fnv1a" '((slice u8)) (fn (s) ((car g) s (vector-length s))) `(fn (s) ~(body "fnv1a" (list `s `(vector-length s)))) buffer (* more 30))
+(agree "crc32_bits, the polynomial known" '((slice u8)) (fn (s) ((cadr g) s (vector-length s) poly)) crc-code buffer (* more 30))
+(agree "find_byte(s, n, 47)" '((slice u8)) (fn (s) ((caddr g) s (vector-length s) 47)) `(fn (s) ~(body "find_byte" (list `s `(vector-length s) 47))) buffer (* more 30))
+(print "  crc32 of \"123456789\":" ((run crc-code) (vector 49 50 51 52 53 54 55 56 57)) "= 0xcbf43926:" 3421780262)
+
+(print "=== undefined in C: an error here, not a value")
+(report "  average(2147483647, 1), known:" (fn () (body "average" (list 2147483647 1))))
+(def average-k (kernel 'average_k '(i64 i64) 'i64 `(fn (a b) ~(body "average" (list `a `b)))))
+(report "  the same in a kernel:" (fn () ((c-load average-k) 2147483647 1)))
+(report "  the same by run:" (fn () ((run `(fn (a b) ~(body "average" (list `a `b)))) 2147483647 1)))
+
+(print "=== refused, by name")
+(def refused (c-decls "133/refused.h" c-exec parse))
+(map (fn (n) (report (string-append "  " n ":") (fn () `(fn (x) ~(c-body refused bits n (list `x)))))) (list "bump" "by_case" "rotate" "first_of" "half"))
+;; ---------------------------------------- how fast (./eb 133-c-bodies.msp time)
+(def (best f k m) (if (= k 0) m (let* ((t (clock-ns)) (v (f)) (d (- (clock-ns) t))) (best f (- k 1) (if (or (= m 0) (< d m)) d m)))))
+(if (and (pair? (command-line)) (equal? (car (command-line)) "time"))
+    (let* ((v (some-bytes 1 1000000)) (n (vector-length v)) (k (c-load (kernel 'crc_k '((slice u8)) 'i64 crc-code))) (idle (c-load (kernel 'idle_k '((slice u8)) 'i64 `(fn (s) (vector-length s))))))
+      (do (print "crc32 of 1000000 bytes, us: the C" (/ (best (fn () ((cadr g) v n poly)) 9 0) 1000) " the kernel" (/ (best (fn () (k v)) 9 0) 1000)
+                 " a kernel that reads nothing" (/ (best (fn () (idle v)) 9 0) 1000))
+          (print "generating it, us:" (/ (best (fn () `(fn (s) ~(body "crc32_bits" (list `s `(vector-length s) poly)))) 9 0) 1000))))
+    nil)

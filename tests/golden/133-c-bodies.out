@@ -1,0 +1,65 @@
+=== everything known: computed while generating
+  fmix32(1): `1364076727  digits(12345): `5  power(3, 20): `3486784401
+=== x to the 5th: the loop on the exponent is gone
+`(fn (x_1)
+   (let a_2 x_1
+     (let v_3 a_2
+       (let v_4 ((% #<c-function b_u32>) (*% a_2 a_2))
+         (let v_5 ((% #<c-function b_u32>) (*% v_4 v_4))
+           (let v_6 ((% #<c-function b_u32>) (*% v_3 v_5))
+             (let v_7 ((% #<c-function b_u32>) (*% v_5 v_5)) v_6)))))))
+=== the exponent not known: the loop is there
+`(fn (x_1 n_2)
+   (let a_3 x_1
+     (let a_4 n_2
+       (letrec loop_5
+         (fn (r_6 x_7 n_8)
+           (if (not (= n_8 0))
+             (letrec after_9
+               (fn (r_10)
+                 (let v_11 ((% #<c-function b_u32>) (*% x_7 x_7))
+                   (let v_12 ((% #<c-function b_shr>) n_8 1)
+                     (loop_5 r_10 v_11 v_12))))
+               (if (not (= ((% #<c-function b_and>) n_8 1) 0))
+                 (let v_13 ((% #<c-function b_u32>) (*% r_6 x_7))
+                   (after_9 v_13))
+                 (after_9 r_6)))
+             r_6))
+         (loop_5 1 a_3 a_4)))))
+=== a real header: <linux/swab.h>'s __fswahw32, x's halves exchanged
+`(fn (x_1)
+   (let a_2 x_1
+     ((% #<c-function b_or>)
+       ((% #<c-function b_u32>)
+         ((% #<c-function b_shl>) ((% #<c-function b_and>) a_2 65535) 16))
+       ((% #<c-function b_shr>) ((% #<c-function b_and>) a_2 4294901760) 16))))
+=== the C, run and the kernel, on random inputs
+  fmix32 100 inputs: 100 agree
+  power(x, 13) 100 inputs: 100 agree
+  power(x, n) 100 inputs: 100 agree
+  digits 100 inputs: 100 agree
+  average(a, b) 100 inputs: 100 agree
+  __fswahw32 100 inputs: 100 agree
+  __fswahb32 100 inputs: 100 agree
+  fnv1a 30 inputs: 30 agree
+  crc32_bits, the polynomial known 30 inputs: 30 agree
+  find_byte(s, n, 47) 30 inputs: 30 agree
+  crc32 of "123456789": 3421780262 = 0xcbf43926: 3421780262
+=== undefined in C: an error here, not a value
+  average(2147483647, 1), known: LangError: c-body: undefined behaviour: a signed overflow
+  at cbody.eb:34
+  the same in a kernel: LangError: average_k: as-i32: out of i32 range
+  at 133-c-bodies.msp:71
+  the same by run: LangError: as-i32: 2147483648 is out of i32 range
+  in code generated at cbody.eb:104
+=== refused, by name
+  bump: LangError: c-body: a store through a pointer
+  at cbody.eb:33
+  by_case: LangError: c-body: the statement SwitchStmt
+  at cbody.eb:33
+  rotate: LangError: c-body: a shift by an amount not known
+  at cbody.eb:33
+  first_of: LangError: c-body: C's MemberExpr
+  at cbody.eb:33
+  half: LangError: c-body: a value of type double
+  at cbody.eb:33
