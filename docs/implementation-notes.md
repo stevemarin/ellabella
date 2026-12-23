@@ -543,6 +543,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   error raised again without its class, `unclassed`), then `close` and the escape check (`resource-in?`).
   runtime/eb.c's `EB_FOREIGN_CHECK` (`eb_fc_copy`, `eb_fc_release`) gives `c-call`'s string arguments and a kernel
   glue's `sbytes` copies in mappings of their own, unmapped after the call.
+- Since 123d a frame has `every` (runtime/eb.c's `EB_ENTER_REGION`): `eb_leave` and `eb_tail` collect a region of any
+  size, without the threshold or the doubling rule. hosted.eb's `lift` makes one for a function `region-fn?` names,
+  which asks the unit's lookup for `(%region . name)`: unit-text answers from the hint (program state 64, `region?`),
+  set by `hint!`'s `region`. `reserve!` grows a builder's storage once (a vector's to exactly n, a map's table through
+  `eb_map_regrow`, which growing on `map-set!` shares), and `eb_bld`'s `growths` counts each growth
+  (`builder-growths`). Programs may ask `(c-hosted-stats #f)`, their own heap's meters.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

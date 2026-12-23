@@ -286,7 +286,8 @@
         (list 'transient? 1 (fn (as) (string-append "EB_BOOL(eb_kind_is(" (car as) ", K_BLD))")))
         (list 'push! 2 (bin "eb_push")) (list 'vector-set! 3 (bin "eb_vector_set_x"))
         (list 'map-set! 3 (bin "eb_map_set_x")) (list 'map-remove! 2 (bin "eb_map_remove_x"))
-        (list 'freeze! 1 (bin1 "eb_freeze")) (list 'builder-info 1 (bin1 "eb_builder_info"))
+        (list 'freeze! 1 (bin1 "eb_freeze")) (list 'builder-info 1 (bin1 "eb_builder_info")) (list 'reserve! 2 (bin "eb_reserve_x"))
+        (list 'builder-growths 1 (bin1 "eb_builder_growths"))
         (list 'try 1 (bin1 "eb_try"))
         (list 'print -1 (varargs "eb_print")) (list 'error -1 (varargs "eb_error"))
         ;; for the native evaluator (58)
@@ -367,6 +368,8 @@
       (comp e k env tl)))
 (def (pos-lines at) (if (str? at) (list (string-append "eb_pos = " (c-string at) ";")) nil))
 (def (positions? k) (shared-unit? k))   ; only the compiler's units have them
+(def (region-fn? k self)           ; @region (123d): self collects at each return and tail call
+  (and (sym? self) (pair? ((k-global k) (cons '%region self)))))
 (def (shared-unit? k) (pair? ((k-global k) '%shared-unit)))
 ;; A store of the position just stored is dropped: eb_pos changes only at a
 ;; function's own stores, since what it calls puts eb_pos back as it found
@@ -527,7 +530,7 @@
     (do (push! (st-protos st) (string-append head ";"))
         (push! (st-funs st)
                (string-join (append (cons (string-append head " {")
-                                          (append (append twin (if nf nil (list "  EB_ENTER;"))) (append (if (positions? k) (list "  EB_POS_ENTER;") nil)
+                                          (append (append twin (if nf nil (list (if (region-fn? k self) "  EB_ENTER_REGION;" "  EB_ENTER;")))) (append (if (positions? k) (list "  EB_POS_ENTER;") nil)
                                                                       (append guards (if (loops? (car pb)) (list "top:;") nil)))))
                                     (append (indent (if (positions? k) (drop-repeats (car pb)) (car pb)))
                                             (append (if (positions? k) (list "  EB_POS_LEAVE;") nil)

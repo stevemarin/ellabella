@@ -66,6 +66,7 @@ typedef struct eb_frame {
   V *mark;
   long kept; /* words its callees copied into its region */
   struct eb_frame *up;
+  long every; /* @region (123d): collect at each return and tail call, however small the region */
 } eb_frame;
 typedef struct {
   jmp_buf *trap_to;
@@ -357,6 +358,7 @@ typedef struct eb_bld {
   long idx; /* its place in the registry */
   long arena; /* the object program's arena it was made in (49, natively 66); 0: any */
   long seq; /* a map: the next entry's number (94b) */
+  long growths; /* how often its storage grew (123d's builder-growths) */
 } eb_bld;
 enum { B_VEC, B_MAP, B_STR };
 #define EB_UNSET ((V)0x1a) /* an empty slot of a map's table: no value is it */
@@ -444,14 +446,15 @@ static V eb_leave(eb_frame *f, V r) {
   eb_fp = f->up;
   long region = eb_top - f->mark;
   if (eb_top - eb_base > eb_peak) eb_peak = eb_top - eb_base;
-  if (region <= EB_T || (region < 2 * f->kept && (eb_in(r, f->mark) || eb_builders_in(f->mark)))) {
+  if (f->every ? region == 0 : region <= EB_T || (region < 2 * f->kept && (eb_in(r, f->mark) || eb_builders_in(f->mark)))) {
     eb_fp->kept += f->kept; /* its callees' survivors are now the caller's */
     return r;
   }
   eb_fp->kept += eb_collect(f->mark, 1, &r);
   return r;
 }
-#define EB_ENTER eb_frame eb_f = {eb_top, 0, eb_fp}; eb_fp = &eb_f
+#define EB_ENTER eb_frame eb_f = {eb_top, 0, eb_fp, 0}; eb_fp = &eb_f
+#define EB_ENTER_REGION eb_frame eb_f = {eb_top, 0, eb_fp, 1}; eb_fp = &eb_f /* @region (123d) */
 
 /* A call to itself in tail position (51) is a jump: the parameters take the
    new values, and the region, which only builders older than it point
@@ -464,7 +467,7 @@ static void eb_tail(eb_frame *f, long n, V **ps, const V *vals) {
   if (eb_top - eb_base > eb_peak) eb_peak = eb_top - eb_base;
   int in = 0;
   for (long i = 0; i < n; i++) in |= eb_in(nv[i], f->mark);
-  if (region > EB_T && (region >= 2 * f->kept || !(in || eb_builders_in(f->mark))))
+  if (f->every ? region > 0 : region > EB_T && (region >= 2 * f->kept || !(in || eb_builders_in(f->mark))))
     f->kept = eb_collect(f->mark, n, nv);
   for (long i = 0; i < n; i++) *ps[i] = nv[i];
 }
@@ -1955,7 +1958,7 @@ static void eb_vslots(eb_bld *b, long need) { /* a vector builder's slots: a blo
   while (c < need) c *= 2;
   V *blk = realloc(b->slots ? b->slots - 1 : 0, (size_t)(c + 1) * sizeof(V));
   if (!blk) eb_trap("out of memory");
-  b->slots = blk + 1, b->cap = c;
+  b->slots = blk + 1, b->cap = c, b->growths++;
 }
 static void *eb_grow(void *p, long *cap, long need, long size) {
   if (need <= *cap) return p;
@@ -2139,21 +2142,45 @@ static V eb_vector_set_proved(V h, V i, V x) {   /* unchecked-set! (73): as eb_v
   eb_bld_note(b, x);
   return x;
 }
+static void eb_map_regrow(eb_bld *b, long n) { /* a map builder's table, rehashed, with room for n */
+  long cap = eb_cap_for(n);
+  V *tab = malloc(3 * cap * sizeof(V));
+  if (!tab) eb_trap("out of memory");
+  eb_tab_clear(tab, cap);
+  for (long j = 0; j < b->cap; j++)
+    if (b->slots[EB_TS * j] != EB_UNSET)
+      eb_tab_put(tab, cap, b->slots[EB_TS * j], b->slots[EB_TS * j + 1], b->slots[EB_TS * j + 2]);
+  free(b->slots);
+  b->slots = tab, b->cap = cap, b->growths++;
+}
+/* (reserve! b n) -> b, with room for n elements, so that growing to n
+   moves and rehashes nothing (123d): a hint, which changes no value */
+static V eb_reserve_x(V h, V nv) {
+  if (!eb_kind_is(h, K_BLD)) eb_trap("reserve!: not a builder");
+  eb_bld *b = eb_writable(h, eb_bld_of(h) ? eb_bld_of(h)->kind : B_VEC, "reserve!");
+  long n = eb_ival(nv, "reserve!");
+  if (n <= 0) return h;
+  if (b->kind == B_VEC && n > b->cap) {
+    V *blk = realloc(b->slots ? b->slots - 1 : 0, (size_t)(n + 1) * sizeof(V));
+    if (!blk) eb_trap("out of memory");
+    b->slots = blk + 1, b->cap = n, b->growths++;
+  } else if (b->kind == B_STR) b->bytes = eb_grow(b->bytes, &b->cap, n + 1, 1);
+  else if (b->kind == B_MAP && 2 * (n + 1) > b->cap) eb_map_regrow(b, n + 1);
+  return h;
+}
+/* (builder-growths b) -> how often a vector or map builder's storage has
+   grown (reallocated, or a map's table rehashed), reserve!'s own included:
+   the cost reserve! changes (123d) */
+static V eb_builder_growths(V h) {
+  eb_bld *b = eb_kind_is(h, K_BLD) ? eb_bld_of(h) : 0;
+  if (!b) eb_trap("builder-growths: not a live builder");
+  return EB_FIX(b->growths);
+}
 static V eb_map_set_x(V h, V k, V v) {
   eb_bld *b = eb_writable(h, B_MAP, "map-set!");
   long i = eb_find(b->slots, b->cap, k, "map-set!");
   if (i < 0) {
-    if (2 * (b->n + 1) > b->cap) { /* grow, and rehash */
-      long cap = eb_cap_for(b->n + 1);
-      V *tab = malloc(3 * cap * sizeof(V));
-      if (!tab) eb_trap("out of memory");
-      eb_tab_clear(tab, cap);
-      for (long j = 0; j < b->cap; j++)
-        if (b->slots[EB_TS * j] != EB_UNSET)
-          eb_tab_put(tab, cap, b->slots[EB_TS * j], b->slots[EB_TS * j + 1], b->slots[EB_TS * j + 2]);
-      free(b->slots);
-      b->slots = tab, b->cap = cap;
-    }
+    if (2 * (b->n + 1) > b->cap) eb_map_regrow(b, b->n + 1); /* grow, and rehash */
     i = eb_probe(b->slots, b->cap, k, "map-set!");
     b->slots[EB_TS * i] = k, b->slots[EB_TS * i + 2] = EB_FIX(b->seq++);
     b->n++;

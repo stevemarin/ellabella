@@ -1,0 +1,52 @@
+; 123d — hints: memory
+;
+;   ./eb experiments/123d-memory-hints.msp
+;
+; 123's hints change how a program runs, never what it computes. The memory
+; hints, now that 125-128 have settled the model:
+;
+;   (reserve! b n)   a builder's capacity: room for n elements, so growing
+;                    to n reallocates and rehashes nothing. (builder-growths
+;                    b) says how often b's storage has grown, reserve!'s own
+;                    included: the cost it changes.
+;   @region          (hint! f 'region 'f) here: compiled, f collects what it
+;                    made at each return and tail call, however little,
+;                    instead of past a threshold (EB_T, 4096 words, then
+;                    twice what it last kept), so a loop whose garbage goes
+;                    each iteration keeps a smaller peak, for more
+;                    collections. lib/std.ella's @region is the decorator.
+;
+; @unboxed (139) needs 139's unboxed records first: its row is 123e.
+;
+; The acceptance test: each changing a measured cost and no output. The
+; costs are meters, exact; the outputs are printed with and without.
+
+(print "=== 1. a builder's capacity")
+(def (fill-map b i n) (if (= i n) b (fill-map (map-set! b i (* i i)) (+ i 1) n)))
+(def (fill-vec b i n) (if (= i n) b (fill-vec (push! b i) (+ i 1) n)))
+(def (grown b) (let g (builder-growths b) (cons (freeze! b) g)))
+(let* ((plain (grown (fill-map (transient empty-map) 0 100000)))
+       (held (grown (fill-map (reserve! (transient empty-map) 100000) 0 100000))))
+  (do (print "  a map of 100000, the same:" (equal? (car plain) (car held)))
+      (print "  its table grown and rehashed:" (cdr plain) "times; with reserve!:" (cdr held))))
+(let* ((plain (grown (fill-vec (transient (vector)) 0 100000)))
+       (held (grown (fill-vec (reserve! (transient (vector)) 100000) 0 100000))))
+  (do (print "  a vector of 100000, the same:" (equal? (car plain) (car held)))
+      (print "  its storage reallocated:" (cdr plain) "times; with reserve!:" (cdr held))))
+
+(print "=== 2. @region: a loop whose garbage goes each iteration")
+;; each iteration makes a list of 100 (300 words) and keeps its length
+(def (churn i n acc) (if (= i n) acc (churn (+ i 1) n (+ acc (length (range 0 100))))))
+(def (churn-region i n acc) (if (= i n) acc (churn-region (+ i 1) n (+ acc (length (range 0 100))))))
+(hint! churn-region 'region 'churn-region)
+(hint! churn 'compile 'churn)
+(hint! churn-region 'compile 'churn-region)
+(def (heap) (c-hosted-stats #f))           ; (allocated collections copied peak builders now)
+(def (measured f)                          ; (value collections peak)
+  (let* ((a (heap)) (v (f 20000 0)) (b (heap)))
+    (list v (- (cadr b) (cadr a)) (- (cadddr b) (nth a 5)))))
+(let* ((plain (measured (fn (n acc) (churn 0 n acc))))
+       (held (measured (fn (n acc) (churn-region 0 n acc)))))
+  (do (print "  the same:" (= (car plain) (car held)) (car plain))
+      (print "  more collections and a smaller peak with @region, when compiling:"
+             (or (not (compiling?)) (and (> (cadr held) (cadr plain)) (< (caddr held) (caddr plain)))))))

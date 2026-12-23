@@ -97,6 +97,7 @@
                      (cond ((eq? n '%shared-unit) (if keyed (cons 'shared #t) #f))
                            ((eq? n '%callees) (if keyed (cons 'callees #t) #f))   ; (121f)
                            ((and (pair? n) (eq? (car n) '%site)) (if keyed (site-bits (cdr n)) #f))   ; (120)
+                           ((and (pair? n) (eq? (car n) '%region)) (if (region? (cdr n)) (cons 'region #t) #f))   ; @region (123d)
                            ((not (sym? n)) #f)
                            ((not (map-has? globals n)) #f)
                            ((and keyed (noinline? n) (not (equal? key (symbol->string n)))) (list 'dyn))   ; @noinline (123)
@@ -187,6 +188,7 @@
                      (do (vector-fill-0! st 0)
                          (zip-names '(allocated collections copied peak builders) r)))))
      (list 'c-compile -1 (fn (a) (compile-c (a0 a) (if (> (vector-length a) 1) (a1 a) #f))))
+     (list 'c-hosted-stats 1 (fn (a) (if (eq? (a0 a) #f) (c-hosted-stats #f) (lang-error "c-hosted-stats: only #f, this program's heap (123d)"))))
      (list 'c-exec -1 (fn (a) (run-c (a0 a) (if (> (vector-length a) 1) (a1 a) nil)))))))
 (def (the-string s)                ; as prims.py's utf8: string-length, string-ref and substring's message
   (if (str? s) s (lang-error (string-append "not a string: " (show-value s)))))
@@ -476,6 +478,8 @@
                                     (error "scope-check: expected 'eager or 'off"))))
    (list 'transient? 1 (fn (a) (transient? (a0 a))))
    (list 'car 1 (fn (a) (car (pair-of "car" (a0 a)))))
+   (list 'reserve! 2 (fn (a) (reserve! (in-arena-of (a0 a) "reserve!") (a1 a))))   ; a builder's capacity (123d)
+   (list 'builder-growths 1 (fn (a) (builder-growths (a0 a))))
    (list 'list-drop 2 (fn (a) (list-drop (a0 a) (a1 a))))   ; base.eb's nth and length (126): a jump in a run
    (list 'list-length 1 (fn (a) (list-length (a0 a))))
    (list 'cdr 1 (fn (a) (cdr (pair-of "cdr" (a0 a)))))
@@ -3546,7 +3550,7 @@
     (cond ((in-list? what '(static dynamic))   ; (123c) a staged function's, compiling or not
            (let why (staged-hint! v what (if (pair? hint) (cdr hint) nil)) (if (str? why) (say why) nil)))
           ((eq? what 'pure) (let why (if (sym? name) (impure-why name) "it isn't a module-level def") (if (str? why) (say why) nil)))
-          ((not (in-list? what '(compile cold noinline inline))) (say "no such hint"))
+          ((not (in-list? what '(compile cold noinline inline region))) (say "no such hint"))
           ((not compiling) nil)
           ((eq? tier #f) (say "it isn't a function the tiers run (a staged function is the evaluator's)"))
           ((eq? what 'compile)
@@ -3554,6 +3558,7 @@
                (if (tier-compiled? tier) nil (say "the hosted tier can't compile it: it stays interpreted"))))
           ((eq? what 'cold) (vector-set! tier 1 3))
           ((eq? what 'inline) (if (inline-recursive? name) (say "it calls itself: it is called, not inlined") (map-set! (st 64) name 'inline)))
+          ((eq? what 'region) (map-set! (st 64) name 'region))
           (else (map-set! (st 64) name #t)))))
 ;; A def a decorator made (gen_def, while the file is built) isn't one
 ;; run-def-or-form defined: known by name (state 28) and tiered here.
@@ -3576,6 +3581,7 @@
   (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled)))
 (def (noinline? n) (and (sym? n) (eq? (map-get (st 64) n #f) #t)))
 (def (inline? n) (and (sym? n) (eq? (map-get (st 64) n #f) 'inline)))   ; (123b)
+(def (region? n) (and (sym? n) (eq? (map-get (st 64) n #f) 'region)))   ; (123d)
 (def (inline-recursive? n) (let c (fn-core-of n) (or (eq? c #f) (occurs? n c))))
 ;; Why def name isn't pure, or #f: an effect it names, or a def it calls
 ;; that names one, the path to it given. A function it is given isn't

@@ -28,7 +28,7 @@ export empty_queue enqueue dequeue queue_empty? empty_deque push_front push_back
 export empty_heap heap_push heap_pop heap_empty?
 export grid grid_width grid_height grid_in? grid_get grid_set neighbours neighbours8 grid_positions grid_find
 export fmt regex to_text pad_left pad_right
-export memo with_memo with_fakes compile cold noinline pure inline static dynamic
+export memo with_memo with_fakes compile cold noinline pure inline static dynamic region
 
 # ---------------------------------------------------------------- lists
 ## Lists
@@ -1106,3 +1106,19 @@ splice dynamic(p: syntax, d: syntax):
     gen_do([gen_def(body, gen_fn(map(car, ps), fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))),
             gen_def(name, gen_app(`(staged_fn), [lift(name), gen_app(`(list), map(x => lift(cdr(x)), ps)), gen_global(body)])),
             gen_app(`(hint!), [gen_global(name), gen_app(`(list), [lift('dynamic), lift(index_of(ps))]), lift(name)])])
+## `@region` before `def f(...)`: f is compiled, as with `@compile`, and collects what it made at each return and each
+## tail call, however little, instead of past a threshold (4096 words, then twice what it last kept): a loop whose
+## garbage goes each iteration keeps a smaller peak, for more collections (123d). It changes no value.
+splice region(d: syntax):
+    def bad(what): syntax_error(d, string_append("region: ", what))
+    parts = syntax_parts(d)
+    if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
+        bad("expected def f(x, ...): body after @region")
+    hs = syntax_parts(cadr(parts))
+    name = syntax_datum(car(hs))
+    ps = map(syntax_datum, cdr(hs))
+    def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
+    if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @region"))
+    def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
+    gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('region), lift(name)]),
+            gen_app(`(hint!), [gen_global(name), lift('compile), lift(name)])])

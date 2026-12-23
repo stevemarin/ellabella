@@ -1,0 +1,8 @@
+=== 1. a builder's capacity
+  a map of 100000, the same: #t
+  its table grown and rehashed: 17 times; with reserve!: 1
+  a vector of 100000, the same: #t
+  its storage reallocated: 15 times; with reserve!: 1
+=== 2. @region: a loop whose garbage goes each iteration
+  the same: #t 2000000
+  more collections and a smaller peak with @region, when compiling: #t

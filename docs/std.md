@@ -1348,3 +1348,13 @@ hand). `generated(f, k, n)` is that function, n among its parameters.
 @dynamic(n)
 def scale[unit, n](x): unit_of(unit) * n * x
 ```
+
+### `region`
+
+```python
+splice region(d: syntax)
+```
+
+`@region` before `def f(...)`: f is compiled, as with `@compile`, and collects what it made at each return and each
+tail call, however little, instead of past a threshold (4096 words, then twice what it last kept): a loop whose garbage
+goes each iteration keeps a smaller peak, for more collections (123d). It changes no value.
