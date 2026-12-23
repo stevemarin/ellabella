@@ -197,7 +197,7 @@
           ((pair? t)
            (cond ((eq? (car t) 'slice) (cat (list "(slice " (cg-ctshow (cadr t)) ")")))
                  ((eq? (car t) 'mslice) (cat (list "(inout (slice " (cg-ctshow (cadr t)) "))")))
-                 ((eq? (car t) 'variant) (cat (list "(variant " (name-text (cadr t)) ")")))
+                 ((eq? (car t) 'variant) (cat (list "(variant " (name-text (cadr t)) ")"))) ((eq? (car t) 'vec) (cat (list "(vec " (cg-ctshow (cadr t)) " " (int-text (caddr t)) ")")))
                  (else (name-text (cadr t)))))
           ((eq? t 'long) "i64")
           ((sym? t) (symbol->string t))
@@ -473,7 +473,7 @@
         ((and (sym? h) (not (map-has? env h)) (not (has? cg 'funs h))) (cf-of ((cg-cfg cg 'global-value) h)))
         (else #f)))
 (def (cf-kernel-types cf)          ; -> (parameter types . result type), or an OffshoreError
-  (letrec kt (fn (t what) (cond ((or (eq? t 'i64) (eq? t 'ptr)) 'long) ((eq? t 'str) 'str) ((and (pair? t) (eq? (car t) 'slice)) (list 'slice (kt (cadr t) what))) ((and (pair? t) (eq? (car t) 'inout)) (list 'mslice (kt (cadr (cadr t)) what))) ((eq? t 'f64) 'f64) ((eq? t 'bool) 'bool) ((and (sym? t) (pair? (sized-info t))) t)
+  (letrec kt (fn (t what) (cond ((or (eq? t 'i64) (eq? t 'ptr)) 'long) ((eq? t 'str) 'str) ((and (pair? t) (eq? (car t) 'slice)) (list 'slice (kt (cadr t) what))) ((and (pair? t) (eq? (car t) 'inout)) (list 'mslice (kt (cadr (cadr t)) what))) ((eq? t 'f64) 'f64) ((eq? t 'bool) 'bool) ((and (sym? t) (pair? (sized-info t))) t) ((vec-type? t) (list 'vec (kt (cadr t) what) (caddr t)))
                              (else (offshore-error (cat (list (cf-name cf) ": its " what " is C type " (show-value t) ", which no kernel type is"))))))
     (cons (map (fn (t) (kt t "parameter")) (cf-params cf)) (kt (cf-result cf) "result"))))
 ;; A C function's preconditions come from its contract's requires since
@@ -659,7 +659,7 @@
                                       (tunify (read-view ta t) t (string-append "an argument of " (cf-name cf))))))   ; an inout slice where C reads one (130a)
                       (n-from e 1) cpts)
                (put! cg 'c-calls (n-id e) cf)
-               (decl-default! cg (string-append "#include " (cf-header cf)) (include-line cg (cf-header cf)))
+               (cf-declare! cg cf kt)
                (read-type cg e (cdr kt)))))
         ((and (sym? h) (not (map-has? env h)) (not (has? cg 'funs h)) (is-module-fn? cg h))
          (let* ((ts (map (fn (a) (infer cg a env)) (n-from e 1))) (inst (kernel-instance cg h ts)))
@@ -785,7 +785,7 @@
                                                                        "  int64_t tag;" "  union {")
                                                                  (append cases (list "  } u;" "};\n#endif")))))))))
                  (cat (list "const struct " (cg-c-name v) " *")))))
-          ((pair? t)                   ; a slice: a pointer and a length
+          ((vec-type? t) (vec-ctype cg t)) ((pair? t)   ; a slice: a pointer and a length
            (let* ((elt (ctype cg (cadr t))) (writable (eq? (car t) 'mslice))
                   (name (string-append (if writable "msp_mslice_" "msp_slice_")
                                        (drop-non-word (if (or (is-int (cadr t)) (eq? (tfind (cadr t)) 'f64)) (cg-ctshow (cadr t))
@@ -975,7 +975,7 @@
                                                       (cond ((and (str? pre) (not (pre-meets? cg pre x))) (cat (list "msp_" pre "(" a ")")))
                                                             ;; a ptr cast (129b), a slice's pointer, a count or a
                                                             ;; nonnull pointer checked in a debug build (130)
-                                                            (else (cf-arg-c cg a t x role args)))))
+                                                            (else (if (inline-cf? cf) (inline-arg cg a t) (cf-arg-c cg a t x role args))))))
                                                   (zip4 args (cf-params cf) (n-from e 1) (cf-pre-roles cf pres))))
                                   (if (returns-nonnull? cf) ")" "") (if (eq? (cf-result cf) 'ptr) "))" ")")))))))
           ((and (sym? name) (has? cg 'lifted name))
@@ -1470,7 +1470,7 @@
                     (if (and (record? cf) (every? kernel-c-type? (cons (cf-result cf) (cf-params cf))))
                         (let as-i64 (fn (t) (if (eq? t 'ptr) 'i64 t)) (list (map as-i64 (cf-params cf)) (as-i64 (cf-result cf)) (cf-name cf)))   ; slices: 130
                         #f)))))
-(def (kernel-c-type? t) (or (eq? t 'i64) (eq? t 'ptr) (eq? t 'str) (and (pair? t) (eq? (car t) 'slice) (kernel-c-type? (cadr t))) (and (pair? t) (eq? (car t) 'inout) (kernel-c-type? (cadr t))) (eq? t 'f64) (eq? t 'bool) (and (sym? t) (pair? (sized-info t)))))
+(def (kernel-c-type? t) (or (vec-type? t) (eq? t 'i64) (eq? t 'ptr) (eq? t 'str) (and (pair? t) (eq? (car t) 'slice) (kernel-c-type? (cadr t))) (and (pair? t) (eq? (car t) 'inout) (kernel-c-type? (cadr t))) (eq? t 'f64) (eq? t 'bool) (and (sym? t) (pair? (sized-info t)))))
 (def (emit-instances cg)           ; one C function for each module function and set of types (38)
   (let* ((insts (buf-list (cg-get cg 'insts)))
          (firsts (letrec go (fn (is seen) (cond ((null? is) nil)
@@ -2147,3 +2147,27 @@
          "static inline int64_t msp_left(int64_t n, int64_t i, int64_t c, int64_t m) {\n"
          "  if (i < 0 || i > ((int64_t)1 << 62)) return 0;\n  i += c;\n  if (i < 0 || m <= i) return 0;\n"
          "  return m - i < n ? m - i : n;\n}\n#endif")))
+;; ---------------------------------------------------------------- vectors, and C written inline (136)
+;; (vec t n), t long or f64: C's vector of n lanes (vector_size), what
+;; lib/vec.eb's functions take and return. Those are C functions (39) whose
+;; header is their definition, which goes into the unit where a #include
+;; would; a slice reaches one whole, so it can check an index.
+(def (vec-type? t) (and (pair? t) (eq? (car t) 'vec)))
+(def (vec-ctype cg t)              ; more than 4 lanes: a struct of parts of 4, which cc keeps in registers
+  (let* ((n (caddr t)) (name (string-append "msp_" (string-append (if (eq? (cg-tres (cadr t)) 'f64) "f64x" "i64x") (int-text n)))) (guard (cat (list "#ifndef " (upper name) "\n#define " (upper name) "\ntypedef "))))
+    (do (if (<= n 4)
+            (decl-default! cg name (cat (list guard (ctype cg (cadr t)) " " name " __attribute__((vector_size(" (int-text (* 8 n)) ")));\n#endif")))
+            (let part (vec-ctype cg (list 'vec (cadr t) 4))
+              (decl-default! cg name (cat (list guard "struct { " part " " (join ", " (map (fn (k) (string-append "c" (int-text k))) (count-to (/ n 4)))) "; } " name ";\n#endif")))))
+        name)))
+(def (count-to n) (letrec go (fn (k) (if (= k n) nil (cons k (go (+ k 1))))) (go 0)))
+(def (inline-cf? cf) (bytes-at? (cf-header cf) "#ifndef MSP_INLINE_" 0))
+(def (cf-declare! cg cf kt)        ; what a unit needs before it calls cf
+  (if (inline-cf? cf)
+      (do (each (fn (t) (ctype cg t)) (append (car kt) (list (cdr kt))))
+          (decl-default! cg (string-append "#inline " (cf-name cf)) (cf-header cf)))
+      (decl-default! cg (string-append "#include " (cf-header cf)) (include-line cg (cf-header cf)))))
+(def (inline-arg cg a t)
+  (if (and (pair? t) (eq? (car t) 'slice))
+      (cat (list "((" (ctype cg (list 'slice (if (eq? (cadr t) 'i64) 'long (cadr t)))) "){(" a ").p, (" a ").n})"))
+      a))

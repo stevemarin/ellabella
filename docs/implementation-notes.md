@@ -528,6 +528,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 124c `static-name?` takes `in-def`: a `print` a def the statement reaches names is static, noted in its `seen`
   as `%prints`, so `static-form?` answers `'prints`; a suggestion's slot 6 and the JSON's `prints` say so, and
   `prof-suggest-out` and server.js's diagnostic add that its lines would be printed while building.
+- Since 136 a kernel type may be `(vec t n)`, which only C functions take and return: lib/vec.eb's operations are
+  `c-function` values whose header is their definition's text, starting `#ifndef MSP_INLINE_`. `cf-declare!` (cgen.eb)
+  puts that text in the unit instead of an `#include`, and `inline-arg` passes a slice whole. More than 4 lanes are a
+  struct of 4-lane parts: GCC kept a 64-byte vector in memory on AVX2, and its dot product was slower than scalar.
 - Since 135 `c-load` makes a kernel again with cgen.eb's `fast` set (`kernel-made`, native.eb), so `kernel-source`
   still shows the plain C. `fast-letrec` and `fast-while` put blocks before a loop's own C and change nothing after
   them. A block commits only if the OR of `x + 2^k` over its unknown operands has no bit above `k`, with `k` the

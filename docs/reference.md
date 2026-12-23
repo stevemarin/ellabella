@@ -863,6 +863,14 @@ and `c-emit`; its `kernel-report` counts the loops with blocks as `block-loops`.
 own C at `-O2`, and `(c-load k 'check-proofs)` that C with its proofs checked. `c-compile` and `c-time` use the
 machine's flags for C with the line `/* msp: native */`; `c-emit` and `eb build` write no such line.
 
+Vectors written by the program are [lib/vec.eb](../lib/vec.eb)'s (136): `(vec t n)` is the operations on `n` lanes (2,
+4, 8 or 16) of `i64` or `f64`, and each, such as `(vec-add v a b)` or `(vec-load v xs i)`, takes code and returns code.
+In a kernel a vector is GCC's and Clang's `vector_size`, and under `run` a vector of `n` elements, with the same bits.
+`i64` lanes wrap. `(vec-sum v a)` adds the lanes in order, so a sum by lanes is a different function from a sum in
+order, and the program picks. `(vec-fold v u vs zero f finish)` writes the loop, with `u` accumulators and proved
+loads, and `finish` the rest after it. `(c-inline name params result text f)` makes a C function from its definition's
+text, with `f` its meaning at stage 0. That the two agree is for a test to show.
+
 A kernel's variant can be chosen by timing it (134). With [lib/tune.eb](../lib/tune.eb),
 `(tuner dir c-compile c-exec read-file write-file)` holds the effects it needs and the directory choices are kept in,
 and `(tune t kernels setup call)` is the index of the fastest of `kernels` on this machine: `setup` is C that makes the

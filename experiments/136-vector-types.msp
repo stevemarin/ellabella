@@ -1,0 +1,146 @@
+; 136 — vector types in kernels
+;
+;   ./eb experiments/136-vector-types.msp
+;
+; 135 has cc find the vectors; here the program writes them. lib/vec.eb's
+; (vec t n) is a value of n lanes: C's vector_size in a kernel, a vector of
+; n elements under run. A float's sum by lanes adds in another order than a
+; sum in order, so it is another function: the program asks for it, and C and
+; run then agree on every bit of it.
+;
+; The acceptance test: a float dot product and an integer histogram with 4
+; and with 8 lanes, agreeing with run bit for bit and faster than 135's C for
+; the same kernels.
+
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+(import "../lib/tune.eb")
+(import "../lib/vec.eb")
+
+;; ---------------------------------------- a float dot product
+(def dot-code                        ; in order: cc may not reorder it
+  `(fn (a b) (letrec go (fn (i s) (if (or (>= i (vector-length a)) (>= i (vector-length b))) s
+                                      (go (+ i 1) (+ s (* (vector-ref a i) (vector-ref b i))))))
+               (go 0 0.0))))
+(def (dot-lanes n u)                 ; u accumulators of n lanes, then the rest in order
+  (let v (vec 'f64 n)
+    `(fn (a b)
+       ~(vec-fold v u (list `a `b) (vec-splat v `0.0)
+          (fn (accs p) (map (fn (k) (vec-add v (list-ref accs k) (vec-mul v (vec-load v `a (vec-shift p (* k n))) (vec-load v `b (vec-shift p (* k n)))))) (range 0 u)))
+          (fn (accs i) `(letrec rest (fn (i s) (if (or (>= i (vector-length a)) (>= i (vector-length b))) s
+                                                   (rest (+ i 1) (+ s (* (vector-ref a i) (vector-ref b i))))))
+                          (rest ~i ~(vec-sum v (foldl (fn (x y) (vec-add v x y)) (car accs) (cdr accs))))))))))
+(def (list-ref xs k) (if (= k 0) (car xs) (list-ref (cdr xs) (- k 1))))
+
+;; ---------------------------------------- an integer histogram
+;; of (x - 1000) / 16, cut to 0 .. 255
+(def bin-code
+  `(fn (xs h) (letrec go (fn (i) (if (>= i (vector-length xs)) 0
+                                     (let k (/ (- (vector-ref xs i) 1000) 16)
+                                       (let k (if (< k 0) 0 (if (> k 255) 255 k))
+                                         (do (vector-set! h k (+ (vector-ref h k) 1)) (go (+ i 1)))))))
+                (go 0))))
+(def (bin-lanes n)
+  (let v (vec 'i64 n)
+    `(fn (xs h)
+       ~(vec-fold v 1 (list `xs) `0
+          (fn (accs p)
+            (let k (vec-min v (vec-max v (vec-shr v (vec-sub v (vec-load v `xs p) (vec-splat v `1000)) 4) (vec-splat v `0)) (vec-splat v `255))
+              (list `(let ks ~k ~(gen-do (append (map (fn (j) `(let k ~(vec-lane v `ks j) (vector-set! h k (+ (vector-ref h k) 1)))) (range 0 n)) (list `0)))))))
+          (fn (accs i) `(letrec rest (fn (i) (if (>= i (vector-length xs)) 0
+                                     (let k (/ (- (vector-ref xs i) 1000) 16)
+                                       (let k (if (< k 0) 0 (if (> k 255) 255 k))
+                                         (do (vector-set! h k (+ (vector-ref h k) 1)) (rest (+ i 1)))))))
+                          (rest ~i)))))))
+(def floats '(slice f64))
+(def dot (kernel 'dot (list floats floats) 'f64 dot-code))
+(def dot4 (kernel 'dot4 (list floats floats) 'f64 (dot-lanes 4 1)))
+(def dot8 (kernel 'dot8 (list floats floats) 'f64 (dot-lanes 8 1)))
+(def bins (kernel 'bins '((slice i64) (inout (slice i64))) 'i64 bin-code))
+(def bins4 (kernel 'bins4 '((slice i64) (inout (slice i64))) 'i64 (bin-lanes 4)))
+(def bins8 (kernel 'bins8 '((slice i64) (inout (slice i64))) 'i64 (bin-lanes 8)))
+
+(print "=== each operation, in C and under run")
+(def (same? a b) (if (float? a) (eq? a b) (equal? a b)))   ; eq? of floats: the same bits
+(def (all-same? xs ys) (if (null? xs) (null? ys) (and (pair? ys) (same? (car xs) (car ys)) (all-same? (cdr xs) (cdr ys)))))
+(def odd-floats '(0.0 -0.0 1.5 -2.5 0.1 1e-310 1.7976931348623157e+308 +inf.0 -inf.0 +nan.0 3.0 -7.25 1e17 -1e17 0.3 2.0))
+(def odd-ints '(0 1 -1 9223372036854775807 -9223372036854775807 3037000500 -16 15 1000 -1000 7 -7 4294967296 -4294967297 255 256))
+(def (turned xs k) (if (= k 0) xs (turned (append (cdr xs) (list (car xs))) (- k 1))))
+;; a kernel that applies f to 16 numbers from each of xs and ys, n at a time
+(def (on-lanes t n f)
+  (let v (vec t n)
+    `(fn (xs ys out) ~(gen-do (append (map (fn (k) (vec-store! v `out (lift (* k n)) (f v (vec-load v `xs (lift (* k n))) (vec-load v `ys (lift (* k n)))))) (range 0 (/ 16 n))) (list `0))))))
+(def (agrees t n name f)
+  (let* ((code (on-lanes t n f)) (s (list 'slice t))
+         (k (c-load (kernel (string->symbol (string-append name (show n))) (list s s (list 'inout s)) 'i64 code))) (r (run code))
+         (odd (if (eq? t 'f64) odd-floats odd-ints)) (zero (list->vector (map (fn (x) (if (eq? t 'f64) 0.0 0)) odd))))
+    (letrec go (fn (j) (or (= j 16)
+                           (let* ((xs (list->vector odd)) (ys (list->vector (turned odd j))) (out (transient zero)))
+                             (and (all-same? (vector->list (cadr (k xs ys zero))) (do (r xs ys out) (vector->list (freeze! out)))) (go (+ j 1))))))
+      (go 0))))
+(def (backwards n) (map (fn (k) (- (- n 1) k)) (range 0 n)))
+(def both
+  (list (list "add" vec-add) (list "sub" vec-sub) (list "mul" vec-mul) (list "min" vec-min) (list "max" vec-max)
+        (list "select" (fn (v a b) (vec-select v (vec-lt v a b) b a))) (list "le" (fn (v a b) (vec-select v (vec-le v a b) a (vec-splat v (vec-lane v b 1)))))
+        (list "eq" (fn (v a b) (vec-select v (vec-eq v a b) a (vec-add v a b)))) (list "shuffle" (fn (v a b) (vec-shuffle v a (backwards (vec-lanes v)))))
+        (list "sum" (fn (v a b) (vec-splat v (vec-sum v a)))) (list "of" (fn (v a b) (vec-of v (map (fn (k) (vec-lane v (if (= (mod k 2) 0) a b) k)) (range 0 (vec-lanes v))))))))
+(def for-floats (list (list "div" vec-div)))
+(def for-ints (list (list "shr" (fn (v a b) (vec-shr v a 3))) (list "shr63_" (fn (v a b) (vec-shr v a 63))) (list "shl" (fn (v a b) (vec-shl v a 5))) (list "shl0_" (fn (v a b) (vec-shl v a 0)))))
+(def (agreement t ops)
+  (print " " t (map car ops))
+  (print "    agree with 2, 4, 8 and 16 lanes:"
+         (map (fn (n) (foldl (fn (ok o) (and ok (agrees t n (string-append (symbol->string t) (car o)) (cadr o)))) #t ops)) '(2 4 8 16))))
+(agreement 'f64 (append both for-floats))
+(agreement 'i64 (append both for-ints))
+
+(print "=== the kernels, in C and under run")
+(def (next s) (mod (+ (* s 1103515245) 12345) 2147483648))
+(def (random n s f) (letrec go (fn (n s acc) (if (= n 0) (list->vector acc) (go (- n 1) (next s) (cons (f (/ s 8)) acc)))) (go n s nil)))
+(def (a-float r) (/ (int->float (- (mod r 2000001) 1000000)) 7.0))
+(def (an-int r) (- (mod r 6000) 200))
+(def lengths '(0 1 3 4 5 7 8 9 15 16 17 31 33 100 1001))
+(def (every f xs) (or (null? xs) (and (f (car xs)) (every f (cdr xs)))))
+(def (dot-agrees k code)
+  (let* ((c (c-load k)) (r (run code)))
+    (every (fn (n) (let* ((a (random n (+ n 1) a-float)) (b (random (+ n (mod n 3)) (+ n 2) a-float))) (same? (c a b) (r a b)))) lengths)))
+(print "  the dot product with 4 lanes:" (dot-agrees dot4 (dot-lanes 4 1)) " 8:" (dot-agrees dot8 (dot-lanes 8 1))
+       " 4 lanes, 4 accumulators:" (dot-agrees (kernel 'dot16 (list floats floats) 'f64 (dot-lanes 4 4)) (dot-lanes 4 4)))
+(def a (random 1001 5 a-float))
+(def b (random 1001 6 a-float))
+(print "  its value isn't the sum in order's:" (not (same? ((c-load dot4) a b) ((c-load dot) a b))) ((c-load dot4) a b) ((c-load dot) a b))
+(def none (random 256 1 (fn (r) 0)))
+(def (bins-agree k code)
+  (let* ((c (c-load k)) (r (run code)) (plain (c-load bins)))
+    (every (fn (n) (let* ((xs (random n (+ n 9) an-int)) (h (transient none)) (new (cadr (c xs none))))
+                     (and (equal? new (do (r xs h) (freeze! h))) (equal? new (cadr (plain xs none))))))
+           lengths)))
+(print "  the histogram with 4 lanes:" (bins-agree bins4 (bin-lanes 4)) " 8:" (bins-agree bins8 (bin-lanes 8)))
+
+(print "=== refused, and trapped")
+(def (report label thunk) (print " " label (cdr (try thunk))))
+(def v4 (vec 'f64 4))
+(def past `(fn (xs i) ~(vec-sum v4 (vec-load v4 `xs `i))))
+(def past-c (c-load (kernel 'past (list floats 'i64) 'f64 past)))
+(map (fn (i) (report (string-append "a load at " (show i) " of 6, in C and under run:") (fn () (list (cdr (try (fn () (past-c (vector 1.0 2.0 3.0 4.0 5.0 6.0) i)))) (cdr (try (fn () ((run past) (vector 1.0 2.0 3.0 4.0 5.0 6.0) i)))))))) '(-1 2 3))
+(report "4 lanes and 8:" (fn () (kernel 'mixed (list floats) 'f64 `(fn (xs) ~(vec-sum v4 (vec-add v4 (vec-splat v4 `1.0) (vec-splat (vec 'f64 8) `1.0)))))))
+(report "a float's shift:" (fn () (vec-shr v4 (vec-splat v4 `1.0) 1)))
+(report "3 lanes:" (fn () (vec 'f64 3)))
+(report "past a proof:" (fn () (run `(fn (xs) ~(with-length `xs 4 (fn (p) (vec-sum v4 (vec-load v4 `xs (vec-shift p 4)))))))))
+
+(print "=== the speed, against 135's C, on 4096 numbers")
+(def dir (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/136.XXXXXX")))
+(def setup "static volatile int64_t n = 4096; static double A[4096], B[4096]; static int64_t X[4096], H[256];
+__attribute__((constructor)) static void fill(void) { unsigned s = 1; for (int i = 0; i < 4096; i++) A[i] = i * 0.1, B[i] = i * 0.3, s = s * 1103515245 + 12345, X[i] = (s >> 8) % 6000 - 200; }
+")
+(def (times ks call try) (caddr (tune-times (tuner (string-append dir "/" (show try)) c-compile c-exec read-file write-file) (map kernel-fast ks) setup call)))
+(def (leasts xs ys) (if (null? xs) nil (cons (if (< (car xs) (car ys)) (car xs) (car ys)) (leasts (cdr xs) (cdr ys)))))
+;; up to 8 measurements on a busy machine, a kernel's time the least of its times
+(def (shown ks call fits) (letrec go (fn (k least) (or (fits least) (and (< k 8) (go (+ k 1) (leasts least (times ks call k)))))) (go 1 (times ks call 0))))
+(def (faster a b percent) (<= (* percent a) (* 100 b)))   ; b takes percent of a's time, or more
+(print "  the dot product: 4 lanes over 2 times as fast, 8 faster:"
+       (shown (list dot4 dot8 dot) (fn (f) (string-append f "((msp_slice_f64){A, n}, (msp_slice_f64){B, n})"))
+              (fn (ts) (and (faster (car ts) (caddr ts) 200) (faster (cadr ts) (caddr ts) 105)))))
+(print "  the histogram: 4 lanes faster, and 8:"
+       (shown (list bins4 bins8 bins) (fn (f) (string-append f "((msp_slice_i64){X, n}, (msp_mslice_i64){H, 256})"))
+              (fn (ts) (and (faster (car ts) (caddr ts) 105) (faster (cadr ts) (caddr ts) 105)))))
+(def cleaned (c-exec "rm" (list "-r" dir)))
