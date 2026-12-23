@@ -1302,3 +1302,18 @@ splice pure(d: syntax)
 
 `@pure` before `def f(...)`: a claim, checked when f is defined, that f has no effects: it names none, and neither do
 the defs it calls. A function it is given isn't checked. A false claim is a warning naming the effect.
+
+### `inline`
+
+```python
+splice inline(d: syntax)
+```
+
+`@inline` before `def f(...)`: patched code (122) that calls f runs f's body in place, not a call back through f's
+tier. Compiled code needs no hint: a module-level callee is already in its caller's C, which `cc` inlines. A recursive
+f is called, as before.
+
+```python
+@inline
+def clamp(x): if x < 0: 0 else: x
+```

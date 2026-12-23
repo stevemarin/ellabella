@@ -98,7 +98,7 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 ./eb [--cache=DIR [--cache-trace]] [--erase-check] [--check-proofs] [--check-core] [--unchecked] file.msp   # --cache-trace: each def's fate, a store's why (117)
 ./eb -v file.ella                           # an error with every position it names, the prelude's too (104)
 ./eb --erased file.ella                     # the program run with its staging erased (113): brackets and run the identity, f[k] f called with k
-./eb --no-hints file.ella                   # the program run with its hints ignored (123): @compile, @cold, @noinline, @pure
+./eb --no-hints file.ella                   # the program run with its hints ignored (123): @compile, @cold, @noinline, @inline, @pure
 ./eb --record=LOG | --replay=LOG [--stop-at=N] file.ella  # its effects logged, or given back from the log (114); stopped at evaluator step N
 ./eb debug [--json] [--break=file:line ...] [--replay=LOG] file.ella  # run under the debugger (115): commands on stdin (help), back replays
 ./eb --profile file.ella                    # run interpreted, then each def's steps and allocations, the most first (116); .eb-cache/profile/FILE.json for the language server

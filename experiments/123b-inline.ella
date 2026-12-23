@@ -1,0 +1,65 @@
+# 123b — hints: @inline, typed parameters, decorators' defs tiered
+#
+#   ./eb experiments/123b-inline.ella
+#
+# Patched code (122) calls a module-level function through its tier: the
+# evaluator's record, then the callee's own patched or interpreted code. A
+# def hinted @inline is run in place instead: the caller's patch evaluates
+# the arguments into slots of their own and patches the callee's body over
+# them (native.eb's pt-call), up to four deep. A callee that calls itself
+# is called, with a warning. Compiled code needs no hint: a module-level
+# callee is in its caller's unit already, which cc inlines.
+#
+# What 123 left: a hint on a typed def keeps its types (its checks, at run
+# time and in the type check); one on a [ ] def is an error, as it was; a
+# def a decorator makes (@memo's three) is defined as any def is and
+# tiered (fibm below, compiled when hot).
+#
+# The acceptance test: @inline making a patched loop at least twice as
+# fast and its output unchanged, its errors where the interpreter has them.
+
+import "../lib/std.ella" inline compile memo
+
+def warm(f, k):
+    if k == 0: nil
+    else:
+        f()
+        warm(f, k - 1)
+
+print("=== a patched loop, its callee called and inlined")
+def clamp(x): if x < 0: 0 elif x > 100: 100 else: x
+@inline
+def clamp_i(x): if x < 0: 0 elif x > 100: 100 else: x
+def run(n, acc): if n == 0: acc else: run(n - 1, acc + clamp(n % 300 - 100))
+def run_i(n, acc): if n == 0: acc else: run_i(n - 1, acc + clamp_i(n % 300 - 100))
+warm(() => run(100, 0), 20)
+warm(() => run_i(100, 0), 20)
+def timed(f):
+    t0 = clock_ns()
+    r = f()
+    [r, clock_ns() - t0]
+plain = timed(() => run(30000, 0))
+inlined = timed(() => run_i(30000, 0))
+print(nth(plain, 0), nth(inlined, 0))
+print("both patched, when compiling:", not compiling?() or (patched?(run) and patched?(run_i)))
+print("inlined at least twice as fast, when compiling:", not compiling?() or 2 * nth(inlined, 1) < nth(plain, 1))
+print(cdr(try(() => run_i(3, unchecked("a")))))
+
+print("")
+print("=== one that calls itself: called")
+@inline
+def down(n): if n == 0: 0 else: down(n - 1)
+print(down(5))
+
+print("")
+print("=== a typed def keeps its types")
+@compile
+def typed(n: int) -> int: n + 1
+print(typed(1), cdr(try(() => typed(unchecked("x")))))
+
+print("")
+print("=== a decorator's defs, tiered")
+@memo
+def fibm(n): if n < 2: n else: fibm(n - 1) + fibm(n - 2)
+for k in range(0, 3000): fibm(60)
+print(fibm(60), "compiled when hot, when compiling:", not compiling?() or compiled?(fibm))

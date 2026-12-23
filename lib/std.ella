@@ -28,7 +28,7 @@ export empty_queue enqueue dequeue queue_empty? empty_deque push_front push_back
 export empty_heap heap_push heap_pop heap_empty?
 export grid grid_width grid_height grid_in? grid_get grid_set neighbours neighbours8 grid_positions grid_find
 export fmt regex to_text pad_left pad_right
-export memo with_memo with_fakes compile cold noinline pure
+export memo with_memo with_fakes compile cold noinline pure inline
 
 # ---------------------------------------------------------------- lists
 ## Lists
@@ -1033,3 +1033,21 @@ splice pure(d: syntax):
     if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @pure"))
     def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
     gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('pure), lift(name)])])
+## `@inline` before `def f(...)`: patched code (122) that calls f runs f's body in place, not a call back through f's
+## tier. Compiled code needs no hint: a module-level callee is already in its caller's C, which `cc` inlines. A
+## recursive f is called, as before.
+##
+##     @inline
+##     def clamp(x): if x < 0: 0 else: x
+splice inline(d: syntax):
+    def bad(what): syntax_error(d, string_append("inline: ", what))
+    parts = syntax_parts(d)
+    if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
+        bad("expected def f(x, ...): body after @inline")
+    hs = syntax_parts(cadr(parts))
+    name = syntax_datum(car(hs))
+    ps = map(syntax_datum, cdr(hs))
+    def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
+    if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @inline"))
+    def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
+    gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('inline), lift(name)])])

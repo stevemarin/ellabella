@@ -1,0 +1,16 @@
+=== a patched loop, its callee called and inlined
+1495000 1495000
+both patched, when compiling: #t
+inlined at least twice as fast, when compiling: #t
+LangError: + expects integers
+  at 123b-inline.ella:34:58
+
+=== one that calls itself: called
+0
+
+=== a typed def keeps its types
+2 LangError: typed: n is an int, got "x"
+  at 123b-inline.ella:57:1
+
+=== a decorator's defs, tiered
+1548008755920 compiled when hot, when compiling: #t
