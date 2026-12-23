@@ -810,6 +810,7 @@
                                        (if (and (in-list? "--profile" flags) (eq? (st 59) #f))   ; --profile (116)
                                            (let p (prof-state)
                                              (do (st-set! 59 (fn (e env) (prof-at p e env)))
+                                                 (st-set! 66 (fn (c run) (prof-statement p (prof-base file) c run)))   ; (124a)
                                                  (st-set! 62 (transient empty-map))   ; x[i] sites noted, as when compiling (120d)
                                                  (st-set! 31 (st 32))   ; the meter on
                                                  (vector-set! prof 0 p)))
@@ -818,7 +819,7 @@
                                          (if (in-list? "--stdin" flags)   ; its text from stdin (107's generated code)
                                              (run-source file ((caddr (assoc 'read-stdin io))) checked)
                                              (run-program file checked)))
-                                       (cond ((transient? (vector-ref prof 0)) (do (st-set! 31 #f) (prof-end (vector-ref prof 0) file out write-c)))
+                                       (cond ((transient? (vector-ref prof 0)) (do (st-set! 31 #f) (st-set! 66 #f) (prof-end (vector-ref prof 0) file out write-c)))
                                              ((eq? (st 59) #f) nil)
                                              (else (dbg-end out (json? flags))))
                                        ;; --emit=dir/name: then its kernels as C (ellabella2 build, 41)
@@ -1121,8 +1122,9 @@
 ;; shows at each def (107). p: #(last-tick last-counts fn fns lines memo),
 ;; fn the def being charged (#(key file line text steps pairs closures
 ;; words)), fns them by key, lines each file's lines, memo each position's def.
-(def (prof-state)
-  (transient (vector (ticks) (mt-counts) #f (transient empty-map) (transient empty-map) (transient empty-map))))
+(def (prof-state)                  ; 6: the statements 124a would suggest, 7: names a static statement set, 8: the rest
+  (transient (vector (ticks) (mt-counts) #f (transient empty-map) (transient empty-map) (transient empty-map)
+                     (transient (vector)) (transient empty-map) (transient empty-map))))
 (def (prof-at p e env)
   (let w (core-where e)
     (if (or (= (string-length w) 0) (dbg-internal? w)) nil
@@ -1192,6 +1194,7 @@
                                                        " " (prof-shown-name f)))))
                      fs)
             (prof-sites-out out (prof-sites))
+            (prof-suggest-out out (freeze! (vector-ref p 6)))
             (write-c (string-append (prof-dir file) "/.eb-cache/profile/" (prof-base file) ".json")
                      (string-append
                       (json-obj (list (cons "file" (json-str (prof-base file))) (cons "steps" (show-int total))
@@ -1227,6 +1230,68 @@
           (each-of (fn (s) (out (string-concat (list "  " (prof-pad-right (prof-words (site-kinds (cadddr s))) 22)
                                                      (car s) ":" (show-int (cadr s)) ":" (show-int (caddr s))))))
                    ss))))
+;; What could run while building (124a, tests/bench/bta.md): a statement of
+;; the program's file that is static (it names no effect but read_file, and
+;; what it names is pure, the language's, or set by a static statement)
+;; and spent more than suggest-steps, its result under suggest-words (a
+;; literal in the built code). A print's arguments count, not the print. A
+;; suggestion, never a rewrite: only the author knows a statement that must
+;; run at run time.
+(def (suggest-steps) 10000)
+(def (suggest-words) 200000)
+(def (prof-statement p base c run)
+  (let* ((t0 (ticks)) (v (run)) (n (- (ticks) t0)) (w (core-where c)))
+    (do (if (or (= (string-length w) 0) (not (equal? (prof-base (car (dbg-where w))) base))) nil
+            (prof-note-statement! p c n (cadr (dbg-where w)) (car (dbg-where w))))
+        v)))
+(def (prof-note-statement! p c n line file)
+  (let* ((fs (if (core? c) (core-items c) (vector)))
+         (assign (and (= (vector-length fs) 3) (eq? (vector-ref fs 0) 'def) (sym? (vector-ref fs 1))
+                      (not (core-fn? (vector-ref fs 2)))))
+         (fn-def (and (>= (vector-length fs) 3) (eq? (vector-ref fs 0) 'def) (not assign)))
+         (printed (and (> (vector-length fs) 1) (eq? (vector-ref fs 0) 'print)))
+         (e (cond (assign (vector-ref fs 2)) (printed (core (list->vector (cons 'list (cdr (vector->list fs)))) "")) (else c)))
+         (static (and (not fn-def) (static-form? p e)))
+         (counted (or assign printed (in-list? 'error (core-names c nil))))   ; an assert; a value dropped isn't (a warm-up)
+         (words (if assign (value-words (let g (genv-globals (st 6)) (map-get g (vector-ref fs 1) #f)) (+ (suggest-words) 1)) 0)))
+    (do (if assign (map-set! (vector-ref p (if (and static (<= words (suggest-words))) 7 8)) (vector-ref fs 1) #t) nil)
+        (if (and static counted (> n (suggest-steps)))
+            (push! (vector-ref p 6) (vector line n words (vector-ref (prof-lines p file) (- line 1)) printed))
+            nil))))
+(def (static-form? p e) (every? (fn (x) (static-name? p x (transient empty-map))) (core-names e nil)))
+(def (static-name? p x seen)
+  (cond ((map-has? (st 25) x) (in-list? (symbol-name x) '("read-file" "read_file" "error")))   ; an effect: reading the package's files, or an assert's error
+        ((map-has? (vector-ref p 8) x) #f)   ; set by a statement that isn't static
+        ((map-has? seen x) #t)
+        ((and (map-has? (ex-fn-asts) x) (not (eq? (fn-core-of x) #f)))   ; the program's def: what it names
+         (do (map-set! seen x #t) (every? (fn (y) (static-name? p y seen)) (core-names (fn-core-of x) nil))))
+        (else #t)))
+(def (value-words v budget)        ; about v's words, counting no further than budget
+  (letrec go (fn (v b)
+               (cond ((<= b 0) b)
+                     ((pair? v) (go (cdr v) (go (car v) (- b 3))))
+                     ((vector? v) (letrec each (fn (i b) (if (or (= i (vector-length v)) (<= b 0)) b (each (+ i 1) (go (vector-ref v i) b))))
+                                    (each 0 (- b 1))))
+                     ((str? v) (- b (+ 1 (/ (string-length v) 8))))
+                     ((map? v) (- b (* 3 (map-size v))))
+                     (else (- b 1))))
+    (- budget (go v budget))))
+(def (prof-suggest-out out ss)
+  (let* ((ok (keep (fn (s) (<= (vector-ref s 2) (suggest-words))) (vector->list ss)))
+         (big (keep (fn (s) (> (vector-ref s 2) (suggest-words))) (vector->list ss))))
+    (do (if (null? ok) nil
+            (do (out (string-append "could run while building (124a): static, more than " (show-int (suggest-steps)) " steps"))
+                (each-of (fn (s) (out (string-concat (list "  line " (show-int (vector-ref s 0)) ", " (show-int (vector-ref s 1)) " steps: "
+                                                           (if (vector-ref s 4) "$lift(...) around its arguments: " "$lift(...) around it: ")
+                                                           (prof-clip (prof-trim (vector-ref s 3)) 60)))))
+                         ok)))
+        (if (null? big) nil
+            (do (out (string-append "static, but its result too big to build in (more than " (show-int (suggest-words)) " words):"))
+                (each-of (fn (s) (out (string-concat (list "  line " (show-int (vector-ref s 0)) ", " (show-int (vector-ref s 1)) " steps: "
+                                                           (prof-clip (prof-trim (vector-ref s 3)) 60)))))
+                         big))))))
+(def (prof-trim s) (let k (prof-indent s 0) (substring s k (string-length s))))
+(def (prof-clip s n) (if (<= (string-length s) n) s (string-append (substring s 0 n) "...")))
 (def (prof-words ws) (cond ((null? ws) "") ((null? (cdr ws)) (car ws)) (else (string-append (car ws) (string-append " " (prof-words (cdr ws)))))))
 (def (prof-pad-right s n) (if (>= (string-length s) n) (string-append s " ") (prof-pad-right (string-append s " ") n)))
 (def (prof-slash p i) (cond ((< i 0) -1) ((= (string-ref p i) 47) i) (else (prof-slash p (- i 1)))))

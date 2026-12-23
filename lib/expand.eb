@@ -136,6 +136,7 @@
         (push! s #f) (push! s #f)          ; 62, 63: what x[i] sites saw, the site running (120)
         (push! s (transient empty-map))    ; 64: the @noinline defs (123)
         (push! s #f)                       ; 65: steps(f) running: the tiers interpret (122b)
+        (push! s #f)                       ; 66: --profile's hook around each top-level form, (fn (c run) ...) (124a)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -569,6 +570,8 @@
   (let* ((saved (new-arena! (string-append "the top-level form " (core-where c)))) (v (run-form-here c)))
     (do (st-set! 33 saved) v)))
 (def (run-form-here c)
+  (let h (st 66) (if (eq? h #f) (run-form-here-now c) (h c (fn () (run-form-here-now c))))))
+(def (run-form-here-now c)
   (do (if (caching?) (let n (def-name-of c)   ; defined again: the cache's hashes recomputed
                        (if (and (sym? n) (not (eq? (map-get (cache-st 2) n #f) c))) (cache-define! n c) nil)) nil)
       (run-def-or-form c)))

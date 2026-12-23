@@ -8,6 +8,8 @@ profile: 399119 steps in 6 defs, interpreted (steps are the evaluator's), the mo
       15988    4.0%         0         0         0  primes.ella:6 prime?
          12    0.0%         0         1         0  primes.ella:0 (top level)
           8    0.0%         0         0         0  primes.ella:13 primes_below
+could run while building (124a): static, more than 10000 steps
+  line 22, 399120 steps: $lift(...) around its arguments: print(banner(), length(primes_below(2000)))
 the hot function first: #t
 the same from run to run: #t
 written for the language server: #t

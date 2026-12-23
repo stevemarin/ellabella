@@ -501,6 +501,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 123b state 64's value for a name is `#t` for `@noinline`, `inline` for `@inline` (`noinline?`, `inline?`).
   `pt-call` patches an `@inline` callee's body (`inline-body`, its canonical Core) over slots holding the arguments
   (`patch-env-at`), the patch state's slot 7 counting how deep (at most 4); `hint!` refuses one that names itself.
+- Since 124a expand.eb's `run-form-here` calls state 66, if set, around each top-level form (`run-form-here-now` runs
+  it); `--profile` sets it to `prof-statement`, which measures the form's steps and, for the program's own file, notes
+  it (`prof-note-statement!`: static by `static-form?`, the prof state's slots 7 and 8 the names static and not static
+  statements set). `prof-end` prints them (`prof-suggest-out`).
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

@@ -1,0 +1,32 @@
+# 124a — --profile suggests what to run while building
+#
+#   ./eb --profile file.ella
+#
+# 124 (tests/bench/bta.md) found 820 of 1841 top-level statements could run
+# while building and that only a few pay. --profile (116) now measures
+# each statement of the program's file (state 66: a hook around each
+# top-level form) and names those that are static and spent more than
+# 10,000 steps, with where $lift(...) would go: around an assignment's or
+# an assert's expression, around a print's arguments. Static: naming no
+# effect but read_file (a package's file) and an assert's error, every def
+# it reaches likewise, and every value it reads set by a static statement.
+# Its result is a literal in the built code, so one over 200,000 words is
+# refused by size, and what reads it isn't static either. A value dropped
+# (a warm-up, a timed loop) isn't counted. A suggestion, never a rewrite:
+# 123's drivers are named, and must still run at run time.
+#
+# The acceptance test: 97's statements and 100's named, 94b's million-entry
+# map refused by size; on the AoC days (examples/aoc, not in the
+# repository) their asserts over the inputs, about a million steps each.
+
+import "../lib/std.ella" split_lines
+
+def suggestions(file):
+    r = run_process(["sh", "-c", string_append("../eb --profile ", file)], "")
+    def from(ls): if null?(ls) or starts?(car(ls)): ls else: from(cdr(ls))
+    def starts?(l): string_find(l, "could run while building", 0) == 0 or string_find(l, "static, but", 0) == 0
+    from(split_lines(cdr(r)))
+
+for f in ["97-parsed-input.ella", "100-strings.ella", "94b-map-keys.ella"]:
+    print("===", f)
+    for l in suggestions(f): print(l)
