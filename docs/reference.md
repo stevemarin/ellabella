@@ -853,6 +853,12 @@ of its own, unmapped when the call returns, so C that keeps the pointer faults w
 escaping handle is a warm-up check (120c): `(warming-up?)` is true where the evaluator runs code and false in compiled
 code, so it runs only while `with-resource` is interpreted.
 
+A kernel's variant can be chosen by timing it (134). With [lib/tune.eb](../lib/tune.eb),
+`(tuner dir c-compile c-exec read-file write-file)` holds the effects it needs and the directory choices are kept in,
+and `(tune t kernels setup call)` is the index of the fastest of `kernels` on this machine: `setup` is C that makes the
+input, and `call` a function from a kernel's name to the C that calls it. The choice is timed again when a kernel, the
+input, the processor or the C compiler changes.
+
 Two libraries reach C libraries this way (132). They name no effect: the program hands them its `c_compile` and
 `c_call`.
 

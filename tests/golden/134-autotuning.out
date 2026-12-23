@@ -1,0 +1,10 @@
+=== the variants compute the same
+  (#(1 4 7 2 5 8 3 6 9) #(1 4 7 2 5 8 3 6 9) #(1 4 7 2 5 8 3 6 9))
+=== the choice
+  16 by 16: measured  1024 by 1024: measured
+  a block for the large one, none for the small: #t #t
+  the first build: 8 compiled, 6 run
+  a rebuild: kept #t 0 compiled, 1 run (to ask which machine this is)
+  other variants: measured
+=== within 5% of the best, all timed again
+  16 by 16: #t  1024 by 1024: #t

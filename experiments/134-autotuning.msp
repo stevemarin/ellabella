@@ -1,0 +1,75 @@
+; 134 — a kernel's variant chosen by timing it
+;
+;   ./eb experiments/134-autotuning.msp
+;
+; A generator with a parameter (a block's size, how far to unroll) makes a
+; family of kernels that compute the same, and which is fastest depends on
+; the machine and on the input's size. lib/tune.eb times them where the
+; program is built, as FFTW's planner and ATLAS do, and keeps the choice in
+; a file named by the digest of the kernels, the input's C, the processor
+; and the C compiler: a rebuild reads it, and another machine measures anew.
+;
+; The acceptance test: the chosen block for a matrix's transpose differs
+; between a small and a large matrix, is within 5% of the best when all are
+; timed again, and a rebuild compiles and times nothing.
+
+(import "../lib/c.eb")
+(import "../lib/tune.eb")
+
+;; b becomes a transposed, n by n, w by w elements at a time
+(def (transpose w)
+  `(fn (a b n)
+     (let blocks (/ (+ n ~(lift (- w 1))) ~(lift w))
+       (letrec ((columns (fn (i j jend) (if (>= j jend) 0 (do (vector-set! b (+ (* j n) i) (vector-ref a (+ (* i n) j))) (columns i (+ j 1) jend)))))
+                (rows (fn (i iend j jend) (if (>= i iend) 0 (do (columns i j jend) (rows (+ i 1) iend j jend)))))
+                (least (fn (x y) (if (< x y) x y)))
+                (across (fn (k l) (if (>= l blocks) 0
+                                      (do (rows (* k ~(lift w)) (least n (* (+ k 1) ~(lift w))) (* l ~(lift w)) (least n (* (+ l 1) ~(lift w)))) (across k (+ l 1))))))
+                (down (fn (k) (if (>= k blocks) 0 (do (across k 0) (down (+ k 1)))))))
+         (down 0)))))
+(def sizes '(2 8 4096))
+(def (nth xs k) (if (= k 0) (car xs) (nth (cdr xs) (- k 1))))
+(def (transposer w) (kernel (string->symbol (string-append "transpose_" (show w))) '((slice i64) (inout (slice i64)) i64) 'i64 (transpose w)))
+(def kernels (map transposer sizes))
+
+(print "=== the variants compute the same")
+(def small (vector 1 2 3 4 5 6 7 8 9))
+(def (transposed k) (let b (transient (vector 0 0 0 0 0 0 0 0 0)) (do ((c-load k) small b 3) (freeze! b))))
+(print " " (map transposed kernels))
+
+(print "=== the choice")
+;; tune is handed these, which count, in place of the effects themselves
+(def dir (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/134.XXXXXX")))   ; empty, so that the first call measures
+(def tally (string-append dir "/tally"))
+(def (count! what) (c-exec "sh" (list "-c" (string-concat (list "echo " what " >> " tally)))))
+(def (counted) (c-exec "sh" (list "-c" (string-concat (list "touch " tally "; echo $(grep -c compiled " tally ") compiled, $(grep -c ran " tally ") run; rm " tally)))))
+(def (compile src shared) (do (count! "compiled") (c-compile src shared)))
+(def (exec exe args) (do (count! "ran") (c-exec exe args)))
+(def (a-tuner) (tuner dir compile exec read-file write-file))
+(def (setup n)                       ; the input: volatile, so cc doesn't build for one n
+  (let m (show (* n n)) (string-concat (list "static volatile int64_t n = " (show n) ";\nstatic int64_t A[" m "], B[" m "];"))))
+(def (call name) (string-append name "((msp_slice_i64){A, n * n}, (msp_mslice_i64){B, n * n}, n)"))
+(def (choose n) (tune-times (a-tuner) kernels (setup n) call))
+(def first-small (choose 16))
+(def first-large (choose 1024))
+(print "  16 by 16:" (cadr first-small) " 1024 by 1024:" (cadr first-large))
+(print "  a block for the large one, none for the small:" (= (nth sizes (car first-large)) 8) (= (nth sizes (car first-small)) 4096))
+(print "  the first build:" (counted))
+(def again (choose 1024))
+(print "  a rebuild:" (cadr again) (= (car again) (car first-large)) (counted) "(to ask which machine this is)")
+(def other (tune-times (a-tuner) (map transposer '(2 8)) (setup 1024) call))
+(print "  other variants:" (cadr other))
+
+(print "=== within 5% of the best, all timed again")
+;; by a tuner with an empty directory; again, at most five times, if the
+;; machine was busy
+(def (near? n chosen)
+  (letrec go (fn (tries)
+               (let* ((ts (caddr (tune-times (tuner (string-append dir (string-append "/again" (show tries))) c-compile c-exec read-file write-file) kernels (setup n) call)))
+                      (best (foldl (fn (m x) (if (< x m) x m)) (car ts) ts)))
+                 (or (<= (* 100 (nth ts chosen)) (* 105 best)) (and (> tries 1) (go (- tries 1))))))
+    (go 5)))
+(print "  16 by 16:" (near? 16 (car first-small)) " 1024 by 1024:" (near? 1024 (car first-large)))
+(if (and (pair? (command-line)) (equal? (car (command-line)) "times"))
+    (print "ps a call, blocks of" sizes ": 16" (caddr first-small) "1024" (caddr first-large)) nil)
+(c-exec "sh" (list "-c" (string-append "rm -r " dir)))

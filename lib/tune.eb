@@ -1,0 +1,87 @@
+;; tune.eb — choosing among variants of a kernel by timing them (134).
+;;
+;;   (tuner dir compile exec read write)
+;;       what tuning needs, a program's own effects handed over: the
+;;       directory its choices are kept in, c-compile, c-exec, read-file
+;;       and write-file
+;;   (tune t kernels setup call)   the index of the fastest of kernels (0 the
+;;       first), which are c-kernels of one signature, timed on this machine.
+;;       setup is C before main, call a function from a kernel's name to a C
+;;       expression that calls it, an integer
+;;   (tune-times t kernels setup call)  the same, -> (index how times): how is
+;;       measured or kept, times each kernel's in picoseconds, as measured
+;;
+;; The kernels are timed by one C program: a round times each in turn, so
+;; what slows the machine for a while slows them all, and the least of the
+;; rounds is a kernel's time. The choice is kept in dir in a file named by
+;; the digest of that program, of the processor and of the C compiler: a
+;; rebuild reads it and times nothing; another kernel, input, machine or
+;; compiler is timed again. As FFTW's planner and ATLAS do, for a kernel a
+;; program generates.
+
+(export tuner tune tune-times)
+
+(def (tuner dir compile exec read write) (vector dir compile exec read write (machine exec)))
+(def (tune t kernels setup call) (car (tune-times t kernels setup call)))
+(def (tune-times t kernels setup call)
+  (let* ((units (map (fn (k) (tune-unit k setup call)) kernels))
+         (file (string-concat (list (vector-ref t 0) "/tune-" (content-hash (string-concat (cons (vector-ref t 5) (cons (tune-main) units)))))))
+         (old (try (fn () ((vector-ref t 3) file)))))
+    (if (and (car old) (= (length (numbers (cdr old))) (length kernels)))
+        (let ts (numbers (cdr old)) (list (least-at ts) 'kept ts))
+        (let ts (numbers ((vector-ref t 2) ((vector-ref t 1) (tune-main) #f) (map (fn (u) ((vector-ref t 1) u #t)) units)))
+          (do ((vector-ref t 2) "mkdir" (list "-p" (vector-ref t 0)))
+              ((vector-ref t 4) file (string-concat (map (fn (n) (string-append (show n) "\n")) ts)))
+              (list (least-at ts) 'measured ts))))))
+(def (least-at ts)                   ; the index of the least, the first of equals
+  (letrec go (fn (xs i best at) (if (null? xs) at (if (< (car xs) best) (go (cdr xs) (+ i 1) (car xs) i) (go (cdr xs) (+ i 1) best at))))
+    (go (cdr ts) 1 (car ts) 0)))
+(def (numbers s)                     ; the integers in s, whatever else is between them
+  (letrec go (fn (i n acc) (if (= i (string-length s)) (foldl (fn (r x) (cons x r)) nil (if (< n 0) acc (cons n acc)))
+                               (let c (string-ref s i)
+                                 (if (and (>= c 48) (<= c 57)) (go (+ i 1) (+ (* 10 (if (< n 0) 0 n)) (- c 48)) acc)
+                                     (go (+ i 1) -1 (if (< n 0) acc (cons n acc)))))))
+    (go 0 -1 nil)))
+
+;; the processor and the C compiler, as text
+(def (machine exec)
+  (exec "sh" (list "-c" "uname -sm; cc --version | head -n 1; grep -m 2 -E '^(model name|flags)' /proc/cpuinfo 2> /dev/null; true")))
+
+;; ---------------------------------------------------------------- the C
+;; Each kernel is a library of its own, with setup and a function that times
+;; n calls; the program loads them all. A kernel's n doubles until its calls
+;; take 2 ms, then come 15 rounds of all of them in turn. Names here start
+;; with tune_; call may use tune_i, the number of the call.
+(def (tune-unit k setup call)
+  (string-concat
+   (list "#define _DEFAULT_SOURCE 1\n#include <time.h>\n" c-prelude "\n" (record-get k 'c-kernel 1) "\n#line 1 \"tune\"\n" setup
+         "\nstatic long long tune_now(void) {\n  struct timespec t;\n  clock_gettime(CLOCK_MONOTONIC, &t);\n"
+         "  return t.tv_sec * 1000000000LL + t.tv_nsec;\n}\nstatic volatile long long tune_sink;\n"
+         "long long tune_run(long long tune_n);\nlong long tune_run(long long tune_n) {\n  long long tune_t = tune_now(), tune_s = 0;\n"
+         "  for (long long tune_i = 0; tune_i < tune_n; tune_i++) tune_s += (long long)(" (call (symbol->string (record-get k 'c-kernel 0)))
+         ");\n  tune_sink = tune_s;\n  return tune_now() - tune_t;\n}\n")))
+(def (tune-main)
+  "#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+int main(int argc, char **argv) {             /* the libraries -> each kernel's picoseconds a call */
+  int m = argc - 1;
+  long long (**f)(long long) = malloc((size_t)argc * sizeof *f), *n = malloc((size_t)argc * sizeof *n), t;
+  double *best = malloc((size_t)argc * sizeof *best);
+  if (!f || !n || !best) return 1;
+  for (int k = 0; k < m; k++) {
+    void *h = dlopen(argv[k + 1], RTLD_NOW | RTLD_LOCAL);
+    if (!h) return fprintf(stderr, \"%s\\n\", dlerror()), 1;
+    *(void **)&f[k] = dlsym(h, \"tune_run\");
+    for (n[k] = 1; (t = f[k](n[k])) < 2000000; n[k] *= t > 1000000 ? 2 : 4) ;
+    best[k] = (double)t / (double)n[k];
+  }
+  for (int r = 0; r < 15; r++)
+    for (int k = 0; k < m; k++) {
+      double d = (double)f[k](n[k]) / (double)n[k];
+      if (d < best[k]) best[k] = d;
+    }
+  for (int k = 0; k < m; k++) printf(\"%lld\\n\", (long long)(best[k] * 1000));
+  return 0;
+}
+")
