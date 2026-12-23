@@ -1,0 +1,24 @@
+=== each intrinsic: the first lane where C and run differ, or #f
+  fma     ordinary 128 lanes: (#f #f #f)
+  fma     any size 128 lanes: (#f #f #f)
+  fma     tiny 128 lanes: (#f #f #f)
+  fma     huge 128 lanes: (#f #f #f)
+  fma     edges 512 lanes: (#f #f #f)
+  hadd    ordinary 128 lanes: (#f #f #f)
+  hadd    any size 128 lanes: (#f #f #f)
+  hadd    tiny 128 lanes: (#f #f #f)
+  hadd    huge 128 lanes: (#f #f #f)
+  hadd    edges 256 lanes: (#f #f #f)
+  signs   ordinary 128 lanes: (#f #f #f)
+  signs   any size 128 lanes: (#f #f #f)
+  signs   tiny 128 lanes: (#f #f #f)
+  signs   huge 128 lanes: (#f #f #f)
+  signs   edges 16 lanes: (#f #f #f)
+  fma     cancelling 128 lanes: (#f #f #f)
+  what it keeps that a * b + c loses: 5.551115123125783e-17 0.0
+  gather  2 lanes: spread the same lanes  repeated the same lanes  past the end both trap  below 0 both trap
+  gather  4 lanes: spread the same lanes  repeated the same lanes  past the end both trap  below 0 both trap
+  gather  8 lanes: spread the same lanes  repeated the same lanes  past the end both trap  below 0 both trap
+=== a kernel with it: a dot product
+  with the machine's flags, with cc -O2's, and run agree: (#t #t #t #t #t #t)
+  vfmadd instructions: with -mfma, some: #t  without: 0

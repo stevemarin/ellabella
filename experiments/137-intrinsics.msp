@@ -1,0 +1,83 @@
+; 137 — intrinsics
+;
+;   ./eb experiments/137-intrinsics.msp
+;
+; An instruction vec.eb can't say is C written inline (136) with a meaning at
+; stage 0 in eb, and a test that the two agree. lib/intrinsics.eb has four:
+; a fused multiply-add, AVX's horizontal add, a gather and the lanes' signs.
+; The C uses the instruction where the flags have it and computes the same
+; bits otherwise, so a kernel answers the same on every machine.
+;
+; The acceptance test: a kernel with AVX2's fused multiply-add, chosen by the
+; machine, agreeing with its stage-0 reference; and each intrinsic checked
+; against C on random inputs.
+
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+(import "../lib/vec.eb")
+(import "../lib/intrinsics.eb")
+
+(def (next s) (mod (+ (* s 6364136223846793005) 1442695040888963407) (- (pow2 64) 1)))
+(def (pow2 k) (if (= k 0) 1 (* 2 (pow2 (- k 1)))))
+(def (scale x k) (cond ((= k 0) x) ((> k 1000) (scale (* x (int->float (pow2 1000))) (- k 1000))) ((< k -1000) (scale (/ x (int->float (pow2 1000))) (+ k 1000)))
+                       ((> k 0) (* x (int->float (pow2 k)))) (else (/ x (int->float (pow2 (- 0 k)))))))
+;; a float of any size: 53 random bits, times 2^k, k within spread of centre
+(def (a-float r centre spread)
+  (let m (int->float (- (mod (/ r 4096) (pow2 53)) (pow2 52)))
+    (scale m (+ (- centre 52) (- (mod r (+ 1 (* 2 spread))) spread)))))
+(def (floats n seed centre spread) (letrec go (fn (k s acc) (if (= k n) (list->vector acc) (go (+ k 1) (next s) (cons (a-float s centre spread) acc)))) (go 0 (next seed) nil)))
+(def edges '(0.0 -0.0 1.0 -1.0 0.1 -0.3 5e-324 -5e-324 2.2250738585072014e-308 1.7976931348623157e+308 -1.7976931348623157e+308 +inf.0 -inf.0 +nan.0 1.0000000000000002 0.9999999999999999))
+(def (each-of xs n) (list->vector (foldl (fn (acc i) (append acc xs)) nil (range 0 n))))
+(def (repeated xs n) (list->vector (foldl (fn (acc x) (append acc (map (fn (i) x) (range 0 n)))) nil xs)))
+(def (turned xs k) (if (= k 0) xs (turned (append (cdr xs) (list (car xs))) (- k 1))))
+
+(print "=== each intrinsic: the first lane where C and run differ, or #f")
+(def widths (map (fn (n) (vec 'f64 n)) '(2 4 8)))
+(def (tried label f k) 
+  (let columns (list (list "ordinary" (map (fn (j) (floats 128 (+ j 1) 0 3)) (range 0 k)))
+                     (list "any size" (map (fn (j) (floats 128 (+ j 11) 0 600)) (range 0 k)))
+                     (list "tiny" (map (fn (j) (floats 128 (+ j 21) (if (= j 2) -1060 -530) 12)) (range 0 k)))
+                     (list "huge" (map (fn (j) (floats 128 (+ j 31) (if (= j 2) 1022 511) 2)) (range 0 k)))
+                     (list "edges" (cond ((= k 1) (list (each-of edges 1))) ((= k 2) (list (each-of edges 16) (repeated edges 16)))
+                                         (else (let some '(0.0 -0.0 1.0 -0.3 5e-324 1.7976931348623157e+308 -inf.0 +nan.0) (list (each-of some 64) (each-of (vector->list (repeated some 8)) 8) (repeated some 64)))))))
+    (map (fn (c) (print " " label (car c) (vector-length (car (cadr c))) "lanes:" (map (fn (v) (vec-difference c-load v (fn (args) (f v args)) (cadr c))) widths))) columns)))
+(def quiet (list (tried "fma    " (fn (v a) (vec-fma v (car a) (cadr a) (caddr a))) 3)
+                 (tried "hadd   " (fn (v a) (vec-hadd v (car a) (cadr a))) 2)
+                 (tried "signs  " (fn (v a) (vec-splat v `(int->float ~(vec-signs v (car a))))) 1)))
+;; cancelling: c is -(a * b) rounded, so what is left is the rounding error alone
+(def as (floats 128 41 0 3))
+(def bs (floats 128 42 0 3))
+(def cs (list->vector (map (fn (i) (- 0.0 (* (vector-ref as i) (vector-ref bs i)))) (range 0 128))))
+(print "  fma     cancelling 128 lanes:" (map (fn (v) (vec-difference c-load v (fn (a) (vec-fma v (car a) (cadr a) (caddr a))) (list as bs cs))) widths))
+(print "  what it keeps that a * b + c loses:" (fma 0.1 10.0 -1.0) (+ (* 0.1 10.0) -1.0))
+
+(def (gathering n)
+  (let* ((v (vec 'f64 n)) (w (vec 'i64 n)))
+    `(fn (xs ks out) ~(vec-store! v `out `0 (vec-gather v `xs (vec-load w `ks `0))))))
+(def (gather-both n ks)
+  (let* ((code (gathering n)) (zero (list->vector (map (fn (i) 0.0) (range 0 n)))) (xs (list->vector (map (fn (i) (/ (int->float i) 3.0)) (range 0 100))))
+         (c (try (fn () (cadr ((c-load (kernel 'gathering '((slice f64) (slice i64) (inout (slice f64))) 'i64 code)) xs ks zero)))))
+         (r (try (fn () (let out (transient zero) (do ((run code) xs ks out) (freeze! out)))))))
+    (if (and (car c) (car r)) (if (equal? c r) "the same lanes" "DIFFER") (if (or (car c) (car r)) "one traps: DIFFER" "both trap"))))
+(def (ks n f) (list->vector (map f (range 0 n))))
+(map (fn (n) (print "  gather " n "lanes: spread" (gather-both n (ks n (fn (i) (mod (* i 37) 100)))) " repeated" (gather-both n (ks n (fn (i) 99)))
+                    " past the end" (gather-both n (ks n (fn (i) (if (= i (- n 1)) 100 i)))) " below 0" (gather-both n (ks n (fn (i) (- i 1)))))) '(2 4 8))
+
+(print "=== a kernel with it: a dot product")
+(def (dot-code v)                    ; its rest is fused too, so the whole rounds once an addition
+  `(fn (a b) ~(vec-fold v 4 (list `a `b) (vec-splat v `0.0)
+      (fn (accs p) (map (fn (kacc) (vec-fma v (vec-load v `a (vec-shift p (* (car kacc) (vec-lanes v)))) (vec-load v `b (vec-shift p (* (car kacc) (vec-lanes v)))) (cdr kacc)))
+                        (letrec go (fn (k as) (if (null? as) nil (cons (cons k (car as)) (go (+ k 1) (cdr as))))) (go 0 accs))))
+      (fn (accs i) `(letrec rest (fn (i s) (if (>= i (vector-length a)) s
+                                               (rest (+ i 1) ~(vec-lane v (vec-fma v (vec-splat v `(vector-ref a i)) (vec-splat v `(vector-ref b i)) (vec-splat v `s)) 0))))
+                      (rest ~i ~(vec-sum v (foldl (fn (x y) (vec-add v x y)) (car accs) (cdr accs)))))))))
+(def v4 (vec 'f64 4))
+(def dot (kernel 'dot '((slice f64) (slice f64)) 'f64 (dot-code v4)))
+(def (agree? n) (let* ((a (floats n 5 0 3)) (b (floats n 6 0 3)) (r ((run (dot-code v4)) a b))) (and (eq? ((c-load dot) a b) r) (eq? ((c-load dot 'plain) a b) r))))
+(print "  with the machine's flags, with cc -O2's, and run agree:" (map agree? '(0 1 15 16 17 100)))
+;; which C each has: with the instruction, or without
+(def path (c-exec "mktemp" (list "/tmp/eb-137-XXXXXX.c")))
+(def written (write-file path (string-append c-prelude (kernel-source (kernel-fast dot)))))
+(def (fused flags) (c-exec "sh" (list "-c" (string-concat (list "cc -O3 -std=c11 " flags " -S -o - " path " | grep -c vfmadd || true")))))
+(print "  vfmadd instructions: with -mfma, some:" (not (equal? (fused "-mavx2 -mfma") "0")) " without:" (fused ""))
+(def removed (c-exec "rm" (list path)))

@@ -871,6 +871,12 @@ order, and the program picks. `(vec-fold v u vs zero f finish)` writes the loop,
 loads, and `finish` the rest after it. `(c-inline name params result text f)` makes a C function from its definition's
 text, with `f` its meaning at stage 0. That the two agree is for a test to show.
 
+[lib/intrinsics.eb](../lib/intrinsics.eb) has instructions those can't say (137): `(vec-fma v a b c)`, rounded once,
+`(vec-hadd v a b)`, `(vec-gather v xs k)`, whose indices are checked, and `(vec-signs v a)`. Their C uses the
+instruction where the compiler's flags have it and computes the same bits otherwise.
+`(vec-difference c-load v f columns)` is the first lane where the C and the stage-0 meaning of `f` differ, or `#f`: a
+test for one made with `c-inline`.
+
 A kernel's variant can be chosen by timing it (134). With [lib/tune.eb](../lib/tune.eb),
 `(tuner dir c-compile c-exec read-file write-file)` holds the effects it needs and the directory choices are kept in,
 and `(tune t kernels setup call)` is the index of the fastest of `kernels` on this machine: `setup` is C that makes the

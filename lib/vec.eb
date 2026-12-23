@@ -39,7 +39,8 @@
 (import "slices.eb")
 
 (export vec vec-type vec-lanes vec-splat vec-of vec-load vec-store! vec-add vec-sub vec-mul vec-div vec-min vec-max vec-shr vec-shl
-        vec-lt vec-le vec-eq vec-select vec-shuffle vec-lane vec-sum vec-fold vec-shift c-inline)
+        vec-lt vec-le vec-eq vec-select vec-shuffle vec-lane vec-sum vec-fold vec-shift c-inline
+        vec-op vec-lanewise vec-call vec-lane-c)   ; for intrinsics.eb (137)
 
 (def (c-inline name params result text f)
   (inline-list name params result text (fn (xs) (apply f xs))))
@@ -66,12 +67,12 @@
 (def (parts v) (if (> (vec-lanes v) 4) (/ (vec-lanes v) 4) 1))
 (def (part v) (if (> (vec-lanes v) 4) (vec (vec-elem v) 4) v))
 (def (part-c a j) (string-concat (list a ".c" (show j))))
-(def (lane-c v a k) (string-concat (if (= (parts v) 1) (list a "[" (show k) "]") (list (part-c a (/ k 4)) "[" (show (mod k 4)) "]"))))
+(def (vec-lane-c v a k) (string-concat (if (= (parts v) 1) (list a "[" (show k) "]") (list (part-c a (/ k 4)) "[" (show (mod k 4)) "]"))))
 (def (lanes-c v xs)                  ; the vector of the lanes xs, C texts
   (string-concat (list "($V){" (if (= (parts v) 1) (commas xs) (commas (fours xs))) "}")))
 (def (fours xs) (if (null? xs) nil (cons (string-concat (list "{" (commas (list (car xs) (cadr xs) (caddr xs) (cadddr xs))) "}")) (fours (cdr (cddr (cdr xs)))))))
 (def (each-part v f) (string-concat (map f (range 0 (parts v)))))
-(def (op v name params result head body f)
+(def (vec-op v name params result head body f)
   (inline-list (string-append (vec-c v) (string-append "_" name)) params result (op-text v name head body) (if (eq? f 'lanes) list->vector (fn (xs) (apply f xs)))))
 (def (op-text v name head body)
   (let t (symbol->string (vec-elem v))
@@ -81,8 +82,8 @@
                 (cons "$U" (string-append "msp_u64x" (show (vec-lanes v)))) (cons "$I" (string-append "msp_i64x" (show (vec-lanes v))))))))
 ;; an operation lane by lane: body for a vector of one part; a wider one
 ;; calls that for each part, args the parameters' names, defined before it
-(def (by-lanes v name params result head sig args body f)
-  (if (= (parts v) 1) (op v name params result head (string-concat (list "(" sig ") " body)) f)
+(def (vec-lanewise v name params result head sig args body f)
+  (if (= (parts v) 1) (vec-op v name params result head (string-concat (list "(" sig ") " body)) f)
       (let* ((p (part v)) (cname (string-append (vec-c v) (string-append "_" name))) (pname (string-append (vec-c p) (string-append "_" name))))
         (inline-list cname params result
           (string-concat (list "#ifndef MSP_INLINE_" pname "\n#define MSP_INLINE_" pname "\n" (op-text p name head (string-concat (list "(" sig ") " body))) "\n#endif\n"
@@ -99,16 +100,16 @@
                               (do (push! b new) (go (+ i 2))))
                              (else (do (push! b (string-ref s i)) (go (+ i 1))))))
       (go 0))))
-(def (call f args) (gen-app (lift f) args))
+(def (vec-call f args) (gen-app (lift f) args))
 (def (lanes v f) (list->vector (map f (range 0 (vec-lanes v)))))
 (def (mask-type v) (list 'vec 'i64 (vec-lanes v)))
 (def (power2 k) (if (= k 0) 1 (* 2 (power2 (- k 1)))))
 
 (def (vec-splat v x)
-  (call (op v "splat" (list (vec-elem v)) (vec-type v) "$V" (string-concat (list "($T x) { return " (lanes-c v (map (fn (i) "x") (range 0 (vec-lanes v)))) "; }")) (fn (x) (lanes v (fn (i) x)))) (list x)))
+  (vec-call (vec-op v "splat" (list (vec-elem v)) (vec-type v) "$V" (string-concat (list "($T x) { return " (lanes-c v (map (fn (i) "x") (range 0 (vec-lanes v)))) "; }")) (fn (x) (lanes v (fn (i) x)))) (list x)))
 (def (vec-of v xs)
   (if (not (= (length xs) (vec-lanes v))) (error "vec-of:" (vec-lanes v) "lanes, given" (length xs))
-      (call (op v "of" (map (fn (x) (vec-elem v)) xs) (vec-type v) "$V"
+      (vec-call (vec-op v "of" (map (fn (x) (vec-elem v)) xs) (vec-type v) "$V"
                 (string-concat (list "(" (commas (map (fn (i) (string-append "$T x" (show i))) (range 0 (vec-lanes v)))) ") { return "
                                      (lanes-c v (map (fn (i) (string-append "x" (show i))) (range 0 (vec-lanes v)))) "; }"))
                 'lanes)
@@ -123,11 +124,11 @@
 (def (vec-load v xs i)
   (let params (list (list 'slice (vec-elem v)) 'i64)
     (if (and (proof? i) (covers-all? i xs (vec-lanes v)))
-        (call (op v "load_proved" params (vec-type v) "$V"
+        (vec-call (vec-op v "load_proved" params (vec-type v) "$V"
                   (string-concat (list "($S s, int64_t i) {\n  $V r;\n  (void)msp_proof(i, s.n), (void)msp_proof(i + $N - 1, s.n);" (copies v (fn (at p) (list "&r" at ", " p))) "\n  return r;\n}"))
                   (load-lanes v))
               (list xs (proof-index i)))
-        (call (op v "load" params (vec-type v) "$V"
+        (vec-call (vec-op v "load" params (vec-type v) "$V"
                   (string-concat (list "($S s, int64_t i) {\n  $V r;\n  if (i < 0 || i > s.n - $N) MSP_TRAP(\"index out of range\");" (copies v (fn (at p) (list "&r" at ", " p))) "\n  return r;\n}"))
                   (load-lanes v))
               (list xs (if (proof? i) (proof-index i) i))))))
@@ -138,17 +139,17 @@
 (def (vec-store! v out i a)
   (let params (list (list 'inout (list 'slice (vec-elem v))) 'i64 (vec-type v))
     (if (and (proof? i) (covers-all? i out (vec-lanes v)))
-        (call (op v "store_proved" params 'i64 "int64_t"
+        (vec-call (vec-op v "store_proved" params 'i64 "int64_t"
                   (string-concat (list "($M s, int64_t i, $V a) {\n  (void)msp_proof(i, s.n), (void)msp_proof(i + $N - 1, s.n);" (copies v (fn (at p) (list p ", &a" at))) "\n  return 0;\n}"))
                   (store-lanes v))
               (list out (proof-index i) a))
-        (call (op v "store" params 'i64 "int64_t"
+        (vec-call (vec-op v "store" params 'i64 "int64_t"
                   (string-concat (list "($M s, int64_t i, $V a) {\n  if (i < 0 || i > s.n - $N) MSP_TRAP(\"index out of range\");" (copies v (fn (at p) (list p ", &a" at))) "\n  return 0;\n}"))
                   (store-lanes v))
               (list out (if (proof? i) (proof-index i) i) a)))))
 
 (def (lanewise v name c f a b)
-  (call (by-lanes v name (list (vec-type v) (vec-type v)) (vec-type v) "$V" "$V a, $V b" '("a" "b") (string-concat (list "{ " c " }"))
+  (vec-call (vec-lanewise v name (list (vec-type v) (vec-type v)) (vec-type v) "$V" "$V a, $V b" '("a" "b") (string-concat (list "{ " c " }"))
             (fn (a b) (lanes v (fn (i) (f (vector-ref a i) (vector-ref b i))))))
         (list a b)))
 (def (wrapping c) (string-concat (list "typedef uint64_t $U __attribute__((vector_size(8 * $N))); return ($V)(($U)a " c " ($U)b);")))
@@ -163,26 +164,26 @@
 (def (shift-count k) (if (and (int? k) (<= 0 k) (<= k 63)) nil (error "a shift is by a number from 0 to 63, not" k)))
 (def (vec-shr v a k)
   (do (only v 'i64 "vec-shr") (shift-count k)
-      (call (by-lanes v (string-append "shr" (show k)) (list (vec-type v)) (vec-type v) "$V" "$V a" '("a") (string-concat (list "{ return a >> " (show k) "; }"))
+      (vec-call (vec-lanewise v (string-append "shr" (show k)) (list (vec-type v)) (vec-type v) "$V" "$V a" '("a") (string-concat (list "{ return a >> " (show k) "; }"))
                 (fn (a) (lanes v (fn (i) (/ (vector-ref a i) (power2 k))))))
             (list a))))
 (def (vec-shl v a k)
   (do (only v 'i64 "vec-shl") (shift-count k)
-      (call (by-lanes v (string-append "shl" (show k)) (list (vec-type v)) (vec-type v) "$V" "$V a" '("a")
+      (vec-call (vec-lanewise v (string-append "shl" (show k)) (list (vec-type v)) (vec-type v) "$V" "$V a" '("a")
                 (string-concat (list "{ typedef uint64_t $U __attribute__((vector_size(8 * $N))); return ($V)(($U)a << " (show k) "); }"))
                 (fn (a) (lanes v (fn (i) (double-times (vector-ref a i) k)))))
             (list a))))
 (def (double-times x k) (if (= k 0) x (double-times (+% x x) (- k 1))))
 
 (def (compared v name c f a b)
-  (call (by-lanes v name (list (vec-type v) (vec-type v)) (mask-type v) "$I" "$V a, $V b" '("a" "b") (string-concat (list "{ return ($I)(a " c " b); }"))
+  (vec-call (vec-lanewise v name (list (vec-type v) (vec-type v)) (mask-type v) "$I" "$V a, $V b" '("a" "b") (string-concat (list "{ return ($I)(a " c " b); }"))
             (fn (a b) (lanes v (fn (i) (if (f (vector-ref a i) (vector-ref b i)) -1 0)))))
         (list a b)))
 (def (vec-lt v a b) (compared v "lt" "<" (fn (x y) (< x y)) a b))
 (def (vec-le v a b) (compared v "le" "<=" (fn (x y) (<= x y)) a b))
 (def (vec-eq v a b) (compared v "eq" "==" (fn (x y) (= x y)) a b))
 (def (vec-select v m a b)
-  (call (by-lanes v "select" (list (mask-type v) (vec-type v) (vec-type v)) (vec-type v) "$V" "$I m, $V a, $V b" '("m" "a" "b")
+  (vec-call (vec-lanewise v "select" (list (mask-type v) (vec-type v) (vec-type v)) (vec-type v) "$V" "$I m, $V a, $V b" '("m" "a" "b")
             "{\n  m = m != 0;\n  return ($V)((m & ($I)a) | (~m & ($I)b));\n}"
             (fn (m a b) (lanes v (fn (i) (if (= (vector-ref m i) 0) (vector-ref b i) (vector-ref a i))))))
         (list m a b)))
@@ -190,20 +191,20 @@
 (def (vec-shuffle v a ks)
   (do (map (fn (k) (lane-number v k)) ks)
       (if (= (length ks) (vec-lanes v)) nil (error "vec-shuffle:" (vec-lanes v) "lanes, given" (length ks)))
-      (call (op v (string-concat (cons "shuffle" (map (fn (k) (string-append "_" (show k))) ks))) (list (vec-type v)) (vec-type v) "$V"
-                (string-concat (list "($V a) { return " (lanes-c v (map (fn (k) (lane-c v "a" k)) ks)) "; }"))
+      (vec-call (vec-op v (string-concat (cons "shuffle" (map (fn (k) (string-append "_" (show k))) ks))) (list (vec-type v)) (vec-type v) "$V"
+                (string-concat (list "($V a) { return " (lanes-c v (map (fn (k) (vec-lane-c v "a" k)) ks)) "; }"))
                 (fn (a) (list->vector (map (fn (k) (vector-ref a k)) ks))))
             (list a))))
 (def (vec-lane v a k)
   (do (lane-number v k)
-      (call (op v (string-append "lane" (show k)) (list (vec-type v)) (vec-elem v) "$T" (string-concat (list "($V a) { return " (lane-c v "a" k) "; }"))
+      (vec-call (vec-op v (string-append "lane" (show k)) (list (vec-type v)) (vec-elem v) "$T" (string-concat (list "($V a) { return " (vec-lane-c v "a" k) "; }"))
                 (fn (a) (vector-ref a k)))
             (list a))))
 (def (vec-sum v a)
-  (call (op v "sum" (list (vec-type v)) (vec-elem v) "$T"
+  (vec-call (vec-op v "sum" (list (vec-type v)) (vec-elem v) "$T"
             (string-concat (if (float-lanes? v)
-                               (list "($V a) {\n  $T s = " (lane-c v "a" 0) ";" (string-concat (map (fn (k) (string-concat (list "\n  s += " (lane-c v "a" k) ";"))) (range 1 (vec-lanes v)))) "\n  return s;\n}")
-                               (list "($V a) {\n  uint64_t s = 0;" (string-concat (map (fn (k) (string-concat (list "\n  s += (uint64_t)" (lane-c v "a" k) ";"))) (range 0 (vec-lanes v)))) "\n  return (int64_t)s;\n}")))
+                               (list "($V a) {\n  $T s = " (vec-lane-c v "a" 0) ";" (string-concat (map (fn (k) (string-concat (list "\n  s += " (vec-lane-c v "a" k) ";"))) (range 1 (vec-lanes v)))) "\n  return s;\n}")
+                               (list "($V a) {\n  uint64_t s = 0;" (string-concat (map (fn (k) (string-concat (list "\n  s += (uint64_t)" (vec-lane-c v "a" k) ";"))) (range 0 (vec-lanes v)))) "\n  return (int64_t)s;\n}")))
             (fn (a) (foldl (fn (s x) (if (float-lanes? v) (+ s x) (+% s x))) (vector-ref a 0) (cdr (vector->list a)))))
         (list a)))
 

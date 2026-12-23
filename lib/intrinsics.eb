@@ -1,0 +1,129 @@
+;; intrinsics.eb — instructions vec.eb's operations can't say (137), each
+;; with its meaning at stage 0 in eb. v is a (vec 'f64 n).
+;;
+;;   (vec-fma v a b c)      a * b + c rounded once (FMA3)
+;;   (vec-hadd v a b)       AVX's: in each part of 2 lanes, a0 + a1 and b0 + b1
+;;   (vec-gather v xs k)    lanes xs[k0], xs[k1] ..., k a (vec 'i64 n); an index
+;;                          out of range traps (AVX2)
+;;   (vec-signs v a)        an i64: bit k is 1 where lane k is below 0 or is -0.0
+;;                          (AVX's movemask; a NaN's bit is 0, whatever its sign)
+;;   (fma a b c)            what vec-fma does to a lane, exactly, in integers
+;;   (vec-difference load v f columns)
+;;       the first lane where C and run differ on (f args), args code for as
+;;       many vectors as columns, equally long vectors of numbers (a multiple
+;;       of n): (lane's arguments C's run's), or #f. load is c-load. How an
+;;       operation's two meanings are tested.
+;;
+;; C chooses the instruction where the flags have it (c-load's are the
+;; machine's), and otherwise computes the same bits without it: a kernel is
+;; the same everywhere, and its speed isn't.
+
+(import "slices.eb")
+(import "vec.eb")
+
+(export vec-fma vec-hadd vec-gather vec-signs fma vec-difference)
+
+;; ---------------------------------------------------------------- a * b + c, rounded once
+;; x = m * 2^e, m an integer, for a finite x: (m . e)
+(def (finite? x) (= (- x x) 0.0))
+(def (pow2 k) (if (= k 0) 1 (let h (pow2 (/ k 2)) (if (= (mod k 2) 0) (* h h) (* 2 (* h h))))))
+(def (scaled x k)                    ; x * 2^k, a float: by steps no larger than 2^1000
+  (cond ((> k 1000) (scaled (* x (int->float (pow2 1000))) (- k 1000)))
+        ((< k -1000) (scaled (/ x (int->float (pow2 1000))) (+ k 1000)))
+        ((>= k 0) (* x (int->float (pow2 k)))) (else (/ x (int->float (pow2 (- 0 k)))))))
+(def (parts-of x)                    ; exact: brought to 2^52 <= |x| < 2^53, where a float is whole
+  (if (= x 0.0) (cons 0 0)
+      (letrec go (fn (x e)
+                   (let a (if (< x 0.0) (- 0.0 x) x)
+                     (cond ((< a 1048576.0) (go (* x 4294967296.0) (- e 32))) ((< a 4503599627370496.0) (go (* x 2.0) (- e 1)))
+                           ((>= a 38685626227668133590597632.0) (go (/ x 4294967296.0) (+ e 32))) ((>= a 9007199254740992.0) (go (/ x 2.0) (+ e 1)))
+                           (else (cons (float->int x) e)))))
+        (go x 0))))
+(def (bit-length n) (letrec go (fn (n k) (if (= n 0) k (if (>= n 4294967296) (go (/ n 4294967296) (+ k 32)) (go (/ n 2) (+ k 1))))) (go (if (< n 0) (- 0 n) n) 0)))
+(def (rounded-shift n k)             ; n / 2^k to the nearest integer, ties to even; n >= 0, k > 0
+  (let* ((p (pow2 k)) (q (/ n p)) (twice (* 2 (- n (* q p)))))
+    (if (or (> twice p) (and (= twice p) (= (mod q 2) 1))) (+ q 1) q)))
+(def (nearest n e)                   ; the float nearest n * 2^e, n > 0
+  (let* ((drop0 (- (bit-length n) 53)) (drop (if (< (+ e drop0) -1074) (- -1074 e) drop0)))   ; the bits past 53, or below 2^-1074
+    (if (<= drop 0) (scaled (int->float n) e)
+        (let m (rounded-shift n drop)
+          (if (> (+ (+ e drop) (bit-length m)) 1024) +inf.0 (scaled-exact m (+ e drop)))))))
+(def (scaled-exact m e)              ; m of at most 54 bits, m * 2^e a float: no step may round
+  (if (< e -1000) (/ (/ (int->float m) (int->float (pow2 500))) (int->float (pow2 (- -500 e)))) (scaled (int->float m) e)))
+(def (fma a b c)
+  (if (not (and (finite? a) (finite? b) (finite? c))) (+ (* (sign-only a c) (sign-only b c)) c)
+      (let* ((x (parts-of a)) (y (parts-of b)) (z (parts-of c)) (m (* (car x) (car y))) (e (+ (cdr x) (cdr y))) (low (if (< e (cdr z)) e (cdr z))))
+        (if (or (= m 0) (= (car z) 0) )
+            (if (= m 0) (+ (* (small a) (small b)) c) (signed m e))
+            (let n (+ (* m (pow2 (- e low))) (* (car z) (pow2 (- (cdr z) low))))
+              (if (= n 0) 0.0 (signed n low)))))))
+(def (signed n e) (if (< n 0) (* -1.0 (nearest (- 0 n) e)) (nearest n e)))
+;; with a zero factor only the signs matter; with an infinity or a NaN, a
+;; finite factor's size doesn't, and two finite ones mustn't overflow
+(def (small x) (if (= x 0.0) x (if (< x 0.0) -1.0 1.0)))
+(def (sign-only x c) (if (and (finite? x) (not (= x 0.0))) (if (< x 0.0) -1.0 1.0) x))
+
+;; ---------------------------------------------------------------- the operations
+(def (floats-only v what) (if (equal? (cadr (vec-type v)) 'f64) nil (error (string-append what ":") "only for lanes of f64")))
+(def (mask v) (list 'vec 'i64 (vec-lanes v)))
+(def (lanes v f) (list->vector (map f (range 0 (vec-lanes v)))))
+(def (vec-fma v a b c)
+  (do (floats-only v "vec-fma")
+      (vec-call (vec-lanewise v "fma" (list (vec-type v) (vec-type v) (vec-type v)) (vec-type v) "$V" "$V a, $V b, $V c" '("a" "b" "c")
+                  "{\n#if defined(__FMA__) && $N == 4\n  return ($V)__builtin_ia32_vfmaddpd256(a, b, c);\n#else\n  for (int k = 0; k < $N; k++) a[k] = __builtin_fma(a[k], b[k], c[k]);\n  return a;\n#endif\n}"
+                  (fn (a b c) (lanes v (fn (i) (fma (vector-ref a i) (vector-ref b i) (vector-ref c i))))))
+                (list a b c))))
+(def (vec-hadd v a b)
+  (do (floats-only v "vec-hadd")
+      (vec-call (vec-lanewise v "hadd" (list (vec-type v) (vec-type v)) (vec-type v) "$V" "$V a, $V b" '("a" "b")
+                  "{\n#if defined(__AVX__) && $N == 4\n  return ($V)__builtin_ia32_haddpd256(a, b);\n#else\n  $V r;\n  for (int k = 0; k < $N; k += 2) r[k] = a[k] + a[k + 1], r[k + 1] = b[k] + b[k + 1];\n  return r;\n#endif\n}"
+                  (fn (a b) (lanes v (fn (i) (let* ((k (- i (mod i 2))) (from (if (= (mod i 2) 0) a b))) (+ (vector-ref from k) (vector-ref from (+ k 1))))))))
+                (list a b))))
+(def (vec-gather v xs k)
+  (do (floats-only v "vec-gather")
+      (let load-c (fn (j) (if (> (vec-lanes v) 4) (string-append ".c" (show j)) ""))
+        (vec-call (vec-op v "gather" (list '(slice f64) (mask v)) (vec-type v) "$V"
+                    (string-concat
+                     (list "($S s, $I k) {\n  $V r;\n"
+                           (string-concat (map (fn (i) (string-concat (list "  if (" (vec-lane-c v "k" i) " < 0 || " (vec-lane-c v "k" i) " >= s.n) MSP_TRAP(\"index out of range\");\n"))) (range 0 (vec-lanes v))))
+                           (if (< (vec-lanes v) 4) ""
+                               (string-concat (list "#if defined(__AVX2__) && !defined(__clang__)\n  typedef long long is __attribute__((vector_size(32)));\n  is ones = {-1, -1, -1, -1};\n"
+                                                    (string-concat (map (fn (j) (string-concat (list "  r" (load-c j) " = (msp_f64x4)__builtin_ia32_gatherdiv4df((msp_f64x4){0}, s.p, (is)k" (load-c j) ", (msp_f64x4)ones, 8);\n")))
+                                                                        (range 0 (/ (vec-lanes v) 4))))
+                                                    "#else\n")))
+                           (string-concat (map (fn (i) (string-concat (list "  " (vec-lane-c v "r" i) " = s.p[" (vec-lane-c v "k" i) "];\n"))) (range 0 (vec-lanes v))))
+                           (if (< (vec-lanes v) 4) "" "#endif\n") "  return r;\n}"))
+                    (fn (xs k) (lanes v (fn (i) (vector-ref xs (vector-ref k i))))))
+                  (list xs k)))))
+(def (vec-signs v a)
+  (do (floats-only v "vec-signs")
+      (let part (fn (j) (if (> (vec-lanes v) 4) (string-append "a.c" (show j)) "a"))
+        (vec-call (vec-op v "signs" (list (vec-type v)) 'i64 "int64_t"
+                    (string-concat
+                     (list "($V a) {\n  int64_t r = 0;\n"
+                           (if (< (vec-lanes v) 4) ""
+                               (string-concat (list "#ifdef __AVX__\n  typedef int64_t is __attribute__((vector_size(32)));\n"
+                                                    (string-concat (map (fn (j) (string-concat (list "  r |= (int64_t)__builtin_ia32_movmskpd256((msp_f64x4)((is)" (part j) " & (is)(" (part j) " == " (part j) "))) << " (show (* 4 j)) ";\n"))) (range 0 (/ (vec-lanes v) 4))))
+                                                    "#else\n")))
+                           (string-concat (map (fn (i) (string-concat (list "  r |= (int64_t)(__builtin_signbit(" (vec-lane-c v "a" i) ") != 0 && " (vec-lane-c v "a" i) " == " (vec-lane-c v "a" i) ") << " (show i) ";\n"))) (range 0 (vec-lanes v))))
+                           (if (< (vec-lanes v) 4) "" "#endif\n") "  return r;\n}"))
+                    (fn (a) (foldl (fn (r i) (+ r (if (negative? (vector-ref a i)) (pow2 i) 0))) 0 (range 0 (vec-lanes v)))))
+                  (list a)))))
+(def (negative? x) (or (< x 0.0) (and (= x 0.0) (< (/ 1.0 x) 0.0))))
+
+;; ---------------------------------------------------------------- C against stage 0
+(def (vec-difference load v f columns)
+  (let* ((n (vec-lanes v)) (m (vector-length (car columns))) (k (length columns)) (t (cadr (vec-type v))) (s (list 'slice t))
+         (code `(fn (xs out)
+                  (letrec go (fn (i) (if (>= i ~(lift m)) 0
+                                         (do ~(vec-store! v `out `i (f (map (fn (j) (vec-load v `xs `(+ i ~(lift (* j m))))) (range 0 k))))
+                                             (go (+ i ~(lift n))))))
+                    (go 0))))
+         (xs (list->vector (foldl (fn (acc c) (append acc (vector->list c))) nil columns)))
+         (zero (list->vector (map (fn (i) (if (eq? t 'f64) 0.0 0)) (range 0 m))))
+         (c (cadr ((load (kernel 'difference (list s (list 'inout s)) 'i64 code)) xs zero)))
+         (r (let out (transient zero) (do ((run code) xs out) (freeze! out)))))
+    (letrec go (fn (i) (cond ((= i m) #f)
+                             ((if (eq? t 'f64) (eq? (vector-ref c i) (vector-ref r i)) (= (vector-ref c i) (vector-ref r i))) (go (+ i 1)))
+                             (else (list (map (fn (col) (vector-ref col i)) columns) (vector-ref c i) (vector-ref r i)))))
+      (go 0))))
