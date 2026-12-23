@@ -21,8 +21,8 @@
 # costs (patch-cost), then counts its patched entries and tail calls and
 # compiles it with cc once they would have spent what that costs; a hot
 # function's calls to itself go back through its tier, so a long call is
-# compiled while it runs, as before. What isn't patched (a string or float
-# constant, an inner fn, letrec, staging) goes on to cc. A test whose value
+# compiled while it runs, as before. What isn't patched (set!, while; until
+# 122b a string or float constant, an inner fn, letrec, staging) goes to cc. A test whose value
 # may be code is an island (R2), the evaluator running the form; given
 # code, generating or under a meter, the function runs interpreted.
 #

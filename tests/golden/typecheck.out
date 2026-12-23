@@ -48,6 +48,7 @@ experiments/121d-compiled-builders.ella              6         0       0        
 experiments/121f-callees-compiled.ella               6         3       0        4
 experiments/121g-many-parameters.ella                9         6       0        6
 experiments/122-patching.ella                       14         5       0        8
+experiments/122b-more-patching.ella                 11         3       0        8
 experiments/123-hints.ella                          13         6       0        7
 experiments/13-genlet.msp                           15         6       0        0
 experiments/14-binders-and-constants.msp            19         8       0        0
@@ -146,4 +147,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2183      1006       0       96
+total                                             2194      1009       0      104

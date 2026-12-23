@@ -484,6 +484,13 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `(value . ((name . closure) ...))`, a closure of each module-level function the unit took in; native.eb's `shared-fn`
   hands them to `callees-compiled!`, which makes each one's tier compiled (stage 2) with it, unless it is interpreted
   for good.
+- Since 122b `c-patch` copies a `const` step's string, float or bignum out of the heap (malloc'd, never freed);
+  native.eb's `pt-eval!` makes `fn`, `letrec`, `code` and `run` islands run unconditionally (a
+  `(letrec f (fn ...) body)`'s function only, its body patched); `pt` calls an expression's value. A shape's tier
+  patches the shape (`shape-patch`: the shape's closure the slow path, a record through the shape's tier the hot one).
+  State 65 is `#t` while `steps` runs, and `compilable-call?` is then false, so its thunk runs interpreted. A trapping
+  call's patched entries raise the patch's limit (`uncount-patched!`), and `patched-ticks` counts for every tier not
+  yet patched. A unit passes a module-level function as its C closure, so `compiled?` is true of a C closure.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

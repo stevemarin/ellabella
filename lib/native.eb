@@ -532,8 +532,9 @@
    (list 'error -1 (fn (a) (error (error-text a))))
    (list 'try 1 (fn (a) (let f (a0 a) (try (fn () (call-value f nil))))))
    (list 'apply 2 (fn (a) (call-value (a0 a) (a1 a))))
-   (list 'steps 1 (fn (a) (let* ((f (a0 a)) (before (ticks)) (r (call-value f nil)))
-                            (cons r (- (ticks) before)))))
+   (list 'steps 1 (fn (a) (let* ((f (a0 a)) (was (st 65)) (before (do (st-set! 65 #t) (ticks)))   ; interpreted throughout (122b)
+                                 (r (try (fn () (call-value f nil)))) (n (- (ticks) before)))
+                            (do (st-set! 65 was) (if (car r) (cons (cdr r) n) (rethrow (cdr r)))))))
    (list 'read-file 1 (fn (a) (read (a0 a))))
    ;; types (90): an annotated function's entry, a typed binding
    (list 'typed-entry -1 (fn (a) (typed-entry-check (a0 a) (frame->list a 1))))
@@ -2595,14 +2596,14 @@
 ;; when what both have spent is enough: the inner call and those it makes
 ;; run compiled, as a loop that is a tail call does.
 (def (tier-new) (transient (vector 0 0 #f #f 0 #f 0 0 0)))
-(def (patched-ticks tier)          ; patched callees' steps since the outer call began, if tier's function can't be patched (122a)
-  (if (eq? (vector-ref tier 5) 'no) (- (c-patch-count #f #f) (vector-ref tier 8)) 0))
+(def (patched-ticks tier)          ; patched callees' steps since the outer call began, while tier's function isn't patched (122a, 122b)
+  (if (or (eq? (vector-ref tier 5) 'no) (eq? (vector-ref tier 5) #f)) (- (c-patch-count #f #f) (vector-ref tier 8)) 0))
 (def (tier-compiled? tier) (= (vector-ref tier 1) 2))
 (def (tier-call tier slow fast get-fast get-patch)
   (let stage (vector-ref tier 1)
     (cond ((= stage 2) (fast (vector-ref tier 2)))
           ((= stage 3) (slow))
-          ((= stage 1) (tier-patched tier fast get-fast))
+          ((= stage 1) (let c0 (tier-patch-count tier) (uncounted-trap tier c0 (fn () (tier-patched tier fast get-fast)))))
           ((int? (vector-ref tier 3))   ; inside an outer call: compile now, if it is due
            (do (vector-set! tier 6 (+ (vector-ref tier 6) 1))
                (tier-due! tier (+ (vector-ref tier 0) (- (ticks) (vector-ref tier 3)) (patched-ticks tier)) get-fast get-patch)
@@ -2611,13 +2612,25 @@
                      (else (slow)))))
           (else
            (let* ((t0 (let t (ticks) (do (vector-set! tier 3 t) (vector-set! tier 8 (c-patch-count #f #f)) (vector-set! tier 6 (+ (vector-ref tier 6) 1)) t)))
+                  (c0 (tier-patch-count tier))
                   (r (try slow))
                   (spent (+ (vector-ref tier 0) (- (ticks) t0) (patched-ticks tier))))
              (do (vector-set! tier 3 #f)
                  (if (car r) (vector-set! tier 0 spent) nil)   ; a call that trapped isn't counted (120)
-                 (if (car r) nil (rethrow (cdr r)))
+                 (if (car r) nil (do (uncount-patched! tier c0) (rethrow (cdr r))))
                  (if (= (vector-ref tier 1) 0) (tier-due! tier spent get-fast get-patch) nil)
                  (cdr r)))))))
+;; A call that traps isn't counted (120), patched either (122b): the entries
+;; and tail calls its patched code counted are added to the limit, so they
+;; don't bring the compile nearer.
+(def (tier-patch-count tier) (let p (vector-ref tier 5) (if (host-fn? p) (c-patch-count p #f) 0)))
+(def (uncount-patched! tier c0)
+  (let p (vector-ref tier 5)
+    (if (and (host-fn? p) (< (vector-ref tier 7) 4611686018427387903))
+        (let l (+ (vector-ref tier 7) (- (c-patch-count p #f) c0)) (do (c-patch-count p l) (vector-set! tier 7 l)))
+        nil)))
+(def (uncounted-trap tier c0 thunk)
+  (let r (try thunk) (if (car r) (cdr r) (do (uncount-patched! tier c0) (rethrow (cdr r))))))
 (def (tier-due! tier spent get-fast get-patch)   ; compile once spent pays for it; patch once it pays for that (122)
   (cond ((>= spent (tier-cost)) (tier-up! tier (get-fast)))
         ((and (>= spent (patch-cost)) (eq? (vector-ref tier 5) #f))
@@ -2664,7 +2677,7 @@
         (let v (eb-ev ast genv)
           (let sh (if (core-closure? v) (shared-shape c d) #f)
           (cond ((not (core-closure? v)) v)
-                ((pair? sh) (generalized-fn v sh d))
+                ((pair? sh) (generalized-fn v sh d c genv))
                 (else
               (let* ((tier (tier-new)) (me (transient (vector #f)))
                      (get-fast (fn ()
@@ -2704,17 +2717,29 @@
                                                                               (unit-text (car (canonical (islands (vector-ref s 3) key))) nil key nil)))
                                                          (fn (path) (shared-fn c path)))))
                           nil)
-                      (list key (vector-ref s 1) (vector-ref s 2) (list->vector (cdr g))))))))))
-(def (generalized-fn v sh d)       ; v, its calls through the shape's tier, with its constants
+                      (list key (vector-ref s 1) (vector-ref s 2) (list->vector (cdr g)) (vector-ref s 3)))))))))
+(def (generalized-fn v sh d c genv) ; v, its calls through the shape's tier, with its constants
   (let* ((tier (cadr sh)) (get-fast (caddr sh)) (consts (cadddr sh))
-         (arity (vector-length (core-items (vector-ref (core-items d) 1)))))
+         (arity (vector-length (core-items (vector-ref (core-items d) 1))))
+         (get-patch (fn (limit per) (shape-patch c (nth sh 4) genv tier get-fast limit per))))
     (make-record 'prim 'compiled
                  (fn (args) (let xs (vec->list args)
                               (if (or (not (compilable-call? (cons consts xs))) (not (= (length xs) arity))) (call-value v xs)
                                   (tier-call tier (fn () (call-value v xs))
                                              (fn (f) (unit-call (fn () (apply f (cons consts xs)))))
-                                             get-fast (fn (limit per) #f)))))
+                                             get-fast get-patch))))
                  -1 (make-record 'compiled v tier get-fast))))
+;; A shape patched (122b): the shape's own function, its constants vector
+;; first, as its unit's is. Hot, it goes on through the shape's tier with
+;; the arguments it was given, constants and all.
+(def (shape-patch c shape genv tier get-fast limit per)
+  (let* ((slow (eb-ev shape genv))
+         (rec (make-record 'prim 'compiled
+                           (fn (args) (let ys (vec->list args)
+                                        (tier-call tier (fn () (call-value slow ys)) (fn (f) (unit-call (fn () (apply f ys))))
+                                                   get-fast (fn (limit per) #f))))
+                           -1 (make-record 'compiled slow tier get-fast))))
+    (patch-timed c (fn () (patched-fn shape #f slow rec limit per)))))
 ;; (fn params body) -> ((fn (%k . params) body') . its constants), or #f:
 ;; when it has none, or what it holds isn't plain Core (staging, set!,
 ;; while), or a name it binds is %k or vector-ref.
@@ -2724,7 +2749,7 @@
         (let* ((acc (transient (vector))) (bad (transient (vector)))
                (params (core-items (vector-ref fs 1)))
                (body (gen-walk (vector-ref fs 2) acc bad)))
-          (if (or (> (vector-length bad) 0) (= (vector-length acc) 0) (> (vector-length params) 3)
+          (if (or (> (vector-length bad) 0) (= (vector-length acc) 0)   ; any number of parameters since 121g
                   (in-vec? params '%k) (in-vec? params 'vector-ref))
               #f
               (cons (core (vector 'fn (core (list->vector (cons '%k (vector->list params))) "") body) (core-where d))
@@ -2794,7 +2819,7 @@
                 nil)
             (callees-compiled! (cdr cs))))))
 (def (compilable-call? xs)          ; and not while a meter runs: it counts what the evaluator makes
-  (eq? (st 31) #f))                 ; a builder too, since 121d (compiled code checks its arena); any number, since 121g
+  (and (eq? (st 31) #f) (eq? (st 65) #f)))   ; nor while steps(f) counts (122b); a builder too, since 121d (compiled code checks its arena); any number, since 121g
 (def (fn-valued? d)                ; (fn ...), or a letrec whose value is one of its functions
   (and (pair? d)
        (or (fn-form? d)
@@ -2823,8 +2848,9 @@
 (def (arity-fits? f xs)
   (or (not (core-closure? f)) (= (vector-length (core-items (core-closure-params f))) (length xs))))
 (def (compiled-value? v)           ; (compiled? f) (65): is f, at this moment, compiled code?
+  (or (host-fn? v)                  ; a unit's own function, as compiled code passes it (122b)
   (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled)
-       (tier-compiled? (record-get (record-get v 'prim 3) 'compiled 1))))
+       (tier-compiled? (record-get (record-get v 'prim 3) 'compiled 1)))))
 (def (patched-value? v)            ; (patched? f) (122): is f, at this moment, patched code?
   (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled)
        (= (vector-ref (record-get (record-get v 'prim 3) 'compiled 1) 1) 1)))
@@ -3048,10 +3074,12 @@
 ;; microseconds. A frame's slots: the parameters, the function itself, then
 ;; temporaries. What it patches: immediates, variables, if, cond, and, or,
 ;; do and let; the primitives of patch-prims, a module-level name's value
-;; and calls, a variable's call, and a call to itself (a jump if a tail).
-;; Anything else (a string or float constant, fn, letrec, staging, more
-;; than 4 parameters) and the function isn't patched: its tier goes on to
-;; cc. R1 is runtime/eb.c's (eb_j_ ...); R2 a test that may be code (what a
+;; and calls, a variable's call, and a call to itself (a jump if a tail);
+;; since 122b string, float and bignum constants (c-patch copies them out
+;; of the heap), a call of an expression's value, and fn, letrec, code and
+;; run as islands the evaluator runs (pt-eval!); since 121g any number of
+;; parameters. Anything else (set!, while, a quoted list) and the function
+;; isn't patched: its tier goes on to cc. R1 is runtime/eb.c's (eb_j_ ...); R2 a test that may be code (what a
 ;; call returned) isn't patched; the rest of the islands' rules, the
 ;; patched code given code, generating or under a meter, which calls the
 ;; function interpreted instead (eb_jit_run).
@@ -3104,8 +3132,8 @@
     (vector-set! (pt-steps st) i (list->vector (map (fn (j) (if (= j field) to (vector-ref s j))) (range 0 9))))))
 (def (pt-ret tl dst st) (if tl (pt-emit! st 'ret dst 0 0 0 nil "") nil))
 (def (pt-imm? x) (or (eq? x #t) (eq? x #f) (null? x) (fixnum-value? x)))
-(def (pt-const st v dst tl)
-  (if (or (pt-imm? v) (sym? v)) (do (pt-emit! st 'const dst 0 0 0 v "") (pt-ret tl dst st) #t)
+(def (pt-const st v dst tl)          ; since 122b a string, float or bignum too: c-patch copies it out of the heap
+  (if (or (pt-imm? v) (sym? v) (str? v) (float? v) (int? v)) (do (pt-emit! st 'const dst 0 0 0 v "") (pt-ret tl dst st) #t)
       (error "patch: a constant on the heap")))
 ;; e's value into slot dst (and returned, if tl); -> whether it is code-free
 (def (pt e dst env tl st)
@@ -3130,9 +3158,37 @@
                   (let s (pt-temp! st)
                     (let ok (pt (vector-ref fs 2) s env #f st)
                       (pt (vector-ref fs 3) dst (cons (list (vector-ref fs 1) s ok) env) tl st))))
+                 ((and (eq? h 'fn) (= n 3)) (pt-eval! e e dst env tl st #t))
+                 ((and (eq? h 'letrec) (= n 4) (sym? (vector-ref fs 1)) (core-fn? (vector-ref fs 2)))
+                  (let s (pt-temp! st)     ; its function made by the evaluator, its body patched
+                    (do (pt-eval! e (re e (vector 'letrec (vector-ref fs 1) (vector-ref fs 2) (vector-ref fs 1))) s env #f st #t)
+                        (pt (vector-ref fs 3) dst (cons (list (vector-ref fs 1) s #t) env) tl st))))
+                 ((in-list? h '(letrec code run)) (pt-eval! e e dst env tl st #f))
+                 ((core? h)                ; a call of what an expression gives (122b)
+                  (let* ((g (pt-temp! st)) (okh (pt h g env #f st)) (as (cdr (vector->list fs)))
+                         (at (pt-block! st (length as))) (ok (pt-args as at env st)))
+                    (do (pt-pos! st (core-where e)) (pt-emit! st 'apply dst g (length as) at nil "call") (pt-ret tl dst st) #f)))
                  ((and (sym? h) (not (in-list? h (patch-forms))))
                   (pt-call h (cdr (vector->list fs)) (core-where e) dst env tl st))
                  (else (error "patch: not patched:" h)))))))
+(def (core-fn? x) (and (core? x) (= (vector-length (core-items x)) 3) (eq? (vector-ref (core-items x) 0) 'fn)))
+;; A form the evaluator runs (122b): an inner fn, a letrec, code and run.
+;; It is an island (R2) run unconditionally, given the variables it names;
+;; -> ok, whether its value is code-free.
+(def (pt-eval! e form dst env tl st ok)
+  (let* ((tn (string->symbol (string-append "%pt" (show-int (isl-serial!)))))
+         (vs (keep (fn (b) (occurs? (car b) form)) (dedup-env env nil)))
+         (reg (vector-ref st 6))
+         (i (do (push! reg (cons form (list->vector (cons tn (map car vs))))) (- (vector-length reg) 1)))
+         (at (pt-block! st (+ 3 (length vs)))))
+    (do (pt-emit! st 'const at 0 0 0 (vector-ref st 5) "")
+        (pt-emit! st 'const (+ at 1) 0 0 0 i "")
+        (pt-emit! st 'const (+ at 2) 0 0 0 nil "")
+        (pt-moves! st vs (+ at 3))
+        (pt-pos! st (core-where e))
+        (pt-emit! st 'callv dst (+ 3 (length vs)) at 0 nil "island")
+        (pt-ret tl dst st)
+        ok)))
 (def (pt-global! st x dst)          ; a module-level name's value
   (if (map-has? (vector-ref st 4) x) (pt-emit! st 'callk dst 0 0 0 x "global") (error "patch: unbound" x)))
 ;; (if c a b), e the form, form-of: it with a name in place of c. A test that

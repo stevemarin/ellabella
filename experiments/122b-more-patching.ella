@@ -1,0 +1,74 @@
+# 122b — specialization by patching, more of it
+#
+#   ./eb experiments/122b-more-patching.ella
+#
+# The patch tier (122) refused a function holding a string or float
+# constant, an inner fn, a letrec or a staging form, and a generalized
+# shape was compiled, never patched: those waited for cc. Now c-patch
+# copies a string, float or bignum constant out of the heap (it points at
+# nothing, and a collection leaves what is outside its region where it
+# is); an inner fn, a letrec's function, code and run are islands (R2) the
+# patched code hands the evaluator with the variables they name; a call of
+# an expression's value is a call; and a shape's tier patches the shape,
+# its constants vector first, as its unit takes them. steps(f) runs f
+# interpreted throughout, as a meter does, so it counts what the evaluator
+# takes where it counted none of patched or compiled code's. And a call
+# that traps counts no patched entries toward the compile (120's rule).
+#
+# What it must keep, interpreted or patched: the same results and errors,
+# located where the interpreter locates them. Not built: a kernel over two
+# records of the same layout sharing one instance (122d).
+
+def warm(f, k):
+    if k == 0: nil
+    else:
+        f()
+        warm(f, k - 1)
+def patched_when_compiling(f): not compiling?() or patched?(f) or compiled?(f)
+
+print("=== constants on the heap")
+def label(n, acc): if n == 0: acc else: label(n - 1, if n % 2 == 0: "even" else: "odd")
+def scale(n, acc): if n == 0: acc else: scale(n - 1, acc * 1.5)
+def big(n, acc): if n == 0: acc else: big(n - 1, acc + 100000000000000000000)
+warm(() => label(10, ""), 200)
+warm(() => scale(10, 1.0), 200)
+warm(() => big(10, 0), 200)
+print("patched, when compiling:", patched_when_compiling(label), patched_when_compiling(scale), patched_when_compiling(big))
+print(label(5, ""), label(4, ""), scale(3, 2.0), big(3, 1))
+
+print("")
+print("=== an inner fn, a letrec, a call of a call")
+def adder(n): (x) => x + n
+def use(n, acc): if n == 0: acc else: use(n - 1, acc + adder(n)(1))
+def loop(n):
+    def go(k, acc): if k == 0: acc else: go(k - 1, acc + k)
+    go(n, 0)
+warm(() => use(10, 0), 200)
+warm(() => loop(10), 200)
+print("patched, when compiling:", patched_when_compiling(adder), patched_when_compiling(use), patched_when_compiling(loop))
+print(use(4, 0), loop(100), adder(10)(5))
+print(cdr(try(() => adder(1)(unchecked("a")))))
+print(cdr(try(() => loop(unchecked("a")))))
+
+print("")
+print("=== staging")
+def quoted(n): if n == 0: `(1 + 2) else: quoted(n - 1)
+warm(() => quoted(10), 200)
+print("patched, when compiling:", patched_when_compiling(quoted))
+print(run(quoted(5)))
+
+print("")
+print("=== a shape, patched")
+def poly[k](x): x * x + k * x + k
+def drive(key, j, acc): if j == 0: acc else: drive(key, j - 1, acc + poly[key](j))
+def keys(key, n, acc): if key == n: acc else: keys(key + 1, n, acc + drive(key, 20, 0))
+print(keys(0, 12, 0))
+print("poly[10] patched, when compiling:", patched_when_compiling(poly[10]))
+print(poly[10](3), cdr(try(() => poly[11](unchecked("a")))))
+
+print("")
+print("=== steps: what the evaluator takes, patched or not")
+print("label(100)'s steps, more than 100:", cdr(steps(() => label(100, ""))) > 100)
+print("the same each time:", cdr(steps(() => label(100, ""))) == cdr(steps(() => label(100, ""))))
+print("an error inside still an error:", cdr(try(() => steps(() => adder(1)(unchecked("a"))))))
+print("and after it, tiered again, when compiling:", not compiling?() or patched?(label) or compiled?(label))

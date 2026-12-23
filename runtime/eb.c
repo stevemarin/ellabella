@@ -4023,7 +4023,17 @@ static V eb_c_patch(V steps, V info, V slow, V record) {
       if (hp->hole <= 3) v = (uint64_t)EB_UNFIX(EB_FIELD(s, 1 + hp->hole)); /* A B C D */
       else if (hp->hole == 4) {                                               /* K */
         V k = EB_FIELD(s, 5);
-        if (eb_kind_is(k, K_STR)) { /* a position or a form's name: out of the heap, for good */
+        long kk = EB_ISPTR(k) ? EB_KIND(EB_OBJ(k)) : 0;
+        if (EB_UNFIX(EB_FIELD(s, 0)) == 0 && (kk == K_STR || kk == K_FLT || kk == K_BIG)) {
+          /* const's string, float or bignum (122b): copied out of the heap, for good; it points at nothing, and a
+             collection leaves what is outside its region where it is */
+          V *o = EB_OBJ(k);
+          size_t words = (size_t)(1 + EB_RAW(o) + EB_NFIELDS(o));
+          V *c = malloc(words * sizeof(V));
+          if (!c) eb_trap("out of memory");
+          memcpy(c, o, words * sizeof(V));
+          v = (uint64_t)c;
+        } else if (eb_kind_is(k, K_STR)) { /* a position or a form's name: out of the heap, for good */
           char *c = malloc((size_t)EB_STR_LEN(k) + 1);
           if (!c) eb_trap("out of memory");
           memcpy(c, EB_STR_BYTES(k), (size_t)EB_STR_LEN(k)), c[EB_STR_LEN(k)] = 0;

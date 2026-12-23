@@ -135,6 +135,7 @@
         (push! s #f)                       ; 61: why defs regenerated (117)
         (push! s #f) (push! s #f)          ; 62, 63: what x[i] sites saw, the site running (120)
         (push! s (transient empty-map))    ; 64: the @noinline defs (123)
+        (push! s #f)                       ; 65: steps(f) running: the tiers interpret (122b)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
