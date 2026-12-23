@@ -31,6 +31,11 @@
 //   formatting        eb fmt.
 //   codeLens          each def's share of the steps, and what it allocated,
 //                     from the newest ./eb --profile beside the file (116).
+//   codeAction        a statement that profile found could run while
+//                     building (124a, 124b's analysis): an information
+//                     diagnostic, and a quick fix putting $lift(...) around
+//                     its value (a print's arguments) when it names none of
+//                     the file's own definitions, which a $ doesn't see.
 //   ella.generatedCode  the code a staged function generates for a key the
 //                     file names (f[k]): the file's definitions run, then
 //                     surface_show(generated(f, k)); a command, since it runs.
@@ -258,7 +263,11 @@ function diagnosticsOf(doc, result) {
     return { start: { line: row, character: t.length - t.trimStart().length }, end: { line: row, character: t.length } };
   };
   if (result.error) return [{ range: whole(0), severity: 1, source: 'ella', code: result.budget ? 'budget' : 'eb', message: result.error }];
-  return result.diagnostics.map(d => {
+  const later = buildTimeOf(doc).map(s => ({
+    range: whole(s.line - 1), severity: 3, source: 'ella', code: 'build-time',
+    message: `static, and ${thousands(s.steps)} steps in the newest profile: ${(s.own || []).length ? `with ${s.own.join(', ')} moved into a library (a $ sees only imports), ` : ''}$lift(...) around ${s.printed ? 'its arguments' : 'it'} runs it while the file is built (124a)`,
+  }));
+  return later.concat(result.diagnostics.map(d => {
     const hints = d.hints.map(h => `\nhint: ${h}`).join('');
     if (d.file && real(d.file) === doc.real && d.line > 0) {
       const row = d.line - 1, t = lines[row] || '';
@@ -277,7 +286,7 @@ function diagnosticsOf(doc, result) {
       diag.relatedInformation = [{ location: { uri: toUri(d.file), range: { start: { line: d.line - 1, character: c }, end: { line: d.line - 1, character: c + Math.max(d.width, 1) } } }, message: d.message }];
     }
     return diag;
-  });
+  }));
 }
 
 // ------------------------------------------------------------ the tree
@@ -847,6 +856,63 @@ handlers['textDocument/codeLens'] = ({ textDocument }) => {
   });
 };
 
+// What could run while building (124a): the newest profile's statements,
+// where the line is still the line it profiled, and the line with $lift
+// around the statement's value: an assignment's right side, an assert's
+// expression, each print argument that isn't a literal.
+function buildTimeOf(doc) {
+  const p = profiled(doc);
+  if (!p || !p.suggestions || p.file !== path.basename(doc.path)) return [];
+  const lines = doc.text.split('\n');
+  return p.suggestions.filter(s => s.line > 0 && lines[s.line - 1] === s.text);
+}
+function lifted(line, printed) {
+  // the code's end (a comment after it kept) and the top-level commas
+  let depth = 0, str = false, end = line.length;
+  const commas = [], opens = [];
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (str) { if (ch === '\\') i++; else if (ch === '"') str = false; continue; }
+    if (ch === '"') str = true;
+    else if (ch === '#') { end = i; break; }
+    else if ('([{'.includes(ch)) { if (depth === 0) opens.push(i); depth++; }
+    else if (')]}'.includes(ch)) { depth--; if (depth === 0) opens.push(-i); }
+    else if (ch === ',' && depth === 1) commas.push(i);
+  }
+  const code = line.slice(0, end).trimEnd(), rest = line.slice(code.length);
+  const wrap = e => `$lift(${e})`;
+  if (printed) {
+    const m = /^(\s*print\s*)\(/.exec(code);
+    if (!m || !code.endsWith(')')) return null;
+    const from = m[1].length, to = code.length - 1;
+    const cuts = [from, ...commas.filter(c => c > from && c < to), to];
+    const args = [];
+    for (let k = 0; k + 1 < cuts.length; k++) {
+      const a = code.slice(cuts[k] + 1, cuts[k + 1]);
+      const t = a.trim();
+      args.push(/^("(?:[^"\\]|\\.)*"|-?\d+(\.\d+)?|true|false|nil)$/.test(t) || !t ? a : a.replace(t, wrap(t)));
+    }
+    return code.slice(0, from + 1) + args.join(',') + ')' + rest;
+  }
+  let m = /^(\s*assert\s+)(.+)$/.exec(code);
+  if (!m) m = /^(\s*[A-Za-z_][A-Za-z0-9_?!]*(?:\s*:[^=]+)?\s*=(?!=)\s*)(.+)$/.exec(code);
+  return m ? m[1] + wrap(m[2]) + rest : null;
+}
+handlers['textDocument/codeAction'] = ({ textDocument, range }) => {
+  const doc = docs.get(textDocument.uri);
+  if (!doc) return [];
+  const lines = doc.text.split('\n');
+  return buildTimeOf(doc).filter(s => s.line - 1 >= range.start.line && s.line - 1 <= range.end.line).flatMap(s => {
+    const row = s.line - 1, t = lines[row], fixed = (s.own || []).length ? null : lifted(t, s.printed);
+    if (fixed === null || fixed === t) return [];   // naming the file's own: a $ wouldn't see them
+    return [{
+      title: `Run it while building: $lift(...) (${thousands(s.steps)} steps)`,
+      kind: 'quickfix',
+      edit: { changes: { [doc.uri]: [{ range: { start: { line: row, character: 0 }, end: { line: row, character: t.length } }, newText: fixed }] } },
+    }];
+  });
+};
+
 // ------------------------------------------------------------ generated code
 // ella.generatedCode [uri, "f[k, ...]"]: the file's definitions (and imports,
 // records ...: its statements but its plain expressions and assignments) run,
@@ -895,6 +961,7 @@ handlers.initialize = async params => {
       completionProvider: { triggerCharacters: [' ', '('] },
       executeCommandProvider: { commands: ['ella.generatedCode'] },
       codeLensProvider: { resolveProvider: false },
+      codeActionProvider: { codeActionKinds: ['quickfix'] },
     },
     serverInfo: { name: 'ella', version: '0.1.0' },
   };

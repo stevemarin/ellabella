@@ -505,6 +505,13 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   it); `--profile` sets it to `prof-statement`, which measures the form's steps and, for the program's own file, notes
   it (`prof-note-statement!`: static by `static-form?`, the prof state's slots 7 and 8 the names static and not static
   statements set). `prof-end` prints them (`prof-suggest-out`).
+- Since 124b `prof-note-statement!` also walks the statement's Core (`bta`; the form 66 is given, a `def`'s function
+  still `(def (f x) body)` and a call `f[k](x)` still `(f ([] k) x)`, a staged def already `staged-fn`): an environment
+  of binding times, `S` or `D` or `staged`, from `[k]` parameters (`bta-binders`, a `staged-fn`'s mask by `bta-mask`),
+  lets and the prof state's slot 8. Each key (`index` of a staged function, `([] k)` as a call's first argument,
+  `with-instance`, `apply-with-instances`) goes into slot 9, and slot 10 holds the file's own names, those a suggestion
+  names (`own`) said as to move into a library, since a `$` doesn't see them. The JSON has `suggestions` and `keys`;
+  server.js's `buildTimeOf` makes them diagnostics and `lifted` the quick fix's line.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

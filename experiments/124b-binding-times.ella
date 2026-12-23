@@ -1,0 +1,59 @@
+# 124b — the binding-time analysis over Core
+#
+#   ./eb --profile file.ella
+#
+# 124's tests/bench/bta.md counted the f[k] keys with a scan of text: it
+# knows a staged function's [k] parameters, but no binding site, so a key
+# naming a local variable or an instance argument escaped it. --profile now
+# walks each statement of the program's file as Core, once it has run (the
+# hook of 124a): a [k] parameter is known while building, any other
+# parameter isn't, a let's variable is what its value is, a global is known
+# unless a statement that isn't static set it, and an application is known
+# when its parts are and it names no effect. Each key found is counted: a
+# call f[k](x), a staged function's value f[k] or f[], an instance argument
+# f[ord: i] or m[h: i] (94d). A key at a parameter that isn't [ ] is not
+# known: 122's poly[key] in drive(key, ...).
+#
+# The same walk tells a statement 124a would suggest from one a $ can't
+# take as it is: a $ sees the file's imports, not its own definitions, so a
+# statement naming them is said with what to move into a library first.
+# The language server (107) shows each suggestion as a diagnostic, with a
+# quick fix adding the $lift when it would build (tests/lsp.py: 97 with
+# its $lift taken off its parse gets it back).
+#
+# The acceptance test: every key bta.py counted is found, in each file at
+# least as many (its 86 less day02's 4, examples/aoc not being in the
+# repository); 94d's and 94e's more are the instance arguments.
+
+import "../lib/std.ella" split_lines string->int
+
+def report(file):
+    r = run_process(["sh", "-c", string_append("../eb --profile ", file)], "")
+    def from(ls): if null?(ls) or keys?(car(ls)): ls else: from(cdr(ls))
+    def keys?(l): string_find(l, "staged keys", 0) == 0
+    def upto(ls): if null?(ls) or not (keys?(car(ls)) or string_find(car(ls), "  not known", 0) == 0): nil else: cons(car(ls), upto(cdr(ls)))
+    upto(from(split_lines(cdr(r))))
+
+# the number after "staged keys (124b): "
+def found(ls): if null?(ls): 0 else: some_value(string->int(substring(car(ls), 20, string_find(car(ls), ",", 0)), 10))
+
+# file, and what bta.py's scan counted in it
+scanned = [["122-patching.ella", 9], ["44-surface-syntax.ella", 17], ["46-surface-printer.ella", 14],
+           ["47-surface-fixes.ella", 5], ["75-local-staged-functions.ella", 1], ["90-types.ella", 3],
+           ["93-known-maps.ella", 10], ["94-records.ella", 2], ["94d-instances.ella", 3], ["94e-resolved.ella", 3],
+           ["../examples/03-staging.ella", 6], ["../examples/04-interpreter-to-compiler.ella", 6],
+           ["../examples/06-reading-files.ella", 3]]
+
+def each(fs, total, scan, short):
+    if null?(fs):
+        print("")
+        print("found:", total, " bta.py's scan:", scan, " files with fewer than the scan:", short)
+    else:
+        f = car(car(fs))
+        ls = report(f)
+        n = found(ls)
+        print("===", f, " (bta.py:", cadr(car(fs)), ")")
+        for l in ls: print(l)
+        each(cdr(fs), total + n, scan + cadr(car(fs)), if n < cadr(car(fs)): short + 1 else: short)
+
+each(scanned, 0, 0, 0)

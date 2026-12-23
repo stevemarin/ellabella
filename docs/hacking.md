@@ -101,7 +101,7 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 ./eb --no-hints file.ella                   # the program run with its hints ignored (123): @compile, @cold, @noinline, @inline, @pure
 ./eb --record=LOG | --replay=LOG [--stop-at=N] file.ella  # its effects logged, or given back from the log (114); stopped at evaluator step N
 ./eb debug [--json] [--break=file:line ...] [--replay=LOG] file.ella  # run under the debugger (115): commands on stdin (help), back replays
-./eb --profile file.ella                    # run interpreted, then each def's steps and allocations, the most first (116); .eb-cache/profile/FILE.json for the language server
+./eb --profile file.ella                    # run interpreted, then each def's steps and allocations, the most first (116); .eb-cache/profile/FILE.json for the language server; the f[k] keys known while building (124b)
 ./eb --check-inferred file.ella             # each call of an unannotated def checks the result inferred for it (118c)
 ./eb --test [--cache=DIR] [--cache-trace] file.ella  # its tests run (110); a passing one is kept in DIR (else .eb-cache), rerun when its code, what it reaches or a file it read changes
 ./eb build file.msp [dir/name]              # run it, then write its kernels as C (41, 64)

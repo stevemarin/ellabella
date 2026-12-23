@@ -1,0 +1,33 @@
+=== 122-patching.ella  (bta.py: 9 )
+staged keys (124b): 9, known while building: 7
+  not known: the key at line 40
+  not known: the key at line 46
+=== 44-surface-syntax.ella  (bta.py: 17 )
+staged keys (124b): 17, known while building: 16
+  not known: the key at line 127
+=== 46-surface-printer.ella  (bta.py: 14 )
+staged keys (124b): 14, known while building: 13
+  not known: the key at line 140
+=== 47-surface-fixes.ella  (bta.py: 5 )
+staged keys (124b): 5, known while building: 4
+  not known: the key at line 63
+=== 75-local-staged-functions.ella  (bta.py: 1 )
+staged keys (124b): 8, known while building: 8
+=== 90-types.ella  (bta.py: 3 )
+staged keys (124b): 5, known while building: 5
+=== 93-known-maps.ella  (bta.py: 10 )
+staged keys (124b): 10, known while building: 10
+=== 94-records.ella  (bta.py: 2 )
+staged keys (124b): 2, known while building: 2
+=== 94d-instances.ella  (bta.py: 3 )
+staged keys (124b): 20, known while building: 20
+=== 94e-resolved.ella  (bta.py: 3 )
+staged keys (124b): 12, known while building: 12
+=== ../examples/03-staging.ella  (bta.py: 6 )
+staged keys (124b): 6, known while building: 6
+=== ../examples/04-interpreter-to-compiler.ella  (bta.py: 6 )
+staged keys (124b): 6, known while building: 6
+=== ../examples/06-reading-files.ella  (bta.py: 3 )
+staged keys (124b): 3, known while building: 3
+
+found: 117  bta.py's scan: 82  files with fewer than the scan: 0

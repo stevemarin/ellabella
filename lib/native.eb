@@ -1122,9 +1122,9 @@
 ;; shows at each def (107). p: #(last-tick last-counts fn fns lines memo),
 ;; fn the def being charged (#(key file line text steps pairs closures
 ;; words)), fns them by key, lines each file's lines, memo each position's def.
-(def (prof-state)                  ; 6: the statements 124a would suggest, 7: names a static statement set, 8: the rest
-  (transient (vector (ticks) (mt-counts) #f (transient empty-map) (transient empty-map) (transient empty-map)
-                     (transient (vector)) (transient empty-map) (transient empty-map))))
+(def (prof-state)                  ; 6: the statements 124a would suggest, 7: names a static statement set, 8: the rest;
+  (transient (vector (ticks) (mt-counts) #f (transient empty-map) (transient empty-map) (transient empty-map)   ; 9: f[k] keys (124b), 10: the file's own names
+                     (transient (vector)) (transient empty-map) (transient empty-map) (transient (vector)) (transient empty-map))))
 (def (prof-at p e env)
   (let w (core-where e)
     (if (or (= (string-length w) 0) (dbg-internal? w)) nil
@@ -1159,7 +1159,7 @@
   (let j (string-index-of t "\n" i)
     (if (< j 0) (list (substring t i (string-length t))) (cons (substring t i j) (prof-split t (+ j 1))))))
 (def (prof-def ls line col)        ; -> (line . name): the def whose block holds line (from 1) at col; outer.inner
-  (let* ((i (- line 1)) (l (if (< i (vector-length ls)) (vector-ref ls i) "")) (k (prof-indent l 0)))
+  (let* ((i (- line 1)) (l (if (and (>= i 0) (< i (vector-length ls))) (vector-ref ls i) "")) (k (prof-indent l 0)))
     (if (and (bytes-at? l "def " k) (< k col))      ; on the def's own line, after its start
         (prof-qualified ls (cons line (prof-name l (+ k 4) (+ k 4))) k)
         (let d (prof-def-above ls (- i 1) (if (prof-blank? l) col k))
@@ -1184,6 +1184,7 @@
 (def (prof-end p file out write-c)   ; the report, printed and written
   (do (prof-charge! p)
       (let* ((fs (prof-sorted (map (fn (k) (map-get (vector-ref p 3) k)) (map-keys (vector-ref p 3)))))
+             (ss (freeze! (vector-ref p 6))) (ks (freeze! (vector-ref p 9)))
              (total (foldl (fn (n f) (+ n (vector-ref f 4))) 0 fs)))
         (do (out (string-append "profile: " (show-int total) " steps in " (show-int (length-of fs))
                                 " defs, interpreted (steps are the evaluator's), the most first"))
@@ -1194,7 +1195,8 @@
                                                        " " (prof-shown-name f)))))
                      fs)
             (prof-sites-out out (prof-sites))
-            (prof-suggest-out out (freeze! (vector-ref p 6)))
+            (prof-suggest-out out ss)
+            (prof-keys-out out ks)
             (write-c (string-append (prof-dir file) "/.eb-cache/profile/" (prof-base file) ".json")
                      (string-append
                       (json-obj (list (cons "file" (json-str (prof-base file))) (cons "steps" (show-int total))
@@ -1205,7 +1207,13 @@
                                                                    fs)))
                                       (cons "sites" (json-list (map (fn (s) (json-obj (list (cons "file" (json-str (car s))) (cons "line" (show-int (cadr s)))
                                                                                             (cons "col" (show-int (caddr s))) (cons "kinds" (json-list (map json-str (site-kinds (cadddr s))))))))
-                                                                    (prof-sites))))))
+                                                                    (prof-sites))))
+                                      (cons "suggestions" (json-list (map (fn (s) (json-obj (list (cons "line" (show-int (vector-ref s 0))) (cons "steps" (show-int (vector-ref s 1)))
+                                                                                                  (cons "printed" (if (eq? (vector-ref s 4) #t) "true" "false")) (cons "text" (json-str (vector-ref s 3)))
+                                                                                                  (cons "own" (json-list (map (fn (x) (json-str (prof-surface-name x))) (vector-ref s 5)))))))
+                                                                          (keep (fn (s) (<= (vector-ref s 2) (suggest-words))) (vector->list ss)))))
+                                      (cons "keys" (json-list (map (fn (k) (json-obj (list (cons "line" (show-int (vector-ref k 0))) (cons "known" (if (eq? (vector-ref k 1) #t) "true" "false")))))
+                                                                   (vector->list ks))))))
                       "\n"))))))
 ;; What each x[i] site was given (120d): (file line col bits), by position;
 ;; bits as site-note! has them. hosted.eb's comp-index tests one kind, given
@@ -1241,7 +1249,7 @@
 (def (suggest-words) 200000)
 (def (prof-statement p base c run)
   (let* ((t0 (ticks)) (v (run)) (n (- (ticks) t0)) (w (core-where c)))
-    (do (if (or (= (string-length w) 0) (not (equal? (prof-base (car (dbg-where w))) base))) nil
+    (do (if (or (= (string-length w) 0) (not (equal? (prof-base (car (dbg-where w))) base)) (< (cadr (dbg-where w)) 1)) nil   ; line 0: a form run() runs
             (prof-note-statement! p c n (cadr (dbg-where w)) (car (dbg-where w))))
         v)))
 (def (prof-note-statement! p c n line file)
@@ -1253,11 +1261,18 @@
          (e (cond (assign (vector-ref fs 2)) (printed (core (list->vector (cons 'list (cdr (vector->list fs)))) "")) (else c)))
          (static (and (not fn-def) (static-form? p e)))
          (counted (or assign printed (in-list? 'error (core-names c nil))))   ; an assert; a value dropped isn't (a warm-up)
-         (words (if assign (value-words (let g (genv-globals (st 6)) (map-get g (vector-ref fs 1) #f)) (+ (suggest-words) 1)) 0)))
-    (do (if assign (map-set! (vector-ref p (if (and static (<= words (suggest-words))) 7 8)) (vector-ref fs 1) #t) nil)
+         (words (if assign (value-words (let g (genv-globals (st 6)) (map-get g (vector-ref fs 1) #f)) (+ (suggest-words) 1)) 0))
+         (own (prof-dedup (keep (fn (x) (map-has? (vector-ref p 10) x)) (core-names e nil)) nil))   ; a $ can't see them (9.4)
+         (named (cond (assign (vector-ref fs 1)) ((and fn-def (core? (vector-ref fs 1))) (vector-ref (core-items (vector-ref fs 1)) 0))
+                      (fn-def (vector-ref fs 1)) (else #f))))
+    (do (if (sym? named) (map-set! (vector-ref p 10) named #t) nil)
+        (if assign (map-set! (vector-ref p (if (and static (<= words (suggest-words))) 7 8)) (vector-ref fs 1) #t) nil)
+        (bta p c nil line)
         (if (and static counted (> n (suggest-steps)))
-            (push! (vector-ref p 6) (vector line n words (vector-ref (prof-lines p file) (- line 1)) printed))
+            (push! (vector-ref p 6) (vector line n words (vector-ref (prof-lines p file) (- line 1)) printed own))
             nil))))
+(def (prof-dedup xs seen) (cond ((null? xs) nil) ((in-list? (car xs) seen) (prof-dedup (cdr xs) seen))
+                                (else (cons (car xs) (prof-dedup (cdr xs) (cons (car xs) seen))))))
 (def (static-form? p e) (every? (fn (x) (static-name? p x (transient empty-map))) (core-names e nil)))
 (def (static-name? p x seen)
   (cond ((map-has? (st 25) x) (in-list? (symbol-name x) '("read-file" "read_file" "error")))   ; an effect: reading the package's files, or an assert's error
@@ -1282,7 +1297,9 @@
     (do (if (null? ok) nil
             (do (out (string-append "could run while building (124a): static, more than " (show-int (suggest-steps)) " steps"))
                 (each-of (fn (s) (out (string-concat (list "  line " (show-int (vector-ref s 0)) ", " (show-int (vector-ref s 1)) " steps: "
-                                                           (if (vector-ref s 4) "$lift(...) around its arguments: " "$lift(...) around it: ")
+                                                           (cond ((pair? (vector-ref s 5)) (string-append "move " (prof-commas (map prof-surface-name (vector-ref s 5))) " into a library, then "))
+                                                                 (else ""))
+                                                           (if (eq? (vector-ref s 4) #t) "$lift(...) around its arguments: " "$lift(...) around it: ")
                                                            (prof-clip (prof-trim (vector-ref s 3)) 60)))))
                          ok)))
         (if (null? big) nil
@@ -1292,7 +1309,85 @@
                          big))))))
 (def (prof-trim s) (let k (prof-indent s 0) (substring s k (string-length s))))
 (def (prof-clip s n) (if (<= (string-length s) n) s (string-append (substring s 0 n) "...")))
+;; The binding-time analysis (124b): over a statement's Core once it has
+;; run, which of its staged calls' keys (f[k], (index f k) with f staged)
+;; are known while building. env: (name . bt), bt S, D or staged. A [ ]
+;; parameter is S, any other parameter D, a let's variable its value's; a
+;; global is S unless a statement that isn't static set it; an application
+;; is S when its parts are and it names no effect but read_file.
+(def (bta p e env line)
+  (cond ((sym? e) (let b (assoc e env)
+                    (cond ((pair? b) (if (eq? (cdr b) 'D) 'D 'S))
+                          ((map-has? (vector-ref p 8) e) 'D)
+                          ((and (map-has? (st 25) e) (not (in-list? (symbol-name e) '("read-file" "read_file" "error")))) 'D)
+                          (else 'S))))
+        ((not (core? e)) 'S)
+        (else
+         (let* ((fs (core-items e)) (n (vector-length fs)) (h (if (> n 0) (vector-ref fs 0) #f))
+                (ln (let w (core-where e) (if (bytes-at? w "at " 0) (cadr (dbg-where w)) line))))
+           (cond ((= n 0) 'S)
+                 ((eq? h 'quote) 'S)
+                 ((and (eq? h 'fn) (= n 3) (core? (vector-ref fs 1)))
+                  (do (bta p (vector-ref fs 2) (append (bta-binders (vector->list (core-items (vector-ref fs 1)))) env) ln) 'S))
+                 ((and (eq? h 'def) (= n 3) (core? (vector-ref fs 1)))   ; def f(x, [k]): a function, before expanding
+                  (let ps (vector->list (core-items (vector-ref fs 1)))
+                    (do (bta p (vector-ref fs 2) (append (bta-binders (if (null? ps) nil (cdr ps))) env) ln) 'S)))
+                 ((and (eq? h 'staged-fn) (= n 4) (pair? (bta-mask (vector-ref fs 2))) (core-fn? (vector-ref fs 3)))
+                  (let* ((f (core-items (vector-ref fs 3))) (ps (vector->list (core-items (vector-ref f 1)))))
+                    (do (bta p (vector-ref f 2) (append (bta-params ps (bta-mask (vector-ref fs 2))) env) ln) 'staged)))
+                 ((and (eq? h 'let) (= n 4) (sym? (vector-ref fs 1)))
+                  (let b (bta p (vector-ref fs 2) env ln) (bta p (vector-ref fs 3) (cons (cons (vector-ref fs 1) b) env) ln)))
+                 ((and (eq? h 'letrec) (= n 4) (sym? (vector-ref fs 1)))
+                  (let env2 (cons (cons (vector-ref fs 1) 'S) env)
+                    (do (bta p (vector-ref fs 2) env2 ln) (bta p (vector-ref fs 3) env2 ln))))
+                 ((and (eq? h 'def) (= n 3)) (bta p (vector-ref fs 2) env ln))
+                 ((and (eq? h 'index) (>= n 2) (bta-staged? (vector-ref fs 1) env))   ; f[k], f[]
+                  (let k (bta-all p (cddr (vector->list fs)) env ln 'S)
+                    (do (push! (vector-ref p 9) (vector ln (not (eq? k 'D)))) k)))
+                 ((or (and (eq? h 'with-instance) (= n 3)) (and (eq? h 'apply-with-instances) (= n 4)))   ; m[h: i], f[ord: i](x) (94d)
+                  (let k (bta p (vector-ref fs 2) env ln)
+                    (do (push! (vector-ref p 9) (vector ln (not (eq? k 'D))))
+                        (bta-all p (cons (vector-ref fs 1) (cdr (cddr (vector->list fs)))) env ln k))))
+                 ((and (> n 1) (bta-key? (vector-ref fs 1)))   ; f[k](x), before expanding: (f ([] k) x)
+                  (let k (bta-all p (cdr (vector->list (core-items (vector-ref fs 1)))) env ln 'S)
+                    (do (push! (vector-ref p 9) (vector ln (not (eq? k 'D))))
+                        (bta-all p (cons h (cddr (vector->list fs))) env ln k))))
+                 (else (bta-all p (vector->list fs) env ln 'S)))))))
+(def (bta-all p es env line acc)
+  (if (null? es) acc (let b (bta p (car es) env line) (bta-all p (cdr es) env line (if (eq? b 'D) 'D acc)))))
+(def (bta-key? x) (and (core? x) (> (vector-length (core-items x)) 0) (eq? (vector-ref (core-items x) 0) (string->symbol "[]"))))
+(def (bta-binders ps)              ; x is D, [k] S
+  (cond ((null? ps) nil)
+        ((sym? (car ps)) (cons (cons (car ps) 'D) (bta-binders (cdr ps))))
+        ((bta-key? (car ps)) (append (map (fn (x) (cons x 'S)) (keep sym? (cdr (vector->list (core-items (car ps)))))) (bta-binders (cdr ps))))
+        (else (bta-binders (cdr ps)))))
+(def (bta-mask q)                  ; '(mask): the list of #t / #f, or #f
+  (let fs (if (core? q) (core-items q) (vector))
+    (if (and (= (vector-length fs) 2) (eq? (vector-ref fs 0) 'quote))
+        (let m (vector-ref fs 1) (cond ((core? m) (vector->list (core-items m))) ((pair? m) m) ((null? m) nil) (else #f)))
+        #f)))
+(def (bta-params ps mask)
+  (if (or (null? ps) (null? mask)) nil (cons (cons (car ps) (if (eq? (car mask) #t) 'S 'D)) (bta-params (cdr ps) (cdr mask)))))
+(def (bta-staged? f env)           ; f a staged function: a local one, or a global's value
+  (and (sym? f)
+       (let b (assoc f env)
+         (if (pair? b) (eq? (cdr b) 'staged)
+             (let g (genv-globals (st 6)) (and (map-has? g f) (staged? (map-get g f))))))))
+(def (prof-keys-out out ks)
+  (if (= (vector-length ks) 0) nil
+      (let* ((all (vector->list ks)) (dyn (keep (fn (k) (not (eq? (vector-ref k 1) #t))) all)))
+        (do (out (string-append "staged keys (124b): " (show-int (length-of all)) ", known while building: "
+                                (show-int (- (length-of all) (length-of dyn)))))
+            (each-of (fn (k) (out (string-append "  not known: the key at line " (show-int (vector-ref k 0))))) dyn)))))
 (def (prof-words ws) (cond ((null? ws) "") ((null? (cdr ws)) (car ws)) (else (string-append (car ws) (string-append " " (prof-words (cdr ws)))))))
+;; A name as a .ella file spells it: to_mm, list->vector
+(def (prof-surface-name x) (let s (symbol-name x) (prof-unders s 0 0 "")))
+(def (prof-unders s i j acc)
+  (cond ((= j (string-length s)) (string-append acc (substring s i j)))
+        ((and (= (string-ref s j) 45) (not (and (< (+ j 1) (string-length s)) (= (string-ref s (+ j 1)) 62))))
+         (prof-unders s (+ j 1) (+ j 1) (string-append acc (string-append (substring s i j) "_"))))
+        (else (prof-unders s i (+ j 1) acc))))
+(def (prof-commas ws) (cond ((null? ws) "") ((null? (cdr ws)) (car ws)) (else (string-append (car ws) (string-append ", " (prof-commas (cdr ws)))))))
 (def (prof-pad-right s n) (if (>= (string-length s) n) (string-append s " ") (prof-pad-right (string-append s " ") n)))
 (def (prof-slash p i) (cond ((< i 0) -1) ((= (string-ref p i) 47) i) (else (prof-slash p (- i 1)))))
 (def (prof-dir p) (let i (prof-slash p (- (string-length p) 1)) (if (< i 0) "." (substring p 0 i))))

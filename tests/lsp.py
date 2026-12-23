@@ -24,7 +24,9 @@ would show:
                 and formatting that changes nothing
   generated     the code a staged function generates for a key
   profile       ./eb --profile's counts at each def (116); not at a def
-                edited since; an x[i] site's kinds in hover (120d)
+                edited since; an x[i] site's kinds in hover (120d); a
+                statement that could run while building, and its $lift
+                quick fix (124b)
 
 The server needs node, tools/vscode-ella's npm install and the parser as
 WebAssembly (npm run build there): without them this says so and fails.
@@ -327,6 +329,34 @@ def session() -> list[tuple[str, bool, str]]:
         h = c.request("textDocument/hover", {"textDocument": {"uri": uri(sprog)}, "position": {"line": 1, "character": 15}})
         v = h and h["contents"]["value"]
         expect("hover on a site given two kinds: index called", v and "a vector, a string" in v and "a call of index" in v, v)
+    # what could run while building (124a, 124b): 97 with its $lift taken off its parse, profiled; the
+    # parse is suggested, with a quick fix putting the $lift back; the prints after it name the file's
+    # own definitions, which a $ doesn't see, so they get no quick fix. Beside 97, for its package.
+    p97 = os.path.join(ROOT, "experiments", "97-parsed-input.ella")
+    staged = 'input = $lift(parse(read_file("97/day02.txt")))'
+    utext = read(p97).replace(staged, 'input = parse(read_file("97/day02.txt"))')
+    uprog = os.path.join(ROOT, "experiments", ".lsp-97.ella")
+    try:
+        with open(uprog, "w", encoding="utf-8") as f:
+            f.write(utext)
+        subprocess.run([*EB, "--profile", uprog], capture_output=True, check=False, env=ENV)
+        c.notify("textDocument/didOpen", {"textDocument": {"uri": uri(uprog), "languageId": "ella", "version": 1, "text": utext}})
+        ds = c.diagnostics(uri(uprog), 1)
+        urow = utext.split("\n").index('input = parse(read_file("97/day02.txt"))')
+        build = {d["range"]["start"]["line"]: d["message"] for d in ds if d.get("code") == "build-time"}
+        expect("a statement that could run while building: a diagnostic on 97's parse", urow in build and "$lift(...) around it" in build[urow], ds)
+        acts = c.request("textDocument/codeAction", {"textDocument": {"uri": uri(uprog)}, "context": {"diagnostics": []},
+                                                     "range": {"start": {"line": urow, "character": 0}, "end": {"line": urow, "character": 0}}}) or []
+        edits = [e["newText"] for a in acts for e in a["edit"]["changes"][uri(uprog)]]
+        expect("its quick fix: the $lift written by hand", edits == [staged], acts)
+        prow = utext.split("\n").index('print("part 1:", sum(map(spread, input)))')
+        acts = c.request("textDocument/codeAction", {"textDocument": {"uri": uri(uprog)}, "context": {"diagnostics": []},
+                                                     "range": {"start": {"line": prow, "character": 0}, "end": {"line": prow, "character": 0}}}) or []
+        expect("a statement naming the file's own defs: said, no quick fix", acts == [] and "spread" in build.get(prow, ""), (acts, build))
+    finally:
+        for made in (uprog, os.path.join(ROOT, "experiments", ".eb-cache", "profile", ".lsp-97.ella.json")):
+            if os.path.exists(made):
+                os.remove(made)
     c.close()
     return out
 
