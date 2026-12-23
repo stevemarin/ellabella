@@ -47,7 +47,7 @@ def caller(n, acc): if n == 0: acc else: caller(n - 1, acc + leaf(n) + leaf2(n))
 def drive(k): if k == 0: 0 else: caller(2000, 0) + drive(k - 1)
 print(drive(1000))
 print("the caller compiled, when compiling:", not compiling?() or compiled?(caller))
-print("leaf, in the caller's unit, not compiled itself:", not compiled?(leaf))
+print("leaf, compiled in the caller's unit and so for its own calls (121f), when compiling:", not compiling?() or compiled?(leaf))
 print("leaf2 compiled itself, when compiling:", not compiling?() or compiled?(leaf2))
 
 print("")

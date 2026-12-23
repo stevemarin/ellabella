@@ -990,10 +990,27 @@
     record-of? record-in? record-get))
 
 ;; ---------------------------------------------------------------- a unit
+(def (unit-main main k)
+  (if (not (pair? ((k-global k) '%callees))) main
+      (let* ((gs (st-globals (k-st k)))
+             (names (keep-list (fn (x) (and (sym? x) (eq? (car (map-get gs x)) 'fn) (null? (cadddr (map-get gs x)))))
+                               (map-keys gs)))
+             (cs (map (fn (x) (closure-of (map-get gs x) k)) names))
+             (t (fresh (k-st k) "t")))
+        (cons (append (car main) (append (foldr (fn (c acc) (append (car c) acc)) nil cs)
+                                         (list (string-append "V " t " = eb_cons(" (cdr main) ", "
+                                                              (foldr (fn (x acc) (string-append "eb_cons(eb_cons(" (car x) ", " (cdr x) "), " acc ")"))
+                                                                     "EB_NIL" (zip (map (fn (x) (constant (k-st k) x)) names) (map cdr cs)))
+                                                              ");"))))
+              t))))
+;; A tier's unit (121f) also gives the module-level functions it took in:
+;; main is then (its value . ((name . closure) ...)), so a callee compiled
+;; in its caller's unit is compiled for its own calls too (native.eb's
+;; shared-fn). The resolver says whether to ((global '%callees)).
 (def (hosted-unit ast global)
   (let* ((st (new-state))
          (k (list st global))
-         (main (comp ast k nil #f))
+         (main (unit-main (comp ast k nil #f) k))
          (consts (vector->list (freeze! (st-consts st))))
          (inits (vector->list (freeze! (st-inits st))))
          (protos (vector->list (freeze! (st-protos st))))

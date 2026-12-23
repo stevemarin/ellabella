@@ -1,0 +1,12 @@
+=== a callee in its caller's unit
+run compiled, when compiling: #t
+step compiled with it, when compiling: #t
+502497 16 -5
+
+=== its own calls are compiled code's
+30 300000
+an error in it still located:  (#f . "LangError: * expects integers\n  at 121f-callees-compiled.ella:35:16")
+
+=== @noinline: left to its own tier
+run2 compiled, when compiling: #t
+507500 8

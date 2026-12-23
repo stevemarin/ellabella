@@ -480,6 +480,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `EB_CALLV(f, n, (V[]){...})`; `eb_call` and `eb_apply_list` take any number. The evaluator's function of more than 4
   is called through `eb_trampv`, a patched one through `eb_jit_clov`. hosted.eb's `comp-global` makes such a def a
   closure in a shared unit too, `compilable-call?` takes any number, and `patch-steps` and `pt-call` patch them.
+- Since 121f a keyed unit's resolver answers `%callees`, and hosted.eb's `unit-main` then returns
+  `(value . ((name . closure) ...))`, a closure of each module-level function the unit took in; native.eb's `shared-fn`
+  hands them to `callees-compiled!`, which makes each one's tier compiled (stage 2) with it, unless it is interpreted
+  for good.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

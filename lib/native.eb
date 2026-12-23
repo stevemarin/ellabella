@@ -95,6 +95,7 @@
                  (fn (name)
                    (let n (let l (assoc name linked) (if (pair? l) (cdr l) name))
                      (cond ((eq? n '%shared-unit) (if keyed (cons 'shared #t) #f))
+                           ((eq? n '%callees) (if keyed (cons 'callees #t) #f))   ; (121f)
                            ((and (pair? n) (eq? (car n) '%site)) (if keyed (site-bits (cdr n)) #f))   ; (120)
                            ((not (sym? n)) #f)
                            ((not (map-has? globals n)) #f)
@@ -2636,8 +2637,8 @@
 ;; call began), so it is compiled when its patched callees' work would have
 ;; paid for it (69's comp-prog). Only then: counted for every caller, a
 ;; patchable caller reaches tier-cost first and its unit takes in its
-;; callees, which then never compile on their own (121f), and a patched
-;; caller's per already includes its callees'.
+;; callees, and a patched caller's per already includes its callees'.
+;; (Since 121f a callee its caller's unit took in is compiled with it.)
 (def (patch-per spent units) (let p (/ spent (if (> units 0) units 1)) (if (> p 0) p 1)))
 (def (patch-limit spent units)
   (let per (patch-per spent units)
@@ -2774,8 +2775,24 @@
 ;; arena), and one of more than 4 arguments since 121g (an array). A call
 ;; while generating is compiled (70: islands).
 (def (shared-fn c path)
-  (let r (unit-call (fn () ((cc-load c) path)))
-    (if (and (eq? (cadr r) 'shared) (host-fn? (cddr r))) (cddr r) 'no)))
+  (let* ((r (unit-call (fn () ((cc-load c) path)))) (v (cddr r)))
+    (cond ((not (eq? (cadr r) 'shared)) 'no)
+          ((and (pair? v) (host-fn? (car v))) (do (callees-compiled! (cdr v)) (car v)))   ; (121f)
+          ((host-fn? v) v)
+          (else 'no))))
+;; A unit takes in the module-level functions its function calls; since
+;; 121f each one's tier gets that compiled code for its own calls, so it
+;; doesn't warm up again on its own. One interpreted for good (@cold, or a
+;; compile that failed) stays so.
+(def (callees-compiled! cs)
+  (if (null? cs) nil
+      (let* ((globals (genv-globals (st 6))) (n (car (car cs)))
+             (g (if (map-has? globals n) (map-get globals n) #f)))
+        (do (if (tiered-value? g)
+                (let tier (record-get (record-get g 'prim 3) 'compiled 1)
+                  (if (< (vector-ref tier 1) 2) (do (vector-set! tier 2 (cdr (car cs))) (vector-set! tier 1 2)) nil))
+                nil)
+            (callees-compiled! (cdr cs))))))
 (def (compilable-call? xs)          ; and not while a meter runs: it counts what the evaluator makes
   (eq? (st 31) #f))                 ; a builder too, since 121d (compiled code checks its arena); any number, since 121g
 (def (fn-valued? d)                ; (fn ...), or a letrec whose value is one of its functions

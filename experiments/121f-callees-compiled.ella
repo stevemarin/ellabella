@@ -1,0 +1,55 @@
+# 121f — where a short program's time goes; a callee compiled with its caller
+#
+#   ./eb experiments/121f-callees-compiled.ella
+#
+# A function is interpreted until it has spent 5,000,000 steps, patched
+# (122) on the way, then compiled by cc. A unit takes in the module-level
+# functions its function calls, but a callee's own tier never saw those
+# calls: called from elsewhere it was still interpreted, and warmed up again
+# on its own (compiled? false). Now a tier's unit also gives the closures of
+# the functions it took in (hosted.eb's unit-main), and each callee's tier
+# takes its compiled code (native.eb's callees-compiled!): one compile, not
+# two.
+#
+# Measured (tests/bench, best of 3 whole processes, cc's units cached):
+# with patching, fib 85 ms, floats 750, lists 4261, maps 533, sieve 321,
+# strings 2927, vecsum 321; without it (patch-cost out of reach), fib 572,
+# floats 691, lists 5969, maps 903, sieve 2306, strings 3542, vecsum 1963.
+# Patching pays everywhere but floats, whose loop compiles soon anyway. The
+# compiled goldens' wall time was the same either way (66 s against 69 s):
+# most experiments are short, and spend their time building.
+#
+# What it must keep, interpreted or compiled: the same results; a callee
+# taken into its caller's unit compiled for its own calls too, with no
+# compile of its own; one that is @noinline still its own (123).
+
+import "../lib/std.ella" noinline
+
+def warm(f, k):
+    if k == 0: nil
+    else:
+        f()
+        warm(f, k - 1)
+
+print("=== a callee in its caller's unit")
+def step(x): x * 3 + 1
+def run(n, acc): if n == 0: acc else: run(n - 1, (acc + step(n)) % 1000003)
+warm(() => run(1000, 0), 300)
+print("run compiled, when compiling:", not compiling?() or compiled?(run))
+print("step compiled with it, when compiling:", not compiling?() or compiled?(step))
+print(run(1000, 0), step(5), step(-2))
+
+print("")
+print("=== its own calls are compiled code's")
+def count(k, acc): if k == 0: acc else: count(k - 1, acc + step(k) - step(k - 1))
+print(count(10, 0), count(100000, 0))
+print("an error in it still located: ", try(() => step("x")))
+
+print("")
+print("=== @noinline: left to its own tier")
+@noinline
+def other(x): x + 7
+def run2(n, acc): if n == 0: acc else: run2(n - 1, (acc + other(n)) % 1000003)
+warm(() => run2(1000, 0), 300)
+print("run2 compiled, when compiling:", not compiling?() or compiled?(run2))
+print(run2(1000, 0), other(1))
