@@ -487,7 +487,8 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `(value . ((name . closure) ...))`, a closure of each module-level function the unit took in; native.eb's `shared-fn`
   hands them to `callees-compiled!`, which makes each one's tier compiled (stage 2) with it, unless it is interpreted
   for good.
-- Since 122b `c-patch` copies a `const` step's string, float or bignum out of the heap (malloc'd, never freed);
+- Since 122b `c-patch` copies a `const` step's string, float or bignum out of the heap (malloc'd, never freed; since
+  122e kept in `eb_jit_kept`, with the strings and counts, so they stay reachable and a refused patch frees its own);
   native.eb's `pt-eval!` makes `fn`, `letrec`, `code` and `run` islands run unconditionally (a
   `(letrec f (fn ...) body)`'s function only, its body patched); `pt` calls an expression's value. A shape's tier
   patches the shape (`shape-patch`: the shape's closure the slow path, a record through the shape's tier the hot one).

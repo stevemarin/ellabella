@@ -4288,10 +4288,32 @@ static const struct { const char *name; void *fn; } eb_jit_fns[] = {
   {"island", (void *)eb_island},
 };
 
+/* What patched code keeps for good (122e): its constants' copies, its
+   strings and its counts, pointed at only from code (mmap'd) or a fixnum.
+   They are listed here, so they stay reachable (LeakSanitizer sees them), and
+   a patch refused partway frees what it had kept. */
+static void **eb_jit_kept;
+static long eb_jit_nkept, eb_jit_capkept;
+static void *eb_jit_keep(size_t size) {
+  if (eb_jit_nkept == eb_jit_capkept) {
+    long cap = eb_jit_capkept ? 2 * eb_jit_capkept : 64;
+    void **k = realloc(eb_jit_kept, (size_t)cap * sizeof *k);
+    if (!k) eb_trap("out of memory");
+    eb_jit_kept = k, eb_jit_capkept = cap;
+  }
+  void *p = malloc(size);
+  if (!p) eb_trap("out of memory");
+  return eb_jit_kept[eb_jit_nkept++] = p;
+}
+static void eb_jit_unkeep(long from) {
+  while (eb_jit_nkept > from) free(eb_jit_kept[--eb_jit_nkept]);
+}
+
 /* (c-patch steps (nslots arity limit [per]) slow record) -> the patched function, or #f;
    per, the steps each entry and tail call adds to eb_patch_ticks (122a) */
 static V eb_c_patch(V steps, V info, V slow, V record) {
 #ifdef EB_HAS_PATCH
+  long kept = eb_jit_nkept;
   if (!eb_kind_is(steps, K_VEC) || !eb_kind_is(info, K_VEC) || (EB_NSHOWN(EB_OBJ(info)) != 3 && EB_NSHOWN(EB_OBJ(info)) != 4))
     eb_trap("c-patch: expected a vector of steps and (nslots arity limit [per])");
   long n = EB_NSHOWN(EB_OBJ(steps)), nslots = EB_UNFIX(EB_FIELD(info, 0)), arity = EB_UNFIX(EB_FIELD(info, 1));
@@ -4325,17 +4347,15 @@ static V eb_c_patch(V steps, V info, V slow, V record) {
              collection leaves what is outside its region where it is */
           V *o = EB_OBJ(k);
           size_t words = (size_t)(1 + EB_RAW(o) + EB_NFIELDS(o));
-          V *c = malloc(words * sizeof(V));
-          if (!c) eb_trap("out of memory");
+          V *c = eb_jit_keep(words * sizeof(V));
           memcpy(c, o, words * sizeof(V));
           v = (uint64_t)c;
         } else if (eb_kind_is(k, K_STR)) { /* a position or a form's name: out of the heap, for good */
-          char *c = malloc((size_t)EB_STR_LEN(k) + 1);
-          if (!c) eb_trap("out of memory");
+          char *c = eb_jit_keep((size_t)EB_STR_LEN(k) + 1);
           memcpy(c, EB_STR_BYTES(k), (size_t)EB_STR_LEN(k)), c[EB_STR_LEN(k)] = 0;
           v = (uint64_t)c;
         } else if (EB_ISREF(k)) {
-          munmap(code, len), free(at);
+          munmap(code, len), free(at), eb_jit_unkeep(kept);
           return EB_FALSE; /* a constant on the heap moves: the tiers go on to cc */
         } else v = (uint64_t)k;
       } else if (hp->hole == 5) { /* FN: a runtime function, or eb_pos's address */
@@ -4361,8 +4381,7 @@ static V eb_c_patch(V steps, V info, V slow, V record) {
   }
   free(at);
   if (mprotect(code, len, PROT_READ | PROT_EXEC) != 0) eb_trap("c-patch: mprotect failed");
-  eb_jit_counts *c = malloc(sizeof *c);
-  if (!c) eb_trap("out of memory");
+  eb_jit_counts *c = eb_jit_keep(sizeof *c);
   c->count = 0, c->limit = EB_UNFIX(EB_FIELD(info, 2));
   c->per = EB_NSHOWN(EB_OBJ(info)) > 3 && EB_ISFIX(EB_FIELD(info, 3)) ? EB_UNFIX(EB_FIELD(info, 3)) : 0;
   static void *clos[] = {(void *)eb_jit_clo0, (void *)eb_jit_clo1, (void *)eb_jit_clo2, (void *)eb_jit_clo3,

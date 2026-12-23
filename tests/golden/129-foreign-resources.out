@@ -13,6 +13,7 @@
   at 129-foreign-resources.msp:56
 === 3. freed at its scope's end, under LeakSanitizer
   1000 counters, each in a scope, a tenth of the bodies failing: counters leaked 0
+  eb's own blocks leaked (122e): 0
   1000 counters lost in C, the control: counters leaked 1000
 === 4. C holds no ellabella pointer past a call
   as it is: kept a string of 6 bytes; its first byte, a call later: 104

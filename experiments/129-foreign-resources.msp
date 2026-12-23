@@ -57,16 +57,17 @@
 
 (print "=== 3. freed at its scope's end, under LeakSanitizer")
 ;; 129/leak.msp run in a process of its own, liblsan preloaded: the objects
-;; it reports leaked from calloc, the counters (a few of eb's own malloc'd
-;; blocks leak too, 122's patcher's)
+;; it reports leaked from calloc, the counters, and from eb's own malloc
+;; (122's patcher's blocks leaked until 122e)
 (def lsan (c-exec "sh" (list "-c" "f=$(cc -print-file-name=liblsan.so); [ -f \"$f\" ] && echo \"$f\" || echo none")))
-(def (callocs-leaked how)          ; the objects leaked from calloc; exitcode=0: cc and clang, run with it too, go on
+(def (leaked how from by)          ; the objects leaked from calloc or malloc, called by by; exitcode=0: cc and clang, run with it too, go on
   (c-exec "sh" (list "-c" (string-append "cd 129 && LSAN_OPTIONS=exitcode=0 LD_PRELOAD=" lsan " ../../build/native/eb \"$PWD/leak.msp\" " how
-                                         " 2>&1 | awk '/leak of/ { n = $(NF - 3) } / in calloc/ { s += n } END { print s + 0 }'"))))
+                                         " 2>&1 | awk '/leak of/ { n = $(NF - 3); a = 0 } / in " from "/ { a = 1 } /#1 .*" by "/ { if (a) s += n } END { print s + 0 }'"))))
 (if (equal? lsan "none")
     (print "  (no liblsan here)")
-    (do (print "  1000 counters, each in a scope, a tenth of the bodies failing: counters leaked" (callocs-leaked "scoped"))
-        (print "  1000 counters lost in C, the control: counters leaked" (callocs-leaked "lost"))))
+    (do (print "  1000 counters, each in a scope, a tenth of the bodies failing: counters leaked" (leaked "scoped" "calloc" ""))
+        (print "  eb's own blocks leaked (122e):" (leaked "scoped" "malloc" "eb-native"))
+        (print "  1000 counters lost in C, the control: counters leaked" (leaked "lost" "calloc" ""))))
 
 (print "=== 4. C holds no ellabella pointer past a call")
 ;; 129/kept.msp: C keeps a string's bytes and reads them a call later
