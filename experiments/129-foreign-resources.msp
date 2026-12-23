@@ -47,7 +47,9 @@
 
 (print "=== 2. a handle never outlives its scope")
 (report "  returned:" (fn () (with-resource counter-new counter-free (fn (h) h))))
-(report "  returned in a list:" (fn () (with-resource counter-new counter-free (fn (h) (list 1 h)))))
+;; deep in a result, a warm-up check since 120c: refused while with-resource is interpreted
+(print "  returned in a list: refused, or with-resource compiled (120c):"
+       (or (compiled? with-resource) (not (car (try (fn () (with-resource counter-new counter-free (fn (h) (list 1 h)))))))))
 (def outside (transient (vector #f)))
 (report "  stored in a builder made outside:" (fn () (with-resource counter-new counter-free (fn (h) (vector-set! outside 0 h)))))
 (report "  a failing body still closes it, and its error goes on:"
