@@ -512,6 +512,14 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `with-instance`, `apply-with-instances`) goes into slot 9, and slot 10 holds the file's own names, those a suggestion
   names (`own`) said as to move into a library, since a `$` doesn't see them. The JSON has `suggestions` and `keys`;
   server.js's `buildTimeOf` makes them diagnostics and `lifted` the quick fix's line.
+- Since 123c a staged function's record (later.eb's `make-staged`) has a slot 8, its hints: `@static` sets its 0, and
+  `staged-apply2` runs a call with values through `entry`, not the erasure, unless generating or erasing (the
+  `staged-erasure` prim counts as erasing); `@dynamic` puts its parameters in its 1, and `entry` is then
+  `shared-entry`: the entry for the other keys of the `sharer` (the record again, those parameters `()` ones, kept in
+  slot 2), given them when called. std.ella's splices define the function first (`f%static`, `f%dynamic`; passed to
+  `staged_fn` directly a `fn` would be let-bound and float above the defs), and native.eb's `staged-fn` takes the
+  closure back from a def the tiers wrapped (`untiered`, by state 28). 124b's `bta` counts a call of a `@static`
+  function (`static-mask`) as a key.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

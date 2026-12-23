@@ -1,0 +1,68 @@
+# 123c — hints: @static and @dynamic
+#
+#   ./eb experiments/123c-static-dynamic.ella
+#
+# Two more of 123's hints, each changing what is generated, never what the
+# program prints (./eb --no-hints runs it as if there were none):
+#
+#   @static(k)  before def f(k, x): f is staged on k, as def f[k](x) is,
+#               and a call f(k, x) runs the code generated for its k, made
+#               the first time and kept, not the body. Its calls of itself
+#               with a k known while generating unroll, as f[k]'s do.
+#               --profile names a call whose k isn't known while building
+#               (124b's analysis): each value it is given generates.
+#   @dynamic(n) before def f[k, n](x): f[k, n] runs one function generated
+#               for k, given n when it runs, so the entries for every n
+#               share it (122's generalization, chosen by hand).
+#
+# The acceptance test: each changes the generated code and no output.
+
+import "../lib/std.ella" static dynamic split_lines string->int
+
+@static(op)
+def apply_op(op, x, y): if op == 'add: x + y else: x * y
+
+@static(n)
+def power(n, x): if n == 0: 1 else: x * power(n - 1, x)
+
+@dynamic(n)
+def scale[unit, n](x): if unit == 'mm: n * x else: n * x * 10
+
+def answers():
+    print("apply_op:", apply_op('add, 2, 3), apply_op('mul, 2, 3))
+    print("power:   ", power(5, 2), power(0, 7))
+    print("scale:   ", scale['mm, 3](2), scale['cm, 4](2), scale['cm, 5](2))
+
+def shown():
+    print("=== what is generated")
+    print("apply_op['add]:", surface_show(generated(apply_op, 'add)))
+    print("power[3]:      ", surface_show(generated(power, 3)))
+    print("scale['cm, 4]: ", surface_show(generated(scale, 'cm, 4)))
+    print("scale['cm, 5] the same function:", surface_show(generated(scale, 'cm, 4)) == surface_show(generated(scale, 'cm, 5)))
+
+def lines_of(flags):
+    r = run_process(["sh", "-c", string_append("../eb ", string_append(flags, " 123c-static-dynamic.ella child"))], "")
+    split_lines(cdr(r))
+
+if null?(command_line()):
+    answers()
+    shown()
+    plain = lines_of("--no-hints")
+    print("=== with --no-hints")
+    for l in plain: print(l)
+    def steps(flags):
+        r = run_process(["sh", "-c", string_append("../eb --profile ", string_append(flags, " 123c/loop.ella"))], "")
+        def at(ls): if string_find(car(ls), "profile: ", 0) == 0: car(ls) else: at(cdr(ls))
+        l = at(split_lines(cdr(r)))
+        some_value(string->int(substring(l, 9, string_find(l, " ", 9)), 10))
+    print("")
+    print("=== @static's calls run generated code: 123c/loop.ella's 2000 calls of power(10, 2)")
+    print("fewer steps than its body's (--no-hints):", steps("") * 2 < steps("--no-hints"))
+    print("")
+    print("=== --profile: a @static call whose key is a parameter")
+    r = run_process(["sh", "-c", "../eb --profile 123c/calls.ella"], "")
+    def keys(ls): if null?(ls) or string_find(car(ls), "staged keys", 0) == 0: ls else: keys(cdr(ls))
+    for l in keys(split_lines(cdr(r))): print(l)
+else:
+    answers()
+    shown()

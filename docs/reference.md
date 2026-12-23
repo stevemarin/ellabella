@@ -548,7 +548,9 @@ the string's code; `regex("^a+$")` compiles a matcher; `@memo` before a `def` ke
 from outside that made it; `with_memo(f, () => e)` shares one table among `e`'s calls of `f`. The hints (123) are
 splices too: `@compile` compiles a def at its first call, `@cold` never tiers it up, `@noinline` makes its callers call
 it through its global, `@inline` runs a callee's body in its callers' patched code (123b), and `@pure` warns, naming
-the path, when the def reaches an effect.
+the path, when the def reaches an effect. `@static(k)` before `def f(k, x)` stages f on k, its calls running the code
+generated for their k, and `@dynamic(n)` before `def f[k, n](x)` keeps n out of the code, one function generated for k
+serving every n (123c).
 
 ```python
 import "lib/std.ella" fmt regex memo
@@ -1023,21 +1025,21 @@ print(r, try(() => 1 + 1))
 
 Every construct the experiments use (as `tests/reference.py` finds them), and where it is described.
 
-| construct                                                                                   | section                                                                |
-| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `fn`, `let`, `letrec`, `if`, `cond`, `and`, `or`, `else`, `do`, `quote`                     | [6](#6-core-what-a-program-means)                                      |
-| `code`, `esc`, `run`                                                                        | [6](#6-core-what-a-program-means), [9.1](#91-brackets-escapes-and-run) |
-| `set!`, `while`, `var`, `unchecked`                                                         | [6](#6-core-what-a-program-means), [9.8](#98-kernels)                  |
-| `def`, `def~`, `import`, `import~`, `export`, `load`                                        | [7](#7-definitions-and-modules)                                        |
-| `%at`, `%stmt`, `%block`, `%=`, `let*`                                                      | [4](#4-from-the-surface-to-s-expressions), [8.1](#81-blocks--and-var)  |
-| `%let-pattern`, `%p1`, `%pm`, `%pv`, `%ends`, `%map`, `%map-open`, `%map-rest`, `%dots`     | [8.2](#82-patterns)                                                    |
-| `case`, `match`, `%guard`, `%nomatch`, `%pat`                                               | [8.3](#83-case-and-match)                                              |
-| `record`, `variant`, `derive`, `typed-record`, `%field`, `%with`                            | [8.4](#84-records-and-variants)                                        |
-| `for`, `in`, `%acc`, `%while`                                                               | [8.5](#85-loops-for-and-while)                                         |
-| `%pipe`, `%it`, `%inspect`, `assert`, `%tuple`                                              | [8.6](#86-pipelines-inspect-and-assert)                                |
-| `trait`, `instance`, `trait-default`, `with-bounds`, `%named`, `%where`, `%label`           | [8.7](#87-traits-and-instances)                                        |
-| `fmt`, `regex`, `memo`, `with-memo`, `compile`, `cold`, `noinline`, `inline`, `pure`        | [8.8](#88-the-librarys-splices)                                        |
-| `test`, `%test`, `property`                                                                 | [8.9](#89-tests)                                                       |
-| `splice-args`, `%args`, `syntax-datum`, `concat`, `memq`, `assq`, `filter-list`, `dispatch` | [9.6](#96-splices)                                                     |
-| `%decorated`                                                                                | [9.7](#97-decorators)                                                  |
-| `%sig`, `%result`, `%arrow`, `%typed-sig`, `%typed-type`                                    | [12](#12-types)                                                        |
+| construct                                                                                                 | section                                                                |
+| --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `fn`, `let`, `letrec`, `if`, `cond`, `and`, `or`, `else`, `do`, `quote`                                   | [6](#6-core-what-a-program-means)                                      |
+| `code`, `esc`, `run`                                                                                      | [6](#6-core-what-a-program-means), [9.1](#91-brackets-escapes-and-run) |
+| `set!`, `while`, `var`, `unchecked`                                                                       | [6](#6-core-what-a-program-means), [9.8](#98-kernels)                  |
+| `def`, `def~`, `import`, `import~`, `export`, `load`                                                      | [7](#7-definitions-and-modules)                                        |
+| `%at`, `%stmt`, `%block`, `%=`, `let*`                                                                    | [4](#4-from-the-surface-to-s-expressions), [8.1](#81-blocks--and-var)  |
+| `%let-pattern`, `%p1`, `%pm`, `%pv`, `%ends`, `%map`, `%map-open`, `%map-rest`, `%dots`                   | [8.2](#82-patterns)                                                    |
+| `case`, `match`, `%guard`, `%nomatch`, `%pat`                                                             | [8.3](#83-case-and-match)                                              |
+| `record`, `variant`, `derive`, `typed-record`, `%field`, `%with`                                          | [8.4](#84-records-and-variants)                                        |
+| `for`, `in`, `%acc`, `%while`                                                                             | [8.5](#85-loops-for-and-while)                                         |
+| `%pipe`, `%it`, `%inspect`, `assert`, `%tuple`                                                            | [8.6](#86-pipelines-inspect-and-assert)                                |
+| `trait`, `instance`, `trait-default`, `with-bounds`, `%named`, `%where`, `%label`                         | [8.7](#87-traits-and-instances)                                        |
+| `fmt`, `regex`, `memo`, `with-memo`, `compile`, `cold`, `noinline`, `inline`, `pure`, `static`, `dynamic` | [8.8](#88-the-librarys-splices)                                        |
+| `test`, `%test`, `property`                                                                               | [8.9](#89-tests)                                                       |
+| `splice-args`, `%args`, `syntax-datum`, `concat`, `memq`, `assq`, `filter-list`, `dispatch`               | [9.6](#96-splices)                                                     |
+| `%decorated`                                                                                              | [9.7](#97-decorators)                                                  |
+| `%sig`, `%result`, `%arrow`, `%typed-sig`, `%typed-type`                                                  | [12](#12-types)                                                        |

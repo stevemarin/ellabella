@@ -1,0 +1,10 @@
+# 123c's --profile check: one call of a @static function whose key is known
+# while building, and one whose key is a parameter, known only when it runs.
+import "../../lib/std.ella" static
+
+@static(n)
+def power(n, x): if n == 0: 1 else: x * power(n - 1, x)
+
+def cube(x): power(3, x)
+def any_power(n, x): power(n, x)
+print(cube(2), any_power(4, 2))

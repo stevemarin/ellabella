@@ -23,6 +23,7 @@
         genlet with-locus mkgenlet with-locus-rec lifting effect-names
         gen-fn gen-let gen-app gen-cond gen-seq code-const? code-const-value
         later-ev-py make-key make-staged staged? staged-index known-lookup generated code-set code-while mutable
+        staged-hint! static-mask
         builder erased erased-deep erase-note! erase-report)
 
 (def (generating?) (> (st 4) 0))
@@ -247,7 +248,9 @@
                                       (else (staged-erasure (vector-ref how 1) (vector-ref how 2))))))
                  (fn () (st-set! 26 saved))))))
 (def (staged-erasure sf static)    ; f[k]'s erasure: f called with k and the arguments
-  (make-record 'prim 'erasure (fn (args) (staged-apply2 sf (merge-args sf (smask sf) static (vec->list args)))) -1))
+  (make-record 'prim 'erasure (fn (args) (do (st-staging) (st-set! 9 (+ (st 9) 1))   ; erasing: a @static f runs its body (123c)
+                                              (protect (fn () (staged-apply2 sf (merge-args sf (smask sf) static (vec->list args))))
+                                                       (fn () (st-set! 9 (- (st 9) 1)))))) -1))
 (def (quietly thunk)
   (let q (st 43)
     (do (vector-set! q 0 (+ (vector-ref q 0) 1))
@@ -579,7 +582,10 @@
 ;; record (prim name f -1 sf) whose sf is (staged name mask params body env
 ;; entries codes uid). Called with values it is the function (the
 ;; erasure); with code in a () parameter the call is staged; called with a
-;; key alone, f[k], it is the generated function for k, run and kept.
+;; key alone, f[k], it is the generated function for k, run and kept. Its
+;; hints (123c), slot 8, a vector: 0 #t when @static (a call with values
+;; runs its key's entry, not the erasure), 1 @dynamic's parameters, 2 the
+;; sharer they make.
 ;; The keys being generated (I.staging) are in state 8: key -> a vector
 ;; builder (var recursive); state 9 counts erasures being run.
 (def (make-key vals) (make-record 'key vals))
@@ -591,13 +597,14 @@
         (if (not (= (length mask) (vector-length (core-items params))))
             (error "staged-fn: the mask doesn't match the parameters")
             (let sf (make-record 'staged (symbol-name name) mask params (core-closure-body f) (core-closure-env f)
-                                 (transient empty-map) (transient empty-map) (serial!))
+                                 (transient empty-map) (transient empty-map) (serial!) (transient (vector #f #f #f)))
               (make-record 'prim name (fn (args) (staged-apply sf (vec->list args))) -1 sf))))))
 (def (sname sf) (record-get sf 'staged 0))
 (def (smask sf) (record-get sf 'staged 1))
 (def (sparams sf) (record-get sf 'staged 2))
 (def (sbody sf) (record-get sf 'staged 3))
 (def (senv sf) (record-get sf 'staged 4))
+(def (shints sf) (record-get sf 'staged 8))
 (def (st-staging) (if (< (vector-length (program-state)) 9)
                       (do (push! (program-state) (transient empty-map)) (push! (program-state) 0) (st 8))
                       (st 8)))
@@ -626,9 +633,11 @@
       (error (string-append "arity: " (sname sf) " wants " (show-int (length (smask sf))) " got " (show-int (length args))))
       (let* ((static (pick args (smask sf) #t)) (dyn (pick args (smask sf) #f)))
         (if (and (not (any? (fn (x) (has-code? x)) dyn)) (not (any? (fn (x) (code-value? x)) static)))
-            (let env (core-extend (senv sf) (sparams sf) (list->vector args))   ; the erasure: an ordinary call
-              (do (st-staging) (st-set! 9 (+ (st 9) 1))
-                  (protect (fn () (eb-ev (sbody sf) env)) (fn () (st-set! 9 (- (st 9) 1))))))
+            (if (and (eq? (vector-ref (shints sf) 0) #t) (not (generating?)) (= (erasing) 0) (not (eq? (builder) 'eval)))
+                (eb-apply (entry sf static) (list->vector dyn))   ; @static (123c): its key's entry
+                (let env (core-extend (senv sf) (sparams sf) (list->vector args))   ; the erasure: an ordinary call
+                  (do (st-staging) (st-set! 9 (+ (st 9) 1))
+                      (protect (fn () (eb-ev (sbody sf) env)) (fn () (st-set! 9 (- (st 9) 1)))))))
             (staged-call sf static dyn)))))
 
 (def (staged-call sf static dyn)   ; R4: code for the call, with the function generated for static
@@ -726,6 +735,8 @@
                     (let c (acc-code acc (core (vector 'fn (core (list->vector qs) "") ast) ""))
                       (do (map-set! codes ck c) c)))))))))
 (def (entry sf static)             ; f[k]: the generated function for k, run, kept; erased (113), f called with k
+  (if (pair? (vector-ref (shints sf) 1)) (shared-entry sf static) (entry-own sf static)))
+(def (entry-own sf static)
   (let* ((entries (record-get sf 'staged 5)) (ck (content static)))
     (cond ((eq? (builder) 'eval) (staged-erasure sf static))
           ((map-has? entries ck) (map-get entries ck))
@@ -743,6 +754,54 @@
                          f)))
              (do (map-set! entries ck f) f))))))
 
+;; @dynamic(n) (123c): f[k, n] is the entry for k alone of f's sharer, f
+;; with n a () parameter, given n: one generated function for every n.
+(def (sharer sf)
+  (let h (shints sf)
+    (if (eq? (vector-ref h 2) #f)
+        (let s2 (make-record 'staged (sname sf) (share-mask (vec->list (core-items (sparams sf))) (smask sf) (vector-ref h 1))
+                             (sparams sf) (sbody sf) (senv sf) (transient empty-map) (transient empty-map) (serial!) (transient (vector #f #f #f)))
+          (do (vector-set! h 2 s2) s2))
+        (vector-ref h 2))))
+(def (share-mask ps mask dyn)
+  (if (null? ps) nil (cons (and (car mask) (not (in-list? (car ps) dyn))) (share-mask (cdr ps) (cdr mask) dyn))))
+(def (share-pick ps mask dyn static want)   ; the [ ] values whose parameter dyn names (want #t), or doesn't
+  (cond ((null? ps) nil)
+        ((not (car mask)) (share-pick (cdr ps) (cdr mask) dyn static want))
+        ((eq? (in-list? (car ps) dyn) want) (cons (car static) (share-pick (cdr ps) (cdr mask) dyn (cdr static) want)))
+        (else (share-pick (cdr ps) (cdr mask) dyn (cdr static) want))))
+(def (share-args ps mask dyn moved args)    ; the sharer's () arguments, in its parameters' order
+  (cond ((null? ps) nil)
+        ((not (car mask)) (if (null? args) nil (cons (car args) (share-args (cdr ps) (cdr mask) dyn moved (cdr args)))))
+        ((in-list? (car ps) dyn) (cons (car moved) (share-args (cdr ps) (cdr mask) dyn (cdr moved) args)))
+        (else (share-args (cdr ps) (cdr mask) dyn moved args))))
+(def (shared-entry sf static)
+  (let* ((entries (record-get sf 'staged 5)) (ck (content static)))
+    (if (map-has? entries ck) (map-get entries ck)
+        (let* ((dyn (vector-ref (shints sf) 1)) (ps (vec->list (core-items (sparams sf)))) (mask (smask sf))
+               (e (entry (sharer sf) (share-pick ps mask dyn static #f)))
+               (moved (share-pick ps mask dyn static #t))
+               (f (make-record 'prim (string->symbol (sname sf)) (fn (args) (eb-apply e (list->vector (share-args ps mask dyn moved (vec->list args))))) -1)))
+          (do (map-set! entries ck f) f)))))
+(def (entry-code-of sf static)     ; generated(f, k ...): @dynamic's, the sharer's code
+  (let dyn (vector-ref (shints sf) 1)
+    (if (pair? dyn)
+        (let* ((ps (vec->list (core-items (sparams sf)))) (mask (smask sf)))
+          (entry-code (sharer sf) (share-pick ps mask dyn static #f)))
+        (entry-code sf static))))
+(def (staged-hint! v what names)   ; @static, @dynamic (123c): #t, or why not
+  (if (not (and (staged? v) (record-of? (record-get v 'prim 3) 'staged))) "it isn't a staged function"
+      (let* ((sf (record-get v 'prim 3)) (ks (pick (vec->list (core-items (sparams sf))) (smask sf) #t))
+             (ps (core-items (sparams sf)))
+             (names (map (fn (i) (if (and (int? i) (>= i 0) (< i (vector-length ps))) (vector-ref ps i) #f)) names)))   ; positions, as names
+        (cond ((eq? what 'static) (do (vector-set! (shints sf) 0 #t) #t))
+              ((not (every-in? names ks)) "it names a parameter that isn't one of its [ ] ones")
+              ((every-in? ks names) "every [ ] parameter is dynamic: write them as () ones")
+              (else (do (vector-set! (shints sf) 1 names) #t))))))
+(def (every-in? xs ys) (or (null? xs) (and (in-list? (car xs) ys) (every-in? (cdr xs) ys))))
+(def (static-mask v)               ; a @static function's mask, else #f (124b's check)
+  (if (and (staged? v) (record-of? (record-get v 'prim 3) 'staged) (eq? (vector-ref (shints (record-get v 'prim 3)) 0) #t))
+      (smask (record-get v 'prim 3)) #f))
 (def (staged-index x ks)           ; (index x k): x[k] in the surface syntax
   (cond ((staged? x) (entry (record-get x 'prim 3) ks))
         ((not (= (length ks) 1)) (error (string-append "index: " (clip (show-value x) 30) "[...] takes one index")))
@@ -785,4 +844,4 @@
   (cond ((eq? op 'map-has?) #t)
         ((eq? op 'index) (make-record 'some v))
         (else v)))
-(def (generated f key) (entry-code (record-get f 'prim 3) key))   ; (generated f k ...): f[k]'s code
+(def (generated f key) (entry-code-of (record-get f 'prim 3) key))   ; (generated f k ...): f[k]'s code

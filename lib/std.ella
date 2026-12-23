@@ -28,7 +28,7 @@ export empty_queue enqueue dequeue queue_empty? empty_deque push_front push_back
 export empty_heap heap_push heap_pop heap_empty?
 export grid grid_width grid_height grid_in? grid_get grid_set neighbours neighbours8 grid_positions grid_find
 export fmt regex to_text pad_left pad_right
-export memo with_memo with_fakes compile cold noinline pure inline
+export memo with_memo with_fakes compile cold noinline pure inline static dynamic
 
 # ---------------------------------------------------------------- lists
 ## Lists
@@ -1051,3 +1051,58 @@ splice inline(d: syntax):
     if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @inline"))
     def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
     gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('inline), lift(name)])])
+## `@static(k)` before `def f(k, x): body`: f is staged on k, as `def f[k](x)` is, and a call `f(k, x)` runs the code
+## generated for its k (made the first time, kept), not the body: for a parameter that takes few values, each worth
+## generating for. `f[k]` and `generated(f, k)` are f's as for any staged function. With `./eb --profile`, a call
+## whose k isn't known while building is named (124b): each value it is given generates.
+##
+##     @static(op)
+##     def apply_op(op, x, y): if op == 'add: x + y else: x * y
+splice static(p: syntax, d: syntax):
+    def bad(what): syntax_error(d, string_append("static: ", what))
+    parts = syntax_parts(d)
+    if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
+        bad("expected def f(x, ...): body after @static(k)")
+    hs = syntax_parts(cadr(parts))
+    name = syntax_datum(car(hs))
+    ps = map(syntax_datum, cdr(hs))
+    k = syntax_datum(p)
+    def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
+    if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @static"))
+    def has?(xs): not null?(xs) and (car(xs) == k or has?(cdr(xs)))
+    if not sym?(k) or not has?(ps): bad(string_append(show(k), " isn't one of ", show(name), "'s parameters"))
+    def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
+    body = symbol_append(name, "%static")     # its function, defined first: passed to staged_fn, a fn would be let-bound
+    gen_do([gen_def(body, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))),
+            gen_def(name, gen_app(`(staged_fn), [lift(name), gen_app(`(list), map(x => lift(x == k), ps)), gen_global(body)])),
+            gen_app(`(hint!), [gen_global(name), lift('static), lift(name)])])
+## `@dynamic(n)` before `def f[k, n](x): body`: f[k, n] runs one function generated for k, given n when it runs, so
+## the entries of every n share it: for a [ ] parameter whose values are many and alike (122's generalization, chosen
+## by hand). `generated(f, k, n)` is that function, n among its parameters.
+##
+##     @dynamic(n)
+##     def scale[unit, n](x): unit_of(unit) * n * x
+splice dynamic(p: syntax, d: syntax):
+    def bad(what): syntax_error(d, string_append("dynamic: ", what))
+    parts = syntax_parts(d)
+    if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
+        bad("expected def f[k, n](x, ...): body after @dynamic(n)")
+    hs = syntax_parts(cadr(parts))
+    name = syntax_datum(car(hs))
+    n = syntax_datum(p)
+    if not sym?(name) or not sym?(n): bad("expected @dynamic(n) before def f[k, n](x, ...)")
+    def group?(h): pair?(syntax_datum(h)) and car(syntax_datum(h)) == string->symbol("[]")
+    def flat(xs):                  # the parameters, [k, n] in place: (name . static?)
+        if null?(xs): nil
+        elif group?(car(xs)): append(map(x => cons(x, true), cdr(syntax_datum(car(xs)))), flat(cdr(xs)))
+        else: cons(cons(syntax_datum(car(xs)), false), flat(cdr(xs)))
+    ps = flat(cdr(hs))
+    def names?(xs): null?(xs) or (sym?(car(car(xs))) and names?(cdr(xs)))
+    def has?(xs): not null?(xs) and ((car(car(xs)) == n and cdr(car(xs))) or has?(cdr(xs)))
+    if not names?(ps) or not has?(ps): bad(string_append(show(n), " isn't one of ", show(name), "'s [ ] parameters"))
+    def binds(xs, vs): if null?(xs): nil else: cons(cons(car(car(xs)), car(vs)), binds(cdr(xs), cdr(vs)))
+    def index_of(xs): if car(car(xs)) == n: 0 else: 1 + index_of(cdr(xs))   # by position: its function's parameters are fresh names
+    body = symbol_append(name, "%dynamic")
+    gen_do([gen_def(body, gen_fn(map(car, ps), fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))),
+            gen_def(name, gen_app(`(staged_fn), [lift(name), gen_app(`(list), map(x => lift(cdr(x)), ps)), gen_global(body)])),
+            gen_app(`(hint!), [gen_global(name), gen_app(`(list), [lift('dynamic), lift(index_of(ps))]), lift(name)])])

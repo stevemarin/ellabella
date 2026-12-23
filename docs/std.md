@@ -1317,3 +1317,34 @@ f is called, as before.
 @inline
 def clamp(x): if x < 0: 0 else: x
 ```
+
+### `static`
+
+```python
+splice static(p: syntax, d: syntax)
+```
+
+`@static(k)` before `def f(k, x): body`: f is staged on k, as `def f[k](x)` is, and a call `f(k, x)` runs the code
+generated for its k (made the first time, kept), not the body: for a parameter that takes few values, each worth
+generating for. `f[k]` and `generated(f, k)` are f's as for any staged function. With `./eb --profile`, a call whose k
+isn't known while building is named (124b): each value it is given generates.
+
+```python
+@static(op)
+def apply_op(op, x, y): if op == 'add: x + y else: x * y
+```
+
+### `dynamic`
+
+```python
+splice dynamic(p: syntax, d: syntax)
+```
+
+`@dynamic(n)` before `def f[k, n](x): body`: f[k, n] runs one function generated for k, given n when it runs, so the
+entries of every n share it: for a [ ] parameter whose values are many and alike (122's generalization, chosen by
+hand). `generated(f, k, n)` is that function, n among its parameters.
+
+```python
+@dynamic(n)
+def scale[unit, n](x): unit_of(unit) * n * x
+```

@@ -1,0 +1,8 @@
+# 123c: power(10, x) called 2000 times, its generated code's steps against its body's
+import "../../lib/std.ella" static
+
+@static(n)
+def power(n, x): if n == 0: 1 else: x * power(n - 1, x)
+
+def go(i, acc): if i == 0: acc else: go(i - 1, acc + power(10, 2))
+print(go(2000, 0))

@@ -461,7 +461,7 @@
    (list (string->symbol "[]") -1 (fn (a) (make-key (frame->list a 0))))   ; [k] reads as ([] k)
    (list 'generated -1 (fn (a) (if (staged? (a0 a)) (generated (a0 a) (frame->list a 1))
                                    (error "generated: expected a function with [] parameters"))))
-   (list 'staged-fn 3 (fn (a) (make-staged (a0 a) (a1 a) (a2 a))))
+   (list 'staged-fn 3 (fn (a) (make-staged (a0 a) (a1 a) (untiered (a2 a)))))
    (list 'index -1 (fn (a) (let r (do (if (str? (st 63)) (site-note! (st 63) a) nil) (staged-index (a0 a) (frame->list a 1)))
                              (cond ((not (eq? r #f)) r)
                                    ((map? (a0 a)) (index-map (a0 a) (a1 a)))
@@ -1348,6 +1348,10 @@
                   (let k (bta p (vector-ref fs 2) env ln)
                     (do (push! (vector-ref p 9) (vector ln (not (eq? k 'D))))
                         (bta-all p (cons (vector-ref fs 1) (cdr (cddr (vector->list fs)))) env ln k))))
+                 ((and (sym? h) (not (pair? (assoc h env))) (pair? (bta-static-mask h)) (= (length-of (bta-static-mask h)) (- n 1)))   ; a @static call (123c)
+                  (let k (bta-all p (bta-pick (cdr (vector->list fs)) (bta-static-mask h)) env ln 'S)
+                    (do (push! (vector-ref p 9) (vector ln (not (eq? k 'D))))
+                        (bta-all p (vector->list fs) env ln k))))
                  ((and (> n 1) (bta-key? (vector-ref fs 1)))   ; f[k](x), before expanding: (f ([] k) x)
                   (let k (bta-all p (cdr (vector->list (core-items (vector-ref fs 1)))) env ln 'S)
                     (do (push! (vector-ref p 9) (vector ln (not (eq? k 'D))))
@@ -1361,6 +1365,9 @@
         ((sym? (car ps)) (cons (cons (car ps) 'D) (bta-binders (cdr ps))))
         ((bta-key? (car ps)) (append (map (fn (x) (cons x 'S)) (keep sym? (cdr (vector->list (core-items (car ps)))))) (bta-binders (cdr ps))))
         (else (bta-binders (cdr ps)))))
+(def (bta-static-mask f)           ; f a global @static function: its mask
+  (let g (genv-globals (st 6)) (if (map-has? g f) (static-mask (map-get g f)) #f)))
+(def (bta-pick xs mask) (cond ((or (null? xs) (null? mask)) nil) ((eq? (car mask) #t) (cons (car xs) (bta-pick (cdr xs) (cdr mask)))) (else (bta-pick (cdr xs) (cdr mask)))))
 (def (bta-mask q)                  ; '(mask): the list of #t / #f, or #f
   (let fs (if (core? q) (core-items q) (vector))
     (if (and (= (vector-length fs) 2) (eq? (vector-ref fs 0) 'quote))
@@ -3515,12 +3522,14 @@
 ;; one that can't be honoured is a warning naming why. The tier hints
 ;; (compile, cold, noinline) do nothing while not compiling: the tiers
 ;; aren't there, and the output is the same.
-(def (hint! f what shown compiling warn)    ; f the def's value, shown its name as written
-  (let* ((globals (genv-globals (st 6))) (name (global-named f globals))
+(def (hint! f hint shown compiling warn)    ; f the def's value, shown its name as written; hint what, or (dynamic n ...)
+  (let* ((what (if (pair? hint) (car hint) hint)) (globals (genv-globals (st 6))) (name (global-named f globals))
          (v (do (if (and compiling (sym? name)) (tier-def! name globals) nil) (if (sym? name) (map-get globals name) #f)))
          (tier (if (tiered-value? v) (record-get (record-get v 'prim 3) 'compiled 1) #f))
          (say (fn (why) (warn (string-append "@" (symbol-name what) " " (symbol-name shown) ": " why)))))
-    (cond ((eq? what 'pure) (let why (if (sym? name) (impure-why name) "it isn't a module-level def") (if (str? why) (say why) nil)))
+    (cond ((in-list? what '(static dynamic))   ; (123c) a staged function's, compiling or not
+           (let why (staged-hint! v what (if (pair? hint) (cdr hint) nil)) (if (str? why) (say why) nil)))
+          ((eq? what 'pure) (let why (if (sym? name) (impure-why name) "it isn't a module-level def") (if (str? why) (say why) nil)))
           ((not (in-list? what '(compile cold noinline inline))) (say "no such hint"))
           ((not compiling) nil)
           ((eq? tier #f) (say "it isn't a function the tiers run (a staged function is the evaluator's)"))
@@ -3541,6 +3550,12 @@
 (def (global-named v globals)      ; the module-level name whose value is v, or #f
   (letrec go (fn (ks) (cond ((null? ks) #f) ((eq? (map-get globals (car ks)) v) (car ks)) (else (go (cdr ks)))))
     (go (map-keys globals))))
+;; A def the tiers wrapped, as the closure it was made from: @static and
+;; @dynamic (123c) define the function first, then pass it to staged-fn.
+(def (untiered v)
+  (if (not (tiered-value? v)) v
+      (let* ((n (global-named v (genv-globals (st 6)))) (e (if (sym? n) (map-get (st 28) n #f) #f)))
+        (if (core-fn? e) (make-closure (vector-ref (core-items e) 1) (vector-ref (core-items e) 2) (st 6) n) v))))
 (def (tiered-value? v)             ; a function compiled-def or run tiers
   (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled)))
 (def (noinline? n) (and (sym? n) (eq? (map-get (st 64) n #f) #t)))
