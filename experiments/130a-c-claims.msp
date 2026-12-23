@@ -1,0 +1,102 @@
+; 130a — the rest of what a header says
+;
+;   ./eb experiments/130a-c-claims.msp
+;
+; 130 read a C function's attributes and acted on const, access read_only
+; and nonnull. Now the rest it keeps:
+;
+;   (access write_only p n), (access read_write p n)
+;                       p an (inout (slice t)): a kernel passes an inout
+;                       slice, and stage 0 a builder, whose first n
+;                       elements C's writes go back into. void * and char *
+;                       are bytes, u8's
+;   (pure), (const)     a call in a kernel's while loop whose arguments the
+;                       loop doesn't change is made once each time the loop
+;                       is entered, at its first use: a const one in any
+;                       loop, a pure one in a loop that writes no memory
+;                       (no vector-set!, no other C call)
+;   (warn_unused_result) a kernel that discards the result is refused
+;   (returns_nonnull)   a null result is an error at stage 0, a trap in a
+;                       debug kernel
+;   (malloc dealloc k)  gcc's: dealloc frees what it returns. (c-closer f)
+;                       names it, and with-resource refuses to close with
+;                       another C function
+;
+; counted_by stays unread: clang takes it only on a struct's flexible
+; array, not on a parameter.
+;
+; The acceptance test: a kernel passing an inout slice to a C function
+; that writes it, agreeing with stage 0; a pure call hoisted out of a loop;
+; a discarded warn_unused_result refused; and a close that isn't the
+; header's deallocator refused.
+
+(import "../lib/c.eb")
+(def (report label x) (print label (cdr (try x))))
+(def (lines-with s w)                ; the lines of s with w in them, trimmed
+  (letrec ((has? (fn (p s i) (cond ((> (+ i (string-length p)) (string-length s)) #f)
+                                   ((equal? (substring s i (+ i (string-length p))) p) #t)
+                                   (else (has? p s (+ i 1))))))
+           (trim (fn (s i) (if (and (< i (string-length s)) (= (string-ref s i) 32)) (trim s (+ i 1)) (substring s i (string-length s)))))
+           (go (fn (i start acc)
+                 (cond ((= i (string-length s)) (foldl (fn (a x) (cons x a)) nil acc))
+                       ((= (string-ref s i) 10)
+                        (go (+ i 1) (+ i 1) (if (has? w (substring s start i) 0) (cons (trim (substring s start i) 0) acc) acc)))
+                       (else (go (+ i 1) start acc))))))
+    (go 0 0 nil)))
+(def (show-lines s w) (map (fn (l) (print "   " l)) (lines-with s w)))
+
+(def h (c-import "130a/buffers.h" 'buf_fill 'buf_double 'buf_sum 'buf_scale 'buf_checked 'box_new 'box_free 'box_drop 'box_get 'box_set))
+(def fill (car h))
+(def double (cadr h))
+(def sum (caddr h))
+(def scale (cadddr h))
+(def rest4 (cdr (cdr (cdr (cdr h)))))
+(def checked (car rest4))
+(def box-new (cadr rest4))
+(def box-free (caddr rest4))
+(def box-drop (cadddr rest4))
+(def box-get (car (cdr (cdr (cdr (cdr rest4))))))
+(def box-set (cadr (cdr (cdr (cdr (cdr rest4))))))
+
+(print "=== what buffers.h says")
+(map (fn (f) (print " " f (c-attributes f))) (list fill double sum scale checked box-new))
+
+(print "=== C writes a slice")
+(def (zeros n) (transient (list->vector (map (fn (i) 0) (range 0 n)))))
+(let b (zeros 5) (print "  stage 0, buf_fill(b, 4, 3):" (fill b 4 3) (freeze! b)))
+(let b (transient (vector 1 2 3)) (do (double b 3) (print "  stage 0, buf_double:" (freeze! b))))
+(report "  stage 0, a frozen vector:" (fn () (fill (vector 0 0) 2 1)))
+(c-export fill-k ((inout (slice i64)) i64) i64 `(fn (out k) (do (~(lift double) out (vector-length out)) (~(lift fill) out 2 k))))
+(show-lines (kernel-source fill-k) "buf_")
+(print "  the kernel, on (0 0 7 9):" ((c-load fill-k) (vector 0 0 7 9) 5))
+(report "  a count past the slice, a debug build:" (fn () ((c-load fill-k 'check-proofs) (vector 0) 5)))
+
+(print "=== pure calls hoisted out of a loop")
+;; n times: the slice's sum, which doesn't change in the loop, and the
+;; scale: one call each per entry, made on the first iteration
+(c-export total-k ((slice i64) i64) i64
+  `(fn (xs n) (let acc 0 (let i 0 (do (while (< i n)
+                                      (set! acc (+ acc (+ (~(lift sum) xs (vector-length xs)) (~(lift scale) 1))))
+                                      (set! i (+ i 1)))
+                                    acc)))))
+(show-lines (kernel-source total-k) "eb_h")
+(print "  3 times over (1 2 3):" ((c-load total-k) (vector 1 2 3) 3) "run says" ((run `(fn (xs n) (* n (+ (~(lift sum) xs (vector-length xs)) (~(lift scale) 1))))) (vector 1 2 3) 3))
+(print "  no times:" ((c-load total-k) (vector 1 2 3) 0))
+;; a loop that writes the slice keeps the pure call in it
+(c-export bump-k ((inout (slice i64))) i64
+  `(fn (xs) (let i 0 (do (while (< (~(lift sum) xs (vector-length xs)) 100)
+                           (vector-set! xs 0 (+ (vector-ref xs 0) 10)) (set! i (+ i 1)))
+                         i))))
+(print "  a loop that writes what it reads: hoisted?" (pair? (lines-with (kernel-source bump-k) "eb_h")) ((c-load bump-k) (vector 1 2 3)))
+
+(print "=== a result to keep")
+(report "  discarded:" (fn () (kernel 'k '(i64) 'i64 `(fn (x) (do (~(lift checked) x) x)))))
+(c-export kept-k (i64) i64 `(fn (x) (~(lift checked) x)))
+(print "  kept:" ((c-load kept-k) -5))
+
+(print "=== what frees it")
+(print "  box_new's closer:" (c-closer box-new))
+(print "  with it:" (with-resource box-new box-free (fn (r) (do (box-set (resource-address r) 42) (box-get (resource-address r))))))
+(report "  with another:" (fn () (with-resource box-new box-drop (fn (r) 0))))
+(c-export make-k () i64 `(fn () (~(lift box-new))))
+(show-lines (kernel-source make-k) "box_new")

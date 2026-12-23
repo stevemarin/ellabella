@@ -38,7 +38,7 @@
 ;; except set! and while, which only kernels have.
 
 (export c-export c-type kernel-name kernel-source kernel-header kernel-report c-field c-printer
-        c-enum-value with-resource resource-address c-attributes c-const? c-fold c-contract c-grade c-grade-reason c-needs)
+        c-enum-value with-resource resource-address c-attributes c-const? c-fold c-contract c-grade c-grade-reason c-needs c-closer)
 
 (def~ c-field-type                 ; a record field's declared type -> a C type
   (fn (t seen)                     ; seen: the variants being laid out (37)
@@ -159,7 +159,7 @@
 (def (with-resource open close body)
   (with-arena
    (fn ()
-     (let* ((addr (open))
+     (let* ((addr (do (c-paired open close) (open)))   ; malloc's deallocator (130a)
             (h (transient (vector 'resource addr #t))))
        (let r (try (fn () (body h)))
          (do (vector-set! h 2 #f)
@@ -220,3 +220,19 @@
   (if (>= (grade-rank (c-grade f)) (grade-rank grade)) f
       (error (string-append (record-get (c-function-record f) 'c-function 0) ":")
              "it is" (c-grade f) "and this needs it" grade "- (c-needs 'trusted f) says to use it anyway")))
+;; ---------------------------------------- what frees it (130a)
+;;   (c-closer f)       the name of the function f's header says frees what
+;;                      it returns (gcc's malloc(dealloc, k)), or #f
+;; with-resource refuses to close with a C function other than that one.
+(def (c-function? f) (and (record-of? f 'prim) (= (length (record-fields f)) 4) (record-of? (record-get f 'prim 3) 'c-function)))
+(def (c-closer f)
+  (letrec find (fn (as) (cond ((null? as) #f)
+                              ((and (eq? (car (car as)) 'malloc) (pair? (cdr (car as))) (sym? (cadr (car as)))) (symbol->string (cadr (car as))))
+                              (else (find (cdr as)))))
+    (if (c-function? f) (find (c-attributes f)) #f)))
+(def (c-paired open close)
+  (let want (c-closer open)
+    (if (and (str? want) (c-function? close) (not (equal? want (record-get (record-get close 'prim 3) 'c-function 0))))
+        (error (string-append "with-resource: " (record-get (record-get open 'prim 3) 'c-function 0) "'s header says " want
+                              " frees what it makes, not " (record-get (record-get close 'prim 3) 'c-function 0)))
+        nil)))

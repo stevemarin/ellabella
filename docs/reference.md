@@ -827,6 +827,14 @@ integer, float or string. A claim is trusted as `trust-index` is: stage 0 checks
 `nonnull` pointer at each call, and a kernel checks them only in a debug build. `(c-fold f args)` gives code for the
 call `(f args ...)`, computed while generating if `f` claims `const` and every argument is constant.
 
+Since 130a, an `access write_only` or `read_write` parameter is an `(inout (slice t))`. A kernel passes an `inout`
+slice to it, and stage 0 passes a builder, whose elements C's writes go back into; `void *` and `char *` are bytes. In
+a kernel's `while` loop, a `const` call whose arguments the loop doesn't change is made once each time the loop is
+entered, at its first use. So is a `pure` one when the loop writes no memory. A kernel that discards a
+`warn_unused_result` result is refused. A null `returns_nonnull` result is an error at stage 0 and traps in a debug
+kernel. `(c-closer f)` names the function that `malloc(dealloc, k)` says frees `f`'s result, and `with-resource`
+refuses to close with a different C function.
+
 A C function `c-import` reads may take and return pointers, `ptr`: an address, which a program holds as an integer and
 never follows (129), at stage 0 and in a kernel too, where it is an `i64` cast through `intptr_t` at the C call (129b).
 A `void` result is a kernel's only refusal. lib/c.eb's `(with-resource open close body)` scopes such an object as a

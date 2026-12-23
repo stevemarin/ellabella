@@ -2334,22 +2334,25 @@
           (if (and (ends-with-str? qt "__attribute__((noreturn))") (not (member? (list 'noreturn) as))) (append as (list (list 'noreturn))) as)))))
 (def (member? x xs) (and (pair? xs) (or (equal? x (car xs)) (member? x (cdr xs)))))
 (def (nth-of xs k) (if (= k 0) (car xs) (nth-of (cdr xs) (- k 1))))
-(def (cf-slices attrs qts)         ; the parameters' types: an access read_only pointer with its count a slice (130)
-  (let reads (keep (fn (a) (and (eq? (car a) 'access) (pair? (cdr a)) (eq? (cadr a) 'read_only) (= (length a) 4) (int? (caddr a)) (int? (nth-of a 3)))) attrs)
+(def (cf-slices attrs qts)         ; the parameters' types: an access pointer with its count a slice (130), inout if C writes it (130a)
+  (let acc (keep (fn (a) (and (eq? (car a) 'access) (pair? (cdr a)) (in-list? (cadr a) '(read_only write_only read_write)) (= (length a) 4) (int? (caddr a)) (int? (nth-of a 3)))) attrs)
     (letrec go (fn (qs k)
                  (if (null? qs) nil
-                     (let t (cf-type (c-field (car qs)))
-                       (cons (if (any-of? (fn (a) (= (caddr a) k)) reads) (slice-of-pointer t (car qs)) t) (go (cdr qs) (+ k 1))))))
+                     (let* ((t (cf-type (c-field (car qs)))) (as (keep (fn (a) (= (caddr a) k)) acc)))
+                       (cons (cond ((null? as) t)
+                                   ((eq? (cadr (car as)) 'read_only) (slice-of-pointer t (car qs)))
+                                   (else (let s (slice-of-pointer (if (eq? t 'cstr) 'ptr t) (if (eq? t 'cstr) "char *" (car qs))) (if (pair? s) (list 'inout s) t))))
+                             (go (cdr qs) (+ k 1))))))
       (go qts 1))))
-(def (slice-of-pointer t qt)       ; const long * -> (slice i64); const char * -> str
+(def (slice-of-pointer t qt)       ; const long * -> (slice i64); const char * -> str; void * -> bytes (130a)
   (if (eq? t 'cstr) 'str
-      (let* ((q (squeeze qt))
+      (let* ((q (let q0 (squeeze qt) (if (or (equal? q0 "void *") (equal? q0 "char *")) "unsigned char *" q0)))
              (e (if (ends-with-str? q " *") (substring q 0 (- (string-length q) 2)) q))
              (e2 (if (bytes-at? e "const " 0) (substring e 6 (string-length e)) e))
              (et (c-field e2)))
         (if (or (eq? et 'i64) (eq? et 'f64) (and (sym? et) (pair? (cg-sized-info et)))) (list 'slice et) t))))
 (def (cf-slice-check name x et)    ; a slice argument at stage 0: a vector of et's
-  (if (not (vector? x)) (lang-error (string-append name ": argument not a vector"))
+  (if (not (or (vector? x) (transient? x))) (lang-error (string-append name ": argument not a vector"))
       (letrec go (fn (i) (cond ((= i (vector-length x)) nil)
                                ((if (eq? et 'f64) (float? (vector-ref x i)) (int? (vector-ref x i))) (go (+ i 1)))
                                (else (lang-error (string-concat (list name ": an element of a slice not " (if (eq? et 'f64) "a float" "an integer")))))))
@@ -2365,10 +2368,10 @@
   (cond ((null? ts) "")
         ((pair? (car ts))
          (let* ((x (string-concat (list "xs[" (show-int k) "]"))) (b (string-concat (list "eb_b" (show-int k))))
-                (ct (if (eq? (cadr (car ts)) 'f64) "double" (c-scalar (cadr (car ts))))))
+                (ct (if (eq? (slice-elt (car ts)) 'f64) "double" (c-scalar (slice-elt (car ts))))))
            (string-concat (list "  int64_t " b "n = h->vlen(" x ");\n  " ct " *" b " = __builtin_malloc((unsigned long)(" b "n ? " b "n : 1) * sizeof *" b ");\n"
                                 "  if (!" b ") return \"out of memory\";\n"
-                                "  for (int64_t i = 0; i < " b "n; i++) " b "[i] = (" ct ")" (if (eq? (cadr (car ts)) 'f64) "h->fval" "h->ival") "(h->vref(" x ", i));\n"
+                                "  for (int64_t i = 0; i < " b "n; i++) " b "[i] = (" ct ")" (if (eq? (slice-elt (car ts)) 'f64) "h->fval" "h->ival") "(h->vref(" x ", i));\n"
                                 (cf-slice-copies (cdr ts) (+ k 1))))))
         (else (cf-slice-copies (cdr ts) (+ k 1)))))
 (def (cf-slice-frees ts k)
@@ -2737,6 +2740,8 @@
                                     (else nil)))
                   xs (cf-pre cf))
         (each2-of (fn (x t) (cond ((and (eq? t 'f64) (not (float? x))) (lang-error (string-append name ": argument not a float")))
+                                  ((and (pair? t) (eq? (car t) 'inout)) (if (transient? x) (cf-slice-check name x (cadr (cadr t)))
+                                                                            (lang-error (string-append name ": an argument C writes into must be a builder (130a)"))))
                                   ((pair? t) (cf-slice-check name x (cadr t)))   ; 130
                                   ((eq? t 'str) (if (str? x) nil (lang-error (string-append name ": argument not a string"))))
                                   ((and (not (eq? t 'f64)) (not (eq? t 'bool)) (not (int? x)))
@@ -2747,16 +2752,31 @@
         (if (str? (vector-ref lib 0)) nil
             (let include (cg-include-line (cf-header cf) (fn (p) (file-exists? read p)) (program-dir))
               (vector-set! lib 0 (compile-c (if (cf-floats? cf) (cf-value-glue cf include) (cf-glue cf include)) #t))))
-        (let v (call-c (vector-ref lib 0) (string-append "eb_cf_" name) (if (cf-floats? cf) (list->vector xs) xs))
-          (cond ((cf-floats? cf) v)
+        (let v0 (call-c (vector-ref lib 0) (string-append "eb_cf_" name) (if (cf-floats? cf) (list->vector xs) xs))
+          (let v (if (cf-written cf) (cf-write-back cf xs v0) v0)
+          (cond ((and (eq? (cf-result cf) 'ptr) (= v 0) (cf-has? cf 'returns_nonnull)) (lang-error (string-append name ": a null result, which returns_nonnull says it isn't")))
+                ((cf-floats? cf) v)
                 ((eq? (cf-result cf) 'bool) (not (= v 0)))
                 ((eq? (cf-result cf) 'void) nil)
                 ((and (eq? (cf-result cf) 'u64) (< v 0)) (lang-error (string-append name ": a u64 out of i64 range")))
-                (else v))))))
+                (else v)))))))
+(def (cf-has? cf a) (any-of? (fn (x) (eq? (car x) a)) (cf-attributes cf)))
+(def (cf-write-back cf xs v)       ; glue's (elements ... . result), the last inout slice's first: into the builders
+  (letrec go (fn (ts xs v)
+               (cond ((null? ts) v)
+                     ((and (pair? (car ts)) (eq? (car (car ts)) 'inout))
+                      (let rest (go (cdr ts) (cdr xs) v)       ; later slices are consed on first: further in
+                        (do (letrec put (fn (i) (if (= i (vector-length (car xs))) nil (do (vector-set! (car xs) i (vector-ref (car rest) i)) (put (+ i 1)))))
+                              (put 0))
+                            (cdr rest))))
+                     (else (go (cdr ts) (cdr xs) v))))
+    (go (cf-params cf) xs v)))
 ;; A C function that takes or returns a double (81) is called through glue
 ;; that converts values as a kernel's does (runtime/eb.c's eb_kh), not
 ;; through an array of int64s
 (def (cf-floats? cf) (or (eq? (cf-result cf) 'f64) (in-list? 'f64 (cf-params cf)) (any-of? (fn (t) (or (pair? t) (eq? t 'str))) (cf-params cf))))   ; and slices (130)
+(def (slice-elt t) (if (eq? (car t) 'inout) (cadr (cadr t)) (cadr t)))
+(def (cf-written cf) (any-of? (fn (t) (and (pair? t) (eq? (car t) 'inout))) (cf-params cf)))
 (def (cf-value-glue cf include)
   (letrec go (fn (ts k)
                (if (null? ts) nil
@@ -2777,7 +2797,20 @@
                    ((eq? r 'void) (string-concat (list "(" call ", h->nil())")))
                    ((eq? r 'ptr) (string-concat (list "h->mkint((int64_t)(intptr_t)" call ")")))
                    (else (string-concat (list "h->mkint((int64_t)" call ")"))))
-             ";\n" (cf-slice-frees (cf-params cf) 0) "  return 0;\n}\n")))))
+             ";\n" (cf-slice-backs (cf-params cf) 0) (cf-slice-frees (cf-params cf) 0) "  return 0;\n}\n")))))
+(def (cf-slice-backs ts k)         ; what C wrote into an inout slice, back: *out becomes (result elements ...) per slice (130a)
+  (if (not (any-of? (fn (t) (and (pair? t) (eq? (car t) 'inout))) ts)) ""
+      (letrec go (fn (ts k)
+                   (cond ((null? ts) nil)
+                         ((and (pair? (car ts)) (eq? (car (car ts)) 'inout))
+                          (let b (string-append "eb_b" (show-int k))
+                            (cons (string-concat (list "  { eb_v *eb_e = __builtin_malloc((unsigned long)(" b "n ? " b "n : 1) * sizeof *eb_e);\n"
+                                                       "    if (!eb_e) return \"out of memory\";\n"
+                                                       "    for (int64_t i = 0; i < " b "n; i++) eb_e[i] = " (if (eq? (slice-elt (car ts)) 'f64) "h->mkflt" "h->mkint((int64_t)") "(" b "[i]" (if (eq? (slice-elt (car ts)) 'f64) ")" "))") ";\n"
+                                                       "    *out = h->cons(h->vector(" b "n, eb_e), *out);\n    __builtin_free(eb_e);\n  }\n"))
+                                  (go (cdr ts) (+ k 1)))))
+                         (else (go (cdr ts) (+ k 1)))))
+        (string-concat (go ts k)))))
 (def (strip-class m) (if (bytes-at? m "OffshoreError: " 0) (substring m 15 (string-length m)) m))
 (def (each2-of f xs ys) (if (or (null? xs) (null? ys)) nil (do (f (car xs) (car ys)) (each2-of f (cdr xs) (cdr ys)))))
 (def (cf-glue cf include)

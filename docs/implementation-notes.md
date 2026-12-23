@@ -528,6 +528,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 124c `static-name?` takes `in-def`: a `print` a def the statement reaches names is static, noted in its `seen`
   as `%prints`, so `static-form?` answers `'prints`; a suggestion's slot 6 and the JSON's `prints` say so, and
   `prof-suggest-out` and server.js's diagnostic add that its lines would be printed while building.
+- Since 130a cgen.eb's `while` emission starts with `hoist-calls!`. It collects the `const` and `pure` C calls whose
+  arguments are `invariant?` in the loop (`loop-binds`: the variables the loop binds or assigns, and whether it writes
+  memory), declares `eb_h<id>` and `eb_h<id>_made` before the loop, and `call-expr` emits `hoisted-expr`'s memo for
+  each. `effect` calls `unused-result-check`. `cf-arg-c` and `read-view` (types.eb's `kc-read-view`) let an `inout`
+  slice stand where C reads one. In native.eb, `cf-slices` makes write modes an `(inout (slice t))`; the value glue's
+  `cf-slice-backs` returns `(elements . result)`, which `cf-write-back` stores into the builders.
 - Since 131 `cc -E` runs with `-C`, and `cpp-chunks`, `cpp-tokens` and `chunk-contract` skip comments and directive
   lines. A function's contract is `cpp-contract`'s (its own header's) or `kept-contract`'s (runtime/contracts/). The
   `c-function` record grows to eight fields: preconditions (field 4) from `contract-preconditions` (`acsl-clauses`,

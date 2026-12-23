@@ -37,7 +37,7 @@
         (cg-set! cg 'loop-stack nil) (cg-set! cg 'within nil) (cg-set! cg 'decl-seq 0)
         (map (fn (k) (cg-set! cg k (transient empty-map)))
              '(headers ty tyq funs loops lifted owner structs variants case-of built inout decls
-               assigned calls memo built-by cnames statics c-calls u64-reads f64-op))
+               assigned calls memo built-by cnames statics c-calls u64-reads f64-op hoisted))
         (map (fn (k) (cg-set! cg k (transient (vector))))
              '(protos defs insts ints variant-order decl-order))
         (cg-set! cg 'rep (transient empty-map))
@@ -473,7 +473,7 @@
         ((and (sym? h) (not (map-has? env h)) (not (has? cg 'funs h))) (cf-of ((cg-cfg cg 'global-value) h)))
         (else #f)))
 (def (cf-kernel-types cf)          ; -> (parameter types . result type), or an OffshoreError
-  (letrec kt (fn (t what) (cond ((or (eq? t 'i64) (eq? t 'ptr)) 'long) ((eq? t 'str) 'str) ((and (pair? t) (eq? (car t) 'slice)) (list 'slice (kt (cadr t) what))) ((eq? t 'f64) 'f64) ((eq? t 'bool) 'bool) ((and (sym? t) (pair? (sized-info t))) t)
+  (letrec kt (fn (t what) (cond ((or (eq? t 'i64) (eq? t 'ptr)) 'long) ((eq? t 'str) 'str) ((and (pair? t) (eq? (car t) 'slice)) (list 'slice (kt (cadr t) what))) ((and (pair? t) (eq? (car t) 'inout)) (list 'mslice (kt (cadr (cadr t)) what))) ((eq? t 'f64) 'f64) ((eq? t 'bool) 'bool) ((and (sym? t) (pair? (sized-info t))) t)
                              (else (offshore-error (cat (list (cf-name cf) ": its " what " is C type " (show-value t) ", which no kernel type is"))))))
     (cons (map (fn (t) (kt t "parameter")) (cf-params cf)) (kt (cf-result cf) "result"))))
 ;; A C function's preconditions come from its contract's requires since
@@ -656,7 +656,7 @@
                    (offshore-error (cat (list (cf-name cf) " takes " (int-text (length cpts)) " arguments, called with " (int-text (- (n-len e) 1))))))
                (each2 (fn (a t) (let ta (infer cg a env)     ; a sized parameter narrows, checked
                                   (if (sym? (sized t)) (want-long cg ta (string-append "an argument of " (cf-name cf)))
-                                      (tunify ta t (string-append "an argument of " (cf-name cf))))))
+                                      (tunify (read-view ta t) t (string-append "an argument of " (cf-name cf))))))   ; an inout slice where C reads one (130a)
                       (n-from e 1) cpts)
                (put! cg 'c-calls (n-id e) cf)
                (decl-default! cg (string-append "#include " (cf-header cf)) (include-line cg (cf-header cf)))
@@ -946,12 +946,12 @@
                      (cons (stmts-of parts) (cat (list "((" (ctype cg (list 'struct (n@ e 1))) "){" (join ", " (map cdr parts)) "})"))))))
               ((eq? h 'while)
                (do (rep-add! cg 'while-loops 1)
-                   (let* ((r (expr cg (n@ e 1))) (body (appends (mapo (fn (x) (effect cg x)) (n-from e 2))))
+                   (let* ((hd (hoist-calls! cg e)) (r (expr cg (n@ e 1))) (body (appends (mapo (fn (x) (effect cg x)) (n-from e 2))))   ; hd: 130a
                           (ann (loop-assigns cg (n-from e 1) nil nil (while-variant cg e))))
                      (if (pair? (car r))
-                         (cons (append ann (cons "for (;;) {" (append (indent (append (car r) (cons (cat (list "if (!" (cdr r) ") break;")) body))) (list "}"))))
+                         (cons (append hd (append ann (cons "for (;;) {" (append (indent (append (car r) (cons (cat (list "if (!" (cdr r) ") break;")) body))) (list "}")))))
                                "false")
-                         (cons (append ann (cons (cat (list "while (" (cdr r) ") {")) (append (indent body) (list "}")))) "false")))))
+                         (cons (append hd (append ann (cons (cat (list "while (" (cdr r) ") {")) (append (indent body) (list "}"))))) "false")))))
               ((eq? h 'letrec)
                (if (loopable? cg e) (via-tmp cg e)
                    (do (lift-group cg (n@ e 1)) (expr cg (n@ e 2)))))
@@ -961,7 +961,7 @@
 (def (call-expr cg e h)
   (let* ((parts (mapo (fn (a) (expr cg a)) (n-from e 1))) (stmts (stmts-of parts)) (args (map cdr parts))
          (name (if (sym? h) h #f)) (a0 (if (pair? args) (car args) "")) (a1 (if (and (pair? args) (pair? (cdr args))) (cadr args) "")))
-    (cond ((has? cg 'calls (n-id e)) (cons stmts (cat (list (inst-cname (at cg 'calls (n-id e))) "(" (join ", " args) ")"))))
+    (cond ((has? cg 'hoisted (n-id e)) (cons nil (hoisted-expr cg e))) ((has? cg 'calls (n-id e)) (cons stmts (cat (list (inst-cname (at cg 'calls (n-id e))) "(" (join ", " args) ")"))))
           ((has? cg 'c-calls (n-id e))
            (let* ((cf (at cg 'c-calls (n-id e)))
                   (pres (letrec pad (fn (ps k) (if (= k 0) nil (cons (if (pair? ps) (car ps) #f) (pad (if (pair? ps) (cdr ps) nil) (- k 1)))))
@@ -969,7 +969,7 @@
              (do (each2 (fn (pre x) (if (and (str? pre) (not (pre-meets? cg pre x))) (decl-default! cg (string-append "#pre " pre) (pre-check-c pre)) nil))
                         pres (n-from e 1))
                  (cons stmts         ; a ptr crosses as an address: cast through intptr_t (129b)
-                       (cat (list (if (eq? (cf-result cf) 'ptr) "((long)(intptr_t)" "") (cf-name cf) "("
+                       (cat (list (if (eq? (cf-result cf) 'ptr) "((long)(intptr_t)" "") (if (returns-nonnull? cf) (do (decl-default! cg "#c-claims" (c-claims-c)) "msp_c_nonnull(") "") (cf-name cf) "("
                                   (join ", " (map (fn (atxp)
                                                     (let* ((a (car atxp)) (t (cadr atxp)) (x (caddr atxp)) (pre (car (cadddr atxp))) (role (cdr (cadddr atxp))))
                                                       (cond ((and (str? pre) (not (pre-meets? cg pre x))) (cat (list "msp_" pre "(" a ")")))
@@ -977,7 +977,7 @@
                                                             ;; nonnull pointer checked in a debug build (130)
                                                             (else (cf-arg-c cg a t x role args)))))
                                                   (zip4 args (cf-params cf) (n-from e 1) (cf-pre-roles cf pres))))
-                                  (if (eq? (cf-result cf) 'ptr) "))" ")")))))))
+                                  (if (returns-nonnull? cf) ")" "") (if (eq? (cf-result cf) 'ptr) "))" ")")))))))
           ((and (sym? name) (has? cg 'lifted name))
            (cons stmts (cat (list (at cg 'cnames name) "(" (join ", " (append args (map cg-c-name (at cg 'lifted name)))) ")"))))
           ((has? cg 'f64-op (n-id e))    ; a float's arithmetic or comparison: C's (81)
@@ -1034,7 +1034,7 @@
            (append (car r) (cons (cat (list "if (" (cdr r) ") {"))
                                  (append (indent then-) (append (if (pair? else-) (cons "} else {" (indent else-)) nil) (list "}")))))))
         ((and (is? e 'do) (not (has? cg 'ty (n-id e)))) (appends (mapo (fn (y) (effect cg y)) (n-from e 1))))
-        (else (let r (expr cg e)
+        (else (let r (do (unused-result-check cg e) (expr cg e))   ; warn_unused_result (130a)
                 (if (and (node? e) (in-list? (n@ e 0) '(set! while))) (car r)
                     (append (car r) (list (cat (list "(void)" (cdr r) ";")))))))))
 (def (simple? cg e)                ; can e be one C expression?
@@ -1470,7 +1470,7 @@
                     (if (and (record? cf) (every? kernel-c-type? (cons (cf-result cf) (cf-params cf))))
                         (let as-i64 (fn (t) (if (eq? t 'ptr) 'i64 t)) (list (map as-i64 (cf-params cf)) (as-i64 (cf-result cf)) (cf-name cf)))   ; slices: 130
                         #f)))))
-(def (kernel-c-type? t) (or (eq? t 'i64) (eq? t 'ptr) (eq? t 'str) (and (pair? t) (eq? (car t) 'slice) (kernel-c-type? (cadr t))) (eq? t 'f64) (eq? t 'bool) (and (sym? t) (pair? (sized-info t)))))
+(def (kernel-c-type? t) (or (eq? t 'i64) (eq? t 'ptr) (eq? t 'str) (and (pair? t) (eq? (car t) 'slice) (kernel-c-type? (cadr t))) (and (pair? t) (eq? (car t) 'inout) (kernel-c-type? (cadr t))) (eq? t 'f64) (eq? t 'bool) (and (sym? t) (pair? (sized-info t)))))
 (def (emit-instances cg)           ; one C function for each module function and set of types (38)
   (let* ((insts (buf-list (cg-get cg 'insts)))
          (firsts (letrec go (fn (is seen) (cond ((null? is) nil)
@@ -1757,7 +1757,7 @@
 ;; sixth field, absent from one built before 130.
 (def (cf-attributes cf) (if (> (length (record-fields cf)) 5) (record-get cf 'c-function 5) nil))
 (def (access-count? cf a)          ; an access read_only claim whose pointer is a slice parameter, with a count
-  (and (eq? (car a) 'access) (= (length a) 4) (eq? (cadr a) 'read_only) (int? (caddr a)) (int? (cadddr a))
+  (and (eq? (car a) 'access) (= (length a) 4) (in-list? (cadr a) '(read_only write_only read_write)) (int? (caddr a)) (int? (cadddr a))
        (<= 1 (caddr a)) (<= (caddr a) (length (cf-params cf))) (<= 1 (cadddr a)) (<= (cadddr a) (length (cf-params cf)))
        (let t (list-ref (cf-params cf) (- (caddr a) 1)) (or (eq? t 'str) (pair? t)))))
 (def (cf-counts cf)                ; ((count index . slice index) ...), 0-based
@@ -1801,3 +1801,52 @@
          "  return p;\n}\n"
          "#else\n#define msp_c_count(n, len) (n)\n#define msp_c_nonnull(p) (p)\n#endif\n#endif\n")))
 (def (int-in? k xs) (and (pair? xs) (or (and (int? (car xs)) (= (car xs) k)) (int-in? k (cdr xs)))))
+
+;; ---------------------------------------------------------------- more of what a header says (130a)
+(def (has-attr? cf name) (any? (fn (a) (eq? (car a) name)) (cf-attributes cf)))
+(def (returns-nonnull? cf) (and (eq? (cf-result cf) 'ptr) (has-attr? cf 'returns_nonnull)))
+(def (read-view ta t)              ; an inout slice passed where C only reads one: its elements, read
+  (let a (tfind ta)
+    (if (and (pair? a) (eq? (car a) 'mslice) (pair? t) (eq? (car t) 'slice)) (list 'slice (cadr a)) ta)))
+(def (unused-result-check cg e)    ; a warn_unused_result C function's result discarded
+  (if (and (node? e) (has? cg 'c-calls (n-id e)) (has-attr? (at cg 'c-calls (n-id e)) 'warn_unused_result))
+      (offshore-error (cat (list (cf-name (at cg 'c-calls (n-id e))) "'s result is discarded, and its header says it shouldn't be (warn_unused_result)")))
+      nil))
+;; A const C call, or a pure one in a loop that writes no memory, whose
+;; arguments the loop doesn't change, is made once for each time the loop
+;; is entered, at its first use: hoisted, without calling it for a loop
+;; that runs no times.
+(def (loop-binds cg e acc)         ; the variables e binds or assigns, and whether it writes memory: (vars . writes?)
+  (cond ((not (node? e)) acc)
+        ((and (> (n-len e) 1) (in-list? (n@ e 0) '(set! let let* letrec fn)))
+         (loop-items cg e 1 (cons (append (syms-in (n@ e 1)) (car acc)) (cdr acc))))
+        ((and (> (n-len e) 0) (in-list? (n@ e 0) '(vector-set! unchecked-set!))) (loop-items cg e 1 (cons (car acc) #t)))
+        ((and (has? cg 'c-calls (n-id e)) (not (has-attr? (at cg 'c-calls (n-id e)) 'const)) (not (has-attr? (at cg 'c-calls (n-id e)) 'pure)))
+         (loop-items cg e 1 (cons (car acc) #t)))
+        (else (loop-items cg e 0 acc))))
+(def (loop-items cg e i acc) (if (>= i (n-len e)) acc (loop-items cg e (+ i 1) (loop-binds cg (n@ e i) acc))))
+(def (syms-in x) (cond ((sym? x) (list x)) ((node? x) (appends (map syms-in (n-from x 0)))) ((pair? x) (appends (map syms-in x))) (else nil)))
+(def (hoistable cg e vars writes) ; the C calls in e to hoist
+  (cond ((not (node? e)) nil)
+        ((and (has? cg 'c-calls (n-id e))
+              (let cf (at cg 'c-calls (n-id e))
+                (and (or (has-attr? cf 'const) (and (has-attr? cf 'pure) (not writes)))
+                     (every? (fn (a) (invariant? cg a vars)) (n-from e 1)))))
+         (list e))
+        (else (appends (map (fn (x) (hoistable cg x vars writes)) (n-from e 0))))))
+(def (hoist-calls! cg e)           ; the declarations before the loop e, the calls in it registered
+  (let* ((b (loop-binds cg e (cons nil #f))) (calls (hoistable cg e (car b) (cdr b))))
+    (appends (map (fn (c) (if (has? cg 'hoisted (n-id c)) nil
+                              (let* ((v (cat (list "eb_h" (int-text (n-id c))))) (r (call-expr cg c (n@ c 0))))
+                                (do (put! cg 'hoisted (n-id c) (cons v (cdr r)))
+                                    (list (cat (list (ctype cg (ty-of cg c)) " " v ";")) (cat (list "bool " v "_made = false;")))))))
+                  calls))))
+(def (hoisted-expr cg e)
+  (let h (at cg 'hoisted (n-id e))
+    (cat (list "(" (car h) "_made ? " (car h) " : (" (car h) "_made = true, " (car h) " = " (cdr h) "))"))))
+(def (invariant? cg a vars)        ; a literal, a variable the loop doesn't change, or a length or sum of them
+  (cond ((int? a) #t)
+        ((sym? a) (not (in-list? a vars)))
+        ((and (node? a) (> (n-len a) 1) (sym? (n@ a 0)) (in-list? (n@ a 0) '(vector-length string-length + - *)) (orig? cg (n@ a 0) (n@ a 0)))
+         (every? (fn (x) (invariant? cg x vars)) (n-from a 1)))
+        (else #f)))
