@@ -1,0 +1,55 @@
+; 122d — kernels shared by records of one layout
+;
+;   ./eb experiments/122d-kernels-by-layout.msp
+;
+; Since 38 a module function a kernel reaches is one C function for each
+; set of types it is used at: last over a slice of points and over a slice
+; of sizes was two, though a point and a size are both two i64s. Now
+; instances whose types differ only in records of one layout (their fields'
+; types, in order, the names aside) are one C function, the first's; the
+; other keeps its name, so its callers are unchanged, and is an adapter
+; that reads its arguments as the first's types and its result back
+; through a union (the same bytes), which cc inlines. As Go stencils by GC
+; shape, with nothing that differs to keep in a table: a kernel's record
+; has no tag in C. The report names each adapter and what it shares.
+;
+; The acceptance test: two records of one layout sharing a kernel instance,
+; with the same results as run, and a third record of another layout that
+; doesn't.
+
+(import "../lib/c.eb")
+
+(record point (x int) (y int))
+(record size (w int) (h int))
+(record span (lo int) (hi u8))      ; another layout: its second field is a u8
+
+(def (last v) (vector-ref v (- (vector-length v) 1)))
+(def (pick c a b) (if c a b))
+
+(def code
+  `(fn (ps ss ns)
+     (+ (+ (point-x (last ps)) (size-h (last ss)))
+        (+ (point-y (pick (> (vector-length ps) 1) (vector-ref ps 0) (last ps)))
+           (+ (size-w (pick #f (vector-ref ss 0) (last ss))) (span-hi (last ns)))))))
+(c-export mixed ((slice point) (slice size) (slice span)) i64 code)
+
+(def ps (vector (make-point 1 2) (make-point 30 40)))
+(def ss (vector (make-size 5 6) (make-size 700 800)))
+(def ns (vector (make-span 0 9)))
+(let c ((c-load mixed) ps ss ns)
+  (let r ((run code) ps ss ns)
+    (print "mixed:" c (if (equal? c r) "agrees with run" (list "DIFFERS: run says" r)))))
+
+(print "")
+(print "=== the report: each adapter, and the instance it shares")
+(map (fn (kv) (if (memq (car kv) '(static-functions shared-by-layout)) (print "  " (car kv) (cdr kv)) nil)) (kernel-report mixed))
+
+(print "")
+(print "=== the C: its functions, and the adapters' bodies")
+(def (lines-from s start i)          ; s's lines, from start on
+  (cond ((= i (string-length s)) (if (< start i) (list (substring s start i)) nil))
+        ((= (string-ref s i) 10) (cons (substring s start i) (lines-from s (+ i 1) (+ i 1))))
+        (else (lines-from s start (+ i 1)))))
+(def (starts? p s) (and (<= (string-length p) (string-length s)) (equal? (substring s 0 (string-length p)) p)))
+(def (shown? l) (or (and (starts? "static " l) (= (string-ref l (- (string-length l) 1)) 123)) (starts? "  return ((union" l)))
+(map (fn (l) (if (shown? l) (print l) nil)) (lines-from (kernel-source mixed) 0 0))

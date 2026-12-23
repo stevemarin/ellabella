@@ -494,6 +494,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   State 65 is `#t` while `steps` runs, and `compilable-call?` is then false, so its thunk runs interpreted. A trapping
   call's patched entries raise the patch's limit (`uncount-patched!`), and `patched-ticks` counts for every tier not
   yet patched. A unit passes a module-level function as its C closure, so `compiled?` is true of a C closure.
+- Since 122d cgen's `emit-instances` keys each instance by layout too (`layout-key`: a record of the kernel's, not a
+  header's or a variant case's, is its fields' types in order); the first instance of a layout is emitted, and a later
+  one is `layout-adapter!`'s: its own name and contract, a body that calls the first through unions of the two C types.
+  The report's `shared-by-layout`, `(adapter . shared)`, is there only when one was made.
 - Since 120e `EB_VEC_AT`/`EB_STR_AT` count a failed kind guard in `EB_SH.guard_fails` (`(c-patch-count #t #f)`). A tier
   has slots 9 and 10, the guards failed in its compiled calls and its deopts; `tier-compiled-call` adds each call's,
   and `tier-guards-failed!` drops the compiled code and the patch (stage 0, nothing spent) after `deopt-after`, up to

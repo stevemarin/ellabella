@@ -54,6 +54,7 @@ experiments/121g-many-parameters.ella                9         5       0        
 experiments/121h-arity-located.ella                  4         1       0        0
 experiments/122-patching.ella                       14         5       0        8
 experiments/122b-more-patching.ella                 11         3       0        8
+experiments/122d-kernels-by-layout.msp              14         3       0        0
 experiments/123-hints.ella                          13         6       0        7
 experiments/123b-inline.ella                        10         3       0        4
 experiments/123c-static-dynamic.ella                 6         3       0        1
@@ -161,4 +162,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2248      1035       0      111
+total                                             2262      1038       0      111

@@ -1,0 +1,19 @@
+mixed: 1541 agrees with run
+
+=== the report: each adapter, and the instance it shares
+   static-functions (mixed__last__slice_point mixed__point_x mixed__last__slice_size mixed__size_h mixed__pick__bool_point_point mixed__point_y mixed__pick__bool_size_size mixed__size_w mixed__last__slice_span mixed__span_hi)
+   shared-by-layout ((mixed__last__slice_size . mixed__last__slice_point) (mixed__pick__bool_size_size . mixed__pick__bool_point_point))
+
+=== the C: its functions, and the adapters' bodies
+static struct point mixed__last__slice_point(msp_slice_point v_1) {
+static int64_t mixed__point_x(struct point r_1) {
+static struct size mixed__last__slice_size(msp_slice_size v_1) {
+  return ((union { struct point a; struct size b; }){ .a = mixed__last__slice_point(((union { msp_slice_size a; msp_slice_point b; }){ .a = v_1 }).b) }).b;
+static int64_t mixed__size_h(struct size r_1) {
+static struct point mixed__pick__bool_point_point(bool c_1, struct point a_2, struct point b_3) {
+static int64_t mixed__point_y(struct point r_1) {
+static struct size mixed__pick__bool_size_size(bool c_1, struct size a_2, struct size b_3) {
+  return ((union { struct point a; struct size b; }){ .a = mixed__pick__bool_point_point(c_1, ((union { struct size a; struct point b; }){ .a = a_2 }).b, ((union { struct size a; struct point b; }){ .a = b_3 }).b) }).b;
+static int64_t mixed__size_w(struct size r_1) {
+static struct span mixed__last__slice_span(msp_slice_span v_1) {
+static uint8_t mixed__span_hi(struct span r_1) {

@@ -44,7 +44,7 @@
         (map (fn (k) (map-set! (cg-get cg 'rep) k 0))
              '(while-loops structs-built bounds-checks unchecked string-constants))
         (map-set! (cg-get cg 'rep) 'loops (transient (vector)))
-        (map-set! (cg-get cg 'rep) 'static-functions (transient (vector)))
+        (map-set! (cg-get cg 'rep) 'static-functions (transient (vector))) (map-set! (cg-get cg 'rep) 'shared-by-layout (transient (vector)))
         cg)))
 (def (cg-serial! cg) (let n (+ 1 (cg-get cg 'serial)) (do (cg-set! cg 'serial n) n)))
 (def (rep-add! cg k n) (map-set! (cg-get cg 'rep) k (+ n (map-get (cg-get cg 'rep) k))))
@@ -1488,10 +1488,42 @@
                               gs))))
     (do (each (fn (i) (vector-set! (record-get i 'inst 4) 0 (cdr (str-lookup (inst-key i) names)))) insts)
         (with-loops cg
-          (fn () (each (fn (i) (let fn- (inst-fn i)
-                                 (do (cg-set! cg 'name (inst-cname i))
-                                     (static-fn! cg (inst-cname i) (n@ fn- 1) (inst-rt i) (measure cg (inst-g i) (n@ fn- 1) (n@ fn- 2)) (n@ fn- 2)))))
-                       firsts))))))
+          (fn () (letrec go (fn (is shapes)      ; shapes: (layout key . the instance emitted for it)
+                              (if (null? is) nil
+                                  (let* ((i (car is)) (lk (layout-key cg i)) (s (str-lookup lk shapes)))
+                                    (if (pair? s)
+                                        (do (layout-adapter! cg i (cdr s)) (go (cdr is) shapes))
+                                        (let fn- (inst-fn i)
+                                          (do (cg-set! cg 'name (inst-cname i))
+                                              (static-fn! cg (inst-cname i) (n@ fn- 1) (inst-rt i) (measure cg (inst-g i) (n@ fn- 1) (n@ fn- 2)) (n@ fn- 2))
+                                              (go (cdr is) (cons (cons lk i) shapes))))))))
+                   (go firsts nil)))))))
+;; Instances shared by layout (122d): two instances whose types differ only
+;; in records of one layout (their fields' types, in order, names aside) are
+;; one C function, the first's; the other is an adapter of its own name that
+;; reads its arguments as the first's types and its result back (a union:
+;; the same bytes), so its callers are unchanged and cc inlines it. As Go
+;; stencils by GC shape, with nothing that differs to put in a table: a
+;; kernel's record has no tag in C.
+(def (layout-key cg i) (type-key (list (inst-g i) (map (fn (t) (layout-of cg (cg-tres t))) (inst-pts i)) (layout-of cg (cg-tres (inst-rt i))))))
+(def (layout-of cg t)
+  (cond ((and (pair? t) (eq? (car t) 'struct) (has? cg 'structs (cadr t)) (not (has? cg 'headers (cadr t)))
+              (not (eq? (at cg 'structs (cadr t)) 'pending)) (not (has? cg 'case-of (cadr t))))
+         (cons 'layout (map (fn (f) (layout-of cg (cg-tres (cdr f)))) (buf-list (at cg 'structs (cadr t))))))
+        ((pair? t) (map (fn (x) (layout-of cg x)) t))
+        (else t)))
+(def (layout-adapter! cg i to)
+  (let* ((ps (n@ (inst-fn i) 1)) (qs (n@ (inst-fn to) 1))
+         (pun (fn (from want e) (let* ((a (ctype cg from)) (b (ctype cg want)))
+                                  (if (equal? a b) e (cat (list "((union { " a " a; " b " b; }){ .a = " e " }).b"))))))
+         (call (cat (list (inst-cname to) "(" (join ", " (map (fn (pq) (pun (at cg 'ty (car pq)) (at cg 'ty (cdr pq)) (cg-c-name (car pq)))) (zip2 ps qs))) ")")))
+         (sig (cat (list "static " (ctype cg (inst-rt i)) " " (inst-cname i) "(" (c-params cg ps) ")"))))
+    (do (push! (cg-get cg 'protos) (string-append sig ";"))
+        (rep-push! cg 'static-functions (inst-cname i))
+        (rep-push! cg 'shared-by-layout (cons (inst-cname i) (inst-cname to)))
+        (cg-set! cg 'at-line #f)
+        (push! (cg-get cg 'defs) (join "\n" (append (car (contract cg ps (fn (p) (at cg 'ty p)) #f (inst-rt i) #f))
+                                                    (list (string-append sig " {") (cat (list "  return " (pun (inst-rt to) (inst-rt i) call) ";")) "}")))))))
 (def (str-lookup k al) (cond ((null? al) #f) ((equal? (car (car al)) k) (car al)) (else (str-lookup k (cdr al)))))
 (def (emit-kernel cg name e env rt)  ; -> (prototype . definition)
   (do (cg-set! cg 'name name)
