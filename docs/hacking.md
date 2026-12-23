@@ -131,6 +131,7 @@ python3 tests/bench.py [--runs N] [--interpret] [--write] [NAME ...]  # the benc
 python3 tests/bta.py [--profile] [--write] [FILE ...]                  # what could run while building (124): static statements, `$` and `f[k]` by hand, steps saved; tests/bench/bta.md
 python3 tests/golden.py 125                           # memory measured (125): hosted units' meters; tests/bench/memory.md has the survey
 cc -O2 tests/bench/growth.c -o /tmp/growth && /tmp/growth  # growing a vector four ways (128); tests/bench/memory.md has the numbers
+python3 tests/bench/reuse.py [-v] && ./eb tests/bench/reuse-qsort.msp  # reuse where generated code holds the last reference (125b): tests/bench/reuse.md
 EB_GROWABLES=1 ./eb FILE                    # at exit: how many vector builders grew past 8192 elements, the most at once (127)
 python3 tests/verify.py [--fast]            # the C back end: CBMC, Frama-C WP, a fuzzer, vs recorded results (§F); tools optional; ~7 min, --fast skips WP on every experiment
 uv run mypy                                 # strict, tests/

@@ -1,0 +1,40 @@
+; 125b: the cells 19's generated qsort makes, by site, on 1000 numbers
+;   ./eb tests/bench/reuse-qsort.msp
+; The code is 19's output (tests/golden/19-self-interpreter.out), each cons
+; counted where it is made; one form, so its counter is written in its arena.
+(def (numbers n seed acc) (if (= n 0) acc (numbers (- n 1) (mod (+ (* seed 1103515245) 12345) 2147483648) (cons (mod seed 100000) acc))))
+(let counts (transient (vector 0 0 0 0))   ; qsort's cons, the first filter's, append's, the second filter's
+  (letrec ((count! (fn (i) (vector-set! counts i (+ (vector-ref counts i) 1))))
+           (qsort (fn (xs)
+                    (if (null? xs) nil
+                        (let p (car xs)
+                          (append2 (qsort (filter2 1 (fn (x) (< x p)) (cdr xs)))
+                                   (do (count! 0) (cons p (qsort (filter2 3 (fn (x) (not (< x p))) (cdr xs))))))))))
+           (filter2 (fn (k p xs)
+                      (if (null? xs) nil
+                          (if (p (car xs)) (do (count! k) (cons (car xs) (filter2 k p (cdr xs)))) (filter2 k p (cdr xs))))))
+           (append2 (fn (xs ys) (if (null? xs) ys (do (count! 2) (cons (car xs) (append2 (cdr xs) ys)))))))
+    (let sorted (qsort (numbers 1000 42 nil))
+      (let* ((q (vector-ref counts 0)) (f1 (vector-ref counts 1)) (a (vector-ref counts 2)) (f2 (vector-ref counts 3))
+             (all (+ q (+ f1 (+ a f2)))))
+        (do (print "sorted:" (length sorted) (car sorted) "..." (nth sorted 999))
+            (print "cells made:" all "- qsort's cons" q ", the first filter's" f1 ", the second's" f2 ", append's" a)
+            (print "reusable, each list used once: append's (it walks qsort's result) and qsort's but the first call's:"
+                   (+ a (- q 1)) "of" all)
+            (print "and with last uses known, the second filter's (the last walk of (cdr xs)):"
+                   (+ a (+ (- q 1) f2)) "of" all))))))
+
+; what the arena spends on it: the same qsort in a hosted unit (62's meters)
+(def hq (hosted-load `(fn (xs)
+  (letrec ((qsort (fn (xs) (if (null? xs) nil
+                              (let p (car xs)
+                                (append2 (qsort (filter2 (fn (x) (< x p)) (cdr xs)))
+                                         (cons p (qsort (filter2 (fn (x) (not (< x p))) (cdr xs)))))))))
+           (filter2 (fn (p xs) (if (null? xs) nil (if (p (car xs)) (cons (car xs) (filter2 p (cdr xs))) (filter2 p (cdr xs))))))
+           (append2 (fn (xs ys) (if (null? xs) ys (cons (car xs) (append2 (cdr xs) ys))))))
+    (length (qsort xs))))))
+(def input (numbers 1000 42 nil))
+(hosted-heap hq)
+(print "sorted in a hosted unit:" (hq input))
+(let m (map cdr (hosted-heap hq))   ; (allocated collections copied peak builders)
+  (print "the arena: words allocated" (car m) ", collections" (cadr m) ", words copied" (caddr m) ", peak" (cadddr m)))
