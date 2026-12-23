@@ -2633,6 +2633,44 @@ static void eb_text_quote(eb_text *t, const char *s) { /* s for sh, in '' */
     else eb_text_put(t, s, 1);
   eb_text_put(t, "'", 1);
 }
+/* The local headers C text includes (129c): each `#include "h"` line's file,
+   as cc finds it (the including header's directory, then -I ., the working
+   directory), its bytes appended to t and its own local includes after it,
+   to depth 8. Their bytes are in the digest that names what c-compile
+   builds, so a header edited between runs is built again, not reused. */
+static void eb_c_includes(eb_text *t, const char *s, long n, const char *from, int depth) {
+  if (depth > 8) return;
+  for (long i = 0; i < n; i++) {
+    if (!(i == 0 || s[i - 1] == '\n')) continue;
+    long j = i;
+    while (j < n && (s[j] == ' ' || s[j] == '\t')) j++;
+    if (j >= n || s[j] != '#') continue;
+    j++;
+    while (j < n && (s[j] == ' ' || s[j] == '\t')) j++;
+    if (n - j < 7 || memcmp(s + j, "include", 7) != 0) continue;
+    j += 7;
+    while (j < n && (s[j] == ' ' || s[j] == '\t')) j++;
+    if (j >= n || s[j] != '"') continue;
+    long k = j + 1;
+    while (k < n && s[k] != '"' && s[k] != '\n') k++;
+    if (k >= n || s[k] != '"' || k - j - 1 >= 400) continue;
+    char h[420], path[900];
+    memcpy(h, s + j + 1, (size_t)(k - j - 1)), h[k - j - 1] = 0;
+    eb_text f = {0, 0, 0};
+    path[0] = 0;
+    if (h[0] != '/' && from) {             /* beside the header that includes it */
+      const char *slash = strrchr(from, '/');
+      if (slash) snprintf(path, sizeof path, "%.*s/%s", (int)(slash - from), from, h);
+    }
+    if (path[0]) eb_text_file(&f, path);
+    if (!f.n) snprintf(path, sizeof path, "%s", h), eb_text_file(&f, path);
+    if (f.n) {
+      eb_text_puts(t, h), eb_text_put(t, "\n", 1), eb_text_put(t, f.s, f.n);
+      eb_c_includes(t, f.s, f.n, path, depth + 1);
+    }
+    free(f.s);
+  }
+}
 static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
   if (nargs < 1 || nargs > 2 || !eb_kind_is(xs[0], K_STR)) eb_trap("c-compile: expected C source, as a string");
   V src = xs[0];
@@ -2643,6 +2681,17 @@ static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
   snprintf(dir, sizeof dir, "%s/eb-c-%ld", tmp && *tmp ? tmp : "/tmp", (long)getuid());
   mkdir(dir, 0700);
   uint64_t d = eb_digest48((const unsigned char *)EB_STR_BYTES(src), EB_STR_LEN(src));
+  {
+    eb_text inc = {0, 0, 0};
+    eb_c_includes(&inc, EB_STR_BYTES(src), EB_STR_LEN(src), 0, 0);
+    if (inc.n) { /* the text, then its headers: C with none keeps its name */
+      eb_text all = {0, 0, 0};
+      eb_text_put(&all, EB_STR_BYTES(src), EB_STR_LEN(src)), eb_text_put(&all, inc.s, inc.n);
+      d = eb_digest48((const unsigned char *)all.s, all.n);
+      free(all.s);
+    }
+    free(inc.s);
+  }
   snprintf(name, sizeof name, "%012llx-%ld%s", (unsigned long long)d, EB_STR_LEN(src), shared ? ".so" : "");
   snprintf(out, sizeof out, "%s/%s", dir, name);
   if (probe) return access(out, R_OK) == 0 ? eb_string(out, (long)strlen(out)) : EB_FALSE;

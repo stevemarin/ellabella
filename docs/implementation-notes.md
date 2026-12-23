@@ -528,6 +528,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 124c `static-name?` takes `in-def`: a `print` a def the statement reaches names is static, noted in its `seen`
   as `%prints`, so `static-form?` answers `'prints`; a suggestion's slot 6 and the JSON's `prints` say so, and
   `prof-suggest-out` and server.js's diagnostic add that its lines would be printed while building.
+- Since 129c `eb_c_compile` names what it builds by a digest of the C text and, when it has any, of the local headers
+  it includes (`eb_c_includes`: each `#include "h"` line's file, beside the including header or in the working
+  directory, and theirs to depth 8), so a header edited between runs is built again; C with no local header keeps its
+  name.
 - Since 125a a stream (lib/streams.eb) is `(init step . size)`, its size code for how many elements it yields or `#f`
   (`sized-stream`, `s-size`; tested with `code?`, since `eq?` on code is lifted). `s-into` folds `push!` over a builder
   made `(reserve! (transient (vector)) size)` when the size is known, and `s-to-vector` freezes it.

@@ -1,0 +1,32 @@
+; 129c — C glue rebuilt when its header changes
+;
+;   ./eb experiments/129c-glue-rebuilt.msp
+;
+; A C function c-import reads is called through glue, #include "h.h" and a
+; wrapper, that c-compile built once and named by a digest of the glue's
+; text alone: after a local header changed (a static inline function's
+; body), the old library was reused and the old code ran (129a met it).
+; Now c-compile (runtime/eb.c's eb_c_includes) folds into the digest the
+; bytes of each local header the text includes, as cc finds it (beside the
+; header including it, then the working directory), and theirs, so an edited
+; header is built again. The same holds for a kernel's or a unit's C. C
+; with no local header keeps its name.
+;
+; The acceptance test: a header edited between two imports, the second
+; running the new code; edited back, the first library again.
+
+(import "../lib/c.eb")
+(def (version n inner)              ; the header: answer() through a header it includes
+  (do (write-file "build/129c/answer.h" (string-append "#include \"inner.h\"\nstatic inline long answer(void) { return inner() * " (show n) "; }\n"))
+      (write-file "build/129c/inner.h" (string-append "static inline long inner(void) { return " (show inner) "; }\n"))))
+(c-exec "sh" (list "-c" "mkdir -p build/129c"))
+(def (answer) ((car (c-import "build/129c/answer.h" 'answer))))
+
+(version 1 7)
+(print "answer() as written:" (answer))
+(version 2 7)
+(print "its body edited:" (answer))
+(version 2 10)
+(print "the header it includes edited:" (answer))
+(version 1 7)
+(print "edited back:" (answer))
