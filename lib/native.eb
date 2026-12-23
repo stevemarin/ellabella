@@ -2595,13 +2595,13 @@
 ;; through here may compile the function while the outer one runs (72),
 ;; when what both have spent is enough: the inner call and those it makes
 ;; run compiled, as a loop that is a tail call does.
-(def (tier-new) (transient (vector 0 0 #f #f 0 #f 0 0 0)))
+(def (tier-new) (transient (vector 0 0 #f #f 0 #f 0 0 0 0 0)))   ; 9, 10: guards failed, deopts (120e)
 (def (patched-ticks tier)          ; patched callees' steps since the outer call began, while tier's function isn't patched (122a, 122b)
   (if (or (eq? (vector-ref tier 5) 'no) (eq? (vector-ref tier 5) #f)) (- (c-patch-count #f #f) (vector-ref tier 8)) 0))
 (def (tier-compiled? tier) (= (vector-ref tier 1) 2))
 (def (tier-call tier slow fast get-fast get-patch)
   (let stage (vector-ref tier 1)
-    (cond ((= stage 2) (fast (vector-ref tier 2)))
+    (cond ((= stage 2) (tier-compiled-call tier fast))
           ((= stage 3) (slow))
           ((= stage 1) (let c0 (tier-patch-count tier) (uncounted-trap tier c0 (fn () (tier-patched tier fast get-fast)))))
           ((int? (vector-ref tier 3))   ; inside an outer call: compile now, if it is due
@@ -2620,6 +2620,26 @@
                  (if (car r) nil (do (uncount-patched! tier c0) (rethrow (cdr r))))
                  (if (= (vector-ref tier 1) 0) (tier-due! tier spent get-fast get-patch) nil)
                  (cdr r)))))))
+;; Deoptimization (120e): compiled code's kind guards (120's) that fail
+;; are counted (runtime/eb.c's guard_fails, (c-patch-count #t #f)), each
+;; call's added to its tier. After deopt-after of them the function's
+;; compiled code is dropped, with its patch: it is interpreted again, its
+;; sites noting what they are given now, and compiled again for that (its
+;; unit's memo key a new one, deopt-key) once its calls pay for it. After
+;; deopt-limit times it keeps what it has.
+(def (deopt-after) 1000)
+(def (deopt-limit) 3)
+(def (deopt-key key tier) (if (= (vector-ref tier 10) 0) key (cons key (vector-ref tier 10))))
+(def (tier-compiled-call tier fast)
+  (let* ((g0 (c-patch-count #t #f)) (r (fast (vector-ref tier 2))) (d (- (c-patch-count #t #f) g0)))
+    (do (if (> d 0) (tier-guards-failed! tier d) nil) r)))
+(def (tier-guards-failed! tier d)
+  (let n (+ (vector-ref tier 9) d)
+    (cond ((>= (vector-ref tier 10) (deopt-limit)) nil)
+          ((< n (deopt-after)) (vector-set! tier 9 n))
+          (else (do (vector-set! tier 9 0) (vector-set! tier 10 (+ (vector-ref tier 10) 1))
+                    (vector-set! tier 2 #f) (vector-set! tier 1 0) (vector-set! tier 0 0) (vector-set! tier 6 0)
+                    (if (eq? (vector-ref tier 5) 'no) nil (vector-set! tier 5 #f)))))))
 ;; A call that traps isn't counted (120), patched either (122b): the entries
 ;; and tail calls its patched code counted are added to the limit, so they
 ;; don't bring the compile nearer.
@@ -2681,7 +2701,7 @@
                 (else
               (let* ((tier (tier-new)) (me (transient (vector #f)))
                      (get-fast (fn ()
-                                 (unit-fast c (show-value q) (fn () (do (islands-start! (show-value q))
+                                 (unit-fast c (deopt-key (show-value q) tier) (fn () (do (islands-start! (show-value q))
                                                           (unit-text (car (canonical (islands ast (show-value q)))) nil (show-value q) nil)))
                                             (fn (path) (shared-fn c path)))))
                      (get-patch (fn (limit per) (patch-timed c (fn () (patched-fn d #f v (vector-ref me 0) limit per)))))
@@ -2713,7 +2733,7 @@
           (do (vector-set! s 0 (+ (vector-ref s 0) 1))
               (if (<= (vector-ref s 0) (generalize-after)) #f
                   (do (if (eq? (vector-ref s 2) #f)
-                          (vector-set! s 2 (fn () (unit-fast c key (fn () (do (islands-start! key)
+                          (vector-set! s 2 (fn () (unit-fast c (deopt-key key (vector-ref s 1)) (fn () (do (islands-start! key)
                                                                               (unit-text (car (canonical (islands (vector-ref s 3) key))) nil key nil)))
                                                          (fn (path) (shared-fn c path)))))
                           nil)
@@ -2829,7 +2849,7 @@
                 (in-list? (caddr d) (map car (cadr d)))))))
 (def (compiled-def name c)         ; a module-level function, tiered
   (let* ((globals (genv-globals (st 6))) (f (map-get globals name)) (tier (tier-new))
-         (get-fast (fn () (unit-fast c name (fn () (do (islands-start! (symbol->string name)) (unit-text name nil (symbol->string name) nil))) (fn (path) (shared-fn c path)))))
+         (get-fast (fn () (unit-fast c (deopt-key name tier) (fn () (do (islands-start! (symbol->string name)) (unit-text name nil (symbol->string name) nil))) (fn (path) (shared-fn c path)))))
          (get-patch (fn (limit per) (let fns (ex-fn-asts)
                                   (if (map-has? fns name)
                                       (patch-timed c (fn () (patched-fn (car (canonical (map-get fns name))) name f (map-get globals name) limit per)))

@@ -89,6 +89,7 @@ typedef struct {
   V pend_f, pend_insts; /* apply-with-instances's: the function and the instances it is given, until it takes them */
   long inst_lookups; /* instances looked up for a value as the program runs (94e's (instance-lookups)) */
   long stop_at; /* --stop-at's step (114): the evaluator traps once its count reaches it; 0: never */
+  long guard_fails; /* compiled code's kind guards that failed (120e): (c-patch-count #t #f) */
 } eb_shared;
 #ifdef EB_SHARED_UNIT
 static eb_shared *eb_shp; /* the program's: eb_shared_run sets it */
@@ -846,10 +847,14 @@ static inline int eb_vec_at(V x, V i, V *out) {
   return *out = EB_OBJ(x)[1 + EB_UNFIX(i)], 1;
 }
 /* x[i] as one expression (121c): g, x's kind guard; slow, index's call */
+/* g, the site's kind guard: when it fails, counted (120e), so the tiers can
+   compile the function again for what it now sees */
 #define EB_VEC_AT(g, x, i, slow) \
-  ((g) && EB_ISFIX(i) && (unsigned long)EB_UNFIX(i) < (unsigned long)EB_NSHOWN(EB_OBJ(x)) ? EB_OBJ(x)[1 + EB_UNFIX(i)] : (slow))
+  (!(g) ? (EB_SH.guard_fails++, (slow)) \
+   : EB_ISFIX(i) && (unsigned long)EB_UNFIX(i) < (unsigned long)EB_NSHOWN(EB_OBJ(x)) ? EB_OBJ(x)[1 + EB_UNFIX(i)] : (slow))
 #define EB_STR_AT(g, x, i, slow) \
-  ((g) && EB_ISFIX(i) && (unsigned long)EB_UNFIX(i) < (unsigned long)EB_STR_LEN(x) \
+  (!(g) ? (EB_SH.guard_fails++, (slow)) \
+   : EB_ISFIX(i) && (unsigned long)EB_UNFIX(i) < (unsigned long)EB_STR_LEN(x) \
        ? EB_FIX((unsigned char)EB_STR_BYTES(x)[EB_UNFIX(i)]) : (slow))
 static inline int eb_str_at(V x, V i, V *out) {
   if (!EB_ISFIX(i) || (unsigned long)EB_UNFIX(i) >= (unsigned long)EB_STR_LEN(x)) return 0;
@@ -4082,6 +4087,7 @@ static V eb_c_patch(V steps, V info, V slow, V record) {
    (c-patch-count #f #f), the steps all patched code would have taken interpreted (122a) */
 static V eb_c_patch_count(V f, V limit) {
   if (f == EB_FALSE) return EB_FIX(eb_patch_ticks);
+  if (f == EB_TRUE) return EB_FIX(EB_SH.guard_fails); /* 120e */
   if (!eb_is_patched(f)) eb_trap("c-patch-count: not a patched function");
   eb_jit_counts *c = eb_jit_counts_of(f);
   if (EB_ISFIX(limit)) c->limit = EB_UNFIX(limit);

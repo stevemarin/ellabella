@@ -787,7 +787,8 @@
 ;; fixnums, by its profile (native.eb's site-bits), tests that kind alone:
 ;; once, at the function's entry, when x is a parameter its loop passes on
 ;; unchanged (lift's guards), else here. The bounds are still checked;
-;; whatever fails calls index as before.
+;; whatever fails calls index as before, and since 120e a failed kind test
+;; is counted, for the tiers to compile the function again (deoptimization).
 (def (comp-index args k env at)
   (let* ((px (comp (car args) k env #f)) (pi (comp (cadr args) k env #f))
          (ph (comp-global 'index k))

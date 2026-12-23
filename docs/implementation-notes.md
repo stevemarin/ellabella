@@ -491,6 +491,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   State 65 is `#t` while `steps` runs, and `compilable-call?` is then false, so its thunk runs interpreted. A trapping
   call's patched entries raise the patch's limit (`uncount-patched!`), and `patched-ticks` counts for every tier not
   yet patched. A unit passes a module-level function as its C closure, so `compiled?` is true of a C closure.
+- Since 120e `EB_VEC_AT`/`EB_STR_AT` count a failed kind guard in `EB_SH.guard_fails` (`(c-patch-count #t #f)`). A tier
+  has slots 9 and 10, the guards failed in its compiled calls and its deopts; `tier-compiled-call` adds each call's,
+  and `tier-guards-failed!` drops the compiled code and the patch (stage 0, nothing spent) after `deopt-after`, up to
+  `deopt-limit` times. `deopt-key` gives the unit a new memo key, so it is generated again from the new profile.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

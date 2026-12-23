@@ -1,0 +1,46 @@
+# 120e — a failed guard deoptimizes the whole function
+#
+#   ./eb experiments/120e-deoptimization.ella
+#
+# 120 compiles x[i] for the kind its site has been given (a vector, or a
+# string), tested once; given anything else, the guard fails and the site
+# calls index, every time. Now the guards that fail are counted (runtime/
+# eb.c's EB_VEC_AT and EB_STR_AT), each compiled call's added to its
+# function's tier (native.eb's tier-compiled-call), and after 1,000 of
+# them its compiled code is dropped, patch and all: interpreted again, its
+# sites note what they are given now, and once its calls pay for it, it is
+# compiled again for that, under a new memo key (deopt-key). After three
+# times it keeps what it has. 121c's float twin isn't counted: it comes
+# from what the loop passes, not from a profile, so it would come back.
+#
+# What it must keep, interpreted or compiled: the same results before,
+# during and after; compiled, then not, then compiled again.
+
+def warm(f, k):
+    if k == 0: nil
+    else:
+        f()
+        warm(f, k - 1)
+def compiles(): nth(tier_stats(), 2)
+
+print("=== a loop over a vector, compiled for vectors")
+def total(v, i, n, acc): if i == n: acc else: total(v, i + 1, n, acc + v[i])
+xs = list->vector([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+warm(() => total(xs, 0, 10, 0), 30000)
+print("compiled, when compiling:", not compiling?() or compiled?(total))
+print(total(xs, 0, 10, 0))
+before = compiles()
+
+print("")
+print("=== given a string: its guard fails, 10 times a call")
+s = "abcdefghij"
+warm(() => total(s, 0, 10, 0), 300)
+print("dropped after 1,000, when compiling:", not compiling?() or not compiled?(total))
+print(total(s, 0, 10, 0), total(xs, 0, 10, 0))
+
+print("")
+print("=== compiled again, for both")
+warm(() => total(s, 0, 10, 0), 80000)
+print("compiled again, when compiling:", not compiling?() or (compiled?(total) and compiles() > before))
+print(total(s, 0, 10, 0), total(xs, 0, 10, 0))
+print(cdr(try(() => total(unchecked([1, 2]), 0, 2, 0))))
