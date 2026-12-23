@@ -1,0 +1,74 @@
+; 129 — foreign resources scoped like builders
+;
+;   ./eb experiments/129-foreign-resources.msp
+;
+; A C library's objects are malloc'd, and ellabella has no finalizers. Now a
+; C function c-import reads may take and return pointers (native.eb's
+; cf-type: ptr, an address, which ellabella holds as an integer and never
+; follows) and return void, and lib/c.eb scopes such an object as a builder
+; is scoped (49):
+;
+;   (with-resource open close body)  open makes it; body gets a handle, in an
+;                                    arena of its own; close frees it when
+;                                    body returns or fails. A result that
+;                                    reaches the handle is refused.
+;   (resource-address h)             its address, for C; refused once the
+;                                    scope has ended
+;
+; The handle is a builder of the scope's arena, so storing it in a builder
+; from outside the scope is refused as writing another arena's builder is.
+; C is given integers for it, never an ellabella pointer; the pointers C is
+; given (a string's bytes, through c-call or a kernel's glue) are checked
+; with EB_FOREIGN_CHECK=1 (runtime/eb.c): each a copy in pages of its own,
+; unmapped when the call returns, so C that keeps one faults when it uses it.
+;
+; The acceptance test: a loop over a scoped resource compiled, the resource
+; freed at its scope's end under LeakSanitizer, a handle returned from its
+; scope refused, and C holding no ellabella pointer past a call, checked.
+
+(import "../lib/c.eb")
+(def (report label x) (print label (cdr (try x))))
+
+;; 129/counter.h: counter_new callocs a counter, counter_free frees it
+(def c (c-import "129/counter.h" 'counter_new 'counter_add 'counter_adds 'counter_free))
+(def counter-new (car c))
+(def counter-add (cadr c))
+(def counter-adds (caddr c))
+(def counter-free (cadddr c))
+(print "=== the C functions")
+(print c)
+
+(print "=== 1. a loop over a scoped resource")
+(def (add-up h i n)
+  (if (= i n) (counter-adds (resource-address h))
+      (do (counter-add (resource-address h) i) (add-up h (+ i 1) n))))
+(print "  100000 adds, in a scope:" (with-resource counter-new counter-free (fn (h) (add-up h 0 100000))))
+(print "  add-up compiled:" (or (not (compiling?)) (compiled? add-up)))
+
+(print "=== 2. a handle never outlives its scope")
+(report "  returned:" (fn () (with-resource counter-new counter-free (fn (h) h))))
+(report "  returned in a list:" (fn () (with-resource counter-new counter-free (fn (h) (list 1 h)))))
+(def outside (transient (vector #f)))
+(report "  stored in a builder made outside:" (fn () (with-resource counter-new counter-free (fn (h) (vector-set! outside 0 h)))))
+(report "  a failing body still closes it, and its error goes on:"
+        (fn () (with-resource counter-new counter-free (fn (h) (do (counter-add (resource-address h) 1) (error "the body failed"))))))
+
+(print "=== 3. freed at its scope's end, under LeakSanitizer")
+;; 129/leak.msp run in a process of its own, liblsan preloaded: the objects
+;; it reports leaked from calloc, the counters (a few of eb's own malloc'd
+;; blocks leak too, 122's patcher's)
+(def lsan (c-exec "sh" (list "-c" "f=$(cc -print-file-name=liblsan.so); [ -f \"$f\" ] && echo \"$f\" || echo none")))
+(def (callocs-leaked how)          ; the objects leaked from calloc; exitcode=0: cc and clang, run with it too, go on
+  (c-exec "sh" (list "-c" (string-append "cd 129 && LSAN_OPTIONS=exitcode=0 LD_PRELOAD=" lsan " ../../build/native/eb \"$PWD/leak.msp\" " how
+                                         " 2>&1 | awk '/leak of/ { n = $(NF - 3) } / in calloc/ { s += n } END { print s + 0 }'"))))
+(if (equal? lsan "none")
+    (print "  (no liblsan here)")
+    (do (print "  1000 counters, each in a scope, a tenth of the bodies failing: counters leaked" (callocs-leaked "scoped"))
+        (print "  1000 counters lost in C, the control: counters leaked" (callocs-leaked "lost"))))
+
+(print "=== 4. C holds no ellabella pointer past a call")
+;; 129/kept.msp: C keeps a string's bytes and reads them a call later
+(def (kept env)
+  (c-exec "sh" (list "-c" (string-append env " ../build/native/eb \"$PWD/129/kept.msp\" 2>&1 | head -1; true"))))
+(print "  as it is:" (kept ""))
+(print "  EB_FOREIGN_CHECK=1:" (if (equal? (kept "EB_FOREIGN_CHECK=1") "") "it faults: the kept pointer is unmapped" (kept "EB_FOREIGN_CHECK=1")))

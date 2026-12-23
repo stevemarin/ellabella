@@ -1,0 +1,19 @@
+; 129: run by 129-foreign-resources.msp under LeakSanitizer. With the
+; argument "scoped", 1000 counters are made in with-resource scopes, a tenth
+; of whose bodies fail; with "lost", 1000 are made and lost in C, which the
+; leak check must report. (Its scan is conservative: a counter whose address
+; ellabella was handed may be kept reachable by a stale copy of it, a
+; register saved by try's setjmp, say, so the control loses its counters in
+; C, where nothing copies them.)
+(import "../../lib/c.eb")
+(def c (c-import "counter.h" 'counter_new 'counter_add 'counter_free 'counter_lost))
+(def counter-new (car c))
+(def counter-add (cadr c))
+(def counter-free (caddr c))
+(def counter-lost (cadddr c))
+(def (scoped i s)
+  (if (= i 1000) s
+      (scoped (+ i 1) (+ s (cdr (try (fn () (with-resource counter-new counter-free
+                                               (fn (h) (if (= (mod i 10) 0) (error "failed") (counter-add (resource-address h) i)))))))))))
+(def (lost i s) (if (= i 1000) s (lost (+ i 1) (+ s (counter-lost i)))))
+(print "1000 counters:" (if (equal? (car (command-line)) "lost") (lost 0 0) (scoped 0 0)))

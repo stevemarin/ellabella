@@ -38,7 +38,7 @@
 ;; except set! and while, which only kernels have.
 
 (export c-export c-type kernel-name kernel-source kernel-header kernel-report c-field c-printer
-        c-enum-value)
+        c-enum-value with-resource resource-address)
 
 (def~ c-field-type                 ; a record field's declared type -> a C type
   (fn (t seen)                     ; seen: the variants being laid out (37)
@@ -132,3 +132,50 @@
                                 "  printf(" (c-string "}\\n") ");\n}\n")
                  (string-append "#include <stdio.h>\n" include proto ";\n")
                  nil 'void nil)))
+
+;; ---------------------------------------------------------------- foreign resources (129)
+;; (with-resource and resource-address, exported with the kernels' names)
+;; A C library's object (a parser, a handle, a compressor's state) is
+;; malloc'd, and ellabella has no finalizers. A resource lives in a scope, as
+;; a builder lives in its arena (49):
+;;
+;;   (with-resource open close body)
+;;       open, a C function (or any function) of no arguments, makes the
+;;       object, its address an integer; body is called with a handle to it,
+;;       in an arena of its own; close is called on the address when body
+;;       returns or fails, and the handle is dead from then on. A result that
+;;       reaches the handle is refused: a handle never outlives its scope.
+;;   (resource-address h)
+;;       the address, for passing to C; refused once the scope has ended.
+;;
+;; A handle is a vector builder made in the scope's arena, so storing it in
+;; a builder made outside the scope is refused as writing another arena's
+;; builder is. C is only ever given integers for it: C holds no ellabella
+;; pointer, and EB_FOREIGN_CHECK=1 checks the pointers it is given (a
+;; string's bytes) by unmapping them after each call.
+(def (with-resource open close body)
+  (with-arena
+   (fn ()
+     (let* ((addr (open))
+            (h (transient (vector 'resource addr #t))))
+       (let r (try (fn () (body h)))
+         (do (vector-set! h 2 #f)
+             (close addr)
+             (cond ((not (car r)) (error (unclassed (cdr r))))   ; body's error goes on
+                   ((resource-in? (cdr r) h) (error "with-resource: a handle escapes its scope in its result"))
+                   (else (cdr r)))))))))
+(def (unclassed m)                 ; a message try gave, without its class, to raise again
+  (if (and (> (string-length m) 11) (equal? (substring m 0 11) "LangError: ")) (substring m 11 (string-length m)) m))
+(def (resource? h)
+  (and (transient? h) (= (vector-length h) 3) (eq? (vector-ref h 0) 'resource)))
+(def (resource-address h)
+  (cond ((not (resource? h)) (error "resource-address: not a resource handle:" h))
+        ((not (vector-ref h 2)) (error "resource-address: the resource was closed at the end of its scope"))
+        (else (vector-ref h 1))))
+(def (resource-in? v h)            ; does v reach the handle h?
+  (cond ((resource? v) (and (= (vector-ref v 1) (vector-ref h 1)) (not (vector-ref v 2))))
+        ((pair? v) (or (resource-in? (car v) h) (resource-in? (cdr v) h)))
+        ((vector? v) (any-in? (vector->list v) h))
+        ((record? v) (any-in? (record-fields v) h))
+        (else #f)))
+(def (any-in? xs h) (and (pair? xs) (or (resource-in? (car xs) h) (any-in? (cdr xs) h))))

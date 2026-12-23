@@ -1,0 +1,12 @@
+; 129: run by 129-foreign-resources.msp, with and without EB_FOREIGN_CHECK=1.
+; C that keeps a pointer it was given past the call: keep stores a string's
+; bytes, and kept_byte reads them a call later, when a collection may have
+; moved the string. The C is called from a hosted unit (62), compiled code
+; on the native program's heap, through c-call.
+(def kept (hosted-load
+           `(fn (s)
+              (let lib (c-compile "#include <stdint.h>\nstatic const char *kept;\nint64_t keep(const int64_t *a) { kept = (const char *)(intptr_t)a[0]; return a[1]; }\nint64_t kept_byte(const int64_t *a) { (void)a; return kept[0]; }\n" #t)
+                (let n (c-call lib "keep" (list (string-append s "!")))
+                  (cons n (c-call lib "kept_byte" nil)))))))
+(let r (kept "hello")
+  (print "kept a string of" (car r) "bytes; its first byte, a call later:" (cdr r)))

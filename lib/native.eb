@@ -2066,10 +2066,10 @@
                                   (map-set! found name (list 'enum (string->symbol name) (enum-constants (owned-enum (owned-tag n) enums)) header)))
                                  ((and (equal? kind "FunctionDecl") (not (map-has? found name)))
                                   (let* ((qt (jget (jget n "type" empty-map) "qualType" ""))
-                                         (params (map (fn (p) (c-field (qual-type (jget p "type" empty-map))))
+                                         (params (map (fn (p) (cf-type (c-field (qual-type (jget p "type" empty-map)))))
                                                       (keep (fn (p) (equal? (jget p "kind" #f) "ParmVarDecl")) (jget n "inner" nil)))))
                                     (do (if (ends-with-str? qt "...)") (lang-error (string-concat (list "c-import: " name " takes varargs, which a kernel can't pass"))) nil)
-                                        (map-set! found name (c-function-value name params (c-field (substring qt 0 (byte-index qt 40 0))) header
+                                        (map-set! found name (c-function-value name params (cf-type (c-field (substring qt 0 (byte-index qt 40 0)))) header
                                                                                read compile-c call-c)))))
                                  (else nil))))
                        decls)
@@ -2117,6 +2117,16 @@
           ((or (equal? qt "const char *") (equal? qt "char *")) 'cstr)
           ((bytes-at? qt "struct " 0) (list 'struct-ref (string->symbol (substring qt 7 (string-length qt)))))
           (else (list 'c qt)))))
+;; A C function's parameter or result (129): a pointer other than a string
+;; is ptr, an address, which ellabella holds as an integer and never
+;; follows; a result may be void, nil to the caller.
+(def (cf-type t)
+  (cond ((and (pair? t) (eq? (car t) 'c) (ends-with-str? (cadr t) "*")) 'ptr)
+        ((and (pair? t) (eq? (car t) 'c) (equal? (cadr t) "void")) 'void)
+        (else t)))
+(def (cf-stage0-types cf)          ; cf-kernel-types, for a call at stage 0: ptr an i64, a void result too
+  (let as (fn (t) (if (or (eq? t 'ptr) (eq? t 'void)) 'i64 t))
+    (cf-kernel-types (make-record 'c-function (cf-name cf) (map as (cf-params cf)) (as (cf-result cf)) (cf-header cf) (cf-pre cf)))))
 (def (array-split qt)              ; "t [n]" -> ("t" . n), as re.fullmatch(r"(.*?) ?\[(\d+)\]")
   (let i (last-byte qt 91 (- (string-length qt) 1))
     (if (< i 0) #f
@@ -2152,7 +2162,7 @@
                  (fn (xs) (cf-call cf (vec->list xs) lib read compile-c call-c))
                  -1 cf)))
 (def (cf-call cf xs lib read compile-c call-c)
-  (let* ((name (cf-name cf)) (r (try (fn () (cf-kernel-types cf)))))
+  (let* ((name (cf-name cf)) (r (try (fn () (cf-stage0-types cf)))))
     (do (if (car r) nil (lang-error (error-message (strip-class (cdr r)))))
         (if (= (length xs) (length (cf-params cf))) nil
             (lang-error (string-concat (list "arity: " name " wants " (show-int (length (cf-params cf))) " got " (show-int (length xs))))))
@@ -2175,6 +2185,7 @@
         (let v (call-c (vector-ref lib 0) (string-append "eb_cf_" name) (if (cf-floats? cf) (list->vector xs) xs))
           (cond ((cf-floats? cf) v)
                 ((eq? (cf-result cf) 'bool) (not (= v 0)))
+                ((eq? (cf-result cf) 'void) nil)
                 ((and (eq? (cf-result cf) 'u64) (< v 0)) (lang-error (string-append name ": a u64 out of i64 range")))
                 (else v))))))
 ;; A C function that takes or returns a double (81) is called through glue
@@ -2205,9 +2216,12 @@
                             (cons (string-concat (list "(" (c-scalar (car ts)) ")a[" (show-int k) "]")) (go (cdr ts) (+ k 1)))))
     (string-concat
      (list include "\n#include <stdint.h>\n#include <stdbool.h>\n"
-           "int64_t eb_cf_" (cf-name cf) "(const int64_t *a) {\n  (void)a;\n  return (int64_t)"
-           (cf-name cf) "(" (comma-join (go (cf-params cf) 0)) ");\n}\n"))))
-(def (c-scalar t) (cond ((eq? t 'bool) "bool") ((pair? (cg-sized-info t)) (car (cg-sized-info t))) (else "int64_t")))
+           "int64_t eb_cf_" (cf-name cf) "(const int64_t *a) {\n  (void)a;\n  "
+           (if (eq? (cf-result cf) 'void) "" "return (int64_t)(intptr_t)")
+           (cf-name cf) "(" (comma-join (go (cf-params cf) 0)) ");\n"
+           (if (eq? (cf-result cf) 'void) "  return 0;\n" "") "}\n"))))
+(def (c-scalar t)
+  (cond ((eq? t 'bool) "bool") ((eq? t 'ptr) "void *)(intptr_t") ((pair? (cg-sized-info t)) (car (cg-sized-info t))) (else "int64_t")))
 
 ;; c-emit, eb-build: kernels as a C header and source a C program builds with
 (def (c-emit-files path kernels read write-c)

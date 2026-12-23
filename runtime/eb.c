@@ -3073,7 +3073,32 @@ static long eb_kh_kind(V v) {
 static int64_t eb_kh_ival(V v) { return eb_ival(v, "kernel"); }
 static V eb_kh_mkint(int64_t n) { return eb_int(n); }
 static V eb_kh_boolean(int b) { return EB_BOOL(b); }
-static const char *eb_kh_sbytes(V v) { return EB_STR_BYTES(v); }
+/* EB_FOREIGN_CHECK=1 (129): C is handed a string's bytes as a copy in pages
+   of its own, unmapped when the call returns, so C that keeps the pointer
+   past the call faults when it uses it, at once, instead of reading what a
+   collection moved there. */
+static void **eb_fc_maps;
+static long eb_fc_n, eb_fc_cap, eb_fc_on = -1;
+static int eb_foreign_check(void) {
+  if (eb_fc_on < 0) eb_fc_on = getenv("EB_FOREIGN_CHECK") != 0;
+  return (int)eb_fc_on;
+}
+static const char *eb_fc_copy(V v) {
+  long n = EB_STR_LEN(v), size = (n + 1 + 4095) & ~4095L;
+  char *p = mmap(0, (size_t)size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (p == MAP_FAILED) eb_trap("out of memory");
+  memcpy(p, EB_STR_BYTES(v), (size_t)n + 1);
+  if (eb_fc_n + 2 > eb_fc_cap) {
+    eb_fc_cap = eb_fc_cap ? 2 * eb_fc_cap : 16;
+    if (!(eb_fc_maps = realloc(eb_fc_maps, (size_t)eb_fc_cap * sizeof *eb_fc_maps))) eb_trap("out of memory");
+  }
+  eb_fc_maps[eb_fc_n++] = p, eb_fc_maps[eb_fc_n++] = (void *)size;
+  return p;
+}
+static void eb_fc_release(long from) { /* the copies made since from: unmapped */
+  while (eb_fc_n > from) eb_fc_n -= 2, munmap(eb_fc_maps[eb_fc_n], (size_t)eb_fc_maps[eb_fc_n + 1]);
+}
+static const char *eb_kh_sbytes(V v) { return eb_foreign_check() ? eb_fc_copy(v) : EB_STR_BYTES(v); }
 static int64_t eb_kh_slen(V v) { return EB_STR_LEN(v); }
 static V eb_kh_string(const char *s, int64_t n) { return eb_string(s, n); }
 static int64_t eb_kh_vlen(V v) { long n; eb_vec_view(v, &n, "kernel"); return n; }
@@ -3126,7 +3151,9 @@ static V eb_c_call(V path, V name, V args) {
     *(void **)&g = sym;
     V out = EB_NIL;
     fflush(stdout);
+    long fc = eb_fc_n;
     const char *what = g(&eb_kh_table, EB_OBJ(args) + 1, &out);
+    eb_fc_release(fc);
     fflush(0);
     if (what) eb_trap(what);
     return out;
@@ -3137,15 +3164,17 @@ static V eb_c_call(V path, V name, V args) {
   for (V p = args; p != EB_NIL; p = eb_cdr(p)) n += eb_kind_is(eb_car(p), K_STR) ? 2 : 1;
   int64_t *a = malloc((size_t)(n ? n : 1) * sizeof *a);
   if (!a) eb_trap("out of memory");
-  long k = 0;
+  long k = 0, fc = eb_fc_n;
   for (V p = args; p != EB_NIL; p = eb_cdr(p)) {
     V x = eb_car(p);
     if (x == EB_TRUE || x == EB_FALSE) a[k++] = x == EB_TRUE;
-    else if (eb_kind_is(x, K_STR)) a[k++] = (int64_t)(intptr_t)EB_STR_BYTES(x), a[k++] = EB_STR_LEN(x);
+    else if (eb_kind_is(x, K_STR))
+      a[k++] = (int64_t)(intptr_t)(eb_foreign_check() ? eb_fc_copy(x) : EB_STR_BYTES(x)), a[k++] = EB_STR_LEN(x);
     else a[k++] = eb_ival(x, "c-call");
   }
   fflush(stdout);
   int64_t r = f(a);
+  eb_fc_release(fc);
   free(a);
   return eb_int(r);
 }

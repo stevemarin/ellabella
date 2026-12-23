@@ -536,6 +536,13 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   the region below (`born = mark`). `eb_in` and a builder's `hi` (`eb_ref_at`) see a large object as at its `born`;
   `eb_host_reset` frees the call's. `EB_GROWABLES=1` prints, at exit, how many vector builders grew past `EB_LARGE`,
   and the most at once.
+- Since 129 `c-import` reads a C function's pointer parameter or result (not a string) as `ptr` and a void result as
+  `void` (native.eb's `cf-type`): at stage 0 a `ptr` is an i64 (`cf-stage0-types`), the glue casts it through
+  `intptr_t`, and a void call returns nil; a kernel still refuses both (`cf-kernel-types`). lib/c.eb's `with-resource`
+  is eb: the handle a vector builder `(resource address live?)` made inside a `with-arena`, `try` around the body (its
+  error raised again without its class, `unclassed`), then `close` and the escape check (`resource-in?`).
+  runtime/eb.c's `EB_FOREIGN_CHECK` (`eb_fc_copy`, `eb_fc_release`) gives `c-call`'s string arguments and a kernel
+  glue's `sbytes` copies in mappings of their own, unmapped after the call.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

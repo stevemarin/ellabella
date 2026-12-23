@@ -802,6 +802,13 @@ vector the kernel reads and writes in place (`inout`), and proofs remove bounds 
 `unchecked-ref`, which only the standard library may name). The experiments that define kernels are 20, 27, 36–42, 48,
 79 and 81; [examples/07-proofs.ella](../examples/07-proofs.ella) is one in the surface syntax.
 
+A C function `c-import` reads may take and return pointers, `ptr`: an address, which a program holds as an integer and
+never follows (129). lib/c.eb's `(with-resource open close body)` scopes such an object as a builder is scoped:
+`open()` makes it, `body` is given a handle, in an arena of its own, and `close` frees it when `body` returns or fails.
+`(resource-address h)` is the address, refused once the scope has ended, and a result that reaches the handle is
+refused. With `EB_FOREIGN_CHECK=1` in the environment, each string C is handed is a copy in pages of its own, unmapped
+when the call returns, so C that keeps the pointer faults when it uses it.
+
 ## 10. Effects and capabilities
 
 An effect is a primitive that acts on the world. Only the program's own stage-0 code, the file `./eb` was given, can
