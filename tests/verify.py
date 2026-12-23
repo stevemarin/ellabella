@@ -113,6 +113,7 @@ WP_EXPERIMENTS: dict[str, tuple[int, int, list[str]]] = {
     "43-code-as-later-values": (153, 153, []),
     "47-surface-fixes": (130, 130, []),
     "48-sized-integers": (247, 247, []),
+    "135-vectors": (907, 912, ["axpy_assert_rte_is_nan_or_infinite", "axpy_assert_rte_is_nan_or_infinite_2", "axpy_assert_rte_is_nan_or_infinite_3", "axpy_assert_rte_is_nan_or_infinite_4", "fsum_assert_rte_is_nan_or_infinite"]),
     "131a-c-proofs-in-kernels": (152, 160, ["clamp_k_call_msp_c_req_clamp_requires", "clamp_slow_assigns_part1", "clamp_slow_assigns_part2", "clamp_slow_ensures", "clamp_slow_terminates_part1", "clamp_slow_terminates_part2", "pick_slow_k_call_msp_c_req_clamp_slow_requires", "pick_slow_k_call_msp_c_req_clamp_slow_requires_2"]),
 }
 

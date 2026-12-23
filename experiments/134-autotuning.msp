@@ -53,7 +53,10 @@
 (def first-small (choose 16))
 (def first-large (choose 1024))
 (print "  16 by 16:" (cadr first-small) " 1024 by 1024:" (cadr first-large))
-(print "  a block for the large one, none for the small:" (= (nth sizes (car first-large)) 8) (= (nth sizes (car first-small)) 4096))
+(def (whole? choice tries)           ; no block chosen; on a busy machine, in one of 6 measurements
+  (or (= (nth sizes (car choice)) 4096)
+      (and (< tries 5) (whole? (tune-times (tuner (string-append dir "/" (show tries)) c-compile c-exec read-file write-file) kernels (setup 16) call) (+ tries 1)))))
+(print "  a block for the large one, none for the small:" (= (nth sizes (car first-large)) 8) (whole? first-small 0))
 (print "  the first build:" (counted))
 (def again (choose 1024))
 (print "  a rebuild:" (cadr again) (= (car again) (car first-large)) (counted) "(to ask which machine this is)")

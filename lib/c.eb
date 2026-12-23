@@ -37,7 +37,7 @@
 ;; make-point and point-x on a struct. So the same code also runs with run,
 ;; except set! and while, which only kernels have.
 
-(export c-export c-type kernel-name kernel-source kernel-header kernel-report c-field c-printer
+(export c-export c-type kernel-fast kernel-name kernel-source kernel-header kernel-report c-field c-printer
         c-enum-value with-resource resource-address c-attributes c-const? c-fold c-contract c-grade c-grade-reason c-needs c-closer c-index c-index-trusting)
 
 (def~ c-field-type                 ; a record field's declared type -> a C type
@@ -271,3 +271,10 @@
              `(if (= (vector-length ~vs) 0) (error "c-index: an empty vector")
                   (let j ~(gen-app (lift f) all)
                     ~(g (if (eq? trust #f) (index-proof `j vs) (trust `j vs))))))))))
+
+;; ---------------------------------------------------------------- C for this machine (135)
+;; (kernel-fast k): k with blocks cc can vectorize before its loops, in C
+;; that c-compile and c-time build with -O3 -march=native. It is what c-load
+;; loads; (c-load k 'plain) loads k's own C.
+(def (kernel-fast k)
+  (kernel (kernel-name k) (record-get k 'c-kernel 3) (record-get k 'c-kernel 4) (record-get k 'c-kernel 6) 'fast))

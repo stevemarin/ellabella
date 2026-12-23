@@ -853,6 +853,16 @@ of its own, unmapped when the call returns, so C that keeps the pointer faults w
 escaping handle is a warm-up check (120c): `(warming-up?)` is true where the evaluator runs code and false in compiled
 code, so it runs only while `with-resource` is interpreted.
 
+`(c-load k)` builds a kernel for the machine it runs on (135): `-O3 -march=native`, and before each counted loop it can
+rewrite, blocks of 1024 iterations that `cc` can vectorize. A block computes wrapping and checks that its values are
+too small for any sum or product in it to overflow; the first block that isn't so, and the rest, go through the checked
+loop. Answers and traps are those of the plain C, bit for bit. Such a loop has counters that step by 1, integer
+accumulators that add terms, and stores to slices it doesn't read. A filter, a float's sum, `/`, and a loop that stores
+its running sum keep only the checked loop. `(kernel-fast k)` is the kernel with that C, for `kernel-source`, `c-time`
+and `c-emit`; its `kernel-report` counts the loops with blocks as `block-loops`. `(c-load k 'plain)` loads the kernel's
+own C at `-O2`, and `(c-load k 'check-proofs)` that C with its proofs checked. `c-compile` and `c-time` use the
+machine's flags for C with the line `/* msp: native */`; `c-emit` and `eb build` write no such line.
+
 A kernel's variant can be chosen by timing it (134). With [lib/tune.eb](../lib/tune.eb),
 `(tuner dir c-compile c-exec read-file write-file)` holds the effects it needs and the directory choices are kept in,
 and `(tune t kernels setup call)` is the index of the fastest of `kernels` on this machine: `setup` is C that makes the

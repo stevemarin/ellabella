@@ -1,0 +1,190 @@
+; 135 — C that cc can vectorize
+;
+;   ./eb experiments/135-vectors.msp
+;
+; A kernel's + and * trap on overflow (36), and a trap in a loop keeps it
+; scalar. c-load now puts blocks before each counted loop it can: 1024
+; iterations at a time, computed wrapping, with an OR of what would show a
+; value large enough for a sum or product of the block to overflow. A block
+; that shows none counts; the first that does, and what is left, is the
+; checked loop's, from where the blocks stopped. So the answers and the traps
+; are the ones they were, bit for bit. That C is built with -O3 and
+; -march=native, for the machine that loads it: c-emit's and eb build's C
+; keeps cc -O2's flags, and has blocks only for a kernel made 'fast.
+;
+; The acceptance test: 28's dot product vectorized, as fast as C written by
+; hand (which checks nothing) with the same flags; 36's prefix sums as fast
+; as theirs; every kernel agreeing with its plain C and with run, traps
+; included.
+
+(import "../lib/streams.eb")
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+(import "../lib/tune.eb")
+
+;; ---------------------------------------- the kernels
+(def dot-code `(fn (a b) ~(s-sum (s-zip-with (fn (x y) `(* ~x ~y)) (s-of-vector `a) (s-of-vector `b)))))
+(def sum-code `(fn (xs) ~(fold-index `xs `0 (fn (acc i) `(+ ~acc ~(at `xs i))))))
+(def prefix-code                     ; 36's
+  `(fn (xs out)
+     (let i 0 (let acc 0
+       (do (while (< i (vector-length xs))
+             (set! acc (+ acc (vector-ref xs i)))
+             (vector-set! out i acc)
+             (set! i (+ i 1)))
+           acc)))))
+(def sum-while-code
+  `(fn (xs) (let i 0 (let s 0 (do (while (< i (vector-length xs)) (set! s (- s (vector-ref xs i))) (set! i (+ i 1))) s)))))
+(def poly-code                       ; two accumulators, a parameter, a clamp
+  `(fn (xs ys k)
+     (letrec loop (fn (i s t) (if (>= i (vector-length xs)) (- s t)
+                                  (let x (vector-ref xs i)
+                                    (let y (if (< x (vector-ref ys i)) x k)
+                                      (loop (+ i 1) (+ s (* (- x k) y)) (- t (+ y 1)))))))
+       (loop 0 0 0))))
+(def stencil-code                    ; writes, at offsets
+  `(fn (xs out)
+     (letrec loop (fn (i) (if (>= i (- (vector-length xs) 1)) 0
+                              (do (vector-set! out i (+ (vector-ref xs (- i 1)) (* 2 (vector-ref xs i)) (vector-ref xs (+ i 1)))) (loop (+ i 1)))))
+       (loop 1))))
+(def axpy-code                       ; floats: nothing to check but the indices
+  `(fn (a xs ys out)
+     (letrec loop (fn (i) (if (>= i (vector-length xs)) 0
+                              (do (vector-set! out i (+ (* a (vector-ref xs i)) (vector-ref ys i))) (loop (+ i 1)))))
+       (loop 0))))
+(def hash-code                       ; wraps, so any value will do
+  `(fn (xs) (letrec loop (fn (i h) (if (>= i (vector-length xs)) h (loop (+ i 1) (+% h (*% (vector-ref xs i) (vector-ref xs i)))))) (loop 0 7))))
+;; left as they are: a filter, a float's sum, a division
+(def evens-code `(fn (xs) ~(s-sum (s-filter (fn (x) `(= (mod ~x 2) 0)) (s-of-vector `xs)))))
+(def fsum-code
+  `(fn (xs) (letrec loop (fn (i s) (if (>= i (vector-length xs)) s (loop (+ i 1) (+ s (vector-ref xs i))))) (loop 0 0.0))))
+(def halves-code `(fn (xs) (letrec loop (fn (i s) (if (>= i (vector-length xs)) s (loop (+ i 1) (+ s (/ (vector-ref xs i) 2))))) (loop 0 0))))
+
+(def ints '(slice i64))
+(def out '(inout (slice i64)))
+(def dot      (kernel 'dot (list ints ints) 'i64 dot-code 'fast))
+(def dot8     (kernel 'dot8 '((slice u8) (slice i8)) 'i64 dot-code 'fast))
+(def dot32    (kernel 'dot32 '((slice i32) (slice i32)) 'i64 dot-code 'fast))
+(def sum      (kernel 'sum (list ints) 'i64 sum-code 'fast))
+(def negated  (kernel 'negated (list ints) 'i64 sum-while-code 'fast))
+(def prefix   (kernel 'prefix (list ints out) 'i64 prefix-code 'fast))
+(def poly     (kernel 'poly (list ints ints 'i64) 'i64 poly-code 'fast))
+(def stencil  (kernel 'stencil (list ints out) 'i64 stencil-code 'fast))
+(def axpy     (kernel 'axpy '(f64 (slice f64) (slice f64) (inout (slice f64))) 'i64 axpy-code 'fast))
+(def hash     (kernel 'hash (list ints) 'i64 hash-code 'fast))
+(def evens    (kernel 'evens (list ints) 'i64 evens-code 'fast))
+(def fsum     (kernel 'fsum '((slice f64)) 'f64 fsum-code 'fast))
+(def halves   (kernel 'halves (list ints) 'i64 halves-code 'fast))
+(def all (list dot dot8 dot32 sum negated poly stencil axpy hash prefix evens fsum halves))
+
+(print "=== which loops have blocks, and which of those cc vectorizes")
+(def (blocks k) (cdr (assoc 'block-loops (kernel-report k))))
+(def dir (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/135.XXXXXX")))
+;; the lines on which GCC reports a vectorized loop, for each kernel: its C in a file of its own
+(def (vectorized k)
+  (let path (string-append dir "/" (symbol->string (kernel-name k)) ".c")
+    (do (write-file path (string-append c-prelude (kernel-source k)))
+        (c-exec "sh" (list "-c" (string-concat (list "gcc -O3 -march=x86-64-v3 -fopenmp-simd -ffp-contract=off -std=c11 -fopt-info-vec -c -o /dev/null " path
+                                                    " 2>&1 | grep -c 'loop vectorized' || true")))))))
+(def seen (par-map (fn (k) (if (equal? (vectorized k) "0") "scalar" "vectorized")) all))
+(def (row ks ss) (if (null? ks) nil (do (print " " (kernel-name (car ks)) (blocks (car ks)) (car ss)) (row (cdr ks) (cdr ss)))))
+(row all seen)
+
+(print "=== the same answers and the same traps")
+;; inputs: n small numbers; the same with one that is large, or far too
+;; large, somewhere; numbers at the edge of what a block takes; any i64
+(def (next s) (mod (+ (* s 1103515245) 12345) 2147483648))
+(def (random n s f) (letrec go (fn (n s acc) (if (= n 0) (list->vector acc) (go (- n 1) (next s) (cons (f (/ s 8)) acc)))) (go n s nil)))
+(def (pow2 k) (if (= k 0) 1 (* 2 (pow2 (- k 1)))))
+(def (small r) (- (mod r 201) 100))
+(def (edge r) (let k (vector-ref (vector 24 25 26 48 51 52 53) (mod r 7)) (* (if (= (mod (/ r 7) 2) 0) 1 -1) (+ (pow2 k) (- (mod (/ r 14) 3) 1)))))
+(def (any r) (- (mod (* (+ r 1) 6364136223846793) 9223372036854775807) (if (= (mod r 2) 0) 0 9223372036854775807)))
+(def (put v i x) (if (= (vector-length v) 0) v (let b (transient v) (do (vector-set! b (mod i (vector-length v)) x) (freeze! b)))))
+(def lengths '(0 1 7 1023 1024 1025 2600))
+(def (inputs n)
+  (list (random n (+ n 1) small) (random n (+ n 2) small)
+        (put (random n (+ n 3) small) 1500 (pow2 40)) (put (random n (+ n 4) small) 2100 9223372036854775807)
+        (put (put (random n (+ n 5) small) 5 9223372036854775807) 1100 -9223372036854775807)
+        (random n (+ n 6) edge) (random n (+ n 7) any)))
+(def (pairs xs) (if (or (null? xs) (null? (cdr xs))) nil (cons (list (car xs) (cadr xs)) (pairs (cdr xs)))))
+(def (outcome f args) (try (fn () (apply-to f args))))
+(def (apply-to f as)
+  (cond ((null? (cdr as)) (f (car as))) ((null? (cddr as)) (f (car as) (cadr as)))
+        ((null? (cdr (cddr as))) (f (car as) (cadr as) (caddr as))) (else (f (car as) (cadr as) (caddr as) (cadddr as)))))
+(def (count-if f xs) (foldl (fn (n x) (if (f x) (+ n 1) n)) 0 xs))
+(def (agree k cases)                 ; the fast C and the plain on each case (c-load makes a fast kernel plain again)
+  (let* ((fast (c-load k)) (plain (c-load k 'plain))
+         (rs (map (fn (c) (cons (outcome fast c) (outcome plain c))) cases)))
+    (print " " (kernel-name k) (length rs) "inputs," (count-if (fn (r) (not (car (car r)))) rs) "trap,"
+           (count-if (fn (r) (not (equal? (car r) (cdr r)))) rs) "differ")))
+(def (appends xss) (foldl (fn (acc xs) (append acc xs)) nil xss))
+(def vectors (appends (map inputs lengths)))
+(def (zeros v) (random (vector-length v) 1 (fn (r) 0)))
+(def (reversed v) (list->vector (foldl (fn (acc x) (cons x acc)) nil (vector->list v))))
+(def (bytes v lo hi) (list->vector (map (fn (x) (+ lo (mod x (+ 1 (- hi lo))))) (vector->list v))))
+(def ones (map list vectors))
+(def twos (append (pairs vectors) (map (fn (v) (list v (reversed v))) vectors)))
+;; a kernel named as one of C's functions is still itself: cc would inline C's round, half away from zero
+(def round-kernel (kernel 'round '(f64) 'f64 `(fn (x) (round x)) 'fast))
+(print "  -2.5 and 2.5 round to" ((c-load round-kernel) -2.5) ((c-load round-kernel) 2.5))
+(agree dot twos)
+(agree dot8 (map (fn (c) (list (bytes (car c) 0 255) (bytes (cadr c) -128 127))) twos))
+(agree dot32 (append (map (fn (c) (list (bytes (car c) -2147483648 2147483647) (bytes (cadr c) -2147483648 2147483647))) twos)
+                     (map (fn (n) (let v (random n 1 (fn (r) -2147483648)) (list v v))) lengths)))
+(agree sum ones)
+(agree negated ones)
+(agree hash ones)
+(agree poly (appends (map (fn (k) (map (fn (v) (list v (reversed v) k)) vectors)) '(3 -40000 9223372036854775807))))
+(agree stencil (map (fn (v) (list v (zeros v))) vectors))
+(agree stencil (map (fn (v) (list v (vector 0 0 0))) vectors))       ; out is shorter: out of range at 3
+(agree prefix (map (fn (v) (list v (zeros v))) vectors))
+(def (floats v) (list->vector (map (fn (x) (/ (int->float x) 7.0)) (vector->list v))))
+(agree axpy (map (fn (v) (list 0.1 (floats v) (floats (reversed v)) (floats (zeros v)))) vectors))
+(agree evens ones)
+(def (with-run k code cases)         ; and the fast C on each case where run gives a value or an error
+  (let* ((fast (c-load k)) (f (run code)))
+    (print " " (kernel-name k) "and run differ on"
+           (count-if (fn (c) (let* ((a (outcome fast c)) (b (outcome f c)))
+                               (not (if (car a) (equal? a b) (or (not (car b)) (not (i64? (cdr b)))))))) cases))))
+;; run's integers have no limit (99): where C traps, a partial sum of run's was past 64 bits
+(def (i64? n) (and (<= n 9223372036854775807) (>= n -9223372036854775808)))
+(def (small-cases vs) (map list (keep-some vs 0)))
+(def (keep-some vs i) (if (null? vs) nil (if (< (mod i 7) 3) (cons (car vs) (keep-some (cdr vs) (+ i 1))) (keep-some (cdr vs) (+ i 1)))))
+(with-run sum sum-code (small-cases vectors))
+(with-run dot dot-code (map (fn (c) (list (car c) (reversed (car c)))) (small-cases vectors)))
+
+(print "=== the speed, on 1000 numbers")
+(def (by-hand name body)             ; C that checks nothing, built as a kernel's fast C is
+  (make-record 'c-kernel name (string-append "/* msp: native */\n" (kernel-source dot) (kernel-source prefix) body) "" nil 'i64 nil))
+(def (dot-hand) (by-hand 'dot_hand "int64_t dot_hand(msp_slice_i64 a, msp_slice_i64 b) {
+  int64_t s = 0, n = a.n < b.n ? a.n : b.n;
+  for (int64_t i = 0; i < n; i++) s += a.p[i] * b.p[i];
+  return s;
+}
+"))
+(def (prefix-hand) (by-hand 'prefix_hand "int64_t prefix_hand(msp_slice_i64 a, msp_mslice_i64 b) {
+  int64_t s = 0;
+  for (int64_t i = 0; i < a.n; i++) b.p[i] = s += a.p[i];
+  return s;
+}
+"))
+(def (plain-of k code) (kernel (kernel-name k) (record-get k 'c-kernel 3) 'i64 code))
+(def setup
+  (string-append "static volatile int64_t n = 1000; static int64_t A[1000], B[1000];\n__attribute__((constructor)) static void fill(void) { for (int i = 0; i < 1000; i++) A[i] = i % 7, B[i] = i % 5; }\n"))
+(def (times ks b try)                ; each kernel's least time; a try is measured afresh, in a directory of its own
+  (caddr (tune-times (tuner (string-append dir "/" (show try)) c-compile c-exec read-file write-file) ks setup
+                     (fn (name) (string-append name "((msp_slice_i64){A, n}, (" b "){B, n})")))))
+;; a machine busy with something else slows one kernel and not another: up
+;; to 8 tries, a kernel's time the least of its times so far
+(def (leasts xs ys) (if (null? xs) nil (cons (if (< (car xs) (car ys)) (car xs) (car ys)) (leasts (cdr xs) (cdr ys)))))
+(def (shown ks b fits)
+  (letrec go (fn (k least)
+               (or (fits least) (and (< k 8) (go (+ k 1) (leasts least (times ks b k))))))
+    (go 1 (times ks b 0))))
+(def (within a b percent) (<= (* 100 a) (* percent b)))
+(print "  dot: within 25% of C by hand that checks nothing, and 1.4 times as fast as its plain C:"
+       (shown (list dot (dot-hand) (plain-of dot dot-code)) "msp_slice_i64"
+              (fn (ts) (and (within (car ts) (cadr ts) 125) (within (car ts) (caddr ts) 71)))))
+(print "  prefix: within 15% of C by hand:"
+       (shown (list prefix (prefix-hand)) "msp_mslice_i64" (fn (ts) (within (car ts) (cadr ts) 115))))
+(def cleaned (c-exec "rm" (list "-r" dir)))

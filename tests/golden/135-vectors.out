@@ -1,0 +1,33 @@
+=== which loops have blocks, and which of those cc vectorizes
+  dot 1 vectorized
+  dot8 1 vectorized
+  dot32 1 vectorized
+  sum 1 vectorized
+  negated 1 vectorized
+  poly 1 vectorized
+  stencil 1 vectorized
+  axpy 1 vectorized
+  hash 1 vectorized
+  prefix 0 scalar
+  evens 0 scalar
+  fsum 0 vectorized
+  halves 0 scalar
+=== the same answers and the same traps
+  -2.5 and 2.5 round to -2.0 2.0
+  dot 97 inputs, 53 trap, 0 differ
+  dot8 97 inputs, 0 trap, 0 differ
+  dot32 104 inputs, 68 trap, 0 differ
+  sum 49 inputs, 13 trap, 0 differ
+  negated 49 inputs, 13 trap, 0 differ
+  hash 49 inputs, 0 trap, 0 differ
+  poly 147 inputs, 87 trap, 0 differ
+  stencil 49 inputs, 15 trap, 0 differ
+  stencil 49 inputs, 35 trap, 0 differ
+  prefix 49 inputs, 13 trap, 0 differ
+  axpy 49 inputs, 0 trap, 0 differ
+  evens 49 inputs, 4 trap, 0 differ
+  sum and run differ on 0
+  dot and run differ on 0
+=== the speed, on 1000 numbers
+  dot: within 25% of C by hand that checks nothing, and 1.4 times as fast as its plain C: #t
+  prefix: within 15% of C by hand: #t

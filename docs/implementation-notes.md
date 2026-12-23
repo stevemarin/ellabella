@@ -528,6 +528,15 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 124c `static-name?` takes `in-def`: a `print` a def the statement reaches names is static, noted in its `seen`
   as `%prints`, so `static-form?` answers `'prints`; a suggestion's slot 6 and the JSON's `prints` say so, and
   `prof-suggest-out` and server.js's diagnostic add that its lines would be printed while building.
+- Since 135 `c-load` makes a kernel again with cgen.eb's `fast` set (`kernel-made`, native.eb), so `kernel-source`
+  still shows the plain C. `fast-letrec` and `fast-while` put blocks before a loop's own C and change nothing after
+  them. A block commits only if the OR of `x + 2^k` over its unknown operands has no bit above `k`, with `k` the
+  largest that keeps every checked result and 1024 terms under 2^62 (`fl-build`). An index is in bounds because
+  `msp_left` cuts the blocks to every slice's length. The C starts with `/* msp: native */`, which `eb_c_compile` looks
+  for: the flags and the processor's name and features then go into the digest that names what it builds. A prefix sum
+  has no blocks: vectorized with OpenMP's `scan` it ran 5 to 10% slower than the checked loop on AVX2, which matches C
+  by hand. A kernel named as an ISO C math function (`round`, `labs`) gets a `_` first, as `sqrt` did: with these flags
+  cc inlined C's `round` where the glue called the kernel's.
 - Since 132 glue can make every kind of value: `eb_kh` (runtime/eb.c) ends in `sym`, `tagged` (a record, its tag a
   symbol), `map` and `list` (packed, 126). cgen.eb's copy of the table stops before them; vendor/yyjson/eb_yyjson.h's
   has them all, and the two must agree in order. A record's tag goes to C as a value, since `symbol->string` drops the

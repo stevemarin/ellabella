@@ -2677,11 +2677,36 @@ static void eb_c_includes(eb_text *t, const char *s, long n, const char *from, i
     free(f.s);
   }
 }
+/* C with the line "msp: native", as a comment, is built for this machine (135):
+   -O3 and -march=native, whose vectors c-emit's C, built elsewhere, can't
+   assume. The rest changes no result: no multiply and add fused into one
+   rounding, no errno or trap flags kept, and nothing reassociated. */
+#define EB_NATIVE_MARK "/* msp: native */\n"
+#define EB_NATIVE_FLAGS "-O3 -march=native -fopenmp-simd -ffp-contract=off -fno-math-errno -fno-trapping-math "
+static int eb_c_native(const char *s, long n) {
+  long k = (long)strlen(EB_NATIVE_MARK);
+  for (long i = 0; i + k <= n; i++)
+    if ((i == 0 || s[i - 1] == '\n') && memcmp(s + i, EB_NATIVE_MARK, (size_t)k) == 0) return 1;
+  return 0;
+}
+static void eb_c_machine(eb_text *t) { /* the flags, and what -march=native depends on: the first processor's name and features */
+  eb_text_puts(t, EB_NATIVE_FLAGS);
+  eb_text f = {0, 0, 0};
+  eb_text_file(&f, "/proc/cpuinfo");
+  for (long i = 0; i < f.n && f.s[i] != '\n';) {
+    long j = i;
+    while (j < f.n && f.s[j] != '\n') j++;
+    if (j - i > 10 && (memcmp(f.s + i, "model name", 10) == 0 || memcmp(f.s + i, "flags", 5) == 0)) eb_text_put(t, f.s + i, j - i);
+    i = j + 1;
+  }
+  free(f.s);
+}
 static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
   if (nargs < 1 || nargs > 2 || !eb_kind_is(xs[0], K_STR)) eb_trap("c-compile: expected C source, as a string");
   V src = xs[0];
   int shared = nargs == 2 && xs[1] != EB_FALSE && xs[1] != EB_NIL;
   int probe = nargs == 2 && EB_ISSYM(xs[1]) && strcmp(eb_sym_name(xs[1]), "probe") == 0;
+  int native = eb_c_native(EB_STR_BYTES(src), EB_STR_LEN(src));
   const char *tmp = getenv("TMPDIR");
   char dir[512], own[540], name[64], out[600], path[640], err[640], part[640], cpath[620];
   snprintf(dir, sizeof dir, "%s/eb-c-%ld", tmp && *tmp ? tmp : "/tmp", (long)getuid());
@@ -2690,6 +2715,7 @@ static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
   {
     eb_text inc = {0, 0, 0};
     eb_c_includes(&inc, EB_STR_BYTES(src), EB_STR_LEN(src), 0, 0);
+    if (native) eb_c_machine(&inc);
     if (inc.n) { /* the text, then its headers: C with none keeps its name */
       eb_text all = {0, 0, 0};
       eb_text_put(&all, EB_STR_BYTES(src), EB_STR_LEN(src)), eb_text_put(&all, inc.s, inc.n);
@@ -2717,6 +2743,7 @@ static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
     fclose(f);
     eb_text cmd = {0, 0, 0};
     eb_text_puts(&cmd, "cc -O2 -std=c11 -D_POSIX_C_SOURCE=199309L -Wall ");
+    if (native) eb_text_puts(&cmd, EB_NATIVE_FLAGS); /* a later -O is the one used */
     if (shared) eb_text_puts(&cmd, "-shared -fPIC -Wl,-Bsymbolic "); /* a call inside the unit stays in it */
     eb_text_puts(&cmd, "-I . -o ");
     eb_text_quote(&cmd, part), eb_text_puts(&cmd, " "), eb_text_quote(&cmd, path);
