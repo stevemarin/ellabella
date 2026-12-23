@@ -38,7 +38,7 @@
 ;; except set! and while, which only kernels have.
 
 (export c-export c-type kernel-name kernel-source kernel-header kernel-report c-field c-printer
-        c-enum-value with-resource resource-address c-attributes c-const? c-fold)
+        c-enum-value with-resource resource-address c-attributes c-const? c-fold c-contract c-grade c-grade-reason c-needs)
 
 (def~ c-field-type                 ; a record field's declared type -> a C type
   (fn (t seen)                     ; seen: the variants being laid out (37)
@@ -202,3 +202,21 @@
   (if (and (c-const? f) (letrec all (fn (xs) (or (null? xs) (and (code-const? (car xs)) (all (cdr xs))))) (all args)))
       (lift (apply f (map code-value args)))
       (gen-app (lift f) args)))
+;; ---------------------------------------- contracts and grades (131)
+;;   (c-contract f)      the ACSL contract c-import read for f, or #f
+;;   (c-grade f)         verified (Frama-C's WP proved its body), tested
+;;                       (the fuzzer found no counterexample), or trusted
+;;   (c-grade-reason f)  how it was graded, and whether from the cache
+;;   (c-needs grade f)   f, for a generator that needs at least that grade
+;;                       of it: a lesser one is refused. Needing trusted is
+;;                       saying so: any function meets it.
+(def (c-record-field f k)
+  (let cf (c-function-record f) (if (> (length (record-fields cf)) k) (record-get cf 'c-function k) #f)))
+(def (c-contract f) (c-record-field f 6))
+(def (c-grade f) (let g (c-record-field f 7) (if (pair? g) (car g) 'trusted)))
+(def (c-grade-reason f) (let g (c-record-field f 7) (if (pair? g) (cdr g) "built before 131")))
+(def (grade-rank g) (cond ((eq? g 'verified) 2) ((eq? g 'tested) 1) ((eq? g 'trusted) 0) (else (error "c-needs: a grade is verified, tested or trusted, not" g))))
+(def (c-needs grade f)
+  (if (>= (grade-rank (c-grade f)) (grade-rank grade)) f
+      (error (string-append (record-get (c-function-record f) 'c-function 0) ":")
+             "it is" (c-grade f) "and this needs it" grade "- (c-needs 'trusted f) says to use it anyway")))

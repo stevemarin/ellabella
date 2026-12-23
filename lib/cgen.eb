@@ -22,7 +22,7 @@
 ;;                                       kernel: cgen.py's CGen.function
 
 (import "code.eb")
-(export split-lines cg-sized-info cf-of cf-name cf-params cf-result cf-header cf-pre cf-attributes cf-counts cf-nonnull cf-kernel-types cg-c-preconditions cg-include-line cg-new cg-function cg-units cg-kernel-glue cg-kh-typedef cg-trap-jump cg-header cg-report cg-c-name cg-get cg-ctshow cg-tres)
+(export split-lines cg-sized-info cf-of cf-name cf-params cf-result cf-header cf-pre cf-attributes cf-counts cf-nonnull cf-kernel-types cg-include-line cg-new cg-function cg-units cg-kernel-glue cg-kh-typedef cg-trap-jump cg-header cg-report cg-c-name cg-get cg-ctshow cg-tres)
 
 ;; ---------------------------------------------------------------- state
 (def (cg-get cg k) (map-get cg k))
@@ -476,10 +476,10 @@
   (letrec kt (fn (t what) (cond ((or (eq? t 'i64) (eq? t 'ptr)) 'long) ((eq? t 'str) 'str) ((and (pair? t) (eq? (car t) 'slice)) (list 'slice (kt (cadr t) what))) ((eq? t 'f64) 'f64) ((eq? t 'bool) 'bool) ((and (sym? t) (pair? (sized-info t))) t)
                              (else (offshore-error (cat (list (cf-name cf) ": its " what " is C type " (show-value t) ", which no kernel type is"))))))
     (cons (map (fn (t) (kt t "parameter")) (cf-params cf)) (kt (cf-result cf) "result"))))
-(def (cg-c-preconditions header name)  ; cgen.py's C_PRECONDITIONS
-  (if (and (equal? header "ctype.h")
-           (in-list? name '(isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit tolower toupper)))
-      (list "uchar_or_eof") nil))
+;; A C function's preconditions come from its contract's requires since
+;; 131 (native.eb's contract-preconditions): cgen.py's C_PRECONDITIONS,
+;; once a table here, are <ctype.h>'s contracts in runtime/contracts/ctype.h,
+;; ACSL as Frama-C's libc writes them.
 (def (pre-meets? cg pre x)             ; an argument that meets the precondition as it is
   (cond ((int? x) (or (and (<= 0 x) (<= x 255)) (= x -1)))
         (else (and (equal? pre "uchar_or_eof") (node? x) (> (n-len x) 0) (orig? cg (n@ x 0) 'string-ref)))))

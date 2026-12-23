@@ -1,0 +1,76 @@
+; 131 — proofs for imported C
+;
+;   ./eb experiments/131-proofs-for-c.msp
+;
+; 130 reads what a header claims and trusts it. Now c-import reads a C
+; function's contract, the ACSL comment before its declaration (cc -E -C
+; keeps comments), and grades it:
+;
+;   verified   the header has the body, and Frama-C's WP proves it meets
+;              the contract (-wp-rte: no undefined behaviour either)
+;   tested     no body here, the C library's: a harness made from the
+;              contract calls it on 10000 arguments its requires admits,
+;              under ASan and UBSan, and checks every ensures (a behavior's
+;              when its assumes holds). A counterexample is an error where
+;              it is imported: the contract is wrong
+;   trusted    a contract ellabella keeps for a system header, or one the
+;              tools can't check (pointers, quantifiers)
+;
+; A verdict is kept in the C cache's directory by the digest of the
+; header's preprocessed text and the function's name, so WP runs again
+; only when the C changes. A contract's requires on one integer parameter,
+; a union of ranges, is checked at stage 0 at each call: <ctype.h>'s
+; unsigned char or EOF is one, read from runtime/contracts/ctype.h where it
+; was cgen.py's C_PRECONDITIONS, and still checked in a kernel.
+;
+;   (c-contract f) (c-grade f) (c-grade-reason f)
+;   (c-needs grade f)   f, where a generator needs at least that grade of
+;                       it; a lesser one is refused unless it says
+;                       (c-needs 'trusted f)
+;
+; The acceptance test: <ctype.h>'s preconditions read from a header's
+; ACSL, a C function with its body verified once and cached, a wrong
+; contract found by the fuzzer, and a kernel generator refusing a merely
+; trusted function where it needs a verified one.
+
+(import "../lib/c.eb")
+(def (report label x) (print label (cdr (try x))))
+
+(print "=== <ctype.h>, by the contracts ellabella keeps")
+(def isalpha (car (c-import "ctype.h" 'isalpha)))
+(print "  isalpha's contract:" (c-contract isalpha))
+(print "  graded:" (c-grade isalpha) "-" (c-grade-reason isalpha))
+(report "  isalpha(300):" (fn () (isalpha 300)))
+(print "  isalpha(65):" (if (= (isalpha 65) 0) "no" "a letter"))
+
+(print "=== a body, verified once")
+;; a copy of 131/clamp.h with this run's name in a comment: a header the
+;; cache hasn't seen, as an edited one would be. (toupper's grade below is
+;; cached after a first run, so its reason isn't printed.)
+(def dir (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/131.XXXXXX")))
+(c-exec "sh" (list "-c" (string-append "{ echo '/* " dir " */'; cat 131/clamp.h; } > " dir "/clamp.h")))
+(def (clamp-fn) (car (c-import (string-append dir "/clamp.h") 'clamp)))
+(def clamp (clamp-fn))
+(print "  clamp's contract:" (c-contract clamp))
+(print "  graded:" (c-grade clamp) "-" (c-grade-reason clamp))
+(print "  imported again:" (c-grade (clamp-fn)) "-" (c-grade-reason (clamp-fn)))
+(print "  clamp(50, 0, 10):" (clamp 50 0 10))
+;; lo <= hi is on two parameters, which stage 0 doesn't check: only a
+;; requires on one, a union of ranges
+
+(print "=== no body: fuzzed")
+(def toupper (car (c-import "131/upper.h" 'toupper)))
+(print "  toupper graded:" (c-grade toupper))
+(print "  toupper(97):" (toupper 97))
+(report "  a wrong contract for it:" (fn () (c-import "131/upper-wrong.h" 'toupper)))
+
+(print "=== a generator that needs a verified function")
+;; byte-of clamps x into a byte with whatever it is handed, and relies on
+;; the result being in range: so it needs the function verified
+(def (byte-of f) `(fn (x) (~(lift (c-needs 'verified f)) x 0 255)))
+(c-export byte (i64) i64 (byte-of clamp))
+(print "  given clamp, verified:" ((c-load byte) 300) ((c-load byte) -4) ((c-load byte) 7))
+(report "  given toupper, tested:" (fn () (byte-of toupper)))
+(report "  given isalpha, trusted:" (fn () (byte-of isalpha)))
+(print "  saying so:" (code? `(fn (x) (~(lift (c-needs 'trusted isalpha)) x))))
+(c-exec "sh" (list "-c" (string-append "rm -r " dir)))

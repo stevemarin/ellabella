@@ -805,6 +805,19 @@ vector the kernel reads and writes in place (`inout`), and proofs remove bounds 
 `unchecked-ref`, which only the standard library may name). The experiments that define kernels are 20, 27, 36–42, 48,
 79 and 81; [examples/07-proofs.ella](../examples/07-proofs.ella) is one in the surface syntax.
 
+`c-import` reads a C function's contract (131): the ACSL comment before its declaration, or, for `<ctype.h>`, the one
+in runtime/contracts/. A `requires` on one integer parameter that is a union of ranges is checked at stage 0. The
+function is graded when it is imported:
+
+- verified: the header has the body and Frama-C's WP proves it;
+- tested: there is no body, and a harness made from the contract fuzzes it under ASan and UBSan. A counterexample is an
+  error at the import;
+- trusted: otherwise.
+
+The verdict is cached by the digest of the header's preprocessed text. `(c-contract f)`, `(c-grade f)` and
+`(c-grade-reason f)` read the result. `(c-needs grade f)` refuses a function graded below `grade`;
+`(c-needs 'trusted f)` accepts any.
+
 `c-import` also reads what a header says a function does (130), from the declarations `cc -E -dD` shows:
 `(c-attributes f)` is the list of claims it kept: `(const)`, `(pure)`, `(nonnull k ...)`, `(returns_nonnull)`,
 `(noreturn)`, `(warn_unused_result)`, `(malloc)` and `(access read_only p n)`. For an `access read_only` parameter with

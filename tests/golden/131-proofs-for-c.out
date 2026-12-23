@@ -1,0 +1,27 @@
+=== <ctype.h>, by the contracts ellabella keeps
+  isalpha's contract:  requires c_uchar_or_eof: 0 <= c <= 255 || c == EOF;
+    assigns \result \from c; 
+  graded: trusted - a contract ellabella keeps
+  isalpha(300): LangError: isalpha: argument not an unsigned char or EOF
+  at 131-proofs-for-c.msp:43
+  isalpha(65): a letter
+=== a body, verified once
+  clamp's contract:  requires lo <= hi;
+    assigns \nothing;
+    ensures in_range: lo <= \result <= hi;
+    ensures kept: lo <= x <= hi ==> \result == x; 
+  graded: verified - by WP: 8 of 8 goals
+  imported again: verified - by WP: 8 of 8 goals, cached
+  clamp(50, 0, 10): 10
+=== no body: fuzzed
+  toupper graded: tested
+  toupper(97): 65
+  a wrong contract for it: LangError: c-import: toupper's contract is wrong: for c = 0, toupper returns 0, which ensures 'A' <= \result <= 'Z' says it can't
+  at 131-proofs-for-c.msp:65
+=== a generator that needs a verified function
+  given clamp, verified: 255 0 7
+  given toupper, tested: LangError: toupper: it is tested and this needs it verified - (c-needs 'trusted f) says to use it anyway
+  at c.eb:221
+  given isalpha, trusted: LangError: isalpha: it is trusted and this needs it verified - (c-needs 'trusted f) says to use it anyway
+  at c.eb:221
+  saying so: #t
