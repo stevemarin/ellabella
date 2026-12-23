@@ -124,3 +124,47 @@ past 8192 elements, and the most alive at once. Over the 143 experiments, 8 have
 state vector and a test's). None of the AoC programs has one. So one growable at a time is the rule, and with the
 storage outside the arena, several at once cost nothing extra: 127 needs neither a second bump pointer nor interleaved
 chunks.
+
+## Variable-sized objects through the address space (128)
+
+The idea was to give each growable object a reserved range of addresses of its own. Reserving is free and pages are
+committed when touched, so the object would grow in place, never move, and look like one fixed-size object to the rest
+of the program. `freeze!` would give the unused pages back with `madvise`. [growth.c](growth.c) measures the four ways
+to grow a vector of n words one push at a time, then freeze it. Each time is the best of several runs, `cc -O2`, glibc
+2.44, Linux 6.18 (WSL2), x86-64:
+
+| way       | how it grows                                     | ns a push: 1,000 | 100,000 | 10,000,000 | freeze: 10,000,000   |
+| --------- | ------------------------------------------------ | ---------------- | ------- | ---------- | -------------------- |
+| `copy`    | doubling with `malloc` and `memcpy`              | 0.37             | 4.42    | 11.10      | a copy, 32 ms        |
+| `realloc` | doubling with `realloc` (runtime/eb.c's way)     | 0.26             | 0.15    | 3.09       | `realloc` down 15 µs |
+| `mremap`  | doubling an `mmap`'d block with `mremap`         | 5.56             | 2.17    | 2.92       | `mremap` down 29 µs  |
+| `reserve` | a 16 GiB range reserved once, committed by touch | 8.19             | 2.39    | 3.58       | `madvise` 12 µs      |
+
+What it shows:
+
+- **Past about 100,000 words, page faults set the cost, not the way.** `realloc`, `mremap` and a reserved range all
+  fault each new page in once: about 3 ns a push at 10,000,000. glibc's `realloc` of a block past its mmap threshold is
+  already an `mremap`, so the kernel moves page tables, not bytes.
+- **Small objects pay for a mapping.** A range or an `mmap` costs a system call and a fault: 8 ns a push at 1,000
+  elements against `realloc`'s 0.26. A mapping per object would need a pool of ranges for the small ones, and `malloc`
+  already is one.
+- **The address space is plentiful, but not endless.** A process can reserve 8,190 ranges of 16 GiB (128 TiB). A
+  program with more growables than that would need smaller ranges, and a range too small has to move after all.
+- **`freeze!` costs the same either way:** 12–29 µs to give back the unused capacity, against 32 ms for a copy.
+
+What happens at the collections, at the images and on other systems:
+
+- **Collections (21b):** since 127 a frozen large vector is never copied, whatever its storage. A reserved range would
+  change nothing there.
+- **Images (32)** write a vector by value either way.
+- **Windows and macOS** both have reserve-then-commit (`VirtualAlloc` with `MEM_RESERVE`, then `MEM_COMMIT`; `mmap`
+  with `MAP_NORESERVE` is Linux's), but neither has `mremap`. Their `realloc` copies large blocks, so on them 127's
+  builders would copy as they grow (at doubling, about a byte moved for each byte pushed). That is the one case for a
+  reserved range.
+
+**Recommendation.** Keep `realloc`'d builder storage and 127's adoption at `freeze!`, which together grow in place and
+freeze without a copy at every size measured. Don't reserve a range per object. If the runtime is ported to an
+allocator whose `realloc` copies (Windows, macOS), switch builders past `EB_LARGE` to a reserved range there, the
+`reserve` row above, behind the same `eb_vslots`. For strings (100), use the same plan when a long string built by
+appending matters: adopt a string builder's bytes at `freeze!`, as 127 does a vector's slots, rather than give it a
+range of its own.
