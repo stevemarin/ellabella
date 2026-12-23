@@ -1202,6 +1202,7 @@
                                                        " " (prof-shown-name f)))))
                      fs)
             (prof-sites-out out (prof-sites))
+            (prof-hints-out out (prof-hints p (prof-sites)))
             (prof-suggest-out out ss)
             (prof-keys-out out ks)
             (write-c (string-append (prof-dir file) "/.eb-cache/profile/" (prof-base file) ".json")
@@ -1215,6 +1216,10 @@
                                       (cons "sites" (json-list (map (fn (s) (json-obj (list (cons "file" (json-str (car s))) (cons "line" (show-int (cadr s)))
                                                                                             (cons "col" (show-int (caddr s))) (cons "kinds" (json-list (map json-str (site-kinds (cadddr s))))))))
                                                                     (prof-sites))))
+                                      (cons "hints" (json-list (map (fn (h) (json-obj (list (cons "file" (json-str (vector-ref h 0))) (cons "line" (show-int (vector-ref h 1)))
+                                                                                            (cons "def" (json-str (vector-ref h 2))) (cons "param" (json-str (vector-ref h 3)))
+                                                                                            (cons "type" (json-str (vector-ref h 4))) (cons "kind" (json-str (vector-ref h 5))))))
+                                                                    (prof-hints p (prof-sites)))))
                                       (cons "suggestions" (json-list (map (fn (s) (json-obj (list (cons "line" (show-int (vector-ref s 0))) (cons "steps" (show-int (vector-ref s 1)))
                                                                                                   (cons "printed" (if (eq? (vector-ref s 4) #t) "true" "false")) (cons "text" (json-str (vector-ref s 3)))
                                                                                                   (cons "own" (json-list (map (fn (x) (json-str (prof-surface-name x))) (vector-ref s 5)))))))
@@ -1245,6 +1250,50 @@
           (each-of (fn (s) (out (string-concat (list "  " (prof-pad-right (prof-words (site-kinds (cadddr s))) 22)
                                                      (car s) ":" (show-int (cadr s)) ":" (show-int (caddr s))))))
                    ss))))
+;; Profiles as hints to inference (120f): 118 infers no unannotated
+;; parameter's type (its level 1 waits), so it is any. A parameter whose x[i]
+;; sites the profile saw given one kind, a vector or a string, is offered
+;; that type: #(file def-line def param type kind), shown, never trusted. Sites
+;; given more than one kind, or the parameter at sites of two kinds, offer
+;; nothing.
+(def (prof-hints p ss)
+  (let m (transient empty-map)     ; "file line param" -> #(file line def param type kind), or #f: two kinds
+    (do (each-of (fn (s) (let* ((bits (cadddr s)) (kind (cond ((= bits 1) "vector") ((= bits 2) "string") (else #f)))
+                                (ls (prof-lines p (car s))) (l (if (<= (cadr s) (vector-length ls)) (vector-ref ls (- (cadr s) 1)) ""))
+                                (x (prof-ident l (- (caddr s) 1) (- (caddr s) 1)))
+                                (d (prof-def ls (cadr s) (- (caddr s) 1))))
+                               (if (and (> (car d) 0) (> (string-length x) 0) (str-in? x (prof-bare-params (vector-ref ls (- (car d) 1)))))
+                                   (let key (string-concat (list (car s) " " (show-int (car d)) " " x))
+                                     (cond ((eq? kind #f) (map-set! m key #f))
+                                           ((not (map-has? m key)) (map-set! m key (vector (prof-base (car s)) (car d) (cdr d) x (if (equal? kind "vector") "vector[any]" "str") kind)))
+                                           ((and (vector? (map-get m key)) (equal? (vector-ref (map-get m key) 4) kind)) nil)
+                                           (else (map-set! m key #f))))
+                                   nil)))
+                 ss)
+        (let r (freeze! m) (keep (fn (h) (vector? h)) (map (fn (k) (map-get r k)) (map-keys r)))))))
+(def (prof-ident l i j)            ; the name at l's index i: to the first byte no name has
+  (if (and (< j (string-length l)) (let c (string-ref l j) (or (and (>= c 97) (<= c 122)) (and (>= c 65) (<= c 90)) (and (>= c 48) (<= c 57)) (in-list? c '(95 63 33)))))
+      (prof-ident l i (+ j 1)) (substring l i j)))
+(def (prof-bare-params l)          ; a def line's parameters with no type written: def f(x, y: int, z) -> ("x" "z")
+  (let* ((i (string-index-of l "(" 0)) (j (if (< i 0) -1 (string-index-of l ")" i))))
+    (if (< j 0) nil (prof-params-of (substring l (+ i 1) j) 0 0))))
+(def (prof-params-of s i j)        ; s's comma-separated names from i, a typed or defaulted one left out
+  (cond ((= j (string-length s)) (prof-param (substring s i j) nil))
+        ((= (string-ref s j) 44) (prof-param (substring s i j) (prof-params-of s (+ j 1) (+ j 1))))
+        (else (prof-params-of s i (+ j 1)))))
+(def (prof-param t rest)
+  (let x (prof-trim2 t 0 (string-length t))
+    (if (and (> (string-length x) 0) (= (string-length (prof-ident x 0 0)) (string-length x))) (cons x rest) rest)))
+(def (prof-trim2 t i j)
+  (cond ((and (< i j) (= (string-ref t i) 32)) (prof-trim2 t (+ i 1) j))
+        ((and (< i j) (= (string-ref t (- j 1)) 32)) (prof-trim2 t i (- j 1)))
+        (else (substring t i j))))
+(def (prof-hints-out out hs)
+  (if (null? hs) nil
+      (do (out "hints: parameters 118 infers any, typed by what the profile saw at their x[i] (offered, never trusted)")
+          (each-of (fn (h) (out (string-concat (list "  " (prof-pad-right (string-concat (list (vector-ref h 3) ": " (vector-ref h 4))) 22)
+                                                     (vector-ref h 0) ":" (show-int (vector-ref h 1)) " " (vector-ref h 2)))))
+                   hs))))
 ;; What could run while building (124a, tests/bench/bta.md): a statement of
 ;; the program's file that is static (it names no effect but read_file, and
 ;; what it names is pure, the language's, or set by a static statement)

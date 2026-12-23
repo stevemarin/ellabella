@@ -603,7 +603,11 @@ handlers['textDocument/hover'] = ({ textDocument, position }) => {
       const t = targetOf(doc, r);
       value = describe(t, r.name, b.kind === 'def' ? 'a local definition' : 'a splice', b.kind === 'def' && inferredAt(doc, r.name, t));
     }
-    else value = `\`${r.name}\`: a ${b.kind}` + (b.owner && DEFINERS.has(headOf(b.owner)) ? ` of \`${headText(doc.text.split('\n'), b.owner.startPosition.row, true)}\`` : '');
+    else {
+      value = `\`${r.name}\`: a ${b.kind}` + (b.owner && DEFINERS.has(headOf(b.owner)) ? ` of \`${headText(doc.text.split('\n'), b.owner.startPosition.row, true)}\`` : '');
+      const hint = b.kind === 'parameter' && b.owner && hintFor(doc, b.owner.startPosition.row + 1, r.name);
+      if (hint) value += `\n\n${hint}`;
+    }
   } else if (r.kind === 'global' || !r.at) {
     value = `\`${r.name}\`: ${r.kind === 'splice' ? 'a splice' : 'given by the language (a primitive or an effect)'}`;
   } else {
@@ -616,6 +620,13 @@ handlers['textDocument/hover'] = ({ textDocument, position }) => {
   if (site) value = value ? `${value}\n\n${site}` : site;
   return value ? { contents: { kind: 'markdown', value }, range: rangeOf(id) } : null;
 };
+// a parameter 118 infers any, typed by what the newest profile saw at its
+// x[i] (120f): offered, never trusted
+function hintFor(doc, line, name) {
+  const p = profiled(doc);
+  const h = p && p.hints && p.hints.find(h => h.file === path.basename(doc.path) && h.line === line && h.param === name);
+  return h ? `profile hint: \`${name}: ${h.type}\` (the newest profile saw only ${h.kind}s at its \`${name}[...]\`; the check infers \`any\`)` : null;
+}
 // x[i] at id, as the newest profile saw it (120d): what it was given, and so
 // how compiled code reads it (one kind tested, else index called)
 function siteAt(doc, id) {

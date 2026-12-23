@@ -1,0 +1,18 @@
+status 0
+10 394 1 122 121
+profile: 261 steps in 5 defs, interpreted (steps are the evaluator's), the most first
+      steps       %     pairs  closures     words  def
+         85   32.6%         0         0         0  loops.ella:2 total
+         85   32.6%         0         0         0  loops.ella:3 codes
+         80   30.7%         4         0         4  loops.ella:0 (top level)
+          8    3.1%         0         0         0  loops.ella:4 first
+          3    1.1%         0         0         0  loops.ella:5 typed
+sites: x[i], what each was given (compiled code tests one kind, else calls index)
+  vector                 loops.ella:2:72
+  string                 loops.ella:3:77
+  vector string          loops.ella:4:15
+  string                 loops.ella:5:23
+hints: parameters 118 infers any, typed by what the profile saw at their x[i] (offered, never trusted)
+  v: vector[any]         loops.ella:2 total
+  s: str                 loops.ella:3 codes
+written for the language server: #t

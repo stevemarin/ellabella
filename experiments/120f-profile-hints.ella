@@ -1,0 +1,26 @@
+# 120f — profiles as hints to inference
+#
+#   ./eb --profile file.ella
+#
+# 118 infers no unannotated parameter's type (its level 1 waits), so a
+# parameter with none written is any. --profile (116, sites since 120d)
+# sees what each x[i] was given; where a parameter's sites were all given
+# one kind, a vector or a string, it is offered that type (vector[any],
+# str) as a hint, printed after the sites and written to the profile's
+# JSON, where the language server shows it in hover on the parameter
+# (tests/lsp.py). A hint
+# is never trusted: the check still infers any, and --check-inferred
+# checks only what inference gave. A parameter given two kinds (first's
+# x), or one with its type written (typed's w: str), is offered nothing.
+#
+# The acceptance test: an unannotated loop over a vector, any inferred,
+# its profile's vector offered.
+
+import "../lib/std.ella" split_lines
+
+r = run_process(["sh", "-c", "../eb --profile 120f/loops.ella"], "")
+print("status", car(r))
+for l in split_lines(cdr(r)): print(l)
+json = read_file("120f/.eb-cache/profile/loops.ella.json")
+print("written for the language server:",
+      string_find(json, "{\"file\":\"loops.ella\",\"line\":2,\"def\":\"total\",\"param\":\"v\",\"type\":\"vector[any]\",\"kind\":\"vector\"}", 0) >= 0)

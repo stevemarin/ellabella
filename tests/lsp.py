@@ -329,6 +329,13 @@ def session() -> list[tuple[str, bool, str]]:
         h = c.request("textDocument/hover", {"textDocument": {"uri": uri(sprog)}, "position": {"line": 1, "character": 15}})
         v = h and h["contents"]["value"]
         expect("hover on a site given two kinds: index called", v and "a vector, a string" in v and "a call of index" in v, v)
+        # a parameter the check infers any, typed by its x[i]'s profile (120f): offered for v, not for x (two kinds)
+        h = c.request("textDocument/hover", {"textDocument": {"uri": uri(sprog)}, "position": {"line": 0, "character": 7}})
+        v = h and h["contents"]["value"]
+        expect("hover on a parameter whose x[i] saw vectors: a hint (120f)", v and "profile hint: `v: vector[any]`" in v, v)
+        h = c.request("textDocument/hover", {"textDocument": {"uri": uri(sprog)}, "position": {"line": 1, "character": 11}})
+        v = h and h["contents"]["value"]
+        expect("hover on a parameter given two kinds: no hint", v and "profile hint" not in v, v)
     # what could run while building (124a, 124b): 97 with its $lift taken off its parse, profiled; the
     # parse is suggested, with a quick fix putting the $lift back; the prints after it name the file's
     # own definitions, which a $ doesn't see, so they get no quick fix. Beside 97, for its package.

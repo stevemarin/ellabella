@@ -498,6 +498,11 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 120d `--profile` sets state 62 to a map, so the evaluator notes x[i] sites as when compiling; `prof-end` prints
   them (`prof-sites`, by position, `site-kinds` of their bits) and writes them as the JSON's `sites`. server.js's
   `siteAt` adds a site's kinds to the hover on the x of x[i].
+- Since 120f `prof-end` turns the sites into hints (`prof-hints`): a site given one kind whose x, read from the source
+  at its column, is a parameter of the def around it with no type written (`prof-bare-params` parses the def's line)
+  gives that parameter `vector[any]` or `str`; a parameter at sites of two kinds gets none. They are printed after the
+  sites and written as the JSON's `hints`; server.js's `hintFor` adds one to the hover on the parameter. Nothing reads
+  them as types: 118's check is unchanged.
 - Since 123b state 64's value for a name is `#t` for `@noinline`, `inline` for `@inline` (`noinline?`, `inline?`).
   `pt-call` patches an `@inline` callee's body (`inline-body`, its canonical Core) over slots holding the arguments
   (`patch-env-at`), the patch state's slot 7 counting how deep (at most 4); `hint!` refuses one that names itself.

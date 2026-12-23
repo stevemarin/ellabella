@@ -46,6 +46,7 @@ experiments/120-profile-guided-tiering.ella          7         4       0        
 experiments/120c-warm-up-checks.msp                  2         1       0        0
 experiments/120d-profiles-shown.ella                 0         0       0        0
 experiments/120e-deoptimization.ella                 3         1       0        1
+experiments/120f-profile-hints.ella                  0         0       0        0
 experiments/121c-unboxed-floats.ella                 8         3       0        8
 experiments/121d-compiled-builders.ella              6         0       0        1
 experiments/121f-callees-compiled.ella               6         3       0        4

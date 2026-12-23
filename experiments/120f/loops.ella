@@ -1,0 +1,7 @@
+# 120f's program: unannotated loops, so 118 infers any for v, s and x
+def total(v, i, n, acc): if i == n: acc else: total(v, i + 1, n, acc + v[i])
+def codes(s, i, n: int, acc): if i == n: acc else: codes(s, i + 1, n, acc + s[i])
+def first(x): x[0]
+def typed(w: str, i): w[i]
+xs = list->vector([1, 2, 3, 4])
+print(total(xs, 0, 4, 0), codes("abcd", 0, 4, 0), first(xs), first("z"), typed("xy", 1))
