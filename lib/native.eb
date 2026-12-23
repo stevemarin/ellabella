@@ -2103,13 +2103,14 @@
   (let* ((header (car args)) (names (cdr args))
          (local (file-exists? read header))
          (inc (if local (string-concat (list "#include \"" header "\"")) (string-concat (list "#include <" header ">"))))
-         (r (try (fn () (run-c "sh" (list "-c" "command -v clang > /dev/null || exit 127; printf '%s\n' \"$1\" | clang -x c -std=gnu11 -fsyntax-only -I . -Xclang -ast-dump=json -"
+         (r (try (fn () (run-c "sh" (list "-c" (string-append "command -v clang > /dev/null || exit 127; printf '%s\n' \"$1\" | clang -x c -std=gnu11 -fsyntax-only -I . -Xclang -ast-dump=json -"
+                                                                 " && printf '\\001' && { printf '%s\n' \"$1\" | cc -x c -std=gnu11 -E -dD -P -I . - 2>/dev/null || true; }")   ; 130: cc -E -dD too
                                           "sh" inc))))))
     (if (not (car r))
         (let msg (error-message (cdr r))
           (if (bytes-at? msg "the program failed (127)" 0) (lang-error "c-import needs clang")
               (lang-error (string-concat (list "c-import: clang failed on " header ":\n" (clip-chars (after-line msg) 300))))))
-        (let* ((ast (json-read (cdr r))) (decls (jget ast "inner" nil))
+        (let* ((parts (cpp-split (cdr r))) (ast (json-read (car parts))) (decls (jget ast "inner" nil)) (cpp (cdr parts)) (chunks (cpp-chunks cpp))
                (enums (keep (fn (n) (equal? (jget n "kind" #f) "EnumDecl")) decls))
                (wanted (map symbol->string names))
                (found (transient empty-map)))
@@ -2128,13 +2129,16 @@
                                   (map-set! found name (list 'enum (string->symbol name) (enum-constants (owned-enum (owned-tag n) enums)) header)))
                                  ((and (equal? kind "FunctionDecl") (not (map-has? found name)))
                                   (let* ((qt (jget (jget n "type" empty-map) "qualType" ""))
-                                         (params (map (fn (p) (cf-type (c-field (qual-type (jget p "type" empty-map)))))
-                                                      (keep (fn (p) (equal? (jget p "kind" #f) "ParmVarDecl")) (jget n "inner" nil)))))
+                                         (attrs (cpp-function-attributes cpp chunks name qt))   ; 130
+                                         (params (cf-slices attrs (map (fn (p) (qual-type (jget p "type" empty-map)))
+                                                                       (keep (fn (p) (equal? (jget p "kind" #f) "ParmVarDecl")) (jget n "inner" nil))))))
                                     (do (if (ends-with-str? qt "...)") (lang-error (string-concat (list "c-import: " name " takes varargs, which a kernel can't pass"))) nil)
-                                        (map-set! found name (c-function-value name params (cf-type (c-field (substring qt 0 (byte-index qt 40 0)))) header
+                                        (map-set! found name (c-function-value name params (cf-type (c-field (substring qt 0 (byte-index qt 40 0)))) header attrs
                                                                                read compile-c call-c)))))
                                  (else nil))))
                        decls)
+              (each-of (fn (w) (if (map-has? found w) nil (let m (cpp-macro cpp w) (if (eq? m #f) nil (map-set! found w (macro-value w m header))))))   ; 130
+                       wanted)
               (let missing (keep (fn (w) (not (map-has? found w))) wanted)
                 (if (pair? missing) (lang-error (string-concat (list "c-import: nothing named " (comma-join missing) " in " header))) nil))
               (map (fn (w) (map-get found w)) wanted))))))
@@ -2188,7 +2192,7 @@
         (else t)))
 (def (cf-stage0-types cf)          ; cf-kernel-types, for a call at stage 0: ptr an i64, a void result too
   (let as (fn (t) (if (or (eq? t 'ptr) (eq? t 'void)) 'i64 t))
-    (cf-kernel-types (make-record 'c-function (cf-name cf) (map as (cf-params cf)) (as (cf-result cf)) (cf-header cf) (cf-pre cf)))))
+    (cf-kernel-types (make-record 'c-function (cf-name cf) (map as (cf-params cf)) (as (cf-result cf)) (cf-header cf) (cf-pre cf) (cf-attributes cf)))))
 (def (array-split qt)              ; "t [n]" -> ("t" . n), as re.fullmatch(r"(.*?) ?\[(\d+)\]")
   (let i (last-byte qt 91 (- (string-length qt) 1))
     (if (< i 0) #f
@@ -2215,10 +2219,209 @@
                      (u64 "unsigned long" "unsigned long int" "unsigned long long" "size_t" "uint64_t")))
     (if (pair? found) (car (car found)) #f)))
 
+;; ---------------------------------------------------------------- what a header says (130)
+;; A C function's attributes, as the header's declarations say them, and a
+;; header's object-like macros. clang's JSON names some attributes but not
+;; their arguments (nonnull's indices), and drops gcc's access, which glibc
+;; gives only gcc (__attr_access); so both are read from the text cc -E -dD
+;; shows, gcc's view of the header. An attribute is the header's claim,
+;; trusted as trust-index is: c-import, an effect only the program's own
+;; code may call, is the grant. What c-import keeps of them:
+;;   (const) (pure)                 no effects; const reads no memory either
+;;   (nonnull k ...) (returns_nonnull) (noreturn) (warn_unused_result) (malloc)
+;;   (access read_only p n)         p, 1-based, a pointer to n elements: a
+;;                                  (slice t), or a str for char's, and n
+;;                                  its count, checked against its length
+;;                                  at stage 0 and in a debug build's kernel
+(def cpp-kept '(const pure nonnull returns_nonnull noreturn warn_unused_result malloc access))
+(def (cpp-split out)               ; clang's JSON, and cc -E -dD's text after a \001
+  (let i (byte-index out 1 0)
+    (if (< i (string-length out)) (cons (substring out 0 i) (substring out (+ i 1) (string-length out))) (cons out ""))))
+(def (skip-literal s i q)          ; past a string or char literal whose quote q opened before i
+  (cond ((>= i (string-length s)) i)
+        ((= (string-ref s i) 92) (skip-literal s (+ i 2) q))
+        ((= (string-ref s i) q) (+ i 1))
+        (else (skip-literal s (+ i 1) q))))
+(def (cpp-chunks s)                ; s's top-level declarations, (start . end): each ends at a ; or its body's }
+  (letrec go (fn (i start depth acc)
+               (if (>= i (string-length s)) (reverse-of acc)
+                   (let c (string-ref s i)
+                     (cond ((and (= c 35) (or (= i 0) (= (string-ref s (- i 1)) 10)))      ; a # line: a #define
+                            (let e (+ (byte-index s 10 i) 1) (go e (if (= start i) e start) depth acc)))
+                           ((or (= c 34) (= c 39)) (go (skip-literal s (+ i 1) c) start depth acc))
+                           ((or (= c 40) (= c 91) (= c 123)) (go (+ i 1) start (+ depth 1) acc))
+                           ((and (= c 125) (= depth 1)) (go (+ i 1) (+ i 1) 0 (cons (cons start (+ i 1)) acc)))
+                           ((or (= c 41) (= c 93) (= c 125)) (go (+ i 1) start (- depth 1) acc))
+                           ((and (= c 59) (= depth 0)) (go (+ i 1) (+ i 1) 0 (cons (cons start i) acc)))
+                           (else (go (+ i 1) start depth acc))))))
+    (go 0 0 0 nil)))
+(def (word-byte? c) (or (and (>= c 97) (<= c 122)) (and (>= c 65) (<= c 90)) (and (>= c 48) (<= c 57)) (= c 95)))
+(def (has-word? s w i e)           ; whether w is a whole word of s[i..e)
+  (cond ((> (+ i (string-length w)) e) #f)
+        ((and (bytes-at? s w i) (or (= i 0) (not (word-byte? (string-ref s (- i 1)))))
+              (or (= (+ i (string-length w)) (string-length s)) (not (word-byte? (string-ref s (+ i (string-length w)))))))
+         #t)
+        (else (has-word? s w (+ i 1) e))))
+(def (cpp-tokens s i e)            ; s[i..e)'s tokens, as strings: words, numbers, literals, single characters
+  (cond ((>= i e) nil)
+        ((let c (string-ref s i) (or (= c 32) (= c 9) (= c 10) (= c 13))) (cpp-tokens s (+ i 1) e))
+        ((word-byte? (string-ref s i))
+         (letrec end (fn (j) (if (and (< j e) (or (word-byte? (string-ref s j)) (= (string-ref s j) 46))) (end (+ j 1)) j))
+           (let j (end i) (cons (substring s i j) (cpp-tokens s j e)))))
+        ((or (= (string-ref s i) 34) (= (string-ref s i) 39))
+         (let j (skip-literal s (+ i 1) (string-ref s i)) (cons (substring s i j) (cpp-tokens s j e))))
+        (else (cons (substring s i (+ i 1)) (cpp-tokens s (+ i 1) e)))))
+(def (split-args toks)             ; the tokens after a "(": (its arguments . the tokens after its ")"), each a list of tokens
+  (letrec go (fn (ts depth cur args)
+               (cond ((or (null? ts) (and (= depth 0) (equal? (car ts) ")")))
+                      (cons (reverse-of (if (null? cur) args (cons (reverse-of cur) args))) (if (null? ts) nil (cdr ts))))
+                     ((and (= depth 0) (equal? (car ts) ",")) (go (cdr ts) depth nil (cons (reverse-of cur) args)))
+                     ((str-in? (car ts) '("(" "[" "{")) (go (cdr ts) (+ depth 1) (cons (car ts) cur) args))
+                     ((str-in? (car ts) '(")" "]" "}")) (go (cdr ts) (- depth 1) (cons (car ts) cur) args))
+                     (else (go (cdr ts) depth (cons (car ts) cur) args))))
+    (go toks 0 nil nil)))
+(def (declares? ts name depth)     ; whether tokens ts declare function name: name then ( outside any parentheses
+  (cond ((null? ts) #f)
+        ((and (= depth 0) (equal? (car ts) name) (pair? (cdr ts)) (equal? (cadr ts) "(")) #t)
+        ((str-in? (car ts) '("(" "[")) (declares? (cdr ts) name (+ depth 1)))
+        ((str-in? (car ts) '(")" "]")) (declares? (cdr ts) name (- depth 1)))
+        ((equal? (car ts) "{") #f)
+        (else (declares? (cdr ts) name depth))))
+(def (attr-word w)                 ; __nonnull__ -> nonnull
+  (let* ((a (if (bytes-at? w "__" 0) 2 0))
+         (b (if (and (> (string-length w) (+ a 2)) (ends-with-str? w "__")) (- (string-length w) 2) (string-length w))))
+    (substring w a b)))
+(def (attr-arg ts)                 ; an attribute's argument: an integer, or a word
+  (let w (car ts)
+    (if (and (>= (string-ref w 0) 48) (<= (string-ref w 0) 57)) (string->int w) (string->symbol (attr-word w)))))
+(def (attr-item ts)
+  (cons (string->symbol (attr-word (car ts)))
+        (if (and (pair? (cdr ts)) (equal? (cadr ts) "(")) (map attr-arg (keep pair? (car (split-args (cddr ts))))) nil)))
+(def (cpp-attributes ts)           ; each __attribute__((a, b(x, y))) in ts, and _Noreturn: ((a) (b x y) ...)
+  (cond ((null? ts) nil)
+        ((equal? (car ts) "_Noreturn") (cons (list 'noreturn) (cpp-attributes (cdr ts))))
+        ((and (str-in? (car ts) '("__attribute__" "__attribute")) (pair? (cdr ts)) (equal? (cadr ts) "(")
+              (pair? (cddr ts)) (equal? (car (cddr ts)) "("))
+         (let r (split-args (cdr (cddr ts)))
+           (append (map attr-item (keep pair? (car r))) (cpp-attributes (cdr r)))))
+        (else (cpp-attributes (cdr ts)))))
+(def (cpp-function-attributes cpp chunks name qt)   ; name's attributes, from each of its declarations
+  (let found (transient (vector nil))
+    (do (each-of (fn (ch)
+                   (if (has-word? cpp name (car ch) (cdr ch))
+                       (let ts (cpp-tokens cpp (car ch) (cdr ch))
+                         (if (declares? ts name 0)
+                             (each-of (fn (a) (if (and (in-list? (car a) cpp-kept) (not (member? a (vector-ref found 0))))
+                                                  (vector-set! found 0 (cons a (vector-ref found 0))) nil))
+                                      (cpp-attributes ts))
+                             nil))
+                       nil))
+                 chunks)
+        (let as (reverse-of (vector-ref found 0))  ; noreturn: clang says it in the type too
+          (if (and (ends-with-str? qt "__attribute__((noreturn))") (not (member? (list 'noreturn) as))) (append as (list (list 'noreturn))) as)))))
+(def (member? x xs) (and (pair? xs) (or (equal? x (car xs)) (member? x (cdr xs)))))
+(def (nth-of xs k) (if (= k 0) (car xs) (nth-of (cdr xs) (- k 1))))
+(def (cf-slices attrs qts)         ; the parameters' types: an access read_only pointer with its count a slice (130)
+  (let reads (keep (fn (a) (and (eq? (car a) 'access) (pair? (cdr a)) (eq? (cadr a) 'read_only) (= (length a) 4) (int? (caddr a)) (int? (nth-of a 3)))) attrs)
+    (letrec go (fn (qs k)
+                 (if (null? qs) nil
+                     (let t (cf-type (c-field (car qs)))
+                       (cons (if (any-of? (fn (a) (= (caddr a) k)) reads) (slice-of-pointer t (car qs)) t) (go (cdr qs) (+ k 1))))))
+      (go qts 1))))
+(def (slice-of-pointer t qt)       ; const long * -> (slice i64); const char * -> str
+  (if (eq? t 'cstr) 'str
+      (let* ((q (squeeze qt))
+             (e (if (ends-with-str? q " *") (substring q 0 (- (string-length q) 2)) q))
+             (e2 (if (bytes-at? e "const " 0) (substring e 6 (string-length e)) e))
+             (et (c-field e2)))
+        (if (or (eq? et 'i64) (eq? et 'f64) (and (sym? et) (pair? (cg-sized-info et)))) (list 'slice et) t))))
+(def (cf-slice-check name x et)    ; a slice argument at stage 0: a vector of et's
+  (if (not (vector? x)) (lang-error (string-append name ": argument not a vector"))
+      (letrec go (fn (i) (cond ((= i (vector-length x)) nil)
+                               ((if (eq? et 'f64) (float? (vector-ref x i)) (int? (vector-ref x i))) (go (+ i 1)))
+                               (else (lang-error (string-concat (list name ": an element of a slice not " (if (eq? et 'f64) "a float" "an integer")))))))
+        (go 0))))
+(def (cf-claims-check cf xs)       ; what the header claims of a call, checked at stage 0 (130)
+  (do (each-of (fn (c) (let* ((n (nth-of xs (car c))) (s (nth-of xs (cdr c))) (len (if (str? s) (string-length s) (vector-length s))))
+                         (if (and (int? n) (<= 0 n) (<= n len)) nil
+                             (lang-error (string-concat (list (cf-name cf) ": a count of " (show-value n) " past its slice of " (show-int len) " (access)"))))))
+               (cf-counts cf))
+      (each-of (fn (k) (if (eq? (nth-of xs k) 0) (lang-error (string-concat (list (cf-name cf) ": argument " (show-int (+ k 1)) " null, which nonnull says it isn't"))) nil))
+               (cf-nonnull cf))))
+(def (cf-slice-copies ts k)        ; the glue: each slice argument copied into a C array
+  (cond ((null? ts) "")
+        ((pair? (car ts))
+         (let* ((x (string-concat (list "xs[" (show-int k) "]"))) (b (string-concat (list "eb_b" (show-int k))))
+                (ct (if (eq? (cadr (car ts)) 'f64) "double" (c-scalar (cadr (car ts))))))
+           (string-concat (list "  int64_t " b "n = h->vlen(" x ");\n  " ct " *" b " = __builtin_malloc((unsigned long)(" b "n ? " b "n : 1) * sizeof *" b ");\n"
+                                "  if (!" b ") return \"out of memory\";\n"
+                                "  for (int64_t i = 0; i < " b "n; i++) " b "[i] = (" ct ")" (if (eq? (cadr (car ts)) 'f64) "h->fval" "h->ival") "(h->vref(" x ", i));\n"
+                                (cf-slice-copies (cdr ts) (+ k 1))))))
+        (else (cf-slice-copies (cdr ts) (+ k 1)))))
+(def (cf-slice-frees ts k)
+  (cond ((null? ts) "")
+        ((pair? (car ts)) (string-concat (list "  __builtin_free(eb_b" (show-int k) ");\n" (cf-slice-frees (cdr ts) (+ k 1)))))
+        (else (cf-slice-frees (cdr ts) (+ k 1)))))
+;; A header's object-like macro, as cc -E -dD shows it, as a value: an
+;; integer, a float or a string literal, perhaps in parentheses or negated.
+(def (cpp-macro s name)            ; the text #define name gives, or #f; 'function for a function-like one
+  (letrec go (fn (i found)
+               (if (>= i (string-length s)) found
+                   (let e (byte-index s 10 i)
+                     (go (+ e 1)
+                         (let p (+ i (+ 8 (string-length name)))
+                           (cond ((not (and (bytes-at? s "#define " i) (bytes-at? s name (+ i 8)))) found)
+                                 ((= p e) "")
+                                 ((= (string-ref s p) 32) (substring s (+ p 1) e))
+                                 ((= (string-ref s p) 40) 'function)
+                                 (else found)))))))
+    (go 0 #f)))
+(def (macro-value name m header)
+  (let v (if (str? m) (macro-literal (squeeze m)) #f)
+    (if (eq? v #f)
+        (lang-error (string-concat (list "c-import: " name " in " header " is a macro whose value isn't a constant c-import reads"
+                                         (if (str? m) (string-append ": " (squeeze m)) " (it takes arguments)"))))
+        (car v))))
+(def (macro-literal t)             ; (value) of an integer, float or string literal, or #f
+  (let n (string-length t)
+    (cond ((= n 0) #f)
+          ((and (= (string-ref t 0) 40) (= (string-ref t (- n 1)) 41)) (macro-literal (squeeze (substring t 1 (- n 1)))))
+          ((= (string-ref t 0) 45) (let v (macro-literal (squeeze (substring t 1 n))) (if (and (pair? v) (not (str? (car v)))) (list (- 0 (car v))) #f)))
+          ((and (= (string-ref t 0) 34) (= (string-ref t (- n 1)) 34) (= (skip-literal t 1 34) n)) (list (c-unescape t 1 (- n 1))))
+          ((and (>= (string-ref t 0) 48) (<= (string-ref t 0) 57)) (c-number t))
+          (else #f))))
+(def (c-unescape t i e)
+  (let b (transient "")
+    (letrec go (fn (i)
+                 (cond ((>= i e) (freeze! b))
+                       ((and (= (string-ref t i) 92) (< (+ i 1) e))
+                        (let c (string-ref t (+ i 1))
+                          (do (push! b (cond ((= c 110) 10) ((= c 116) 9) ((= c 48) 0) (else c))) (go (+ i 2)))))
+                       (else (do (push! b (string-ref t i)) (go (+ i 1))))))
+      (go i))))
+(def (c-number t)                  ; 12, 0x1F, 017, 12UL, 0.5, 1e3, 2.5f: (value) or #f
+  (let* ((n (string-length t))
+         (core (letrec strip (fn (k) (if (and (> k 0) (str-in? (substring t (- k 1) k) '("u" "U" "l" "L" "f" "F"))
+                                         (not (and (bytes-at? t "0x" 0) (str-in? (substring t (- k 1) k) '("f" "F")))))
+                                    (strip (- k 1)) k))
+                 (substring t 0 (strip n)))))
+    (cond ((or (bytes-at? core "0x" 0) (bytes-at? core "0X" 0)) (digits-value core 2 16))
+          ((any-of? (fn (c) (str-in? c '("." "e" "E"))) (chars-of core)) (let f (string->float core) (if (float? f) (list f) #f)))
+          ((and (> (string-length core) 1) (= (string-ref core 0) 48)) (digits-value core 1 8))
+          (else (digits-value core 0 10)))))
+(def (chars-of s) (letrec go (fn (i) (if (= i (string-length s)) nil (cons (substring s i (+ i 1)) (go (+ i 1))))) (go 0)))
+(def (digits-value s i base)
+  (letrec go (fn (i v)
+               (if (= i (string-length s)) (list v)
+                   (let* ((c (string-ref s i))
+                          (d (cond ((and (>= c 48) (<= c 57)) (- c 48)) ((and (>= c 97) (<= c 102)) (- c 87)) ((and (>= c 65) (<= c 70)) (- c 55)) (else 99))))
+                     (if (>= d base) #f (go (+ i 1) (+ (* v base) d))))))
+    (if (= i (string-length s)) #f (go i 0))))
+
 ;; A C function as a value (39): called at stage 0 through glue compiled
 ;; with its header, the arguments checked as C will narrow them.
-(def (c-function-value name params result header read compile-c call-c)
-  (let* ((cf (make-record 'c-function name params result header (cg-c-preconditions header (string->symbol name))))
+(def (c-function-value name params result header attrs read compile-c call-c)
+  (let* ((cf (make-record 'c-function name params result header (cg-c-preconditions header (string->symbol name)) attrs))
          (lib (transient (vector #f))))
     (make-record 'prim (string->symbol name)
                  (fn (xs) (cf-call cf (vec->list xs) lib read compile-c call-c))
@@ -2237,10 +2440,13 @@
                                   (lang-error (string-append name ": argument not an unsigned char or EOF")) nil))
                   xs (cf-pre cf))
         (each2-of (fn (x t) (cond ((and (eq? t 'f64) (not (float? x))) (lang-error (string-append name ": argument not a float")))
+                                  ((pair? t) (cf-slice-check name x (cadr t)))   ; 130
+                                  ((eq? t 'str) (if (str? x) nil (lang-error (string-append name ": argument not a string"))))
                                   ((and (not (eq? t 'f64)) (not (eq? t 'bool)) (not (int? x)))
                                    (lang-error (string-append name ": argument not an integer")))
                                   (else nil)))
                   xs (cf-params cf))
+        (cf-claims-check cf xs)
         (if (str? (vector-ref lib 0)) nil
             (let include (cg-include-line (cf-header cf) (fn (p) (file-exists? read p)) (program-dir))
               (vector-set! lib 0 (compile-c (if (cf-floats? cf) (cf-value-glue cf include) (cf-glue cf include)) #t))))
@@ -2253,12 +2459,14 @@
 ;; A C function that takes or returns a double (81) is called through glue
 ;; that converts values as a kernel's does (runtime/eb.c's eb_kh), not
 ;; through an array of int64s
-(def (cf-floats? cf) (or (eq? (cf-result cf) 'f64) (in-list? 'f64 (cf-params cf))))
+(def (cf-floats? cf) (or (eq? (cf-result cf) 'f64) (in-list? 'f64 (cf-params cf)) (any-of? (fn (t) (or (pair? t) (eq? t 'str))) (cf-params cf))))   ; and slices (130)
 (def (cf-value-glue cf include)
   (letrec go (fn (ts k)
                (if (null? ts) nil
                    (let x (string-concat (list "xs[" (show-int k) "]"))
                      (cons (cond ((eq? (car ts) 'f64) (string-concat (list "h->fval(" x ")")))
+                                 ((eq? (car ts) 'str) (string-concat (list "h->sbytes(" x ")")))
+                                 ((pair? (car ts)) (string-concat (list "eb_b" (show-int k))))   ; a slice's copy (130)
                                  ((eq? (car ts) 'bool) (string-concat (list "(h->kind(" x ") != 1 || " x " != h->boolean(0))")))
                                  (else (string-concat (list "(" (c-scalar (car ts)) ")h->ival(" x ")"))))
                            (go (cdr ts) (+ k 1))))))
@@ -2266,11 +2474,13 @@
            (r (cf-result cf)))
       (string-concat
        (list include "\n#include <stdint.h>\n#include <stdbool.h>\n" (cg-kh-typedef)
-             "const char *eb_cf_" (cf-name cf) "(const eb_kh *h, const eb_v *xs, eb_v *out) {\n  (void)xs;\n  *out = "
+             "const char *eb_cf_" (cf-name cf) "(const eb_kh *h, const eb_v *xs, eb_v *out) {\n  (void)xs;\n" (cf-slice-copies (cf-params cf) 0) "  *out = "
              (cond ((eq? r 'f64) (string-concat (list "h->mkflt(" call ")")))
                    ((eq? r 'bool) (string-concat (list "h->boolean(" call ")")))
+                   ((eq? r 'void) (string-concat (list "(" call ", h->nil())")))
+                   ((eq? r 'ptr) (string-concat (list "h->mkint((int64_t)(intptr_t)" call ")")))
                    (else (string-concat (list "h->mkint((int64_t)" call ")"))))
-             ";\n  return 0;\n}\n")))))
+             ";\n" (cf-slice-frees (cf-params cf) 0) "  return 0;\n}\n")))))
 (def (strip-class m) (if (bytes-at? m "OffshoreError: " 0) (substring m 15 (string-length m)) m))
 (def (each2-of f xs ys) (if (or (null? xs) (null? ys)) nil (do (f (car xs) (car ys)) (each2-of f (cdr xs) (cdr ys)))))
 (def (cf-glue cf include)

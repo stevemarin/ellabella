@@ -1,0 +1,29 @@
+=== what 130/sums.h says
+  #<c-function sums_square> ((const))
+  #<c-function sums_total> ((pure) (nonnull 1) (access read_only 1 2))
+  #<c-function sums_mean> ((access read_only 1 2))
+  #<c-function sums_bytes> ((access read_only 2 1))
+  its macros: (12 15 -3 0.5 "sums")
+  and <unistd.h>'s write, by glibc's __attr_access: ((access read_only 2 3))
+=== macros
+  SUMS_SCALE * 2: 24
+  a function-like one: LangError: c-import: SUMS_TWICE in 130/sums.h is a macro whose value isn't a constant c-import reads (it takes arguments)
+  at 130-c-attributes.msp:65
+  one that is an expression: LangError: c-import: SUMS_ODD in 130/sums.h is a macro whose value isn't a constant c-import reads: SUMS_SCALE + 1
+  at 130-c-attributes.msp:66
+=== a const function, folded while generating
+   `(fn (x_1) (+ ((% #<c-function sums_square>) x_1) 144))
+  the kernel's return: return msp_add(sums_square(x_1), 144);
+  poly 5: kernel 169 stage 0 169
+  sums_total, pure, not folded: #f `((% #<c-function sums_total>) (vector 1 2) 2)
+=== a slice to a C function
+  the kernel's call: return sums_total((xs_1).p, msp_c_count(n_2, (xs_1).n));
+  sums_total, all 8: kernel 31 stage 0 31 run 31
+  the first 3: 8 8
+  sums_mean: 3.0 3.0
+  sums_bytes: 294 294
+=== a count past its slice
+  stage 0: LangError: sums_total: a count of 9 past its slice of 8 (access)
+  at 130-c-attributes.msp:91
+  the kernel, a debug build: LangError: total_k: a count past its slice, which the C function's access claim says it isn't
+  at 130-c-attributes.msp:92

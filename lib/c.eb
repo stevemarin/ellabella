@@ -38,7 +38,7 @@
 ;; except set! and while, which only kernels have.
 
 (export c-export c-type kernel-name kernel-source kernel-header kernel-report c-field c-printer
-        c-enum-value with-resource resource-address)
+        c-enum-value with-resource resource-address c-attributes c-const? c-fold)
 
 (def~ c-field-type                 ; a record field's declared type -> a C type
   (fn (t seen)                     ; seen: the variants being laid out (37)
@@ -184,3 +184,21 @@
         ((record? v) (any-in? (record-fields v) h))
         (else #f)))
 (def (any-in? xs h) (and (pair? xs) (or (resource-in? (car xs) h) (any-in? (cdr xs) h))))
+;; ---------------------------------------- what a header says (130)
+;;   (c-attributes f)   what f's header claims of it, as c-import read it:
+;;                      ((const) (nonnull 1) (access read_only 1 2) ...)
+;;   (c-const? f)       whether it claims const: no effects, and a result
+;;                      that depends only on its arguments' values
+;;   (c-fold f args)    code for (f args ...), args code: f called now,
+;;                      while generating, its result lifted, when f is const
+;;                      and every argument a constant
+(def (c-function-record f)
+  (cond ((and (record-of? f 'prim) (= (length (record-fields f)) 4) (record-of? (record-get f 'prim 3) 'c-function)) (record-get f 'prim 3))
+        (else (error "not a C function c-import read:" f))))
+(def (c-attributes f)
+  (let cf (c-function-record f) (if (> (length (record-fields cf)) 5) (record-get cf 'c-function 5) nil)))
+(def (c-const? f) (letrec has (fn (as) (and (pair? as) (or (equal? (car as) '(const)) (has (cdr as))))) (has (c-attributes f))))
+(def (c-fold f args)
+  (if (and (c-const? f) (letrec all (fn (xs) (or (null? xs) (and (code-const? (car xs)) (all (cdr xs))))) (all args)))
+      (lift (apply f (map code-value args)))
+      (gen-app (lift f) args)))

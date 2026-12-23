@@ -22,7 +22,7 @@
 ;;                                       kernel: cgen.py's CGen.function
 
 (import "code.eb")
-(export split-lines cg-sized-info cf-of cf-name cf-params cf-result cf-header cf-pre cf-kernel-types cg-c-preconditions cg-include-line cg-new cg-function cg-units cg-kernel-glue cg-kh-typedef cg-trap-jump cg-header cg-report cg-c-name cg-get cg-ctshow cg-tres)
+(export split-lines cg-sized-info cf-of cf-name cf-params cf-result cf-header cf-pre cf-attributes cf-counts cf-nonnull cf-kernel-types cg-c-preconditions cg-include-line cg-new cg-function cg-units cg-kernel-glue cg-kh-typedef cg-trap-jump cg-header cg-report cg-c-name cg-get cg-ctshow cg-tres)
 
 ;; ---------------------------------------------------------------- state
 (def (cg-get cg k) (map-get cg k))
@@ -473,7 +473,7 @@
         ((and (sym? h) (not (map-has? env h)) (not (has? cg 'funs h))) (cf-of ((cg-cfg cg 'global-value) h)))
         (else #f)))
 (def (cf-kernel-types cf)          ; -> (parameter types . result type), or an OffshoreError
-  (let kt (fn (t what) (cond ((or (eq? t 'i64) (eq? t 'ptr)) 'long) ((eq? t 'f64) 'f64) ((eq? t 'bool) 'bool) ((and (sym? t) (pair? (sized-info t))) t)
+  (letrec kt (fn (t what) (cond ((or (eq? t 'i64) (eq? t 'ptr)) 'long) ((eq? t 'str) 'str) ((and (pair? t) (eq? (car t) 'slice)) (list 'slice (kt (cadr t) what))) ((eq? t 'f64) 'f64) ((eq? t 'bool) 'bool) ((and (sym? t) (pair? (sized-info t))) t)
                              (else (offshore-error (cat (list (cf-name cf) ": its " what " is C type " (show-value t) ", which no kernel type is"))))))
     (cons (map (fn (t) (kt t "parameter")) (cf-params cf)) (kt (cf-result cf) "result"))))
 (def (cg-c-preconditions header name)  ; cgen.py's C_PRECONDITIONS
@@ -971,12 +971,12 @@
                  (cons stmts         ; a ptr crosses as an address: cast through intptr_t (129b)
                        (cat (list (if (eq? (cf-result cf) 'ptr) "((long)(intptr_t)" "") (cf-name cf) "("
                                   (join ", " (map (fn (atxp)
-                                                    (let* ((a (car atxp)) (t (cadr atxp)) (x (caddr atxp)) (pre (cadddr atxp)) (si (sized-info t)))
+                                                    (let* ((a (car atxp)) (t (cadr atxp)) (x (caddr atxp)) (pre (car (cadddr atxp))) (role (cdr (cadddr atxp))))
                                                       (cond ((and (str? pre) (not (pre-meets? cg pre x))) (cat (list "msp_" pre "(" a ")")))
-                                                            ((eq? t 'ptr) (cat (list "(void *)(intptr_t)(" a ")"))) ((or (not (pair? si)) (and (int? x) (<= (cadr si) x) (<= x (caddr si)))) a)
-                                                            ((eq? t 'i32) (cat (list "msp_i32(" a ")")))
-                                                            (else (cat (list "msp_as_" (symbol->string t) "(" a ")"))))))
-                                                  (zip4 args (cf-params cf) (n-from e 1) pres)))
+                                                            ;; a ptr cast (129b), a slice's pointer, a count or a
+                                                            ;; nonnull pointer checked in a debug build (130)
+                                                            (else (cf-arg-c cg a t x role args)))))
+                                                  (zip4 args (cf-params cf) (n-from e 1) (cf-pre-roles cf pres))))
                                   (if (eq? (cf-result cf) 'ptr) "))" ")")))))))
           ((and (sym? name) (has? cg 'lifted name))
            (cons stmts (cat (list (at cg 'cnames name) "(" (join ", " (append args (map cg-c-name (at cg 'lifted name)))) ")"))))
@@ -1468,9 +1468,9 @@
                                 ((sym? h) (cf-of ((cg-cfg cg 'global-value) h)))
                                 (else #f))
                     (if (and (record? cf) (every? kernel-c-type? (cons (cf-result cf) (cf-params cf))))
-                        (let as-i64 (fn (t) (if (eq? t 'ptr) 'i64 t)) (list (map as-i64 (cf-params cf)) (as-i64 (cf-result cf)) (cf-name cf)))
+                        (let as-i64 (fn (t) (if (eq? t 'ptr) 'i64 t)) (list (map as-i64 (cf-params cf)) (as-i64 (cf-result cf)) (cf-name cf)))   ; slices: 130
                         #f)))))
-(def (kernel-c-type? t) (or (eq? t 'i64) (eq? t 'ptr) (eq? t 'f64) (eq? t 'bool) (and (sym? t) (pair? (sized-info t)))))
+(def (kernel-c-type? t) (or (eq? t 'i64) (eq? t 'ptr) (eq? t 'str) (and (pair? t) (eq? (car t) 'slice) (kernel-c-type? (cadr t))) (eq? t 'f64) (eq? t 'bool) (and (sym? t) (pair? (sized-info t)))))
 (def (emit-instances cg)           ; one C function for each module function and set of types (38)
   (let* ((insts (buf-list (cg-get cg 'insts)))
          (firsts (letrec go (fn (is seen) (cond ((null? is) nil)
@@ -1751,3 +1751,53 @@
                           "  *eb_outp = eb_hp->vector(" (int-text (+ 1 (length news))) ", eb_all);\n")))
            "  eb_kfree();\n  return 0;\n}\n"))))
 (def (cddddr x) (cdr (cdddr x)))
+
+;; ---------------------------------------------------------------- what a header claims (130)
+;; A C function's attributes (native.eb reads them from the header): its
+;; sixth field, absent from one built before 130.
+(def (cf-attributes cf) (if (> (length (record-fields cf)) 5) (record-get cf 'c-function 5) nil))
+(def (access-count? cf a)          ; an access read_only claim whose pointer is a slice parameter, with a count
+  (and (eq? (car a) 'access) (= (length a) 4) (eq? (cadr a) 'read_only) (int? (caddr a)) (int? (cadddr a))
+       (<= 1 (caddr a)) (<= (caddr a) (length (cf-params cf))) (<= 1 (cadddr a)) (<= (cadddr a) (length (cf-params cf)))
+       (let t (list-ref (cf-params cf) (- (caddr a) 1)) (or (eq? t 'str) (pair? t)))))
+(def (cf-counts cf)                ; ((count index . slice index) ...), 0-based
+  (map (fn (a) (cons (- (cadddr a) 1) (- (caddr a) 1))) (keep (fn (a) (access-count? cf a)) (cf-attributes cf))))
+(def (cf-nonnull cf)               ; the 0-based indexes of the ptr parameters nonnull names
+  (let ns (keep (fn (a) (eq? (car a) 'nonnull)) (cf-attributes cf))
+    (letrec go (fn (ts k)
+                 (cond ((null? ts) nil)
+                       ((and (eq? (car ts) 'ptr) (any? (fn (a) (or (null? (cdr a)) (int-in? (+ k 1) (cdr a)))) ns)) (cons k (go (cdr ts) (+ k 1))))
+                       (else (go (cdr ts) (+ k 1)))))
+      (go (cf-params cf) 0))))
+(def (cf-pre-roles cf pres)        ; each argument's (precondition . role): a count's slice index, 'nonnull, or #f
+  (let* ((counts (cf-counts cf)) (nn (cf-nonnull cf)))
+    (letrec go (fn (ps k)
+                 (if (= k (length (cf-params cf))) nil
+                     (cons (cons (if (pair? ps) (car ps) #f)
+                                 (cond ((pair? (assoc-int k counts)) (cdr (assoc-int k counts))) ((int-in? k nn) 'nonnull) (else #f)))
+                           (go (if (pair? ps) (cdr ps) nil) (+ k 1)))))
+      (go pres 0))))
+(def (assoc-int k xs) (cond ((null? xs) #f) ((= (car (car xs)) k) (car xs)) (else (assoc-int k (cdr xs)))))
+(def (cf-arg-c cg a t x role args) ; a C function's argument a, of type t: as C takes it
+  (let* ((si (sized-info t))
+         (v (cond ((eq? t 'ptr) (cat (list "(void *)(intptr_t)(" a ")")))
+                  ((or (eq? t 'str) (pair? t)) (cat (list "(" a ").p")))
+                  ((or (not (pair? si)) (and (int? x) (<= (cadr si) x) (<= x (caddr si)))) a)
+                  ((eq? t 'i32) (cat (list "msp_i32(" a ")")))
+                  (else (cat (list "msp_as_" (symbol->string t) "(" a ")"))))))
+    (cond ((int? role) (do (decl-default! cg "#c-claims" (c-claims-c)) (cat (list "msp_c_count(" v ", (" (list-ref args role) ").n)"))))
+          ((eq? role 'nonnull) (do (decl-default! cg "#c-claims" (c-claims-c)) (cat (list "msp_c_nonnull(" v ")"))))
+          (else v))))
+(def (c-claims-c)                  ; a header's claims, checked in a debug build: trusted, as a proof is (42)
+  (string-concat
+   (list "#ifndef MSP_C_CLAIMS\n#define MSP_C_CLAIMS\n"
+         "/* what a C function's header claims of its arguments: checked in a debug build (130) */\n"
+         "#ifdef MSP_CHECK_PROOFS\n"
+         "static inline int64_t msp_c_count(int64_t n, int64_t len) {\n"
+         "  if (n < 0 || n > len) MSP_TRAP(\"a count past its slice, which the C function's access claim says it isn't\");\n"
+         "  return n;\n}\n"
+         "static inline void *msp_c_nonnull(void *p) {\n"
+         "  if (!p) MSP_TRAP(\"a null pointer, which the C function's nonnull claim says it isn't\");\n"
+         "  return p;\n}\n"
+         "#else\n#define msp_c_count(n, len) (n)\n#define msp_c_nonnull(p) (p)\n#endif\n#endif\n")))
+(def (int-in? k xs) (and (pair? xs) (or (and (int? (car xs)) (= (car xs) k)) (int-in? k (cdr xs)))))

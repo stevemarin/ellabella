@@ -1,0 +1,94 @@
+; 130 — what a header says a C function does
+;
+;   ./eb experiments/130-c-attributes.msp
+;
+; c-import has read a C function's shape (prototypes, structs, enums: 29,
+; 39) but not what it does. Now it reads a declaration's attributes, and a
+; header's object-like macros:
+;
+;   (const) (pure)               no effects; a const one reads no memory
+;                                either, so its result depends only on its
+;                                arguments: (c-fold f args) calls it while
+;                                generating when every argument is constant
+;   (access read_only p n)       parameter p (1-based) points to n elements:
+;                                p is a (slice t), or a str for char's, and
+;                                n its count. A kernel passes a slice's
+;                                pointer; stage 0 copies a vector into C
+;   (nonnull k ...) (returns_nonnull) (noreturn) (warn_unused_result) (malloc)
+;   (c-import "h" 'NAME)         a #define's integer, float or string
+;
+; They are read from the declarations cc -E -dD shows, gcc's view of the
+; header: clang's JSON names some attributes but not their arguments, and
+; drops access, which glibc gives only gcc. (c-attributes f) is what was
+; read.
+;
+; An attribute is the header's claim, trusted as trust-index is (42):
+; c-import is an effect, so only the program's own code imports a function
+; and the grant is visible there. Stage 0 checks what it can at each call
+; (a count past its slice, a null nonnull pointer); a kernel checks it only
+; in a debug build, (c-load k 'check-proofs) or --check-proofs, as it does
+; a proof.
+;
+; The acceptance test: a generator folding a const C function's call on
+; known arguments, a kernel passing a slice to an access function, a wrong
+; count trapping in the debug build, and a #define constant read.
+
+(import "../lib/c.eb")
+(def (report label x) (print label (cdr (try x))))
+(def (has-line s w)                ; the first line of s with w in it, trimmed
+  (letrec ((line-at (fn (i) (if (or (= i (string-length s)) (= (string-ref s i) 10)) i (line-at (+ i 1)))))
+           (go (fn (i) (if (>= i (string-length s)) #f
+                           (let e (line-at i)
+                             (if (has? w (substring s i e) 0) (trim (substring s i e) 0) (go (+ e 1))))))))
+    (go 0)))
+(def (has? p s i)
+  (cond ((> (+ i (string-length p)) (string-length s)) #f)
+        ((equal? (substring s i (+ i (string-length p))) p) #t)
+        (else (has? p s (+ i 1)))))
+(def (trim s i) (if (and (< i (string-length s)) (= (string-ref s i) 32)) (trim s (+ i 1)) (substring s i (string-length s))))
+
+(def h (c-import "130/sums.h" 'sums_square 'sums_total 'sums_mean 'sums_bytes))
+(def macros (c-import "130/sums.h" 'SUMS_SCALE 'SUMS_MASK 'SUMS_NEG 'SUMS_HALF 'SUMS_NAME))
+(def square (car h))
+(def total (cadr h))
+(def mean (caddr h))
+(def bytes (cadddr h))
+(print "=== what 130/sums.h says")
+(map (fn (f) (print " " f (c-attributes f))) (list square total mean bytes))
+(print "  its macros:" macros)
+(def write-fn (car (c-import "unistd.h" 'write)))
+(print "  and <unistd.h>'s write, by glibc's __attr_access:" (c-attributes write-fn))
+
+(print "=== macros")
+(def scale (car macros))
+(print "  SUMS_SCALE * 2:" (* scale 2))
+(report "  a function-like one:" (fn () (c-import "130/sums.h" 'SUMS_TWICE)))
+(report "  one that is an expression:" (fn () (c-import "130/sums.h" 'SUMS_ODD)))
+
+(print "=== a const function, folded while generating")
+;; x^2 + SCALE^2: the second call's argument is known, so c-fold calls it now
+(def (poly x) `(+ ~(c-fold square (list x)) ~(c-fold square (list (lift scale)))))
+(print "  " `(fn (x) ~(poly `x)))
+(c-export poly-k (i64) i64 `(fn (x) ~(poly `x)))
+(print "  the kernel's return:" (let src (kernel-source poly-k) (has-line src "return")))
+(print "  poly 5: kernel" ((c-load poly-k) 5) "stage 0" ((run `(fn (x) ~(poly `x))) 5))
+;; pure isn't enough: sums_total reads memory, so it isn't folded
+(print "  sums_total, pure, not folded:" (c-const? total) (c-fold total (list `(vector 1 2) `2)))
+
+(print "=== a slice to a C function")
+(c-export total-k ((slice i64) i64) i64 `(fn (xs n) (~(lift total) xs n)))
+(c-export mean-k ((slice f64)) f64 `(fn (xs) (~(lift mean) xs (vector-length xs))))
+(c-export bytes-k (str) i64 `(fn (s) (~(lift bytes) (string-length s) s)))
+(print "  the kernel's call:" (has-line (kernel-source total-k) "sums_total("))
+(def xs (vector 3 1 4 1 5 9 2 6))
+(print "  sums_total, all 8: kernel" ((c-load total-k) xs 8) "stage 0" (total xs 8)
+       "run" ((run `(fn (xs n) (~(lift total) xs n))) xs 8))
+(print "  the first 3:" ((c-load total-k) xs 3) (total xs 3))
+(print "  sums_mean:" ((c-load mean-k) (vector 1.5 2.5 5.0)) (mean (vector 1.5 2.5 5.0) 3))
+(print "  sums_bytes:" ((c-load bytes-k) "abc") (bytes 3 "abc"))
+
+(print "=== a count past its slice")
+(report "  stage 0:" (fn () (total xs 9)))
+(report "  the kernel, a debug build:" (fn () ((c-load total-k 'check-proofs) xs 9)))
+;; built without the check the claim is trusted, as a proof is, so the
+;; release kernel isn't called with it: it would read past the vector

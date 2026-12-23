@@ -528,6 +528,14 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 124c `static-name?` takes `in-def`: a `print` a def the statement reaches names is static, noted in its `seen`
   as `%prints`, so `static-form?` answers `'prints`; a suggestion's slot 6 and the JSON's `prints` say so, and
   `prof-suggest-out` and server.js's diagnostic add that its lines would be printed while building.
+- Since 130 `c-import-names` runs `cc -E -dD -P` after clang, in the same `sh`, separated by a `\001`: a wanted name's
+  declarations, cut from the preprocessed text by `cpp-chunks` and tokenized by `cpp-tokens`, give its attributes
+  (`cpp-attributes`, those in `cpp-kept`), the `c-function` record's sixth field (cgen.eb's `cf-attributes`, `nil` for
+  a record without one). `cf-slices` turns an `access read_only` pointer with a count into a `(slice t)` or `str`. At
+  stage 0 `cf-call` checks the claims (`cf-claims-check`), and the value glue copies a slice into a malloc'd array. In
+  a kernel `cf-arg-c` passes `(a).p` and wraps a count in `msp_c_count` and a nonnull pointer in `msp_c_nonnull`, both
+  checking only under `MSP_CHECK_PROOFS` (`c-claims-c`). A wanted name no declaration has is looked up as a `#define`
+  (`cpp-macro`, `macro-literal`).
 - Since 129b `ptr` is a kernel type: cgen.eb's `cf-kernel-types` and `kc-iface` give it as `long`/`i64`, and
   `call-expr` casts a `ptr` argument `(void *)(intptr_t)(a)` and a `ptr` result `((long)(intptr_t)f(...))`. `void` is
   still refused.

@@ -805,6 +805,15 @@ vector the kernel reads and writes in place (`inout`), and proofs remove bounds 
 `unchecked-ref`, which only the standard library may name). The experiments that define kernels are 20, 27, 36–42, 48,
 79 and 81; [examples/07-proofs.ella](../examples/07-proofs.ella) is one in the surface syntax.
 
+`c-import` also reads what a header says a function does (130), from the declarations `cc -E -dD` shows:
+`(c-attributes f)` is the list of claims it kept: `(const)`, `(pure)`, `(nonnull k ...)`, `(returns_nonnull)`,
+`(noreturn)`, `(warn_unused_result)`, `(malloc)` and `(access read_only p n)`. For an `access read_only` parameter with
+a count, the parameter is a `(slice t)`, or a `str` for `char`s, and the count is the number of elements. A kernel
+passes the slice's pointer, and stage 0 copies a vector into C. A name that is an object-like `#define` gives its
+integer, float or string. A claim is trusted as `trust-index` is: stage 0 checks a count past its slice and a null
+`nonnull` pointer at each call, and a kernel checks them only in a debug build. `(c-fold f args)` gives code for the
+call `(f args ...)`, computed while generating if `f` claims `const` and every argument is constant.
+
 A C function `c-import` reads may take and return pointers, `ptr`: an address, which a program holds as an integer and
 never follows (129), at stage 0 and in a kernel too, where it is an `i64` cast through `intptr_t` at the C call (129b).
 A `void` result is a kernel's only refusal. lib/c.eb's `(with-resource open close body)` scopes such an object as a
