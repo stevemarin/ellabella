@@ -3609,9 +3609,10 @@
            (do (tier-up! tier ((record-get (record-get v 'prim 3) 'compiled 2)))
                (if (tier-compiled? tier) nil (say "the hosted tier can't compile it: it stays interpreted"))))
           ((eq? what 'cold) (vector-set! tier 1 3))
-          ((eq? what 'inline) (if (inline-recursive? name) (say "it calls itself: it is called, not inlined") (map-set! (st 64) name 'inline)))
-          ((eq? what 'region) (map-set! (st 64) name 'region))
-          (else (map-set! (st 64) name #t)))))
+          ((eq? what 'inline) (if (inline-recursive? name) (say "it calls itself: it is called, not inlined") (hint-add! name 'inline)))
+          ((eq? what 'region) (hint-add! name 'region))
+          (else (hint-add! name 'noinline)))))
+(def (hint-add! n what) (map-set! (st 64) n (cons what (map-get (st 64) n nil))))   ; a def's tier hints, a list: they combine (123f)
 ;; A def a decorator made (gen_def, while the file is built) isn't one
 ;; run-def-or-form defined: known by name (state 28) and tiered here.
 (def (tier-def! name globals)
@@ -3631,9 +3632,9 @@
         (if (core-fn? e) (make-closure (vector-ref (core-items e) 1) (vector-ref (core-items e) 2) (st 6) n) v))))
 (def (tiered-value? v)             ; a function compiled-def or run tiers
   (and (record-of? v 'prim) (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled)))
-(def (noinline? n) (and (sym? n) (eq? (map-get (st 64) n #f) #t)))
-(def (inline? n) (and (sym? n) (eq? (map-get (st 64) n #f) 'inline)))   ; (123b)
-(def (region? n) (and (sym? n) (eq? (map-get (st 64) n #f) 'region)))   ; (123d)
+(def (noinline? n) (and (sym? n) (in-list? 'noinline (map-get (st 64) n nil))))
+(def (inline? n) (and (sym? n) (in-list? 'inline (map-get (st 64) n nil))))   ; (123b)
+(def (region? n) (and (sym? n) (in-list? 'region (map-get (st 64) n nil))))   ; (123d)
 (def (inline-recursive? n) (let c (fn-core-of n) (or (eq? c #f) (occurs? n c))))
 ;; Why def name isn't pure, or #f: an effect it names, or a def it calls
 ;; that names one, the path to it given. A function it is given isn't

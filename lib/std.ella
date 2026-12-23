@@ -970,6 +970,9 @@ def with_fakes(files: map[str, str], run):
 ## A hint before a def changes how it runs, never what it computes: a wrong one costs time, not an answer, and
 ## `./eb --no-hints` runs the program as if there were none. One the implementation can't honour is a warning that
 ## says why (`!! warning: ...`), and the program runs on.
+##
+## Hints combine (123f): `@inline` then `@pure` before one def, in either order, both apply. `@memo`, `@static(k)` and
+## `@dynamic(n)` make the def themselves, so they go nearest it.
 
 # Each is a decorator: given def f(x, ...): body, it returns the def, made
 # again as @memo makes its own, and a call of hint!(f, what, 'f), which the
@@ -981,58 +984,74 @@ def with_fakes(files: map[str, str], run):
 ##     def step(x): x * 3 + 1
 splice compile(d: syntax):
     def bad(what): syntax_error(d, string_append("compile: ", what))
-    parts = syntax_parts(d)
-    if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
-        bad("expected def f(x, ...): body after @compile")
-    hs = syntax_parts(cadr(parts))
-    name = syntax_datum(car(hs))
-    ps = map(syntax_datum, cdr(hs))
-    def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
-    if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @compile"))
-    def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
-    gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('compile), lift(name)])])
+    if sym?(syntax_datum(d)):       # after another hint (123f): its def is made, d its name
+        n = syntax_datum(d)
+        gen_do([gen_app(`(hint!), [gen_global(n), lift('compile), lift(n)])])
+    else:
+        parts = syntax_parts(d)
+        if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
+            bad("expected def f(x, ...): body after @compile")
+        hs = syntax_parts(cadr(parts))
+        name = syntax_datum(car(hs))
+        ps = map(syntax_datum, cdr(hs))
+        def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
+        if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @compile"))
+        def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
+        gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('compile), lift(name)])])
 ## `@cold` before `def f(...)`: f stays interpreted, never patched or compiled: for code that runs rarely, so the
 ## tiers spend nothing on it.
 splice cold(d: syntax):
     def bad(what): syntax_error(d, string_append("cold: ", what))
-    parts = syntax_parts(d)
-    if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
-        bad("expected def f(x, ...): body after @cold")
-    hs = syntax_parts(cadr(parts))
-    name = syntax_datum(car(hs))
-    ps = map(syntax_datum, cdr(hs))
-    def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
-    if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @cold"))
-    def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
-    gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('cold), lift(name)])])
+    if sym?(syntax_datum(d)):       # after another hint (123f): its def is made, d its name
+        n = syntax_datum(d)
+        gen_do([gen_app(`(hint!), [gen_global(n), lift('cold), lift(n)])])
+    else:
+        parts = syntax_parts(d)
+        if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
+            bad("expected def f(x, ...): body after @cold")
+        hs = syntax_parts(cadr(parts))
+        name = syntax_datum(car(hs))
+        ps = map(syntax_datum, cdr(hs))
+        def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
+        if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @cold"))
+        def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
+        gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('cold), lift(name)])])
 ## `@noinline` before `def f(...)`: a compiled caller calls f through its own tier, not a copy of f in the caller's
 ## unit, so f is compiled once, on its own, and `compiled?(f)` says so.
 splice noinline(d: syntax):
     def bad(what): syntax_error(d, string_append("noinline: ", what))
-    parts = syntax_parts(d)
-    if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
-        bad("expected def f(x, ...): body after @noinline")
-    hs = syntax_parts(cadr(parts))
-    name = syntax_datum(car(hs))
-    ps = map(syntax_datum, cdr(hs))
-    def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
-    if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @noinline"))
-    def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
-    gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('noinline), lift(name)])])
+    if sym?(syntax_datum(d)):       # after another hint (123f): its def is made, d its name
+        n = syntax_datum(d)
+        gen_do([gen_app(`(hint!), [gen_global(n), lift('noinline), lift(n)])])
+    else:
+        parts = syntax_parts(d)
+        if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
+            bad("expected def f(x, ...): body after @noinline")
+        hs = syntax_parts(cadr(parts))
+        name = syntax_datum(car(hs))
+        ps = map(syntax_datum, cdr(hs))
+        def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
+        if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @noinline"))
+        def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
+        gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('noinline), lift(name)])])
 ## `@pure` before `def f(...)`: a claim, checked when f is defined, that f has no effects: it names none, and
 ## neither do the defs it calls. A function it is given isn't checked. A false claim is a warning naming the effect.
 splice pure(d: syntax):
     def bad(what): syntax_error(d, string_append("pure: ", what))
-    parts = syntax_parts(d)
-    if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
-        bad("expected def f(x, ...): body after @pure")
-    hs = syntax_parts(cadr(parts))
-    name = syntax_datum(car(hs))
-    ps = map(syntax_datum, cdr(hs))
-    def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
-    if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @pure"))
-    def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
-    gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('pure), lift(name)])])
+    if sym?(syntax_datum(d)):       # after another hint (123f): its def is made, d its name
+        n = syntax_datum(d)
+        gen_do([gen_app(`(hint!), [gen_global(n), lift('pure), lift(n)])])
+    else:
+        parts = syntax_parts(d)
+        if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
+            bad("expected def f(x, ...): body after @pure")
+        hs = syntax_parts(cadr(parts))
+        name = syntax_datum(car(hs))
+        ps = map(syntax_datum, cdr(hs))
+        def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
+        if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @pure"))
+        def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
+        gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('pure), lift(name)])])
 ## `@inline` before `def f(...)`: patched code (122) that calls f runs f's body in place, not a call back through f's
 ## tier. Compiled code needs no hint: a module-level callee is already in its caller's C, which `cc` inlines. A
 ## recursive f is called, as before.
@@ -1041,16 +1060,20 @@ splice pure(d: syntax):
 ##     def clamp(x): if x < 0: 0 else: x
 splice inline(d: syntax):
     def bad(what): syntax_error(d, string_append("inline: ", what))
-    parts = syntax_parts(d)
-    if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
-        bad("expected def f(x, ...): body after @inline")
-    hs = syntax_parts(cadr(parts))
-    name = syntax_datum(car(hs))
-    ps = map(syntax_datum, cdr(hs))
-    def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
-    if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @inline"))
-    def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
-    gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('inline), lift(name)])])
+    if sym?(syntax_datum(d)):       # after another hint (123f): its def is made, d its name
+        n = syntax_datum(d)
+        gen_do([gen_app(`(hint!), [gen_global(n), lift('inline), lift(n)])])
+    else:
+        parts = syntax_parts(d)
+        if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
+            bad("expected def f(x, ...): body after @inline")
+        hs = syntax_parts(cadr(parts))
+        name = syntax_datum(car(hs))
+        ps = map(syntax_datum, cdr(hs))
+        def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
+        if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @inline"))
+        def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
+        gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('inline), lift(name)])])
 ## `@static(k)` before `def f(k, x): body`: f is staged on k, as `def f[k](x)` is, and a call `f(k, x)` runs the code
 ## generated for its k (made the first time, kept), not the body: for a parameter that takes few values, each worth
 ## generating for. `f[k]` and `generated(f, k)` are f's as for any staged function. With `./eb --profile`, a call
@@ -1111,14 +1134,18 @@ splice dynamic(p: syntax, d: syntax):
 ## garbage goes each iteration keeps a smaller peak, for more collections (123d). It changes no value.
 splice region(d: syntax):
     def bad(what): syntax_error(d, string_append("region: ", what))
-    parts = syntax_parts(d)
-    if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
-        bad("expected def f(x, ...): body after @region")
-    hs = syntax_parts(cadr(parts))
-    name = syntax_datum(car(hs))
-    ps = map(syntax_datum, cdr(hs))
-    def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
-    if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @region"))
-    def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
-    gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('region), lift(name)]),
-            gen_app(`(hint!), [gen_global(name), lift('compile), lift(name)])])
+    if sym?(syntax_datum(d)):       # after another hint (123f): its def is made, d its name
+        n = syntax_datum(d)
+        gen_do([gen_app(`(hint!), [gen_global(n), lift('region), lift(n)]), gen_app(`(hint!), [gen_global(n), lift('compile), lift(n)])])
+    else:
+        parts = syntax_parts(d)
+        if not (pair?(syntax_datum(d)) and syntax_datum(car(parts)) == 'def and length(parts) == 3 and pair?(syntax_datum(cadr(parts)))):
+            bad("expected def f(x, ...): body after @region")
+        hs = syntax_parts(cadr(parts))
+        name = syntax_datum(car(hs))
+        ps = map(syntax_datum, cdr(hs))
+        def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
+        if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @region"))
+        def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
+        gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('region), lift(name)]),
+                gen_app(`(hint!), [gen_global(name), lift('compile), lift(name)])])

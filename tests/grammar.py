@@ -217,8 +217,8 @@ def tree_reading(tree_root: Node, text: Text) -> Reading:
         args = n.children_by_field_name("argument") if n.type == "statement" else []
         lambdas = head is not None and head.type == "escape" and all(a.type == "function" for a in args)
         for c in n.named_children:
-            if n.type == "decorated" and c == n.child_by_field_name("declaration"):
-                stmt = form_pos(n, text)  # the declaration is the decorated statement's
+            if n.type == "decorated" and c == n.child_by_field_name("declaration") and n.parent.type != "decorated":
+                stmt = form_pos(n, text)  # the declaration is the decorated statement's: the outermost's (123f)
             # $f(a) fn(x): b, the reader's (esc (f a (fn (x) b)))
             inner = text.pos(head.start_point) if lambdas and head is not None and c in args else op
             walk(c, block, stmt, inner, in_type)

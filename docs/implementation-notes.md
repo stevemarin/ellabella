@@ -562,6 +562,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   set by `hint!`'s `region`. `reserve!` grows a builder's storage once (a vector's to exactly n, a map's table through
   `eb_map_regrow`, which growing on `map-set!` shares), and `eb_bld`'s `growths` counts each growth
   (`builder-growths`). Programs may ask `(c-hosted-stats #f)`, their own heap's meters.
+- Since 123f surface.eb's `declared-name` of a `%decorated` is its def's name, so `@a @b def f` is `@b`'s code, then
+  `(a f)`, as before a record; std.ella's tier hints given a name (`sym?(syntax_datum(d))`) make only their `hint!`
+  call (`@region`'s two). State 64 maps a def to a list of its tier hints (`hint-add!`; `noinline?`, `inline?` and
+  `region?` look in it).
 - Since 120c `warming-up?` is a primitive the evaluator answers `#t` (native.eb's prims) and hosted.eb compiles to
   `EB_FALSE`, so a check under it is made while a function is interpreted and is constant-false C once it is compiled.
   lib/c.eb's `with-resource` walks its result for the handle (`resource-in?`) only then; compiled, it compares the

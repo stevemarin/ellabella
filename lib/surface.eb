@@ -897,7 +897,8 @@
       h))
 (def (declared-name decl)               ; def f(x), record point(...), variant t: f, point, t
   (let a (if (and (form? decl) (pair? (cdr (items decl)))) (cadr (items decl)) #f)
-    (cond ((sym? a) a)
+    (cond ((head? decl '%decorated) (declared-name (caddr (items decl))))   ; @a @b def f: f, which @b's code made (123f)
+          ((sym? a) a)
           ((and (form? a) (sym? (car (items a)))) (car (items a)))
           (else (error (string-append (pos-text (if (form? decl) (cadr decl) 0))
                                       ": a decorator goes before a declaration"))))))

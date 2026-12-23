@@ -1263,6 +1263,9 @@ A hint before a def changes how it runs, never what it computes: a wrong one cos
 `./eb --no-hints` runs the program as if there were none. One the implementation can't honour is a warning that says
 why (`!! warning: ...`), and the program runs on.
 
+Hints combine (123f): `@inline` then `@pure` before one def, in either order, both apply. `@memo`, `@static(k)` and
+`@dynamic(n)` make the def themselves, so they go nearest it.
+
 ### `compile`
 
 ```python

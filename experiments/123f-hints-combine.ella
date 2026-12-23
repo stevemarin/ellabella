@@ -1,0 +1,87 @@
+# 123f — hints that combine
+#
+#   ./eb experiments/123f-hints-combine.ella
+#
+# Each hint was a decorator that expects a def, so two before one def
+# failed: the outer was given the inner's name (surface.eb's declared-name
+# read the inner decorator's), and the tiers kept one hint per def (state
+# 64), so a second overwrote the first. Now @a @b def f reads as @b's code,
+# then @a given f's name, as a decorator before a record is; a hint given a
+# name adds its hint! to the def the other made; and a def's tier hints are
+# a list. @memo, @static and @dynamic make the def themselves, so they go
+# nearest it.
+#
+# The acceptance test: @inline and @pure, @region and @pure, @region and
+# @noinline before one def all apply (each one's measured cost or warning),
+# in either order.
+
+import "../lib/std.ella" inline pure region noinline all?
+
+def warm(f, k):
+    if k == 0: nil
+    else:
+        f()
+        warm(f, k - 1)
+def timed(f):
+    t0 = clock_ns()
+    r = f()
+    [r, clock_ns() - t0]
+
+print("=== @inline and @pure, in either order")
+def clamp(x): if x < 0: 0 elif x > 100: 100 else: x
+@inline
+@pure
+def clamp_ip(x): if x < 0: 0 elif x > 100: 100 else: x
+@pure
+@inline
+def clamp_pi(x): if x < 0: 0 elif x > 100: 100 else: x
+def run(n, acc): if n == 0: acc else: run(n - 1, acc + clamp(n % 300 - 100))
+def run_ip(n, acc): if n == 0: acc else: run_ip(n - 1, acc + clamp_ip(n % 300 - 100))
+def run_pi(n, acc): if n == 0: acc else: run_pi(n - 1, acc + clamp_pi(n % 300 - 100))
+warm(() => run(100, 0), 20)
+warm(() => run_ip(100, 0), 20)
+warm(() => run_pi(100, 0), 20)
+plain = timed(() => run(30000, 0))
+ip = timed(() => run_ip(30000, 0))
+pi = timed(() => run_pi(30000, 0))
+print(nth(plain, 0), nth(ip, 0), nth(pi, 0))
+print("inlined, so at least twice as fast, either order, when compiling:",
+      not compiling?() or (2 * nth(ip, 1) < nth(plain, 1) and 2 * nth(pi, 1) < nth(plain, 1)))
+# and @pure still checks: a false claim is a warning, either order
+def shout(s): print(s)
+@inline
+@pure
+def noisy_ip(x):
+    shout("hi")
+    x
+@pure
+@inline
+def noisy_pi(x):
+    shout("ho")
+    x
+print(noisy_ip(1), noisy_pi(2))
+
+print("")
+print("=== @region with @pure, and with @noinline, in either order")
+def churn(i, n, acc): if i == n: acc else: churn(i + 1, n, acc + length(range(0, 100)))
+@region
+@noinline
+def churn_rn(i, n, acc): if i == n: acc else: churn_rn(i + 1, n, acc + length(range(0, 100)))
+@noinline
+@region
+def churn_nr(i, n, acc): if i == n: acc else: churn_nr(i + 1, n, acc + length(range(0, 100)))
+@pure
+@region
+def churn_pr(i, n, acc): if i == n: acc else: churn_pr(i + 1, n, acc + length(range(0, 100)))
+def collections(f):                 # c_hosted_stats: (allocated collections copied peak builders now)
+    a = c_hosted_stats(false)
+    v = f()
+    [v, nth(c_hosted_stats(false), 1) - nth(a, 1)]
+warm(() => churn(0, 100, 0), 30)
+plain_c = collections(() => churn(0, 20000, 0))
+rs = map(f => collections(() => f(0, 20000, 0)), [churn_rn, churn_nr, churn_pr])
+print("the same:", map(r => nth(r, 0), rs) == [nth(plain_c, 0), nth(plain_c, 0), nth(plain_c, 0)])
+print("each collects at every return, so more often, when compiling:",
+      not compiling?() or all?(r => nth(r, 1) > nth(plain_c, 1), rs))
+print("compiled, as @region makes them, when compiling:",
+      not compiling?() or (compiled?(churn_rn) and compiled?(churn_nr) and compiled?(churn_pr)))

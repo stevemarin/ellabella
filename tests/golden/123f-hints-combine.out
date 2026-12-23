@@ -1,0 +1,13 @@
+=== @inline and @pure, in either order
+1495000 1495000 1495000
+inlined, so at least twice as fast, either order, when compiling: #t
+!! warning: @pure noisy-ip: it calls shout, and shout names print, an effect
+!! warning: @pure noisy-pi: it calls shout, and shout names print, an effect
+hi
+ho
+1 2
+
+=== @region with @pure, and with @noinline, in either order
+the same: #t
+each collects at every return, so more often, when compiling: #t
+compiled, as @region makes them, when compiling: #t

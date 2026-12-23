@@ -59,6 +59,7 @@ experiments/123-hints.ella                          13         6       0        
 experiments/123b-inline.ella                        10         3       0        4
 experiments/123c-static-dynamic.ella                 6         3       0        1
 experiments/123d-memory-hints.msp                    7         2       0        0
+experiments/123f-hints-combine.ella                 16         4       0        4
 experiments/124a-profile-suggests.ella               1         0       0        0
 experiments/124b-binding-times.ella                  3         3       0        0
 experiments/125-memory-measured.msp                  4         4       0        0
@@ -162,4 +163,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2262      1038       0      111
+total                                             2278      1042       0      115
