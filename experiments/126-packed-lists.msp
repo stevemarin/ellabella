@@ -1,0 +1,63 @@
+; 126 — packed lists
+;
+;   ./eb experiments/126-packed-lists.msp
+;
+; A list's cells were pairs, 3 words each (header, car, cdr), and nth and
+; length walked them. Now a list built in one go is a run (runtime/eb.c's
+; K_RUN): one object holding the elements, a word each, then the tail. A
+; list value inside a run is a word tagged ...100, the run's address with
+; the element's offset in its top 16 bits, so car and cdr read the run and
+; the k-th cdr is a jump. Lists become runs two ways:
+;
+;   vector->list  makes runs of up to 65,535 elements
+;   the copy      a collection at a return or a tail call (21b, 21c) copies
+;                 a chain of pairs it keeps as one run, each pair forwarded
+;                 to its place in it, so what shared a pair shares the run
+;
+; Immutability makes this simple: what broke CDR-coding on the Lisp
+; machines was set-cdr!, and here nothing is written after it is made.
+; base.eb's nth and length are list-drop and list-length, primitives that
+; jump inside runs. eq? sees only atoms, so no program can tell a run from
+; pairs: every experiment prints what it printed.
+;
+; The acceptance test: nth and length O(1) on a packed list, a third of the
+; memory, the outputs unchanged. Times are the best of three; the meters
+; are a hosted unit's (62), exact.
+
+(def (best3 f n)
+  (letrec go (fn (k best v)
+               (if (= k 0) (cons best v)
+                   (let* ((t0 (clock-ns)) (r (f n)) (t (- (clock-ns) t0)))
+                     (go (- k 1) (if (or (< best 0) (< t best)) t best) r))))
+    (go 3 -1 nil)))
+(def (us ns) (string-append (show (/ ns 1000)) " µs"))
+(def (heap f) (map cdr (hosted-heap f)))   ; (allocated collections copied peak builders)
+(def (once f n) (do (hosted-heap f) (f n) (heap f)))
+
+(print "=== 1. what a list costs: words per element")
+(def from-vector (hosted-load `(fn (n) (let b (transient (vector))
+                                        (letrec go (fn (i) (if (= i n) (length (vector->list (freeze! b))) (do (push! b i) (go (+ i 1)))))
+                                          (go 0))))))
+(def kept (hosted-load `(fn (n) (letrec go (fn (i acc) (if (= i 0) (length acc) (go (- i 1) (cons i acc)))) (go n nil)))))
+(let* ((mv (once from-vector 100000)) (mk (once kept 100000)))
+  (print "  vector->list of 100000:" (show (- (car mv) 100005)) "words for the list (its vector's 100005 aside)")
+  (print "  100000 conses kept through a loop's tail calls:" (show (car mk)) "words made as pairs,"
+         (show (caddr mk)) "copied by" (show (cadr mk)) "collections, as runs; a peak of" (show (cadddr mk))))
+
+(print "=== 2. nth and length, a jump in a run")
+(def nth-at (hosted-load `(fn (k) (let* ((xs (vector->list (list->vector (range 0 500000)))) (t0 (clock-ns)))
+                                   (letrec rep (fn (j s) (if (= j 0) (cons (- (clock-ns) t0) s) (rep (- j 1) (+ s (nth xs k) (length xs)))))
+                                     (rep 1000 0))))))
+(def (best-inside f n)             ; the fastest of three of the time f measures itself
+  (letrec go (fn (k best v) (if (= k 0) (cons best v) (let r (f n) (go (- k 1) (if (or (< best 0) (< (car r) best)) (car r) best) (cdr r)))))
+    (go 3 -1 nil)))
+(let* ((near (best-inside nth-at 10)) (far (best-inside nth-at 499999)))
+  (print "  the answers:" (= (- (cdr far) (cdr near)) (* 1000 (- 499999 10))))
+  (print "  1000 of nth and length, near the start:" (us (car near)) "; at the end of 500000:" (us (car far))
+         (if (< (car far) 10000000) "(a jump: walking would take 1000 times 0.2 ms)" "(a walk)")))
+
+(print "=== 3. what a program can tell: nothing")
+(def xs (vector->list (vector 1 2 3 4 5)))
+(def ys (cons 1 (cons 2 (cons 3 (cons 4 (cons 5 nil))))))
+(print "  " xs ys (equal? xs ys) (= (hash xs) (hash ys)) (cdr (cdr xs)) (nth xs 4) (length xs) (pair? (cdr xs)))
+(print "  a map keyed by either:" (map-get (map-set empty-map xs 'found) ys 'missing))

@@ -1,0 +1,9 @@
+=== 1. what a list costs: words per element
+  vector->list of 100000: 100004 words for the list (its vector's 100005 aside)
+  100000 conses kept through a loop's tail calls: 300000 words made as pairs, 379425 copied by 16 collections, as runs; a peak of 144370
+=== 2. nth and length, a jump in a run
+  the answers: #t
+  1000 of nth and length, near the start: #time ; at the end of 500000: #time (a jump: walking would take 1000 times #time)
+=== 3. what a program can tell: nothing
+   (1 2 3 4 5) (1 2 3 4 5) #t #t (3 4 5) 5 5 #t
+  a map keyed by either: found

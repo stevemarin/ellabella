@@ -69,7 +69,7 @@
   content-digest content-hash declare-bounded! declare-instance! declare-instance-taker! declare-trait! declare-typed! declared declared-here? declared-records dump-trace eb-build empty-map eq? equal? error exp
   float->int float->string float? floor freeze!
   gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or generated genlet
-  hash heap-objects heap-reach host-fn? hosted-c hosted-exe hosted-heap hosted-load image-info image-load
+  hash heap-objects heap-reach host-fn? hosted-c hosted-exe hosted-heap hosted-load image-info image-load list-drop list-length
   image-save index index-proof instance-declared? instance-lookups instance-method int->float int? kernel lift list list->vector live-peak log make-record map-get
   map-has? map-key-instance map-keyed map-keys negate map-remove map-remove! map-set map-set! map-size map-words map? mkgenlet mod
   module-instances not null? num? object-words offshore pair? par-map par-stats pow print program-state
@@ -124,6 +124,7 @@
   (map (a b) ((fn (a) b) (list a)) (list b))
   (foldl (a r) ((fn (r a) r) r (list a)) r) (foldr (a r) ((fn (a r) r) r (list a)) r)
   (length (t) ((list t)) int) (nth (t) ((list t) int) t) (range () (int int) (list int))
+  (list-drop (t) ((list t) int) (list t)) (list-length (t) ((list t)) int)
   (append (t) ((list t) (list t)) (list t))
   (some (t) (t) (option t)) (none (t) () (option t)) (some? () (any) bool) (none? () (any) bool)
   (option? () (any) bool) (some-value (t) ((option t)) t) (value-or (t) ((option t) t) t)

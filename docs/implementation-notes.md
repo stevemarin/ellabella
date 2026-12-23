@@ -520,6 +520,13 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `staged_fn` directly a `fn` would be let-bound and float above the defs), and native.eb's `staged-fn` takes the
   closure back from a def the tiers wrapped (`untiered`, by state 28). 124b's `bta` counts a call of a `@static`
   function (`static-mask`) as a key.
+- Since 126 a list may be a run: runtime/eb.c's `K_RUN`, its fields the elements and then the tail, and a list value in
+  it the word `eb_run_ref` makes, tagged `...100` (`EB_ISRUN`; `EB_ISREF` is a pointer or one, `EB_REFOBJ` its object).
+  Every reader of pairs goes through `eb_is_pair`, `eb_pcar` and `eb_pcdr` (hosted.eb's `pair?` too). `eb_copy` packs a
+  chain of untraced pairs it copies into one run (`eb_pack`), forwarding each pair to its place; `vector->list` makes
+  runs. The walkers, images and `eb_tag` see a run's element as a pair, so meters, images and hosts are as before; the
+  patcher refuses one as a constant. base.eb's `length` and `nth` are the primitives `list-length` and `list-drop`,
+  which jump inside runs; the seed was refreshed for them.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

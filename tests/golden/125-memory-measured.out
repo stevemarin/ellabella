@@ -1,9 +1,9 @@
 === 1. a memo table in a builder older than the calls that fill it
 the same answers: #t
-  50 square: keyed by a list #time 6 collections, 35700 words copied; by an integer #time 0 collections
-  100 square: keyed by a list #time 9 collections, 154800 words copied; by an integer #time 0 collections
-  200 square: keyed by a list #time 11 collections, 559200 words copied; by an integer #time 0 collections
-  300 square: keyed by a list #time 12 collections, 1094400 words copied; by an integer #time 0 collections
+  50 square: keyed by a list #time 7 collections, 28800 words copied; by an integer #time 0 collections
+  100 square: keyed by a list #time 11 collections, 124000 words copied; by an integer #time 0 collections
+  200 square: keyed by a list #time 14 collections, 464800 words copied; by an integer #time 0 collections
+  300 square: keyed by a list #time 17 collections, 1274400 words copied; by an integer #time 0 collections
 === 2. words per element
   a list of 100000:  300000 words allocated in the arena
   a vector of 100000: 100005 words (its builder's storage malloc'd, then copied in by freeze!)

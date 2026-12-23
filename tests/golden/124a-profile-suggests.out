@@ -1,6 +1,5 @@
 === 97-parsed-input.ella
 could run while building (124a): static, more than 10000 steps
-  line 32, 12118 steps: move input into a library, then $lift(...) around its arguments: print("rows:", length(input), " numbers in the first:", leng...
   line 33, 495029 steps: move input, spread into a library, then $lift(...) around its arguments: print("part 1:", sum(map(spread, input)))
   line 34, 199029 steps: move input, ends into a library, then $lift(...) around its arguments: print("part 2:", sum(map(ends, input)))
 === 100-strings.ella

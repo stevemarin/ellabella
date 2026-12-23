@@ -1,7 +1,7 @@
 === builders older than the region
 rows 300: same
   row 299: (299 89401 "j")
-  heap: ((allocated . 2703995) (collections . 900) (copied . 3688200) (peak . 12682) (builders . 0))
+  heap: ((allocated . 2703995) (collections . 900) (copied . 1094400) (peak . 8134) (builders . 0))
 looped 2000: same
   heap: ((allocated . 3014005) (collections . 526) (copied . 2400657) (peak . 24505) (builders . 0))
 sieve 10000: same

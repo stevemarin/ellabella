@@ -90,10 +90,10 @@ in C, 36: (3 #(1 4 9))  43: (3 #(1 4 9))
                    acc_6))))))
        (loop_4 orders_1 nil))))
 agrees with 18: #t
-18, compiled                  => 15   steps: 254592
-43, compiled                  => 15   steps: 156907
-18, compiled, generator filters => 15   steps: 71334
-43, compiled, generator filters => 15   steps: 65854
+18, compiled                  => 15   steps: 173620
+43, compiled                  => 15   steps: 133285
+18, compiled, generator filters => 15   steps: 36598
+43, compiled, generator filters => 15   steps: 34862
 
 === errors
 a [] argument that is code:  StageError: power: n must be known now, but it is code: `3

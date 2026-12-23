@@ -44,13 +44,13 @@ fib 12      interpreted => 144   steps: 711090
             native      => 144   steps: 5809
 sort 40     interpreted => 40   steps: 3167661
             compiled    => 40   steps: 15887
-            native      => 40   steps: 15834
+            native      => 40   steps: 15352
 queens 5    interpreted => 10   steps: 3112060
             compiled    => 10   steps: 18937
             native      => 10   steps: 18701
 calc 40     interpreted => 40   steps: 3453959
             compiled    => 40   steps: 16835
-            native      => 40   steps: 16748
+            native      => 40   steps: 16266
 
 === scale: k renamed copies of the program, compiled together
 k = 1   16 functions

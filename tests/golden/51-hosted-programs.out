@@ -93,30 +93,30 @@ evaluate, in C:
   records cross both ways: (7 #<add #<ref x> #<lit 4>>)
   an unbound ref, in C:   LangError: hosted: cdr of #f
   and at stage 0:         LangError: cdr of #f
-  heap, depth 14: ((allocated . 251336) (collections . 38) (copied . 120136) (peak . 134570) (builders . 0))
+  heap, depth 14: ((allocated . 251336) (collections . 38) (copied . 120132) (peak . 134566) (builders . 0))
 
 === 3. a loop that allocates: collected at each tail call
   churn 1000000:      3000000 ((allocated . 9000000) (collections . 2192) (copied . 0) (peak . 4104) (builders . 0))
-  churn-keep 100000:  100000 ((allocated . 1200000) (collections . 10) (copied . 2097144) (peak . 1200000) (builders . 0))
+  churn-keep 100000:  100000 ((allocated . 1200000) (collections . 15) (copied . 1201932) (peak . 797998) (builders . 0))
    static V g_churn(V v_n_1_2, V v_acc_2) {
      EB_ENTER;
    top:;
      V t_3 = EB_FX_EQ(v_n_1_2, EB_FIX(0L), eb_num_eq(v_n_1_2, EB_FIX(0L)));
-     V t_15;
+     V t_11;
      if (eb_cond(t_3, "if")) {
-       t_15 = v_acc_2;
+       t_11 = v_acc_2;
      } else {
        V t_4 = EB_FX_SUB(v_n_1_2, EB_FIX(1L), eb_sub(v_n_1_2, EB_FIX(1L)));
-       V t_10 = EB_FX_ADD(v_n_1_2, EB_FIX(1L), eb_add(v_n_1_2, EB_FIX(1L)));
-       V t_11 = EB_FX_ADD(v_n_1_2, EB_FIX(2L), eb_add(v_n_1_2, EB_FIX(2L)));
-       V t_12 = eb_cons(v_n_1_2, eb_cons(t_10, eb_cons(t_11, EB_NIL)));
-       V t_13 = g_length(t_12);
-       V t_14 = EB_FX_ADD(v_acc_2, t_13, eb_add(v_acc_2, t_13));
-       eb_tail(&eb_f, 2, (V *[]){&v_n_1_2, &v_acc_2}, (V[]){t_4, t_14});
+       V t_6 = EB_FX_ADD(v_n_1_2, EB_FIX(1L), eb_add(v_n_1_2, EB_FIX(1L)));
+       V t_7 = EB_FX_ADD(v_n_1_2, EB_FIX(2L), eb_add(v_n_1_2, EB_FIX(2L)));
+       V t_8 = eb_cons(v_n_1_2, eb_cons(t_6, eb_cons(t_7, EB_NIL)));
+       V t_9 = g_length(t_8);
+       V t_10 = EB_FX_ADD(v_acc_2, t_9, eb_add(v_acc_2, t_9));
+       eb_tail(&eb_f, 2, (V *[]){&v_n_1_2, &v_acc_2}, (V[]){t_4, t_10});
        goto top;
-       t_15 = EB_NIL;
+       t_11 = EB_NIL;
      }
-     return EB_LEAVE(t_15);
+     return EB_LEAVE(t_11);
    }
 
 === 4. hosted-exe: a native program, no Python

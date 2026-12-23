@@ -11,6 +11,8 @@
      ...110   a symbol: its number << 3
      ...000   a pointer to an object in the arena (never 0); a float (80)
               is one, a box holding its bits
+     ...100   a list inside a run (126): the run's address, the element's
+              offset in the top 16 bits
 
    An object is a header word, then its raw words (never scanned), then its
    fields (values). Header: fields << 36 | raw words << 8 | kind << 1, 28
@@ -149,7 +151,24 @@ static eb_shared eb_sh_own = {.fp = &eb_sh_own.root};
 #define EB_BOOL(c) ((c) ? EB_TRUE : EB_FALSE)
 #define EB_TRUTHY(v) ((v) != EB_FALSE && (v) != EB_NIL)
 
-enum { K_PAIR = 1, K_BOX, K_STR, K_CLO, K_VEC, K_REC, K_BLD, K_MAP, K_HNODE, K_FLT, K_BIG }; /* K_HNODE: a map's trie node (67); K_FLT: a float (80); K_BIG: a bignum (99) */
+enum { K_PAIR = 1, K_BOX, K_STR, K_CLO, K_VEC, K_REC, K_BLD, K_MAP, K_HNODE, K_FLT, K_BIG, K_RUN }; /* K_HNODE: a map's trie node (67); K_FLT: a float (80); K_BIG: a bignum (99); K_RUN: a packed list (126) */
+/* Packed lists (126): a run is one object, K_RUN, whose fields are a
+   list's elements, then its tail. A list value inside it is a word tagged
+   ...100: the run's address, the element's offset in its top 16 bits.
+   car and cdr read the run (the cdr of its last element is the tail), so a
+   run of n elements is n + 2 words where n pairs are 3n, and the k-th cdr
+   is a jump. The copy at a return packs a chain of pairs it copies into
+   one run, each pair forwarded to its place in it, so what shared a pair
+   shares the run (eq? sees only atoms anyway); vector->list makes runs. */
+#define EB_RUN_TAG ((V)4)
+#define EB_RUN_MAX 65535L
+#define EB_ISRUN(v) (((v) & 7) == EB_RUN_TAG)
+#define EB_RUN_OBJ(v) ((V *)((v) & (((V)1 << 48) - 8)))
+#define EB_RUN_OFF(v) ((long)((v) >> 48))
+#define EB_RUN_N(r) (EB_NFIELDS(r) - 1) /* its elements */
+#define EB_REFOBJ(v) (EB_ISRUN(v) ? EB_RUN_OBJ(v) : EB_OBJ(v)) /* an object, or a run's: v is one */
+#define EB_ISREF(v) (EB_ISPTR(v) || EB_ISRUN(v))
+static inline V eb_run_ref(V *r, long off) { return (V)r | ((V)off << 48) | EB_RUN_TAG; }
 
 /* ------------------------------------------------------------- traps */
 /* A trap: stage 0 raises an error. Loaded (hosted-load), a guard around
@@ -208,17 +227,57 @@ static inline V *eb_alloc(long kind, long raw, long fields) {
 
 static V *eb_copy_mark, *eb_copy_end, *eb_copy_free;
 
+static V eb_pack(V *p);
 static V eb_copy(V v) {
+  if (EB_ISRUN(v)) { /* in a run: the run copied whole, the offset kept */
+    V *r = EB_RUN_OBJ(v);
+    if (r < eb_copy_mark || r >= eb_copy_end) return v;
+    return eb_run_ref(EB_OBJ(eb_copy((V)r)), EB_RUN_OFF(v));
+  }
   if (!EB_ISPTR(v)) return v;
   V *p = EB_OBJ(v);
   if (p < eb_copy_mark || p >= eb_copy_end) return v; /* older: stays */
-  if (p[0] & 1) return p[0] & ~(V)1;                   /* already copied */
+  if (p[0] & 1) return p[0] & ~(V)1;                   /* already copied: an address, or a place in a run */
+  if (EB_KIND(p) == K_PAIR && !EB_TRACED(p)) {
+    V r = eb_pack(p);
+    if (r) return r;
+  }
   long n = 1 + EB_RAW(p) + EB_NFIELDS(p);
   memcpy(eb_copy_free, p, n * sizeof(V));
   V final = (V)(eb_copy_mark + (eb_copy_free - eb_scratch));
   p[0] = final | 1;
   eb_copy_free += n;
   return final;
+}
+
+/* A chain of 2 or more pairs being copied (in the region, not yet copied,
+   not traced: 66's meters number each pair) as one run (126), each pair
+   forwarded to its place; 0 if the chain is one pair. Its elements and
+   tail are copied when the scan reaches the run, as any object's fields. */
+static V eb_pack(V *p) {
+  long k = 0;
+  for (V *q = p;;) {
+    k++;
+    V d = q[2];
+    if (k == EB_RUN_MAX || !EB_ISPTR(d)) break;
+    V *n = EB_OBJ(d);
+    if (n < eb_copy_mark || n >= eb_copy_end || (n[0] & 1) || EB_KIND(n) != K_PAIR || EB_TRACED(n)) break;
+    q = n;
+  }
+  if (k < 2) return 0;
+  V *r = eb_copy_free;
+  V *final = eb_copy_mark + (eb_copy_free - eb_scratch);
+  r[0] = ((V)(k + 1) << 36) | ((V)K_RUN << 1);
+  eb_copy_free += k + 2;
+  V *q = p;
+  for (long j = 0; j < k; j++) {
+    V d = q[2];
+    r[1 + j] = q[1];
+    q[0] = eb_run_ref(final, j) | 1;
+    if (j == k - 1) r[1 + k] = d;
+    else q = EB_OBJ(d);
+  }
+  return eb_run_ref(final, 0);
 }
 
 /* Builders (57): the one write stage 0 has (49). A builder is a header
@@ -256,7 +315,7 @@ static void eb_bld_scan(eb_bld *b) { /* copy what its slots reach */
   V hi = 0, *s = b->slots;
   for (long i = 0, n = eb_bld_nslots(b); i < n; i++) {
     s[i] = eb_copy(s[i]);
-    if (EB_ISPTR(s[i]) && s[i] > hi) hi = s[i];
+    if (EB_ISREF(s[i]) && (V)EB_REFOBJ(s[i]) > hi) hi = (V)EB_REFOBJ(s[i]);
   }
   b->hi = hi;
 }
@@ -289,7 +348,7 @@ static long eb_collect(V *mark, long n, V *roots) {
   return kept;
 }
 
-static inline int eb_in(V v, V *mark) { return EB_ISPTR(v) && EB_OBJ(v) >= mark; }
+static inline int eb_in(V v, V *mark) { return EB_ISREF(v) && EB_REFOBJ(v) >= mark; }
 static int eb_builders_in(V *mark) { /* does an older builder point into mark .. top? */
   for (long i = 0; i < eb_nblds; i++)
     if (eb_blds[i] && eb_blds[i]->hdr < mark && eb_blds[i]->hi >= (V)mark) return 1;
@@ -734,6 +793,16 @@ static const char *eb_sym_name(V s) { return eb_sym_names[s >> 3]; }
 
 /* ------------------------------------------------------------- objects */
 static inline int eb_kind_is(V v, long k) { return EB_ISPTR(v) && EB_KIND(EB_OBJ(v)) == k; }
+static inline int eb_is_pair(V v) { return EB_ISRUN(v) || eb_kind_is(v, K_PAIR); }
+static inline V eb_pcar(V v) { /* v a pair, or in a run */
+  return EB_ISRUN(v) ? EB_RUN_OBJ(v)[1 + EB_RUN_OFF(v)] : EB_OBJ(v)[1];
+}
+static inline V eb_pcdr(V v) {
+  if (!EB_ISRUN(v)) return EB_OBJ(v)[2];
+  V *r = EB_RUN_OBJ(v);
+  long off = EB_RUN_OFF(v) + 1, n = EB_RUN_N(r);
+  return off < n ? eb_run_ref(r, off) : r[1 + n];
+}
 static inline V eb_cons(V a, V d) {
   V *p = eb_alloc(K_PAIR, 0, 2);
   p[1] = a, p[2] = d;
@@ -766,12 +835,36 @@ static V eb_cond_last(V v, const char *form) { /* and/or's last operand: a bool,
   return v;
 }
 static inline V eb_car(V p) {
-  if (!eb_kind_is(p, K_PAIR)) eb_trap_of("car of ", p, "");
-  return EB_OBJ(p)[1];
+  if (!eb_is_pair(p)) eb_trap_of("car of ", p, "");
+  return eb_pcar(p);
 }
 static inline V eb_cdr(V p) {
-  if (!eb_kind_is(p, K_PAIR)) eb_trap_of("cdr of ", p, "");
-  return EB_OBJ(p)[2];
+  if (!eb_is_pair(p)) eb_trap_of("cdr of ", p, "");
+  return eb_pcdr(p);
+}
+/* (list-drop xs k): xs after k cdrs, jumping inside runs; (list-length xs)
+   (126: base.eb's nth and length) */
+static V eb_list_drop(V xs, V k) {
+  long n = eb_ival(k, "list-drop");
+  while (n > 0) {
+    if (EB_ISRUN(xs)) {
+      V *r = EB_RUN_OBJ(xs);
+      long off = EB_RUN_OFF(xs), left = EB_RUN_N(r) - off;
+      if (n < left) return eb_run_ref(r, off + n);
+      n -= left, xs = r[1 + EB_RUN_N(r)];
+    } else xs = eb_cdr(xs), n--;
+  }
+  return xs;
+}
+static V eb_list_length(V xs) {
+  long n = 0;
+  while (xs != EB_NIL) {
+    if (EB_ISRUN(xs)) {
+      V *r = EB_RUN_OBJ(xs);
+      n += EB_RUN_N(r) - EB_RUN_OFF(xs), xs = r[1 + EB_RUN_N(r)];
+    } else xs = eb_cdr(xs), n++;
+  }
+  return EB_FIX(n);
 }
 static V eb_string(const char *s, long n) {
   V *p = eb_alloc(K_STR, 1 + (n + 8) / 8, 0);
@@ -944,15 +1037,15 @@ static V eb_string_find(V s, V t, V i) { /* (string-find s t i) (100): the first
 static V eb_string_concat(V xs) { /* the strings of list xs, joined */
   long len = 0;
   for (V p = xs; p != EB_NIL; p = eb_cdr(p)) {
-    if (!eb_kind_is(EB_OBJ(p)[1], K_STR)) eb_trap("string-concat: not a string");
-    len += EB_STR_LEN(EB_OBJ(p)[1]);
+    if (!eb_kind_is(eb_pcar(p), K_STR)) eb_trap("string-concat: not a string");
+    len += EB_STR_LEN(eb_pcar(p));
   }
   V *r = eb_alloc(K_STR, 1 + (len + 8) / 8, 0);
   r[1] = (V)len;
   char *d = (char *)(r + 2);
-  for (V p = xs; p != EB_NIL; p = EB_OBJ(p)[2]) {
-    memcpy(d, EB_STR_BYTES(EB_OBJ(p)[1]), EB_STR_LEN(EB_OBJ(p)[1]));
-    d += EB_STR_LEN(EB_OBJ(p)[1]);
+  for (V p = xs; p != EB_NIL; p = eb_pcdr(p)) {
+    memcpy(d, EB_STR_BYTES(eb_pcar(p)), EB_STR_LEN(eb_pcar(p)));
+    d += EB_STR_LEN(eb_pcar(p));
   }
   *d = 0;
   return (V)r;
@@ -962,14 +1055,22 @@ static V eb_list_to_vector(V xs) {
   for (V p = xs; p != EB_NIL; p = eb_cdr(p)) n++;
   V *v = eb_alloc(K_VEC, 0, n);
   long i = 1;
-  for (V p = xs; p != EB_NIL; p = EB_OBJ(p)[2]) v[i++] = EB_OBJ(p)[1];
+  for (V p = xs; p != EB_NIL; p = eb_pcdr(p)) v[i++] = eb_pcar(p);
   return (V)v;
 }
 static V eb_vector_to_list(V v) {
   long n;
   const V *xs = eb_vec_view(v, &n, "vector->list");
   V r = EB_NIL;
-  for (long i = n - 1; i >= 0; i--) r = eb_cons(xs[i], r);
+  while (n >= 2) { /* runs of at most EB_RUN_MAX, the last first (126); allocating never collects */
+    long k = n > EB_RUN_MAX ? EB_RUN_MAX : n;
+    V *run = eb_alloc(K_RUN, 0, k + 1);
+    memcpy(run + 1, xs + (n - k), (size_t)k * sizeof(V));
+    run[1 + k] = r;
+    r = eb_run_ref(run, 0);
+    n -= k;
+  }
+  if (n == 1) r = eb_cons(xs[0], r);
   return r;
 }
 /* While a test runs (110), program state slot EB_READS_SLOT is a builder
@@ -1042,11 +1143,11 @@ static V eb_tick_count(void) { return EB_FIX(eb_ticks); }
    process has read it to, where it can seek. */
 static V eb_exec_self(V args) {
   long n = 0;
-  for (V p = args; eb_kind_is(p, K_PAIR); p = eb_cdr(p)) n++;
+  for (V p = args; eb_is_pair(p); p = eb_cdr(p)) n++;
   char **argv = calloc((size_t)n + 2, sizeof *argv);
   argv[0] = eb_argv[0];
   long i = 1;
-  for (V p = args; eb_kind_is(p, K_PAIR); p = eb_cdr(p)) {
+  for (V p = args; eb_is_pair(p); p = eb_cdr(p)) {
     if (!eb_kind_is(eb_car(p), K_STR)) eb_trap("exec-self: expected a list of strings");
     argv[i++] = strdup(EB_STR_BYTES(eb_car(p)));
   }
@@ -1087,6 +1188,7 @@ static V eb_trace_floor_set(void) {
   return EB_NIL;
 }
 static V eb_trace_mark(V x, V n) { /* a copy of x, numbered n */
+  if (EB_ISRUN(x)) x = eb_cons(eb_pcar(x), eb_pcdr(x)); /* a pair in a run: a pair of its own, to number */
   if (!EB_ISPTR(x)) return x;
   V *p = EB_OBJ(x);
   long raw = EB_RAW(p), nf = EB_NSHOWN(p);
@@ -1125,7 +1227,7 @@ static int eb_walk_seen(eb_walk *w, V v) { /* v seen before? (and now it is) */
   return 0;
 }
 static void eb_walk_push(eb_walk *w, V v) {
-  if (!EB_ISPTR(v)) return;
+  if (!EB_ISREF(v)) return;
   if (w->ntodo == w->captodo) {
     w->captodo = w->captodo ? 2 * w->captodo : 256;
     w->todo = realloc(w->todo, (size_t)w->captodo * sizeof(V));
@@ -1134,6 +1236,10 @@ static void eb_walk_push(eb_walk *w, V v) {
   w->todo[w->ntodo++] = v;
 }
 static void eb_walk_fields(eb_walk *w, V v) {
+  if (EB_ISRUN(v)) { /* a pair in a run, walked as a pair */
+    eb_walk_push(w, eb_pcar(v)), eb_walk_push(w, eb_pcdr(v));
+    return;
+  }
   V *p = EB_OBJ(v);
   long kind = EB_KIND(p);
   if (kind == K_STR || kind == K_BOX || kind == K_FLT) return;
@@ -1154,13 +1260,17 @@ static V eb_trace_reach(V x, V fields) {
   V genv = eb_intern("genv");
   long *ids = 0, nids = 0, capids = 0;
   if (EB_TRUTHY(fields)) {
-    if (EB_ISPTR(x)) eb_walk_fields(&w, x);
+    if (EB_ISREF(x)) eb_walk_fields(&w, x);
   } else
     eb_walk_push(&w, x);
   while (w.ntodo) {
     V v = w.todo[--w.ntodo];
-    V *p = EB_OBJ(v);
     if (eb_walk_seen(&w, v)) continue;
+    if (EB_ISRUN(v)) { /* untraced, as a pair is: the copy packs only those */
+      if (EB_RUN_OBJ(v) >= eb_trace_floor) eb_walk_fields(&w, v);
+      continue;
+    }
+    V *p = EB_OBJ(v);
     if (EB_TRACED(p)) {
       if (nids == capids) {
         capids = capids ? 2 * capids : 16;
@@ -1190,8 +1300,12 @@ static V eb_heap_reach(V x) {
   eb_walk_push(&w, x);
   while (w.ntodo) {
     V v = w.todo[--w.ntodo];
-    V *p = EB_OBJ(v);
     if (eb_walk_seen(&w, v)) continue;
+    if (EB_ISRUN(v)) { /* a pair in a run counts as a pair */
+      n++, eb_walk_fields(&w, v);
+      continue;
+    }
+    V *p = EB_OBJ(v);
     long kind = EB_KIND(p);
     if (kind == K_REC && p[1] == genv) continue;
     if (kind == K_PAIR || kind == K_MAP || (kind == K_REC && (p[1] == clo || p[1] == code))) n++;
@@ -1204,6 +1318,7 @@ static V eb_heap_reach(V x) {
 /* (object-words x) -> the words of x's slots: a vector's items, a map's
    table (49's words, natively; as the prototype, no header) */
 static V eb_object_words(V x) {
+  if (EB_ISRUN(x)) return EB_FIX(2); /* as a pair's */
   if (!EB_ISPTR(x)) return EB_FIX(0);
   return EB_FIX(EB_NSHOWN(EB_OBJ(x)));
 }
@@ -1286,8 +1401,8 @@ static V eb_record_get(V r, V tag, V i) {
 }
 static int eb_record_in(V v, V tags) {
   if (!eb_kind_is(v, K_REC)) return 0;
-  for (; eb_kind_is(tags, K_PAIR); tags = EB_OBJ(tags)[2])
-    if (EB_OBJ(tags)[1] == EB_OBJ(v)[1]) return 1;
+  for (; eb_is_pair(tags); tags = eb_pcdr(tags))
+    if (eb_pcar(tags) == EB_OBJ(v)[1]) return 1;
   return 0;
 }
 static V eb_record_fields(V r) { /* (58) */
@@ -1302,10 +1417,10 @@ static V eb_record_tag(V r) {
 }
 static V eb_apply_list(V f, V xs) {
   long n = 0;
-  for (V p = xs; eb_kind_is(p, K_PAIR); p = EB_OBJ(p)[2]) n++;
+  for (V p = xs; eb_is_pair(p); p = eb_pcdr(p)) n++;
   V a[n > 0 ? n : 1];
   n = 0;
-  for (; eb_kind_is(xs, K_PAIR); xs = EB_OBJ(xs)[2]) a[n++] = EB_OBJ(xs)[1];
+  for (; eb_is_pair(xs); xs = eb_pcdr(xs)) a[n++] = eb_pcar(xs);
   return eb_call(f, n, a);
 }
 
@@ -1390,9 +1505,9 @@ static uint64_t eb_key_hash(V k, const char *who) {
     return eb_mum(bits ^ EB_H3, EB_H2);
   }
   if (eb_kind_is(k, K_STR)) return eb_bytes_hash((const unsigned char *)EB_STR_BYTES(k), EB_STR_LEN(k), 0);
-  if (eb_kind_is(k, K_PAIR)) {
+  if (eb_is_pair(k)) {
     uint64_t h = 3;
-    for (; eb_kind_is(k, K_PAIR); k = EB_OBJ(k)[2]) h = eb_hash_join(h, eb_key_hash(EB_OBJ(k)[1], who));
+    for (; eb_is_pair(k); k = eb_pcdr(k)) h = eb_hash_join(h, eb_key_hash(eb_pcar(k), who));
     return eb_hash_join(h ^ EB_H3, eb_key_hash(k, who));
   }
   static V fn_tags[2];
@@ -1751,7 +1866,7 @@ static V eb_bld_new(long kind) {
   return (V)h;
 }
 static void eb_bld_note(eb_bld *b, V x) { /* x was stored in b */
-  if (EB_ISPTR(x) && x > b->hi) b->hi = x;
+  if (EB_ISREF(x) && (V)EB_REFOBJ(x) > b->hi) b->hi = (V)EB_REFOBJ(x);
 }
 static void *eb_grow(void *p, long *cap, long need, long size) {
   if (need <= *cap) return p;
@@ -2141,10 +2256,10 @@ static V eb_big_op(const char *op, const char *sym, V a, V b) {
   V pa = eb_big_parts(a);
   V pb = eb_big_parts(b);
   V r = EB_CALL3(f, eb_intern(op), pa, pb);
-  if (!eb_kind_is(r, K_PAIR) || !EB_ISFIX(EB_OBJ(r)[1]) || !eb_kind_is(EB_OBJ(r)[2], K_VEC))
+  if (!eb_is_pair(r) || !EB_ISFIX(eb_pcar(r)) || !eb_kind_is(eb_pcdr(r), K_VEC))
     eb_trap("bignum: lib/bigint.eb's result isn't (sign . limbs)");
-  long sign = EB_UNFIX(EB_OBJ(r)[1]);
-  V mv = EB_OBJ(r)[2];
+  long sign = EB_UNFIX(eb_pcar(r));
+  V mv = eb_pcdr(r);
   long n = EB_NSHOWN(EB_OBJ(mv));
   if (sign == 0 || n == 0) return EB_FIX(0);
   if (n <= 3) {
@@ -2179,11 +2294,11 @@ static long eb_order(V a, V b, const char *who) {
     return c < 0 ? -1 : c > 0;
   }
   if ((a == EB_TRUE || a == EB_FALSE) && (b == EB_TRUE || b == EB_FALSE)) return a == b ? 0 : a == EB_FALSE ? -1 : 1;
-  if ((a == EB_NIL || eb_kind_is(a, K_PAIR)) && (b == EB_NIL || eb_kind_is(b, K_PAIR))) {
-    while (eb_kind_is(a, K_PAIR) && eb_kind_is(b, K_PAIR)) {
-      long c = eb_order(EB_OBJ(a)[1], EB_OBJ(b)[1], who);
+  if ((a == EB_NIL || eb_is_pair(a)) && (b == EB_NIL || eb_is_pair(b))) {
+    while (eb_is_pair(a) && eb_is_pair(b)) {
+      long c = eb_order(eb_pcar(a), eb_pcar(b), who);
       if (c) return c;
-      a = EB_OBJ(a)[2], b = EB_OBJ(b)[2];
+      a = eb_pcdr(a), b = eb_pcdr(b);
     }
     if (a == EB_NIL || b == EB_NIL) return a == b ? 0 : a == EB_NIL ? -1 : 1;
     return eb_order(a, b, who);
@@ -2223,9 +2338,9 @@ static int eb_is_instance(V i) {
 }
 static V eb_inst_fn(V i, const char *method, V *cache) { /* i's function for method, or 0 */
   V m = eb_sym_of(method, cache);
-  for (V ms = EB_OBJ(i)[4]; eb_kind_is(ms, K_PAIR); ms = EB_OBJ(ms)[2]) {
-    V e = EB_OBJ(ms)[1];
-    if (eb_kind_is(e, K_PAIR) && EB_OBJ(e)[1] == m) return EB_OBJ(e)[2];
+  for (V ms = EB_OBJ(i)[4]; eb_is_pair(ms); ms = eb_pcdr(ms)) {
+    V e = eb_pcar(ms);
+    if (eb_is_pair(e) && eb_pcar(e) == m) return eb_pcdr(e);
   }
   return 0;
 }
@@ -2259,11 +2374,11 @@ static V eb_map_key_instance(V m) { /* (map-key-instance m): m's key instance, o
    (take-instances f, prelude.eb's with-bounds); no other function does */
 static V eb_apply_with_instances(V f, V insts, V args) {
   long n = 0;
-  for (V a = args; eb_kind_is(a, K_PAIR); a = EB_OBJ(a)[2]) n++;
+  for (V a = args; eb_is_pair(a); a = eb_pcdr(a)) n++;
   V xs[16];
   if (n > 16) eb_trap("apply-with-instances: at most 16 arguments");
   n = 0;
-  for (V a = args; eb_kind_is(a, K_PAIR); a = EB_OBJ(a)[2]) xs[n++] = EB_OBJ(a)[1];
+  for (V a = args; eb_is_pair(a); a = eb_pcdr(a)) xs[n++] = eb_pcar(a);
   EB_SH.pend_f = f, EB_SH.pend_insts = insts;
   V r = eb_call_fn(f, n, xs);
   EB_SH.pend_f = 0, EB_SH.pend_insts = 0;
@@ -2551,7 +2666,7 @@ static V eb_env_var(V name) { /* (env-var name) -> some(its value), or none() */
    its exit status (128 + the signal that ended it; 127: it didn't start).
    Its stderr is the program's. */
 static V eb_run_process(V cmd, V input) {
-  if (!eb_kind_is(cmd, K_PAIR) || !eb_kind_is(input, K_STR))
+  if (!eb_is_pair(cmd) || !eb_kind_is(input, K_STR))
     eb_trap("run-process: expected a program and its arguments, as a list of strings, and its input");
   const char *tmp = getenv("TMPDIR");
   char in[600];
@@ -2689,14 +2804,14 @@ static V eb_to_unit(eb_unit_lib *L, long u, V x) {
   if (eb_isflt(x)) return L->mkflt(eb_fval_of(x));
   if (EB_ISSYM(x)) return L->intern(eb_sym_name(x));
   if (eb_kind_is(x, K_STR)) return L->string(EB_STR_BYTES(x), EB_STR_LEN(x));
-  if (eb_kind_is(x, K_PAIR)) {
+  if (eb_is_pair(x)) {
     long n = 0;
     V p = x;
-    for (; eb_kind_is(p, K_PAIR); p = EB_OBJ(p)[2]) n++;
+    for (; eb_is_pair(p); p = eb_pcdr(p)) n++;
     V *xs = malloc((size_t)(n ? n : 1) * sizeof(V));
     if (!xs) eb_trap("out of memory");
     p = x;
-    for (long i = 0; i < n; i++, p = EB_OBJ(p)[2]) xs[i] = eb_to_unit(L, u, EB_OBJ(p)[1]);
+    for (long i = 0; i < n; i++, p = eb_pcdr(p)) xs[i] = eb_to_unit(L, u, eb_pcar(p));
     V r = eb_to_unit(L, u, p);
     for (long i = n - 1; i >= 0; i--) r = L->cons(xs[i], r);
     free(xs);
@@ -2717,8 +2832,8 @@ static V eb_to_unit(eb_unit_lib *L, long u, V x) {
   }
   if (eb_kind_is(x, K_MAP)) {
     V m = L->empty_map();
-    for (V ks = eb_map_keys(x); ks != EB_NIL; ks = EB_OBJ(ks)[2]) {
-      V k = EB_OBJ(ks)[1];
+    for (V ks = eb_map_keys(x); ks != EB_NIL; ks = eb_pcdr(ks)) {
+      V k = eb_pcar(ks);
       V kv[2] = {x, k};
       m = L->map_set(m, eb_to_unit(L, u, k), eb_to_unit(L, u, eb_map_get(2, kv)));
     }
@@ -2778,7 +2893,7 @@ static V eb_c_hosted_call(V unit, V fv, V args) {
   for (V p = args; p != EB_NIL; p = eb_cdr(p)) n++;
   V *xs = malloc((size_t)(n ? n : 1) * sizeof(V)), p = args;
   if (!xs) eb_trap("out of memory");
-  for (long i = 0; i < n; i++, p = EB_OBJ(p)[2]) xs[i] = eb_to_unit(L, u, EB_OBJ(p)[1]);
+  for (long i = 0; i < n; i++, p = eb_pcdr(p)) xs[i] = eb_to_unit(L, u, eb_pcar(p));
   V out = 0;
   fflush(stdout);
   const char *what = L->call((V)eb_ival(fv, "hosted"), n, xs, &out);
@@ -3081,7 +3196,7 @@ static void eb_img_item(eb_imager *w, V v) {
       else w->nsyms++;
     }
     eb_img_bytes(t, " s", s, (long)strlen(s));
-  } else if (w->fork && eb_before_fork(EB_OBJ(v)))
+  } else if (w->fork && EB_ISREF(v) && eb_before_fork(EB_REFOBJ(v)))
     eb_text_put(t, num, snprintf(num, sizeof num, " o%016lx", (unsigned long)v)); /* fixed width: sizes don't follow ASLR */
   else if (eb_kind_is(v, K_STR)) eb_img_bytes(t, " \"", EB_STR_BYTES(v), EB_STR_LEN(v));
   else if (eb_kind_is(v, K_CLO)) w->bad = v;
@@ -3129,8 +3244,12 @@ static V eb_image_dump(V v, V prims, V fork) {
   for (long k = 0; k < w.nobjs && !w.bad; k++) {
     eb_text_puts(&w.t, "\n");
     V x = w.objs[k];
-    V *p = EB_OBJ(x);
     char num[40];
+    if (EB_ISRUN(x)) { /* a pair in a run: a pair in the image, as it was before 126 */
+      eb_text_puts(&w.t, "P"), eb_img_item(&w, eb_pcar(x)), eb_img_item(&w, eb_pcdr(x));
+      continue;
+    }
+    V *p = EB_OBJ(x);
     long kind = EB_KIND(p);
     if (kind == K_PAIR) eb_text_puts(&w.t, "P"), eb_img_item(&w, p[1]), eb_img_item(&w, p[2]);
     else if (kind == K_VEC || kind == K_REC) {
@@ -3289,7 +3408,7 @@ static long eb_unimg_map_index(eb_unmaps *u, V v) { /* v's object number, if it 
   return -1;
 }
 static void eb_unimg_ready(eb_unmaps *u, V v) { /* build the maps v holds */
-  while (eb_kind_is(v, K_PAIR)) eb_unimg_ready(u, EB_OBJ(v)[1]), v = EB_OBJ(v)[2];
+  while (eb_is_pair(v)) eb_unimg_ready(u, eb_pcar(v)), v = eb_pcdr(v);
   if (eb_kind_is(v, K_VEC) || eb_kind_is(v, K_REC))
     for (long i = 0, n = EB_NSHOWN(EB_OBJ(v)); i < n; i++) eb_unimg_ready(u, EB_OBJ(v)[1 + i]);
   else if (eb_kind_is(v, K_MAP) || eb_kind_is(v, K_BLD)) {
@@ -3483,9 +3602,9 @@ static int eb_eqv(V a, V b) { /* eq?: atoms by value, as stage 0 does */
   return 0;
 }
 static int eb_equal(V a, V b) {
-  while (eb_kind_is(a, K_PAIR) && eb_kind_is(b, K_PAIR)) {
-    if (!eb_equal(EB_OBJ(a)[1], EB_OBJ(b)[1])) return 0;
-    a = EB_OBJ(a)[2], b = EB_OBJ(b)[2];
+  while (eb_is_pair(a) && eb_is_pair(b)) {
+    if (!eb_equal(eb_pcar(a), eb_pcar(b))) return 0;
+    a = eb_pcdr(a), b = eb_pcdr(b);
   }
   if (eb_kind_is(a, K_VEC) && eb_kind_is(b, K_VEC)) {
     long n = EB_NFIELDS(EB_OBJ(a));
@@ -3563,11 +3682,11 @@ static void eb_show(FILE *o, V v, int top) {
       }
       fputc('"', o);
     }
-  } else if (eb_kind_is(v, K_PAIR)) {
+  } else if (eb_is_pair(v)) {
     fputc('(', o);
-    for (int first = 1; eb_kind_is(v, K_PAIR); v = EB_OBJ(v)[2], first = 0) {
+    for (int first = 1; eb_is_pair(v); v = eb_pcdr(v), first = 0) {
       if (!first) fputc(' ', o);
-      eb_show(o, EB_OBJ(v)[1], 0);
+      eb_show(o, eb_pcar(v), 0);
     }
     if (v != EB_NIL) {
       fputs(" . ", o);
@@ -3644,6 +3763,7 @@ long eb_tag(V v) {
   if (v == EB_TRUE || v == EB_FALSE) return 1;
   if (eb_isint(v)) return 2;
   if (EB_ISSYM(v)) return 3;
+  if (EB_ISRUN(v)) return 4; /* a pair in a run (126) */
   if (EB_ISPTR(v)) return 3 + EB_KIND(EB_OBJ(v)); /* 4 pair 6 str 7 clo 8 vec 9 rec 10 builder 11 map 13 float */
   return -1;
 }
@@ -3652,8 +3772,8 @@ V eb_host_mkint(long n) { return eb_int(n); }
 double eb_host_flt(V v) { return eb_fval_of(v); }
 V eb_host_mkflt(double x) { return eb_flt(x); }
 V eb_host_cons(V a, V d) { return eb_cons(a, d); }
-V eb_host_car(V p) { return EB_OBJ(p)[1]; }
-V eb_host_cdr(V p) { return EB_OBJ(p)[2]; }
+V eb_host_car(V p) { return eb_pcar(p); }
+V eb_host_cdr(V p) { return eb_pcdr(p); }
 V eb_host_intern(const char *s) { return eb_intern(s); }
 const char *eb_host_sym_name(V s) { return eb_sym_name(s); }
 V eb_host_string(const char *s, long n) { return eb_string(s, n); }
@@ -3870,7 +3990,7 @@ EB_J2(string_ref, "string-ref", eb_string_ref(a, b))
 EB_J1(neg, "negate", eb_neg(a))
 EB_J1(not, "not", EB_BOOL(!eb_cond(a, "not")))
 EB_J1(null, "null?", EB_BOOL(a == EB_NIL))
-EB_J1(pair, "pair?", EB_BOOL(eb_kind_is(a, K_PAIR)))
+EB_J1(pair, "pair?", EB_BOOL(eb_is_pair(a)))
 EB_J1(car, "car", eb_car(a))
 EB_J1(cdr, "cdr", eb_cdr(a))
 EB_J1(vector_length, "vector-length", eb_vector_length(a))
@@ -4043,7 +4163,7 @@ static V eb_c_patch(V steps, V info, V slow, V record) {
           if (!c) eb_trap("out of memory");
           memcpy(c, EB_STR_BYTES(k), (size_t)EB_STR_LEN(k)), c[EB_STR_LEN(k)] = 0;
           v = (uint64_t)c;
-        } else if (EB_ISPTR(k)) {
+        } else if (EB_ISREF(k)) {
           munmap(code, len), free(at);
           return EB_FALSE; /* a constant on the heap moves: the tiers go on to cc */
         } else v = (uint64_t)k;
