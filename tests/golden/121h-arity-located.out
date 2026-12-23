@@ -1,0 +1,14 @@
+3 6 2 3
+compiled, when compiling: #t
+=== an interpreted lambda, given 2 for 1
+LangError: arity: #<fn> wants 1 got 2
+  at 121h-arity-located.ella:18:17
+=== a lambda of 4, given 5
+LangError: arity: #<fn> wants 4 got 5
+  at 121h-arity-located.ella:20:19
+=== a compiled function, given 2 for 1
+LangError: arity: #<fn one> wants 1 got 2
+  at 121h-arity-located.ella:18:17
+=== a compiled lambda, given 2 for 1
+LangError: arity: #<fn> wants 1 got 2
+  at 121h-arity-located.ella:18:17

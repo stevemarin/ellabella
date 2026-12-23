@@ -480,6 +480,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `EB_CALLV(f, n, (V[]){...})`; `eb_call` and `eb_apply_list` take any number. The evaluator's function of more than 4
   is called through `eb_trampv`, a patched one through `eb_jit_clov`. hosted.eb's `comp-global` makes such a def a
   closure in a shared unit too, `compilable-call?` takes any number, and `patch-steps` and `pt-call` patch them.
+- Since 121h `eb_apply_hook` checks the number an evaluator closure (core.eb's `closure`, its params a `core` of names)
+  is given before it clears `eb_pos`, so a wrong call traps at the call's position, as the evaluator locates it; and
+  `eb_code`'s check says what the evaluator's says (`eb_arity_trap`: `arity: #<fn> wants 1 got 2`).
 - Since 121f a keyed unit's resolver answers `%callees`, and hosted.eb's `unit-main` then returns
   `(value . ((name . closure) ...))`, a closure of each module-level function the unit took in; native.eb's `shared-fn`
   hands them to `callees-compiled!`, which makes each one's tier compiled (stage 2) with it, unless it is interpreted

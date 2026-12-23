@@ -15,4 +15,6 @@ all compiled, when compiling: #t
 
 === the wrong number: the evaluator's error
 LangError: arity: #<fn> wants 4 got 5
+  at 121g-many-parameters.ella:50:27
 LangError: arity: #<fn seven> wants 7 got 6
+  at 121g-many-parameters.ella:54:34

@@ -50,7 +50,8 @@ experiments/120f-profile-hints.ella                  0         0       0        
 experiments/121c-unboxed-floats.ella                 8         3       0        8
 experiments/121d-compiled-builders.ella              6         0       0        1
 experiments/121f-callees-compiled.ella               6         3       0        4
-experiments/121g-many-parameters.ella                9         6       0        6
+experiments/121g-many-parameters.ella                9         5       0        6
+experiments/121h-arity-located.ella                  4         1       0        0
 experiments/122-patching.ella                       14         5       0        8
 experiments/122b-more-patching.ella                 11         3       0        8
 experiments/123-hints.ella                          13         6       0        7
@@ -160,4 +161,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2244      1035       0      111
+total                                             2248      1035       0      111

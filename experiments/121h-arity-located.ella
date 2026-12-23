@@ -1,0 +1,36 @@
+# 121h — arity errors located alike in both tiers
+#
+#   ./eb experiments/121h-arity-located.ella
+#
+# A function called with the wrong number of arguments is the call's error:
+# the evaluator locates it at the call. Compiled code didn't: calling an
+# interpreted lambda, it handed the evaluator the call without its
+# position, so the error was located at the lambda; calling a compiled
+# one, its message was "arity: wrong number of arguments". Now compiled
+# code checks an interpreted closure's number before handing it over, and
+# both tiers word the error alike, so this prints the same interpreted and
+# compiled: messages and locations (its golden has no --compile twin).
+
+import "../lib/std.ella" compile
+
+# each @compile (123): compiled code from its first call
+@compile
+def call_it(f): f(1, 2)
+@compile
+def call_five(f): f(1, 2, 3, 4, 5)
+@compile
+def one(x): x + 1
+@compile
+def adder(n): (x) => x + n
+print(call_it((a, b) => a + b), call_five((a, b, c, d, e) => a + e), one(1), adder(1)(2))
+print("compiled, when compiling:", not compiling?() or (compiled?(call_it) and compiled?(call_five) and compiled?(one) and compiled?(adder)))
+
+print("=== an interpreted lambda, given 2 for 1")
+print(cdr(try(() => call_it((x) =>
+  x))))
+print("=== a lambda of 4, given 5")
+print(cdr(try(() => call_five((a, b, c, d) => a))))
+print("=== a compiled function, given 2 for 1")
+print(cdr(try(() => call_it(one))))
+print("=== a compiled lambda, given 2 for 1")
+print(cdr(try(() => call_it(adder(1)))))

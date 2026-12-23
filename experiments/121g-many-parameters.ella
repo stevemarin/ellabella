@@ -15,7 +15,7 @@
 # calls of 5 to 7 arguments in each direction (compiled to compiled, to
 # the evaluator's function, through apply), and the arity error.
 
-import "../lib/std.ella" compile split_lines
+import "../lib/std.ella" compile
 
 def warm(f, k):
     if k == 0: nil
@@ -60,8 +60,7 @@ print(spread(seven, [7, 6, 5, 4, 3, 2, 1], 2), spread(mix, [1, 2, 3, 4, 5, 2], 1
 
 print("")
 print("=== the wrong number: the evaluator's error")
-# (its message: where compiled code reports a lambda's arity error isn't
-# where the evaluator does, for a call of any number)
-def message(r): car(split_lines(cdr(r)))
+# (located at the call in both tiers since 121h)
+def message(r): cdr(r)
 print(message(try(() => via((a, b, c, d) => a, 1))))
 print(message(try(() => spread(seven, [1, 2, 3, 4, 5, 6], 1))))

@@ -1441,9 +1441,16 @@ static V eb_closure(void *code, long arity, long n, const V *fv) {
   return (V)p;
 }
 static void *eb_code_other(V f, long arity); /* below: a function of the native program's evaluator */
+/* a call with the wrong number of arguments: the call's error, at its
+   position, worded as the evaluator's (121h) */
+static void eb_arity_trap(long wants, long got) {
+  char m[96];
+  snprintf(m, sizeof m, "arity: #<fn> wants %ld got %ld", wants, got);
+  eb_trap(m);
+}
 static inline void *eb_code(V f, long arity) {
   if (!eb_kind_is(f, K_CLO)) return eb_code_other(f, arity);
-  if ((long)EB_OBJ(f)[2] != arity) eb_trap("arity: wrong number of arguments");
+  if ((long)EB_OBJ(f)[2] != arity) eb_arity_trap((long)EB_OBJ(f)[2], arity);
   return (void *)EB_OBJ(f)[1];
 }
 #define EB_CALL0(f) ((V(*)(V))eb_code((f), 0))(f)
@@ -2247,6 +2254,12 @@ static V eb_apply_hook(V f, long n, const V *xs) {
      function's errors are located by the evaluator (82) */
   const char *pos = eb_pos;
   if (!(eb_kind_is(f, K_REC) && strcmp(eb_sym_name(EB_OBJ(f)[1]), "prim") == 0)) eb_pos = 0;
+  /* but an interpreted closure (core.eb's, params a core of names) given the
+     wrong number is the call's error, as the evaluator locates it (121h) */
+  if (eb_record_of(f, eb_intern("closure")) && EB_NSHOWN(EB_OBJ(f)) > 2 && eb_record_of(EB_OBJ(f)[2], eb_intern("core"))) {
+    long k = EB_UNFIX(eb_vector_length(EB_OBJ(EB_OBJ(f)[2])[2]));
+    if (k != n) eb_pos = pos, eb_arity_trap(k, n);
+  }
   V r = EB_CALL2(hook, f, args);
   eb_pos = pos;
   return r;
