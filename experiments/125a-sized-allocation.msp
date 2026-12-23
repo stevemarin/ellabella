@@ -1,0 +1,46 @@
+; 125a — allocation sized while generating
+;
+;   ./eb experiments/125a-sized-allocation.msp
+;
+; A vector a staged loop built grew in a builder (125: its storage
+; realloc'd as push! filled it, doubling), though the code generating the
+; loop knew how many it would yield. Now a stream
+; (lib/streams.eb) carries its size, code for how many elements it yields,
+; computed once before the loop: a range's, a vector's or a list's length,
+; kept by s-map, the lesser by s-take and s-zip-with, unknown after s-filter,
+; s-take-while and s-flat-map. s-into and s-to-vector, new consumers, give
+; a builder of known size its room once (reserve!, 123d), so it never
+; grows, and freeze! makes its storage the vector (127). Not built: a
+; string of known pieces.
+;
+; The acceptance test: such a loop allocating its result once, in a hosted
+; unit (62's meters: the arena's words are the same, the storage outside it
+; since 127, so builder-growths counts), with the same output as the
+; filter's that grows.
+
+(import "../lib/streams.eb")
+
+(def squares-code `(fn (n) (builder-growths ~(s-into (s-map (fn (x) `(* ~x ~x)) (s-range `0 `n))))))
+(def kept-code `(fn (n) (builder-growths ~(s-into (s-filter (fn (x) `(>= ~x 0)) (s-map (fn (x) `(* ~x ~x)) (s-range `0 `n)))))))
+(print "=== the generated loop, its builder reserved before it")
+(print `(fn (n) ~(s-into (s-map (fn (x) `(* ~x ~x)) (s-range `0 `n)))))
+
+(def squares (hosted-load `(fn (n) ~(s-to-vector (s-map (fn (x) `(* ~x ~x)) (s-range `0 `n))))))
+(def kept (hosted-load `(fn (n) ~(s-to-vector (s-filter (fn (x) `(>= ~x 0)) (s-map (fn (x) `(* ~x ~x)) (s-range `0 `n)))))))
+(def growths (hosted-load squares-code))
+(def growths-kept (hosted-load kept-code))
+(def (heap f) (map cdr (hosted-heap f)))   ; (allocated collections copied peak builders), since last asked
+
+(print "")
+(print "=== 1000000 squares, in a hosted unit")
+(let* ((a (do (hosted-heap squares) (squares 1000000))) (ma (heap squares))
+       (b (do (hosted-heap kept) (kept 1000000))) (mb (heap kept)))
+  (do (print "  the same vectors:" (equal? a b) (vector-length a) (vector-ref a 999999))
+      (print "  sized: its builder grown" (growths 1000000) "time (the reserve!);" (car ma) "words allocated in the arena")
+      (print "  filtered, its size unknown: grown" (growths-kept 1000000) "times;" (car mb) "words allocated in the arena")))
+
+(print "")
+(print "=== sizes through the other streams")
+(print ((run `(fn (l) ~(s-to-vector (s-take `2 (s-of-list `l))))) (list 7 8 9))
+       ((run `(fn (v w) ~(s-to-vector (s-zip-with (fn (x y) `(+ ~x ~y)) (s-of-vector `v) (s-of-vector `w))))) (vector 1 2 3) (vector 10 20))
+       ((run `(fn (n) ~(s-to-vector (s-range `n `3)))) 5))

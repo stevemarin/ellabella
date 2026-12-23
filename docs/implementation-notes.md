@@ -528,6 +528,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 124c `static-name?` takes `in-def`: a `print` a def the statement reaches names is static, noted in its `seen`
   as `%prints`, so `static-form?` answers `'prints`; a suggestion's slot 6 and the JSON's `prints` say so, and
   `prof-suggest-out` and server.js's diagnostic add that its lines would be printed while building.
+- Since 125a a stream (lib/streams.eb) is `(init step . size)`, its size code for how many elements it yields or `#f`
+  (`sized-stream`, `s-size`; tested with `code?`, since `eq?` on code is lifted). `s-into` folds `push!` over a builder
+  made `(reserve! (transient (vector)) size)` when the size is known, and `s-to-vector` freezes it.
 - Since 123c a staged function's record (later.eb's `make-staged`) has a slot 8, its hints: `@static` sets its 0, and
   `staged-apply2` runs a call with values through `entry`, not the erasure, unless generating or erasing (the
   `staged-erasure` prim counts as erasing); `@dynamic` puts its parameters in its 1, and `entry` is then

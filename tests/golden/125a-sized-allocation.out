@@ -1,0 +1,17 @@
+=== the generated loop, its builder reserved before it
+`(fn (n_1)
+   (letrec ((f_2
+              (fn (x_3 x_4)
+                (if (>= x_4 n_1)
+                  x_3
+                  (let t_5 (* x_4 x_4)
+                    (f_2 (do (push! x_3 t_5) x_3) (unchecked-add x_4 1)))))))
+     (f_2 (reserve! (transient (vector)) (if (< n_1 0) 0 (- n_1 0))) 0)))
+
+=== 1000000 squares, in a hosted unit
+  the same vectors: #t 1000000 999998000001
+  sized: its builder grown 1 time (the reserve!); 5 words allocated in the arena
+  filtered, its size unknown: grown 18 times; 5 words allocated in the arena
+
+=== sizes through the other streams
+#(7 8) #(11 22) #()

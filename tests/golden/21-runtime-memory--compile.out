@@ -46,4 +46,4 @@
 
 === generation is a phase: what the generator makes vs what it keeps
   19, 16 functions   made: pairs 320   code values 266   kept: 1 code value of 429 nodes
-  17 zz              made: pairs 569   code values 99   kept: 1 code value of 194 nodes
+  17 zz              made: pairs 582   code values 109   kept: 1 code value of 194 nodes

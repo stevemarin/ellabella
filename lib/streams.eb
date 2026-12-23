@@ -10,7 +10,7 @@
 ;; program runs, or with (import~ ...) to build them while the file loads.
 
 (export stream s-init s-step s-range s-of-list s-of-vector s-map s-filter s-take s-take-while
-        s-flat-map s-zip-with s-fold s-sum s-count s-from s-indices s-windows s-guarded)
+        s-flat-map s-zip-with s-fold s-sum s-count s-from s-indices s-windows s-guarded sized-stream s-size s-into s-to-vector)
 
 ;; ---- states: static data with code at the leaves
 (def (shape st)
@@ -26,13 +26,13 @@
                         (cons (cons (car a) (car b)) (cdr b)))))
         (else (cons sh cs))))
 
-;; ---- a stream: (init . step); (step st skip yield done) -> code
-(def (stream init step) (cons init step))
+;; ---- a stream: (init step . size), its size at the end (125a); (step st skip yield done) -> code
+(def (stream init step) (sized-stream init step #f))
 (def (s-init s) (car s))
-(def (s-step s) (cdr s))
+(def (s-step s) (cadr s))
 
 (def (s-range a b)              ; i < b, so i + 1 can't overflow: unchecked (36)
-  (stream a (fn (i skip yield done) `(if (>= ~i ~b) ~(done) ~(yield i `(unchecked-add ~i 1))))))
+  (sized-stream a (fn (i skip yield done) `(if (>= ~i ~b) ~(done) ~(yield i `(unchecked-add ~i 1)))) `(if (< ~b ~a) 0 (- ~b ~a))))
 ;; Indices as proofs (40): each element is a proof, not code, for slices.eb's
 ;; at and at-offset; (proof-index p) is the index's code. The loop tests the
 ;; index against the least of the vectors' lengths, so each is in bounds
@@ -64,26 +64,26 @@
                       ~(yield (index-proof i vs klo khi) `(unchecked-add ~i 1))))))
            (error "range out of bounds" start end)))))
 (def (s-of-list l)
-  (stream l (fn (l skip yield done) `(if (null? ~l) ~(done) ~(yield (genlet `(car ~l)) `(cdr ~l))))))
-(def (s-of-vector v)            ; v: code for a vector, which is a slice in C (27)
+  (sized-stream l (fn (l skip yield done) `(if (null? ~l) ~(done) ~(yield (genlet `(car ~l)) `(cdr ~l)))) `(length ~l)))
+(def (vector-steps v)           ; s-of-vector's, unsized; v: code for a vector, which is a slice in C (27)
   ;; The step tests i against the length just before it reads, so the read
   ;; needs no check (28), and i + 1 can't overflow (36). v must be a
   ;; variable for C to trust that.
   (stream `0 (fn (i skip yield done)
     `(if (>= ~i (vector-length ~v)) ~(done) ~(yield (genlet `(unchecked-ref ~v ~i)) `(unchecked-add ~i 1))))))
 (def (s-map f s)
-  (stream (s-init s) (fn (st skip yield done)
-    ((s-step s) st skip (fn (x st2) (yield (genlet (f x)) st2)) done))))
+  (sized-stream (s-init s) (fn (st skip yield done)
+    ((s-step s) st skip (fn (x st2) (yield (genlet (f x)) st2)) done)) (s-size s)))
 (def (s-filter p s)
   (stream (s-init s) (fn (st skip yield done)
     ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(skip st2))) done))))
 (def (s-take n s)
-  (stream (cons n (s-init s)) (fn (st skip yield done)
+  (sized-stream (cons n (s-init s)) (fn (st skip yield done)
     `(if (<= ~(car st) 0) ~(done)
          ~((s-step s) (cdr st)
              (fn (st2) (skip (cons (car st) st2)))
              (fn (x st2) (yield x (cons `(- ~(car st) 1) st2)))
-             done)))))
+             done))) (if (code? (s-size s)) (size-min `(if (< ~n 0) 0 ~n) (s-size s)) #f)))
 (def (s-take-while p s)
   (stream (s-init s) (fn (st skip yield done)
     ((s-step s) st skip (fn (x st2) `(if ~(p x) ~(yield x st2) ~(done))) done))))
@@ -100,7 +100,7 @@
              (fn (y i) (yield y (list 'inner o x i)))
              (fn () (skip (list 'outer o))))))))))
 (def (s-zip-with f s1 s2)
-  (stream (list 'left (s-init s1) (s-init s2)) (fn (st skip yield done)
+  (sized-stream (list 'left (s-init s1) (s-init s2)) (fn (st skip yield done)
     (let right (fn (a b x)        ; have x from s1; pull from s2
                  ((s-step s2) b
                     (fn (b2) (skip (list 'right a b2 x)))
@@ -111,7 +111,8 @@
              (fn (a2) (skip (list 'left a2 (caddr st))))
              (fn (x a2) (right a2 (caddr st) x))
              done)
-          (right (cadr st) (caddr st) (cadddr st)))))))
+          (right (cadr st) (caddr st) (cadddr st)))))
+    (if (and (code? (s-size s1)) (code? (s-size s2))) (size-min (s-size s1) (s-size s2)) #f)))
 
 ;; ---- the consumer: one generated function per state shape
 (def (s-fold f z s)
@@ -132,3 +133,19 @@
 (def (s-from a)                 ; a, a+1, ... forever
   (stream a (fn (i skip yield done) (yield i `(+ ~i 1)))))
 
+;; ---- sizes (125a): code for how many elements a stream yields, computed
+;; once before the loop, or #f where only running it can tell (a filter).
+;; A size is tested with code?: eq? on code would be lifted into the code.
+(def (sized-stream init step size) (cons init (cons step size)))
+(def (s-size s) (cddr s))
+(def (s-of-vector v) (let s (vector-steps v) (sized-stream (s-init s) (s-step s) `(vector-length ~v))))
+(def (size-min a b) `(if (< ~a ~b) ~a ~b))   ; the lesser of two sizes, both code
+;; Into a vector: code for a builder holding s's elements, and for the
+;; vector. A stream whose size is known gets its room once (reserve!, 123d),
+;; so the builder never grows; one that isn't, a filter's, grows as push!
+;; needs.
+(def (s-into s)
+  (s-fold (fn (b x) `(do (push! ~b ~x) ~b))
+          (if (code? (s-size s)) `(reserve! (transient (vector)) ~(s-size s)) `(transient (vector)))
+          s))
+(def (s-to-vector s) `(freeze! ~(s-into s)))
