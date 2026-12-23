@@ -2769,15 +2769,15 @@
 ;; A unit shares this program's heap (68), so its value is the compiled
 ;; function itself, a C closure, and a call passes its arguments as they
 ;; are. What is called while a meter runs is interpreted (66: it counts what
-;; the evaluator makes, so what it counts doesn't follow the clock), and so
-;; is a call with more arguments than a C closure is called with (4), or
-;; with a builder, which is written only in its arena (49), a check compiled
-;; code doesn't make. A call while generating is compiled (70: islands).
+;; the evaluator makes, so what it counts doesn't follow the clock). A
+;; call with a builder is compiled since 121d (compiled code checks its
+;; arena), and one of more than 4 arguments since 121g (an array). A call
+;; while generating is compiled (70: islands).
 (def (shared-fn c path)
   (let r (unit-call (fn () ((cc-load c) path)))
     (if (and (eq? (cadr r) 'shared) (host-fn? (cddr r))) (cddr r) 'no)))
 (def (compilable-call? xs)          ; and not while a meter runs: it counts what the evaluator makes
-  (and (eq? (st 31) #f) (<= (length xs) 4)))   ; a builder too, since 121d (compiled code checks its arena)
+  (eq? (st 31) #f))                 ; a builder too, since 121d (compiled code checks its arena); any number, since 121g
 (def (fn-valued? d)                ; (fn ...), or a letrec whose value is one of its functions
   (and (pair? d)
        (or (fn-form? d)
@@ -3060,7 +3060,7 @@
   (let fs (if (core? d) (core-items d) (vector))
     (if (not (and (= (vector-length fs) 3) (eq? (vector-ref fs 0) 'fn) (core? (vector-ref fs 1)))) #f
         (let ps (vector->list (core-items (vector-ref fs 1)))
-          (if (not (and (patch-params? ps) (<= (length ps) 4))) #f
+          (if (not (patch-params? ps)) #f
               (let* ((n (length ps)) (key (patch-key!))
                      (reg (transient (vector)))   ; its islands (R2)
                      (pst (do (map-set! (st 38) key reg) (transient (vector (transient (vector)) (+ n 1) self n globals key reg))))
@@ -3178,8 +3178,7 @@
 (def (pt-pos! st w) (if (and (str? w) (not (equal? w ""))) (pt-emit! st 'pos 0 0 0 0 w "pos") nil))
 (def (pt-call h as w dst env tl st)
   (let* ((n (length as)) (b (assoc h env)) (pr (if (pair? b) #f (patch-prim h n))))
-    (cond ((> n 4) (error "patch: a call of more than 4"))
-          ((pair? b)                ; a variable's function
+    (cond ((pair? b)                ; a variable's function
            (let* ((at (pt-block! st n)) (ok (pt-args as at env st)))
              (do (pt-pos! st w) (pt-emit! st 'apply dst (cadr b) n at nil "call") (pt-ret tl dst st) #f)))
           ((and (eq? h (pt-self st)) (= n (pt-arity st)))   ; itself

@@ -476,6 +476,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 121d `compilable-call?` takes builders and `evaluators-own` is `print`, `error` and the effects: hosted.eb's
   `arena-guard` wraps a builder write as `(eb_arena_ok(b) ? write : eb_r1(name, ...))` and `transient` as
   `eb_transient_here`.
+- Since 121g a C closure of more than 4 parameters is `V(*)(V self, long n, const V *a)`, called with
+  `EB_CALLV(f, n, (V[]){...})`; `eb_call` and `eb_apply_list` take any number. The evaluator's function of more than 4
+  is called through `eb_trampv`, a patched one through `eb_jit_clov`. hosted.eb's `comp-global` makes such a def a
+  closure in a shared unit too, `compilable-call?` takes any number, and `patch-steps` and `pt-call` patch them.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

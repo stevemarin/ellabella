@@ -1,0 +1,67 @@
+# 121g — functions of more than 4 parameters compiled on their own
+#
+#   ./eb experiments/121g-many-parameters.ella
+#
+# A C closure was called with its arguments as C parameters, up to 4, so a
+# function of 5 or more was compiled only inside a caller's unit: called
+# from the evaluator it stayed interpreted, and patching (122) refused it.
+# Now a function of more than 4 parameters takes them as an array, V
+# (*)(V self, long n, const V *a) (runtime/eb.c's EB_CALLV), as the
+# evaluator's own functions do through a trampoline: compiled code calls any
+# function with any number of arguments, a unit's function of 5 is a C
+# closure the evaluator calls, and a patched one is too.
+#
+# What it must keep, interpreted, patched or compiled: the same results,
+# calls of 5 to 7 arguments in each direction (compiled to compiled, to
+# the evaluator's function, through apply), and the arity error.
+
+import "../lib/std.ella" compile split_lines
+
+def warm(f, k):
+    if k == 0: nil
+    else:
+        f()
+        warm(f, k - 1)
+
+print("=== a loop of 5, compiled on its own")
+def escapes(cr, ci, zr, zi, k):
+    if k == 100: 0
+    elif zr * zr + zi * zi > 4.0: 1
+    else: escapes(cr, ci, zr * zr - zi * zi + cr, 2.0 * zr * zi + ci, k + 1)
+warm(() => escapes(-0.5, 0.5, 0.0, 0.0, 0), 3000)
+print("escapes compiled, when compiling:", not compiling?() or compiled?(escapes))
+print(escapes(-0.5, 0.5, 0.0, 0.0, 0), escapes(1.0, 1.0, 0.0, 0.0, 0), escapes(-2.0, 0.0, 0.0, 0.0, 0))
+
+print("")
+print("=== one of 6, patched")
+def mix(a, b, c, d, e, n): if n == 0: a + 2 * b + 3 * c + 4 * d + 5 * e else: mix(b, c, d, e, a, n - 1)
+warm(() => mix(1, 2, 3, 4, 5, 20), 200)
+print("mix patched or compiled, when compiling:", not compiling?() or patched?(mix) or compiled?(mix))
+print(mix(1, 2, 3, 4, 5, 0), mix(1, 2, 3, 4, 5, 1), mix(1, 2, 3, 4, 5, 7))
+
+print("")
+print("=== calls of 5 to 7 arguments from compiled code")
+# each @compile (123): compiled code from its first call
+@compile
+def seven(a, b, c, d, e, f, g): [a, b, c, d, e, f, g]
+@compile
+def five(a, b, c, d, e): a - b + c - d + e
+@compile
+def via(h, n): if n == 0: h(1, 2, 3, 4, 5) else: via(h, n - 1)
+@compile
+def known(n): if n == 0: seven(n, 1, 2, 3, 4, 5, 6) else: known(n - 1)
+@compile
+def spread(h, xs, n): if n == 0: apply(h, xs) else: spread(h, xs, n - 1)
+print("all compiled, when compiling:", not compiling?() or (compiled?(seven) and compiled?(five) and compiled?(via) and compiled?(known) and compiled?(spread)))
+print(via((a, b, c, d, e) => [e, d, c, b, a], 2))
+print(via(five, 0), via((a, b, c, d, e) => a * b * c * d * e, 5))
+print(known(4))
+print(spread(seven, [7, 6, 5, 4, 3, 2, 1], 2), spread(mix, [1, 2, 3, 4, 5, 2], 1))
+
+print("")
+print("=== the wrong number: the evaluator's error")
+# (its message: where compiled code reports a lambda's arity error isn't
+# where the evaluator does, for a call of any number)
+def message(r): car(split_lines(cdr(r)))
+print(message(try(() => via((a, b, c, d) => a, 1))))
+print(message(try(() => spread(seven, [1, 2, 3, 4, 5, 6], 1))))

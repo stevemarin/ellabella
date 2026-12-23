@@ -1247,6 +1247,9 @@ static inline void *eb_code(V f, long arity) {
 #define EB_CALL2(f, a, b) ((V(*)(V, V, V))eb_code((f), 2))(f, a, b)
 #define EB_CALL3(f, a, b, c) ((V(*)(V, V, V, V))eb_code((f), 3))(f, a, b, c)
 #define EB_CALL4(f, a, b, c, d) ((V(*)(V, V, V, V, V))eb_code((f), 4))(f, a, b, c, d)
+/* A function of more than 4 parameters (121g) takes them as an array: its
+   code is V (*)(V self, long n, const V *args) */
+#define EB_CALLV(f, n, ...) ((V(*)(V, long, const V *))eb_code((f), (n)))(f, n, __VA_ARGS__) /* ...: the array, a compound literal */
 static V eb_call(V f, long n, const V *a) {
   switch (n) {
   case 0: return EB_CALL0(f);
@@ -1255,8 +1258,7 @@ static V eb_call(V f, long n, const V *a) {
   case 3: return EB_CALL3(f, a[0], a[1], a[2]);
   case 4: return EB_CALL4(f, a[0], a[1], a[2], a[3]);
   }
-  eb_trap("a call with more than 4 arguments");
-  return EB_NIL;
+  return EB_CALLV(f, n, a);
 }
 
 /* A record (51): its tag, a symbol, then its fields. */
@@ -1294,12 +1296,11 @@ static V eb_record_tag(V r) {
   return EB_OBJ(r)[1];
 }
 static V eb_apply_list(V f, V xs) {
-  V a[4];
   long n = 0;
-  for (; eb_kind_is(xs, K_PAIR); xs = EB_OBJ(xs)[2]) {
-    if (n == 4) eb_trap("apply: more than 4 arguments");
-    a[n++] = EB_OBJ(xs)[1];
-  }
+  for (V p = xs; eb_kind_is(p, K_PAIR); p = EB_OBJ(p)[2]) n++;
+  V a[n > 0 ? n : 1];
+  n = 0;
+  for (; eb_kind_is(xs, K_PAIR); xs = EB_OBJ(xs)[2]) a[n++] = EB_OBJ(xs)[1];
   return eb_call(f, n, a);
 }
 
@@ -1703,10 +1704,11 @@ static V eb_tramp1(V f, V a) { return eb_apply_hook(f, 1, (V[]){a}); }
 static V eb_tramp2(V f, V a, V b) { return eb_apply_hook(f, 2, (V[]){a, b}); }
 static V eb_tramp3(V f, V a, V b, V c) { return eb_apply_hook(f, 3, (V[]){a, b, c}); }
 static V eb_tramp4(V f, V a, V b, V c, V d) { return eb_apply_hook(f, 4, (V[]){a, b, c, d}); }
+static V eb_trampv(V f, long n, const V *a) { return eb_apply_hook(f, n, a); }
 static void *eb_code_other(V f, long arity) {
   if (!eb_kind_is(f, K_REC)) eb_trap("not a function");
   void *t[5] = {(void *)eb_tramp0, (void *)eb_tramp1, (void *)eb_tramp2, (void *)eb_tramp3, (void *)eb_tramp4};
-  return t[arity];
+  return arity <= 4 ? t[arity] : (void *)eb_trampv;
 }
 /* (host-fn? x): is x a C closure (compiled code's function)? */
 static V eb_host_fn_p(V x) { return EB_BOOL(eb_kind_is(x, K_CLO)); }
@@ -3957,7 +3959,7 @@ static int eb_jit_tail(void *fr, long n, V *f, long from, V self) { /* 0: hot, t
   eb_jit_counts_of(self)->count++;
   eb_patch_ticks += eb_jit_counts_of(self)->per;
   if (eb_jit_hot(self) || eb_generating() || eb_deopt() || eb_any_code(n, f + from)) return 0;
-  V *ps[8];
+  V *ps[n > 0 ? n : 1];
   for (long i = 0; i < n; i++) ps[i] = &f[i];
   eb_tail((eb_frame *)fr, n, ps, f + from);
   return 1;
@@ -3967,11 +3969,12 @@ static V eb_jit_clo1(V self, V a) { return eb_jit_run(self, 1, (V[]){a}); }
 static V eb_jit_clo2(V self, V a, V b) { return eb_jit_run(self, 2, (V[]){a, b}); }
 static V eb_jit_clo3(V self, V a, V b, V c) { return eb_jit_run(self, 3, (V[]){a, b, c}); }
 static V eb_jit_clo4(V self, V a, V b, V c, V d) { return eb_jit_run(self, 4, (V[]){a, b, c, d}); }
+static V eb_jit_clov(V self, long n, const V *a) { return eb_jit_run(self, n, a); } /* 121g */
 static int eb_is_patched(V f) {
   if (!eb_kind_is(f, K_CLO)) return 0;
   void *c = (void *)EB_OBJ(f)[1];
   return c == (void *)eb_jit_clo0 || c == (void *)eb_jit_clo1 || c == (void *)eb_jit_clo2 || c == (void *)eb_jit_clo3 ||
-         c == (void *)eb_jit_clo4;
+         c == (void *)eb_jit_clo4 || c == (void *)eb_jit_clov;
 }
 
 static const struct { const char *name; void *fn; } eb_jit_fns[] = {
@@ -3996,7 +3999,7 @@ static V eb_c_patch(V steps, V info, V slow, V record) {
   if (!eb_kind_is(steps, K_VEC) || !eb_kind_is(info, K_VEC) || (EB_NSHOWN(EB_OBJ(info)) != 3 && EB_NSHOWN(EB_OBJ(info)) != 4))
     eb_trap("c-patch: expected a vector of steps and (nslots arity limit [per])");
   long n = EB_NSHOWN(EB_OBJ(steps)), nslots = EB_UNFIX(EB_FIELD(info, 0)), arity = EB_UNFIX(EB_FIELD(info, 1));
-  if (n == 0 || nslots > EB_JIT_SLOTS || arity < 0 || arity > 4 || nslots <= arity) return EB_FALSE;
+  if (n == 0 || nslots > EB_JIT_SLOTS || arity < 0 || nslots <= arity) return EB_FALSE;
   unsigned long *at = malloc((size_t)(n + 1) * sizeof *at);
   if (!at) eb_trap("out of memory");
   at[0] = 0;
@@ -4058,7 +4061,8 @@ static V eb_c_patch(V steps, V info, V slow, V record) {
   c->per = EB_NSHOWN(EB_OBJ(info)) > 3 && EB_ISFIX(EB_FIELD(info, 3)) ? EB_UNFIX(EB_FIELD(info, 3)) : 0;
   static void *clos[] = {(void *)eb_jit_clo0, (void *)eb_jit_clo1, (void *)eb_jit_clo2, (void *)eb_jit_clo3,
                          (void *)eb_jit_clo4};
-  return eb_closure(clos[arity], arity, 5, (V[]){EB_FIX((long)code), EB_FIX(nslots), slow, record, EB_FIX((long)c)});
+  return eb_closure(arity <= 4 ? clos[arity] : (void *)eb_jit_clov, arity, 5,
+                    (V[]){EB_FIX((long)code), EB_FIX(nslots), slow, record, EB_FIX((long)c)});
 #else
   (void)steps, (void)info, (void)slow, (void)record;
   return EB_FALSE;

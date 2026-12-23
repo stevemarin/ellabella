@@ -30,7 +30,7 @@ def escapes(cr, ci, zr, zi, k):
     if k == 100: 0
     elif zr * zr + zi * zi > 4.0: 1
     else: escapes(cr, ci, zr * zr - zi * zi + cr, 2.0 * zr * zi + ci, k + 1)
-# five parameters: compiled only in a caller's unit, as the benchmark's is
+# five parameters: compiled in its caller's unit, as the benchmark's is (and on its own since 121g)
 def point(cr, ci): escapes(cr, ci, 0.0, 0.0, 0)
 warm(() => point(-0.5, 0.5), 3000)
 print("point compiled, when compiling:", not compiling?() or compiled?(point))

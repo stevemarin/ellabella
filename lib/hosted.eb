@@ -27,9 +27,9 @@
 ;; Every binder gets a C name of its own, so source names may repeat.
 ;;
 ;; What it can't compile is an error that says so: set! and while (kernels
-;; only), run and code (staging inside the hosted tier is S5), a primitive
-;; runtime/eb.c doesn't have, and a call with more than 4 arguments to an
-;; unknown function. Builders, maps and try are the runtime's since 57, and
+;; only), run and code (staging inside the hosted tier is S5) and a
+;; primitive runtime/eb.c doesn't have; since 121g a function of more than 4
+;; parameters takes an array (EB_CALLV), so any call compiles. Builders, maps and try are the runtime's since 57, and
 ;; map-keys since 61 (in stage 0's order, that of the keys' content digests).
 ;; Since 73 an access a proof covers (unchecked-ref, unchecked-set!, which
 ;; only the standard library emits) has no bounds check, as in a kernel.
@@ -398,8 +398,6 @@
   (let g (global-entry x k)
     (cond ((eq? (car g) 'prim) (prim-closure x k))
           ((eq? (car g) 'dyn) (temp k (string-append "eb_global_ref(" (cadr g) ")")))   ; looked up when used (69)
-          ((and (eq? (car g) 'fn) (> (caddr g) 4) (shared-unit? k))   ; nothing calls a C closure of 5 (73)
-           (temp k (string-append "eb_global_ref(" (constant (k-st k) x) ")")))
           ((eq? (car g) 'fn) (closure-of g k))
           (else (cons nil (cadr g))))))
 
@@ -728,8 +726,9 @@
   (let* ((cf (cadr entry)) (arity (caddr entry)) (fv (cadddr entry)) (st (k-st k))
          (w (string-append cf "_clo")))
     (do (if (map-has? (st-done st) w) #f
-            (let* ((xs (map (fn (i) (string-append "a" (show i))) (range 0 arity)))
-                   (head (string-append "static V " w "(" (comma (cons "V self" (map (fn (x) (string-append "V " x)) xs))) ")")))
+            (let* ((xs (map (fn (i) (if (> arity 4) (string-append "a[" (show i) "]") (string-append "a" (show i)))) (range 0 arity)))
+                   (head (string-append "static V " w "(" (if (> arity 4) "V self, long n, const V *a"   ; 121g: an array past 4
+                                                            (comma (cons "V self" (map (fn (x) (string-append "V " x)) xs)))) ")")))
               (do (map-set! (st-done st) w #t)
                   (push! (st-protos st) (string-append head ";"))
                   (push! (st-funs st)
@@ -938,11 +937,10 @@
                        (with-lines (car p) (temp k (fixnum-call fx (cdr p) (at-pos at (r1-guard h (cdr p) ((prim-c pr) (cdr p)) k)))))
                        (with-lines (append (car p) (pos-lines at)) (temp k (r1-guard h (cdr p) (arena-guard h (cdr p) ((prim-c pr) (cdr p)) k) k)))))
                  (error "hosted:" h "takes" (prim-arity pr) "arguments, called with" (length args)))))
-          ((and (> (length args) 4) (shared-unit? k))   ; through the evaluator (70)
+          ((> (length args) 4)          ; 121g: its arguments as an array (the evaluator's function through a trampoline)
            (let* ((ph (comp h k env #f)) (p (seq (map (fn (a) (comp a k env #f)) args))))
              (with-lines (append (car ph) (append (car p) (pos-lines at)))
-                         (temp k (string-append "eb_apply_hook(" (cdr ph) ", " (show (length args)) ", " (c-array (cdr p)) ")")))))
-          ((> (length args) 4) (error "hosted: a call of an unknown function with more than 4 arguments"))
+                         (temp k (string-append "EB_CALLV(" (cdr ph) ", " (show (length args)) ", " (c-array (cdr p)) ")")))))
           (else
            (let* ((ph (comp h k env #f)) (p (seq (map (fn (a) (comp a k env #f)) args))))
              (with-lines (append (car ph) (append (car p) (pos-lines at)))
