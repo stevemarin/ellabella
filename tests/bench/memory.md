@@ -101,3 +101,26 @@ arena, checked at each write) and foreign resources (129).
 - **Reuse where generated code holds the last reference** (125b, to explore): a cell consumed and rebuilt in generated
   code reused in place, Perceus's reuse found from the code instead of a count.
 - **The memory hints** (123d) follow: a builder's capacity, `@region` for a loop.
+
+## Growables (127)
+
+127 made the growable newest object free at `freeze!` without moving it to the top of its region. A vector builder's
+storage was already outside the arena, `malloc`'d and grown by `realloc` (glibc moves a large block by remapping its
+pages, not by copying them), so `push!` was already a store and, now and then, a remap. Only `freeze!` copied. Now a
+builder's block has a word in front, and `freeze!` of one past 8192 elements writes the vector's header there and
+returns the block. The vector is a large object outside the arena that never moves. It belongs to the region it was
+frozen in: a collection of that region frees it if nothing reaches it and otherwise hands it to the region below,
+without copying it. Its elements are older than it, so no other collection can move them.
+[experiments/127-growables.msp](../../experiments/127-growables.msp) also checks that 20,000 pairs held by a large
+vector come through 154 collections intact:
+
+| what                                                  | before 127         | 127                      |
+| ----------------------------------------------------- | ------------------ | ------------------------ |
+| 10,000,000 pushes, then `freeze!`: words in the arena | 10,000,005 (above) | 5, none copied           |
+| `freeze!` of 10,000,000 elements                      | a copy, 15 ms      | a `realloc` down, ~15 µs |
+
+How often does a program have more than one growable at once? `EB_GROWABLES=1` counts the vector builders that grow
+past 8192 elements, and the most alive at once. Over the 143 experiments, 8 have one. Only 57 has two at once (its
+state vector and a test's). None of the AoC programs has one. So one growable at a time is the rule, and with the
+storage outside the arena, several at once cost nothing extra: 127 needs neither a second bump pointer nor interleaved
+chunks.

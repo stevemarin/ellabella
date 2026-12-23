@@ -1,0 +1,57 @@
+; 127 — growable objects last in their region
+;
+;   ./eb experiments/127-growables.msp
+;
+; A vector builder's storage is malloc'd and grows by realloc, which moves
+; large blocks by remapping pages (125 measured 5.4 ns a push). freeze!
+; copied it into the arena: 10,000,005 words for 10,000,000 elements.
+; Now a builder's block has a word in front, and freeze! of one past 8192
+; elements (runtime/eb.c's EB_LARGE) writes the vector's header there and
+; returns the block: a large object, out of the arena, that never moves.
+; Its elements are older than it (nothing is written after it is made), so
+; only a collection of the region it was frozen in can move what it points
+; to: that collection traces the large objects of the region it reaches,
+; frees the others, and hands the survivors to the region below. It lasts
+; exactly as long as its region would have kept it, without being copied.
+;
+; The acceptance test: a loop pushing 10,000,000 elements copies nothing;
+; and how often programs have more than one growable at once (the count
+; is EB_GROWABLES=1's, over every experiment: see the doc's last section).
+; The meters are a hosted unit's (62), exact.
+
+(def (heap f) (map cdr (hosted-heap f)))   ; (allocated collections copied peak builders)
+(def (once f n) (do (hosted-heap f) (let r (f n) (cons r (heap f)))))
+(def (ms ns) (string-append (show (/ ns 1000000)) " ms"))
+
+(print "=== 1. 10,000,000 pushes, then freeze!")
+(def pushes (hosted-load `(fn (n) (let b (transient (vector))
+   (letrec go (fn (i) (if (= i n) (let v (freeze! b) (+ (vector-length v) (vector-ref v (- n 1)))) (do (push! b i) (go (+ i 1)))))
+     (go 0))))))
+(let r (once pushes 10000000) (do
+  (print "  the answer:" (= (car r) 19999999))
+  (print "  words allocated in the arena:" (show (cadr r)) "; copied:" (show (cadddr r))
+         (if (< (cadr r) 100) "(the vector is the builder's block)" "(a copy)"))))
+(let r (once pushes 100)
+  (print "  100 pushes, for comparison: words allocated" (show (cadr r)) "(a small vector is copied into the arena, as before)"))
+
+(print "=== 2. freeze! takes a constant time past 8192")
+(def freeze-time (hosted-load `(fn (n) (let b (transient (vector))
+   (letrec go (fn (i) (if (= i n) (let* ((t0 (clock-ns)) (v (freeze! b))) (- (clock-ns) t0)) (do (push! b i) (go (+ i 1)))))
+     (go 0))))))
+(def (lo a b) (if (< a b) a b))
+(def (best3 n) (lo (freeze-time n) (lo (freeze-time n) (freeze-time n))))
+(let* ((small (best3 1000000)) (big (best3 10000000)))
+  (print "  freeze! of 1,000,000 elements and of 10,000,000:" (if (< big (+ (* 3 small) 1000000)) "alike" "proportional")
+         "(a copy of 10,000,000 words took 15 ms)"))
+
+(print "=== 3. what it holds survives its region's collections")
+(def held (hosted-load `(fn (n)
+   (letrec ((fill (fn (b i) (if (= i n) (freeze! b) (do (push! b (cons i (vector i i))) (fill b (+ i 1))))))
+            (churn (fn (k acc) (if (= k 0) acc (churn (- k 1) (cons k (if (> (length acc) 100) nil acc))))))
+            (sum (fn (v i s) (if (= i (vector-length v)) s (sum v (+ i 1) (+ s (car (vector-ref v i)) (vector-ref (cdr (vector-ref v i)) 1)))))))
+     (let v (fill (transient (vector)) 0)
+       (do (churn 200000 nil) (sum v 0 0)))))))
+(let r (once held 20000) (do
+  (print "  20000 pairs held by a large vector, then 200000 conses of garbage: the sum" (show (car r))
+         (if (= (car r) (* 2 199990000)) "is right" "is wrong"))
+  (print "  collections:" (show (caddr r)) "; the pairs were copied, the vector wasn't:" (if (< (cadddr r) 200000) "yes" "no"))))

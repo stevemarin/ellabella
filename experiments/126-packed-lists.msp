@@ -40,7 +40,7 @@
                                           (go 0))))))
 (def kept (hosted-load `(fn (n) (letrec go (fn (i acc) (if (= i 0) (length acc) (go (- i 1) (cons i acc)))) (go n nil)))))
 (let* ((mv (once from-vector 100000)) (mk (once kept 100000)))
-  (print "  vector->list of 100000:" (show (- (car mv) 100005)) "words for the list (its vector's 100005 aside)")
+  (print "  vector->list of 100000:" (show (- (car mv) 5)) "words for the list (5 aside: its builder, and a word marking where its vector was made, which since 127 is outside the arena)")
   (print "  100000 conses kept through a loop's tail calls:" (show (car mk)) "words made as pairs,"
          (show (caddr mk)) "copied by" (show (cadr mk)) "collections, as runs; a peak of" (show (cadddr mk))))
 

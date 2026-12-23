@@ -1,5 +1,5 @@
 === 1. what a list costs: words per element
-  vector->list of 100000: 100004 words for the list (its vector's 100005 aside)
+  vector->list of 100000: 100004 words for the list (5 aside: its builder, and a word marking where its vector was made, which since 127 is outside the arena)
   100000 conses kept through a loop's tail calls: 300000 words made as pairs, 379425 copied by 16 collections, as runs; a peak of 144370
 === 2. nth and length, a jump in a run
   the answers: #t

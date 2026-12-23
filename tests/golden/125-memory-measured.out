@@ -6,10 +6,10 @@ the same answers: #t
   300 square: keyed by a list #time 17 collections, 1274400 words copied; by an integer #time 0 collections
 === 2. words per element
   a list of 100000:  300000 words allocated in the arena
-  a vector of 100000: 100005 words (its builder's storage malloc'd, then copied in by freeze!)
+  a vector of 100000: 5 words (its builder's storage malloc'd; freeze! copied it in, 100005 words, until 127 made the block the vector)
 === 3. nth on a list of 500000
   100 walks to the end: #time (a vector-ref: a load)
 === 4. push! 10000000 times into one builder
- #time for 10000000 elements; 10000005 words allocated in the arena (freeze!'s vector)
+ #time for 10000000 elements; 5 words allocated in the arena (10000005 for freeze!'s copy until 127)
 === 5. a loop that makes garbage each step, at its tail calls
   1000000 steps: 12000000 words allocated, 2923 collections, 0 copied, peak 4104 words

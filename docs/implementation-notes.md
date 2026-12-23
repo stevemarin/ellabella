@@ -527,6 +527,15 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   runs. The walkers, images and `eb_tag` see a run's element as a pair, so meters, images and hosts are as before; the
   patcher refuses one as a constant. base.eb's `length` and `nth` are the primitives `list-length` and `list-drop`,
   which jump inside runs; the seed was refreshed for them.
+- Since 127 a vector builder's slots are a block with a word in front (runtime/eb.c's `eb_vslots`), and `freeze!` of
+  one past `EB_LARGE` (8192) elements writes the vector's header in that word and returns the block: a large object,
+  out of the arena, in `eb_shared`'s `larges` with the region it was born in (`born`, a word `freeze!` allocates in the
+  arena: a frame entered after it has a mark above it, which the arena's top would not be). Its elements are older than
+  it, so only a collection of that region can move them: `eb_copy` queues a large object of the region it reaches,
+  `eb_collect` scans the queue with the copy, frees the region's large objects it didn't reach and gives the others to
+  the region below (`born = mark`). `eb_in` and a builder's `hi` (`eb_ref_at`) see a large object as at its `born`;
+  `eb_host_reset` frees the call's. `EB_GROWABLES=1` prints, at exit, how many vector builders grew past `EB_LARGE`,
+  and the most at once.
 - Since 109 `./eb repl` (native-main's `--repl`, native.eb's `repl-command`) runs inputs in one program module,
   expand.eb's `repl-start!`: the preludes run as run-source runs them (`run-preludes!`), then a module for `repl.ella`
   in the current directory whose slot 18 lets `define-here` define a name again (the same `name·qN`, so closures see

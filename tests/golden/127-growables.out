@@ -1,0 +1,9 @@
+=== 1. 10,000,000 pushes, then freeze!
+  the answer: #t
+  words allocated in the arena: 5 ; copied: 0 (the vector is the builder's block)
+  100 pushes, for comparison: words allocated 105 (a small vector is copied into the arena, as before)
+=== 2. freeze! takes a constant time past 8192
+  freeze! of 1,000,000 elements and of 10,000,000: alike (a copy of 10,000,000 words took #time)
+=== 3. what it holds survives its region's collections
+  20000 pairs held by a large vector, then 200000 conses of garbage: the sum 399980000 is right
+  collections: 154 ; the pairs were copied, the vector wasn't: yes

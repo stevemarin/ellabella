@@ -65,7 +65,7 @@
                                        (go n))))))
 (let* ((ml (once a-list 100000)) (mv (once a-vector 100000)))
   (print "  a list of 100000: " (show (car ml)) "words allocated in the arena")
-  (print "  a vector of 100000:" (show (car mv)) "words (its builder's storage malloc'd, then copied in by freeze!)"))
+  (print "  a vector of 100000:" (show (car mv)) "words (its builder's storage malloc'd; freeze! copied it in, 100005 words, until 127 made the block the vector)"))
 
 ;; ---------------------------------------- 3. nth walks
 (print "=== 3. nth on a list of 500000")
@@ -83,7 +83,7 @@
                                    (letrec go (fn (i) (if (= i 0) (vector-length (freeze! b)) (do (push! b i) (go (- i 1)))))
                                      (go n))))))
 (let* ((r (best3 pushes 10000000)) (m (once pushes 10000000)))
-  (print "  " (ms (car r)) "for" (show (cdr r)) "elements;" (show (car m)) "words allocated in the arena (freeze!'s vector)"))
+  (print "  " (ms (car r)) "for" (show (cdr r)) "elements;" (show (car m)) "words allocated in the arena (10000005 for freeze!'s copy until 127)"))
 
 ;; ---------------------------------------- 5. a loop's garbage
 (print "=== 5. a loop that makes garbage each step, at its tail calls")

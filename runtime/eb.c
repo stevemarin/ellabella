@@ -92,6 +92,9 @@ typedef struct {
   long inst_lookups; /* instances looked up for a value as the program runs (94e's (instance-lookups)) */
   long stop_at; /* --stop-at's step (114): the evaluator traps once its count reaches it; 0: never */
   long guard_fails; /* compiled code's kind guards that failed (120e): (c-patch-count #t #f) */
+  struct eb_large *larges; /* frozen vectors outside the arena (127) */
+  long nlarge, caplarge, large_epoch;
+  long growing, growing_peak, growing_all; /* builders past EB_LARGE now, at most at once, in all (127) */
 } eb_shared;
 #ifdef EB_SHARED_UNIT
 static eb_shared *eb_shp; /* the program's: eb_shared_run sets it */
@@ -128,6 +131,8 @@ static eb_shared eb_sh_own = {.fp = &eb_sh_own.root};
 #define eb_temps (EB_SH.temps)
 #define eb_map_words (EB_SH.map_words)
 #define eb_fork_top (EB_SH.fork_top)
+#define eb_larges (EB_SH.larges)
+#define eb_nlarge (EB_SH.nlarge)
 /* Source positions in compiled code (82). The compiler's code sets eb_pos
    to the position of each call it makes, after its arguments, as the
    evaluator locates an error at the innermost application that has one
@@ -190,8 +195,12 @@ static void eb_trap(const char *what) {
 /* what a unit's heap did: words allocated, collections, words copied,
    the most words the arena held */
 
+static void eb_growables_report(void) { /* EB_GROWABLES=1 (127): how many vector builders grew past EB_LARGE */
+  fprintf(stderr, "growables: %ld in all, at most %ld at once\n", EB_SH.growing_all, EB_SH.growing_peak);
+}
 static void eb_init_arena(void) {
   if (eb_base) return;
+  if (getenv("EB_GROWABLES")) atexit(eb_growables_report);
   int prot = PROT_READ | PROT_WRITE, fl = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
   eb_base = mmap(0, EB_RESERVE, prot, fl, -1, 0);
   eb_scratch = mmap(0, EB_RESERVE, prot, fl, -1, 0);
@@ -227,6 +236,42 @@ static inline V *eb_alloc(long kind, long raw, long fields) {
 
 static V *eb_copy_mark, *eb_copy_end, *eb_copy_free;
 
+/* Large objects (127, §8): a vector builder past EB_LARGE elements keeps
+   its storage, malloc'd with a word in front, when freeze! makes it a
+   vector: the header goes in that word, and the vector is the block, out
+   of the arena, where it never moves; an empty vector, a word, made in the
+   arena then marks where it was born. Its elements are older than it
+   (nothing is written after it is made), so only a collection of the
+   region it was frozen in (born .. ) can reach anything it points to: the
+   copy traces the ones of that region it reaches, frees the rest, and
+   hands the survivors to the region below (born = mark). */
+#define EB_LARGE 8192
+typedef struct eb_large { V *obj, *born; long epoch; } eb_large;
+static eb_large *eb_large_of(V *p) { /* p's entry, if p is a large object */
+  for (long i = eb_nlarge - 1; i >= 0; i--)
+    if (eb_larges[i].obj == p) return &eb_larges[i];
+  return 0;
+}
+static void eb_large_add(V *p) {
+  if (eb_nlarge == EB_SH.caplarge) {
+    EB_SH.caplarge = EB_SH.caplarge ? 2 * EB_SH.caplarge : 16;
+    eb_larges = realloc(eb_larges, (size_t)EB_SH.caplarge * sizeof *eb_larges);
+    if (!eb_larges) { fputs("eb: out of memory\n", stderr); exit(71); }
+  }
+  /* born: a word of the arena's, so that a frame entered after it has a
+     mark above it, and one it was frozen in a mark at or below it */
+  eb_larges[eb_nlarge++] = (eb_large){p, eb_alloc(K_VEC, 0, 0), 0};
+}
+static V eb_ref_at(V x) { /* where x's object is, for a builder's hi: a large object is where it was born */
+  V *p = EB_REFOBJ(x);
+  if (eb_nlarge && EB_ISPTR(x) && (p < eb_base || p >= eb_end)) {
+    eb_large *l = eb_large_of(p);
+    if (l) return (V)l->born;
+  }
+  return (V)p;
+}
+static V **eb_large_todo;
+static long eb_nlarge_todo, eb_caplarge_todo;
 static V eb_pack(V *p);
 static V eb_copy(V v) {
   if (EB_ISRUN(v)) { /* in a run: the run copied whole, the offset kept */
@@ -236,6 +281,19 @@ static V eb_copy(V v) {
   }
   if (!EB_ISPTR(v)) return v;
   V *p = EB_OBJ(v);
+  if (eb_nlarge && (p < eb_base || p >= eb_end)) { /* a large object, if the region's and not yet reached: traced */
+    eb_large *l = eb_large_of(p);
+    if (l && l->born >= eb_copy_mark && l->epoch != EB_SH.large_epoch) {
+      l->epoch = EB_SH.large_epoch;
+      if (eb_nlarge_todo == eb_caplarge_todo) {
+        eb_caplarge_todo = eb_caplarge_todo ? 2 * eb_caplarge_todo : 16;
+        eb_large_todo = realloc(eb_large_todo, (size_t)eb_caplarge_todo * sizeof *eb_large_todo);
+        if (!eb_large_todo) { fputs("eb: out of memory\n", stderr); exit(71); }
+      }
+      eb_large_todo[eb_nlarge_todo++] = p;
+    }
+    return v;
+  }
   if (p < eb_copy_mark || p >= eb_copy_end) return v; /* older: stays */
   if (p[0] & 1) return p[0] & ~(V)1;                   /* already copied: an address, or a place in a run */
   if (EB_KIND(p) == K_PAIR && !EB_TRACED(p)) {
@@ -306,7 +364,10 @@ enum { B_VEC, B_MAP, B_STR };
 static void eb_bld_free(eb_bld *b) {
   eb_blds[b->idx] = 0;
   while (eb_nblds && !eb_blds[eb_nblds - 1]) eb_nblds--;
-  free(b->slots), free(b->bytes), free(b);
+  if (b->kind == B_VEC && b->slots) free(b->slots - 1); /* its block has a word in front (127) */
+  else free(b->slots);
+  if (b->kind == B_VEC && b->n >= EB_LARGE) EB_SH.growing--;
+  free(b->bytes), free(b);
 }
 static long eb_bld_nslots(eb_bld *b) {
   return b->kind == B_VEC ? b->n : b->kind == B_MAP ? 3 * b->cap : 0;
@@ -315,7 +376,7 @@ static void eb_bld_scan(eb_bld *b) { /* copy what its slots reach */
   V hi = 0, *s = b->slots;
   for (long i = 0, n = eb_bld_nslots(b); i < n; i++) {
     s[i] = eb_copy(s[i]);
-    if (EB_ISREF(s[i]) && (V)EB_REFOBJ(s[i]) > hi) hi = (V)EB_REFOBJ(s[i]);
+    if (EB_ISREF(s[i]) && eb_ref_at(s[i]) > hi) hi = eb_ref_at(s[i]);
   }
   b->hi = hi;
 }
@@ -323,16 +384,28 @@ static void eb_bld_scan(eb_bld *b) { /* copy what its slots reach */
 /* Collect the region mark .. top, keeping what roots and builders reach. */
 static long eb_collect(V *mark, long n, V *roots) {
   eb_copy_mark = mark, eb_copy_end = eb_top, eb_copy_free = eb_scratch;
+  EB_SH.large_epoch++;
   for (long i = 0; i < n; i++) roots[i] = eb_copy(roots[i]);
   for (long i = 0; i < eb_nblds; i++) {
     eb_bld *b = eb_blds[i];
     if (b && b->hdr < mark && b->hi >= (V)mark) eb_bld_scan(b);
   }
-  for (V *scan = eb_scratch; scan < eb_copy_free;) {
-    long raw = EB_RAW(scan), nf = EB_NFIELDS(scan);
-    for (long i = 0; i < nf; i++) scan[1 + raw + i] = eb_copy(scan[1 + raw + i]);
-    if (EB_KIND(scan) == K_BLD && scan[1]) eb_bld_scan((eb_bld *)scan[1]);
-    scan += 1 + raw + nf;
+  for (V *scan = eb_scratch;;) {
+    while (scan < eb_copy_free) {
+      long raw = EB_RAW(scan), nf = EB_NFIELDS(scan);
+      for (long i = 0; i < nf; i++) scan[1 + raw + i] = eb_copy(scan[1 + raw + i]);
+      if (EB_KIND(scan) == K_BLD && scan[1]) eb_bld_scan((eb_bld *)scan[1]);
+      scan += 1 + raw + nf;
+    }
+    if (!eb_nlarge_todo) break;
+    V *l = eb_large_todo[--eb_nlarge_todo]; /* a large object reached: its elements */
+    for (long i = 0, nf = EB_NFIELDS(l); i < nf; i++) l[1 + i] = eb_copy(l[1 + i]);
+  }
+  for (long i = 0; i < eb_nlarge; i++) { /* the region's large objects: kept by the region below, or freed */
+    eb_large *l = &eb_larges[i];
+    if (l->born < mark) continue;
+    if (l->epoch == EB_SH.large_epoch) l->born = mark;
+    else free(l->obj), eb_larges[i--] = eb_larges[--eb_nlarge];
   }
   for (long i = 0; i < eb_nblds; i++) { /* the region's builders: moved, or dead */
     eb_bld *b = eb_blds[i];
@@ -348,7 +421,15 @@ static long eb_collect(V *mark, long n, V *roots) {
   return kept;
 }
 
-static inline int eb_in(V v, V *mark) { return EB_ISREF(v) && EB_REFOBJ(v) >= mark; }
+static inline int eb_in(V v, V *mark) {
+  if (!EB_ISREF(v)) return 0;
+  V *p = EB_REFOBJ(v);
+  if (eb_nlarge && EB_ISPTR(v) && (p < eb_base || p >= eb_end)) { /* a large object: the region's if it was born there (127) */
+    eb_large *l = eb_large_of(p);
+    return l && l->born >= mark;
+  }
+  return p >= mark;
+}
 static int eb_builders_in(V *mark) { /* does an older builder point into mark .. top? */
   for (long i = 0; i < eb_nblds; i++)
     if (eb_blds[i] && eb_blds[i]->hdr < mark && eb_blds[i]->hi >= (V)mark) return 1;
@@ -1866,7 +1947,15 @@ static V eb_bld_new(long kind) {
   return (V)h;
 }
 static void eb_bld_note(eb_bld *b, V x) { /* x was stored in b */
-  if (EB_ISREF(x) && (V)EB_REFOBJ(x) > b->hi) b->hi = (V)EB_REFOBJ(x);
+  if (EB_ISREF(x) && eb_ref_at(x) > b->hi) b->hi = eb_ref_at(x);
+}
+static void eb_vslots(eb_bld *b, long need) { /* a vector builder's slots: a block with a word in front (127) */
+  if (need <= b->cap) return;
+  long c = b->cap ? b->cap : 8;
+  while (c < need) c *= 2;
+  V *blk = realloc(b->slots ? b->slots - 1 : 0, (size_t)(c + 1) * sizeof(V));
+  if (!blk) eb_trap("out of memory");
+  b->slots = blk + 1, b->cap = c;
 }
 static void *eb_grow(void *p, long *cap, long need, long size) {
   if (need <= *cap) return p;
@@ -1950,9 +2039,11 @@ static V eb_transient(V v) { /* a builder starting from vector, map or string v 
     V h = eb_bld_new(B_VEC);
     eb_bld *b = eb_bld_of(h);
     long n = EB_NFIELDS(EB_OBJ(v));
-    b->slots = eb_grow(0, &b->cap, n, sizeof(V));
+    eb_vslots(b, n);
     memcpy(b->slots, EB_OBJ(v) + 1, n * sizeof(V));
     b->n = n;
+    if (n >= EB_LARGE && ++EB_SH.growing > EB_SH.growing_peak) EB_SH.growing_peak = EB_SH.growing;
+    if (n >= EB_LARGE) EB_SH.growing_all++;
     for (long i = 0; i < n; i++) eb_bld_note(b, b->slots[i]);
     return h;
   }
@@ -2011,8 +2102,10 @@ static V eb_push(V h, V x) { /* (push! b x) -> b, with x at its end */
     return h;
   }
   b = eb_writable(h, B_VEC, "push!");
-  b->slots = eb_grow(b->slots, &b->cap, b->n + 1, sizeof(V));
+  eb_vslots(b, b->n + 1);
   b->slots[b->n++] = x;
+  if (b->n == EB_LARGE && ++EB_SH.growing > EB_SH.growing_peak) EB_SH.growing_peak = EB_SH.growing;
+  if (b->n == EB_LARGE) EB_SH.growing_all++;
   eb_bld_note(b, x);
   return h;
 }
@@ -2454,7 +2547,14 @@ static V eb_freeze(V h) { /* the value built; the builder is dead after it */
   if (!eb_kind_is(h, K_BLD)) eb_trap("freeze!: not a builder");
   eb_bld *b = eb_writable(h, eb_bld_of(h) ? eb_bld_of(h)->kind : B_VEC, "freeze!");
   V r;
-  if (b->kind == B_VEC) r = eb_vector(b->n, b->slots);
+  if (b->kind == B_VEC && b->n >= EB_LARGE && b->n <= EB_HDR_MAX) { /* its block becomes the vector: no copy (127) */
+    V *blk = realloc(b->slots - 1, (size_t)(b->n + 1) * sizeof(V)); /* the capacity it didn't use, given back */
+    if (!blk) eb_trap("out of memory");
+    blk[0] = ((V)b->n << 36) | ((V)K_VEC << 1);
+    eb_large_add(blk);
+    b->slots = 0;
+    r = (V)blk;
+  } else if (b->kind == B_VEC) r = eb_vector(b->n, b->slots);
   else if (b->kind == B_MAP) {
     eb_ents es = {0, 0, 0};
     for (long i = 0; i < b->cap; i++)
@@ -3795,6 +3895,8 @@ V *eb_host_top(void) { return eb_top; }
 void eb_host_reset(V *mark) { /* what one call made is dropped */
   for (long i = 0; i < eb_nblds; i++)
     if (eb_blds[i] && eb_blds[i]->hdr >= mark) eb_bld_free(eb_blds[i]);
+  for (long i = 0; i < eb_nlarge; i++)
+    if (eb_larges[i].born >= mark) free(eb_larges[i].obj), eb_larges[i--] = eb_larges[--eb_nlarge];
   eb_top = mark;
 }
 void eb_host_stats(long *out) {
