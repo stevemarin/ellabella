@@ -39,9 +39,9 @@ export memo with_memo with_fakes compile cold noinline pure inline static dynami
 ##
 ##     filter(fn(x): x > 1, [1, 2, 3])  # => [2, 3]
 def filter[t](ok?: (t) -> bool, xs: list[t]) -> list[t]:
-    if null?(xs): nil
-    elif ok?(car(xs)): cons(car(xs), filter(ok?, cdr(xs)))
-    else: filter(ok?, cdr(xs))
+    def go(xs, acc):                    # a loop (144)
+        if null?(xs): reverse(acc) else: go(cdr(xs), if ok?(car(xs)): cons(car(xs), acc) else: acc)
+    go(xs, nil)
 
 ## The x of xs for which ok?(x) doesn't hold, in order: filter's others.
 ##
@@ -251,15 +251,15 @@ def space?(b: int) -> bool: b == 32 or b == 9 or b == 10 or b == 13
 ##
 ##     split_spaces("  one two\tthree ")  # => ["one", "two", "three"]
 def split_spaces(s: str) -> list[str]:
-    def word(i, start):                 # in a word that began at start
-        if i == string_length(s): [substring(s, start, i)]
-        elif space?(string_ref(s, i)): cons(substring(s, start, i), gap(i + 1))
-        else: word(i + 1, start)
-    def gap(i):                         # between words
-        if i == string_length(s): nil
-        elif space?(string_ref(s, i)): gap(i + 1)
-        else: word(i + 1, i)
-    gap(0)
+    def go(i, end, acc):                # from the end, so it is a loop: s from i to end is of one word,
+        if i == 0:                      # and acc has the words after it (144)
+            if end == 0: acc
+            else: cons(substring(s, 0, end), acc)
+        elif space?(string_ref(s, i - 1)):
+            go(i - 1, i - 1, if i == end: acc else: cons(substring(s, i, end), acc))
+        else: go(i - 1, end, acc)
+    n = string_length(s)
+    go(n, n, nil)
 
 ## s's lines, without their newlines; a last newline ends a line, not starts one.
 ##
@@ -280,12 +280,12 @@ def join(strs: list[str], sep: str) -> str: string_join(strs, sep)
 ##     chars("né")  # => ["n", "é"]
 def chars(s: str) -> list[str]:                           # a UTF-8 character's first byte says its length
     def width(b): if b < 192: 1 elif b < 224: 2 elif b < 240: 3 else: 4
-    def go(i):
-        if i >= string_length(s): nil
+    def go(i, acc):
+        if i >= string_length(s): reverse(acc)
         else:
             j = min(i + width(string_ref(s, i)), string_length(s))
-            cons(substring(s, i, j), go(j))
-    go(0)
+            go(j, cons(substring(s, i, j), acc))
+    go(0, nil)
 
 ## s without the whitespace at either end.
 ##
@@ -299,7 +299,7 @@ def trim(s: str) -> str:
 ## s, n times over.
 ##
 ##     repeat_string("ab", 3)  # => "ababab"
-def repeat_string(s: str, n: int) -> str: if n <= 0: "" else: string_append(s, repeat_string(s, n - 1))
+def repeat_string(s: str, n: int) -> str: join(map(fn(_): s, range(0, n)), "")
 
 ## x if it is a string, `show(x)` if not.
 ##

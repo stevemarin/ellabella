@@ -2379,12 +2379,69 @@ static void eb_note_read(V path) { /* before read-file allocates: path doesn't m
   eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
   if (s && s->n > EB_READS_SLOT && eb_kind_is(s->slots[EB_READS_SLOT], K_BLD)) eb_push(s->slots[EB_READS_SLOT], path);
 }
+/* A closure the evaluator made, whose body is lifted and compiled (143):
+   its compiled function called at once with its free variables' values,
+   then xs (144). Program state slot EB_DIRECT_SLOT is lift.eb's
+   (lift-direct!): a vector (closure values function patched?, twice), the
+   last two called so, or #f. A patched function (122) that is hot isn't
+   called: its tier has cc compile it. Not while anything watches or
+   changes calls: a meter, the debugger, steps(f), generating. A kind guard
+   that fails drops both, so the next call is the tier's, which counts it
+   (120e). */
+#define EB_DIRECT_SLOT 71
+static int eb_generating(void);
+static int eb_direct(eb_bld *b, V f, long n, const V *xs, V *out) {
+  if (b->n <= EB_DIRECT_SLOT || !eb_kind_is(b->slots[EB_DIRECT_SLOT], K_VEC)) return 0;
+  V *d = EB_OBJ(b->slots[EB_DIRECT_SLOT]) + 1;
+  if (d[0] != f && (d += 4)[0] != f) return 0;
+  if (eb_generating() || b->slots[31] != EB_FALSE || b->slots[59] != EB_FALSE || b->slots[65] != EB_FALSE) return 0;
+  V g = d[2];
+  if (d[3] == EB_TRUE) {
+    const long *c = (const long *)EB_UNFIX(EB_FIELD(g, 4)); /* eb_jit_counts: count, limit */
+    if (c[0] >= c[1]) return 0;
+  }
+  long k = EB_NFIELDS(EB_OBJ(d[1]));
+  V a[k + n + 1];
+  memcpy(a, EB_OBJ(d[1]) + 1, (size_t)k * sizeof(V));
+  memcpy(a + k, xs, (size_t)n * sizeof(V));
+  long fails = EB_SH.guard_fails;
+  *out = eb_call(g, k + n, a);
+  if (EB_SH.guard_fails != fails) b->slots[EB_DIRECT_SLOT] = EB_FALSE;
+  return 1;
+}
+/* A module-level function, the record native.eb's compiled-def makes (prim
+   name call arity (compiled closure tier get-fast)): patched code calls one
+   for each function it calls. Its patched or compiled function called at
+   once (144), when the record's call would do no more: xs as many as the
+   closure takes, nothing watching, and neither hot nor about to be dropped
+   for its failed guards, which are counted here too (tier's 9, 120e). */
+static int eb_direct_tiered(eb_bld *b, V f, long n, const V *xs, V *out) {
+  static V prim, compiled, closure, core;
+  if (!prim) prim = eb_intern("prim"), compiled = eb_intern("compiled"), closure = eb_intern("closure"), core = eb_intern("core");
+  if (!eb_record_of(f, prim) || EB_NSHOWN(EB_OBJ(f)) != 5 || !eb_record_of(EB_OBJ(f)[5], compiled)) return 0;
+  if (EB_OBJ(f)[2] == compiled) return 0; /* what run made: its code may be its shape's, constants its first parameters (122) */
+  V *c = EB_OBJ(EB_OBJ(f)[5]);
+  if (!eb_kind_is(c[3], K_BLD) || !eb_record_of(c[2], closure) || !eb_record_of(EB_OBJ(c[2])[2], core)) return 0;
+  eb_bld *t = eb_bld_of(c[3]);
+  V g = t->slots[1] == EB_FIX(2) ? t->slots[2] : t->slots[1] == EB_FIX(1) ? t->slots[5] : EB_FALSE;
+  if (!eb_kind_is(g, K_CLO) || EB_UNFIX(eb_vector_length(EB_OBJ(EB_OBJ(c[2])[2])[2])) != n) return 0;
+  if (eb_generating() || b->slots[31] != EB_FALSE || b->slots[59] != EB_FALSE || b->slots[65] != EB_FALSE) return 0;
+  if (t->slots[1] == EB_FIX(1)) {
+    const long *k = (const long *)EB_UNFIX(EB_FIELD(g, 4)); /* eb_jit_counts: count, limit */
+    if (k[0] >= k[1]) return 0;
+  } else if (EB_UNFIX(t->slots[9]) >= 999)
+    return 0;
+  long fails = EB_SH.guard_fails;
+  *out = eb_call(g, n, xs);
+  if (EB_SH.guard_fails != fails && t->slots[1] == EB_FIX(2)) {
+    long d = EB_UNFIX(t->slots[9]) + EB_SH.guard_fails - fails;
+    t->slots[9] = EB_FIX(d < 999 ? d : 999);
+  }
+  return 1;
+}
 static V eb_apply_hook(V f, long n, const V *xs) {
   eb_bld *b = eb_state ? eb_bld_of(eb_state) : 0;
   if (!b || b->n <= EB_APPLY_SLOT || !eb_kind_is(b->slots[EB_APPLY_SLOT], K_CLO)) eb_trap("not a function");
-  V args = EB_NIL;
-  for (long i = n - 1; i >= 0; i--) args = eb_cons(xs[i], args);
-  V hook = b->slots[EB_APPLY_SLOT];
   /* a primitive's error is the call's, at its position; an interpreted
      function's errors are located by the evaluator (82) */
   const char *pos = eb_pos;
@@ -2394,8 +2451,20 @@ static V eb_apply_hook(V f, long n, const V *xs) {
   if (eb_record_of(f, eb_intern("closure")) && EB_NSHOWN(EB_OBJ(f)) > 2 && eb_record_of(EB_OBJ(f)[2], eb_intern("core"))) {
     long k = EB_UNFIX(eb_vector_length(EB_OBJ(EB_OBJ(f)[2])[2]));
     if (k != n) eb_pos = pos, eb_arity_trap(k, n);
+    V r;
+    if (eb_direct(b, f, n, xs, &r)) {
+      eb_pos = pos;
+      return r;
+    }
   }
-  V r = EB_CALL2(hook, f, args);
+  V r;
+  if (b->n > 65 && eb_direct_tiered(b, f, n, xs, &r)) {
+    eb_pos = pos;
+    return r;
+  }
+  V args = EB_NIL;
+  for (long i = n - 1; i >= 0; i--) args = eb_cons(xs[i], args);
+  r = EB_CALL2(b->slots[EB_APPLY_SLOT], f, args);
   eb_pos = pos;
   return r;
 }
@@ -6117,9 +6186,10 @@ static V eb_jit_pcall(V f, long n, const V *args) {
   if (setjmp(jb)) {
     eb_trap_to = saved;
     eb_fp = fp;
-    if (pos && !strstr(eb_trap_msg, "\n  ") && strncmp(eb_trap_msg, "StageError: ", 12)) {
+    const char *at = eb_pos ? eb_pos : pos; /* where compiled code called directly was (144), else the call's */
+    if (at && !strstr(eb_trap_msg, "\n  ") && strncmp(eb_trap_msg, "StageError: ", 12)) {
       size_t m = strlen(eb_trap_msg);
-      snprintf(eb_trap_msg + m, sizeof eb_trap_msg - m, "\n  %s", pos);
+      snprintf(eb_trap_msg + m, sizeof eb_trap_msg - m, "\n  %s", at);
     }
     eb_pos = pos;
     if (saved) longjmp(*saved, 1);

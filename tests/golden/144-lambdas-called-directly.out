@@ -1,0 +1,17 @@
+=== lambdas in compiled code: the same values
+(0 79997 199994 359991 559988)
+-240000 240000 360000
+(10000 6667 4000 2858 10000)
+20000
+=== and errors, at their place
+(#f . "LangError: ZeroDivisionError: division by zero\n  at 144-lambdas-called-directly.ella:35:41")
+(#f . "LangError: + expects integers\n  at 144-lambdas-called-directly.ella:36:62")
+(#f . "LangError: arity: #<fn> wants 1 got 2\n  at prelude:4")
+(#f . "LangError: string-ref: index 1 out of range for length 1\n  at 144-lambdas-called-directly.ella:38:26")
+=== the library's loops
+(nil nil ("a") ("a") ("a") ("one" "two" "three") ("x" "y"))
+("n" "é" " " "a" "€" "😀") nil
+("ababab" "" "" "")
+=== 5.4 MB, each under #time and 1 GB
+1000000 pieces, in time and memory
+5400000 pieces, in time and memory

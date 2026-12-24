@@ -26,7 +26,7 @@
 
 (import "code.eb")
 (import "core.eb")
-(export lift-table lift-call)
+(export lift-table lift-call lift-direct!)
 
 (def (lift-cost t) (if (= (vector-ref t 6) 1) 0 10000))   ; steps: many times what lifting takes
 (def (lift-most) 64)               ; bodies known at once: one more takes the place of the coldest that isn't lifted,
@@ -76,6 +76,23 @@
             (let n (+ (vector-ref e 1) d)
               (do (vector-set! e 1 n)
                   (if (< n (lift-cost t)) nil (lift! t e g))))))))
+
+;; compiled code calls a closure (144), a foldl its lambda: once its lifted
+;; function is patched or compiled, state 71 has the closure, the values of
+;; its free variables, that function and whether it is patched, then those of
+;; the one before, and the runtime (eb.c's eb_direct) makes the next call
+(def (lift-direct! g)
+  (let t (st 70)
+    (if (or (eq? t #f) (or (not (vector-ref t 1)) (or (> (st 4) 0) (not (core-closure? g))))) nil
+        (let l (lift-call g (vector) #f)
+          (if (eq? l #f) nil
+              (let* ((tier (record-get (record-get (car l) 'prim 3) 'compiled 1)) (stage (vector-ref tier 1)) (old (st 71)))
+                (if (not (or (= stage 1) (= stage 2))) nil
+                    (let* ((fast (vector-ref tier (if (= stage 1) 5 2)))
+                           (from (if (eq? old #f) -1 (if (eq? (vector-ref old 0) g) 4 0))))   ; the other one kept
+                      (st-set! 71 (if (< from 0) (vector g (cdr l) fast (= stage 1) #f #f #f #f)
+                                      (vector g (cdr l) fast (= stage 1) (vector-ref old from) (vector-ref old (+ from 1))
+                                              (vector-ref old (+ from 2)) (vector-ref old (+ from 3)))))))))))))
 
 ;; ---------------------------------------------------------------- lifting
 ;; g and the functions of its letrec it calls, lifted together: they take the

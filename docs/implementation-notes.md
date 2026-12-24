@@ -813,7 +813,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 143 a hot local closure is lambda-lifted (lib/lift.eb). At each call of a closure eval.eb asks core.eb's
   `core-local` (`%local` where the evaluator is compiled), whose table is state 70, made only while compiling;
   `patch-cost` reads `--eager` from it. A lifted function's name comes from the closure's by `symbol-name`, since a
-  name with a generated mark is renamed by `canonical` and its tier would look for another.
+  name with a generated mark is renamed by `canonical` and its tier would look for another. A closure is known by the
+  identity of its body and parameters, and only if the body is a form: `true` or `x` as a body is every other's too.
+- Since 144 runtime/eb.c's `eb_apply_hook` calls a lifted closure's function (`eb_direct`, from state 71) and a tiered
+  module-level one's (`eb_direct_tiered`, which reads the tier's slots 1, 2, 5 and 9, so a change to `tier-new`'s
+  layout changes it too), unless something watches calls. No `try` is between them and their caller, so `eb_jit_pcall`
+  gives an error the position compiled code was at, before its own.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-done.md record results.
 - `tests/golden/`: expected output of every experiment, interpreted (`NN.out`) and compiled where that differs

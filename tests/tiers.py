@@ -127,7 +127,7 @@ KINDS: dict[str, tuple[str, tuple[str, ...], str, str]] = {
     "mset": ("map", ("map", "int", "int"), "map_set({0}, {1}, {2})", "({0} | {{{1}: {2}}})"),
     # lines only: a local def that recurs, as a tail call and not, called once
     "tail": ("int", ("small", "int", "int"), "", "loop(range({0}, 0, -1), {1}, lambda {a}, {b}: {2})"),
-    "deep": ("int", ("small", "int", "int"), "", "deep({0}, {1}, lambda {a}: {2})"),
+    "deep": ("int", ("small", "int", "int"), "", "deep({0}, lambda: {1}, lambda {a}: {2})"),
 }
 BINDS = {"for": ("int", "int"), "range": ("int", "int"), "while": ("int", "int"), "foldl": ("int", "int"),
          "ffor": ("int", "float"), "map": ("int",), "filter": ("int",), "tail": ("int", "int"),
@@ -293,8 +293,9 @@ def loop[A](xs: list[int], a: A, f: Callable[[int, A], A]) -> A:
     return a
 
 
-def deep(n: int, base: int, f: Callable[[int], int]) -> int:
-    return base if n <= 0 else f(n) + deep(n - 1, base, f)
+def deep(n: int, base: Callable[[], int], f: Callable[[int], int]) -> int:
+    xs = [f(i) for i in range(n, 0, -1)]  # each step's part, then the base: the order eb has them in
+    return sum(xs, base())
 
 
 HELPERS = {"mul": mul, "fdiv": fdiv, "index": index, "rest": rest, "loop": loop, "deep": deep}

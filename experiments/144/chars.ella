@@ -1,0 +1,10 @@
+import "../../lib/std.ella" chars repeat_string split_lines starts_with?
+
+text = repeat_string("alpha be gamma  de\nepsilon ", 200000)    # 5.4 MB
+t0 = clock_ns()
+n = length(chars(text))
+t = clock_ns() - t0
+def peak(ls): if starts_with?(car(ls), "VmHWM:"): car(ls) else: peak(cdr(ls))    # the most memory it held, kB
+print(n)
+print(t)
+print(peak(split_lines(read_file("/proc/self/status"))))

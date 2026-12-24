@@ -106,6 +106,7 @@ experiments/140-tasks.ella                          16         6       0        
 experiments/141-packages.ella                        5         5       0        0
 experiments/143-loops-compiled-while-they-run.ella    10         5       0        5
 experiments/143-unfinished-letrec.msp                4         4       0        0
+experiments/144-lambdas-called-directly.ella         8         8       0        2
 experiments/15-wall-clock.msp                        3         2       0        0
 experiments/16-the-trick.msp                         6         2       0        0
 experiments/17-streams.msp                          23         9       0        0
@@ -201,9 +202,9 @@ lib/ndarray.ella                                   120        51       0        
 lib/npy.ella                                        14        11       0       13
 lib/packages.ella                                   26        14       0        6
 lib/sqlite.ella                                      6         1       0        2
-lib/std.ella                                        17        13       0        7
+lib/std.ella                                        17        13       0        9
 lib/tasks.ella                                      19         3       0        0
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             3016      1435       0      166
+total                                             3024      1443       0      170
