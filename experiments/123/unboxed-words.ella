@@ -1,0 +1,5 @@
+# run by 123e, with --no-hints and without
+import "../../lib/std.ella" unboxed
+@unboxed
+record point(x: float, y: float)
+print(make_point(1.0, 2.0), kept_words(make_point(1.0, 2.0)))

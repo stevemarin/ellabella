@@ -1070,9 +1070,9 @@ for short programs.
 
 125, the research, settles 126–128 before they are built; 129 is what 132 needs.
 
-| exp  | step              | acceptance test                                                                                                                                                                                                                                                                                                                                            |
-| ---- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 123e | hints: `@unboxed` | Split from 123d, which built a builder's capacity (`reserve!`) and `@region`: `@unboxed` on a record or array keeps its fields or elements as raw words (i64, f64) rather than tagged values, which needs 139's unboxed representation first. The acceptance test: a record or array of numbers marked `@unboxed` using fewer words, with the same outputs |
+| exp  | step                                        | acceptance test                                                                                                                                                                                                                                                                                          |
+| ---- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 123g | hints: `@unboxed` fields read without a box | Left by 123e: compiled code that reads a float field of an `@unboxed` record makes a float of it (two words, dropped at the next return), where 121c's unboxed arithmetic could take the raw word. The acceptance test: a loop over 10,000 records summing the products of two fields allocating nothing |
 
 #### I. C and kernels
 

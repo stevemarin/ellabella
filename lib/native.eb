@@ -503,6 +503,7 @@
                                     (error "scope-check: expected 'eager or 'off"))))
    (list 'transient? 1 (fn (a) (transient? (a0 a))))
    (list 'car 1 (fn (a) (car (pair-of "car" (a0 a)))))
+   (list 'record-unbox! 1 (fn (a) (record-unbox! (a0 a)))) (list 'kept-words 1 (fn (a) (kept-words (a0 a))))   ; (123e)
    (list 'reserve! 2 (fn (a) (reserve! (in-arena-of (a0 a) "reserve!") (a1 a))))   ; a builder's capacity (123d)
    (list 'builder-growths 1 (fn (a) (builder-growths (a0 a))))
    (list 'warming-up? 0 (fn (a) #t))   ; the evaluator runs it: a function not compiled yet (120c)
@@ -4206,7 +4207,8 @@
          (v (do (if (and compiling (sym? name)) (tier-def! name globals) nil) (if (sym? name) (map-get globals name) #f)))
          (tier (if (tiered-value? v) (record-get (record-get v 'prim 3) 'compiled 1) #f))
          (say (fn (why) (warn (string-append "@" (symbol-name what) " " (symbol-name shown) ": " why)))))
-    (cond ((in-list? what '(static dynamic))   ; (123c) a staged function's, compiling or not
+    (cond ((eq? what 'unboxed) (record-unbox! f))   ; (123e): f is a record's tag
+          ((in-list? what '(static dynamic))   ; (123c) a staged function's, compiling or not
            (let why (staged-hint! v what (if (pair? hint) (cdr hint) nil)) (if (str? why) (say why) nil)))
           ((eq? what 'pure) (let why (if (sym? name) (impure-why name) "it isn't a module-level def") (if (str? why) (say why) nil)))
           ((not (in-list? what '(compile cold noinline inline region))) (say "no such hint"))

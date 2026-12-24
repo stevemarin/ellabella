@@ -28,7 +28,7 @@ export empty_queue enqueue dequeue queue_empty? empty_deque push_front push_back
 export empty_heap heap_push heap_pop heap_empty?
 export grid grid_width grid_height grid_in? grid_get grid_set neighbours neighbours8 grid_positions grid_find
 export fmt regex to_text pad_left pad_right
-export memo with_memo with_fakes compile cold noinline pure inline static dynamic region
+export memo with_memo with_fakes compile cold noinline pure inline static dynamic region unboxed
 
 # ---------------------------------------------------------------- lists
 ## Lists
@@ -1149,3 +1149,21 @@ splice region(d: syntax):
         def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
         gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('region), lift(name)]),
                 gen_app(`(hint!), [gen_global(name), lift('compile), lift(name)])])
+
+## `@unboxed` before a record or a variant: each of its values keeps its float fields as the numbers themselves, one
+## word each in place of three. What a program prints is the same. Reading such a field makes a float, as arithmetic
+## does, so it is for data a program keeps. An array (lib/array.eb) keeps its numbers so already.
+##
+##     @unboxed
+##     record point(x: float, y: float)
+splice unboxed(d: syntax):
+    def bad(what): syntax_error(d, string_append("unboxed: ", what))
+    n = syntax_datum(d)
+    if not sym?(n): bad("expected @unboxed before a record or a variant")
+    r = declared(n)
+    def float_field?(fs): not null?(fs) and (cadr(car(fs)) == 'float or float_field?(cdr(fs)))
+    cases = if car(r) == 'variant: map(declared, caddr(r)) else: [r]
+    def with_floats(cs): if null?(cs): nil elif float_field?(caddr(car(cs))): cons(car(cs), with_floats(cdr(cs))) else: with_floats(cdr(cs))
+    kept = with_floats(cases)
+    if null?(kept): bad(string_append(show(n), " has no float field: its other fields are one word each already"))
+    gen_do(map(c => gen_app(`(hint!), [lift(nth(c, 4)), lift('unboxed), lift(n)]), kept))

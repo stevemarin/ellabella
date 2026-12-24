@@ -558,6 +558,11 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 142 a release is the sources the launcher runs from, with the native program built in a directory of its own.
   The file `installed` in it makes the launcher pass `--stdlib`, since the path the program was built with is gone. The
   launcher finds itself through links (`readlink -f`), so `~/.local/bin/eb` is one.
+- Since 123e a record may have raw words: its tag, with a bit for each float field above it, and the floats
+  (`eb_make_record_raw`). Which records are made so is by tag (`EB_SH.unboxed`, set by `record-unbox!`, which
+  `@unboxed`'s hint calls), but each record says how it is kept. So C that takes a record apart uses `eb_rec_tag`,
+  `eb_rec_n` and `eb_rec_at`, not its words; only the evaluator's own records (closures, code) may be read directly. A
+  record read back from an image (a cache's) has its floats boxed.
 - Since 139b `array-fuse` and a whole reduction run their blocks on 138's threads when there are about 400,000
   operations or more. A chunk's trap can't go through `eb_trap_to`, another thread's: `eb_trap` goes to `eb_achunk`
   where one is set. An `i64`'s sum stays in order, as whether it passes 64 bits on the way depends on it.

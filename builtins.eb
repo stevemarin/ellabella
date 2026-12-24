@@ -71,7 +71,7 @@
   content-digest content-hash declare-bounded! declare-instance! declare-instance-taker! declare-trait! declare-typed! declared declared-here? declared-records dump-trace eb-build empty-map eq? equal? error exp
   float->int float->string float? floor freeze! function-tree
   gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or generated genlet
-  hash heap-objects heap-reach host-fn? hosted-c hosted-exe hosted-heap hosted-load image-info image-load list-drop list-length reserve! builder-growths warming-up?
+  hash heap-objects heap-reach host-fn? hosted-c hosted-exe hosted-heap hosted-load image-info image-load list-drop list-length reserve! record-unbox! kept-words builder-growths warming-up?
   image-save index index-proof instance-declared? instance-lookups instance-method int->float int? kernel lift list list->vector live-peak log make-record map-get
   map-has? map-key-instance map-keyed map-keys negate map-remove map-remove! map-set map-set! map-size map-words map? mkgenlet mod
   module-instances not null? num? object-words offshore pair? par-map par-stats pow print program-state

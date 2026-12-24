@@ -291,7 +291,7 @@
         (list 'transient? 1 (fn (as) (string-append "EB_BOOL(eb_kind_is(" (car as) ", K_BLD))")))
         (list 'push! 2 (bin "eb_push")) (list 'vector-set! 3 (bin "eb_vector_set_x"))
         (list 'map-set! 3 (bin "eb_map_set_x")) (list 'map-remove! 2 (bin "eb_map_remove_x"))
-        (list 'freeze! 1 (bin1 "eb_freeze")) (list 'builder-info 1 (bin1 "eb_builder_info")) (list 'reserve! 2 (bin "eb_reserve_x"))
+        (list 'freeze! 1 (bin1 "eb_freeze")) (list 'builder-info 1 (bin1 "eb_builder_info")) (list 'reserve! 2 (bin "eb_reserve_x")) (list 'record-unbox! 1 (bin1 "eb_record_unbox")) (list 'kept-words 1 (bin1 "eb_kept_words"))
         (list 'builder-growths 1 (bin1 "eb_builder_growths"))
         (list 'try 1 (bin1 "eb_try"))
         (list 'print -1 (varargs "eb_print")) (list 'error -1 (varargs "eb_error"))

@@ -592,8 +592,10 @@ the path, when the def reaches an effect. `@static(k)` before `def f(k, x)` stag
 generated for their k, and `@dynamic(n)` before `def f[k, n](x)` keeps n out of the code, one function generated for k
 serving every n (123c). `@region` compiles a def that collects at each return and tail call (123d), and
 `reserve!(b, n)` gives a builder room for n elements (`builder_growths(b)` counts how often its storage grew): both
-change a cost, never a value. Hints combine: `@inline` then `@pure` before one def, in either order, both apply (123f);
-`@memo`, `@static` and `@dynamic` make the def themselves, so they go nearest it.
+change a cost, never a value. `@unboxed` before a record or a variant keeps its float fields as the numbers themselves,
+one word each in place of three (123e); an array (§8.10) keeps its numbers so already. `kept_words(v)` is how many
+words `v` reaches. Hints combine: `@inline` then `@pure` before one def, in either order, both apply (123f); `@memo`,
+`@static` and `@dynamic` make the def themselves, so they go nearest it.
 
 ```python
 import "lib/std.ella" fmt regex memo
@@ -1242,7 +1244,7 @@ base.eb or the prelude defines.
 | proofs                           | `index-proof proof? proof-for? proof-index proof-lo proof-hi proof-vectors proof-trusted? trust-index unchecked-ref unchecked-add unchecked-set!`                                                                                                                                                                                                                                                                                                                                                                               |
 | kernels and C                    | `offshore kernel c-prelude c-temp-path c-exit c-fork-join c-hosted-call c-hosted-stats c-image-dump c-image-load hosted-c host-fn? par-map`                                                                                                                                                                                                                                                                                                                                                                                     |
 | images                           | `image-save image-load image-info`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| the implementation's instruments | `warming-up? hint! ticks tick! stop-at! exec-self heap-objects heap-reach object-words map-words program-state scope-check with-locus with-locus-rec trace-floor! trace-id trace-mark trace-reach`: what the experiments measure the implementation with                                                                                                                                                                                                                                                                        |
+| the implementation's instruments | `warming-up? hint! record-unbox! kept-words ticks tick! stop-at! exec-self heap-objects heap-reach object-words map-words program-state scope-check with-locus with-locus-rec trace-floor! trace-id trace-mark trace-reach`: what the experiments measure the implementation with                                                                                                                                                                                                                                               |
 
 `apply(f, xs)` calls `f` on a list of arguments; `assoc(k, pairs)` is the first `(k . v)` whose key is `eq?` to `k`, or
 `#f`, and `lookup(k, pairs)` its `v`, an error if there is none; `bench(label, thunk)` prints what a thunk returns with
@@ -1350,23 +1352,23 @@ print(r, try(() => 1 + 1))
 
 Every construct the experiments use (as `tests/reference.py` finds them), and where it is described.
 
-| construct                                                                                                           | section                                                                |
-| ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `fn`, `let`, `letrec`, `if`, `cond`, `and`, `or`, `else`, `do`, `quote`                                             | [6](#6-core-what-a-program-means)                                      |
-| `code`, `esc`, `run`                                                                                                | [6](#6-core-what-a-program-means), [9.1](#91-brackets-escapes-and-run) |
-| `set!`, `while`, `var`, `unchecked`                                                                                 | [6](#6-core-what-a-program-means), [9.8](#98-kernels)                  |
-| `def`, `def~`, `import`, `import~`, `export`, `load`                                                                | [7](#7-definitions-and-modules)                                        |
-| `%at`, `%stmt`, `%block`, `%=`, `let*`                                                                              | [4](#4-from-the-surface-to-s-expressions), [8.1](#81-blocks--and-var)  |
-| `%let-pattern`, `%p1`, `%pm`, `%pv`, `%ends`, `%map`, `%map-open`, `%map-rest`, `%dots`                             | [8.2](#82-patterns)                                                    |
-| `case`, `match`, `%guard`, `%nomatch`, `%pat`                                                                       | [8.3](#83-case-and-match)                                              |
-| `record`, `variant`, `derive`, `typed-record`, `%field`, `%with`                                                    | [8.4](#84-records-and-variants)                                        |
-| `for`, `in`, `%acc`, `%while`                                                                                       | [8.5](#85-loops-for-and-while)                                         |
-| `%pipe`, `%it`, `%inspect`, `assert`, `%tuple`                                                                      | [8.6](#86-pipelines-inspect-and-assert)                                |
-| `trait`, `instance`, `trait-default`, `with-bounds`, `%named`, `%where`, `%label`                                   | [8.7](#87-traits-and-instances)                                        |
-| `fmt`, `regex`, `memo`, `with-memo`, `compile`, `cold`, `noinline`, `inline`, `pure`, `static`, `dynamic`, `region` | [8.8](#88-the-librarys-splices)                                        |
-| `std-dir`                                                                                                           | [7](#7-definitions-and-modules)                                        |
-| `test`, `%test`, `property`                                                                                         | [8.9](#89-tests)                                                       |
-| `dotted`, `matmul`, `index-span`                                                                                    | [8.10](#810-arrays)                                                    |
-| `splice-args`, `%args`, `syntax-datum`, `concat`, `memq`, `assq`, `filter-list`, `dispatch`                         | [9.6](#96-splices)                                                     |
-| `%decorated`                                                                                                        | [9.7](#97-decorators)                                                  |
-| `%sig`, `%result`, `%arrow`, `%bar`, `%typed-sig`, `%typed-type`                                                    | [12](#12-types)                                                        |
+| construct                                                                                                                      | section                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| `fn`, `let`, `letrec`, `if`, `cond`, `and`, `or`, `else`, `do`, `quote`                                                        | [6](#6-core-what-a-program-means)                                      |
+| `code`, `esc`, `run`                                                                                                           | [6](#6-core-what-a-program-means), [9.1](#91-brackets-escapes-and-run) |
+| `set!`, `while`, `var`, `unchecked`                                                                                            | [6](#6-core-what-a-program-means), [9.8](#98-kernels)                  |
+| `def`, `def~`, `import`, `import~`, `export`, `load`                                                                           | [7](#7-definitions-and-modules)                                        |
+| `%at`, `%stmt`, `%block`, `%=`, `let*`                                                                                         | [4](#4-from-the-surface-to-s-expressions), [8.1](#81-blocks--and-var)  |
+| `%let-pattern`, `%p1`, `%pm`, `%pv`, `%ends`, `%map`, `%map-open`, `%map-rest`, `%dots`                                        | [8.2](#82-patterns)                                                    |
+| `case`, `match`, `%guard`, `%nomatch`, `%pat`                                                                                  | [8.3](#83-case-and-match)                                              |
+| `record`, `variant`, `derive`, `typed-record`, `%field`, `%with`                                                               | [8.4](#84-records-and-variants)                                        |
+| `for`, `in`, `%acc`, `%while`                                                                                                  | [8.5](#85-loops-for-and-while)                                         |
+| `%pipe`, `%it`, `%inspect`, `assert`, `%tuple`                                                                                 | [8.6](#86-pipelines-inspect-and-assert)                                |
+| `trait`, `instance`, `trait-default`, `with-bounds`, `%named`, `%where`, `%label`                                              | [8.7](#87-traits-and-instances)                                        |
+| `fmt`, `regex`, `memo`, `with-memo`, `compile`, `cold`, `noinline`, `inline`, `pure`, `static`, `dynamic`, `region`, `unboxed` | [8.8](#88-the-librarys-splices)                                        |
+| `std-dir`                                                                                                                      | [7](#7-definitions-and-modules)                                        |
+| `test`, `%test`, `property`                                                                                                    | [8.9](#89-tests)                                                       |
+| `dotted`, `matmul`, `index-span`                                                                                               | [8.10](#810-arrays)                                                    |
+| `splice-args`, `%args`, `syntax-datum`, `concat`, `memq`, `assq`, `filter-list`, `dispatch`                                    | [9.6](#96-splices)                                                     |
+| `%decorated`                                                                                                                   | [9.7](#97-decorators)                                                  |
+| `%sig`, `%result`, `%arrow`, `%bar`, `%typed-sig`, `%typed-type`                                                               | [12](#12-types)                                                        |

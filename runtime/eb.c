@@ -99,6 +99,8 @@ typedef struct {
   long nlarge, caplarge, large_epoch;
   struct eb_tasks *tasks; /* while a scope of tasks is open (140) */
   long growing, growing_peak, growing_all; /* builders past EB_LARGE now, at most at once, in all (127) */
+  V *unboxed; /* the tags of @unboxed records (123e) */
+  long nunboxed;
 } eb_shared;
 #ifdef EB_SHARED_UNIT
 static eb_shared *eb_shp; /* the program's: eb_shared_run sets it */
@@ -240,6 +242,16 @@ static inline V *eb_alloc(long kind, long raw, long fields) {
 #define EB_NFIELDS(p) ((long)((p)[0] >> 36))
 #define EB_OBJ(v) ((V *)(v))
 #define EB_FIELD(v, i) (EB_OBJ(v)[1 + EB_RAW(EB_OBJ(v)) + (i)])
+
+/* a record's words (123e, eb_make_record_raw) */
+#define EB_REC_RAW(p) (EB_RAW(p) != 0)
+#define EB_REC_MASK(p) ((unsigned)((p)[1] >> 48))
+#define EB_REC_NFLT(p) (EB_RAW(p) ? EB_RAW(p) - 1 : 0)
+static inline V eb_rec_tag(V r) { return EB_OBJ(r)[1] & (((V)1 << 48) - 1); }
+static inline long eb_rec_n(V r) { /* its tag and fields */
+  V *p = EB_OBJ(r);
+  return EB_REC_RAW(p) ? 1 + EB_REC_NFLT(p) + EB_NSHOWN(p) : EB_NSHOWN(p);
+}
 
 static V *eb_copy_mark, *eb_copy_end, *eb_copy_free;
 
@@ -1454,7 +1466,22 @@ static V eb_heap_reach(V x) {
 static V eb_object_words(V x) {
   if (EB_ISRUN(x)) return EB_FIX(2); /* as a pair's */
   if (!EB_ISPTR(x)) return EB_FIX(0);
-  return EB_FIX(EB_NSHOWN(EB_OBJ(x)));
+  return EB_FIX(eb_kind_is(x, K_REC) ? eb_rec_n(x) : EB_NSHOWN(EB_OBJ(x)));
+}
+/* (kept-words x) -> the words of every object x reaches, headers and all,
+   each counted once (123e); not a builder's storage */
+static V eb_kept_words(V x) {
+  eb_walk w = {0};
+  long n = 0;
+  eb_walk_push(&w, x);
+  while (w.ntodo) {
+    V v = w.todo[--w.ntodo];
+    if (eb_walk_seen(&w, v)) continue;
+    n += EB_ISRUN(v) ? 1 : 1 + EB_RAW(EB_OBJ(v)) + EB_NFIELDS(EB_OBJ(v)); /* a run's element is a word */
+    eb_walk_fields(&w, v);
+  }
+  eb_walk_free(&w);
+  return EB_FIX(n);
 }
 /* (c-temp-path suffix) -> a new file's path in the C cache's directory */
 /* (c-exit status): the program ends, its output flushed, with status: the
@@ -1523,13 +1550,60 @@ static V eb_call(V f, long n, const V *a) {
 }
 
 /* A record (51): its tag, a symbol, then its fields. */
+/* A record of a type marked @unboxed (123e) keeps its floats as raw words:
+   its raw words are its tag, with a bit for each of the first 16 fields
+   that is a float in the top 16 bits, then those floats, and its fields the
+   others, in order. So each record says how it is kept, and one that isn't
+   unboxed is of the same type and equal to one that is. */
+static V eb_rec_raw_at(V *p, long i) { /* field i of a record with raw floats */
+  unsigned m = EB_REC_MASK(p);
+  long before = __builtin_popcount(m & ((1u << (i < 16 ? i : 16)) - 1));
+  if (i < 16 && (m >> i & 1)) {
+    double x;
+    memcpy(&x, &p[2 + before], sizeof x);
+    return eb_flt(x);
+  }
+  return p[1 + EB_RAW(p) + i - before];
+}
+static inline V eb_rec_at(V r, long i) { /* 0: the tag, then the fields */
+  V *p = EB_OBJ(r);
+  return !EB_REC_RAW(p) ? p[1 + i] : i ? eb_rec_raw_at(p, i - 1) : eb_rec_tag(r);
+}
+static V eb_record_unbox(V tag) { /* (record-unbox! tag): records made with it from now on keep their floats raw */
+  if (!EB_ISSYM(tag)) eb_trap("record-unbox!: expected a record's tag");
+  for (long i = 0; i < EB_SH.nunboxed; i++)
+    if (EB_SH.unboxed[i] == tag) return EB_NIL;
+  EB_SH.unboxed = realloc(EB_SH.unboxed, (size_t)(EB_SH.nunboxed + 1) * sizeof(V));
+  if (!EB_SH.unboxed) { fputs("eb: out of memory\n", stderr); exit(71); }
+  EB_SH.unboxed[EB_SH.nunboxed++] = tag;
+  return EB_NIL;
+}
+static V eb_make_record_raw(long n, const V *xs) { /* 0: its type isn't marked, or it has no float */
+  long k = 0;
+  while (k < EB_SH.nunboxed && EB_SH.unboxed[k] != xs[0]) k++;
+  if (k == EB_SH.nunboxed) return 0;
+  unsigned m = 0;
+  for (long i = 0; i < n - 1 && i < 16; i++) m |= (unsigned)eb_isflt(xs[1 + i]) << i;
+  if (!m) return 0;
+  long nf = __builtin_popcount(m), f = 0, o = 0;
+  V *p = eb_alloc(K_REC, 1 + nf, n - 1 - nf);
+  p[1] = xs[0] | (V)m << 48;
+  for (long i = 0; i < n - 1; i++)
+    if (i < 16 && (m >> i & 1)) p[2 + f++] = EB_OBJ(xs[1 + i])[1];
+    else p[2 + nf + o++] = xs[1 + i];
+  return (V)p;
+}
 static V eb_make_record(long n, const V *xs) {
   if (n < 1 || !EB_ISSYM(xs[0])) eb_trap("make-record: the tag must be a symbol");
+  if (EB_SH.nunboxed) {
+    V r = eb_make_record_raw(n, xs);
+    if (r) return r;
+  }
   V *p = eb_alloc(K_REC, 0, n);
   memcpy(p + 1, xs, n * sizeof(V));
   return (V)p;
 }
-static int eb_record_of(V v, V tag) { return eb_kind_is(v, K_REC) && EB_OBJ(v)[1] == tag; }
+static int eb_record_of(V v, V tag) { return eb_kind_is(v, K_REC) && (EB_OBJ(v)[1] == tag || (EB_REC_RAW(EB_OBJ(v)) && eb_rec_tag(v) == tag)); }
 static V eb_record_get(V r, V tag, V i) {
   if (!eb_record_of(r, tag)) {
     char m[160];
@@ -1537,24 +1611,25 @@ static V eb_record_get(V r, V tag, V i) {
     eb_trap_of(m, r, "");
   }
   long k = eb_ival(i, "record-get");
-  if (k < 0 || k >= EB_NSHOWN(EB_OBJ(r)) - 1) eb_trap("record-get: no such field");
-  return EB_OBJ(r)[2 + k];
+  if (k < 0 || k >= eb_rec_n(r) - 1) eb_trap("record-get: no such field");
+  return eb_rec_at(r, 1 + k);
 }
 static int eb_record_in(V v, V tags) {
   if (!eb_kind_is(v, K_REC)) return 0;
+  V tag = eb_rec_tag(v);
   for (; eb_is_pair(tags); tags = eb_pcdr(tags))
-    if (eb_pcar(tags) == EB_OBJ(v)[1]) return 1;
+    if (eb_pcar(tags) == tag) return 1;
   return 0;
 }
 static V eb_record_fields(V r) { /* (58) */
   if (!eb_kind_is(r, K_REC)) eb_trap("record-fields: not a record");
   V out = EB_NIL;
-  for (long k = EB_NSHOWN(EB_OBJ(r)) - 1; k >= 1; k--) out = eb_cons(EB_OBJ(r)[1 + k], out);
+  for (long k = eb_rec_n(r) - 1; k >= 1; k--) out = eb_cons(eb_rec_at(r, k), out);
   return out;
 }
 static V eb_record_tag(V r) {
   if (!eb_kind_is(r, K_REC)) eb_trap("record-tag: not a record");
-  return EB_OBJ(r)[1];
+  return eb_rec_tag(r);
 }
 static V eb_apply_list(V f, V xs) {
   long n = 0;
@@ -1661,9 +1736,10 @@ static uint64_t eb_key_hash(V k, const char *who) {
     if (f != EB_TRUE) return eb_mum((uint64_t)eb_ival(eb_call_fn(f, 1, &k), "hash") ^ EB_H2, EB_H3);
   }
   if (!fn && (eb_kind_is(k, K_VEC) || eb_kind_is(k, K_REC))) {
-    long n = eb_kind_is(k, K_VEC) ? EB_NFIELDS(EB_OBJ(k)) : EB_NSHOWN(EB_OBJ(k));
-    uint64_t h = eb_kind_is(k, K_VEC) ? 5 : 7;
-    for (long i = 0; i < n; i++) h = eb_hash_join(h, eb_key_hash(EB_OBJ(k)[1 + i], who));
+    int rec = eb_kind_is(k, K_REC);
+    long n = rec ? eb_rec_n(k) : EB_NFIELDS(EB_OBJ(k));
+    uint64_t h = rec ? 7 : 5;
+    for (long i = 0; i < n; i++) h = eb_hash_join(h, eb_key_hash(rec ? eb_rec_at(k, i) : EB_OBJ(k)[1 + i], who));
     return eb_hash_join(h, (uint64_t)n);
   }
   if (eb_kind_is(k, K_MAP)) {
@@ -2303,7 +2379,7 @@ static V eb_apply_hook(V f, long n, const V *xs) {
   /* a primitive's error is the call's, at its position; an interpreted
      function's errors are located by the evaluator (82) */
   const char *pos = eb_pos;
-  if (!(eb_kind_is(f, K_REC) && strcmp(eb_sym_name(EB_OBJ(f)[1]), "prim") == 0)) eb_pos = 0;
+  if (!(eb_kind_is(f, K_REC) && strcmp(eb_sym_name(eb_rec_tag(f)), "prim") == 0)) eb_pos = 0;
   /* but an interpreted closure (core.eb's, params a core of names) given the
      wrong number is the call's error, as the evaluator locates it (121h) */
   if (eb_record_of(f, eb_intern("closure")) && EB_NSHOWN(EB_OBJ(f)) > 2 && eb_record_of(EB_OBJ(f)[2], eb_intern("core"))) {
@@ -2367,7 +2443,7 @@ static void eb_plain_add(V m, V t) {
 }
 static V eb_instance_of(V method, V x) {
   if (!eb_kind_is(x, K_REC)) return EB_TRUE;
-  V tag = EB_OBJ(x)[1];
+  V tag = eb_rec_tag(x);
   if (eb_plain_cap && eb_plain_tab[2 * eb_plain_slot(method, tag)]) return EB_TRUE;
   eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
   if (!s || s->n <= EB_SERVICE_SLOT || !eb_kind_is(s->slots[EB_SERVICE_SLOT], K_CLO)) return EB_TRUE;
@@ -2384,7 +2460,7 @@ static int eb_source_len(const char *s) {
   return d ? (int)(d - s) : (int)strlen(s);
 }
 static void eb_no_instance(const char *trait, V x) {
-  const char *t = eb_sym_name(EB_OBJ(x)[1]);
+  const char *t = eb_sym_name(eb_rec_tag(x));
   int n = eb_source_len(t);
   char m[400];
   snprintf(m, sizeof m, "%.*s has no %s instance: derive it (@derive(%s)) or write one (instance %s[%.*s])", n, t, trait,
@@ -2414,7 +2490,7 @@ static V eb_number_op(const char *method, V a, V b) {
   V r = eb_kind_is(a, K_REC) ? a : b; /* 2 * v: v's (139a) */
   V f = eb_instance_of(eb_sym_of(method, &syms[k]), r);
   if (f == EB_TRUE || f == EB_FALSE) {
-    const char *t = eb_sym_name(EB_OBJ(r)[1]);
+    const char *t = eb_sym_name(eb_rec_tag(r));
     int n = eb_source_len(t);
     char m[300];
     snprintf(m, sizeof m, "%.*s has no number instance, so no %s: write one (instance number[%.*s])", n, t, method, n, t);
@@ -3102,14 +3178,15 @@ static V eb_to_unit(eb_unit_lib *L, long u, V x) {
     return r;
   }
   if (eb_kind_is(x, K_VEC) || eb_kind_is(x, K_REC)) {
-    long n = EB_NSHOWN(EB_OBJ(x));
+    int rec = eb_kind_is(x, K_REC);
+    long n = rec ? eb_rec_n(x) : EB_NSHOWN(EB_OBJ(x));
     if (eb_kind_is(x, K_REC) && EB_OBJ(x)[1] == eb_intern("hosted-fn")) {
       if (EB_OBJ(x)[2] != EB_FIX(u)) eb_trap("hosted: can't pass a function of another unit to hosted code");
       return (V)eb_ival(EB_OBJ(x)[3], "hosted");
     }
     V *xs = malloc((size_t)(n ? n : 1) * sizeof(V));
     if (!xs) eb_trap("out of memory");
-    for (long i = 0; i < n; i++) xs[i] = eb_to_unit(L, u, EB_OBJ(x)[1 + i]);
+    for (long i = 0; i < n; i++) xs[i] = eb_to_unit(L, u, rec ? eb_rec_at(x, i) : EB_OBJ(x)[1 + i]);
     V r = eb_kind_is(x, K_VEC) ? L->vector(n, xs) : L->record(n, xs);
     free(xs);
     return r;
@@ -3294,9 +3371,9 @@ static V eb_kh_string(const char *s, int64_t n) { return eb_string(s, n); }
 static int64_t eb_kh_vlen(V v) { long n; eb_vec_view(v, &n, "kernel"); return n; }
 static V eb_kh_vref(V v, int64_t i) { long n; return eb_vec_view(v, &n, "kernel")[i]; }
 static V eb_kh_vector(int64_t n, const V *xs) { return eb_vector(n, xs); }
-static const char *eb_kh_rtag(V v) { return eb_sym_name(EB_OBJ(v)[1]); }
-static int64_t eb_kh_rlen(V v) { return EB_NFIELDS(EB_OBJ(v)) - 1; }
-static V eb_kh_rfield(V v, int64_t i) { return EB_OBJ(v)[2 + i]; }
+static const char *eb_kh_rtag(V v) { return eb_sym_name(eb_rec_tag(v)); }
+static int64_t eb_kh_rlen(V v) { return eb_rec_n(v) - 1; }
+static V eb_kh_rfield(V v, int64_t i) { return eb_rec_at(v, 1 + i); }
 static V eb_kh_record(const char *tag, int64_t n, const V *fs) {
   V *xs = malloc((size_t)(n + 1) * sizeof(V));
   if (!xs) eb_trap("out of memory");
@@ -4484,9 +4561,9 @@ static V eb_image_dump(V v, V prims, V fork) {
     long kind = EB_KIND(p);
     if (kind == K_PAIR) eb_text_puts(&w.t, "P"), eb_img_item(&w, p[1]), eb_img_item(&w, p[2]);
     else if (kind == K_VEC || kind == K_REC) {
-      long n = EB_NSHOWN(p);
+      long n = kind == K_REC ? eb_rec_n(x) : EB_NSHOWN(p);
       eb_text_put(&w.t, num, snprintf(num, sizeof num, "%c %ld", kind == K_VEC ? 'V' : 'R', n));
-      for (long i = 0; i < n; i++) eb_img_item(&w, p[1 + EB_RAW(p) + i]);
+      for (long i = 0; i < n; i++) eb_img_item(&w, kind == K_REC ? eb_rec_at(x, i) : p[1 + i]);
     } else if (kind == K_MAP) {
       if (EB_MAP_INST(x) != EB_NIL) eb_trap("an image can't hold a map with its own key instance (94d)");
       eb_img_table(&w, x, "M");
@@ -5567,10 +5644,10 @@ static int eb_equal(V a, V b) {
     V f = eb_instance_of(eb_sym_of("eq", &eq_sym), a);
     if (f == EB_FALSE) eb_no_instance("eq", a);
     if (f != EB_TRUE) return EB_TRUTHY(eb_call_fn(f, 2, (V[]){a, b}));
-    long n = EB_NSHOWN(EB_OBJ(a));
-    if (n != EB_NSHOWN(EB_OBJ(b))) return 0;
+    long n = eb_rec_n(a);
+    if (n != eb_rec_n(b)) return 0;
     for (long i = 0; i < n; i++)
-      if (!eb_equal(EB_OBJ(a)[1 + i], EB_OBJ(b)[1 + i])) return 0;
+      if (!eb_equal(eb_rec_at(a, i), eb_rec_at(b, i))) return 0;
     return 1;
   }
   if (eb_kind_is(a, K_MAP) && eb_kind_is(b, K_MAP)) {
@@ -5652,9 +5729,9 @@ static void eb_show(FILE *o, V v, int top) {
   } else if (eb_kind_is(v, K_REC) && eb_shown_by_instance(o, v)) {
   } else if (eb_kind_is(v, K_REC)) {
     fputs("#<", o);
-    for (long i = 0; i < EB_NSHOWN(EB_OBJ(v)); i++) {
+    for (long i = 0; i < eb_rec_n(v); i++) {
       if (i) fputc(' ', o);
-      eb_show(o, EB_OBJ(v)[1 + i], 0);
+      eb_show(o, eb_rec_at(v, i), 0);
     }
     fputc('>', o);
   } else if (eb_kind_is(v, K_CLO)) fputs("#<fn>", o);

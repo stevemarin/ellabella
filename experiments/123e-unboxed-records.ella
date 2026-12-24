@@ -1,0 +1,61 @@
+# 123e: @unboxed
+#
+#   ./eb experiments/123e-unboxed-records.ella
+#
+# A float in a record is a word that points to a box of two. @unboxed before the
+# record (or a variant) keeps its floats in the record itself, one word each. An
+# int is one word already. It changes no value: a field read is the float it was,
+# == and hash and show are the same, and a record made before the mark, or by
+# another part of the program, is of the same type. --no-hints ignores it.
+#
+# The acceptance test: a record or array of numbers marked @unboxed uses fewer
+# words, with the same outputs.
+
+import "../lib/std.ella"
+import "../lib/array.eb"
+
+@derive(eq, hash)
+record boxed(name: str, x: float, n: int, y: float)
+
+@unboxed
+@derive(eq, hash)
+record point(name: str, x: float, n: int, y: float)
+
+@unboxed
+variant shape:
+    circle(r: float)
+    rect(w: float, h: float)
+    empty()
+
+def many(n, make):
+    b = transient(vector())
+    for i in 0..n: push!(b, make("p", 0.5 * int->float(i), i, 0.25 * int->float(i)))
+    freeze!(b)
+
+print("=== the same")
+p = make_point("a", 1.5, 7, -0.0)
+print(p, p.name, p.x, p.n, p.y, point?(p), boxed?(p))
+b = make_boxed("a", 1.5, 7, -0.0)
+print(p == p, p == make_point("a", 1.5, 7, 0.0), "as boxed:", b == make_boxed("a", 1.5, 7, 0.0), p == make_point("a", 1.5, 7, 1.0), hash(p) == hash(make_point("a", 1.5, 7, -0.0)))
+print({p: "found"}, map_get({p: "found"}, make_point("a", 1.5, 7, -0.0), "lost"))
+print(make_point("b", 0.0 / 1.0, 2, 1e300 * 1e10), set([p, p]))
+match p:
+    point(name, x, n, y): print("matched", name, x, n, y)
+def area(s): match s:
+    circle(r): 3.0 * r * r
+    rect(w, h): w * h
+    empty(): 0.0
+print(map(area, [make_circle(2.0), make_rect(2.0, 0.5), make_empty()]), make_rect(2.0, 0.5))
+
+print("=== its words, with the header and what it points to")
+print("boxed:", kept_words(make_boxed("a", 1.5, 7, 2.5)) - kept_words("a"), "unboxed:", kept_words(make_point("a", 1.5, 7, 2.5)) - kept_words("a"))
+print("a circle:", kept_words(make_circle(2.0)), "a rectangle:", kept_words(make_rect(2.0, 0.5)))
+def total(ps, x, y): foldl((s, i) => s + x(ps[i]) * y(ps[i]), 0.0, 0..vector_length(ps))
+print("10,000 of them:", kept_words(many(10000, make_boxed)), kept_words(many(10000, make_point)),
+      " the same sum:", total(many(10000, make_boxed), p => p.x, p => p.y) == total(many(10000, make_point), p => p.x, p => p.y))
+print("an array of 10,000 numbers:", kept_words(array(map(int->float, 0..10000))), " a vector of them:", kept_words(list->vector(map(int->float, 0..10000))))
+
+print("=== a record with no float")
+print(cdr(run_process(["sh", "-c", "../eb 123/unboxed-ints.ella 2>&1"], "")))
+print("=== ignored")
+print(cdr(run_process(["sh", "-c", "../eb --no-hints 123/unboxed-words.ella 2>&1; ../eb 123/unboxed-words.ella 2>&1"], "")))

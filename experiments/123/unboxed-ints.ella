@@ -1,0 +1,4 @@
+# refused by 123e: nothing in it is a float
+import "../../lib/std.ella" unboxed
+@unboxed
+record pair_of(a: int, b: int)
