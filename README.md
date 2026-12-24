@@ -2,10 +2,10 @@
 
 # How far does "just multi-stage programming" go?
 
-ellabella2 is a small untyped Lisp-like language, implemented in itself: a native program, eb compiled to C by its own
-hosted tier and built from a C seed (`./eb`). It began as a ~7000-line Python interpreter (`msp.py` until experiment
-34, then `src/ellabella2`), the prototype, which ran experiments 1–80 and retired on 2026-12-14. Its **only**
-metaprogramming feature is MetaML-style staging:
+ellabella2 is a small language, implemented in itself: a native program, eb compiled to C by its own hosted tier and
+built from a C seed (`./eb`). It began as a ~7000-line Python interpreter (`msp.py` until experiment 34, then
+`src/ellabella2`), the prototype, which ran experiments 1–80 and retired on 2026-12-14. Its **only** metaprogramming
+feature is MetaML-style staging:
 
 | form       | meaning                                                              |
 | ---------- | -------------------------------------------------------------------- |
@@ -16,8 +16,28 @@ metaprogramming feature is MetaML-style staging:
 
 Code values are **opaque**: you can build, splice, run and print them. You cannot inspect, compare, traverse or rewrite
 them. Binders inside brackets are renamed automatically (hygiene). A present-stage variable used inside a bracket is
-persisted into the code (cross-stage persistence). The language has no macros, no reflection, no `eval` of data and no
-types.
+persisted into the code (cross-stage persistence). The language has no macros, no reflection and no `eval` of data.
+
+Programs are usually written in the surface syntax, `.ella`, indented as Python is; `.msp` and `.eb` files are the same
+language in S-expressions, which most of this page uses.
+
+```python
+import "lib/std.ella" sum split_lines fmt
+
+@derive(eq)
+record point(x: int, y: int)
+
+def power[n](x): if n == 0: 1 else: x * power[n - 1](x)   # n known while generating: power[3] is x * (x * (x * 1))
+
+print(sum([1, 2, 3]), make_point(1, 2) == make_point(1, 2), power[3](5))
+```
+
+`./eb file.ella` runs a file, building the native program first if its sources changed (it needs `cc`); `make release`
+writes an archive that installs without it (142). Then:
+
+- [docs/guide.md](docs/guide.md): writing programs. [docs/std.md](docs/std.md): the library.
+- [docs/reference.md](docs/reference.md): what each form means, its examples run as tests.
+- [docs/hacking.md](docs/hacking.md): the layout, the rules and every command.
 
 **A file is a bracket** (23). Before a file runs, each top-level form is _built_, as if the whole file were inside a
 bracket. That is stage −1, and it is where syntax is extended, with no separate macro system:
@@ -83,9 +103,9 @@ Two small holes in opacity are measured in 14:
 - **`(code-const? c)` / `(code-value c)`** let a generator ask whether code is a constant, and which one. A constant
   mentions no variables, so hygiene and scoping are unaffected.
 
-Every file also goes through a **static level checker** before it runs (11). The language stays dynamically typed: the
-checker is _gradual_. It infers simple types (`num`, `bool`, `str`, `sym`, `code(t)`), treats everything else as
-unknown, and reports only what is definitely wrong. Two ways around it:
+Every file also goes through a **static checker** before it runs: of levels (11), and of types (90, 118). It is
+_gradual_: annotations are optional, what a function returns is inferred, a type nothing says is `any`, and only what
+can never work is reported. Two ways around it:
 
 - `(unchecked e)` exempts one expression;
 - `--unchecked` turns the checker off for the whole run.
@@ -969,21 +989,8 @@ file itself as a bracket.
 
 ## Possible next steps
 
-- Grow the level checker into a real type system. Infer function types instead of treating parameters as unknown, which
-  would close the "through a function parameter" gap.
-- Go one step past constants: reveal whether code is a variable, and test two variables for equality. That would allow
-  algebraic simplification such as `x - x = 0`, at the cost of exposing sharing.
-- Self-hosting (roadmap Plan 5). S1, the hosted C tier with a heap and the arena runtime, is done (50, 51). S2 has
-  begun: the evaluator (52) and the bracket builder (53), placement (54) and names and splices (55) are in eb, over the
-  prototype's data. Since 56 the implementation moves onto eb data and runs natively (roadmap Plan 5, "S2 on eb data");
-  the reader, the runtime's state, the evaluator, brackets and placement, names, splices and modules, and the printer
-  are done (56–61): a program runs natively with no Python and prints what the prototype prints, checked by a golden
-  harness of its own. The hosted tier runs natively (62), so the native program compiles itself, to the prototype's C,
-  and builds itself with no Python, reaching S4's fixed point (62b); it compiles programs too, `--native --compile`
-  (63), and the C back end, kernels and their proofs, is native (64). It compiles generated code when it is hot (65,
-  S5), and since 66 nothing an experiment uses is missing natively; since 67 its maps are persistent tries, and since
-  68 compiled code shares its heap.
-- Compile generators too, so the cost of generation can be measured on the same footing. That comes with self-hosting,
-  since the Python back end is frozen. In 19, generating is still 5 ms for 16 functions, against 1 ms for Python to
-  compile the result. 68 is the first step (compiled code on the native heap); the next compiles code that runs while
-  generating, with R1–R6 compiled in.
+The open steps are rows of [docs/roadmap-usable.md](docs/roadmap-usable.md) §6.1; the finished ones, with their
+results, are in [docs/roadmap-done.md](docs/roadmap-done.md). Of the ideas this list used to hold, the level checker
+has grown into a type checker with inference (90, 118), and self-hosting is done (52–80). One is still open: going a
+step past constants (14), to reveal whether code is a variable and test two variables for equality. That would allow
+algebraic simplification such as `x - x = 0`, at the cost of exposing sharing.

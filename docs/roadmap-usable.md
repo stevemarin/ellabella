@@ -111,11 +111,11 @@ load(file)  =  run( `(module-body …) )        ; at stage −1, the file is cod
   arguments at stage −1, where `x` has no value.
 - **Splice names can't be rebound.** Binding a name as a variable where a splice of that name is visible is a load-time
   error, for example "`for` is a splice from `streams.eb`; rename your variable or rename the import". Core forms
-  already work this way: `build` tests `h is FN` before it looks at the environment (`Interp.build` in
-  [interp.py](../src/ellabella2/interp.py)). So whether `(name …)` is a splice call depends only on the module's
-  definitions and imports, never on local scope. The expander needs one module-level table, and editors, highlighters
-  and the self-hosted implementation can recognise splice calls without resolving scopes. Two imports that export the
-  same splice name must be renamed on import.
+  already work this way: `build` tests `h is FN` before it looks at the environment (`Interp.build` in the prototype's
+  `interp.py`, deleted since). So whether `(name …)` is a splice call depends only on the module's definitions and
+  imports, never on local scope. The expander needs one module-level table, and editors, highlighters and the
+  self-hosted implementation can recognise splice calls without resolving scopes. Two imports that export the same
+  splice name must be renamed on import.
 - Phases follow from the structure. Stage −1 definitions exist while the module is being built and are gone when it
   runs. An imported module is instantiated once for each phase it is used in, after Flatt's "you want it when?"
   [Fla02]. Instantiating it per phase is just loading it again, so state never leaks between phases.
@@ -1038,10 +1038,10 @@ documentation tooling, and 109, a REPL, are done: their rows are in [roadmap-don
 #### D. Types for ordinary code
 
 The language is designed in 90, before the everyday steps whose features are types; 90b made conditions bools, so 118a
-narrows on tests alone; 118a infers and checks it at stage 0, ahead of the testing tools, which use what it knows.
-Nearly everything after builds on it and 118b (129's resources, 132's bindings, 139's shapes). 118a is done: its row is
-in [roadmap-done.md](roadmap-done.md); its level 1 (a parameter's type from its uses) waits for a step of its own.
-118c, which joined the checker's types to what a value carries when the program runs, is done too.
+narrows on tests alone; 118a infers and checks it at stage 0. 129's resources, 132's bindings and 139's shapes are
+built on it and 118b. 118a is done: its row is in [roadmap-done.md](roadmap-done.md); its level 1 (a parameter's type
+from its uses) waits for a step of its own. 118c, which joined the checker's types to what a value carries when the
+program runs, is done too.
 
 #### E. Testing and debugging
 
@@ -1056,19 +1056,18 @@ and why a build regenerated (117), by content hashes. Their rows are in [roadmap
 
 #### G. Speed and the tiers
 
-119–124 are done, and so are 121a–121e (what 121 found pays) and 122a: their rows are in
-[roadmap-done.md](roadmap-done.md). What is left of them is below, x86-64 Linux first (22 December 2026); 120c waits
-for 129 and 130, and 123's memory hints for 125–128 (123d, in H). 122's copy-and-patch tier, built, is what 132 needs
-for short programs.
+119–124 and what was split from them are done, but for the two below: their rows are in
+[roadmap-done.md](roadmap-done.md). x86-64 Linux comes first (22 December 2026).
 
-| exp  | step                              | acceptance test                                                                                                                                                                                                                                                                                                                                                     |
-| ---- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 120g | warm-up checks for C's attributes | Split from 120c, which built `warming-up?` and 129's deep walk under it. Once 130 reads what a header says: during warm-up only, that a C function declared `pure` gives the same result twice, and a `__counted_by` length against its object. Needs 130. The acceptance test: a `pure` C function found impure during warm-up, and no check left in compiled code |
-| 122c | copy and patch off x86-64 Linux   | aarch64's stencils and macOS's `MAP_JIT`: elsewhere `c-patch` is `#f` and the tiers go to `cc`, which works. Left until another platform matters: x86-64 Linux is the target (22 December 2026). The acceptance test: experiment 122 the same on aarch64                                                                                                            |
+| exp  | step                              | acceptance test                                                                                                                                                                                                                                                                                                                                     |
+| ---- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 120g | warm-up checks for C's attributes | Split from 120c, which built `warming-up?` and 129's deep walk under it. 130 reads what a header says: during warm-up only, that a C function declared `pure` gives the same result twice, and a `__counted_by` length against its object. The acceptance test: a `pure` C function found impure during warm-up, and no check left in compiled code |
+| 122c | copy and patch off x86-64 Linux   | aarch64's stencils and macOS's `MAP_JIT`: elsewhere `c-patch` is `#f` and the tiers go to `cc`, which works. Left until another platform matters: x86-64 Linux is the target (22 December 2026). The acceptance test: experiment 122 the same on aarch64                                                                                            |
 
 #### H. Memory
 
-125, the research, settles 126–128 before they are built; 129 is what 132 needs.
+125–129 are done, and so is 123e, records whose floats are kept as words: their rows are in
+[roadmap-done.md](roadmap-done.md). What 123e left is below.
 
 | exp  | step                                        | acceptance test                                                                                                                                                                                                                                                                                          |
 | ---- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1076,12 +1075,12 @@ for short programs.
 
 #### I. C and kernels
 
-130 and 131 make imported C known and graded, 132 builds the standard library on them, and 135–139 make kernels fast;
-139's arrays use 135–138.
+130–139 are done: imported C known and graded (130, 131), libraries on it (132), and kernels made fast (133–138), which
+139's arrays use. Their rows are in [roadmap-done.md](roadmap-done.md); what they left is below.
 
 | exp  | step                                           | acceptance test                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ---- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 132c | libraries, what 132b left                      | `sql`'s checker refuses natural, right and full joins and row values (`(a, b) in (...)`), and doesn't look into a trigger; Frama-C proves nothing under `--sanitize`, whose `cc` and preloaded runtime it runs with; yyjson's directory is still named by the program (141). The acceptance test: SQLite's own corpus of joins checked while building, and 131a's experiment under `--sanitize`                                                                  |
+| 132c | libraries, what 132b left                      | `sql`'s checker refuses natural, right and full joins and row values (`(a, b) in (...)`), and doesn't look into a trigger; and Frama-C proves nothing under `--sanitize`, whose `cc` and preloaded runtime it runs with. The acceptance test: SQLite's own corpus of joins checked while building, and 131a's experiment under `--sanitize`                                                                                                                      |
 | 133c | words, what 133b left                          | A constant table is written again in each unit that uses it; the bit operators have no dotted form (`a .& b`) for arrays; and `.ella` has no hexadecimal or binary literals (`0xff`) and its strings no `\x`, so a mask is written in decimal. The acceptance test: a CRC of an array of bytes in index notation whose polynomial is written in hexadecimal                                                                                                      |
 | 135c | loops cc still can't vectorize, what 135b left | Two loops in one another whose inner one is short, as a picture's channels, should be one loop of `h * w`; a scatter, `(vector-set! a (vector-ref ix i) x)`, whose order matters where two indices are the same; and a loop that stores its running sum. The acceptance test: a picture of 3 channels made brighter by two loops as fast as by one over its bytes                                                                                                |
 | 136c | vector types on other machines                 | Left by 136b, by choice: this machine is x64 without AVX-512. ARM's NEON has 2 lanes of 64 bits, so parts of 2, and SVE's width isn't known while compiling; AVX-512 has registers of 8 lanes, where 136 uses parts of 4, and masks for a loop's remainder, which 136a does with a copy of the elements. The acceptance test: 136's and 136a's experiments on an ARM machine, and on one with AVX-512 a dot product with registers of 8 lanes faster than with 4 |
@@ -1090,6 +1089,9 @@ for short programs.
 | 139c | arrays: shapes while building, what 139b left  | Shapes known while generating a bracket's code are checked when it runs, not when it is made; a function written in dots that calls a def is called for each element; an index that is a sum of two (`a[i + k]`, a convolution) says nothing of how far `i` goes; and a range of indices with a step (`a[0..10 by 2]`) has no spelling. The acceptance test: a bracket that adds two arrays whose known shapes don't fit refused while it is made                |
 
 #### J. Concurrency and the ecosystem
+
+140–142, tasks, packages and an installer, are done: their rows are in [roadmap-done.md](roadmap-done.md). What each
+left, by choice, is below.
 
 | exp  | step                                         | acceptance test                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | ---- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

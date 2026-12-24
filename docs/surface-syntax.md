@@ -476,9 +476,10 @@ semantic change, so it belongs in `interp` and `prims`, with `mkgenlet` for R4.
 
 ## 10. Result of experiment 43
 
-Implemented in [later.py](../src/ellabella2/later.py), in S-expressions: `(def (power [n] x) …)` defines a staged
-function. `[a b]` reads as `([] a b)`, so `(power [13])` is `power[13]`, and `(generated power 13)` is its code. Every
-acceptance test passes, with no brackets in the staged functions:
+Implemented in the prototype's `later.py` (deleted since; `git show 71afd38:src/ellabella2/later.py`), in
+S-expressions: `(def (power [n] x) …)` defines a staged function. `[a b]` reads as `([] a b)`, so `(power [13])` is
+`power[13]`, and `(generated power 13)` is its code. Every acceptance test passes, with no brackets in the staged
+functions:
 
 | test                           | result                                                                                                |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------- |

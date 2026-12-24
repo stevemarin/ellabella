@@ -1,9 +1,8 @@
 # Writing ella: a quick reference
 
-A guide to keep open while writing `.ella` programs. It covers what works today (through experiment 89). For what each
-form means exactly, see [reference.md](reference.md); for why things are the way they are,
-[surface-syntax.md](surface-syntax.md); for the library, [std.md](std.md), written from
-[lib/std.ella](../lib/std.ella)'s doc comments (108).
+A guide to keep open while writing `.ella` programs. It covers what works today. For what each form means exactly, see
+[reference.md](reference.md); for why things are the way they are, [surface-syntax.md](surface-syntax.md); for the
+library, [std.md](std.md), written from [lib/std.ella](../lib/std.ella)'s doc comments (108).
 
 ```bash
 ./eb program.ella            # run it (compiling as it runs)
@@ -16,6 +15,8 @@ form means exactly, see [reference.md](reference.md); for why things are the way
 
 In the REPL a name may be defined again, and the values that reach it run again; `:save` writes the session as an
 image, and `./eb repl session.img` starts from it, taking each definition that hasn't changed from the image.
+
+`make release` writes an archive for x86-64 Linux, and `sh install.sh` puts it in `~/.local`, as `eb` (142).
 
 In VS Code, tools/vscode-ella's extension highlights `.ella` files and runs the language server (107): errors as you
 type, go to definition, hover, completion, formatting on save (docs/hacking.md has how to build and install it).
@@ -189,17 +190,20 @@ def area(s):                             # match: by a record's case (see Record
 
 ## Operators, loosest first
 
-| Operator                       | Example                         |
-| ------------------------------ | ------------------------------- |
-| `>>>` pipeline                 | `xs >>> sum`                    |
-| `=>` lambda                    | `x => x + 1`                    |
-| `or`, `and`, `not`             | `not done and ok`               |
-| `== != < <= > >=`              | `a == b` (no chaining)          |
-| `.` pair (right to left)       | `1 . 2 . nil` is `[1, 2]`       |
-| `..` `..=` range (no chaining) | `0..n + 1` is `range(0, n + 1)` |
-| `+ -`                          |                                 |
-| `* / %`                        |                                 |
-| unary `-`, then `f(x)`, `v[i]` |                                 |
+| Operator                           | Example                                            |
+| ---------------------------------- | -------------------------------------------------- |
+| `>>>` pipeline                     | `xs >>> sum`                                       |
+| `=>` lambda                        | `x => x + 1`                                       |
+| `or`, `and`, `not`                 | `not done and ok`                                  |
+| `== != < <= > >=`                  | `a == b` (no chaining)                             |
+| `.` pair (right to left)           | `1 . 2 . nil` is `[1, 2]`                          |
+| `..` `..=` range (no chaining)     | `0..n + 1` is `range(0, n + 1)`                    |
+| `\|`, then `^`, then `&`           | bits, as in Python: `x & 1 == 0` is `(x & 1) == 0` |
+| `<< >>`                            | shifts; `>>` keeps the sign, `bit_shr` doesn't     |
+| `+ -`                              |                                                    |
+| `* / % @`                          | `@` is the matrix product                          |
+| unary `-` `~`, then `f(x)`, `v[i]` | `~x` flips the bits                                |
+| `.+ .* .<` ...                     | as without the dot, element by element             |
 
 So `1..=3 == [1, 2, 3]` is a comparison, and a pipeline inside a comparison needs parentheses:
 `assert (xs >>> sum) == 10`.
@@ -472,7 +476,7 @@ list->vector(xs)  vector->list(v)
 ```
 
 `s[i]` on a string is byte `i`, as `string_ref(s, i)` is. Use vectors for indexed lookups. `vector_set` copies, so
-building one element at a time is slow; build a list, then `list->vector`.
+building one element at a time is slow; use a builder (see Memory), or build a list, then `list->vector`.
 
 ## Records and variants
 
@@ -615,13 +619,72 @@ never change once made: nothing old can point at something new, so there is noth
 - **Build vectors and maps with a builder**, not repeated `vector_set`/`map_set` in a loop. `vector_set` copies the
   whole vector, so n of them is O(n²); `push!` is amortized O(1). Make the builder and fill it in one function, then
   `freeze!` it.
-- **Pick the representation by how you read it.** A list is 3 words per element and walks fast (lists built in one go
-  are laid out in order); a vector is 1 word per element and indexes in O(1). `nth(xs, i)` walks i cells.
+- **Pick the representation by how you read it.** A vector is one word per element and indexes in O(1). A list is three
+  while it is being built, and about one once it has been returned, when its cells are packed (126); it walks fast, and
+  `nth(xs, i)` has to walk or jump to `i`. A float in either is a pointer and a box; in an array it is the number.
 - **Strings are bytes**, one per ASCII character. `string_append` in a loop copies each time, like `vector_set`;
   collect the pieces in a list and `join` them once.
 
-Roadmap 119 (fast compiled `v[i]`, which today is slower than `vector_ref(v, i)` in compiled code), 126 (packed lists
-with O(1) `nth`) and 127 (builders that grow in place) make some of this automatic.
+Hints change what a def or a record costs, never what it computes (123): `@compile`, `@cold`, `@inline`, `@region` and
+`@unboxed`, which keeps a record's floats in the record; [reference.md](reference.md) §8.8 has them all.
+`./eb --profile` says where the steps go.
+
+## Arrays
+
+A vector holds any values; an array holds numbers or bools of one kind, not boxed, in any number of axes (139):
+
+```python
+import "@std/array.eb"
+a = array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+a[1, 2]    a[_, 0]    a[0..1, 1..3]      # an element, a column, a part: views, no copy
+a .* 2.0 .+ 1.0                          # a dot: element by element, sizes of 1 stretched; one loop
+(x => x * x).(a)                         # a function of each element
+a @ transpose(a)                         # the matrix product
+sum(a)    sum(a, axis: 0)    sorted(a)
+array(a[i, j] - a[i, 0] for i, j)        # index notation
+with_part(a, [0, _], 0.0)                # a copy with a row replaced: an array never changes
+```
+
+`a * b` without the dot is an error that says so. [reference.md](reference.md) §8.10 has the rest.
+
+## Libraries
+
+`import "@std/NAME"` is the standard library's file, wherever the program is.
+
+| file                       | what it has                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------------- |
+| `std.ella`                 | lists, strings, maps, sets, queues, heaps, grids, `fmt`, `regex`, `@memo`: [std.md](std.md) |
+| `array.eb`, `npy.ella`     | arrays, and NumPy's files of them                                                           |
+| `tasks.ella`               | tasks and channels: below                                                                   |
+| `json.eb`                  | `json_parse(s)`, `json_write(v)`; `@derive(json)` reads and writes a record                 |
+| `sqlite.ella`              | SQLite: `sql("schema.sql", "select ...")` is checked while the program is built             |
+| `compress.eb`, `crypto.eb` | zlib and zstd; hashes, sealing, signing and passwords, by libsodium                         |
+| `pcre.eb`, `unicode.ella`  | PCRE2's patterns; graphemes and normalization                                               |
+
+Those over a C library take the program's `c_compile` and `c_call`: `lite = sqlite(c_compile, c_call)`. See
+[reference.md](reference.md) §9.8.
+
+**Packages.** Someone else's code is a package: name it in `eb.json` by its directory, or its git repository and
+commit, run `./eb lock`, and `import "@name/file.ella"`. `eb.lock` pins what was found; `./eb fetch` gets the same on
+another machine (§7 of the reference).
+
+## Tasks
+
+Tasks take turns: each runs until it waits, and the order is the same every run (140).
+
+```python
+import "@std/tasks.ella"
+print(tasks(fn(s):                       # returns when every task of s is done
+    c = channel(10)                      # holds up to 10 messages
+    spawn(s, fn():
+        for i in 0..5: send(c, i * i)    # waits while c is full
+        close(c))
+    receive_all((acc, x) => acc + x, 0, c)))   # 30
+```
+
+`wait(spawn(s, f))` is `f()`'s value, `sleep(ms)` waits, and `run(run_process, cmd, input)` and `next_line(read_line)`
+let the others go on meanwhile. The first task to fail stops the others, and `tasks` raises its error. Tasks share one
+processor; arrays and kernels use them all.
 
 ## Effects
 
@@ -734,7 +797,5 @@ every position the error names, the prelude's too. The codes:
   [examples/03-staging.ella](../examples/03-staging.ella),
   [examples/06-reading-files.ella](../examples/06-reading-files.ella).
 - Writing your own splices (syntax): [examples/05-splices.ella](../examples/05-splices.ella).
-- Every feature has an experiment with its tests: [experiments/](../experiments/) (84 patterns, 85 pipelines, 86
-  ranges, 87 for, 88 accumulating loops, 89 the everyday library, 90 types, 91 match, 92 options, 93 known maps, 94
-  records, 94b map keys, 94c traits, 94d chosen instances, 94e instances resolved while building, 95 a file's imports
-  while it is built, 96 checked formats, 97 input parsed while building, 98 memoization).
+- Kernels, functions compiled to C with their bounds checks proved: [reference.md](reference.md) §9.8.
+- Every feature has an experiment with its tests, listed in the README's results: [experiments/](../experiments/).
