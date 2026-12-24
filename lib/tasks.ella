@@ -1,0 +1,93 @@
+# tasks.ella: tasks that take turns on one processor, and channels between them (140).
+#
+#   import "lib/tasks.ella"
+#   print(tasks(fn(s):
+#       c = channel(10)
+#       spawn(s, fn():
+#           for i in 0..3: send(c, i * i)
+#           close(c))
+#       total(c, 0)))
+#
+# A task runs until it waits: for a message, for room in a channel, for another
+# task, for a time, a line or a program, or because it says so (yield_now).
+# Then the one that has been ready the longest goes on. So nothing is shared
+# at a bad moment, and a program does the same each time it is run.
+#
+# Values never change, so a task may read whatever was there before it, and a
+# message is the value itself. A builder is its task's own, and can't be sent.
+
+export tasks spawn wait yield_now sleep channel send receive close receive_all next_line run
+
+record task(id: int)
+record scope(id: int)
+record channel_of(id: int)
+
+## `f(s)`, with a scope `s` for tasks. It returns once `f` has and every task
+## started in `s` is done, so none outlives it. If `f` or one of them fails, the
+## others are stopped (an error is raised in each where it waits, and what
+## with_resource holds is let go) and the first one's error is this call's.
+def tasks(f):
+    if task_running?(): scoped(f)
+    else:
+        r = task_run(
+            fn():
+                task_poller(poller)
+                scoped(f)
+        )
+        if car(r): cdr(r) else: error(cdr(r))
+def scoped(f):
+    s = task_group()
+    r = try(fn(): f(make_scope(s)))
+    if not car(r): task_cancel(s)
+    first = task_join(s)
+    if not (first == false): error(first) elif car(r): cdr(r) else: error(unprefixed(cdr(r)))
+def unprefixed(m): if string_find(m, "LangError: ", 0) == 0: substring(m, 11, string_length(m)) else: m
+def poller():
+    def go(come):
+        task_wake!(come)
+        go(task_poll())
+    go(nil)
+
+## Start `f()` as a task of the scope `s`: it runs when its turn comes.
+def spawn(s, f): make_task(task_spawn(s.id, f))
+## The value of a task, once it is done.
+def wait(t): task_value(t.id)
+## Let the other tasks that are ready take their turns.
+def yield_now(): task_yield()
+## Wait `ms` milliseconds, an int, while other tasks go on.
+def sleep(ms: int): task_sleep(ms * 1000000)
+
+## A channel that holds up to `n` messages, 1 or more, that none has received.
+def channel(n: int): make_channel_of(task_channel(n))
+## Send `x`, waiting while the channel is full.
+def send(c, x): task_send(c.id, x)
+## `some` of the next message, waiting for one, or `none()` once the channel is
+## closed and empty. Each message goes to one receiver.
+def receive(c):
+    r = task_receive(c.id)
+    if r == false: none() else: some(cdr(r))
+## No more will be sent: what was is still received.
+def close(c): task_close(c.id)
+## `f` of what came before, `acc` at first, and each message until `c` is closed.
+def receive_all(f, acc, c):
+    r = task_receive(c.id)
+    if r == false: acc else: receive_all(f, f(acc, cdr(r)), c)
+
+## The next line of the input, as `read_line`, the program's effect, gives it,
+## while other tasks go on until there is one.
+def next_line(read_line):
+    task_input()
+    read_line()
+
+## `run_process(cmd, input)`, given that effect, while other tasks go on.
+def run(run_process, cmd, input):
+    p = task_process(run_process, cmd, input)
+    def go(parts):
+        task_process_wait(p)
+        x = task_process_read(p)
+        if int?(x): (x . string_concat(foldl(fn(r, s): cons(s, r), nil, parts))) else: go(cons(x, parts))
+    r = try(fn(): go(nil))
+    if car(r): cdr(r)
+    else:
+        task_process_end(p)
+        error(unprefixed(cdr(r)))

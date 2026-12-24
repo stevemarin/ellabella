@@ -1,0 +1,152 @@
+# 140: tasks and channels
+#
+#   ./eb experiments/140-tasks.ella
+#
+# Tasks take turns on one processor: each runs until it waits, for a message, for
+# another task, for a time, for a line of input or a program, and the one that has
+# been ready the longest goes on. They live in a scope, which returns when all
+# are done; the first to fail stops the others. The order is the same each time.
+#
+# The acceptance test: 100,000 tasks passing a token around a ring, a producer
+# and consumer pipeline over a channel, and the same output under --replay.
+
+import "../lib/tasks.ella"
+import "../lib/std.ella"
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r)))
+def first_line(s):
+    k = string_find(s, "\n", 0)
+    if k < 0: s else: substring(s, 0, k)
+
+print("=== turns")
+def turns(name, n):
+    for i in 0..n:
+        print(" ", name, i)
+        yield_now()
+    n
+print(tasks(fn(s):
+    a = spawn(s, () => turns("a", 2))
+    b = spawn(s, () => turns("b", 3))
+    [wait(b), wait(a)]))
+
+print("\n=== a ring of 100,000 tasks")
+def pass_on(from, to, laps):
+    if laps > 0:
+        send(to, some_value(receive(from)) + 1)
+        pass_on(from, to, laps - 1)
+def ring(n, laps): tasks(fn(s):
+    first = channel(1)
+    def link(from, k):
+        if k == n: from
+        else:
+            to = channel(1)
+            spawn(s, () => pass_on(from, to, laps))
+            link(to, k + 1)
+    last = link(first, 0)
+    def lap(x, k):
+        if k == 0: x
+        else:
+            send(first, x)
+            lap(some_value(receive(last)), k - 1)
+    lap(0, laps))
+print(ring(100000, 1), ring(1000, 20))
+
+print("\n=== a pipeline")
+def pipeline(n): tasks(fn(s):
+    numbers = channel(16)
+    squares = channel(4)
+    spawn(s, fn():
+        for i in 0..n: send(numbers, i)
+        close(numbers))
+    workers = map(k => spawn(s, () => receive_all(fn(c, x):
+        send(squares, [k, x * x])
+        c + 1, 0, numbers)), 0..3)
+    spawn(s, fn():
+        done = map(wait, workers)
+        print("  each took:", done, "in all", foldl((+), 0, done))
+        close(squares))
+    receive_all((t, m) => t + cadr(m), 0, squares))
+print("  the sum of 20000 squares:", pipeline(20000), foldl((+), 0, map(x => x * x, 0..20000)))
+
+print("\n=== what goes between tasks")
+record point(x: int, y: float)
+def echo(x): tasks(fn(s):
+    c = channel(1)
+    spawn(s, () => send(c, x))
+    some_value(receive(c)))
+def power2(k): if k == 0: 1 else: 2 * power2(k - 1)
+def built(n): tasks(fn(s): wait(spawn(s, () => [make_point(n, 0.5), "text", {"a": [n, power2(70)]}, vector(1, 'b), i => i + n])))
+def array_like(n): map(i => map(j => i * j, 0..n), 0..n)
+values = built(7)
+print("  a list:", take(values, 4), "and a function:", nth(values, 4)(1))
+print("  a long one:", length(echo(0..100000)), echo(array_like(3)))
+report("  a builder:", () => tasks(fn(s): wait(spawn(s, () => transient(vector(1))))))
+
+print("\n=== the first to fail stops the others")
+def waits(name, c):
+    r = try(() => receive(c))
+    print(" ", name, first_line(cdr(r)))
+    receive(c)
+report("  the scope:", () => tasks(fn(s):
+    c = channel(1)
+    spawn(s, () => waits("one", c))
+    spawn(s, () => waits("two", c))
+    spawn(s, fn():
+        yield_now()
+        error("no more paper"))
+    receive(c)))
+report("  its own:  ", () => tasks(fn(s):
+    spawn(s, () => receive(channel(1)))
+    1 / 0))
+report("  a scope in a task:", () => tasks(fn(s):
+    t = spawn(s, () => cdr(try(() => tasks(fn(inner):
+        spawn(inner, () => error("inner"))
+        receive(channel(1))))))
+    first_line(wait(t))))
+report("  all wait: ", () => tasks(fn(s):
+    c = channel(1)
+    spawn(s, () => receive(c))
+    receive(c)))
+report("  closed:   ", () => tasks(fn(s):
+    c = channel(1)
+    close(c)
+    print("  ", receive(c))
+    send(c, 1)))
+report("  no scope: ", () => channel(1))
+
+print("\n=== time, programs and input")
+def named(name, ms, c):
+    sleep(ms)
+    send(c, name)
+print(tasks(fn(s):
+    c = channel(1)
+    t0 = clock_ns()
+    for p in [["slow", 90], ["quick", 30], ["middling", 60]]: spawn(s, () => named(car(p), cadr(p), c))
+    order = map(k => some_value(receive(c)), 0..3)
+    [order, "together:", (clock_ns() - t0) / 1000000 < 180]))
+print(tasks(fn(s):
+    c = channel(3)
+    sh = (text, name) => spawn(s, fn():
+        r = run(run_process, ["sh", "-c", text], name)
+        send(c, [name, r]))
+    sh("sleep 0.1; cat", "first in")
+    sh("tr a-z A-Z; exit 3", "second in")
+    map(k => some_value(receive(c)), 0..2)))
+report("  a stopped one:", () => tasks(fn(s):
+    spawn(s, () => run(run_process, ["sleep", "60"], ""))
+    sleep(10)
+    error("enough")))
+def lines(acc):
+    l = next_line(read_line)
+    if none?(l): reverse(acc) else: lines(cons(some_value(l), acc))
+print("  input:", tasks(fn(s):
+    t = spawn(s, () => lines(nil))
+    wait(t)))
+
+print("\n=== the same under --replay")
+rec = run_process(["../eb", "--record=../build/140.log", "140/outside.ella"], "a\nb\n")
+rep = run_process(["../eb", "--replay=../build/140.log", "140/outside.ella"], "")
+print("  recorded, in the order they came:", length(split_lines(cdr(rec))), "lines")
+print("  the same, with no input and no program started:", rec == rep)

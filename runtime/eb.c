@@ -97,6 +97,7 @@ typedef struct {
   long guard_fails; /* compiled code's kind guards that failed (120e): (c-patch-count #t #f) */
   struct eb_large *larges; /* frozen vectors outside the arena (127) */
   long nlarge, caplarge, large_epoch;
+  struct eb_tasks *tasks; /* while a scope of tasks is open (140) */
   long growing, growing_peak, growing_all; /* builders past EB_LARGE now, at most at once, in all (127) */
 } eb_shared;
 #ifdef EB_SHARED_UNIT
@@ -2939,32 +2940,41 @@ static V eb_env_var(V name) { /* (env-var name) -> some(its value), or none() */
    run (found on PATH) with input as its stdin, what it wrote to stdout, and
    its exit status (128 + the signal that ended it; 127: it didn't start).
    Its stderr is the program's. */
-static V eb_run_process(V cmd, V input) {
+static char *eb_process_line(V cmd, V input, char **inp) { /* the shell's line, and the file its input is in */
   if (!eb_is_pair(cmd) || !eb_kind_is(input, K_STR))
     eb_trap("run-process: expected a program and its arguments, as a list of strings, and its input");
   const char *tmp = getenv("TMPDIR");
-  char in[600];
-  snprintf(in, sizeof in, "%s/eb-run-%ld-%ld-%ld.in", tmp && *tmp ? tmp : "/tmp", (long)getuid(), (long)getpid(),
+  char *in = *inp = malloc(600);
+  if (!in) eb_trap("out of memory");
+  snprintf(in, 600, "%s/eb-run-%ld-%ld-%ld.in", tmp && *tmp ? tmp : "/tmp", (long)getuid(), (long)getpid(),
            eb_temps++);
   FILE *f = fopen(in, "wb");
   if (!f || fwrite(EB_STR_BYTES(input), 1, (size_t)EB_STR_LEN(input), f) != (size_t)EB_STR_LEN(input) || fclose(f) != 0)
     eb_trap("run-process: can't write its input");
-  eb_text c = {0, 0, 0}, o = {0, 0, 0};
+  eb_text c = {0, 0, 0};
   for (V p = cmd; p != EB_NIL; p = eb_cdr(p)) {
     if (!eb_kind_is(eb_car(p), K_STR)) remove(in), eb_trap("run-process: an argument must be a string");
     if (p != cmd) eb_text_puts(&c, " ");
     eb_text_quote(&c, EB_STR_BYTES(eb_car(p)));
   }
   eb_text_puts(&c, " < "), eb_text_quote(&c, in), eb_text_put(&c, "", 1);
+  return c.s;
+}
+static V eb_process_start(V cmd, V input); /* a task's (140) */
+static V eb_run_process(V cmd, V input) {
+  V started = eb_process_start(cmd, input);
+  if (started) return started;
+  char *in, *line = eb_process_line(cmd, input, &in);
+  eb_text o = {0, 0, 0};
   fflush(stdout), fflush(stderr);
-  FILE *pf = popen(c.s, "r");
-  free(c.s);
-  if (!pf) remove(in), eb_trap("run-process: can't run the program");
+  FILE *pf = popen(line, "r");
+  free(line);
+  if (!pf) remove(in), free(in), eb_trap("run-process: can't run the program");
   char buf[4096];
   size_t k;
   while ((k = fread(buf, 1, sizeof buf, pf)) > 0) eb_text_put(&o, buf, (long)k);
   int rc = pclose(pf);
-  remove(in);
+  remove(in), free(in);
   long status = WIFEXITED(rc) ? WEXITSTATUS(rc) : WIFSIGNALED(rc) ? 128 + WTERMSIG(rc) : 127;
   V r = eb_string(o.s ? o.s : "", o.n);
   free(o.s);
@@ -3559,6 +3569,773 @@ static V eb_try(V thunk) {
   eb_trap_to = saved;
   eb_pos = pos;
   return eb_cons(EB_TRUE, r);
+}
+
+/* ------------------------------------------------------------- tasks (140) */
+/* Tasks: many threads of control on one processor, each running until it
+   waits, taken in the order they became ready, so a program's order is the
+   same each time. They all run on one stack, not the program's, and in one
+   range of the arena, above a gap: a task that waits has its part of both
+   copied out, and put back at the same addresses when it goes on, so it
+   costs what it uses and nothing in it needs to know. What is older than
+   the tasks is theirs to read, as ever. What goes from one to another (a
+   task's function, a message, a result) is copied out of the range into a
+   block, and from there to the top of the receiver's.
+     The gap is for what the evaluator keeps for itself: where a builder
+   older than the tasks (a cache) was given something of the running one's,
+   that is copied below the range when the task stops, and stays until all
+   are done. State slots a call sets and puts back are each task's own.
+     A task waits in the eb_task_park of some primitive. The scheduler,
+   eb_task_run, is on the program's own stack. Tasks belong to groups (lib/
+   tasks.ella's scopes): the first to fail stops the others, which means
+   that where one waits, or waits next, an error is raised in it. */
+#include <errno.h>
+#include <poll.h>
+#include <signal.h>
+#include <ucontext.h>
+#define EB_TASK_STACK ((size_t)1 << 33) /* address space only */
+#define EB_TASK_GAP ((size_t)1 << 29)   /* words */
+#define EB_TASK_POLL 64                 /* turns between looks at what is outside, when tasks are ready */
+static const short eb_task_slots[] = {3, 4, 5, 7, 9, 12, 14, 15, 26, 27, 33, 40, 46, 47, 49, 52, 55, 57, 63, 65, 67, 68};
+#define EB_TASK_NSLOTS ((long)(sizeof eb_task_slots / sizeof *eb_task_slots))
+typedef struct { V v, *w; long n; V *from; } eb_blob; /* v and the n words it reaches, whose addresses are as if at from */
+typedef struct {
+  jmp_buf *trap_to;
+  eb_frame *fp;
+  const char *pos;
+  V key_inst, pend_f, pend_insts, slots[EB_TASK_NSLOTS];
+} eb_task_state;
+enum { ET_NEW, ET_READY, ET_SEND, ET_RECEIVE, ET_VALUE, ET_JOIN, ET_OUTSIDE, ET_POLLER, ET_DONE };
+typedef struct eb_task {
+  long id, group, state, on; /* on: the channel, task, group or process it waits for */
+  int stop, ok;              /* stop: raise an error where it waits */
+  int64_t due;               /* when, for a timer, or 0 */
+  int fd;                    /* or what to read from, or -1 */
+  eb_blob msg;               /* its function, then what it waits to send or was sent, then its value or error */
+  char *stack;
+  size_t nstack;
+  V *mem;
+  long nmem, nblds, nlarge;
+  eb_bld **blds;
+  eb_large *larges;
+  ucontext_t *ctx; /* on its stack */
+  eb_task_state st;
+  struct eb_task *next, *wait; /* in the ready queue; in the line of those waiting for one thing */
+  struct eb_task *waiters, *mates; /* the line for its value; the next of its group */
+  long place;                  /* among those that wait for something outside */
+} eb_task;
+typedef struct { long live, owner, stopped, failed; char *error; eb_task *first; } eb_group;
+typedef struct { eb_task *senders, *senders_end, *receivers, *receivers_end; eb_blob *buf; long cap, n, at; int closed; } eb_chan;
+typedef struct { pid_t pid; int fd; char *in; } eb_proc;
+struct eb_tasks {
+  char *stack;
+  V *low, *lowend, *base; /* the part all share: its top and end; the tasks' range */
+  long nblds, nlarge;     /* how many builders and large objects are the shared part's */
+  eb_task *now, *ready, *ready_end, *poller, **task;
+  eb_group *group;
+  eb_chan *chan;
+  eb_proc *proc;
+  eb_task **out; /* those that wait for something outside */
+  long outside, capout;
+  long ntask, captask, ngroup, capgroup, nchan, capchan, nproc, capproc, turns, starting;
+  ucontext_t main;
+  eb_task_state st; /* the program's, as each task starts */
+};
+#define ET (EB_SH.tasks)
+
+static void *eb_task_room(void *p, long n, long *cap, size_t size) {
+  if (n < *cap) return p;
+  *cap = *cap ? 2 * *cap : 16;
+  p = realloc(p, (size_t)*cap * size);
+  if (!p) eb_trap("out of memory");
+  return p;
+}
+static eb_bld *eb_bld_clone(const eb_bld *b) {
+  eb_bld *c = malloc(sizeof *c);
+  if (!c) { fputs("eb: out of memory\n", stderr); exit(71); }
+  *c = *b;
+  size_t n = b->kind == B_VEC ? (size_t)b->cap + 1 : b->kind == B_MAP ? 3 * (size_t)b->cap : 0; /* a vector's has a word in front (127) */
+  if (b->slots && n) {
+    c->slots = malloc(n * sizeof(V));
+    if (!c->slots) { fputs("eb: out of memory\n", stderr); exit(71); }
+    memcpy(c->slots, b->kind == B_VEC ? b->slots - 1 : b->slots, n * sizeof(V));
+    if (b->kind == B_VEC) c->slots++;
+  }
+  if (b->bytes) {
+    c->bytes = malloc((size_t)b->cap + 1);
+    if (!c->bytes) { fputs("eb: out of memory\n", stderr); exit(71); }
+    memcpy(c->bytes, b->bytes, (size_t)b->n);
+  }
+  if (b->kind == B_VEC && b->n >= EB_LARGE) EB_SH.growing++;
+  return c;
+}
+/* Copying out of lo .. hi, into the collector's other half. The headers
+   overwritten with where each object went are kept, and put back. */
+typedef struct { V *p, h; } eb_was;
+static eb_was *eb_was_v;
+static long eb_nwas, eb_capwas;
+static V *eb_out_lo, *eb_out_hi, *eb_out_free;
+static int eb_out_builders; /* may builders go too? */
+static V eb_out(V v) {
+  if (!EB_ISREF(v)) return v;
+  V *p = EB_REFOBJ(v);
+  if (p < eb_out_lo || p >= eb_out_hi) { /* older, or a large object, which may be the range's */
+    eb_large *l = eb_nlarge && EB_ISPTR(v) ? eb_large_of(p) : 0;
+    if (!l || l->born < eb_out_lo || l->born >= eb_out_hi) return v;
+  }
+  V to;
+  if (p[0] & 1) to = p[0] & ~(V)1;
+  else {
+    if (EB_KIND(p) == K_BLD && !eb_out_builders && p[1] && ((eb_bld *)p[1])->arena > 0) return EB_UNSET;
+    long n = 1 + EB_RAW(p) + EB_NFIELDS(p);
+    if (eb_nwas == eb_capwas) {
+      eb_capwas = eb_capwas ? 2 * eb_capwas : 256;
+      eb_was_v = realloc(eb_was_v, (size_t)eb_capwas * sizeof *eb_was_v);
+      if (!eb_was_v) { fputs("eb: out of memory\n", stderr); exit(71); }
+    }
+    memcpy(eb_out_free, p, (size_t)n * sizeof(V));
+    if (EB_KIND(p) == K_BLD && !eb_out_builders && p[1]) eb_out_free[1] = (V)eb_bld_clone((eb_bld *)p[1]); /* the evaluator's: a frame */
+    eb_was_v[eb_nwas++] = (eb_was){p, p[0]};
+    to = (V)eb_out_free;
+    p[0] = to | 1;
+    eb_out_free += n;
+  }
+  return EB_ISRUN(v) ? eb_run_ref((V *)to, EB_RUN_OFF(v)) : to;
+}
+static int eb_out_scan(V *scan) { /* what the copies reach; 0: a builder was met */
+  int ok = 1;
+  while (scan < eb_out_free) {
+    long raw = EB_RAW(scan), nf = EB_NFIELDS(scan);
+    for (long i = 0; i < nf; i++)
+      if ((scan[1 + raw + i] = eb_out(scan[1 + raw + i])) == EB_UNSET) ok = 0;
+    if (EB_KIND(scan) == K_BLD && !eb_out_builders && scan[1]) {
+      eb_bld *b = (eb_bld *)scan[1];
+      for (long i = 0, n = eb_bld_nslots(b); i < n; i++)
+        if (b->slots[i] != EB_UNSET && (b->slots[i] = eb_out(b->slots[i])) == EB_UNSET) ok = 0;
+    }
+    scan += 1 + raw + nf;
+  }
+  return ok;
+}
+static void eb_out_undo(void) {
+  for (long i = 0; i < eb_nwas; i++) eb_was_v[i].p[0] = eb_was_v[i].h;
+  eb_nwas = 0;
+}
+static V eb_moved(V v, const V *from, long n, V *to) { /* v, where from .. from + n is now to */
+  if (!EB_ISREF(v)) return v;
+  V *p = EB_REFOBJ(v);
+  if (p < from || p >= from + n) return v;
+  p = to + (p - from);
+  return EB_ISRUN(v) ? eb_run_ref(p, EB_RUN_OFF(v)) : (V)p;
+}
+static void eb_moved_all(V *w, long n, const V *from) {
+  for (V *p = w; p < w + n;) {
+    long raw = EB_RAW(p), nf = EB_NFIELDS(p);
+    for (long i = 0; i < nf; i++) p[1 + raw + i] = eb_moved(p[1 + raw + i], from, n, w);
+    p += 1 + raw + nf;
+  }
+}
+static void eb_blds_free(V *p, V *end) { /* the builders copied into p .. end */
+  for (; p < end; p += 1 + EB_RAW(p) + EB_NFIELDS(p))
+    if (EB_KIND(p) == K_BLD && p[1]) {
+      eb_bld *c = (eb_bld *)p[1];
+      if (c->kind == B_VEC && c->slots) free(c->slots - 1);
+      else free(c->slots);
+      if (c->kind == B_VEC && c->n >= EB_LARGE) EB_SH.growing--;
+      free(c->bytes), free(c);
+    }
+}
+static void eb_blob_drop(eb_blob *b) { /* and its builders */
+  eb_blds_free(b->w, b->w + b->n);
+  free(b->w), *b = (eb_blob){EB_NIL, 0, 0, 0};
+}
+static eb_blob eb_blob_of(V v) { /* a copy of v, whatever the running task then does */
+  eb_out_lo = ET->base, eb_out_hi = eb_top, eb_out_free = eb_scratch, eb_out_builders = 0;
+  eb_blob b = {eb_out(v), 0, 0, eb_scratch};
+  int ok = b.v != EB_UNSET && eb_out_scan(eb_scratch);
+  eb_out_undo();
+  if (!ok) eb_blds_free(eb_scratch, eb_out_free), eb_trap("tasks: a builder is the task's that made it: freeze! it, or make it in the task");
+  b.n = eb_out_free - eb_scratch;
+  if (b.n) {
+    b.w = malloc((size_t)b.n * sizeof(V));
+    if (!b.w) eb_trap("out of memory");
+    memcpy(b.w, eb_scratch, (size_t)b.n * sizeof(V));
+  }
+  return b;
+}
+static V eb_blob_put(eb_blob *b, int keep) { /* at the running task's top */
+  V *to = eb_top;
+  if (b->n > eb_end - to) eb_trap("out of memory");
+  if (b->n) memcpy(to, b->w, (size_t)b->n * sizeof(V));
+  eb_top += b->n, eb_allocated += b->n;
+  eb_moved_all(to, b->n, b->from);
+  for (V *p = to; p < eb_top; p += 1 + EB_RAW(p) + EB_NFIELDS(p))
+    if (EB_KIND(p) == K_BLD && p[1]) {
+      eb_bld *c = keep ? eb_bld_clone((eb_bld *)p[1]) : (eb_bld *)p[1];
+      if (eb_nblds == eb_capblds) {
+        eb_capblds = eb_capblds ? 2 * eb_capblds : 64, eb_blds = realloc(eb_blds, (size_t)eb_capblds * sizeof *eb_blds);
+        if (!eb_blds) { fputs("eb: out of memory\n", stderr); exit(71); }
+      }
+      p[1] = (V)c, c->hdr = p, c->hi = 0, c->idx = eb_nblds, eb_blds[eb_nblds++] = c;
+      for (long i = 0, n = eb_bld_nslots(c); i < n; i++) c->slots[i] = eb_moved(c->slots[i], b->from, b->n, to), eb_bld_note(c, c->slots[i]);
+    }
+  V v = eb_moved(b->v, b->from, b->n, to);
+  if (!keep) free(b->w), *b = (eb_blob){EB_NIL, 0, 0, 0}; /* its builders are the task's now */
+  return v;
+}
+/* What the shared part's builders were given of the range's goes below it. */
+static void eb_task_share(void) {
+  int any = 0;
+  for (long i = 0; i < ET->nblds && !any; i++) any = eb_blds[i] && eb_blds[i]->hi >= (V)ET->base;
+  if (!any) return;
+  eb_out_lo = ET->base, eb_out_hi = eb_top, eb_out_free = eb_scratch, eb_out_builders = 1;
+  V *scan = eb_scratch;
+  for (long i = 0; i < ET->nblds; i++) {
+    eb_bld *b = eb_blds[i];
+    if (!b || b->hi < (V)ET->base) continue;
+    for (long k = 0, n = eb_bld_nslots(b); k < n; k++) b->slots[k] = eb_out(b->slots[k]);
+  }
+  for (;;) { /* a builder reached is the shared part's from now on, and what it holds too */
+    V *end = eb_out_free;
+    eb_out_scan(scan);
+    for (V *p = scan; p < end; p += 1 + EB_RAW(p) + EB_NFIELDS(p))
+      if (EB_KIND(p) == K_BLD && p[1]) {
+        eb_bld *b = (eb_bld *)p[1];
+        if (b->idx >= ET->nblds) {
+          eb_bld *o = eb_blds[ET->nblds];
+          eb_blds[b->idx] = o;
+          if (o) o->idx = b->idx;
+          b->idx = ET->nblds, eb_blds[ET->nblds++] = b;
+        }
+        b->hdr = p;
+        for (long k = 0, n = eb_bld_nslots(b); k < n; k++) b->slots[k] = eb_out(b->slots[k]);
+      }
+    scan = end;
+    if (scan == eb_out_free) break;
+  }
+  eb_out_undo();
+  long n = eb_out_free - eb_scratch;
+  V *to = ET->low;
+  if (n > ET->lowend - to) { fputs("eb: out of memory\n", stderr); exit(71); }
+  memcpy(to, eb_scratch, (size_t)n * sizeof(V));
+  ET->low += n;
+  eb_moved_all(to, n, eb_scratch);
+  for (long i = 0; i < ET->nblds; i++) {
+    eb_bld *b = eb_blds[i];
+    if (!b) continue;
+    if (b->hdr >= eb_scratch && b->hdr < eb_scratch + n) b->hdr = to + (b->hdr - eb_scratch), b->hi = (V)ET->base;
+    if (b->hi < (V)ET->base) continue;
+    b->hi = 0;
+    for (long k = 0, m = eb_bld_nslots(b); k < m; k++) b->slots[k] = eb_moved(b->slots[k], eb_scratch, n, to), eb_bld_note(b, b->slots[k]);
+  }
+}
+static void eb_task_get(eb_task_state *s) { /* the shared state that is a task's own */
+  s->trap_to = eb_trap_to, s->fp = eb_fp, s->pos = eb_pos, s->key_inst = EB_SH.key_inst;
+  s->pend_f = EB_SH.pend_f, s->pend_insts = EB_SH.pend_insts;
+  eb_bld *b = eb_state ? eb_bld_of(eb_state) : 0;
+  for (long i = 0; i < EB_TASK_NSLOTS; i++) s->slots[i] = b && eb_task_slots[i] < b->n ? b->slots[eb_task_slots[i]] : EB_NIL;
+}
+static void eb_task_set(const eb_task_state *s) {
+  eb_trap_to = s->trap_to, eb_fp = s->fp, eb_pos = s->pos, EB_SH.key_inst = s->key_inst;
+  EB_SH.pend_f = s->pend_f, EB_SH.pend_insts = s->pend_insts;
+  eb_bld *b = eb_state ? eb_bld_of(eb_state) : 0;
+  for (long i = 0; b && i < EB_TASK_NSLOTS; i++)
+    if (eb_task_slots[i] < b->n) b->slots[eb_task_slots[i]] = s->slots[i], eb_bld_note(b, s->slots[i]);
+}
+static void eb_task_ready(eb_task *t) {
+  t->state = ET_READY, t->next = 0;
+  if (ET->ready) ET->ready_end->next = t;
+  else ET->ready = t;
+  ET->ready_end = t;
+}
+static eb_task *eb_task_at(V id, const char *what) {
+  long i = eb_ival(id, what);
+  if (!ET || i < 0 || i >= ET->ntask || !ET->task[i]) eb_trap("tasks: no such task: it is of a scope that is over");
+  return ET->task[i];
+}
+static eb_task *eb_task_new(long group, V f) {
+  eb_task *t = calloc(1, sizeof *t);
+  if (!t) eb_trap("out of memory");
+  t->group = group, t->fd = -1;
+  t->msg = eb_blob_of(f);
+  ET->task = eb_task_room(ET->task, ET->ntask, &ET->captask, sizeof *ET->task);
+  t->id = ET->ntask, ET->task[ET->ntask++] = t;
+  if (group >= 0) ET->group[group].live++, t->mates = ET->group[group].first, ET->group[group].first = t;
+  eb_task_ready(t);
+  return t;
+}
+/* The running task waits, in a state that says for what; back when made ready. */
+static void eb_task_park(int state, long on) {
+  eb_task *t = ET->now;
+  ucontext_t ctx;
+  t->state = state, t->on = on, t->ctx = &ctx;
+  if (state == ET_OUTSIDE) {
+    ET->out = eb_task_room(ET->out, ET->outside, &ET->capout, sizeof *ET->out);
+    t->place = ET->outside, ET->out[ET->outside++] = t;
+  }
+  swapcontext(&ctx, &ET->main);
+}
+static void eb_task_stopped(void) { /* where a task may be stopped */
+  if (ET->now->stop) eb_trap("tasks: stopped, since another task of its scope failed or the scope is over");
+}
+static void eb_task_wait(int state, long on) { eb_task_stopped(), eb_task_park(state, on), eb_task_stopped(); }
+static void eb_task_need(void) {
+  if (!ET || !ET->now) eb_trap("tasks: only in a scope of tasks, tasks(f)");
+}
+static void eb_line_out(eb_task **line, eb_task **end, const eb_task *t) {
+  for (eb_task **q = line, *last = 0; *q; last = *q, q = &(*q)->wait)
+    if (*q == t) {
+      *q = t->wait;
+      if (end && *end == t) *end = last;
+      return;
+    }
+}
+static void eb_task_inside(eb_task *t) { /* what t waited for outside has come, or it is stopped */
+  eb_task *last = ET->out[--ET->outside];
+  ET->out[t->place] = last, last->place = t->place;
+  t->due = 0, t->fd = -1;
+  eb_task_ready(t);
+}
+static void eb_task_stop(eb_task *t) {
+  if (t->state == ET_DONE || t->stop) return;
+  t->stop = 1;
+  if (t->state == ET_SEND || t->state == ET_RECEIVE) {
+    eb_chan *c = &ET->chan[t->on];
+    if (t->state == ET_SEND) eb_line_out(&c->senders, &c->senders_end, t), eb_blob_drop(&t->msg);
+    else eb_line_out(&c->receivers, &c->receivers_end, t);
+  }
+  if (t->state == ET_VALUE) eb_line_out(&ET->task[t->on]->waiters, 0, t);
+  if (t->state == ET_OUTSIDE) eb_task_inside(t);
+  else if (t->state == ET_SEND || t->state == ET_RECEIVE || t->state == ET_VALUE) eb_task_ready(t);
+}
+static void eb_group_stop(long g) {
+  if (ET->group[g].stopped) return;
+  ET->group[g].stopped = 1;
+  /* in the order they were started, the last first in the list */
+  eb_task *l = 0;
+  for (eb_task *t = ET->group[g].first, *n; t; t = n) n = t->mates, t->mates = l, l = t;
+  ET->group[g].first = 0;
+  for (eb_task *t = l, *n; t; t = n) n = t->mates, t->mates = ET->group[g].first, ET->group[g].first = t, eb_task_stop(t);
+}
+static void eb_task_first(void) { /* where a task starts, on the tasks' stack */
+  eb_task *t = ET->now;
+  eb_frame f = {ET->base, 0, &eb_root, 0};
+  eb_fp = &f;
+  jmp_buf jb;
+  eb_trap_to = &jb;
+  V r = EB_NIL;
+  if (setjmp(jb)) {
+    t = ET->now, eb_fp = &f;
+    if (eb_pos && !strstr(eb_trap_msg, "\n  ")) {
+      size_t m = strlen(eb_trap_msg);
+      snprintf(eb_trap_msg + m, sizeof eb_trap_msg - m, "\n  %s", eb_pos);
+    }
+    r = eb_string(eb_trap_msg, (long)strlen(eb_trap_msg)), t->ok = 0;
+    t->msg = eb_blob_of(r);
+  } else {
+    if (t->stop) eb_blob_drop(&t->msg), eb_task_stopped();
+    V go = eb_blob_put(&t->msg, 0);
+    r = EB_CALL0(go);
+    eb_blob b = eb_blob_of(r); /* traps here if it holds a builder */
+    t->msg = b, t->ok = 1;
+  }
+  t->state = ET_DONE;
+  setcontext(&ET->main);
+}
+static void eb_task_end(eb_task *t) { /* t is done: who waited for it, and its group */
+  for (eb_task *w = t->waiters, *n; w; w = n) n = w->wait, w->wait = 0, eb_task_ready(w);
+  t->waiters = 0;
+  if (t->group < 0) return;
+  eb_group *g = &ET->group[t->group];
+  g->live--;
+  if (!t->ok && !g->stopped) {
+    g->failed = 1;
+    V s = t->msg.v; /* its message: a string, in the block */
+    const char *p = (const char *)(t->msg.w + (EB_OBJ(s) - t->msg.from) + 2);
+    g->error = strdup(p);
+    eb_group_stop(t->group);
+    eb_task_stop(ET->task[g->owner]);
+  }
+  eb_task *o = ET->task[g->owner];
+  if (g->live == 0 && o->state == ET_JOIN && o->on == t->group) eb_task_ready(o);
+}
+static void eb_task_turn(eb_task *t) { /* t runs until it waits */
+  ET->now = t;
+  eb_top = ET->base, eb_end = eb_base + EB_RESERVE / sizeof(V);
+  eb_nblds = ET->nblds, eb_nlarge = ET->nlarge;
+  if (t->ctx) {
+    memcpy(ET->base, t->mem, (size_t)t->nmem * sizeof(V)), eb_top += t->nmem;
+    for (long i = 0; i < t->nblds; i++) {
+      if (eb_nblds == eb_capblds) {
+        eb_capblds *= 2, eb_blds = realloc(eb_blds, (size_t)eb_capblds * sizeof *eb_blds);
+        if (!eb_blds) { fputs("eb: out of memory\n", stderr); exit(71); }
+      }
+      t->blds[i]->idx = eb_nblds, eb_blds[eb_nblds++] = t->blds[i];
+    }
+    for (long i = 0; i < t->nlarge; i++) {
+      eb_larges = eb_task_room(eb_larges, eb_nlarge, &EB_SH.caplarge, sizeof *eb_larges);
+      eb_larges[eb_nlarge++] = t->larges[i];
+    }
+    memcpy(ET->stack + EB_TASK_STACK - t->nstack, t->stack, t->nstack);
+    free(t->mem), free(t->stack), free(t->blds), free(t->larges);
+    t->mem = 0, t->stack = 0, t->blds = 0, t->larges = 0;
+    eb_task_set(&t->st);
+    swapcontext(&ET->main, t->ctx);
+  } else {
+    ucontext_t c;
+    getcontext(&c);
+    c.uc_stack.ss_sp = ET->stack, c.uc_stack.ss_size = EB_TASK_STACK, c.uc_link = 0;
+    makecontext(&c, eb_task_first, 0);
+    eb_task_set(&ET->st);
+    swapcontext(&ET->main, &c);
+  }
+  /* stopped: its part of the state, stack, arena and registries out */
+  if (t->state != ET_DONE) eb_task_get(&t->st);
+  eb_task_set(&ET->st);
+  eb_task_share();
+  if (t->state == ET_DONE) {
+    for (long i = ET->nblds; i < eb_nblds; i++)
+      if (eb_blds[i]) eb_bld_free(eb_blds[i]);
+    for (long i = ET->nlarge; i < eb_nlarge; i++) free(eb_larges[i].obj);
+  } else {
+    char *sp = (char *)t->ctx->uc_mcontext.gregs[15 /* REG_RSP */] - 128;
+    t->nstack = (size_t)(ET->stack + EB_TASK_STACK - sp);
+    t->nmem = eb_top - ET->base, t->nblds = 0, t->nlarge = eb_nlarge - ET->nlarge;
+    t->stack = malloc(t->nstack), t->mem = malloc((size_t)(t->nmem + 1) * sizeof(V));
+    t->larges = t->nlarge ? malloc((size_t)t->nlarge * sizeof *t->larges) : 0;
+    long nb = eb_nblds - ET->nblds;
+    t->blds = nb > 0 ? malloc((size_t)nb * sizeof *t->blds) : 0;
+    if (!t->stack || !t->mem || (t->nlarge && !t->larges) || (nb > 0 && !t->blds)) { fputs("eb: out of memory\n", stderr); exit(71); }
+    memcpy(t->stack, sp, t->nstack), memcpy(t->mem, ET->base, (size_t)t->nmem * sizeof(V));
+    if (t->nlarge) memcpy(t->larges, eb_larges + ET->nlarge, (size_t)t->nlarge * sizeof *t->larges);
+    for (long i = ET->nblds; i < eb_nblds; i++)
+      if (eb_blds[i]) t->blds[t->nblds++] = eb_blds[i];
+  }
+  eb_nblds = ET->nblds, eb_nlarge = ET->nlarge;
+  ET->now = 0;
+  if (t->state == ET_DONE) eb_task_end(t);
+}
+static void eb_task_loop(void) { /* until the first task is done, which waits for the others */
+  eb_task *first = ET->task[0];
+  while (first->state != ET_DONE) {
+    eb_task *p = ET->poller, *t = ET->ready;
+    if (p && p->state == ET_POLLER && ET->outside && (!t || ++ET->turns % EB_TASK_POLL == 0)) t = p, p->state = ET_READY, p->on = !ET->ready;
+    else if (t) ET->ready = t->next;
+    else { /* no one can go on: told where the first that waits does */
+      for (long i = 0; i < ET->ntask && !t; i++)
+        if (ET->task[i] && (ET->task[i]->state == ET_SEND || ET->task[i]->state == ET_RECEIVE || ET->task[i]->state == ET_VALUE)) t = ET->task[i];
+      if (!t) { fputs("eb: tasks: none is left to run\n", stderr); exit(70); }
+      t->due = -1; /* eb_task_stuck reads it */
+      if (t->state == ET_SEND) eb_line_out(&ET->chan[t->on].senders, &ET->chan[t->on].senders_end, t);
+      if (t->state == ET_RECEIVE) eb_line_out(&ET->chan[t->on].receivers, &ET->chan[t->on].receivers_end, t);
+      if (t->state == ET_VALUE) eb_line_out(&ET->task[t->on]->waiters, 0, t);
+      t->state = ET_READY;
+    }
+    eb_task_turn(t);
+  }
+}
+static void eb_task_stuck(void) {
+  if (ET->now->due == -1) ET->now->due = 0, eb_trap("tasks: every task waits for another: nothing will be sent or received");
+}
+static void eb_tasks_free(struct eb_tasks *s) {
+  for (long i = 0; i < s->ntask; i++)
+    if (s->task[i]) eb_blob_drop(&s->task[i]->msg), free(s->task[i]->mem), free(s->task[i]->stack), free(s->task[i]->blds), free(s->task[i]->larges), free(s->task[i]);
+  for (long i = 0; i < s->nchan; i++) {
+    for (long k = 0; k < s->chan[i].n; k++) eb_blob_drop(&s->chan[i].buf[(s->chan[i].at + k) % s->chan[i].cap]);
+    free(s->chan[i].buf);
+  }
+  for (long i = 0; i < s->ngroup; i++) free(s->group[i].error);
+  for (long i = 0; i < s->nproc; i++) free(s->proc[i].in);
+  munmap(s->stack, EB_TASK_STACK);
+  free(s->out), free(s->task), free(s->chan), free(s->group), free(s->proc), free(s);
+}
+/* (task-run f) -> (ok . f's value or error): f is the first task, and may start more */
+static V eb_task_run(V f) {
+  if (ET) eb_trap("task-run: tasks are running");
+  struct eb_tasks *s = calloc(1, sizeof *s);
+  if (!s) eb_trap("out of memory");
+  s->stack = mmap(0, EB_TASK_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (s->stack == MAP_FAILED) free(s), eb_trap("out of memory");
+  mprotect(s->stack, 4096, PROT_NONE);
+  if ((size_t)(eb_end - eb_top) < 2 * EB_TASK_GAP) munmap(s->stack, EB_TASK_STACK), free(s), eb_trap("out of memory");
+  V *end = eb_end;
+  s->low = eb_top, s->base = s->lowend = eb_top + EB_TASK_GAP;
+  s->nblds = eb_nblds, s->nlarge = eb_nlarge;
+  ET = s;
+  eb_task_state mine;
+  eb_task_get(&mine), s->st = mine;
+  eb_top = s->base; /* f is older: nothing is copied */
+  eb_task *t = eb_task_new(-1, f);
+  eb_task_loop();
+  eb_top = s->low, eb_end = end, eb_nblds = s->nblds, eb_nlarge = s->nlarge;
+  eb_task_set(&mine);
+  V r = eb_blob_put(&t->msg, 0);
+  int ok = t->ok;
+  ET = 0;
+  eb_tasks_free(s);
+  return eb_cons(EB_BOOL(ok), r);
+}
+static V eb_task_running(void) { return EB_BOOL(ET && ET->now); }
+static V eb_task_group(void) {
+  eb_task_need();
+  ET->group = eb_task_room(ET->group, ET->ngroup, &ET->capgroup, sizeof *ET->group);
+  ET->group[ET->ngroup] = (eb_group){0, ET->now->id, 0, 0, 0, 0};
+  return EB_FIX(ET->ngroup++);
+}
+static long eb_group_at(V g, const char *what) {
+  eb_task_need();
+  long i = eb_ival(g, what);
+  if (i < 0 || i >= ET->ngroup) eb_trap("tasks: no such scope");
+  return i;
+}
+static V eb_task_spawn(V gv, V f) {
+  long g = eb_group_at(gv, "spawn");
+  if (ET->group[g].owner < 0) eb_trap("spawn: its scope is over");
+  eb_task_stopped();
+  if (ET->group[g].stopped) eb_trap("spawn: its scope is stopped");
+  return EB_FIX(eb_task_new(g, f)->id);
+}
+static V eb_task_poller(V f) { /* f is run when what is outside is to be looked at */
+  eb_task_need();
+  return eb_task_new(-1, f), EB_NIL;
+}
+static V eb_task_cancel(V gv) {
+  eb_group_stop(eb_group_at(gv, "tasks"));
+  return EB_NIL;
+}
+/* (task-join g) -> once its tasks are done, the first's error, a string, or #f; the scope is over */
+static V eb_task_join(V gv) {
+  long g = eb_group_at(gv, "tasks");
+  while (ET->group[g].live > 0) eb_task_park(ET_JOIN, g);
+  eb_group *p = &ET->group[g];
+  V r = p->failed ? eb_string(p->error, (long)strlen(p->error)) : EB_FALSE;
+  if (p->failed) ET->now->stop = ET->now->group >= 0 && ET->group[ET->now->group].stopped; /* it was stopped to come here */
+  p->owner = -1;
+  for (eb_task *t = p->first, *n; t; t = n) n = t->mates, ET->task[t->id] = 0, eb_blob_drop(&t->msg), free(t);
+  p->first = 0;
+  return r;
+}
+static V eb_task_value(V id) {
+  eb_task_need();
+  eb_task *t = eb_task_at(id, "wait");
+  if (t == ET->now) eb_trap("wait: a task can't wait for itself");
+  if (t->state != ET_DONE) {
+    eb_task *me = ET->now, **q = &t->waiters;
+    while (*q) q = &(*q)->wait;
+    me->wait = 0, *q = me;
+    long i = t->id;
+    eb_task_wait(ET_VALUE, i), eb_task_stuck();
+  }
+  if (!t->ok) eb_trap("wait: the task failed");
+  return eb_blob_put(&t->msg, 1);
+}
+static V eb_task_yield(void) {
+  eb_task_need(), eb_task_stopped();
+  eb_task_ready(ET->now);
+  eb_task_park(ET_READY, 0), eb_task_stopped();
+  return EB_NIL;
+}
+static V eb_task_channel(V cap) {
+  eb_task_need();
+  long n = eb_ival(cap, "channel");
+  if (n < 1 || n > (1L << 30)) eb_trap("channel: how many messages it holds is 1 or more");
+  ET->chan = eb_task_room(ET->chan, ET->nchan, &ET->capchan, sizeof *ET->chan);
+  ET->chan[ET->nchan] = (eb_chan){.cap = 0, .at = n}; /* the buffer is made at the first message */
+  return EB_FIX(ET->nchan++);
+}
+static eb_chan *eb_chan_at(V c, const char *what) {
+  eb_task_need();
+  long i = eb_ival(c, what);
+  if (i < 0 || i >= ET->nchan) eb_trap("tasks: no such channel: it is of a scope that is over");
+  return &ET->chan[i];
+}
+static void eb_chan_put(eb_chan *c, eb_blob b) {
+  if (!c->buf) {
+    long n = c->at;
+    c->buf = malloc((size_t)n * sizeof *c->buf);
+    if (!c->buf) eb_trap("out of memory");
+    c->cap = n, c->at = 0;
+  }
+  c->buf[(c->at + c->n++) % c->cap] = b;
+}
+static V eb_task_send(V cv, V x) {
+  eb_chan *c = eb_chan_at(cv, "send");
+  eb_task_stopped();
+  if (c->closed) eb_trap("send: the channel is closed");
+  eb_blob b = eb_blob_of(x);
+  eb_task *r = c->receivers, *me = ET->now;
+  if (r) { /* to the first that waits */
+    c->receivers = r->wait, r->wait = 0;
+    r->msg = b, r->ok = 1, eb_task_ready(r);
+  } else if (!c->buf || c->n < c->cap) eb_chan_put(c, b);
+  else {
+    me->msg = b, me->wait = 0;
+    if (c->senders) c->senders_end->wait = me;
+    else c->senders = me;
+    c->senders_end = me;
+    eb_task_wait(ET_SEND, EB_UNFIX(cv)), eb_task_stuck();
+    if (me->msg.v == EB_UNSET) me->msg.v = EB_NIL, eb_trap("send: the channel is closed");
+  }
+  return EB_NIL;
+}
+/* (task-receive c) -> (#t . a message), or #f once it is closed and empty */
+static V eb_task_receive(V cv) {
+  eb_chan *c = eb_chan_at(cv, "receive");
+  eb_task_stopped();
+  eb_task *me = ET->now;
+  if (c->buf && c->n) {
+    eb_blob b = c->buf[c->at];
+    c->at = (c->at + 1) % c->cap, c->n--;
+    eb_task *s = c->senders;
+    if (s) c->senders = s->wait, s->wait = 0, eb_chan_put(c, s->msg), s->msg = (eb_blob){EB_NIL, 0, 0, 0}, eb_task_ready(s);
+    return eb_cons(EB_TRUE, eb_blob_put(&b, 0));
+  }
+  if (c->closed) return EB_FALSE;
+  me->wait = 0, me->ok = 0;
+  if (c->receivers) c->receivers_end->wait = me;
+  else c->receivers = me;
+  c->receivers_end = me;
+  eb_task_wait(ET_RECEIVE, EB_UNFIX(cv)), eb_task_stuck();
+  if (!me->ok) return EB_FALSE; /* closed meanwhile */
+  me->ok = 0;
+  return eb_cons(EB_TRUE, eb_blob_put(&me->msg, 0));
+}
+static V eb_task_close(V cv) {
+  eb_chan *c = eb_chan_at(cv, "close");
+  c->closed = 1;
+  for (eb_task *r = c->receivers, *n; r; r = n) n = r->wait, r->wait = 0, r->ok = 0, eb_task_ready(r);
+  for (eb_task *r = c->senders, *n; r; r = n) n = r->wait, r->wait = 0, eb_blob_drop(&r->msg), r->msg = (eb_blob){EB_UNSET, 0, 0, 0}, eb_task_ready(r);
+  c->receivers = c->senders = 0;
+  return EB_NIL;
+}
+/* What is outside: a time, stdin, a process. The poller, a task of lib/
+   tasks.ella's, asks (task-poll) which of those waited for have come, an
+   effect that --record keeps, and tells (task-wake!); it runs when nothing
+   else can, and after every EB_TASK_POLL turns. */
+static int64_t eb_task_now(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+static V eb_task_poll(void) { /* -> the ids of the tasks that can go on */
+  eb_task_need();
+  int block = (int)ET->now->on;
+  struct pollfd *p = malloc((size_t)(ET->outside + 1) * sizeof *p);
+  if (!p) eb_trap("out of memory");
+  V r = EB_NIL;
+  while (r == EB_NIL) {
+    long n = 0;
+    int64_t due = INT64_MAX;
+    for (long i = 0; i < ET->outside; i++) {
+      eb_task *t = ET->out[i];
+      if (t->fd == 0 && stdin->_IO_read_ptr < stdin->_IO_read_end) due = 0; /* read already, by stdio */
+      if (t->fd >= 0) p[n++] = (struct pollfd){t->fd, POLLIN, 0};
+      else if (t->due < due) due = t->due;
+    }
+    int64_t left = due == INT64_MAX ? -1 : due - eb_task_now();
+    fflush(stdout);
+    int wait = !block ? 0 : left < 0 ? (due == INT64_MAX ? -1 : 0) : left > 2000000000000000 ? 2000000000 : (int)((left + 999999) / 1000000);
+    if (poll(p, (nfds_t)n, wait) < 0 && errno != EINTR) free(p), eb_trap("tasks: can't wait");
+    int64_t now = eb_task_now();
+    for (long i = ET->outside - 1; i >= 0; i--) {
+      const eb_task *t = ET->out[i];
+      int come = t->fd < 0 ? t->due <= now : p[--n].revents != 0 || (t->fd == 0 && stdin->_IO_read_ptr < stdin->_IO_read_end);
+      if (come) r = eb_cons(EB_FIX(t->id), r);
+    }
+    if (!block) break;
+  }
+  free(p);
+  return r;
+}
+static V eb_task_wake(V ids) { /* and the poller waits until it is needed again */
+  eb_task_need();
+  for (; eb_is_pair(ids); ids = eb_cdr(ids)) {
+    long i = eb_ival(eb_car(ids), "task-wake!");
+    if (i >= 0 && i < ET->ntask && ET->task[i] && ET->task[i]->state == ET_OUTSIDE) eb_task_inside(ET->task[i]);
+  }
+  ET->poller = ET->now;
+  eb_task_park(ET_POLLER, 0), eb_task_stopped();
+  return EB_NIL;
+}
+static V eb_task_sleep(V ns) {
+  eb_task_need();
+  int64_t n = eb_ival(ns, "sleep");
+  ET->now->due = eb_task_now() + (n > 0 ? n : 0);
+  eb_task_wait(ET_OUTSIDE, 0);
+  return EB_NIL;
+}
+static V eb_task_input(void) { /* until stdin has something, or has ended */
+  eb_task_need();
+  ET->now->fd = 0;
+  eb_task_wait(ET_OUTSIDE, 0);
+  return EB_NIL;
+}
+/* (task-process run (program arg ...) input) -> its number: a program started
+     by run, which must be run-process: called from here, that starts it and
+     gives (number . ""), so the power is the caller's, and in the log;
+   (task-process-wait n), until it has written something or ended;
+   (task-process-read n) -> what it wrote, or its status once it ended */
+static V eb_process_start(V cmd, V input) { /* 0: run-process was called by a program, and waits */
+  if (!ET || !ET->now || !ET->starting) return 0;
+  ET->starting = 0;
+  char *in, *line = eb_process_line(cmd, input, &in);
+  int fds[2];
+  fflush(stdout), fflush(stderr);
+  if (pipe(fds) != 0) free(line), eb_trap("run: can't make a pipe");
+  pid_t pid = fork();
+  if (pid < 0) free(line), eb_trap("run: can't run the program");
+  if (pid == 0) {
+    char *own = malloc(strlen(line) + 6); /* exec: the program in place of the shell, for eb_task_process_end's signal */
+    if (!own) _exit(127);
+    strcpy(own, "exec "), strcat(own, line);
+    dup2(fds[1], 1);
+    for (int i = 3; i < 1024; i++) close(i);
+    execl("/bin/sh", "sh", "-c", own, (char *)0);
+    _exit(127);
+  }
+  free(line), close(fds[1]);
+  ET->proc = eb_task_room(ET->proc, ET->nproc, &ET->capproc, sizeof *ET->proc);
+  ET->proc[ET->nproc] = (eb_proc){pid, fds[0], in};
+  return eb_cons(EB_FIX(ET->nproc++), eb_string("", 0));
+}
+static V eb_task_process(V run, V cmd, V input) {
+  eb_task_need();
+  ET->starting = 1;
+  V r = EB_CALL2(run, cmd, input);
+  ET->starting = 0;
+  if (!eb_is_pair(r) || !EB_ISFIX(eb_car(r))) eb_trap("run: its first argument is run_process, the program's effect");
+  return eb_car(r);
+}
+static V eb_task_process_wait(V n) { /* under --replay no process was started: the poller's log says when */
+  eb_task_need();
+  long i = eb_ival(n, "run");
+  ET->now->fd = i >= 0 && i < ET->nproc ? ET->proc[i].fd : 0;
+  eb_task_wait(ET_OUTSIDE, 0);
+  return EB_NIL;
+}
+static V eb_task_process_read(V n) {
+  eb_task_need();
+  long i = eb_ival(n, "run");
+  if (i < 0 || i >= ET->nproc || ET->proc[i].fd < 0) eb_trap("run: no such process");
+  eb_proc *p = &ET->proc[i];
+  char buf[65536];
+  ssize_t k = read(p->fd, buf, sizeof buf);
+  if (k > 0) return eb_string(buf, (long)k);
+  int rc = 0;
+  close(p->fd), p->fd = -1;
+  waitpid(p->pid, &rc, 0);
+  remove(p->in), free(p->in), p->in = 0;
+  return EB_FIX(WIFEXITED(rc) ? WEXITSTATUS(rc) : WIFSIGNALED(rc) ? 128 + WTERMSIG(rc) : 127);
+}
+/* (task-process-end n): stopped, if it hasn't ended */
+static V eb_task_process_end(V n) {
+  long i = eb_ival(n, "run");
+  if (!ET || i < 0 || i >= ET->nproc || ET->proc[i].fd < 0) return EB_NIL;
+  kill(ET->proc[i].pid, SIGTERM);
+  close(ET->proc[i].fd), ET->proc[i].fd = -1;
+  waitpid(ET->proc[i].pid, 0, 0);
+  remove(ET->proc[i].in), free(ET->proc[i].in), ET->proc[i].in = 0;
+  return EB_NIL;
 }
 
 /* ------------------------------------------------------------- images */

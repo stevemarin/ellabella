@@ -1112,6 +1112,36 @@ x = $print("while building")
       |      ^^^^^
 ```
 
+**Tasks** (140, lib/tasks.ella) take turns on one processor. `tasks(f)` calls `f` with a scope, in which `spawn(s, g)`
+starts `g()` as a task; it returns `f`'s value once every task of the scope is done, so none outlives it. A task runs
+until it waits, and then the one that has been ready the longest goes on, so a program's order is the same each time.
+It waits for a task's value (`wait(t)`), for a channel (`channel(n)` holds up to `n` messages: `send(c, x)` waits while
+it is full, and `receive(c)` is `some(x)`, or `none()` once `close(c)` was called and nothing is left), for a time
+(`sleep(ms)`), for a line or a program, given the effect (`next_line(read_line)`, `run(run_process, cmd, input)`), or
+to let others go (`yield_now()`). Code that never waits is never interrupted.
+
+```python
+import "lib/tasks.ella"
+def numbers(c, n):
+    for i in 0..n: send(c, i * i)
+    close(c)
+print(tasks(fn(s):
+    c = channel(2)
+    spawn(s, () => numbers(c, 5))
+    receive_all((sum, x) => sum + x, 0, c)))
+```
+
+```text
+!! tasks.ella:30:8: error[privileged]: task_running? is privileged: only the standard library (lib/) may use it. Index with at, which drops the check given an index proof
+    30 |     if task_running?(): scoped(f)
+       |        ^^^^^^^^^^^^^
+```
+
+The first task to fail stops the others of its scope: an error is raised in each where it waits, and then the scope
+raises the first one's. When every task waits for another, that is an error too. A task may read any value there was
+before it, and send any but a builder, which is the task's that made it. Under `--replay` what came from outside comes
+in the order it did.
+
 **Privileged names** (28) are what only the standard library (lib/ and the prelude) may name, as only Rust's std may
 use `unsafe`: `index-proof`, `unchecked-add`, `unchecked-ref` and `unchecked-set!`, and the copy-and-patch tier's
 `c-patch` and `c-patch-count` (122), which make and count machine code. The evaluator's interface to the implementation
@@ -1180,6 +1210,7 @@ base.eb or the prelude defines.
 | code                             | `code? lift genlet mkgenlet run generated staged-fn same-code? code-const? code-value code-report code-authority source-code surface-show content-hash content-digest qualified-name`, `gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or`                                                                                                                                                                                                                                                               |
 | syntax                           | `code-of code-of-body syntax-parts syntax->datum datum->syntax syntax-bound? syntax-error syntax? splice-generate block-fn`                                                                                                                                                                                                                                                                                                                                                                                                     |
 | arrays                           | `dotted-call dotted-held dotted-instance matmul index-span`, `array-fuse array-reduce array-matmul array-pack array-item array-take array-put array-order array-scan array-search function-tree`: what lib/array.eb is made of (§8.10)                                                                                                                                                                                                                                                                                          |
+| tasks                            | `task-run task-running? task-group task-spawn task-poller task-cancel task-join task-value task-yield task-channel task-send task-receive task-close task-poll task-wake! task-sleep task-input task-process task-process-wait task-process-read task-process-end`: what lib/tasks.ella is made of (§10), privileged                                                                                                                                                                                                            |
 | proofs                           | `index-proof proof? proof-for? proof-index proof-lo proof-hi proof-vectors proof-trusted? trust-index unchecked-ref unchecked-add unchecked-set!`                                                                                                                                                                                                                                                                                                                                                                               |
 | kernels and C                    | `offshore kernel c-prelude c-temp-path c-exit c-fork-join c-hosted-call c-hosted-stats c-image-dump c-image-load hosted-c host-fn? par-map`                                                                                                                                                                                                                                                                                                                                                                                     |
 | images                           | `image-save image-load image-info`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

@@ -538,6 +538,19 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   calls it (`ex-package-reader`), so a library's splice can read a file its user names. `eb_c_call` adds what the glue
   allocated to its caller's `kept`, so a large result isn't copied out of the function that made it until as much again
   is allocated. `./eb --sanitize` puts a `cc` of its own first on PATH, with a TMPDIR for what it builds.
+- Since 140 lib/tasks.ella's tasks are runtime/eb.c's "tasks": all run on one C stack (`makecontext`), which isn't the
+  program's, and in one range of the arena, above a gap of address space. A task that waits has the stack and the arena
+  it used copied out, and put back at the same addresses, so 100,000 waiting ones cost what they use, and neither
+  compiled code nor the evaluator knows. What goes between tasks (a task's function, a message, a result) is copied out
+  of the range by `eb_blob_of` and to the receiver's top by `eb_blob_put`. A builder in it is refused if the program
+  made it (its `arena` is set), and copied if it is the evaluator's, as a frame a closure has.
+- Since 140 a builder older than the tasks (a cache, the program state) may be given something of the running task's:
+  `eb_task_share` copies that into the gap when the task stops, where it stays until all are done. The program state
+  slots that a call sets and puts back are kept for each task (`eb_task_slots`): a new slot of that kind goes there.
+- Since 140 tasks give way only where they wait. The evaluator's count of tail calls (72) would interrupt a long one,
+  but where it falls depends on when a function's compiled code lands, and so would the program's order.
+- Since 140 `task-poll`, which waits for timers, stdin and programs, is an effect that `--record` keeps, so a replay
+  wakes the tasks in the order they woke.
 - Since 139b `array-fuse` and a whole reduction run their blocks on 138's threads when there are about 400,000
   operations or more. A chunk's trap can't go through `eb_trap_to`, another thread's: `eb_trap` goes to `eb_achunk`
   where one is set. An `i64`'s sum stays in order, as whether it passes 64 bits on the way depends on it.

@@ -1,0 +1,15 @@
+# outside.ella: what comes from outside, for 140's --record and --replay
+import "../../lib/tasks.ella"
+def show_all(c, n):
+    if n > 0:
+        print(receive(c))
+        show_all(c, n - 1)
+tasks(fn(s):
+    c = channel(10)
+    def tell(name, f): spawn(s, () => send(c, (name . f())))
+    tell("sleep 40", () => sleep(40))
+    tell("sleep 1", () => sleep(1))
+    tell("a program", () => run(run_process, ["sh", "-c", "sleep 0.1; echo $$"], ""))
+    tell("a line", () => next_line(read_line))
+    tell("another", () => next_line(read_line))
+    show_all(c, 5))
