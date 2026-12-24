@@ -1200,13 +1200,13 @@
 (def (acsl-op h)
   (let b (lookup h '((+ . "+") (unchecked-add . "+") (- . "-") (* . "*") (< . "<") (<= . "<=") (> . ">") (>= . ">=") (= . "==")))
     (if (pair? b) (cdr b) #f)))
-(def (step cg p a)                 ; how a tail call's argument a moves p: 0 (it is p), 1 (p + 1), or #f
+(def (step cg p a)                 ; how a tail call's argument a moves p: 0 (it is p), k (p + k, k a number, 1 or by lanes, 136b), or #f
   (cond ((eq? a p) 0)
         ((and (node? a) (= (n-len a) 3) (or (orig? cg (n@ a 0) '+) (orig? cg (n@ a 0) 'unchecked-add))
-              (or (and (eq? (n@ a 1) p) (eq? (n@ a 2) 1)) (and (eq? (n@ a 2) p) (eq? (n@ a 1) 1))))
-         1)
+              (or (and (eq? (n@ a 1) p) (stride? (n@ a 2))) (and (eq? (n@ a 2) p) (stride? (n@ a 1)))))
+         (if (eq? (n@ a 1) p) (n@ a 2) (n@ a 1)))
         (else #f)))
-(def (tests cg body ps name)       ; -> [(counter bound exact)]
+(def (stride? k) (and (an-int? k) (and (> k 0) (<= k 1048576)))) (def (tests cg body ps name)       ; -> [(counter bound exact)]
   (letrec lets (fn (body env)
                  (if (is? body 'let) (lets (n@ body 3) (cons (cons (n@ body 1) (acsl cg (n@ body 2) env)) env))
                      (letrec go (fn (body)
@@ -1252,7 +1252,7 @@
                                  (if (null? ts) nil
                                      (let* ((p (car (car ts))) (bound (car (cadr (car ts)))) (bvars (cdr (cadr (car ts))))
                                             (exact (caddr (car ts))) (st (cdr (lookup p steps))))
-                                       (if (and (pair? st) (every? (fn (x) (eq? x 1)) st) (not (meets? bvars fixed)))
+                                       (if (and (pair? st) (every? (if exact (fn (x) (eq? x 1)) stride?) st) (not (meets? bvars fixed)))
                                            (do (if exact (push! facts (cat (list (cg-c-name p) " <= " bound))) nil)
                                                (push! facts (cat (list "variant " bound " - " (cg-c-name p)))))
                                            (go (cdr ts))))))
@@ -1269,7 +1269,7 @@
     (if (not (and (node? t) (= (n-len t) 3) (orig? cg (n@ t 0) '<) (sym? (n@ t 1)))) nil
         (let* ((v (n@ t 1)) (b (acsl cg (n@ t 2) nil))
                (sets (keep (fn (x) (and (node? x) (> (n-len x) 0) (eq? (n@ x 0) 'set!) (eq? (n@ x 1) v))) (n-from e 2))))
-          (cond ((or (not (pair? b)) (meets? (cdr b) (assigned-list cg)) (not (= (length sets) 1)) (not (eq? (step cg v (n@ (car sets) 2)) 1))) nil)
+          (cond ((or (not (pair? b)) (meets? (cdr b) (assigned-list cg)) (not (= (length sets) 1)) (not (stride? (step cg v (n@ (car sets) 2))))) nil)
                 ((not (= (length (keep (fn (x) (eq? (n@ x 1) v)) (calls-to 'set! (n-from e 2)))) 1)) nil)
                 (else (list (cat (list "variant " (car b) " - " (cg-c-name v))))))))))
 

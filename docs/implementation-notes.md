@@ -538,6 +538,8 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   calls it (`ex-package-reader`), so a library's splice can read a file its user names. `eb_c_call` adds what the glue
   allocated to its caller's `kept`, so a large result isn't copied out of the function that made it until as much again
   is allocated. `./eb --sanitize` puts a `cc` of its own first on PATH, with a TMPDIR for what it builds.
+- Since 136b a loop whose counter steps by a constant, as a vector loop's by its lanes, has a variant and the bounds
+  that go with it in its contract, so WP shows that it ends and what its counter is at most.
 - Since 135b a block may read through an index it computed: a helper (`msp_gather_T_X`) checks 1024 indices and reads
   their elements with AVX2's gathers, which gcc doesn't write for this machine, and scalar code elsewhere. In a slice
   that is both read and written, a read is pinned (`fl-pin`) to a constant where the program has it: before this, an
