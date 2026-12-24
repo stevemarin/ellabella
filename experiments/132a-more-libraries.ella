@@ -162,7 +162,7 @@ variant figure:
     box(w: float, h: float, label: option[str])
     group(parts: list[figure])
     nothing()
-yy = json_c("../vendor/yyjson", c_compile, c_call)
+yy = json_c(std_dir("vendor/yyjson"), c_compile, c_call)
 read_figure = json_reader(yy, figure_json)
 write_figure = json_writer(figure_json)
 drawing = make_group([make_circle(1.5), make_box(2.0, 3.0, none()), make_box(1.0, 1.0, some("a \"box\"")), make_nothing(), make_group([])])

@@ -1,0 +1,51 @@
+# 141: packages
+#
+#   ./eb experiments/141-packages.ella
+#
+# A package is a directory with an eb.json that names the packages it needs: a
+# directory, or a git repository and a commit. eb lock copies them to a store by the hash
+# of what is in them and writes eb.lock; a file imports "@shapes/shapes.ella". eb
+# fetch gets what an eb.lock names on another machine, and takes nothing whose hash
+# is another. "@std/array.eb" is the standard library.
+#
+# The acceptance test: a program depending on two packages that depend on
+# different versions of a third, built from the lockfile on another machine
+# (here a copy of the program, and an empty store).
+
+def sh(script, args): run_process(append(["sh", "-c", string_append("exec 2>&1; ", script), "141"], args), "")
+top = cdr(sh("mkdir -p ../build && cd ../build && mktemp -d \"$PWD/141.XXXXXX\"", nil))
+dir = substring(top, 0, string_find(top, "\n", 0))
+def shown(r):                            # its output, but for the directory's name
+    def go(s):
+        k = string_find(s, dir, 0)
+        if k < 0: s else: string_append(substring(s, 0, k), "DIR", go(substring(s, k + string_length(dir), string_length(s))))
+    print(if car(r) == 0: "" else: string_append("(status ", show(car(r)), ")\n"), go(cdr(r)))
+def eb(store, args): sh("s=$1; shift; GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.$(dirname $s)/.insteadOf GIT_CONFIG_VALUE_0=https://example.com/ EB_PACKAGES=$s exec ../eb \"$@\"", cons(string_append(dir, "/", store), args))
+def at(p): string_append(dir, "/", p)
+
+sh("sh 141/setup.sh \"$1\"", [dir])
+print("=== without a lock")
+shown(eb("store", [at("house/house.ella")]))
+print("=== eb lock")
+shown(eb("store", ["lock", at("house")]))
+print("=== the program, two versions of shapes in it")
+shown(eb("store", [at("house/house.ella")]))
+
+print("=== another machine: the program's directory and git's repositories, and no store")
+sh("mkdir \"$1/other\" && cp -r \"$1/house\" \"$1/walls\" \"$1/other/\"", [dir])
+shown(eb("empty", [at("other/house/house.ella")]))
+shown(eb("empty", ["fetch", at("other/house")]))
+shown(eb("empty", [at("other/house/house.ella")]))
+print("the same packages:", car(sh("test \"$(ls \"$1/store\")\" = \"$(ls \"$1/empty\")\"", [dir])) == 0)
+
+print("=== a package that has changed since is refused")
+sh("echo '# more' >> \"$1/other/walls/walls.ella\"", [dir])
+shown(eb("third", ["fetch", at("other/house")]))
+print("=== and mistakes in eb.json")
+def with_json(text):
+    write_file(at("house/eb.json"), text)
+    shown(eb("store", ["lock", at("house")]))
+with_json("{\"dependencies\": {\"walls\": {\"path\": \"../nowhere\"}}}")
+with_json("{\"dependencies\": {\"walls\": {\"git\": \"x\", \"commit\": \"main\"}}}")
+with_json("{\"dependencies\": {\"std\": {\"path\": \"../walls\"}}}")
+sh("chmod -R u+w \"$1\"; rm -r \"$1\"", [dir])

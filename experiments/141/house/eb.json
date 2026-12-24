@@ -1,0 +1,1 @@
+{"name": "house", "dependencies": {"walls": {"path": "../walls"}, "floors": {"git": "URL", "commit": "COMMIT", "dir": "floors"}}}

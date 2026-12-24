@@ -29,6 +29,7 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   (cgen.eb's `kslice-bytes`). `lib/npy.ella`: `.npy` files. `experiments/139/expected.py` and `npy.py` write NumPy's
   answers and files (`uv run`), which the tests only read.
 - `lib/tasks.ella`: tasks and channels (140), over runtime/eb.c's "tasks".
+- `lib/packages.ella`: `./eb lock` and `./eb fetch` (141), a program; the imports are lib/expand.eb's `import-path`.
 - `lib/json.eb`, `lib/compress.eb`: JSON, zlib and zstd for programs, each a reference in eb and glue to the C library
   (132). `lib/clib.eb`: what such glue shares, and `lib/sqlite-c.eb`, `lib/pcre.eb`, `lib/utf8proc.eb`, `lib/crypto.eb`
   and `lib/hash.eb` on it (132a). `lib/sqlite.ella`: SQLite for programs, its queries checked while building by
@@ -112,7 +113,8 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 ./eb [--interpret] file.msp                 # the native program runs it, compiling as it runs (71); --self: eb1 does (62)
 ./eb [--cache=DIR [--cache-trace]] [--erase-check] [--check-proofs] [--check-core] [--unchecked] file.msp   # --cache-trace: each def's fate, a store's why (117)
 ./eb -v file.ella                           # an error with every position it names, the prelude's too (104)
-./eb --erased file.ella                     # the program run with its staging erased (113): brackets and run the identity, f[k] f called with k
+./eb lock [dir]; ./eb fetch [dir]           # the packages dir/eb.json names found and written in eb.lock; those of eb.lock fetched (141)
+./eb --erased file.ella                      # the program run with its staging erased (113): brackets and run the identity, f[k] f called with k
 ./eb --no-hints file.ella                   # the program run with its hints ignored (123): @compile, @cold, @noinline, @inline, @pure, @static, @dynamic
 ./eb --record=LOG | --replay=LOG [--stop-at=N] file.ella  # its effects logged, or given back from the log (114); stopped at evaluator step N
 ./eb debug [--json] [--break=file:line ...] [--replay=LOG] file.ella  # run under the debugger (115): commands on stdin (help), back replays

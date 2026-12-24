@@ -1,0 +1,5 @@
+export floor boards_for its_version
+import "@shapes/shapes.ella"
+def floor(w, h, stairs): make_rectangle(w, h, stairs)
+def boards_for(f): area(f)
+def its_version(): version()

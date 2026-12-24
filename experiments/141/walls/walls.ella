@@ -1,0 +1,5 @@
+export wall paint_for
+import "@shapes/shapes.ella"
+import "@std/array.eb"
+def wall(w, h): make_rectangle(w, h)
+def paint_for(walls): sum(array(map(area, walls)))

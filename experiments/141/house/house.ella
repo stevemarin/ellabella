@@ -1,0 +1,4 @@
+import "@walls/walls.ella"
+import "@floors/floors.ella"
+print("paint:", paint_for([wall(4, 3), wall(5, 3)]), "boards:", boards_for(floor(5, 4, 2)), its_version())
+print(wall(4, 3), floor(5, 4, 2))

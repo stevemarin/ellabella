@@ -332,6 +332,31 @@ print(sum([1, 2, 3]), split("a,b", ","))
 6 ("a" "b")
 ```
 
+**Packages** (141). A package is a directory with an `eb.json`, which names the packages its files need, each a
+directory or a git repository and a commit:
+
+```json
+{
+  "name": "house",
+  "dependencies": {
+    "walls": { "path": "../walls" },
+    "floors": {
+      "git": "https://example.com/rooms.git",
+      "commit": "9fceb02d0ae598e95dc970b74767f19372d61af8",
+      "dir": "floors"
+    }
+  }
+}
+```
+
+`./eb lock` finds them and those they need, copies each to the store (`~/.cache/eb/packages`, or `$EB_PACKAGES`) under
+the hash of what is in it, and writes `eb.lock`: the hash of each name, in the program and in each package. Then
+`import "@walls/walls.ella"` reads that file of that package. A package's own imports have the versions it was locked
+with, so two versions of one package can be in a program, each its own module. With `eb.lock` alone, `./eb fetch` gets
+the same packages on another machine, and refuses one whose hash is another. Nothing is run when a package is fetched,
+and a package is a library: it is given the effects it uses (§10). `import "@std/array.eb"` reads the standard
+library's file, wherever the program is, and `std_dir("vendor/yyjson")` is a directory beside it.
+
 **Names.** A name means its innermost binder: a parameter, a block's `=`, a local `def`, a module-level definition, an
 import, then the prelude's and the primitives'. A name the prelude or a module defines as a splice can't be bound as a
 variable where the splice is visible: `def`, `match`, `for` and the rest are splices, and that is why the reader needs
@@ -1020,13 +1045,13 @@ These libraries reach C libraries this way (132, 132a). They name no effect: the
 
 - [lib/json.eb](../lib/json.eb): `json_parse(s)` and `json_write(v)` are written in eb. An object is a map, an array a
   list, `null` the symbol `null`, and an integer may have any size. `c = json_c(dir, c_compile, c_call)` builds yyjson
-  from `dir` (vendor/yyjson, named from the program's directory), or is `false`. `json_parse_with(c, s)` parses by it,
-  and `json_reader(c, point_json)` is a function from text to a `point`, compiled for the shape;
-  `json_list_of(point_json)` is the shape of a list of them. A key the record has no field for is passed over; a
-  missing one is an error, or `none()` for an `option` field. `json_writer(point_json)` is a function from a `point` to
-  its text. A variant's case is the object of its fields and `"type"`, the case's name (`@derive(json)`), which no
-  field may be called; `@derive(json("kind"))` names it by another key, and `json_keyed(event_json, 'event, "op")` is a
-  shape as `event_json` that does (132b).
+  from `dir` (`std_dir("vendor/yyjson")`), or is `false`. `json_parse_with(c, s)` parses by it, and
+  `json_reader(c, point_json)` is a function from text to a `point`, compiled for the shape; `json_list_of(point_json)`
+  is the shape of a list of them. A key the record has no field for is passed over; a missing one is an error, or
+  `none()` for an `option` field. `json_writer(point_json)` is a function from a `point` to its text. A variant's case
+  is the object of its fields and `"type"`, the case's name (`@derive(json)`), which no field may be called;
+  `@derive(json("kind"))` names it by another key, and `json_keyed(event_json, 'event, "op")` is a shape as
+  `event_json` that does (132b).
 - [lib/compress.eb](../lib/compress.eb): `zlib_compress(c, s, level)` and `zlib_decompress(c, s, max)`, with
   `c = zlib_c(c_compile, c_call)`, and the same for `zstd`. `max` bounds the bytes that come out.
 
@@ -1211,6 +1236,7 @@ base.eb or the prelude defines.
 | syntax                           | `code-of code-of-body syntax-parts syntax->datum datum->syntax syntax-bound? syntax-error syntax? splice-generate block-fn`                                                                                                                                                                                                                                                                                                                                                                                                     |
 | arrays                           | `dotted-call dotted-held dotted-instance matmul index-span`, `array-fuse array-reduce array-matmul array-pack array-item array-take array-put array-order array-scan array-search function-tree`: what lib/array.eb is made of (§8.10)                                                                                                                                                                                                                                                                                          |
 | tasks                            | `task-run task-running? task-group task-spawn task-poller task-cancel task-join task-value task-yield task-channel task-send task-receive task-close task-poll task-wake! task-sleep task-input task-process task-process-wait task-process-read task-process-end`: what lib/tasks.ella is made of (§10), privileged                                                                                                                                                                                                            |
+| packages                         | `stdlib-dir`: the directory the standard library's `lib` is in (`std_dir`, §7)                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | proofs                           | `index-proof proof? proof-for? proof-index proof-lo proof-hi proof-vectors proof-trusted? trust-index unchecked-ref unchecked-add unchecked-set!`                                                                                                                                                                                                                                                                                                                                                                               |
 | kernels and C                    | `offshore kernel c-prelude c-temp-path c-exit c-fork-join c-hosted-call c-hosted-stats c-image-dump c-image-load hosted-c host-fn? par-map`                                                                                                                                                                                                                                                                                                                                                                                     |
 | images                           | `image-save image-load image-info`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -1336,6 +1362,7 @@ Every construct the experiments use (as `tests/reference.py` finds them), and wh
 | `%pipe`, `%it`, `%inspect`, `assert`, `%tuple`                                                                      | [8.6](#86-pipelines-inspect-and-assert)                                |
 | `trait`, `instance`, `trait-default`, `with-bounds`, `%named`, `%where`, `%label`                                   | [8.7](#87-traits-and-instances)                                        |
 | `fmt`, `regex`, `memo`, `with-memo`, `compile`, `cold`, `noinline`, `inline`, `pure`, `static`, `dynamic`, `region` | [8.8](#88-the-librarys-splices)                                        |
+| `std-dir`                                                                                                           | [7](#7-definitions-and-modules)                                        |
 | `test`, `%test`, `property`                                                                                         | [8.9](#89-tests)                                                       |
 | `dotted`, `matmul`, `index-span`                                                                                    | [8.10](#810-arrays)                                                    |
 | `splice-args`, `%args`, `syntax-datum`, `concat`, `memq`, `assq`, `filter-list`, `dispatch`                         | [9.6](#96-splices)                                                     |

@@ -551,6 +551,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   but where it falls depends on when a function's compiled code lands, and so would the program's order.
 - Since 140 `task-poll`, which waits for timers, stdin and programs, is an effect that `--record` keeps, so a replay
   wakes the tasks in the order they woke.
+- Since 141 `import "@name/file"` is expand.eb's `import-path`: the hash comes from `eb.lock`, the nearest at or above
+  the importing file, or, for a file in the store, from that package's entry in the lock the program had. eb.lock is
+  read by a small reader of its own (`lj-*`), since json.eb is a program's library. `eb lock` and `eb fetch` are
+  lib/packages.ella, a program the launcher runs; it hashes and copies with `sha256sum`, `cp` and `git`.
 - Since 139b `array-fuse` and a whole reduction run their blocks on 138's threads when there are about 400,000
   operations or more. A chunk's trap can't go through `eb_trap_to`, another thread's: `eb_trap` goes to `eb_achunk`
   where one is set. An `i64`'s sum stays in order, as whether it passes 64 bits on the way depends on it.

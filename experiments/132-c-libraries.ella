@@ -40,7 +40,7 @@ record point(x: float, y: float)
 @derive(eq, json)
 record shape(name: str, corners: list[point], area: option[float], id: u8)
 
-yy = json_c("../vendor/yyjson", c_compile, c_call)
+yy = json_c(std_dir("vendor/yyjson"), c_compile, c_call)
 none_here = json_c("../no-such-directory", c_compile, c_call)
 print("yyjson:", if yy == false: "absent" else: "built", " where it isn't:", none_here)
 fast = json_reader(yy, shape_json)

@@ -1,0 +1,5 @@
+# shapes, the second version: a rectangle has a hole
+export make_rectangle area version
+record rectangle(w: int, h: int, hole: int)
+def area(r): r.w * r.h - r.hole
+def version(): "shapes 2"

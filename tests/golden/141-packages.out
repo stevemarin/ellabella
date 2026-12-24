@@ -1,0 +1,49 @@
+=== without a lock
+(status 1)
+ !! house.ella:1:1: error[error]: import: @walls is a package, and there is no eb.lock here or above: name it in eb.json, and run eb lock
+    1 | import "@walls/walls.ella"
+      | ^^^^^^
+
+=== eb lock
+   walls ab3e1cedea05 ../walls
+  shapes 32c665ad1105 https://example.com/shapes.git
+  floors b1bb2e8bd8a0 https://example.com/rooms.git
+  shapes 3fa4181897de https://example.com/shapes.git
+eb.lock: 4 packages
+
+=== the program, two versions of shapes in it
+ paint: 27 boards: 18 shapes 2
+#<rectangle 4 3> #<rectangle 5 4 2>
+
+=== another machine: the program's directory and git's repositories, and no store
+(status 1)
+ !! house.ella:1:1: error[error]: import: the package walls isn't on this machine: run eb fetch
+    1 | import "@walls/walls.ella"
+      | ^^^^^^
+
+   shapes 32c665ad1105
+  shapes 3fa4181897de
+  walls ab3e1cedea05
+  floors b1bb2e8bd8a0
+fetched 4 of 4
+
+ paint: 27 boards: 18 shapes 2
+#<rectangle 4 3> #<rectangle 5 4 2>
+
+the same packages: #t
+=== a package that has changed since is refused
+(status 1)
+   shapes 32c665ad1105
+  shapes 3fa4181897de
+!! packages: walls isn't what eb.lock was written with: its hash is d12d72f4a867507817f810f683e4020d4709ac1ba8118fb7bd175863cdc0ec26, not ab3e1cedea05bec20d747fc30af4714438feede9438381c95beffb41bbdfa0bb
+
+=== and mistakes in eb.json
+(status 1)
+ !! packages: walls: no eb.json in DIR/house/../nowhere
+
+(status 1)
+ !! packages: x: "commit" is a commit's whole number, 40 digits, not "main"
+
+(status 1)
+ !! packages: a package's name is of a-z, 0-9, _ and -, and not std: "std"
+

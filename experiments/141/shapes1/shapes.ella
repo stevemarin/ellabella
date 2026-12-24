@@ -1,0 +1,5 @@
+# shapes, the first version: a rectangle's area, and its name
+export make_rectangle area version
+record rectangle(w: int, h: int)
+def area(r): r.w * r.h
+def version(): "shapes 1"

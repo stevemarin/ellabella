@@ -1,0 +1,165 @@
+# packages.ella: other people's packages (141). eb lock and eb fetch run this.
+#
+# A package is a directory with an eb.json:
+#
+#     {"name": "draw",
+#      "dependencies": {"shapes": {"path": "../shapes"},
+#                       "maths":  {"git": "https://...", "commit": "4f2c...", "dir": "sub/dir"}}}
+#
+# A file of it imports "@shapes/area.ella". eb lock finds each package and
+# those it needs, copies them to a store by the hash of what is in them, and writes eb.lock:
+# which hash each name is, in the program and in each package, and where it
+# came from. eb fetch gets what an eb.lock names again, and takes nothing
+# whose hash isn't what it says. Nothing chooses a version: a package has the
+# one it names, and two versions of a third are two packages.
+#
+# The hash is sha256 of a line for each file, "its sha256  its path", in the
+# order of their paths. Files of git's own, eb.lock and build/ aren't counted, and a
+# link isn't followed: a package with one is refused.
+
+import "json.eb"
+import "std.ella"
+
+def sh(script, args):                    # the output of a shell script, or an error with its first line
+    r = run_process(append(["sh", "-c", string_append("exec 2>&1; ", script), "eb"], args), "")
+    if car(r) == 0: trim(cdr(r)) else: error(string_append("packages: ", trim(cdr(r))))
+def works(script, args): car(run_process(append(["sh", "-c", string_append("(", script, ") > /dev/null 2>&1"), "eb"], args), "")) == 0
+def or_else(x, y): if none?(x) or some_value(x) == "": y else: some_value(x)
+def store(): or_else(env_var("EB_PACKAGES"), string_append(
+    or_else(env_var("XDG_CACHE_HOME"), string_append(or_else(env_var("HOME"), "/nonexistent"), "/.cache")), "/eb/packages"))
+
+files_of = "find . -name .git -prune -o -path ./build -prune -o -path ./eb.lock -prune -o -path ./.eb-package -prune"
+def hash_of(dir):
+    if works(string_append("cd \"$1\" && ", files_of, " -o -type l -print | grep -q ."), [dir]): error(string_append("packages: a link in ", dir))
+    first_word(sh(string_append("cd \"$1\" && ", files_of, " -o -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum"), [dir]))
+def first_word(s): substring(s, 0, string_find(s, " ", 0))
+## dir's files into the store, if it hasn't them: their hash.
+def keep(dir):
+    h = hash_of(dir)
+    to = string_append(store(), "/", h)
+    if not works("test -e \"$1/.eb-package\"", [to]):
+        sh(
+            string_append(
+                "set -e; mkdir -p \"$(dirname \"$2\")\"; t=$(mktemp -d \"$2.XXXXXX\"); cd \"$1\"; ", files_of,
+                " -o -type f -print0 | xargs -0 -r cp --parents -t \"$t\"; chmod -R a-w,a+rX \"$t\"; chmod u+w \"$t\"; : > \"$t/.eb-package\"; mv -T \"$t\" \"$2\" 2> /dev/null || { chmod -R u+w \"$t\"; rm -rf \"$t\"; }"
+            ),
+            [dir, to]
+        )
+        if not (hash_of(to) == h): error(string_append("packages: ", dir, " changed while it was copied"))
+    h
+
+def json_file(path):
+    r = try(fn(): json_parse(read_file(path)))
+    if car(r): cdr(r) else: error(string_append("packages: ", path, ": ", first_line(cdr(r))))
+def first_line(s): car(split_lines(s))
+def field(m, k, other): if map?(m): map_get(m, k, other) else: other
+def text_field(m, k): if string?(field(m, k, nil)): field(m, k, nil) else: ""
+def string?(x): str?(x)
+
+# where a package is, on this machine for now: a directory. A git repository's
+# commit is checked out in work, once.
+def place(from, base, work):
+    git = text_field(from, "git")
+    path = text_field(from, "path")
+    dir = text_field(from, "dir")
+    if not (git == ""):
+        commit = text_field(from, "commit")
+        if not hex?(commit): error(string_append("packages: ", git, ": \"commit\" is a commit's whole number, 40 digits, not \"", commit, "\""))
+        to = string_append(work, "/", commit)
+        if not works("test -d \"$1\"", [to]):
+            sh(
+                "set -e; mkdir \"$3.new\"; cd \"$3.new\"; git init -q .; git remote add origin -- \"$1\"; git fetch -q --depth 1 origin \"$2\" 2> /dev/null || git fetch -q origin; git -c advice.detachedHead=false checkout -q \"$2\"; mv \"$3.new\" \"$3\"",
+                [git, commit, to]
+            )
+        inside(to, dir)
+    elif not (path == ""): if string_find(path, "/", 0) == 0: path else: string_append(base, "/", path)
+    else: error("packages: a dependency has a \"path\", or a \"git\" and a \"commit\"")
+def inside(top, dir):
+    if dir == "": top
+    else:
+        d = sh("cd \"$1/$2\" && pwd -P", [top, dir])
+        if starts_with?(string_append(d, "/"), string_append(sh("cd \"$1\" && pwd -P", [top]), "/")): d
+        else: error(string_append("packages: ", dir, " is outside its repository"))
+def hex?(s): string_length(s) == 40 and foldl(fn(ok, i): ok and string_find("0123456789abcdef", substring(s, i, i + 1), 0) >= 0, true, 0..40)
+
+# a path as the lock has it: from the program's directory; a path in a git
+# repository's package is one of the repository's directories
+def origin(from, base, root, parent):
+    if not (text_field(from, "git") == ""): from
+    else:
+        d = sh("cd \"$1\" && pwd -P", [place(from, base, "")])
+        if parent == nil: {"path": sh("realpath --relative-to=\"$1\" \"$2\"", [root, d])}
+        else:
+            top = sh("cd \"$1\" && git rev-parse --show-toplevel", [base])
+            if not starts_with?(string_append(d, "/"), string_append(top, "/")): error(string_append("packages: ", text_field(from, "path"), " is outside the repository of the package that names it"))
+            {"git": map_get(parent, "git", ""), "commit": map_get(parent, "commit", ""), "dir": sh("realpath --relative-to=\"$1\" \"$2\"", [top, d])}
+
+# the dependencies of the package in dir, and theirs: [name -> hash, all so far]
+def resolve(dir, parent, root, work, found, above):
+    m = json_file(string_append(dir, "/eb.json"))
+    deps = field(m, "dependencies", {})
+    if not map?(deps): error(string_append("packages: ", dir, "/eb.json: \"dependencies\" is an object"))
+    foldl(
+        fn(r, name):
+            from = map_get(deps, name, nil)
+            check_name(name)
+            d = place(from, dir, work)
+            if not works("test -f \"$1/eb.json\"", [d]): error(string_append("packages: ", name, ": no eb.json in ", d))
+            h = keep(d)
+            if has?(above, h): error(string_append("packages: ", name, " needs itself"))
+            o = origin(from, dir, root, parent)
+            print(string_append("  ", name, " ", substring(h, 0, 12), " ", text_field(o, "path"), text_field(o, "git")))
+            all = cadr(r)
+            if map_has?(all, h): [map_set(car(r), name, h), all]
+            else:
+                [its, more] = resolve(d, if text_field(o, "git") == "": nil else: o, root, work, map_set(all, h, nil), add(above, h))
+                [map_set(car(r), name, h), map_set(more, h, {"name": name, "from": o, "dependencies": its})],
+        [{}, found],
+        map_keys(deps)
+    )
+def check_name(name):
+    ok = foldl(fn(ok, i): ok and string_find("abcdefghijklmnopqrstuvwxyz0123456789_-", substring(name, i, i + 1), 0) >= 0, not (name == ""), 0..string_length(name))
+    if not ok or name == "std": error(string_append("packages: a package's name is of a-z, 0-9, _ and -, and not std: \"", name, "\""))
+
+# eb.lock, its keys in order, one package a line
+def in_order(m): sort((a, b) => string_less?(a, b), map_keys(m))
+def object(m, write): string_append("{", join(map(k => string_append("\"", k, "\": ", write(map_get(m, k, nil))), in_order(m)), ", "), "}")
+def quoted(s):
+    if string_find(s, "\"", 0) >= 0 or string_find(s, "\\", 0) >= 0 or string_find(s, "\n", 0) >= 0: error(string_append("packages: a name with a quote in it: ", s))
+    string_append("\"", s, "\"")
+def lock_text(deps, all):
+    def package(p): string_append("{\"name\": ", quoted(map_get(p, "name", "")), ", \"from\": ", object(map_get(p, "from", {}), quoted),
+                                  ", \"dependencies\": ", object(map_get(p, "dependencies", {}), quoted), "}")
+    lines = map(h => string_append("    ", quoted(h), ": ", package(map_get(all, h, nil))), in_order(all))
+    string_append("{\n  \"version\": 1,\n  \"dependencies\": ", object(deps, quoted), ",\n  \"packages\": {\n", join(lines, ",\n"), if null?(lines): "" else: "\n", "  }\n}\n")
+
+def with_work(f):                        # f of a directory for checkouts, gone after
+    work = sh("mktemp -d", nil)
+    r = try(fn(): f(work))
+    sh("rm -rf \"$1\"", [work])
+    if car(r): cdr(r) else: error(cdr(r))
+def lock(dir): with_work(fn(work):
+    [deps, all] = resolve(dir, nil, dir, work, {}, set([]))
+    write_file(string_append(dir, "/eb.lock"), lock_text(deps, all))
+    print("eb.lock:", map_size(all), if map_size(all) == 1: "package" else: "packages"))
+def fetch(dir): with_work(fn(work):
+    all = field(json_file(string_append(dir, "/eb.lock")), "packages", {})
+    got = foldl(fn(n, h):
+        if works("test -e \"$1/.eb-package\"", [string_append(store(), "/", h)]): n
+        else:
+            p = map_get(all, h, nil)
+            d = place(field(p, "from", nil), dir, work)
+            has = hash_of(d)
+            if not (has == h): error(string_append("packages: ", text_field(p, "name"), " isn't what eb.lock was written with: its hash is ", has, ", not ", h))
+            keep(d)
+            print(string_append("  ", text_field(p, "name"), " ", substring(h, 0, 12)))
+            n + 1, 0, in_order(all))
+    print("fetched", got, "of", map_size(all)))
+
+def main(what, dir): if what == "lock": lock(dir) else: fetch(dir)
+r = try(fn(): main(car(command_line()), cadr(command_line())))
+if not car(r):
+    m = cdr(r)
+    def bare(m): if starts_with?(m, "LangError: "): bare(substring(m, 11, string_length(m))) else: m
+    print("!!", first_line(bare(m)))
+    exit(1)

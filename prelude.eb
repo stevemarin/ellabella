@@ -1891,3 +1891,7 @@
                  (if (null? ss) (cons (cons h (append more (foldl (fn (r x) (cons x r)) nil made))) caps)
                      (let r (lambda-tree (car ss) names caps) (if (pair? r) (go (cdr ss) (cons (car r) made) (cdr r)) #f))))
       (go ss nil caps))))
+;; ------------------------------------------------- the standard library's files (141)
+;; (std-dir "vendor/yyjson"): where that directory of the one the native
+;; program was built with is, for json-c and its like
+(def~ (std-dir p) (lift (string-append (stdlib-dir) (string-append "/" (syntax->datum p)))))
