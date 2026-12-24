@@ -1,0 +1,60 @@
+;; clib.eb — a C library of the machine's, reached through glue (132, 132a).
+;;
+;;   (c-library name glue compile call)
+;;                    #(name path call): glue, C text after the head below,
+;;                    built with compile (c-compile) and called with call
+;;                    (c-call), the program's own effects, which it hands
+;;                    over; #f where it can't be built or the library isn't
+;;                    there, which glue's eb_there answers
+;;   (c-library-call c f args)      glue's function f of args, a vector
+;;
+;; The glue opens the library when it is first called (dlopen), so nothing
+;; needs its header or a development package. EB(name) heads a function:
+;; it answers 0, its value in *out, or a message, which is raised.
+
+(export c-library c-library-call)
+
+(def (c-library name glue compile call)
+  (let r (try (fn () (compile (string-append (glue-head) glue) #t)))
+    (if (and (car r) (call (cdr r) "eb_there" (vector))) (vector name (cdr r) call) #f)))
+(def (c-library-call c f args) ((vector-ref c 2) (vector-ref c 1) f args))
+
+(def (glue-head)
+  "#include <dlfcn.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef uintptr_t eb_v;
+typedef struct {                          /* runtime/eb.c's eb_kh, as far as it is used */
+  long (*kind)(eb_v);
+  int64_t (*ival)(eb_v);
+  eb_v (*mkint)(int64_t);
+  eb_v (*boolean)(int);
+  const char *(*sbytes)(eb_v);
+  int64_t (*slen)(eb_v);
+  eb_v (*string)(const char *, int64_t);
+  int64_t (*vlen)(eb_v);
+  eb_v (*vref)(eb_v, int64_t);
+  eb_v (*vector)(int64_t, const eb_v *);
+  const char *(*rtag)(eb_v);
+  int64_t (*rlen)(eb_v);
+  eb_v (*rfield)(eb_v, int64_t);
+  eb_v (*record)(const char *, int64_t, const eb_v *);
+  eb_v (*cons)(eb_v, eb_v);
+  const char *(*show)(eb_v);
+  eb_v (*nil)(void);
+  double (*fval)(eb_v);
+  eb_v (*mkflt)(double);
+  eb_v (*sym)(const char *);
+  eb_v (*tagged)(eb_v, int64_t, const eb_v *);
+  eb_v (*map)(int64_t, const eb_v *);
+  eb_v (*list)(int64_t, const eb_v *);
+} eb_kh;
+static void *lib;
+static void *sym(const char *name) { return lib ? dlsym(lib, name) : 0; }
+#define EB(name) const char *name(const eb_kh *h, const eb_v *xs, eb_v *out); const char *name(const eb_kh *h, const eb_v *xs, eb_v *out)
+#define OPEN(so) (lib || (lib = dlopen(so, RTLD_NOW | RTLD_LOCAL)))
+#define FIND(f, name) ((*(void **)&f = sym(name)) != 0)
+")

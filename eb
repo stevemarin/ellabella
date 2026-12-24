@@ -18,6 +18,9 @@
 #   ./eb debug [--json] [--break=file:line ...] [--replay=LOG] file [arg ...]
 #                                          the program run interpreted under a debugger (115):
 #                                          its commands on stdin (help lists them)
+#   ./eb --sanitize file [arg ...]         interpreted, the C it calls (a library's, a kernel's) built with
+#                                          the address and undefined-behaviour sanitizers (132a): what
+#                                          they find is told, and ends the run
 #   ./eb --self ...                        with eb1, the native program built by the native program (62)
 #
 # What it runs is eb0, build/native/eb-native-KEY (build/native/eb links to
@@ -79,10 +82,12 @@ install_as() {
 ulimit -s "$(ulimit -H -s)"
 
 SELF=0
+SANITIZE=0
 ARGS=()
 for a in "$@"; do
   case $a in
     --self | --native-self) SELF=1 ;;
+    --sanitize) if ((${#ARGS[@]})); then ARGS+=("$a"); else SANITIZE=1; fi ;;  # before the file (132a)
     --compile) ;;  # compiling is the default (71)
     *) ARGS+=("$a") ;;
   esac
@@ -143,13 +148,27 @@ for a in ${ARGS[@]+"${ARGS[@]}"}; do
   esac
 done
 
+# --sanitize (132a): c-compile runs the cc on PATH, here one that adds the
+# sanitizers, and what it builds is kept apart; their runtimes are loaded
+# first, since eb itself isn't built with them
+SANITIZED=()
+if ((SANITIZE)); then
+  dir=$ROOT/build/sanitized
+  mkdir -p "$dir/bin" "$dir/tmp"
+  printf '#!/bin/sh\nexec %s "$@" -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined\n' "$(command -v cc)" >"$dir/bin/cc.$$"
+  chmod +x "$dir/bin/cc.$$" && mv "$dir/bin/cc.$$" "$dir/bin/cc"
+  SANITIZED=(env "PATH=$dir/bin:$PATH" "TMPDIR=$dir/tmp" "ASAN_OPTIONS=detect_leaks=0"
+    "LD_PRELOAD=$(cc -print-file-name=libasan.so) $(cc -print-file-name=libubsan.so)")
+  FLAGS+=(--interpret)
+fi
+
 # one run, in the program's directory -> its exit status: a trap's (70) or a
 # signal's said, since a program chooses its own (exit, 101)
 run() {
   local path status=0
   path=$(realpath "$1")
   shift
-  (cd "$(dirname "$path")" && exec "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} "$@" "$path" \
+  (cd "$(dirname "$path")" && exec ${SANITIZED[@]+"${SANITIZED[@]}"} "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} "$@" "$path" \
     ${PROGRAM_ARGS[@]+"${PROGRAM_ARGS[@]}"}) || status=$?
   if ((status == 70 || status > 128)); then
     echo "!! native: the native program exited with status $status"

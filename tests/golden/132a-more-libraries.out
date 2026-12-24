@@ -1,0 +1,57 @@
+=== SQLite, its queries checked while building
+cheap: (#("spoon" 1.25) #("cup" 4.5))
+from dk: (#<item "cup" 4.5 #<some "stoneware">> #<item "plate" 7.0 #<none>>)
+per country: (#("dk" 2 5.75) #("ie" 2 3.625))
+undone: LangError: changed my mind
+still there: (#(4))
+SQLite's own check: LangError: sqlite: no such column: nane
+the values given: LangError: sqlite: the statement has 2 ?, and was given 1 values
+done
+a database kept: LangError: with-resource: a handle escapes its scope in its result
+=== mistakes, found while building
+  select nane from item 
+     sql: no column nane at byte 7
+  select name from item, maker 
+     sql: column name is in more than one table at byte 7
+  select name from items 
+     sql: no table items at byte 17
+  insert into item (name, price) values (?, ?, ?) 
+     sql: 3 values for 2 columns at byte 38
+  select name from item where price < (select id, name from maker) 
+     sql: a select of more than one column where a value goes at byte 36
+  select i.name from item i where exists (select 1 from maker m where m.id = i.makr) 
+     sql: no column i.makr at byte 75
+  with t as (select 1) select * from t 
+     sql: expected select, insert, update or delete, got with at byte 0
+32 statements, those SQLite says another thing of: nil
+=== PCRE2
+a date's parts: ("2026-12-23" "2026" "12" "-23")
+one left out: #f
+<é>clair <a>u <c>afé
+empty matches: (#(0 0) #(1 3) #(3 3) #(4 4))
+a mistake: LangError: pcre: missing closing parenthesis at byte 2 of the pattern
+one that backtracks for ever: LangError: pcre: match limit exceeded
+13 patterns on 1365 strings, disagreed on: nil
+=== Unicode, by utf8proc
+as lib/unicode.ella has it: #t
+fine #t
+=== libsodium
+sha256("abc"): ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+sealed and opened: 48 bytes, the text
+sent to another, or changed: #f #f
+signed: #t  a letter changed: #f
+a password: #t #f
+a short key: LangError: crypto: a key is 32 bytes
+=== xxHash
+of "" and "abc": ef46db3751d8e999 44bc2cf5ad770999
+eb and libxxhash, on 1365 strings and on long ones: #t #t
+computed while generating: #t
+=== JSON of a variant
+{"type":"group","parts":[{"type":"circle","r":1.5},{"type":"box","w":2.0,"h":3.0},{"type":"box","w":1.0,"h":1.0,"label":"a \"box\""},{"type":"nothing"},{"type":"group","parts":[]}]}
+read back: #t  by the reference: #t
+no such case: LangError: json: expected a case of figure at .type, got "star"
+no type: LangError: json: no .parts[0].type
+=== a reader's speed, its result handed out and all, against C's
+100,000 records within 1.5 times of yyjson filling C structs: #t
+=== eb --sanitize: a C function that reads past its slice
+without: read #f  with: AddressSanitizer: heap-buffer-overflow

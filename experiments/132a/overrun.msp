@@ -1,0 +1,5 @@
+; a C function that reads past its slice, for ./eb --sanitize (132a's experiment)
+(import "../../lib/vec.eb")
+(def past (c-inline "past" '((slice i64)) 'i64 "static inline int64_t past(msp_slice_i64 s) { return s.p[s.n]; }" (fn (s) 0)))
+(def k (c-load (kernel 'k '((slice i64)) 'i64 `(fn (xs) (~(lift past) xs)))))
+(print "read" (= (k (vector 1 2 3)) 12345))

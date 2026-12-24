@@ -1793,7 +1793,7 @@
     (cond ((null? ns) seen)
           ((pair? (assoc (car ns) seen)) (json-records (cdr ns) seen))
           (else (let d (declared (car ns))
-                  (if (eq? (desc-kind d) 'variant) (error "derive(json):" (car ns) "is a variant, which has no JSON shape yet")
+                  (if (eq? (desc-kind d) 'variant) (json-variant d ns seen)
                       (json-records (append (json-named (map cadr (desc-fields d))) (cdr ns))
                                     (cons (list (car ns) (desc-tag d) (map (fn (f) (list (car f) (cadr f))) (desc-fields d))) seen))))))))
 (def~ json-named                      ; the declared types a list of types names
@@ -1840,3 +1840,15 @@
 (def (matmul a b)
   (let f (dotted-instance 'matmul (list a b)) (if (pair? f) ((car f) a b) (error "a @ b is the product of two arrays (lib/array.eb), not of" a "and" b))))
 (def (dotted-held tree xs) (cons tree xs))   ; for a function that takes the operation itself (array.eb's sum)
+
+;; ------------------------------------------------- a variant's JSON shape (132a)
+;; (name #f ((case tag ((field type) ...)) ...)): in JSON a case is the object
+;; of its fields with one more, "type", the case's name.
+(def~ json-variant
+  (fn (d ns seen)
+    (let* ((cases (map (fn (c) (declared c)) (desc-cases d)))
+           (fields (concat (map desc-fields cases))))
+      (if (pair? (assq 'type fields)) (error "derive(json):" (car ns) "has a case with a field named type, the key that names the case")
+          (json-records (append (json-named (map cadr fields)) (cdr ns))
+                        (cons (list (car ns) #f (map-two-lists (fn (n c) (list n (desc-tag c) (map (fn (f) (list (car f) (cadr f))) (desc-fields c)))) (desc-cases d) cases)) seen))))))
+(def~ map-two-lists (fn (f xs ys) (if (null? xs) nil (cons (f (car xs) (car ys)) (map-two-lists f (cdr xs) (cdr ys))))))

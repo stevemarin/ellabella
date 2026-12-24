@@ -963,7 +963,7 @@ and `(tune t kernels setup call)` is the index of the fastest of `kernels` on th
 input, and `call` a function from a kernel's name to the C that calls it. The choice is timed again when a kernel, the
 input, the processor or the C compiler changes.
 
-Two libraries reach C libraries this way (132). They name no effect: the program hands them its `c_compile` and
+These libraries reach C libraries this way (132, 132a). They name no effect: the program hands them its `c_compile` and
 `c_call`.
 
 - [lib/json.eb](../lib/json.eb): `json_parse(s)` and `json_write(v)` are written in eb. An object is a map, an array a
@@ -971,12 +971,35 @@ Two libraries reach C libraries this way (132). They name no effect: the program
   from `dir` (vendor/yyjson, named from the program's directory), or is `false`. `json_parse_with(c, s)` parses by it,
   and `json_reader(c, point_json)` is a function from text to a `point`, compiled for the shape;
   `json_list_of(point_json)` is the shape of a list of them. A key the record has no field for is passed over; a
-  missing one is an error, or `none()` for an `option` field.
+  missing one is an error, or `none()` for an `option` field. `json_writer(point_json)` is a function from a `point` to
+  its text. A variant's case is the object of its fields and `"type"`, the case's name (`@derive(json)`), which no
+  field may be called.
 - [lib/compress.eb](../lib/compress.eb): `zlib_compress(c, s, level)` and `zlib_decompress(c, s, max)`, with
   `c = zlib_c(c_compile, c_call)`, and the same for `zstd`. `max` bounds the bytes that come out.
 
+- [lib/sqlite.ella](../lib/sqlite.ella): `lite = sqlite(c_compile, c_call)`, then `with_database(lite, path, body)`
+  calls `body(db)` and closes the database after it. `run_sql`, `query_sql`, `run_many`, `describe_sql` and
+  `in_transaction` take `db`; a row is a vector, null the symbol `null`. `sql(schema, q)` is a function `(db, ...)` of
+  the query's `?`s, checked while the program is built against `schema`, `create table` statements or a `.sql` file: a
+  table or column it hasn't, or values that don't match in number, are errors at the call. `sql_as(schema, q, r)` gives
+  records `r`, each field the column of its name. The checker, [lib/sql.eb](../lib/sql.eb), takes `select`, `insert`,
+  `update` and `delete`, not `with`, windows or `on conflict`, which `query_sql` does.
+- [lib/pcre.eb](../lib/pcre.eb): `pcre_match?(c, p, how, s)`, `pcre_find`, `pcre_all`, `pcre_replace` and `pcre_group`,
+  by PCRE2, for a pattern made while the program runs, or one with what lib/regex.eb's don't have. One that backtracks
+  past PCRE2's limit is an error.
+- [lib/utf8proc.eb](../lib/utf8proc.eb): `utf8proc_map(c, form, s)`, `form` one of `'nfc`, `'nfd`, `'nfkc`, `'nfkd` and
+  `'fold`.
+- [lib/crypto.eb](../lib/crypto.eb): libsodium's `sha256`, `blake2b`, `random_bytes`, `seal` and `unseal`, `sign` and
+  `signed?`, `password_hash` and `password_ok?`.
+- [lib/hash.eb](../lib/hash.eb): `xxhash(s, seed)`, XXH64 in eb, which code being generated can call, and
+  `xxhash_with(c, s, seed)`, the machine's libxxhash.
+
 With `c` `false`, or for text the C library refuses, the reference in eb does the work, so values and errors are the
-same; zstd has no reference.
+same; zstd, SQLite, PCRE2, utf8proc and libsodium have no reference, and their `..._c` is `false` where the library is
+missing.
+
+`./eb --sanitize file` runs a program interpreted, with the C it builds (glue, kernels and `c-inline` functions) under
+the address and undefined-behaviour sanitizers: the first error they find is told, with where, and ends the run.
 
 ## 10. Effects and capabilities
 

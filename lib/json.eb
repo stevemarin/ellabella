@@ -18,7 +18,12 @@
 ;;                    record point, or (json-list-of point-json). A record
 ;;                    reads from an object: a key it has no field for is
 ;;                    passed over, a missing one is an error, or none for
-;;                    an option field, as null is.
+;;                    an option field, as null is. A variant's value is the
+;;                    object of its case's fields and one more, "type", the
+;;                    case's name: {"type": "circle", "r": 1.5} (132a).
+;;   (json-writer shape)      a function from a value of shape to JSON text
+;;                    json-reader reads back (132a). A field that is none
+;;                    is left out.
 ;;
 ;; With yyjson a reader is C generated for the shape, which walks the parsed
 ;; text and makes the records and their strings and nothing else. Text that
@@ -29,7 +34,7 @@
 ;; NaN; a string is valid UTF-8 and holds no control byte or lone surrogate;
 ;; a number too large for a float is an error.
 
-(export json-parse json-write json-c json-parse-with json-reader json-list-of json-shape-c)
+(export json-parse json-write json-c json-parse-with json-reader json-writer json-list-of json-shape-c)
 
 (def (json-fail what i) (error (string-append "json: " (string-append what (string-append " at byte " (show i))))))
 (def (at s i) (if (< i (string-length s)) (string-ref s i) -1))
@@ -210,7 +215,7 @@
   (let* ((t (cadr shape)) (records (caddr shape)) (slow (fn (s) (json-as t (json-parse s) records ""))))
     (if (eq? c #f) slow
         (let* ((lib ((vector-ref c 1) (string-append (vector-ref c 0) (json-shape-c t records)) #t)) (call (vector-ref c 2))
-               (tags (list->vector (append (map cadr records) (list 'some 'none)))))
+               (tags (list->vector (append (json-tags records) (list 'some 'none)))))
           (fn (s) (let v (call lib "eb_json_shape" (vector s tags))
                     (if (null? v) (slow s) (vector-ref v 0))))))))
 
@@ -224,7 +229,7 @@
         ((sym? t)
          (let range (json-range t)
            (if (pair? range) (if (and (int? v) (and (<= (car range) v) (<= v (cadr range)))) v (json-not (string-append "an " (symbol->string t)) v at))
-               (json-as-record (assoc t records) v records at))))
+               (let r (assoc t records) (if (eq? (cadr r) #f) (json-as-variant r v records at) (json-as-record r v records at))))))
         ((eq? (car t) 'option) (if (eq? v 'null) (make-record 'none) (make-record 'some (json-as (cadr t) v records at))))
         ((eq? (car t) 'map)
          (if (map? v) (let b (transient empty-map)
@@ -246,6 +251,17 @@
                                         ((and (pair? (cadr f)) (eq? (car (cadr f)) 'option)) (make-record 'none))
                                         (else (error (string-concat (list "json: no " here)))))))
                         (caddr r))))))
+;; A record's entry is (name tag ((field type) ...)), a variant's
+;; (name #f ((case tag ((field type) ...)) ...))
+(def (json-as-variant r v records at)
+  (cond ((not (map? v)) (json-not "an object" v at))
+        ((not (map-has? v "type")) (error (string-concat (list "json: no " at ".type"))))
+        (else (let* ((name (map-get v "type")) (c (json-case name (caddr r))))
+                (if (pair? c) (json-as-record c v records at)
+                    (json-not (string-append "a case of " (symbol->string (car r))) name (string-append at ".type")))))))
+(def (json-case name cases) (cond ((null? cases) nil) ((equal? name (symbol->string (car (car cases)))) (car cases)) (else (json-case name (cdr cases)))))
+(def (json-tags records)             ; every record's and case's
+  (if (null? records) nil (append (if (eq? (cadr (car records)) #f) (map cadr (caddr (car records))) (list (cadr (car records)))) (json-tags (cdr records)))))
 (def (json-not what v at)
   (error (string-concat (list "json: expected " what (if (equal? at "") "" (string-append " at " at)) ", got " (json-write v)))))
 (def (json-range t)
@@ -255,23 +271,25 @@
 
 ;; the C for a shape: js_tK reads the K'th of the types it reaches
 (def (json-shape-c t records)
-  (let ts (json-types (list t) records nil)
+  (let* ((ts (json-types (list t) records nil)) (ntags (length (json-tags records))))
     (string-concat
-     (append (cons (string-concat (list "static eb_v js_tag[" (show (+ (length records) 2)) "];  /* the records' tags, then some and none: symbols, which never move */\n"))
+     (append (cons (string-concat (list "static eb_v js_tag[" (show (+ ntags 2)) "];  /* the records' tags, then some and none: symbols, which never move */\n"))
                    (map (fn (t) (string-concat (list "static eb_v " (json-fn t ts) "(js_ctx *c, yyjson_val *v);\n"))) ts))
              (append (map (fn (t) (string-concat (list "static eb_v " (json-fn t ts) "(js_ctx *c, yyjson_val *v) {\n" (json-type-c t records ts) "}\n"))) ts)
                      (list "const char *eb_json_shape(const eb_kh *h, const eb_v *xs, eb_v *out);\n"
-                           "const char *eb_json_shape(const eb_kh *h, const eb_v *xs, eb_v *out) { \n  for (int i = 0; i < " (show (+ (length records) 2)) "; i++) js_tag[i] = h->vref(xs[1], i);\n"
+                           "const char *eb_json_shape(const eb_kh *h, const eb_v *xs, eb_v *out) { \n  for (int i = 0; i < " (show (+ ntags 2)) "; i++) js_tag[i] = h->vref(xs[1], i);\n"
                            "  return js_read(h, xs, out, " (json-fn t ts) ");\n}\n"))))))
 (def (json-types todo records seen)
   (cond ((null? todo) seen)
         ((json-in? (car todo) seen) (json-types (cdr todo) records seen))
         (else (let t (car todo)
                 (json-types (append (cond ((pair? t) (list (if (eq? (car t) 'map) (caddr t) (cadr t))))
-                                          ((pair? (assoc t records)) (map cadr (caddr (assoc t records))))
+                                          ((pair? (assoc t records)) (json-field-types (assoc t records)))
                                           (else nil))
                                     (cdr todo))
                             records (cons t seen))))))
+(def (json-field-types r)            ; a record's, or all of a variant's cases'
+  (if (eq? (cadr r) #f) (letrec go (fn (cs) (if (null? cs) nil (append (json-field-types (car cs)) (go (cdr cs))))) (go (caddr r))) (map cadr (caddr r))))
 (def (json-in? t ts) (and (pair? ts) (or (equal? t (car ts)) (json-in? t (cdr ts)))))
 (def (json-fn t ts) (if (equal? t (car ts)) (string-append "js_t" (show (length ts))) (json-fn t (cdr ts))))
 (def (json-type-c t records ts)
@@ -282,14 +300,14 @@
         ((eq? t 'bool) "  return js_bool(c, v);\n")
         ((sym? t)
          (let range (json-range t)
-           (cond ((not (pair? range)) (json-record-c (assoc t records) (json-index t records 0) records ts))
+           (cond ((not (pair? range)) (let r (assoc t records) (if (eq? (cadr r) #f) (json-variant-c r records ts) (json-record-c r records ts))))
                  ((memq t '(i64 u64)) (if (eq? t 'i64) "  return js_int(c, v);\n" "  return yyjson_is_uint(v) ? js_int(c, v) : js_fail(c);\n"))
                  (else (string-concat (list "  if (!yyjson_is_int(v)) return js_fail(c);\n  int64_t n = yyjson_get_sint(v);\n"
                                             "  return yyjson_get_num(v) == (double)n && n >= " (show (car range)) " && n <= " (show (cadr range))
                                             " ? c->h->mkint(n) : js_fail(c);\n"))))))
         ((eq? (car t) 'option)
-         (string-concat (list "  if (yyjson_is_null(v)) return c->h->tagged(js_tag[" (show (+ (length records) 1)) "], 0, 0);\n"
-                              "  eb_v x = " (json-fn (cadr t) ts) "(c, v);\n  return c->failed ? x : c->h->tagged(js_tag[" (show (length records)) "], 1, &x);\n")))
+         (string-concat (list "  if (yyjson_is_null(v)) return c->h->tagged(js_tag[" (show (+ (length (json-tags records)) 1)) "], 0, 0);\n"
+                              "  eb_v x = " (json-fn (cadr t) ts) "(c, v);\n  return c->failed ? x : c->h->tagged(js_tag[" (show (length (json-tags records))) "], 1, &x);\n")))
         ((eq? (car t) 'map)
          (string-concat (list "  if (!yyjson_is_obj(v) || ++c->depth > JS_DEPTH) return js_fail(c);\n"
                               "  size_t from = c->n, i, max;\n  yyjson_val *k, *x;\n  yyjson_obj_foreach(v, i, max, k, x) {\n"
@@ -303,16 +321,25 @@
                               (if (eq? (car t) 'vector) "  eb_v r = c->h->vector((int64_t)(c->n - from), c->v + from);\n  c->n = from;\n  return r;\n" "  return js_list(c, from);\n"))))))
 ;; a record: its object's keys are compared with the field names of their
 ;; length; a repeated key's last value wins, as in the reference
-(def (json-index t records i) (if (eq? t (car (car records))) i (json-index t (cdr records) (+ i 1))))
-(def (json-record-c r at records ts)
-  (let* ((fs (caddr r)) (n (show (length fs))))
+(def (json-index t tags i) (if (eq? t (car tags)) i (json-index t (cdr tags) (+ i 1))))
+(def (json-variant-c r records ts)   ; the case its last "type" names, read as that case's record
+  (string-concat
+   (append (list "  if (!yyjson_is_obj(v)) return js_fail(c);\n  yyjson_val *k, *x, *name = 0;\n  size_t i, max;\n"
+                 "  yyjson_obj_foreach(v, i, max, k, x) if (yyjson_equals_strn(k, \"type\", 4)) name = x;\n"
+                 "  if (!yyjson_is_str(name)) return js_fail(c);\n")
+           (append (map (fn (c) (let s (symbol->string (car c))
+                                  (string-concat (list "  if (yyjson_equals_strn(name, " (json-c-string s) ", " (show (string-length s)) ")) {\n" (json-record-c c records ts) "  }\n"))))
+                        (caddr r))
+                   (list "  return js_fail(c);\n")))))
+(def (json-record-c r records ts)
+  (let* ((fs (caddr r)) (n (show (length fs))) (at (json-index (cadr r) (json-tags records) 0)))
     (string-concat
      (append (list "  if (!yyjson_is_obj(v) || ++c->depth > JS_DEPTH) return js_fail(c);\n"
                    "  yyjson_val *f[" n " + 1] = {0}, *k, *x;\n  eb_v out[" n " + 1];\n  size_t i, max;\n"
                    "  yyjson_obj_foreach(v, i, max, k, x) {\n    const char *s = unsafe_yyjson_get_str(k);\n    (void)s, (void)x;\n    switch (unsafe_yyjson_get_len(k)) {\n")
              (append (json-cases fs (json-lengths fs nil))
                      (append (list "      default: break;\n    }\n  }\n")
-                             (append (json-field-reads fs 0 ts (show (+ (length records) 1)))
+                             (append (json-field-reads fs 0 ts (show (+ (length (json-tags records)) 1)))
                                      (list "  c->depth--;\n  return c->h->tagged(js_tag[" (show at) "], " n ", out);\n"))))))))
 (def (json-name-of f) (symbol->string (car f)))
 (def (json-lengths fs seen)
@@ -340,3 +367,32 @@
                                      (do (push! b "\\") (push! b (+ 48 (/ c 64))) (push! b (+ 48 (mod (/ c 8) 8))) (push! b (+ 48 (mod c 8)))))
                                  (go (+ i 1))))))
       (go 0))))
+
+;; ---------------------------------------------------------------- writing by shape (132a)
+(def (json-writer shape)
+  (let* ((t (cadr shape)) (records (caddr shape)))
+    (fn (v) (let b (transient "") (do (write-as b t v records) (freeze! b))))))
+(def (write-as b t v records)
+  (cond ((eq? t 'any) (write-value b v))
+        ((sym? t) (let r (assoc t records)
+                    (cond ((not (pair? r)) (write-value b v))
+                          ((not (record? v)) (error "json-writer: not a" t ":" v))
+                          ((eq? (cadr r) #f) (let c (json-case-tagged (record-tag v) (caddr r))
+                                               (if (pair? c) (do (push! b "{\"type\":") (write-string b (symbol->string (car c))) (write-fields b (caddr c) (record-fields v) #f records))
+                                                   (error "json-writer: not a" t ":" v))))
+                          ((eq? (record-tag v) (cadr r)) (do (push! b "{") (write-fields b (caddr r) (record-fields v) #t records)))
+                          (else (error "json-writer: not a" t ":" v)))))
+        ((eq? (car t) 'option) (if (eq? (record-tag v) 'none) (push! b "null") (write-as b (cadr t) (car (record-fields v)) records)))
+        ((eq? (car t) 'map)
+         (do (push! b "{")
+             (write-items b (map-keys v) #t (fn (k) (do (write-string b k) (push! b ":") (write-as b (caddr t) (map-get v k) records))))
+             (push! b "}")))
+        (else (do (push! b "[") (write-items b (if (vector? v) (vector->list v) v) #t (fn (x) (write-as b (cadr t) x records))) (push! b "]")))))
+(def (json-case-tagged tag cases) (cond ((null? cases) nil) ((eq? tag (cadr (car cases))) (car cases)) (else (json-case-tagged tag (cdr cases)))))
+(def (write-fields b fs vs first records)      ; past the {: each field that isn't none, then the }
+  (cond ((null? fs) (push! b "}"))
+        ((and (pair? (cadr (car fs))) (and (eq? (car (cadr (car fs))) 'option) (eq? (record-tag (car vs)) 'none))) (write-fields b (cdr fs) (cdr vs) first records))
+        (else (do (if first nil (push! b ","))
+                  (write-string b (symbol->string (car (car fs)))) (push! b ":")
+                  (write-as b (cadr (car fs)) (car vs) records)
+                  (write-fields b (cdr fs) (cdr vs) #f records)))))

@@ -534,6 +534,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   comparison is cast to `int64_t` (`as-longs`): C compares a `u32` and an `i8` unsigned. A constant vector becomes a
   `table` record in `prep`, a `(slice t)` for `infer`, and a `static const` array named by its elements' hash, so two
   kernels of a unit share one. c-import reads through a typedef in a function's result (`typedef-text`, native.eb).
+- Since 132a a `read-file` in a splice's body looks under the splice's own module, then under that of the module that
+  calls it (`ex-package-reader`), so a library's splice can read a file its user names. `eb_c_call` adds what the glue
+  allocated to its caller's `kept`, so a large result isn't copied out of the function that made it until as much again
+  is allocated. `./eb --sanitize` puts a `cc` of its own first on PATH, with a TMPDIR for what it builds.
 - Since 139 a kernel's glue takes a string for a slice of `i64`, `f64` or `bool`: its elements' bytes, which is what an
   array's data is. A `(slice t)` points into the string; an `(inout (slice t))` gets a copy with a word before it
   saying it came from a string, so what comes back is a string too (`kslice-bytes`, cgen.eb). lib/array-kernel.eb

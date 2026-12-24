@@ -1,0 +1,205 @@
+# 132a — more of the standard library backed by C: SQLite, PCRE2, utf8proc,
+# libsodium, xxHash; JSON of variants
+#
+#   ./eb experiments/132a-more-libraries.ella
+#
+# As in 132, a library names no effect: the program hands over c_compile and
+# c_call, and the machine's library is opened when it is first asked for.
+#
+# sql(schema, q) reads the schema and the query while the program is built,
+# with lib/sql.eb, which is eb: generating code has no C. A table or column
+# that isn't there, or a value too many, is an error at the call.
+#
+# The acceptance test: a query over a scoped database checked while
+# building; PCRE2 and lib/regex.eb agreeing on the patterns both take; 132's
+# reader within 1.5x of yyjson filling C structs, its result and all.
+
+import "../lib/sqlite.ella"
+import "../lib/sql.eb" sql_schema sql_problem sql_shape
+import "../lib/pcre.eb"
+import "../lib/utf8proc.eb"
+import "../lib/unicode.ella" normalize decompose
+import "../lib/crypto.eb"
+import "../lib/hash.eb"
+import "../lib/regex.eb" regex(compile_regex)
+import "../lib/json.eb" json_c json_reader json_writer json_list_of json_parse
+import "../lib/std.ella" join split_lines all? repeat_string filter
+
+def be8(n): foldl(fn(s, k): string_append(s, byte(bit_and(bit_shr(n, 56 - 8 * k), 255))), "", range(0, 8))
+def byte(b):
+    s = transient("")
+    push!(s, b)
+    freeze!(s)
+def report(label, f):  # f(), or the first line of its error
+    r = try(f)
+    print(label, if car(r): cdr(r) else: car(split_lines(cdr(r))))
+
+print("=== SQLite, its queries checked while building")
+record item(name: str, price: float, note: option[str])
+lite = sqlite(c_compile, c_call)
+add_maker = sql("132a/shop.sql", "insert into maker (name, country) values (?, ?)")
+cheap = sql("132a/shop.sql", "select name, price from item where price < ? order by price")
+items_from = sql_as("132a/shop.sql", "select i.name, i.note, i.price from item as i join maker m on m.id = i.maker where m.country = ? order by 1", item)
+per_country = sql("132a/shop.sql", "select country, count(*) as n, avg(price) from maker left join item on maker.id = item.maker group by country having n > 0 order by n desc, country")
+def shop(db):
+    run_sql(db, read_file("132a/shop.sql"))
+    add_maker(db, "Kiln & Co", "dk")
+    add_maker(db, "O'Hara", "ie")
+    run_many(
+        db,
+        "insert into item (name, price, maker, note) values (?, ?, ?, ?)",
+        [["cup", 4.5, 1, "stoneware"], ["plate", 7.0, 1, 'null], ["spoon", 1.25, 2, "beech"], ["bowl", 6.0, 2, 'null]]
+    )
+    print("cheap:", cheap(db, 5.0))
+    print("from dk:", items_from(db, "dk"))
+    print("per country:", per_country(db))
+    report("undone:", fn(): in_transaction(db, fn(): do(run_sql(db, "delete from item"), error("changed my mind"))))
+    print("still there:", query_sql(db, "select count(*) from item", nil))
+    report("SQLite's own check:", fn(): query_sql(db, "select nane from item", nil))
+    report("the values given:", fn(): query_sql(db, "select ? + ?", [1]))
+    "done"
+print(with_database(lite, ":memory:", shop))
+report("a database kept:", fn(): with_database(lite, ":memory:", fn(db): db))
+
+print("=== mistakes, found while building")
+schema = sql_schema(read_file("132a/shop.sql"))
+def problem(q): print(" ", q, "\n    ", sql_problem(schema, q))
+problem("select nane from item")
+problem("select name from item, maker")
+problem("select name from items")
+problem("insert into item (name, price) values (?, ?, ?)")
+problem("select name from item where price < (select id, name from maker)")
+problem("select i.name from item i where exists (select 1 from maker m where m.id = i.makr)")
+problem("with t as (select 1) select * from t")
+
+# what the checker takes SQLite must, and what it refuses for a name SQLite must too
+corpus = [
+    "select * from item", "select i.*, m.name from item i left outer join maker as m on m.id = i.maker",
+    "select distinct upper(name) || '!' as loud from item where note is not null and name like 'c%' escape '\\'",
+    "select name from item where id in (select max(id) from item group by maker) or price between 1 and 2.5",
+    "select case when price > 5 then 'dear' else 'cheap' end as kind, count(distinct maker) from item group by kind",
+    "select name from item union all select name from maker order by name limit 3 offset 1",
+    "select t.n from (select count(*) as n from item) as t where t.n >= ?",
+    "select id from item join maker using (id)", "select -price * 2 + 1 << 3 from item where not id = 3",
+    "select cast(price as integer), \"name\", [note] from item order by price desc nulls last",
+    "update item set price = price * 1.1, note = ? where id = ?", "delete from item where maker is null returning id, name",
+    "insert into maker (name) select name from item where price > 3", "insert into maker values (?, ?, ?)",
+    "select (select country from maker where maker.id = item.maker) from item", "select 1",
+    "select nane from item", "select name from item, maker", "select x.name from item", "select * from itm",
+    "update item set prise = 1", "delete from item where nme = 1", "insert into maker (nam) values (1)",
+    "insert into maker (name) values (1, 2)", "select id from item order by nme", "select id from item group by m",
+    "select name from item where", "select name name name from item", "select (select id, name from maker) from item",
+    "select name from item union select id, name from maker", "select count( from item", "select * from maker m join item i on q.id = 1"
+]
+def agree(db):
+    run_sql(db, read_file("132a/shop.sql"))
+    def names(d): map(fn(c): if pair?(c): car(c) else: c[0], cdr(vector->list(d)))
+    def differ(q):
+        ours = sql_problem(schema, q)
+        theirs = try(fn(): describe_sql(db, q))
+        if ours == false and car(theirs):
+            d = sql_shape(schema, q)
+            d[0] != cdr(theirs)[0] or length(names(d)) != length(names(cdr(theirs)))
+        else: (ours == false) != car(theirs)
+    filter(differ, corpus)
+print(length(corpus), "statements, those SQLite says another thing of:", with_database(lite, ":memory:", agree))
+
+print("=== PCRE2")
+pc = pcre_c(c_compile, c_call)
+date = "(\\d{4})-(\\d\\d)(-\\d\\d)?"
+print("a date's parts:", map(fn(k): pcre_group("on 2026-12-23", pcre_find(pc, date, nil, "on 2026-12-23", 0), k), range(0, 4)))
+print("one left out:", pcre_group("in 2026-12", pcre_find(pc, date, nil, "in 2026-12", 0), 3))
+print(pcre_replace(pc, "\\b(\\w)(\\w*)", ['utf], "éclair au café", fn(m): string_append("<", pcre_group("éclair au café", m, 1), ">", pcre_group("éclair au café", m, 2))))
+print("empty matches:", pcre_all(pc, "a*", nil, "baac"))
+report("a mistake:", fn(): pcre_ok(pc, "(a", nil))
+report("one that backtracks for ever:", fn(): pcre_match?(pc, "(*NO_JIT)^(a+)+$", nil, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"))
+
+# patterns lib/regex.eb takes, on every string of up to 5 of 4 bytes
+def strings(n):
+    if n == 0: [""]
+    else:
+        shorter = strings(n - 1)
+        def then(c): map(fn(s): string_append(c, s), shorter)
+        append([""], append(then("a"), append(then("b"), append(then("7"), then("\n")))))
+texts = strings(5)
+def both(p, ours): filter(fn(t): ours(t) != pcre_match?(pc, p, nil, t), texts)
+patterns = ["a", "^a", "a$", "^a*$", "^[ab]+7?$", "[^a]b", "^.b.$", "a.*7", "b+a?b", "^$", "[a-z7]+$", "^[^0-9]*a$", "\\.*a7*"]
+matchers = map(fn(p): run(compile_regex(p)), patterns)
+def disagreed(ps, ms): if null?(ps): nil else: append(both(car(ps), car(ms)), disagreed(cdr(ps), cdr(ms)))
+print(length(patterns), "patterns on", length(texts), "strings, disagreed on:", disagreed(patterns, matchers))
+
+print("=== Unicode, by utf8proc")
+u = utf8proc_c(c_compile, c_call)
+words = ["café", "Ångström", "한국어", "ạ̇", "ﬁne", "STRASSE"]
+print("as lib/unicode.ella has it:", all?(fn(w): utf8proc_map(u, 'nfc, w) == normalize(w) and utf8proc_map(u, 'nfd, w) == decompose(w), words))
+print(utf8proc_map(u, 'nfkc, "ﬁne"), utf8proc_map(u, 'fold, "Straße") == utf8proc_map(u, 'fold, "STRASSE"))
+
+print("=== libsodium")
+na = crypto_c(c_compile, c_call)
+print("sha256(\"abc\"):", hex(sha256(na, "abc")))        # FIPS 180-2's
+key = random_bytes(na, 32)
+sealed = seal(na, key, "the text", "to: bob")
+print("sealed and opened:", string_length(sealed), "bytes,", unseal(na, key, sealed, "to: bob"))
+print("sent to another, or changed:", unseal(na, key, sealed, "to: eve"), unseal(na, key, string_append(sealed, "x"), "to: bob"))
+keys = signing_keys(na)
+signature = sign(na, keys[1], "a letter")
+print("signed:", signed?(na, keys[0], "a letter", signature), " a letter changed:", signed?(na, keys[0], "a lettre", signature))
+kept = password_hash(na, "correct horse")
+print("a password:", password_ok?(na, kept, "correct horse"), password_ok?(na, kept, "correct house"))
+report("a short key:", fn(): seal(na, "short", "x", ""))
+
+print("=== xxHash")
+print("of \"\" and \"abc\":", hex(be8(xxhash("", 0))), hex(be8(xxhash("abc", 0))))    # xxHash's own
+xx = xxhash_c(c_compile, c_call)
+print("eb and libxxhash, on 1365 strings and on long ones:", all?(fn(t): xxhash(t, 7) == xxhash_with(xx, t, 7), texts), all?(fn(n): xxhash(repeat_string("ab7", n), n) == xxhash_with(xx, repeat_string("ab7", n), n), range(0, 60)))
+at_build = $lift(xxhash("abc", 0))      # called while this file is built
+print("computed while generating:", at_build == xxhash("abc", 0))
+
+print("=== JSON of a variant")
+@derive(eq, json)
+variant figure:
+    circle(r: float)
+    box(w: float, h: float, label: option[str])
+    group(parts: list[figure])
+    nothing()
+yy = json_c("../vendor/yyjson", c_compile, c_call)
+read_figure = json_reader(yy, figure_json)
+write_figure = json_writer(figure_json)
+drawing = make_group([make_circle(1.5), make_box(2.0, 3.0, none()), make_box(1.0, 1.0, some("a \"box\"")), make_nothing(), make_group([])])
+print(write_figure(drawing))
+print("read back:", read_figure(write_figure(drawing)) == drawing, " by the reference:", json_reader(false, figure_json)(write_figure(drawing)) == drawing)
+report("no such case:", fn(): read_figure("{\"type\": \"star\"}"))
+report("no type:", fn(): read_figure("{\"type\": \"group\", \"parts\": [{\"r\": 1}]}"))
+
+print("=== a reader's speed, its result handed out and all, against C's")
+@derive(json)
+record row(id: int, name: str, price: float, sold: bool)
+def row_text(i): string_append("{\"id\": ", show(i), ", \"name\": \"item ", show(i), "\", \"price\": ", show(int->float(mod(i * 37, 1000)) / 8.0), ", \"sold\": ", if mod(i, 3) == 0: "true" else: "false", "}")
+rows_text = string_append("[", join(map(row_text, range(0, 100000)), ", "), "]")
+read_rows = json_reader(yy, json_list_of(row_json))
+dir = c_exec("sh", ["-c", "mkdir -p build && mktemp -d build/132a.XXXXXX"])
+rows_file = string_append(dir, "/rows.json")
+write_file(rows_file, rows_text)
+# yyjson, then a struct for each row, its string left where yyjson has it: the least of 9 times
+by_c = c_compile(read_file("132a/rows.c"), false)
+def c_ns(): json_parse(car(split_lines(c_exec(by_c, [rows_file]))))
+def our_ns(k, best):
+    if k == 0: best
+    else:
+        t = clock_ns()
+        rows = read_rows(rows_text)
+        d = clock_ns() - t
+        our_ns(k - 1, if d < best: d else: best)
+def ratio(k, ours, theirs):  # in percent; on a busy machine the least of more
+    a = our_ns(9, ours)
+    b = min(theirs, c_ns())
+    if a * 100 <= b * 150 or k == 0: [a, b] else: ratio(k - 1, a, b)
+def min(a, b): if a < b: a else: b
+measured = ratio(5, 1000000000000, 1000000000000)
+print("100,000 records within 1.5 times of yyjson filling C structs:", car(measured) * 100 <= cadr(measured) * 150)
+if pair?(command_line()): print("  ns:", measured)
+c_exec("rm", ["-r", dir])
+
+print("=== eb --sanitize: a C function that reads past its slice")
+def told(flag): c_exec("sh", ["-c", string_append("../eb ", flag, " 132a/overrun.msp 2>&1 | grep -o '^read [#a-z]*\\|AddressSanitizer: [a-z-]*' | head -1")])
+print("without:", car(split_lines(told(""))), " with:", car(split_lines(told("--sanitize"))))

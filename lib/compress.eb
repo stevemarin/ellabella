@@ -18,13 +18,11 @@
 ;; refuses is read again by the inflate here, so an error is the same with
 ;; the library and without it.
 
+(import "clib.eb")
 (export zlib-c zlib-compress zlib-decompress zstd-c zstd-compress zstd-decompress)
 
-(def (zlib-c compile call) (library-of "zlib" (zlib-glue) compile call))
-(def (zstd-c compile call) (library-of "zstd" (zstd-glue) compile call))
-(def (library-of name glue compile call)   ; #(name glue's-path call), or #f
-  (let r (try (fn () (compile (string-append (glue-head) glue) #t)))
-    (if (and (car r) (call (cdr r) "eb_there" (vector))) (vector name (cdr r) call) #f)))
+(def (zlib-c compile call) (c-library "zlib" (string-append (grow-glue) (zlib-glue)) compile call))
+(def (zstd-c compile call) (c-library "zstd" (string-append (grow-glue) (zstd-glue)) compile call))
 (def (level-ok level lo hi who)
   (if (and (int? level) (and (<= lo level) (<= level hi))) level
       (error (string-append who ": a level is from " (string-append (show lo) (string-append " to " (show hi)))) "not" level)))
@@ -51,34 +49,8 @@
 ;; ---------------------------------------------------------------- the C
 ;; Neither library's header is needed: the functions called are declared
 ;; here, as their stable interfaces have them, and found with dlsym.
-(def (glue-head)
-  "#include <dlfcn.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <stdlib.h>
-typedef uintptr_t eb_v;
-typedef struct {                          /* runtime/eb.c's eb_kh, as far as it is used */
-  long (*kind)(eb_v);
-  int64_t (*ival)(eb_v);
-  eb_v (*mkint)(int64_t);
-  eb_v (*boolean)(int);
-  const char *(*sbytes)(eb_v);
-  int64_t (*slen)(eb_v);
-  eb_v (*string)(const char *, int64_t);
-  int64_t (*vlen)(eb_v);
-  eb_v (*vref)(eb_v, int64_t);
-  eb_v (*vector)(int64_t, const eb_v *);
-  const char *(*rtag)(eb_v);
-  int64_t (*rlen)(eb_v);
-  eb_v (*rfield)(eb_v, int64_t);
-  eb_v (*record)(const char *, int64_t, const eb_v *);
-  eb_v (*cons)(eb_v, eb_v);
-  const char *(*show)(eb_v);
-  eb_v (*nil)(void);
-} eb_kh;
-static void *lib;
-static void *sym(const char *name) { return lib ? dlsym(lib, name) : 0; }
-/* s's bytes unpacked by one, which answers 0 for done with *n set, 1 for
+(def (grow-glue)
+  "/* s's bytes unpacked by one, which answers 0 for done with *n set, 1 for
    too little room, 2 for damaged: into a block that doubles up to max */
 static const char *grow(const eb_kh *h, const eb_v *xs, eb_v *out, size_t first, int (*one)(char *, size_t *, const char *, size_t)) {
   size_t max = (size_t)h->ival(xs[1]), cap = first < max ? first : max, len = (size_t)h->slen(xs[0]);

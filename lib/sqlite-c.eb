@@ -1,0 +1,164 @@
+;; sqlite-c.eb — SQLite, the machine's libsqlite3, by addresses (132a):
+;; what lib/sqlite.ella scopes and checks. Import that one.
+;;
+;;   (sqlite-c compile call)        the library, or #f (lib/clib.eb)
+;;   (sqlite-open c path how)       a database's address; how: 0 to read, 1
+;;                    to write too, 2 to make it where there is none
+;;   (sqlite-close c db)
+;;   (sqlite-exec c db text)        text's statements, run: nil
+;;   (sqlite-query c db text runs)  the rows of text's one statement run with
+;;                    each of runs, vectors of the values of its ?s: a list
+;;                    of vectors. A value is an int of 64 bits, a float, a
+;;                    string or null, the symbol; #t and #f go in as 1 and 0.
+;;   (sqlite-describe c db text)    #(how many ?s, #(column, type) ...),
+;;                    a type as the table declares it, "" for an expression
+
+(import "clib.eb")
+(export sqlite-c sqlite-open sqlite-close sqlite-exec sqlite-query sqlite-describe)
+
+(def (sqlite-c compile call) (c-library "sqlite" (sqlite-glue) compile call))
+(def (here c) (if (eq? c #f) (error "sqlite: this machine has no libsqlite3") c))
+(def (sqlite-open c path how) (c-library-call (here c) "eb_open" (vector path how)))
+(def (sqlite-close c db) (c-library-call c "eb_close" (vector db)))
+(def (sqlite-exec c db text) (c-library-call c "eb_exec" (vector db text)))
+(def (sqlite-describe c db text) (c-library-call c "eb_describe" (vector db text)))
+(def (sqlite-query c db text runs)
+  (c-library-call c "eb_query" (vector db text (list->vector (map sent runs)))))
+(def (sent args) (list->vector (map sent-value (vector->list args))))
+(def (sent-value v)
+  (cond ((eq? v #t) 1)
+        ((eq? v #f) 0)
+        ((int? v) (if (and (<= -9223372036854775808 v) (<= v 9223372036854775807)) v
+                      (error "sqlite: an integer is of 64 bits, not" v)))
+        ((or (float? v) (or (str? v) (eq? v 'null))) v)
+        (else (error "sqlite: a value is an integer, a float, a string or null, not" v))))
+
+(def (sqlite-glue)
+  "/* sqlite3.h's stable interface, as far as it is used */
+typedef struct sqlite3 sqlite3;
+typedef struct sqlite3_stmt sqlite3_stmt;
+static int (*q_open)(const char *, sqlite3 **, int, const char *), (*q_close)(sqlite3 *), (*q_finalize)(sqlite3_stmt *);
+static int (*q_step)(sqlite3_stmt *), (*q_reset)(sqlite3_stmt *), (*q_columns)(sqlite3_stmt *), (*q_params)(sqlite3_stmt *);
+static int (*q_prepare)(sqlite3 *, const char *, int, sqlite3_stmt **, const char **);
+static int (*q_exec)(sqlite3 *, const char *, int (*)(void *, int, char **, char **), void *, char **);
+static int (*q_bind_int)(sqlite3_stmt *, int, int64_t), (*q_bind_float)(sqlite3_stmt *, int, double), (*q_bind_null)(sqlite3_stmt *, int);
+static int (*q_bind_text)(sqlite3_stmt *, int, const char *, uint64_t, void (*)(void *), unsigned char);
+static int (*q_type)(sqlite3_stmt *, int), (*q_bytes)(sqlite3_stmt *, int), (*q_timeout)(sqlite3 *, int);
+static int64_t (*q_int)(sqlite3_stmt *, int);
+static double (*q_float)(sqlite3_stmt *, int);
+static const void *(*q_blob)(sqlite3_stmt *, int);
+static const char *(*q_message)(sqlite3 *), *(*q_name)(sqlite3_stmt *, int), *(*q_declared)(sqlite3_stmt *, int);
+EB(eb_there) {
+  (void)xs;
+  *out = h->boolean(OPEN(\"libsqlite3.so.0\") && FIND(q_open, \"sqlite3_open_v2\") && FIND(q_close, \"sqlite3_close_v2\") &&
+    FIND(q_finalize, \"sqlite3_finalize\") && FIND(q_step, \"sqlite3_step\") && FIND(q_reset, \"sqlite3_reset\") &&
+    FIND(q_columns, \"sqlite3_column_count\") && FIND(q_params, \"sqlite3_bind_parameter_count\") &&
+    FIND(q_prepare, \"sqlite3_prepare_v2\") && FIND(q_exec, \"sqlite3_exec\") && FIND(q_bind_int, \"sqlite3_bind_int64\") &&
+    FIND(q_bind_float, \"sqlite3_bind_double\") && FIND(q_bind_null, \"sqlite3_bind_null\") &&
+    FIND(q_bind_text, \"sqlite3_bind_text64\") && FIND(q_type, \"sqlite3_column_type\") && FIND(q_bytes, \"sqlite3_column_bytes\") &&
+    FIND(q_timeout, \"sqlite3_busy_timeout\") && FIND(q_int, \"sqlite3_column_int64\") && FIND(q_float, \"sqlite3_column_double\") &&
+    FIND(q_blob, \"sqlite3_column_blob\") && FIND(q_message, \"sqlite3_errmsg\") && FIND(q_name, \"sqlite3_column_name\") &&
+    FIND(q_declared, \"sqlite3_column_decltype\"));
+  return 0;
+}
+static char said[600];
+static const char *says(const char *m) { return snprintf(said, sizeof said, \"sqlite: %s\", m), said; }
+#define DB(v) ((sqlite3 *)(intptr_t)h->ival(v))
+EB(eb_open) {                             /* path, 0 to read, 1 to write, 2 to make it too -> its address */
+  sqlite3 *db = 0;
+  int64_t how = h->ival(xs[1]);
+  if (strlen(h->sbytes(xs[0])) != (size_t)h->slen(xs[0])) return \"sqlite: a path holds a zero byte\";
+  int r = q_open(h->sbytes(xs[0]), &db, how == 0 ? 1 : how == 1 ? 2 : 6, 0);
+  if (r != 0) {
+    const char *m = says(db ? q_message(db) : \"out of memory\");
+    q_close(db);
+    return m;
+  }
+  q_timeout(db, 5000);
+  *out = h->mkint((int64_t)(intptr_t)db);
+  return 0;
+}
+EB(eb_close) { *out = h->nil(); return q_close(DB(xs[0])) == 0 ? 0 : \"sqlite: can't close the database\"; }
+EB(eb_exec) {                             /* db, statements: run, their rows passed over */
+  *out = h->nil();
+  if (strlen(h->sbytes(xs[1])) != (size_t)h->slen(xs[1])) return \"sqlite: a statement holds a zero byte\";
+  return q_exec(DB(xs[0]), h->sbytes(xs[1]), 0, 0, 0) == 0 ? 0 : says(q_message(DB(xs[0])));
+}
+/* the one statement text holds */
+static const char *prepare(sqlite3 *db, const char *text, int64_t n, sqlite3_stmt **st) {
+  const char *rest = 0;
+  *st = 0;
+  if (n > 1000000000) return \"sqlite: a statement too long\";
+  if (q_prepare(db, text, (int)n, st, &rest) != 0) return says(q_message(db));
+  if (!*st) return \"sqlite: no statement\";
+  for (; rest < text + n; rest++)
+    if (!strchr(\" \\t\\r\\n;\", *rest) || !*rest) return q_finalize(*st), \"sqlite: more than one statement\";
+  return 0;
+}
+EB(eb_describe) {                         /* db, statement -> #(how many ? it has, #(column, its declared type or \"\") ...) */
+  sqlite3_stmt *st;
+  const char *bad = prepare(DB(xs[0]), h->sbytes(xs[1]), h->slen(xs[1]), &st);
+  if (bad) return bad;
+  int n = q_columns(st);
+  eb_v *vs = malloc((size_t)(n + 1) * sizeof *vs);
+  if (!vs) return q_finalize(st), \"out of memory\";
+  vs[0] = h->mkint(q_params(st));
+  for (int i = 0; i < n; i++) {
+    const char *a = q_name(st, i), *t = q_declared(st, i);
+    eb_v two[2] = {h->string(a ? a : \"\", a ? (int64_t)strlen(a) : 0), h->string(t ? t : \"\", t ? (int64_t)strlen(t) : 0)};
+    vs[i + 1] = h->vector(2, two);
+  }
+  *out = h->vector(n + 1, vs);
+  free(vs), q_finalize(st);
+  return 0;
+}
+/* db, statement, #(#(value ...) ...) -> the rows of the statement run with
+   each, a list of vectors. A string stays put while this runs, so SQLite
+   reads it where it is (destructor 0); it is bound anew before the next. */
+EB(eb_query) {
+  sqlite3 *db = DB(xs[0]);
+  sqlite3_stmt *st;
+  const char *bad = prepare(db, h->sbytes(xs[1]), h->slen(xs[1]), &st);
+  if (bad) return bad;
+  int64_t runs = h->vlen(xs[2]), rows = 0, cap = 0;
+  int n = q_columns(st), params = q_params(st);
+  eb_v *all = 0, *row = malloc((size_t)(n + 1) * sizeof *row);
+  if (!row) bad = \"out of memory\";
+  for (int64_t k = 0; k < runs && !bad; k++) {
+    eb_v args = h->vref(xs[2], k);
+    if (h->vlen(args) != params) {
+      snprintf(said, sizeof said, \"sqlite: the statement has %d ?, and was given %lld values\", params, (long long)h->vlen(args));
+      bad = said;
+      break;
+    }
+    for (int i = 0; i < params && !bad; i++) {
+      eb_v v = h->vref(args, i);
+      long kind = h->kind(v);
+      int r = kind == 2 ? q_bind_int(st, i + 1, h->ival(v)) : kind == 13 ? q_bind_float(st, i + 1, h->fval(v))
+            : kind == 6 ? q_bind_text(st, i + 1, h->sbytes(v), (uint64_t)h->slen(v), 0, 1) : q_bind_null(st, i + 1);
+      if (r != 0) bad = says(q_message(db));
+    }
+    int r = 0;
+    while (!bad && (r = q_step(st)) == 100) {
+      for (int i = 0; i < n; i++) {
+        int t = q_type(st, i);
+        const void *p = t == 3 || t == 4 ? q_blob(st, i) : 0;
+        row[i] = t == 1 ? h->mkint(q_int(st, i)) : t == 2 ? h->mkflt(q_float(st, i)) : t == 5 ? h->sym(\"null\")
+               : h->string(p ? p : \"\", p ? q_bytes(st, i) : 0);
+      }
+      if (rows == cap) {
+        cap = cap ? 2 * cap : 64;
+        eb_v *more = realloc(all, (size_t)cap * sizeof *all);
+        if (!more) { bad = \"out of memory\"; break; }
+        all = more;
+      }
+      all[rows++] = h->vector(n, row);
+    }
+    if (!bad && r != 101) bad = says(q_message(db));
+    q_reset(st);
+  }
+  if (!bad) *out = h->list(rows, all);
+  free(all), free(row), q_finalize(st);
+  return bad;
+}
+")

@@ -1,0 +1,140 @@
+;; crypto.eb — libsodium, the machine's (132a). There is no reference here:
+;; the library is trusted, and confined to these functions of strings.
+;;
+;;   (crypto-c compile call)   the library, or #f (lib/clib.eb)
+;;   (sha256 c s)              32 bytes; (blake2b c s key) too, key "" for none
+;;   (random-bytes c n)        from the system's generator
+;;   (seal c key s with)       s encrypted and authenticated, and with, sent
+;;                    along in the open, authenticated (XChaCha20-Poly1305).
+;;                    key: 32 random bytes. A nonce is made for each, and is
+;;                    its first 24 bytes, so one key seals many.
+;;   (unseal c key s with)     the string sealed, or #f: s, with or key isn't
+;;                    as it was
+;;   (signing-keys c)          #(public secret), Ed25519's
+;;   (sign c secret s)         a signature of s, 64 bytes
+;;   (signed? c public s signature)
+;;   (password-hash c s)       text to keep for password s (Argon2id)
+;;   (password-ok? c hash s)
+;;   (same-bytes? c a b)       are a and b the same, in a time that doesn't
+;;                    tell where they differ
+;;   (hex s)                   s's bytes as hex digits
+;;
+;; Keys are strings, which the collector copies and never wipes: a program
+;; whose memory can be read has no secrets.
+
+(import "clib.eb")
+(export crypto-c sha256 blake2b random-bytes seal unseal signing-keys sign signed? password-hash password-ok? same-bytes? hex)
+
+(def (crypto-c compile call) (c-library "crypto" (sodium-glue) compile call))
+(def (ask c f args) (if (eq? c #f) (error "crypto: this machine has no libsodium") (c-library-call c f args)))
+(def (sha256 c s) (ask c "eb_sha256" (vector s)))
+(def (blake2b c s key) (ask c "eb_blake" (vector s key)))
+(def (random-bytes c n)
+  (if (and (int? n) (and (<= 0 n) (<= n 1073741824))) (ask c "eb_random" (vector n))
+      (error "random-bytes: a count is from 0 to 1073741824, not" n)))
+(def (seal c key s with) (ask c "eb_seal" (vector key s with)))
+(def (unseal c key s with) (ask c "eb_unseal" (vector key s with)))
+(def (signing-keys c) (ask c "eb_pair" (vector)))
+(def (sign c secret s) (ask c "eb_sign" (vector secret s)))
+(def (signed? c public s signature) (ask c "eb_verify" (vector public s signature)))
+(def (password-hash c s) (ask c "eb_password" (vector s)))
+(def (password-ok? c hash s) (ask c "eb_password_ok" (vector hash s)))
+(def (same-bytes? c a b) (ask c "eb_same" (vector a b)))
+(def (hex s)
+  (let b (transient "")
+    (letrec go (fn (i) (if (= i (string-length s)) (freeze! b)
+                           (let x (string-ref s i)
+                             (do (push! b (string-ref "0123456789abcdef" (/ x 16))) (push! b (string-ref "0123456789abcdef" (mod x 16)))
+                                 (go (+ i 1))))))
+      (go 0))))
+
+(def (sodium-glue)
+  "/* sodium.h's stable interface, as far as it is used. What is secret is in
+   ellabella's strings, which the collector copies and never wipes. */
+typedef unsigned char u8;
+typedef unsigned long long u64;
+static int (*n_init)(void), (*n_sha256)(u8 *, const u8 *, u64), (*n_blake)(u8 *, size_t, const u8 *, u64, const u8 *, size_t);
+static void (*n_random)(void *, size_t);
+static int (*n_seal)(u8 *, u64 *, const u8 *, u64, const u8 *, u64, const u8 *, const u8 *, const u8 *);
+static int (*n_open)(u8 *, u64 *, u8 *, const u8 *, u64, const u8 *, u64, const u8 *, const u8 *);
+static int (*n_pair)(u8 *, u8 *), (*n_sign)(u8 *, u64 *, const u8 *, u64, const u8 *), (*n_verify)(const u8 *, const u8 *, u64, const u8 *);
+static int (*n_password)(char *, const char *, u64, u64, size_t), (*n_password_ok)(const char *, const char *, u64), (*n_same)(const void *, const void *, size_t);
+EB(eb_there) {
+  (void)xs;
+  *out = h->boolean((OPEN(\"libsodium.so.26\") || OPEN(\"libsodium.so.23\")) && FIND(n_init, \"sodium_init\") && FIND(n_sha256, \"crypto_hash_sha256\") &&
+    FIND(n_blake, \"crypto_generichash\") && FIND(n_random, \"randombytes_buf\") && FIND(n_seal, \"crypto_aead_xchacha20poly1305_ietf_encrypt\") &&
+    FIND(n_open, \"crypto_aead_xchacha20poly1305_ietf_decrypt\") && FIND(n_pair, \"crypto_sign_keypair\") && FIND(n_sign, \"crypto_sign_detached\") &&
+    FIND(n_verify, \"crypto_sign_verify_detached\") && FIND(n_password, \"crypto_pwhash_str\") && FIND(n_password_ok, \"crypto_pwhash_str_verify\") &&
+    FIND(n_same, \"sodium_memcmp\") && n_init() >= 0);
+  return 0;
+}
+#define S(i) ((const u8 *)h->sbytes(xs[i]))
+#define N(i) ((size_t)h->slen(xs[i]))
+EB(eb_sha256) { u8 d[32]; n_sha256(d, S(0), N(0)); *out = h->string((char *)d, 32); return 0; }
+EB(eb_blake) {                            /* text, key or \"\" */
+  u8 d[32];
+  if (n_blake(d, 32, S(0), N(0), N(1) ? S(1) : 0, N(1)) != 0) return \"crypto: a key is 16 to 64 bytes\";
+  *out = h->string((char *)d, 32);
+  return 0;
+}
+EB(eb_random) {
+  size_t n = (size_t)h->ival(xs[0]);
+  u8 *b = malloc(n ? n : 1);
+  if (!b) return \"out of memory\";
+  n_random(b, n), *out = h->string((char *)b, (int64_t)n), free(b);
+  return 0;
+}
+EB(eb_seal) {                             /* key, text, what goes with it -> nonce (24), then the text sealed */
+  if (N(0) != 32) return \"crypto: a key is 32 bytes\";
+  u8 *b = malloc(N(1) + 40);
+  u64 n = 0;
+  if (!b) return \"out of memory\";
+  n_random(b, 24);
+  n_seal(b + 24, &n, S(1), N(1), S(2), N(2), 0, b, S(0));
+  *out = h->string((char *)b, (int64_t)n + 24), free(b);
+  return 0;
+}
+EB(eb_unseal) {                           /* key, sealed, what goes with it -> text, or false */
+  if (N(0) != 32) return \"crypto: a key is 32 bytes\";
+  *out = h->boolean(0);
+  if (N(1) < 40) return 0;
+  u8 *b = malloc(N(1));
+  u64 n = 0;
+  if (!b) return \"out of memory\";
+  if (n_open(b, &n, 0, S(1) + 24, N(1) - 24, S(2), N(2), S(1), S(0)) == 0) *out = h->string((char *)b, (int64_t)n);
+  free(b);
+  return 0;
+}
+EB(eb_pair) {                             /* -> #(public secret) */
+  (void)xs;
+  u8 p[32], s[64];
+  n_pair(p, s);
+  eb_v two[2] = {h->string((char *)p, 32), h->string((char *)s, 64)};
+  *out = h->vector(2, two);
+  return 0;
+}
+EB(eb_sign) {
+  u8 d[64];
+  if (N(0) != 64) return \"crypto: a secret key is 64 bytes\";
+  n_sign(d, 0, S(1), N(1), S(0)), *out = h->string((char *)d, 64);
+  return 0;
+}
+EB(eb_verify) {
+  if (N(0) != 32) return \"crypto: a public key is 32 bytes\";
+  *out = h->boolean(N(2) == 64 && n_verify(S(2), S(1), N(1), S(0)) == 0);
+  return 0;
+}
+EB(eb_password) {                         /* Argon2id, at the interactive limits */
+  char m[128];
+  if (n_password(m, (const char *)S(0), N(0), 2, 67108864) != 0) return \"crypto: out of memory\";
+  *out = h->string(m, (int64_t)strlen(m));
+  return 0;
+}
+EB(eb_password_ok) {
+  char m[128] = \"\";
+  if (N(0) < 128) memcpy(m, S(0), N(0));
+  *out = h->boolean(N(0) < 128 && n_password_ok(m, (const char *)S(1), N(1)) == 0);
+  return 0;
+}
+EB(eb_same) { *out = h->boolean(N(0) == N(1) && n_same(S(0), S(1), N(0)) == 0); return 0; }
+")

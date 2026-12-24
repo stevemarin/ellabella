@@ -1,0 +1,152 @@
+;; pcre.eb — PCRE2, the machine's libpcre2, for patterns made while the
+;; program runs, or with what lib/regex.eb's don't have (132a).
+;;
+;;   (pcre-c compile call)     the library, or #f (lib/clib.eb)
+;;   (pcre-ok c p how)         how many groups pattern p has, or an error
+;;                    telling what is wrong with it and where
+;;   (pcre-match? c p how s)   does p match somewhere in s?
+;;   (pcre-find c p how s from)     the first match from byte from on,
+;;                    #(start end start1 end1 ...), a pair for the match and
+;;                    one for each group, -1 -1 for one that took no part;
+;;                    or #f
+;;   (pcre-all c p how s)      a list of all of them, none overlapping
+;;   (pcre-replace c p how s f)     s with each match m replaced by (f m)
+;;   (pcre-group s m k)        the text of m's group k (0: all of it), or #f
+;;
+;; how is a list of 'caseless, 'multiline (^ and $ at each line), 'extended
+;; (spaces and # comments passed over) and 'utf (characters, not bytes).
+;; As in lib/regex.eb, . matches a newline too and $ the very end only. A
+;; pattern is compiled once, to machine code: the last 64 are kept. One that
+;; backtracks past PCRE2's limit is an error, not a hang.
+
+(import "clib.eb")
+(export pcre-c pcre-ok pcre-match? pcre-find pcre-all pcre-replace pcre-group)
+
+(def (pcre-c compile call) (c-library "pcre" (pcre-glue) compile call))
+(def (here c) (if (eq? c #f) (error "pcre: this machine has no libpcre2") c))
+(def (options how)                   ; PCRE2's bits; 48: DOTALL and DOLLAR_ENDONLY
+  (letrec go (fn (how seen n)
+               (if (null? how) n
+                   (let* ((o (car how))
+                          (bit (cond ((eq? o 'caseless) 8) ((eq? o 'multiline) 1024) ((eq? o 'extended) 128) ((eq? o 'utf) 655360)
+                                     (else (error "pcre: an option is caseless, multiline, extended or utf, not" o)))))
+                     (go (cdr how) (cons o seen) (if (memq o seen) n (+ n bit))))))
+    (go how nil 48)))
+(def (find c p how s from all)
+  (if (and (int? from) (and (<= 0 from) (<= from (string-length s))))
+      (c-library-call (here c) "eb_find" (vector p (options how) s from all))
+      (error "pcre: a byte to start from is within the string, not" from)))
+(def (pcre-ok c p how) (c-library-call (here c) "eb_check" (vector p (options how))))
+(def (pcre-find c p how s from) (let ms (find c p how s from 0) (if (null? ms) #f (car ms))))
+(def (pcre-match? c p how s) (pair? (find c p how s 0 0)))
+(def (pcre-all c p how s) (find c p how s 0 1))
+(def (pcre-group s m k) (let a (vector-ref m (* 2 k)) (if (= a -1) #f (substring s a (vector-ref m (+ (* 2 k) 1))))))
+(def (pcre-replace c p how s f)
+  (let b (transient "")
+    (letrec go (fn (ms from)
+                 (if (null? ms) (do (push! b (substring s from (string-length s))) (freeze! b))
+                     (let m (car ms)
+                       (do (push! b (substring s from (vector-ref m 0)))
+                           (push! b (f m))
+                           (go (cdr ms) (vector-ref m 1))))))
+      (go (pcre-all c p how s) 0))))
+
+(def (pcre-glue)
+  "/* pcre2.h's stable interface with 8-bit units, as far as it is used */
+static void *(*p_compile)(const unsigned char *, size_t, uint32_t, int *, size_t *, void *);
+static int (*p_jit)(void *, uint32_t), (*p_info)(const void *, uint32_t, void *), (*p_message)(int, unsigned char *, size_t);
+static int (*p_match)(const void *, const unsigned char *, size_t, size_t, uint32_t, void *, void *);
+static void (*p_free)(void *), (*p_free_data)(void *), *(*p_data)(const void *, void *);
+static size_t *(*p_spans)(void *);
+EB(eb_there) {
+  (void)xs;
+  *out = h->boolean(OPEN(\"libpcre2-8.so.0\") && FIND(p_compile, \"pcre2_compile_8\") && FIND(p_jit, \"pcre2_jit_compile_8\") &&
+    FIND(p_info, \"pcre2_pattern_info_8\") && FIND(p_message, \"pcre2_get_error_message_8\") && FIND(p_match, \"pcre2_match_8\") &&
+    FIND(p_free, \"pcre2_code_free_8\") && FIND(p_free_data, \"pcre2_match_data_free_8\") &&
+    FIND(p_data, \"pcre2_match_data_create_from_pattern_8\") && FIND(p_spans, \"pcre2_get_ovector_pointer_8\"));
+  return 0;
+}
+/* The patterns compiled last, by their text and options: a program has few,
+   so none needs a handle, and C keeps no pointer into ellabella's memory */
+#define KEPT 64
+static struct { char *text; size_t len; uint32_t how; void *code, *data; } kept[KEPT];
+static int turn;
+static char said[600];
+static const char *pattern(const char *s, size_t n, uint32_t how, int *at) {
+  for (int i = 0; i < KEPT; i++)
+    if (kept[i].code && kept[i].len == n && kept[i].how == how && memcmp(kept[i].text, s, n) == 0) return *at = i, (const char *)0;
+  int code;
+  size_t where;
+  void *c = p_compile((const unsigned char *)s, n, how, &code, &where, 0);
+  if (!c) {
+    unsigned char m[400] = \"\";
+    p_message(code, m, sizeof m);
+    return snprintf(said, sizeof said, \"pcre: %s at byte %zu of the pattern\", (char *)m, where), said;
+  }
+  p_jit(c, 1);                            /* where it can't, the match is interpreted */
+  char *text = malloc(n + 1);
+  void *data = p_data(c, 0);
+  if (!text || !data) return free(text), p_free(c), \"out of memory\";
+  memcpy(text, s, n);
+  int i = turn++ % KEPT;
+  if (kept[i].code) p_free(kept[i].code), p_free_data(kept[i].data), free(kept[i].text);
+  kept[i].text = text, kept[i].len = n, kept[i].how = how, kept[i].code = c, kept[i].data = data;
+  return *at = i, (const char *)0;
+}
+EB(eb_check) {                            /* pattern, options -> its groups' count */
+  int i;
+  uint32_t n = 0;
+  const char *bad = pattern(h->sbytes(xs[0]), (size_t)h->slen(xs[0]), (uint32_t)h->ival(xs[1]), &i);
+  if (bad) return bad;
+  p_info(kept[i].code, 4, &n);            /* PCRE2_INFO_CAPTURECOUNT */
+  *out = h->mkint(n);
+  return 0;
+}
+/* pattern, options, text, from, all -> the matches, a list of vectors
+   #(start end start1 end1 ...), -1 for a group that took no part: the first
+   from byte from on, or all, each starting where the one before ended */
+EB(eb_find) {
+  int i;
+  uint32_t how = (uint32_t)h->ival(xs[1]), groups = 0;
+  const char *bad = pattern(h->sbytes(xs[0]), (size_t)h->slen(xs[0]), how, &i);
+  if (bad) return bad;
+  const char *s = h->sbytes(xs[2]);
+  size_t len = (size_t)h->slen(xs[2]), from = (size_t)h->ival(xs[3]);
+  int all = h->ival(xs[4]) != 0;
+  int64_t found = 0, cap = 0;
+  p_info(kept[i].code, 4, &groups);
+  size_t n = 2 * ((size_t)groups + 1), *o = p_spans(kept[i].data);
+  eb_v *vs = malloc(n * sizeof *vs), *ms = 0;
+  if (!vs) return \"out of memory\";
+  uint32_t again = 0;                     /* after an empty match: not empty, and anchored */
+  while (from <= len) {
+    int r = p_match(kept[i].code, (const unsigned char *)s, len, from, again, kept[i].data, 0);
+    if (r == -1) {
+      if (!again) break;
+      again = 0, from++;
+      if (how & 0x80000u) while (from < len && ((unsigned char)s[from] & 0xC0) == 0x80) from++;
+      continue;
+    }
+    if (r < 0) {
+      unsigned char m[400] = \"\";
+      p_message(r, m, sizeof m);
+      snprintf(said, sizeof said, \"pcre: %s\", (char *)m), bad = said;
+      break;
+    }
+    for (size_t k = 0; k < n; k++) vs[k] = h->mkint(k < 2 * (size_t)r && o[k] != SIZE_MAX ? (int64_t)o[k] : -1);
+    if (found == cap) {
+      cap = cap ? 2 * cap : 16;
+      eb_v *more = realloc(ms, (size_t)cap * sizeof *ms);
+      if (!more) { bad = \"out of memory\"; break; }
+      ms = more;
+    }
+    ms[found++] = h->vector((int64_t)n, vs);
+    if (!all) break;
+    again = o[1] <= o[0] ? 0x80000008u : 0;   /* PCRE2_ANCHORED, PCRE2_NOTEMPTY_ATSTART */
+    from = o[1] > from ? o[1] : from;
+  }
+  if (!bad) *out = h->list(found, ms);
+  free(ms), free(vs);
+  return bad;
+}
+")

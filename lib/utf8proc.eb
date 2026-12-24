@@ -1,0 +1,42 @@
+;; utf8proc.eb — Unicode by utf8proc, the machine's (132a): what
+;; lib/unicode.ella does, faster on text that isn't ASCII, and the forms it
+;; doesn't have. Its Unicode version can be another (utf8proc-version).
+;;
+;;   (utf8proc-c compile call)      the library, or #f (lib/clib.eb)
+;;   (utf8proc-map c form s)        s in a form: 'nfc, 'nfd, 'nfkc, 'nfkd,
+;;                    or 'fold: folded, to compare without case
+;;   (utf8proc-version c)      "15.1.0"
+
+(import "clib.eb")
+(export utf8proc-c utf8proc-map utf8proc-version)
+
+(def (utf8proc-c compile call) (c-library "utf8proc" (utf8proc-glue) compile call))
+(def (here c) (if (eq? c #f) (error "utf8proc: this machine has no libutf8proc") c))
+(def (utf8proc-version c) (c-library-call (here c) "eb_version" (vector)))
+(def (utf8proc-map c form s)         ; UTF8PROC_STABLE 2, COMPAT 4, COMPOSE 8, DECOMPOSE 16, CASEFOLD 1024
+  (let o (cond ((eq? form 'nfc) 10) ((eq? form 'nfd) 18) ((eq? form 'nfkc) 14) ((eq? form 'nfkd) 22) ((eq? form 'fold) 1034)
+               (else (error "utf8proc-map: a form is nfc, nfd, nfkc, nfkd or fold, not" form)))
+    (c-library-call (here c) "eb_map" (vector s o))))
+
+(def (utf8proc-glue)
+  "static ptrdiff_t (*u_map)(const uint8_t *, ptrdiff_t, uint8_t **, int);
+static const char *(*u_message)(ptrdiff_t), *(*u_version)(void);
+EB(eb_there) {
+  (void)xs;
+  *out = h->boolean((OPEN(\"libutf8proc.so.3\") || OPEN(\"libutf8proc.so.2\")) && FIND(u_map, \"utf8proc_map\") &&
+    FIND(u_message, \"utf8proc_errmsg\") && FIND(u_version, \"utf8proc_unicode_version\"));
+  return 0;
+}
+EB(eb_version) { (void)xs; const char *v = u_version(); *out = h->string(v, (int64_t)strlen(v)); return 0; }
+EB(eb_map) {                              /* text, options -> the text mapped */
+  uint8_t *r = 0;
+  ptrdiff_t n = u_map((const uint8_t *)h->sbytes(xs[0]), (ptrdiff_t)h->slen(xs[0]), &r, (int)h->ival(xs[1]));
+  if (n < 0) {
+    static char said[200];
+    return free(r), snprintf(said, sizeof said, \"unicode: %s\", u_message(n)), said;
+  }
+  *out = h->string((const char *)r, (int64_t)n);
+  free(r);
+  return 0;
+}
+")

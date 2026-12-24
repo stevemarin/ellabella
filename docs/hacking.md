@@ -29,7 +29,10 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   (cgen.eb's `kslice-bytes`). `lib/npy.ella`: `.npy` files. `experiments/139/expected.py` and `npy.py` write NumPy's
   answers and files (`uv run`), which the tests only read.
 - `lib/json.eb`, `lib/compress.eb`: JSON, zlib and zstd for programs, each a reference in eb and glue to the C library
-  (132). `vendor/yyjson/`: yyjson 0.13.0 as released (yyjson.c, yyjson.h, LICENSE), and `eb_yyjson.h`, ellabella's own.
+  (132). `lib/clib.eb`: what such glue shares, and `lib/sqlite-c.eb`, `lib/pcre.eb`, `lib/utf8proc.eb`, `lib/crypto.eb`
+  and `lib/hash.eb` on it (132a). `lib/sqlite.ella`: SQLite for programs, its queries checked while building by
+  `lib/sql.eb`, a parser of SQL in eb (a build has no C). `vendor/yyjson/`: yyjson 0.13.0 as released (yyjson.c,
+  yyjson.h, LICENSE), and `eb_yyjson.h`, ellabella's own.
 - `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one
   only imports). `tests/golden/NN.out` (interpreted) and `NN--compile.out` (compiled, where different).
 - `tools/tree-sitter-ella/`: the tree-sitter grammar of `.ella` files (105), for editors: `grammar.js`, the external

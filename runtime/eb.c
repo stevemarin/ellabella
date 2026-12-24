@@ -3439,6 +3439,7 @@ static V eb_c_call(V path, V name, V args) {
   void *sym = dlsym(h, EB_STR_BYTES(name));
   if (!sym) eb_trap(dlerror());
   if (eb_kind_is(args, K_VEC)) { /* a kernel's glue: its arguments as values */
+    V *from = eb_top;
     const char *(*g)(const eb_kh *, const V *, V *);
     *(void **)&g = sym;
     V out = EB_NIL;
@@ -3448,6 +3449,8 @@ static V eb_c_call(V path, V name, V args) {
     eb_fc_release(fc);
     fflush(0);
     if (what) eb_trap(what);
+    if (EB_ISREF(out)) eb_fp->kept += eb_top - from; /* all it made is taken to be live (132a), as a callee's survivors are: a
+      return copies a large result out only once as much again is allocated past it */
     return out;
   }
   int64_t (*f)(const int64_t *);

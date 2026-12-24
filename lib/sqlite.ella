@@ -1,0 +1,92 @@
+# sqlite.ella — SQLite databases (132a): scoped, and queries checked while
+# the program is built, by lib/sql.eb, against the schema they are for.
+#
+#   import "lib/sqlite.ella"
+#   lite = sqlite(c_compile, c_call)             # false where there is none
+#   cheap = sql("shop.sql", "select name, price from item where price < ?")
+#   def body(db):
+#       run_sql(db, read_file("shop.sql"))
+#       cheap(db, 2.5)                           # a list of vectors [name, price]
+#   with_database(lite, "shop.db", body)
+#
+# The library names no effect: the program hands over its own (132).
+
+import "c.eb" with_resource resource_address
+import "sqlite-c.eb"
+import "sql.eb" plain_message
+import static "sql.eb" sql_checked sql_fields
+export sqlite with_database run_sql query_sql describe_sql run_many in_transaction sql sql_as sqlite_value
+
+## SQLite, the machine's libsqlite3, by the program's own `c_compile` and `c_call`, or `false` where it isn't there.
+def sqlite(compile, call): sqlite_c(compile, call)
+
+## `body(db)`, db the database in file `path` (":memory:": in memory), made if there is none. It is closed when
+## `body` returns or fails, and a db kept past that is refused.
+def with_database(c, path: str, body):
+    with_resource(fn(): sqlite_open(c, path, 2), fn(a): sqlite_close(c, a), fn(h): body(vector(c, h)))
+
+## Runs the statements in `text`, passing over any rows.
+def run_sql(db, text: str): sqlite_exec(db[0], resource_address(db[1]), text)
+
+## The rows of the one statement `text`, its `?`s the values `args`: a list of vectors. For a statement that is known
+## while the program is built, `sql` checks it then.
+def query_sql(db, text: str, args): sqlite_query(db[0], resource_address(db[1]), text, [list->vector(args)])
+
+## What SQLite says of the one statement `text`: how many `?`s it has, then for each column of its rows its name and its
+## declared type, a vector.
+def describe_sql(db, text: str): sqlite_describe(db[0], resource_address(db[1]), text)
+
+## The statement `text` run once with each list of values in `runs`, prepared once: all their rows.
+def run_many(db, text: str, runs): sqlite_query(db[0], resource_address(db[1]), text, map(list->vector, runs))
+
+## `f()` in a transaction: kept if it returns, undone if it fails.
+def in_transaction(db, f):
+    run_sql(db, "begin")
+    r = try(f)
+    run_sql(db, if car(r): "commit" else: "rollback")
+    if car(r): cdr(r) else: error(plain_message(cdr(r)))
+
+## A value `v` read from column `name` as a field of type `t`: SQLite's columns hold any value, whatever they declare.
+def sqlite_value(v, t, name):
+    def bad(what): error(string_append("sqlite: column ", name, " is ", show(v), ", not ", what))
+    if t == 'any: v
+    elif pair?(t): if v == 'null: none() else: some(sqlite_value(v, cadr(t), name))
+    elif t == 'int: if int?(v): v else: bad("an integer")
+    elif t == 'float: if float?(v): v elif int?(v): int->float(v) else: bad("a number")
+    elif t == 'bool: if v == 1: true elif v == 0: false else: bad("true or false")
+    else: if str?(v): v else: bad("a string")
+
+## A statement checked while the program is built: `sql(schema, q)`, `q` a string literal and `schema` one that is
+## either CREATE TABLE statements or the name of a .sql file in the package that has them. It is a function
+## `(db, a1, ..., an)` for the n `?`s of `q`, giving its rows, a list of vectors. A table or column the schema doesn't
+## have is an error at the call to `sql`.
+##
+##     cheap = sql("shop.sql", "select name, price from item where price < ?")
+##     cheap(db, 2.5)     # => [["tea", 1.75]], as vectors
+splice sql(schema: syntax, q: syntax):
+    checked = sql_checked(syntax_datum(schema), read_file, syntax_datum(q))
+    if not car(checked): syntax_error(q, cdr(checked))
+    shape = cdr(checked)
+    text = lift(syntax_datum(q))
+    def names(i): if i > shape[0]: nil else: cons('a, names(i + 1))
+    def body(xs): `(query_sql($car(xs), $text, $gen_app(`(list), cdr(xs))))
+    gen_fn(cons('db, names(1)), body)
+
+## `sql`, its rows records: `sql_as(schema, q, r)`, `r` a record declared before, each of its fields the column of its
+## name, of its type. A column that can be null is for a field of an `option` type. A field with no such column is an
+## error at the call.
+splice sql_as(schema: syntax, q: syntax, r: syntax):
+    checked = sql_checked(syntax_datum(schema), read_file, syntax_datum(q))
+    if not car(checked): syntax_error(q, cdr(checked))
+    shape = cdr(checked)
+    text = lift(syntax_datum(q))
+    d = declared(syntax_datum(r))
+    found = sql_fields(shape, map(fn(f): [car(f), cadr(f)], desc_fields(d)))
+    if not car(found): syntax_error(r, cdr(found))
+    fields = cdr(found)
+    def names(i): if i > shape[0]: nil else: cons('a, names(i + 1))
+    def field(row): fn(f): `(sqlite_value(vector_ref($row, $lift(f[0])), $lift(f[1]), $lift(f[2])))
+    def body(xs):
+        rows = `(query_sql($car(xs), $text, $gen_app(`(list), cdr(xs))))
+        `(map(fn(row): $gen_app(`(make_record), cons(lift(desc_tag(d)), map(field(`(row)), fields))), $rows))
+    gen_fn(cons('db, names(1)), body)

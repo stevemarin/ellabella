@@ -1,0 +1,44 @@
+;; hash.eb — XXH64, a fast hash that isn't for secrets (132a), of a string's
+;; bytes: an integer of 64 bits, signed, the same on every machine and run.
+;;
+;;   (xxhash s seed)           here, in eb with 133a's words: pure, so it is
+;;                    a constant of a constant, and generating code can call
+;;                    it (a table of a perfect hash)
+;;   (xxhash-c compile call)   the machine's libxxhash, or #f (lib/clib.eb)
+;;   (xxhash-with c s seed)    xxhash by the library, if c isn't #f
+
+(import "clib.eb")
+(export xxhash xxhash-c xxhash-with)
+
+(def (xxhash-c compile call) (c-library "xxhash" (xxhash-glue) compile call))
+(def (xxhash-with c s seed) (if (eq? c #f) (xxhash s seed) (c-library-call c "eb_hash" (vector s seed))))
+
+(def p1 -7046029288634856825)        ; XXH64's primes, as words
+(def p2 -4417276706812531889)
+(def p3 1609587929392839161)
+(def p4 -8796714831421723037)
+(def p5 2870177450012600261)
+(def (rotl x n) (bit-or (bit-shl x n) (bit-shr x (- 64 n))))
+(def (le s i n)                      ; the n bytes at i, the first the lowest
+  (letrec go (fn (k acc) (if (= k 0) acc (go (- k 1) (bit-or (bit-shl acc 8) (string-ref s (+ i (- k 1))))))) (go n 0)))
+(def (round acc x) (*% (rotl (+% acc (*% x p2)) 31) p1))
+(def (merge acc v) (+% (*% (bit-xor acc (round 0 v)) p1) p4))
+(def (xxhash s seed)
+  (let n (string-length s)
+    (if (< n 32) (rest s 0 n (+% (+% seed p5) n))
+        (stripes s 0 n (+% (+% seed p1) p2) (+% seed p2) seed (-% seed p1)))))
+(def (stripes s i n a b c d)
+  (if (<= (+ i 32) n)
+      (stripes s (+ i 32) n (round a (le s i 8)) (round b (le s (+ i 8) 8)) (round c (le s (+ i 16) 8)) (round d (le s (+ i 24) 8)))
+      (rest s i n (+% (merge (merge (merge (merge (+% (+% (rotl a 1) (rotl b 7)) (+% (rotl c 12) (rotl d 18))) a) b) c) d) n))))
+(def (rest s i n h)
+  (cond ((<= (+ i 8) n) (rest s (+ i 8) n (+% (*% (rotl (bit-xor h (round 0 (le s i 8))) 27) p1) p4)))
+        ((<= (+ i 4) n) (rest s (+ i 4) n (+% (*% (rotl (bit-xor h (*% (le s i 4) p1)) 23) p2) p3)))
+        ((< i n) (rest s (+ i 1) n (*% (rotl (bit-xor h (*% (string-ref s i) p5)) 11) p1)))
+        (else (let* ((h1 (*% (bit-xor h (bit-shr h 33)) p2)) (h2 (*% (bit-xor h1 (bit-shr h1 29)) p3))) (bit-xor h2 (bit-shr h2 32))))))
+
+(def (xxhash-glue)
+  "static uint64_t (*x_hash)(const void *, size_t, uint64_t);
+EB(eb_there) { (void)xs; *out = h->boolean(OPEN(\"libxxhash.so.0\") && FIND(x_hash, \"XXH64\")); return 0; }
+EB(eb_hash) { *out = h->mkint((int64_t)x_hash(h->sbytes(xs[0]), (size_t)h->slen(xs[0]), (uint64_t)h->ival(xs[1]))); return 0; }
+")
