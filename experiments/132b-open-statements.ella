@@ -1,0 +1,161 @@
+# 132b — the libraries' rest: SQL's with, windows and on conflict checked
+# while building, rows from an open statement, blobs; a variant's JSON key
+# chosen; libsodium's streams and key exchange; compiled code sanitized
+#
+#   ./eb experiments/132b-open-statements.ella
+#
+# 132a's checker refused these statements, which only query_sql ran, and a
+# result was a list of all its rows. Here fold_sql and with_rows take rows
+# from the statement 64 at a time.
+#
+# The acceptance test: a query with `with` and a window checked while
+# building, a million rows summed from an open statement in constant memory,
+# and a variant read by a key of its own.
+
+import "../lib/sqlite.ella"
+import "../lib/sql.eb" sql_schema sql_problem sql_shape
+import "../lib/crypto.eb"
+import "../lib/json.eb" json_c json_reader json_writer json_keyed json_parse
+import "../lib/std.ella" split_lines filter join split
+
+def bytes(ns):
+    s = transient("")
+    map(fn(n): push!(s, n), ns)
+    freeze!(s)
+def report(label, f):  # f(), or the first line of its error
+    r = try(f)
+    print(label, if car(r): cdr(r) else: car(split_lines(cdr(r))))
+
+print("=== with, a window and on conflict, checked while building")
+@derive(eq)
+record standing(maker: str, item: str, place: int, share: float)
+lite = sqlite(c_compile, c_call)
+standings = sql_as("132b/shop.sql", "with priced as (select m.name as maker, i.name as item, i.price from item i join maker m on m.id = i.maker) select maker, item, rank() over w as place, coalesce(price / total(price) over (partition by maker), 0.0) as share from priced where price < ? window w as (partition by maker order by price desc) order by maker, place", standing)
+stock = sql("132b/shop.sql", "insert into maker (id, name) values (?, ?) on conflict (id) do update set name = excluded.name returning id, name")
+upto = sql("132b/shop.sql", "with recursive n(i) as (select 1 union all select i + 1 from n where i < ?) select sum(i), count(*) from n")
+version = sql("132b/shop.sql", "pragma user_version")
+add_pic = sql("132b/shop.sql", "insert into pic (item, data, size) values (?, ?, ?)")
+@derive(eq)
+record picture(item: option[str], data: option[blob])
+pictures = sql_as("132b/shop.sql", "select item, data from pic order by size", picture)
+def shop(db):
+    run_sql(db, read_file("132b/shop.sql"))
+    print("added:", stock(db, 1, "Kilm"), " again:", stock(db, 1, "Kiln"), stock(db, 2, "O'Hara"))
+    run_many(db, "insert into item (name, price, maker) values (?, ?, ?)", [["cup", 4.0, 1], ["plate", 8.0, 1], ["bowl", 4.0, 1], ["spoon", 1.25, 2], ["fork", 1.5, 2]])
+    print(join(map(show, standings(db, 100.0)), "\n"))
+    print("1 to 1000:", upto(db, 1000), " version:", version(db))
+    add_pic(db, "cup", make_blob(bytes([0, 255, 127])), 3)
+    add_pic(db, "nothing in it", make_blob(""), 4)
+    add_pic(db, "none", 'null, 5)
+    def shown(p): list(p.item.value, if p.data == none(): 'null else: map(fn(i): string_ref(blob_bytes(p.data.value), i), range(0, string_length(blob_bytes(p.data.value)))))
+    print("blobs, their bytes as numbers:", map(shown, pictures(db)))
+    print("a blob isn't the text of the same bytes:", query_sql(db, "select ? = ?, typeof(?), typeof(?)", [make_blob("a"), "a", make_blob("a"), "a"]))
+    "done"
+print(with_database(lite, ":memory:", shop))
+
+print("=== a mistake is an error while building, at the call")
+for f in ["column", "null"]: print(c_exec("sh", ["-c", string_append("../eb 132b/", f, ".ella 2>&1 | head -4")]))
+
+print("=== what the checker takes SQLite does, and what it refuses for a name or a number SQLite refuses")
+text = read_file("132b/shop.sql")
+schema = sql_schema(text)
+corpus = filter(fn(q): string_length(q) > 0, split_lines(read_file("132b/statements.sql")))
+def problem(q): print(" ", q, "\n    ", sql_problem(schema, q))
+problem("with t(a, b) as (select 1) select * from t")
+problem("with t as (select * from t) select * from t")
+problem("select name, sum(price) over w from item window v as (order by id)")
+problem("select name from item where rank() over () = 1")
+problem("insert into item (name, price) values ('a', 1) on conflict (name) do nothing")
+problem("insert into dear values ('a', 1)")
+problem("pragma usr_version")
+def agree(db):
+    run_sql(db, text)
+    def names(d): map(fn(c): if pair?(c): car(c) else: c[0], cdr(vector->list(d)))
+    def differ(q):
+        theirs = try(fn(): describe_sql(db, q))
+        if sql_problem(schema, q) == false and car(theirs):
+            d = sql_shape(schema, q)
+            d[0] != cdr(theirs)[0] or length(names(d)) != length(names(cdr(theirs)))
+        else: (sql_problem(schema, q) == false) != car(theirs)
+    filter(differ, corpus)
+print(length(corpus), "statements: SQLite finds the mistakes in a view when it is read, and passes over a pragma it has not:")
+print(join(map(fn(q): string_append("  ", q), with_database(lite, ":memory:", agree)), "\n"))
+
+print("=== a million rows from an open statement")
+def peak_kb(): json_parse(cadr(filter(fn(w): w != "", split(car(filter(fn(l): string_find(l, "VmHWM:", 0) == 0, split_lines(read_file("/proc/self/status")))), " "))))
+total = sql_fold("create table none (a)", "with recursive n(i) as (select 1 union all select i + 1 from n where i < ?) select i, i * 0.5, 'row ' || i from n")
+def summed(n): with_database(lite, ":memory:", fn(db): total(db, n, 0, fn(acc, row): acc + row[0] + string_length(row[2])))
+print("of 100,000:", summed(100000))
+before = peak_kb()
+print("of 1,000,000:", summed(1000000))
+grown = peak_kb() - before
+print("the process grew less than 4 MB for them:", grown < 4096)
+if pair?(command_line()): print("  KB:", before, grown)
+
+print("=== rows one at a time")
+def pairs(next):  # each row with the one after it
+    def go(acc):
+        a = next()
+        b = next()
+        if b == none(): foldl(fn(r, x): cons(x, r), nil, acc) else: go(cons([a.value[0], b.value[0]], acc))
+    go(nil)
+count_up = "with recursive n(i) as (select 1 union all select i + 1 from n where i < ?) select i from n"
+def some_rows(db):
+    print("in pairs:", with_rows(db, count_up, [7], pairs))
+    print("the first of a billion:", with_rows(db, count_up, [1000000000], fn(next): next()))
+    print("of none:", with_rows(db, "select 1 where 0", nil, fn(next): [next(), next()]))
+    report("an error past row 100:", fn(): fold_sql(db, "with recursive n(i) as (select 1 union all select i + 1 from n where i < 200) select case when i > 100 then abs(-9223372036854775807 - 1) else i end from n", nil, 0, fn(acc, row): acc + 1))
+    report("one kept:", fn(): with_rows(db, count_up, [7], fn(next): next)())
+    report("the values given:", fn(): fold_sql(db, count_up, nil, 0, fn(acc, row): acc))
+with_database(lite, ":memory:", some_rows)
+
+print("=== the key that names a variant's case")
+@derive(eq, json("kind"))
+variant figure:
+    circle(r: float)
+    letter(type: str)
+    group(parts: list[figure])
+@derive(eq)
+@derive(json)
+variant event:
+    drawn(at: int, kind: str)
+    erased(at: int)
+yy = json_c("../vendor/yyjson", c_compile, c_call)
+drawing = make_group([make_circle(1.5), make_letter("serif"), make_group([])])
+drawn_text = json_writer(figure_json)(drawing)
+print(drawn_text)
+print("read back:", json_reader(yy, figure_json)(drawn_text) == drawing, " by the reference:", json_reader(false, figure_json)(drawn_text) == drawing)
+report("another's key:", fn(): json_reader(yy, figure_json)("{\"type\": \"circle\", \"r\": 1}"))
+event_op = json_keyed(event_json, 'event, "op")
+print("chosen by the reader:", json_reader(yy, event_op)("{\"op\": \"erased\", \"at\": 3}"), json_writer(event_op)(make_drawn(4, "circle")))
+report("a field's name:", fn(): json_keyed(event_json, 'event, "kind"))
+
+print("=== a stream sealed a piece at a time")
+na = crypto_c(c_compile, c_call)
+key = random_bytes(na, 32)
+pieces = ["the first, ", "", "the third"]
+def seal_all(header, seal):
+    a = seal(car(pieces), false)
+    b = seal(cadr(pieces), false)
+    [header, a, b, seal(caddr(pieces), true)]
+sent = with_sealing(na, key, seal_all)
+def opened(k, header, sealed): with_unsealing(na, k, header, fn(unseal): map(unseal, sealed))
+print("a header of", string_length(car(sent)), "bytes, pieces of", map(string_length, cdr(sent)))
+print("opened:", opened(key, car(sent), cdr(sent)))
+print("out of order:", opened(key, car(sent), cddr(sent)))
+print("by another key:", opened(random_bytes(na, 32), car(sent), [cadr(sent)]))
+report("a short header:", fn(): opened(key, "x", nil))
+
+print("=== keys two parties make, each from its own secret and the other's public key")
+alice = exchange_keys(na)
+bob = exchange_keys(na)
+to_alice = session_keys(na, 'client, alice, bob[0])
+to_bob = session_keys(na, 'server, bob, alice[0])
+print("what one sends by the other receives by:", to_alice[1] == to_bob[0] and to_alice[0] == to_bob[1], " two keys:", to_alice[0] != to_alice[1])
+print("a letter:", unseal(na, to_bob[0], seal(na, to_alice[1], "dear bob", ""), ""))
+print("no key at all:", session_keys(na, 'client, alice, bytes(map(fn(i): 0, range(0, 32)))))
+
+print("=== eb --sanitize: compiled code too")
+def told(flag): split_lines(c_exec("sh", ["-c", string_append("../eb ", flag, " 132b/compiled.ella 2>&1")]))
+print("without:", told(""), " with:", told("--sanitize"))
+print("its units call the sanitizer:", json_parse(car(split_lines(c_exec("sh", ["-c", "cat ../build/sanitized/tmp/eb-c-*/*.so | grep -c __asan_report"])))) > 0)

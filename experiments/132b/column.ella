@@ -1,0 +1,4 @@
+# a mistake for 132b's experiment: maker has no column nme
+import "../../lib/sqlite.ella"
+print("never printed")
+makers = sql("shop.sql", "select nme from maker")

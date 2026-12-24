@@ -22,7 +22,7 @@ a database kept: LangError: with-resource: a handle escapes its scope in its res
   select i.name from item i where exists (select 1 from maker m where m.id = i.makr) 
      sql: no column i.makr at byte 75
   with t as (select 1) select * from t 
-     sql: expected select, insert, update or delete, got with at byte 0
+     #f
 32 statements, those SQLite says another thing of: nil
 === PCRE2
 a date's parts: ("2026-12-23" "2026" "12" "-23")

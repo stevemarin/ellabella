@@ -538,6 +538,13 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   calls it (`ex-package-reader`), so a library's splice can read a file its user names. `eb_c_call` adds what the glue
   allocated to its caller's `kept`, so a large result isn't copied out of the function that made it until as much again
   is allocated. `./eb --sanitize` puts a `cc` of its own first on PATH, with a TMPDIR for what it builds.
+- Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
+  branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
+  mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.
+  `syntax-error` of a literal, which has no position, takes the splice call's (state 68).
+- Since 132b an open statement is read by `sqlite-more`, 64 rows a call, into a builder that `with_rows` keeps; what
+  `with-resource` opens is an address alone, since it opens in an arena of its own: what else the opening made
+  (`with-sealing`'s header) stays beside the C state and is asked for by address.
 - Since 139a `f.(a)` of a def asks the native program for the def as a tree (`function-tree`, native.eb, a service the
   runtime calls as it does `instance-method`): its Core with other defs' bodies in place of their calls, a name for
   what is computed once, and constants. `plan` puts the arguments in it; a name is a block left on the stack, copied by

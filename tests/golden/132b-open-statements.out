@@ -1,0 +1,67 @@
+=== with, a window and on conflict, checked while building
+added: (#(1 "Kilm"))  again: (#(1 "Kiln")) (#(2 "O'Hara"))
+#<standing "Kiln" "plate" 1 0.5>
+#<standing "Kiln" "cup" 2 0.25>
+#<standing "Kiln" "bowl" 2 0.25>
+#<standing "O'Hara" "fork" 1 0.5454545454545454>
+#<standing "O'Hara" "spoon" 2 0.45454545454545453>
+1 to 1000: (#(500500 1000))  version: (#(0))
+blobs, their bytes as numbers: (("cup" (0 255 127)) ("nothing in it" nil) ("none" null))
+a blob isn't the text of the same bytes: (#(0 "blob" "text"))
+done
+=== a mistake is an error while building, at the call
+!! column.ella:4:10: error[splice]: sql: no column nme at byte 7
+    4 | makers = sql("shop.sql", "select nme from maker")
+      |          ^^^
+!! null.ella:5:9: error[splice]: sql: column note can be null: the record's field is an option[str], or the column not null
+    5 | notes = sql_as("shop.sql", "select name, note from item", noted)
+      |         ^^^^^^
+=== what the checker takes SQLite does, and what it refuses for a name or a number SQLite refuses
+  with t(a, b) as (select 1) select * from t 
+     sql: 1 value for 2 columns at byte 17
+  with t as (select * from t) select * from t 
+     sql: t is read before it has columns: the first select of a with can't read it at byte 25
+  select name, sum(price) over w from item window v as (order by id) 
+     sql: no window w at byte 29
+  select name from item where rank() over () = 1 
+     sql: rank over a window goes only in what is selected or ordered by: the one at byte 28
+  insert into item (name, price) values ('a', 1) on conflict (name) do nothing 
+     sql: no primary key or unique constraint of these columns in table item at byte 59
+  insert into dear values ('a', 1) 
+     sql: dear is a query, not a table to write in, at byte 12
+  pragma usr_version 
+     sql: no pragma usr_version at byte 7
+112 statements: SQLite finds the mistakes in a view when it is read, and passes over a pragma it has not:
+  create view cheap (a, b) as select name from item
+  create view cheap as select nme from item
+  pragma usr_version
+=== a million rows from an open statement
+of 100,000: 5000938895
+of 1,000,000: 500010388896
+the process grew less than 4 MB for them: #t
+=== rows one at a time
+in pairs: ((1 2) (3 4) (5 6))
+the first of a billion: #<some #(1)>
+of none: (#<none> #<none>)
+an error past row 100: LangError: sqlite: integer overflow
+one kept: LangError: resource-address: the resource was closed at the end of its scope
+the values given: LangError: sqlite: the statement has 1 ?, and was given 0 values
+=== the key that names a variant's case
+{"kind":"group","parts":[{"kind":"circle","r":1.5},{"kind":"letter","type":"serif"},{"kind":"group","parts":[]}]}
+read back: #t  by the reference: #t
+another's key: LangError: json: no .kind
+chosen by the reader: #<erased 3> {"op":"drawn","at":4,"kind":"circle"}
+a field's name: LangError: json-keyed: a case has a field of that name: kind
+=== a stream sealed a piece at a time
+a header of 24 bytes, pieces of (28 17 26)
+opened: (#("the first, " #f) #("" #f) #("the third" #t))
+out of order: (#f #f)
+by another key: (#f)
+a short header: LangError: crypto: a stream's header is 24 bytes
+=== keys two parties make, each from its own secret and the other's public key
+what one sends by the other receives by: #t  two keys: #t
+a letter: dear bob
+no key at all: #f
+=== eb --sanitize: compiled code too
+without: ("6765 compiled: #f" "6765 compiled: #t")  with: ("6765 compiled: #f" "6765 compiled: #t")
+its units call the sanitizer: #t

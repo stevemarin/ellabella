@@ -1,0 +1,5 @@
+# a mistake for 132b's experiment: an item's note can be null
+import "../../lib/sqlite.ella"
+print("never printed")
+record noted(name: str, note: str)
+notes = sql_as("shop.sql", "select name, note from item", noted)

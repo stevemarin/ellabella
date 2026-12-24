@@ -21,6 +21,9 @@
 ;;                    an option field, as null is. A variant's value is the
 ;;                    object of its case's fields and one more, "type", the
 ;;                    case's name: {"type": "circle", "r": 1.5} (132a).
+;;                    @derive(json("kind")) names another key, for every
+;;                    variant the type reaches (132b), and
+;;   (json-keyed shape name key)     is shape with key for the variant name
 ;;   (json-writer shape)      a function from a value of shape to JSON text
 ;;                    json-reader reads back (132a). A field that is none
 ;;                    is left out.
@@ -34,7 +37,7 @@
 ;; NaN; a string is valid UTF-8 and holds no control byte or lone surrogate;
 ;; a number too large for a float is an error.
 
-(export json-parse json-write json-c json-parse-with json-reader json-writer json-list-of json-shape-c)
+(export json-parse json-write json-c json-parse-with json-reader json-writer json-list-of json-shape-c json-keyed)
 
 (def (json-fail what i) (error (string-append "json: " (string-append what (string-append " at byte " (show i))))))
 (def (at s i) (if (< i (string-length s)) (string-ref s i) -1))
@@ -252,13 +255,23 @@
                                         (else (error (string-concat (list "json: no " here)))))))
                         (caddr r))))))
 ;; A record's entry is (name tag ((field type) ...)), a variant's
-;; (name #f ((case tag ((field type) ...)) ...))
+;; (name #f ((case tag ((field type) ...)) ...) key), key naming the case
+(def (json-key r) (car (cdr (cdr (cdr r)))))
+(def (json-keyed shape name key)
+  (let r (assoc name (caddr shape))
+    (cond ((not (pair? r)) (error "json-keyed: the shape reaches no variant" name))
+          ((not (eq? (cadr r) #f)) (error "json-keyed: not a variant:" name))
+          ((json-has-field? (json-field-names r) key) (error "json-keyed: a case has a field of that name:" key))
+          (else (list 'json-shape (cadr shape) (map (fn (e) (if (eq? (car e) name) (list name #f (caddr e) key) e)) (caddr shape)))))))
+(def (json-field-names r)
+  (letrec go (fn (cs) (if (null? cs) nil (append (map json-name-of (caddr (car cs))) (go (cdr cs))))) (go (caddr r))))
+(def (json-has-field? ns key) (and (pair? ns) (or (equal? (car ns) key) (json-has-field? (cdr ns) key))))
 (def (json-as-variant r v records at)
   (cond ((not (map? v)) (json-not "an object" v at))
-        ((not (map-has? v "type")) (error (string-concat (list "json: no " at ".type"))))
-        (else (let* ((name (map-get v "type")) (c (json-case name (caddr r))))
+        ((not (map-has? v (json-key r))) (error (string-concat (list "json: no " at "." (json-key r)))))
+        (else (let* ((name (map-get v (json-key r))) (c (json-case name (caddr r))))
                 (if (pair? c) (json-as-record c v records at)
-                    (json-not (string-append "a case of " (symbol->string (car r))) name (string-append at ".type")))))))
+                    (json-not (string-append "a case of " (symbol->string (car r))) name (string-concat (list at "." (json-key r)))))))))
 (def (json-case name cases) (cond ((null? cases) nil) ((equal? name (symbol->string (car (car cases)))) (car cases)) (else (json-case name (cdr cases)))))
 (def (json-tags records)             ; every record's and case's
   (if (null? records) nil (append (if (eq? (cadr (car records)) #f) (map cadr (caddr (car records))) (list (cadr (car records)))) (json-tags (cdr records)))))
@@ -322,10 +335,10 @@
 ;; a record: its object's keys are compared with the field names of their
 ;; length; a repeated key's last value wins, as in the reference
 (def (json-index t tags i) (if (eq? t (car tags)) i (json-index t (cdr tags) (+ i 1))))
-(def (json-variant-c r records ts)   ; the case its last "type" names, read as that case's record
+(def (json-variant-c r records ts)   ; the case its last key names, read as that case's record
   (string-concat
    (append (list "  if (!yyjson_is_obj(v)) return js_fail(c);\n  yyjson_val *k, *x, *name = 0;\n  size_t i, max;\n"
-                 "  yyjson_obj_foreach(v, i, max, k, x) if (yyjson_equals_strn(k, \"type\", 4)) name = x;\n"
+                 "  yyjson_obj_foreach(v, i, max, k, x) if (yyjson_equals_strn(k, " (json-c-string (json-key r)) ", " (show (string-length (json-key r))) ")) name = x;\n"
                  "  if (!yyjson_is_str(name)) return js_fail(c);\n")
            (append (map (fn (c) (let s (symbol->string (car c))
                                   (string-concat (list "  if (yyjson_equals_strn(name, " (json-c-string s) ", " (show (string-length s)) ")) {\n" (json-record-c c records ts) "  }\n"))))
@@ -378,7 +391,7 @@
                     (cond ((not (pair? r)) (write-value b v))
                           ((not (record? v)) (error "json-writer: not a" t ":" v))
                           ((eq? (cadr r) #f) (let c (json-case-tagged (record-tag v) (caddr r))
-                                               (if (pair? c) (do (push! b "{\"type\":") (write-string b (symbol->string (car c))) (write-fields b (caddr c) (record-fields v) #f records))
+                                               (if (pair? c) (do (push! b "{") (write-string b (json-key r)) (push! b ":") (write-string b (symbol->string (car c))) (write-fields b (caddr c) (record-fields v) #f records))
                                                    (error "json-writer: not a" t ":" v))))
                           ((eq? (record-tag v) (cadr r)) (do (push! b "{") (write-fields b (caddr r) (record-fields v) #t records)))
                           (else (error "json-writer: not a" t ":" v)))))

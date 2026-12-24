@@ -77,6 +77,7 @@ experiments/131-proofs-for-c.msp                     3         1       0        
 experiments/131a-c-proofs-in-kernels.msp             5         4       0        0
 experiments/132-c-libraries.ella                    13         4       0        0
 experiments/132a-more-libraries.ella                43        15       0        3
+experiments/132b-open-statements.ella               49        19       0        1
 experiments/133-c-bodies.msp                        11         7       0        0
 experiments/133a-words.msp                          13         7       0        0
 experiments/134-autotuning.msp                      15         7       0        0
@@ -187,9 +188,9 @@ experiments/98-memo.ella                            10         6       0        
 experiments/99-bignums.ella                          7         5       0        4
 lib/ndarray.ella                                   102        46       0        3
 lib/npy.ella                                        14        11       0       13
-lib/sqlite.ella                                      3         1       0        2
+lib/sqlite.ella                                      6         1       0        2
 lib/std.ella                                        17        13       0        7
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2751      1311       0      147
+total                                             2803      1330       0      148

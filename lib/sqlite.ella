@@ -9,13 +9,20 @@
 #       cheap(db, 2.5)                           # a list of vectors [name, price]
 #   with_database(lite, "shop.db", body)
 #
+# A large result is folded over an open statement (132b), a few rows in memory
+# at a time: fold_sql(db, "select price from item", nil, 0.0, fn(t, row): t + row[0]).
+#
 # The library names no effect: the program hands over its own (132).
 
 import "c.eb" with_resource resource_address
 import "sqlite-c.eb"
 import "sql.eb" plain_message
 import static "sql.eb" sql_checked sql_fields
-export sqlite with_database run_sql query_sql describe_sql run_many in_transaction sql sql_as sqlite_value
+export sqlite with_database run_sql query_sql describe_sql run_many in_transaction sql sql_as sqlite_value blob make_blob blob_bytes with_rows fold_sql sql_fold
+
+## A value of SQLite's blob type, the bytes a string: a string by itself is text (132b).
+record blob(bytes: str)
+blob_tag = record_tag(make_blob(""))
 
 ## SQLite, the machine's libsqlite3, by the program's own `c_compile` and `c_call`, or `false` where it isn't there.
 def sqlite(compile, call): sqlite_c(compile, call)
@@ -30,14 +37,51 @@ def run_sql(db, text: str): sqlite_exec(db[0], resource_address(db[1]), text)
 
 ## The rows of the one statement `text`, its `?`s the values `args`: a list of vectors. For a statement that is known
 ## while the program is built, `sql` checks it then.
-def query_sql(db, text: str, args): sqlite_query(db[0], resource_address(db[1]), text, [list->vector(args)])
+def query_sql(db, text: str, args): sqlite_query(db[0], resource_address(db[1]), text, [list->vector(args)], blob_tag)
 
 ## What SQLite says of the one statement `text`: how many `?`s it has, then for each column of its rows its name and its
 ## declared type, a vector.
 def describe_sql(db, text: str): sqlite_describe(db[0], resource_address(db[1]), text)
 
 ## The statement `text` run once with each list of values in `runs`, prepared once: all their rows.
-def run_many(db, text: str, runs): sqlite_query(db[0], resource_address(db[1]), text, map(list->vector, runs))
+def run_many(db, text: str, runs): sqlite_query(db[0], resource_address(db[1]), text, map(list->vector, runs), blob_tag)
+
+## `body(next)`, `next()` the next row of the one statement `text`, `some(row)`, or `none()` past the last: a few rows
+## are in memory at a time, however many there are (132b). The statement is closed when `body` returns or fails.
+def with_rows(db, text: str, args, body):
+    c = db[0]
+    def rows(h):
+        at = transient(vector(vector(nil), 0))          # rows read, a vector whose last says what follows them, and the next's index
+        def next():
+            got = at[0]
+            i = at[1]
+            if i < vector_length(got) - 1:
+                vector_set!(at, 1, i + 1)
+                some(got[i])
+            else:
+                follows = got[i]
+                if follows == nil:
+                    vector_set!(at, 0, sqlite_more(c, resource_address(h), blob_tag))
+                    vector_set!(at, 1, 0)
+                    next()
+                elif str?(follows): error(follows)
+                else: none()
+        body(next)
+    with_resource(fn(): sqlite_start(c, resource_address(db[1]), text, list->vector(args), blob_tag), fn(a): sqlite_stop(c, a), rows)
+
+## `f(f(zero, row1), row2)` and on, over the rows of the one statement `text`, a few in memory at a time.
+def fold_sql(db, text: str, args, zero, f):
+    c = db[0]
+    def rows(h):
+        def go(acc):
+            got = sqlite_more(c, resource_address(h), blob_tag)
+            n = vector_length(got) - 1
+            acc2 = fold_part(f, acc, got, 0, n)
+            follows = got[n]
+            if follows == nil: go(acc2) elif str?(follows): error(follows) else: acc2
+        go(zero)
+    with_resource(fn(): sqlite_start(c, resource_address(db[1]), text, list->vector(args), blob_tag), fn(a): sqlite_stop(c, a), rows)
+def fold_part(f, acc, got, i, n): if i == n: acc else: fold_part(f, f(acc, got[i]), got, i + 1, n)
 
 ## `f()` in a transaction: kept if it returns, undone if it fails.
 def in_transaction(db, f):
@@ -53,6 +97,7 @@ def sqlite_value(v, t, name):
     elif pair?(t): if v == 'null: none() else: some(sqlite_value(v, cadr(t), name))
     elif t == 'int: if int?(v): v else: bad("an integer")
     elif t == 'float: if float?(v): v elif int?(v): int->float(v) else: bad("a number")
+    elif t == 'blob: if record?(v): v else: bad("a blob")
     elif t == 'bool: if v == 1: true elif v == 0: false else: bad("true or false")
     else: if str?(v): v else: bad("a string")
 
@@ -89,4 +134,21 @@ splice sql_as(schema: syntax, q: syntax, r: syntax):
     def body(xs):
         rows = `(query_sql($car(xs), $text, $gen_app(`(list), cdr(xs))))
         `(map(fn(row): $gen_app(`(make_record), cons(lift(desc_tag(d)), map(field(`(row)), fields))), $rows))
+    gen_fn(cons('db, names(1)), body)
+
+## `sql`, its rows folded as `fold_sql` does: `(db, a1, ..., an, zero, f)`.
+##
+##     total = sql_fold("shop.sql", "select price from item where price < ?")
+##     total(db, 2.5, 0.0, fn(acc, row): acc + row[0])
+splice sql_fold(schema: syntax, q: syntax):
+    checked = sql_checked(syntax_datum(schema), read_file, syntax_datum(q))
+    if not car(checked): syntax_error(q, cdr(checked))
+    shape = cdr(checked)
+    text = lift(syntax_datum(q))
+    def names(i): if i > shape[0]: list('zero, 'f) else: cons('a, names(i + 1))
+    def body(xs):
+        def args(ys, i): if i > shape[0]: nil else: cons(car(ys), args(cdr(ys), i + 1))
+        def after(ys, i): if i > shape[0]: ys else: after(cdr(ys), i + 1)
+        last = after(cdr(xs), 1)
+        `(fold_sql($car(xs), $text, $gen_app(`(list), args(cdr(xs), 1)), $car(last), $cadr(last)))
     gen_fn(cons('db, names(1)), body)

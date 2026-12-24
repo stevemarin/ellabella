@@ -18,7 +18,7 @@
 #   ./eb debug [--json] [--break=file:line ...] [--replay=LOG] file [arg ...]
 #                                          the program run interpreted under a debugger (115):
 #                                          its commands on stdin (help lists them)
-#   ./eb --sanitize file [arg ...]         interpreted, the C it calls (a library's, a kernel's) built with
+#   ./eb --sanitize file [arg ...]         the C it calls (a library's, a kernel's) and compiles to (132b), built with
 #                                          the address and undefined-behaviour sanitizers (132a): what
 #                                          they find is told, and ends the run
 #   ./eb --self ...                        with eb1, the native program built by the native program (62)
@@ -159,7 +159,6 @@ if ((SANITIZE)); then
   chmod +x "$dir/bin/cc.$$" && mv "$dir/bin/cc.$$" "$dir/bin/cc"
   SANITIZED=(env "PATH=$dir/bin:$PATH" "TMPDIR=$dir/tmp" "ASAN_OPTIONS=detect_leaks=0"
     "LD_PRELOAD=$(cc -print-file-name=libasan.so) $(cc -print-file-name=libubsan.so)")
-  FLAGS+=(--interpret)
 fi
 
 # one run, in the program's directory -> its exit status: a trap's (70) or a

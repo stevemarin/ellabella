@@ -551,7 +551,7 @@
    (list 'show 1 (fn (a) (do (if (code-value? (a0 a)) (check-scope (a0 a) "show") nil) (show-value (a0 a)))))
    (list 'surface-show 1 (fn (a) (surface-show (a0 a))))
    (list 'error -1 (fn (a) (error (error-text a))))
-   (list 'try 1 (fn (a) (let f (a0 a) (try (fn () (call-value f nil))))))
+   (list 'try 1 (fn (a) (let* ((f (a0 a)) (run (fn () (call-value f nil)))) (if (core-generating?) (let saved (st 67) (do (st-set! 67 (st 5)) (protect (fn () (try run)) (fn () (st-set! 67 saved))))) (try run)))))
    (list 'apply 2 (fn (a) (call-value (a0 a) (a1 a))))
    (list 'steps 1 (fn (a) (let* ((f (a0 a)) (was (st 65)) (before (do (st-set! 65 #t) (ticks)))   ; interpreted throughout (122b)
                                  (r (try (fn () (call-value f nil)))) (n (- (ticks) before)))

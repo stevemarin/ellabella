@@ -137,6 +137,8 @@
         (push! s (transient empty-map))    ; 64: the @noinline defs (123)
         (push! s #f)                       ; 65: steps(f) running: the tiers interpret (122b)
         (push! s #f)                       ; 66: --profile's hook around each top-level form, (fn (c run) ...) (124a)
+        (push! s #f)                       ; 67: in a try while generating, state 5 where it was called: there error is raised (132b)
+        (push! s "")                     ; 68: where the splice call being expanded is (132b)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -1209,8 +1211,8 @@
 (def (ex-here) (vector (st 12) (st 13)))
 (def (ex-splice-located e thunk)   ; a splice's error names the call too (Interp.splice_call)
   (let r (try (if (and (sym? (st 49)) (ends-with? (where-file (core-where e)) ".ella"))   ; its data shown as code (104)
-                  (fn () (with-slot 49 'code thunk))
-                  thunk))
+                  (fn () (with-slot 49 'code (fn () (with-slot 68 (core-where e) thunk))))
+                  (if (equal? (core-where e) "") thunk (fn () (with-slot 68 (core-where e) thunk)))))
     (if (car r) (cdr r)
         (let msg (cdr r)
           (if (stage-error? msg) (error msg)
@@ -1296,9 +1298,9 @@
     (ex-syntax (datum-core d w) (ex-syntax-env s) (ex-syntax-n s) (ex-syntax-module s))))
 ;; (syntax-error s msg): an error while building, raised at once, even in
 ;; a surface splice's body, where error is generated (R6): msg, at s's
-;; position if it has one; the splice call's is added (ex-splice-located).
+;; position if it has one, a literal's being its splice call's (132b).
 (def (ex-syntax-error s msg)
-  (let w (core-where (ex-syntax-datum s))
+  (let w (let w (core-where (ex-syntax-datum s)) (if (equal? w "") (st 68) w))
     (lang-error (if (and (str? msg) (> (string-length w) 0)) (string-append msg "\n  " w)
                     (if (str? msg) msg (show-value msg))))))
 ;; (syntax-bound? s): is s a name bound where it was written, by a binder

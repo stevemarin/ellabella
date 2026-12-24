@@ -996,7 +996,8 @@ These libraries reach C libraries this way (132, 132a). They name no effect: the
   `json_list_of(point_json)` is the shape of a list of them. A key the record has no field for is passed over; a
   missing one is an error, or `none()` for an `option` field. `json_writer(point_json)` is a function from a `point` to
   its text. A variant's case is the object of its fields and `"type"`, the case's name (`@derive(json)`), which no
-  field may be called.
+  field may be called; `@derive(json("kind"))` names it by another key, and `json_keyed(event_json, 'event, "op")` is a
+  shape as `event_json` that does (132b).
 - [lib/compress.eb](../lib/compress.eb): `zlib_compress(c, s, level)` and `zlib_decompress(c, s, max)`, with
   `c = zlib_c(c_compile, c_call)`, and the same for `zstd`. `max` bounds the bytes that come out.
 
@@ -1006,14 +1007,24 @@ These libraries reach C libraries this way (132, 132a). They name no effect: the
   the query's `?`s, checked while the program is built against `schema`, `create table` statements or a `.sql` file: a
   table or column it hasn't, or values that don't match in number, are errors at the call. `sql_as(schema, q, r)` gives
   records `r`, each field the column of its name. The checker, [lib/sql.eb](../lib/sql.eb), takes `select`, `insert`,
-  `update` and `delete`, not `with`, windows or `on conflict`, which `query_sql` does.
+  `update` and `delete`, with `with`, windows and `on conflict` (whose columns must have a unique constraint),
+  `values`, `create view`, `create table ... as` and `pragma` (132b); not natural, right or full joins or row values,
+  which `query_sql` does. `sql_fold(schema, q)` is a function `(db, ..., zero, f)` that folds `f(acc, row)` over the
+  rows, read from the open statement 64 at a time, so a result of any size takes constant memory;
+  `fold_sql(db, text, args, zero, f)` is the same unchecked, and `with_rows(db, text, args, body)` calls `body(next)`,
+  `next()` a row as `some(row)`, or `none()` after the last. A blob is a record `make_blob(bytes)`, bound and returned
+  as one, since a string is SQLite's text.
 - [lib/pcre.eb](../lib/pcre.eb): `pcre_match?(c, p, how, s)`, `pcre_find`, `pcre_all`, `pcre_replace` and `pcre_group`,
   by PCRE2, for a pattern made while the program runs, or one with what lib/regex.eb's don't have. One that backtracks
   past PCRE2's limit is an error.
 - [lib/utf8proc.eb](../lib/utf8proc.eb): `utf8proc_map(c, form, s)`, `form` one of `'nfc`, `'nfd`, `'nfkc`, `'nfkd` and
   `'fold`.
 - [lib/crypto.eb](../lib/crypto.eb): libsodium's `sha256`, `blake2b`, `random_bytes`, `seal` and `unseal`, `sign` and
-  `signed?`, `password_hash` and `password_ok?`.
+  `signed?`, `password_hash` and `password_ok?`. `with_sealing(c, key, body)` calls `body(header, seal)`, where
+  `seal(s, last)` seals a piece of a stream, and `with_unsealing(c, key, header, body)` calls `body(unseal)`:
+  `unseal(piece)` is `#(s last)`, or `false` for a piece changed, missing or out of order. `exchange_keys(c)` is a
+  party's `#(public secret)`, and `session_keys(c, side, mine, theirs)`, `side` `'client` or `'server`, the two keys it
+  shares with the other, `#(receiving sending)` (132b).
 - [lib/hash.eb](../lib/hash.eb): `xxhash(s, seed)`, XXH64 in eb, which code being generated can call, and
   `xxhash_with(c, s, seed)`, the machine's libxxhash.
 
@@ -1021,8 +1032,9 @@ With `c` `false`, or for text the C library refuses, the reference in eb does th
 same; zstd, SQLite, PCRE2, utf8proc and libsodium have no reference, and their `..._c` is `false` where the library is
 missing.
 
-`./eb --sanitize file` runs a program interpreted, with the C it builds (glue, kernels and `c-inline` functions) under
-the address and undefined-behaviour sanitizers: the first error they find is told, with where, and ends the run.
+`./eb --sanitize file` runs a program with the C it builds (glue, kernels, `c-inline` functions and, since 132b, the
+functions it compiles) under the address and undefined-behaviour sanitizers: the first error they find is told, with
+where, and ends the run.
 
 ## 10. Effects and capabilities
 

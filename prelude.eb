@@ -1503,7 +1503,7 @@
 ;; minimal standard, so a run draws the same values every time.
 (def~ derive-more                     ; derive's kinds past the instances and validate
   (fn (k d)
-    (if (eq? k 'random) (derive-random d) (if (eq? k 'json) (derive-json d)
+    (if (eq? k 'random) (derive-random d) (if (or (eq? k 'json) (json-by? k)) (derive-json d (if (pair? k) (cadr k) "type"))   ; json("kind") (132b)
         (error "derive: no" k "- it derives eq, hash, json, key, ord, random, show and validate")))))
 
 (def~ random-mentions?                ; does type t name one of ns, under lists and options too if deep?
@@ -1785,17 +1785,17 @@
 ;; makes a reader of: (json-shape type ((name tag ((field type) ...)) ...)),
 ;; data, with every record the type reaches and its tag.
 (def~ derive-json
-  (fn (d)
+  (fn (d key)
     (gen-def (symbol-append (desc-name d) "-json")
-             (lift (list 'json-shape (desc-name d) (json-records (list (desc-name d)) nil))))))
+             (lift (list 'json-shape (desc-name d) (json-records (list (desc-name d)) nil key))))))
 (def~ json-records                    ; the records names ns and their fields reach, onto seen
-  (fn (ns seen)
+  (fn (ns seen key)
     (cond ((null? ns) seen)
-          ((pair? (assoc (car ns) seen)) (json-records (cdr ns) seen))
+          ((pair? (assoc (car ns) seen)) (json-records (cdr ns) seen key))
           (else (let d (declared (car ns))
-                  (if (eq? (desc-kind d) 'variant) (json-variant d ns seen)
+                  (if (eq? (desc-kind d) 'variant) (json-variant d ns seen key)
                       (json-records (append (json-named (map cadr (desc-fields d))) (cdr ns))
-                                    (cons (list (car ns) (desc-tag d) (map (fn (f) (list (car f) (cadr f))) (desc-fields d))) seen))))))))
+                                    (cons (list (car ns) (desc-tag d) (map (fn (f) (list (car f) (cadr f))) (desc-fields d))) seen) key)))))))
 (def~ json-named                      ; the declared types a list of types names
   (fn (ts)
     (cond ((null? ts) nil)
@@ -1842,13 +1842,14 @@
 (def (dotted-held tree xs) (cons tree xs))   ; for a function that takes the operation itself (array.eb's sum)
 
 ;; ------------------------------------------------- a variant's JSON shape (132a)
-;; (name #f ((case tag ((field type) ...)) ...)): in JSON a case is the object
-;; of its fields with one more, "type", the case's name.
+;; (name #f ((case tag ((field type) ...)) ...) key): in JSON a case is the object
+;; of its fields with one more, key ("type", or json("kind")'s), the case's name.
 (def~ json-variant
-  (fn (d ns seen)
+  (fn (d ns seen key)
     (let* ((cases (map (fn (c) (declared c)) (desc-cases d)))
            (fields (concat (map desc-fields cases))))
-      (if (pair? (assq 'type fields)) (error "derive(json):" (car ns) "has a case with a field named type, the key that names the case")
+      (if (pair? (assq (string->symbol key) fields)) (error "derive(json):" (car ns) (string-append "has a case with a field named " (string-append key ", the key that names the case")))
           (json-records (append (json-named (map cadr fields)) (cdr ns))
-                        (cons (list (car ns) #f (map-two-lists (fn (n c) (list n (desc-tag c) (map (fn (f) (list (car f) (cadr f))) (desc-fields c)))) (desc-cases d) cases)) seen))))))
+                        (cons (list (car ns) #f (map-two-lists (fn (n c) (list n (desc-tag c) (map (fn (f) (list (car f) (cadr f))) (desc-fields c)))) (desc-cases d) cases) key) seen) key)))))
+(def~ json-by? (fn (k) (and (pair? k) (and (eq? (car k) 'json) (and (pair? (cdr k)) (and (str? (cadr k)) (null? (cddr k))))))))
 (def~ map-two-lists (fn (f xs ys) (if (null? xs) nil (cons (f (car xs) (car ys)) (map-two-lists f (cdr xs) (cdr ys))))))

@@ -19,11 +19,27 @@
 ;;                    tell where they differ
 ;;   (hex s)                   s's bytes as hex digits
 ;;
+;; A stream (132b) is sealed a piece at a time, for what is too large to hold:
+;; its pieces open only whole, in order and from the first, and the last says
+;; that it is, so a stream cut short is known to be.
+;;   (with-sealing c key body)       (body header seal): header, 24 bytes, goes
+;;                    first; (seal s last?) is a piece, s sealed
+;;   (with-unsealing c key header body)   (body unseal): (unseal piece) is
+;;                    #(s last?), or #f: not the piece that was sealed next
+;; Two parties who know each other's public key make the same two keys (132b),
+;; which nobody else can, one for what each sends:
+;;   (exchange-keys c)         #(public secret), X25519's
+;;   (session-keys c side mine theirs)   #(receiving sending), 32 bytes each:
+;;                    side is client or server, one of each; mine is
+;;                    exchange-keys' own, theirs the other's public key; #f
+;;                    where theirs is no key
+;;
 ;; Keys are strings, which the collector copies and never wipes: a program
 ;; whose memory can be read has no secrets.
 
 (import "clib.eb")
-(export crypto-c sha256 blake2b random-bytes seal unseal signing-keys sign signed? password-hash password-ok? same-bytes? hex)
+(import "c.eb" with-resource resource-address)
+(export with-sealing with-unsealing exchange-keys session-keys crypto-c sha256 blake2b random-bytes seal unseal signing-keys sign signed? password-hash password-ok? same-bytes? hex)
 
 (def (crypto-c compile call) (c-library "crypto" (sodium-glue) compile call))
 (def (ask c f args) (if (eq? c #f) (error "crypto: this machine has no libsodium") (c-library-call c f args)))
@@ -40,6 +56,18 @@
 (def (password-hash c s) (ask c "eb_password" (vector s)))
 (def (password-ok? c hash s) (ask c "eb_password_ok" (vector hash s)))
 (def (same-bytes? c a b) (ask c "eb_same" (vector a b)))
+(def (with-sealing c key body)
+  (with-resource (fn () (ask c "eb_sealing" (vector key)))
+                 (fn (a) (ask c "eb_stream_end" (vector a)))
+                 (fn (h) (body (ask c "eb_stream_header" (vector (resource-address h))) (fn (s last?) (ask c "eb_stream_seal" (vector (resource-address h) s last?)))))))
+(def (with-unsealing c key header body)
+  (with-resource (fn () (ask c "eb_unsealing" (vector key header)))
+                 (fn (a) (ask c "eb_stream_end" (vector a)))
+                 (fn (h) (body (fn (piece) (ask c "eb_stream_unseal" (vector (resource-address h) piece)))))))
+(def (exchange-keys c) (ask c "eb_exchange_pair" (vector)))
+(def (session-keys c side mine theirs)
+  (if (memq side '(client server)) (ask c "eb_session" (vector (eq? side 'client) (vector-ref mine 0) (vector-ref mine 1) theirs))
+      (error "session-keys: a side is client or server, not" side)))
 (def (hex s)
   (let b (transient "")
     (letrec go (fn (i) (if (= i (string-length s)) (freeze! b)
@@ -59,13 +87,22 @@ static int (*n_seal)(u8 *, u64 *, const u8 *, u64, const u8 *, u64, const u8 *, 
 static int (*n_open)(u8 *, u64 *, u8 *, const u8 *, u64, const u8 *, u64, const u8 *, const u8 *);
 static int (*n_pair)(u8 *, u8 *), (*n_sign)(u8 *, u64 *, const u8 *, u64, const u8 *), (*n_verify)(const u8 *, const u8 *, u64, const u8 *);
 static int (*n_password)(char *, const char *, u64, u64, size_t), (*n_password_ok)(const char *, const char *, u64), (*n_same)(const void *, const void *, size_t);
+static int (*n_push_init)(void *, u8 *, const u8 *), (*n_push)(void *, u8 *, u64 *, const u8 *, u64, const u8 *, u64, u8);
+static int (*n_pull_init)(void *, const u8 *, const u8 *), (*n_pull)(void *, u8 *, u64 *, u8 *, const u8 *, u64, const u8 *, u64);
+static size_t (*n_state)(void);
+static void (*n_wipe)(void *, size_t);
+static int (*n_kx_pair)(u8 *, u8 *), (*n_kx_client)(u8 *, u8 *, const u8 *, const u8 *, const u8 *), (*n_kx_server)(u8 *, u8 *, const u8 *, const u8 *, const u8 *);
 EB(eb_there) {
   (void)xs;
   *out = h->boolean((OPEN(\"libsodium.so.26\") || OPEN(\"libsodium.so.23\")) && FIND(n_init, \"sodium_init\") && FIND(n_sha256, \"crypto_hash_sha256\") &&
     FIND(n_blake, \"crypto_generichash\") && FIND(n_random, \"randombytes_buf\") && FIND(n_seal, \"crypto_aead_xchacha20poly1305_ietf_encrypt\") &&
     FIND(n_open, \"crypto_aead_xchacha20poly1305_ietf_decrypt\") && FIND(n_pair, \"crypto_sign_keypair\") && FIND(n_sign, \"crypto_sign_detached\") &&
     FIND(n_verify, \"crypto_sign_verify_detached\") && FIND(n_password, \"crypto_pwhash_str\") && FIND(n_password_ok, \"crypto_pwhash_str_verify\") &&
-    FIND(n_same, \"sodium_memcmp\") && n_init() >= 0);
+    FIND(n_same, \"sodium_memcmp\") && FIND(n_push_init, \"crypto_secretstream_xchacha20poly1305_init_push\") &&
+    FIND(n_push, \"crypto_secretstream_xchacha20poly1305_push\") && FIND(n_pull_init, \"crypto_secretstream_xchacha20poly1305_init_pull\") &&
+    FIND(n_pull, \"crypto_secretstream_xchacha20poly1305_pull\") && FIND(n_state, \"crypto_secretstream_xchacha20poly1305_statebytes\") &&
+    FIND(n_wipe, \"sodium_memzero\") && FIND(n_kx_pair, \"crypto_kx_keypair\") && FIND(n_kx_client, \"crypto_kx_client_session_keys\") &&
+    FIND(n_kx_server, \"crypto_kx_server_session_keys\") && n_init() >= 0);
   return 0;
 }
 #define S(i) ((const u8 *)h->sbytes(xs[i]))
@@ -137,4 +174,63 @@ EB(eb_password_ok) {
   return 0;
 }
 EB(eb_same) { *out = h->boolean(N(0) == N(1) && n_same(S(0), S(1), N(0)) == 0); return 0; }
+/* a stream's state, 24 bytes of header, 17 more for each piece: its tag and what authenticates it */
+#define STREAM(i) ((void *)(intptr_t)h->ival(xs[i]))
+EB(eb_sealing) {                          /* key -> address, of the state with the header after it */
+  if (N(0) != 32) return \"crypto: a key is 32 bytes\";
+  u8 *st = calloc(1, n_state() + 24);
+  if (!st) return \"out of memory\";
+  n_push_init(st, st + n_state(), S(0));
+  *out = h->mkint((int64_t)(intptr_t)st);
+  return 0;
+}
+EB(eb_unsealing) {                        /* key, header -> address */
+  if (N(0) != 32) return \"crypto: a key is 32 bytes\";
+  if (N(1) != 24) return \"crypto: a stream's header is 24 bytes\";
+  void *st = calloc(1, n_state());
+  if (!st) return \"out of memory\";
+  if (n_pull_init(st, S(1), S(0)) != 0) return free(st), \"crypto: not a stream's header\";
+  *out = h->mkint((int64_t)(intptr_t)st);
+  return 0;
+}
+EB(eb_stream_end) { n_wipe(STREAM(0), n_state()), free(STREAM(0)), *out = h->nil(); return 0; }
+EB(eb_stream_header) { *out = h->string((char *)STREAM(0) + n_state(), 24); return 0; }
+EB(eb_stream_seal) {                      /* address, text, is it the last? */
+  u8 *b = malloc(N(1) + 17);
+  u64 n = 0;
+  if (!b) return \"out of memory\";
+  n_push(STREAM(0), b, &n, S(1), N(1), 0, 0, xs[2] == h->boolean(1) ? 3 : 0);
+  *out = h->string((char *)b, (int64_t)n), free(b);
+  return 0;
+}
+EB(eb_stream_unseal) {                    /* address, piece -> #(text, was it the last?), or false */
+  *out = h->boolean(0);
+  if (N(1) < 17) return 0;
+  u8 *b = malloc(N(1)), tag = 0;
+  u64 n = 0;
+  if (!b) return \"out of memory\";
+  if (n_pull(STREAM(0), b, &n, &tag, S(1), N(1), 0, 0) == 0) {
+    eb_v two[2] = {h->string((char *)b, (int64_t)n), h->boolean(tag == 3)};
+    *out = h->vector(2, two);
+  }
+  free(b);
+  return 0;
+}
+EB(eb_exchange_pair) {                    /* -> #(public secret) */
+  (void)xs;
+  u8 p[32], s[32];
+  n_kx_pair(p, s);
+  eb_v two[2] = {h->string((char *)p, 32), h->string((char *)s, 32)};
+  *out = h->vector(2, two);
+  return 0;
+}
+EB(eb_session) {                          /* the client?, public, secret, the other's public -> #(receiving sending), or false */
+  u8 rx[32], tx[32];
+  if (N(1) != 32 || N(2) != 32 || N(3) != 32) return \"crypto: a key to exchange is 32 bytes\";
+  *out = h->boolean(0);
+  if ((xs[0] == h->boolean(1) ? n_kx_client : n_kx_server)(rx, tx, S(1), S(2), S(3)) != 0) return 0;
+  eb_v two[2] = {h->string((char *)rx, 32), h->string((char *)tx, 32)};
+  *out = h->vector(2, two);
+  return 0;
+}
 ")

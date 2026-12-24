@@ -57,8 +57,8 @@
    (list "#define _DEFAULT_SOURCE 1\n#include <time.h>\n" c-prelude "\n" (record-get k 'c-kernel 1) "\n#line 1 \"tune\"\n" setup
          "\nstatic long long tune_now(void) {\n  struct timespec t;\n  clock_gettime(CLOCK_MONOTONIC, &t);\n"
          "  return t.tv_sec * 1000000000LL + t.tv_nsec;\n}\nstatic volatile long long tune_sink;\n"
-         "long long tune_run(long long tune_n);\nlong long tune_run(long long tune_n) {\n  long long tune_t = tune_now(), tune_s = 0;\n"
-         "  for (long long tune_i = 0; tune_i < tune_n; tune_i++) tune_s += (long long)(" (call (symbol->string (record-get k 'c-kernel 0)))
+         "long long tune_run(long long tune_n);\nlong long tune_run(long long tune_n) {\n  long long tune_t = tune_now();\n  unsigned long long tune_s = 0;\n"
+         "  for (long long tune_i = 0; tune_i < tune_n; tune_i++) tune_s += (unsigned long long)(long long)(" (call (symbol->string (record-get k 'c-kernel 0)))
          ");\n  tune_sink = tune_s;\n  return tune_now() - tune_t;\n}\n")))
 (def (tune-main)
   "#include <dlfcn.h>
