@@ -224,6 +224,10 @@
                                  ((fold "eb_sub" "") as))))
         (list '/ 2 (bin "eb_div")) (list 'mod 2 (bin "eb_mod"))
         (list '+% 2 (bin "eb_add_wrap")) (list '-% 2 (bin "eb_sub_wrap")) (list '*% 2 (bin "eb_mul_wrap"))
+        ;; words (133a)
+        (list 'bit-and 2 (bin "eb_bit_and")) (list 'bit-or 2 (bin "eb_bit_or")) (list 'bit-xor 2 (bin "eb_bit_xor"))
+        (list 'bit-shl 2 (bin "eb_bit_shl")) (list 'bit-shr 2 (bin "eb_bit_shr")) (list 'bit-sar 2 (bin "eb_bit_sar"))
+        (list 'unsigned-div 2 (bin "eb_udiv")) (list 'unsigned-mod 2 (bin "eb_umod")) (list 'unsigned-less 2 (bin "eb_uless")) (list 'bit-not 1 (bin1 "eb_bit_not"))
         (list '< 2 (bin "eb_lt")) (list '> 2 (bin "eb_gt")) (list '<= 2 (bin "eb_le"))
         (list '>= 2 (bin "eb_ge")) (list '= 2 (bin "eb_num_eq"))
         (list 'not 1 (fn (as) (string-append "EB_BOOL(!eb_cond(" (car as) ", \"not\"))")))
@@ -993,7 +997,7 @@
                        (c-string (symbol->string h)) ", " (show (length as)) ", " xs ") : " c ")"))
       c))
 (def (hosted-lifting)              ; later.eb's lifting
-  '(+ - negate * / mod +% -% *% = < > <= >= not eq? equal? null? pair? sym? num? str? car cdr
+  '(+ - negate * / mod +% -% *% bit-and bit-or bit-xor bit-not bit-shl bit-shr bit-sar unsigned-div unsigned-mod unsigned-less = < > <= >= not eq? equal? null? pair? sym? num? str? car cdr
     vector-ref vector-length vector-set! string-length string-ref string-append map-get map-has?
     record-of? record-in? record-get))
 

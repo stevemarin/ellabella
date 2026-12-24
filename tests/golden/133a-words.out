@@ -1,0 +1,41 @@
+=== the operators
+8 14 6 -1 -9223372036854775808 15 -16
+#t 1844674407370955161 5
+a shift of 64: LangError: a shift is by 0 to 63 bits
+by zero:       LangError: ZeroDivisionError: division by zero
+past 64 bits:  LangError: bit-and: 18446744073709551616 doesn't fit in 64 bits
+`(fn (x_1) (bit-and (bit-shr x_1 8) 255)) 18
+
+=== the same by the evaluator, a kernel and C, on random words
+  bit-and 200 of 200 agree
+  bit-or 200 of 200 agree
+  bit-xor 200 of 200 agree
+  bit-shl 200 of 200 agree
+  bit-shr 200 of 200 agree
+  bit-sar 200 of 200 agree
+  unsigned-less 200 of 200 agree
+  unsigned-div 200 of 200 agree
+  unsigned-mod 200 of 200 agree
+  a shift of 64 in a kernel: LangError: shift: a shift is by 0 to 63 bits
+
+=== sized integers as operands
+  a wrap-u32 added:       (4294967296 #t)
+  bound, then added:      (12884901885 #t)
+  a loop's, of i #time:      (401023 #t)
+  a byte or a number:     (40000 #t)
+  u32 with a negative i8: (-6 #t)
+  assigned to a variable: 43
+
+=== tables
+  integers: (49 #t)
+  floats:   (3.0 #t)
+  bools:    (0 #t)
+  folded:   (285 #t)
+  past its end: LangError: past: index out of range
+  a mixed one:  OffshoreError: a value persisted from generation time can't be offshored: #(1 "a")
+
+=== CRC-32
+  of 123456789: 3421780262 #t #t
+  as zlib's on buffers of 0 to 299 bytes: #t
+  a function whose result is a __uint32_t: 16777216
+  as fast as the same C by hand, within a quarter: #t

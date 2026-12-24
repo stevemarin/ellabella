@@ -52,7 +52,7 @@ int64_t pkt_print(struct pkt p_1) {
   #line 33 "../lib/format.eb"
   int32_t t1_;
   #line 34 "../lib/format.eb"
-  if ((v_5 < 0)) {
+  if (((int64_t)v_5 < 0)) {
     #line 35 "../lib/format.eb"
     (void)putchar(45);
     #line 35 "../lib/format.eb"
@@ -88,7 +88,7 @@ int64_t pkt_print(struct pkt p_1) {
   #line 33 "../lib/format.eb"
   int32_t t2_;
   #line 34 "../lib/format.eb"
-  if ((v_6 < 0)) {
+  if (((int64_t)v_6 < 0)) {
     #line 35 "../lib/format.eb"
     (void)putchar(45);
     #line 35 "../lib/format.eb"

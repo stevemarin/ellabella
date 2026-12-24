@@ -525,6 +525,16 @@
    (list '+% 2 (fn (a) (+% (wrap-ints "+%" a) (a1 a))))
    (list '-% 2 (fn (a) (-% (wrap-ints "-%" a) (a1 a))))
    (list '*% 2 (fn (a) (*% (wrap-ints "*%" a) (a1 a))))
+   (list 'bit-and 2 (fn (a) (bit-and (wrap-ints "bit-and" a) (a1 a))))
+   (list 'bit-or 2 (fn (a) (bit-or (wrap-ints "bit-or" a) (a1 a))))
+   (list 'bit-xor 2 (fn (a) (bit-xor (wrap-ints "bit-xor" a) (a1 a))))
+   (list 'bit-shl 2 (fn (a) (bit-shl (wrap-ints "bit-shl" a) (a1 a))))
+   (list 'bit-shr 2 (fn (a) (bit-shr (wrap-ints "bit-shr" a) (a1 a))))
+   (list 'bit-sar 2 (fn (a) (bit-sar (wrap-ints "bit-sar" a) (a1 a))))
+   (list 'unsigned-div 2 (fn (a) (unsigned-div (wrap-ints "unsigned-div" a) (a1 a))))
+   (list 'unsigned-mod 2 (fn (a) (unsigned-mod (wrap-ints "unsigned-mod" a) (a1 a))))
+   (list 'unsigned-less 2 (fn (a) (unsigned-less (wrap-ints "unsigned-less" a) (a1 a))))
+   (list 'bit-not 1 (fn (a) (bit-not (a0 a))))
    ;; privileged (28, 36, 42): what C emits unchecked, checked here as stage 0 does
    (list 'unchecked-add 2 (fn (a) (+ (a0 a) (a1 a))))
    (list 'unchecked-ref 2 (fn (a) (vector-ref (a0 a) (in-range "vector-ref" (a1 a) (vector-length (a0 a))))))
@@ -2146,7 +2156,7 @@
                                          (params (cf-slices attrs (map (fn (p) (qual-type (jget p "type" empty-map)))
                                                                        (keep (fn (p) (equal? (jget p "kind" #f) "ParmVarDecl")) (jget n "inner" nil))))))
                                     (do (if (ends-with-str? qt "...)") (lang-error (string-concat (list "c-import: " name " takes varargs, which a kernel can't pass"))) nil)
-                                        (let* ((result (cf-type (c-field (substring qt 0 (byte-index qt 40 0)))))
+                                        (let* ((result (cf-type (c-field (typedef-text decls (squeeze (substring qt 0 (byte-index qt 40 0))) 8))))
                                                (names (let ns (param-names decls name)   ; 131: its contract, preconditions and grade
                                                         (cond ((and local (str? (cpp-contract cpp chunks name))) (declared-names cpp chunks name))
                                                               ((= (length ns) (length params)) ns)
@@ -2176,6 +2186,12 @@
 (def (str-in? s xs) (and (pair? xs) (or (equal? s (car xs)) (str-in? s (cdr xs)))))
 (def (each-of f xs) (if (null? xs) nil (do (f (car xs)) (each-of f (cdr xs)))))
 (def (qual-type t) (jget t "desugaredQualType" (jget t "qualType" "")))
+;; the type a typedef's name stands for (133a): clang spells a function's
+;; type as it was written, and its result only there
+(def (typedef-text decls t0 fuel)
+  (let* ((c (and (bytes-at? t0 "const " 0) (not (ends-with-str? t0 "*")))) (t (if c (substring t0 6 (string-length t0)) t0))
+         (ds (if (= fuel 0) nil (keep (fn (n) (and (equal? (jget n "kind" #f) "TypedefDecl") (equal? (jget n "name" #f) t))) decls))))
+    (if (null? ds) t (typedef-text decls (squeeze (qual-type (jget (car ds) "type" empty-map))) (- fuel 1)))))
 (def (enum-constants n)            ; ((NAME value) ...): one without an initialiser is the one before plus 1
   (letrec go (fn (cs v)
                (cond ((null? cs) nil)
@@ -3944,6 +3960,8 @@
 ;; (name arity eb_j_'s name code-free): code-free, given no code it returns none
 (def (patch-prims)
   '((+ 2 "add" #t) (- 2 "sub" #t) (- 1 "neg" #t) (* 2 "mul" #t) (/ 2 "div" #t) (mod 2 "mod" #t)
+    (+% 2 "add_wrap" #t) (-% 2 "sub_wrap" #t) (*% 2 "mul_wrap" #t)
+    (bit-and 2 "bit_and" #t) (bit-or 2 "bit_or" #t) (bit-xor 2 "bit_xor" #t) (bit-shl 2 "bit_shl" #t) (bit-shr 2 "bit_shr" #t) (bit-sar 2 "bit_sar" #t) (unsigned-div 2 "udiv" #t) (unsigned-mod 2 "umod" #t) (unsigned-less 2 "uless" #t) (bit-not 1 "bit_not" #t)
     (< 2 "lt" #t) (> 2 "gt" #t) (<= 2 "le" #t) (>= 2 "ge" #t) (= 2 "num_eq" #t) (eq? 2 "eqv" #t)
     (equal? 2 "equal" #t) (not 1 "not" #t) (null? 1 "null" #t) (pair? 1 "pair" #t) (int? 1 "int_p" #t)
     (vector? 1 "vector_p" #t) (vector-length 1 "vector_length" #t) (string-length 1 "string_length" #t)

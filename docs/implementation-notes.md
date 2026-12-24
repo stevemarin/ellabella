@@ -528,6 +528,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 124c `static-name?` takes `in-def`: a `print` a def the statement reaches names is static, noted in its `seen`
   as `%prints`, so `static-form?` answers `'prints`; a suggestion's slot 6 and the JSON's `prints` say so, and
   `prof-suggest-out` and server.js's diagnostic add that its lines would be printed while building.
+- Since 133a an i64 is also a word: ten primitives (`bit-and` ... `unsigned-mod`) in builtins.eb, hosted.eb's table and
+  runtime/eb.c (the interpreter's copies among them), which refuse a bignum. In a kernel `word-op` (cgen.eb) writes C's
+  operator, with `msp_shift` or `msp_nonzero` around an operand that isn't a number known now. A sized operand of a
+  comparison is cast to `int64_t` (`as-longs`): C compares a `u32` and an `i8` unsigned. A constant vector becomes a
+  `table` record in `prep`, a `(slice t)` for `infer`, and a `static const` array named by its elements' hash, so two
+  kernels of a unit share one. c-import reads through a typedef in a function's result (`typedef-text`, native.eb).
 - Since 139 a kernel's glue takes a string for a slice of `i64`, `f64` or `bool`: its elements' bytes, which is what an
   array's data is. A `(slice t)` points into the string; an `(inout (slice t))` gets a copy with a word before it
   saying it came from a string, so what comes back is a string too (`kslice-bytes`, cgen.eb). lib/array-kernel.eb

@@ -77,6 +77,7 @@ experiments/131-proofs-for-c.msp                     3         1       0        
 experiments/131a-c-proofs-in-kernels.msp             5         4       0        0
 experiments/132-c-libraries.ella                    13         4       0        0
 experiments/133-c-bodies.msp                        11         7       0        0
+experiments/133a-words.msp                          13         7       0        0
 experiments/134-autotuning.msp                      15         7       0        0
 experiments/135-vectors.msp                         33        23       0        0
 experiments/136-vector-types.msp                    22        16       0        0
@@ -183,4 +184,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2570      1215       0      135
+total                                             2583      1222       0      135

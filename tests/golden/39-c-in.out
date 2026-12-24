@@ -32,7 +32,7 @@ int64_t letters(msp_str s_1) {
           #line 51 "39-c-in.msp"
           int64_t t2_ = msp_add(i_3, 1);
           #line 51 "39-c-in.msp"
-          n_4 = msp_add(n_4, ((isalpha(msp_i32(((unsigned char)s_1.p[msp_idx(i_3, s_1.n)]))) == 0) ? 0 : 1));
+          n_4 = msp_add(n_4, (((int64_t)isalpha(msp_i32(((unsigned char)s_1.p[msp_idx(i_3, s_1.n)]))) == 0) ? 0 : 1));
           #line 51 "39-c-in.msp"
           i_3 = t2_;
           #line 51 "39-c-in.msp"

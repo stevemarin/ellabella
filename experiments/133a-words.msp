@@ -1,0 +1,95 @@
+; 133a — bit operators, sized operands and constant tables
+;
+;   ./eb experiments/133a-words.msp
+;
+; An integer is also a word of 64 bits: bit-and, bit-or, bit-xor, bit-not,
+; shifts (bit-shl, bit-shr, and bit-sar, which keeps the sign) and unsigned
+; compare, divide and remainder, the same in the evaluator, in compiled code
+; and in kernels. A sized integer (48) is an operand wherever an i64 is. A
+; vector known while generating is a constant table in a kernel.
+;
+; The acceptance test: CRC-32 by a table made while generating, in eb,
+; agreeing with zlib's crc32, as fast as the same C, and in bounds without a
+; test: cc sees that x & 255 is below 256, and so does WP (tests/verify.py).
+
+(import "../lib/slices.eb")
+(def (report label f) (let r (try f) (print label (if (car r) (cdr r) (first-line (cdr r))))))
+(def (first-line s) (let k (string-find s "\n" 0) (if (< k 0) s (substring s 0 k))))
+(def (next s) (mod (* s 48271) 2147483647))
+(def (word s) (let a (next s) (let b (next a) (bit-xor (bit-shl a 33) (bit-xor (bit-shl b 11) (next b))))))
+
+(print "=== the operators")
+(print (bit-and 12 10) (bit-or 12 10) (bit-xor 12 10) (bit-not 0) (bit-shl 1 63) (bit-shr -1 60) (bit-sar -256 4))
+(print (unsigned-less 1 -1) (unsigned-div -1 10) (unsigned-mod -1 10))
+(report "a shift of 64:" (fn () (bit-shl 1 64)))
+(report "by zero:      " (fn () (unsigned-div 1 0)))
+(report "past 64 bits: " (fn () (bit-and (* 4294967296 4294967296) 1)))
+(print `(fn (x) (bit-and (bit-shr x 8) 255)) ((run `(fn (x) (bit-and (bit-shr x 8) 255))) 4660))
+
+(print "\n=== the same by the evaluator, a kernel and C, on random words")
+(def c-ops (c-import "133/bits.h" 'b_and 'b_or 'b_xor 'b_shl 'b_shr 'b_sar 'b_ult 'b_udiv 'b_umod))
+(def (agree name code c)
+  (let* ((r (run code)) (k (c-load (kernel 'k '(i64 i64) 'i64 code))))
+    (letrec go (fn (i s same)
+                 (if (= i 200) (print " " name same "of 200 agree")
+                     (let* ((a (word s)) (b0 (word (next s))) (b (if (in-syms? name '(bit-shl bit-shr bit-sar)) (bit-and b0 63) b0)) (x (r a b)))
+                       (go (+ i 1) (next (next s)) (if (and (= x (k a b)) (= x (c a b))) (+ same 1) same)))))
+      (go 0 7 0))))
+(def (each3 f xs ys zs) (if (null? xs) nil (do (f (car xs) (car ys) (car zs)) (each3 f (cdr xs) (cdr ys) (cdr zs)))))
+(each3 agree '(bit-and bit-or bit-xor bit-shl bit-shr bit-sar unsigned-less unsigned-div unsigned-mod)
+       (list `(fn (a b) (bit-and a b)) `(fn (a b) (bit-or a b)) `(fn (a b) (bit-xor a b)) `(fn (a b) (bit-shl a b)) `(fn (a b) (bit-shr a b))
+             `(fn (a b) (bit-sar a b)) `(fn (a b) (if (unsigned-less a b) 1 0)) `(fn (a b) (unsigned-div a b)) `(fn (a b) (unsigned-mod a b)))
+       c-ops)
+(def shift (c-load (kernel 'shift '(i64 i64) 'i64 `(fn (a b) (bit-shl a b)))))
+(report "  a shift of 64 in a kernel:" (fn () (shift 1 64)))
+
+(print "\n=== sized integers as operands")
+(def (loads name types result code args) (report (string-append "  " name) (fn () (let r (apply (run code) args) (list r (equal? r (apply (c-load (kernel 'sized types result code)) args)))))))
+(loads "a wrap-u32 added:      " '(i64) 'i64 `(fn (x) (+ (wrap-u32 x) 1)) '(-1))
+(loads "bound, then added:     " '(i64) 'i64 `(fn (x) (let y (wrap-u32 x) (+ y (* y 2)))) '(-1))
+(loads "a loop's, of i64s:     " '((slice u8)) 'i64 `(fn (xs) (letrec go (fn (i s) (if (>= i (vector-length xs)) s (go (+ i 1) (wrap-u32 (+ (* s 31) (vector-ref xs i)))))) (go 0 7))) (list (vector 200 1 255)))
+(loads "a byte or a number:    " '((slice u8) i64) 'i64 `(fn (xs x) (let y (if (< x 0) (vector-ref xs 0) x) (* y y))) (list (vector 200) -1))
+(loads "u32 with a negative i8:" '((slice u32) (slice i8)) 'i64 `(fn (a b) (+ (bit-xor (vector-ref a 0) (vector-ref b 0)) (if (< (vector-ref a 0) (vector-ref b 0)) 1 0))) (list (vector 5) (vector -1)))
+(print "  assigned to a variable:" ((c-load (kernel 'up '((slice u8)) 'i64 `(fn (a) (let s (vector-ref a 0) (do (set! s (as-u8 (+ s 1))) (+ s 1)))))) (vector 41)))
+
+(print "\n=== tables")
+(def squares (list->vector (map (fn (i) (* i i)) (range 0 10))))
+(loads "integers:" '(i64) 'i64 `(fn (i) (vector-ref ~(lift squares) i)) '(7))
+(loads "floats:  " '(i64) 'f64 `(fn (i) (* 2.0 (vector-ref ~(lift (vector 0.5 1.5 2.5)) i))) '(1))
+(loads "bools:   " '(i64) 'i64 `(fn (i) (if (vector-ref ~(lift (vector #t #f)) i) 1 0)) '(1))
+(loads "folded:  " '() 'i64 `(fn () ~(fold-index (lift squares) `0 (fn (acc i) `(+ ~acc ~(at (lift squares) i))))) nil)
+(report "  past its end:" (fn () ((c-load (kernel 'past '(i64) 'i64 `(fn (i) (vector-ref ~(lift squares) i)))) 10)))
+(report "  a mixed one: " (fn () (kernel 'mixed '(i64) 'i64 `(fn (i) (vector-ref ~(lift (vector 1 "a")) i)))))
+
+(print "\n=== CRC-32")
+(def (crc-entry c k) (if (= k 0) c (crc-entry (if (= (bit-and c 1) 1) (bit-xor 3988292384 (bit-shr c 1)) (bit-shr c 1)) (- k 1))))
+(def crc-table (list->vector (map (fn (i) (crc-entry i 8)) (range 0 256))))
+(def crc-code
+  `(fn (xs)
+     (letrec go (fn (i c)
+                  (if (>= i (vector-length xs)) (bit-xor c 4294967295)
+                      (go (+ i 1) (bit-xor (vector-ref ~(lift crc-table) (bit-and (bit-xor c (vector-ref xs i)) 255)) (bit-shr c 8)))))
+       (go 0 4294967295))))
+(def crc-kernel (kernel 'crc32_table '((slice u8)) 'i64 crc-code))
+(def crc (c-load crc-kernel))
+(def zlib-crc (let f (car (c-import "133/crc.h" 'zlib_crc)) (fn (v) (f v (vector-length v)))))
+(def (some-bytes s n) (let b (transient (vector)) (letrec go (fn (i s) (if (= i n) (freeze! b) (do (push! b (bit-and (bit-shr s 9) 255)) (go (+ i 1) (next s))))) (go 0 s))))
+(def check-text (vector 49 50 51 52 53 54 55 56 57))
+(print "  of 123456789:" (crc check-text) (= (crc check-text) (zlib-crc check-text)) (= (crc check-text) ((run crc-code) check-text)))
+(print "  as zlib's on buffers of 0 to 299 bytes:" (foldl (fn (ok n) (and ok (let v (some-bytes (+ n 1) n) (= (crc v) (zlib-crc v))))) #t (range 0 300)))
+(def swapped (car (c-import "133/crc.h" 'swapped)))
+(print "  a function whose result is a __uint32_t:" (swapped 1))
+
+;; the time: over one buffer again and again, in C, so that making its slice isn't counted
+(def million (some-bytes 5 1000000))
+(def (least-ns f) (letrec go (fn (k best) (if (= k 0) best (let t (clock-ns) (do (f) (let d (- (clock-ns) t) (go (- k 1) (if (< d best) d best))))))) (go 9 1000000000000)))
+(def hand (car (c-import "133/crc.h" 'hand_crc)))
+(def (times body) (c-load (kernel 'times '((slice u8) i64) 'i64 `(fn (xs n) (letrec go (fn (k acc) (if (= k 0) acc (go (- k 1) (bit-xor acc (+ k ~(body `xs)))))) (go n 0))))))
+(def by-table (times (fn (xs) `(letrec go (fn (i c)
+                  (if (>= i (vector-length ~xs)) (bit-xor c 4294967295)
+                      (go (+ i 1) (bit-xor (vector-ref ~(lift crc-table) (bit-and (bit-xor c (vector-ref ~xs i)) 255)) (bit-shr c 8)))))
+       (go 0 4294967295)))))
+(def by-hand (times (fn (xs) `(~(lift hand) ~xs (vector-length ~xs)))))
+(def (net f) (- (least-ns (fn () (f million 11))) (least-ns (fn () (f million 1)))))
+(def (ratio) (/ (* 100 (net by-table)) (net by-hand)))   ; again, if a busy machine got in the way
+(print "  as fast as the same C by hand, within a quarter:" (letrec go (fn (k) (or (< (ratio) 125) (and (> k 0) (go (- k 1))))) (go 20)))

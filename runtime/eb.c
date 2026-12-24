@@ -664,6 +664,27 @@ static V eb_mul(V a, V b) {
 static V eb_add_wrap(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "+%") + (uint64_t)eb_ival(b, "+%"))); }
 static V eb_sub_wrap(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "-%") - (uint64_t)eb_ival(b, "-%"))); }
 static V eb_mul_wrap(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "*%") * (uint64_t)eb_ival(b, "*%"))); }
+/* an i64 as 64 bits (133a): shifts are by 0 to 63 */
+static inline long eb_shift(V n, const char *who) {
+  long k = eb_ival(n, who);
+  if (k < 0 || k > 63) eb_trap("a shift is by 0 to 63 bits");
+  return k;
+}
+static inline uint64_t eb_divisor(V b, const char *who) {
+  long y = eb_ival(b, who);
+  if (y == 0) eb_trap("ZeroDivisionError: division by zero");
+  return (uint64_t)y;
+}
+static V eb_bit_and(V a, V b) { return eb_int(eb_ival(a, "bit-and") & eb_ival(b, "bit-and")); }
+static V eb_bit_or(V a, V b) { return eb_int(eb_ival(a, "bit-or") | eb_ival(b, "bit-or")); }
+static V eb_bit_xor(V a, V b) { return eb_int(eb_ival(a, "bit-xor") ^ eb_ival(b, "bit-xor")); }
+static V eb_bit_not(V a) { return eb_int(~eb_ival(a, "bit-not")); }
+static V eb_bit_shl(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "bit-shl") << eb_shift(b, "bit-shl"))); }
+static V eb_bit_shr(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "bit-shr") >> eb_shift(b, "bit-shr"))); }
+static V eb_bit_sar(V a, V b) { return eb_int(eb_ival(a, "bit-sar") >> eb_shift(b, "bit-sar")); }
+static V eb_udiv(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "unsigned-div") / eb_divisor(b, "unsigned-div"))); }
+static V eb_umod(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "unsigned-mod") % eb_divisor(b, "unsigned-mod"))); }
+static V eb_uless(V a, V b) { return EB_BOOL((uint64_t)eb_ival(a, "unsigned-less") < (uint64_t)eb_ival(b, "unsigned-less")); }
 static V eb_div(V a, V b) { /* rounds towards minus infinity, as msp's /; a float's is IEEE's */
   if (eb_flt_pair(a, b, "/")) return eb_flt(eb_fval_of(a) / eb_fval_of(b));
   if (b == EB_FIX(0) && eb_isint(a)) eb_trap("ZeroDivisionError: division by zero");
@@ -4706,6 +4727,19 @@ EB_J2(sub, "-", eb_sub(a, b))
 EB_J2(mul, "*", eb_mul(a, b))
 EB_J2(div, "/", eb_div(a, b))
 EB_J2(mod, "mod", eb_mod(a, b))
+EB_J2(add_wrap, "+%", eb_add_wrap(a, b))
+EB_J2(sub_wrap, "-%", eb_sub_wrap(a, b))
+EB_J2(mul_wrap, "*%", eb_mul_wrap(a, b))
+EB_J2(bit_and, "bit-and", eb_bit_and(a, b))
+EB_J2(bit_or, "bit-or", eb_bit_or(a, b))
+EB_J2(bit_xor, "bit-xor", eb_bit_xor(a, b))
+EB_J2(bit_shl, "bit-shl", eb_bit_shl(a, b))
+EB_J2(bit_shr, "bit-shr", eb_bit_shr(a, b))
+EB_J2(bit_sar, "bit-sar", eb_bit_sar(a, b))
+EB_J2(udiv, "unsigned-div", eb_udiv(a, b))
+EB_J2(umod, "unsigned-mod", eb_umod(a, b))
+EB_J2(uless, "unsigned-less", eb_uless(a, b))
+EB_J1(bit_not, "bit-not", eb_bit_not(a))
 EB_J2(lt, "<", eb_lt(a, b))
 EB_J2(gt, ">", eb_gt(a, b))
 EB_J2(le, "<=", eb_le(a, b))
@@ -4832,7 +4866,9 @@ static int eb_is_patched(V f) {
 
 static const struct { const char *name; void *fn; } eb_jit_fns[] = {
   {"add", (void *)eb_j_add}, {"sub", (void *)eb_j_sub}, {"mul", (void *)eb_j_mul}, {"div", (void *)eb_j_div},
-  {"mod", (void *)eb_j_mod}, {"lt", (void *)eb_j_lt}, {"gt", (void *)eb_j_gt}, {"le", (void *)eb_j_le},
+  {"mod", (void *)eb_j_mod}, {"add_wrap", (void *)eb_j_add_wrap}, {"sub_wrap", (void *)eb_j_sub_wrap}, {"mul_wrap", (void *)eb_j_mul_wrap},
+  {"bit_and", (void *)eb_j_bit_and}, {"bit_or", (void *)eb_j_bit_or}, {"bit_xor", (void *)eb_j_bit_xor}, {"bit_shl", (void *)eb_j_bit_shl}, {"bit_shr", (void *)eb_j_bit_shr}, {"bit_sar", (void *)eb_j_bit_sar}, {"udiv", (void *)eb_j_udiv}, {"umod", (void *)eb_j_umod}, {"uless", (void *)eb_j_uless}, {"bit_not", (void *)eb_j_bit_not},
+  {"lt", (void *)eb_j_lt}, {"gt", (void *)eb_j_gt}, {"le", (void *)eb_j_le},
   {"ge", (void *)eb_j_ge}, {"num_eq", (void *)eb_j_num_eq}, {"eqv", (void *)eb_j_eqv}, {"equal", (void *)eb_j_equal},
   {"vector_ref", (void *)eb_j_vector_ref}, {"string_ref", (void *)eb_j_string_ref}, {"neg", (void *)eb_j_neg},
   {"not", (void *)eb_j_not}, {"null", (void *)eb_j_null}, {"pair", (void *)eb_j_pair}, {"car", (void *)eb_j_car},

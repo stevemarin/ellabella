@@ -1761,7 +1761,8 @@
 (def kc-f64-fns '(sqrt exp log sin cos tan atan floor ceiling truncate round))
 (def (kc-prim name)
   (cond ((memq-sym name '(+ - *)) (cons 'n 'int))
-        ((memq-sym name '(/ mod +% -% *% unchecked-add)) (cons '(int int) 'int))
+        ((memq-sym name '(/ mod +% -% *% unchecked-add bit-and bit-or bit-xor bit-shl bit-shr bit-sar unsigned-div unsigned-mod)) (cons '(int int) 'int))
+        ((eq? name 'bit-not) (cons '(int) 'int)) ((eq? name 'unsigned-less) (cons '(int int) 'bool))
         ((memq-sym name '(= < > <= >=)) (cons '(int int) 'bool))
         ((memq-sym name '(eq? equal?)) (cons #f 'bool))
         ((eq? name 'not) (cons '(bool) 'bool))
@@ -1806,6 +1807,7 @@
         ((int? e) 'int)
         ((float? e) 'float)
         ((record-of? e 'strlit) 'str)
+        ((record-of? e 'table) (list 'vector (let x (vector-ref (record-get e 'table 1) 0) (cond ((int? x) 'int) ((float? x) 'float) (else 'bool)))))   ; (133a)
         ((sym? e) (if (map-has? env e) (map-get env e) (kc-tv kc)))   ; cgen.eb says what isn't a variable
         ((not (and (kn? e) (> (kn-len e) 0))) (kc-tv kc))
         (else (kc-form kc e env (kn@ e 0)))))
