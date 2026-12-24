@@ -1,0 +1,4 @@
+# a builder's storage is outside the arena
+def fill(b): fill(push!(b, 1))
+print(car(try(() => fill(transient(vector())))))
+print("went on")

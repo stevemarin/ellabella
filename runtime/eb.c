@@ -43,7 +43,9 @@
 #include <sched.h>
 #include <dirent.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +55,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 typedef uintptr_t V;
@@ -101,6 +104,10 @@ typedef struct {
   long growing, growing_peak, growing_all; /* builders past EB_LARGE now, at most at once, in all (127) */
   V *unboxed; /* the tags of @unboxed records (123e) */
   long nunboxed;
+  volatile int over;    /* the program holds more than its limit (146) */
+  void (*calm)(void);   /* what a try that caught that does: the memory given back */
+  void (*full)(void);   /* the error it is */
+  long memory;          /* the limit, in bytes; 0: none */
 } eb_shared;
 #ifdef EB_SHARED_UNIT
 static eb_shared *eb_shp; /* the program's: eb_shared_run sets it */
@@ -230,10 +237,14 @@ static void eb_init_arena(void) {
 }
 
 #define EB_HDR_MAX 0xfffffffL
+static void eb_no_room(void) { /* past the arena's end: the program's limit (146), or the arena's own */
+  if (EB_SH.over && EB_SH.full) EB_SH.full();
+  eb_trap("out of memory");
+}
 static inline V *eb_alloc(long kind, long raw, long fields) {
   long n = 1 + raw + fields;
   V *p = eb_top;
-  if (p + n > eb_end || raw > EB_HDR_MAX || fields > EB_HDR_MAX) eb_trap("out of memory");
+  if (p + n > eb_end || raw > EB_HDR_MAX || fields > EB_HDR_MAX) eb_no_room();
   eb_top = p + n;
   eb_allocated += n;
   p[0] = ((V)fields << 36) | ((V)raw << 8) | ((V)kind << 1);
@@ -262,6 +273,9 @@ static inline long eb_rec_n(V r) { /* its tag and fields */
 
 static V *eb_copy_mark, *eb_copy_end, *eb_copy_free;
 
+static void eb_room_for(long bytes) { /* a builder's storage, outside the arena, may be so big (146) */
+  if (EB_SH.full && (EB_SH.over || bytes > EB_SH.memory)) EB_SH.full();
+}
 /* Large objects (127, §8): a vector builder past EB_LARGE elements keeps
    its storage, malloc'd with a word in front, when freeze! makes it a
    vector: the header goes in that word, and the vector is the block, out
@@ -1289,15 +1303,152 @@ static V eb_read_file(V path) { /* a file's bytes, as a string */
 /* A program's stack (62b): the native evaluator recurses as the program
    does, so main raises the stack's limit to the hard limit, as native.py's
    big_stack does, and starts the program again under it. */
+/* A program's memory (146). A thread looks at what the program holds, more
+   often the nearer it is to the limit: half the machine's memory, or
+   --memory=SIZE (K, M or G). Past it neither the stack nor the arena may
+   grow: the stack's limit and the arena's end are put where they are, so
+   the call that needs more is an error at its own place, and compiled code
+   tests nothing. A stack that can't grow is a fault, taken on a stack of its
+   own. A try that catches the error gives the memory back. */
+#ifndef EB_SHARED_UNIT
+#define EB_MEM_SLACK (1L << 20) /* words the arena may still take: the program runs on while its end is set */
+static struct { long limit, now; int on, given, stopped; V *end; struct rlimit stack; long page; } eb_mem;
+static long eb_mem_held(void) { /* bytes, -1 if /proc can't say */
+  char b[128] = {0};
+  long size = 0, held = -1;
+  int f = open("/proc/self/statm", O_RDONLY);
+  if (f < 0) return -1;
+  if (read(f, b, sizeof b - 1) > 0) sscanf(b, "%ld %ld", &size, &held);
+  close(f);
+  return held < 0 ? -1 : held * eb_mem.page;
+}
+static void eb_mem_trap(void) {
+  char m[200];
+  long held = eb_mem_held();
+  if (held < eb_mem.now) held = eb_mem.now;
+  snprintf(m, sizeof m, "out of memory: the program holds %.1f GB, and %s %.1f (--memory=SIZE changes it)", (double)held / (1L << 30),
+           eb_mem.given ? "--memory allows" : "half of this machine's is", (double)eb_mem.limit / (1L << 30));
+  eb_trap(m);
+}
+/* The limit is set by the watching thread and undone by the program's: one
+   at a time, and what is held measured again, or a limit just undone would
+   come back with nobody to undo it. */
+static pthread_mutex_t eb_mem_turn = PTHREAD_MUTEX_INITIALIZER;
+static void eb_mem_stop(void) {
+  struct rlimit s = eb_mem.stack;
+  EB_SH.over = 1; /* first: the fault that follows asks */
+  if (!eb_mem.stopped) eb_mem.end = eb_end, eb_mem.stopped = 1;
+  s.rlim_cur = 1 << 16; /* less than it has: no more */
+  setrlimit(RLIMIT_STACK, &s);
+  if (eb_top + EB_MEM_SLACK < eb_end) eb_end = eb_top + EB_MEM_SLACK;
+}
+static void eb_mem_calmed(void) { /* what is past the arena's top and the stack's is nobody's */
+  char here, *top = (char *)(((uintptr_t)(eb_top + 1) + (uintptr_t)eb_mem.page) & ~((uintptr_t)eb_mem.page - 1));
+  setrlimit(RLIMIT_STACK, &eb_mem.stack);
+  EB_SH.over = 0;
+  if (!eb_mem.stopped) return;
+  eb_mem.stopped = 0;
+  eb_end = eb_mem.end;
+  madvise(top, (size_t)((char *)(eb_base + EB_RESERVE / sizeof(V)) - top), MADV_DONTNEED);
+  madvise(eb_scratch, EB_RESERVE, MADV_DONTNEED);
+  FILE *f = fopen("/proc/self/maps", "r"); /* the stack's lowest page */
+  char line[512];
+  unsigned long lo, hi;
+  while (f && fgets(line, sizeof line, f))
+    if (sscanf(line, "%lx-%lx", &lo, &hi) == 2 && (uintptr_t)&here >= lo && (uintptr_t)&here < hi) {
+      uintptr_t to = ((uintptr_t)&here - (1 << 16)) & ~((uintptr_t)eb_mem.page - 1);
+      if (to > lo) madvise((void *)lo, to - lo, MADV_DONTNEED);
+      break;
+    }
+  if (f) fclose(f);
+}
+__attribute__((noinline)) static void eb_mem_reach(void) { /* the stack grown by what calming takes: a fault with the lock held would keep it */
+  volatile char room[1 << 15];
+  for (long i = (long)sizeof room - 1; i >= 0; i -= 1024) room[i] = 0;
+}
+static void eb_mem_calm(void) {
+  setrlimit(RLIMIT_STACK, &eb_mem.stack);
+  eb_mem_reach();
+  pthread_mutex_lock(&eb_mem_turn);
+  eb_mem_calmed();
+  pthread_mutex_unlock(&eb_mem_turn);
+}
+static void *eb_mem_watch(void *arg) {
+  (void)arg;
+  for (;;) {
+    long held = eb_mem_held();
+    if (held < 0) return 0;
+    if (held > eb_mem.limit) {
+      pthread_mutex_lock(&eb_mem_turn);
+      if ((held = eb_mem_held()) > eb_mem.limit) eb_mem.now = held, eb_mem_stop();
+      pthread_mutex_unlock(&eb_mem_turn);
+    }
+    long us = held > eb_mem.limit ? 2000 : (eb_mem.limit - held) / 20000; /* it takes at most some 10 GB a second */
+    struct timespec t = {0, 1000 * (us < 1000 ? 1000 : us > 500000 ? 500000 : us)};
+    nanosleep(&t, 0);
+  }
+}
+static void eb_mem_fault(int sig, siginfo_t *i, void *ctx) {
+  (void)i, (void)ctx;
+  sigset_t s;
+  int grows = EB_SH.over;
+#ifdef __x86_64__
+  uintptr_t sp = (uintptr_t)((ucontext_t *)ctx)->uc_mcontext.gregs[15 /* REG_RSP */], at = (uintptr_t)i->si_addr;
+  grows = at < sp + 65536 && at + 65536 > sp; /* a push, a call or a frame's first use */
+#endif
+  if (!grows || !eb_trap_to) { /* a fault as any other */
+    signal(sig, SIG_DFL);
+    return;
+  }
+  sigemptyset(&s), sigaddset(&s, sig), sigprocmask(SIG_UNBLOCK, &s, 0);
+  if (EB_SH.over) eb_mem_trap();
+  eb_trap("out of stack: the calls are deeper than the stack's limit (ulimit -s)");
+}
+static void eb_mem_thread(void);
+static void eb_mem_start(char **argv) {
+  static char own[1 << 16];
+  eb_mem.page = sysconf(_SC_PAGESIZE);
+  eb_mem.limit = sysconf(_SC_PHYS_PAGES) / 2 * eb_mem.page;
+  for (char **a = argv + 1; *a && strncmp(*a, "--", 2) == 0; a++)
+    if (strncmp(*a, "--memory=", 9) == 0) {
+      char *e;
+      double n = strtod(*a + 9, &e);
+      long unit = *e == 'K' ? 1L << 10 : *e == 'M' ? 1L << 20 : *e == 'G' ? 1L << 30 : 0;
+      if (!(n > 0) || !unit || e[1]) fprintf(stderr, "!! --memory=SIZE: a number and K, M or G, as --memory=4G\n"), exit(2);
+      eb_mem.limit = (long)(n * (double)unit), eb_mem.given = 1;
+    }
+  getrlimit(RLIMIT_STACK, &eb_mem.stack);
+  eb_mem.on = 1;
+  EB_SH.calm = eb_mem_calm, EB_SH.full = eb_mem_trap, EB_SH.memory = eb_mem.limit;
+  stack_t alt = {.ss_sp = own, .ss_size = sizeof own};
+  struct sigaction sa = {0};
+  sa.sa_sigaction = eb_mem_fault, sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+  if (sigaltstack(&alt, 0) == 0) sigaction(SIGSEGV, &sa, 0);
+  eb_mem_thread();
+}
+static void eb_mem_thread(void) { /* a fork's child needs one of its own */
+  pthread_t t;
+  sigset_t all, was;
+  if (!eb_mem.on) return;
+  eb_mem_turn = (pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER; /* at a fork the parent's thread may have had it */
+  sigfillset(&all), pthread_sigmask(SIG_BLOCK, &all, &was); /* a signal is the program's to take */
+  if (pthread_create(&t, 0, eb_mem_watch, 0) == 0) pthread_detach(t);
+  pthread_sigmask(SIG_SETMASK, &was, 0);
+}
+#endif
 static void eb_big_stack(char **argv) {
   struct rlimit r;
   /* Under the debugger (--debug, 115) stdin is read a byte at a time, so
      what this process hasn't used is there for the one exec-self starts. */
   for (char **a = argv + 1; *a && strncmp(*a, "--", 2) == 0; a++)
     if (strcmp(*a, "--debug") == 0) setvbuf(stdin, 0, _IONBF, 0);
-  if (getrlimit(RLIMIT_STACK, &r) != 0 || r.rlim_cur == r.rlim_max) return;
-  r.rlim_cur = r.rlim_max;
-  if (setrlimit(RLIMIT_STACK, &r) == 0) execv("/proc/self/exe", argv);
+  if (getrlimit(RLIMIT_STACK, &r) == 0 && r.rlim_cur != r.rlim_max) {
+    r.rlim_cur = r.rlim_max;
+    if (setrlimit(RLIMIT_STACK, &r) == 0) execv("/proc/self/exe", argv);
+  }
+#ifndef EB_SHARED_UNIT
+  eb_mem_start(argv);
+#endif
 }
 /* The program's arguments (58): main sets them. */
 static V eb_command_line(void) {
@@ -2126,6 +2277,7 @@ static void eb_vslots(eb_bld *b, long need) { /* a vector builder's slots: a blo
   if (need <= b->cap) return;
   long c = b->cap ? b->cap : 8;
   while (c < need) c *= 2;
+  eb_room_for((c + 1) * (long)sizeof(V));
   V *blk = realloc(b->slots ? b->slots - 1 : 0, (size_t)(c + 1) * sizeof(V));
   if (!blk) eb_trap("out of memory");
   b->slots = blk + 1, b->cap = c, b->growths++;
@@ -2134,6 +2286,7 @@ static void *eb_grow(void *p, long *cap, long need, long size) {
   if (need <= *cap) return p;
   long c = *cap ? *cap : 8;
   while (c < need) c *= 2;
+  eb_room_for((long)(c * size));
   p = realloc(p, c * size);
   if (!p) eb_trap("out of memory");
   *cap = c;
@@ -2936,6 +3089,60 @@ static void eb_c_machine(eb_text *t) { /* the flags, and what -march=native depe
   }
   free(f.s);
 }
+/* The cache of what cc built, TMPDIR/eb-c-UID, kept within bounds (146): a
+   file not used for 7 days goes (one that is used is touched), and past 2 GB
+   in all the ones unused the longest, down to 1.5 GB; but none used in the
+   last minute, which another run may be about to load. Unlinking one that is
+   loaded does it no harm. Looked at after each build, and once a day.
+   EB_CACHE_MB in the environment is another limit than 2 GB. */
+static long eb_cache_most(void) {
+  const char *mb = getenv("EB_CACHE_MB");
+  long n = mb ? atol(mb) : 0;
+  return n > 0 ? n << 20 : 2L << 30;
+}
+#define EB_CACHE_DAYS 7
+typedef struct { long used, size; char *path; } eb_cached;
+static int eb_cached_older(const void *a, const void *b) {
+  long x = ((const eb_cached *)a)->used, y = ((const eb_cached *)b)->used;
+  return (x > y) - (x < y);
+}
+static void eb_cache_prune(const char *dir, int built) {
+  char path[1024], stamp[600];
+  struct stat st;
+  long now = (long)time(0), all = 0, n = 0, cap = 0, most = eb_cache_most();
+  snprintf(stamp, sizeof stamp, "%s/pruned", dir);
+  if (!built && stat(stamp, &st) == 0 && now - (long)st.st_mtime < 86400) return;
+  int f = open(stamp, O_WRONLY | O_CREAT, 0600);
+  if (f >= 0) futimens(f, 0), close(f);
+  DIR *d = opendir(dir);
+  eb_cached *c = 0;
+  for (struct dirent *e; d && (e = readdir(d));) {
+    if (e->d_name[0] == '.' || strcmp(e->d_name, "pruned") == 0) continue;
+    snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+    if (lstat(path, &st) != 0) continue;
+    if (S_ISDIR(st.st_mode)) { /* a process's own: empty, unless it was killed */
+      if (now - (long)st.st_mtime > 86400) rmdir(path);
+      continue;
+    }
+    if (!S_ISREG(st.st_mode)) continue;
+    if (n == cap) {
+      eb_cached *g = realloc(c, (size_t)(cap = cap ? 2 * cap : 1024) * sizeof *c);
+      if (!g) break;
+      c = g;
+    }
+    long size = (long)st.st_blocks * 512;
+    c[n++] = (eb_cached){(long)st.st_mtime, size, strdup(path)}, all += size;
+  }
+  if (d) closedir(d);
+  if (n) qsort(c, (size_t)n, sizeof *c, eb_cached_older);
+  int over = all > most;
+  for (long i = 0; i < n; i++) {
+    long age = now - c[i].used;
+    if (age > 60 && c[i].path && (age > EB_CACHE_DAYS * 86400L || (over && all > most / 4 * 3))) unlink(c[i].path), all -= c[i].size;
+    free(c[i].path);
+  }
+  free(c);
+}
 static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
   if (nargs < 1 || nargs > 2 || !eb_kind_is(xs[0], K_STR)) eb_trap("c-compile: expected C source, as a string");
   V src = xs[0];
@@ -2965,13 +3172,15 @@ static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
   /* built in a directory of this process's, then renamed: another process
      building the same C at once (63) never sees half a file. The same
      names inside it, since the program records its source's name. */
+  static int pruned;
+  if (!pruned) pruned = 1, eb_cache_prune(dir, 0);
   snprintf(own, sizeof own, "%s/%ld", dir, (long)getpid());
-  mkdir(own, 0700);
   snprintf(part, sizeof part, "%s/%s", own, name);
   snprintf(path, sizeof path, "%s.c", part);
   snprintf(err, sizeof err, "%s.err", part);
   snprintf(cpath, sizeof cpath, "%s.c", out);
-  if (access(out, R_OK) != 0) {
+  if (utimensat(AT_FDCWD, out, 0, 0) != 0) { /* used now, if it is there */
+    mkdir(own, 0700);
     FILE *f = fopen(path, "wb");
     if (!f || fwrite(EB_STR_BYTES(src), 1, (size_t)EB_STR_LEN(src), f) != (size_t)EB_STR_LEN(src))
       eb_trap("c-compile: can't write the C");
@@ -2997,7 +3206,9 @@ static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
     remove(err);
     if (rename(path, cpath) != 0 || rename(part, out) != 0) eb_trap("c-compile: can't rename what it built");
     rmdir(own);
-  }
+    eb_cache_prune(dir, 1);
+  } else
+    utimensat(AT_FDCWD, cpath, 0, 0);
   return eb_string(out, (long)strlen(out));
 }
 static V eb_c_exec(long n, const V *xs) { /* (c-exec exe [args]) */
@@ -3728,6 +3939,7 @@ static V eb_try(V thunk) {
   if (setjmp(jb)) {
     eb_trap_to = saved;
     eb_fp = fp;
+    if (EB_SH.over) EB_SH.calm();
     /* compiled code's position (82), unless the message has one or is a
        StageError, which core-located leaves as it is too */
     if (eb_pos && !strstr(eb_trap_msg, "\n  ") && strncmp(eb_trap_msg, "StageError: ", 12)) {
@@ -4967,6 +5179,9 @@ static V eb_fork_join(V nv, V task) {
     pid_t pid = fork();
     if (pid < 0) eb_trap("c-fork-join: can't fork");
     if (pid == 0) { /* the worker: whatever happens, it ends here */
+#ifndef EB_SHARED_UNIT
+      eb_mem_thread();
+#endif
       close(p[0]);
       for (long j = 0; j < i; j++) close(fds[j]);
       V s = EB_CALL1(task, EB_FIX(i));

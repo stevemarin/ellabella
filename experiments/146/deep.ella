@@ -1,0 +1,2 @@
+def depth(n): if n == 0: 0 else: 1 + depth(n - 1)
+print(depth(50000000))

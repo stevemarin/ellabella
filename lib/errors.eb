@@ -134,7 +134,7 @@
                (focus (focus-of what src col))
                (col2 (if (pair? focus) (car focus) col))
                (width (if (pair? focus) (cdr focus) (word-width src col)))
-               (hs (append hints (hints-of what src col2))))
+               (hs (append hints (append (memory-hint what tl line) (hints-of what src col2)))))
           (vector file line col2 width code what hs details src)))))
 
 ;; the first line after line (from 1) of the lines tl, while they are
@@ -210,7 +210,8 @@
      "wants a" "expected a point" "not a function" "has type" "car of " "cdr of " ", not a bool" "map's keys are" "has no field ")
     ("index" "out of range" "indexes a vector")
     ("zero" "division by zero" "by zero")
-    ("assert" "assert failed")))
+    ("assert" "assert failed")
+    ("memory" "out of memory" "out of stack")))
 (def (error-code what details rw)
   (if (pair? rw) "syntax"
       (let hit (letrec go (fn (t) (cond ((null? t) #f)
@@ -224,6 +225,20 @@
 (def (any-detail? ds p) (and (pair? ds) (or (bytes-at? (car ds) p 0) (any-detail? (cdr ds) p))))
 
 ;; ---------------------------------------------------------------- hints
+;; out of memory or stack (146): the function the place is in, which most
+;; likely calls itself without an end
+(def (memory-hint what tl line)
+  (if (not (or (bytes-at? what "out of memory: the program" 0) (bytes-at? what "out of stack" 0))) nil
+      (let n (def-around tl line (+ 1 (if (<= line (length tl)) (indent-of (nth-of tl (- line 1))) 0)))
+        (if (eq? n #f) nil (list (string-append "in " (string-append n ": does each call of it come to an end?")))))))
+(def (def-around tl k inner)       ; the name of the def that line k is on or in: indented less than inner
+  (if (or (< k 1) (> k (length tl))) #f
+      (let* ((t (nth-of tl (- k 1))) (i (indent-of t)))
+        (if (and (< i inner) (bytes-at? t "def " i))
+            (letrec go (fn (j) (if (and (< j (string-length t)) (or (name-byte? (string-ref t j)) (= (string-ref t j) 45))) (go (+ j 1))
+                                   (substring t (+ i 4) j)))
+              (go (+ i 4)))
+            (def-around tl (- k 1) (if (and (< i inner) (not (equal? (trim t) ""))) i inner))))))
 ;; The slips met writing AoC 2026 (docs/guide.md's "Gotchas").
 (def (hints-of what src col)
   (cond ((equal? (named-in what) "in")

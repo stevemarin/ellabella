@@ -1,0 +1,5 @@
+import "../../lib/std.ella" compile
+
+@compile
+def f(x): x * 3 + 1
+print(f(4))

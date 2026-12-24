@@ -1,0 +1,5 @@
+# more to do at each call, and no end to it
+def f(n):
+    1 + f(n + 1)
+print("before")
+print(f(0))

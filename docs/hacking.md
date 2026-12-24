@@ -119,6 +119,7 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 tools/release.sh [dir]                      # build/release/eb-VERSION-linux-x86_64.tar.gz and its .sha256 (142); sh install.sh [--prefix=DIR] [archive | --uninstall]
 ./eb --erased file.ella                       # the program run with its staging erased (113): brackets and run the identity, f[k] f called with k
 ./eb --eager file.ella                      # every function patched, local ones lifted, at its first call (143): the tiers tested on short programs
+./eb --memory=4G file.ella                  # the most a program may hold (146); half of the machine's memory without it
 ./eb --no-hints file.ella                   # the program run with its hints ignored (123): @compile, @cold, @noinline, @inline, @pure, @static, @dynamic
 ./eb --record=LOG | --replay=LOG [--stop-at=N] file.ella  # its effects logged, or given back from the log (114); stopped at evaluator step N
 ./eb debug [--json] [--break=file:line ...] [--replay=LOG] file.ella  # run under the debugger (115): commands on stdin (help), back replays

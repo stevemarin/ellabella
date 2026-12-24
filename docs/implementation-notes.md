@@ -821,6 +821,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   gives an error the position compiled code was at, before its own.
 - Since 145 a run (126) with raw words is a range: its first integer and how many. Code that reads a run's elements
   goes through `eb_pcar`, `eb_pcdr`, `EB_RUN_N`, `EB_RUN_TAIL` and `eb_run_drop`, never its fields.
+- Since 146 `eb_end` moves: past the program's limit it is a little past `eb_top`, till a `try` puts it back
+  (`eb_mem_stop`, `eb_mem_calm`). A fault near the stack's end is taken on a stack of its own and is a trap like any
+  other. Storage outside the arena that a program can grow asks `eb_room_for` first.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-done.md record results.
 - `tests/golden/`: expected output of every experiment, interpreted (`NN.out`) and compiled where that differs

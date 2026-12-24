@@ -771,6 +771,7 @@ every position the error names, the prelude's too. The codes:
 | `index`      | an index out of range, or a list indexed                                                            |
 | `zero`       | division by zero                                                                                    |
 | `assert`     | an `assert` failed: its sides are shown                                                             |
+| `memory`     | the program holds more memory than it may (`--memory=4G`): most often calls without an end          |
 | `error`      | the program's own `error(...)`, and anything else                                                   |
 
 ## Gotchas

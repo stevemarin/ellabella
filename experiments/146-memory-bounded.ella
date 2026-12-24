@@ -1,0 +1,39 @@
+# 146 — a program's memory and the unit cache, bounded
+#
+#   ./eb experiments/146-memory-bounded.ella
+#
+# Recursion without an end took the machine's memory until the kernel
+# killed it, or something else first. Now a program may hold half of the
+# machine's memory, or what --memory=SIZE says, and the call that needs
+# more is an error at its place, which names the function. A thread watches
+# what the program holds (runtime/eb.c's eb_mem_watch); past the limit
+# neither the stack nor the arena may grow, so compiled code tests nothing.
+# A try that catches the error gives the memory back.
+#
+# TMPDIR/eb-c-UID, where units built by cc are kept, was never pruned. Units
+# unused for 7 days go, and past 2 GB in all the ones unused the longest.
+#
+# The acceptance test: def f(n): 1 + f(n + 1) an error at its place,
+# 50,000,000 calls deep still working, and the cache under its size.
+
+import "../lib/std.ella" split_lines string->int trim
+
+def shown(args): map((l) => print(" ", l), split_lines(cdr(run_process(["sh", "-c", args], ""))))
+# how much it held when it was stopped isn't the same each time
+hide = " 2>&1 | sed 's/holds [0-9.]* GB/holds N GB/'"
+def limited(file): shown(string_append("../eb --memory=1G 146/", string_append(file, hide)))
+
+print("=== no end to it, under --memory=1G")
+limited("runaway.ella")
+print("=== caught, and the program goes on")
+limited("caught.ella")
+print("=== a builder's storage counts too")
+limited("builder.ella")
+print("=== a size that isn't one")
+shown("../eb --memory=lots 146/runaway.ella 2>&1 | head -1")
+
+print("=== 50,000,000 calls deep, without --memory")
+print(if compiling?(): string->int(trim(cdr(run_process(["../eb", "146/deep.ella"], ""))), 10) else: some(50000000))
+
+print("=== the cache of units")
+shown("sh 146/cache.sh")

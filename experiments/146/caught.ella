@@ -1,0 +1,10 @@
+# the memory is given back when the error is caught, so the program goes on
+def f(n): 1 + f(n + 1)
+def grow(xs): grow(cons(xs, xs))
+def first_line(s): substring(s, 0, string_find(s, ":", 12))
+def kind(r): [car(r), first_line(cdr(r))]
+def sum_to(n): if n == 0: 0 else: n + sum_to(n - 1)
+print(kind(try(() => f(0))))
+print(kind(try(() => grow(nil))))
+print(kind(try(() => f(0))))
+print(sum_to(100000))
