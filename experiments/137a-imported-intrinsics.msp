@@ -1,0 +1,92 @@
+; 137a — intrinsics from their header
+;
+;   ./eb experiments/137a-imported-intrinsics.msp
+;
+; 137 wrote each intrinsic's C by hand. Now c-import reads the header's own
+; declarations, <immintrin.h>'s, and intrinsic makes one an operation on
+; lanes, once the program says what its vectors' lanes are and gives its
+; meaning at stage 0. vec-difference finds where the two differ. A machine
+; without the instruction can't compile a kernel that has it.
+;
+; The acceptance test: an intrinsic imported from the header, given its
+; meaning, and tested by vec-difference. The rest are integer ones: a byte
+; shuffle, a saturating add, a sum of bytes, and popcnt.
+
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+(import "../lib/vec.eb")
+(import "../lib/intrinsics.eb")
+(import "../lib/tune.eb")
+
+(def imported (c-import "immintrin.h" '_mm256_shuffle_epi8 '_mm256_adds_epu8 '_mm256_sad_epu8 '_mm256_movemask_epi8 '_mm_popcnt_u64 '_mm256_hadd_pd))
+(def (from-list xs k) (if (= k 0) (car xs) (from-list (cdr xs) (- k 1))))
+(def (header-types k) (let r (record-get (from-list imported k) 'prim 3) (list (record-get r 'c-function 0) (record-get r 'c-function 1) (record-get r 'c-function 2))))
+(print "=== what the header says")
+(map (fn (k) (print " " (header-types k))) (range 0 (length imported)))
+
+(def bytes (vec 'u8 32))
+(def longs (vec 'i64 4))
+(def floats4 (vec 'f64 4))
+(def (lanes n f) (list->vector (map f (range 0 n))))
+(def (sum-of f n) (foldl (fn (s i) (+ s (f i))) 0 (range 0 n)))
+
+(print "=== each with its meaning: the first lane where C and run differ, or #f")
+;; within each half of 16 bytes: byte k & 15 of that half, or 0 where k's top bit is set
+(def (shuffle-meaning a k)
+  (lanes 32 (fn (i) (let j (vector-ref k i) (if (>= j 128) 0 (vector-ref a (+ (- i (mod i 16)) (bit-and j 15))))))))
+(def shuffle (intrinsic (from-list imported 0) "__AVX2__" (list bytes bytes) bytes shuffle-meaning))
+(def add-full (intrinsic (from-list imported 1) "__AVX2__" (list bytes bytes) bytes (fn (a b) (lanes 32 (fn (i) (let s (+ (vector-ref a i) (vector-ref b i)) (if (> s 255) 255 s)))))))
+(def (distance x y) (if (< x y) (- y x) (- x y)))
+(def distances (intrinsic (from-list imported 2) "__AVX2__" (list bytes bytes) longs
+                 (fn (a b) (lanes 4 (fn (j) (sum-of (fn (i) (distance (vector-ref a (+ (* 8 j) i)) (vector-ref b (+ (* 8 j) i)))) 8))))))
+(def top-bits (intrinsic (from-list imported 3) "__AVX2__" (list bytes) 'i64      ; C's int, below 0 where the last byte's bit is set
+                (fn (a) (wrap-i32 (sum-of (fn (i) (if (>= (vector-ref a i) 128) (bit-shl 1 i) 0)) 32)))))
+(def popcount (intrinsic (from-list imported 4) "__POPCNT__" '(i64) 'i64 (fn (x) (sum-of (fn (i) (bit-and (bit-shr x i) 1)) 64))))
+(def hadd (intrinsic (from-list imported 5) "__AVX__" (list floats4 floats4) floats4
+            (fn (a b) (lanes 4 (fn (i) (let k (- i (mod i 2)) (let from (if (= (mod i 2) 0) a b) (+ (vector-ref from k) (vector-ref from (+ k 1))))))))))
+(def (next s) (bit-and (+% (*% s 6364136223846793005) 1442695040888963407) 9223372036854775807))
+(def (random n s f) (letrec go (fn (k s acc) (if (= k n) (list->vector acc) (go (+ k 1) (next s) (cons (f (/ s 65536)) acc)))) (go 0 (next s) nil)))
+(def (some-bytes s) (random 1024 s (fn (r) (mod r 256))))
+(def (some-floats s) (random 256 s (fn (r) (/ (int->float (- (mod r 2000001) 1000000)) 7.0))))
+(def (longs-of v n) (vec-of v (map n (range 0 (vec-lanes v)))))
+(def (tried label v f columns) (print " " label (vector-length (car columns)) "lanes:" (vec-difference c-load v f columns)))
+(tried "shuffle " bytes shuffle (list (some-bytes 1) (some-bytes 2)))
+(tried "adds    " bytes add-full (list (some-bytes 3) (some-bytes 4)))
+(tried "hadd    " floats4 hadd (list (some-floats 5) (some-floats 6)))
+;; results of another size, a number for each vector, said as one in every lane
+(tried "sad     " bytes (fn (xs) (vec-splat bytes `(let s ~(distances xs) (+ ~(vec-lane longs `s 0) (* 7 ~(vec-lane longs `s 3)))))) (list (some-bytes 7) (some-bytes 8)))
+(tried "movemask" bytes (fn (xs) (vec-splat bytes `(let m ~(top-bits xs) (bit-xor m (bit-shr m 13))))) (list (some-bytes 9)))
+(tried "popcnt  " (vec 'i64 4) (fn (xs) (vec-splat (vec 'i64 4) (popcount (list (vec-lane longs (car xs) 1))))) (list (random 256 10 (fn (r) (- (mod r 9223372036854775807) (bit-shr r 40))))))
+(def wrong (intrinsic (from-list imported 0) "__AVX2__" (list bytes bytes) bytes (fn (a k) (lanes 32 (fn (i) (vector-ref a (bit-and (vector-ref k i) 31)))))))
+(print "  a wrong meaning is found:" (pair? (vec-difference c-load bytes wrong (list (some-bytes 1) (some-bytes 2)))))
+
+(print "=== refused")
+(def (first-line s) (let k (string-find s "\n" 0) (if (< k 0) s (substring s 0 k))))
+(def (report label thunk) (print " " label (let r (try thunk) (if (car r) (cdr r) (first-line (cdr r))))))
+(report "lanes of another size:" (fn () (intrinsic (from-list imported 0) "__AVX2__" (list (vec 'u8 16) bytes) bytes shuffle-meaning)))
+(report "a name it hasn't:" (fn () (c-import "immintrin.h" '_mm256_no_such_thing)))
+(def later (intrinsic (from-list imported 1) "__NO_SUCH_MACHINE__" (list bytes bytes) bytes (fn (a b) a)))
+(print "  on a machine without it:" (let r (try (fn () (c-load (kernel 'k '((slice u8)) 'i64 `(fn (a) ~(vec-sum bytes (later (list (vec-load bytes `a `0) (vec-load bytes `a `0))))))))) (>= (string-find (if (car r) "" (cdr r)) "needs __NO_SUCH_MACHINE__" 0) 0)))
+
+(print "=== how many of a slice's bytes are x: compared 32 at a time, their top bits counted")
+(def count-code
+  `(fn (xs x)
+     (letrec go (fn (i n) (if (> (+ i 32) (vector-length xs)) (letrec rest (fn (i n) (if (>= i (vector-length xs)) n (rest (+ i 1) (if (= (vector-ref xs i) x) (+ n 1) n)))) (rest i n))
+                              (go (+ i 32) (+ n ~(popcount (list `(bit-and ~(top-bits (list (vec-eq bytes (vec-load bytes `xs `i) (vec-splat bytes `x)))) 4294967295)))))))
+       (go 0 0))))
+(def plain-code `(fn (xs x) (letrec go (fn (i n) (if (>= i (vector-length xs)) n (go (+ i 1) (if (= (vector-ref xs i) x) (+ n 1) n)))) (go 0 0))))
+(def count32 (kernel 'count32 '((slice u8) i64) 'i64 count-code))
+(def count1 (kernel 'count1 '((slice u8) i64) 'i64 plain-code))
+(def (first-of v n) (list->vector (map (fn (i) (vector-ref v i)) (range 0 n))))
+(def few (random 1000 12 (fn (r) (mod r 5))))
+(print "  C, run and one at a time agree:" (foldl (fn (ok n) (and ok (let v (first-of few n) (let a ((c-load count32) v 3) (and (= a ((c-load count1) v 3)) (= a ((run count-code) v 3))))))) #t '(0 1 31 32 33 64 1000)))
+(def dir (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/137a.XXXXXX")))
+(def setup "static volatile int64_t n = 8192, x = 3; static uint8_t A[8192];
+__attribute__((constructor)) static void fill(void) { unsigned s = 1; for (int i = 0; i < 8192; i++) s = s * 1103515245 + 12345, A[i] = (uint8_t)((s >> 8) % 5); }
+")
+(def (times try) (caddr (tune-times (tuner (string-append dir "/" (show try)) c-compile c-exec read-file write-file) (list (kernel-fast count32) (kernel-fast count1)) setup (fn (f) (string-append f "((msp_slice_u8){A, n}, x)")))))
+(def (leasts xs ys) (if (null? xs) nil (cons (if (< (car xs) (car ys)) (car xs) (car ys)) (leasts (cdr xs) (cdr ys)))))
+(def best (letrec go (fn (k ts) (if (or (<= (* 3 (car ts)) (cadr ts)) (= k 8)) ts (go (+ k 1) (leasts ts (times k))))) (go 1 (times 0))))
+(print "  over 3 times as fast as 135a's blocks:" (<= (* 3 (car best)) (cadr best)))
+(if (pair? (command-line)) (print "  ps:" best) nil)
+(def cleaned (c-exec "rm" (list "-r" dir)))

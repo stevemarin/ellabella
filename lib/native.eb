@@ -2126,9 +2126,9 @@
   (let* ((header (car args)) (names (cdr args))
          (local (file-exists? read header))
          (inc (if local (string-concat (list "#include \"" header "\"")) (string-concat (list "#include <" header ">"))))
-         (r (try (fn () (run-c "sh" (list "-c" (string-append "command -v clang > /dev/null || exit 127; printf '%s\n' \"$1\" | clang -x c -std=gnu11 -fsyntax-only -I . -Xclang -ast-dump=json -"
+         (r (try (fn () (if (intrinsics-header? header) (run-c "sh" (append (list "-c" (intrinsics-script) "sh" inc) (map symbol->string names))) (run-c "sh" (list "-c" (string-append "command -v clang > /dev/null || exit 127; printf '%s\n' \"$1\" | clang -x c -std=gnu11 -fsyntax-only -I . -Xclang -ast-dump=json -"
                                                                  " && printf '\\001' && { printf '%s\n' \"$1\" | cc -x c -std=gnu11 -E -dD -P -C -I . - 2>/dev/null || true; }")   ; 130: cc -E -dD too
-                                          "sh" inc))))))
+                                          "sh" inc)))))))
     (if (not (car r))
         (let msg (error-message (cdr r))
           (if (bytes-at? msg "the program failed (127)" 0) (lang-error "c-import needs clang")
@@ -2216,7 +2216,7 @@
              (list 'array (if (or (equal? elt "char") (equal? elt "const char")) 'char (c-field elt)) (cdr sp))))
           ((sym? (c-int qt)) (c-int qt))
           ((or (equal? qt "_Bool") (equal? qt "bool")) 'bool)
-          ((equal? qt "double") 'f64)    ; (81)
+          ((equal? qt "double") 'f64) ((pair? (c-vector qt (c-vectors))) (c-vector qt (c-vectors)))   ; (81, 137a)
           ((bytes-at? qt "enum " 0) 'i32)
           ((or (equal? qt "const char *") (equal? qt "char *")) 'cstr)
           ((bytes-at? qt "struct " 0) (list 'struct-ref (string->symbol (substring qt 7 (string-length qt)))))
@@ -4329,3 +4329,17 @@
 (def (drop-of xs k) (if (or (= k 0) (null? xs)) xs (drop-of (cdr xs) (- k 1))))
 (def (max-of xs) (if (null? (cdr xs)) (car xs) (let m (max-of (cdr xs)) (if (> (car xs) m) (car xs) m))))
 (def (min-of xs) (if (null? (cdr xs)) (car xs) (let m (min-of (cdr xs)) (if (< (car xs) m) (car xs) m))))
+
+;; ---------------------------------------------------------------- intrinsics' headers (137a)
+;; <immintrin.h>'s syntax tree is 200 MB of JSON: clang is asked for each
+;; name's own, and nothing is asked of the preprocessor. A vector of the
+;; header's is by its size and lane, as c-import gives it: (vec i64 4).
+(def (intrinsics-header? h) (ends-with-str? h "intrin.h"))
+(def (intrinsics-script)
+  "command -v clang > /dev/null || exit 127; h=$1; shift; echo '{\"inner\": ['; for n; do printf '%s\n' \"$h\" | clang -x c -std=gnu11 -fsyntax-only -Xclang -ast-dump=json -Xclang -ast-dump-filter=\"$n\" - | sed 's/^}$/},/' || exit 1; done; echo '{}]}'; printf '\\001'")
+(def (c-vectors)
+  '(("__m256d" f64 4) ("__m256i" i64 4) ("__m256" f32 8) ("__m128d" f64 2) ("__m128i" i64 2) ("__m128" f32 4)
+    ("__attribute__((__vector_size__(4 * sizeof(double)))) double" f64 4) ("__attribute__((__vector_size__(4 * sizeof(long long)))) long long" i64 4)
+    ("__attribute__((__vector_size__(8 * sizeof(float)))) float" f32 8) ("__attribute__((__vector_size__(2 * sizeof(double)))) double" f64 2)
+    ("__attribute__((__vector_size__(2 * sizeof(long long)))) long long" i64 2) ("__attribute__((__vector_size__(4 * sizeof(float)))) float" f32 4)))
+(def (c-vector qt ts) (cond ((null? ts) #f) ((equal? qt (car (car ts))) (cons 'vec (cdr (car ts)))) (else (c-vector qt (cdr ts)))))

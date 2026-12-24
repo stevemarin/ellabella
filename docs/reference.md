@@ -946,9 +946,12 @@ C function from its definition's text, with `f` its meaning at stage 0. That the
 
 [lib/intrinsics.eb](../lib/intrinsics.eb) has instructions those can't say (137): `(vec-fma v a b c)`, rounded once,
 `(vec-hadd v a b)`, `(vec-gather v xs k)`, whose indices are checked, and `(vec-signs v a)`. Their C uses the
-instruction where the compiler's flags have it and computes the same bits otherwise.
-`(vec-difference c-load v f columns)` is the first lane where the C and the stage-0 meaning of `f` differ, or `#f`: a
-test for one made with `c-inline`.
+instruction where the compiler's flags have it and computes the same bits otherwise. Any other is imported (137a):
+`c-import` reads an instruction's declaration from `<immintrin.h>`, `__m256i` as `(vec i64 4)` and `__m256d` as
+`(vec f64 4)`, and `(intrinsic cf flag params result f)` is a function of a list of code, its lanes as `params` and
+`result` say, `f` its meaning on vectors at stage 0, and `flag` the macro the compiler defines where the machine has it
+(`"__AVX2__"`); C built without it doesn't compile. `(vec-difference c-load v f columns)` is the first lane where the C
+and the stage-0 meaning of `f` differ, or `#f`: a test for one made with `c-inline`.
 
 A loop whose iterations are independent runs over the machine's processors (138), with
 [lib/parallel.eb](../lib/parallel.eb): ``(par-for n grain (fn (i) `(vector-set! out ~i ...)))`` is code for one,

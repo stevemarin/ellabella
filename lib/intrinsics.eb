@@ -7,10 +7,17 @@
 ;;                          out of range traps (AVX2)
 ;;   (vec-signs v a)        an i64: bit k is 1 where lane k is below 0 or is -0.0
 ;;                          (AVX's movemask; a NaN's bit is 0, whatever its sign)
+;;   (intrinsic cf flag params result f)
+;;       a function of a list of code, from an instruction a header has (137a): cf is what
+;;       c-import gives for its name in <immintrin.h>, flag the macro cc
+;;       defines where the machine has it ("__AVX2__"), params and result what
+;;       its vectors are read as, each (vec t n) of the header's size, or i64
+;;       or f64, and f its meaning, of vectors of the lanes and numbers. C
+;;       for a machine without it isn't compiled
 ;;   (fma a b c)            what vec-fma does to a lane, exactly, in integers
 ;;   (vec-difference load v f columns)
 ;;       the first lane where C and run differ on (f args), args code for as
-;;       many vectors as columns, equally long vectors of numbers (a multiple
+;;       many vectors as columns, equally long vectors of v's numbers (a multiple
 ;;       of n): (lane's arguments C's run's), or #f. load is c-load. How an
 ;;       operation's two meanings are tested.
 ;;
@@ -21,7 +28,7 @@
 (import "slices.eb")
 (import "vec.eb")
 
-(export vec-fma vec-hadd vec-gather vec-signs fma vec-difference)
+(export vec-fma vec-hadd vec-gather vec-signs fma vec-difference intrinsic)
 
 ;; ---------------------------------------------------------------- a * b + c, rounded once
 ;; x = m * 2^e, m an integer, for a finite x: (m . e)
@@ -120,10 +127,38 @@
                                              (go (+ i ~(lift n))))))
                     (go 0))))
          (xs (list->vector (foldl (fn (acc c) (append acc (vector->list c))) nil columns)))
-         (zero (list->vector (map (fn (i) (if (eq? t 'f64) 0.0 0)) (range 0 m))))
+         (zero (list->vector (map (fn (i) (if (float-lanes? v) 0.0 0)) (range 0 m))))
          (c (cadr ((load (kernel 'difference (list s (list 'inout s)) 'i64 code)) xs zero)))
          (r (let out (transient zero) (do ((run code) xs out) (freeze! out)))))
     (letrec go (fn (i) (cond ((= i m) #f)
-                             ((if (eq? t 'f64) (eq? (vector-ref c i) (vector-ref r i)) (= (vector-ref c i) (vector-ref r i))) (go (+ i 1)))
+                             ((if (float-lanes? v) (eq? (vector-ref c i) (vector-ref r i)) (= (vector-ref c i) (vector-ref r i))) (go (+ i 1)))
                              (else (list (map (fn (col) (vector-ref col i)) columns) (vector-ref c i) (vector-ref r i)))))
       (go 0))))
+
+;; ---------------------------------------------------------------- one a header has (137a)
+(def (intrinsic cf flag params result f)
+  (let* ((r (if (and (record-of? cf 'prim) (= (length (record-fields cf)) 4)) (record-get cf 'prim 3) (error "intrinsic: not a C function, from c-import")))
+         (name (record-get r 'c-function 0)) (theirs (record-get r 'c-function 1)) (out (record-get r 'c-function 2)))
+    (do (if (= (length params) (length theirs)) nil (error (string-append "intrinsic: " name) "takes" (length theirs) "arguments, given" (length params)))
+        (each-pair (fn (p t) (fits-header name p t)) params theirs) (fits-header name result out)
+        (let cfn (c-inline (string-concat (cons "msp_" (cons name (map (fn (p) (string-append "_" (value-name p))) (append params (list result))))))
+                           (map value-type params) (value-type result)
+                           (let* ((head (string-concat (list "static inline " (value-c result) " msp_" name (string-concat (map (fn (p) (string-append "_" (value-name p))) (append params (list result)))) "("
+                                                             (listed (numbered-with (fn (k p) (string-concat (list (value-c p) " a" (show k)))) params)) ")"))))
+                             (string-concat (list "#ifdef __FRAMAC__\n/*@ assigns \\nothing; */\n" head ";\n#else\n#include <" (record-get r 'c-function 3) ">\n#ifndef " flag "\n#error \"" name " needs " flag "\"\n#endif\n" head
+                                                  " { return (" (value-c result) ")" name "(" (listed (numbered-with (fn (k t) (string-concat (list (header-cast t) "a" (show k)))) theirs)) "); }\n#endif")))
+                           f)
+          (fn (args) (vec-call cfn args))))))
+(def (each-pair f xs ys) (if (null? xs) nil (do (f (car xs) (car ys)) (each-pair f (cdr xs) (cdr ys)))))
+(def (numbered-with f xs) (letrec go (fn (k xs) (if (null? xs) nil (cons (f k (car xs)) (go (+ k 1) (cdr xs))))) (go 0 xs)))
+(def (listed xs) (if (null? xs) "void" (string-concat (cons (car xs) (map (fn (x) (string-append ", " x)) (cdr xs))))))
+(def (value-type p) (if (sym? p) p (vec-type p)))
+(def (value-name p) (if (sym? p) (symbol->string p) (string-append (symbol->string (vec-elem p)) (string-append "x" (show (vec-lanes p))))))
+(def (value-c p) (cond ((eq? p 'i64) "int64_t") ((eq? p 'f64) "double") (else (string-append "msp_" (value-name p)))))
+(def (elem-size t) (cond ((memq t '(i64 f64)) 8) ((memq t '(i32 f32)) 4) (else 1)))
+(def (header-cast t)                 ; a vector as the header's, by its size and kind of lane
+  (if (not (pair? t)) ""
+      (string-concat (list "(__m" (show (* 8 (* (elem-size (cadr t)) (caddr t)))) (cond ((eq? (cadr t) 'f64) "d") ((eq? (cadr t) 'f32) "") (else "i")) ")"))))
+(def (fits-header name p t)
+  (if (if (sym? p) (if (eq? p 'f64) (eq? t 'f64) (and (sym? t) (not (eq? t 'f64)))) (and (pair? t) (and (eq? (car t) 'vec) (= (* (elem-size (vec-elem p)) (vec-lanes p)) (* (elem-size (cadr t)) (caddr t))))))
+      nil (error (string-append "intrinsic: " name) "has" t "in its header, not" (value-type p))))

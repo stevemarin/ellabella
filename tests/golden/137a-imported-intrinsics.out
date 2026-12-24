@@ -1,0 +1,22 @@
+=== what the header says
+  ("_mm256_shuffle_epi8" ((vec i64 4) (vec i64 4)) (vec i64 4))
+  ("_mm256_adds_epu8" ((vec i64 4) (vec i64 4)) (vec i64 4))
+  ("_mm256_sad_epu8" ((vec i64 4) (vec i64 4)) (vec i64 4))
+  ("_mm256_movemask_epi8" ((vec i64 4)) i32)
+  ("_mm_popcnt_u64" (u64) i64)
+  ("_mm256_hadd_pd" ((vec f64 4) (vec f64 4)) (vec f64 4))
+=== each with its meaning: the first lane where C and run differ, or #f
+  shuffle  1024 lanes: #f
+  adds     1024 lanes: #f
+  hadd     256 lanes: #f
+  sad      1024 lanes: #f
+  movemask 1024 lanes: #f
+  popcnt   256 lanes: #f
+  a wrong meaning is found: #t
+=== refused
+  lanes of another size: LangError: intrinsic: _mm256_shuffle_epi8 has (vec i64 4) in its header, not (vec u8 16)
+  a name it hasn't: LangError: c-import: nothing named _mm256_no_such_thing in immintrin.h
+  on a machine without it: #t
+=== how many of a slice's bytes are x: compared 32 at a time, their top bits counted
+  C, run and one at a time agree: #t
+  over 3 times as fast as 135a's blocks: #t

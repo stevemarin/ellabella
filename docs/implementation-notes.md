@@ -564,6 +564,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   instead makes the iterations a static function and calls `msp_parallel`, which the glue defines (`par-glue`) through
   `eb_kh`'s last entry, `par` (runtime/eb.c's `eb_kh_par`). A chunk has a `setjmp` of its own, so `msp_trap_to` and
   `msp_trap_what` are per thread. `par-independent!` decides whether the kernel is made at all, plain or fast.
+- Since 137a a header whose name ends in `intrin.h` is read by clang with `-ast-dump-filter` for each name wanted: the
+  whole AST of `<immintrin.h>` is too large to read each time. A macro there (`_mm256_slli_epi64` is a function,
+  `_mm256_extract_epi64` isn't) has no declaration, so it can't be imported.
 - Since 136a an operation of lib/vec.eb has two C texts: GCC's vectors, and under `__FRAMAC__` a contract over the
   slice it reads or writes, so WP checks a vector loop's indices (but not `vec-fold`'s, whose loads are taken as
   proved, nor that a loop stepping by its lanes ends) and takes the lanes on trust, as `run` against the C tests them.

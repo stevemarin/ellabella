@@ -14,6 +14,6 @@
   par-map's processes, each with threads of its own: #t #t
 === a loop of about 10 microseconds, and C on its own
   a loop of under 30 microseconds in order: #t
-  the grain tune chooses is over threads, 1.5 times as fast or more: #t
+  the grain tune chooses is over threads, 1.5 times as fast or more (if the machine isn't busy): #t
   the same numbers for each grain: #t
   a program in C, a sum over threads 1001 times: 6243750 1 and here: 6243750.0
