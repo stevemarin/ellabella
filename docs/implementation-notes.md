@@ -528,6 +528,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 124c `static-name?` takes `in-def`: a `print` a def the statement reaches names is static, noted in its `seen`
   as `%prints`, so `static-form?` answers `'prints`; a suggestion's slot 6 and the JSON's `prints` say so, and
   `prof-suggest-out` and server.js's diagnostic add that its lines would be printed while building.
+- Since 139 a kernel's glue takes a string for a slice of `i64`, `f64` or `bool`: its elements' bytes, which is what an
+  array's data is. A `(slice t)` points into the string; an `(inout (slice t))` gets a copy with a word before it
+  saying it came from a string, so what comes back is a string too (`kslice-bytes`, cgen.eb). lib/array-kernel.eb
+  flattens each array parameter into that slice, its named sizes and, for `strided`, its offset and strides. Its
+  indices are records holding which size they are below, compared while the code is made, so the kernel has no test for
+  them but the slice's.
 - Since 139 an operator with a dot builds `(dotted op a b)`, and the prelude's `dotted` splice flattens the tree of
   them under it into `(dotted-call 'tree (list leaf ...))`: the first record among the leaves gives the `dotted`
   instance whose `fuse` runs it. lib/ndarray.ella's `plan` compiles the tree to a stack program for `array-fuse`

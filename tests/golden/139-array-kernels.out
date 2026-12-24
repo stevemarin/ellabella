@@ -1,0 +1,19 @@
+=== the matrix product
+(((2 4) #t #t) ((1 1) #t #t) ((7 6) #t #t) ((16 16) #t #t) ((3 2) #t #t) ((0 2) #t #t))
+a transpose, a slice: ((3 5) #t #t)
+3 by 4 by 2, known now: (#t #t)
+a size:   LangError: matmul: b has the shape (4 k), not (3 4)
+another:  LangError: matmul: b has the shape (4 2), not (3 4)
+a kind:   LangError: matmul: b is an array of f64, not of i64
+an axis:  LangError: matmul: b has the shape (m k), not (4)
+
+=== a stencil, on a view as it is
+((40 30) #t) ((30 40) #t) ((17 1) #t)
+ten steps: #t
+outside:  LangError: near: i + 1 may be outside its axis: the loop leaves out the first 0 and the last 0
+a size:   LangError: an index along an axis of size n used on one of size m in b
+
+=== a result and arrays, an index tested, over threads
+((7 [1, 3, 1, 0, 0, 1, 0, 0, 0, 1] [false, false, false, true, false, true, false]) #t)
+out of it: LangError: counts: seen: an index out of its axis
+#t

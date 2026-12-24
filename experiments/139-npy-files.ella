@@ -1,0 +1,44 @@
+# 139: NumPy's .npy files
+#
+#   ./eb experiments/139-npy-files.ella
+#
+# lib/npy.ella reads the bytes numpy.save wrote into an array, and writes an
+# array as numpy.load reads it. 139/npy.py wrote the files here with NumPy.
+
+import "../lib/array.eb"
+import "../lib/npy.ella"
+
+def file(name): read_file(string_append("139/", name, ".npy"))
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r)))
+def first_line(s):
+    k = string_find(s, "\n", 0)
+    if k < 0: s else: substring(s, 0, k)
+
+def cut(s, n):  # its first n bytes
+    b = transient("")
+    for i in 0..n: push!(b, string_ref(s, i))
+    freeze!(b)
+
+print("=== what NumPy wrote")
+for name in ["ints", "floats", "columns", "bools", "one", "none"]:
+    a = npy_array(file(name))
+    print(name, array_kind(a), shape(a), a)
+print("the same in column order:", npy_array(file("columns")) == npy_array(file("floats")))
+
+print("")
+print("=== and what it would")
+for name in ["ints", "floats", "bools", "one", "none"]:
+    print(name, npy_bytes(npy_array(file(name))) == file(name))
+a = npy_array(file("ints"))
+view = transpose(a[_, 1..3]) .* 2
+print("a view, there and back:  ", npy_array(npy_bytes(view)) == view, npy_array(npy_bytes(a[1..2])) == a[1..2])
+
+print("")
+print("=== errors")
+ints = file("ints")
+report("floats of 4 bytes:", () => npy_array(file("narrow")))
+report("not one:          ", () => npy_array("hello, this is text"))
+report("cut short:        ", () => npy_array(cut(ints, string_length(ints) - 8)))
+report("in its header:    ", () => npy_array(cut(ints, 60)))

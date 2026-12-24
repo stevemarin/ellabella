@@ -4112,6 +4112,9 @@ static void eb_anext(const eb_afuse *a, int64_t *at, int64_t *ix) {
     ix[d] = 0;
   }
 }
+EB_AFAST static void eb_abools(char *restrict o, const eb_cell *restrict r, int64_t n) {
+  for (int64_t j = 0; j < n; j++) o[j] = (char)r[j].i;
+}
 /* (array-fuse prog inputs shape kind) -> the elements, row by row, a string */
 static V eb_array_fuse(V prog, V inputs, V shape, V kindv) {
   eb_afuse a;
@@ -4125,7 +4128,7 @@ static V eb_array_fuse(V prog, V inputs, V shape, V kindv) {
     for (int64_t i = 0; i < m; i += EB_AB) {
       int64_t n = m - i < EB_AB ? m - i : EB_AB;
       const eb_cell *r = eb_ablock(&a, at, i, n, t, kind == 2 ? 0 : (eb_cell *)o);
-      if (kind == 2) for (int64_t j = 0; j < n; j++) o[j] = (char)r[j].i;
+      if (kind == 2) eb_abools(o, r, n);
       else if ((const char *)r != o) memcpy(o, r, (size_t)n * sizeof *r);
       o += n * eb_asize(kind);
     }
@@ -4161,6 +4164,25 @@ EB_AFAST static void eb_ajoin(int op, int flt, eb_cell *restrict r, const eb_cel
   else if (op == 2) for (i = 0; i < n; i++) r[i].i = p[i].i < r[i].i ? p[i].i : r[i].i;
   else for (i = 0; i < n; i++) r[i].i = p[i].i > r[i].i ? p[i].i : r[i].i;
 }
+/* the greatest of sign * p[i], n a multiple of 16 and not 0, or a NaN if one is */
+typedef double eb_av4 __attribute__((vector_size(32), aligned(8), may_alias));
+typedef int64_t eb_aw4 __attribute__((vector_size(32)));
+EB_AFAST static double eb_amost(const eb_cell *p, int64_t n, double sign) {
+  eb_av4 m[4], s = {sign, sign, sign, sign};
+  eb_aw4 odd = {0};
+  for (int k = 0; k < 4; k++) m[k] = s * *(const eb_av4 *)(p + 4 * k);
+  for (int64_t i = 0; i < n; i += 16)
+    for (int k = 0; k < 4; k++) {
+      eb_av4 x = s * *(const eb_av4 *)(p + i + 4 * k);
+      eb_aw4 c = x > m[k];
+      m[k] = (eb_av4)(((eb_aw4)x & c) | ((eb_aw4)m[k] & ~c));
+      odd |= x != x;
+    }
+  double r = m[0][0];
+  for (int k = 1; k < 16; k++)
+    if (m[k / 4][k % 4] > r) r = m[k / 4][k % 4];
+  return odd[0] | odd[1] | odd[2] | odd[3] ? NAN : r;
+}
 static void eb_afold(int op, int flt, eb_cell *r, const eb_cell *p, int64_t n) {
   if (op == 0 && flt) { r->f += eb_asum_block(p, n); return; }
   if (op == 0) { /* its partial sums may pass 64 bits, if it doesn't */
@@ -4171,7 +4193,13 @@ static void eb_afold(int op, int flt, eb_cell *r, const eb_cell *p, int64_t n) {
     return;
   }
   int64_t i = 0;
-  if (op > 1 && n >= 512) { /* in any order the least, the greatest, all and any are the same */
+  if (flt && (op == 2 || op == 3) && n >= 16) {
+    double sign = op == 2 ? -1.0 : 1.0;
+    eb_cell m;
+    m.f = sign * eb_amost(p, n & ~(int64_t)15, sign);
+    eb_ajoin(op, flt, r, &m, 1);
+    i = n & ~(int64_t)15;
+  } else if (op > 1 && n >= 512) { /* in any order the least, the greatest, all and any are the same */
     eb_cell w[256];
     memcpy(w, p, sizeof w);
     for (i = 256; i + 256 <= n; i += 256) eb_ajoin(op, flt, w, p + i, 256);

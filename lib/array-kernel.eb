@@ -1,0 +1,196 @@
+;; array-kernel.eb — kernels that take and make arrays (139).
+;;
+;; In a kernel an array is a slice of its elements and a stride for each axis:
+;; lib/array.eb's arrays go in without a conversion, and a view goes in as it
+;; is. The body is code made by functions of handles, as in lib/slices.eb.
+;;
+;;   (array-kernel name params result gen)   a kernel; params ((name type) ...), a type one of
+;;       (array t (n m))    t i64, f64 or bool; an axis's size is a number, known now
+;;                          and written into the code, or a name, known at a
+;;                          call: every axis of that name has the same size.
+;;                          Its elements are next to each other, row by row (a
+;;                          view that isn't so is copied)
+;;       (strided t (n m))  the same, a view as it is: its strides are passed
+;;       (out t (n m))      an array the kernel makes, 0 where it writes nothing;
+;;                          its named sizes are other parameters'
+;;       i64 f64 ...        a number
+;;     result: what the code gives, or 'nil if only the arrays matter; gen gets
+;;     a handle for each array and the code of each number, and returns code
+;;   (array-call k load)    a function of the arrays and numbers that aren't
+;;                          out: its outs (the one, or a list), after the
+;;                          result if there is one. load is c-load
+;;   (array-run k)          the same, by run: what the kernel means
+;;
+;; In gen:
+;;   (for-axis a k f)       (f i) for each index i of a's axis k; its value is 0
+;;   (for-inside a k lo hi f)  the same without the first lo and the last hi
+;;   (fold-axis a k zero f) (f acc i) from zero, along the axis
+;;   (par-axis a k grain f) for-axis over threads (138), its iterations independent
+;;   (aref a i ...)         an element; (aset! a x i ...) writes one of an out's
+;;   (near i c)             the index i + c, c a number: an error now unless the
+;;                          loop i is from left room for it
+;;   (axis-size a k)        a number, or code for one
+;; An index is one a loop over an axis of the same size gave, so it is in range
+;; without a test; a number below a size known now; or other code, tested where
+;; it is used.
+
+(import "ndarray.ella")
+(import "parallel.eb")
+(export array-kernel array-kernel-c array-call array-run
+        for-axis for-inside fold-axis par-axis aref aset! near axis-size)
+
+(record akernel (name any) (params any) (result any) (kernel any) (code any))
+(record handle (name any) (kind any) (data any) (sizes any) (from any) (strides any))   ; a stride or from: a number, or code; a size: a number, or (name . code)
+(record axis-index (code any) (size any) (before int) (after int))   ; size as handles have it, a number or a name
+
+(def (array-kernel-c k) (akernel-kernel k))
+(def (kind-of-param t) (if (pair? t) (car t) 'number))
+(def (named-sizes params)            ; in the order they first appear
+  (foldl (fn (acc p) (if (pair? (cadr p))
+                         (foldl (fn (acc s) (if (or (int? s) (in-syms? s acc)) acc (append acc (list s)))) acc (caddr (cadr p)))
+                         acc))
+         nil params))
+(def (flat-types params)
+  (append (map (fn (s) 'i64) (named-sizes params))
+          (flat (fn (p) (let t (cadr p)
+                  (cond ((not (pair? t)) (list t))
+                        ((eq? (car t) 'array) (list (list 'slice (cadr t))))
+                        ((eq? (car t) 'out) (list (list 'inout (list 'slice (cadr t)))))
+                        ((eq? (car t) 'strided) (cons (list 'slice (cadr t)) (cons 'i64 (map (fn (s) 'i64) (caddr t)))))
+                        (else (error "array-kernel: a parameter is (array t sizes), (strided t sizes), (out t sizes) or a number's type, not" t)))))
+                params)))
+(def (flat f xs) (foldl (fn (acc x) (append acc (f x))) nil xs))
+(def (firsts xs n) (if (= n 0) nil (cons (car xs) (firsts (cdr xs) (- n 1)))))
+(def (after xs n) (if (= n 0) xs (after (cdr xs) (- n 1))))
+
+(def (is? a n) (and (int? a) (= a n)))   ; = on code is code
+(def (times a b)                     ; what is known now is computed now
+  (cond ((and (int? a) (int? b)) (* a b)) ((or (is? a 0) (is? b 0)) 0) ((is? a 1) b) ((is? b 1) a)
+        (else `(* ~(coded a) ~(coded b)))))
+(def (plus a b) (cond ((and (int? a) (int? b)) (+ a b)) ((is? a 0) b) ((is? b 0) a) (else `(+ ~(coded a) ~(coded b)))))
+(def (coded x) (if (int? x) (lift x) x))
+(def (row-strides sizes) (if (null? sizes) nil (cons (foldr times 1 (cdr sizes)) (row-strides (cdr sizes)))))
+
+(def (array-kernel name params result gen)
+  (let* ((names (named-sizes params)) (types (flat-types params))
+         (labels (append names (flat (fn (p) (if (eq? (kind-of-param (cadr p)) 'strided)
+                                                 (cons (car p) (cons (symbol-append (car p) '-from) (map (fn (s) (symbol-append (car p) '-step)) (caddr (cadr p)))))
+                                                 (list (car p))))
+                                     params)))
+         (code (gen-fn labels
+                 (fn (xs)
+                   (let env (zip names (firsts xs (length names)))
+                     (letrec go (fn (ps xs acc)
+                                  (if (null? ps) (let body (apply gen (foldl (fn (r x) (cons x r)) nil acc)) (if (eq? result 'nil) `(do ~body 0) body))
+                                      (let t (cadr (car ps))
+                                        (if (not (pair? t)) (go (cdr ps) (cdr xs) (cons (car xs) acc))
+                                            (let* ((sizes (map (fn (s) (if (int? s) s (cons s (cdr (assoc s env))))) (caddr t)))
+                                                   (codes (map (fn (s) (if (int? s) s (cdr s))) sizes))
+                                                   (n (if (eq? (car t) 'strided) (+ (length sizes) 1) 0)))
+                                              (go (cdr ps) (after xs (+ n 1))
+                                                  (cons (make-handle (car (car ps)) (cadr t) (car xs) sizes (if (= n 0) 0 (cadr xs))
+                                                                     (if (eq? (car t) 'strided) (firsts (cddr xs) (- n 1)) (row-strides codes)))
+                                                        acc)))))))
+                       (go params (after xs (length names)) nil)))))))
+    (make-akernel name params result (kernel name types (if (eq? result 'nil) 'i64 result) code 'fast) code)))
+(def (zip xs ys) (if (null? xs) nil (cons (cons (car xs) (car ys)) (zip (cdr xs) (cdr ys)))))
+
+;; ---------------------------------------------------------------- the body's
+(def (size-code s) (if (int? s) (lift s) (cdr s)))
+(def (same-size? s t) (if (int? s) (and (int? t) (= s t)) (and (pair? t) (eq? (car s) (car t)))))
+(def (size-text s) (if (int? s) (show s) (show (car s))))
+(def (axis-size a k) (let s (nth (handle-sizes a) k) (if (int? s) s (cdr s))))
+(def (for-axis a k f) (for-inside a k 0 0 f))
+(def (end-of s hi) (cond ((int? s) (lift (- s hi))) ((= hi 0) (cdr s)) (else `(- ~(cdr s) ~(lift hi)))))
+(def (for-inside a k lo hi f)
+  (let s (nth (handle-sizes a) k)
+    `(letrec go (fn (i) (if (>= i ~(end-of s hi)) 0 (do ~(f (make-axis-index `i s lo hi)) (go (+ i 1))))) (go ~(lift lo)))))
+(def (fold-axis a k zero f)
+  (let s (nth (handle-sizes a) k)
+    `(letrec go (fn (i acc) (if (>= i ~(size-code s)) acc (go (+ i 1) ~(f `acc (make-axis-index `i s 0 0))))) (go 0 ~zero))))
+(def (par-axis a k grain f)
+  (let s (nth (handle-sizes a) k) (par-for (size-code s) grain (fn (i) (f (make-axis-index i s 0 0))))))
+(def (near i c)
+  (cond ((or (code? i) (not (axis-index? i))) (error "near: the index of a loop over an axis, not" i))
+        ((or (< (+ (axis-index-before i) c) 0) (< (- (axis-index-after i) c) 0))
+         (error (string-append "near: i + " (string-append (show c) " may be outside its axis: the loop leaves out the first")) (axis-index-before i) "and the last" (axis-index-after i)))
+        (else (make-axis-index (if (= c 0) (axis-index-code i) (if (< c 0) `(- ~(axis-index-code i) ~(lift (- 0 c))) `(+ ~(axis-index-code i) ~(lift c))))
+                               (axis-index-size i) (+ (axis-index-before i) c) (- (axis-index-after i) c)))))
+(def (index-in a k i)                ; i in axis k of a, as code or a number
+  (let s (nth (handle-sizes a) k)
+    (cond ((code? i) (tested i s a))
+          ((axis-index? i)
+           (if (same-size? s (axis-index-size i)) (axis-index-code i)
+               (error (string-append "an index along an axis of size " (string-append (size-text (axis-index-size i)) (string-append " used on one of size " (size-text s)))) 'in (handle-name a))))
+          ((and (int? i) (int? s)) (if (and (>= i 0) (< i s)) i (error "the index" i "is out of an axis of size" s 'in (handle-name a))))
+          ((int? i) (tested (lift i) s a))
+          (else (error "an index is a loop's, a number or code, not" i)))))
+(def (tested i s a)
+  `(let at ~i (if (if (>= at 0) (< at ~(size-code s)) #f) at (error ~(lift (string-append (show (handle-name a)) ": an index out of its axis"))))))
+(def (place a is)
+  (if (not (= (length is) (length (handle-sizes a))))
+      (error "an array of" (length (handle-sizes a)) "axes takes as many indices, not" (length is) 'in (handle-name a))
+      (letrec go (fn (k is ss) (if (null? is) 0 (plus (times (index-in a k (car is)) (car ss)) (go (+ k 1) (cdr is) (cdr ss)))))
+        (coded (plus (handle-from a) (go 0 is (handle-strides a)))))))
+(def (element a is) `(vector-ref ~(handle-data a) ~(place a is)))
+(def (element-set! a x is) `(vector-set! ~(handle-data a) ~(place a is) ~(if (code? x) x (lift x))))
+(def~ index-list (fn (is) (gen-app `list (map (fn (s) (code-of s nil)) is))))
+(def~ (aref a . is) `(element ~(code-of a nil) ~(index-list is)))
+(def~ (aset! a x . is) `(element-set! ~(code-of a nil) ~(code-of x nil) ~(index-list is)))
+
+;; ---------------------------------------------------------------- calling one
+(def (call-error k parts) (error (foldl string-append (show (akernel-name k)) (cons ": " (map (fn (x) (if (str? x) x (show x))) parts)))))
+(def (sizes-met k p a env)           ; the sizes a gives p's names, onto env
+  (let* ((t (cadr p)) (want (caddr t)))
+    (do (if (ndarray? a) nil (call-error k (list "expected an array for " (car p) ", got " a)))
+        (if (eq? (ndarray-kind a) (cadr t)) nil (call-error k (list (car p) " is an array of " (cadr t) ", not of " (ndarray-kind a))))
+        (if (= (length want) (length (ndarray-shape a))) nil (call-error k (list (car p) " has the shape " want ", not " (ndarray-shape a))))
+        (letrec go (fn (ws ss env)
+                     (if (null? ws) env
+                         (let* ((w (car ws)) (known (if (int? w) (cons w w) (assoc-or w env))))
+                           (cond ((eq? known #f) (go (cdr ws) (cdr ss) (append env (list (cons w (car ss))))))
+                                 ((= (cdr known) (car ss)) (go (cdr ws) (cdr ss) env))
+                                 (else (call-error k (list (car p) " has the shape " (map (fn (w) (let b (if (int? w) #f (assoc-or w env)) (if (eq? b #f) w (cdr b)))) want)
+                                                         ", not " (ndarray-shape a))))))))
+          (go want (ndarray-shape a) env)))))
+(def (assoc-or k xs) (cond ((null? xs) #f) ((eq? (car (car xs)) k) (car xs)) (else (assoc-or k (cdr xs)))))
+(def (out? p) (eq? (kind-of-param (cadr p)) 'out))
+(def (made-shape k p env) (map (fn (w) (if (int? w) w (let b (assoc-or w env) (if (eq? b #f) (call-error k (list "no argument gives " (car p) "'s size " w)) (cdr b))))) (caddr (cadr p))))
+(def (array-args k args data zeros)  ; -> (the flat arguments . the sizes)
+  (letrec go (fn (ps as env flat)
+               (cond ((null? ps)
+                      (if (pair? as) (call-error k (list (length as) " arguments too many"))
+                          (cons (append (map (fn (s) (cdr (assoc s env))) (named-sizes (akernel-params k)))
+                                        (foldl (fn (r x) (append (if (out? (car x)) (list (zeros (cadr (cadr (car x))) (made-shape k (car x) env))) (cdr x)) r)) nil flat))
+                                env)))
+                     ((out? (car ps)) (go (cdr ps) as env (cons (list (car ps)) flat)))
+                     ((null? as) (call-error k (list "no argument for " (car (car ps)))))
+                     ((not (pair? (cadr (car ps)))) (go (cdr ps) (cdr as) env (cons (list (car ps) (car as)) flat)))
+                     (else
+                      (let* ((a (car as)) (env2 (sizes-met k (car ps) a env)))
+                        (go (cdr ps) (cdr as) env2
+                            (cons (cons (car ps)
+                                        (if (eq? (car (cadr (car ps))) 'strided)
+                                            (cons (data (array-whole a)) (cons (ndarray-offset a) (ndarray-strides a)))
+                                            (list (data (array-packed a)))))
+                                  flat))))))
+    (go (akernel-params k) args nil nil)))
+(def (given k r outs)                ; the result, if there is one, and the arrays made
+  (let xs (if (eq? (akernel-result k) 'nil) outs (cons r outs)) (if (and (pair? xs) (null? (cdr xs))) (car xs) xs)))
+(def (outs-of k) (foldr (fn (p r) (if (out? p) (cons p r) r)) nil (akernel-params k)))
+(def (array-call k load)
+  (let f (load (akernel-kernel k))
+    (fn (args)
+      (let* ((r (array-args k args (fn (a) (ndarray-data a)) (fn (kind s) (ndarray-data (array-zeros kind s))))) (v (apply f (car r))) (outs (outs-of k)))
+        (if (null? outs) v
+            (given k (car v) (map (fn (px) (array-of-data (cadr (cadr (car px))) (made-shape k (car px) (cdr r)) (cdr px))) (zip outs (cdr v)))))))))
+(def (array-run k)
+  (let f (run (akernel-code k))
+    (fn (args)
+      (let* ((made (transient (vector))) (plain (fn (a) (list->vector (elements (reshape a (list (size a)))))))
+             (r (array-args k args plain (fn (kind s) (let b (transient (plain (array-zeros kind s))) (do (push! made b) b)))))
+             (v (apply f (car r))))
+        (given k v (map (fn (px) (let* ((t (cadr (car px))) (xs (vector->list (freeze! (cdr px)))))
+                                   (array-of (cadr t) (made-shape k (car px) (cdr r)) xs)))
+                        (zip (outs-of k) (foldl (fn (r b) (cons b r)) nil (vector->list (freeze! made))))   ; array-args made the last first
+                        ))))))

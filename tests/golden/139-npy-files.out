@@ -1,0 +1,22 @@
+=== what NumPy wrote
+ints i64 (3 4) [[-3, -2, -1, 0], [1, 2, 3, 4], [5, 6, 7, 8]]
+floats f64 (2 3) [[0.0, 0.14285714285714285, 0.2857142857142857], [0.42857142857142855, 0.5714285714285714, 0.7142857142857143]]
+columns f64 (2 3) [[0.0, 0.14285714285714285, 0.2857142857142857], [0.42857142857142855, 0.5714285714285714, 0.7142857142857143]]
+bools bool (5) [true, false, true, false, true]
+one f64 nil 2.5
+none f64 (0 3) []
+the same in column order: #t
+
+=== and what it would
+ints #t
+floats #t
+bools #t
+one #t
+none #t
+a view, there and back:   #t #t
+
+=== errors
+floats of 4 bytes: LangError: npy_array: elements of type "<f4", not '<i8', '<f8' or '|b1'
+not one:           LangError: npy_array: not a .npy file
+cut short:         LangError: npy_array: a shape of 12 elements, and bytes for 11
+in its header:     LangError: npy_array: the file ends in its header

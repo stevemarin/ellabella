@@ -620,9 +620,9 @@ print(span_least())
 
 ### 8.10 Arrays
 
-lib/array.eb (139) has arrays: numbers or bools of one kind (`i64`, `f64` or `bool`), 8 bytes each and not boxed, in
-any number of axes, row by row. `array([[1, 2], [3, 4]])` makes one from lists or vectors, `full(shape, x)` one of the
-same element, and `elements` gives the lists back.
+lib/array.eb (139) has arrays: numbers or bools of one kind (`i64`, `f64` or `bool`), not boxed (8 bytes each, a bool
+1), in any number of axes, row by row. `array([[1, 2], [3, 4]])` makes one from lists or vectors, `full(shape, x)` one
+of the same element, and `elements` gives the lists back.
 
 - **Indexing.** Axes and indices count from 0. `a[i, j]` is an element, and with fewer keys, a range `lo..hi` or `_`
   (all of an axis) a **view**: other strides over the same elements, no copy. `transpose`, `permute`, `broadcast` and,
@@ -656,10 +656,22 @@ print(a .+ array([1.0, 2.0]))
 [1.0, 1.4142135623730951, 1.7320508075688772] [[false, false, true], [true, true, true]]
 21.0 [[5.0, 7.0, 9.0]] [[0.16666666666666666, 0.3333333333333333, 0.5], [0.26666666666666666, 0.3333333333333333, 0.4]]
 [[14.0, 32.0], [32.0, 77.0]]
-!! ndarray.ella:214:20: error[error]: shapes don't match: [2, 3] and [2]: from the last axis, sizes must be the same, or one of them 1
-    214 |     if r == false: error(string_append("shapes don't match: ", join_text(" and ", map(shape_text, shapes)),
+!! ndarray.ella:216:20: error[error]: shapes don't match: [2, 3] and [2]: from the last axis, sizes must be the same, or one of them 1
+    216 |     if r == false: error(string_append("shapes don't match: ", join_text(" and ", map(shape_text, shapes)),
         |                    ^^^^^
 ```
+
+**In a kernel** an array is a slice of its elements and a stride for each axis (lib/array-kernel.eb). `array_kernel`
+makes one from its parameters' types and a function from handles to code: `(array f64 (n m))` is an array whose
+elements are next to each other, `(strided f64 (n m))` a view as it is, `(out f64 (n m))` one the kernel makes. An
+axis's size is a number, written into the code, or a name for one known at each call, the same for every axis of that
+name. An index that a loop over an axis gives (`for-axis`, `for-inside`, `fold-axis`, `par-axis`) needs no test on any
+axis of that size; `(near i -1)` is an error while the code is made unless the loop left room for it; any other index
+is tested where it is used. `(array-call k c-load)` runs one on arrays, without converting them, and `(array-run k)`
+says what it means.
+
+**Files.** lib/npy.ella reads and writes NumPy's `.npy` files, as strings of bytes: `npy_array(read_file("a.npy"))` and
+`write_file("a.npy", npy_bytes(a))`.
 
 ## 9. Stages
 

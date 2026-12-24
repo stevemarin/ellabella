@@ -1,0 +1,83 @@
+# npy.ella — NumPy's .npy files (139), as strings of their bytes:
+#
+#   write_file("a.npy", npy_bytes(a))        # numpy.load("a.npy") reads it
+#   a = npy_array(read_file("a.npy"))        # numpy.save("a.npy", a) wrote it
+#
+# A file is "\x93NUMPY", a version, the length of a header, the header (a Python
+# dict of the element's type, the order and the shape) and the elements. Those
+# of the kinds an array has are read: '<i8', '<f8' and '|b1'. The array is a view
+# of the file's bytes; one in column order is the transpose of one in row order.
+
+import "ndarray.ella"
+import "std.ella" split string->int filter
+export npy_bytes npy_array
+
+def magic(): [147, 78, 85, 77, 80, 89]                    # \x93NUMPY
+def list->string(bs): foldl(fn(s, b): string_append(s, byte(b)), "", bs)
+def byte(b):
+    s = transient("")
+    push!(s, b)
+    freeze!(s)
+def spaces(n): list->string(map(fn(i): 32, 0..n))
+def descr(k): if k == 'i64: "<i8" elif k == 'f64: "<f8" else: "|b1"
+def element_size(k): if k == 'bool: 1 else: 8
+def tuple_text(s):       # as Python shows one: (), (3,), (3, 4)
+    if null?(s): "()"
+    elif null?(cdr(s)): string_append("(", show(car(s)), ",)")
+    else: string_append("(", show(car(s)), foldl(fn(t, n): string_append(t, ", ", show(n)), "", cdr(s)), ")")
+
+## The bytes of the .npy file of `a`, as numpy.save writes them.
+def npy_bytes(a):
+    dict = string_append("{'descr': '", descr(array_kind(a)), "', 'fortran_order': False, 'shape': ", tuple_text(shape(a)), ", }")
+    room = if null?(shape(a)): 0 else: 21 - string_length(show(car(shape(a))))     # numpy.save's, for appending in place
+    pad = 64 - (11 + string_length(dict) + room) % 64     # the elements start at a multiple of 64
+    header = string_append(dict, spaces(room + pad), "\n")
+    n = string_length(header)
+    if n > 65535: error("npy_bytes: a header too long for version 1.0")
+    string_concat([list->string(append(magic(), [1, 0, n % 256, n / 256])), header, ndarray_data(array_packed(a))])
+
+def need(ok, what): if not ok: error(string_append("npy_array: ", what))
+def after(s, what):      # what follows `what` in the header s
+    k = string_find(s, what, 0)
+    need(k >= 0, string_append("the header has no ", what))
+    substring(s, k + string_length(what), string_length(s))
+def upto(s, what):
+    k = string_find(s, what, 0)
+    need(k >= 0, string_append("the header ends before ", what))
+    substring(s, 0, k)
+def trimmed(s):
+    n = string_length(s)
+    if n > 0 and string_ref(s, 0) == 32: trimmed(substring(s, 1, n))
+    elif n > 0 and string_ref(s, n - 1) == 32: trimmed(substring(s, 0, n - 1))
+    else: s
+def number(s):
+    n = string->int(s, 10)
+    need(some?(n) and some_value(n) >= 0, string_append("not a size: ", show(s)))
+    some_value(n)
+
+## The array in the bytes of a .npy file.
+def npy_array(s):
+    len = string_length(s)
+    need(len >= 12 and map(fn(i): string_ref(s, i), 0..6) == magic(), "not a .npy file")
+    version = string_ref(s, 6)
+    need(version >= 1 and version <= 3, string_append("version ", show(version)))
+    at = if version == 1: 10 else: 12
+    n = string_ref(s, 8) + 256 * string_ref(s, 9) + if version == 1: 0 else: 65536 * (string_ref(s, 10) + 256 * string_ref(s, 11))
+    start = at + n
+    need(start <= len, "the file ends in its header")
+    header = substring(s, at, start)
+    type = upto(after(after(header, "'descr': "), "'"), "'")
+    k = if type == "<i8": 'i64 elif type == "<f8": 'f64 elif type == "|b1": 'bool else: error(
+        string_append("npy_array: elements of type ", show(type), ", not '<i8', '<f8' or '|b1'")
+    )
+    columns = upto(after(header, "'fortran_order': "), ",")
+    need(columns == "True" or columns == "False", string_append("fortran_order is ", columns))
+    sizes = map(number, filter(fn(t): not (t == ""), map(trimmed, split(upto(after(header, "'shape': ("), ")"), ","))))
+    count = foldl((*), 1, sizes)
+    need(len - start == count * element_size(k), string_append(
+        "a shape of ", show(count), " elements, and bytes for ", show((len - start) / element_size(k))
+    ))
+    a = array_within(k, if columns == "True": reversed(sizes) else: sizes, start, s)
+    b = if k == 'bool: array_fused(['not, ['not, 0]], [a]) else: a      # any byte but 0 is true
+    if columns == "True": transpose(b) else: b
+def reversed(xs): foldl(fn(r, x): cons(x, r), nil, xs)

@@ -1,0 +1,74 @@
+; 139 — arrays in kernels
+;
+;   ./eb experiments/139-array-kernels.msp
+;
+; A kernel takes lib/array.eb's arrays (lib/array-kernel.eb): a slice of the
+; elements, read where they are, and a stride for each axis. An axis's size is
+; a number written into the code, or a name for one known at each call; an
+; index a loop over an axis gives needs no test on any axis of that size, and a
+; stencil that may reach outside is an error while the code is made.
+;
+; The acceptance test here: a matrix product and a stencil in kernels agree
+; with run, and with a @ b.
+
+(import "../lib/array.eb")
+(import "../lib/array-kernel.eb")
+
+(def (numbers shape seed) (array-of 'f64 shape (map (fn (i) (/ (int->float (mod (* (+ i seed) 7919) 1009)) 7.0)) (range 0 (foldl * 1 shape)))))
+(def (report label thunk) (let r (try thunk) (print label (if (car r) (cdr r) (first-line (cdr r))))))
+(def (first-line s) (let k (string-find s "\n" 0) (if (< k 0) s (substring s 0 k))))
+
+(print "=== the matrix product")
+(def (product-of n m k)              ; sizes known now, or names
+  (array-kernel 'matmul (list (list 'a (list 'array 'f64 (list n m))) (list 'b (list 'array 'f64 (list m k))) (list 'c (list 'out 'f64 (list n k)))) 'nil
+    (fn (a b c)
+      (for-axis a 0 (fn (i)
+        (for-axis b 1 (fn (j)
+          (aset! c (fold-axis a 1 `0.0 (fn (acc l) `(+ ~acc (* ~(aref a i l) ~(aref b l j))))) i j))))))))
+(def any-size (product-of 'n 'm 'k))
+(def fast (array-call any-size c-load))
+(def slow (array-run any-size))
+(def (agree? a b) (let* ((x (fast (list a b))) (y (slow (list a b)))) (list (shape x) (equal? x y) (equal? x (matmul a b)))))
+(print (map (fn (s) (agree? (numbers (list (car s) (cadr s)) 1) (numbers (list (cadr s) (caddr s)) 5))) '((2 3 4) (1 1 1) (7 5 6) (16 16 16) (3 0 2) (0 3 2))))
+(def m (numbers '(3 4) 2))
+(print "a transpose, a slice:" (agree? (transpose (numbers '(4 3) 2)) (index (numbers '(9 9) 3) (index-span 2 6) (index-span 1 6))))
+(def small (product-of 3 4 2))
+(print "3 by 4 by 2, known now:" (let* ((b (numbers '(4 2) 9)) (x ((array-call small c-load) (list m b)))) (list (equal? x (matmul m b)) (equal? x ((array-run small) (list m b))))))
+(report "a size:  " (fn () (fast (list m m))))
+(report "another: " (fn () ((array-call small c-load) (list m m))))
+(report "a kind:  " (fn () (fast (list m (array '((1) (2) (3) (4)))))))
+(report "an axis: " (fn () (fast (list m (array '(1.0 2.0 3.0 4.0))))))
+
+(print "\n=== a stencil, on a view as it is")
+(def heat
+  (array-kernel 'heat '((u (strided f64 (n m))) (rate f64) (v (out f64 (n m)))) 'nil
+    (fn (u rate v)
+      `(do ~(for-axis u 0 (fn (i) (for-axis u 1 (fn (j) (aset! v (aref u i j) i j)))))
+           ~(for-inside u 0 1 1 (fn (i)
+              (for-inside u 1 1 1 (fn (j)
+                (aset! v `(+ ~(aref u i j) (* ~rate (- (+ ~(aref u (near i -1) j) ~(aref u (near i 1) j) ~(aref u i (near j -1)) ~(aref u i (near j 1)))
+                                                       (* 4.0 ~(aref u i j))))) i j)))))))))
+(def heat-fast (array-call heat c-load))
+(def heat-slow (array-run heat))
+(def (same-heat u) (let* ((x (heat-fast (list u 0.1))) (y (heat-slow (list u 0.1)))) (list (shape x) (equal? x y))))
+(def grid (numbers '(40 30) 3))
+(print (same-heat grid) (same-heat (transpose grid)) (same-heat (index grid (index-span 3 20) (index-span 5 6))))
+(def (steps u n f) (if (= n 0) u (steps (f (list u 0.1)) (- n 1) f)))
+(print "ten steps:" (equal? (steps grid 10 heat-fast) (steps grid 10 heat-slow)))
+(report "outside: " (fn () (array-kernel 'reach '((u (array f64 (n)))) 'f64 (fn (u) (fold-axis u 0 `0.0 (fn (acc i) `(+ ~acc ~(aref u (near i 1)))))))))
+(report "a size:  " (fn () (array-kernel 'mixed '((a (array f64 (n))) (b (array f64 (m)))) 'f64 (fn (a b) (fold-axis a 0 `0.0 (fn (acc i) `(+ ~acc ~(aref b i))))))))
+
+(print "\n=== a result and arrays, an index tested, over threads")
+(def counts                          ; how often each number below k is in xs
+  (array-kernel 'counts '((xs (array i64 (n))) (seen (out i64 (10))) (big (out bool (n)))) 'i64
+    (fn (xs seen big)
+      `(do ~(for-axis xs 0 (fn (i) `(do ~(aset! seen `(+ 1 ~(aref seen (aref xs i))) (aref xs i)) ~(aset! big `(> ~(aref xs i) 4) i))))
+           ~(axis-size xs 0)))))
+(def (both k args) (let* ((x ((array-call k c-load) args)) (y (try (fn () ((array-run k) args))))) (list x (equal? x (cdr y)))))
+(print (both counts (list (array '(1 2 1 9 0 5 1)))))
+(report "out of it:" (fn () ((array-call counts c-load) (list (array '(1 10))))))
+(def rows
+  (array-kernel 'rows '((a (array f64 (n m))) (b (out f64 (n m)))) 'nil
+    (fn (a b) (par-axis a 0 `64 (fn (i) (for-axis a 1 (fn (j) (aset! b `(sqrt ~(aref a i j)) i j))))))))
+(def big (numbers '(500 100) 4))
+(print (equal? ((array-call rows c-load) (list big)) (array-apply 'sqrt (list big))))

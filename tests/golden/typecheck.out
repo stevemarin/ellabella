@@ -82,7 +82,9 @@ experiments/135-vectors.msp                         33        23       0        
 experiments/136-vector-types.msp                    22        16       0        0
 experiments/137-intrinsics.msp                      15         9       0        0
 experiments/138-parallel.msp                        33        20       0        0
+experiments/139-array-kernels.msp                    8         6       0        0
 experiments/139-arrays.ella                         17        11       0        8
+experiments/139-npy-files.ella                       4         1       0        0
 experiments/14-binders-and-constants.msp            19         8       0        0
 experiments/15-wall-clock.msp                        3         2       0        0
 experiments/16-the-trick.msp                         6         2       0        0
@@ -175,9 +177,10 @@ experiments/96-checked-formats.ella                 12        12       0        
 experiments/97-parsed-input.ella                     2         0       0        0
 experiments/98-memo.ella                            10         6       0        1
 experiments/99-bignums.ella                          7         5       0        4
-lib/ndarray.ella                                    74        34       0        2
+lib/ndarray.ella                                    79        39       0        2
+lib/npy.ella                                        15        13       0       10
 lib/std.ella                                        17        13       0        7
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2538      1190       0      125
+total                                             2570      1215       0      135

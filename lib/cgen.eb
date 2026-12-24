@@ -1634,7 +1634,7 @@
          "EB_KU static void *eb_kalloc(size_t n) {\n  if (eb_nkmem == eb_capkmem) {\n"
          "    eb_capkmem = eb_capkmem ? 2 * eb_capkmem : 16;\n    eb_kmem = __builtin_realloc(eb_kmem, (size_t)eb_capkmem * sizeof *eb_kmem);\n  }\n"
          "  void *p = __builtin_calloc(n ? n : 1, 1);\n  if (!p || !eb_kmem) { eb_kconv = 1; MSP_TRAP(\"out of memory\"); }\n"
-         "  return eb_kmem[eb_nkmem++] = p;\n}\n"
+         "  return eb_kmem[eb_nkmem++] = p;\n}\n" (kroom-def)
          "EB_KU static void eb_kcame(const void *node, eb_v r) {\n  if (eb_nknode == eb_capknode) {\n"
          "    eb_capknode = eb_capknode ? 2 * eb_capknode : 16;\n"
          "    eb_knode = __builtin_realloc(eb_knode, (size_t)eb_capknode * sizeof *eb_knode);\n"
@@ -1678,11 +1678,13 @@
                      "  return eb_h->mkint(v);\n"))))
         ((and (pair? t) (in-list? (car t) '(slice mslice)))
          (let* ((e (cadr t)) (m (int-text (kconv cg cv e))) (ec (ctype cg e)))
-           (cons (cat (list "  if (eb_h->kind(x) != 8) eb_kfail(\"a slice argument: not a vector: \", x, \"\");\n"
-                            "  int64_t n = eb_h->vlen(x);\n  " ec " *p = eb_kalloc((size_t)n * sizeof *p);\n"
+           (cons (cat (list (kslice-bytes t ec c)
+                            "  if (eb_h->kind(x) != 8) eb_kfail(\"a slice argument: not a vector: \", x, \"\");\n"
+                            "  int64_t n = eb_h->vlen(x);\n  " ec " *p = " (if (eq? (car t) 'mslice) (cat (list "(" ec " *)eb_kroom((size_t)n * sizeof *p, 0)")) "eb_kalloc((size_t)n * sizeof *p)") ";\n"
                             "  for (int64_t i = 0; i < n; i++) p[i] = eb_in_" m "(eb_h->vref(x, i));\n"
                             "  return (" c "){p, n};\n"))
-                 (cat (list "  eb_v *xs = eb_kalloc((size_t)v.n * sizeof *xs);\n"
+                 (cat (list (if (eq? (car t) 'mslice) "  if (((const int64_t *)(const void *)v.p)[-1]) return eb_h->string((const char *)v.p, v.n * (int64_t)sizeof *v.p);\n" "")
+                            "  eb_v *xs = eb_kalloc((size_t)v.n * sizeof *xs);\n"
                             "  for (int64_t i = 0; i < v.n; i++) xs[i] = eb_out_" m "(v.p[i]);\n"
                             "  return eb_h->vector(v.n, xs);\n")))))
         ((and (pair? t) (eq? (car t) 'struct))
@@ -2369,3 +2371,18 @@
          "static void msp_parallel(void (*run)(void *, int64_t, int64_t), void *env, int64_t n, int64_t grain) {\n  if (n < 1) return;\n"
          "  if (grain < 1) grain = 1;\n  if (msp_inside || n <= grain) { run(env, 0, n); return; }\n"
          "  msp_job job = {run, env};\n  const char *what = eb_h->par(msp_chunk, &job, n, grain);\n  if (what) MSP_TRAP(what);\n}\n#endif\n")))
+
+;; ---------------------------------------------------------------- a slice of an array's elements (139)
+;; A string given for a slice of i64, f64 or bool is its elements' bytes, 8 or
+;; 1 each, as lib/ndarray.ella's arrays keep them: read where they are, or for
+;; an inout slice copied, and given back as a string. Before an inout slice's
+;; elements is whether they were a string's.
+(def (kslice-bytes t ec c)
+  (if (not (in-list? (cadr t) '(long f64 bool))) ""
+      (cat (list "  if (eb_h->kind(x) == 6 && eb_h->slen(x) % (int64_t)sizeof(" ec ") == 0) {\n    int64_t b = eb_h->slen(x);\n"
+                 (if (eq? (car t) 'mslice)
+                     (cat (list "    " ec " *q = (" ec " *)eb_kroom((size_t)b, 1);\n    __builtin_memcpy(q, eb_h->sbytes(x), (size_t)b);\n    return (" c "){q, b / (int64_t)sizeof *q};\n"))
+                     (cat (list "    return (" c "){(" ec " *)(const void *)eb_h->sbytes(x), b / (int64_t)sizeof(" ec ")};\n")))
+                 "  }\n"))))
+(def (kroom-def)
+  "EB_KU static void *eb_kroom(size_t n, int64_t bytes) {\n  int64_t *p = eb_kalloc(n + 16);\n  p[1] = bytes;\n  return p + 2;\n}\n")

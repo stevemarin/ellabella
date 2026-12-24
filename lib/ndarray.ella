@@ -7,6 +7,8 @@
 
 export array array_of full shape rank size elements reshape transpose permute broadcast broadcast_shape contiguous
 export array_kind array_sum array_product array_least array_greatest array_all array_any array_strides array_apply array_map array_fused matrix_product
+export array_packed array_whole array_zeros array_of_data array_within  # for lib/array-kernel.eb and lib/npy.ella
+export ndarray? ndarray_kind ndarray_shape ndarray_strides ndarray_offset ndarray_data
 
 # ---------------------------------------------------------------- the record
 # data: a string's bytes, 8 for a number and 1 for a bool; the element at
@@ -447,3 +449,19 @@ def matrix_product(a, b):
     data = array_matmul([n, m, k], a.kind == 'f64, packed(a), packed(b))
     s = append(if rank(a) == 2: [n] else: nil, if rank(b) == 2: [k] else: nil)
     if null?(s): array_item(kind_number(a.kind), data, 0) else: fresh(a.kind, s, data)
+
+# ---------------------------------------- for kernels (lib/array-kernel.eb)
+## `a` with its elements alone in its data, row by row: itself if they are.
+def array_packed(a): fresh(a.kind, a.shape, packed(a))
+## All the elements in `a`'s data, on one axis.
+def array_whole(a): fresh(a.kind, [string_length(a.data) / (if a.kind == 'bool: 1 else: 8)], a.data)
+def array_zeros(k, s): array_packed(full(s, if k == 'f64: 0.0 elif k == 'i64: 0 else: false))
+def array_of_data(k, s, data): fresh(k, s, data)
+## The array whose elements are in `s` from byte `at`: a view, if that is a whole number of elements.
+def array_within(k, shape, at, s):
+    n = if k == 'bool: 1 else: 8
+    if at % n == 0: make_ndarray(k, shape, row_strides(shape), at / n, s)
+    else:
+        b = transient("")
+        for i in at..string_length(s): push!(b, string_ref(s, i))
+        fresh(k, shape, freeze!(b))

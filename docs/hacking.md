@@ -25,8 +25,9 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   cgen.eb's last section, `eb_kh_par` in runtime/eb.c).
 - `lib/array.eb`: arrays (139), its splices over `lib/ndarray.ella`'s functions; their loops are runtime/eb.c's
   "arrays" (`eb_array_fuse`, `eb_array_reduce`), the operators' forms the prelude's last section, and constants' shapes
-  lib/check.eb's `chk-dotted`. `experiments/139/expected.py` writes NumPy's answers (`uv run`), which the tests only
-  read.
+  lib/check.eb's `chk-dotted`. `lib/array-kernel.eb`: arrays in kernels, whose data a kernel's glue takes as it is
+  (cgen.eb's `kslice-bytes`). `lib/npy.ella`: `.npy` files. `experiments/139/expected.py` and `npy.py` write NumPy's
+  answers and files (`uv run`), which the tests only read.
 - `lib/json.eb`, `lib/compress.eb`: JSON, zlib and zstd for programs, each a reference in eb and glue to the C library
   (132). `vendor/yyjson/`: yyjson 0.13.0 as released (yyjson.c, yyjson.h, LICENSE), and `eb_yyjson.h`, ellabella's own.
 - `experiments/NN-*.msp|.ella`: one per roadmap step, each with an acceptance test (`experiments/NN/` holds modules one
