@@ -60,7 +60,7 @@
 ;; error where it is called, not where it is named. tests/native.py checks
 ;; that it is the prototype's.
 (prims
-  %quiet * *% + +% - -% / < <= = > >= allocs apply as-i16 as-i32 as-i8 as-u16 as-u32 as-u64 as-u8
+  %quiet * *% + +% - -% / < <= = > >= allocs apply array-fuse array-item array-pack array-matmul array-reduce as-i16 as-i32 as-i8 as-u16 as-u32 as-u64 as-u8
   atan atan2
   block-fn bounded-of builder-arena builder-arena! builder-info c-call c-compile c-debug c-emit c-exe c-exec c-exit
   c-fork-join c-hosted-call c-hosted-run c-hosted-stats c-image-dump c-image-load c-import c-load c-patch c-patch-count

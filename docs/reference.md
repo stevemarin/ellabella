@@ -119,13 +119,13 @@ lambda     = disjunct [ "=>" lambda ]
 disjunct   = conjunct { "or" conjunct }
 conjunct   = negation { "and" negation }
 negation   = "not" negation | comparison
-comparison = pair [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" ) pair ]
+comparison = pair [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" | ".==" | ".!=" | ".<" | ".<=" | ".>" | ".>=" ) pair ]
 pair       = range [ "." pair ]
 range      = sum [ ( ".." | "..=" ) sum ]
-sum        = term { ( "+" | "-" | "+%" | "-%" ) term }
-term       = unary { ( "*" | "/" | "%" | "*%" ) unary }
-unary      = "-" unary | "$" unary | postfix
-postfix    = primary { "(" [ args ] ")" | "[" [ keys ] "]" [ "(" [ args ] ")" ] | "." name }
+sum        = term { ( "+" | "-" | "+%" | "-%" | ".+" | ".-" ) term }
+term       = unary { ( "*" | "/" | "%" | "*%" | ".*" | "./" | ".%" | "@" ) unary }
+unary      = "-" unary | ".-" unary | "$" unary | postfix
+postfix    = primary { [ "." ] "(" [ args ] ")" | "[" [ keys ] "]" [ "(" [ args ] ")" ] | "." name }
 args       = arg { "," arg }          arg = expr [ ":" type ]
 keys       = key { "," key }          key = expr [ ":" type ]
 primary    = number | string | "'" quoted | "true" | "false" | "nil" | name | "it"
@@ -153,46 +153,48 @@ the statement's argument, not an index or a call: `for [a, b] in ps`, `assert [x
 
 Each `.ella` statement becomes one S-expression, the same way every time:
 
-| surface                                 | S-expression                                                           |
-| --------------------------------------- | ---------------------------------------------------------------------- |
-| `h a b`, `h` a name                     | `(h a b)`: `h` must be a splice or Core form                           |
-| `h a: block`                            | `(h a (%block line ...))`                                              |
-| `h a: e` (one line)                     | `(h a e)`                                                              |
-| `e: block`, `e` one expression          | `(e (%block ...))`: a clause                                           |
-| `p if g: e`                             | `((%guard p g) e)`: a guarded clause                                   |
-| `f(a, b)`, `f[k](x)`, `f[k]()`, `e[k]`  | `(f a b)`, `(f ([] k) x)`, `((f ([] k)))`, `(index e k)`               |
-| `f(x: t)` in a def's header             | `(f (x t))`                                                            |
-| `f[ord: i](x)`                          | `(apply-with-instances f (list i) (list x))`                           |
-| `m[h: i]`                               | `(with-instance m i)`                                                  |
-| `x = e`, `var x = e`                    | `(%= x e)`, `(var x e)`                                                |
-| `x = e`, `x` a `var` of a block above   | `(set! x e)`                                                           |
-| `x: t = e`                              | `(%= x (typed-value 'x (%typed-type t) e))`                            |
-| `if c: a elif d: b else: e`             | `(if c a (if d b e))`                                                  |
-| `fn(x): e`, `x => e`, `(x, y) => e`     | `(fn (x) e)`, `(fn (x) e)`, `(fn (x y) e)`                             |
-| `f(a) fn(x):` and a block               | `(f a (fn (x) ...))`                                                   |
-| `` `(e) ``, `quote:` and a block, `$e`  | `(code e)`, `(code (%block ...))`, `(esc e)`                           |
-| `'x`, `'(a b)`, `[a, b]`, `nil`         | `(quote x)`, `(quote (a b))`, `(list a b)`, `()`                       |
-| `a . b`, `[a, ..r]`, `[a, .., z]`       | `(cons a b)`, `(cons a r)`, `(%ends (list a) (list z))`                |
-| `{k: v}`, `{k: v, ..}`, `{k: v, ..r}`   | `(%map (k v))`, `(%map-open (k v))`, `(%map-rest r (k v))`             |
-| `a == b`, `a != b`, `a % b`, `x in s`   | `(equal? a b)`, `(not (equal? a b))`, `(mod a b)`, `(in x s)`          |
-| `p.x`, `p with x: 1`                    | `(%field p x)`, `(%with p (x 1))`                                      |
-| `x >>> f >>> g(it)`, `>>> f`            | `(%pipe x f (g %it))`, `(fn (%pv) (%pipe %pv f))`                      |
-| `inspect`, `inspect(a, x)`              | `(%inspect print)`, `(%inspect print a x)`                             |
-| `a..b`, `a..=b`                         | `(range a b)`, `(range a (+ b 1))`                                     |
-| `for x in xs: body`                     | `(for (in x xs) body)`                                                 |
-| `for x in xs, a = e: body`              | `(for (in x xs) (%acc a e) body)`                                      |
-| `while c: body`, `while c, a = e: body` | `(while c body)`, `(%while c (%acc a e) body)`                         |
-| `(+)`, `(=)`, `()`, `(a, b)`            | `+`, `=`, `(%tuple)`, `(%tuple a b)`                                   |
-| `x = e` at the top of a file            | `(def x e)`                                                            |
-| `[a, b] = e` at the top of a file       | `(def %dN (%let-pattern ...))`, then a `def` per name                  |
-| a top-level form holding a `$`          | `(esc (code form))`: the form, quoted (45)                             |
-| `splice f(p, ...): b`                   | `(def~ (f . %args) (splice-args 'f '(spec ...) %args (fn (p ...) b)))` |
-| `@d(a)` then `def f...`                 | `(d a (def f ...))`                                                    |
-| `@d(a)` then another declaration of `x` | the declaration, then `(d a x)`                                        |
-| `import static "m" x`                   | `(import~ "m" x)`                                                      |
-| `record r(...)`, `variant v: ...`       | the declaration, then `(typed-record r)`                               |
-| `trait t[a]: ...`                       | the trait, then `(trait-default t m)` per default                      |
-| `instance i: t[a]: ...`                 | `(instance (%named i) t[a] ...)`                                       |
+| surface                                 | S-expression                                                                                     |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `h a b`, `h` a name                     | `(h a b)`: `h` must be a splice or Core form                                                     |
+| `h a: block`                            | `(h a (%block line ...))`                                                                        |
+| `h a: e` (one line)                     | `(h a e)`                                                                                        |
+| `e: block`, `e` one expression          | `(e (%block ...))`: a clause                                                                     |
+| `p if g: e`                             | `((%guard p g) e)`: a guarded clause                                                             |
+| `f(a, b)`, `f[k](x)`, `f[k]()`, `e[k]`  | `(f a b)`, `(f ([] k) x)`, `((f ([] k)))`, `(index e k)`                                         |
+| `f(x: t)` in a def's header             | `(f (x t))`                                                                                      |
+| `f[ord: i](x)`                          | `(apply-with-instances f (list i) (list x))`                                                     |
+| `m[h: i]`                               | `(with-instance m i)`                                                                            |
+| `x = e`, `var x = e`                    | `(%= x e)`, `(var x e)`                                                                          |
+| `x = e`, `x` a `var` of a block above   | `(set! x e)`                                                                                     |
+| `x: t = e`                              | `(%= x (typed-value 'x (%typed-type t) e))`                                                      |
+| `if c: a elif d: b else: e`             | `(if c a (if d b e))`                                                                            |
+| `fn(x): e`, `x => e`, `(x, y) => e`     | `(fn (x) e)`, `(fn (x) e)`, `(fn (x y) e)`                                                       |
+| `f(a) fn(x):` and a block               | `(f a (fn (x) ...))`                                                                             |
+| `` `(e) ``, `quote:` and a block, `$e`  | `(code e)`, `(code (%block ...))`, `(esc e)`                                                     |
+| `'x`, `'(a b)`, `[a, b]`, `nil`         | `(quote x)`, `(quote (a b))`, `(list a b)`, `()`                                                 |
+| `a . b`, `[a, ..r]`, `[a, .., z]`       | `(cons a b)`, `(cons a r)`, `(%ends (list a) (list z))`                                          |
+| `{k: v}`, `{k: v, ..}`, `{k: v, ..r}`   | `(%map (k v))`, `(%map-open (k v))`, `(%map-rest r (k v))`                                       |
+| `a == b`, `a != b`, `a % b`, `x in s`   | `(equal? a b)`, `(not (equal? a b))`, `(mod a b)`, `(in x s)`                                    |
+| `p.x`, `p with x: 1`                    | `(%field p x)`, `(%with p (x 1))`                                                                |
+| `a .+ b`, `.-a`, `f.(a)`, `a .!= b`     | `(dotted + a b)`, `(dotted negate a)`, `(dotted (call f) a)`, `(dotted not (dotted equal? a b))` |
+| `a @ b`, `a[1..3, _]`                   | `(matmul a b)`, `(index a (index-span 1 3) '_)`                                                  |
+| `x >>> f >>> g(it)`, `>>> f`            | `(%pipe x f (g %it))`, `(fn (%pv) (%pipe %pv f))`                                                |
+| `inspect`, `inspect(a, x)`              | `(%inspect print)`, `(%inspect print a x)`                                                       |
+| `a..b`, `a..=b`                         | `(range a b)`, `(range a (+ b 1))`                                                               |
+| `for x in xs: body`                     | `(for (in x xs) body)`                                                                           |
+| `for x in xs, a = e: body`              | `(for (in x xs) (%acc a e) body)`                                                                |
+| `while c: body`, `while c, a = e: body` | `(while c body)`, `(%while c (%acc a e) body)`                                                   |
+| `(+)`, `(=)`, `()`, `(a, b)`            | `+`, `=`, `(%tuple)`, `(%tuple a b)`                                                             |
+| `x = e` at the top of a file            | `(def x e)`                                                                                      |
+| `[a, b] = e` at the top of a file       | `(def %dN (%let-pattern ...))`, then a `def` per name                                            |
+| a top-level form holding a `$`          | `(esc (code form))`: the form, quoted (45)                                                       |
+| `splice f(p, ...): b`                   | `(def~ (f . %args) (splice-args 'f '(spec ...) %args (fn (p ...) b)))`                           |
+| `@d(a)` then `def f...`                 | `(d a (def f ...))`                                                                              |
+| `@d(a)` then another declaration of `x` | the declaration, then `(d a x)`                                                                  |
+| `import static "m" x`                   | `(import~ "m" x)`                                                                                |
+| `record r(...)`, `variant v: ...`       | the declaration, then `(typed-record r)`                                                         |
+| `trait t[a]: ...`                       | the trait, then `(trait-default t m)` per default                                                |
+| `instance i: t[a]: ...`                 | `(instance (%named i) t[a] ...)`                                                                 |
 
 The reader also makes forms and names a program never writes. Each list it makes is `(%at (line . column) item ...)`,
 which the command line turns into a form that knows its line and column; a statement is
@@ -523,7 +525,9 @@ tens: (10 20 30)
 `instance n: name[type]:` is a named instance, given explicitly (`f[ord: n](...)`, `empty_map[h: n]`). A method finds
 its instance by its first argument's type when it runs; where the checker knows the type, the call is direct. A bound
 `[t: name]` on a function says `t` has an instance, and `with-bounds` passes a given one on. The prelude's traits are
-`eq`, `hash`, `key` (`eq` and `hash`), `ord`, `show` and `number`. [guide.md](guide.md)'s "Traits" has the rules.
+`eq`, `hash`, `key` (`eq` and `hash`), `ord`, `show` and `number`, and two for what an operator does with a record:
+`indexed` (`at(x, keys)`, what `x[k, ...]` is) and `dotted` (`fuse`, `fits` and `matmul`, §8.10).
+[guide.md](guide.md)'s "Traits" has the rules.
 
 ```python
 record version(major: int, minor: int)
@@ -612,6 +616,49 @@ print(span_least())
 
 ```text
 #<span 0 0>
+```
+
+### 8.10 Arrays
+
+lib/array.eb (139) has arrays: numbers or bools of one kind (`i64`, `f64` or `bool`), 8 bytes each and not boxed, in
+any number of axes, row by row. `array([[1, 2], [3, 4]])` makes one from lists or vectors, `full(shape, x)` one of the
+same element, and `elements` gives the lists back.
+
+- **Indexing.** Axes and indices count from 0. `a[i, j]` is an element, and with fewer keys, a range `lo..hi` or `_`
+  (all of an axis) a **view**: other strides over the same elements, no copy. `transpose`, `permute`, `broadcast` and,
+  where the elements are next to each other, `reshape` are views too.
+- **Element by element.** An operator with a dot, `.+ .- .* ./ .% .== .!= .< .<= .> .>=`, and `f.(a, b)` for any
+  function, as in Julia. Shapes are aligned from the last axis and a size of 1 is stretched, as in NumPy; a number goes
+  with any shape, and any other difference is an error naming the shapes, found while the file is built where the
+  arrays are constants. An integer never meets a float. An expression of them is one loop and makes one array: `dotted`
+  hands its whole tree to the array's `dotted` instance. What is stretched within it is computed once.
+- **Reductions.** `sum`, `product`, `least`, `greatest`, `all` and `any` take an array and give a number or a bool, or
+  with `axis: k` an array where that axis has size 1, so it broadcasts against the one it came from. A sum of floats
+  has an order of its own, the same on any machine: blocks of 1024 elements, each by 8 lanes, then the blocks in order.
+- **`a @ b`** is the matrix product; a vector is a row on the left and a column on the right.
+
+`==` on two arrays is one bool: the same kind, shape and elements. `+` isn't defined on arrays.
+
+```python
+import "lib/array.eb"
+a = array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+print(shape(a), a[1, 2], a[_, 1], a[0..1, 1..3])
+print(a .* 2.0 .+ array([10.0, 20.0, 30.0]))
+print(sqrt.(a[0]), a .> 2.5)
+print(sum(a), sum(a, axis: 0), a ./ sum(a, axis: 1))
+print(a @ transpose(a))
+print(a .+ array([1.0, 2.0]))
+```
+
+```text
+(2 3) 6.0 [2.0, 5.0] [[2.0, 3.0]]
+[[12.0, 24.0, 36.0], [18.0, 30.0, 42.0]]
+[1.0, 1.4142135623730951, 1.7320508075688772] [[false, false, true], [true, true, true]]
+21.0 [[5.0, 7.0, 9.0]] [[0.16666666666666666, 0.3333333333333333, 0.5], [0.26666666666666666, 0.3333333333333333, 0.4]]
+[[14.0, 32.0], [32.0, 77.0]]
+!! ndarray.ella:214:20: error[error]: shapes don't match: [2, 3] and [2]: from the last axis, sizes must be the same, or one of them 1
+    214 |     if r == false: error(string_append("shapes don't match: ", join_text(" and ", map(shape_text, shapes)),
+        |                    ^^^^^
 ```
 
 ## 9. Stages
@@ -975,6 +1022,7 @@ use `unsafe`: `index-proof`, `unchecked-add`, `unchecked-ref` and `unchecked-set
 | vector         | `vector(1, 2)`                              | `vector?`                   |
 | map            | `{"a": 1}`, `empty_map`                     | `map?`                      |
 | record         | `make_point(1, 2)`                          | `record?`, `point?`         |
+| array          | `array([1, 2])` (§8.10)                     | `ndarray?`                  |
 | function       | `fn(x): e`, `x => e`, `(+)`                 |                             |
 | code           | `` `(e) ``                                  | `code?`                     |
 | syntax closure | a splice's `syntax` parameter               | `syntax?`                   |
@@ -1021,6 +1069,7 @@ base.eb or the prelude defines.
 | random values and properties     | `%random-next %random-below %random-in %random-int %random-float %random-bool %random-sym %random-str %random-list %random-vector %random-option %random-pair %shrink-int %shrink-float %shrink-str %shrink-list %shrink-option %shrink-pair %shrink-fields %each-shrunk %each-shrunk-by %each-dropped %take %drop %distinct %in? %same?`: what `@derive(random)` writes calls (112); `%property %seed-of %draw %fails %first-line %without %shrink-case %candidates %first-failing %why %shown`: what a `property` runs (§8.9) |
 | code                             | `code? lift genlet mkgenlet run generated staged-fn same-code? code-const? code-value code-report code-authority source-code surface-show content-hash content-digest qualified-name`, `gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or`                                                                                                                                                                                                                                                               |
 | syntax                           | `code-of code-of-body syntax-parts syntax->datum datum->syntax syntax-bound? syntax-error syntax? splice-generate block-fn`                                                                                                                                                                                                                                                                                                                                                                                                     |
+| arrays                           | `dotted-call dotted-held dotted-instance matmul index-span`, `array-fuse array-reduce array-matmul array-pack array-item`: what lib/array.eb is made of (§8.10)                                                                                                                                                                                                                                                                                                                                                                 |
 | proofs                           | `index-proof proof? proof-for? proof-index proof-lo proof-hi proof-vectors proof-trusted? trust-index unchecked-ref unchecked-add unchecked-set!`                                                                                                                                                                                                                                                                                                                                                                               |
 | kernels and C                    | `offshore kernel c-prelude c-temp-path c-exit c-fork-join c-hosted-call c-hosted-stats c-image-dump c-image-load hosted-c host-fn? par-map`                                                                                                                                                                                                                                                                                                                                                                                     |
 | images                           | `image-save image-load image-info`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -1147,6 +1196,7 @@ Every construct the experiments use (as `tests/reference.py` finds them), and wh
 | `trait`, `instance`, `trait-default`, `with-bounds`, `%named`, `%where`, `%label`                                   | [8.7](#87-traits-and-instances)                                        |
 | `fmt`, `regex`, `memo`, `with-memo`, `compile`, `cold`, `noinline`, `inline`, `pure`, `static`, `dynamic`, `region` | [8.8](#88-the-librarys-splices)                                        |
 | `test`, `%test`, `property`                                                                                         | [8.9](#89-tests)                                                       |
+| `dotted`, `matmul`, `index-span`                                                                                    | [8.10](#810-arrays)                                                    |
 | `splice-args`, `%args`, `syntax-datum`, `concat`, `memq`, `assq`, `filter-list`, `dispatch`                         | [9.6](#96-splices)                                                     |
 | `%decorated`                                                                                                        | [9.7](#97-decorators)                                                  |
 | `%sig`, `%result`, `%arrow`, `%typed-sig`, `%typed-type`                                                            | [12](#12-types)                                                        |

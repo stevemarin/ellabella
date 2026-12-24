@@ -528,6 +528,15 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 124c `static-name?` takes `in-def`: a `print` a def the statement reaches names is static, noted in its `seen`
   as `%prints`, so `static-form?` answers `'prints`; a suggestion's slot 6 and the JSON's `prints` say so, and
   `prof-suggest-out` and server.js's diagnostic add that its lines would be printed while building.
+- Since 139 an operator with a dot builds `(dotted op a b)`, and the prelude's `dotted` splice flattens the tree of
+  them under it into `(dotted-call 'tree (list leaf ...))`: the first record among the leaves gives the `dotted`
+  instance whose `fuse` runs it. lib/ndarray.ella's `plan` compiles the tree to a stack program for `array-fuse`
+  (runtime/eb.c), which runs it a block of 1024 elements at a time, so a fused expression costs one array and its
+  blocks stay in the cache. A `$` in a splice's argument isn't evaluated yet when the splice runs, so shapes known
+  while building are checked later, by the level checker (`chk-dotted`), which sees the constants and asks the
+  instance's `fits`. An array's elements are a string's bytes: one object, no pointers for the collector to follow, and
+  `index` on a record asks its `at`. Float reductions add by lanes and blocks whose sizes are part of the meaning, not
+  of the machine.
 - Since 138 a kernel's parallel loop is two things. cgen.eb's `prep-par` turns lib/parallel.eb's `par_for` and
   `par_gather` (primitives known by their C function's header) into the letrec that does them in order, marked in
   `par`, so the type checker, the traps and a plain kernel's C know nothing new. In a fast kernel (135) `par-group`

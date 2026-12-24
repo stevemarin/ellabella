@@ -191,6 +191,18 @@ module.exports = grammar({
           ['<=', PREC.compare],
           ['>', PREC.compare],
           ['>=', PREC.compare],
+          ['.==', PREC.compare], // a .+ b, element by element (139)
+          ['.!=', PREC.compare],
+          ['.<', PREC.compare],
+          ['.<=', PREC.compare],
+          ['.>', PREC.compare],
+          ['.>=', PREC.compare],
+          ['.+', PREC.sum],
+          ['.-', PREC.sum],
+          ['.*', PREC.term],
+          ['./', PREC.term],
+          ['.%', PREC.term],
+          ['@', PREC.term],
           ['in', PREC.compare],
           ['..', PREC.range],
           ['..=', PREC.range],
@@ -210,14 +222,18 @@ module.exports = grammar({
 
     not_expression: $ => prec(PREC.not, seq('not', field('operand', $._expression))),
 
-    unary_expression: $ => prec(PREC.unary, seq(field('operator', '-'), field('operand', $._expression))),
+    unary_expression: $ => prec(PREC.unary, seq(field('operator', choice('-', '.-')), field('operand', $._expression))),
 
     // $e: an escape, the value of e while the code around it is built
     escape: $ => prec(PREC.unary, seq('$', field('operand', $._expression))),
 
     _postfix: $ => choice($.call, $.index, $.field_access, $._primary),
 
-    call: $ => prec(PREC.postfix, seq(field('function', $._expression), field('arguments', $.arguments))),
+    call: $ =>
+      prec(
+        PREC.postfix,
+        seq(field('function', $._expression), optional(token.immediate('.')), field('arguments', $.arguments)), // f.(a) (139)
+      ),
 
     // e[k], f[k], f[k](x)
     index: $ => prec(PREC.postfix, seq(field('object', $._expression), field('keys', $.keys))),

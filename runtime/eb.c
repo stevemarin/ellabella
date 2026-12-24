@@ -1186,6 +1186,20 @@ static V eb_read_file(V path) { /* a file's bytes, as a string */
   fseek(f, 0, SEEK_END);
   long n = ftell(f);
   fseek(f, 0, SEEK_SET);
+  if (n <= 0) { /* empty, or one with no size: /proc's, a pipe (139) */
+    char *t = 0;
+    long cap = 0;
+    size_t k;
+    n = 0;
+    do {
+      if (n == cap && !(t = realloc(t, (size_t)(cap = cap ? 2 * cap : 4096)))) eb_trap("out of memory");
+      k = fread(t + n, 1, (size_t)(cap - n), f), n += (long)k;
+    } while (k > 0);
+    fclose(f);
+    V s = eb_string(t, n);
+    free(t);
+    return s;
+  }
   V *p = eb_alloc(K_STR, 1 + (n + 8) / 8, 0);
   p[1] = (V)n;
   if (fread(p + 2, 1, n, f) != (size_t)n) eb_trap("read-file: short read");
@@ -3896,6 +3910,379 @@ static V eb_fork_join(V nv, V task) {
   for (long i = n - 1; i >= 0; i--) r = eb_cons(outs[i], r);
   free(outs), free(fds), free(pids);
   return r;
+}
+
+/* ------------------------------------------------------------- arrays (139)
+   lib/array.eb's elements are unboxed, in a string's bytes: kind 0 int64_t,
+   1 double, 2 bool (a byte). An input is (data kind offset stride ...), the
+   strides in elements, one for each axis of the shape it is read with, 0
+   where it is stretched. A fused expression is a program for a stack of
+   blocks of EB_AB elements: a number >= 100 pushes input n - 100, a smaller
+   one is an operation. Whatever its operations, it is one pass over its
+   inputs, and allocates its result alone. */
+#define EB_AB 1024
+#define EB_AMAX 32 /* inputs, axes, and blocks on the stack */
+typedef struct {
+  const char *p;
+  int kind;
+  int64_t at, step[EB_AMAX]; /* where it is, and by axis */
+} eb_ain;
+typedef struct {
+  int rank, nin, nprog, prog[256];
+  int64_t shape[EB_AMAX], n;
+  eb_ain in[EB_AMAX];
+} eb_afuse;
+typedef union {
+  int64_t i;
+  double f;
+} eb_cell;
+static long eb_asize(int kind) { return kind == 2 ? 1 : 8; }
+static long eb_list_ints(V xs, int64_t *out, long max, const char *who) {
+  long n = 0;
+  for (; xs != EB_NIL; xs = eb_cdr(xs)) {
+    if (n == max) eb_trap("array: more than 32 axes or inputs, or 256 operations");
+    out[n++] = eb_ival(eb_car(xs), who);
+  }
+  return n;
+}
+static void eb_afuse_read(eb_afuse *a, V prog, V inputs, V shape) {
+  int64_t t[256];
+  a->rank = (int)eb_list_ints(shape, a->shape, EB_AMAX, "array");
+  a->n = 1;
+  for (int d = 0; d < a->rank; d++) a->n *= a->shape[d];
+  a->nprog = (int)eb_list_ints(prog, t, 256, "array");
+  for (int k = 0; k < a->nprog; k++) a->prog[k] = (int)t[k];
+  a->nin = 0;
+  for (; inputs != EB_NIL; inputs = eb_cdr(inputs)) {
+    if (a->nin == EB_AMAX) eb_trap("array: more than 32 inputs in one expression");
+    eb_ain *x = &a->in[a->nin++];
+    V v = eb_car(inputs), data = eb_car(v);
+    v = eb_cdr(v);
+    if (!eb_kind_is(data, K_STR)) eb_trap("array: its elements are a string's bytes");
+    x->p = EB_STR_BYTES(data), x->kind = (int)eb_ival(eb_car(v), "array"), v = eb_cdr(v);
+    x->at = eb_ival(eb_car(v), "array");
+    if (eb_list_ints(eb_cdr(v), x->step, EB_AMAX, "array") != a->rank) eb_trap("array: a stride for each axis");
+    int64_t lo = x->at, hi = x->at; /* every element it will read is in the string */
+    for (int d = 0; d < a->rank; d++)
+      if (a->shape[d] > 0) *(x->step[d] < 0 ? &lo : &hi) += x->step[d] * (a->shape[d] - 1);
+    if (a->n > 0 && (lo < 0 || hi >= EB_STR_LEN(data) / eb_asize(x->kind))) eb_trap("array: an element outside its buffer");
+  }
+  if (a->rank == 0) a->rank = 1, a->shape[0] = 1; /* one element: an axis of 1 */
+  for (int k = 0; k < a->nin && a->shape[0] == 1 && a->rank == 1; k++) a->in[k].step[0] = 0;
+  /* axes that every input steps through as one are one */
+  for (int d = a->rank - 2; d >= 0; d--) {
+    int one = 1;
+    for (int k = 0; k < a->nin; k++) one &= a->in[k].step[d] == a->in[k].step[d + 1] * a->shape[d + 1];
+    if (!one) continue;
+    a->shape[d] *= a->shape[d + 1], a->rank--;
+    for (int k = 0; k < a->nin; k++) {
+      a->in[k].step[d] = a->in[k].step[d + 1];
+      for (int e = d + 1; e < a->rank; e++) a->in[k].step[e] = a->in[k].step[e + 1];
+    }
+    for (int e = d + 1; e < a->rank; e++) a->shape[e] = a->shape[e + 1];
+  }
+}
+static const eb_cell *eb_ablock_in(const eb_ain *x, int64_t at, int64_t step, int64_t n, eb_cell *t) {
+  if (x->kind == 2) {
+    const char *p = x->p + at;
+    for (int64_t i = 0; i < n; i++) t[i].i = p[i * step];
+    return t;
+  }
+  const eb_cell *p = (const eb_cell *)x->p + at;
+  if (step == 1) return p;
+  if (step == 0) for (int64_t i = 0; i < n; i++) t[i] = p[0];
+  else for (int64_t i = 0; i < n; i++) t[i] = p[i * step];
+  return t;
+}
+enum { A_ADD, A_SUB, A_MUL, A_FADD, A_FSUB, A_FMUL, A_FDIV, A_IDIV, A_MOD, A_LT, A_LE, A_EQ, A_FLT, A_FLE, A_FEQ, A_NOT, A_AND,
+       A_OR, A_NEG, A_FNEG, A_SQRT, A_EXP, A_LOG, A_SIN, A_COS, A_TAN, A_ATAN, A_FLOOR, A_CEIL, A_TRUNC, A_ROUND, A_ATAN2, A_POW,
+       A_FLOAT, A_INT, A_SAME, A_FSAME, A_IF };
+static void eb_aover(void) { eb_trap("array: integer overflow: an element is 64 bits"); }
+/* the result may be an operand's own block, element on element: ivdep */
+#define EB_AEACH(e) do { _Pragma("GCC ivdep") for (int64_t i = 0; i < n; i++) e; } while (0)
+#if defined __GNUC__ && !defined __clang__ && defined __x86_64__
+#define EB_AFAST __attribute__((optimize("O3", "no-math-errno", "no-trapping-math"), target_clones("default", "avx2")))
+#else
+#define EB_AFAST
+#endif
+EB_AFAST static void eb_aop(int op, eb_cell *r, const eb_cell *a, const eb_cell *b, const eb_cell *c, int64_t n) {
+  uint64_t bad = 0;
+  switch (op) {
+  case A_ADD: EB_AEACH(({ uint64_t s = (uint64_t)a[i].i + (uint64_t)b[i].i; bad |= (s ^ (uint64_t)a[i].i) & (s ^ (uint64_t)b[i].i); r[i].i = (int64_t)s; })); break;
+  case A_SUB: EB_AEACH(({ uint64_t s = (uint64_t)a[i].i - (uint64_t)b[i].i; bad |= ((uint64_t)a[i].i ^ (uint64_t)b[i].i) & (s ^ (uint64_t)a[i].i); r[i].i = (int64_t)s; })); break;
+  case A_MUL: EB_AEACH(if (__builtin_mul_overflow(a[i].i, b[i].i, &r[i].i)) bad = (uint64_t)1 << 63); break;
+  case A_NEG: EB_AEACH(({ bad |= a[i].i == INT64_MIN ? (uint64_t)1 << 63 : 0; r[i].i = (int64_t)(0 - (uint64_t)a[i].i); })); break;
+  case A_IDIV:
+  case A_MOD:
+    for (int64_t i = 0; i < n; i++) { /* floors, as / and % do */
+      int64_t x = a[i].i, y = b[i].i;
+      if (y == 0) eb_trap("array: division by zero");
+      if (y == -1) {
+        if (op == A_IDIV && x == INT64_MIN) eb_aover();
+        r[i].i = op == A_IDIV ? -x : 0;
+        continue;
+      }
+      int64_t q = x / y, m = x % y;
+      if (m != 0 && (m < 0) != (y < 0)) q--, m += y;
+      r[i].i = op == A_IDIV ? q : m;
+    }
+    break;
+  case A_FADD: EB_AEACH(r[i].f = a[i].f + b[i].f); break;
+  case A_FSUB: EB_AEACH(r[i].f = a[i].f - b[i].f); break;
+  case A_FMUL: EB_AEACH(r[i].f = a[i].f * b[i].f); break;
+  case A_FDIV: EB_AEACH(r[i].f = a[i].f / b[i].f); break;
+  case A_FNEG: EB_AEACH(r[i].f = -a[i].f); break;
+  case A_LT: EB_AEACH(r[i].i = a[i].i < b[i].i); break;
+  case A_LE: EB_AEACH(r[i].i = a[i].i <= b[i].i); break;
+  case A_EQ: EB_AEACH(r[i].i = a[i].i == b[i].i); break;
+  case A_FLT: EB_AEACH(r[i].i = a[i].f < b[i].f); break;
+  case A_FLE: EB_AEACH(r[i].i = a[i].f <= b[i].f); break;
+  case A_FEQ: EB_AEACH(r[i].i = a[i].f == b[i].f); break;
+  case A_SAME: EB_AEACH(r[i].i = a[i].i == b[i].i); break;
+  case A_FSAME: EB_AEACH(r[i].i = (a[i].i == b[i].i) | ((a[i].f != a[i].f) & (b[i].f != b[i].f))); break;
+  case A_NOT: EB_AEACH(r[i].i = !a[i].i); break;
+  case A_AND: EB_AEACH(r[i].i = a[i].i & b[i].i); break;
+  case A_OR: EB_AEACH(r[i].i = a[i].i | b[i].i); break;
+  case A_SQRT: EB_AEACH(r[i].f = sqrt(a[i].f)); break;
+  case A_EXP: EB_AEACH(r[i].f = exp(a[i].f)); break;
+  case A_LOG: EB_AEACH(r[i].f = log(a[i].f)); break;
+  case A_SIN: EB_AEACH(r[i].f = sin(a[i].f)); break;
+  case A_COS: EB_AEACH(r[i].f = cos(a[i].f)); break;
+  case A_TAN: EB_AEACH(r[i].f = tan(a[i].f)); break;
+  case A_ATAN: EB_AEACH(r[i].f = atan(a[i].f)); break;
+  case A_FLOOR: EB_AEACH(r[i].f = floor(a[i].f)); break;
+  case A_CEIL: EB_AEACH(r[i].f = ceil(a[i].f)); break;
+  case A_TRUNC: EB_AEACH(r[i].f = trunc(a[i].f)); break;
+  case A_ROUND: EB_AEACH(r[i].f = rint(a[i].f)); break;
+  case A_ATAN2: EB_AEACH(r[i].f = atan2(a[i].f, b[i].f)); break;
+  case A_POW: EB_AEACH(r[i].f = pow(a[i].f, b[i].f)); break;
+  case A_FLOAT: EB_AEACH(r[i].f = (double)a[i].i); break;
+  case A_INT:
+    for (int64_t i = 0; i < n; i++) {
+      if (!(a[i].f >= -9223372036854775808.0 && a[i].f < 9223372036854775808.0)) eb_trap("array: float->int: out of the range of an element");
+      r[i].i = (int64_t)a[i].f;
+    }
+    break;
+  case A_IF: EB_AEACH(r[i] = a[i].i ? b[i] : c[i]); break;
+  default: eb_trap("array: no such operation");
+  }
+  if (bad >> 63) eb_aover();
+}
+static int eb_aarity(int op) {
+  return op == A_IF ? 3 : (op == A_NOT || (op >= A_NEG && op <= A_ROUND) || op == A_FLOAT || op == A_INT) ? 1 : 2;
+}
+/* n elements of the program from at (the inputs' places) along the last
+   axis; the result is where it says, out if it can be */
+static const eb_cell *eb_ablock(const eb_afuse *a, const int64_t *at, int64_t from, int64_t n, eb_cell (*t)[EB_AB], eb_cell *out) {
+  const eb_cell *s[EB_AMAX + 4];
+  int top = 0, d = a->rank - 1;
+  for (int k = 0; k < a->nprog; k++) {
+    int op = a->prog[k];
+    if (op >= 100) {
+      if (top == EB_AMAX) eb_trap("array: an expression too deep");
+      const eb_ain *x = &a->in[op - 100];
+      s[top] = eb_ablock_in(x, at[op - 100] + from * x->step[d], x->step[d], n, t[top]), top++;
+      continue;
+    }
+    int m = eb_aarity(op);
+    top -= m;
+    eb_cell *r = k == a->nprog - 1 && out ? out : t[top];
+    eb_aop(op, r, s[top], m > 1 ? s[top + 1] : 0, m > 2 ? s[top + 2] : 0, n);
+    s[top++] = r;
+  }
+  return s[0];
+}
+static V eb_abuf(int64_t n, int kind) { /* a string of n elements, not yet written */
+  if (n > INT64_MAX / 16) eb_trap("array: too large");
+  long z = n * eb_asize(kind);
+  V *p = eb_alloc(K_STR, 1 + (z + 8) / 8, 0);
+  p[1] = (V)z, ((char *)(p + 2))[z] = 0;
+  return (V)p;
+}
+/* f(run of the last axis) for each: the places of the inputs, stepped */
+#define EB_AROWS(a, at, row) \
+  int64_t at[EB_AMAX], eb_ix[EB_AMAX] = {0}; \
+  for (int k = 0; k < (a)->nin; k++) at[k] = (a)->in[k].at; \
+  for (int64_t row = 0, eb_rows = (a)->n ? (a)->n / (a)->shape[(a)->rank - 1] : 0; row < eb_rows; row++, eb_anext(a, at, eb_ix))
+static void eb_anext(const eb_afuse *a, int64_t *at, int64_t *ix) {
+  for (int d = a->rank - 2; d >= 0; d--) {
+    for (int k = 0; k < a->nin; k++) at[k] += a->in[k].step[d];
+    if (++ix[d] < a->shape[d]) return;
+    for (int k = 0; k < a->nin; k++) at[k] -= a->in[k].step[d] * a->shape[d];
+    ix[d] = 0;
+  }
+}
+/* (array-fuse prog inputs shape kind) -> the elements, row by row, a string */
+static V eb_array_fuse(V prog, V inputs, V shape, V kindv) {
+  eb_afuse a;
+  eb_cell t[EB_AMAX + 1][EB_AB];
+  int kind = (int)eb_ival(kindv, "array");
+  eb_afuse_read(&a, prog, inputs, shape);
+  V out = eb_abuf(a.n, kind); /* allocating never collects: the inputs stay where they are */
+  char *o = (char *)EB_STR_BYTES(out);
+  int64_t m = a.shape[a.rank - 1];
+  EB_AROWS(&a, at, row) {
+    for (int64_t i = 0; i < m; i += EB_AB) {
+      int64_t n = m - i < EB_AB ? m - i : EB_AB;
+      const eb_cell *r = eb_ablock(&a, at, i, n, t, kind == 2 ? 0 : (eb_cell *)o);
+      if (kind == 2) for (int64_t j = 0; j < n; j++) o[j] = (char)r[j].i;
+      else if ((const char *)r != o) memcpy(o, r, (size_t)n * sizeof *r);
+      o += n * eb_asize(kind);
+    }
+  }
+  return out;
+}
+/* Reductions: op 0 sum, 1 product, 2 least, 3 greatest, 4 all, 5 any. A
+   float's sum has an order that is its meaning (81): along the last axis (or
+   of every element, row by row) in blocks of EB_AB, each by 8 lanes, element
+   k in lane k mod 8, the lanes added in pairs; then the blocks in order. */
+EB_AFAST static double eb_asum_block(const eb_cell *p, int64_t n) {
+  double s[8] = {0};
+  int64_t i = 0;
+  for (; i + 8 <= n; i += 8)
+    for (int k = 0; k < 8; k++) s[k] += p[i + k].f;
+  for (; i < n; i++) s[i & 7] += p[i].f;
+  return ((s[0] + s[1]) + (s[2] + s[3])) + ((s[4] + s[5]) + (s[6] + s[7]));
+}
+static eb_cell eb_afirst(int op, int flt) {
+  eb_cell z;
+  if (flt) z.f = op == 0 ? 0.0 : op == 1 ? 1.0 : op == 2 ? INFINITY : -INFINITY;
+  else z.i = op == 0 || op == 5 ? 0 : op == 1 || op == 4 ? 1 : op == 2 ? INT64_MAX : INT64_MIN;
+  return z;
+}
+/* r[i] = r[i] op p[i] */
+EB_AFAST static void eb_ajoin(int op, int flt, eb_cell *restrict r, const eb_cell *restrict p, int64_t n) {
+  int64_t i;
+  if (op < 2) { eb_aop(flt ? (op ? A_FMUL : A_FADD) : (op ? A_MUL : A_ADD), r, r, p, 0, n); return; }
+  if (op == 4) for (i = 0; i < n; i++) r[i].i &= p[i].i;
+  else if (op == 5) for (i = 0; i < n; i++) r[i].i |= p[i].i;
+  else if (flt && op == 2) for (i = 0; i < n; i++) r[i].f = (p[i].f < r[i].f) | (p[i].f != p[i].f) ? p[i].f : r[i].f;
+  else if (flt) for (i = 0; i < n; i++) r[i].f = (p[i].f > r[i].f) | (p[i].f != p[i].f) ? p[i].f : r[i].f;
+  else if (op == 2) for (i = 0; i < n; i++) r[i].i = p[i].i < r[i].i ? p[i].i : r[i].i;
+  else for (i = 0; i < n; i++) r[i].i = p[i].i > r[i].i ? p[i].i : r[i].i;
+}
+static void eb_afold(int op, int flt, eb_cell *r, const eb_cell *p, int64_t n) {
+  if (op == 0 && flt) { r->f += eb_asum_block(p, n); return; }
+  if (op == 0) { /* its partial sums may pass 64 bits, if it doesn't */
+    __int128 s = r->i;
+    for (int64_t i = 0; i < n; i++) s += p[i].i;
+    if (s > INT64_MAX || s < INT64_MIN) eb_aover();
+    r->i = (int64_t)s;
+    return;
+  }
+  int64_t i = 0;
+  if (op > 1 && n >= 512) { /* in any order the least, the greatest, all and any are the same */
+    eb_cell w[256];
+    memcpy(w, p, sizeof w);
+    for (i = 256; i + 256 <= n; i += 256) eb_ajoin(op, flt, w, p + i, 256);
+    for (int k = 0; k < 256; k++) eb_ajoin(op, flt, r, w + k, 1);
+  }
+  for (; i < n; i++) eb_ajoin(op, flt, r, p + i, 1);
+}
+/* (array-reduce op flt prog inputs shape inner kind) -> the elements: the
+   shape's last axis reduced if inner is 1, its first if 0, all of it if 2 */
+static V eb_array_reduce(long nargs, const V *xs) {
+  if (nargs != 7) eb_trap("array-reduce: 7 arguments");
+  eb_afuse a;
+  eb_cell t[EB_AMAX + 1][EB_AB];
+  int op = (int)eb_ival(xs[0], "array"), flt = EB_TRUTHY(xs[1]), inner = (int)eb_ival(xs[5], "array"), kind = (int)eb_ival(xs[6], "array");
+  int64_t shape[EB_AMAX], first = 1, rest = 1;
+  long rank = eb_list_ints(xs[4], shape, EB_AMAX, "array");
+  for (long d = 0; d < rank; d++)
+    if (inner == 2 || d == (inner ? rank - 1 : 0)) first *= shape[d];
+    else rest *= shape[d];
+  eb_cell line[EB_AB]; /* a block of a line, which rows of the inputs may give in parts */
+  eb_afuse_read(&a, xs[2], xs[3], xs[4]);
+  eb_cell *r = malloc((size_t)(rest ? rest : 1) * sizeof *r);
+  if (!r) eb_trap("out of memory");
+  for (int64_t i = 0; i < rest; i++) r[i] = eb_afirst(op, flt);
+  int64_t m = a.shape[a.rank - 1], done = 0; /* elements so far: which result, and how far along it */
+  EB_AROWS(&a, at, row) {
+    for (int64_t i = 0; i < m;) {
+      int64_t n = m - i < EB_AB ? m - i : EB_AB, in = done % (inner ? first : rest);
+      int64_t left = (inner ? first : rest) - in; /* a block ends where a line does, and at EB_AB along it */
+      if (n > left) n = left;
+      if (inner && n > EB_AB - in % EB_AB) n = EB_AB - in % EB_AB;
+      const eb_cell *p = eb_ablock(&a, at, i, n, t, 0);
+      if (inner) {
+        int64_t k = in % EB_AB;
+        if (n < EB_AB) memcpy(line + k, p, (size_t)n * sizeof *p);
+        if (k + n == EB_AB || in + n == first) eb_afold(op, flt, &r[done / first], n < EB_AB ? line : p, k + n);
+      } else eb_ajoin(op, flt, r + in, p, n);
+      i += n, done += n;
+    }
+  }
+  V out = eb_abuf(rest, kind);
+  char *o = (char *)EB_STR_BYTES(out);
+  if (kind == 2) for (int64_t i = 0; i < rest; i++) o[i] = (char)r[i].i;
+  else memcpy(o, r, (size_t)rest * sizeof *r);
+  free(r);
+  return out;
+}
+/* (array-matmul (n m k) flt a b) -> the n by k elements of a, n by m, times
+   b, m by k, both row by row: each the sum over m, in order from 0 */
+EB_AFAST static void eb_axpy(double *restrict r, double x, const double *restrict p, int64_t n) {
+  for (int64_t j = 0; j < n; j++) r[j] += x * p[j];
+}
+static V eb_array_matmul(V dims, V flt, V av, V bv) {
+  int64_t d[3];
+  if (eb_list_ints(dims, d, 3, "array") != 3) eb_trap("array-matmul: three sizes");
+  int64_t n = d[0], m = d[1], k = d[2];
+  if (!eb_kind_is(av, K_STR) || !eb_kind_is(bv, K_STR) || EB_STR_LEN(av) != n * m * 8 || EB_STR_LEN(bv) != m * k * 8)
+    eb_trap("array-matmul: elements of the wrong size");
+  V out = eb_abuf(n * k, 0);
+  if (EB_TRUTHY(flt)) {
+    const double *a = (const double *)EB_STR_BYTES(av), *b = (const double *)EB_STR_BYTES(bv);
+    double *r = (double *)EB_STR_BYTES(out);
+    memset(r, 0, (size_t)(n * k) * 8);
+    for (int64_t j0 = 0; j0 < m; j0 += 64) /* 64 rows of b at a time stay in the cache; the order over m is the same */
+      for (int64_t i = 0; i < n; i++)
+        for (int64_t j = j0; j < m && j < j0 + 64; j++) eb_axpy(r + i * k, a[i * m + j], b + j * k, k);
+    return out;
+  }
+  const int64_t *a = (const int64_t *)EB_STR_BYTES(av), *b = (const int64_t *)EB_STR_BYTES(bv);
+  int64_t *r = (int64_t *)EB_STR_BYTES(out);
+  for (int64_t i = 0; i < n; i++)
+    for (int64_t j = 0; j < k; j++) {
+      __int128 s = 0;
+      for (int64_t q = 0; q < m; q++) s += (__int128)a[i * m + q] * b[q * k + j];
+      if (s > INT64_MAX || s < INT64_MIN) eb_aover();
+      r[i * k + j] = (int64_t)s;
+    }
+  return out;
+}
+/* (array-pack kind xs) -> a list's or a vector's elements unboxed */
+static V eb_array_pack(V kindv, V xs) {
+  int kind = (int)eb_ival(kindv, "array");
+  long n;
+  const V *v = 0;
+  if (eb_kind_is(xs, K_VEC)) v = eb_vec_view(xs, &n, "array");
+  else n = eb_ival(eb_list_length(xs), "array");
+  V out = eb_abuf(n, kind);
+  char *o = (char *)EB_STR_BYTES(out);
+  for (long i = 0; i < n; i++) {
+    V x = v ? v[i] : eb_car(xs);
+    if (!v) xs = eb_cdr(xs);
+    if (kind == 0) {
+      if (eb_isbig(x)) eb_aover();
+      if (!eb_isint(x)) eb_trap_got("array: every element must be an integer, as the first is", x);
+      ((int64_t *)o)[i] = eb_ival(x, "array");
+    } else if (kind == 1) {
+      if (!eb_isflt(x)) eb_trap_got("array: every element must be a float, as the first is", x);
+      ((double *)o)[i] = eb_fval(x, "array");
+    } else {
+      if (x != EB_TRUE && x != EB_FALSE) eb_trap_got("array: every element must be a bool, as the first is", x);
+      o[i] = x == EB_TRUE;
+    }
+  }
+  return out;
+}
+/* (array-item kind data i) -> element i, a value */
+static V eb_array_item(V kindv, V data, V iv) {
+  int64_t kind = eb_ival(kindv, "array"), i = eb_ival(iv, "array");
+  if (!eb_kind_is(data, K_STR) || i < 0 || i >= EB_STR_LEN(data) / eb_asize((int)kind)) eb_trap("array: an element outside its buffer");
+  const char *p = EB_STR_BYTES(data);
+  return kind == 0 ? eb_int(((const int64_t *)p)[i]) : kind == 1 ? eb_flt(((const double *)p)[i]) : p[i] ? EB_TRUE : EB_FALSE;
 }
 
 /* ------------------------------------------------------------- equality */

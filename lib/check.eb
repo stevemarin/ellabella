@@ -16,9 +16,11 @@
 ;; unioned. Checking returns (type . M): M the ids of bracket-bound variables
 ;; the expression mentions free.
 ;;
-;;   (check-forms forms globals? eval-prims)  -> the errors, a list of strings
+;;   (check-forms forms globals? eval-prims misfit)  -> the errors, a list of strings
 ;;   globals?: whether a name is a global; eval-prims: eb's interface's names
-;;   (check-forms-located forms globals? eval-prims) -> each error as
+;;   misfit: (misfit tree leaves), what is wrong with a dotted operation
+;;     (139) of leaves known while building, nil for the others, or #f
+;;   (check-forms-located forms globals? eval-prims misfit) -> each error as
 ;;     #(text where what names): text check-forms's, where the position of
 ;;     the innermost form around it, what the message alone, names the
 ;;     local names in scope at an unbound variable (104), else nil
@@ -103,15 +105,15 @@
 (def (colon-from s i) (cond ((>= i (string-length s)) -1) ((= (string-ref s i) 58) i) (else (colon-from s (+ i 1)))))
 (def (colon-or-end s i) (let j (colon-from s i) (if (< j 0) (string-length s) j)))
 
-(def (check-forms forms globals? eval-prims) (vec->list (freeze! (ck-get (check-run forms globals? eval-prims) 'errors))))
-(def (check-forms-located forms globals? eval-prims)
-  (vec->list (freeze! (ck-get (check-run forms globals? eval-prims) 'located))))
-(def (check-run forms globals? eval-prims)
+(def (check-forms forms globals? eval-prims misfit) (vec->list (freeze! (ck-get (check-run forms globals? eval-prims misfit) 'errors))))
+(def (check-forms-located forms globals? eval-prims misfit)
+  (vec->list (freeze! (ck-get (check-run forms globals? eval-prims misfit) 'located))))
+(def (check-run forms globals? eval-prims misfit)
   (let ck (transient empty-map)
     (do (ck-set! ck 'errors (transient (vector))) (ck-set! ck 'ctx "") (ck-set! ck 'n-ids 0)
         (ck-set! ck 'located (transient (vector))) (ck-set! ck 'where "") (ck-set! ck 'scope nil)
         (ck-set! ck 'names (transient empty-map)) (ck-set! ck 'staged 0)
-        (ck-set! ck 'globals? globals?) (ck-set! ck 'eval-prims eval-prims)
+        (ck-set! ck 'globals? globals?) (ck-set! ck 'eval-prims eval-prims) (ck-set! ck 'misfit misfit)
         (ck-set! ck 'g (transient empty-map))
         (each-form (fn (f) (if (head? f 'def)        ; forward references between top-level defs are fine
                                (let name (if (core? (item f 1)) (item (item f 1) 0) (item f 1))
@@ -244,7 +246,8 @@
                        (if (car r) (cdr r) (rethrow (cdr r)))))))
          (ts (map car rs)) (m (letrec go (fn (rs m) (if (null? rs) m (go (cdr rs) (union m (cdr (car rs)))))) (go rs nil))))
     (if (and (sym? h) (not (map-has? env h)))
-        (do (if (numeric-args? h)
+        (do (if (or (eq? h 'dotted-call) (eq? h 'dotted-held)) (chk-dotted ck e) nil)
+            (if (numeric-args? h)
                 (each-form (fn (xt) (let t (cdr xt)
                                       (if (or (equal? t "?") (equal? t "num")) nil
                                           (ck-err ck (string-concat (list (symbol-name h) " expects numbers, but an argument has type "
@@ -256,4 +259,17 @@
                   ((str? (prim-ret h)) (cons (prim-ret h) m))
                   (else (cons "?" m))))
         (cons "?" m))))
+;; (dotted-call tree (list leaf ...)) (139): the leaves that are constants
+;; must fit one another
+(def (chk-dotted ck e)
+  (if (and (= (vector-length (items e)) 3) (head? (item e 2) 'list))
+      (let leaves (map known-value (from (item e 2) 1))
+        (if (< (length (keep (fn (x) (not (null? x))) leaves)) 1) nil
+            (let m ((ck-get ck 'misfit) (known-value (item e 1)) leaves) (if (str? m) (ck-err ck m e) nil))))
+      nil))
+(def (known-value x)
+  (cond ((and (core? x) (head? x 'quote)) (let d (item x 1) (if (core? d) (core-datum d) d)))
+        ((or (core? x) (sym? x)) nil)
+        ((const? x) (const-value x))
+        (else x)))
 (def (zip xs ys) (if (or (null? xs) (null? ys)) nil (cons (cons (car xs) (car ys)) (zip (cdr xs) (cdr ys)))))

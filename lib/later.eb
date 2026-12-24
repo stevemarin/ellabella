@@ -802,8 +802,8 @@
 (def (static-mask v)               ; a @static function's mask, else #f (124b's check)
   (if (and (staged? v) (record-of? (record-get v 'prim 3) 'staged) (eq? (vector-ref (shints (record-get v 'prim 3)) 0) #t))
       (smask (record-get v 'prim 3)) #f))
-(def (staged-index x ks)           ; (index x k): x[k] in the surface syntax
-  (cond ((staged? x) (entry (record-get x 'prim 3) ks))
+(def (keys-code? ks) (and (pair? ks) (or (code-value? (car ks)) (keys-code? (cdr ks))))) (def (staged-index x ks)           ; (index x k): x[k] in the surface syntax
+  (cond ((staged? x) (entry (record-get x 'prim 3) ks)) ((and (record? x) (not (code-value? x)) (not (map? x))) (if (keys-code? ks) (build-code 'index (cons x ks)) #f))   ; its instance's (139)
         ((not (= (length ks) 1)) (error (string-append "index: " (clip (show-value x) 30) "[...] takes one index")))
         ((and (map? x) (code-value? (car ks))) (known-lookup 'index x (car ks) nil))   ; 93
         ((or (code-value? x) (code-value? (car ks))) (build-code 'vector-ref (list x (car ks))))

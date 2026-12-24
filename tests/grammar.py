@@ -273,7 +273,7 @@ def reader_output(paths: list[str]) -> str:
 
 
 OPERATORS = sorted([">>>", "..=", "==", "!=", "<=", ">=", "+%", "-%", "*%", "..", "+", "-", "*", "/", "%", "<", ">",
-                    ".", "$", "`"], key=len, reverse=True)  # fmt: skip
+                    ".", "$", "`", "@"], key=len, reverse=True)  # fmt: skip
 WORDS = ("not", "and", "or", "in", "with")
 
 
@@ -282,7 +282,7 @@ def is_operator(f: Form, text: list[str]) -> bool:
     is at its +), or f a pipeline?"""
     if f.head == "%pipe":
         return True
-    if f.head == "#":  # x: e, its label first
+    if f.head in ("#", "%decorated"):  # x: e, its label first; @d, a decorator
         return False
     line, col = f.pos
     if not 1 <= line <= len(text):

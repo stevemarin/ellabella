@@ -99,7 +99,7 @@
         ex-unbound-in-bracket ex-stage-error ex-lang-error ex-package-reader ex-generated-effect
         ex-basename ex-statement? ex-clip-flat ex-splice-of ex-splice-fn ex-splice-fixed ex-here
         ex-splice-located ex-syntax ex-syntax-env ex-syntax-datum ex-syntax-n ex-syntax-module
-        ex-nth ex-var-binding? ex-splice? ex-module-build? ex-config ex-fn-asts ex-source-path ex-check-forms path-join
+        ex-nth ex-var-binding? ex-splice? ex-module-build? ex-config ex-fn-asts ex-source-path ex-check-forms ex-dotted-misfit path-join
         ex-instance ex-instance-fn ex-instances ex-ev ex-index ex-declared-all test-report
         repl-start! repl-expand repl-def-name repl-own? repl-def-hash repl-run-form repl-register! repl-define!)
 
@@ -1005,8 +1005,12 @@
 ;; check's source (prims.py's check, 64), expanded in a child of the module
 ;; being built, or of the program's: it sees the module's names and splices
 ;; and defines nothing in it (ModCtx.child). -> the forms.
-(def (ex-check-forms src file k)          ; (k forms); what check declares is forgotten after it (94c's instances)
-  (with-slot 45 (st 45) (fn () (k (check-forms-in src file)))))
+(def (ex-check-forms src file k)          ; (k forms); the instances src declares are forgotten after it (94c)
+  (let saved (st 45)
+    (protect (fn () (do (st-set! 45 (map-set saved '%modules nil)) (k (check-forms-in src file))))
+             (fn () (let made (map-get (st 45) '%modules nil)   ; those of modules it loaded stay, as the modules do
+                      (do (st-set! 45 saved) (ex-each (fn (p) (instances-set! (car p) (cdr p))) (reverse-of made nil))))))))
+(def (reverse-of xs acc) (if (null? xs) acc (reverse-of (cdr xs) (cons (car xs) acc))))
 (def (check-forms-in src file)
   (let* ((c (if (null? (st 12)) (st 27) (st 12))) (child (transient (vector))))
     (do (letrec go (fn (i) (if (= i (vector-length c)) nil (do (push! child (cx c i)) (go (+ i 1))))) (go 0))
@@ -1365,12 +1369,28 @@
 (def (ex-instance-fn method v)     ; the function an instance gives method for v's type, or #f
   (let n (map-get (st 45) (cons method (instance-type-of v)) #f)
     (if (sym? n) (let g (genv-globals (st 6)) (if (map-has? g n) (map-get g n) #f)) #f)))
+;; what is wrong with a dotted operation (139) of leaves (nil: not known
+;; yet), by the first record's fits, or #f; the level checker asks
+(def (ex-dotted-misfit tree leaves)
+  (letrec go (fn (xs)
+               (if (null? xs) #f
+                   (let f (if (record? (car xs)) (ex-instance-fn 'fits (car xs)) #f)
+                     (if (eq? f #f) (go (cdr xs))
+                         (let r (try (fn () (f (car xs) tree leaves)))
+                           (if (car r) #f (message-head (error-message (cdr r)) 0)))))))
+    (go leaves)))
+(def (message-head s i)             ; without where in the library it was raised
+  (cond ((= i (string-length s)) s) ((= (string-ref s i) 10) (substring s 0 i)) (else (message-head s (+ i 1)))))
 (def (ex-instance method v)        ; as ex-instance-fn, but #t for a type of the implementation's own
   (let f (ex-instance-fn method v)
     (cond ((not (eq? f #f)) f)
           ((and (record? v) (map-has? (st 45) (cons '%typed (record-tag v)))) #f)
           (else #t))))
-(def (instances-set! k v) (st-set! 45 (map-set (st 45) k v)))
+(def (instances-set! k v)          ; a module's (not the program's) are listed under %modules, for check
+  (let c (st 12)
+    (do (st-set! 45 (map-set (st 45) k v))
+        (if (or (null? c) (cx c 3)) nil
+            (st-set! 45 (map-set (st 45) '%modules (cons (cons k v) (map-get (st 45) '%modules nil))))))))
 (def (ex-qualified name)           ; name's global, defined at stage 0 of this module
   (let c (st 12)
     (if (or (null? c) (not (cx c 2))) name (qname name (cx c 0) (cx c 1)))))

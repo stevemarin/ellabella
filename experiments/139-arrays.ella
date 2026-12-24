@@ -1,0 +1,146 @@
+# 139: arrays: shapes, views, broadcasting, fusion
+#
+#   ./eb experiments/139-arrays.ella
+#
+# lib/array.eb's arrays hold numbers and bools unboxed, in one string's bytes,
+# with a shape and strides. Shapes stretch by NumPy's rule; an operation goes
+# element by element where it has a dot, as Julia writes it: a .+ b, f.(a). An
+# expression of them is one loop that allocates only its result (runtime/eb.c's
+# array-fuse), and a slice or a transpose is a view of the same elements.
+#
+# The acceptance test here: broadcasting agrees with NumPy on a table of shape
+# pairs (139/numpy.txt, which 139/expected.py wrote), a mismatch names both
+# shapes, and an expression of five operations allocates one array.
+
+import "../lib/array.eb"
+import "../lib/std.ella" split string->int filter reverse
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r)))
+def first_line(s):
+    k = string_find(s, "\n", 0)
+    if k < 0: s else: substring(s, 0, k)
+
+print("=== an array, its shape and its views")
+a = array([[1, 2, 3], [4, 5, 6]])
+print(a, shape(a), rank(a), size(a), array_kind(a))
+print("a[1, 2]:       ", a[1, 2])
+print("a[1], a[_, 1]: ", a[1], a[_, 1])
+print("a[0..2, 1..3]: ", a[0..2, 1..3])
+print("transpose:     ", transpose(a), array_strides(transpose(a)))
+print("reshape:       ", reshape(a, [3, 2]), reshape(transpose(a), [6]))
+print("full:          ", full([2, 2], 0.5), array_strides(full([2, 2], 0.5)))
+print(
+    "== is one bool:",
+    a == transpose(transpose(a)),
+    a == a .+ 0,
+    a == transpose(a),
+    {a: "found"}[array([[1, 2, 3], [4, 5, 6]])]
+)
+
+print("")
+print("=== element by element")
+b = array([[1.0, 2.0], [3.0, 4.0]])
+print(b .+ 1.0, .-b, b ./ 2.0 .- b .* b)
+print(b .>= 2.0, a .== 3, a .% 2 .!= 0)
+print(sqrt.(b), pow.(b, 2.0), int->float.(a) ./ 2.0)
+def clamp(x, hi): if x > hi: hi else: x
+print(clamp.(a, 4), (x => x * x).(a[0]))
+inspect(b .* (b .+ 1.0))
+quoted = `(fn(x, y): .-x .+ y[_, 0..2] .* (sqrt.(x) .- 1.0) @ x)
+print(surface_show(quoted))
+
+print("")
+print("=== reductions keep their axis, and the matrix product")
+print(sum(a), product(a), least(a), greatest(a), all(a .> 0), any(a .> 5))
+print(sum(a, axis: 0), sum(a, axis: 1), greatest(a, axis: 1))
+print("each row's part of its sum:", int->float.(a) ./ int->float.(sum(a, axis: 1)))
+print(a @ transpose(a), a @ array([1, 0, 1]), array([1, 2, 3]) @ array([1, 2, 3]))
+
+print("")
+print("=== as NumPy has it")
+def int_of(s): some_value(string->int(s, 10))
+def ints(s): if s == "": nil else: map(int_of, split(s, ","))
+def upto(s, from): array_of('i64, s, from..from + foldl((*), 1, s))
+def answer(op, p, q):
+    if op == "broadcast":
+        x = upto(p, 0)
+        y = upto(q, 1)
+        x .* y .+ x
+    elif op == "matmul": upto(p, 0) @ upto(q, 1)
+    else: sum(upto(p, 0), axis: car(q))
+def agrees?(line):
+    [op, p, q, s, xs] = split(line, ";")
+    r = try(() => answer(op, ints(p), ints(q)))
+    if s == "x": not car(r) and starts?(
+        cdr(r),
+        if op == "matmul": "LangError: matrix product" else: "LangError: shapes don't match"
+    )
+    elif not car(r): false
+    elif int?(cdr(r)): s == "" and [cdr(r)] == ints(xs)
+    else: shape(cdr(r)) == ints(s) and cdr(r) == array_of('i64, ints(s), ints(xs))
+def starts?(s, t): string_length(s) >= string_length(t) and substring(s, 0, string_length(t)) == t
+lines = filter(fn(l): not (l == ""), split(read_file("139/numpy.txt"), "\n"))
+print(length(lines), "answers,", length(filter(agrees?, lines)), "agree")
+
+print("")
+print("=== errors")
+report("shapes:    ", () => a .+ b)
+report("three:     ", () => a .+ array([1, 2, 3]) .* array([1, 2]))
+report("an index:  ", () => a[2, 0])
+report("a slice:   ", () => a[_, 1..4])
+report("keys:      ", () => a[0, 0, 0])
+report("kinds:     ", () => a .+ 1.5)
+report("an element:", () => array([1, 2.0]))
+report("rows:      ", () => array([[1, 2], [3]]))
+report("too large: ", () => a .* 9223372036854775807)
+report("no array:  ", () => 1 .+ 2)
+report("reshape:   ", () => reshape(a, [4]))
+report("an axis:   ", () => sum(a, axis: 2))
+report("of none:   ", () => least(a[0..0]))
+report("f's kinds: ", () => (x => if x > 1: 1.0 else: 0).(a))
+
+print("")
+print("=== shapes known while building: a mismatch is an error then, before anything runs")
+def building(label, line):        # line in a file of its own, built and not run
+    r = check(string_append("import \"../lib/array.eb\"\n", line, "\n"), "139.ella")
+    print(label, if null?(r): "fine" else: first_line(car(r)))
+building("both known:    ", "def f(): $lift(array([1, 2, 3])) .+ $lift(array([1, 2]))")
+building("they fit:      ", "def f(): $lift(array([1, 2, 3])) .+ $lift(array([[1], [2]]))")
+building("under a sum:   ", "def f(): sum($lift(array([1, 2, 3])) .* $lift(array([[1, 2]])))")
+building("one isn't:     ", "def f(x): x .+ $lift(array([1, 2]))")
+
+print("")
+print("=== a float's sum: blocks of 1024, each by 8 lanes, then the blocks in order")
+def lanes(xs):  # the same, on a list
+    def lane(xs, k, i, acc): if null?(xs): acc else: lane(cdr(xs), k, i + 1, if i % 8 == k: acc + car(xs) else: acc)
+    s = list->vector(map(fn(k): lane(xs, k, 0, 0.0), 0..8))
+    ((s[0] + s[1]) + (s[2] + s[3])) + ((s[4] + s[5]) + (s[6] + s[7]))
+def take(xs, n): if n == 0 or null?(xs): nil else: cons(car(xs), take(cdr(xs), n - 1))
+def blocks(xs, acc): if null?(xs): acc else: blocks(
+    if length(xs) > 1024: list_drop(xs, 1024) else: nil,
+    acc + lanes(take(xs, 1024))
+)
+def tenths(n): map(fn(i): int->float(i * 7919 % 1000) / 10.0, 0..n)
+print(map(fn(n): sum(array(tenths(n))) == blocks(tenths(n), 0.0), [1, 7, 8, 1000, 1024, 1025, 3000]))
+t = reshape(array(tenths(3000)), [3, 1000])
+print(sum(t) == blocks(tenths(3000), 0.0), sum(t .* 1.0) == sum(t), sum(transpose(transpose(t)[_, 0..3])) == sum(t),
+      sum(t, axis: 1)[1, 0] == blocks(elements(t[1]), 0.0), sum(t, axis: 0)[0, 5] == foldl((+), 0.0, elements(t[_, 5])))
+
+print("")
+print("=== five operations, one array")
+n = 2000000                       # 16 megabytes of floats
+def most_memory():  # the most this process has had, in kilobytes
+    s = read_file("/proc/self/status")
+    k = string_find(s, "VmHWM:", 0) + 6
+    int_of(trimmed(substring(s, k, string_find(s, " kB", k))))
+def trimmed(s): if string_ref(s, 0) <= 32: trimmed(substring(s, 1, string_length(s))) else: s
+def measured(x):  # in one form, so that --cache keeps none of it
+    before = most_memory()
+    y = (x .+ 1.0) .* (x .- 1.0) ./ 3.0 .+ x
+    again = most_memory()
+    v = transpose(reshape(x, [1000, 2000]))[_, 5..900]
+    print("its memory is one array's:", again - before > 12000 and again - before < 24000, y[7] == (x[7] + 1.0) * (x[7] - 1.0) / 3.0 + x[7])
+    print("a view's is none:        ", most_memory() - again < 1000, shape(v))
+measured(full([n], 1.5) .+ 0.0)

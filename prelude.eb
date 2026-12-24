@@ -1016,7 +1016,7 @@
 (def~ builtin-traits                  ; a method's default: a global, #f (none), or optional (94d: none needed)
   '((trait eq t ((eq 2 #f)) ()) (trait hash t ((hash 1 #f)) ()) (trait ord t ((compare 2 #f)) ()) (trait show t ((show 1 #f)) ())
     (trait number t ((add 2 #f) (sub 2 #f) (mul 2 #f) (neg 1 #f) (zero 0 optional) (one 0 optional)) ())
-    (trait key t ((hash 1 #f) (eq 2 #f)) ())))
+    (trait key t ((hash 1 #f) (eq 2 #f)) ()) (trait indexed t ((at 2 #f)) ()) (trait dotted t ((fuse 3 #f) (fits 3 #f) (matmul 2 #f)) ())))   ; a[k, ...]: at(a, [k, ...]) (139)
 (def~ trait-requires (fn (d) (let r (cdr (cdr (cdr (cdr d)))) (if (pair? r) (car r) nil))))
 (def~ trait-desc                      ; the prelude's, or a program's (declared)
   (fn (tr) (let b (filter-list (fn (d) (eq? (cadr d) tr)) builtin-traits) (if (pair? b) (car b) (declared (trait-desc-name tr))))))
@@ -1804,3 +1804,39 @@
           ((and (pair? (car ts)) (memq (car (car ts)) '(list vector option))) (append (json-named (cdr (car ts))) (json-named (cdr ts))))
           ((and (pair? (car ts)) (eq? (car (car ts)) 'map) (eq? (cadr (car ts)) 'str)) (append (json-named (cddr (car ts))) (json-named (cdr ts))))
           (else (error "derive(json): no JSON for a field of type" (car ts))))))
+;; ------------------------------------------------------------------ slices (139)
+;; a[lo..hi] of a record that is indexed (lib/array.ella's arrays): the
+;; surface reads a range in the [ ] of an index as (index-span lo hi), and _
+;; as the symbol _, every index of its axis.
+(def (index-span lo hi) (make-record 'index-span lo hi))
+;; ------------------------------------------------------------------ dots (139)
+;; a .+ b * c's elements: (dotted + a b), and f.(a), (dotted (call f) a). Dotted
+;; expressions in one another are one tree, [op, tree ...] with a number for
+;; each leaf, given with the leaves to the first that has a dotted instance
+;; (fuse(x, tree, leaves)), which makes one loop of it.
+(def~ dotted-tree                     ; s, a syntax, and the leaves so far, last first -> (tree . leaves)
+  (fn (s acc)
+    (let d (syntax->datum s)
+      (if (not (and (pair? d) (eq? (car d) 'dotted) (pair? (cdr d)))) (cons (length acc) (cons (code-of s nil) acc))
+          (dotted-parts (cdr (syntax-parts s)) acc)))))
+(def~ dotted-parts
+  (fn (ps acc)
+    (let* ((op (syntax->datum (car ps))) (f (if (sym? op) op 'call))
+           (acc2 (if (sym? op) acc (cons (code-of (cadr (syntax-parts (car ps))) nil) acc))))
+      (letrec go (fn (as acc made)
+                   (if (null? as) (cons (cons f (append (if (sym? op) nil (list (- (length acc2) 1))) (foldl (fn (r x) (cons x r)) nil made))) acc)
+                       (let r (dotted-tree (car as) acc) (go (cdr as) (cdr r) (cons (car r) made)))))
+        (go (cdr ps) acc2 nil)))))
+(def~ dotted-leaves (fn (acc) (gen-app `list (foldl (fn (r x) (cons x r)) nil acc))))
+;; (the level checker, lib/check.eb, checks that leaves known while building,
+;; $a or a constant, fit one another, by the instance's fits)
+(def~ (dotted . args) (let r (dotted-parts args nil) `(dotted-call ~(lift (car r)) ~(dotted-leaves (cdr r)))))
+(def (dotted-instance method xs)
+  (cond ((null? xs) #f) ((record? (car xs)) (let f (instance-method method (car xs)) (if (eq? f #f) (dotted-instance method (cdr xs)) (cons f (car xs)))))
+        (else (dotted-instance method (cdr xs)))))
+(def (dotted-call tree xs)
+  (let f (dotted-instance 'fuse xs)
+    (if (pair? f) ((car f) (cdr f) tree xs) (error "a dotted operation, as in a .+ b or f.(a), needs an array (lib/array.eb), not" xs))))
+(def (matmul a b)
+  (let f (dotted-instance 'matmul (list a b)) (if (pair? f) ((car f) a b) (error "a @ b is the product of two arrays (lib/array.eb), not of" a "and" b))))
+(def (dotted-held tree xs) (cons tree xs))   ; for a function that takes the operation itself (array.eb's sum)

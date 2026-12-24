@@ -1,0 +1,31 @@
+;; array.eb — arrays of unboxed numbers and bools, of any number of axes (139):
+;; ndarray.ella's functions, and the splices that write them as programs do.
+;;
+;;   sum(a)  sum(a, axis: k)   the sum of its elements, or those along axis k,
+;;                             which is left with size 1; so product, least
+;;                             and greatest, of numbers, and all and any, of
+;;                             bools
+
+(import "ndarray.ella")
+(export array array-of full shape rank size elements reshape transpose permute broadcast broadcast-shape contiguous
+        array-kind array-strides array-apply array-map array-fused matrix-product
+        array-sum array-product array-least array-greatest array-all array-any
+        sum product least greatest all any)
+
+(def~ reduction                      ; name(a) or name(a, axis: k) -> (f a k), k false for the whole of a
+  (fn (name f args)
+    (let* ((rest (if (pair? args) (cdr args) nil)) (d (if (pair? rest) (syntax->datum (car rest)) nil)))
+      (cond ((null? args) (error (string-append name ": of which array?")))
+            ((null? rest) `(~f ~(reduced (car args)) #f))
+            ((and (null? (cdr rest)) (pair? d) (eq? (car d) 'axis) (= (length d) 2))
+             `(~f ~(reduced (car args)) ~(code-of (cadr (syntax-parts (car rest))) nil)))
+            (else (error (string-append name ": write " (string-append name (string-append "(a) or " (string-append name "(a, axis: k)"))))))))))
+(def~ reduced                        ; a dotted expression isn't made first: its tree and leaves
+  (fn (s) (let d (syntax->datum s)
+    (if (and (pair? d) (eq? (car d) 'dotted)) (let r (dotted-tree s nil) `(dotted-held ~(lift (car r)) ~(dotted-leaves (cdr r)))) (code-of s nil)))))
+(def~ (sum . args) (reduction "sum" `array-sum args))
+(def~ (product . args) (reduction "product" `array-product args))
+(def~ (least . args) (reduction "least" `array-least args))
+(def~ (greatest . args) (reduction "greatest" `array-greatest args))
+(def~ (all . args) (reduction "all" `array-all args))
+(def~ (any . args) (reduction "any" `array-any args))
