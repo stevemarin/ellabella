@@ -1,0 +1,6 @@
+# written before 147, when / of integers was what // is now
+def middle(lo: int, hi: int): (lo + hi) / 2
+def digits(n): if n == 0: 0 else: 1 + digits(n / 10)      # n's type isn't said, but 10's is
+def third(x: float): x / 3.0
+def ratio(a, b): a / b
+print(middle(3, 8), digits(12345), third(1.5), ratio(6, 2), "a / b", map(n => n / 2, [2, 4]))

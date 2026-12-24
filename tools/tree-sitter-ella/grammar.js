@@ -190,6 +190,7 @@ module.exports = grammar({
           ['-%', PREC.sum],
           ['*', PREC.term],
           ['/', PREC.term],
+          ['//', PREC.term],
           ['%', PREC.term],
           ['*%', PREC.term],
           ['==', PREC.compare],
@@ -208,6 +209,7 @@ module.exports = grammar({
           ['.-', PREC.sum],
           ['.*', PREC.term],
           ['./', PREC.term],
+          ['.//', PREC.term],
           ['.%', PREC.term],
           [token(prec(-1, '.or')), PREC.or], // a .or b (139a): below a field's ., so that p.order is one
           [token(prec(-1, '.and')), PREC.and],
@@ -341,7 +343,7 @@ module.exports = grammar({
     operator_section: $ =>
       seq(
         alias($._lparen, '('),
-        field('operator', choice('+', '-', '*', '/', '%', '+%', '-%', '*%', '==', '<', '<=', '>', '>=', '=', '&', '|', '^', '~', '<<', '>>')),
+        field('operator', choice('+', '-', '*', '/', '//', '%', '+%', '-%', '*%', '==', '<', '<=', '>', '>=', '=', '&', '|', '^', '~', '<<', '>>')),
         alias($._rparen, ')'),
       ),
 
@@ -377,7 +379,7 @@ module.exports = grammar({
 
     number: $ => token(/[0-9]+(\.[0-9]+)?(e[+-]?[0-9]+)?/),
 
-    string: $ => token(seq('"', repeat(choice(/[^"\\]/, /\\(.|\n)/)), '"')),
+    string: $ => token(seq('"', repeat(choice(/[^"\\]/, /\\([nt"\\]|\n)/)), '"')),
 
     boolean: $ => choice('true', 'false'),
 

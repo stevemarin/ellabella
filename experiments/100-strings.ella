@@ -100,9 +100,9 @@ print("GraphemeBreakTest.txt:", count(grapheme_case, breaks), "of", length(break
 # points pushed onto a builder of its own
 def utf8!(b, c):
     if c < 128: push!(b, c)
-    elif c < 2048: push!(push!(b, 192 + c / 64), 128 + c % 64)
-    elif c < 65536: push!(push!(push!(b, 224 + c / 4096), 128 + c / 64 % 64), 128 + c % 64)
-    else: push!(push!(push!(push!(b, 240 + c / 262144), 128 + c / 4096 % 64), 128 + c / 64 % 64), 128 + c % 64)
+    elif c < 2048: push!(push!(b, 192 + c // 64), 128 + c % 64)
+    elif c < 65536: push!(push!(push!(b, 224 + c // 4096), 128 + c // 64 % 64), 128 + c % 64)
+    else: push!(push!(push!(push!(b, 240 + c // 262144), 128 + c // 4096 % 64), 128 + c // 64 % 64), 128 + c % 64)
 def scan(s, i, c, b, cols):
     x = string_ref(s, i)
     if x == 35: cols                                                          # #: the comment
@@ -134,8 +134,8 @@ def timed(f, n):                          # cons(f(n)'s length, the nanoseconds 
     t0 = clock_ns()
     s = f(n)
     cons(string_length(s), clock_ns() - t0)
-def ms(t): string_append(show(t / 1000000), " ms")
-def ratio(a, b): string_append(show((10 * b / a) / 10), ".", show((10 * b / a) % 10), "×")
+def ms(t): string_append(show(t // 1000000), " ms")
+def ratio(a, b): string_append(show((10 * b // a) // 10), ".", show((10 * b // a) % 10), "×")
 built(200000)                             # once first: compiling it (./eb's tiers) isn't timed below
 def fastest(f, n):                        # timed's least of three runs: a busy machine slows some
     def faster(a, b): if cdr(a) <= cdr(b): a else: b

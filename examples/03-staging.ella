@@ -8,7 +8,7 @@
 def power[n](x):
     if n == 0: 1
     elif n % 2 == 0:
-        half = power[n / 2](x)
+        half = power[n // 2](x)
         half * half
     else: x * power[n - 1](x)
 

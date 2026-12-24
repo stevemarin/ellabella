@@ -15,7 +15,7 @@
 ;;   (sig-of-fn f)                  a Core (fn params body)'s signature, or #f
 
 (import "code.eb")
-(export typed-entry-check typed-value-check entry-fail-text value-fail-text with-inferred-checks type-text type-check-forms type-check-program type-check-full sig-of-fn
+(export typed-entry-check typed-value-check entry-fail-text value-fail-text with-inferred-checks type-text type-check-forms type-check-program type-check-full type-check-divisions sig-of-fn
         type-error-hints inferred-text erasure-verdict kernel-check)
 
 ;; ---------------------------------------------------------------- printing
@@ -53,7 +53,7 @@
   (cond ((null? ts) "") ((null? (cdr ts)) (type-text (car ts)))
         (else (string-concat (list (type-text (car ts)) ", " (type-texts (cdr ts)))))))
 (def (surface-name s)                   ; vector-ref is vector_ref in the surface syntax; -> stays; f·q2 is f
-  (let* ((t (symbol->string s)) (n (module-name-end t 0)) (b (transient "")))
+  (let* ((t (if (eq? s 'float-div) "/" (symbol->string s))) (n (module-name-end t 0)) (b (transient "")))
     (letrec go (fn (i) (if (= i n) (freeze! b)
                            (let c (string-ref t i)
                              (do (push! b (if (and (= c 45) (not (and (< (+ i 1) n) (= (string-ref t (+ i 1)) 62)))) 95 c))
@@ -475,6 +475,8 @@
                                             e)
                                     nil)))
                       (dedup-types ts))
+        (if (and (= (length ts) 2) (or (int-beside-float? (car ts) (cadr ts)) (int-beside-float? (cadr ts) (car ts))))   ; (147)
+            (tc-err tc "== compares an int and a float, which are never equal: int->float or float->int makes one the other's type" e) nil)
         (if (and (= (length ts) 2) (map-type? (car ts)) (map-type? (cadr ts))
                  (not (inst-fits? tc (map-inst (car ts)) (map-inst (cadr ts)))))
             (tc-err tc (string-concat (list "== compares " (a-type (zonk tc (car ts))) " and " (a-type (zonk tc (cadr ts)))
@@ -485,6 +487,7 @@
           (let g (if (sym? tag) (resolved-fn tc 'eq tag 'eq) #f)
             (if (not (eq? g #f)) (tc-set! tc 'supplied (cons (list e 'resolved g #f) (tc-get tc 'supplied))) nil)))
         (if (infer? tc) (literal-equal ts) 'bool))))
+(def (int-beside-float? a b) (and (or (eq? a 'int) (and (literal-type? a) (eq? (literal-base a) 'int))) (or (eq? b 'float) (and (literal-type? b) (eq? (literal-base b) 'float)))))
 (def (literal-equal ts)                 ; two literal types' ==: true, false or bool (118b)
   (let vs (map literal-members ts)
     (if (and (= (length vs) 2) (all-of? pair? vs) (<= (* (length (car vs)) (length (cadr vs))) max-combinations))
@@ -698,6 +701,7 @@
                        (list '%staged (length (cadr t)) (length (keep (fn (m) (eq? m #f)) (if (core? mask) (vec->list (core-items mask)) (if (list? mask) mask nil))))
                              (caddr t))))
                  'any)))
+          ((and (eq? h 'float-div) (and (not (map-has? env h)) (not (eq? (tc-get tc 'divisions) #f)))) (ty-division tc args env e))
           ((and (infer? tc) (sym? h) (not (map-has? env h)) (memq-sym h literal-ops) (map-has? (tc-get tc 'prims) h) (pair? ft))
            (ty-literal-op tc h ft args env e))
           ((sym? ft) (ty-pairs tc ft args env e))
@@ -731,7 +735,7 @@
 ;; that never comes. Given a base type, or a literal of the wrong kind, the
 ;; call is checked against the primitive's signature as any call is, its
 ;; arguments typed once.
-(def literal-ops '(+ - * / mod < <= > >= = negate string-append string-length))
+(def literal-ops '(+ - * / // mod < <= > >= = negate string-append string-length))
 (def max-combinations 64)
 (def (ty-literal-op tc h sig args env e)
   (let* ((ts (map (fn (a) (ty tc a env)) args))   ; not walked: a primitive's variable in untyped code softens (fits)
@@ -759,7 +763,7 @@
   (cond ((eq? h 'string-append) (all-of? str? xs))
         ((eq? h 'string-length) (and (= (length xs) 1) (str? (car xs))))
         ((memq-sym h '(negate)) (and (= (length xs) 1) (int? (car xs))))
-        ((memq-sym h '(/ mod < <= > >= =)) (and (= (length xs) 2) (all-of? int? xs)))
+        ((memq-sym h '(/ // mod < <= > >= =)) (and (= (length xs) 2) (all-of? int? xs)))
         ((eq? h '-) (and (pair? xs) (all-of? int? xs)))
         (else (all-of? int? xs))))
 (def (lit-apply h xs)
@@ -767,7 +771,7 @@
         ((eq? h '*) (foldl (fn (a x) (* a x)) 1 xs))
         ((eq? h '-) (if (null? (cdr xs)) (- 0 (car xs)) (foldl (fn (a x) (- a x)) (car xs) (cdr xs))))
         ((eq? h 'negate) (- 0 (car xs)))
-        ((eq? h '/) (/ (car xs) (cadr xs)))
+        ((memq-sym h '(/ //)) (/ (car xs) (cadr xs)))
         ((eq? h 'mod) (mod (car xs) (cadr xs)))
         ((eq? h '<) (< (car xs) (cadr xs)))
         ((eq? h '<=) (<= (car xs) (cadr xs)))
@@ -1009,6 +1013,18 @@
     (do (scan-forms! tc0 forms) (check-forms! tc0 forms)
         (scan-forms! tc forms) (infer-defs! tc forms) (check-forms! tc forms)
         (vector (vec->list (freeze! (tc-get tc 'located))) (supply-forms forms (tc-get tc0 'supplied)) (tc-info tc) tc))))
+;; Each / of a file written before 147, when / of integers was what // is:
+;; (its position . int, float or any), what its operands are. An integer and
+;; a float didn't mix, so one operand known says what both are.
+(def (type-check-divisions forms sigs prims instances decls)
+  (let tc (new-tc sigs prims instances decls #t)
+    (do (tc-set! tc 'divisions nil) (scan-forms! tc forms) (infer-defs! tc forms) (tc-set! tc 'divisions nil) (check-forms! tc forms)
+        (tc-get tc 'divisions))))
+(def (ty-division tc args env e)
+  (let* ((ts (map (fn (a) (zonk tc (ty tc a env))) args))
+         (k (cond ((any-of? (fn (t) (number-kind? t 'int)) ts) 'int) ((any-of? (fn (t) (number-kind? t 'float)) ts) 'float) (else 'any))))
+    (do (tc-set! tc 'divisions (cons (cons (core-where e) k) (tc-get tc 'divisions))) k)))
+(def (number-kind? t k) (or (eq? t k) (or (and (literal-type? t) (eq? (literal-base t) k)) (and (union-type? t) (all-of? (fn (x) (number-kind? x k)) (cdr t))))))
 (def (new-tc sigs prims instances decls infer)
   (let tc (transient empty-map)
     (do (tc-set! tc 'errors (transient (vector))) (tc-set! tc 'ctx "") (tc-set! tc 'line "") (tc-set! tc 'n 0) (tc-set! tc 'n-errors 0)
@@ -1021,7 +1037,7 @@
         (tc-set! tc 'named (transient empty-map))
         (tc-set! tc 'infer infer) (tc-set! tc 'quiet 0) (tc-set! tc 'inferred (transient empty-map)) (tc-set! tc 'assigned empty-map)
         (tc-set! tc 'decl-fields (transient empty-map)) (tc-set! tc 'changed #f) (tc-set! tc 'flows nil) (tc-set! tc 'def-lines nil)
-        (tc-set! tc 'constructors nil) (tc-set! tc 'origins (transient empty-map)) (tc-set! tc 'lit-sites nil) (tc-set! tc 'home #f)
+        (tc-set! tc 'constructors nil) (tc-set! tc 'origins (transient empty-map)) (tc-set! tc 'lit-sites nil) (tc-set! tc 'home #f) (tc-set! tc 'divisions #f)
         (tc-set! tc 'runs nil) (tc-set! tc 'staged nil) (tc-set! tc 'quiet-msg "")
         (each-of-list (fn (k) (map-set! (tc-get tc 'sigs) k (map-get sigs k))) (map-keys sigs))
         (if infer (declare-decls! tc decls) nil)
@@ -1761,7 +1777,7 @@
 (def kc-f64-fns '(as-f32 sqrt exp log sin cos tan atan floor ceiling truncate round))
 (def (kc-prim name)
   (cond ((memq-sym name '(+ - *)) (cons 'n 'int))
-        ((memq-sym name '(/ mod +% -% *% unchecked-add bit-and bit-or bit-xor bit-shl bit-shr bit-sar unsigned-div unsigned-mod)) (cons '(int int) 'int))
+        ((eq? name 'float-div) (cons '(int int) 'float)) ((memq-sym name '(/ // mod +% -% *% unchecked-add bit-and bit-or bit-xor bit-shl bit-shr bit-sar unsigned-div unsigned-mod)) (cons '(int int) 'int))
         ((memq-sym name '(bit-not bit-count leading-zeros trailing-zeros)) (cons '(int) 'int)) ((eq? name 'unsigned-less) (cons '(int int) 'bool))
         ((memq-sym name '(= < > <= >=)) (cons '(int int) 'bool))
         ((memq-sym name '(eq? equal?)) (cons #f 'bool))
@@ -1933,6 +1949,9 @@
                (kc-tv kc)              ; cgen.eb says how many it takes
                (do (kc-each (fn (t) (kc-unify kc t 'float (string-append "an argument of " name " (an integer and a float don't mix)"))) ts)
                    (if (memq-sym h '(= < > <= >=)) 'bool 'float))))
+          ((and (memq-sym h '(// float-div)) (and (= (length ts) 2) (any-of? (fn (t) (eq? (kc-find kc t) 'float)) ts)))   ; (147) an integer beside a float is taken as one
+           (do (kc-each (fn (t) (if (kc-int? kc t) nil (kc-unify kc t 'float (string-append "an argument of " (if (eq? h '//) "//" "/"))))) ts)
+               res))
           ((eq? args 'vector)
            (let* ((arity (cond ((not (sym? res)) 2) ((eq? res 'set) 3) (else 1))) (elt (kc-tv kc)))
              (if (not (= (length ts) arity)) (kc-tv kc)

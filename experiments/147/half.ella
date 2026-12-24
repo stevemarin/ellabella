@@ -1,0 +1,3 @@
+def half(n: int) -> int: n / 2
+xs = vector(1, 2, 3)
+print(half(9), xs[vector_length(xs) / 2])

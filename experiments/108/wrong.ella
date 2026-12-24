@@ -6,6 +6,6 @@ export half double
 ##
 ##     half(7)   # => 3
 ##     half(-7)  # => -3
-def half(n: int) -> int: n / 2
+def half(n: int) -> int: n // 2
 
 def double(n: int) -> int: n * 2

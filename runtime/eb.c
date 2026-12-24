@@ -736,6 +736,49 @@ static V eb_div(V a, V b) { /* rounds towards minus infinity, as msp's /; a floa
   long q = x / y;
   return eb_int((x % y != 0 && (x < 0) != (y < 0)) ? q - 1 : q);
 }
+/* .ella's / and // (147). x / y of integers, as the nearest double: exact
+   division up to 2^53; past it, 64 bits or more of the quotient and
+   whether anything is left, rounded once. */
+static double eb_ratio(long x, long y) {
+  if ((unsigned long)x + (1UL << 53) <= 1UL << 54 && (unsigned long)y + (1UL << 53) <= 1UL << 54) return (double)x / (double)y;
+  unsigned __int128 n = x < 0 ? -(unsigned long)x : (unsigned long)x, d = y < 0 ? -(unsigned long)y : (unsigned long)y;
+  if (!n) return 0.0;
+  int s = 63 + __builtin_clzl((unsigned long)n);
+  n <<= s;
+  double q = ldexp((double)(n / d | (n % d != 0)), -s);
+  return (x < 0) != (y < 0) ? -q : q;
+}
+static V eb_int_to_float(V n);
+static V eb_float_to_int(V v);
+static double eb_big_ratio(V a, V b);
+static double eb_num_val(V v, const char *op) {
+  if (eb_isflt(v)) return eb_fval_of(v);
+  if (eb_isint(v)) return eb_fval_of(eb_int_to_float(v));
+  char m[64];
+  snprintf(m, sizeof m, "%s expects numbers", op);
+  eb_trap(m);
+  return 0;
+}
+static V eb_float_div(V a, V b) {
+  if (eb_isint(a) && eb_isint(b)) {
+    if (b == EB_FIX(0)) eb_trap("ZeroDivisionError: division by zero");
+    return eb_flt(eb_isbig(a) || eb_isbig(b) ? eb_big_ratio(a, b) : eb_ratio(eb_ival(a, "/"), eb_ival(b, "/")));
+  }
+  double x = eb_num_val(a, "/"), y = eb_num_val(b, "/");
+  return eb_flt(x / y);
+}
+static double eb_floor_ratio(double x, double y) { /* the floor of the exact quotient, as Python's */
+  double m = fmod(x, y), q = (x - m) / y;
+  if (m != 0 && (m < 0) != (y < 0)) q -= 1;
+  double f = floor(q);
+  return q - f > 0.5 ? f + 1 : f;
+}
+static V eb_floor_div(V a, V b) {
+  if (eb_isint(a) && eb_isint(b)) return eb_div(a, b);
+  double x = eb_num_val(a, "//"), y = eb_num_val(b, "//");
+  if (y == 0) eb_trap("ZeroDivisionError: division by zero");
+  return eb_float_to_int(eb_flt(eb_floor_ratio(x, y)));
+}
 static V eb_mod(V a, V b) {
   if (b == EB_FIX(0) && eb_isint(a)) eb_trap("ZeroDivisionError: division by zero");
   if (eb_isbig(a) || eb_isbig(b)) return eb_big_op("mod", "mod", a, b);
@@ -2796,6 +2839,28 @@ static V eb_big_op(const char *op, const char *sym, V a, V b) {
   V *p = eb_alloc(K_BIG, 0, 2);
   p[1] = EB_FIX(sign < 0 ? -1 : 1), p[2] = mv;
   return (V)p;
+}
+/* a / b where either is a bignum (147): a quotient of 64 bits or more, scaled by a power of 2, and whether anything is left */
+static double eb_big_ratio(V a, V b) {
+  char fa[24], fb[24], *ta = fa, *tb = fb;
+  if (eb_isbig(a)) ta = eb_big_text(a); else snprintf(fa, sizeof fa, "%ld", eb_ival(a, "/"));
+  if (eb_isbig(b)) tb = eb_big_text(b); else snprintf(fb, sizeof fb, "%ld", eb_ival(b, "/"));
+  long la = (long)strlen(ta) - (ta[0] == '-'), lb = (long)strlen(tb) - (tb[0] == '-');
+  int neg = (ta[0] == '-') != (tb[0] == '-');
+  if (ta != fa) free(ta);
+  if (tb != fb) free(tb);
+  if (a == EB_FIX(0)) return 0.0;
+  long s = 70 - (long)((double)(la - 1 - lb) * 3.321928094887362);
+  V p = EB_FIX(1);
+  for (long k = s < 0 ? -s : s; k > 0; k -= 60) p = eb_mul(p, eb_int(1L << (k < 60 ? k : 60)));
+  if (s > 0) a = eb_mul(a, p); else b = eb_mul(b, p);
+  V q = eb_div(a, b);                                   /* rounded down: its size rounded up is 1 more */
+  int left = eb_mod(a, b) != EB_FIX(0);
+  if (neg) q = eb_neg(q), q = left ? eb_sub(q, EB_FIX(1)) : q;
+  double x = eb_fval_of(eb_int_to_float(eb_add(eb_mul(q, EB_FIX(2)), EB_FIX(left))));
+  x = ldexp(x, (int)(s < -100000 ? 100000 : s > 100000 ? -100000 : -s - 1));
+  if (isinf(x)) eb_trap("/: the quotient is past what a float holds (// gives the integer)");
+  return neg ? -x : x;
 }
 /* compare's order (89), and <'s: numbers, strings by their bytes, symbols
    by their names, #f before #t, nil before a pair, lists and vectors
@@ -5325,7 +5390,7 @@ static const eb_cell *eb_ablock_in(const eb_ain *x, int64_t at, int64_t step, in
 }
 enum { A_ADD, A_SUB, A_MUL, A_FADD, A_FSUB, A_FMUL, A_FDIV, A_IDIV, A_MOD, A_LT, A_LE, A_EQ, A_FLT, A_FLE, A_FEQ, A_NOT, A_AND,
        A_OR, A_NEG, A_FNEG, A_SQRT, A_EXP, A_LOG, A_SIN, A_COS, A_TAN, A_ATAN, A_FLOOR, A_CEIL, A_TRUNC, A_ROUND, A_ATAN2, A_POW,
-       A_FLOAT, A_INT, A_SAME, A_FSAME, A_IF, A_LET, A_COPY = 50 }; /* A_COPY + k: the block k from the stack's bottom, again (139a) */
+       A_FLOAT, A_INT, A_SAME, A_FSAME, A_IF, A_LET, A_RATIO, A_FFLOOR, A_COPY = 50 }; /* A_COPY + k: the block k from the stack's bottom, again (139a) */
 static void eb_aover(void) { eb_trap("array: integer overflow: an element is 64 bits"); }
 /* the result may be an operand's own block, element on element: ivdep */
 #define EB_AEACH(e) do { _Pragma("GCC ivdep") for (int64_t i = 0; i < n; i++) e; } while (0)
@@ -5355,6 +5420,20 @@ EB_AFAST static void eb_aop(int op, eb_cell *r, const eb_cell *a, const eb_cell 
   case A_FSUB: EB_AEACH(r[i].f = a[i].f - b[i].f); break;
   case A_FMUL: EB_AEACH(r[i].f = a[i].f * b[i].f); break;
   case A_FDIV: EB_AEACH(r[i].f = a[i].f / b[i].f); break;
+  case A_RATIO: /* .ella's / of integers, and // of floats (147) */
+    for (int64_t i = 0; i < n; i++) {
+      if (b[i].i == 0) eb_trap("array: division by zero");
+      r[i].f = eb_ratio(a[i].i, b[i].i);
+    }
+    break;
+  case A_FFLOOR:
+    for (int64_t i = 0; i < n; i++) {
+      if (b[i].f == 0) eb_trap("array: division by zero");
+      double q = eb_floor_ratio(a[i].f, b[i].f);
+      if (!(q >= -9223372036854775808.0 && q < 9223372036854775808.0)) eb_trap("array: //: out of the range of an element");
+      r[i].i = (int64_t)q;
+    }
+    break;
   case A_FNEG: EB_AEACH(r[i].f = -a[i].f); break;
   case A_LT: EB_AEACH(r[i].i = a[i].i < b[i].i); break;
   case A_LE: EB_AEACH(r[i].i = a[i].i <= b[i].i); break;
@@ -6327,6 +6406,8 @@ EB_J2(sub, "-", eb_sub(a, b))
 EB_J2(mul, "*", eb_mul(a, b))
 EB_J2(div, "/", eb_div(a, b))
 EB_J2(mod, "mod", eb_mod(a, b))
+EB_J2(floor_div, "//", eb_floor_div(a, b))
+EB_J2(float_div, "float-div", eb_float_div(a, b))
 EB_J2(add_wrap, "+%", eb_add_wrap(a, b))
 EB_J2(sub_wrap, "-%", eb_sub_wrap(a, b))
 EB_J2(mul_wrap, "*%", eb_mul_wrap(a, b))
@@ -6469,7 +6550,7 @@ static int eb_is_patched(V f) {
 }
 
 static const struct { const char *name; void *fn; } eb_jit_fns[] = {
-  {"add", (void *)eb_j_add}, {"sub", (void *)eb_j_sub}, {"mul", (void *)eb_j_mul}, {"div", (void *)eb_j_div},
+  {"add", (void *)eb_j_add}, {"sub", (void *)eb_j_sub}, {"mul", (void *)eb_j_mul}, {"div", (void *)eb_j_div}, {"floor_div", (void *)eb_j_floor_div}, {"float_div", (void *)eb_j_float_div},
   {"mod", (void *)eb_j_mod}, {"add_wrap", (void *)eb_j_add_wrap}, {"sub_wrap", (void *)eb_j_sub_wrap}, {"mul_wrap", (void *)eb_j_mul_wrap},
   {"bit_and", (void *)eb_j_bit_and}, {"bit_or", (void *)eb_j_bit_or}, {"bit_xor", (void *)eb_j_bit_xor}, {"bit_shl", (void *)eb_j_bit_shl}, {"bit_shr", (void *)eb_j_bit_shr}, {"bit_sar", (void *)eb_j_bit_sar}, {"udiv", (void *)eb_j_udiv}, {"umod", (void *)eb_j_umod}, {"uless", (void *)eb_j_uless}, {"bit_not", (void *)eb_j_bit_not}, {"bit_count", (void *)eb_j_bit_count}, {"leading_zeros", (void *)eb_j_leading_zeros}, {"trailing_zeros", (void *)eb_j_trailing_zeros},
   {"lt", (void *)eb_j_lt}, {"gt", (void *)eb_j_gt}, {"le", (void *)eb_j_le},

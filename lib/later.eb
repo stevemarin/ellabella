@@ -68,7 +68,7 @@
 
 ;; ---------------------------------------------------------------- R1
 (def lifting
-  '(+ - negate * / mod +% -% *% bit-and bit-or bit-xor bit-not bit-count leading-zeros trailing-zeros bit-shl bit-shr bit-sar unsigned-div unsigned-mod unsigned-less = < > <= >= not eq? equal? null? pair? sym? num? str? car cdr
+  '(+ - negate * / // float-div mod +% -% *% bit-and bit-or bit-xor bit-not bit-count leading-zeros trailing-zeros bit-shl bit-shr bit-sar unsigned-div unsigned-mod unsigned-less = < > <= >= not eq? equal? null? pair? sym? num? str? car cdr
     vector-ref vector-length vector-set! string-length string-ref string-append map-get map-has?
     record-of? record-in? record-get))
 

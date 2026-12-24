@@ -141,7 +141,8 @@
           ((= c #\\)
            (let e (at s (+ i 1))
              (lex-string s (+ i 2) line depth stack out
-                         (cons (cond ((= e #\n) #\newline) ((= e #\t) #\tab) (else e)) acc) start)))
+                         (cons (cond ((= e #\n) #\newline) ((= e #\t) #\tab) ((member? e (list #\" #\\ #\newline)) e)   ; (147)
+                                     (else (lex-error (pos line s i) (string-append "\\" (bytes-string (list e)) " isn't an escape: a string has \\n, \\t, \\\" and \\\\, a backslash")))) acc) start)))
           (else (lex-string s (+ i 1) (if (= c #\newline) (+ line 1) line) depth stack out (cons c acc) start)))))
 
 ;; Inside brackets, a line ended with `:`: a block if the next line is
@@ -198,9 +199,9 @@
                (foldl (fn (o w) (cons (tok 'dedent nil at) o)) out (cdr stack))))))
 
 ;; Operators: two bytes first. ( ) [ ] , : ` $ get names of their own.
-(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." "<<" ">>"))
+(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." "<<" ">>" "//"))
 (def (dotted-op s i)                   ; a .+ b, element by element (139): the longest at i, or #f
-  (letrec go (fn (os) (cond ((null? os) #f) ((starts-at? s i (symbol->string (car os))) (car os)) (else (go (cdr os))))) (if (= (at s i) #\.) (go (if (dotted-word? s i) '(.and .or .not .== .!= .<= .>= .+ .- .* ./ .% .< .>) '(.== .!= .<= .>= .+ .- .* ./ .% .< .>))) #f)))
+  (letrec go (fn (os) (cond ((null? os) #f) ((starts-at? s i (symbol->string (car os))) (car os)) (else (go (cdr os))))) (if (= (at s i) #\.) (go (if (dotted-word? s i) '(.and .or .not .== .!= .<= .>= .+ .- .* .// ./ .% .< .>) '(.== .!= .<= .>= .+ .- .* .// ./ .% .< .>))) #f)))
 (def (spaced? c) (or (= c #\space) (= c #\newline) (= c -1)))
 (def (lex-op s i line depth stack out)
   (let two (if (< (+ i 1) (string-length s)) (substring s i (+ i 2)) "")
@@ -284,7 +285,7 @@
 (def op-texts '((lp "(") (rp ")") (lb "[") (rb "]") (lc "{") (rc "}") (comma ",") (colon ":") (tick "`")
                 (dollar "$") (atsign "@") (dot ".") (field ".")))
 (def (surface-name x)                 ; a name as the file spells it: - is _, but in ->
-  (let t (symbol->string x)
+  (let t (if (eq? x 'float-div) "/" (symbol->string x))   ; (147)
     (if (<= (string-length t) 1) t
         (bytes-string (letrec go (fn (k) (cond ((= k (string-length t)) nil)
                                                ((and (= (string-ref t k) #\-) (= (at t (+ k 1)) #\>)) (cons #\- (go (+ k 1))))
@@ -503,7 +504,7 @@
 (def (amp-expr p i) (binary p i shift-expr '((& bit-and))))
 (def (shift-expr p i) (binary p i sum '((<< bit-shl) (>> bit-sar))))
 (def (sum p i) (binary p i term '((+ +) (- -) (+% +%) (-% -%) (.+ (+)) (.- (-)))))
-(def (term p i) (binary p i unary '((* *) (/ /) (% mod) (*% *%) (.* (*)) (./ (/)) (.% (mod)) (atsign matmul))))
+(def (term p i) (binary p i unary '((* *) (/ float-div) (// //) (% mod) (*% *%) (.* (*)) (./ (float-div)) (.// (//)) (.% (mod)) (atsign matmul))))
 (def (op-of p i table)              ; the eb name of the operator at i, or #f
   (if (or (eq? (kind p i) 'op) (eq? (kind p i) 'name))
       (let a (assoc (val p i) table) (if (pair? a) (cadr a) #f))
@@ -622,7 +623,7 @@
           (else (mk line (cons '%map-open es))))))
 
 (def operator-names          ; ~ added by itself: '(~ x) is an escape
-  (cons (list (string->symbol "~") 'bit-not) '((+ +) (- -) (* *) (/ /) (% mod) (+% +%) (-% -%) (*% *%)
+  (cons (list (string->symbol "~") 'bit-not) '((+ +) (- -) (* *) (/ float-div) (// //) (% mod) (+% +%) (-% -%) (*% *%)
     (== equal?) (< <) (<= <=) (> >) (>= >=) (= =)
     (& bit-and) (bar bit-or) (^ bit-xor) (<< bit-shl) (>> bit-sar))))     ; (=): eb's numeric =
 (def (primary p i)

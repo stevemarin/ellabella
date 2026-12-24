@@ -37,7 +37,7 @@
         (cg-set! cg 'loop-stack nil) (cg-set! cg 'within nil) (cg-set! cg 'decl-seq 0)
         (map (fn (k) (cg-set! cg k (transient empty-map)))
              '(headers ty tyq funs loops lifted owner structs variants case-of built inout decls
-               assigned calls memo built-by cnames statics c-calls u64-reads f64-op hoisted par))
+               assigned calls memo built-by cnames statics c-calls u64-reads f64-op f64-mixed hoisted par))
         (map (fn (k) (cg-set! cg k (transient (vector))))
              '(protos defs insts ints variant-order decl-order))
         (cg-set! cg 'rep (transient empty-map))
@@ -234,7 +234,7 @@
 ;; element's), or set
 (def (c-prim name)
   (cond ((in-list? name '(+ - *)) (cons 'n 'long))
-        ((in-list? name '(/ mod +% -% *% unchecked-add bit-and bit-or bit-xor bit-shl bit-shr bit-sar unsigned-div unsigned-mod)) (cons '(long long) 'long)) ((in-list? name '(bit-not bit-count leading-zeros trailing-zeros)) (cons '(long) 'long)) ((eq? name 'unsigned-less) (cons '(long long) 'bool))
+        ((eq? name 'float-div) (cons '(long long) 'f64)) ((in-list? name '(/ // mod +% -% *% unchecked-add bit-and bit-or bit-xor bit-shl bit-shr bit-sar unsigned-div unsigned-mod)) (cons '(long long) 'long)) ((in-list? name '(bit-not bit-count leading-zeros trailing-zeros)) (cons '(long) 'long)) ((eq? name 'unsigned-less) (cons '(long long) 'bool))
         ((in-list? name '(= < > <= >=)) (cons '(long long) 'bool))
         ((in-list? name '(eq? equal?)) (cons #f 'bool))
         ((eq? name 'not) (cons '(bool) 'bool))
@@ -276,6 +276,23 @@
   (cat (list "static inline int64_t msp_f2i(double x) {\n"
              "  if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) MSP_TRAP(\"float->int: out of the integer range\");\n"
              "  return (int64_t)x;\n}")))
+(def (ratio-c)                     ; / of two integers (147): the nearest double, as runtime/eb.c's eb_ratio
+  (cat (list "static inline double msp_ratio(int64_t a, int64_t b) {\n"
+             "  if (b == 0) MSP_TRAP(\"ZeroDivisionError: division by zero\");\n"
+             "  if ((uint64_t)a + (1ULL << 53) <= 1ULL << 54 && (uint64_t)b + (1ULL << 53) <= 1ULL << 54) return (double)a / (double)b;\n"
+             "  unsigned __int128 n = a < 0 ? -(uint64_t)a : (uint64_t)a, d = b < 0 ? -(uint64_t)b : (uint64_t)b;\n"
+             "  if (!n) return 0.0;\n"
+             "  int s = 63 + __builtin_clzll((uint64_t)n);\n"
+             "  n <<= s;\n"
+             "  double q = ldexp((double)(n / d | (n % d != 0)), -s);\n"
+             "  return (a < 0) != (b < 0) ? -q : q;\n}")))
+(def (floor-div-c)                 ; // of floats (147): an integer, the floor of the exact quotient
+  (cat (list "static inline int64_t msp_floor_div(double x, double y) {\n"
+             "  if (y == 0) MSP_TRAP(\"ZeroDivisionError: division by zero\");\n"
+             "  double m = fmod(x, y), q = (x - m) / y;\n"
+             "  if (m != 0 && (m < 0) != (y < 0)) q -= 1;\n"
+             "  double f = floor(q);\n"
+             "  return msp_f2i(q - f > 0.5 ? f + 1 : f);\n}")))
 (def (c-checked name) (cond ((eq? name '+) "msp_add") ((eq? name '-) "msp_sub") ((eq? name '*) "msp_mul") (else #f)))
 (def (c-wrapping name) (cond ((eq? name '+%) "+") ((eq? name '-%) "-") ((eq? name '*%) "*") (else #f)))
 (def (c-infix name)
@@ -684,6 +701,11 @@
                (each (fn (t) (tunify t 'f64 (string-append "an argument of " name " (an integer and a float don't mix)"))) ts)
                (put! cg 'f64-op (n-id e) #t)
                (if (in-list? h '(= < > <= >=)) 'bool 'f64)))
+          ;; .ella's / and // (147): an integer beside a float is taken as one
+          ((and (in-list? h '(// float-div)) (and (= (length ts) 2) (any? (fn (t) (eq? (tfind t) 'f64)) ts)))
+           (do (each (fn (t) (if (is-int t) nil (tunify t 'f64 (string-append "an argument of " (if (eq? h '//) "//" "/"))))) ts)
+               (put! cg (if (and (eq? h 'float-div) (not (any? is-int ts))) 'f64-op 'f64-mixed) (n-id e) (map is-int ts))
+               res))
           ((eq? args 'slice)
            (let* ((arity (cond ((not (sym? res)) 2) ((eq? res 'set) 3) (else 1))) (elt (tv-new cg)))
              (do (if (= (length ts) arity) nil (offshore-error (string-append name ": wrong number of arguments")))
@@ -986,7 +1008,14 @@
            (cons stmts (cat (list (at cg 'cnames name) "(" (join ", " (append args (map cg-c-name (at cg 'lifted name)))) ")"))))
           ((has? cg 'f64-op (n-id e))    ; a float's arithmetic or comparison: C's (81)
            (cons stmts (if (= (length args) 1) (if (eq? name '-) (cat (list "(-" a0 ")")) a0)
-                           (cat (list "(" (join (cat (list " " (if (eq? name '/) "/" (c-infix name)) " ")) args) ")")))))
+                           (cat (list "(" (join (cat (list " " (if (in-list? name '(/ float-div)) "/" (c-infix name)) " ")) args) ")")))))
+          ((has? cg 'f64-mixed (n-id e))   ; (147)
+           (let* ((is (at cg 'f64-mixed (n-id e))) (x (if (car is) (cat (list "((double)" a0 ")")) a0)) (y (if (cadr is) (cat (list "((double)" a1 ")")) a1)))
+             (if (eq? name 'float-div) (cons stmts (cat (list "(" x " / " y ")")))
+                 (do (decl-default! cg "#include <math.h>" "#include <math.h>") (decl-default! cg "#f2i" (once-c "F2I" (f2i-c))) (decl-default! cg "#floor-div" (once-c "FLOOR_DIV" (floor-div-c)))
+                     (cons stmts (cat (list "msp_floor_div(" x ", " y ")")))))))
+          ((eq? name 'float-div)
+           (do (decl-default! cg "#include <math.h>" "#include <math.h>") (decl-default! cg "#ratio" (once-c "RATIO" (ratio-c))) (cons stmts (cat (list "msp_ratio(" a0 ", " a1 ")")))))
           ((eq? name 'as-f32) (cons stmts (cat (list "((double)(float)" a0 ")"))))
           ((in-list? name (append '(atan2 pow) (f64-fns)))
            (do (decl-default! cg "#include <math.h>" "#include <math.h>")
@@ -994,7 +1023,7 @@
           ((eq? name 'int->float) (cons stmts (cat (list "((double)" a0 ")"))))
           ((eq? name 'float->int)
            (do (decl-default! cg "#f2i" (once-c "F2I" (f2i-c))) (cons stmts (cat (list "msp_f2i(" a0 ")")))))
-          ((in-list? name '(/ mod)) (cons stmts (cat (list (if (eq? name '/) "msp_div(" "msp_mod(") a0 ", " a1 ")"))))
+          ((in-list? name '(/ // mod)) (cons stmts (cat (list (if (eq? name 'mod) "msp_mod(" "msp_div(") a0 ", " a1 ")"))))
           ((and (eq? name '-) (= (length args) 1)) (cons stmts (cat (list "msp_sub(0, " a0 ")"))))
           ((and (str? (c-checked name)) (> (length args) 1))
            (cons stmts (foldl (fn (c a) (cat (list (c-checked name) "(" c ", " a ")"))) a0 (cdr args))))
@@ -1984,10 +2013,10 @@
           ((and (in-list? h '(and or)) (fl-kinds? 'bool vs))
            (list 'bool (cat (list "(" (join (if (eq? h 'and) " && " " || ") (map cadr vs)) ")")) #f))
           ((and (fl-prim? cg h '(not)) (= n 1) (eq? (car a) 'bool)) (list 'bool (string-append "!" (cadr a)) #f))
-          ((and (has? cg 'f64-op (n-id e)) (fl-kinds? 'flt vs) (fl-prim? cg h '(+ - * / = < > <= >=)))
+          ((and (has? cg 'f64-op (n-id e)) (fl-kinds? 'flt vs) (fl-prim? cg h '(+ - * / float-div = < > <= >=)))
            (cond ((= n 1) (if (eq? h '-) (list 'flt (cat (list "(-" (cadr a) ")")) #f) #f))
-                 (else (list (if (in-list? h '(+ - * /)) 'flt 'bool)
-                             (cat (list "(" (join (cat (list " " (if (eq? h '/) "/" (c-infix h)) " ")) (map cadr vs)) ")")) #f))))
+                 (else (list (if (in-list? h '(+ - * / float-div)) 'flt 'bool)
+                             (cat (list "(" (join (cat (list " " (if (in-list? h '(/ float-div)) "/" (c-infix h)) " ")) (map cadr vs)) ")")) #f))))
           ((and (fl-prim? cg h '(as-f32)) (fl-kinds? 'flt vs)) (list 'flt (cat (list "((double)(float)" (cadr a) ")")) #f))
           ((and (fl-prim? cg h '(int->float)) (fl-kinds? 'int vs)) (list 'flt (cat (list "((double)" (cadr a) ")")) #f))
           ((and (= n 1) (eq? (car a) 'flt)) (fl-from-float cg fl h a)) ((not (fl-kinds? 'int vs)) #f)
@@ -2000,7 +2029,7 @@
            (list 'int (if (eq? h 'bit-sar) (cat (list "(" (cadr a) " >> " (int-text (n@ e 2)) ")"))
                           (cat (list "(int64_t)((uint64_t)" (cadr a) " " (c-word h) " " (int-text (n@ e 2)) ")")))
                  (if (and (eq? h 'bit-shr) (> (n@ e 2) 23)) (- 64 (n@ e 2)) #f)))
-          ((and (= n 2) (fl-prim? cg h '(/ mod)) (fl-power? (n@ e 2)))     ; both floor
+          ((and (= n 2) (fl-prim? cg h '(/ // mod)) (fl-power? (n@ e 2)))     ; both floor
            (let k (- (int-bits (n@ e 2)) 1)
              (if (eq? h 'mod) (list 'int (cat (list (if (fl-narrow? k) "(int32_t)(" "(") (cadr a) " & " (cadr b) (if (fl-narrow? k) " - 1)" " - 1)"))) k)
                  (list 'int (cat (list "(" (cadr a) " >> " (int-text k) ")")) (cond ((int? (caddr a)) (caddr a)) ((> k 23) (- 63 k)) (else #f))))))

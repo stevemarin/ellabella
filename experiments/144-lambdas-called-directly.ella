@@ -21,21 +21,21 @@ import "../lib/std.ella" chars filter max repeat_string split_lines split_spaces
 print("=== lambdas in compiled code: the same values")
 def sums(n, k): foldl((a, x) => a + x * k, 0, map((x) => x % 7 + k, 0..n))
 print(map((k) => sums(20000, k), 0..5))
-def two(n, j, k):                         # four lambdas called in turns
+def two(n, j, k):  # four lambdas called in turns
     f = (x) => x + j
     g = (x) => x * k
     foldl((a, x) => a + f(g(x)) - g(f(x)), 0, 0..n)
 print(two(20000, 3, 5), two(20000, 0 - 3, 5), two(20000, 3, 0 - 5))
-def made(n, ks): map((k) => length(filter((x) => x % k == 0, 0..n)), ks)   # one body, a new k each time
+def made(n, ks): map((k) => length(filter((x) => x % k == 0, 0..n)), ks)  # one body, a new k each time
 print(made(20000, [2, 3, 5, 7, 2]))
-def counted(n): foldl((f, x) => (y) => x + y, (y) => y, 0..n)(1)           # a lambda that makes the next
+def counted(n): foldl((f, x) => (y) => x + y, (y) => y, 0..n)(1)  # a lambda that makes the next
 print(counted(20000))
 
 print("=== and errors, at their place")
-print(try(() => foldl((a, x) => a + 100 / (19999 - x), 0, 0..20001)))
+print(try(() => foldl((a, x) => a + 100 // (19999 - x), 0, 0..20001)))
 print(try(() => foldl((a, x) => if x == 19999: unchecked("a" + x) else: a, 0, 0..20001)))
 print(try(() => foldl(unchecked((a) => a), 0, 0..3)))
-def texts(n): map((x) => string_ref(show(0), max(x - 19998, 0)), 0..n)   # in a primitive the lambda calls
+def texts(n): map((x) => string_ref(show(0), max(x - 19998, 0)), 0..n)  # in a primitive the lambda calls
 print(try(() => texts(20000)))
 
 print("=== the library's loops")
@@ -46,11 +46,14 @@ print([repeat_string("ab", 3), repeat_string("ab", 0), repeat_string("ab", 0 - 2
 print("=== 5.4 MB, each under 1 s and 1 GB")
 def number(s): value_or(string->int(trim(s), 10), 0)
 def run_of(name): split_lines(cdr(run_process(["../eb", string_append("144/", string_append(name, ".ella"))], "")))
-def fits?(name, k):                       # one of k runs: a busy machine slows some
+def fits?(name, k):  # one of k runs: a busy machine slows some
     [n, ns, peak] = run_of(name)
     kb = number(nth(split_spaces(peak), 1))
     if number(ns) < 1000000000 and kb < 1000000: string_append(n, " pieces, in time and memory")
-    elif k == 1: string_append(n, string_append(" pieces, but took ", string_append(ns, string_append(" ns and ", peak))))
+    elif k == 1: string_append(
+        n,
+        string_append(" pieces, but took ", string_append(ns, string_append(" ns and ", peak)))
+    )
     else: fits?(name, k - 1)
 print(if compiling?(): fits?("split_spaces", 8) else: "1000000 pieces, in time and memory")
 print(if compiling?(): fits?("chars", 8) else: "5400000 pieces, in time and memory")

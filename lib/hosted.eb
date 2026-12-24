@@ -222,7 +222,7 @@
         (list '* -1 (fold "eb_mul" "EB_FIX(1)"))
         (list '- -1 (fn (as) (if (null? (cdr as)) (string-append "eb_neg(" (car as) ")")
                                  ((fold "eb_sub" "") as))))
-        (list '/ 2 (bin "eb_div")) (list 'mod 2 (bin "eb_mod"))
+        (list '/ 2 (bin "eb_div")) (list '// 2 (bin "eb_floor_div")) (list 'float-div 2 (bin "eb_float_div")) (list 'mod 2 (bin "eb_mod"))
         (list '+% 2 (bin "eb_add_wrap")) (list '-% 2 (bin "eb_sub_wrap")) (list '*% 2 (bin "eb_mul_wrap"))
         ;; words (133a)
         (list 'bit-and 2 (bin "eb_bit_and")) (list 'bit-or 2 (bin "eb_bit_or")) (list 'bit-xor 2 (bin "eb_bit_xor"))
@@ -584,18 +584,21 @@
         ((eq? (car e) '%where) (dtype? (caddr e) env))
         ((and (one-of? (car e) '(+ - * /)) (pair? (cdr e)) (pair? (cddr e)) (null? (cdr (cddr e))))
          (and (dtype? (cadr e) env) (dtype? (caddr e) env)))
+        ((and (eq? (car e) 'float-div) (= (length e) 3))   ; .ella's / (147): x / 2 too
+         (let* ((a (dtype? (cadr e) env)) (b (dtype? (caddr e) env))) (or (and a (or b (small-int? (caddr e)))) (and b (small-int? (cadr e))))))
         ((and (eq? (car e) '-) (pair? (cdr e)) (null? (cddr e))) (dtype? (cadr e) env))
         (else #f)))
+(def (small-int? e) (and (int? e) (and (< e 9007199254740992) (> e -9007199254740992))))
 (def (dcompare? h args env)
   (and (one-of? h '(< > <= >= =)) (pair? args) (pair? (cdr args)) (null? (cddr args))
        (dtype? (car args) env) (dtype? (cadr args) env)))
 (def (comp-d e k env)              ; (lines . a C double, a name or a literal) of a dtype? e
-  (cond ((float? e) (cons nil (float-c e)))
+  (cond ((float? e) (cons nil (float-c e))) ((int? e) (cons nil (string-append (show e) ".0")))
         ((sym? e) (cons nil (caddr (assoc e env))))
         ((eq? (car e) '%where) (comp-d (caddr e) k env))
         ((null? (cddr e)) (let p (comp-d (cadr e) k env) (dtemp k (car p) (string-append "-" (cdr p)))))
         (else (let* ((pa (comp-d (cadr e) k env)) (pb (comp-d (caddr e) k env)))
-                (dtemp k (append (car pa) (car pb)) (string-append (cdr pa) " " (symbol->string (car e)) " " (cdr pb)))))))
+                (dtemp k (append (car pa) (car pb)) (string-append (cdr pa) " " (if (eq? (car e) 'float-div) "/" (symbol->string (car e))) " " (cdr pb)))))))
 (def (dtemp k lines c)
   (let t (fresh (k-st k) "d")
     (cons (append lines (list (string-append "double " t " = " c ";"))) t)))
@@ -1021,7 +1024,7 @@
                        (c-string (symbol->string h)) ", " (show (length as)) ", " xs ") : " c ")"))
       c))
 (def (hosted-lifting)              ; later.eb's lifting
-  '(+ - negate * / mod +% -% *% bit-and bit-or bit-xor bit-not bit-count leading-zeros trailing-zeros bit-shl bit-shr bit-sar unsigned-div unsigned-mod unsigned-less = < > <= >= not eq? equal? null? pair? sym? num? str? car cdr
+  '(+ - negate * / // float-div mod +% -% *% bit-and bit-or bit-xor bit-not bit-count leading-zeros trailing-zeros bit-shl bit-shr bit-sar unsigned-div unsigned-mod unsigned-less = < > <= >= not eq? equal? null? pair? sym? num? str? car cdr
     vector-ref vector-length vector-set! string-length string-ref string-append map-get map-has?
     record-of? record-in? record-get))
 

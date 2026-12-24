@@ -34,7 +34,7 @@ def npy_bytes(a):
     header = string_append(dict, spaces(room + pad), "\n")
     n = string_length(header)
     if n > 65535: error("npy_bytes: a header too long for version 1.0")
-    string_concat([list->string(append(magic(), [1, 0, n % 256, n / 256])), header, ndarray_data(array_packed(a))])
+    string_concat([list->string(append(magic(), [1, 0, n % 256, n // 256])), header, ndarray_data(array_packed(a))])
 
 def need(ok, what): if not ok: error(string_append("npy_array: ", what))
 def after(s, what):      # what follows `what` in the header s
@@ -75,7 +75,7 @@ def npy_array(s):
     sizes = map(number, filter(fn(t): not (t == ""), map(trimmed, split(upto(after(header, "'shape': ("), ")"), ","))))
     count = foldl((*), 1, sizes)
     need(len - start == count * kind_size(k), string_append(
-        "a shape of ", show(count), " elements, and bytes for ", show((len - start) / kind_size(k))
+        "a shape of ", show(count), " elements, and bytes for ", show((len - start) // kind_size(k))
     ))
     a = array_within(k, if columns == "True": reversed(sizes) else: sizes, start, s)
     b = if k == 'bool: array_fused(['not, ['not, 0]], [a]) else: a      # any byte but 0 is true

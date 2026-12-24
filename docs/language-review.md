@@ -37,9 +37,9 @@ takes as long, so the time is in reading and checking the library again on each 
 
 The syntax looks like Python's, so these are read wrongly without a word:
 
-- `7 / 2` is 3 (documented; to be 3.5, with `//` for whole numbers: 147).
-- `"\x41"` is `x41`: an unknown escape loses its backslash.
-- `1 == 1.0` is `#f`, though `3 < 2.5` is an error for mixing them.
+- `7 / 2` was 3; it is 3.5, and `7 // 2` is 3 (147).
+- `"\x41"` was `x41`, an unknown escape losing its backslash; it is an error (147).
+- `1 == 1.0` is `#f`, though `3 < 2.5` is an error for mixing them; the checker says so where it knows the types (147).
 
 ## 4. Messages
 

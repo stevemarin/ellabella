@@ -224,9 +224,9 @@
   '((or "or" 1) (and "and" 2)
     (equal? "==" 4) (< "<" 4) (<= "<=" 4) (> ">" 4) (>= ">=" 4) (in "in" 4)   ; for's x in xs (104)
     (bit-or "|" 4) (bit-xor "^" 4) (bit-and "&" 4) (bit-shl "<<" 4) (bit-sar ">>" 4)   ; (133b) each in ( ) within another
-    (+ "+" 5) (- "-" 5) (+% "+%" 5) (-% "-%" 5) (* "*" 6) (/ "/" 6) (mod "%" 6) (*% "*%" 6) (matmul "@" 6)))
+    (+ "+" 5) (- "-" 5) (+% "+%" 5) (-% "-%" 5) (* "*" 6) (/ "//" 6) (// "//" 6) (float-div "/" 6) (mod "%" 6) (*% "*%" 6) (matmul "@" 6)))
 (def operator-fns                      ; an operator as a value: (+)
-  '((+ "(+)") (- "(-)") (* "(*)") (/ "(/)") (mod "(%)") (+% "(+%)") (-% "(-%)") (*% "(*%)")
+  '((+ "(+)") (- "(-)") (* "(*)") (/ "(//)") (// "(//)") (float-div "(/)") (mod "(%)") (+% "(+%)") (-% "(-%)") (*% "(*%)")
     (equal? "(==)") (< "(<)") (<= "(<=)") (> "(>)") (>= "(>=)") (= "(=)")
     (bit-and "(&)") (bit-or "(|)") (bit-xor "(^)") (bit-not "(~)") (bit-shl "(<<)") (bit-sar "(>>)")))
 
@@ -263,6 +263,8 @@
            (let k (ex (caddr e) 0) (if (and (str? a) (str? k)) (string-append a "[" k "]") #f))))
         ((and (head? e '=) (= (length e) 3))   ; numeric =: on numbers, == is the same
          (binary "==" 4 (cadr e) (caddr e) p))
+        ((and (head? e '/) (and (= (length e) 3) (or (floating? (cadr e)) (floating? (caddr e)))))   ; an S-expression's / (147)
+         (binary "/" 6 (cadr e) (caddr e) p))
         ((and (pair? e) (pair? (assoc (car e) binary-ops)) (= (length e) 3))
          (let o (assoc (car e) binary-ops) (binary (cadr o) (caddr o) (cadr e) (caddr e) p)))
         ((head? e 'dotted) (dotted-text e p))   ; (139)
@@ -271,6 +273,10 @@
         ((pair? e) (call e))
         (else (string-append "<" (show e) ">"))))
 
+(def (floating? e)                     ; e is a float, as far as its text says
+  (or (float? e) (and (pair? e) (or (member? (car e) '(int->float sqrt exp log sin cos tan atan atan2 pow floor ceiling truncate round float-div))
+                                    (and (member? (car e) '(+ - * /)) (any-floating? (cdr e)))))))
+(def (any-floating? es) (and (pair? es) (or (floating? (car es)) (any-floating? (cdr es)))))
 (def (binary text q a b p)
   (let l (ex a (if (= q 4) 5 q))
     (let r (ex b (+ q 1))

@@ -1872,7 +1872,7 @@
                   (cons (append (list 'lambda (cadr (car r)) (cadr d) (map car caps) (car t))
                                 (append (cddr (car r)) (map (fn (k) (+ n k)) (range 0 (length caps)))))
                         (foldl (fn (acc c) (cons (cdr c) acc)) (cdr r) caps)))))))))
-(def~ lambda-ops '((+ 2) (- 2) (* 2) (/ 2) (mod 2) (< 2) (<= 2) (> 2) (>= 2) (equal? 2) (not 1) (and 2) (or 2) (if 3)))
+(def~ lambda-ops '((+ 2) (- 2) (* 2) (/ 2) (// 2) (float-div 2) (mod 2) (< 2) (<= 2) (> 2) (>= 2) (equal? 2) (not 1) (and 2) (or 2) (if 3)))
 (def~ lambda-calls '(sqrt exp log sin cos tan atan floor ceiling truncate round atan2 pow int->float float->int))
 (def~ lambda-name (fn (s names caps) (let d (syntax->datum s) (if (or (memq d names) (pair? (assq d caps))) caps (cons (cons d (code-of s nil)) caps)))))
 (def~ lambda-tree                     ; s with parameters names -> (tree . what else it reads, (name . code) each, last first), or #f

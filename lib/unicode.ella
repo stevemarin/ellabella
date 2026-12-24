@@ -86,7 +86,7 @@ def decompose_onto(acc, c):
     if c < 192: cons(c, acc)
     elif syllable?(c):
         i = c - s_base
-        lv = cons(v_base + i % (v_count * t_count) / t_count, cons(l_base + i / (v_count * t_count), acc))
+        lv = cons(v_base + i % (v_count * t_count) // t_count, cons(l_base + i // (v_count * t_count), acc))
         if i % t_count == 0: lv else: cons(t_base + i % t_count, lv)
     else:
         d = map_get(decomposition_of, c, false)
@@ -196,7 +196,7 @@ def boundary?(p, k, odd_ri, pict_zwj, after_linker):
     elif (p == hangul_lvt or p == hangul_t) and g == hangul_t: false                                       # GB8
     elif g == extend or g == zwj or g == spacing_mark: false                     # GB9, GB9a
     elif p == prepend: false                                                     # GB9b
-    elif after_linker and k / 16 % 4 == consonant: false                         # GB9c
+    elif after_linker and k // 16 % 4 == consonant: false                         # GB9c
     elif pict_zwj and k >= 64: false                                             # GB11
     elif p == ri and g == ri and odd_ri: false                                   # GB12, GB13
     else: true
@@ -213,7 +213,7 @@ def graphemes(s: str) -> list[str]:
             w = if b < 128: 1 elif b < 224: 2 elif b < 240: 3 else: 4
             k = class_of_code_point(if b < 128: b elif b < 224: more(i + 1, b - 192, 1) elif b < 240: more(i + 1, b - 224, 2) else: more(i + 1, b - 240, 3))
             g = k % 16
-            ic = k / 16 % 4
+            ic = k // 16 % 4
             def on(from):               # on to the next code point, the cluster begun at from
                 go(i + w, from, g, g == ri and not odd_ri, k >= 64 or (pict and g == extend), g == zwj and pict,
                    ic == linker or (after_linker and ic == conjunct_extend))

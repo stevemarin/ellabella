@@ -24,7 +24,7 @@ def area(s):
     match s:
         circle(r): 3 * r * r                # a rough pi, in integers
         rect(w, h): w * h
-        triangle(b, h): b * h / 2
+        triangle(b, h): b * h // 2
 
 shapes = [make_circle(2), make_rect(3, 5), make_triangle(4, 6)]
 map(fn(s): print(shape_show(s), "has area", area(s)), shapes)

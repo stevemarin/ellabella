@@ -76,7 +76,7 @@
   (fn (spec) (if (pair? spec) (gen-app `list (map (fn (x) (if (pair? x) `(cons ~(lift (car x)) ~(cdr x)) (lift x))) spec)) (lift spec))))
 (def~ index-named? (fn (d names) (if (pair? d) (or (index-named? (car d) names) (index-named? (cdr d) names)) (index-in? d names))))
 (def~ index-in? (fn (x xs) (if (null? xs) #f (or (equal? x (car xs)) (index-in? x (cdr xs))))))
-(def~ index-ops '((+ 2) (- 2) (* 2) (/ 2) (mod 2) (< 2) (<= 2) (> 2) (>= 2) (equal? 2) (not 1) (and 2) (or 2) (if 3)))
+(def~ index-ops '((+ 2) (- 2) (* 2) (/ 2) (// 2) (float-div 2) (mod 2) (< 2) (<= 2) (> 2) (>= 2) (equal? 2) (not 1) (and 2) (or 2) (if 3)))
 (def~ index-folds (list (cons 'sum `array-sum) (cons 'product `array-product) (cons 'least `array-least) (cons 'greatest `array-greatest) (cons 'all `array-all) (cons 'any `array-any)))
 (def~ index-assoc (fn (x xs) (cond ((null? xs) #f) ((eq? x (car (car xs))) (car xs)) (else (index-assoc x (cdr xs))))))
 (def~ index-parts                     ; the trees of ss: (trees . leaves)

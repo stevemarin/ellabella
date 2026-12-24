@@ -76,7 +76,7 @@ for n in [10, 1000000000]:
     )
 # a step where the output has begun and not ended, by halving
 def partway(lo, hi):
-    m = (lo + hi) / 2
+    m = (lo + hi) // 2
     s = stopped(m)
     k = length(nth(s, 2))
     if hi - lo < 2: [m, s]

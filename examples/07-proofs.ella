@@ -81,7 +81,7 @@ print(checks(deltas))
 # tests that i + k is in bounds for lo <= k < hi and gives f the proof.
 # Three reads around a computed index, one test:
 blur_code = `(fn(t, x):
-    $guard_range(`(x / 4), `(t), 0, 3) fn(p):
+    $guard_range(`(x // 4), `(t), 0, 3) fn(p):
         `($at(`(t), p) + 2 * $at_offset(`(t), p, 1) + $at_offset(`(t), p, 2))
 )
 blur = kernel('blur, '((slice i64) i64), 'i64, blur_code)

@@ -67,7 +67,7 @@ print(warm(2000, 0))
 print("")
 print("=== patching, 1,000x faster than cc (122/cold.sh: an empty unit cache)")
 stats = map((s) => value_or(string->int(s, 10), 0), split_lines(cdr(run_process(["sh", "122/cold.sh"], ""))))
-def per(n, ns): if n == 0: 0 else: ns / n
+def per(n, ns): if n == 0: 0 else: ns // n
 patch_ns = per(nth(stats, 0), nth(stats, 1))
 cc_ns = per(nth(stats, 2), nth(stats, 3))
 print("patched and compiled, when compiling:", not compiling?() or (nth(stats, 0) > 0 and nth(stats, 2) > 0))

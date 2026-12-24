@@ -64,7 +64,7 @@ def square(x): x * x
 def bump(x, y):
     d = square(x) + 1.0
     if d < y and x > 0.0: d * 2.0 else: -y / d
-def inverse(x): if x == 0: 0 else: 100 / x
+def inverse(x): if x == 0: 0 else: 100 // x
 def noisy(x):
     print("called with", x)
     x + 1

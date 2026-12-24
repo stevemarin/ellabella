@@ -105,7 +105,7 @@ colouring" problem of `async`. Applying the rules everywhere avoids it, at a cos
 def power[n](x):
     if n == 0: 1
     elif n % 2 == 0:
-        y = power[n / 2](x)
+        y = power[n // 2](x)
         y * y
     else:
         x * power[n - 1](x)
@@ -251,7 +251,7 @@ The reader needs no keyword list, because a splice name can't be rebound as a va
 statement before it. Rhombus uses `|` alternatives for this instead [FAA+23]. Two fixed words are simpler, and they are
 the words Python programmers expect.
 
-**Expressions** have a fixed grammar, with Python's precedence table: `+ - * / % == != < <= > >= and or not in ..`,
+**Expressions** have a fixed grammar, with Python's precedence table: `+ - * / // % == != < <= > >= and or not in ..`,
 plus `+% -% *%` and `a: b` (an annotation, in parameter lists). Users can't define operators, so the reader parses
 expressions completely and splices receive them parsed. This avoids Rhombus's enforestation step.
 

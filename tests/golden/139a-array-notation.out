@@ -26,7 +26,7 @@ i16.npy:       LangError: npy_array: elements of type "<i2", not '<i8', '<f8', '
 
 === a def in a dotted expression
 one loop:      [2.5, -0.8, -0.4] #t
-its tree:      ((%t1 %t2) let %t3 (+ (* %t1 %t1) (const 1.0)) (if (and (< %t3 %t2) (> %t1 (const 0.0))) (* %t3 (const 2.0)) (/ (negate %t2) %t3)))
+its tree:      ((%t1 %t2) let %t3 (+ (* %t1 %t1) (const 1.0)) (if (and (< %t3 %t2) (> %t1 (const 0.0))) (* %t3 (const 2.0)) (float-div (negate %t2) %t3)))
 a branch that would trap: [100, 0, 14]
 called with 1
 called with 2

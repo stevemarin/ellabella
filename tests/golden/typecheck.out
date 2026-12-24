@@ -52,7 +52,7 @@ experiments/121d-compiled-builders.ella              6         0       0        
 experiments/121f-callees-compiled.ella               6         3       0        4
 experiments/121g-many-parameters.ella                9         5       0        6
 experiments/121h-arity-located.ella                  4         1       0        0
-experiments/122-patching.ella                       14         5       0        8
+experiments/122-patching.ella                       14         6       0        8
 experiments/122b-more-patching.ella                 11         3       0        8
 experiments/122d-kernels-by-layout.msp              14         3       0        0
 experiments/123-hints.ella                          13         6       0        7
@@ -109,6 +109,7 @@ experiments/143-unfinished-letrec.msp                4         4       0        
 experiments/144-lambdas-called-directly.ella         8         8       0        2
 experiments/145-ranges.ella                          5         3       0        1
 experiments/146-memory-bounded.ella                  2         2       0        0
+experiments/147-division.ella                        3         3       0        0
 experiments/15-wall-clock.msp                        3         2       0        0
 experiments/16-the-trick.msp                         6         2       0        0
 experiments/17-streams.msp                          23         9       0        0
@@ -183,7 +184,7 @@ experiments/84-patterns.ella                        14         6       0        
 experiments/85-pipelines.ella                        7         5       0        1
 experiments/86-ranges.ella                           2         1       0        0
 experiments/87-for.ella                              2         2       0        0
-experiments/88-accumulating-loops.ella               4         1       0        0
+experiments/88-accumulating-loops.ella               4         2       0        0
 experiments/89-everyday-library.ella                11         8       0        0
 experiments/90-types.ella                            4         3       0        1
 experiments/90b-conditions-are-bools.ella            9         7       0        0
@@ -200,7 +201,7 @@ experiments/96-checked-formats.ella                 12        12       0        
 experiments/97-parsed-input.ella                     2         0       0        0
 experiments/98-memo.ella                            10         6       0        1
 experiments/99-bignums.ella                          7         5       0        4
-lib/ndarray.ella                                   120        51       0        6
+lib/ndarray.ella                                   121        52       0        6
 lib/npy.ella                                        14        11       0       13
 lib/packages.ella                                   26        14       0        6
 lib/sqlite.ella                                      6         1       0        2
@@ -209,4 +210,4 @@ lib/tasks.ella                                      19         3       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             3031      1448       0      171
+total                                             3035      1454       0      171

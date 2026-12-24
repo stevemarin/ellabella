@@ -272,7 +272,7 @@ def reader_output(paths: list[str]) -> str:
     return memo.memo(["grammar", "reader", digest], job)
 
 
-OPERATORS = sorted([">>>", "<<", ">>", "&", "^", "~", "..=", "==", "!=", "<=", ">=", "+%", "-%", "*%", "..", "+", "-", "*", "/", "%", "<", ">",
+OPERATORS = sorted([">>>", "<<", ">>", "&", "^", "~", "..=", "==", "!=", "<=", ">=", "+%", "-%", "*%", "..", "+", "-", "*", "/", "//", "%", "<", ">",
                     ".", "$", "`", "@"], key=len, reverse=True)  # fmt: skip
 WORDS = ("not", "and", "or", "in", "with")
 

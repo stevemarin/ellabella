@@ -21,7 +21,7 @@
 import "../lib/std.ella" product sum int->string string->int sort_by
 
 def pow(b, n): if n == 0: 1 else: b * pow(b, n - 1)
-def digit_sum(n): if n == 0: 0 else: mod(n, 10) + digit_sum(n / 10)
+def digit_sum(n): if n == 0: 0 else: mod(n, 10) + digit_sum(n // 10)
 
 # ---------------------------------------- exact
 print("=== exact")
@@ -30,7 +30,7 @@ f100 = product(range(1, 101))
 print("100!  =", f100)
 print("100! has", string_length(show(f100)), "digits, summing to", digit_sum(f100))
 print("2^1000's digits sum to", digit_sum(pow(2, 1000)))
-print("100! / 98! =", f100 / product(range(1, 99)))
+print("100! / 98! =", f100 // product(range(1, 99)))
 
 # Division rounds towards minus infinity and mod takes the divisor's
 # sign, as for i64s: q * b + r is a, whatever the signs.
@@ -39,10 +39,10 @@ b = pow(10, 12) + 3
 def divided(p):
     x = car(p)
     y = cadr(p)
-    print("  ", x, "/", y, "=", x / y, " mod:", mod(x, y), " q*b + r = a:", (x / y) * y + mod(x, y) == x)
+    print("  ", x, "/", y, "=", x // y, " mod:", mod(x, y), " q*b + r = a:", (x // y) * y + mod(x, y) == x)
 map(divided, [[a, b], [-a, b], [a, -b], [-a, -b], [a, 7], [-a, 7], [b, a], [-b, a]])
 
-print("back in i64:", pow(2, 100) / pow(2, 90), pow(2, 64) - pow(2, 64) + 5, pow(2, 64) == pow(2, 32) * pow(2, 32))
+print("back in i64:", pow(2, 100) // pow(2, 90), pow(2, 64) - pow(2, 64) + 5, pow(2, 64) == pow(2, 32) * pow(2, 32))
 m = map_set(empty_map, pow(2, 80), "two to the 80")
 print("a map key:", map_get(m, pow(2, 40) * pow(2, 40)), map_has?(m, pow(2, 80) + 1),
       hash(pow(2, 80)) == hash(pow(4, 40)))
@@ -56,7 +56,7 @@ print("")
 print("=== the trap gone at stage 0")
 print("i64's largest + 1:", 9223372036854775807 + 1)
 print("its least - 1:    ", -9223372036854775808 - 1)
-print("its least / -1:   ", -9223372036854775808 / -1)
+print("its least / -1:   ", -9223372036854775808 // -1)
 print("its least squared:", -9223372036854775808 * -9223372036854775808)
 def fact(n): if n == 0: 1 else: n * fact(n - 1)
 def warm(k):                          # call fact until it is compiled (when compiling)

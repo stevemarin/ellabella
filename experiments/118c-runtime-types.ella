@@ -69,7 +69,7 @@ def plain_loop(i, acc): if i == 0: acc else: plain_loop(i - 1, plain(acc, i))
 def timed(f):
     t0 = clock_ns()
     r = f(2000000, 0)
-    cons(r, (clock_ns() - t0) / 1000000)
+    cons(r, (clock_ns() - t0) // 1000000)
 typed_loop(2000000, 0)                # once first: compiling isn't timed
 plain_loop(2000000, 0)
 print("annotated:  ", car(timed(typed_loop)), cdr(timed(typed_loop)), "ms")

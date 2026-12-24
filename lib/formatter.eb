@@ -37,7 +37,7 @@
 
 (import "code.eb")
 (import "surface.eb")
-(export format-files format-source)
+(export format-files format-source divided-source)
 
 (def fmt-width 120)
 (def (rev xs) (foldl (fn (acc x) (cons x acc)) nil xs))
@@ -89,7 +89,7 @@
           ((op-byte? c) (op-end s i))
           ((= c #\() (datum-end s (+ i 1) 1))
           (else i))))
-(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." ".+" ".-" ".*" "./" ".%" ".<" ".>" "<<" ">>"))
+(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." ".+" ".-" ".*" "./" ".%" ".<" ".>" "<<" ">>" "//"))
 (def (token-end s j)
   (let c (at s j)
     (cond ((digit? c) (float-end s (digits-end s j)))
@@ -97,7 +97,7 @@
           ((dotted-word? s j) (name-end s (+ j 1)))
           ((= c #\") (string-end s (+ j 1)))
           ((= c #\') (quoted-end s (+ j 1)))
-          ((or (bytes-at? s ">>>" j) (bytes-at? s "..=" j) (bytes-at? s ".==" j) (bytes-at? s ".!=" j) (bytes-at? s ".<=" j) (bytes-at? s ".>=" j)) (+ j 3))
+          ((or (bytes-at? s ">>>" j) (bytes-at? s "..=" j) (bytes-at? s ".==" j) (bytes-at? s ".!=" j) (bytes-at? s ".<=" j) (bytes-at? s ".>=" j) (bytes-at? s ".//" j)) (+ j 3))
           ((and (< (+ j 1) (string-length s)) (str-in? (substring s j (+ j 2)) two-byte-ops)) (+ j 2))
           (else (+ j 1)))))
 (def (token-kind s j e)               ; num name str quoted op, or field: p.x, a . without spaces
@@ -411,6 +411,33 @@
                    (check (do (out p) (+ n 1)))
                    (else (do (write p (cddr r)) n)))))
          0 paths))
+;; (divided-source src sites) -> (src with // for each / that sites, types.eb's
+;; type-check-divisions, says is an integer's . ((line column why) ...)), those
+;; it can't say of (147; ./eb fmt --division)
+(def (divided-source src sites)
+  (letrec go (fn (i line col from parts warns)
+    (let c (at src i)
+      (cond ((= c -1) (cons (string-concat (rev (cons (substring src from i) parts))) (rev warns)))
+            ((= c #\newline) (go (+ i 1) (+ line 1) 1 from parts warns))
+            ((= c #\space) (go (+ i 1) line (+ col 1) from parts warns))
+            ((= c #\#) (go (end-of-line src i) line col from parts warns))
+            (else
+              (let* ((j (fmt-max (+ i 1) (token-end src i))) (t (substring src i j)) (next (after-text src i j line col)))
+                (cond ((equal? t "/")
+                       (let k (division-kind sites line col 'none)
+                         (cond ((eq? k 'int) (go j (car next) (cdr next) j (cons "//" (cons (substring src from i) parts)) warns))
+                               ((eq? k 'float) (go j (car next) (cdr next) from parts warns))
+                               (else (go j (car next) (cdr next) from parts (cons (list line col "/ of what the checker can't tell: // if they are integers") warns))))))
+                      ((equal? t "./") (go j (car next) (cdr next) from parts (cons (list line col "./ makes floats: .// if the arrays are of integers") warns)))
+                      (else (go j (car next) (cdr next) from parts warns)))))))) (go 0 1 1 0 nil nil)))
+(def (after-text s i j line col)       ; (line . column) after the bytes i to j
+  (cond ((>= i j) (cons line col)) ((= (at s i) #\newline) (after-text s (+ i 1) j (+ line 1) 1))
+        ((= (/ (at s i) 64) 2) (after-text s (+ i 1) j line col)) (else (after-text s (+ i 1) j line (+ col 1)))))
+(def (division-kind sites line col k)  ; sites: ((line col . kind) ...), a / checked twice (a copy's too) an integer's if any is
+  (cond ((null? sites) k)
+        ((and (= (car (car sites)) line) (= (cadr (car sites)) col))
+         (let k2 (cddr (car sites)) (if (eq? k2 'int) 'int (division-kind (cdr sites) line col (if (eq? k 'none) k2 (if (eq? k k2) k 'any))))))
+        (else (division-kind (cdr sites) line col k))))
 ;; .and, .or and .not (139a), as surface.eb reads them: x.or is a field
 (def (dotted-word? s j)
   (and (= (at s j) #\.) (and (or (= j 0) (or (spaced? (at s (- j 1))) (in-bytes? (at s (- j 1)) (list #\( #\[ #\{ #\,))))

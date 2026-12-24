@@ -152,7 +152,7 @@ def sort[t](less?: (t, t) -> bool, xs: list[t]) -> list[t]:
     def go(xs, n):
         if n <= 1: take(xs, n)
         else:
-            half = n / 2
+            half = n // 2
             merge(go(xs, half), go(drop(xs, half), n - half))
     go(xs, length(xs))
 
@@ -353,16 +353,16 @@ def push_utf8!(b, c: int):                              # c's UTF-8 bytes, onto 
     if c < 0 or c > 1114111: error("from_code_points: not a code point:", c)
     elif c < 128: push!(b, c)
     elif c < 2048:
-        push!(b, 192 + c / 64)
+        push!(b, 192 + c // 64)
         push!(b, 128 + c % 64)
     elif c < 65536:
-        push!(b, 224 + c / 4096)
-        push!(b, 128 + c / 64 % 64)
+        push!(b, 224 + c // 4096)
+        push!(b, 128 + c // 64 % 64)
         push!(b, 128 + c % 64)
     else:
-        push!(b, 240 + c / 262144)
-        push!(b, 128 + c / 4096 % 64)
-        push!(b, 128 + c / 64 % 64)
+        push!(b, 240 + c // 262144)
+        push!(b, 128 + c // 4096 % 64)
+        push!(b, 128 + c // 64 % 64)
         push!(b, 128 + c % 64)
 
 ## The string of the code points cs, in UTF-8; an error for a number that isn't a code point.
@@ -535,7 +535,7 @@ def string->int(s, base) -> option[int]:
 def int->string(n: int, base) -> str:
     check_base("int->string", base)
     def digit(d): if d < 10: d + 48 else: d + 87
-    def go(m, acc): if m == 0: acc else: go(m / base, cons(digit(m % base), acc))
+    def go(m, acc): if m == 0: acc else: go(m // base, cons(digit(m % base), acc))
     def text(bs):
         b = transient("")
         for c in bs: push!(b, c)
@@ -670,7 +670,7 @@ def push_back(d, x): cons(car(d), cons(x, cdr(d)))
 ##     deque_empty?(empty_deque)  # => true
 def deque_empty?(d): null?(car(d)) and null?(cdr(d))
 def halves(xs):                         # [the first half, the rest reversed]
-    n = length(xs) / 2
+    n = length(xs) // 2
     [take(xs, n), reverse(drop(xs, n))]
 ## `[x, rest]`: x d's front, rest d without it; an error for an empty deque.
 def pop_front(d):

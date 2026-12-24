@@ -24,7 +24,7 @@ def kinds(n):
     k = n % 5
     total = for i in 0..n, t = 0: t + i % (k + 2)             # free: k
     [lo, hi] = for i in 0..n, lo = 9, hi = 0: (min2(lo, i % 11), max2(hi, i % 13))
-    halves = while h > 1, h = n, steps = 0: (h / 2, steps + 1)
+    halves = while h > 1, h = n, steps = 0: (h // 2, steps + 1)
     def up(i): if i == n: nil else: cons(i * k, down(i + 1))  # two that call each other, not in tail position
     def down(i): if i == n: nil else: cons(-i, up(i + 1))
     xs = up(0)
@@ -51,7 +51,7 @@ print(values(20000))
 
 # ---------------------------------------------------------------- the same errors
 print("=== an error in a loop that is compiled by then is the interpreter's, at its place:")
-def fails(n): for i in 0..n, t = 0: t + 100 / (n - 1 - i)
+def fails(n): for i in 0..n, t = 0: t + 100 // (n - 1 - i)
 print(try(() => fails(20000)))
 def wrong(n):
     def go(i): if i == 0: unchecked(go(1, 2)) else: go(i - 1)

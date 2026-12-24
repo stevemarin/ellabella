@@ -99,7 +99,7 @@ report("  the scope:", () => tasks(fn(s):
     receive(c)))
 report("  its own:  ", () => tasks(fn(s):
     spawn(s, () => receive(channel(1)))
-    1 / 0))
+    1 // 0))
 report("  a scope in a task:", () => tasks(fn(s):
     t = spawn(s, () => cdr(try(() => tasks(fn(inner):
         spawn(inner, () => error("inner"))
@@ -125,7 +125,7 @@ print(tasks(fn(s):
     t0 = clock_ns()
     for p in [["slow", 90], ["quick", 30], ["middling", 60]]: spawn(s, () => named(car(p), cadr(p), c))
     order = map(k => some_value(receive(c)), 0..3)
-    [order, "together:", (clock_ns() - t0) / 1000000 < 180]))
+    [order, "together:", (clock_ns() - t0) // 1000000 < 180]))
 print(tasks(fn(s):
     c = channel(3)
     sh = (text, name) => spawn(s, fn():

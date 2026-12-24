@@ -11,7 +11,7 @@ an empty list). The tiers must give the same value, or the same error at
 the same place. Python must give the same value, or an error of the same
 sort. What is meant to differ from Python is in the translation below (its
 helpers) and nowhere else: `7.0 / 0.0` is an infinity, an index below 0 is
-an error, and / of two ints is Python's //.
+an error, and / and // are Python's (147), // an int.
 
 100 programs go in a file, whose one compiled def calls them all, so a run
 costs one compile. A program that differs is shrunk: while a program a step
@@ -72,7 +72,8 @@ KINDS: dict[str, tuple[str, tuple[str, ...], str, str]] = {
     "add": ("int", ("int", "int"), "({0} + {1})", "({0} + {1})"),
     "sub": ("int", ("int", "int"), "({0} - {1})", "({0} - {1})"),
     "mul": ("int", ("int", "int"), "({0} * {1})", "mul({0}, {1})"),
-    "div": ("int", ("int", "by"), "({0} / {1})", "({0} // {1})"),
+    "div": ("int", ("int", "by"), "({0} // {1})", "({0} // {1})"),
+    "ffloor": ("int", ("float", "float"), "({0} // {1})", "ffloor({0}, {1})"),
     "mod": ("int", ("int", "by"), "({0} % {1})", "({0} % {1})"),
     "neg": ("int", ("int",), "(-{0})", "(-{0})"),
     "abs": ("int", ("int",), "abs({0})", "abs({0})"),
@@ -90,11 +91,13 @@ KINDS: dict[str, tuple[str, tuple[str, ...], str, str]] = {
               "loop(range({0}), {1}, lambda {a}, {b}: {2})"),
     "while": ("int", ("small", "int", "int"), "nth(while {a} > 0, {a} = {0}, {b} = {1}: ({a} - 1, {2}), 1)",
               "loop(range({0}, 0, -1), {1}, lambda {a}, {b}: {2})"),
-    "foldl": ("int", ("int", "list", "int"), "foldl(({b}, {a}) => {2}, {0}, {1})", "loop({1}, {0}, lambda {a}, {b}: {2})"),
+    "foldl": ("int", ("int", "list", "int"), "foldl(({b}, {a}) => {2}, {0}, {1})", "fold({0}, {1}, lambda {a}, {b}: {2})"),
     "fadd": ("float", ("float", "float"), "({0} + {1})", "({0} + {1})"),
     "fsub": ("float", ("float", "float"), "({0} - {1})", "({0} - {1})"),
     "fmul": ("float", ("float", "float"), "({0} * {1})", "({0} * {1})"),
     "fdiv": ("float", ("float", "float"), "({0} / {1})", "fdiv({0}, {1})"),
+    "ratio": ("float", ("int", "by"), "({0} / {1})", "ratio({0}, {1})"),
+    "mixed": ("float", ("float", "tiny"), "({0} / {1})", "fdiv({0}, {1})"),
     "fneg": ("float", ("float",), "(-{0})", "(-{0})"),
     "ifloat": ("float", ("tiny",), "int->float({0})", "float({0})"),
     "iff": ("float", ("bool", "float", "float"), "(if {0}: {1} else: {2})", "({1} if {0} else {2})"),
@@ -276,6 +279,20 @@ def fdiv(a: float, b: float) -> float:  # IEEE's, where Python raises
     return float("inf") if (a > 0) == (str(b)[0] != "-") else float("-inf")
 
 
+def ratio(a: int, b: int) -> float:
+    try:
+        return a / b
+    except OverflowError:
+        raise TooBig from None
+
+
+def ffloor(a: float, b: float) -> int:
+    q = a // b  # floats: a ZeroDivisionError, or what no integer is
+    if not abs(q) < 1e15:
+        raise TooBig
+    return int(q)
+
+
 def index(xs: list[int] | str, i: int) -> int | str:
     if not 0 <= i < len(xs):
         raise IndexError
@@ -293,12 +310,16 @@ def loop[A](xs: list[int], a: A, f: Callable[[int, A], A]) -> A:
     return a
 
 
+def fold[A](a: A, xs: list[int], f: Callable[[int, A], A]) -> A:
+    return loop(xs, a, f)
+
+
 def deep(n: int, base: Callable[[], int], f: Callable[[int], int]) -> int:
     xs = [f(i) for i in range(n, 0, -1)]  # each step's part, then the base: the order eb has them in
     return sum(xs, base())
 
 
-HELPERS = {"mul": mul, "fdiv": fdiv, "index": index, "rest": rest, "loop": loop, "deep": deep}
+HELPERS = {"mul": mul, "fdiv": fdiv, "ffloor": ffloor, "ratio": ratio, "index": index, "rest": rest, "loop": loop, "fold": fold, "deep": deep}
 
 
 def python(p: Program) -> object:

@@ -78,8 +78,9 @@ subtraction, never a name.
 exponent, or both: `1.5`, `2.5e-3`, `1e10`. `1.` is not a float. A minus sign is the unary operator, applied to a
 literal at reading (`-1.5` is the literal). The infinities and NaN have no literal.
 
-**Strings.** `"..."` holds bytes. `\n` is a newline, `\t` a tab, and `\` before any other byte is that byte (`\"`,
-`\\`). A string may run over several lines, and holds any UTF-8 text.
+**Strings.** `"..."` holds bytes. `\n` is a newline, `\t` a tab, `\"` a quote and `\\` a backslash; a `\` at the end of
+a line keeps the line break, and one before anything else is an error (147). A string may run over several lines, and
+holds any UTF-8 text.
 
 **Symbols and data.** `'name` is a symbol (with `_` read as `-` as in names), `'%name` one starting with `%`, `'+` and
 `'<=` an operator's name, and `'(a (b 1) "s")` an S-expression datum, read by the S-expression rules (§5).
@@ -87,7 +88,7 @@ literal at reading (`-1.5` is the literal). The infinities and NaN have no liter
 **Operators and punctuation**, all the reader knows:
 
 ```text
-+  -  *  /  %  +%  -%  *%  ==  !=  <  <=  >  >=  =  =>  ->  >>>  ..  ..=  .  |  &  ^  ~  <<  >>
++  -  *  /  //  %  +%  -%  *%  ==  !=  <  <=  >  >=  =  =>  ->  >>>  ..  ..=  .  |  &  ^  ~  <<  >>
 (  )  [  ]  {  }  ,  :  `  $  @
 ```
 
@@ -183,6 +184,7 @@ Each `.ella` statement becomes one S-expression, the same way every time:
 | `a . b`, `[a, ..r]`, `[a, .., z]`          | `(cons a b)`, `(cons a r)`, `(%ends (list a) (list z))`                                          |
 | `{k: v}`, `{k: v, ..}`, `{k: v, ..r}`      | `(%map (k v))`, `(%map-open (k v))`, `(%map-rest r (k v))`                                       |
 | `a == b`, `a != b`, `a % b`, `x in s`      | `(equal? a b)`, `(not (equal? a b))`, `(mod a b)`, `(in x s)`                                    |
+| `a / b`, `a // b`                          | `(float-div a b)`, `(// a b)`                                                                    |
 | `p.x`, `p with x: 1`                       | `(%field p x)`, `(%with p (x 1))`                                                                |
 | `a .+ b`, `.-a`, `f.(a)`, `a .!= b`        | `(dotted + a b)`, `(dotted negate a)`, `(dotted (call f) a)`, `(dotted not (dotted equal? a b))` |
 | `a @ b`, `a[1..3, _]`                      | `(matmul a b)`, `(index a (index-span 1 3) '_)`                                                  |
@@ -516,7 +518,7 @@ kernel's loop (§9.8).
 for [a, b] in [[1, 2], [3, 4]]: print(a + b)
 total = for x in 1..=4, acc = 0: acc + x
 [n, steps] = while n > 1, n = 27, steps = 0:
-    (if n % 2 == 0: n / 2 else: 3 * n + 1, steps + 1)
+    (if n % 2 == 0: n // 2 else: 3 * n + 1, steps + 1)
 print(total, n, steps)
 ```
 
@@ -810,7 +812,7 @@ argument that is itself code is an error ("n must be known now"). Locally, `stag
 def power[n](x):
     if n == 0: 1
     elif n % 2 == 0:
-        half = power[n / 2](x)
+        half = power[n // 2](x)
         half * half
     else: x * power[n - 1](x)
 
@@ -1204,15 +1206,19 @@ mutable copy of a vector, map or string, `push!`, `map-set!`, `map-remove!` and 
 makes it an ordinary value again. A builder is written only in the arena it was made in, each top-level form or
 `with-arena` (49). Integers and floats never mix: `1 + 1.5` is an error. **Equality**: `==` (`equal?`) compares
 structurally (a record by its `eq` instance), `eq?` compares identity (and small values: numbers, symbols, booleans),
-and `=` is numeric; `1 == 1.0` is false.
+and `=` is numeric; an integer is never `==` a float, and where both types are known the type check says so (147).
+**Division**: `/` makes a float and `//` an integer, rounding down as `%` does; each takes integers, floats or one of
+each. A quotient of integers is the float nearest the exact one, or an error past the largest. `x / 0` and `x // 0` are
+errors, but a float's `/` is IEEE's: `1.0 / 0.0` is an infinity. In S-expressions these are `float-div` and `//`; their
+`/` is of two integers, rounding down, or of two floats.
 
 ```python
-print(1 == 1.0, [1, [2]] == [1, [2]], eq?('a, 'a), 7 / 2, -7 / 2, -7 % 2)
+print([1, [2]] == [1, [2]], eq?('a, 'a), 7 / 2, 7 // 2, -7 // 2, -7 % 2, 7.5 // 2)
 print(foldl((a, b) => a * b, 1, 1..=25), 2.0 * 1.5)
 ```
 
 ```text
-#f #t #t 3 -4 1
+#t #t 3.5 3 -4 1 3
 15511210043330985984000000 3.0
 ```
 
@@ -1221,7 +1227,7 @@ base.eb or the prelude defines.
 
 | on                               | operations                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| numbers                          | `+ - * /` (integer `/` rounds down), `mod` (`%`), `+% -% *%` (wrapping), `negate`, `< <= > >= =`, `compare`                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| numbers                          | `+ - * /` (of integers it rounds down), `//` and `float-div` (`.ella`'s `//` and `/`), `mod` (`%`), `+% -% *%` (wrapping), `negate`, `< <= > >= =`, `compare`                                                                                                                                                                                                                                                                                                                                                                   |
 | floats                           | `sqrt exp log sin cos tan atan atan2 pow floor ceiling truncate round`, `int->float float->int`, `float->string string->float`                                                                                                                                                                                                                                                                                                                                                                                                  |
 | words of 64 bits                 | `bit-and bit-or bit-xor bit-not`, `bit-shl bit-shr` (0 comes in), `bit-sar` (the sign does), a shift by 0 to 63; `bit-count`, `leading-zeros`, `trailing-zeros` (both 64 of 0); `unsigned-less unsigned-div unsigned-mod`: an integer past 64 bits is an error                                                                                                                                                                                                                                                                  |
 | sized integers                   | `as-i8 as-i16 as-i32 as-u8 as-u16 as-u32 as-u64` (trap if it doesn't fit), `wrap-i8 wrap-i16 wrap-i32 wrap-u8 wrap-u16 wrap-u32`                                                                                                                                                                                                                                                                                                                                                                                                |

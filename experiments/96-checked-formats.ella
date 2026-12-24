@@ -52,7 +52,7 @@ print("")
 print("=== names in scope")
 title = "report"
 def row(name, n):
-    share = n * 100 / total_count
+    share = n * 100 // total_count
     fmt("{title}: |{name:<6}|{n:4}|{share:4}%| {{of {total_count}}}")
 total_count = 50
 for p in [cons("apples", 30), cons("pears", 12), cons("figs", 8)]:

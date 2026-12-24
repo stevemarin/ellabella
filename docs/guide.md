@@ -57,7 +57,7 @@ again; an edit to `day01.txt` or to `parse` makes the next run parse it again.
 | ---------------------------- | ----------------------------------------------------- |
 | `42`, `-7`                   | an integer (any size: past 64 bits a bignum)          |
 | `1.5`, `2.5e-3`              | a float: needs a digit after the point                |
-| `"text"`, `"a\tb\n\"q\""`    | a string (bytes; `\\ \" \n \t` escapes)               |
+| `"text"`, `"a\tb\n\"q\""`    | a string (bytes; `\\ \" \n \t` escapes, no others)    |
 | `'oslo`                      | a symbol                                              |
 | `true`, `false`, `nil`       | booleans; `nil` is the empty list                     |
 | `[1, 2, 3]`                  | a list                                                |
@@ -68,10 +68,11 @@ again; an edit to `day01.txt` or to `parse` makes the next run parse it again.
 | `x => x + 1`, `fn(x): x + 1` | a function                                            |
 | `(+)`, `(<)`                 | an operator as a function: `foldl((+), 0, xs)`        |
 
-Integers and floats never mix: `1 + 1.5` is an error. Convert with `int->float(n)` and `float->int(x)`. Integer `/` and
-`%` round toward minus infinity: `-7 / 2` is `-4` and `-7 % 2` is `1`. Integers don't overflow: one that outgrows 64
-bits is a bignum, exact (`product(range(1, 101))` is 100!, all 158 digits), as in Python (99). A kernel's integers are
-`i64`, and its arithmetic traps on overflow.
+Integers and floats never mix: `1 + 1.5` is an error. Convert with `int->float(n)` and `float->int(x)`. The two
+divisions take either, or one of each: `/` makes a float (`7 / 2` is `3.5`) and `//` an integer, which rounds toward
+minus infinity as `%` does (`7 // 2` is `3`, `-7 // 2` is `-4`, `-7 % 2` is `1`). Integers don't overflow: one that
+outgrows 64 bits is a bignum, exact (`product(range(1, 101))` is 100!, all 158 digits), as in Python (99). A kernel's
+integers are `i64`, and its arithmetic traps on overflow.
 
 Test a value's type with `int?`, `float?`, `str?`, `sym?`, `pair?`, `null?`, `map?` and `vector?`.
 
@@ -201,7 +202,7 @@ def area(s):                             # match: by a record's case (see Record
 | `\|`, then `^`, then `&`           | bits, as in Python: `x & 1 == 0` is `(x & 1) == 0` |
 | `<< >>`                            | shifts; `>>` keeps the sign, `bit_shr` doesn't     |
 | `+ -`                              |                                                    |
-| `* / % @`                          | `@` is the matrix product                          |
+| `* / // % @`                       | `@` is the matrix product                          |
 | unary `-` `~`, then `f(x)`, `v[i]` | `~x` flips the bits                                |
 | `.+ .* .<` ...                     | as without the dot, element by element             |
 
@@ -342,7 +343,7 @@ their list. `while` takes them too, with a test in place of the list:
 total = for x in xs, acc = 0: acc + x
 [lo, hi] = for x in xs, lo = 99, hi = 0: (min(lo, x), max(hi, x))
 [n, steps] = while n > 1, n = 27, steps = 0:
-    (if n % 2 == 0: n / 2 else: 3 * n + 1, steps + 1)
+    (if n % 2 == 0: n // 2 else: 3 * n + 1, steps + 1)
 ```
 
 These are tail calls, so a loop of millions runs in constant space. Or fold, or fill a **builder**, which is a mutable
@@ -788,7 +789,11 @@ every position the error names, the prelude's too. The codes:
   Traits.
 - **Lambdas are one line.** For more, use a local `def`.
 - **`a.b` (without spaces) is a record's field**; a pair is `a . b`, with spaces.
-- **Floats and integers don't mix.** `x + 1` on a float is an error; write `x + 1.0`.
+- **Floats and integers don't mix.** `x + 1` on a float is an error; write `x + 1.0`. `x == 1` on a float is always
+  false, which is an error too where the types are known.
+- **`/` makes a float**, of two integers too: an index or a count is `n // 2`. A file from before `//` (147) is
+  rewritten by `./eb fmt --division file.ella`, which says which divisions it can't tell.
+- **An unknown escape is an error**: a pattern's `\d` is written `"\\d"`.
 - **A `$` can call what the file imports, not what it defines.** `$lift(sum(xs))` runs `sum` while the file is built;
   the file's own functions exist only when it runs, so move one a `$` needs into a library and import it.
 

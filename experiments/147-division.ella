@@ -1,0 +1,65 @@
+# 147 — what differs from Python without a word
+#
+#   ./eb experiments/147-division.ella
+#
+# .ella looks like Python, so these were read wrongly:
+#
+#   7 / 2 was 3. Now / makes a float and // an integer, rounding down as %
+#   does. Each takes integers, floats or one of each: 1 / 2.0 is 0.5 and
+#   7.5 // 2.0 is 3. Both are functions, (/) and (//). A quotient is the
+#   nearest double to the exact one, however large the integers. In
+#   S-expressions / stays the primitive it is.
+#   "\q" was q: an unknown escape is an error.
+#   1 == 1.0 was false: the checker says so where it knows both types.
+#
+# ./eb fmt --division rewrites a file from before: / is // where an operand
+# is known to be an integer, and what can't be told is said.
+
+import "../lib/std.ella" split_lines max
+import "../lib/array.eb"
+import "../lib/ndarray.ella" array
+import "../lib/c.eb"
+
+def shown(args): map((l) => print(" ", l), split_lines(cdr(run_process(["sh", "-c", args], ""))))
+
+def ten(n): foldl((r, i) => r * 10, 1, 0..n)
+print("=== / and //")
+print(7 / 2, 6 / 2, -7 / 2, 1 / 2.0, 7.5 / 2.0, 1.0 / 0.0)
+print(7 // 2, 6 // 2, -7 // 2, -7 % 2, 7.5 // 2.0, -7.5 // 2, 1.0 // 0.1)
+print("as functions:", foldl((/), 100, [8, 5]), foldl((//), 100, [8, 5]), map(n => n / 4, 0..4))
+print("large:", 9007199254740993 / 1, 9223372036854775807 / -3, ten(400) / ten(398), 1 / ten(30), ten(30) // 7)
+print("binds as * does:", 2 * 7 / 4, 2 * 7 // 4, 1 + 7 // 2, -(7 // 2))
+
+print("=== errors")
+for f in [() => 1 / 0, () => 1 // 0, () => 1.5 // 0.0, () => ten(400) / 3, () => unchecked(1 / "a"), () => 1.0 / 0.0 // 1.0]: print(try(f))
+
+print("=== arrays: ./ and .//")
+a = array([7, -7, 9])
+print(a ./ 2, a .// 2, a ./ 2.0, array([7.5, -7.5]) .// 2, array([7.5, -7.5]) ./ 2)
+print(try(() => a ./ 0), try(() => a .// array([1, 0, 2])))
+
+print("=== kernels: what they give is what interpreted code gives")
+def both(name, params, result, code, args):
+    k = c_load(kernel(name, params, result, code))
+    got = map(a => k(car(a), cadr(a)), args)
+    print(" ", name, got, got == map(a => run(code)(car(a), cadr(a)), args))
+ints = [[7, 2], [-7, 2], [9007199254740993, 1], [9223372036854775807, -3], [-9223372036854775808, 7]]
+floats = [[7.5, 2.0], [-7.5, 2.0], [1.0, 0.1], [1e300, 1e290]]
+mixed = [[7.5, 2], [-7.5, 2], [1e15, 7]]
+both('int_ratio, '(i64 i64), 'f64, `(fn(a, b): a / b), ints)
+both('int_floor, '(i64 i64), 'i64, `(fn(a, b): a // b), ints)
+both('float_ratio, '(f64 f64), 'f64, `(fn(a, b): a / b), floats)
+both('float_floor, '(f64 f64), 'i64, `(fn(a, b): a // b), floats)
+both('mixed_ratio, '(f64 i64), 'f64, `(fn(a, b): a / b + b / a), mixed)
+both('mixed_floor, '(f64 i64), 'i64, `(fn(a, b): a // b), mixed)
+print(try(() => c_load(kernel('by_zero, '(i64 i64), 'f64, `(fn(a, b): a / b)))(1, 0)))
+print(surface_show(`(fn(a, b): [a / b, a // b, foldl((/), a, b), a - (b - 1) / 2])))
+
+print("=== an unknown escape")
+shown("../eb 147/escape.ella 2>&1")
+print("=== an int == a float")
+shown("../eb 147/equal.ella 2>&1")
+print("=== a / where an integer is wanted")
+shown("../eb 147/half.ella 2>&1")
+print("=== a file from before")
+shown("cp 147/before.ella ../build/147.ella && ../eb fmt --division ../build/147.ella | sed 's|.*/build/||'; diff 147/before.ella ../build/147.ella; rm ../build/147.ella")

@@ -218,7 +218,7 @@ check("heap, in order  ", [sorted?, prev], [true, n - 1])
 [qq, total] = while not queue_empty?(qq), qq = foldl(enqueue, empty_queue, range(0, n)), total = 0:
     [x, rest] = dequeue(qq)
     (rest, total + x)
-check("queue, summed   ", total, n * (n - 1) / 2)
+check("queue, summed   ", total, n * (n - 1) // 2)
 [dd, firsts] = while not deque_empty?(dd), dd = foldl(push_front, empty_deque, range(0, n)), firsts = 0:
     [x, rest] = pop_back(dd)
     (rest, if x == firsts: firsts + 1 else: -n)

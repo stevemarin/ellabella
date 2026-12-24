@@ -248,12 +248,17 @@
          (list "m[k] on a map is an option, some(v) or none(): value_or(m[k], default), match it, or map_get(m, k, default)"))
         ((contains? what "wants a key, but this is a" 0)
          (list "a record is a map key once it has == and a hash: @derive(eq, hash) on the line before it"))
+        ((and (contains? what "a float" 0) (divides? src col))
+         (list "/ makes a float (7 / 2 is 3.5): // divides integers, rounding down (7 // 2 is 3)"))   ; (147)
         ((contains? what "indexes a vector" 0)
          (list "a list is walked, not indexed: nth(xs, k), or list->vector(xs) once and index that"))
         ((contains? what "isn't a statement: a call is written" 0) (call-hint src col))
         ((bytes-at? what "for: expected for x in xs" 0)
          (list "for x in xs: body, x a name or a pattern ([a, b], a . b); xs a list"))
         (else nil)))
+(def (divides? src col)            ; a / b's / is at col
+  (and (and (str? src) (>= col 1))
+       (let b (byte-of-col src col) (and (bytes-at? src "/" b) (not (bytes-at? src "//" b))))))
 (def (call-hint src col)           ; print x -> write print(x)
   (if (or (not (str? src)) (< col 1)) nil
       (let* ((b (byte-of-col src col)) (s (substring src b (string-length src)))

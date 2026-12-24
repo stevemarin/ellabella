@@ -412,6 +412,7 @@
    (list '- -1 (fn (a) (if (= (vector-length a) 1) (- (a0 a))
                            (fold-args (fn (x y) (- x y)) (a0 a) a 1))))
    (list '/ 2 (fn (a) (/ (a0 a) (nonzero (a1 a)))))
+   (list '// 2 (fn (a) (// (a0 a) (a1 a)))) (list 'float-div 2 (fn (a) (float-div (a0 a) (a1 a))))
    (list 'mod 2 (fn (a) (mod (a0 a) (nonzero (a1 a)))))
    (list '< 2 (fn (a) (< (a0 a) (a1 a)))) (list '> 2 (fn (a) (> (a0 a) (a1 a))))
    (list '<= 2 (fn (a) (<= (a0 a) (a1 a)))) (list '>= 2 (fn (a) (>= (a0 a) (a1 a))))
@@ -832,7 +833,8 @@
             (if compiling (do (st-set! 29 (compiler read cc load-c clock tstats)) (st-set! 62 (transient empty-map)) (st-set! 70 (lift-table (in-list? "--eager" flags)))) nil)
             (let r (try (fn () (cond
                                ((eq? mode 'fmt)                   ; ./eb fmt (106)
-                                (if (> (format-files files (in-list? "--check" flags) out read write-c) 0) (c-exit 1) nil))
+                                (if (in-list? "--division" flags) (each-of (fn (f) (fmt-divisions f read write-c out)) files)
+                                    (if (> (format-files files (in-list? "--check" flags) out read write-c) 0) (c-exit 1) nil)))
                                ((eq? mode 'check)                 ; ./eb check (107)
                                 (let text (if (in-list? "--stdin" flags) ((caddr (assoc 'read-stdin io))) (read file))
                                   (if (> (check-program file text (in-list? "--json" flags) out) 0) (c-exit 1) nil)))
@@ -1744,6 +1746,20 @@
             (out (string-concat (list "restored " (show-int (+ (vector-ref counts 0) (vector-ref counts 1))) " definitions from "
                                       (vector-ref s 6) ": " (show-int (vector-ref counts 0)) " from the image, "
                                       (show-int (vector-ref counts 1)) " run")))))))
+;; ./eb fmt --division (147): a file written before / made floats, its /s of
+;; integers made //; those the checker can't tell are said, and left
+(def (fmt-divisions file read write out)
+  (let* ((text (read file)) (found (transient (vector nil)))
+         (sites (do (run-source file text (fn (forms) (do (vector-set! found 0 (type-check-divisions forms (program-sigs) (prim-sig-names) (ex-instances) (ex-declared-all))) #f)))
+                    (foldl (fn (acc s) (let p (split-place (car s)) (if (and (pair? p) (equal? (car p) (basename file))) (cons (cons (cadr p) (cons (caddr p) (cdr s))) acc) acc)))
+                           nil (vector-ref found 0))))
+         (r (divided-source text sites)))
+    (do (if (equal? (car r) text) nil (write file (car r)))
+        (each-of (fn (w) (out (string-concat (list file ":" (show-int (car w)) ":" (show-int (cadr w)) ": " (caddr w))))) (cdr r)))))
+(def (split-place w)               ; "at file:line:col" -> (file line col), or #f
+  (let* ((n (string-length w)) (c (last-byte w 58 (- n 1))) (l (if (> c 0) (last-byte w 58 (- c 1)) -1)))
+    (if (and (bytes-at? w "at " 0) (> l 3))
+        (list (substring w 3 l) (string->int (substring w (+ l 1) c)) (string->int (substring w (+ c 1) n))) #f)))
 ;; ./eb check (107): the program built as a run builds it, then checked,
 ;; but not run -> how many errors. Each is printed as a run prints it, or
 ;; with json the errors and ex-index's names as lsp.eb's JSON. The text is
@@ -3987,7 +4003,7 @@
                      (apply . 7) (tail . 8) (pos . 9) (branch . 10) (jump . 11) (ret . 12)))))
 ;; (name arity eb_j_'s name code-free): code-free, given no code it returns none
 (def (patch-prims)
-  '((+ 2 "add" #t) (- 2 "sub" #t) (- 1 "neg" #t) (* 2 "mul" #t) (/ 2 "div" #t) (mod 2 "mod" #t)
+  '((+ 2 "add" #t) (- 2 "sub" #t) (- 1 "neg" #t) (* 2 "mul" #t) (/ 2 "div" #t) (// 2 "floor_div" #t) (float-div 2 "float_div" #t) (mod 2 "mod" #t)
     (+% 2 "add_wrap" #t) (-% 2 "sub_wrap" #t) (*% 2 "mul_wrap" #t)
     (bit-and 2 "bit_and" #t) (bit-or 2 "bit_or" #t) (bit-xor 2 "bit_xor" #t) (bit-shl 2 "bit_shl" #t) (bit-shr 2 "bit_shr" #t) (bit-sar 2 "bit_sar" #t) (unsigned-div 2 "udiv" #t) (unsigned-mod 2 "umod" #t) (unsigned-less 2 "uless" #t) (bit-not 1 "bit_not" #t) (bit-count 1 "bit_count" #t) (leading-zeros 1 "leading_zeros" #t) (trailing-zeros 1 "trailing_zeros" #t)
     (< 2 "lt" #t) (> 2 "gt" #t) (<= 2 "le" #t) (>= 2 "ge" #t) (= 2 "num_eq" #t) (eq? 2 "eqv" #t)
@@ -4381,7 +4397,7 @@
 ;; A tree is (op tree ...), a name, (const v) or (let name tree tree). Every
 ;; name in it is its own. An if's branches are both computed there: a def whose
 ;; other branch would trap is called again, element by element (inlining).
-(def tree-ops '((+ 2) (- 2) (* 2) (/ 2) (mod 2) (< 2) (<= 2) (> 2) (>= 2) (= 2) (equal? 2) (!= 2) (not 1) (negate 1) (sqrt 1) (exp 1) (log 1) (sin 1) (cos 1)
+(def tree-ops '((+ 2) (- 2) (* 2) (/ 2) (// 2) (float-div 2) (mod 2) (< 2) (<= 2) (> 2) (>= 2) (= 2) (equal? 2) (!= 2) (not 1) (negate 1) (sqrt 1) (exp 1) (log 1) (sin 1) (cos 1)
                 (tan 1) (atan 1) (floor 1) (ceiling 1) (truncate 1) (round 1) (atan2 2) (pow 2) (int->float 1) (float->int 1)))
 (def (function-tree f n)
   (let* ((names (transient (vector))) (globals (genv-globals (st 6))) (name (if (or (core-closure? f) (tiered-value? f)) (global-named f globals) #f)))

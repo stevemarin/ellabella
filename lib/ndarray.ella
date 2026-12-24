@@ -264,19 +264,24 @@ def broadcast(a, s):
 # A tree of operations is a leaf's number, or [op, tree, ...]. It runs as one
 # loop (runtime/eb.c's array-fuse), which allocates only its result: prog is
 # its operations after their operands, a number >= 100 a leaf's elements.
-def int_ops(): '((same 35) (+ 0) (- 1) (* 2) (/ 7) (mod 8) (< 9) (<= 10) (equal? 11) (negate 18) (int->float 33) (if 37))
-def float_ops(): '((same 36) (+ 3) (- 4) (* 5) (/ 6) (< 12) (<= 13) (equal? 14) (negate 19) (sqrt 20) (exp 21) (log 22) (sin 23) (cos 24) (tan 25) (atan 26)
+def int_ops(): '((same 35) (+ 0) (- 1) (* 2) (/ 7) (// 7) (float-div 39) (mod 8) (< 9) (<= 10) (equal? 11) (negate 18) (int->float 33) (if 37))
+def float_ops(): '((same 36) (+ 3) (- 4) (* 5) (/ 6) (float-div 6) (// 40) (< 12) (<= 13) (equal? 14) (negate 19) (sqrt 20) (exp 21) (log 22) (sin 23) (cos 24) (tan 25) (atan 26)
                    (floor 27) (ceiling 28) (truncate 29) (round 30) (atan2 31) (pow 32) (float->int 34) (if 37))
 def bool_ops(): '((same 35) (equal? 11) (not 15) (and 16) (or 17) (if 37))
-def op_text(op): if op == 'equal? or op == 'same: "==" elif op == 'mod: "%" elif op == 'negate: "-" else: show(op)
-def op_kind(op, k): if op == '< or op == '<= or op == 'equal? or op == 'same: 'bool elif op == 'int->float: 'f64 elif op == 'float->int: 'i64 else: k
+def op_text(op): if op == 'equal? or op == 'same: "==" elif op == 'mod: "%" elif op == 'negate: "-" elif op == 'float_div: "/" else: show(op)
+def op_kind(op, k): if op == '< or op == '<= or op == 'equal? or op == 'same: 'bool elif op == 'int->float or op == 'float_div: 'f64 elif op == 'float->int or op == '//: 'i64 else: k
 def op_arity(op): if op == 'if: 3 elif assq(
     op,
-    '((+ 0) (- 0) (* 0) (/ 0) (mod 0) (< 0) (<= 0) (equal? 0) (same 0) (and 0) (or 0) (atan2 0) (pow 0))
+    '((+ 0) (- 0) (* 0) (/ 0) (// 0) (float-div 0) (mod 0) (< 0) (<= 0) (equal? 0) (same 0) (and 0) (or 0) (atan2 0) (pow 0))
 ) != false: 2 else: 1
 def assq(k, xs): if null?(xs): false elif car(car(xs)) == k: car(xs) else: assq(k, cdr(xs))
 
 def as_array(x): if int?(x) or float?(x) or x == true or x == false: full(nil, x) else: x  # a function stays one
+
+# (147) the operands of / and //, an integer beside a float made one
+def beside_floats(op, parts):
+    mixed = (op == 'float_div or op == '//) and foldl(fn(r, p): r or cdr(p) == 'f64, false, parts)
+    map(fn(p): if mixed and cdr(p) == 'i64: cons(append(car(p), [33]), 'f64) else: p, parts)
 
 # (prog . kind) of tree, its leaves' kinds ks. at: how many blocks are on the
 # stack before it. ['let, x, e, body] leaves e's there, and x is a copy of it:
@@ -294,7 +299,7 @@ def compiled(tree, ks, at, env):
         elif op == '>=: compiled(['<=, nth(tree, 2), nth(tree, 1)], ks, at, env)
         elif op == '!=: compiled(['not, ['equal?, nth(tree, 1), nth(tree, 2)]], ks, at, env)
         else:
-            parts = map(fn(k): compiled(nth(tree, k + 1), ks, at + k, env), 0..length(cdr(tree)))
+            parts = beside_floats(op, map(fn(k): compiled(nth(tree, k + 1), ks, at + k, env), 0..length(cdr(tree))))
             kinds = map(cdr, parts)
             if not (length(parts) == op_arity(op)): error(
                 string_append(op_text(op), ": ", show(length(parts)), " arguments, not ", show(op_arity(op)))
@@ -600,13 +605,13 @@ def matrix_product(a, b):
 ## `a` with its elements alone in its data, row by row: itself if they are.
 def array_packed(a): fresh(a.kind, a.shape, packed(a))
 ## All the elements in `a`'s data, on one axis.
-def array_whole(a): fresh(a.kind, [string_length(a.data) / kind_size(a.kind)], a.data)
+def array_whole(a): fresh(a.kind, [string_length(a.data) // kind_size(a.kind)], a.data)
 def array_zeros(k, s): array_packed(array_converted(k, full(s, if wide(k) == 'f64: 0.0 elif k == 'bool: false else: 0)))
 def array_of_data(k, s, data): fresh(k, s, data)
 ## The array whose elements are in `s` from byte `at`: a view, if that is a whole number of elements.
 def array_within(k, shape, at, s):
     n = kind_size(k)
-    if at % n == 0: make_ndarray(k, shape, row_strides(shape), at / n, s)
+    if at % n == 0: make_ndarray(k, shape, row_strides(shape), at // n, s)
     else:
         b = transient("")
         for i in at..string_length(s): push!(b, string_ref(s, i))

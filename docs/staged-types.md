@@ -130,7 +130,7 @@ and moved out of 118a to keep it small; 118a's harness measures what they would 
 - **Operations run on each member.** A pure primitive (`+ - * < ==`, `string_append`, …) given literal types runs on
   every combination: `(5 | 3) + 2` is `7 | 5`, `(5 | 3) * (1 | 2)` is `5 | 10 | 3 | 6`, `(5 | 3) > 2` is `true`; an
   operand of a base type makes the base type (`(5 | 3) + x` with `x: int` is `int`). A member that fails adds nothing
-  (`10 / (5 | 0)` is `2`), and it is a definite error only if every one does. A program's instance (a record's `+`)
+  (`10 // (5 | 0)` is `2`), and it is a definite error only if every one does. A program's instance (a record's `+`)
   isn't run until §5 can say it is pure; its result is its type. Dialyzer computes on integer sets the same way [LS06],
   as Frama-C's Eva [Eva] and Pyright's literal math [Pyr] do.
 - **Containers widen inferred literals**, as TypeScript's array literals do: `[1]` is a `list[int]`. An annotation

@@ -444,7 +444,7 @@
                                   (sub (vector-ref (core-items c) 1))
                                   (go (+ i 1))))))
              (go 1)))
-          ((or (eq? h 'and) (eq? h 'or)) (subs 1))
+          ((or (eq? h 'and) (or (eq? h 'or) (and (eq? h 'unchecked) (= n 2)))) (subs 1))
           ((eq? h 'do)
            (if (< n 2) (bad "(do) needs at least one expression")
                (letrec go (fn (k) (if (>= k n) nil (do (check-core (vector-ref f k) kernel level top inner) (go (+ k 1))))) (go 1))))

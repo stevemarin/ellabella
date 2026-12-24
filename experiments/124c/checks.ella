@@ -1,5 +1,5 @@
 # 124c's program: a check that prints what failed, run over many cases
-def collatz(n, k): if n == 1: k elif n % 2 == 0: collatz(n / 2, k + 1) else: collatz(3 * n + 1, k + 1)
+def collatz(n, k): if n == 1: k elif n % 2 == 0: collatz(n // 2, k + 1) else: collatz(3 * n + 1, k + 1)
 def check(n):
     ok = collatz(n, 0) >= 0
     if not ok: print("  failed:", n)

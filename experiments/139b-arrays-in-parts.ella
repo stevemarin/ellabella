@@ -54,7 +54,7 @@ print("\n=== a function written in the dots")
 k3 = 3
 print("one loop:     ", (x => x * x + k3).(a), ((x, y) => if x < y: sqrt(int->float(y)) else: 0.0).(a, 10))
 print("called:       ", (x => string_length(show(x))).(a), sum((x => x * 2).(a)))
-report("by zero:      ", () => (x => 10 / (x - 4)).(a))
+report("by zero:      ", () => (x => 10 // (x - 4)).(a))
 def n(): 200000
 x = int->float.(mixed(n(), 1009)) .* 0.01
 def quickest(f, k, best):

@@ -538,3 +538,30 @@ def f(a: int | str): a
             (identifier)
             (identifier)))))
     (identifier)))
+
+==================
+Two divisions
+==================
+
+x = a // b / c .// d
+foldl((//), n, [2])
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (binary_expression
+          (identifier)
+          (identifier))
+        (identifier))
+      (identifier)))
+  (call
+    (identifier)
+    (arguments
+      (operator_section)
+      (identifier)
+      (list
+        (number)))))

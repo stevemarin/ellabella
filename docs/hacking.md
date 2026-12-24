@@ -128,6 +128,7 @@ tools/release.sh [dir]                      # build/release/eb-VERSION-linux-x86
 ./eb --test [--cache=DIR] [--cache-trace] file.ella  # its tests run (110); a passing one is kept in DIR (else .eb-cache), rerun when its code, what it reaches or a file it read changes
 ./eb build file.msp [dir/name]              # run it, then write its kernels as C (41, 64)
 ./eb fmt [--check] file.ella ...            # format in place (106); --check: name those it would change, status 1
+./eb fmt --division file.ella ...           # a / of integers written before 147 made //, those it can't tell named
 ./eb check [--json] [--stdin] file.ella     # build it, not run it (107): its errors; --json: them and its names; --stdin: the editor's text
 ./eb doc [--check | --test] file.ella [page.md]  # its page from its ## comments (108); --check: page.md current, every export documented; --test: its examples
 ./eb repl [session.img]                     # a REPL (109): stdin's inputs in one session; :save writes session.img, which a start restores

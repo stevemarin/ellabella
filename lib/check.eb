@@ -68,11 +68,11 @@
 (def (base? t) (and (str? t) (in-strs? t '("num" "bool" "str" "sym"))))
 (def (in-strs? s xs) (and (pair? xs) (or (equal? s (car xs)) (in-strs? s (cdr xs)))))
 (def (prim-ret h)
-  (cond ((in-list? h '(+ - * / mod string-length string-ref)) "num")
+  (cond ((in-list? h '(+ - * / // float-div mod string-length string-ref)) "num")
         ((in-list? h '(< > <= >= = eq? not null? pair? sym? num? str? code?)) "bool")
         ((in-list? h '(string-append show)) "str")
         (else #f)))
-(def (numeric-args? h) (in-list? h '(+ - * / mod < > <= >=)))
+(def (numeric-args? h) (in-list? h '(+ - * / // float-div mod < > <= >=)))
 
 ;; ---------------------------------------------------------------- sets of ids, as lists
 (def (union a b) (cond ((null? a) b) ((in-list? (car a) b) (union (cdr a) b)) (else (cons (car a) (union (cdr a) b)))))
@@ -250,7 +250,7 @@
             (if (numeric-args? h)
                 (each-form (fn (xt) (let t (cdr xt)
                                       (if (or (equal? t "?") (equal? t "num")) nil
-                                          (ck-err ck (string-concat (list (symbol-name h) " expects numbers, but an argument has type "
+                                          (ck-err ck (string-concat (list (if (eq? h 'float-div) "/" (symbol-name h)) " expects numbers, but an argument has type "
                                                                           (tshow t) (if (ct? t) " (forgot a ~ ?)" "")))
                                                   (car xt)))))
                            (zip (from e 1) (cdr ts)))

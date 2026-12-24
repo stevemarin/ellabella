@@ -1,0 +1,2 @@
+def share(part: int, whole: int) -> float: part / whole
+print(share(1, 2) == 1, 2 == 2.0)

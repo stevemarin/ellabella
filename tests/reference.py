@@ -116,8 +116,10 @@ def sources() -> list[str]:
     """The experiments and their modules, relative to the repository."""
     out = []
     for d, _, fs in os.walk(os.path.join(ROOT, "experiments")):
-        if "/build" in d.removeprefix(ROOT) or d.removeprefix(ROOT).startswith("/experiments/104"):
-            continue  # 104's files are each an error, most of them the reader's
+        if "/build" in d.removeprefix(ROOT) or d.removeprefix(ROOT).startswith(
+            ("/experiments/104", "/experiments/147", "/experiments/148")
+        ):
+            continue  # their files are errors, many of them the reader's
         out += [os.path.relpath(os.path.join(d, f), ROOT) for f in fs if f.endswith((".msp", ".ella", ".eb"))]
     return sorted(out)
 
