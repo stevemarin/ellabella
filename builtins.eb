@@ -60,7 +60,7 @@
 ;; error where it is called, not where it is named. tests/native.py checks
 ;; that it is the prototype's.
 (prims
-  %quiet * *% + +% - -% / < <= = > >= allocs apply array-fuse array-item array-pack array-matmul array-reduce as-i16 as-i32 as-i8 as-u16 as-u32 as-u64 as-u8
+  %quiet * *% + +% - -% / < <= = > >= allocs apply array-fuse array-item array-pack array-matmul array-reduce as-f32 as-i16 as-i32 as-i8 as-u16 as-u32 as-u64 as-u8
   atan atan2 bit-and bit-not bit-or bit-sar bit-shl bit-shr bit-xor unsigned-div unsigned-less unsigned-mod
   block-fn bounded-of builder-arena builder-arena! builder-info c-call c-compile c-debug c-emit c-exe c-exec c-exit
   c-fork-join c-hosted-call c-hosted-run c-hosted-stats c-image-dump c-image-load c-import c-load c-patch c-patch-count
@@ -109,7 +109,7 @@
   (string-find () (str str int) int)
   (show () (any) str) (symbol->string () (sym) str) (string->symbol () (str) sym)
   (string->float () (str) any) (float->string () (float) str)
-  (int->float () (int) float) (float->int () (float) int)
+  (int->float () (int) float) (as-f32 () (float) float) (float->int () (float) int)
   (sqrt () (float) float) (exp () (float) float) (log () (float) float) (sin () (float) float)
   (cos () (float) float) (tan () (float) float) (atan () (float) float) (atan2 () (float float) float)
   (pow () (float float) float) (floor () (float) float) (ceiling () (float) float)

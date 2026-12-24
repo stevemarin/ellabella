@@ -225,7 +225,7 @@
 (def (is-int t) (let t (tfind t) (or (eq? t 'long) (if (sym? (sized t)) #t #f))))
 (def (fits? w e) (and (int? e) (>= e (cadr (sized-info w))) (<= e (caddr (sized-info w)))))
 (def (c-type-name t)               ; _C_TYPES
-  (cond ((eq? t 'long) "int64_t") ((eq? t 'f64) "double") ((eq? t 'bool) "bool") ((eq? t 'char) "char") ((eq? t 'str) "msp_str")
+  (cond ((eq? t 'long) "int64_t") ((eq? t 'f64) "double") ((eq? t 'f32) "float") ((eq? t 'bool) "bool") ((eq? t 'char) "char") ((eq? t 'str) "msp_str")
         ((pair? (sized-info t)) (car (sized-info t)))
         (else (offshore-error (string-append "not a C type: " (type-key t))))))
 
@@ -262,7 +262,7 @@
 ;; too, since an integer and a float never mix (80). Otherwise they are an
 ;; i64's, as before. A float's arithmetic is C's double: IEEE, no traps.
 (def (f64-ops) '(+ - * / = < > <= >=))
-(def (f64-fns) '(sqrt exp log sin cos tan atan floor ceiling truncate round))
+(def (f64-fns) '(as-f32 sqrt exp log sin cos tan atan floor ceiling truncate round))
 (def (f64-c-name name)             ; libm's, as runtime/eb.c's (round: half to even)
   (cond ((eq? name 'ceiling) "ceil") ((eq? name 'truncate) "trunc") ((eq? name 'round) "nearbyint")
         (else (symbol->string name))))
@@ -418,10 +418,10 @@
       (offshore-error (string-append (name-text cs) " isn't a case of a variant in the kernel's signature"))))
 (def (sig-type cg t top)           ; a type of the signature, as data
   (cond ((or (eq? t 'i64) (eq? t 'f64) (eq? t 'bool) (eq? t 'str) (and (sym? t) (pair? (sized-info t)))) (if (eq? t 'i64) 'long t))
-        ((and (pair? t) (eq? (car t) 'slice)) (list 'slice (sig-type cg (cadr t) #f)))
+        ((and (pair? t) (eq? (car t) 'slice)) (list 'slice (sig-elt cg (cadr t))))
         ((and (pair? t) (eq? (car t) 'inout) top)
          (let inner (cadr t)
-           (if (and (pair? inner) (eq? (car inner) 'slice)) (list 'mslice (sig-type cg (cadr inner) #f))
+           (if (and (pair? inner) (eq? (car inner) 'slice)) (list 'mslice (sig-elt cg (cadr inner)))
                (list 'inout (sig-type cg inner #f)))))
         ((and (pair? t) (eq? (car t) 'struct))
          (let tag (cadr t)
@@ -474,7 +474,7 @@
         ((and (sym? h) (not (map-has? env h)) (not (has? cg 'funs h))) (cf-of ((cg-cfg cg 'global-value) h)))
         (else #f)))
 (def (cf-kernel-types cf)          ; -> (parameter types . result type), or an OffshoreError
-  (letrec kt (fn (t what) (cond ((or (eq? t 'i64) (eq? t 'ptr)) 'long) ((eq? t 'str) 'str) ((and (pair? t) (eq? (car t) 'slice)) (list 'slice (kt (cadr t) what))) ((and (pair? t) (eq? (car t) 'inout)) (list 'mslice (kt (cadr (cadr t)) what))) ((eq? t 'f64) 'f64) ((eq? t 'bool) 'bool) ((and (sym? t) (pair? (sized-info t))) t) ((vec-type? t) (list 'vec (kt (cadr t) what) (caddr t)))
+  (letrec kt (fn (t what) (cond ((or (eq? t 'i64) (eq? t 'ptr)) 'long) ((eq? t 'str) 'str) ((and (pair? t) (eq? (car t) 'slice)) (list 'slice (if (eq? (cadr t) 'f32) 'f32 (kt (cadr t) what)))) ((and (pair? t) (eq? (car t) 'inout)) (list 'mslice (if (eq? (cadr (cadr t)) 'f32) 'f32 (kt (cadr (cadr t)) what)))) ((eq? t 'f64) 'f64) ((eq? t 'bool) 'bool) ((and (sym? t) (pair? (sized-info t))) t) ((vec-type? t) (list 'vec (if (eq? (cadr t) 'f32) 'f32 (kt (cadr t) what)) (caddr t)))
                              (else (offshore-error (cat (list (cf-name cf) ": its " what " is C type " (show-value t) ", which no kernel type is"))))))
     (cons (map (fn (t) (kt t "parameter")) (cf-params cf)) (kt (cf-result cf) "result"))))
 ;; A C function's preconditions come from its contract's requires since
@@ -549,6 +549,8 @@
   (let* ((w (sized want)) (v (sized t)))
     (cond ((and (sym? w) (an-int? e))
            (if (fits? w e) nil (checker-missed (cat (list where ": " (int-text e) " doesn't fit in " (symbol->string w))))))
+          ((eq? (tfind want) 'f32)
+           (do (tunify t 'f64 where) (if (f32-value? cg e) nil (checker-missed (string-append where ": not known to be an f32: write (as-f32 x)")))))
           ((and (sym? v) (or (eq? (tfind want) 'long)
                       (and (sym? w) (<= (cadr (sized-info w)) (cadr (sized-info v))) (<= (caddr (sized-info v)) (caddr (sized-info w))))))
            nil)
@@ -562,7 +564,7 @@
               ((and (is-int x) (is-int y)) 'long)
               (else (do (tunify ta tb where) ta)))
         (do (tunify ta tb where) ta))))
-(def (read-type cg e t) (do (if (eq? (sized t) 'u64) (put! cg 'u64-reads (n-id e) #t) nil) t))
+(def (read-type cg e t) (do (if (eq? (sized t) 'u64) (put! cg 'u64-reads (n-id e) #t) nil) (if (eq? (tfind t) 'f32) 'f64 t)))   ; an f32 is read as an f64 (136a)
 (def (infer cg e env)
   (let t (infer1 cg e env)
     (do (if (node? e) (put! cg 'ty (n-id e) t) nil) t)))
@@ -692,7 +694,7 @@
                               (tunify s (list 'mslice elt) (string-append "the vector of " name))
                               (want-long cg (cadr ts) "an index")
                               (store cg (n@ e 3) (caddr ts) elt (string-append "the value " (string-append name " writes")))
-                              elt))
+                              (if (eq? (tfind elt) 'f32) 'f64 elt)))
                          (else
                           (do (tunify (car ts) (list (if (and (pair? s) (eq? (car s) 'mslice)) 'mslice 'slice) elt)
                                       (string-append "the vector of " name))
@@ -789,7 +791,7 @@
           ((vec-type? t) (vec-ctype cg t)) ((pair? t)   ; a slice: a pointer and a length
            (let* ((elt (ctype cg (cadr t))) (writable (eq? (car t) 'mslice))
                   (name (string-append (if writable "msp_mslice_" "msp_slice_")
-                                       (drop-non-word (if (or (is-int (cadr t)) (eq? (tfind (cadr t)) 'f64)) (cg-ctshow (cadr t))
+                                       (drop-non-word (if (or (is-int (cadr t)) (in-list? (tfind (cadr t)) '(f64 f32))) (cg-ctshow (cadr t))
                                                           (replace-all (replace-all elt "struct " "") "msp_" ""))))))
              (do (if (decl-has? cg name) nil
                      (decl-put! cg name (cat (list "#ifndef " (upper name) "\n#define " (upper name) "\n"
@@ -985,6 +987,7 @@
           ((has? cg 'f64-op (n-id e))    ; a float's arithmetic or comparison: C's (81)
            (cons stmts (if (= (length args) 1) (if (eq? name '-) (cat (list "(-" a0 ")")) a0)
                            (cat (list "(" (join (cat (list " " (if (eq? name '/) "/" (c-infix name)) " ")) args) ")")))))
+          ((eq? name 'as-f32) (cons stmts (cat (list "((double)(float)" a0 ")"))))
           ((in-list? name (append '(atan2 pow) (f64-fns)))
            (do (decl-default! cg "#include <math.h>" "#include <math.h>")
                (cons stmts (cat (list (f64-c-name name) "(" (join ", " args) ")")))))
@@ -1000,7 +1003,7 @@
           ((str? (c-word name)) (cons stmts (word-op cg name args (n-from e 1))))
           ((eq? name 'vector-set!)
            (do (rep-add! cg 'bounds-checks 1)
-               (cons stmts (cat (list "(" a0 ".p[msp_idx(" a1 ", " a0 ".n)] = " (caddr args) ")")))))
+               (cons stmts (as-double cg e (cat (list "(" a0 ".p[msp_idx(" a1 ", " a0 ".n)] = " (if (f32-slice? cg e) "(float)" "") (caddr args) ")"))))))
           ((and (sym? name) (bytes-at? (symbol->string name) "as-" 0))
            (cons stmts (cat (list "msp_as_" (substring (symbol->string name) 3 (string-length (symbol->string name))) "(" a0 ")"))))
           ((and (sym? name) (bytes-at? (symbol->string name) "wrap-" 0))
@@ -1021,9 +1024,9 @@
                        (list (n@ e 1) ix))
                  (rep-add! cg 'unchecked 1)
                  (let at (let o (items-c cg (n@ e 1) a0) (cat (list (car o) "[msp_proof(" a1 ", " (cdr o) ")]")))
-                   (cons stmts (if (eq? name 'unchecked-ref) at (cat (list "(" at " = " (caddr args) ")"))))))))
+                   (cons stmts (as-double cg e (if (eq? name 'unchecked-ref) at (cat (list "(" at " = " (if (f32-slice? cg e) "(float)" "") (caddr args) ")")))))))))
           ((eq? name 'vector-ref)
-           (do (rep-add! cg 'bounds-checks 1) (cons stmts (let o (items-c cg (n@ e 1) a0) (cat (list (car o) "[msp_idx(" a1 ", " (cdr o) ")]"))))))
+           (do (rep-add! cg 'bounds-checks 1) (cons stmts (as-double cg e (let o (items-c cg (n@ e 1) a0) (cat (list (car o) "[msp_idx(" a1 ", " (cdr o) ")]")))))))
           ((eq? name 'vector-length) (cons stmts (string-append a0 ".n")))
           ((and (eq? name 'eq?) (eq? (cg-tres (at cg 'tyq (n-id e))) 'str)) (offshore-error "eq? on strings can't be offshored"))
           ((and (eq? name 'equal?) (not (in-list? (cg-tres (at cg 'tyq (n-id e))) (append '(long bool char) (sized-names)))))
@@ -1473,7 +1476,7 @@
                     (if (and (record? cf) (every? kernel-c-type? (cons (cf-result cf) (cf-params cf))))
                         (let as-i64 (fn (t) (if (eq? t 'ptr) 'i64 t)) (list (map as-i64 (cf-params cf)) (as-i64 (cf-result cf)) (cf-name cf)))   ; slices: 130
                         #f)))))
-(def (kernel-c-type? t) (or (vec-type? t) (eq? t 'i64) (eq? t 'ptr) (eq? t 'str) (and (pair? t) (eq? (car t) 'slice) (kernel-c-type? (cadr t))) (and (pair? t) (eq? (car t) 'inout) (kernel-c-type? (cadr t))) (eq? t 'f64) (eq? t 'bool) (and (sym? t) (pair? (sized-info t)))))
+(def (kernel-c-type? t) (or (vec-type? t) (eq? t 'i64) (eq? t 'ptr) (eq? t 'str) (and (pair? t) (eq? (car t) 'slice) (or (eq? (cadr t) 'f32) (kernel-c-type? (cadr t)))) (and (pair? t) (eq? (car t) 'inout) (kernel-c-type? (cadr t))) (eq? t 'f64) (eq? t 'bool) (and (sym? t) (pair? (sized-info t)))))
 (def (emit-instances cg)           ; one C function for each module function and set of types (38)
   (let* ((insts (buf-list (cg-get cg 'insts)))
          (firsts (letrec go (fn (is seen) (cond ((null? is) nil)
@@ -1668,6 +1671,9 @@
         ((eq? t 'f64)                ; (81) a float, never an integer converted
          (cons "  if (eb_h->kind(x) != 13) eb_kfail(\"expected a float, got \", x, \"\");\n  return eb_h->fval(x);\n"
                "  return eb_h->mkflt(v);\n"))
+        ((eq? t 'f32)                ; (136a) one that is an f32 already: rounding it here would give the kernel another number than run's
+         (cons "  if (eb_h->kind(x) != 13) eb_kfail(\"expected a float, got \", x, \"\");\n  double d = eb_h->fval(x);\n  if (d == d && (double)(float)d != d) eb_kfail(\"\", x, \" is not an f32: as-f32 rounds it\");\n  return (float)d;\n"
+               "  return eb_h->mkflt((double)v);\n"))
         ((eq? t 'str)
          (cons "  if (eb_h->kind(x) != 6) eb_kfail(\"expected a string, got \", x, \"\");\n  return (msp_str){eb_h->sbytes(x), eb_h->slen(x)};\n"
                "  return eb_h->string(v.p, v.n);\n"))
@@ -1960,11 +1966,11 @@
         ((has? cg 'hoisted (n-id e)) #f)
         ((and (fl-prim? cg (n@ e 0) '(vector-ref unchecked-ref)) (= (n-len e) 3))
          (let* ((s (n@ e 1)) (t (fl-elem cg s))
-                (kind (cond ((eq? t 'f64) 'flt) ((or (eq? t 'long) (and (sym? t) (not (eq? t 'u64)) (pair? (sized-info t)))) 'int) (else #f)))
+                (kind (cond ((in-list? t '(f64 f32)) 'flt) ((or (eq? t 'long) (and (sym? t) (not (eq? t 'u64)) (pair? (sized-info t)))) 'int) (else #f)))
                 (c (if (sym? kind) (fl-at cg fl env s (n@ e 2) #f) #f)))
            (if (not (str? c)) #f
                (let bits (if (or (eq? kind 'flt) (eq? t 'long)) #f (let b (int-bits (caddr (sized-info t))) (if (<= b (fl-get fl 'k)) b #f)))
-                 (list kind (if (or (eq? kind 'flt) (eq? t 'long)) c (string-append (if (fl-narrow? bits) "(int32_t)" "(int64_t)") c)) bits)))))
+                 (list kind (if (or (eq? kind 'flt) (eq? t 'long)) (if (eq? t 'f32) (string-append "(double)" c) c) (string-append (if (fl-narrow? bits) "(int32_t)" "(int64_t)") c)) bits)))))
         ((and (fl-prim? cg (n@ e 0) '(vector-length)) (not (eq? (fl-elem cg (n@ e 1)) #f))) (list 'int (string-append (cg-c-name (n@ e 1)) ".n") #f))
         (else (fl-op cg fl e (n@ e 0) (mapo (fn (x) (fl-value cg fl env x)) (n-from e 1))))))
 (def (boolean-const? e) (or (eq? e #t) (eq? e #f)))
@@ -1981,6 +1987,7 @@
            (cond ((= n 1) (if (eq? h '-) (list 'flt (cat (list "(-" (cadr a) ")")) #f) #f))
                  (else (list (if (in-list? h '(+ - * /)) 'flt 'bool)
                              (cat (list "(" (join (cat (list " " (if (eq? h '/) "/" (c-infix h)) " ")) (map cadr vs)) ")")) #f))))
+          ((and (fl-prim? cg h '(as-f32)) (fl-kinds? 'flt vs)) (list 'flt (cat (list "((double)(float)" (cadr a) ")")) #f))
           ((and (fl-prim? cg h '(int->float)) (fl-kinds? 'int vs)) (list 'flt (cat (list "((double)" (cadr a) ")")) #f))
           ((not (fl-kinds? 'int vs)) #f)
           ((and (= n 1) (fl-prim? cg h '(-))) (fl-checked fl "-" (list 'int "0" 0) a))
@@ -2005,10 +2012,10 @@
          (made (fn (how) (and (node? x) (and (= (n-len x) 2) (and narrow (fl-prim? cg (n@ x 0) (list (string->symbol (string-append how (symbol->string t))))))))))
          (wraps (made "wrap-")) (as (made "as-"))
          (v (fl-value cg fl env (if (or wraps as) (n@ x 1) x)))
-         (ok (and (pair? v) (null? (fl-get fl 'guards)) (in-list? s (cg-get cg 'kernel-params)) (or (and (or wraps as) (eq? (car v) 'int)) (eq? t (if (eq? (car v) 'int) 'long (if (eq? (car v) 'flt) 'f64 #f))))))
+         (ok (and (pair? v) (null? (fl-get fl 'guards)) (in-list? s (cg-get cg 'kernel-params)) (or (and (or wraps as) (eq? (car v) 'int)) (and (eq? t 'f32) (eq? (car v) 'flt)) (eq? t (if (eq? (car v) 'int) 'long (if (eq? (car v) 'flt) 'f64 #f))))))
          (c (if ok (fl-at cg fl env s (n@ e 2) #t) #f)))
     (if (str? c) (do (if as (fl-in-range! fl v (sized-info t)) nil)
-                     (push! (fl-get fl 'out) (cat (list c " = " (if (or wraps as) (cat (list "(" (car (sized-info t)) ")")) "") (cadr v) ";"))) #t) #f)))
+                     (push! (fl-get fl 'out) (cat (list c " = " (if (or wraps as) (cat (list "(" (car (sized-info t)) ")")) (if (eq? t 'f32) "(float)" "")) (cadr v) ";"))) #t) #f)))
 (def (fl-let cg fl env e)          ; a let's line; -> the env with it, or #f
   (let v (fl-value cg fl env (n@ e 2))
     (if (not (pair? v)) #f
@@ -2194,13 +2201,13 @@
 ;; header is their definition, which goes into the unit where a #include
 ;; would; a slice reaches one whole, so it can check an index.
 (def (vec-type? t) (and (pair? t) (eq? (car t) 'vec)))
-(def (vec-ctype cg t)              ; more than 4 lanes: a struct of parts of 4, which cc keeps in registers
-  (let* ((n (caddr t)) (name (string-append "msp_" (string-append (if (eq? (cg-tres (cadr t)) 'f64) "f64x" "i64x") (int-text n)))) (guard (cat (list "#ifndef " (upper name) "\n#define " (upper name) "\ntypedef "))))
-    (do (if (<= n 4)
-            (decl-default! cg name (cat (list guard (ctype cg (cadr t)) " " name " __attribute__((vector_size(" (int-text (* 8 n)) ")));\n#endif")))
-            (let part (vec-ctype cg (list 'vec (cadr t) 4))
-              (decl-default! cg name (cat (list guard "struct { " part " " (join ", " (map (fn (k) (string-append "c" (int-text k))) (count-to (/ n 4)))) "; } " name ";\n#endif")))))
+(def (vec-ctype cg t)              ; more than 32 bytes: a struct of parts of 32, which cc keeps in registers
+  (let* ((n (caddr t)) (e (cg-tres (cadr t))) (size (lane-size e)) (each (/ 32 size)) (name (string-append "msp_" (string-append (if (eq? e 'long) "i64" (symbol->string e)) (string-append "x" (int-text n))))) (guard (cat (list "#ifndef " (upper name) "\n#define " (upper name) "\ntypedef "))))
+    (do (if (<= n each) (decl-default! cg name (cat (list "#ifndef " (upper name) "\n#define " (upper name) "\n#ifdef __FRAMAC__\ntypedef struct { " (c-type-name e) " lane[" (int-text n) "]; } " name ";\n#else\ntypedef " (c-type-name e) " " name " __attribute__((vector_size(" (int-text (* size n)) ")));\n#endif\n#endif")))
+            (let part (vec-ctype cg (list 'vec (cadr t) each)) (decl-default! cg name (cat (list guard "struct { " part " " (join ", " (map (fn (k) (string-append "c" (int-text k))) (count-to (/ n each)))) "; } " name ";\n#endif")))))
         name)))
+
+
 (def (count-to n) (letrec go (fn (k) (if (= k n) nil (cons k (go (+ k 1))))) (go 0)))
 (def (inline-cf? cf) (bytes-at? (cf-header cf) "#ifndef MSP_INLINE_" 0))
 (def (cf-declare! cg cf kt)        ; what a unit needs before it calls cf
@@ -2607,3 +2614,17 @@
 ;; The threads of C on its own: runtime/eb.c's, but a trap ends the program.
 (def (pool-c)
   "#include <pthread.h>\n#include <sched.h>\n#include <stdlib.h>\n#include <time.h>\n#include <unistd.h>\nstatic _Thread_local int msp_inside;\ntypedef struct {\n  void (*run)(void *, int64_t, int64_t);\n  void *ctx;\n  int64_t n, grain, runs, next;\n} msp_loop;\nstatic struct {\n  pthread_mutex_t lock;\n  pthread_cond_t wake;\n  uint64_t state;  \n  msp_loop *loop;\n  long threads, sleeping, room, pid, busy;\n} msp_pool = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};\n#define MSP_POOL_OPEN ((uint64_t)1 << 16)\n#define MSP_POOL_IN(s) ((long)((s) & 0xffff))\nstatic void msp_pool_work(msp_loop *p) {\n  for (;;) {\n    int64_t k = __atomic_fetch_add(&p->next, 1, __ATOMIC_RELAXED);\n    if (k >= p->runs) return;\n    int64_t lo = k * p->grain;\n    p->run(p->ctx, lo, p->n - lo < p->grain ? p->n : lo + p->grain);\n  }\n}\nstatic inline void msp_pause(void) {\n#if defined(__x86_64__)\n  __builtin_ia32_pause();\n#endif\n}\nstatic long msp_pool_ns(void) {\n  struct timespec t;\n  timespec_get(&t, TIME_UTC);\n  return t.tv_sec * 1000000000L + t.tv_nsec;\n}\nstatic void *msp_pool_thread(void *arg) {\n  msp_inside = 1;\n  uint64_t seen = (uint64_t)(uintptr_t)arg;\n  for (;;) {\n    uint64_t s;\n    long since = msp_pool_ns();\n    for (long k = 1;; k++) {\n      s = __atomic_load_n(&msp_pool.state, __ATOMIC_ACQUIRE);\n      if (s >> 17 != seen && (s & MSP_POOL_OPEN)) break;\n      msp_pause();\n      if (k % 64 || msp_pool_ns() - since < 100000) continue;\n      pthread_mutex_lock(&msp_pool.lock);\n      msp_pool.sleeping++;\n      while (s = __atomic_load_n(&msp_pool.state, __ATOMIC_SEQ_CST), s >> 17 == seen || !(s & MSP_POOL_OPEN))\n        pthread_cond_wait(&msp_pool.wake, &msp_pool.lock);\n      msp_pool.sleeping--;\n      pthread_mutex_unlock(&msp_pool.lock);\n      break;\n    }\n    seen = s >> 17;\n    while (s >> 17 == seen && (s & MSP_POOL_OPEN) && MSP_POOL_IN(s) < __atomic_load_n(&msp_pool.room, __ATOMIC_RELAXED))\n      if (__atomic_compare_exchange_n(&msp_pool.state, &s, s + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {\n        msp_pool_work(msp_pool.loop);\n        __atomic_fetch_sub(&msp_pool.state, 1, __ATOMIC_RELEASE);\n        break;\n      }\n  }\n  return 0;\n}\nstatic void msp_parallel(void (*run)(void *, int64_t, int64_t), void *ctx, int64_t n, int64_t grain) {\n  if (n < 1) return;\n  if (grain < 1) grain = 1;\n  msp_loop p = {run, ctx, n, grain, (n - 1) / grain + 1, 0};\n  static long processors;\n  if (!processors) processors = sysconf(_SC_NPROCESSORS_ONLN);\n  const char *e = getenv(\"MSP_THREADS_MAX\");\n  long want = e && *e ? atol(e) : processors;\n  if (want > 256) want = 256;\n  if (want > p.runs) want = (long)p.runs;\n  if (msp_pool.pid != (long)getpid()) {\n    pthread_mutex_init(&msp_pool.lock, 0), pthread_cond_init(&msp_pool.wake, 0);\n    msp_pool.state = 0, msp_pool.threads = msp_pool.sleeping = msp_pool.busy = 0;\n    msp_pool.pid = (long)getpid();\n  }\n  if (want < 2 || msp_inside || __atomic_exchange_n(&msp_pool.busy, 1, __ATOMIC_ACQUIRE)) {\n    run(ctx, 0, n);\n    return;\n  }\n  uint64_t s = __atomic_load_n(&msp_pool.state, __ATOMIC_RELAXED) >> 17;\n  while (msp_pool.threads < want - 1) {\n    pthread_t t;\n    if (pthread_create(&t, 0, msp_pool_thread, (void *)(uintptr_t)s)) break;\n    pthread_detach(t), msp_pool.threads++;\n  }\n  msp_pool.loop = &p;\n  __atomic_store_n(&msp_pool.room, want - 1, __ATOMIC_RELAXED);\n  pthread_mutex_lock(&msp_pool.lock);\n  __atomic_store_n(&msp_pool.state, (s + 1) << 17 | MSP_POOL_OPEN, __ATOMIC_SEQ_CST);\n  if (msp_pool.sleeping) pthread_cond_broadcast(&msp_pool.wake);\n  pthread_mutex_unlock(&msp_pool.lock);\n  msp_inside = 1;\n  msp_pool_work(&p);\n  msp_inside = 0;\n  __atomic_fetch_and(&msp_pool.state, ~MSP_POOL_OPEN, __ATOMIC_ACQ_REL);\n  for (long k = 1; MSP_POOL_IN(__atomic_load_n(&msp_pool.state, __ATOMIC_ACQUIRE)); k++)\n    if (k % 1024) msp_pause(); else sched_yield();\n  __atomic_store_n(&msp_pool.busy, 0, __ATOMIC_RELEASE);\n}\n")
+
+;; ---------------------------------------------------------------- narrow lanes and f32 (136a)
+(def (lane-size e) (if (in-list? e '(i32 f32)) 4 (if (eq? e 'u8) 1 8)))
+;; An f32 is storage, as a sized integer is (48): read, it is an f64; what is
+;; stored must be known to be one, as it is under run, where nothing rounds.
+(def (sig-elt cg t) (if (eq? t 'f32) 'f32 (sig-type cg t #f)))
+(def (f32-slice? cg e)             ; is e, a read or a store, one of a slice of f32s?
+  (let t (cg-tres (if (or (node? (n@ e 1)) (sym? (n@ e 1))) (ty-of cg (n@ e 1)) 'long)) (and (pair? t) (eq? (cg-tres (cadr t)) 'f32))))
+(def (as-double cg e c) (if (f32-slice? cg e) (cat (list "((double)" c ")")) c))
+(def (f32-value? cg e)
+  (cond ((float? e) (or (= e (as-f32 e)) (not (= e e)))) ((not (and (node? e) (> (n-len e) 1))) #f)
+        ((orig? cg (n@ e 0) 'as-f32) #t) ((is? e 'if) (and (f32-value? cg (n@ e 2)) (f32-value? cg (n@ e 3))))
+        ((is? e 'let) (f32-value? cg (n@ e 3)))
+        (else (and (or (orig? cg (n@ e 0) 'vector-ref) (orig? cg (n@ e 0) 'unchecked-ref)) (f32-slice? cg e)))))

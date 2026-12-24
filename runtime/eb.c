@@ -830,6 +830,7 @@ static double eb_fval(V v, const char *who) {
   eb_trap_got(m, v);
   return 0;
 }
+static V eb_as_f32(V x) { return eb_flt((double)(float)eb_fval(x, "as-f32")); } /* the nearest float of 32 bits (136a) */
 static V eb_int_to_float(V n) {
   if (!eb_isint(n)) eb_trap_got("int->float expects an integer", n);
   if (eb_isbig(n)) { /* its text, read as C reads a double: rounded correctly (99) */

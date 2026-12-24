@@ -432,7 +432,7 @@
    (list 'sym? 1 (fn (a) (sym? (a0 a)))) (list 'num? 1 (fn (a) (num? (a0 a))))
    (list 'int? 1 (fn (a) (int? (a0 a)))) (list 'str? 1 (fn (a) (str? (a0 a))))
    ;; floats (80)
-   (list 'float? 1 (fn (a) (float? (a0 a)))) (list 'int->float 1 (fn (a) (int->float (a0 a))))
+   (list 'float? 1 (fn (a) (float? (a0 a)))) (list 'int->float 1 (fn (a) (int->float (a0 a)))) (list 'as-f32 1 (fn (a) (as-f32 (a0 a))))
    (list 'float->int 1 (fn (a) (float->int (a0 a)))) (list 'float->string 1 (fn (a) (float->string (a0 a))))
    (list 'string->float 1 (fn (a) (string->float (a0 a))))
    (list 'sqrt 1 (fn (a) (sqrt (a0 a)))) (list 'exp 1 (fn (a) (exp (a0 a)))) (list 'log 1 (fn (a) (log (a0 a))))

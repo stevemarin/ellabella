@@ -8,17 +8,17 @@
   its value isn't the sum in order's: #t 252984928542.91837 252984928542.91867
   the histogram with 4 lanes: #t  8: #t
 === refused, and trapped
-  a load at -1 of 6, in C and under run: ("LangError: past: index out of range\n  at 136-vector-types.msp:124" "LangError: vec-load: index out of range -1\n  at vec.eb:123")
+  a load at -1 of 6, in C and under run: ("LangError: past: index out of range\n  at 136-vector-types.msp:124" "LangError: vec-load: index out of range -1\n  at vec.eb:180")
   a load at 2 of 6, in C and under run: (18.0 18.0)
-  a load at 3 of 6, in C and under run: ("LangError: past: index out of range\n  at 136-vector-types.msp:124" "LangError: vec-load: index out of range 3\n  at vec.eb:123")
+  a load at 3 of 6, in C and under run: ("LangError: past: index out of range\n  at 136-vector-types.msp:124" "LangError: vec-load: index out of range 3\n  at vec.eb:180")
   4 lanes and 8: OffshoreError: an argument of msp_f64x4_add: 8 where 4 is needed
   at 136-vector-types.msp:125
-  a float's shift: LangError: vec-shr: only for lanes of i64
-  at vec.eb:61
+  a float's shift: LangError: vec-shr: only for lanes of integers
+  at vec.eb:79
   3 lanes: LangError: vec: 2, 4, 8 or 16 lanes, not 3
-  at vec.eb:54
+  at vec.eb:69
   past a proof: LangError: vec-shift: past what the proof covers
-  at vec.eb:214
+  at vec.eb:286
 === the speed, against 135's C, on 4096 numbers
   the dot product: 4 lanes over 2 times as fast, 8 faster: #t
   the histogram: 4 lanes faster, and 8: #t

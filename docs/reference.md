@@ -929,13 +929,20 @@ kernel with that C, for `kernel-source`, `c-time` and `c-emit`; its `kernel-repo
 proofs checked. `c-compile` and `c-time` use the machine's flags for C with the line `/* msp: native */`; `c-emit` and
 `eb build` write no such line.
 
+An `f32` is a kind of element, not of number (136a): a kernel's `(slice f32)` is read as `f64`s, computed with as
+`f64`s, and written with what is an `f32` already: `(as-f32 x)`, the nearest one, an element of an `f32` slice, or a
+number written there that is one. So the C and `run` give the same bits.
+
 Vectors written by the program are [lib/vec.eb](../lib/vec.eb)'s (136): `(vec t n)` is the operations on `n` lanes (2,
-4, 8 or 16) of `i64` or `f64`, and each, such as `(vec-add v a b)` or `(vec-load v xs i)`, takes code and returns code.
-In a kernel a vector is GCC's and Clang's `vector_size`, and under `run` a vector of `n` elements, with the same bits.
-`i64` lanes wrap. `(vec-sum v a)` adds the lanes in order, so a sum by lanes is a different function from a sum in
-order, and the program picks. `(vec-fold v u vs zero f finish)` writes the loop, with `u` accumulators and proved
-loads, and `finish` the rest after it. `(c-inline name params result text f)` makes a C function from its definition's
-text, with `f` its meaning at stage 0. That the two agree is for a test to show.
+4, 8 or 16) of `i64` or `f64`, or (136a) on 4, 8, 16 or 32 of `i32`, `f32` or `u8`, and each, such as `(vec-add v a b)`
+or `(vec-load v xs i)`, takes code and returns code. In a kernel a vector is GCC's and Clang's `vector_size`, and under
+`run` a vector of `n` elements, with the same bits. `i64` lanes wrap. `(vec-sum v a)` adds the lanes in order, so a sum
+by lanes is a different function from a sum in order, and the program picks. `(vec-fold v u vs zero f finish)` writes
+the loop, with `u` accumulators and proved loads, and `finish` the rest after it. `(vec-load-as v t xs i)` widens
+elements of a narrower `t` to `v`'s lanes and `(vec-store-as! v t xs i a)` keeps the low bits of each, or its nearest
+`f32`; `(vec-load-first v xs i m)` and `(vec-store-first! v xs i m a)` are of the first `m` lanes, the others 0 or left
+alone, for a loop's remainder. `i32` and `u8` lanes wrap, as `i64`'s do. `(c-inline name params result text f)` makes a
+C function from its definition's text, with `f` its meaning at stage 0. That the two agree is for a test to show.
 
 [lib/intrinsics.eb](../lib/intrinsics.eb) has instructions those can't say (137): `(vec-fma v a b c)`, rounded once,
 `(vec-hadd v a b)`, `(vec-gather v xs k)`, whose indices are checked, and `(vec-signs v a)`. Their C uses the

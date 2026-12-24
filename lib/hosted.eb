@@ -236,7 +236,7 @@
         (list 'pair? 1 (fn (as) (string-append "EB_BOOL(eb_is_pair(" (car as) "))")))   ; a pair, or in a run (126)
         (list 'num? 1 (bin1 "eb_num_p")) (list 'int? 1 (bool "eb_isint"))
         ;; floats (80)
-        (list 'float? 1 (bin1 "eb_float_p")) (list 'int->float 1 (bin1 "eb_int_to_float"))
+        (list 'float? 1 (bin1 "eb_float_p")) (list 'int->float 1 (bin1 "eb_int_to_float")) (list 'as-f32 1 (bin1 "eb_as_f32"))
         (list 'float->int 1 (bin1 "eb_float_to_int")) (list 'float->string 1 (bin1 "eb_float_string"))
         (list 'string->float 1 (bin1 "eb_string_float"))
         (list 'sqrt 1 (bin1 "eb_sqrt")) (list 'exp 1 (bin1 "eb_exp")) (list 'log 1 (bin1 "eb_log"))

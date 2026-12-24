@@ -67,7 +67,7 @@
 (def~ c-type
   (fn (t)
     (cond ((memq t (cons 'i64 (cons 'f64 (cons 'bool (cons 'str sized-types))))) t)
-          ((and (pair? t) (memq (car t) '(slice inout))) (list (car t) (c-type (cadr t))))
+          ((and (pair? t) (memq (car t) '(slice inout))) (list (car t) (if (eq? (cadr t) 'f32) 'f32 (c-type (cadr t)))))
           ((sym? t) (c-struct t nil))
           (else (error "c-export: not a kernel type:" t)))))
 

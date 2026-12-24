@@ -1709,7 +1709,7 @@
 
 ;; the signature's types as this language's
 (def (kc-sig-type kc t top)
-  (cond ((eq? t 'i64) 'int) ((eq? t 'f64) 'float) ((memq-sym t '(bool str)) t)
+  (cond ((eq? t 'i64) 'int) ((or (eq? t 'f64) (eq? t 'f32)) 'float) ((memq-sym t '(bool str)) t)
         ((and (sym? t) (pair? (kc-sized-of t))) (kc-sized-of t))
         ((and (pair? t) (eq? (car t) 'slice)) (list 'vector (kc-sig-type kc (cadr t) #f)))
         ((and (pair? t) (eq? (car t) 'vec)) (list 'vec (kc-sig-type kc (cadr t) #f) (list 'lanes (caddr t))))   ; (136)
@@ -1758,7 +1758,7 @@
 ;; the primitives a kernel calls: (arguments . result), arguments n (any
 ;; number of i64s), vector, #f (eq?, equal?), or a list of types; result a
 ;; type, #f (the element's), or set (cgen.eb's c-prim, in these types)
-(def kc-f64-fns '(sqrt exp log sin cos tan atan floor ceiling truncate round))
+(def kc-f64-fns '(as-f32 sqrt exp log sin cos tan atan floor ceiling truncate round))
 (def (kc-prim name)
   (cond ((memq-sym name '(+ - *)) (cons 'n 'int))
         ((memq-sym name '(/ mod +% -% *% unchecked-add bit-and bit-or bit-xor bit-shl bit-shr bit-sar unsigned-div unsigned-mod)) (cons '(int int) 'int))

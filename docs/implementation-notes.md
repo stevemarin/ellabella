@@ -564,6 +564,11 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   instead makes the iterations a static function and calls `msp_parallel`, which the glue defines (`par-glue`) through
   `eb_kh`'s last entry, `par` (runtime/eb.c's `eb_kh_par`). A chunk has a `setjmp` of its own, so `msp_trap_to` and
   `msp_trap_what` are per thread. `par-independent!` decides whether the kernel is made at all, plain or fast.
+- Since 136a an operation of lib/vec.eb has two C texts: GCC's vectors, and under `__FRAMAC__` a contract over the
+  slice it reads or writes, so WP checks a vector loop's indices (but not `vec-fold`'s, whose loads are taken as
+  proved, nor that a loop stepping by its lanes ends) and takes the lanes on trust, as `run` against the C tests them.
+  Lanes of `f32` in `run` are floats that `as-f32` has rounded after every operation, which is what the instruction
+  does: a double holds the exact sum or product of two `f32`s closely enough that rounding twice is rounding once.
 - Since 136 a kernel type may be `(vec t n)`, which only C functions take and return: lib/vec.eb's operations are
   `c-function` values whose header is their definition's text, starting `#ifndef MSP_INLINE_`. `cf-declare!` (cgen.eb)
   puts that text in the unit instead of an `#include`, and `inline-arg` passes a slice whole. More than 4 lanes are a

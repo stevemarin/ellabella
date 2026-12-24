@@ -1,0 +1,28 @@
+=== as-f32: the f32 nearest
+  0.1, 16777217, 1e39, 1e-46, 1e-45: (0.10000000149011612 16777216.0 +inf.0 0.0 1.401298464324817e-45)
+  in a kernel: 0.10000000149011612 0.10000000149011612
+=== each operation, in C and under run
+  f32 ("add" "sub" "mul" "min" "max" "lt" "le" "eq" "shuffle" "sum" "of" "div")
+    agree with 4, 8, 16 and 32 lanes: (#t #t #t #t)
+  i32 ("add" "sub" "mul" "min" "max" "lt" "le" "eq" "shuffle" "sum" "of" "shr" "shl" "splat")
+    agree with 4, 8, 16 and 32 lanes: (#t #t #t #t)
+  u8 ("add" "sub" "mul" "min" "max" "lt" "le" "eq" "shuffle" "sum" "of" "shr" "shl" "splat")
+    agree with 4, 8, 16 and 32 lanes: (#t #t #t #t)
+=== loads that widen, stores that narrow, and the first m lanes
+  integers, there and back: #t
+  integers as floats: #t
+  f #time as f #time: #t
+  a loop with its remainder, of 0 to 20, and what is past it left alone: #t
+=== refused, and trapped
+  an f64 stored as an f32: OffshoreError: the kernel checker (types.eb) passed what C types can't: the value vector-set! writes: not known to be an f32: write (as-f32 x)
+  with as-f32: #(0.10000000149011612)
+  a slice of what isn't an f32: LangError: 0.1 is not an f32: as-f32 rounds it
+  3 lanes of i32: LangError: vec: 4, 8, 16 or 32 narrow lanes, not 3
+  a u8 shifted by 8: LangError: a shift is by a number from 0 to 7, not 8
+  i #time as lanes of u8: LangError: vec: elements of i32 aren't narrower than lanes of u8
+  f #time as lanes of i64: LangError: vec: elements of f32 aren't narrower than lanes of i64
+  9 lanes of 8: LangError: k: index out of range
+=== the dot product of bytes
+  4 lanes of i64, 8 and 16 of i32, as in order: #t
+  600,000 of 255, more than a lane of 32 bits would hold: #t
+  faster than 4 lanes of i64: #t

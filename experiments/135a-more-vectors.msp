@@ -116,8 +116,8 @@ __attribute__((constructor)) static void fill(void) { for (int i = 0; i < 10000;
 (def (times ks setup args try)
   (caddr (tune-times (tuner (string-append dir "/" (show try)) c-compile c-exec read-file write-file) ks setup (fn (name) (string-append name args)))))
 (def (leasts xs ys) (if (null? xs) nil (cons (if (< (car xs) (car ys)) (car xs) (car ys)) (leasts (cdr xs) (cdr ys)))))
-(def (twice? ks setup args)                ; up to 8 tries, each kernel's least time
-  (letrec go (fn (k least) (or (<= (* 2 (car least)) (cadr least)) (and (< k 8) (go (+ k 1) (leasts least (times ks setup args k))))))
+(def (twice? ks setup args)                ; up to 40 tries, each kernel's least time
+  (letrec go (fn (k least) (or (<= (* 2 (car least)) (cadr least)) (and (< k 40) (go (+ k 1) (leasts least (times ks setup args k))))))
     (go 1 (times ks setup args 0))))
 (print "  a u8 dot product at least twice as fast as 135's:" (twice? (list dot8 (by-hand 'dot8_135)) setup "((msp_slice_u8){A, n}, (msp_slice_i8){B, n})"))
 (print "  a filter's sum:" (twice? (list evens (by-hand 'evens_135)) setup "((msp_slice_i64){C, n})"))

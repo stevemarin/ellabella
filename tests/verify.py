@@ -114,6 +114,7 @@ WP_EXPERIMENTS: dict[str, tuple[int, int, list[str]]] = {
     "47-surface-fixes": (130, 130, []),
     "48-sized-integers": (247, 247, []),
     "135-vectors": (971, 976, ["axpy_assert_rte_is_nan_or_infinite", "axpy_assert_rte_is_nan_or_infinite_2", "axpy_assert_rte_is_nan_or_infinite_3", "axpy_assert_rte_is_nan_or_infinite_4", "fsum_assert_rte_is_nan_or_infinite"]),
+    "136a-narrow-lanes": (213, 220, ["blocks_3_terminates_part2", "blocks_3_terminates_part3", "dot16_blocks_3_terminates_part2", "dot16_blocks_3_terminates_part3", "dot8_blocks_3_terminates_part2", "dot8_blocks_3_terminates_part3", "scale_terminates_part2"]),
     "135a-more-vectors": (815, 820, ["add_row_assert_rte_is_nan_or_infinite", "add_row_assert_rte_is_nan_or_infinite_2", "add_row_assert_rte_is_nan_or_infinite_3", "add_row_assert_rte_is_nan_or_infinite_4", "bright_loop_invariant_6_established"]),
     "133a-words": (141, 141, []),
     "131a-c-proofs-in-kernels": (152, 160, ["clamp_k_call_msp_c_req_clamp_requires", "clamp_slow_assigns_part1", "clamp_slow_assigns_part2", "clamp_slow_ensures", "clamp_slow_terminates_part1", "clamp_slow_terminates_part2", "pick_slow_k_call_msp_c_req_clamp_slow_requires", "pick_slow_k_call_msp_c_req_clamp_slow_requires_2"]),
