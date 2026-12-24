@@ -555,6 +555,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   the importing file, or, for a file in the store, from that package's entry in the lock the program had. eb.lock is
   read by a small reader of its own (`lj-*`), since json.eb is a program's library. `eb lock` and `eb fetch` are
   lib/packages.ella, a program the launcher runs; it hashes and copies with `sha256sum`, `cp` and `git`.
+- Since 142 a release is the sources the launcher runs from, with the native program built in a directory of its own.
+  The file `installed` in it makes the launcher pass `--stdlib`, since the path the program was built with is gone. The
+  launcher finds itself through links (`readlink -f`), so `~/.local/bin/eb` is one.
 - Since 139b `array-fuse` and a whole reduction run their blocks on 138's threads when there are about 400,000
   operations or more. A chunk's trap can't go through `eb_trap_to`, another thread's: `eb_trap` goes to `eb_achunk`
   where one is set. An `i64`'s sum stays in order, as whether it passes 64 bits on the way depends on it.

@@ -24,6 +24,7 @@
 #   ./eb --sanitize file [arg ...]         the C it calls (a library's, a kernel's) and compiles to (132b), built with
 #                                          the address and undefined-behaviour sanitizers (132a): what
 #                                          they find is told, and ends the run
+#   ./eb --version                         its version, and its sources' digest (142)
 #   ./eb --self ...                        with eb1, the native program built by the native program (62)
 #
 # What it runs is eb0, build/native/eb-native-KEY (build/native/eb links to
@@ -45,7 +46,7 @@
 set -euo pipefail
 export LC_ALL=C
 
-ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")  # through the link tools/install.sh makes (142)
 CACHE=$ROOT/build/native
 SEED=$ROOT/bootstrap/eb-seed.c
 CC=(cc -O2 -std=c11 -D_POSIX_C_SOURCE=199309L)  # runtime/eb.c's c-compile's
@@ -96,7 +97,11 @@ for a in "$@"; do
   esac
 done
 
-KEY=$(sources | xargs cat | digest)
+KEY=$(sources | xargs -d '\n' cat | digest)
+if [[ ${ARGS[0]:-} == --version ]]; then
+  echo "eb $(<"$ROOT/VERSION") ($KEY)"
+  exit
+fi
 EB0=$CACHE/eb-native-$KEY
 EB1=$CACHE/eb-self-$KEY
 WANT=$EB0
@@ -131,6 +136,7 @@ if [[ -n ${EB_DEPS_FILE:-} ]]; then
 fi
 
 FLAGS=()
+[[ -e $ROOT/installed ]] && FLAGS+=("--stdlib=$ROOT")  # a release (142): built elsewhere
 FILES=()
 PROGRAM_ARGS=()  # after a program's file: its own (101)
 for a in ${ARGS[@]+"${ARGS[@]}"}; do
@@ -192,7 +198,7 @@ if [[ ${FILES[0]:-} == lock || ${FILES[0]:-} == fetch ]]; then
     echo "usage: eb lock|fetch [directory of eb.json]"
     exit 2
   fi
-  exec "$WANT" --interpret "$ROOT/lib/packages.ella" "${FILES[0]}" "$(realpath "${FILES[1]:-.}")"
+  exec "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} --interpret "$ROOT/lib/packages.ella" "${FILES[0]}" "$(realpath "${FILES[1]:-.}")"
 fi
 
 if [[ ${FILES[0]:-} == doc ]]; then

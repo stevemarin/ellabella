@@ -19,7 +19,7 @@ EMPTY := build/empty.ella
 .DEFAULT_GOAL := help
 .PHONY: help build self run repl check fmt fmt-check test test-self test-fresh golden golden-update \
         docs docs-check docs-test md md-check lsp lsp-test lsp-package lsp-install \
-        grammar grammar-cli seed stencils clean
+        grammar grammar-cli seed stencils release clean
 
 help:  ## this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:[^#]*## /\t/' | expand -t 16
@@ -52,6 +52,9 @@ fmt:  ## format FILES in place (106)
 fmt-check:  ## name the FILES fmt would change
 	@test -n "$(FILES)" || { echo "usage: make fmt-check FILES='a.ella b.ella'"; exit 2; }
 	$(EB) fmt --check $(FILES)
+
+release:  ## build/release/eb-VERSION-linux-x86_64.tar.gz (142), which tools/install.sh installs
+	@tools/release.sh
 
 seed:  ## refresh bootstrap/eb-seed.c, and check eb0 writes the same seed back
 	@$(MAKE) --no-print-directory build

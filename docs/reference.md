@@ -33,7 +33,9 @@ hello, world
 hello, world
 ```
 
-`./eb file arg ...` runs a file. Four things happen, in order, and each can stop the program with an error (§13):
+`./eb file arg ...` runs a file (`eb`, where it was installed: `make release` writes an archive for x86-64 Linux, and
+`sh install.sh archive` puts it in `~/.local`, 142). Four things happen, in order, and each can stop the program with
+an error (§13):
 
 1. **Reading** turns the text into forms.
 2. **Building** (stage −1) expands each top-level form: splices run and return code, a `$e` at the top runs `e`, names
