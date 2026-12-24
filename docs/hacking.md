@@ -138,6 +138,7 @@ python3 tests/erasure.py [NN ...]           # every run against its erasure, and
 python3 tests/cache.py [--compile] [NN ...] # two runs with --cache: all hits, same output
 python3 tests/reader.py [--update]          # lib/read.eb, compiled, reads the experiments as recorded (56)
 python3 tests/reference.py [--update]       # docs/reference.md's examples print what it says; it covers the experiments' constructs (102)
+python3 tests/tiers.py [--seed=S] [-n N] [--fault]  # 10,000 random programs interpreted, compiled and in Python, one that differs shrunk; a fault put into the compiled % is found (154)
 python3 tests/grammar.py [-v] [FILE ...]    # tree-sitter-ella on every .ella file: no ERROR where surface.eb reads it, the same statements, blocks and operators (105)
 python3 tests/format.py [-v] [FILE ...]     # ./eb fmt on a copy of every .ella file: the same forms and comments, no ERROR, idempotent (106)
 python3 tests/lsp.py [-v]                   # the language server driven over LSP on the AoC files (107); needs the extension's npm install and build

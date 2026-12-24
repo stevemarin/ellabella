@@ -1040,12 +1040,23 @@ static void eb_index_trap(const char *who, long k, long n) {
   snprintf(m, sizeof m, "%s: index %ld out of range for length %ld", who, k, n);
   eb_trap(m);
 }
+static long eb_index(V i, const char *who, long n) { /* i, when it is in [0, n): past 64 bits it is only out of range (154) */
+  if (EB_ISFIX(i) && EB_UNFIX(i) >= 0 && EB_UNFIX(i) < n) return EB_UNFIX(i);
+  if (eb_isbig(i)) {
+    char *t = eb_big_text(i);
+    size_t z = strlen(t) + strlen(who) + 80;
+    char *m = malloc(z); /* leaked: eb_trap doesn't return */
+    snprintf(m, z, "%s: index %s out of range for length %ld", who, t, n);
+    free(t);
+    eb_trap(m);
+  }
+  eb_index_trap(who, eb_ival(i, who), n);
+  return 0;
+}
 static V eb_vector_ref(V v, V i) {
   long n;
   const V *xs = eb_vec_view(v, &n, "vector-ref");
-  long k = eb_ival(i, "vector-ref");
-  if (k < 0 || k >= n) eb_index_trap("vector-ref", k, n);
-  return xs[k];
+  return xs[eb_index(i, "vector-ref", n)];
 }
 /* x[i] in compiled code (119): a vector's or a string's element at a fixnum
    in range, read in place; 0 for anything else, which the call to index
@@ -1108,9 +1119,7 @@ static V eb_string_length(V s) {
 }
 static V eb_string_ref(V s, V i) {
   if (!eb_kind_is(s, K_STR)) eb_trap("string-ref: not a string");
-  long k = eb_ival(i, "string-ref");
-  if (k < 0 || k >= EB_STR_LEN(s)) eb_index_trap("string-ref", k, EB_STR_LEN(s));
-  return EB_FIX((unsigned char)EB_STR_BYTES(s)[k]);
+  return EB_FIX((unsigned char)EB_STR_BYTES(s)[eb_index(i, "string-ref", EB_STR_LEN(s))]);
 }
 static V eb_string_append(long n, const V *xs) {
   long len = 0;

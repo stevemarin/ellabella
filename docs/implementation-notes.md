@@ -806,6 +806,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - A string inside a value prints in double quotes, as the readers read it (`\\ \" \n \t` escaped): printer.py's
   `show_str`, code.eb's `show-str!` and runtime/eb.c's `eb_show` must agree. (Until 94b, runtime/eb.c's `eb_text_repr`
   stayed Python's `repr`, since map keys' content digests were of that text.)
+- Since 154 tests/tiers.py compares the tiers on random programs, and them with Python. Its table `KINDS` has each
+  construct in `.ella` and in Python: one that is added, or meant to differ from Python, changes a row there. State 69
+  is why a unit wasn't made (an error of hosted.eb's, `hosted: ...` when it is meant), which `@compile`'s warning
+  shows.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-done.md record results.
 - `tests/golden/`: expected output of every experiment, interpreted (`NN.out`) and compiled where that differs

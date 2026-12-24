@@ -790,7 +790,7 @@
 
 ;; ---------------------------------------------------------------- calls
 (def (comp-call h args k env tl at)   ; at: the call's position, or #f
-  (cond ((dtype? (cons h args) env) (let p (comp-d (cons h args) k env) (temp k (string-append "eb_flt(" (cdr p) ")")) (car p)))
+  (cond ((dtype? (cons h args) env) (let p (comp-d (cons h args) k env) (with-lines (car p) (temp k (string-append "eb_flt(" (cdr p) ")")))))
         ((dcompare? h args env)
          (let* ((pa (comp-d (car args) k env)) (pb (comp-d (cadr args) k env)))
            (with-lines (append (car pa) (car pb))

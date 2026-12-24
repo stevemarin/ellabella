@@ -138,7 +138,7 @@
         (push! s #f)                       ; 65: steps(f) running: the tiers interpret (122b)
         (push! s #f)                       ; 66: --profile's hook around each top-level form, (fn (c run) ...) (124a)
         (push! s #f)                       ; 67: in a try while generating, state 5 where it was called: there error is raised (132b)
-        (push! s "")                     ; 68: where the splice call being expanded is (132b)
+        (push! s "") (push! s "")          ; 68, 69: where the splice call being expanded is (132b), why a unit wasn't made (154)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
