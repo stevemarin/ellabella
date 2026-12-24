@@ -1,0 +1,51 @@
+=== the kernels
+  stencil loops over threads: 1 made plain: 0
+  sum loops over threads: 1 made plain: 0
+  sum3 loops over threads: 1 made plain: 0
+  grid loops over threads: 1 made plain: 0
+  dot loops over threads: 1 made plain: 0
+  halves loops over threads: 1 made plain: 0
+  most loops over threads: 1 made plain: 0
+=== the same answers and the same traps: threads, the plain C, run
+  stencil 6 inputs, 0 trap; 0 differ from the plain C, 0 from run
+  stencil 6 inputs, 3 trap; 0 differ from the plain C, 0 from run
+  sum3 8 inputs, 0 trap; 0 differ from the plain C, 0 from run
+  grid 5 inputs, 0 trap; 0 differ from the plain C, 0 from run
+  dot 8 inputs, 0 trap; 0 differ from the plain C, 0 from run
+  most 8 inputs, 0 trap; 0 differ from the plain C, 0 from run
+  halves 4 inputs, 3 trap; 0 differ from the plain C, 0 from run
+=== the trap told is the first in order, whatever thread meets one first
+  a slow iteration's, 20 times: 20
+  C:   LangError: slow: the slow one
+  at 138-parallel.msp:67
+  run: LangError: the slow one
+  in code generated at 138-parallel.msp:107
+  a sum too large: LangError: dot: integer overflow in +
+  at 138-parallel.msp:67
+=== loops that aren't made
+  one element for all: OffshoreError: the iterations of a parallel loop must be independent: one may touch an element of out_2 that another writes, at 0
+  at 138-parallel.msp:118
+  the next one's, read: OffshoreError: the iterations of a parallel loop must be independent: one may touch an element of out_2 that another writes, at (+ i_4 1)
+  at 138-parallel.msp:118
+  an index from the data: OffshoreError: the iterations of a parallel loop must be independent: one may touch an element of out_2 that another writes, at (vector-ref xs_1 i_4)
+  at 138-parallel.msp:118
+  every other one: made
+  every w-th: OffshoreError: the iterations of a parallel loop must be independent: one may touch an element of out_2 that another writes, at (* i_4 w_3)
+  at 138-parallel.msp:118
+  a row of w + 1: OffshoreError: the iterations of a parallel loop must be independent: one may touch an element of out_2 that another writes, at (+ (* i_4 w_3) j_6)
+  at 138-parallel.msp:118
+  a row of w - 1: made
+  a sum they share: OffshoreError: set! of s_4 from inside another function
+  at 138-parallel.msp:118
+  a sum of its own: made
+  a call to rand: OffshoreError: the iterations of a parallel loop must be independent: they call the C function rand, whose header doesn't say it is const or pure
+  at 138-parallel.msp:118
+  blocks that write: OffshoreError: the iterations of a parallel loop must be independent: one may touch an element of out_2 that another writes, at 0
+  at 138-parallel.msp:118
+=== many elements, by threads and by one
+  a reduction, by threads over 2 times as fast as by one: #t
+  the same sum, bit for bit: #t 3.14159265358979
+  a stencil of 40 steps, by threads over 2 times as fast as by one: #t
+  the same elements, bit for bit: #t
+  and as run's: #t
+  par-sum of them as run's: #t

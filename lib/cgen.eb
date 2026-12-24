@@ -37,12 +37,12 @@
         (cg-set! cg 'loop-stack nil) (cg-set! cg 'within nil) (cg-set! cg 'decl-seq 0)
         (map (fn (k) (cg-set! cg k (transient empty-map)))
              '(headers ty tyq funs loops lifted owner structs variants case-of built inout decls
-               assigned calls memo built-by cnames statics c-calls u64-reads f64-op hoisted))
+               assigned calls memo built-by cnames statics c-calls u64-reads f64-op hoisted par))
         (map (fn (k) (cg-set! cg k (transient (vector))))
              '(protos defs insts ints variant-order decl-order))
         (cg-set! cg 'rep (transient empty-map))
         (map (fn (k) (map-set! (cg-get cg 'rep) k 0))
-             '(while-loops structs-built bounds-checks unchecked string-constants block-loops))
+             '(while-loops structs-built bounds-checks unchecked string-constants block-loops parallel-loops))
         (map-set! (cg-get cg 'rep) 'loops (transient (vector)))
         (map-set! (cg-get cg 'rep) 'static-functions (transient (vector))) (map-set! (cg-get cg 'rep) 'shared-by-layout (transient (vector)))
         cg)))
@@ -381,7 +381,7 @@
                   (and (sym? (n@ hh 2)) (any? (fn (b) (eq? (car b) (n@ hh 2))) (n@ hh 1)))))
            (let hh (prep cg h)
              (mk cg (vector 'letrec (n@ hh 1) (mk cg (list->vector (cons (n@ hh 2) (map (fn (x) (prep cg x)) (vec-from items 1)))) "")) w)))
-          (else (mk cg (list->vector (map (fn (x) (prep cg x)) (vec->list items))) w)))))
+          (else (let par (par-form cg h) (if (str? par) (prep-par cg par items w) (mk cg (list->vector (map (fn (x) (prep cg x)) (vec->list items))) w)))))))   ; par: 138
 ;; (typed-entry 'SIG x ...): an annotated function's, or a record
 ;; constructor's (118c), shallow check of what it is given
 (def (entry-check? cg x) (and (core? x) (> (vector-length (citems x)) 0) (orig? cg (citem x 0) 'typed-entry)))
@@ -1090,7 +1090,7 @@
 (def (lg-index g) (record-get g 'lg 4))
 (def (lg-box g) (record-get g 'lg 5))
 (def (in-stack? g stack) (any? (fn (x) (= (lg-id x) (lg-id g))) stack))
-(def (loop-group cg e dest0)
+(def (loop-group cg e dest) (if (has? cg 'par (n-id e)) (par-group cg e dest) (seq-group cg e dest))) (def (seq-group cg e dest0)   ; par-group: 138
   (let* ((label (if (and (eq? (car dest0) 'set) (not (str? (caddr dest0)))) (tmp cg "done") #f))
          (dest (if (str? label) (list 'set (cadr dest0) label) dest0))
          (end (if (str? label) (list (string-append label ":;")) nil))
@@ -1608,7 +1608,7 @@
 ;; one; a variant's node comes back as the record it was made from (37).
 ;;   (cg-kernel-glue cname sig result config) -> the glue's C
 (def (cg-trap-jump)                ; prims.py's TRAP_JUMP: before the C prelude
-  (string-append "#include <setjmp.h>\nstatic jmp_buf *msp_trap_to;\nstatic const char *msp_trap_what;\n"
+  (string-append "#include <setjmp.h>\n#define MSP_THREADS 1\nstatic _Thread_local jmp_buf *msp_trap_to;\nstatic _Thread_local const char *msp_trap_what;\n"
                  "#define MSP_TRAP(what) (msp_trap_what = (what), longjmp(*msp_trap_to, 1))\n"))
 (def (cg-kh-typedef)               ; runtime/eb.c's eb_kh, for glue (64; floats: 81)
   (string-concat
@@ -1619,7 +1619,7 @@
          "  eb_v (*vector)(int64_t, const eb_v *);\n  const char *(*rtag)(eb_v);\n  int64_t (*rlen)(eb_v);\n"
          "  eb_v (*rfield)(eb_v, int64_t);\n  eb_v (*record)(const char *, int64_t, const eb_v *);\n"
          "  eb_v (*cons)(eb_v, eb_v);\n  const char *(*show)(eb_v);\n  eb_v (*nil)(void);\n"
-         "  double (*fval)(eb_v);\n  eb_v (*mkflt)(double);\n} eb_kh;\n")))
+         "  double (*fval)(eb_v);\n  eb_v (*mkflt)(double);\n  void (*more[4])(void);\n  const char *(*par)(const char *(*)(void *, int64_t, int64_t), void *, int64_t, int64_t);\n} eb_kh;\n")))
 (def (kglue-head)
   (string-concat
    (list "\n/* no libc headers: a kernel may be called div (36). GCC's and Clang's builtins instead */\n"
@@ -1643,7 +1643,7 @@
          "EB_KU static eb_v eb_kcame_from(const void *node) {\n"
          "  for (long i = 0; i < eb_nknode; i++)\n    if (eb_knode[i] == node) return eb_krec[i];\n"
          "  eb_kconv = 1;\n  MSP_TRAP(\"a variant node the kernel wasn't given\");\n  return 0;\n}\n"
-         "static void eb_kfree(void) {\n  for (long i = 0; i < eb_nkmem; i++) __builtin_free(eb_kmem[i]);\n"
+         (par-glue) "static void eb_kfree(void) {\n#ifdef MSP_PARALLEL\n  while (msp_pbs) msp_par_free(msp_pbs + 1);\n#endif\n  for (long i = 0; i < eb_nkmem; i++) __builtin_free(eb_kmem[i]);\n"
          "  eb_nkmem = 0, eb_nknode = 0;\n}\n")))
 ;; Converters, one pair for each type: eb_in_N (a value -> C) and eb_out_N
 ;; (C -> a value). cv: (memo protos defs), memo type-key -> N.
@@ -2171,3 +2171,201 @@
   (if (and (pair? t) (eq? (car t) 'slice))
       (cat (list "((" (ctype cg (list 'slice (if (eq? (cadr t) 'i64) 'long (cadr t)))) "){(" a ").p, (" a ").n})"))
       a))
+;; ---------------------------------------------------------------- parallel loops (138)
+;; lib/parallel.eb's two primitives, recognized by their C function's header:
+;;   (par_for n grain (fn (i) body))          body for each i of 0 .. n
+;;   (par_gather n zero (fn (b) e) (fn (a v) c))   a = zero, then c for each b in order, v b's e
+;; prep makes each the loop that does it in order, an ordinary letrec, and
+;; marks it; so types, traps and the C of a kernel that isn't fast are that
+;; loop's. In a fast kernel (135) the iterations become a function of a range
+;; of them (par_for) or of one (par_gather), which msp_parallel runs over
+;; threads: the glue's, by eb_kh's par; in order in C with no glue. Either
+;; way the iterations must be independent, or the kernel isn't made.
+(def (par-header) "/* msp: a parallel loop */")
+(def (par-form cg h)
+  (let cf (cond ((const? h) (cf-of (const-value h))) ((sym? h) (cf-of ((cg-cfg cg 'global-value) h))) (else #f))
+    (if (and (record? cf) (equal? (cf-header cf) (par-header))) (cf-name cf) #f)))
+(def (par-fn cg name f n)          ; f, a function of n parameters written out -> (parameters . its body, prepared)
+  (if (and (core? f) (= (vector-length (citems f)) 3) (eq? (citem f 0) 'fn) (core? (citem f 1)) (= (vector-length (citems (citem f 1))) n))
+      (cons (vec->list (citems (citem f 1))) (prep cg (citem f 2)))
+      (offshore-error (cat (list name " expects a function of " (int-text n) (if (= n 1) " parameter" " parameters") " written where it is called")))))
+(def (prep-par cg name items w)
+  (let* ((s (int-text (cg-serial! cg))) (v (fn (x) (string->symbol (cat (list "par_" x s))))) (m (v "n")) (g (v "g")) (go (v "go"))
+         (n (fn (xs) (mk cg (list->vector xs) w))) (each-i (equal? name "par_for")))
+    (if (not (= (vector-length items) (if each-i 4 5))) (offshore-error (string-append name ": the wrong number of arguments"))
+        (let* ((f (par-fn cg name (vector-ref items 3) 1)) (i (car (car f))) (next (n (list '+ i 1)))
+               (h (if each-i #f (par-fn cg name (vector-ref items 4) 2)))
+               (body (if each-i (n (append (cons 'do (if (is? (cdr f) 'do) (n-from (cdr f) 1) (list (cdr f)))) (list (n (list go next)))))
+                         (n (list 'let (cadr (car h)) (cdr f) (n (list go next (cdr h)))))))
+               (ps (if each-i (list i) (list i (car (car h)))))
+               (loop (n (list 'letrec (list (cons go (n (list 'fn ps (n (list 'if (n (list '>= i m)) (if each-i 0 (cadr ps)) body)))))) (n (if each-i (list go 0) (list go 0 g)))))))
+          (do (put! cg 'par (n-id loop) (if each-i (list 'for m g i (cdr f) #f) (list 'gather m g i (cdr f) (cdr h))))
+              (n (list 'let m (prep cg (vector-ref items 1)) (n (list 'let g (prep cg (vector-ref items 2)) loop)))))))))
+;; -- are the iterations independent? Each may bind and assign its own
+;; variables; an element of an inout slice it writes no other iteration may
+;; touch. An index is i, i + c, or i * w + j, c and w the same in every
+;; iteration and 0 <= j < w; and every use of a slice the loop writes has the
+;; same one, but for j.
+(def (par-error why) (offshore-error (string-append "the iterations of a parallel loop must be independent: " why)))
+(def (par-mutable? cg s) (and (sym? s) (has? cg 'ty s) (let t (cg-tres (at cg 'ty s)) (and (pair? t) (eq? (car t) 'mslice)))))
+(def (par-resolve cg x lets) (let b (if (and (sym? x) (not (has? cg 'assigned x))) (lookup x lets) #f) (if (pair? b) (par-resolve cg (cdr b) lets) x)))
+(def (par-same cg x0 lets bound)   ; x, the same in every iteration, as data; or #f
+  (let x (par-resolve cg x0 lets)
+    (cond ((an-int? x) x) ((sym? x) (if (or (in-list? x bound) (has? cg 'assigned x) (has? cg 'inout x) (not (has? cg 'ty x))) #f x))
+          ((and (node? x) (= (n-len x) 2) (orig? cg (n@ x 0) 'vector-length) (sym? (n@ x 1)) (not (in-list? (n@ x 1) bound))) (list 'length (n@ x 1)))
+          (else #f))))
+(def (par-op? cg x h) (and (node? x) (= (n-len x) 3) (orig? cg (n@ x 0) h)))
+(def (par-shift cg x0 i lets bound)  ; x is i + c: -> (c), or #f
+  (let x (par-resolve cg x0 lets)
+    (cond ((eq? x i) (list 0))
+          ((or (par-op? cg x '+) (par-op? cg x '-))
+           (let* ((a (par-resolve cg (n@ x 1) lets)) (b (par-resolve cg (n@ x 2) lets)) (minus (eq? (n@ x 0) '-))
+                  (c (cond ((eq? a i) (par-same cg b lets bound)) ((and (eq? b i) (not minus)) (par-same cg a lets bound)) (else #f))))
+             (cond ((eq? c #f) #f) (minus (list (if (int? c) (- 0 c) (list '- c)))) (else (list c)))))
+          (else #f))))
+(def (par-row cg x0 i lets bound)  ; x is (i + c) * w: -> (c w), or #f
+  (let x (par-resolve cg x0 lets)
+    (if (not (par-op? cg x '*)) #f
+        (let* ((try1 (fn (a b) (let* ((c (par-shift cg a i lets bound)) (w (par-same cg b lets bound))) (if (and (pair? c) (not (eq? w #f))) (list (car c) w) #f))))
+               (r (try1 (n@ x 1) (n@ x 2))))
+          (if (pair? r) r (try1 (n@ x 2) (n@ x 1)))))))
+(def (par-within? cg x0 w lets ranges)   ; 0 <= x < w
+  (let* ((x (par-resolve cg x0 lets)) (r (if (sym? x) (lookup x ranges) #f)))
+    (cond ((an-int? x) (and (int? w) (<= 0 x) (< x w))) ((pair? r) (or (equal? (cdr r) w) (and (int? (cdr r)) (int? w) (<= (cdr r) w)))) (else #f))))
+(def (par-key cg ix i lets ranges bound)   ; which elements the iteration has: (c) or (c w), or #f
+  (let* ((x (par-resolve cg ix lets)) (c (par-shift cg x i lets bound))
+         (row (fn (a j) (let r (par-row cg a i lets bound) (if (and (pair? r) (par-within? cg j (cadr r) lets ranges)) r #f)))))
+    (cond ((pair? c) c) ((par-op? cg x '+) (let r (row (n@ x 1) (n@ x 2)) (if (pair? r) r (row (n@ x 2) (n@ x 1))))) (else (row x 0)))))
+(def (par-range cg e lets bound)   ; a loop (letrec) that counts up: -> ((j . w) . the part of its body where 0 <= j < w), or #f
+  (let* ((b (car (n@ e 1))) (name (car b)) (ps (n@ (cdr b) 1)) (body (n@ (cdr b) 2)) (t (if (and (is? body 'if) (= (n-len body) 4)) (n@ body 1) #f))
+         (down (and (node? t) (par-op? cg t '>=))) (j (if (or down (and (node? t) (par-op? cg t '<))) (n@ t 1) #f)))
+    (if (not (and (null? (cdr (n@ e 1))) (sym? j) (in-list? j ps) (not (has? cg 'assigned j)))) #f
+        (let* ((at (fn (call) (letrec go (fn (qs as) (cond ((or (null? qs) (null? as)) #f) ((eq? (car qs) j) (car as)) (else (go (cdr qs) (cdr as))))) (go ps (n-from call 1)))))
+               (x (par-resolve cg (n@ t 2) lets)) (less (and (par-op? cg x '-) (an-int? (n@ x 2)) (>= (n@ x 2) 0))) (w (par-same cg (if less (n@ x 1) x) lets bound))
+               (up? (fn (a) (and (par-op? cg a '+) (or (and (eq? (n@ a 1) j) (an-int? (n@ a 2)) (>= (n@ a 2) 0)) (and (eq? (n@ a 2) j) (an-int? (n@ a 1)) (>= (n@ a 1) 0)))))))
+          (if (and (not (eq? w #f)) (every? (fn (c) (let a (at c) (or (eq? a j) (up? a)))) (calls-to name body))
+                   (every? (fn (c) (let a (par-resolve cg (at c) lets) (and (an-int? a) (>= a 0)))) (calls-to name (n@ e 2))))
+              (cons (cons j w) (n@ body (if down 3 2))) #f)))))
+(def (par-pure? cf) (or (inline-cf? cf) (any? (fn (a) (in-list? (car a) '(const pure))) (cf-attributes cf))))
+(def (par-independent! cg p)
+  (let* ((i (cadddr p)) (uses (transient (vector))) (rest (cdr (cdddr p))))
+    (letrec ((walk (fn (e i lets ranges bound)
+                (cond ((sym? e) (cond ((has? cg 'inout e) (par-error (string-append (name-text e) " is an inout parameter they share")))
+                                      ((par-mutable? cg e) (par-error (string-append (name-text e) ", an inout slice, is used whole")))
+                                      (else nil)))
+                      ((not (and (node? e) (> (n-len e) 0))) nil)
+                      (else (walk-node e (n@ e 0) i lets ranges bound)))))
+              (walk-node (fn (e h i lets ranges bound)
+                (let all (fn (es) (each (fn (x) (walk x i lets ranges bound)) es))
+                  (cond ((and (sym? h) (in-list? h '(vector-ref unchecked-ref vector-set! unchecked-set!)) (par-mutable? cg (n@ e 1)))
+                         (do (push! uses (list (n@ e 1) (par-key cg (n@ e 2) i lets ranges bound) (in-list? h '(vector-set! unchecked-set!)) (n@ e 2))) (all (n-from e 2))))
+                        ((and (eq? h 'vector-length) (sym? (n@ e 1))) nil)
+                        ((eq? h 'set!) (all (n-from e 2)))   ; its own: infer refuses one another function's
+                        ((eq? h 'let) (do (walk (n@ e 2) i lets ranges bound) (walk (n@ e 3) i (cons (cons (n@ e 1) (n@ e 2)) lets) ranges (cons (n@ e 1) bound))))
+                        ((eq? h 'letrec)
+                         (let* ((bs (n@ e 1)) (bound (append (appends (map (fn (b) (cons (car b) (n@ (cdr b) 1))) bs)) bound)) (r (par-range cg e lets bound)))
+                           (do (walk (n@ e 2) i lets ranges bound)
+                               (if (pair? r)
+                                   (let body (n@ (cdr (car bs)) 2)
+                                     (each (fn (x) (walk x i lets (if (eq? x (cdr r)) (cons (car r) ranges) ranges) bound)) (n-from body 1)))
+                                   (each (fn (b) (walk (n@ (cdr b) 2) i lets ranges bound)) bs)))))
+                        (else
+                         (do (cond ((has? cg 'c-calls (n-id e))
+                                    (if (par-pure? (at cg 'c-calls (n-id e))) nil
+                                        (par-error (cat (list "they call the C function " (cf-name (at cg 'c-calls (n-id e))) ", whose header doesn't say it is const or pure")))))
+                                   ((has? cg 'calls (n-id e))   ; a module function: what the unit calls, it may
+                                    (each (fn (cf) (if (par-pure? cf) nil (par-error (cat (list "they call a function, and the kernel calls the C function " (cf-name cf)))))) (map (fn (k) (at cg 'c-calls k)) (map-keys (cg-get cg 'c-calls)))))
+                                   ((and (sym? h) (has? cg 'funs h) (not (in-list? h bound)))
+                                    (each (fn (x) (if (par-mutable? cg x) (par-error (cat (list "they call " (name-text h) ", which uses " (name-text x) ", an inout slice"))) nil))
+                                          (if (has? cg 'lifted h) (at cg 'lifted h) nil)))
+                                   (else nil))
+                             (all (n-from e 1))))))))) 
+      (do (walk (car rest) i nil nil (list i))
+          (if (eq? (cadr rest) #f) nil (walk (cadr rest) #f nil nil nil))
+          (let us (buf-list uses)
+            (each (fn (u) (if (caddr u)
+                              (each (fn (x) (if (and (eq? (car x) (car u)) (or (eq? (cadr x) #f) (not (equal? (cadr x) (cadr u)))))
+                                                (par-error (cat (list "one may touch an element of " (name-text (car u)) " that another writes, at " (clip (nflat (cadddr x)) 40)))) nil)) us)
+                              nil))
+                  us))))))
+;; -- the C
+(def (par-group cg e dest)
+  (let p (at cg 'par (n-id e))
+    (do (par-independent! cg p)
+        (cond ((not (cg-get cg 'fast)) (seq-group cg e dest))
+              (else (do (rep-add! cg 'parallel-loops 1) (decl-default! cg "#parallel" (par-c)) (if (eq? (car p) 'for) (par-for-c cg e p dest) (par-gather-c cg e p dest))))))))
+(def (par-extra cg e bound)        ; what a function of e must be given besides bound, as lift-group's
+  (let free (uniq (appends (map (fn (v) (cons v (if (has? cg 'lifted v) (at cg 'lifted v) nil))) (uniq (free-vars e bound)))))
+    (sort-by name-text (keep (fn (v) (and (has? cg 'ty v) (not (has? cg 'funs v)) (not (in-list? v bound)))) free))))
+(def (par-node cg xs like)         ; a node of like's type
+  (let e (mk cg (list->vector xs) "") (do (put! cg 'ty (n-id e) (ty-of cg like)) e)))
+;; the struct of what the iterations are given, and run, which msp_parallel calls
+(def (par-env! cg name first extra run)
+  (push! (cg-get cg 'protos)
+         (cat (list "typedef struct { " first (cat (map (fn (v) (cat (list "; " (ctype cg (at cg 'ty v)) " " (cg-c-name v)))) extra)) "; } " name "_env;\n"
+                    "static void " name "_run(void *msp_v, int64_t msp_lo, int64_t msp_hi) {\n  " name "_env *msp_e = msp_v;\n  " run "\n}"))))
+(def (par-given extra) (cat (map (fn (v) (string-append ", msp_e->" (cg-c-name v))) extra)))
+(def (par-call name first extra n grain)
+  (list (cat (list "  " name "_env msp_e = {" (join ", " (cons first (map cg-c-name extra))) "};"))
+        (cat (list "  msp_parallel(" name "_run, &msp_e, " n ", " grain ");"))))
+(def (par-for-c cg e p dest)
+  (let* ((m (cadr p)) (g (caddr p)) (lo 'msp_lo) (extra (par-extra cg e (list m))) (name (static-name cg "par_for"))
+         (body (par-node cg (list 'letrec (n@ e 1) (par-node cg (list (car (car (n@ e 1))) lo) e)) e)))
+    (do (put! cg 'ty lo 'long)
+        (with-loops cg (fn () (static-fn! cg name (cons lo (cons m extra)) 'long #f body)))
+        (par-env! cg name "int64_t msp_n" extra (cat (list "(void)" name "(msp_lo, msp_hi" (par-given extra) ");")))
+        (append (cons "{" (par-call name (cg-c-name m) extra (cg-c-name m) (cg-c-name g))) (cons "}" (deliver "0" dest))))))
+(def (par-gather-c cg e p dest)
+  (let* ((m (cadr p)) (b (cadddr p)) (made (cadr (cdddr p))) (extra (par-extra cg made (list b))) (name (static-name cg "par_block"))
+         (fun (cdr (car (n@ e 1)))) (whole (n@ fun 2)) (bind (n@ whole 3)) (v (n@ bind 1)) (a (cadr (n@ fun 1)))
+         (t (cg-tres (at cg 'ty v))) (ct (ctype cg t)) (r (string->symbol (string-append "msp_r" (int-text (cg-serial! cg))))) (out (tmp cg "t"))
+         (read (par-node cg (list 'vector-ref r b) v))
+         (bind2 (par-node cg (list 'let v read (n@ bind 3)) whole)) (test2 (par-node cg (list 'if (n@ whole 1) (n@ whole 2) bind2) whole))
+         (loop (par-node cg (list 'letrec (list (cons (car (car (n@ e 1))) (mk cg (vector 'fn (n@ fun 1) test2) ""))) (n@ e 2)) e)))
+    (do (put! cg 'ty r (list 'slice t))
+        (with-loops cg (fn () (static-fn! cg name (cons b extra) t #f made)))
+        (par-env! cg name (cat (list ct " *msp_r")) extra
+                  (cat (list "for (int64_t msp_b = msp_lo; msp_b < msp_hi; msp_b++) msp_e->msp_r[msp_b] = " name "(msp_b" (par-given extra) ");")))
+        (append (list (cat (list (ctype cg (at cg 'ty a)) " " out ";")) "{" (cat (list "  " ct " *msp_p = msp_par_alloc(" (cg-c-name m) ", sizeof *msp_p);")))
+        (append (par-call name "msp_p" extra (cg-c-name m) "1")
+        (append (list (cat (list "  " (ctype cg (list 'slice t)) " " (cg-c-name r) " = {msp_p, " (cg-c-name m) "};")))
+        (append (indent (seq-group cg loop (list 'set out #f)))
+        (append (list "  msp_par_free(msp_p);" "}") (deliver out dest)))))))))
+(def (par-c)
+  (string-concat
+   (list "#ifndef MSP_PARALLEL\n#define MSP_PARALLEL\n"
+         "/* the iterations 0 .. n of a loop, grain at a time over threads where c-load's glue\n   has them, and in order in C on its own (138) */\n"
+         "#ifdef MSP_THREADS\n"
+         "static void msp_parallel(void (*run)(void *, int64_t, int64_t), void *env, int64_t n, int64_t grain);\n"
+         "static void *msp_par_alloc(int64_t n, int64_t size);\nstatic void msp_par_free(void *p);\n"
+         "#else\n"
+         "static inline void msp_parallel(void (*run)(void *, int64_t, int64_t), void *env, int64_t n, int64_t grain) {\n"
+         "  (void)grain;\n  if (n > 0) run(env, 0, n);\n}\n"
+         "static inline void *msp_par_alloc(int64_t n, int64_t size) {\n  void *p = __builtin_calloc(n > 0 ? (unsigned long)n : 1, (unsigned long)size);\n"
+         "  if (!p) MSP_TRAP(\"out of memory\");\n  return p;\n}\n"
+         "static inline void msp_par_free(void *p) { __builtin_free(p); }\n"
+         "#endif\n#endif")))
+;; The glue's side: a chunk of the iterations in a guard of its own, a trap's
+;; text its answer; a loop inside a chunk runs in order. What the iterations
+;; gave (par_gather) is in msp_pbs until freed, by eb_kfree after a trap.
+(def (par-glue)
+  (string-concat
+   (list "#ifdef MSP_PARALLEL\ntypedef struct msp_pb { struct msp_pb *next, **at; } msp_pb;\n"
+         "static msp_pb *msp_pbs;\nstatic int msp_plock;\nstatic _Thread_local int msp_inside;\n"
+         "EB_KU static void *msp_par_alloc(int64_t n, int64_t size) {\n  size_t z;\n"
+         "  if (__builtin_mul_overflow((size_t)(n > 0 ? n : 0), (size_t)size, &z) || z > PTRDIFF_MAX - sizeof(msp_pb)) MSP_TRAP(\"out of memory\");\n"
+         "  msp_pb *b = __builtin_malloc(sizeof *b + z);\n  if (!b) MSP_TRAP(\"out of memory\");\n"
+         "  while (__atomic_exchange_n(&msp_plock, 1, __ATOMIC_ACQUIRE)) {}\n"
+         "  b->next = msp_pbs, b->at = &msp_pbs;\n  if (msp_pbs) msp_pbs->at = &b->next;\n  msp_pbs = b;\n"
+         "  __atomic_store_n(&msp_plock, 0, __ATOMIC_RELEASE);\n  return b + 1;\n}\n"
+         "EB_KU static void msp_par_free(void *p) {\n  msp_pb *b = (msp_pb *)p - 1;\n"
+         "  while (__atomic_exchange_n(&msp_plock, 1, __ATOMIC_ACQUIRE)) {}\n"
+         "  *b->at = b->next;\n  if (b->next) b->next->at = b->at;\n"
+         "  __atomic_store_n(&msp_plock, 0, __ATOMIC_RELEASE);\n  __builtin_free(b);\n}\n"
+         "typedef struct { void (*run)(void *, int64_t, int64_t); void *env; } msp_job;\n"
+         "static const char *msp_chunk(void *v, int64_t lo, int64_t hi) {\n  msp_job *job = v;\n  jmp_buf jb, *volatile was = msp_trap_to;\n"
+         "  volatile int inside = msp_inside;\n  const char *volatile what = 0;\n  msp_trap_to = &jb, msp_inside = 1;\n"
+         "  if (setjmp(jb)) what = msp_trap_what;\n  else job->run(job->env, lo, hi);\n  msp_trap_to = was, msp_inside = inside;\n  return what;\n}\n"
+         "static void msp_parallel(void (*run)(void *, int64_t, int64_t), void *env, int64_t n, int64_t grain) {\n  if (n < 1) return;\n"
+         "  if (grain < 1) grain = 1;\n  if (msp_inside || n <= grain) { run(env, 0, n); return; }\n"
+         "  msp_job job = {run, env};\n  const char *what = eb_h->par(msp_chunk, &job, n, grain);\n  if (what) MSP_TRAP(what);\n}\n#endif\n")))

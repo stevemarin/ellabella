@@ -877,6 +877,17 @@ instruction where the compiler's flags have it and computes the same bits otherw
 `(vec-difference c-load v f columns)` is the first lane where the C and the stage-0 meaning of `f` differ, or `#f`: a
 test for one made with `c-inline`.
 
+A loop whose iterations are independent runs over the machine's processors (138), with
+[lib/parallel.eb](../lib/parallel.eb): ``(par-for n grain (fn (i) `(vector-set! out ~i ...)))`` is code for one,
+threads taking `grain` iterations at a time. The iterations may write an `inout` slice at `i + c`, or at `i * w + j`
+with `j` a loop's within `0 .. w`, `c` and `w` the same for all; a loop where one iteration may touch what another
+writes is refused while the kernel is made, as is one that calls a C function not claimed `const` or `pure`. A
+reduction is `(par-blocks n block zero f join)`, `(par-fold n block zero step join)` or `(par-sum xs block)`: each
+block of `block` indices has its result, and they are joined in order, so a float's sum depends on `block` and not on
+the number of threads. Under `run`, in a plain kernel and in `eb build`'s C these are loops in order; `c-load` uses a
+thread per processor, or `EB_THREADS` of them, started for each loop (about 50 microseconds, none if one grain covers
+it). The answers are the same, and so are the traps: the one told is the first in order.
+
 A kernel's variant can be chosen by timing it (134). With [lib/tune.eb](../lib/tune.eb),
 `(tuner dir c-compile c-exec read-file write-file)` holds the effects it needs and the directory choices are kept in,
 and `(tune t kernels setup call)` is the index of the fastest of `kernels` on this machine: `setup` is C that makes the

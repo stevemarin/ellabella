@@ -528,6 +528,13 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 124c `static-name?` takes `in-def`: a `print` a def the statement reaches names is static, noted in its `seen`
   as `%prints`, so `static-form?` answers `'prints`; a suggestion's slot 6 and the JSON's `prints` say so, and
   `prof-suggest-out` and server.js's diagnostic add that its lines would be printed while building.
+- Since 138 a kernel's parallel loop is two things. cgen.eb's `prep-par` turns lib/parallel.eb's `par_for` and
+  `par_gather` (primitives known by their C function's header) into the letrec that does them in order, marked in
+  `par`, so the type checker, the traps and a plain kernel's C know nothing new. In a fast kernel (135) `par-group`
+  instead makes the iterations a static function and calls `msp_parallel`, which the glue defines (`par-glue`) through
+  `eb_kh`'s last entry, `par` (runtime/eb.c's `eb_kh_par`: threads made and joined for each loop, so none is there when
+  `c-fork-join` forks). A chunk has a `setjmp` of its own, so `msp_trap_to` and `msp_trap_what` are per thread.
+  `par-independent!` decides whether the kernel is made at all, plain or fast.
 - Since 136 a kernel type may be `(vec t n)`, which only C functions take and return: lib/vec.eb's operations are
   `c-function` values whose header is their definition's text, starting `#ifndef MSP_INLINE_`. `cf-declare!` (cgen.eb)
   puts that text in the unit instead of an `#include`, and `inline-arg` passes a slice whole. More than 4 lanes are a

@@ -1995,7 +1995,7 @@
                        (cons 'static-functions (map string->symbol (vec->list (n 'static-functions))))
                        (cons 'structs-built (n 'structs-built)) (cons 'bounds-checks (n 'bounds-checks))
                        (cons 'unchecked (n 'unchecked)) (cons 'string-constants (n 'string-constants))))
-         (report0 (if fast (append report0 (list (cons 'block-loops (n 'block-loops)))) report0))
+         (report0 (if fast (append report0 (cons (cons 'block-loops (n 'block-loops)) (if (= (n 'parallel-loops) 0) nil (list (cons 'parallel-loops (n 'parallel-loops)))))) report0))
          (report (if (= (vector-length (n 'shared-by-layout)) 0) report0   ; (122d) an instance an adapter of another's: (adapter . shared)
                      (append report0 (list (cons 'shared-by-layout (map (fn (p) (cons (string->symbol (car p)) (string->symbol (cdr p)))) (vec->list (n 'shared-by-layout)))))))))
     (make-record 'c-kernel (string->symbol (cg-get cg 'name)) src header sig result report c)))

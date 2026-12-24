@@ -39,6 +39,7 @@
 #pragma GCC diagnostic ignored "-Wunused-label"
 #include <limits.h>
 #include <math.h>
+#include <pthread.h>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <setjmp.h>
@@ -3162,6 +3163,7 @@ static long eb_n_c_libs;
    types and back through this table: const char *glue(const eb_kh *h,
    const V *xs, V *out) returns what failed, or 0 and the result in *out.
    Allocating never collects, so what the glue holds stays where it is. */
+typedef const char *(*eb_chunk)(void *, int64_t, int64_t);
 typedef struct {
   long (*kind)(V);                          /* 1 bool, 2 integer, 6 string, 8 vector, 9 record, 13 float, 0 else */
   int64_t (*ival)(V);
@@ -3186,6 +3188,7 @@ typedef struct {
   V (*tagged)(V, int64_t, const V *);
   V (*map)(int64_t, const V *);
   V (*list)(int64_t, const V *);            /* a list, packed (126) */
+  const char *(*par)(eb_chunk, void *, int64_t, int64_t);   /* 138: chunk over 0 .. n, grain at a time, by threads */
 } eb_kh;
 static long eb_kh_kind(V v) {
   if (v == EB_TRUE || v == EB_FALSE) return 1;
@@ -3267,10 +3270,50 @@ static V eb_kh_map(int64_t n, const V *kvs) {
   for (int64_t i = 0; i < n; i++) eb_map_set_x(m, kvs[2 * i], kvs[2 * i + 1]);
   return eb_freeze(m);
 }
+/* (138) A parallel loop's threads: chunk(ctx, lo, hi) for each run of grain
+   of the iterations 0 .. n, by as many threads as there are processors (or
+   EB_THREADS), this one among them, each taking the next run when it is
+   done with one. A chunk answers its trap, or 0. The trap told is the first
+   run's that has one, as the loop in order would tell: runs are taken in
+   order, so each run before it was taken, and is finished. The threads end
+   here, so no fork ever finds one. A chunk touches nothing of this file's. */
+typedef struct {
+  eb_chunk chunk;
+  void *ctx;
+  int64_t n, grain, runs, next, bad;
+  const char *what;
+  pthread_mutex_t lock;
+} eb_par;
+static void *eb_par_work(void *arg) {
+  eb_par *p = arg;
+  for (;;) {
+    int64_t k = __atomic_fetch_add(&p->next, 1, __ATOMIC_RELAXED);
+    if (k >= p->runs || k > __atomic_load_n(&p->bad, __ATOMIC_RELAXED)) return 0;
+    int64_t lo = k * p->grain;
+    const char *what = p->chunk(p->ctx, lo, p->n - lo < p->grain ? p->n : lo + p->grain);
+    if (!what) continue;
+    pthread_mutex_lock(&p->lock);
+    if (k < p->bad) __atomic_store_n(&p->bad, k, __ATOMIC_RELAXED), p->what = what;
+    pthread_mutex_unlock(&p->lock);
+  }
+}
+static const char *eb_kh_par(eb_chunk chunk, void *ctx, int64_t n, int64_t grain) {
+  if (n < 1) return 0;
+  eb_par p = {chunk, ctx, n, grain, (n - 1) / grain + 1, 0, INT64_MAX, 0, PTHREAD_MUTEX_INITIALIZER};
+  const char *e = getenv("EB_THREADS");
+  long want = e && *e ? atol(e) : sysconf(_SC_NPROCESSORS_ONLN), made = 0;
+  if (want > 256) want = 256;
+  if (want > p.runs) want = (long)p.runs;
+  pthread_t ts[256];
+  while (made < want - 1 && pthread_create(&ts[made], 0, eb_par_work, &p) == 0) made++; /* fewer: slower, no more */
+  eb_par_work(&p);
+  for (long i = 0; i < made; i++) pthread_join(ts[i], 0);
+  return p.what;
+}
 static const eb_kh eb_kh_table = {
   eb_kh_kind, eb_kh_ival, eb_kh_mkint, eb_kh_boolean, eb_kh_sbytes, eb_kh_slen, eb_kh_string,
   eb_kh_vlen, eb_kh_vref, eb_kh_vector, eb_kh_rtag, eb_kh_rlen, eb_kh_rfield, eb_kh_record,
-  eb_kh_cons, eb_kh_show, eb_kh_nil, eb_kh_fval, eb_kh_mkflt, eb_kh_sym, eb_kh_tagged, eb_kh_map, eb_kh_list};
+  eb_kh_cons, eb_kh_show, eb_kh_nil, eb_kh_fval, eb_kh_mkflt, eb_kh_sym, eb_kh_tagged, eb_kh_map, eb_kh_list, eb_kh_par};
 static V eb_c_call(V path, V name, V args) {
   if (!eb_kind_is(path, K_STR) || !eb_kind_is(name, K_STR)) eb_trap("c-call: expected a library's path and a function's name");
   void *h = 0;

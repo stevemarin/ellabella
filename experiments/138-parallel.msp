@@ -1,0 +1,185 @@
+; 138 — parallel loops
+;
+;   ./eb experiments/138-parallel.msp            1,000,000 elements, and run on 100,000
+;   ./eb experiments/138-parallel.msp all        10,000,000, by run too (minutes), with the times
+;
+; lib/parallel.eb's par-for says that a loop's iterations are independent,
+; and a kernel is made only if they are: cgen finds every element an
+; iteration writes, and that no other iteration touches it. c-load then runs
+; them over the machine's processors, by ellabella's own threads. par-blocks
+; and par-fold are for reductions: the result of each block, joined in
+; order, so that a float's sum depends on the block, which the program
+; chose, and never on how many threads there were. The answers are those of
+; run, and of the plain C, which is the loop in order; so are the traps:
+; whatever thread meets one first, the one told is the first in order.
+;
+; The acceptance test: a stencil and a reduction over 10,000,000 elements
+; scaling to the machine's processors, agreeing with run bit for bit, and a
+; trap in one thread reported as stage 0 reports it.
+
+(import "../lib/c.eb")
+(import "../lib/parallel.eb")
+
+(def fs '(slice f64))
+(def out '(inout (slice f64)))
+(def ints '(slice i64))
+
+(print "=== the kernels")
+(def (stencil-loop xs out grain)     ; with a grain of n or more: one run, and no thread
+  (par-for `(- (vector-length ~xs) 2) grain
+    (fn (i) `(vector-set! ~out (+ ~i 1) (+ (* 0.25 (vector-ref ~xs ~i)) (* 0.5 (vector-ref ~xs (+ ~i 1))) (* 0.25 (vector-ref ~xs (+ ~i 2))))))))
+(def stencil-code `(fn (xs out grain) ~(stencil-loop `xs `out `grain)))
+(def sum-code (fn (block) `(fn (xs) ~(par-sum `xs block))))
+(def grid-code                       ; by rows: row i of out from the rows about it, of width w
+  `(fn (xs out w)
+     (let h (/ (vector-length xs) w)
+       ~(par-for `h `1
+          (fn (i) `(letrec col (fn (j) (if (>= j w) 0
+                     (do (vector-set! out (+ (* ~i w) j)
+                           (if (or (= ~i 0) (= ~i (- h 1))) (vector-ref xs (+ (* ~i w) j))
+                               (+ (vector-ref xs (+ (* (- ~i 1) w) j)) (vector-ref xs (+ (* (+ ~i 1) w) j)))))
+                         (col (+ j 1)))))
+                     (col 0)))))))
+(def dot-code                        ; integers: a sum that overflows is a trap
+  `(fn (a b) ~(par-fold `(vector-length a) 50 `0 (fn (s i) `(+ ~s (* (vector-ref a ~i) (vector-ref b ~i)))) (fn (s t) `(+ ~s ~t)))))
+(def halves-code                     ; each writes its own, and traps where its number is odd
+  `(fn (xs out) ~(par-for `(vector-length xs) `3
+     (fn (i) `(let x (vector-ref xs ~i) (vector-set! out ~i (if (= (mod x 2) 0) (/ x 2) (vector-ref xs (- 0 x)))))))))
+(def most-code                       ; another way to join: the greatest of each block
+  `(fn (xs) ~(par-fold `(vector-length xs) 7 `-1 (fn (m i) `(if (< ~m (vector-ref xs ~i)) (vector-ref xs ~i) ~m)) (fn (a b) `(if (< ~a ~b) ~b ~a)))))
+(def stencil (kernel 'stencil (list fs out 'i64) 'i64 stencil-code 'fast))
+(def sum     (kernel 'sum (list fs) 'f64 (sum-code 65536) 'fast))
+(def sum3    (kernel 'sum3 (list fs) 'f64 (sum-code 3) 'fast))
+(def grid    (kernel 'grid (list fs out 'i64) 'i64 grid-code 'fast))
+(def dot     (kernel 'dot (list ints ints) 'i64 dot-code 'fast))
+(def halves  (kernel 'halves (list ints '(inout (slice i64))) 'i64 halves-code 'fast))
+(def most    (kernel 'most (list ints) 'i64 most-code 'fast))
+(def (each-of xs f) (if (null? xs) nil (do (f (car xs)) (each-of (cdr xs) f))))
+(def (parallel k) (let r (assoc 'parallel-loops (kernel-report k)) (if (pair? r) (cdr r) 0)))
+(each-of (list stencil sum sum3 grid dot halves most) (fn (k)
+  (print " " (kernel-name k) "loops over threads:" (parallel k) "made plain:" (parallel (kernel (kernel-name k) (record-get k 'c-kernel 3) (record-get k 'c-kernel 4) (record-get k 'c-kernel 6))))))
+
+(print "=== the same answers and the same traps: threads, the plain C, run")
+(def (next s) (mod (+ (* s 1103515245) 12345) 2147483648))
+(def (random n s f) (letrec go (fn (n s acc) (if (= n 0) (list->vector acc) (go (- n 1) (next s) (cons (f (/ s 8)) acc)))) (go n s nil)))
+(def (float r) (/ (int->float (- (mod r 2000001) 1000000)) 7.0))
+(def (small r) (- (mod r 201) 100))
+(def (apply-to f as) (cond ((null? (cdr as)) (f (car as))) ((null? (cddr as)) (f (car as) (cadr as))) ((null? (cdr (cddr as))) (f (car as) (cadr as) (caddr as))) (else (f (car as) (cadr as) (caddr as) (cadddr as)))))
+(def (outcome f as) (try (fn () (apply-to f as))))
+(def (count-if f xs) (foldl (fn (n x) (if (f x) (+ n 1) n)) 0 xs))
+;; run writes into builders: what it returned, then what is in them, as c-load gives
+(def (by-run code sig)
+  (let f (run code)
+    (fn (as) (let* ((made (map (fn (a) (if (vector? a) (transient a) a)) as)) (r (try (fn () (apply-to f made)))))
+      (if (not (car r)) r
+          (let news (keep-second sig (frozen as made))
+            (cons #t (if (null? news) (cdr r) (cons (cdr r) news)))))))))
+(def (frozen as bs) (if (null? as) nil (cons (if (vector? (car as)) (freeze! (car bs)) (car bs)) (frozen (cdr as) (cdr bs)))))
+(def (keep-second sig xs) (if (null? sig) nil (if (and (pair? (car sig)) (eq? (car (car sig)) 'inout)) (cons (car xs) (keep-second (cdr sig) (cdr xs))) (keep-second (cdr sig) (cdr xs)))))
+(def (agree k cases)
+  (let* ((fast (c-load k)) (plain (c-load k 'plain)) (f (by-run (record-get k 'c-kernel 6) (record-get k 'c-kernel 3)))
+         (rs (map (fn (c) (list (outcome fast c) (outcome plain c) (f c))) cases)))
+    (print " " (kernel-name k) (length rs) "inputs," (count-if (fn (r) (not (car (car r)))) rs) "trap;"
+           (count-if (fn (r) (not (equal? (car r) (cadr r)))) rs) "differ from the plain C,"
+           (count-if (fn (r) (not (if (car (car r)) (equal? (car r) (caddr r)) (not (car (caddr r)))))) rs) "from run")))
+(def lengths '(0 1 2 3 7 64 1000 5000))
+(def (floats n) (random n (+ n 1) float))
+(def (zeros n) (random n 1 (fn (r) 0.0)))
+(agree stencil (map (fn (n) (list (floats n) (zeros n) 16)) (cddr lengths)))
+(agree stencil (map (fn (n) (list (floats n) (zeros 40) 4)) (cddr lengths)))   ; out is shorter
+(agree sum3 (map (fn (n) (list (floats n))) lengths))
+(agree grid (map (fn (w) (list (floats 5000) (zeros 5000) w)) '(1 7 50 2500 5000)))
+(agree dot (map (fn (n) (list (random n 3 small) (random n 5 small))) lengths))
+(def (put v i x) (let b (transient v) (do (vector-set! b i x) (freeze! b))))
+(agree most (map (fn (n) (list (random n 3 small))) lengths))
+(def evens (random 5000 9 (fn (r) (* 2 (+ 1 (mod r 1000))))))
+(def (two-odd a b) (list (put (put evens a 7) b 9) evens))
+(agree halves (list (list evens evens) (two-odd 4000 20) (two-odd 20 4000) (two-odd 4999 4998)))
+
+(print "=== the trap told is the first in order, whatever thread meets one first")
+(def huge 9223372036854775807)
+(def ones (random 5000 1 (fn (r) 1)))
+(def (told f as) (let r (outcome f as) (if (car r) "no trap" (cdr r))))
+;; iteration 21 fails at once; iteration 20 after a long loop of its own: always 20's
+(def slow-code
+  `(fn (xs) ~(par-for `(vector-length xs) `1
+     (fn (i) `(let k (letrec spin (fn (k s) (if (>= k (vector-ref xs ~i)) s (spin (+ k 1) (+% (*% s 31) k)))) (spin 0 ~i))
+                (if (= ~i 20) (error "the slow one") (if (> ~i 20) (error "a later one") k)))))))
+(def slow (c-load (kernel 'slow (list ints) 'i64 slow-code)))
+(def waits (put (random 40 1 (fn (r) 0)) 20 3000000))
+(def first-told (told slow (list waits)))
+(print "  a slow iteration's, 20 times:" (count-if (fn (k) (equal? (told slow (list waits)) first-told)) (range 0 20)))
+(print "  C:  " first-told)
+(print "  run:" (told (run slow-code) (list (put waits 20 10))))
+(print "  a sum too large:" (told (c-load dot) (list (put ones 3000 huge) ones)))
+
+(print "=== loops that aren't made")
+(def (refused what code)
+  (let r (try (fn () (kernel 'refused (list ints '(inout (slice i64)) 'i64) 'i64 code)))
+    (print " " (string-append what ":") (if (car r) "made" (cdr r)))))
+(def (each-i f) `(fn (xs out w) ~(par-for `(vector-length xs) `64 (fn (i) (f i `xs `out `w)))))
+(refused "one element for all" (each-i (fn (i xs out w) `(vector-set! ~out 0 ~i))))
+(refused "the next one's, read" (each-i (fn (i xs out w) `(vector-set! ~out ~i (vector-ref ~out (+ ~i 1))))))
+(refused "an index from the data" (each-i (fn (i xs out w) `(vector-set! ~out (vector-ref ~xs ~i) 1))))
+(refused "every other one" (each-i (fn (i xs out w) `(vector-set! ~out (* ~i 2) 1))))
+(refused "every w-th" (each-i (fn (i xs out w) `(vector-set! ~out (* ~i ~w) 1))))
+(def (row-to end-of) (each-i (fn (i xs out w) `(letrec col (fn (j) (if (>= j ~(end-of w)) 0 (do (vector-set! ~out (+ (* ~i ~w) j) 1) (col (+ j 1))))) (col 0)))))
+(refused "a row of w + 1" (row-to (fn (w) `(+ ~w 1))))
+(refused "a row of w - 1" (row-to (fn (w) `(- ~w 1))))
+(refused "a sum they share" `(fn (xs out w) (let s 0 (do ~(par-for `(vector-length xs) `64 (fn (i) `(set! s (+ s (vector-ref xs ~i))))) s))))
+(refused "a sum of its own" (each-i (fn (i xs out w) `(let s 0 (do (set! s (+ s ~i)) (vector-set! ~out ~i s))))))
+(def rand-fn (car (c-import "stdlib.h" 'rand)))
+(refused "a call to rand" (each-i (fn (i xs out w) `(vector-set! ~out ~i (~(lift rand-fn))))))
+(refused "blocks that write" `(fn (xs out w) ~(par-blocks `(vector-length xs) 8 `0 (fn (lo hi) `(do (vector-set! out 0 ~lo) 1)) (fn (a b) `(+ ~a ~b)))))
+
+(print "=== many elements, by threads and by one")
+(def given (and (pair? (command-line)) (equal? (car (command-line)) "all")))
+(def n (if given 10000000 1000000))
+(def (fill n f) (list->vector (map f (range 0 n))))
+(def zeros-n (fill n (fn (i) 0.0)))
+(def (ns f) (let* ((t (clock-ns)) (r (f))) (- (clock-ns) t)))
+;; more work an element than reading it takes, or the memory is what one thread waits for already
+(def (heavy a b c) `(+ (exp (- 0.0 ~a)) (sqrt (+ (* ~b ~b) (* ~c ~c)))))
+(def heavy-code
+  `(fn (xs out grain times)
+     (do ~(par-for `(vector-length xs) `grain (fn (i) `(vector-set! xs ~i (/ (int->float (mod ~i 1000)) 7.0))))
+         ~(par-for `(- (vector-length xs) 2) `grain
+            (fn (i) `(vector-set! out (+ ~i 1)      ; times steps, each from the last one's value
+               (letrec again (fn (k a) (if (>= k times) a (again (+ k 1) ~(heavy `a `(vector-ref xs (+ ~i 1)) `(vector-ref xs (+ ~i 2))))))
+                 (again 0 (vector-ref xs ~i)))))))))
+(def heavy-sig (list out out 'i64 'i64))
+(def heavy-c (c-load (kernel 'heavy heavy-sig 'i64 heavy-code)))
+;; a reduction of 10,000,000 terms, whatever n: 4 / (1 + x * x) over 0 .. 1, which is pi
+(def (pi-loop n)
+  `(let step (/ 1.0 (int->float ~n))
+     (* step ~(par-fold n 65536 `0.0 (fn (a i) `(+ ~a (let x (* step (+ 0.5 (int->float ~i))) (/ 4.0 (+ 1.0 (* x x)))))) (fn (a b) `(+ ~a ~b))))))
+(def pi-c (c-load (kernel 'pi '(i64) 'f64 `(fn (n) ~(pi-loop `n)))))
+;; the same by one thread: a loop within a parallel loop's iteration is run in order
+(def pi-one (c-load (kernel 'pi_one '(i64 (inout (slice f64))) 'i64 `(fn (n out) ~(par-for `2 `1 (fn (i) `(vector-set! out ~i (if (= ~i 0) ~(pi-loop `n) 0.0))))))))
+(def (least f) (letrec go (fn (k b) (if (= k 0) b (go (- k 1) (let t (ns f) (if (< t b) t b))))) (go 2 (ns f))))
+(def (times-faster many one)         ; one's least time over many's, both measured again while it is under 2, on a busy machine
+  (letrec go (fn (k a b) (if (or (= k 0) (>= b (* 2 a))) (cons a b) (go (- k 1) (let x (least many) (if (< x a) x a)) (let x (least one) (if (< x b) x b)))))
+    (go 8 (least many) (least one))))
+(def (report what ts)
+  (do (print " " (string-append what ", by threads over 2 times as fast as by one:") (>= (cdr ts) (* 2 (car ts))))
+      (if given (print "    " (/ (car ts) 1000) "and" (/ (cdr ts) 1000) "microseconds") nil)))
+(def two (vector 0.0 0.0))
+(report "a reduction" (times-faster (fn () (pi-c 10000000)) (fn () (pi-one 10000000 two))))
+(def pi (pi-c 10000000))
+(print "  the same sum, bit for bit:" (= pi (vector-ref (cadr (pi-one 10000000 two)) 0)) pi)
+;; c-load copies the vectors in and out, longer than a stencil takes: the time
+;; of 40 more steps an element, a loop of 41 less one of 1. The least of all
+;; tries, and one loop, not 40: on a busy machine each waits for its last thread
+(def (timed grain times) (least (fn () (heavy-c zeros-n zeros-n grain times))))
+(def (stencil-times k old)           ; a time of 0 or less is no measurement
+  (let* ((now (list (timed 16384 41) (timed 16384 1) (timed n 41) (timed n 1)))
+         (ts (if (null? old) now (leasts old now))) (many (- (car ts) (cadr ts))) (one (- (caddr ts) (cadddr ts))))
+    (cond ((and (> many 0) (>= one (* 2 many))) (cons many one)) ((= k 0) (cons 1 0)) (else (stencil-times (- k 1) ts)))))
+(def (leasts xs ys) (if (null? xs) nil (cons (if (< (car xs) (car ys)) (car xs) (car ys)) (leasts (cdr xs) (cdr ys)))))
+(report "a stencil of 40 steps" (stencil-times 8 nil))
+(def by-threads (heavy-c zeros-n zeros-n 16384 1))
+(print "  the same elements, bit for bit:" (equal? by-threads (heavy-c zeros-n zeros-n n 1)))
+(def m (if given n 100000))
+(def zeros-m (fill m (fn (i) 0.0)))
+(print "  and as run's:" (equal? (heavy-c zeros-m zeros-m 1000 1) (cdr ((by-run heavy-code heavy-sig) (list zeros-m zeros-m 1000 1)))))
+(print "  par-sum of them as run's:" (= ((c-load sum) (caddr (heavy-c zeros-m zeros-m 1000 1))) ((run (sum-code 65536)) (caddr (heavy-c zeros-m zeros-m 1000 1)))))

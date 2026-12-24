@@ -64,14 +64,15 @@
 (print "  other variants:" (cadr other))
 
 (print "=== within 5% of the best, all timed again")
-;; by a tuner with an empty directory; again, at most five times, if the
-;; machine was busy
+;; by a tuner with an empty directory; again, at most eight times, if the
+;; machine was busy, now or for the choice, which is made again too: a
+;; kernel's time is the least of all
 (def (near? n chosen)
-  (letrec go (fn (tries)
-               (let* ((ts (caddr (tune-times (tuner (string-append dir (string-append "/again" (show tries))) c-compile c-exec read-file write-file) kernels (setup n) call)))
+  (letrec go (fn (tries old chosen)
+               (let* ((new (tune-times (tuner (string-append dir (string-append "/again" (show tries))) c-compile c-exec read-file write-file) kernels (setup n) call)) (ts (leasts old (caddr new)))
                       (best (foldl (fn (m x) (if (< x m) x m)) (car ts) ts)))
-                 (or (<= (* 100 (nth ts chosen)) (* 105 best)) (and (> tries 1) (go (- tries 1))))))
-    (go 5)))
+                 (or (<= (* 100 (nth ts chosen)) (* 105 best)) (and (> tries 1) (go (- tries 1) ts (car new))))))
+    (go 8 nil chosen))) (def (leasts xs ys) (if (null? xs) ys (map (fn (k) (let* ((x (nth xs k)) (y (nth ys k))) (if (< x y) x y))) (range 0 (length ys)))))
 (print "  16 by 16:" (near? 16 (car first-small)) " 1024 by 1024:" (near? 1024 (car first-large)))
 (if (and (pair? (command-line)) (equal? (car (command-line)) "times"))
     (print "ps a call, blocks of" sizes ": 16" (caddr first-small) "1024" (caddr first-large)) nil)

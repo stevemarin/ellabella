@@ -1,0 +1,56 @@
+;; parallel.eb — loops whose iterations run at once (138), in kernels.
+;;
+;; Each takes code, and functions from code to code, and returns code. Under
+;; run, and in a kernel's plain C, they are loops in order; c-load runs them
+;; over the machine's threads (EB_THREADS says how many, else one for each
+;; processor), with the same answers, bit for bit, and the same traps.
+;;
+;;   (par-for n grain f)   (f i) for each i of 0 .. n, for its effects; its
+;;                         value is 0. Threads take grain iterations at a
+;;                         time: enough that a run takes 10 microseconds or
+;;                         more. A loop of one run starts no thread
+;;   (par-blocks n block zero f join)
+;;                         0 .. n in blocks of block indices (the last may be
+;;                         shorter): (f lo hi) for each, then their results
+;;                         joined in order, from zero: (join a b)
+;;   (par-fold n block zero step join)
+;;                         the same, a block folded from zero: (step a i)
+;;   (par-sum xs block)    the sum of xs, a slice of floats: each block's in
+;;                         order from 0.0, then those in order
+;;
+;; A par-for's iterations must be independent, or the kernel isn't made: each
+;; may assign its own variables, and write elements of an inout slice that no
+;; other touches. Those are the ones at i + c, or at i * w + j where j is
+;; within 0 .. w (a loop from 0 or more, up to w or w less a constant); all
+;; uses of a slice the loop writes have the same c and w. par-blocks' f may
+;; write nothing it doesn't bind.
+;;
+;; The blocks, not the threads, say how a float's sum associates, so it is the
+;; same on any machine; with another block it is another sum.
+
+(export par-for par-blocks par-fold par-sum)
+
+(def (par-primitive name params f)   ; cgen.eb knows it by its header
+  (make-record 'prim (string->symbol name) f (length params) (make-record 'c-function name params 'i64 "/* msp: a parallel loop */" (map (fn (p) #f) params) nil)))
+(def par-loop
+  (par-primitive "par_for" '(i64 i64 i64)
+    (fn (xs) (let* ((n (vector-ref xs 0)) (f (vector-ref xs 2)))
+      (letrec go (fn (i) (if (>= i n) 0 (do (f i) (go (+ i 1))))) (go 0))))))
+(def par-gather
+  (par-primitive "par_gather" '(i64 i64 i64 i64)
+    (fn (xs) (let* ((n (vector-ref xs 0)) (f (vector-ref xs 2)) (join (vector-ref xs 3)))
+      (letrec go (fn (b a) (if (>= b n) a (let v (f b) (go (+ b 1) (join a v))))) (go 0 (vector-ref xs 1)))))))
+
+(def (par-for n grain f) `(~(lift par-loop) ~n ~grain (fn (i) ~(f `i))))
+(def (par-blocks n block zero f join)
+  (if (not (and (int? block) (> block 0))) (error "par-blocks: a block is a number of indices known when the code is made, not" block)
+      `(let n ~n
+         (~(lift par-gather) (/ (+ n ~(lift (- block 1))) ~(lift block)) ~zero
+           (fn (b) (let lo (* b ~(lift block)) (let hi (if (< (- n lo) ~(lift block)) n (+ lo ~(lift block))) ~(f `lo `hi))))
+           (fn (a v) ~(join `a `v))))))
+(def (par-fold n block zero step join)
+  (par-blocks n block zero
+    (fn (lo hi) `(letrec go (fn (i a) (if (>= i ~hi) a (go (+ i 1) ~(step `a `i)))) (go ~lo ~zero)))
+    join))
+(def (par-sum xs block)
+  (par-fold `(vector-length ~xs) block `0.0 (fn (a i) `(+ ~a (vector-ref ~xs ~i))) (fn (a b) `(+ ~a ~b))))
