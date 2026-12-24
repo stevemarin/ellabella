@@ -109,7 +109,7 @@ __attribute__((constructor)) static void fill(void) { for (int i = 0; i < 16384;
 (def times (tries nil 0))
 (print "  a loop of under 30 microseconds in order:" (< (car times) 30000000))
 ;; threads need processors: with half of them at other work, which a whole test suite does, nothing is said of the speed
-(def (at-work) (let s (c-exec "sh" (list "-c" "cut -d' ' -f4 /proc/loadavg | cut -d/ -f1; nproc")) (let ns (numbers s) (>= (* 2 (- (car ns) 1)) (cadr ns)))))
+(def (at-work) (let s (c-exec "sh" (list "-c" "cut -d' ' -f4 /proc/loadavg | cut -d/ -f1; nproc")) (let ns (numbers (string-append s "\n")) (>= (* 2 (- (car ns) 1)) (cadr ns)))))
 (def (numbers s) (letrec go (fn (i n acc) (if (= i (string-length s)) (foldl (fn (r x) (cons x r)) nil acc)
                                               (let c (string-ref s i) (if (= c 10) (go (+ i 1) 0 (cons n acc)) (go (+ i 1) (+ (* 10 n) (- c 48)) acc))))) (go 0 0 nil)))
 (print "  the grain tune chooses is over threads, 1.5 times as fast or more (if the machine isn't busy):" (or (>= (* 2 (car times)) (* 3 (least times))) (at-work)))

@@ -3318,10 +3318,14 @@ static V eb_kh_map(int64_t n, const V *kvs) {
   for (int64_t i = 0; i < n; i++) eb_map_set_x(m, kvs[2 * i], kvs[2 * i + 1]);
   return eb_freeze(m);
 }
-/* (138, 138a) A parallel loop's threads: chunk(ctx, lo, hi) for each run of
-   grain of the iterations 0 .. n, by as many threads as there are
-   processors (or EB_THREADS), this one among them, each taking the next run
-   when it is done with one. A chunk answers its trap, or 0. The trap told
+/* (138, 138a) A parallel loop's threads: chunk(ctx, lo, hi) for runs of the
+   iterations 0 .. n, by as many threads as there are processors (or
+   EB_THREADS), this one among them, each taking the next run when it is
+   done with one. A thread's first run is of grain iterations, and each
+   other of as many as would have taken it EB_RUN_NS at its last one's
+   speed (138b), so where iterations cost more, or the processor is slower,
+   runs are shorter; but of no more than the threads' even share of half of
+   what is left, so none is long at the end. A chunk answers its trap, or 0. The trap told
    is the first run's that has one, as the loop in order would tell: runs
    are taken in order, so each run before it was taken, and is finished.
    A chunk touches nothing of this file's.
@@ -3334,7 +3338,7 @@ static V eb_kh_map(int64_t n, const V *kvs) {
 typedef struct {
   eb_chunk chunk;
   void *ctx;
-  int64_t n, grain, runs, next, bad;
+  int64_t n, grain, threads, next, bad;
   const char *what;
   pthread_mutex_t lock;
 } eb_par;
@@ -3347,18 +3351,6 @@ static struct {
 } eb_pool = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};
 #define EB_POOL_OPEN ((uint64_t)1 << 16)
 #define EB_POOL_IN(s) ((long)((s) & 0xffff))
-static void eb_par_work(eb_par *p) {
-  for (;;) {
-    int64_t k = __atomic_fetch_add(&p->next, 1, __ATOMIC_RELAXED);
-    if (k >= p->runs || k > __atomic_load_n(&p->bad, __ATOMIC_RELAXED)) return;
-    int64_t lo = k * p->grain;
-    const char *what = p->chunk(p->ctx, lo, p->n - lo < p->grain ? p->n : lo + p->grain);
-    if (!what) continue;
-    pthread_mutex_lock(&p->lock);
-    if (k < p->bad) __atomic_store_n(&p->bad, k, __ATOMIC_RELAXED), p->what = what;
-    pthread_mutex_unlock(&p->lock);
-  }
-}
 static inline void eb_pause(void) {
 #if defined(__x86_64__)
   __builtin_ia32_pause();
@@ -3368,6 +3360,29 @@ static long eb_pool_ns(void) {
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
   return t.tv_sec * 1000000000L + t.tv_nsec;
+}
+#define EB_RUN_NS 25000
+static void eb_par_work(eb_par *p) {
+  int64_t size = p->grain;
+  long from = eb_pool_ns();
+  for (;;) {
+    int64_t left = p->n - __atomic_load_n(&p->next, __ATOMIC_RELAXED), share = left / (2 * p->threads), least = size < p->grain ? size : p->grain;
+    if (left <= 0) return;
+    int64_t take = size < share ? size : share;
+    if (take < least) take = least;
+    int64_t lo = __atomic_fetch_add(&p->next, take, __ATOMIC_RELAXED); /* others may have taken some since: then the share was a little large */
+    if (lo >= p->n || lo > __atomic_load_n(&p->bad, __ATOMIC_RELAXED)) return;
+    if (take > p->n - lo) take = p->n - lo;
+    const char *what = p->chunk(p->ctx, lo, lo + take);
+    if (what) {
+      pthread_mutex_lock(&p->lock);
+      if (lo < p->bad) __atomic_store_n(&p->bad, lo, __ATOMIC_RELAXED), p->what = what;
+      pthread_mutex_unlock(&p->lock);
+    }
+    long now = eb_pool_ns(), took = now - from;
+    double fits = (double)take * EB_RUN_NS / (took > 0 ? took : 1), most = 4.0 * take;
+    size = fits < 1 ? 1 : (int64_t)(fits < most ? fits : most), from = now;
+  }
 }
 static void *eb_pool_thread(void *arg) {
   uint64_t seen = (uint64_t)(uintptr_t)arg; /* the last loop it had to do with */
@@ -3399,19 +3414,19 @@ static void *eb_pool_thread(void *arg) {
 }
 static const char *eb_kh_par(eb_chunk chunk, void *ctx, int64_t n, int64_t grain) {
   if (n < 1) return 0;
-  eb_par p = {chunk, ctx, n, grain, (n - 1) / grain + 1, 0, INT64_MAX, 0, PTHREAD_MUTEX_INITIALIZER};
   static long processors;
   if (!processors) processors = sysconf(_SC_NPROCESSORS_ONLN);
   const char *e = getenv("EB_THREADS");
   long want = e && *e ? atol(e) : processors;
   if (want > 256) want = 256;
-  if (want > p.runs) want = (long)p.runs;
+  if (want > (n - 1) / grain + 1) want = (long)((n - 1) / grain + 1);
   if (eb_pool.pid != (long)getpid()) { /* the first loop, or a fork's child */
     pthread_mutex_init(&eb_pool.lock, 0), pthread_cond_init(&eb_pool.wake, 0);
     eb_pool.state = 0, eb_pool.threads = eb_pool.sleeping = eb_pool.busy = 0;
     eb_pool.pid = (long)getpid();
   }
-  if (want < 2 || eb_pool.busy) return eb_par_work(&p), p.what; /* a loop within a chunk of another: in order */
+  if (want < 2 || eb_pool.busy) return chunk(ctx, 0, n); /* a loop within a chunk of another: in order */
+  eb_par p = {chunk, ctx, n, grain, want, 0, INT64_MAX, 0, PTHREAD_MUTEX_INITIALIZER};
   eb_pool.busy = 1;
   uint64_t s = __atomic_load_n(&eb_pool.state, __ATOMIC_RELAXED) >> 17;
   while (eb_pool.threads < want - 1) { /* fewer than wanted: slower, no more */

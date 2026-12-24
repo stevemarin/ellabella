@@ -984,18 +984,20 @@ and is a function of the constant, 0 to 255, that gives the function of code; `(
 test for one made with `c-inline`.
 
 A loop whose iterations are independent runs over the machine's processors (138), with
-[lib/parallel.eb](../lib/parallel.eb): ``(par-for n grain (fn (i) `(vector-set! out ~i ...)))`` is code for one,
-threads taking `grain` iterations at a time. The iterations may write an `inout` slice at `i + c`, or at `i * w + j`
-with `j` a loop's within `0 .. w`, `c` and `w` the same for all; a loop where one iteration may touch what another
-writes is refused while the kernel is made, as is one that calls a C function not claimed `const` or `pure`. A
-reduction is `(par-blocks n block zero f join)`, `(par-fold n block zero step join)` or `(par-sum xs block)`: each
-block of `block` indices has its result, and they are joined in order, so a float's sum depends on `block` and not on
-the number of threads. Under `run` and in a plain kernel these are loops in order; `c-load` uses a thread per
-processor, or `EB_THREADS` of them, kept between loops (138a): they wait a little for the next one before they sleep,
-so a loop of 10 microseconds is worth dividing, and none is used if one grain covers it. C on its own (`c-emit`,
-`eb build` and the C `tune` times) has the same threads on Linux, so a grain can be chosen by `tune`. The answers are
-the same, and so are the traps: the one told is the first in order. In an iteration, a loop over a row, `i * w + j`,
-has 135's blocks, and [lib/vec.eb](../lib/vec.eb)'s loads and stores count for the elements they touch.
+[lib/parallel.eb](../lib/parallel.eb): ``(par-for n grain (fn (i) `(vector-set! out ~i ...)))`` is code for one. A
+thread takes `grain` iterations first, and then (138b) as many as would take it about 25 microseconds at the speed of
+its last ones, fewer near the end, so iterations may cost unevenly and processors differ. The iterations may write an
+`inout` slice at `i + c`, or at `i * w + j` with `j` a loop's within `0 .. w`, `c` and `w` the same for all; a loop
+where one iteration may touch what another writes is refused while the kernel is made, as is one that calls a C
+function not claimed `const` or `pure`. A reduction is `(par-blocks n block zero f join)`,
+`(par-fold n block zero step join)` or `(par-sum xs block)`: each block of `block` indices has its result, and they are
+joined in order, so a float's sum depends on `block` and not on the number of threads. Under `run` and in a plain
+kernel these are loops in order; `c-load` uses a thread per processor, or `EB_THREADS` of them, kept between loops
+(138a): they wait a little for the next one before they sleep, so a loop of 10 microseconds is worth dividing, and none
+is used if one grain covers it. C on its own (`c-emit`, `eb build` and the C `tune` times) has the same threads on
+Linux, so a grain can be chosen by `tune`. The answers are the same, and so are the traps: the one told is the first in
+order. In an iteration, a loop over a row, `i * w + j`, has 135's blocks, and [lib/vec.eb](../lib/vec.eb)'s loads and
+stores count for the elements they touch.
 
 A kernel's variant can be chosen by timing it (134). With [lib/tune.eb](../lib/tune.eb),
 `(tuner dir c-compile c-exec read-file write-file)` holds the effects it needs and the directory choices are kept in,

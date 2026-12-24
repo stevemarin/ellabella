@@ -1,0 +1,8 @@
+=== the same answers for any grain, as the plain C and run
+  growing: #t  shrinking: #t  spiky: #t
+  on 40, as run: #t
+=== the trap told is the first in order, however the runs fall
+  LangError: indexed: index out of range
+  as in order, 20 times: #t  none bad: #t
+=== the speed: rows of 0 to 5999 numbers, and as many numbers in even rows
+  growing and shrinking rows within 1.2 times of even ones (if the machine isn't busy): #t

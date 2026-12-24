@@ -1,0 +1,77 @@
+; 138b — parallel loops whose iterations cost unevenly
+;
+;   ./eb experiments/138b-uneven-loops.msp
+;
+; A parallel loop's threads took runs of grain iterations, so where the last
+; iterations are the long ones, as in a triangular loop, all waited for the
+; thread with the last run, the longer if its processor is a slow one. Now a
+; thread's next run is of as many iterations as would have taken it about 25
+; microseconds at its last run's speed, and of no more than its even share of
+; half of what is left. The grain is only the first run's.
+;
+; The acceptance test: a triangular loop within 1.2 times of the time of its
+; work divided evenly, which a loop of as much work in even rows takes.
+
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+(import "../lib/parallel.eb")
+(import "../lib/tune.eb")
+
+(def sig '((slice f64) (inout (slice f64))))
+(def (rows upto)                     ; b[i] = a[0] + ... + a[upto(i) - 1], each sum in order
+  (fn (grain) `(fn (a b) (let n (vector-length b)
+     ~(par-for `n (lift grain) (fn (i) `(vector-set! b ~i (let k ~(upto i `n) (letrec go (fn (j s) (if (>= j k) s (go (+ j 1) (+ s (vector-ref a j))))) (go 0 0.0))))))))))
+(def growing (rows (fn (i n) i)))
+(def shrinking (rows (fn (i n) `(- (- ~n ~i) 1))))
+(def even (rows (fn (i n) `(/ (- ~n 1) 2))))
+(def spiky (rows (fn (i n) `(if (= (mod ~i 97) 0) (- ~n 1) (mod ~i 7)))))      ; one row in 97 long
+(def (made name code) (kernel name sig 'i64 code))
+
+(print "=== the same answers for any grain, as the plain C and run")
+(def (random n s) (letrec go (fn (n s acc) (if (= n 0) (list->vector acc) (go (- n 1) (mod (+ (* s 1103515245) 12345) 2147483648) (cons (/ (int->float (mod s 1000)) 8.0) acc)))) (go n s nil)))
+(def (zeros n) (list->vector (map (fn (i) 0.0) (range 0 n))))
+(def (every f xs) (or (null? xs) (and (f (car xs)) (every f (cdr xs)))))
+(def xs (random 3000 5))
+(def (same? name rows)
+  (let plain ((c-load (made name (rows 1)) 'plain) xs (zeros 3000))
+    (every (fn (grain) (let k (c-load (made name (rows grain))) (every (fn (t) (equal? (k xs (zeros 3000)) plain)) (range 0 5)))) '(1 16 500 2999 3000))))
+(print "  growing:" (same? 'growing growing) " shrinking:" (same? 'shrinking shrinking) " spiky:" (same? 'spiky spiky))
+(def (small rows) (let* ((b (transient (zeros 40))) (a (random 40 9)) (r ((run (rows 4)) a b))) (equal? (freeze! b) (cadr ((c-load (made 'small (rows 4))) a (zeros 40))))))
+(print "  on 40, as run:" (every small (list growing shrinking spiky)))
+
+(print "=== the trap told is the first in order, however the runs fall")
+(def index-code                      ; rows that cost their number, then a read of a at what the row says
+  `(fn (ix a b) ~(par-for `(vector-length ix) `8
+     (fn (i) `(vector-set! b ~i (+ (vector-ref a (vector-ref ix ~i)) (letrec go (fn (j s) (if (>= j ~i) s (go (+ j 1) (bit-xor s j)))) (go 0 0))))))))
+(def indexed (kernel 'indexed '((slice i64) (slice i64) (inout (slice i64))) 'i64 index-code))
+(def threads (c-load indexed))
+(def in-order (c-load indexed 'plain))
+(def (put v i x) (let b (transient v) (do (vector-set! b i x) (freeze! b))))
+(def twos (list->vector (map (fn (i) 2) (range 0 5000))))
+(def (first-line s) (let k (string-find s "\n" 0) (if (< k 0) s (substring s 0 k))))
+(def (told k ix) (let r (try (fn () (k ix (vector 7 8 9) twos))) (if (car r) "none" (first-line (cdr r)))))
+(def bad (put (put (put twos 4990 3) 4000 -1) 1234 9223372036854775807))
+(print " " (told threads bad))
+(print "  as in order, 20 times:" (every (fn (t) (equal? (told threads bad) (told in-order bad))) (range 0 20)) " none bad:" (equal? (threads twos (vector 7 8 9) twos) (in-order twos (vector 7 8 9) twos)))
+
+(print "=== the speed: rows of 0 to 5999 numbers, and as many numbers in even rows")
+(def dir (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/138b.XXXXXX")))
+(def setup "static volatile int64_t n = 6000; static double A[6000], B[6000];
+__attribute__((constructor)) static void fill(void) { for (int i = 0; i < 6000; i++) A[i] = i * 0.1; }
+")
+(def kernels (list (made 'even_rows (even 16)) (made 'growing_rows (growing 64)) (made 'shrinking_rows (shrinking 64)) (made 'spiky_rows (spiky 64))))
+(def (call f) (string-append f "((msp_slice_f64){A, n}, (msp_mslice_f64){B, n})"))
+(def (nth xs k) (if (= k 0) (car xs) (nth (cdr xs) (- k 1))))
+(def (within? ts) (let t (/ (* 12 (car ts)) 10) (and (<= (nth ts 1) t) (<= (nth ts 2) t))))
+(def (tries ts k)                    ; a busy machine: the least times of up to 30 measurements
+  (let* ((new (caddr (tune-times (tuner (string-append dir "/" (show k)) c-compile c-exec read-file write-file) (map kernel-fast kernels) setup call)))
+         (ts (if (null? ts) new (map (fn (j) (if (< (nth ts j) (nth new j)) (nth ts j) (nth new j))) (range 0 (length ts))))))
+    (if (or (= k 30) (and (> k 1) (within? ts))) ts (tries ts (+ k 1)))))
+(def times (tries nil 0))
+;; threads need processors: with half of them at other work, which a whole test suite does, nothing is said of the speed
+(def (at-work) (let s (c-exec "sh" (list "-c" "cut -d' ' -f4 /proc/loadavg | cut -d/ -f1; nproc")) (let ns (numbers (string-append s "\n")) (>= (* 2 (- (car ns) 1)) (cadr ns)))))
+(def (numbers s) (letrec go (fn (i n acc) (if (= i (string-length s)) (foldl (fn (r x) (cons x r)) nil acc)
+                                              (let c (string-ref s i) (if (= c 10) (go (+ i 1) 0 (cons n acc)) (go (+ i 1) (+ (* 10 n) (- c 48)) acc))))) (go 0 0 nil)))
+(print "  growing and shrinking rows within 1.2 times of even ones (if the machine isn't busy):" (or (within? times) (at-work)))
+(if (pair? (command-line)) (print "  ps, even, growing, shrinking, spiky:" times) nil)
+(def cleaned (c-exec "rm" (list "-r" dir)))

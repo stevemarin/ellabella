@@ -6,9 +6,10 @@
 ;; processor), with the same answers, bit for bit, and the same traps.
 ;;
 ;;   (par-for n grain f)   (f i) for each i of 0 .. n, for its effects; its
-;;                         value is 0. Threads take grain iterations at a
-;;                         time: enough that a run takes 10 microseconds or
-;;                         more. A loop of one run starts no thread
+;;                         value is 0. A thread takes grain iterations, enough
+;;                         that they take some microseconds, and then runs of
+;;                         about 25 microseconds, whatever each iteration
+;;                         costs (138b). n within one grain starts no thread
 ;;   (par-blocks n block zero f join)
 ;;                         0 .. n in blocks of block indices (the last may be
 ;;                         shorter): (f lo hi) for each, then their results

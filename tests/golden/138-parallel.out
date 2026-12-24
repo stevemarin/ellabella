@@ -43,9 +43,9 @@
   blocks that write: OffshoreError: the iterations of a parallel loop must be independent: one may touch an element of out_2 that another writes, at 0
   at 138-parallel.msp:118
 === many elements, by threads and by one
-  a reduction, by threads over 2 times as fast as by one: #t
+  a reduction, by threads over 2 times as fast as by one (if the machine isn't busy): #t
   the same sum, bit for bit: #t 3.14159265358979
-  a stencil of 40 steps, by threads over 2 times as fast as by one: #t
+  a stencil of 40 steps, by threads over 2 times as fast as by one (if the machine isn't busy): #t
   the same elements, bit for bit: #t
   and as run's: #t
   par-sum of them as run's: #t
