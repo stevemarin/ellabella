@@ -4,7 +4,7 @@
 (def (foldl f z xs) (if (null? xs) z (foldl f (f z (car xs)) (cdr xs))))
 (def (length xs) (list-length xs))   ; jumps inside a packed list (126)
 (def (nth xs i) (car (list-drop xs i)))
-(def (range a b) (if (>= a b) nil (cons a (range (+ a 1) b))))
+(def (range a b) (if (and (int? a) (int? b)) (int-range a b) (if (>= a b) nil (cons a (range (+ a 1) b)))))   ; its two ends, walked (145); of code, code
 (def (assoc k al) (cond ((null? al) #f) ((eq? k (car (car al))) (car al)) (else (assoc k (cdr al)))))
 (def (cadr x) (car (cdr x)))
 (def (caddr x) (car (cdr (cdr x))))

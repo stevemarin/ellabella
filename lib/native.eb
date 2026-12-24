@@ -509,7 +509,7 @@
    (list 'builder-growths 1 (fn (a) (builder-growths (a0 a))))
    (list 'warming-up? 0 (fn (a) #t))   ; the evaluator runs it: a function not compiled yet (120c)
    (list 'list-drop 2 (fn (a) (list-drop (a0 a) (a1 a))))   ; base.eb's nth and length (126): a jump in a run
-   (list 'list-length 1 (fn (a) (list-length (a0 a))))
+   (list 'list-length 1 (fn (a) (list-length (a0 a)))) (list 'int-range 2 (fn (a) (int-range (a0 a) (a1 a))))   ; (145)
    (list 'cdr 1 (fn (a) (cdr (pair-of "cdr" (a0 a)))))
    (list 'cons 2 (fn (a) (m-new! (cons (a0 a) (a1 a)) 0)))   ; m-: the meters see it (66)
    (list 'list -1 (fn (a) (m-relist (frame->list a 0))))

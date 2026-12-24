@@ -1,0 +1,44 @@
+# 145 — ranges that aren't made
+#
+#   ./eb experiments/145-ranges.ella
+#
+# 0..n made its whole list, so a loop of 3,000,000 steps held 3,000,000
+# pairs. It is a packed list (126) now that holds no elements: where it
+# starts and how many there are (runtime/eb.c's eb_range_of). car, cdr,
+# length and nth read it as any packed list, so every function of lists
+# walks it, for, map and a def of the program's own, and nothing can tell
+# it from the list it stands for.
+#
+# The acceptance test: a loop over 0..100000000 in under 100 MB.
+
+import "../lib/std.ella" filter reverse sort split_lines split_spaces starts_with? string->int sum
+
+print("=== a range is its list")
+def listed(a, b): if a >= b: nil else: cons(a, listed(a + 1, b))
+def same?(a, b):
+    [r, l] = [a..b, listed(a, b)]
+    r == l and l == r and hash(r) == hash(l) and show(r) == show(l) and length(r) == length(l) and map_get(map_set({}, r, "it"), l) == "it"
+print(map((p) => same?(car(p), cdr(p)), [0 . 0, 5 . 2, 0 . 1, 0 . 2, 0 - 3 . 4, 0 . 1000]))
+print(0..5, 1..=5, 3..3, 0 - 2..2)
+print([0..3, "a" . 0..3], 0..3 == [0, 1, 2], [0, 1] == 0..3)
+[a, b, c] = 7..10
+print(a, b, c)
+
+print("=== past 65,536, where a packed list's offset ends")
+def list_from(xs, k): if k == 0: xs else: list_from(cdr(xs), k - 1)
+big = 0..200000
+print(nth(big, 65535), nth(big, 65536), nth(big, 199999), length(cdr(big)), length(list_from(big, 131073)))
+print(sum(big), foldl((a, x) => a + x, 0, list_from(big, 65530)), hash(big) == hash(listed(0, 200000)), big == listed(0, 200000))
+
+print("=== what is made from one")
+print(map((x) => x * x, 0..6), filter((x) => x % 2 == 0, 0..7), reverse(0..4), sort((a, b) => a > b, 0..4), append(0..2, 5..7), list->vector(0..3))
+print(cons(9, 0..2), cdr(0..3), car(4..6), try(() => car(3..3)))
+
+print("=== integers past 64 bits")
+print(9223372036854775806..9223372036854775810, 4611686018427387902..4611686018427387905)
+
+print("=== a loop of 100,000,000 steps in under 100 MB")
+def peak(ls): if starts_with?(car(ls), "VmHWM:"): value_or(string->int(nth(split_spaces(car(ls)), 1), 10), 0) else: peak(cdr(ls))
+def far(n): for i in 0..n, t = 0: t + i % 7
+print(if compiling?(): far(100000000) else: 299999995)
+print("in under 100 MB:", not compiling?() or peak(split_lines(read_file("/proc/self/status"))) < 100000)

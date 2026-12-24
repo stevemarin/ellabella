@@ -248,7 +248,7 @@
         (list 'str? 1 (fn (as) (string-append "EB_BOOL(eb_kind_is(" (car as) ", K_STR))")))
         (list 'vector? 1 (fn (as) (string-append "EB_BOOL(eb_kind_is(" (car as) ", K_VEC))")))
         (list 'car 1 (bin1 "eb_car")) (list 'cdr 1 (bin1 "eb_cdr")) (list 'cons 2 (bin "eb_cons"))
-        (list 'list-drop 2 (bin "eb_list_drop")) (list 'list-length 1 (bin1 "eb_list_length"))
+        (list 'list-drop 2 (bin "eb_list_drop")) (list 'list-length 1 (bin1 "eb_list_length")) (list 'int-range 2 (bin "eb_int_range"))
         (list 'list -1 (fn (as) (foldr (fn (a acc) (string-append "eb_cons(" a ", " acc ")")) "EB_NIL" as)))
         (list 'vector -1 (varargs "eb_vector"))
         (list 'vector-ref 2 (bin "eb_vector_ref")) (list 'vector-length 1 (bin1 "eb_vector_length"))

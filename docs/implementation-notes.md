@@ -819,6 +819,8 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   module-level one's (`eb_direct_tiered`, which reads the tier's slots 1, 2, 5 and 9, so a change to `tier-new`'s
   layout changes it too), unless something watches calls. No `try` is between them and their caller, so `eb_jit_pcall`
   gives an error the position compiled code was at, before its own.
+- Since 145 a run (126) with raw words is a range: its first integer and how many. Code that reads a run's elements
+  goes through `eb_pcar`, `eb_pcdr`, `EB_RUN_N`, `EB_RUN_TAIL` and `eb_run_drop`, never its fields.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-done.md record results.
 - `tests/golden/`: expected output of every experiment, interpreted (`NN.out`) and compiled where that differs

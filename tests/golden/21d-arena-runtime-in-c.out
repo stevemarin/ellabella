@@ -11,11 +11,11 @@
     arena, returns #time #time/object  peak   365 KiB  per call #time  copied     0 at #time  collections  29 +   0  use-after-free 0
     arena, tail calls #time #time/object  peak    12 KiB  per call #time  copied  1351 at #time  collections   0 +  34  use-after-free 0
 
-=== 17 tri-sum with lists, n = 200  objects 60101  calls 100706  tail calls 20303
-    malloc, never free #time #time/object  peak  1876 KiB
-    arena, never collect #time #time/object  peak  1876 KiB
-    arena, returns #time #time/object  peak  1250 KiB  per call #time  copied 39765 at #time  collections  75 +   0  use-after-free 0
-    arena, tail calls #time #time/object  peak  1246 KiB  per call #time  copied 39765 at #time  collections  73 +   2  use-after-free 0
+=== 17 tri-sum with lists, n = 200  objects 40001  calls 80606  tail calls 20303
+    malloc, never free #time #time/object  peak  1248 KiB
+    arena, never collect #time #time/object  peak  1248 KiB
+    arena, returns #time #time/object  peak   804 KiB  per call #time  copied 49602 at #time  collections  10 +   0  use-after-free 0
+    arena, tail calls #time #time/object  peak   827 KiB  per call #time  copied 56430 at #time  collections   5 +   6  use-after-free 0
 
 === 18 query, interpreted  objects 71889  calls 119589  tail calls 43576
     malloc, never free #time #time/object  peak  2254 KiB

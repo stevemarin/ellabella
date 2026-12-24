@@ -118,16 +118,16 @@ zz       (9 9) => (436 436 436) agree
 zz       (12 5) => (63 63 63) agree
 
 --- sum of squares of evens below 1000
-lists         => 166167000   steps: 58041
+lists         => 166167000   steps: 43047
 streams       => 166167000   steps: 61076
 staged        => 166167000   steps: 24015
 hand-written  => 166167000   steps: 23015
 --- sum of x*y for y < x < 60 (1770 pairs)
-lists         => 1531345   steps: 121923
+lists         => 1531345   steps: 94839
 streams       => 1531345   steps: 221086
 staged        => 1531345   steps: 40336
 hand-written  => 1531345   steps: 33255
 --- zip of two nested streams, n = m = 60
-lists         => 1392059   steps: 189811
+lists         => 1392059   steps: 134743
 streams       => 1392059   steps: 426688
 staged        => 1392059   steps: 61703

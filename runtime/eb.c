@@ -170,13 +170,20 @@ enum { K_PAIR = 1, K_BOX, K_STR, K_CLO, K_VEC, K_REC, K_BLD, K_MAP, K_HNODE, K_F
    run of n elements is n + 2 words where n pairs are 3n, and the k-th cdr
    is a jump. The copy at a return packs a chain of pairs it copies into
    one run, each pair forwarded to its place in it, so what shared a pair
-   shares the run (eq? sees only atoms anyway); vector->list makes runs. */
+   shares the run (eq? sees only atoms anyway); vector->list makes runs.
+   A range (145), (range a b), is a run that holds no elements: its raw
+   words are the first and how many, its field its tail, nil. One past the
+   offset a word has room for is a new object, so walking it allocates 4
+   words in 65,536 steps, and only EB_RUN_N, eb_pcar and eb_run_drop tell
+   the two apart. */
 #define EB_RUN_TAG ((V)4)
 #define EB_RUN_MAX 65535L
 #define EB_ISRUN(v) (((v) & 7) == EB_RUN_TAG)
 #define EB_RUN_OBJ(v) ((V *)((v) & (((V)1 << 48) - 8)))
 #define EB_RUN_OFF(v) ((long)((v) >> 48))
-#define EB_RUN_N(r) (EB_NFIELDS(r) - 1) /* its elements */
+#define EB_RUN_RANGE(r) (EB_RAW(r) != 0) /* a range (145) */
+#define EB_RUN_N(r) (EB_RUN_RANGE(r) ? (long)(r)[2] : EB_NFIELDS(r) - 1) /* its elements */
+#define EB_RUN_TAIL(r) ((r)[EB_RAW(r) + EB_NFIELDS(r)])
 #define EB_REFOBJ(v) (EB_ISRUN(v) ? EB_RUN_OBJ(v) : EB_OBJ(v)) /* an object, or a run's: v is one */
 #define EB_ISREF(v) (EB_ISPTR(v) || EB_ISRUN(v))
 static inline V eb_run_ref(V *r, long off) { return (V)r | ((V)off << 48) | EB_RUN_TAG; }
@@ -922,13 +929,25 @@ static const char *eb_sym_name(V s) { return eb_sym_names[s >> 3]; }
 static inline int eb_kind_is(V v, long k) { return EB_ISPTR(v) && EB_KIND(EB_OBJ(v)) == k; }
 static inline int eb_is_pair(V v) { return EB_ISRUN(v) || eb_kind_is(v, K_PAIR); }
 static inline V eb_pcar(V v) { /* v a pair, or in a run */
-  return EB_ISRUN(v) ? EB_RUN_OBJ(v)[1 + EB_RUN_OFF(v)] : EB_OBJ(v)[1];
+  if (!EB_ISRUN(v)) return EB_OBJ(v)[1];
+  V *r = EB_RUN_OBJ(v);
+  long off = EB_RUN_OFF(v);
+  return EB_RUN_RANGE(r) ? EB_FIX((long)r[1] + off) : r[1 + off];
+}
+static V eb_range_of(long from, long n) { /* from, from + 1, ...: n of them, fixnums */
+  if (n <= 0) return EB_NIL;
+  V *r = eb_alloc(K_RUN, 2, 1);
+  r[1] = (V)from, r[2] = (V)n, r[3] = EB_NIL;
+  return eb_run_ref(r, 0);
+}
+static inline V eb_run_drop(V *r, long off) { /* r's elements from off on, off < its length */
+  return off <= EB_RUN_MAX ? eb_run_ref(r, off) : eb_range_of((long)r[1] + off, (long)r[2] - off);
 }
 static inline V eb_pcdr(V v) {
   if (!EB_ISRUN(v)) return EB_OBJ(v)[2];
   V *r = EB_RUN_OBJ(v);
   long off = EB_RUN_OFF(v) + 1, n = EB_RUN_N(r);
-  return off < n ? eb_run_ref(r, off) : r[1 + n];
+  return off < n ? eb_run_drop(r, off) : EB_RUN_TAIL(r);
 }
 static inline V eb_cons(V a, V d) {
   V *p = eb_alloc(K_PAIR, 0, 2);
@@ -977,8 +996,8 @@ static V eb_list_drop(V xs, V k) {
     if (EB_ISRUN(xs)) {
       V *r = EB_RUN_OBJ(xs);
       long off = EB_RUN_OFF(xs), left = EB_RUN_N(r) - off;
-      if (n < left) return eb_run_ref(r, off + n);
-      n -= left, xs = r[1 + EB_RUN_N(r)];
+      if (n < left) return eb_run_drop(r, off + n);
+      n -= left, xs = EB_RUN_TAIL(r);
     } else xs = eb_cdr(xs), n--;
   }
   return xs;
@@ -988,7 +1007,7 @@ static V eb_list_length(V xs) {
   while (xs != EB_NIL) {
     if (EB_ISRUN(xs)) {
       V *r = EB_RUN_OBJ(xs);
-      n += EB_RUN_N(r) - EB_RUN_OFF(xs), xs = r[1 + EB_RUN_N(r)];
+      n += EB_RUN_N(r) - EB_RUN_OFF(xs), xs = EB_RUN_TAIL(r);
     } else xs = eb_cdr(xs), n++;
   }
   return EB_FIX(n);
@@ -1205,6 +1224,15 @@ static V eb_list_of(long n, const V *xs) {
     n -= k;
   }
   if (n == 1) r = eb_cons(xs[0], r);
+  return r;
+}
+/* (int-range a b): the integers from a up to b, b not one of them (145) */
+static V eb_int_range(V a, V b) {
+  if (EB_ISFIX(a) && EB_ISFIX(b)) return eb_range_of(EB_UNFIX(a), EB_UNFIX(b) - EB_UNFIX(a));
+  long n = 0;
+  for (V x = a; EB_TRUTHY(eb_lt(x, b)); x = eb_add(x, EB_FIX(1))) n++; /* some past a fixnum: a list */
+  V r = EB_NIL;
+  while (n-- > 0) r = eb_cons(eb_add(a, EB_FIX(n)), r);
   return r;
 }
 static V eb_vector_to_list(V v) {

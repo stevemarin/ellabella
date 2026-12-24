@@ -5,15 +5,15 @@
   generated: ((functions . 3) (local . 0) (escaping . 1) (constants . 0) (sites) (state 1 1 1) (nodes . 57))
 
 === 17: stream pipelines (n = 200; zz: n = 30, m = 20)
-  sq-evens  lists              pairs: 400  closures: 2
+  sq-evens  lists              pairs: 200  closures: 2
             unstaged streams   pairs: 3  closures: 1011
             fused              pairs: 0  closures: 1
             hand-written       pairs: 0  closures: 1
-  tri-sum   lists              pairs: 59900  closures: 201
+  tri-sum   lists              pairs: 39800  closures: 201
             unstaged streams   pairs: 121404  closures: 202609
             fused              pairs: 0  closures: 2
             hand-written       pairs: 0  closures: 201
-  zz        lists              pairs: 1550  closures: 2
+  zz        lists              pairs: 855  closures: 2
             unstaged streams   pairs: 3369  closures: 4170
             fused              pairs: 0  closures: 6
   sq-evens: ((functions . 1) (local . 0) (escaping . 0) (constants . 0) (sites) (state 2) (nodes . 47))

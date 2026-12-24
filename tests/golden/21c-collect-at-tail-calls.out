@@ -7,9 +7,9 @@
     returns              peak 7539  copied 0 (0%)  at returns 29  at tail calls 0  use-after-free 0
     returns, tail calls  peak 261  copied 1351 (17%)  at returns 0  at tail calls 34  use-after-free 0
 
-=== 17 tri-sum with lists, n = 200  allocated 60101  ideal peak 20301
-    returns              peak 40057  copied 39765 (66%)  at returns 75  at tail calls 0  use-after-free 0
-    returns, tail calls  peak 39930  copied 39765 (66%)  at returns 73  at tail calls 2  use-after-free 0
+=== 17 tri-sum with lists, n = 200  allocated 40001  ideal peak 20100
+    returns              peak 25788  copied 49602 (124%)  at returns 10  at tail calls 0  use-after-free 0
+    returns, tail calls  peak 26494  copied 56430 (141%)  at returns 5  at tail calls 6  use-after-free 0
 
 === 18 query, interpreted  allocated 71889  ideal peak 79
     returns              peak 18742  copied 1227 (1%)  at returns 266  at tail calls 0  use-after-free 0
