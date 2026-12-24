@@ -1,0 +1,25 @@
+=== which loops have blocks, and which of those cc vectorizes
+  evens 1 vectorized
+  dot8 1 vectorized
+  sum16 1 vectorized
+  bright 1 vectorized
+  spread 1 vectorized
+  clip 1 vectorized
+  quarters 1 vectorized
+  row 1 vectorized
+  add_row 1 vectorized
+=== the same answers and the same traps
+  evens 48 inputs, 10 trap, 0 differ
+  quarters 48 inputs, 5 trap, 0 differ
+  spread 48 inputs, 20 trap, 0 differ
+  dot8 16 inputs, 0 trap, 0 differ
+  sum16 16 inputs, 0 trap, 0 differ
+  bright 32 inputs, 0 trap, 0 differ
+  clip 40 inputs, 12 trap, 0 differ
+  row 11 inputs, 6 trap, 0 differ
+  add_row 7 inputs, 3 trap, 0 differ
+  and run: #t #t
+=== the speed, on 10,000 numbers
+  a u8 dot product at least twice as fast as 135's: #t
+  a filter's sum: #t
+  with one number in it too large for a block: #t

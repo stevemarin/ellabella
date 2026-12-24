@@ -560,6 +560,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `c-function` values whose header is their definition's text, starting `#ifndef MSP_INLINE_`. `cf-declare!` (cgen.eb)
   puts that text in the unit instead of an `#include`, and `inline-arg` passes a slice whole. More than 4 lanes are a
   struct of 4-lane parts: GCC kept a 64-byte vector in memory on AVX2, and its dot product was slower than scalar.
+- Since 135a a block of 135's may fail and the loop go on with blocks later: `cgen.eb`'s `fl-*` emit an outer loop
+  whose checked part runs a budget of iterations that doubles, so a loop of bad blocks costs little more than the plain
+  one. Every value has a width, from its element type and the operators over it, and those of at most 31 bits are
+  `int32_t`; their sums over a block are bounded by 1024 of them, and added to the 64-bit accumulator after it. A
+  branch becomes `c ? x : y` with both sides computed, so only what can't trap (or whose check is the block's) goes in
+  one.
 - Since 135 `c-load` makes a kernel again with cgen.eb's `fast` set (`kernel-made`, native.eb), so `kernel-source`
   still shows the plain C. `fast-letrec` and `fast-while` put blocks before a loop's own C and change nothing after
   them. A block commits only if the OR of `x + 2^k` over its unknown operands has no bit above `k`, with `k` the

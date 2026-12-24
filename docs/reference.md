@@ -918,11 +918,16 @@ code, so it runs only while `with-resource` is interpreted.
 rewrite, blocks of 1024 iterations that `cc` can vectorize. A block computes wrapping and checks that its values are
 too small for any sum or product in it to overflow; the first block that isn't so, and the rest, go through the checked
 loop. Answers and traps are those of the plain C, bit for bit. Such a loop has counters that step by 1, integer
-accumulators that add terms, and stores to slices it doesn't read. A filter, a float's sum, `/`, and a loop that stores
-its running sum keep only the checked loop. `(kernel-fast k)` is the kernel with that C, for `kernel-source`, `c-time`
-and `c-emit`; its `kernel-report` counts the loops with blocks as `block-loops`. `(c-load k 'plain)` loads the kernel's
-own C at `-O2`, and `(c-load k 'check-proofs)` that C with its proofs checked. `c-compile` and `c-time` use the
-machine's flags for C with the line `/* msp: native */`; `c-emit` and `eb build` write no such line.
+accumulators that add terms or keep the least or the greatest, and stores to slices that it reads, if at all, at the
+index it stores to. A filter's sum is one (135a), an `if` in it computed both ways, and so are `/` and `%` by a
+constant, a store through `as-u8` and the other sized integers, checked for a block at once, and an index `i * w + j`
+whose `i * w` stays the same. What needs at most 31 bits is computed in 32: a `u8` dot product has lanes of 32 bits.
+After a block fails, the checked loop does the next 1024 iterations and blocks are tried again, after twice as many
+each time. A float's sum and a loop that stores its running sum keep only the checked loop. `(kernel-fast k)` is the
+kernel with that C, for `kernel-source`, `c-time` and `c-emit`; its `kernel-report` counts the loops with blocks as
+`block-loops`. `(c-load k 'plain)` loads the kernel's own C at `-O2`, and `(c-load k 'check-proofs)` that C with its
+proofs checked. `c-compile` and `c-time` use the machine's flags for C with the line `/* msp: native */`; `c-emit` and
+`eb build` write no such line.
 
 Vectors written by the program are [lib/vec.eb](../lib/vec.eb)'s (136): `(vec t n)` is the operations on `n` lanes (2,
 4, 8 or 16) of `i64` or `f64`, and each, such as `(vec-add v a b)` or `(vec-load v xs i)`, takes code and returns code.

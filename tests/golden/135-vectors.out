@@ -9,9 +9,9 @@
   axpy 1 vectorized
   hash 1 vectorized
   prefix 0 scalar
-  evens 0 scalar
+  evens 1 vectorized
   fsum 0 vectorized
-  halves 0 scalar
+  halves 1 vectorized
 === the same answers and the same traps
   -2.5 and 2.5 round to -2.0 2.0
   dot 97 inputs, 53 trap, 0 differ

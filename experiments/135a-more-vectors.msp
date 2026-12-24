@@ -1,0 +1,126 @@
+; 135a — more loops cc can vectorize
+;
+;   ./eb experiments/135a-more-vectors.msp
+;
+; 135's blocks (1024 iterations computed wrapping, then checked at once) now
+; take a filter, as a sum of (cond ? x : 0); a least or a greatest; a store
+; through as-u8, whose range is checked for the block; and an index i * w + j
+; whose i * w the loop doesn't change. Values known to need at most 31 bits
+; are computed in 32, so a sum of bytes, or of products of bytes, has lanes
+; of 32 bits, not 64. When a block fails, the checked loop does the next
+; iterations, then blocks are tried again: 1024, then twice as many each time.
+;
+; The acceptance test: a filter's sum and a u8 dot product at least twice as
+; fast as 135's C (135a/blocks-135.c), with the same answers and traps, and
+; WP's proof of their memory accesses (tests/verify.py).
+
+(import "../lib/streams.eb")
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+(import "../lib/tune.eb")
+
+;; ---------------------------------------- the kernels
+(def ints '(slice i64))
+(def evens-code `(fn (xs) ~(s-sum (s-filter (fn (x) `(= (mod ~x 2) 0)) (s-of-vector `xs)))))
+(def dot-code `(fn (a b) ~(s-sum (s-zip-with (fn (x y) `(* ~x ~y)) (s-of-vector `a) (s-of-vector `b)))))
+(def bright-code                     ; how many of xs are over k, and their sum
+  `(fn (xs k) (letrec loop (fn (i n s) (if (>= i (vector-length xs)) (+ (* 1000000 n) s)
+                                           (let x (vector-ref xs i) (if (> x k) (loop (+ i 1) (+ n 1) (+ s x)) (loop (+ i 1) n s)))))
+                (loop 0 0 0))))
+(def spread-code                     ; greatest less least, by a while
+  `(fn (xs) (let i 0 (let lo 9223372036854775807 (let hi -9223372036854775807
+     (do (while (< i (vector-length xs))
+           (set! lo (if (< (vector-ref xs i) lo) (vector-ref xs i) lo))
+           (set! hi (if (> hi (vector-ref xs i)) hi (vector-ref xs i)))
+           (set! i (+ i 1)))
+         (- hi lo)))))))
+(def clip-code                       ; a picture made brighter: bytes, a trap past them
+  `(fn (xs out k) (letrec loop (fn (i) (if (>= i (vector-length xs)) 0
+                     (do (vector-set! out i (as-u8 (+ (vector-ref xs i) k))) (loop (+ i 1))))) (loop 0))))
+(def evens-while-code
+  `(fn (xs) (let i 0 (let s 0 (do (while (< i (vector-length xs))
+                                    (if (= (mod (vector-ref xs i) 4) 0) (set! s (+ s (/ (vector-ref xs i) 4))) 0)
+                                    (set! i (+ i 1))) s)))))
+(def row-code                        ; row i of a w-wide a, times row k of b
+  `(fn (a b i k w) (letrec loop (fn (j s) (if (>= j w) s (loop (+ j 1) (+ s (* (vector-ref a (+ (* i w) j)) (vector-ref b (+ j (* k w)))))))) (loop 0 0))))
+(def add-row-code                    ; out's row i has a's row i, times x, added: the element read is the one written
+  `(fn (x a out i w) (letrec loop (fn (j) (if (>= j w) 0
+                       (do (vector-set! out (+ (* i w) j) (+ (vector-ref out (+ (* i w) j)) (* x (vector-ref a (+ (* i w) j))))) (loop (+ j 1))))) (loop 0))))
+
+(def evens  (kernel 'evens (list ints) 'i64 evens-code 'fast))
+(def dot8   (kernel 'dot8 '((slice u8) (slice i8)) 'i64 dot-code 'fast))
+(def sum16  (kernel 'sum16 '((slice i16)) 'i64 `(fn (xs) ~(s-sum (s-of-vector `xs))) 'fast))
+(def bright (kernel 'bright '((slice u8) i64) 'i64 bright-code 'fast))
+(def spread (kernel 'spread (list ints) 'i64 spread-code 'fast))
+(def clip   (kernel 'clip '((slice u8) (inout (slice u8)) i64) 'i64 clip-code 'fast))
+(def quarters (kernel 'quarters (list ints) 'i64 evens-while-code 'fast))
+(def row    (kernel 'row (list ints ints 'i64 'i64 'i64) 'i64 row-code 'fast))
+(def add-row (kernel 'add_row '(f64 (slice f64) (inout (slice f64)) i64 i64) 'i64 add-row-code 'fast))
+(def all (list evens dot8 sum16 bright spread clip quarters row add-row))
+
+(print "=== which loops have blocks, and which of those cc vectorizes")
+(def (blocks k) (cdr (assoc 'block-loops (kernel-report k))))
+(def dir (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/135a.XXXXXX")))
+(def (vectorized k)
+  (let path (string-append dir "/" (symbol->string (kernel-name k)) ".c")
+    (do (write-file path (string-append c-prelude (kernel-source k)))
+        (c-exec "sh" (list "-c" (string-concat (list "gcc -O3 -march=x86-64-v3 -fopenmp-simd -ffp-contract=off -std=c11 -fopt-info-vec -c -o /dev/null " path
+                                                    " 2>&1 | grep -c 'loop vectorized' || true")))))))
+(def seen (par-map (fn (k) (if (equal? (vectorized k) "0") "scalar" "vectorized")) all))
+(def (each2 f xs ys) (if (null? xs) nil (do (f (car xs) (car ys)) (each2 f (cdr xs) (cdr ys)))))
+(each2 (fn (k s) (print " " (kernel-name k) (blocks k) s)) all seen)
+
+(print "=== the same answers and the same traps")
+(def (next s) (mod (+ (* s 1103515245) 12345) 2147483648))
+(def (random n s f) (letrec go (fn (n s acc) (if (= n 0) (list->vector acc) (go (- n 1) (next s) (cons (f (/ s 8)) acc)))) (go n s nil)))
+(def (small r) (- (mod r 201) 100))
+(def (any r) (- (mod (* (+ r 1) 6364136223846793) 9223372036854775807) (if (= (mod r 2) 0) 0 9223372036854775807)))
+(def (between lo hi) (fn (r) (+ lo (mod r (+ 1 (- hi lo))))))
+(def (put v i x) (if (>= i (vector-length v)) v (let b (transient v) (do (vector-set! b i x) (freeze! b)))))
+(def lengths '(0 1 7 1023 1024 1025 2600 9000))
+(def (appends xss) (foldl (fn (acc xs) (append acc xs)) nil xss))
+;; small numbers; with one too large for a block, in the first, the second or a later one; any i64
+(def (inputs n)
+  (let v (random n (+ n 1) small)
+    (list v (put v 5 4611686018427387904) (put v 1500 -9223372036854775807) (put (put v 3 4611686018427387904) 7000 4611686018427387904)
+          (put (put v 3 9223372036854775806) 5000 9223372036854775806) (random n (+ n 7) any))))
+(def vectors (appends (map inputs lengths)))
+(def (outcome f args) (try (fn () (apply f args))))
+(def (count-if f xs) (foldl (fn (n x) (if (f x) (+ n 1) n)) 0 xs))
+(def (agree k cases)
+  (let* ((fast (c-load k)) (plain (c-load k 'plain)) (rs (map (fn (c) (cons (outcome fast c) (outcome plain c))) cases)))
+    (print " " (kernel-name k) (length rs) "inputs," (count-if (fn (r) (not (car (car r)))) rs) "trap,"
+           (count-if (fn (r) (not (equal? (car r) (cdr r)))) rs) "differ")))
+(def (bytes n s) (random n s (between 0 255)))
+(agree evens (map list vectors))
+(agree quarters (map list vectors))
+(agree spread (map list vectors))
+(agree dot8 (append (map (fn (n) (list (bytes n (+ n 3)) (random n (+ n 5) (between -128 127)))) lengths)
+                    (map (fn (n) (list (random n 1 (fn (r) 255)) (random n 1 (fn (r) -128)))) lengths)))
+(agree sum16 (append (map (fn (n) (list (random n n (between -32768 32767)))) lengths) (map (fn (n) (list (random n 1 (fn (r) -32768)))) lengths)))
+(agree bright (appends (map (fn (k) (map (fn (n) (list (bytes n (+ n 3)) k)) lengths)) '(-1 0 100 255))))
+(agree clip (appends (map (fn (k) (map (fn (n) (list (random n (+ n 3) (between 20 200)) (random n 1 (fn (r) 0)) k)) lengths)) '(-20 0 55 56 9223372036854775807))))
+(def grid (random 9000 11 small))
+(agree row (map (fn (as) (append (list grid grid) as))
+                '((0 1 100) (89 3 100) (90 3 100) (2 1 3000) (3 1 3000) (0 0 0) (-1 0 100) (4611686018427387904 0 4) (1 4611686018427387904 4) (4294967296 1 4294967296) (0 2 2500))))
+(def fgrid (random 9000 12 (fn (r) (/ (int->float r) 7.0))))
+(agree add-row (map (fn (as) (append (list 0.1 fgrid fgrid) as)) '((0 100) (89 100) (90 100) (2 3000) (3 3000) (-1 100) (0 0))))
+;; run says the same, where the numbers are small
+(def (as-run k code args) (equal? ((c-load k) (car args)) ((run code) (car args))))
+(print "  and run:" (as-run evens evens-code (list grid)) (as-run quarters `(fn (xs) ~(s-sum (s-map (fn (x) `(/ ~x 4)) (s-filter (fn (x) `(= (mod ~x 4) 0)) (s-of-vector `xs))))) (list grid)))
+
+(print "=== the speed, on 10,000 numbers")
+(def (by-hand name) (make-record 'c-kernel name (string-append "/* msp: native */\n" (read-file "135a/blocks-135.c")) "" nil 'i64 nil))
+(def setup "static volatile int64_t n = 10000; static uint8_t A[10000]; static int8_t B[10000]; static int64_t C[10000];
+__attribute__((constructor)) static void fill(void) { for (int i = 0; i < 10000; i++) A[i] = i * 7, B[i] = i * 5, C[i] = i * 2654435761 % 1009; }\n")
+(def (times ks setup args try)
+  (caddr (tune-times (tuner (string-append dir "/" (show try)) c-compile c-exec read-file write-file) ks setup (fn (name) (string-append name args)))))
+(def (leasts xs ys) (if (null? xs) nil (cons (if (< (car xs) (car ys)) (car xs) (car ys)) (leasts (cdr xs) (cdr ys)))))
+(def (twice? ks setup args)                ; up to 8 tries, each kernel's least time
+  (letrec go (fn (k least) (or (<= (* 2 (car least)) (cadr least)) (and (< k 8) (go (+ k 1) (leasts least (times ks setup args k))))))
+    (go 1 (times ks setup args 0))))
+(print "  a u8 dot product at least twice as fast as 135's:" (twice? (list dot8 (by-hand 'dot8_135)) setup "((msp_slice_u8){A, n}, (msp_slice_i8){B, n})"))
+(print "  a filter's sum:" (twice? (list evens (by-hand 'evens_135)) setup "((msp_slice_i64){C, n})"))
+(def spiked (string-append setup "__attribute__((constructor)) static void spike(void) { C[5] = (int64_t)1 << 60; }\n"))
+(print "  with one number in it too large for a block:" (twice? (list evens (by-hand 'evens_135)) spiked "((msp_slice_i64){C, n})"))
+(def cleaned (c-exec "rm" (list "-r" dir)))
