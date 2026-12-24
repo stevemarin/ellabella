@@ -1835,6 +1835,14 @@
 (118: def df-code (118: code (118: fn (118: x) (118: esc (118: cdr (118: f d+ d* dconst (118: cons (118: code x) (118: code 1))))))))
 (119: print "generated f':" df-code)
 (120: print "f'(2) =" (120: (120: run df-code) 2))
+== experiments/143-unfinished-letrec.msp
+(11: def (11: late) (12: letrec (12: (12: f (12: fn (12: i s) (12: if (12: = i 0) (12: if s (12: h 1) 7) (12: f (12: - i 1) s)))) (13: a (13: f 30000 #f)) (14: h (14: fn (14: i) (14: + i 40)))) (15: list a (15: f 30000 #t) (15: f 5 #t))))
+(16: print "f hot before h is bound:" (16: late))
+(19: def (19: k i) (19: - 0 i))
+(20: def (20: shadowed) (21: letrec (21: (21: f (21: fn (21: i s) (21: if (21: = i 0) (21: if s (21: k 1) 7) (21: f (21: - i 1) s)))) (22: a (22: f 30000 #f)) (23: k (23: fn (23: i) (23: + i 40)))) (24: list a (24: f 30000 #t))))
+(25: print "a global of the same name:" (25: shadowed))
+(28: def (28: again early) (29: letrec (29: (29: f (29: fn (29: i s) (29: if (29: = i 0) (29: if s (29: h 1) 7) (29: f (29: - i 1) s)))) (30: a (30: if early (30: f 30000 #f) 0)) (31: h (31: fn (31: i) (31: + i 40)))) (32: list a (32: f 30000 #t))))
+(33: print "hot in one call, early in the next:" (33: again #f) (33: again #t))
 == experiments/15-wall-clock.msp
 (10: print "mode:" (10: if (10: compiling?) "compiled (--compile)" "interpreted"))
 (12: print "")

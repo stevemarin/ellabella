@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The tiers against each other, and Python (154): small programs drawn at
 random, each a def and the arguments it is called with, run interpreted,
-compiled, and as the same program in Python.
+compiled, eagerly (--eager: each def patched and each local function lifted at
+its first call, 143), and as the same program in Python.
 
 A program is typed (ints of any size, floats, bools, strings, lists,
 vectors and maps), so it passes the checker, and always ends; it may well
 fail while it runs (a division by zero, an index out of range, the first of
-an empty list). The two tiers must give the same value, or the same error at
+an empty list). The tiers must give the same value, or the same error at
 the same place. Python must give the same value, or an error of the same
 sort. What is meant to differ from Python is in the translation below (its
 helpers) and nowhere else: `7.0 / 0.0` is an infinity, an index below 0 is
@@ -362,28 +363,34 @@ def source(ps: list[Program]) -> str:
 
 
 def tier(src: str, flags: list[str], where: str) -> list[str]:
+    """Each program's line, run with flags; eagerly, all isn't compiled but patched."""
     path = os.path.join(where, "programs.ella")
     with open(path, "w") as f:
-        f.write(src)
+        f.write(src.replace("@compile\n", "") if "--eager" in flags else src)
     r = memo.run([*EB, *flags, path], capture_output=True, text=True, cwd=ROOT, timeout=1800, check=False, env=ENV)
     out = r.stdout.splitlines()
-    want = "compiled " + ("#f" if "--interpret" in flags else "#t")
+    want = "compiled " + ("#t" if not {"--interpret", "--eager"} & set(flags) else "#f")
     if not out or out[-1].replace("true", "#t").replace("false", "#f") != want:
         return [f"the file didn't run: {(r.stdout + r.stderr)[-1500:]}"]
     return [line.replace(where, "") for line in out[:-1]]
 
 
-def differences(ps: list[Program], stdlib: list[str]) -> list[tuple[int, str, str, object]]:
-    """(which, interpreted, compiled, Python's) of the programs that differ."""
+type Difference = tuple[int, str, str, str, object]
+
+
+def differences(ps: list[Program], stdlib: list[str]) -> list[Difference]:
+    """(which, interpreted, compiled, eager, Python's) of the programs that differ."""
     src = source(ps)
-    with tempfile.TemporaryDirectory() as d:
-        slow, fast = (tier(src, f, d) for f in (["--interpret"], stdlib))
-    if len(slow) != len(ps) or len(fast) != len(ps):
-        return [(-1, slow[0] if len(slow) != len(ps) else "", fast[0] if len(fast) != len(ps) else "", None)]
+    outs = []
+    for flags in (["--interpret"], stdlib, [*stdlib, "--eager"]):
+        with tempfile.TemporaryDirectory() as d:
+            outs.append(tier(src, flags, d))
+    if any(len(o) != len(ps) for o in outs):
+        return [(-1, *(o[0] if len(o) != len(ps) else "" for o in outs), None)]  # type: ignore[list-item]
     return [
-        (i, a, b, w)
-        for i, (p, a, b, w) in enumerate(zip(ps, slow, fast, map(python, ps)))
-        if a != b or not agrees(w, p, a)
+        (i, a, b, c, w)
+        for i, (p, a, b, c, w) in enumerate(zip(ps, *outs, map(python, ps)))
+        if a != b or a != c or not agrees(w, p, a)
     ]
 
 
@@ -453,11 +460,11 @@ def fits(p: Program) -> bool:
     return True
 
 
-def sort(d: tuple[int, str, str, object]) -> tuple[bool, str, str]:
-    return d[1] == d[2], re.split(r"[-\d]", d[1])[0], re.split(r"[-\d]", d[2])[0]
+def sort(d: Difference) -> tuple[object, ...]:
+    return d[1] == d[2], d[1] == d[3], *(re.split(r"[-\d]", x)[0] for x in d[1:4] if isinstance(x, str))
 
 
-def shrink(p: Program, stdlib: list[str]) -> tuple[Program, tuple[int, str, str, object]]:
+def shrink(p: Program, stdlib: list[str]) -> tuple[Program, Difference]:
     """p shrunk while it differs in the same way (sort), and how it differs then."""
     d = differences([p], stdlib)[0]
     seen = {p}
@@ -485,9 +492,10 @@ def drawn(seed: int, file: int) -> list[Program]:
     return out
 
 
-def report(p: Program, d: tuple[int, str, str, object], prefix: str = "") -> str:
+def report(p: Program, d: Difference, prefix: str = "") -> str:
     return "\n".join(
-        [f"{prefix}{ella(p, 'p')}", f"{call(p, 'p')}", f"  interpreted: {d[1]}", f"  compiled:    {d[2]}", f"  Python:      {d[3]}"]
+        [f"{prefix}{ella(p, 'p')}", f"{call(p, 'p')}", f"  interpreted: {d[1]}", f"  compiled:    {d[2]}", f"  eager:       {d[3]}",
+         f"  Python:      {d[4]}"]
     )
 
 
@@ -496,7 +504,7 @@ def job(seed: int, file: int, stdlib: list[str], shrunk: int = 3) -> tuple[int, 
     ps = drawn(seed, file)
     ds = differences(ps, stdlib)
     if ds and ds[0][0] < 0:
-        return BATCH, [f"file {file}: {ds[0][1]}{ds[0][2]}"]
+        return BATCH, [f"file {file}: {ds[0][1]}{ds[0][2]}{ds[0][3]}"]
     return len(ds), [report(*shrink(ps[d[0]], stdlib)) for d in ds[:shrunk]]
 
 
@@ -520,7 +528,7 @@ def fault(seed: int) -> list[str]:
             n, reports = job(seed, file, [f"--stdlib={d}"], shrunk=1)
             if n:
                 lines = [x for x in reports[0].splitlines() if not x.startswith("  ")]
-                small = len(reports[0].splitlines()) <= 6 and "%" in reports[0]
+                small = len(reports[0].splitlines()) <= 7 and "%" in reports[0]
                 print(f"a fault in the compiled %, found in file {file} and shrunk:\n{reports[0]}")
                 return [] if small and lines else [f"the fault wasn't shrunk to a line of %:\n{reports[0]}"]
     return ["a fault put into the compiled % wasn't found in 2,000 programs"]
@@ -544,7 +552,7 @@ def main(argv: list[str]) -> int:
         for i, (k, reports) in zip(files, results):
             if k:
                 bad.append(f"file {i}: {k} programs differ\n" + "\n\n".join(reports))
-        print(f"{len(files) * BATCH} programs, interpreted, compiled and in Python: {sum(k for k, _ in results)} differ")
+        print(f"{len(files) * BATCH} programs, interpreted, compiled, eagerly and in Python: {sum(k for k, _ in results)} differ")
     if "--fault" in argv or "-n" not in argv:
         bad += memo.memo(["tiers", "fault", str(seed)], lambda: fault(seed))
     print("\n\n".join(bad) + ("\n" if bad else "") + memo.summary())

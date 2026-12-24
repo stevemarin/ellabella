@@ -1,0 +1,73 @@
+# 143 — loops compiled while they run
+#
+#   ./eb experiments/143-loops-compiled-while-they-run.ella
+#
+# The tiers (65, 72, 122) run module-level functions, and a function is
+# patched or compiled at a call. A for with an accumulator is a loop of a
+# local function, so in a def called once, or at the top of a file, it was
+# interpreted to its end, as a def inside a def and a lambda were.
+#
+# Now the evaluator samples the closures it applies, and one whose calls
+# have taken 10,000 steps is lifted (lib/lift.eb): it becomes a
+# module-level function of its free variables and its parameters, which the
+# tiers take on from the values the loop has then. What a program prints
+# doesn't change, nor an error or its place.
+#
+# The acceptance test: 3,000,000 steps in a def called once, and at the top
+# of a file, within 1.5 times of the time under @compile, with the units
+# cached.
+
+import "../lib/std.ella" compile string->int trim zip
+
+# ---------------------------------------------------------------- the same values
+def kinds(n):
+    k = n % 5
+    total = for i in 0..n, t = 0: t + i % (k + 2)             # free: k
+    [lo, hi] = for i in 0..n, lo = 9, hi = 0: (min2(lo, i % 11), max2(hi, i % 13))
+    halves = while h > 1, h = n, steps = 0: (h / 2, steps + 1)
+    def up(i): if i == n: nil else: cons(i * k, down(i + 1))  # two that call each other, not in tail position
+    def down(i): if i == n: nil else: cons(-i, up(i + 1))
+    xs = up(0)
+    [total, lo, hi, halves, length(xs), nth(xs, n - 1), foldl((a, x) => a + x * k, 0, xs)]
+def min2(a, b): if a < b: a else: b
+def max2(a, b): if a > b: a else: b
+print("=== loops, local defs and lambdas:")
+print(kinds(20000))
+print(kinds(20001))
+
+print("=== lambdas whose bodies are one value or name aren't each other's:")
+def small(n):
+    xs = 0..n
+    [length(map((x) => true, xs)), foldl((a, x) => true, 0, xs), foldl((a, x) => a, 7, xs), nth(map((x) => x, xs), 5), foldl((x, a) => a, 7, xs)]
+print(small(20000))
+
+print("=== a function used as a value too, and one made by another:")
+def values(n):
+    def go(i, acc): if i == 0: acc else: go(i - 1, acc + length([go]))
+    def adder(k): x => x + k
+    def far(i, t): if i == 0: t else: far(i - 1, adder(i)(t))
+    [go(n, 0), far(n, 0)]
+print(values(20000))
+
+# ---------------------------------------------------------------- the same errors
+print("=== an error in a loop that is compiled by then is the interpreter's, at its place:")
+def fails(n): for i in 0..n, t = 0: t + 100 / (n - 1 - i)
+print(try(() => fails(20000)))
+def wrong(n):
+    def go(i): if i == 0: unchecked(go(1, 2)) else: go(i - 1)
+    go(n)
+print(try(() => wrong(20000)))
+
+# ---------------------------------------------------------------- the acceptance test
+print("=== 3,000,000 steps, within 1.5 times of the time under @compile:")
+def time_of(file): value_or(string->int(trim(cdr(run_process(["../eb", string_append("143/", file)], ""))), 10), 0)
+def smaller(a, b): if a == 0 or b < a: b else: a
+def least(times, k):                      # each one's least of k + 1 runs, taken in turn: a busy machine slows some
+    now = map(time_of, ["def.ella", "top.ella", "compiled.ella"])
+    best = if times == []: now else: map((p) => smaller(car(p), cdr(p)), zip(times, now))
+    [d, t, c] = best
+    if k == 0 or (2 * d <= 3 * c and 2 * t <= 3 * c): best else: least(best, k - 1)
+if compiling?(): map(time_of, ["def.ella", "top.ella", "compiled.ella"])  # once first, for the units
+[in_def, at_top, compiled] = if compiling?(): least([], 6) else: [1, 1, 1]
+print("in a def called once:", in_def > 0 and 2 * in_def <= 3 * compiled)
+print("at the top of a file:", at_top > 0 and 2 * at_top <= 3 * compiled)

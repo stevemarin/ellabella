@@ -1,0 +1,201 @@
+;; lift.eb — a hot local function becomes a module-level one (143).
+;;
+;; The tiers (native.eb, 65, 72, 122) run module-level functions. A closure
+;; the evaluator makes, a for's or a while's loop (88), a def inside a def, a
+;; lambda, isn't one, so it was interpreted however long it ran, unless the
+;; def around it was compiled: a loop in a def that is called once never was.
+;;
+;; While compiling, core.eb's core-local counts the closures eval.eb applies
+;; and each 251st (a prime: a loop of two calls a step isn't always sampled at
+;; the same one) is a sample: the steps since the last are put down to its
+;; body. A body with lift-cost of them is lifted (lambda lifting, Johnsson
+;; 1985): a function of its free variables, then its own parameters, is
+;; defined at module level under a name no program can write (%go-1), and
+;; given to the tiers. Its calls of itself, and of the functions of its own
+;; letrec, become calls of lifted ones, so a loop is a tail call of a
+;; module-level function, which the tiers patch and compile while it runs.
+;; From then on each application of a closure with that body, by the
+;; evaluator or by compiled code, is a call of the lifted function with the
+;; values its free variables have in that closure's environment.
+;;
+;; A free variable x is a parameter %x. A function of the letrec that is used
+;; as a value (not called), or called with a wrong number of arguments, is a
+;; free variable as any other. A body with staging, or set! and while, isn't
+;; lifted, nor one under a letrec that binds what isn't an fn (eval.eb's
+;; letrec-open!): it can run before a name it uses is bound. Nothing is while generating, under a meter, or without the tiers.
+
+(import "code.eb")
+(import "core.eb")
+(export lift-table lift-call)
+
+(def (lift-cost t) (if (= (vector-ref t 6) 1) 0 10000))   ; steps: many times what lifting takes
+(def (lift-most) 64)               ; bodies known at once: one more takes the place of the coldest that isn't lifted,
+(def (lift-limit t) (if (= (vector-ref t 6) 1) 1000000 256))   ; or a place of its own, up to this many, if all are
+
+;; state 70, core.eb's core-local's: #(applications any-lifted? lift-call bodies ticks-at-the-last-sample lifted period);
+;; eager? (--eager, for tests/tiers.py): every application is a sample, and lifted at once
+(def (lift-table eager?) (transient (vector 0 #f (fn (g args sample?) (lift-call g args sample?)) (transient (vector)) 0 0 (if eager? 1 251))))
+;; a body's entry: #(body steps function free params), function #f until it is lifted, and 'no if it can't be.
+;; Only a form is known by its identity: one #t, 7 or x as a body is another's too
+(def (lift-call g args sample?)    ; -> #f, or (function . arguments) to call in g's place
+  (let* ((t (st 70)) (e (if (core? (core-closure-body g)) (lift-entry t g sample?) #f)))
+    (do (if sample? (lift-sampled! t e g) nil)
+        (if (or (eq? e #f) (or (eq? (vector-ref e 2) #f) (eq? (vector-ref e 2) 'no))) #f
+            (cons (vector-ref e 2) (lift-args (vector-ref e 3) (core-closure-env g) args))))))
+(def (lift-args free env args)     ; a frame: the free variables' values, then args
+  (let b (transient (vector))
+    (do (lift-each (fn (x) (push! b (core-env-ref env x))) free)
+        (lift-push-all! b args 0)
+        (freeze! b))))
+(def (lift-push-all! b v i) (if (= i (vector-length v)) nil (do (push! b (vector-ref v i)) (lift-push-all! b v (+ i 1)))))
+(def (lift-each f xs) (if (null? xs) nil (do (f (car xs)) (lift-each f (cdr xs)))))
+(def (lift-entry t g add?)
+  (let* ((es (vector-ref t 3)) (body (core-closure-body g)) (params (core-closure-params g)))
+    (letrec go (fn (i)
+                 (cond ((< i (vector-length es)) (if (and (eq? (vector-ref (vector-ref es i) 0) body) (eq? (vector-ref (vector-ref es i) 4) params)) (lift-nearer es i) (go (+ i 1))))
+                       ((not add?) #f)
+                       (else
+                         (let* ((e (transient (vector body 0 #f nil params))) (j (if (< i (lift-most)) i (lift-coldest es 0 #f))))
+                           (cond ((and (eq? j #f) (>= i (lift-limit t))) #f)
+                                 ((or (eq? j #f) (= j i)) (do (push! es e) e))
+                                 (else (do (vector-set! es j e) e)))))))
+      (go 0))))
+(def (lift-nearer es i)            ; its entry i, a place nearer the front: those often called are soon found
+  (let e (vector-ref es i)
+    (do (if (= i 0) nil (do (vector-set! es i (vector-ref es (- i 1))) (vector-set! es (- i 1) e))) e)))
+(def (lift-coldest es i j)         ; j, or the place of the one from i on with fewer steps; #f if all are lifted
+  (cond ((= i (vector-length es)) j)
+        ((and (eq? (vector-ref (vector-ref es i) 2) #f)
+              (or (eq? j #f) (< (vector-ref (vector-ref es i) 1) (vector-ref (vector-ref es j) 1))))
+         (lift-coldest es (+ i 1) i))
+        (else (lift-coldest es (+ i 1) j))))
+(def (lift-sampled! t e g)
+  (let* ((now (ticks)) (d (- now (vector-ref t 4))))
+    (do (vector-set! t 4 now)
+        (if (or (eq? e #f) (not (eq? (vector-ref e 2) #f))) nil
+            (let n (+ (vector-ref e 1) d)
+              (do (vector-set! e 1 n)
+                  (if (< n (lift-cost t)) nil (lift! t e g))))))))
+
+;; ---------------------------------------------------------------- lifting
+;; g and the functions of its letrec it calls, lifted together: they take the
+;; same free variables, those of all of them
+(def (lift! t e g)
+  (let* ((ms (transient (vector))) (free (transient (vector)))   ; ms: (name closure new-name)
+         (r (try (fn () (do (lift-member! t ms #f g)
+                            (letrec go (fn (i) (if (= i (vector-length ms)) nil
+                                                   (do (lift-free! t ms free (cadr (vector-ref ms i))) (go (+ i 1)))))
+                              (go 0)))))))
+    (if (or (not (car r)) (or (lift-tiered? g) (core-bound? (core-closure-env g) '%open))) (vector-set! e 2 'no)
+        (let xs (vector->list (freeze! free))
+          (do (letrec go (fn (i) (if (= i (vector-length ms)) nil (do (lift-define! ms xs (vector-ref ms i)) (go (+ i 1))))) (go 0))
+              (letrec go (fn (i)
+                           (if (= i (vector-length ms)) nil
+                               (let* ((m (vector-ref ms i)) (e2 (if (= i 0) e (if (core? (core-closure-body (cadr m))) (lift-entry t (cadr m) #t) #f))))
+                                 (do (if (eq? e2 #f) nil
+                                         (do (vector-set! e2 3 xs)
+                                             (vector-set! e2 2 (map-get (genv-globals (st 6)) (caddr m)))))
+                                     (go (+ i 1))))))
+                (go 0))
+              (vector-set! t 1 #t))))))
+;; a module-level function's own closure, which its tier runs while it is
+;; interpreted (a lifted one's too: its name is its closure's here)
+(def (lift-tiered? g)
+  (let* ((x (record-get g 'closure 3)) (gs (genv-globals (st 6))) (v (if (and (sym? x) (map-has? gs x)) (map-get gs x) #f)))
+    (and (and (prim? v) (= (length (record-fields v)) 4))
+         (and (record-of? (record-get v 'prim 3) 'compiled) (eq? (record-get (record-get v 'prim 3) 'compiled 0) g)))))
+(def (lift-member! t ms x g)       ; its place in ms, added if it isn't there
+  (letrec go (fn (i)
+               (cond ((= i (vector-length ms))
+                      (let n (+ (vector-ref t 5) 1)
+                        (do (vector-set! t 5 n)
+                            (push! ms (list x g (string->symbol (string-append "%" (lift-name g) "-" (show n)))))
+                            i)))
+                     ((lift-same? (cadr (vector-ref ms i)) g) i)
+                     (else (go (+ i 1)))))
+    (go 0)))
+(def (lift-same? g h) (and (eq? (core-closure-body g) (core-closure-body h)) (eq? (core-closure-params g) (core-closure-params h))))
+(def (lift-name g) (let x (record-get g 'closure 3) (if (sym? x) (symbol-name x) "fn")))   ; as its source has it: a generated name is renamed when compiled
+(def (lift-params g) (vector->list (core-items (core-closure-params g))))
+(def (lift-define! ms xs m)
+  (let* ((g (cadr m)) (new (caddr m)) (globals (genv-globals (st 6))) (env (core-closure-env g))
+         (params (core (list->vector (lift-append (lift-map lift-var xs) (lift-params g))) ""))
+         (body (lift-walk (core-closure-body g) (lift-params g) env (fn (x) (lift-var x))
+                          (fn (x n) (let k (lift-called ms g x n) (if (eq? k #f) #f (cons (caddr k) (lift-map lift-var xs))))))))
+    (do (map-set! (st 28) new (core (vector 'fn params body) ""))
+        (map-set! globals new (make-closure params body (lift-genv env) new))
+        ((cdr (st 29)) new))))
+(def (lift-genv env)
+  (cond ((record-of? env 'env) (lift-genv (record-get env 'env 2)))
+        ((record-of? env 'renv) (lift-genv (record-get env 'renv 1)))
+        (else env)))
+(def (lift-var x) (string->symbol (string-append "%" (symbol->string x))))
+(def (lift-map f xs) (if (null? xs) nil (cons (f (car xs)) (lift-map f (cdr xs)))))
+(def (lift-append xs ys) (if (null? xs) ys (cons (car xs) (lift-append (cdr xs) ys))))
+
+;; the free variables of g's body into free, the functions of its letrec it
+;; calls into ms
+(def (lift-free! t ms free g)
+  (let env (core-closure-env g)
+    (lift-walk (core-closure-body g) (lift-params g) env
+               (fn (x) (do (if (code-value? (core-env-ref env x)) (error "lift: code") nil)
+                           (if (lift-in? free x 0) nil (push! free x))
+                           x))
+               (fn (x n) (let h (lift-sibling g x n) (if (eq? h #f) #f (do (lift-member! t ms x h) (list x))))))))
+(def (lift-in? v x i) (and (< i (vector-length v)) (or (eq? (vector-ref v i) x) (lift-in? v x (+ i 1)))))
+(def (lift-sibling g x n)          ; the function x names, if it is of g's letrec and takes n arguments; else #f
+  (let* ((env (core-closure-env g)) (v (core-env-ref env x)))
+    (if (and (core-closure? v) (and (eq? (core-closure-env v) env) (= (length (lift-params v)) n))) v #f)))
+(def (lift-called ms g x n)        ; ms's row of the function x names in g, or #f
+  (let h (lift-sibling g x n)
+    (if (eq? h #f) #f
+        (letrec go (fn (i) (cond ((= i (vector-length ms)) #f)
+                                 ((lift-same? (cadr (vector-ref ms i)) h) (vector-ref ms i))
+                                 (else (go (+ i 1)))))
+          (go 0)))))
+
+;; e again, each free variable x of env in it (one not in bound, nor the
+;; module's) as (var x), and each call of one, with n arguments, as (call x n)
+;; says: the items its head becomes, or #f, a call of (var x)
+(def (lift-walk e bound env var call)
+  (letrec go
+    (fn (e bound)
+      (let local? (fn (x) (and (not (lift-member? x bound)) (core-bound? env x)))
+        (cond ((sym? e) (if (local? e) (var e) e))
+              ((not (core? e)) e)
+              (else
+               (let* ((fs (core-items e)) (n (vector-length fs)) (h (if (> n 0) (vector-ref fs 0) #f)) (w (core-where e))
+                      (each (fn (from) (lift-map (fn (x) (go x bound)) (lift-from fs from))))
+                      (form (fn (items) (core (list->vector items) w))))
+                 (cond ((= n 0) e)
+                       ((eq? h 'quote) e)
+                       ((and (eq? h 'fn) (= n 3))
+                        (form (list 'fn (vector-ref fs 1) (go (vector-ref fs 2) (lift-append (vector->list (core-items (vector-ref fs 1))) bound)))))
+                       ((and (eq? h 'let) (and (= n 4) (sym? (vector-ref fs 1))))
+                        (form (list 'let (vector-ref fs 1) (go (vector-ref fs 2) bound) (go (vector-ref fs 3) (cons (vector-ref fs 1) bound)))))
+                       ((and (eq? h 'letrec) (and (= n 4) (sym? (vector-ref fs 1))))
+                        (let b2 (cons (vector-ref fs 1) bound)
+                          (form (list 'letrec (vector-ref fs 1) (go (vector-ref fs 2) b2) (go (vector-ref fs 3) b2)))))
+                       ((and (eq? h 'letrec) (= n 3))
+                        (let* ((bs (vector->list (core-items (vector-ref fs 1))))
+                               (b2 (lift-append (lift-map (fn (b) (vector-ref (core-items b) 0)) bs) bound)))
+                          (form (list 'letrec
+                                      (core (list->vector (lift-map (fn (b) (let bi (core-items b)
+                                                                              (core (vector (vector-ref bi 0) (go (vector-ref bi 1) b2)) (core-where b))))
+                                                                    bs))
+                                            (core-where (vector-ref fs 1)))
+                                      (go (vector-ref fs 2) b2)))))
+                       ((eq? h 'cond)
+                        (form (cons 'cond (lift-map (fn (cl) (core (list->vector (lift-map (fn (x) (if (eq? x 'else) x (go x bound)))
+                                                                                           (vector->list (core-items cl))))
+                                                                   (core-where cl)))
+                                                    (lift-from fs 1)))))
+                       ((lift-member? h '(if and or do unchecked)) (form (cons h (each 1))))
+                       ((and (sym? h) (lift-member? h keywords)) (error "lift: not lifted:" h))
+                       ((and (sym? h) (local? h))
+                        (let new (call h (- n 1))
+                          (form (if (eq? new #f) (cons (var h) (each 1)) (lift-append new (each 1))))))
+                       (else (form (each 0)))))))))
+    (go e bound)))
+(def (lift-member? x xs) (and (pair? xs) (or (eq? x (car xs)) (lift-member? x (cdr xs)))))
+(def (lift-from v i) (if (>= i (vector-length v)) nil (cons (vector-ref v i) (lift-from v (+ i 1)))))

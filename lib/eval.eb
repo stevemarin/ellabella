@@ -92,15 +92,19 @@
         (let bs (%items (vector-ref f 1))
           (letrec go (fn (i)
                        (if (= i (vector-length bs)) env2
-                           (let* ((b (%items (vector-ref bs i))) (v (eb-ev (vector-ref b 1) env2)))
+                           (let* ((b (%items (vector-ref bs i))) (v (do (letrec-open! (vector-ref b 1) env2) (eb-ev (vector-ref b 1) env2))))
                              (do (%name! v (vector-ref b 0))
                                  (%env-set! env2 (vector-ref b 0) v)
                                  (go (+ i 1))))))
             (go 0)))
-        (let v (eb-ev (vector-ref f 2) env2)
+        (let v (do (letrec-open! (vector-ref f 2) env2) (eb-ev (vector-ref f 2) env2))
           (do (%name! v (vector-ref f 1))
               (%env-set! env2 (vector-ref f 1) v)
               env2)))))
+;; What isn't an fn may call the functions made so far while names are still
+;; unbound: the environment says so, and lift.eb leaves them alone (143)
+(def (letrec-open! e env)
+  (if (and (eq? (%kind e) 'form) (eq? (vector-ref (%items e) 0) 'fn)) nil (%env-set! env '%open #t)))
 (def (letrec-body f)               ; (letrec ((x e) ...) body) or (letrec x e body)
   (if (eq? (%kind (vector-ref f 1)) 'form) (vector-ref f 2) (vector-ref f 3)))
 
@@ -142,7 +146,9 @@
           ((and (%closure? g) (not (and (%generating?) (any-code? args 0))))
            (let ps (%items (%closure-params g))   ; a closure's body: a tail (72)
              (do (if (= (vector-length ps) (vector-length args)) nil (%arity-error g (vector-length args)))
-                 (tail (%closure-body g) (%extend (%closure-env g) (%closure-params g) args)))))
+                 (let l (%local g args)      ; hot, a module-level function's call in its place (143)
+                   (if (eq? l #f) (tail (%closure-body g) (%extend (%closure-env g) (%closure-params g) args))
+                       (let t (%tail-call (car l) (cdr l)) (if (eq? t #f) (eb-apply (car l) (cdr l)) t)))))))
           (else (let t (%tail-call g args)  ; a tiered function's call inside one of its own: a tail too
                   (if (eq? t #f) (eb-apply g args) t))))))
 (def (ev-args f i env fr)          ; left to right, into the frame fr
@@ -157,7 +163,9 @@
                (if (and (%generating?) (any-code? args 0))   ; R3: a parameter bound to code
                    (%bind (%closure-params g) args (%closure-env g) nil
                           (fn (en) (eb-ev (%closure-body g) en)))
-                   (eb-ev (%closure-body g) (%extend (%closure-env g) (%closure-params g) args))))))
+                   (let l (if (%hooked?) #f (%local g args))
+                     (if (eq? l #f) (eb-ev (%closure-body g) (%extend (%closure-env g) (%closure-params g) args))
+                         (eb-apply (car l) (cdr l))))))))
         ((%callable? g) (%call g args))
         (else (%not-a-function g))))
 (def (any-code? fr i)

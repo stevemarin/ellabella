@@ -1,0 +1,5 @@
+import "../../lib/std.ella" compile
+
+t0 = clock_ns()
+total = for i in 0..3000000, t = 0: t + i % 7
+print(clock_ns() - t0)

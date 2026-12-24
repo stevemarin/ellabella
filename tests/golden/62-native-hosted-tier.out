@@ -18,10 +18,10 @@ a closure of ours:   LangError: hosted: closure has no number instance, so no ad
 a trap in the unit:  LangError: hosted: + expects integers
 its heap:           10000 (allocated collections copied peak builders)
 === 3. lib/native.eb, compiled
-bytes of C: 5338336
+bytes of C: 5396822
 first: /* a hosted unit (experiments 50, 51): lib/hosted.eb's C, over runtime/eb.c */
 last:
-         V t_70341 = eb_closure(lam_70338_clo, 2, 0, 0);
-         V t_70342 = g_native_main(t_70308, t_70312, t_70315, k_70316, t_70320, t_70324, t_70328, t_70331, t_70337, t_70341, EB_NIL);
-         return EB_LEAVE(t_70342);
+         V t_71065 = eb_closure(lam_71062_clo, 2, 0, 0);
+         V t_71066 = g_native_main(t_71032, t_71036, t_71039, k_71040, t_71044, t_71048, t_71052, t_71055, t_71061, t_71065, EB_NIL);
+         return EB_LEAVE(t_71066);
        }

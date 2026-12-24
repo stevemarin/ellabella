@@ -1,0 +1,3 @@
+f hot before h is bound: (7 41 41)
+a global of the same name: (7 41)
+hot in one call, early in the next: (0 41) (7 41)

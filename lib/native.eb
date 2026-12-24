@@ -30,6 +30,7 @@
 (import "code.eb")
 (import "later.eb")
 (import "core.eb")
+(import "lift.eb")
 (import "names.eb")
 (import "expand.eb")
 (import "surface-print.eb")
@@ -260,7 +261,7 @@
      (%extend . core-extend) (%env-copy . core-env-copy) (%env-set! . core-env-set!)
      (%name! . core-name!) (%closure . core-closure) (%closure? . core-closure?)
      (%closure-params . core-closure-params) (%closure-body . core-closure-body)
-     (%closure-env . core-closure-env) (%callable? . core-callable?) (%call . core-call) (%tail-call . core-tail-call)
+     (%closure-env . core-closure-env) (%callable? . core-callable?) (%call . core-call) (%tail-call . core-tail-call) (%local . core-local)
      (%arity-error . core-arity-error) (%not-a-function . core-not-a-function)
      (%located . core-located) (%not-a-bool . core-not-a-bool) (%frame . core-frame) (%frame-push . core-frame-push) (code? . core-code?)
      (%hooked? . core-hooked?) (%effect? . core-effect?) (%assigns? . later-assigns?)
@@ -698,6 +699,8 @@
 ;;                           the same, is cached (in --cache=DIR, else
 ;;                           .eb-cache): the summary printed last, the
 ;;                           status 1 if one failed
+;;   --eager                 a function patched, and a local one lifted, at
+;;                           its first call (143), for tests/tiers.py
 ;;   --check-inferred        each call of an unannotated def, but a tail
 ;;                           call, checks the result the checker inferred
 ;;                           for it (118c, types.eb's with-inferred-checks)
@@ -826,7 +829,7 @@
             (st-set! 36 (fn (f args) (unit-apply f args)))    ; compiled code calling back (68), and hosted-load's (78)
             (st-set! 37 (fn (op a b c) (unit-service op a b c)))   ; and asking (69): instances too (94c)
             (st-set! 48 (fn (op a b) (big-op op a b)))       ; integers past i64 (99, runtime/eb.c's EB_BIGNUM_SLOT)
-            (if compiling (do (st-set! 29 (compiler read cc load-c clock tstats)) (st-set! 62 (transient empty-map))) nil)
+            (if compiling (do (st-set! 29 (compiler read cc load-c clock tstats)) (st-set! 62 (transient empty-map)) (st-set! 70 (lift-table (in-list? "--eager" flags)))) nil)
             (let r (try (fn () (cond
                                ((eq? mode 'fmt)                   ; ./eb fmt (106)
                                 (if (> (format-files files (in-list? "--check" flags) out read write-c) 0) (c-exit 1) nil))
@@ -3993,7 +3996,7 @@
     (car 1 "car" #f) (cdr 1 "cdr" #f) (vector-ref 2 "vector_ref" #f) (index 2 "index" #f)))
 (def (patch-prim h n)
   (let m (keep (fn (p) (and (eq? (car p) h) (= (cadr p) n))) (patch-prims)) (if (pair? m) (car m) #f)))
-(def (patch-cost) 1000)            ; steps: about twice what patching a function takes (50 us), interpreted
+(def (patch-cost) (if (= (vector-ref (st 70) 6) 1) 0 1000))            ; steps: about twice what patching a function takes (50 us), interpreted
 (def (patch-forms) '(quote %const %where if cond and or do let letrec fn set! while run code esc %block %island))
 
 ;; Core (fn params body) -> (steps . nslots), or #f; self: the module-level

@@ -1,0 +1,33 @@
+;; 143: a local function that gets hot before its letrec is finished
+;;
+;;   ./eb experiments/143-unfinished-letrec.msp
+;;
+;; Lifting a hot local function (lib/lift.eb) asks its environment which of
+;; its names are local. A letrec that binds what isn't an fn may call the
+;; functions made so far while later names are still unbound: h, below, was
+;; taken for a global, and calling it later was "unbound variable h". Such a
+;; letrec's functions aren't lifted. The same is printed interpreted.
+
+(def (late)
+  (letrec ((f (fn (i s) (if (= i 0) (if s (h 1) 7) (f (- i 1) s))))
+           (a (f 30000 #f))
+           (h (fn (i) (+ i 40))))
+    (list a (f 30000 #t) (f 5 #t))))
+(print "f hot before h is bound:" (late))
+
+;; a global with the late name isn't the one meant
+(def (k i) (- 0 i))
+(def (shadowed)
+  (letrec ((f (fn (i s) (if (= i 0) (if s (k 1) 7) (f (- i 1) s))))
+           (a (f 30000 #f))
+           (k (fn (i) (+ i 40))))
+    (list a (f 30000 #t))))
+(print "a global of the same name:" (shadowed))
+
+;; hot in one call, called before h is bound in the next
+(def (again early)
+  (letrec ((f (fn (i s) (if (= i 0) (if s (h 1) 7) (f (- i 1) s))))
+           (a (if early (f 30000 #f) 0))
+           (h (fn (i) (+ i 40))))
+    (list a (f 30000 #t))))
+(print "hot in one call, early in the next:" (again #f) (again #t))

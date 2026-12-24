@@ -234,6 +234,8 @@ def _first(w: str) -> str | None:
 def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[Any]:
     """subprocess.run, holding a slot, and inside a memo job recording what
     the process reads."""
+    if "input" not in kw:
+        kw.setdefault("stdin", subprocess.DEVNULL)  # 140-tasks waits for a line of it
     deps = getattr(_local, "deps", None)
     if deps:
         env = dict(kw.pop("env", None) or os.environ)

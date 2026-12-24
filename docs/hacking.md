@@ -7,15 +7,15 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 - `eb`: the command (builds the native program into `build/native/` when its sources change, then runs it).
 - `prelude.eb`: the prelude, mostly splices (`def~`); `lib/`: the native program's libraries, in eb. `lib/native.eb`
   links them (primitives, `native-main`, the compiler); `lib/expand.eb` expansion and modules; `lib/eval.eb`/`core.eb`
-  the evaluator; `lib/bracket.eb`/`place.eb`/`code.eb`/`later.eb` brackets and generation; `lib/hosted.eb` Core to C;
-  `lib/cgen.eb` kernels to C; `lib/bigint.eb` integers past i64 (99); `lib/surface.eb` the `.ella` reader,
-  `lib/surface-print.eb` its printer; `lib/errors.eb` how an error in a `.ella` file is reported (104);
-  `lib/formatter.eb` the formatter (106, `./eb fmt`); `lib/lsp.eb` what `./eb check --json` prints (107); `lib/doc.eb`
-  doc comments (108, `./eb doc`); the REPL is native.eb's `repl-command` and expand.eb's `repl-*` (109, `./eb repl`);
-  `lib/types.eb` the type checker (90; 118a's inference; 118b's literal types, erasure types and the kernel checker);
-  `lib/std.ella` the standard library for programs, its reference `docs/std.md` written from its `##` comments;
-  `lib/unicode.ella` graphemes and normalization (100), its tables `lib/unicode-tables.ella`, which
-  `lib/unicode-gen.ella` writes from the UCD.
+  the evaluator, `lib/lift.eb` its hot local functions made module-level ones for the tiers (143);
+  `lib/bracket.eb`/`place.eb`/`code.eb`/`later.eb` brackets and generation; `lib/hosted.eb` Core to C; `lib/cgen.eb`
+  kernels to C; `lib/bigint.eb` integers past i64 (99); `lib/surface.eb` the `.ella` reader, `lib/surface-print.eb` its
+  printer; `lib/errors.eb` how an error in a `.ella` file is reported (104); `lib/formatter.eb` the formatter (106,
+  `./eb fmt`); `lib/lsp.eb` what `./eb check --json` prints (107); `lib/doc.eb` doc comments (108, `./eb doc`); the
+  REPL is native.eb's `repl-command` and expand.eb's `repl-*` (109, `./eb repl`); `lib/types.eb` the type checker (90;
+  118a's inference; 118b's literal types, erasure types and the kernel checker); `lib/std.ella` the standard library
+  for programs, its reference `docs/std.md` written from its `##` comments; `lib/unicode.ella` graphemes and
+  normalization (100), its tables `lib/unicode-tables.ella`, which `lib/unicode-gen.ella` writes from the UCD.
 - `builtins.eb`: effects, privileged names, the primitives' names (`prims`) and types (`types`). `base.eb`: the Python
   prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed. `runtime/stencils.c`: the
   copy-and-patch tier's stencils (122), whose bytes `runtime/stencils-gen.c` writes into runtime/eb.c.
@@ -118,6 +118,7 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 ./eb lock [dir]; ./eb fetch [dir]           # the packages dir/eb.json names found and written in eb.lock; those of eb.lock fetched (141)
 tools/release.sh [dir]                      # build/release/eb-VERSION-linux-x86_64.tar.gz and its .sha256 (142); sh install.sh [--prefix=DIR] [archive | --uninstall]
 ./eb --erased file.ella                       # the program run with its staging erased (113): brackets and run the identity, f[k] f called with k
+./eb --eager file.ella                      # every function patched, local ones lifted, at its first call (143): the tiers tested on short programs
 ./eb --no-hints file.ella                   # the program run with its hints ignored (123): @compile, @cold, @noinline, @inline, @pure, @static, @dynamic
 ./eb --record=LOG | --replay=LOG [--stop-at=N] file.ella  # its effects logged, or given back from the log (114); stopped at evaluator step N
 ./eb debug [--json] [--break=file:line ...] [--replay=LOG] file.ella  # run under the debugger (115): commands on stdin (help), back replays
@@ -138,7 +139,7 @@ python3 tests/erasure.py [NN ...]           # every run against its erasure, and
 python3 tests/cache.py [--compile] [NN ...] # two runs with --cache: all hits, same output
 python3 tests/reader.py [--update]          # lib/read.eb, compiled, reads the experiments as recorded (56)
 python3 tests/reference.py [--update]       # docs/reference.md's examples print what it says; it covers the experiments' constructs (102)
-python3 tests/tiers.py [--seed=S] [-n N] [--fault]  # 10,000 random programs interpreted, compiled and in Python, one that differs shrunk; a fault put into the compiled % is found (154)
+python3 tests/tiers.py [--seed=S] [-n N] [--fault]  # 10,000 random programs interpreted, compiled, compiled with --eager and in Python, one that differs shrunk; a fault put into the compiled % is found (154)
 python3 tests/grammar.py [-v] [FILE ...]    # tree-sitter-ella on every .ella file: no ERROR where surface.eb reads it, the same statements, blocks and operators (105)
 python3 tests/format.py [-v] [FILE ...]     # ./eb fmt on a copy of every .ella file: the same forms and comments, no ERROR, idempotent (106)
 python3 tests/lsp.py [-v]                   # the language server driven over LSP on the AoC files (107); needs the extension's npm install and build

@@ -810,6 +810,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   construct in `.ella` and in Python: one that is added, or meant to differ from Python, changes a row there. State 69
   is why a unit wasn't made (an error of hosted.eb's, `hosted: ...` when it is meant), which `@compile`'s warning
   shows.
+- Since 143 a hot local closure is lambda-lifted (lib/lift.eb). At each call of a closure eval.eb asks core.eb's
+  `core-local` (`%local` where the evaluator is compiled), whose table is state 70, made only while compiling;
+  `patch-cost` reads `--eager` from it. A lifted function's name comes from the closure's by `symbol-name`, since a
+  name with a generated mark is renamed by `canonical` and its tier would look for another.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-done.md record results.
 - `tests/golden/`: expected output of every experiment, interpreted (`NN.out`) and compiled where that differs
