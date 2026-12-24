@@ -1,0 +1,12 @@
+# large.ella: 139b's expression of 10 million elements: the least time of 7, in ns
+import "../../lib/array.eb"
+def n(): 10000000
+x = cumulative_sum(full([n()], 0.000001))
+def quickest(k, best):
+    if k == 0: best
+    else:
+        t = clock_ns()
+        y = sqrt.(x .* x .+ 1.0) ./ (x .+ 2.0) .- x .* 0.5
+        d = clock_ns() - t
+        quickest(k - 1, if d < best: d else: best)
+print(quickest(7, 1000000000000), sum(sqrt.(x .* x .+ 1.0)), sum((x => if x < 5.0: x else: 0.0).(x)))

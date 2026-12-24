@@ -1,0 +1,15 @@
+;; stencil.eb — a stencil as a kernel (139b): u + rate * (its four neighbours
+;; - 4 u) at each place inside u, by C.
+(import "../../lib/array.eb")
+(import "../../lib/array-kernel.eb")
+(import "../../lib/c.eb")
+(export heat-inside)
+(def heat
+  (array-kernel 'heat '((u (array f64 (n m))) (rate f64) (v (out f64 (n m)))) 'nil
+    (fn (u rate v)
+      (for-inside u 0 1 1 (fn (i)
+        (for-inside u 1 1 1 (fn (j)
+          (aset! v `(+ ~(aref u i j) (* ~rate (- (+ (+ (+ ~(aref u (near i -1) j) ~(aref u (near i 1) j)) ~(aref u i (near j -1))) ~(aref u i (near j 1)))
+                                                 (* 4.0 ~(aref u i j))))) i j))))))))
+(def (heat-inside c-load u rate)
+  (let s (shape u) (index ((array-call heat c-load) (list u rate)) (index-span 1 (- (car s) 1)) (index-span 1 (- (cadr s) 1)))))

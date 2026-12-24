@@ -181,7 +181,10 @@ static inline V eb_run_ref(V *r, long off) { return (V)r | ((V)off << 48) | EB_R
 /* ------------------------------------------------------------- traps */
 /* A trap: stage 0 raises an error. Loaded (hosted-load), a guard around
    the call returns what trapped; a program prints it and exits. */
+static _Thread_local jmp_buf *eb_achunk; /* in a chunk of an array's loop, on any thread (139b): where its trap goes, eb_awhat what it says */
+static _Thread_local char eb_awhat[128];
 static void eb_trap(const char *what) {
+  if (eb_achunk) snprintf(eb_awhat, sizeof eb_awhat, "%s", what), longjmp(*eb_achunk, 1);
   snprintf(eb_trap_msg, sizeof eb_trap_msg, "%s", what);
   if (eb_trap_to) longjmp(*eb_trap_to, 1);
   fflush(stdout);
@@ -4290,24 +4293,67 @@ static void eb_anext(const eb_afuse *a, int64_t *at, int64_t *ix) {
     ix[d] = 0;
   }
 }
+static eb_cell eb_afirst(int op, int flt);
+static void eb_afold(int op, int flt, eb_cell *r, const eb_cell *p, int64_t n);
+/* The blocks lo .. hi of an expression's loop, each row's one after another:
+   a large one's go to the threads of 138 (139b), each run from the places
+   its first row has. */
+typedef struct {
+  const eb_afuse *a;
+  char *o;
+  int kind, op, flt; /* a reduction's, whose blocks each have a result in o */
+} eb_afused;
+static int64_t eb_aper(const eb_afuse *a) { return (a->shape[a->rank - 1] + EB_AB - 1) / EB_AB; }
+static void eb_afuse_run(const eb_afused *f, int64_t lo, int64_t hi) {
+  const eb_afuse *a = f->a;
+  eb_cell t[EB_AMAX + 1][EB_AB];
+  int64_t at[EB_AMAX], ix[EB_AMAX] = {0}, m = a->shape[a->rank - 1], per = eb_aper(a), row = lo / per, i = lo % per * EB_AB;
+  char *o = f->op < 0 ? f->o + (row * m + i) * eb_asize(f->kind) : f->o + lo * (int64_t)sizeof(eb_cell);
+  for (int k = 0; k < a->nin; k++) at[k] = a->in[k].at;
+  for (int d = a->rank - 2; d >= 0; d--) {
+    ix[d] = row % a->shape[d], row /= a->shape[d];
+    for (int k = 0; k < a->nin; k++) at[k] += ix[d] * a->in[k].step[d];
+  }
+  for (int64_t b = lo; b < hi; b++) {
+    int64_t n = m - i < EB_AB ? m - i : EB_AB;
+    if (f->op >= 0) {
+      eb_cell r = eb_afirst(f->op, f->flt);
+      eb_afold(f->op, f->flt, &r, eb_ablock(a, at, i, n, t, 0), n);
+      memcpy(o, &r, sizeof r), o += sizeof r;
+    } else {
+      const eb_cell *r = eb_ablock(a, at, i, n, t, f->kind >= 2 ? 0 : (eb_cell *)(void *)o);
+      if (f->kind >= 2) eb_aput(f->kind, o, r, n);
+      else if ((const char *)r != o) memcpy(o, r, (size_t)n * sizeof *r);
+      o += n * eb_asize(f->kind);
+    }
+    if ((i += n) >= m) i = 0, eb_anext(a, at, ix);
+  }
+}
+static const char *eb_afuse_chunk(void *ctx, int64_t lo, int64_t hi) {
+  jmp_buf jb;
+  const char *volatile what = 0;
+  eb_achunk = &jb;
+  if (setjmp(jb)) what = eb_awhat;
+  else eb_afuse_run(ctx, lo, hi);
+  eb_achunk = 0;
+  return what;
+}
+static void eb_afuse_all(const eb_afused *f) {
+  const eb_afuse *a = f->a;
+  int64_t m = a->shape[a->rank - 1], blocks = a->n ? a->n / m * eb_aper(a) : 0;
+  double work = (double)a->n * a->nprog;
+  if (work < 400000) { if (blocks) eb_afuse_run(f, 0, blocks); return; }
+  int64_t grain = 65536 / ((m < EB_AB ? m : EB_AB) * a->nprog) + 1;
+  const char *what = eb_kh_par(eb_afuse_chunk, (void *)(uintptr_t)f, blocks, grain);
+  if (what) eb_trap(what);
+}
 /* (array-fuse prog inputs shape kind) -> the elements, row by row, a string */
 static V eb_array_fuse(V prog, V inputs, V shape, V kindv) {
   eb_afuse a;
-  eb_cell t[EB_AMAX + 1][EB_AB];
   int kind = (int)eb_ival(kindv, "array");
   eb_afuse_read(&a, prog, inputs, shape);
   V out = eb_abuf(a.n, kind); /* allocating never collects: the inputs stay where they are */
-  char *o = (char *)EB_STR_BYTES(out);
-  int64_t m = a.shape[a.rank - 1];
-  EB_AROWS(&a, at, row) {
-    for (int64_t i = 0; i < m; i += EB_AB) {
-      int64_t n = m - i < EB_AB ? m - i : EB_AB;
-      const eb_cell *r = eb_ablock(&a, at, i, n, t, kind >= 2 ? 0 : (eb_cell *)o);
-      if (kind >= 2) eb_aput(kind, o, r, n);
-      else if ((const char *)r != o) memcpy(o, r, (size_t)n * sizeof *r);
-      o += n * eb_asize(kind);
-    }
-  }
+  eb_afuse_all(&(eb_afused){&a, (char *)EB_STR_BYTES(out), kind, -1, 0});
   return out;
 }
 /* Reductions: op 0 sum, 1 product, 2 least, 3 greatest, 4 all, 5 any. A
@@ -4400,6 +4446,18 @@ static V eb_array_reduce(long nargs, const V *xs) {
   if (!r) eb_trap("out of memory");
   for (int64_t i = 0; i < rest; i++) r[i] = eb_afirst(op, flt);
   int64_t m = a.shape[a.rank - 1], done = 0; /* elements so far: which result, and how far along it */
+  /* of everything, by whole blocks: over threads, the blocks' results then joined in order (139b); an i64's sum may pass 64 bits on the way, and is in order */
+  if (inner == 2 && (a.rank == 1 || m % EB_AB == 0) && (op > 1 || (op == 0 && flt)) && (double)a.n * a.nprog >= 400000) {
+    int64_t blocks = a.n / m * eb_aper(&a);
+    eb_cell *part = malloc((size_t)blocks * sizeof *part);
+    if (!part) eb_trap("out of memory");
+    eb_afuse_all(&(eb_afused){&a, (char *)part, 0, op, flt});
+    for (int64_t b = 0; b < blocks; b++)
+      if (op == 0) r[0].f += part[b].f;
+      else eb_ajoin(op, flt, r, part + b, 1);
+    free(part);
+    a.n = 0;
+  }
   EB_AROWS(&a, at, row) {
     for (int64_t i = 0; i < m;) {
       int64_t n = m - i < EB_AB ? m - i : EB_AB, in = done % (inner ? first : rest);
@@ -4515,6 +4573,141 @@ static V eb_array_matmul(V dims, V flt, V av, V bv) {
       if (s > INT64_MAX || s < INT64_MIN) eb_aover();
       r[i * k + j] = (int64_t)s;
     }
+  return out;
+}
+/* (139b) of elements by position: (array-take kind data ix), those ix names,
+   ix i64s; (array-put kind data ix xs), data with xs there; (array-order
+   kind data n order?), rows of n sorted, the least first and NaNs last,
+   equal ones as they were, or the place in its row each had; (array-scan
+   op flt data n), rows of n 64-bit elements, each with those before it, op
+   as array-reduce's 0 .. 3; (array-search flt row xs after?), for each of xs
+   how many of a sorted row are less than it, or not greater. */
+static int64_t eb_acount(V data, int kind) {
+  if (!eb_kind_is(data, K_STR)) eb_trap("array: its elements are a string's bytes");
+  return EB_STR_LEN(data) / eb_asize(kind);
+}
+static void eb_amove(char *restrict o, int64_t to, const char *restrict p, int64_t from, long z) {
+  if (z == 8) ((int64_t *)(void *)o)[to] = ((const int64_t *)(const void *)p)[from];
+  else if (z == 4) ((int32_t *)(void *)o)[to] = ((const int32_t *)(const void *)p)[from];
+  else o[to] = p[from];
+}
+static V eb_array_take(V kindv, V data, V ixv) {
+  int kind = (int)eb_ival(kindv, "array");
+  int64_t have = eb_acount(data, kind), n = eb_acount(ixv, 0);
+  V out = eb_abuf(n, kind);
+  const int64_t *ix = (const int64_t *)EB_STR_BYTES(ixv);
+  for (int64_t i = 0; i < n; i++) {
+    if ((uint64_t)ix[i] >= (uint64_t)have) eb_trap("array: an element outside its buffer");
+    eb_amove((char *)EB_STR_BYTES(out), i, EB_STR_BYTES(data), ix[i], eb_asize(kind));
+  }
+  return out;
+}
+static V eb_array_put(V kindv, V data, V ixv, V xs) {
+  int kind = (int)eb_ival(kindv, "array");
+  int64_t have = eb_acount(data, kind), n = eb_acount(ixv, 0);
+  if (eb_acount(xs, kind) != n) eb_trap("array-put: a position for each element");
+  V out = eb_abuf(have, kind);
+  const int64_t *ix = (const int64_t *)EB_STR_BYTES(ixv);
+  memcpy((char *)EB_STR_BYTES(out), EB_STR_BYTES(data), (size_t)(have * eb_asize(kind)));
+  for (int64_t i = 0; i < n; i++) {
+    if ((uint64_t)ix[i] >= (uint64_t)have) eb_trap("array: an element outside its buffer");
+    eb_amove((char *)EB_STR_BYTES(out), ix[i], EB_STR_BYTES(xs), i, eb_asize(kind));
+  }
+  return out;
+}
+typedef struct {
+  uint64_t key;
+  int64_t at;
+} eb_akey;
+/* a number's place among all of its kind, as an unsigned one: -0.0 is 0.0, a NaN the last */
+static uint64_t eb_arank(eb_cell x, int flt) {
+  if (!flt) return (uint64_t)x.i ^ ((uint64_t)1 << 63);
+  if (x.f != x.f) return UINT64_MAX;
+  x.f += 0.0;
+  return x.i < 0 ? ~(uint64_t)x.i : (uint64_t)x.i | ((uint64_t)1 << 63);
+}
+static void eb_asort(eb_akey *x, eb_akey *y, int64_t n) { /* by the bytes of the keys that differ, the lowest first */
+  if (n < 64) {
+    for (int64_t i = 1; i < n; i++) {
+      eb_akey v = x[i];
+      int64_t j = i;
+      for (; j > 0 && x[j - 1].key > v.key; j--) x[j] = x[j - 1];
+      x[j] = v;
+    }
+    return;
+  }
+  static _Thread_local int64_t count[8][256];
+  memset(count, 0, sizeof count);
+  for (int64_t i = 0; i < n; i++)
+    for (int d = 0; d < 8; d++) count[d][x[i].key >> (8 * d) & 255]++;
+  eb_akey *from = x, *to = y;
+  for (int d = 0; d < 8; d++) {
+    if (count[d][from[0].key >> (8 * d) & 255] == n) continue;
+    int64_t sum = 0;
+    for (int b = 0; b < 256; b++) { int64_t c = count[d][b]; count[d][b] = sum, sum += c; }
+    for (int64_t i = 0; i < n; i++) to[count[d][from[i].key >> (8 * d) & 255]++] = from[i];
+    eb_akey *t = from;
+    from = to, to = t;
+  }
+  if (from != x) memcpy(x, from, (size_t)n * sizeof *x);
+}
+static V eb_array_order(V kindv, V data, V nv, V order) {
+  int kind = (int)eb_ival(kindv, "array"), flt = kind == 1 || kind == AK_F32, places = EB_TRUTHY(order);
+  int64_t have = eb_acount(data, kind), n = eb_ival(nv, "array");
+  if (n < 1 ? have > 0 : have % n != 0) eb_trap("array-order: rows of one length");
+  V out = eb_abuf(have, places ? 0 : kind);
+  char *o = (char *)EB_STR_BYTES(out);
+  const char *p = EB_STR_BYTES(data);
+  if (have == 0) return out;
+  eb_akey *x = malloc((size_t)n * 2 * sizeof *x);
+  if (!x) eb_trap("out of memory");
+  for (int64_t row = 0; row < have; row += n) {
+    for (int64_t i = 0; i < n; i += 256) {
+      eb_cell c[256];
+      int64_t m = n - i < 256 ? n - i : 256;
+      eb_ain in = {.p = p, .kind = kind};
+      const eb_cell *q = eb_ablock_in(&in, row + i, 1, m, c);
+      for (int64_t j = 0; j < m; j++) x[i + j].key = eb_arank(q[j], flt), x[i + j].at = i + j;
+    }
+    eb_asort(x, x + n, n);
+    if (places) for (int64_t i = 0; i < n; i++) ((int64_t *)(void *)o)[row + i] = x[i].at;
+    else for (int64_t i = 0; i < n; i++) eb_amove(o, row + i, p, row + x[i].at, eb_asize(kind));
+  }
+  free(x);
+  return out;
+}
+static V eb_array_scan(V opv, V fltv, V data, V nv) {
+  int op = (int)eb_ival(opv, "array"), flt = EB_TRUTHY(fltv);
+  int64_t have = eb_acount(data, 0), n = eb_ival(nv, "array");
+  if (op < 0 || op > 3 || (n < 1 ? have > 0 : have % n != 0)) eb_trap("array-scan: rows of one length, and an operation");
+  V out = eb_abuf(have, 0);
+  const eb_cell *p = (const eb_cell *)(const void *)EB_STR_BYTES(data);
+  eb_cell *o = (eb_cell *)(void *)EB_STR_BYTES(out);
+  for (int64_t row = 0; row < have; row += n) {
+    eb_cell c = p[row];
+    o[row] = c;
+    if (op == 0 && flt) for (int64_t i = 1; i < n; i++) c.f += p[row + i].f, o[row + i] = c;
+    else if (op == 0) for (int64_t i = 1; i < n; i++) { if (__builtin_add_overflow(c.i, p[row + i].i, &c.i)) eb_aover(); o[row + i] = c; }
+    else for (int64_t i = 1; i < n; i++) eb_ajoin(op, flt, &c, p + row + i, 1), o[row + i] = c;
+  }
+  return out;
+}
+static V eb_array_search(V fltv, V row, V xs, V afterv) {
+  int flt = EB_TRUTHY(fltv), after = EB_TRUTHY(afterv);
+  int64_t n = eb_acount(row, 0), m = eb_acount(xs, 0);
+  V out = eb_abuf(m, 0);
+  const eb_cell *p = (const eb_cell *)(const void *)EB_STR_BYTES(row), *q = (const eb_cell *)(const void *)EB_STR_BYTES(xs);
+  for (int64_t j = 0; j < m; j++) {
+    uint64_t k = eb_arank(q[j], flt);
+    int64_t lo = 0, len = n;
+    while (len > 0) {
+      int64_t half = len / 2;
+      uint64_t v = eb_arank(p[lo + half], flt);
+      if (after ? v <= k : v < k) lo += half + 1, len -= half + 1;
+      else len = half;
+    }
+    ((int64_t *)(void *)EB_STR_BYTES(out))[j] = lo;
+  }
   return out;
 }
 /* (array-pack kind xs) -> a list's or a vector's elements unboxed */

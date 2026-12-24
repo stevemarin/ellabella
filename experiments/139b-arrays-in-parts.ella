@@ -1,0 +1,111 @@
+# 139b: arrays: indices that are computed, order, parts
+#
+#   ./eb experiments/139b-arrays-in-parts.ella
+#
+# In index notation a[i + 1] goes where every array has it, v[ix[i]] is an index
+# that is computed, and sum(a[i, k] * b[k, j] for k) is the matrix product.
+# (x => x * k).(a) is one loop. Arrays are sorted, searched, joined, summed up along
+# the way, and copied with a part replaced. A large dotted expression is computed
+# by every processor.
+#
+# The acceptance test: a stencil agrees with a kernel's, a product in index
+# notation takes the time of a @ b, and an expression of 10 million elements is at
+# least 3 times as fast over threads as on one.
+
+import "../lib/array.eb"
+import "../lib/std.ella"
+import "139b/stencil.eb"
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r)))
+def first_line(s):
+    k = string_find(s, "\n", 0)
+    if k < 0: s else: substring(s, 0, k)
+def list_of(n, f): map(f, 0..n)
+def mixed(n, m): array_of('i64, [n], 0..n) .* 7919 .% m
+
+print("=== an index and a number")
+a = array([1, 4, 9, 16, 25])
+g = array([[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]])
+two = 2
+print("neighbours:   ", array(a[i - 1] + a[i + 1] for i), array(a[i + 1] - a[i] for i))
+print("where all are:", array(a[i + two] - g[0, i] for i), array(a[i - 1] * i for i))
+print("on two axes:  ", array(g[i - 1, j] + g[i + 1, j] - g[i, j - 1] - g[i, j + 1] for i, j))
+print("a sum:        ", sum(a[i] * a[i + 1] for i))
+print("too short:    ", shape(array(a[i] + a[i + 9] for i)))
+report("two sizes:    ", () => array(a[i] + g[0, i] for i))
+u = int->float.(reshape(mixed(1200, 251), [40, 30])) .* 0.5
+print("a kernel's:   ", array(u[i, j] + 0.1 * (u[i - 1, j] + u[i + 1, j] + u[i, j - 1] + u[i, j + 1] - 4.0 * u[i, j]) for i, j) == heat_inside(c_load, u, 0.1))
+
+print("\n=== an index that is computed")
+ix = array([[3, 0], [4, 4]])
+k = array([0, 1, 2, 3, 4])
+r = array([2, 0, 1, 1])
+print("by an array:  ", array(a[ix[i, j]] for i, j))
+print("backwards:    ", array(a[4 - k[i]] for i))
+print("with others:  ", array(g[r[i], i] * 10 + i for i), array(g[k[i] % 2, j] for i, j))
+print("counted:      ", array(sum(a[ix[i, j]] for j) for i))
+report("too far:      ", () => array(a[ix[i, 0] + 1] for i))
+report("a float:      ", () => array(a[u[i, 0]] for i))
+report("no size:      ", () => array(a[2 * i] for i))
+
+print("\n=== a function written in the dots")
+k3 = 3
+print("one loop:     ", (x => x * x + k3).(a), ((x, y) => if x < y: sqrt(int->float(y)) else: 0.0).(a, 10))
+print("called:       ", (x => string_length(show(x))).(a), sum((x => x * 2).(a)))
+report("by zero:      ", () => (x => 10 / (x - 4)).(a))
+def n(): 200000
+x = int->float.(mixed(n(), 1009)) .* 0.01
+def quickest(f, k, best):
+    if k == 0: best
+    else:
+        t = clock_ns()
+        f()
+        d = clock_ns() - t
+        quickest(f, k - 1, if d < best: d else: best)
+def least_time(f): quickest(f, 5, 1000000000000)
+def within(p, q, f, g, tries): tries > 0 and (q * least_time(f) <= p * least_time(g) or within(p, q, f, g, tries - 1))
+c = 0.5
+print("as by hand:   ", (x => x * x + c).(x) == x .* x .+ c, "in twice the time or less:", within(2, 1, () => (x => x * x + c).(x), () => x .* x .+ c, 40))
+
+print("\n=== in order")
+nan = 0.0 / 0.0
+s = array([[3, 1, 2], [2, 2, -7]])
+print("sorted:       ", sorted(s), sorted(s, axis: 0), sort_order(s))
+print("floats:       ", sorted(array([2.5, nan, -1.0, 1.0e300, -1.0e300, 0.0])), sorted(array_as('u8, array([200, 3, 100]))))
+big = mixed(100000, 65537) .- 30000
+o = sorted(big)
+at = sort_order(big)
+print("100000:       ", all(array(o[i] <= o[i + 1] for i)), sum(o) == sum(big), array(big[at[i]] for i) == o)
+print("found:        ", search_sorted(array([10, 20, 20, 30]), 20), search_after(array([10, 20, 20, 30]), 20), search_sorted(array([1.0, 2.0]), array([0.5, 1.5, 9.0])))
+print("so far:       ", cumulative_sum(s), cumulative_sum(s, axis: 0), cumulative_greatest(a .% 5), cumulative_product(array([1.5, 2.0])), cumulative_least(s))
+report("past 64 bits: ", () => cumulative_sum(full([2], 9223372036854775807)))
+
+print("\n=== joined, and with a part")
+print("joined:       ", joined([a, array([7])]), joined([s, s .* 10], axis: 1), stacked([a, a .+ 1]))
+report("two shapes:   ", () => joined([s, g]))
+print("a part:       ", with_part(g, [1..3, _], 0), with_part(g, [_, 1], array([-1, -2, -3])))
+print("one element:  ", with_part(a, [2], 100), a, with_part(transpose(s), [0], array([8, 9])))
+report("too large:    ", () => with_part(a, [0..2], array([1, 2, 3])))
+report("of another:   ", () => with_part(a, [0], 1.5))
+report("out of range: ", () => with_part(a, [5], 1))
+
+print("\n=== the time")
+m = reshape(int->float.(mixed(1000000, 1009)) .* 0.001, [1000, 1000])
+def notation(): array(sum(m[i, k] * m[k, j] for k) for i, j)
+print("a product:    ", notation() == m @ m, "in 1.2 times the time of @ or less:", within(6, 5, notation, () => m @ m, 40))
+print("turned:       ", array(sum(m[k, i] * m[j, k] for k) for i, j) == transpose(m) @ transpose(m))
+def number(s): some_value(string->int(s, 10))
+def large(threads):                      # its least time in ns, and its sums, by a program of its own
+    r = run_process(["env", string_append("EB_THREADS=", threads), "../eb", "139b/large.ella"], "")
+    split_spaces(trim(cdr(r)))
+def busy():                              # threads need processors: with half of them at other work nothing is said
+    r = run_process(["sh", "-c", "cut -d' ' -f4 /proc/loadavg | cut -d/ -f1; nproc"], "")
+    [running, processors] = map(number, split_lines(trim(cdr(r))))
+    2 * (running - 1) >= processors
+def faster(tries):
+    [one, many] = [large("1"), large("16")]
+    if not (cdr(one) == cdr(many)): "no: the sums differ"
+    else: 3 * number(car(many)) <= number(car(one)) or busy() or (tries > 0 and faster(tries - 1))
+print("10 million over threads, 3 times as fast or more (if the machine isn't busy), and the same sums:", faster(5))

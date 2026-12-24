@@ -644,16 +644,26 @@ any of the six.
   arrays are constants. An integer never meets a float. An expression of them is one loop and makes one array: `dotted`
   hands its whole tree to the array's `dotted` instance. What is stretched within it is computed once. `.and`, `.or`
   and `.not` are for bools. In `f.(a)`, a def that computes with numbers alone (operators, names for values, `if`, and
-  defs like it) becomes part of the loop; any other `f` is called for each element, row by row.
+  defs like it) becomes part of the loop; so does a function written there, `(x => x * k).(a)` (139b), of operators,
+  numbers and names of numbers; any other `f` is called for each element, row by row. A large expression, and a
+  reduction of a whole one, is computed by every processor, with the same result.
 - **Index notation** (139a). `array(a[i, k] * v[k] for i, k)` has an element for each `i` and `k`, whose ranges are the
   axes they index: an index along axes of two sizes is an error, as is one no array has. `sum(e for k)`, and the other
   reductions, is over `k`, alone or inside: `array(sum(a[i, k] * b[k, j] for k) for i, j)`. `a[i, i]` is a diagonal,
   `a[j, i]` a transpose, and `i` itself a number. An `if` there needs brackets:
-  `array((if i == j: 1 else: 0) for i, j)`.
+  `array((if i == j: 1 else: 0) for i, j)`. An index may have something added (139b), `a[i - 1] + a[i + 1]`: `i` then
+  goes where every array has it, and the result's element 0 is for the first such `i`. Any other index of integers is
+  computed, `v[ix[i]]` or `a[n - 1 - i]`, checked, and says nothing of how far `i` goes. `sum(a[i, k] * b[k, j] for k)`
+  is computed as the matrix product, each element a sum in order.
 - **Reductions.** `sum`, `product`, `least`, `greatest`, `all` and `any` take an array and give a number or a bool, or
   with `axis: k` an array where that axis has size 1, so it broadcasts against the one it came from. A sum of floats
   has an order of its own, the same on any machine: blocks of 1024 elements, each by 8 lanes, then the blocks in order.
 - **`a @ b`** is the matrix product; a vector is a row on the left and a column on the right.
+- **Order and parts** (139b). `sorted(a)`, `sort_order(a)` (where each was) and `cumulative_sum`, `_product`, `_least`
+  and `_greatest` are along the last axis, or `axis: k`. `search_sorted(row, x)` is how many of a sorted row are less
+  than `x`, and `search_after` how many aren't greater. `joined([a, b])` puts arrays one after the other along the
+  first axis, or `axis: k`, and `stacked` along a new one. `with_part(a, [1..3, _], b)` is a copy of `a` with `b`, a
+  number or an array, where `a[1..3, _]` is.
 
 `==` on two arrays is one bool: the same kind, shape and elements. Arrays of one shape add and subtract, and a number
 scales one, as with vectors: `a + b`, `-a`, `2 * a`. `a * b` and `a + 1` are errors that name the dotted form.
@@ -677,8 +687,8 @@ print(a .+ array([1.0, 2.0]))
 21.0 [[5.0, 7.0, 9.0]] [[0.16666666666666666, 0.3333333333333333, 0.5], [0.26666666666666666, 0.3333333333333333, 0.4]]
 [[14.0, 32.0], [32.0, 77.0]] #t
 [[1], [2]] [[0.0, 1.0, 2.0], [0.0, 1.0, 2.0]]
-!! ndarray.ella:245:20: error[error]: shapes don't match: [2, 3] and [2]: from the last axis, sizes must be the same, or one of them 1
-    245 |     if r == false: error(string_append("shapes don't match: ", join_text(" and ", map(shape_text, shapes)),
+!! ndarray.ella:246:20: error[error]: shapes don't match: [2, 3] and [2]: from the last axis, sizes must be the same, or one of them 1
+    246 |     if r == false: error(string_append("shapes don't match: ", join_text(" and ", map(shape_text, shapes)),
         |                    ^^^^^
 ```
 
@@ -1169,7 +1179,7 @@ base.eb or the prelude defines.
 | random values and properties     | `%random-next %random-below %random-in %random-int %random-float %random-bool %random-sym %random-str %random-list %random-vector %random-option %random-pair %shrink-int %shrink-float %shrink-str %shrink-list %shrink-option %shrink-pair %shrink-fields %each-shrunk %each-shrunk-by %each-dropped %take %drop %distinct %in? %same?`: what `@derive(random)` writes calls (112); `%property %seed-of %draw %fails %first-line %without %shrink-case %candidates %first-failing %why %shown`: what a `property` runs (§8.9) |
 | code                             | `code? lift genlet mkgenlet run generated staged-fn same-code? code-const? code-value code-report code-authority source-code surface-show content-hash content-digest qualified-name`, `gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or`                                                                                                                                                                                                                                                               |
 | syntax                           | `code-of code-of-body syntax-parts syntax->datum datum->syntax syntax-bound? syntax-error syntax? splice-generate block-fn`                                                                                                                                                                                                                                                                                                                                                                                                     |
-| arrays                           | `dotted-call dotted-held dotted-instance matmul index-span`, `array-fuse array-reduce array-matmul array-pack array-item function-tree`: what lib/array.eb is made of (§8.10)                                                                                                                                                                                                                                                                                                                                                   |
+| arrays                           | `dotted-call dotted-held dotted-instance matmul index-span`, `array-fuse array-reduce array-matmul array-pack array-item array-take array-put array-order array-scan array-search function-tree`: what lib/array.eb is made of (§8.10)                                                                                                                                                                                                                                                                                          |
 | proofs                           | `index-proof proof? proof-for? proof-index proof-lo proof-hi proof-vectors proof-trusted? trust-index unchecked-ref unchecked-add unchecked-set!`                                                                                                                                                                                                                                                                                                                                                                               |
 | kernels and C                    | `offshore kernel c-prelude c-temp-path c-exit c-fork-join c-hosted-call c-hosted-stats c-image-dump c-image-load hosted-c host-fn? par-map`                                                                                                                                                                                                                                                                                                                                                                                     |
 | images                           | `image-save image-load image-info`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

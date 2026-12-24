@@ -1786,6 +1786,13 @@
 (68: print "the same:" (68: equal? (68: by-loops (68: list m m)) (68: matmul m m)))
 (69: def (69: least-ns f k) (69: letrec go (69: fn (69: k best) (69: if (69: = k 0) best (69: let t (69: clock-ns) (69: do (69: f) (69: let d (69: - (69: clock-ns) t) (69: go (69: - k 1) (69: if (69: < d best) d best))))))) (69: go k 1000000000000)))
 (70: print "at least 10 times as fast:" (70: letrec go (70: fn (70: k) (70: or (70: <= (70: * 10 (70: least-ns (70: fn (70:) (70: matmul m m)) 10)) (70: least-ns (70: fn (70:) (70: by-loops (70: list m m))) 1)) (70: and (70: > k 0) (70: go (70: - k 1))))) (70: go 10)))
+== experiments/139b/stencil.eb
+(3: import "../../lib/array.eb")
+(4: import "../../lib/array-kernel.eb")
+(5: import "../../lib/c.eb")
+(6: export heat-inside)
+(7: def heat (8: array-kernel (8: quote heat) (8: quote (8: (8: u (8: array f64 (8: n m))) (8: rate f64) (8: v (8: out f64 (8: n m))))) (8: quote nil) (9: fn (9: u rate v) (10: for-inside u 0 1 1 (10: fn (10: i) (11: for-inside u 1 1 1 (11: fn (11: j) (12: aset! v (12: code (12: + (12: esc (12: aref u i j)) (12: * (12: esc rate) (12: - (12: + (12: + (12: + (12: esc (12: aref u (12: near i -1) j)) (12: esc (12: aref u (12: near i 1) j))) (12: esc (12: aref u i (12: near j -1)))) (12: esc (12: aref u i (12: near j 1)))) (13: * 4.0 (13: esc (13: aref u i j))))))) i j))))))))
+(14: def (14: heat-inside c-load u rate) (15: let s (15: shape u) (15: index (15: (15: array-call heat c-load) (15: list u rate)) (15: index-span 1 (15: - (15: car s) 1)) (15: index-span 1 (15: - (15: cadr s) 1)))))
 == experiments/14-binders-and-constants.msp
 (16: print "=== 02 again: an n-ary, mutually recursive compiler")
 (19: def prog (20: quote (20: (20: main (20: n) (20: + (20: call fact n 1) (20: call even n))) (21: fact (21: n acc) (21: if (21: = n 0) acc (21: call fact (21: - n 1) (21: * n acc)))) (22: even (22: n) (22: if (22: = n 0) 1 (22: call odd (22: - n 1)))) (23: odd (23: n) (23: if (23: = n 0) 0 (23: call even (23: - n 1)))))))

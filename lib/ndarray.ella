@@ -10,6 +10,7 @@ export array array_of full shape rank size elements reshape transpose permute br
 export array_kind array_sum array_product array_least array_greatest array_all array_any array_strides array_apply array_map array_fused matrix_product
 export array_packed array_whole array_zeros array_of_data array_within kind_size  # for lib/array-kernel.eb and lib/npy.ella
 export array_converted index_held index_array  # for lib/array.eb's splices
+export array_sorted array_sort_order array_cumulative arrays_joined stacked array_with_part search_sorted search_after  # (139b)
 export ndarray? ndarray_kind ndarray_shape ndarray_strides ndarray_offset ndarray_data
 
 # ---------------------------------------------------------------- the record
@@ -320,25 +321,60 @@ def compiled(tree, ks, at, env):
 ## loop, and one new array. What is stretched within it is computed once.
 ##
 ##     array_fused(['+, ['*, 0, 1], 2], [array([1, 2]), array([3, 4]), 10])   # => [13, 18]
-def array_fused(tree, leaves): inlining(tree, leaves, fused)
+def array_fused(tree, leaves):
+    one = if int?(tree): nth(leaves, tree) else: false
+    if ndarray?(one) and wide(one.kind) == one.kind and contiguous(one): one else: inlining(tree, leaves, fused)
 def fused(tree, leaves):
     p = plan(tree, leaves)
     made(car(p), cadr(p), nth(p, 2), nth(p, 3))
 # go(tree, leaves), the program's functions of numbers in it as operations if
 # they all can be. A loop that stops doesn't say at which element or where in
 # the function: it is done again by calling them.
-def inlining(tree, leaves, go):
-    t = inlined(tree, leaves)
+def inlining(written, leaves, go):
+    t = inlined(written, leaves)
+    tree = called(written)
     if t == false or t == tree: go(tree, leaves)
     else:
         r = try(fn(): go(t, leaves))
         if car(r): cdr(r) else: go(tree, leaves)
+# (139b) A function written in the dots, ['lambda, f, its parameters, what else it
+# reads, its body, argument, ..., the leaves of what it reads], as a call of f
+def called(tree):
+    if int?(tree): tree
+    elif car(tree) == 'lambda: cons('call, cons(cadr(tree), map(called, first_of(tree_rest(tree, 5), length(nth(tree, 2))))))
+    else: cons(car(tree), map(called, cdr(tree)))
+def tree_rest(xs, n): if n == 0: xs else: tree_rest(cdr(xs), n - 1)
+def first_of(xs, n): if n == 0: nil else: cons(car(xs), first_of(cdr(xs), n - 1))
+# and as an ['inline ...], if what it reads are numbers, and the runtime's functions where it calls them
+def written_out(tree, leaves, args):
+    n = length(nth(tree, 2))
+    read = zipped(nth(tree, 3), tree_rest(tree, 5 + n))
+    def number?(x): not ndarray?(x) and ndarray?(as_array(x))
+    def go(t):
+        if sym?(t):
+            c = assq(t, read)
+            if c == false or number?(nth(leaves, cdr(c))): t else: false
+        elif car(t) == 'const: t
+        else:
+            op = if car(t) == 'call: known_op(nth(leaves, cdr(assq(cadr(t), read))), known_ops()) else: car(t)
+            parts = map(go, if car(t) == 'call: cddr(t) else: cdr(t))
+            if op == false or foldl(fn(r, t): r or t == false, false, parts): false else: cons(op, parts)
+    body = go(nth(tree, 4))
+    numbers = foldr(fn(p, r): if number?(nth(leaves, cdr(p))): cons(p, r) else: r, nil, read)
+    if body == false: false
+    else: append(['inline, append(nth(tree, 2), map(car, numbers)), body], append(args, map(cdr, numbers)))
 # tree with ['inline, its parameters, its body, argument, ...] for ['call, f, argument, ...], or false
 def inlined(tree, leaves):
     if int?(tree): tree
     else:
-        args = map(fn(t): inlined(t, leaves), if car(tree) == 'call: cddr(tree) else: cdr(tree))
+        args = map(
+            fn(t): inlined(t, leaves),
+            if car(tree) == 'call: cddr(tree)
+            elif car(tree) == 'lambda: first_of(tree_rest(tree, 5), length(nth(tree, 2)))
+            else: cdr(tree)
+        )
         if foldl(fn(r, t): r or t == false, false, args): false
+        elif car(tree) == 'lambda: written_out(tree, leaves, args)
         elif not (car(tree) == 'call): cons(car(tree), args)
         else:
             f = nth(leaves, cadr(tree))
@@ -451,7 +487,8 @@ def known_op(f, ks): if null?(ks): false elif eq?(f, car(car(ks))): cdr(car(ks))
 instance dotted[ndarray]:
     def fuse(a, tree, leaves): array_fused(tree, leaves)
     def matmul(a, b): matrix_product(a, b)
-    def fits(a, tree, leaves):    # the shapes known while building (nil: not): an error if they don't stretch to one
+    def fits(a, written, leaves):    # the shapes known while building (nil: not): an error if they don't stretch to one
+        tree = called(written)
         def go(t):                # t's shape, or false
             if int?(t): if null?(nth(leaves, t)): false else: as_array(nth(leaves, t)).shape
             else:
@@ -587,42 +624,76 @@ def index_array(tree, leaves, specs, names):
 def index_held(tree, leaves, specs, names):
     [t, xs] = index_views(tree, leaves, specs, names)
     cons(t, xs)
+# (139b) An axis indexed by i + c has (i . c) for its index. Such an i goes where
+# every array has it, from the first place to the last, and the result's first
+# element is for the first. ['gather, leaf, tree ...] is a leaf some of whose
+# axes, false in its spec, are indexed by what the trees compute.
 def index_views(tree, leaves, specs, names):
-    def sized(env, x, spec):
-        if sym?(spec): env
+    def index_of(p): if pair?(p): car(p) else: p
+    def shift_of(p): if pair?(p): cdr(p) else: 0
+    def bounds(x, spec):          # the uses of indices in a leaf: [i, from, to, is it i itself]
+        if sym?(spec): nil
         elif not ndarray?(x): error("array: a[i] in index notation is of an array, not of", x)
         elif not (rank(x) == length(spec)): error(
             string_append("array: ", show(length(spec)), if length(spec) == 1: " index" else: " indices", " for an array of shape ", shape_text(x.shape))
         )
-        else: foldl(
-            fn(env, p):
-                old = assq(car(p), env)
-                if old == false: cons(p, env)
-                elif cdr(old) == cdr(p): env
-                else: error(string_append("array: the index ", show(car(p)), " is along axes of ", show(cdr(old)), " and ", show(cdr(p)))),
-            env,
+        else: foldr(
+            fn(p, r):
+                c = shift_of(car(p))
+                if car(p) == false: r
+                elif not int?(c): error("array: what is added to an index is an integer, not", c)
+                else: cons([index_of(car(p)), 0 - c, cdr(p) - c, not pair?(car(p))], r),
+            nil,
             zipped(spec, x.shape)
         )
-    env = foldl(fn(env, p): sized(env, car(p), cdr(p)), nil, zipped(leaves, specs))
-    def size_of(i):
-        n = assq(i, env)
-        if n == false: error(string_append("array: nothing says how far the index ", show(i), " goes: no array has it")) else: cdr(n)
-    def view(x, spec, names):
-        def step(i): foldl(fn(n, p): if car(p) == i: n + cdr(p) else: n, 0, zipped(spec, x.strides))
+    all = foldl(fn(r, p): append(r, bounds(car(p), cdr(p))), nil, zipped(leaves, specs))
+    def shifted?(i): foldl(fn(r, u): r or (car(u) == i and not nth(u, 3)), false, all)
+    def larger(x, y): if x < y: y else: x
+    def smaller(x, y): if x < y: x else: y
+    env = foldl(
+        fn(env, u):
+            [i, lo, hi, plain] = u
+            old = assq(i, env)
+            if old == false: cons([i, lo, hi], env)
+            elif shifted?(i): cons([i, larger(lo, cadr(old)), smaller(hi, nth(old, 2))], env)
+            elif nth(old, 2) == hi: env
+            else: error(string_append("array: the index ", show(i), " is along axes of ", show(nth(old, 2)), " and ", show(hi))),
+        nil,
+        all
+    )
+    def range_of(i):
+        r = assq(i, env)
+        if r == false: error(string_append("array: nothing says how far the index ", show(i), " goes: no array has it")) else: r
+    def low(i): cadr(range_of(i))
+    def size_of(i): larger(0, nth(range_of(i), 2) - low(i))
+    def step(x, spec, i): foldl(fn(n, p): if index_of(car(p)) == i: n + cdr(p) else: n, 0, zipped(spec, x.strides))
+    def laid(x, spec, names): make_ndarray(x.kind, map(size_of, names), map(fn(i): step(x, spec, i), names), x.offset, x.data)
+    def view(x, spec, names):     # a leaf, from where its indices start
         if spec == 'value: broadcast(as_number(x), map(size_of, names))
-        else: make_ndarray(x.kind, map(size_of, names), map(step, names), x.offset, x.data)
+        else:
+            at = foldl(fn(n, p): n + (low(index_of(car(p))) + shift_of(car(p))) * cdr(p), x.offset, zipped(spec, x.strides))
+            laid(make_ndarray(x.kind, x.shape, x.strides, at, x.data), spec, names)
+    def index_itself(i, c, names): laid(counted(low(i) + c, size_of(i)), [i], names)
+    def kept(p?, xs): foldr(fn(x, r): if p?(x): cons(x, r) else: r, nil, xs)
     def go(t, names, acc):          # (tree . leaves so far, last first)
-        if int?(t): cons(length(acc), cons(view(nth(leaves, t), nth(specs, t), names), acc))
-        elif car(t) == 'index: cons(length(acc), cons(view(array_of('i64, [size_of(cadr(t))], 0..size_of(cadr(t))), [cadr(t)], names), acc))
+        def leaf(x): cons(length(acc), cons(x, acc))
+        if int?(t): leaf(view(nth(leaves, t), nth(specs, t), names))
+        elif car(t) == 'index: leaf(index_itself(cadr(t), 0, names))
         elif car(t) == 'over:
             ks = nth(t, 2)
-            outer = foldr(fn(i, r): if has_axis?(ks, i) or not mentions?(nth(t, 3), i): r else: cons(i, r), nil, names)
-            r = go(nth(t, 3), append(outer, ks), nil)
-            made = over(cadr(t), [car(r)], flip(cdr(r)), length(outer), length(ks))
-            cons(length(acc), cons(view(reshape(made, map(size_of, outer)), outer, names), acc))
-        elif car(t) == 'call: joined(['call, length(acc)], cddr(t), names, cons(nth(leaves, cadr(t)), acc))
-        else: joined([car(t)], cdr(t), names, acc)
-    def joined(head, ts, names, acc):
+            outer = kept(fn(i): not has_axis?(ks, i) and mentions?(nth(t, 3), i), names)
+            p = product_of(nth(t, 4), ks, nth(t, 3), outer)
+            if not (p == false): leaf(laid(car(p), cdr(p), names))
+            else:
+                r = go(nth(t, 3), append(outer, ks), nil)
+                made = over(cadr(t), [car(r)], flip(cdr(r)), length(outer), length(ks))
+                leaf(laid(reshape(made, map(size_of, outer)), outer, names))
+        elif car(t) == 'gather:
+            used = kept(fn(i): mentions?(t, i), names)
+            leaf(laid(gathered(nth(leaves, cadr(t)), nth(specs, cadr(t)), cddr(t), used), used, names))
+        elif car(t) == 'call: together(['call, length(acc)], cddr(t), names, cons(nth(leaves, cadr(t)), acc))
+        else: together([car(t)], cdr(t), names, acc)
+    def together(head, ts, names, acc):
         r = foldl(
             fn(r, t):
                 p = go(t, names, cdr(r))
@@ -631,13 +702,154 @@ def index_views(tree, leaves, specs, names):
             ts
         )
         cons(append(head, flip(car(r))), cdr(r))
+    # x's elements where its axes' keys are, an array with an axis for each of names
+    def gathered(x, spec, trees, names):
+        def key(t, n):
+            r = go(t, names, nil)
+            a = array_fused(car(r), flip(cdr(r)))
+            def inside(i): if i < 0 or i >= n: error(string_append("index ", show(i), " out of range for an axis of ", show(n), ", in the shape ", shape_text(x.shape)))
+            if not (wide(a.kind) == 'i64): error("array: an index is an integer, not of elements of", a.kind)
+            if size(a) > 0:
+                inside(array_least(a, false))
+                inside(array_greatest(a, false))
+            a
+        def keys(spec, s, trees):
+            if null?(spec): nil
+            elif car(spec) == false: cons(key(car(trees), car(s)), keys(cdr(spec), cdr(s), cdr(trees)))
+            else: cons(index_itself(index_of(car(spec)), shift_of(car(spec)), names), keys(cdr(spec), cdr(s), trees))
+        at = linear(keys(spec, x.shape, trees), x.strides, x.offset)
+        fresh(x.kind, at.shape, array_take(kind_number(x.kind), x.data, packed(at)))
+    # sum(a[i, k] * b[k, j] for k), f the reduction's name, is a matrix product, by its indices (made . its axes'), or false
+    def product_of(f, ks, t, outer):
+        def of?(k): int?(k) and not (nth(specs, k) == 'value)
+        if not (f == 'sum and length(ks) == 1 and pair?(t) and car(t) == '* and of?(cadr(t)) and of?(nth(t, 2))): false
+        else:
+            [a, b] = cdr(t)
+            [x, y] = [nth(leaves, a), nth(leaves, b)]
+            rows = kept(fn(i): mentions?(a, i), outer)
+            columns = kept(fn(i): mentions?(b, i), outer)
+            m = size_of(car(ks))
+            [n, k] = [times(map(size_of, rows)), times(map(size_of, columns))]
+            if null?(rows) or null?(columns) or not (length(rows) + length(columns) == length(outer)): false
+            elif not (mentions?(a, car(ks)) and mentions?(b, car(ks)) and wide(x.kind) == wide(y.kind)) or x.kind == 'bool or m * n * k == 0: false
+            else:
+                p = matrix_product(
+                    reshape(view(x, nth(specs, a), append(rows, ks)), [n, m]),
+                    reshape(view(y, nth(specs, b), append(ks, columns)), [m, k])
+                )
+                cons(reshape(p, map(size_of, append(rows, columns))), append(rows, columns))
     def mentions?(t, i):
-        if int?(t): not (nth(specs, t) == 'value) and has_axis?(nth(specs, t), i)
+        def spec_has?(spec): not (spec == 'value) and foldl(fn(r, p): r or index_of(p) == i, false, spec)
+        if int?(t): spec_has?(nth(specs, t))
         elif car(t) == 'index: cadr(t) == i
         elif car(t) == 'over: not has_axis?(nth(t, 2), i) and mentions?(nth(t, 3), i)
-        else: foldl(fn(r, u): r or mentions?(u, i), false, if car(t) == 'call: cddr(t) else: cdr(t))
+        else: foldl(
+            fn(r, u): r or mentions?(u, i),
+            car(t) == 'gather and spec_has?(nth(specs, cadr(t))),
+            if car(t) == 'call or car(t) == 'gather: cddr(t) else: cdr(t)
+        )
     r = go(tree, names, nil)
     [car(r), flip(cdr(r))]
 def as_number(x): if ndarray?(as_array(x)): as_array(x) else: error("array: in index notation a name is an array, a[i], or a number, not", x)
 def over(f, tree, leaves, at, n):         # reduced along the axes at, at + 1, ..., the last first
     foldl(fn(a, k): f(a, at + n - 1 - k), cons(car(tree), leaves), 0..n)
+
+# ---------------------------------------------------------------- places (139b)
+# lo, lo + 1, ...: n of them
+def counted(lo, n):
+    if n == 0: array_of('i64, [0], nil)
+    else: array_fused(['+, 0, 1], [fresh('i64, [n], array_scan(0, false, packed(full([n], 1)), n)), lo - 1])
+# at + key * stride + ..., an array of the shape the keys have
+def linear(keys, strides, at): array_fused(
+    foldl(fn(t, j): ['+, t, ['*, 2 * j + 1, 2 * j + 2]], 0, 0..length(keys)),
+    cons(at, foldr(fn(p, r): cons(car(p), cons(cdr(p), r)), nil, zipped(keys, strides)))
+)
+def positions(v):                 # which element of its data each of v's is
+    r = 0..rank(v)
+    def along(d): make_ndarray('i64, v.shape, map(fn(e): if e == d: 1 else: 0, r), 0, packed(counted(0, nth(v.shape, d))))
+    if null?(r): full(nil, v.offset) else: linear(map(along, r), v.strides, v.offset)
+
+## `a` with the part at `keys` (what goes in `a[...]`) replaced by `b`, a number
+## or an array that stretches to the part's shape: a new array.
+def array_with_part(a, keys, b):
+    if not ndarray?(a): error("with_part: of an array, not of", a)
+    part = view_at(a, keys)
+    s = if ndarray?(part): part.shape else: nil
+    spans = map(fn(k): if int?(k): index_span(k, k + 1) else: k, keys)
+    v = view_at(make_ndarray('i64, a.shape, row_strides(a.shape), 0, ""), spans)
+    x = as_array(b)
+    if not ndarray?(x): error("with_part: a part is a number or an array, not", b)
+    if not (wide(x.kind) == wide(a.kind)): error(string_append("with_part: elements of ", show(x.kind), " in an array of ", show(a.kind)))
+    if times(s) == 0: a
+    else: fresh(
+        a.kind,
+        a.shape,
+        array_put(kind_number(a.kind), packed(a), packed(positions(v)), packed(broadcast(array_converted(a.kind, x), s)))
+    )
+
+# ---------------------------------------------------------------- along an axis (139b)
+def made_of(a): if pair?(a): array_fused(car(a), cdr(a)) elif ndarray?(a): a else: error("array: expected an array, not", a)
+def along_axis(name, a, axis, f):  # f(a), whose rows are the axis (false: the last), and its axes back in place
+    r = rank(a)
+    k = if axis == false: r - 1 else: axis
+    if not (int?(k) and k >= 0 and k < r): error(string_append(name, ": no axis ", show(k), " in the shape ", shape_text(a.shape)))
+    if k == r - 1: f(a)
+    else:
+        order = append(others(k, 0..r), [k])
+        permute(f(permute(a, order)), map(fn(i): place(i, order, 0), 0..r))
+
+## The elements along an axis from the least to the greatest, `nan` last.
+def array_sorted(a, axis): along_axis("sorted", made_of(a), axis, fn(x): fresh(
+    x.kind,
+    x.shape,
+    array_order(kind_number(x.kind), packed(x), last_of(x.shape), false)
+))
+## Where each of `array_sorted`'s elements was along the axis; of equal ones, the first first.
+def array_sort_order(a, axis): along_axis("sort_order", made_of(a), axis, fn(x): fresh(
+    'i64,
+    x.shape,
+    array_order(kind_number(x.kind), packed(x), last_of(x.shape), true)
+))
+## For the operation numbered `op` (0 sum, 1 product, 2 least, 3 greatest), each element with those before it along an axis.
+def array_cumulative(op): fn(a, axis): along_axis("cumulative", made_of(a), axis, fn(x):
+    k = wide(x.kind)
+    if k == 'bool: error("cumulative: not of elements of", k)
+    fresh(k, x.shape, array_scan(op, k == 'f64, packed(array_converted(k, x)), last_of(x.shape))))
+
+## How many elements of `row`, one axis in order, are less than `x`: where it
+## goes, before its equals. `x` is a number, or an array of them.
+def search_sorted(row, x): searched("search_sorted", row, x, false)
+## How many elements of `row`, one axis in order, are `x` or less: where it goes, after its equals.
+def search_after(row, x): searched("search_after", row, x, true)
+def searched(name, row, x, after):
+    a = as_array(x)
+    if not (ndarray?(row) and rank(row) == 1 and ndarray?(a)): error(string_append(name, ": of an array of one axis, and a number or an array of them"))
+    k = wide(row.kind)
+    if k == 'bool or not (wide(a.kind) == k): error(string_append(name, ": elements of ", show(a.kind), " among elements of ", show(row.kind)))
+    r = fresh('i64, a.shape, array_search(k == 'f64, packed(array_converted(k, row)), packed(array_converted(k, a)), after))
+    if ndarray?(x): r else: array_item(0, r.data, 0)
+
+## The arrays of the list `xs` one after the other along an axis (`false`: the
+## first), all of one kind and, but for that axis, one shape.
+def arrays_joined(xs, axis):
+    k = if axis == false: 0 else: axis
+    if not pair?(xs): error("joined: a list of arrays, not", xs)
+    a = car(xs)
+    r = rank(a)
+    if not (int?(k) and k >= 0 and k < r): error(string_append("joined: no axis ", show(k), " in the shape ", shape_text(a.shape)))
+    def but(s): map(fn(d): nth(s, d), others(k, 0..length(s)))
+    foldl(
+        fn(u, x):
+            if not (x.kind == a.kind): error(string_append("joined: elements of ", show(a.kind), " and of ", show(x.kind)))
+            if not (rank(x) == r and but(x.shape) == but(a.shape)): error(
+                string_append("joined: ", shape_text(a.shape), " and ", shape_text(x.shape), " along axis ", show(k))
+            ),
+        nil,
+        cdr(xs)
+    )
+    order = cons(k, others(k, 0..r))
+    n = foldl(fn(n, x): n + nth(x.shape, k), 0, xs)
+    data = apply(string_append, map(fn(x): packed(permute(x, order)), xs))
+    permute(fresh(a.kind, cons(n, but(a.shape)), data), map(fn(i): place(i, order, 0), 0..r))
+## The arrays of the list `xs`, all of one shape, along a new first axis.
+def stacked(xs): arrays_joined(map(fn(x): reshape(x, cons(1, x.shape)), xs), 0)

@@ -538,6 +538,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   calls it (`ex-package-reader`), so a library's splice can read a file its user names. `eb_c_call` adds what the glue
   allocated to its caller's `kept`, so a large result isn't copied out of the function that made it until as much again
   is allocated. `./eb --sanitize` puts a `cc` of its own first on PATH, with a TMPDIR for what it builds.
+- Since 139b `array-fuse` and a whole reduction run their blocks on 138's threads when there are about 400,000
+  operations or more. A chunk's trap can't go through `eb_trap_to`, another thread's: `eb_trap` goes to `eb_achunk`
+  where one is set. An `i64`'s sum stays in order, as whether it passes 64 bits on the way depends on it.
+- Since 139b a function written in dots is `['lambda, f, parameters, names read, body, argument ..., leaf ...]` in the
+  tree, made by the prelude's `dotted-lambda` from its syntax, since a compiled closure has no body to look at;
+  ndarray.ella falls back on `['call, f, ...]` when a name isn't a number.
 - Since 138b a thread's next run of a parallel loop is sized by the time its last one took (`EB_RUN_NS`, at most 4
   times as many iterations, and at most an even share of half of what is left). `bad` is the first iteration of the run
   that trapped, not the number of a run; runs are still taken in order, so the trap told is the first.

@@ -1824,7 +1824,7 @@
     (let* ((op (syntax->datum (car ps))) (f (if (sym? op) op 'call))
            (acc2 (if (sym? op) acc (cons (code-of (cadr (syntax-parts (car ps))) nil) acc))))
       (letrec go (fn (as acc made)
-                   (if (null? as) (cons (cons f (append (if (sym? op) nil (list (- (length acc2) 1))) (foldl (fn (r x) (cons x r)) nil made))) acc)
+                   (if (null? as) (dotted-lambda (car ps) op (cons (cons f (append (if (sym? op) nil (list (- (length acc2) 1))) (foldl (fn (r x) (cons x r)) nil made))) acc))
                        (let r (dotted-tree (car as) acc) (go (cdr as) (cdr r) (cons (car r) made)))))
         (go (cdr ps) acc2 nil)))))
 (def~ dotted-leaves (fn (acc) (gen-app `list (foldl (fn (r x) (cons x r)) nil acc))))
@@ -1857,3 +1857,37 @@
 ;; The surface reads a | b as (%bar a b): a union where a type is, and
 ;; elsewhere the bits of either.
 (def~ (%bar . args) (let as (map (fn (a) (code-of a nil)) args) (foldl (fn (x y) `(bit-or ~x ~y)) (car as) (cdr as))))
+;; ------------------------------------------------- a function written in dots (139b)
+;; (x => x * k).(a) is (lambda f (x) (k) tree a k) and not (call f a), where the
+;; body is operators on numbers: f is still a leaf, called if a loop can't be
+;; made of the tree. In that a name is itself, a constant (const v), and (call
+;; name tree ...) a call of a function that was read there, as sqrt.
+(def~ dotted-lambda                   ; r, (tree . leaves) of the call whose function is p, a syntax
+  (fn (p op r)
+    (let d (if (sym? op) nil (syntax->datum (cadr (syntax-parts p))))
+      (if (not (and (pair? d) (and (eq? (car d) 'fn) (and (= (length d) 3) (= (length (cadr d)) (length (cddr (car r)))))))) r
+          (let t (if (foldl (fn (ok x) (and ok (sym? x))) #t (cadr d)) (lambda-tree (caddr (syntax-parts (cadr (syntax-parts p)))) (cadr d) nil) #f)
+            (if (not (pair? t)) r
+                (let* ((caps (foldl (fn (r x) (cons x r)) nil (cdr t))) (n (length (cdr r))))
+                  (cons (append (list 'lambda (cadr (car r)) (cadr d) (map car caps) (car t))
+                                (append (cddr (car r)) (map (fn (k) (+ n k)) (range 0 (length caps)))))
+                        (foldl (fn (acc c) (cons (cdr c) acc)) (cdr r) caps)))))))))
+(def~ lambda-ops '((+ 2) (- 2) (* 2) (/ 2) (mod 2) (< 2) (<= 2) (> 2) (>= 2) (equal? 2) (not 1) (and 2) (or 2) (if 3)))
+(def~ lambda-calls '(sqrt exp log sin cos tan atan floor ceiling truncate round atan2 pow int->float float->int))
+(def~ lambda-name (fn (s names caps) (let d (syntax->datum s) (if (or (memq d names) (pair? (assq d caps))) caps (cons (cons d (code-of s nil)) caps)))))
+(def~ lambda-tree                     ; s with parameters names -> (tree . what else it reads, (name . code) each, last first), or #f
+  (fn (s names caps)
+    (let* ((d (syntax->datum s)) (h (if (pair? d) (car d) #f)) (op (if (sym? h) (assq h lambda-ops) #f)))
+      (cond ((or (int? d) (or (float? d) (or (eq? d #t) (eq? d #f)))) (cons (list 'const d) caps))
+            ((sym? d) (cons d (lambda-name s names caps)))
+            ((or (not (sym? h)) (memq h names)) #f)
+            ((and (eq? h '-) (= (length d) 2)) (lambda-trees 'negate nil (cdr (syntax-parts s)) names caps))
+            ((and (pair? op) (= (length d) (+ 1 (cadr op)))) (lambda-trees h nil (cdr (syntax-parts s)) names caps))
+            ((memq h lambda-calls) (lambda-trees 'call (list h) (cdr (syntax-parts s)) names (lambda-name (car (syntax-parts s)) names caps)))
+            (else #f)))))
+(def~ lambda-trees
+  (fn (h more ss names caps)
+    (letrec go (fn (ss made caps)
+                 (if (null? ss) (cons (cons h (append more (foldl (fn (r x) (cons x r)) nil made))) caps)
+                     (let r (lambda-tree (car ss) names caps) (if (pair? r) (go (cdr ss) (cons (car r) made) (cdr r)) #f))))
+      (go ss nil caps))))

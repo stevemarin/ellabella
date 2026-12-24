@@ -322,7 +322,9 @@
         (list 'c-image-dump 3 (bin "eb_image_dump")) (list 'c-image-load -1 (varargs "eb_image_load"))
         (list 'c-fork-join 2 (bin "eb_fork_join")) (list 'content-digest 1 (bin1 "eb_content_digest"))
         (list 'array-fuse 4 (bin "eb_array_fuse")) (list 'array-reduce -1 (varargs "eb_array_reduce")) (list 'array-item 3 (bin "eb_array_item"))   ; (139)
-        (list 'array-matmul 4 (bin "eb_array_matmul")) (list 'array-pack 2 (bin "eb_array_pack"))))
+        (list 'array-matmul 4 (bin "eb_array_matmul")) (list 'array-pack 2 (bin "eb_array_pack"))
+        (list 'array-take 3 (bin "eb_array_take")) (list 'array-put 4 (bin "eb_array_put")) (list 'array-order 4 (bin "eb_array_order"))   ; (139b)
+        (list 'array-scan 4 (bin "eb_array_scan")) (list 'array-search 4 (bin "eb_array_search"))))
 
 (def (prim-arity p) (cadr p))
 (def (prim-c p) (caddr p))
