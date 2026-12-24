@@ -1,0 +1,87 @@
+; 137b — instructions with a constant in them
+;
+;   ./eb experiments/137b-constant-arguments.msp
+;
+; Some instructions have an operand that is part of the instruction, as
+; _mm256_permute4x64_epi64's order of lanes. The header has these as macros,
+; so c-import finds no declaration, and a kernel's variable can't be the
+; operand. intrinsic-of is a function from the number to the operation: the
+; number is known when the code is made, so each has a C function of its own.
+;
+; The acceptance test: a permutation by a constant tested by vec-difference.
+
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+(import "../lib/vec.eb")
+(import "../lib/intrinsics.eb")
+
+(def longs (vec 'i64 4)) (def floats4 (vec 'f64 4)) (def ints (vec 'i32 8)) (def bytes (vec 'u8 32))
+(def (lanes n f) (list->vector (map f (range 0 n))))
+(def (bits k at n) (bit-and (bit-shr k at) (- (bit-shl 1 n) 1)))
+(def permute (intrinsic-of "_mm256_permute4x64_epi64" "immintrin.h" "__AVX2__" (list longs) longs
+               (fn (k) (fn (a) (lanes 4 (fn (i) (vector-ref a (bits k (* 2 i) 2))))))))
+(def blend (intrinsic-of "_mm256_blend_pd" "immintrin.h" "__AVX__" (list floats4 floats4) floats4
+             (fn (k) (fn (a b) (lanes 4 (fn (i) (vector-ref (if (= (bits k i 1) 1) b a) i)))))))
+(def halves (intrinsic-of "_mm256_permute2f128_pd" "immintrin.h" "__AVX__" (list floats4 floats4) floats4      ; each half of a or b, or zeros
+              (fn (k) (fn (a b) (lanes 4 (fn (i) (let h (bits k (* 4 (/ i 2)) 4)
+                 (if (>= h 8) 0.0 (vector-ref (if (>= (mod h 4) 2) b a) (+ (* 2 (mod h 2)) (mod i 2)))))))))))
+(def pairs (intrinsic-of "_mm256_shuffle_pd" "immintrin.h" "__AVX__" (list floats4 floats4) floats4
+             (fn (k) (fn (a b) (lanes 4 (fn (i) (vector-ref (if (= (mod i 2) 0) a b) (+ (- i (mod i 2)) (bits k i 1)))))))))
+(def shuffle32 (intrinsic-of "_mm256_shuffle_epi32" "immintrin.h" "__AVX2__" (list ints) ints
+                 (fn (k) (fn (a) (lanes 8 (fn (i) (vector-ref a (+ (- i (mod i 4)) (bits k (* 2 (mod i 4)) 2)))))))))
+(def align (intrinsic-of "_mm256_alignr_epi8" "immintrin.h" "__AVX2__" (list bytes bytes) bytes        ; in each half, b then a, from byte k on
+             (fn (k) (fn (a b) (lanes 32 (fn (i) (let* ((h (- i (mod i 16))) (j (+ (mod i 16) k))) (if (< j 16) (vector-ref b (+ h j)) (if (< j 32) (vector-ref a (+ h (- j 16))) 0)))))))))
+
+(print "=== each with its meaning, for many constants: those where C and run differ")
+(def (next s) (bit-and (+% (*% s 6364136223846793005) 1442695040888963407) 9223372036854775807))
+(def (random n s f) (letrec go (fn (k s acc) (if (= k n) (list->vector acc) (go (+ k 1) (next s) (cons (f (/ s 65536)) acc)))) (go 0 (next s) nil)))
+(def (some-of v s) (random (* 8 (vec-lanes v)) s (if (float-lanes? v) (fn (r) (/ (int->float (mod r 1000)) 8.0)) (if (eq? (vec-elem v) 'i64) (fn (r) (- r 70368744177664)) (fn (r) (mod r 251))))))
+(def (keep f xs) (foldl (fn (acc x) (if (f x) (append acc (list x)) acc)) nil xs))
+(def (tried label v op n ks)
+  (let columns (map (fn (s) (some-of v s)) (range 1 (+ n 1)))
+    (let bad (par-map (fn (k) (pair? (vec-difference c-load v (op k) columns))) ks)
+      (print " " label (length ks) "constants:" (length (keep (fn (b) b) bad)) "differ"))))
+(def few '(0 1 27 57 78 114 147 177 216 228 255))
+(tried "permute4x64  " longs permute 1 few)
+(tried "blend        " floats4 blend 2 '(0 1 2 5 10 12 15))
+(tried "permute2f128 " floats4 halves 2 '(0 1 18 19 32 33 49 50 8 129))
+(tried "shuffle_pd   " floats4 pairs 2 '(0 5 6 9 10 15))
+(tried "shuffle_epi32" ints shuffle32 1 few)
+(tried "alignr_epi8  " bytes align 2 '(0 1 7 15 16 17 31 32))
+(def wrong (intrinsic-of "_mm256_permute4x64_epi64" "immintrin.h" "__AVX2__" (list longs) longs (fn (k) (fn (a) (lanes 4 (fn (i) (vector-ref a (bits k (- 6 (* 2 i)) 2))))))))
+(print "  a meaning with the lanes the wrong way round is found:" (pair? (vec-difference c-load longs (wrong 27) (list (some-of longs 1)))))
+
+(print "=== refused")
+(def (first-line s) (let k (string-find s "\n" 0) (if (< k 0) s (substring s 0 k))))
+(def (report label thunk) (print " " label (let r (try thunk) (if (car r) (cdr r) (first-line (cdr r))))))
+(report "a constant past a byte:" (fn () (permute 256)))
+(report "a variable:" (fn () `(fn (k) ~(do (permute `k) `0))))
+
+(print "=== a slice reversed, 4 lanes at a time")
+(def reversed-code
+  `(fn (xs out)
+     (letrec go (fn (i) (if (> (+ i 4) (vector-length xs))
+                            (letrec rest (fn (i) (if (>= i (vector-length xs)) 0 (do (vector-set! out (- (- (vector-length xs) i) 1) (vector-ref xs i)) (rest (+ i 1))))) (rest i))
+                            (do ~(vec-store! longs `out `(- (- (vector-length xs) i) 4) ((permute 27) (list (vec-load longs `xs `i)))) (go (+ i 4)))))
+       (go 0))))
+(def reversed (c-load (kernel 'reversed '((slice i64) (inout (slice i64))) 'i64 reversed-code)))
+(def (up n) (list->vector (range 0 n)))
+(def (backward? f n) (let out (transient (up n)) (do (f (up n) out) (let v (freeze! out) (foldl (fn (ok i) (and ok (= (vector-ref v i) (- (- n i) 1)))) #t (range 0 n))))))
+(print "  by C and by run:" (map (fn (n) (and (backward? reversed n) (backward? (run reversed-code) n))) '(0 1 3 4 5 8 31 100)))
+
+(print "=== a 4 by 4 matrix turned over: 8 of these, no lane read by itself")
+(def (turned rows)                   ; code for the transpose of four rows, given to body
+  (fn (body)
+    `(let p ~((pairs 0) (list (car rows) (cadr rows))) (let q ~((pairs 15) (list (car rows) (cadr rows)))
+     (let r ~((pairs 0) (cddr rows)) (let s ~((pairs 15) (cddr rows))
+       ~(body (list ((halves 32) (list `p `r)) ((halves 32) (list `q `s)) ((halves 49) (list `p `r)) ((halves 49) (list `q `s))))))))))
+(def turn-code
+  `(fn (a out)
+     (let a0 ~(vec-load floats4 `a `0) (let a1 ~(vec-load floats4 `a `4) (let a2 ~(vec-load floats4 `a `8) (let a3 ~(vec-load floats4 `a `12)
+       ~((turned (list `a0 `a1 `a2 `a3))
+         (fn (rows) `(do ~(vec-store! floats4 `out `0 (car rows)) ~(vec-store! floats4 `out `4 (cadr rows))
+                         ~(vec-store! floats4 `out `8 (caddr rows)) ~(vec-store! floats4 `out `12 (cadr (cddr rows))) 0)))))))))
+(def turn (c-load (kernel 'turn '((slice f64) (inout (slice f64))) 'i64 turn-code)))
+(def (turned-by f) (let out (transient (random 16 1 (fn (r) 0.0))) (do (f (list->vector (map int->float (range 0 16))) out) (freeze! out))))
+(print " " (turned-by turn))
+(print "  the same by run:" (equal? (turned-by turn) (turned-by (run turn-code))))

@@ -1,0 +1,16 @@
+=== each with its meaning, for many constants: those where C and run differ
+  permute4x64   11 constants: 0 differ
+  blend         7 constants: 0 differ
+  permute2f128  10 constants: 0 differ
+  shuffle_pd    6 constants: 0 differ
+  shuffle_epi32 11 constants: 0 differ
+  alignr_epi8   8 constants: 0 differ
+  a meaning with the lanes the wrong way round is found: #t
+=== refused
+  a constant past a byte: LangError: intrinsic-of: _mm256_permute4x64_epi64 takes a number from 0 to 255, not 256
+  a variable: LangError: intrinsic-of: _mm256_permute4x64_epi64 takes a number from 0 to 255, not `k_1
+=== a slice reversed, 4 lanes at a time
+  by C and by run: (#t #t #t #t #t #t #t #t)
+=== a 4 by 4 matrix turned over: 8 of these, no lane read by itself
+  #(0.0 4.0 8.0 12.0 1.0 5.0 9.0 13.0 2.0 6.0 10.0 14.0 3.0 7.0 11.0 15.0)
+  the same by run: #t

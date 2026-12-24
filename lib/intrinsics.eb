@@ -14,6 +14,12 @@
 ;;       its vectors are read as, each (vec t n) of the header's size, or i64
 ;;       or f64, and f its meaning, of vectors of the lanes and numbers. C
 ;;       for a machine without it isn't compiled
+;;   (intrinsic-of name header flag params result f)
+;;       one whose last argument must be a number known while compiling, as
+;;       _mm256_permute4x64_epi64's (137b): a macro of the header, which has no
+;;       declaration to import, so name and header are strings and cc alone checks the types.
+;;       It gives a function of the number k, 0 to 255: the operation, as
+;;       intrinsic gives, whose meaning is (f k). params are the others.
 ;;   (fma a b c)            what vec-fma does to a lane, exactly, in integers
 ;;   (vec-difference load v f columns)
 ;;       the first lane where C and run differ on (f args), args code for as
@@ -28,7 +34,7 @@
 (import "slices.eb")
 (import "vec.eb")
 
-(export vec-fma vec-hadd vec-gather vec-signs fma vec-difference intrinsic)
+(export vec-fma vec-hadd vec-gather vec-signs fma vec-difference intrinsic intrinsic-of)
 
 ;; ---------------------------------------------------------------- a * b + c, rounded once
 ;; x = m * 2^e, m an integer, for a finite x: (m . e)
@@ -162,3 +168,15 @@
 (def (fits-header name p t)
   (if (if (sym? p) (if (eq? p 'f64) (eq? t 'f64) (and (sym? t) (not (eq? t 'f64)))) (and (pair? t) (and (eq? (car t) 'vec) (= (* (elem-size (vec-elem p)) (vec-lanes p)) (* (elem-size (cadr t)) (caddr t))))))
       nil (error (string-append "intrinsic: " name) "has" t "in its header, not" (value-type p))))
+
+;; ---------------------------------------------------------------- one with a constant (137b)
+(def (intrinsic-of name header flag params result f)
+  (fn (k)
+    (if (not (and (int? k) (and (<= 0 k) (<= k 255)))) (error (string-append "intrinsic-of: " name) "takes a number from 0 to 255, not" k)
+        (let* ((label (string-concat (append (list "msp_" name "_" (show k)) (map (fn (p) (string-append "_" (value-name p))) (append params (list result))))))
+               (head (string-concat (list "static inline " (value-c result) " " label "(" (listed (numbered-with (fn (i p) (string-concat (list (value-c p) " a" (show i)))) params)) ")")))
+               (cfn (c-inline label (map value-type params) (value-type result)
+                              (string-concat (list "#ifdef __FRAMAC__\n/*@ assigns \\nothing; */\n" head ";\n#else\n#include <" header ">\n#ifndef " flag "\n#error \"" name " needs " flag "\"\n#endif\n" head
+                                                   " { return (" (value-c result) ")" name "(" (string-concat (numbered-with (fn (i p) (string-concat (list (header-cast (value-type p)) "a" (show i) ", "))) params)) (show k) "); }\n#endif"))
+                              (f k))))
+          (fn (args) (vec-call cfn args))))))

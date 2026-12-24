@@ -977,8 +977,11 @@ instruction where the compiler's flags have it and computes the same bits otherw
 `c-import` reads an instruction's declaration from `<immintrin.h>`, `__m256i` as `(vec i64 4)` and `__m256d` as
 `(vec f64 4)`, and `(intrinsic cf flag params result f)` is a function of a list of code, its lanes as `params` and
 `result` say, `f` its meaning on vectors at stage 0, and `flag` the macro the compiler defines where the machine has it
-(`"__AVX2__"`); C built without it doesn't compile. `(vec-difference c-load v f columns)` is the first lane where the C
-and the stage-0 meaning of `f` differ, or `#f`: a test for one made with `c-inline`.
+(`"__AVX2__"`); C built without it doesn't compile. An instruction that is a macro, since one of its arguments must be
+a constant, has no declaration to read: `(intrinsic-of name header flag params result f)` (137b) is given its types,
+and is a function of the constant, 0 to 255, that gives the function of code; `(f k)` is its meaning.
+`(vec-difference c-load v f columns)` is the first lane where the C and the stage-0 meaning of `f` differ, or `#f`: a
+test for one made with `c-inline`.
 
 A loop whose iterations are independent runs over the machine's processors (138), with
 [lib/parallel.eb](../lib/parallel.eb): ``(par-for n grain (fn (i) `(vector-set! out ~i ...)))`` is code for one,
