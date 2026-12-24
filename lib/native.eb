@@ -1801,12 +1801,34 @@
     (if (and (bytes-at? m "unbound variable " 0) (> (vector-length e) 3))
         (let* ((name (substring m 17 (string-length m)))
                (names (map (fn (x) (base-name-of (symbol->string x))) (append (vector-ref e 3) globals)))
+               (known (append (map cdr (habit-of (surface-spelling name))) (append (made-hint name names) (library-hint name))))
                (near (nearest name names)))
+          (if (pair? known) (list (car known))
           (if (and (str? near) (not (equal? name "in"))) (let t (surface-spelling near)   ; str? quoted, so its ? isn't the question's
                                                            (list (string-append "did you mean " (if (or (bytes-at? t "?" (- (string-length t) 1)) (bytes-at? t "!" (- (string-length t) 1)))
                                                                                                     (string-append "`" t "`") t)
-                                                                                "?"))) nil))
+                                                                                "?"))) nil)))
         nil)))
+(def (made-hint name names)        ; p(1), p a record (148)
+  (if (in-list? (string-append "make-" name) names)
+      (list (string-append "make_" (string-append (surface-spelling name) (string-append " makes a " (surface-spelling name))))) nil))
+;; A name nothing defines here that a library has (148): which, from their
+;; exports, read when an error asks.
+(def (library-hint name)
+  (letrec go (fn (fs)
+               (if (null? fs) nil
+                   (let r (try (fn () (in-list? (surface-spelling name) (exports-in (car fs) (read-library (car fs))))))
+                     (if (and (car r) (cdr r))
+                         (list (string-concat (list "the standard library's " (car fs) " has it: import \"@std/" (car fs) "\" " (surface-spelling name))))
+                         (go (cdr fs))))))
+    (go '("std.ella" "tasks.ella" "array.eb" "json.eb" "sqlite.ella" "npy.ella" "unicode.ella" "crypto.eb" "compress.eb" "pcre.eb" "hash.eb" "parallel.eb" "build.eb" "c.eb" "vec.eb" "streams.eb" "slices.eb"))))
+(def (read-library f) ((st 23) (path-join (ex-config 'stdlib) (string-append "lib/" f))))
+(def (exports-in f text)           ; the names library f exports, as a .ella file spells them
+  (if (ella-file? f)
+      (foldr (fn (l acc) (if (bytes-at? l "export " 0) (append (split-space (before-hash (substring l 7 (string-length l)))) acc) acc)) nil (lines-of-text text))
+      (let* ((i (string-index-of text "(export " 0)) (j (if (< i 0) -1 (string-index-of text ")" i))))
+        (if (< j 0) nil (map surface-spelling (split-space (substring text (+ i 8) j)))))))
+(def (before-hash l) (let i (string-index-of l "#" 0) (if (< i 0) l (substring l 0 i))))
 (def (base-name-of t)              ; a module's name name·qN as the file wrote it
   (let i (string-index-of t "·" 0) (if (< i 0) t (substring t 0 i))))
 (def (string-index-of s t i)

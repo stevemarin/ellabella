@@ -1,0 +1,46 @@
+# 148 — errors that name the fix
+#
+#   ./eb experiments/148-errors-that-name-the-fix.ella
+#
+# What a program meant was often plain, and the error didn't say it. Now:
+#
+#   a name that Python has (return, len, None ...) is answered with what is
+#   written here, and one that a library exports with the import to add
+#   (lib/native.eb's library-hint reads the export lists when it is asked);
+#   a record's name called as a function names make_p;
+#   an operation given the wrong thing says what it was given, so the hint
+#   of 118a can say which call passed it;
+#   for (k, v) in m shows a pair's pattern, t = t + x in a loop the
+#   accumulator, with the names it was written with;
+#   a def named as an import is an error at the def.
+#
+# The acceptance test: each in a file of its own in 148/, with the message
+# that names the fix, once, at its place.
+
+import "../lib/std.ella" split_lines starts_with?
+
+def report(title, file):
+    r = run_process(["../eb", string_append("148/", string_append(file, ".ella"))], "")
+    print("===", title)
+    ls = split_lines(cdr(r))
+    for l in ls: print(l)
+    for l in ls, n = 0: if starts_with?(l, "!!"): n + 1 else: n
+
+once = [
+    report("return", "return"),
+    report("a class", "class"),
+    report("a name a library has", "import"),
+    report("a record called by its name", "make"),
+    report("a record's fields without types", "fields"),
+    report("a value of the wrong type, met while it runs", "given"),
+    report("the same, and which call passed it", "called"),
+    report("a pattern in parentheses", "for-pair"),
+    report("a loop that assigns", "assign"),
+    report("a block that ends with a name", "last-line"),
+    report("a def named as an import", "own-sum"),
+    report("two imports of one name", "two-sums"),
+    report("== without an instance", "once-eq")
+]
+print("=== more than one, each once")
+print(report("Python's names", "habits"), report("two wrong +", "once"))
+print("each of the others once:", foldl((r, n) => r and n == 1, true, once))

@@ -1,0 +1,89 @@
+=== return
+!! return.ella:3:9: error[statement]: return isn't a statement here
+    3 |         return a
+      |         ^^^^^^
+      = hint: a function's value is its last line's: write the value alone there; an earlier end is if c: a else: b
+=== a class
+!! class.ella:1:1: error[statement]: class isn't a statement here
+    1 | class Point: nil
+      | ^^^^^
+      = hint: record point(x: int, y: int) declares a record; its functions are defs that take one
+=== a name a library has
+!! import.ella:2:7: error[unbound]: unbound variable sort
+    2 | print(sort(xs), starts_with?("abc", "a"))
+      |       ^^^^
+      = hint: the standard library's std.ella has it: import "@std/std.ella" sort
+!! import.ella:2:17: error[unbound]: unbound variable starts_with?
+    2 | print(sort(xs), starts_with?("abc", "a"))
+      |                 ^^^^^^^^^^^^
+      = hint: the standard library's std.ella has it: import "@std/std.ella" starts_with?
+=== a record called by its name
+!! make.ella:2:7: error[unbound]: unbound variable point
+    2 | print(point(1, 2).x)
+      |       ^^^^^
+      = hint: make_point makes a point
+=== a record's fields without types
+!! fields.ella:1:1: error[type]: car of x
+    1 | record point(x, y)
+      | ^^^^^^
+      = hint: a record's fields have types: record point(x: int, y: int)
+=== a value of the wrong type, met while it runs
+!! given.ella:1:18: error[type]: + expects integers, got "a"
+    1 | def add(a, b): a + b
+      |                  ^
+=== the same, and which call passed it
+!! called.ella:1:16: error[type]: // expects numbers, got "north"
+    1 | def half(n): n // 2
+      |                ^
+      = hint: n is a str when half is called at line 2
+=== a pattern in parentheses
+!! for-pair.ella:2:1: error[syntax]: for's pattern is written without ( ): for k . v in xs: body, at for
+    2 | for (k, v) in m: print(k, v)
+      | ^^^
+      = hint: k . v takes a pair apart, [k, v] a list; map_entries(m) (std.ella) is a map's pairs
+=== a loop that assigns
+!! assign.ella:4:9: error[statement]: a block can't end with a binding
+    4 |         t = t + x
+      |         ^
+      = hint: = names a new value and changes none; a loop hands one on: for x in xs, t = (its first value): t + x
+=== a block that ends with a name
+!! last-line.ella:2:5: error[statement]: a block can't end with a binding
+    2 |     a = w * h
+      |     ^
+      = hint: a block's value is its last line's: write the value there
+=== a def named as an import
+!! own-sum.ella:4:5: error[twice]: sum is defined here, and imported from std.ella: rename the def, or the import: (sum other)
+    4 | def sum(xs): foldl((+), 0, xs)
+      |     ^^^
+=== two imports of one name
+!! two-sums.ella:2:1: error[twice]: sum is imported twice: rename one, (sum other)
+    2 | import "own.ella" sum
+      | ^^^^^^
+=== == without an instance
+!! once-eq.ella:2:17: error[instance]: == compares a r, which has no eq instance: derive it (@derive(eq)) or write one (instance eq[r])
+    2 | print(make_r(1) == make_r(1))
+      |                 ^
+=== more than one, each once
+=== Python's names
+!! habits.ella:1:19: error[unbound]: unbound variable len
+    1 | def total(xs): if len(xs) == 0: None else: foldl((+), 0, xs)
+      |                   ^^^
+      = hint: length(xs) of a list, vector_length(v) of a vector, string_length(s) of a string
+!! habits.ella:1:33: error[unbound]: unbound variable None
+    1 | def total(xs): if len(xs) == 0: None else: foldl((+), 0, xs)
+      |                                 ^^^^
+      = hint: none() is an option without a value, nil the empty list
+!! habits.ella:2:7: error[unbound]: unbound variable str
+    2 | print(str(total([1, 2])), True)
+      |       ^^^
+      = hint: show(x) is x as text; string_append joins texts, and std.ella's fmt puts values in one
+!! habits.ella:2:27: error[unbound]: unbound variable True
+    2 | print(str(total([1, 2])), True)
+      |                           ^^^^
+      = hint: true
+=== two wrong +
+!! once.ella:2:9: error[type]: + expects numbers, but an argument has type str
+    2 | print(1 + "a")
+      |         ^
+4 1
+each of the others once: #f

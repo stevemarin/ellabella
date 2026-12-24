@@ -1253,12 +1253,13 @@
          (at (if (and (type-error-message? msg) (< (string-find msg "'s inferred result is " 0) 0)) (error-site msg lines) #f)))   ; --check-inferred's says itself (118c)
     (if (not (pair? at)) nil
         (let* ((d (car at))
-               (fs (keep (fn (f) (and (eq? (vector-ref f 0) (caddr d)) (pair? (vector-ref f 3)) (type-named? (vector-ref f 2) msg))) flows)))
+               (all (keep (fn (f) (and (eq? (vector-ref f 0) (caddr d)) (type-named? (vector-ref f 2) msg))) flows))
+               (from (keep (fn (f) (pair? (vector-ref f 3))) all)) (fs (if (pair? from) from all)))   ; a value whose origin isn't known: the call alone (148)
           (dedup-types
            (map (fn (f) (let* ((o (vector-ref f 3)) (ps (cadddr d)) (k (vector-ref f 1))
                                (p (if (< k (length ps)) (param-label (nth-of ps k)) (param-label (+ k 1)))))
                           (string-concat (list p " is " (a-type (vector-ref f 2)) " when " (surface-name (caddr d)) " is called at line "
-                                               (show (vector-ref f 4)) ", from " (car o) " at line " (show (cdr o))))))
+                                               (show (vector-ref f 4)) (if (pair? o) (string-concat (list ", from " (car o) " at line " (show (cdr o)))) "")))))
                 (list-head fs (if (> (length fs) 2) 2 (length fs)))))))))
 (def (error-site msg lines)             ; the def a position in msg is in: (def-line), or #f
   (foldl (fn (r d) (if (pair? r) r

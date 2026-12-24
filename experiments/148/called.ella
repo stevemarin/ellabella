@@ -1,0 +1,3 @@
+def half(n): n // 2
+def middle(name: str): half(name)
+print(middle("north"))

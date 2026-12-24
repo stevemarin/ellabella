@@ -5,7 +5,7 @@
 20000
 === and errors, at their place
 (#f . "LangError: ZeroDivisionError: division by zero\n  at 144-lambdas-called-directly.ella:35:41")
-(#f . "LangError: + expects integers\n  at 144-lambdas-called-directly.ella:36:62")
+(#f . "LangError: + expects integers, got \"a\"\n  at 144-lambdas-called-directly.ella:36:62")
 (#f . "LangError: arity: #<fn> wants 1 got 2\n  at prelude:4")
 (#f . "LangError: string-ref: index 1 out of range for length 1\n  at 144-lambdas-called-directly.ella:38:26")
 === the library's loops

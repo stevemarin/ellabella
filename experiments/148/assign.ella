@@ -1,0 +1,6 @@
+def total(xs):
+    t = 0
+    for x in xs:
+        t = t + x
+    t
+print(total([1, 2]))

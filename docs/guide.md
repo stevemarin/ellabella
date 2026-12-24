@@ -742,7 +742,8 @@ is what turns one into a value. A lookup that may miss gives an option instead (
 results are planned.
 
 An error that stops a program is reported where the file has it: its line and column, the line, a caret under what is
-wrong, a short code for its kind, and a hint for a known slip (the Gotchas below):
+wrong, a short code for its kind, and a hint: for a known slip (the Gotchas below), what a name of Python's is written
+as here, the import that has a name, or the call that passed a value of the wrong type:
 
 ```text
 !! b.ella:2:7: error[unbound]: unbound variable lenght
@@ -757,12 +758,12 @@ every position the error names, the prelude's too. The codes:
 | code         | what went wrong                                                                                     |
 | ------------ | --------------------------------------------------------------------------------------------------- |
 | `syntax`     | the file doesn't read: a bracket or string not closed, an indentation, a missing `:`                |
-| `unbound`    | a name nothing defines here; the hint is the nearest name in scope                                  |
+| `unbound`    | a name nothing defines here; the hint is the import that has it, or the nearest name in scope       |
 | `reserved`   | `it` or `inspect` where they mean nothing: `it` is a pipeline step's value                          |
-| `statement`  | a line that starts with a function, `print x`: a call is `print(x)`                                 |
+| `statement`  | `print x`, for `print(x)`; Python's `return` or `class`; a block that ends with a binding           |
 | `splice`     | a splice (`for`, `match`, `record`, your own) refused what it was given                             |
 | `arity`      | a function or splice given the wrong number of arguments                                            |
-| `twice`      | a name defined twice in one file, or bound twice in a pattern                                       |
+| `twice`      | a name defined twice in one file, imported and defined, or bound twice in a pattern                 |
 | `stage`      | a value used at the wrong stage: a bracket's variable outside it, code where a value must be known  |
 | `effect`     | a library names an effect (`print`, `read_file` ...): only the program has them; pass one in        |
 | `privileged` | a name only the standard library may use                                                            |
@@ -784,6 +785,9 @@ every position the error names, the prelude's too. The codes:
 - **`f [x]` with a space is still `f[x]`**, an index. `for [a, b] in` and `assert [x] == y` are the exceptions.
 - **`in` is only part of `for`.** `x in xs` isn't an expression: `has?(s, x)` tests a set.
 - **`print x` isn't a call**: write `print(x)`.
+- **There is no `return`**: a function's value is its last line's, and `if c: a else: b` is a value.
+- **`for k . v in xs`** takes pairs apart, without parentheses; `for [k, v] in xs` lists.
+- **A record `p` is made by `make_p(...)`**, not `p(...)`.
 - **`xs[k]` indexes a vector, not a list**: `nth(xs, k)`, or `list->vector(xs)` once.
 - **A record you declare has no `==`, hash, order or `+` until it derives or writes them** (`@derive(eq, hash)`): see
   Traits.

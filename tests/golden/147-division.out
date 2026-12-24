@@ -9,7 +9,7 @@ binds as * does: 3.5 3 4 -3
 (#f . "LangError: ZeroDivisionError: division by zero\n  at 147-division.ella:34:32")
 (#f . "LangError: ZeroDivisionError: division by zero\n  at 147-division.ella:34:48")
 (#f . "LangError: /: the quotient is past what a float holds (// gives the integer)\n  at 147-division.ella:34:71")
-(#f . "LangError: / expects numbers\n  at 147-division.ella:34:94")
+(#f . "LangError: / expects numbers, got \"a\"\n  at 147-division.ella:34:94")
 (#f . "LangError: float->int: +nan.0 is out of the integer range\n  at 147-division.ella:34:118")
 === arrays: ./ and .//
 [3.5, -3.5, 4.5] [3, -4, 4] [3.5, -3.5, 4.5] [3, -4] [3.75, -3.75]
@@ -28,7 +28,7 @@ fn(a, b): list(a / b, a // b, foldl((/), a, b), a - (b - 1) / 2)
       1 | pattern = "\d+"
         |            ^
 === an int == a float
-  !! equal.ella:2:19: error[error]: == compares an int and a float, which are never equal: int->float or float->int makes one the other's type
+  !! equal.ella:2:19: error[type]: == compares an int and a float, which are never equal: int->float or float->int makes one the other's type
       2 | print(share(1, 2) == 1, 2 == 2.0)
         |                   ^
 === a / where an integer is wanted

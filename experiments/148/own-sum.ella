@@ -1,0 +1,5 @@
+import "../../lib/std.ella" sum max
+
+def largest(xs): foldl(max, 0, xs)
+def sum(xs): foldl((+), 0, xs)
+print(sum([1, 2]))

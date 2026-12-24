@@ -1,0 +1,2 @@
+record point(x, y)
+print(make_point(1, 2))

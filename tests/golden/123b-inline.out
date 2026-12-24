@@ -2,7 +2,7 @@
 1495000 1495000
 both patched, when compiling: #t
 inlined at least twice as fast, when compiling: #t
-LangError: + expects integers
+LangError: + expects integers, got "a"
   at 123b-inline.ella:34:58
 
 === one that calls itself: called

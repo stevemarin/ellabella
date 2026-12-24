@@ -24,7 +24,7 @@
 ;; close enough to be a slip, or #f.
 
 (import "code.eb")
-(export render-error error-parts nearest surface-spelling)
+(export render-error error-parts nearest surface-spelling habit-of)
 
 (def (rev xs) (foldl (fn (acc x) (cons x acc)) nil xs))
 (def (lines-of s)                  ; s split at its newlines
@@ -186,8 +186,8 @@
         (let* ((s (substring what (+ i 17) (string-length what))) (e (index-of s " " 0)))
           (if (< e 0) s (substring s 0 e)))
         (let e (index-of what " " 0)
-          (if (and (> e 0) (any-at? what e '(" is an effect" " is privileged" " is defined twice" " is defined here for when"
-                                              " isn't a splice" " is a pipeline step's value" " is bound at level")))
+          (if (and (> e 0) (any-at? what e '(" is an effect" " is privileged" " is defined twice" " is defined here"
+                                              " isn't a splice" " isn't a statement" " is a pipeline step's value" " is bound at level")))
               (substring what 0 e)
               #f)))))
 (def (any-at? s i ts) (and (pair? ts) (or (bytes-at? s (car ts) i) (any-at? s i (cdr ts)))))
@@ -198,8 +198,8 @@
   '(("unbound" "unbound variable ")
     ("effect" "is an effect, and")
     ("privileged" "is privileged")
-    ("twice" "is defined twice" "is bound twice")
-    ("statement" "isn't a statement" "side by side")
+    ("twice" "is defined twice" "is bound twice" "is imported twice" "is defined here, and imported")
+    ("statement" "isn't a statement" "side by side" "can't end with a binding")
     ("stage" "but used at level" "at a later stage" "scope extrusion" "run of open code" "~ expects a code value"
      "must be known now" "stage -1 code" "but it is code" "in a bracket, when its code was built")
     ("no-match" "doesn't match" "no clause")
@@ -207,7 +207,7 @@
     ("arity" "arity:" "arguments, got" "takes one index" "positional argument" ", but is given ")
     ("instance" " instance")
     ("type" "but this is" "mixes an integer and a float" "expects numbers" "expects integers" "expects a float"
-     "wants a" "expected a point" "not a function" "has type" "car of " "cdr of " ", not a bool" "map's keys are" "has no field ")
+     "wants a" "expected a point" "not a function" "has type" "car of " "cdr of " ", not a bool" "map's keys are" "has no field " "never equal")
     ("index" "out of range" "indexes a vector")
     ("zero" "division by zero" "by zero")
     ("assert" "assert failed")
@@ -253,9 +253,35 @@
         ((contains? what "indexes a vector" 0)
          (list "a list is walked, not indexed: nth(xs, k), or list->vector(xs) once and index that"))
         ((contains? what "isn't a statement: a call is written" 0) (call-hint src col))
+        ((contains? what "'s pattern is written without ( )" 0)
+         (list "k . v takes a pair apart, [k, v] a list; map_entries(m) (std.ella) is a map's pairs"))
+        ((contains? what " isn't a statement here" 0) (map (fn (h) (cdr h)) (habit-of (named-in what))))
+        ((contains? what "can't end with a binding" 0) (binding-hint src))
+        ((and (contains? what "car of " 0) (and (str? src) (bytes-at? (trim src) "record " 0)))
+         (list "a record's fields have types: record point(x: int, y: int)"))
         ((bytes-at? what "for: expected for x in xs" 0)
          (list "for x in xs: body, x a name or a pattern ([a, b], a . b); xs a list"))
         (else nil)))
+;; Python's names and words, and what is written here (148)
+(def habits
+  '(("return" . "a function's value is its last line's: write the value alone there; an earlier end is if c: a else: b")
+    ("class" . "record point(x: int, y: int) declares a record; its functions are defs that take one")
+    ("raise" . "error(\"what is wrong\") stops, and try(f) catches it: true . value, or false . message")
+    ("break" . "a loop ends with its list, or its while's test; an earlier end is a def that calls itself")
+    ("continue" . "a turn of a loop with nothing to do is the else of an if")
+    ("pass" . "nil is the value of nothing to do")
+    ("len" . "length(xs) of a list, vector_length(v) of a vector, string_length(s) of a string")
+    ("str" . "show(x) is x as text; string_append joins texts, and std.ella's fmt puts values in one")
+    ("float" . "int->float(n), or string->float(s) of std.ella")
+    ("int" . "float->int(x) drops what is past the point, string->int(s, 10) of std.ella reads digits")
+    ("True" . "true") ("False" . "false") ("None" . "none() is an option without a value, nil the empty list") ("null" . "nil, the empty list")))
+(def (habit-of name) (let h (assoc name habits) (if (pair? h) (list h) nil)))
+;; t = t + x at a block's end, in a loop: t is an accumulator
+(def (binding-hint src)
+  (let* ((s (if (str? src) (trim src) "")) (i (index-of s " = " 0)) (n (if (> i 0) (substring s 0 i) "")) (e (if (> i 0) (substring s (+ i 3) (string-length s)) "")))
+    (if (and (> i 0) (>= (word-at e n 0) 0))
+        (list (string-append "= names a new value and changes none; a loop hands one on: for x in xs, " (string-append n (string-append " = (its first value): " e))))
+        (list "a block's value is its last line's: write the value there"))))
 (def (divides? src col)            ; a / b's / is at col
   (and (and (str? src) (>= col 1))
        (let b (byte-of-col src col) (and (bytes-at? src "/" b) (not (bytes-at? src "//" b))))))

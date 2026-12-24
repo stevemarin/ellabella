@@ -277,6 +277,8 @@
         (push! c #f) (push! c 'all)
         (push! c empty-map)        ; 16: a plain import's names for stage -1 code (95), by name: (path . name)
         (push! c empty-map)        ; 17: where its splices are defined (107)
+        (push! c #f)               ; 18: may its names be defined again? a REPL's session (109)
+        (push! c empty-map)        ; 19: where its defs are, before they are expanded (148)
         c)))
 
 (def (inst-key path phase) (string-append path "|" (show-int phase)))
@@ -305,7 +307,7 @@
     (if (null? c) name
         (let* ((w (core-where form)) (file (if (= (string-length w) 0) "" (where-file w)))
                (i (if (= stage 0) 12 13)) (prev (map-get (cx c i) name #f)))
-          (do (if (and (pair? prev) (not (and (> (vector-length c) 18) (cx c 18))))   ; a REPL's session may (109)
+          (do (if (and (pair? prev) (not (cx c 18)))   ; a REPL's session may (109)
                   (let* ((own (if (str? (cx c 14)) (cx c 14) (basename (cx c 0))))
                          (loads (and (not (equal? (car prev) "")) (not (equal? (car prev) own))
                                      (not (equal? file "")) (not (equal? file own))
@@ -359,7 +361,7 @@
         (cond ((and (>= (vector-length fs) 3) (eq? (vector-ref fs 0) 'def))
                (let* ((x (vector-ref fs 1))
                       (name (if (and (core? x) (> (vector-length (core-items x)) 0)) (vector-ref (core-items x) 0) x)))
-                 (if (sym? name) (ctx-define c name 0) nil)))
+                 (if (sym? name) (do (cx! c 19 (map-set (cx c 19) name (core-where f))) (ctx-define c name 0)) nil)))
               ((and (= (vector-length fs) 3) (eq? (vector-ref fs 0) 'def~) (sym? (vector-ref fs 1)))
                (ctx-define c (vector-ref fs 1) -1))
               (else nil)))
@@ -528,13 +530,15 @@
                    (to (+ stage at-stage)))   ; its stage-0 names to the importing stage; its -1 names one below
               (if (or (= to 0) (= to -1))
                   (let prev (map-get (cx c (scope-slot to)) new #f)
-                    (do (if (and (sym? prev) (not (eq? prev q)))
+                    (do (let mo (map-get (cx c 9) new #f)   ; the file's own def: the error is its, not the import's (148)
+                          (if (and (pair? mo) (= (car mo) to) (not (eq? (cdr mo) q)))
+                              (let w (map-get (cx c 19) new "")
+                                (stage-error (string-append (symbol-name new) " is defined here, and imported from " (basename (vector-ref f 1)) ": rename the def, or the import: ("
+                                                            (symbol-name old) " other)" (if (equal? w "") "" (string-append "\n  " w)))))
+                              nil))
+                        (if (and (sym? prev) (not (eq? prev q)))
                             (stage-error (string-append (symbol-name new) " is imported twice: rename one, ("
                                                         (symbol-name old) " other)"))
-                            nil)
-                        (if (and (= to 0) (let mo (map-get (cx c 9) new #f) (and (pair? mo) (= (car mo) 0))))
-                            (stage-error (string-append (symbol-name new) " is defined here and imported from "
-                                                        (vector-ref f 1) ": rename the import"))
                             nil)
                         (cx! c (scope-slot to) (map-set (cx c (scope-slot to)) new q))
                         (if (and (= stage 0) (= to 0))   ; stage -1 code sees it too, from an instance made when used (95)
@@ -1057,7 +1061,7 @@
 (def (repl-start! file)
   (do (run-preludes!)
       (let pc (new-ctx file 0 #t (st 16) #t)
-        (do (push! pc #t)            ; 18: its names may be defined again
+        (do (cx! pc 18 #t)           ; 18: its names may be defined again
             (st-set! 27 pc)
             (st-set! 49 'value)))))
 (def (repl-expand text)            ; an input's text, its lines numbered as the session's -> its forms

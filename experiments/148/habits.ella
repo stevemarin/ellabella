@@ -1,0 +1,2 @@
+def total(xs): if len(xs) == 0: None else: foldl((+), 0, xs)
+print(str(total([1, 2])), True)

@@ -110,6 +110,7 @@ experiments/144-lambdas-called-directly.ella         8         8       0        
 experiments/145-ranges.ella                          5         3       0        1
 experiments/146-memory-bounded.ella                  2         2       0        0
 experiments/147-division.ella                        3         3       0        0
+experiments/148-errors-that-name-the-fix.ella        1         0       0        1
 experiments/15-wall-clock.msp                        3         2       0        0
 experiments/16-the-trick.msp                         6         2       0        0
 experiments/17-streams.msp                          23         9       0        0
@@ -210,4 +211,4 @@ lib/tasks.ella                                      19         3       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             3035      1454       0      171
+total                                             3036      1454       0      172

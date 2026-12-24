@@ -5,9 +5,9 @@ odd odd 6.75 300000000000000000001
 === an inner fn, a letrec, a call of a call
 patched, when compiling: #t #t #t
 14 5050 15
-LangError: + expects integers
+LangError: + expects integers, got "a"
   at 122b-more-patching.ella:41:24
-LangError: - expects integers
+LangError: - expects integers, got "a"
   at 122b-more-patching.ella:44:47
 
 === staging
@@ -17,12 +17,12 @@ patched, when compiling: #t
 === a shape, patched
 49620
 poly[10] patched, when compiling: #t
-49 LangError: * expects integers
+49 LangError: * expects integers, got "a"
   at 122b-more-patching.ella:67:34
 
 === steps: what the evaluator takes, patched or not
 label(100)'s steps, more than 100: #t
 the same each time: #t
-an error inside still an error: LangError: + expects integers
+an error inside still an error: LangError: + expects integers, got "a"
   at 122b-more-patching.ella:41:24
 and after it, tiered again, when compiling: #t

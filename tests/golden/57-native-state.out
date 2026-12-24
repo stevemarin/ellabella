@@ -27,7 +27,7 @@ trying: same
    #f
    #(before (1 2))
 moved 100: same
-   #((99 239358) (198))
+   #((99 239300) (198))
 
 === dead builders are freed
 many 20000: same

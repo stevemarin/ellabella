@@ -341,6 +341,9 @@ def form_reading(file: Form, text: list[str]) -> Reading:
 
 
 # ------------------------------------------------------------------ comparing
+MEANT = {"experiments/148/for-pair.ella"}  # the reader's errors about what a form means, which the grammar parses
+
+
 def order(x: tuple[Pos | None, Pos | None]) -> tuple[Pos, Pos]:
     """A sort key: a pair of positions, an atom's (None) first."""
     return x[0] or (0, 0), x[1] or (0, 0)
@@ -349,6 +352,8 @@ def order(x: tuple[Pos | None, Pos | None]) -> tuple[Pos, Pos]:
 def compare(path: str, tree: Reading, reader: Reading) -> list[str]:
     """What the two disagree on, as lines to print."""
     if reader.errors or tree.errors:
+        if path in MEANT:
+            return [] if reader.errors else [f"{path}: the reader reads it"]
         if reader.errors and tree.errors:
             return []
         if reader.errors:

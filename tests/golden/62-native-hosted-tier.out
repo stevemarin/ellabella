@@ -15,13 +15,13 @@ a function back:    #<fn hosted>   called: 10 0
 a closure back:     #<fn hosted> 15 0
 data both ways:     ("b" 2)
 a closure of ours:   LangError: hosted: closure has no number instance, so no add: write one (instance number[closure])
-a trap in the unit:  LangError: hosted: + expects integers
+a trap in the unit:  LangError: hosted: + expects integers, got a
 its heap:           10000 (allocated collections copied peak builders)
 === 3. lib/native.eb, compiled
-bytes of C: 5465110
+bytes of C: 5486362
 first: /* a hosted unit (experiments 50, 51): lib/hosted.eb's C, over runtime/eb.c */
 last:
-         V t_71798 = eb_closure(lam_71795_clo, 2, 0, 0);
-         V t_71799 = g_native_main(t_71765, t_71769, t_71772, k_71773, t_71777, t_71781, t_71785, t_71788, t_71794, t_71798, EB_NIL);
-         return EB_LEAVE(t_71799);
+         V t_72045 = eb_closure(lam_72042_clo, 2, 0, 0);
+         V t_72046 = g_native_main(t_72012, t_72016, t_72019, k_72020, t_72024, t_72028, t_72032, t_72035, t_72041, t_72045, EB_NIL);
+         return EB_LEAVE(t_72046);
        }

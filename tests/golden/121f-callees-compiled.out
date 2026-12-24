@@ -5,7 +5,7 @@ step compiled with it, when compiling: #t
 
 === its own calls are compiled code's
 30 300000
-an error in it still located:  (#f . "LangError: * expects integers\n  at 121f-callees-compiled.ella:35:16")
+an error in it still located:  (#f . "LangError: * expects integers, got \"x\"\n  at 121f-callees-compiled.ella:35:16")
 
 === @noinline: left to its own tier
 run2 compiled, when compiling: #t

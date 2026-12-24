@@ -16,7 +16,7 @@ no traps: +inf.0 -inf.0 +nan.0 +inf.0 +nan.0
   at 80-floats.msp:55
 (= 1 1.0): error: LangError: = mixes an integer and a float: 1 and 1.0 (convert one with int->float or float->int)
   at 80-floats.msp:56
-(mod 7.0 2.0): error: LangError: mod expects integers
+(mod 7.0 2.0): error: LangError: mod expects integers, got 7.0
   at 80-floats.msp:57
 converted: 2.5 2 -2 1000000000000000000
 (float->int 1e19): 10000000000000000000

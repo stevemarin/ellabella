@@ -1,0 +1,2 @@
+export sum
+def sum(xs): foldl((+), 0, xs)

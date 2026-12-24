@@ -1,0 +1,3 @@
+import "../../lib/std.ella" sum
+import "own.ella" sum
+print(sum([1, 2]))

@@ -596,6 +596,7 @@ static long eb_big_cmp(V a, V b) { /* integers, one a bignum: -1, 0 or 1 */
     if (la[i] != lb[i]) c = (long)la[i] < (long)lb[i] ? -1 : 1;
   return sa * c;
 }
+static void eb_trap_got(const char *what, V v);
 static long eb_ival(V v, const char *who) {
   if (EB_ISFIX(v)) return EB_UNFIX(v);
   if (EB_ISPTR(v) && EB_KIND(EB_OBJ(v)) == K_BOX) return (long)EB_OBJ(v)[1];
@@ -607,7 +608,7 @@ static long eb_ival(V v, const char *who) {
     eb_trap(mt);
   }
   snprintf(m, sizeof m, "%s expects integers", who);
-  eb_trap(m);
+  eb_trap_got(m, v); /* what it was given (148) */
   return 0;
 }
 /* +, - and * on two fixnums stay fixnums unless 63 bits overflow; then
@@ -756,7 +757,7 @@ static double eb_num_val(V v, const char *op) {
   if (eb_isint(v)) return eb_fval_of(eb_int_to_float(v));
   char m[64];
   snprintf(m, sizeof m, "%s expects numbers", op);
-  eb_trap(m);
+  eb_trap_got(m, v);
   return 0;
 }
 static V eb_float_div(V a, V b) {

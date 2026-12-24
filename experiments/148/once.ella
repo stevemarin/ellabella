@@ -1,0 +1,4 @@
+record r(x: int)
+print(1 + "a")
+a = [1] + 2
+print(make_r(1) == make_r(1))
