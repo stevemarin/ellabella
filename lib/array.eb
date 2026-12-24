@@ -5,12 +5,18 @@
 ;;                             which is left with size 1; so product, least
 ;;                             and greatest, of numbers, and all and any, of
 ;;                             bools
+;;   array_as('u8, a)          a, or a dotted operation, kept as another kind:
+;;                             u8, i32 and f32 are kinds of storage (139a)
+;;   array(a[i, k] * v[k] + 1 for i, k)   index notation: an element for each i
+;;                             and k, whose ranges are the axes they index.
+;;                             sum(a[i, k] * v[k] for k) in it, or alone, is
+;;                             the sum over k
 
 (import "ndarray.ella")
 (export array array-of full shape rank size elements reshape transpose permute broadcast broadcast-shape contiguous
         array-kind array-strides array-apply array-map array-fused matrix-product
         array-sum array-product array-least array-greatest array-all array-any
-        sum product least greatest all any)
+        sum product least greatest all any array-as indexed kind-size)
 
 (def~ reduction                      ; name(a) or name(a, axis: k) -> (f a k), k false for the whole of a
   (fn (name f args)
@@ -22,10 +28,62 @@
             (else (error (string-append name ": write " (string-append name (string-append "(a) or " (string-append name "(a, axis: k)"))))))))))
 (def~ reduced                        ; a dotted expression isn't made first: its tree and leaves
   (fn (s) (let d (syntax->datum s)
-    (if (and (pair? d) (eq? (car d) 'dotted)) (let r (dotted-tree s nil) `(dotted-held ~(lift (car r)) ~(dotted-leaves (cdr r)))) (code-of s nil)))))
+    (if (and (pair? d) (eq? (car d) 'indexed)) (index-code `index-held (cdr (syntax-parts s)))
+    (if (and (pair? d) (eq? (car d) 'dotted)) (let r (dotted-tree s nil) `(dotted-held ~(lift (car r)) ~(dotted-leaves (cdr r)))) (code-of s nil))))))
 (def~ (sum . args) (reduction "sum" `array-sum args))
 (def~ (product . args) (reduction "product" `array-product args))
 (def~ (least . args) (reduction "least" `array-least args))
 (def~ (greatest . args) (reduction "greatest" `array-greatest args))
 (def~ (all . args) (reduction "all" `array-all args))
 (def~ (any . args) (reduction "any" `array-any args))
+(def~ (array-as k a) `(array-converted ~(code-of k nil) ~(reduced a)))
+
+;; ---------------------------------------------------------- index notation (139a)
+;; The surface reads f(e for i, j) as f((indexed e i j)). e's operators are
+;; as dotted, on views that index-views (ndarray.ella) makes of its arrays; what
+;; names no index is one leaf, a number.
+(def~ (indexed e . names) (index-code `index-array (cons e names)))
+(def~ index-code
+  (fn (f parts)
+    (let* ((names (map syntax->datum (cdr parts))) (r (index-tree (car parts) names nil)) (leaves (foldl (fn (r x) (cons x r)) nil (cdr r))))
+      `(~f ~(index-tree-code (car r)) ~(gen-app `list (map car leaves)) ~(lift (map cdr leaves)) ~(lift names)))))
+(def~ index-tree-code                 ; the tree as data, but for a reduction's function
+  (fn (t)
+    (cond ((int? t) (lift t)) ((eq? (car t) 'index) (lift t))
+          ((eq? (car t) 'over) `(list 'over ~(cadr t) ~(lift (caddr t)) ~(index-tree-code (cadr (cddr t)))))
+          (else (gen-app `list (cons (lift (car t)) (map index-tree-code (cdr t))))))))
+(def~ index-named? (fn (d names) (if (pair? d) (or (index-named? (car d) names) (index-named? (cdr d) names)) (index-in? d names))))
+(def~ index-in? (fn (x xs) (if (null? xs) #f (or (equal? x (car xs)) (index-in? x (cdr xs))))))
+(def~ index-ops '((+ 2) (- 2) (* 2) (/ 2) (mod 2) (< 2) (<= 2) (> 2) (>= 2) (equal? 2) (not 1) (and 2) (or 2) (if 3)))
+(def~ index-folds (list (cons 'sum `array-sum) (cons 'product `array-product) (cons 'least `array-least) (cons 'greatest `array-greatest) (cons 'all `array-all) (cons 'any `array-any)))
+(def~ index-assoc (fn (x xs) (cond ((null? xs) #f) ((eq? x (car (car xs))) (car xs)) (else (index-assoc x (cdr xs))))))
+(def~ index-parts                     ; the trees of ss: (trees . leaves)
+  (fn (ss names acc)
+    (letrec go (fn (ss acc made)
+                 (if (null? ss) (cons (foldl (fn (r x) (cons x r)) nil made) acc)
+                     (let r (index-tree (car ss) names acc) (go (cdr ss) (cdr r) (cons (car r) made)))))
+      (go ss acc nil))))
+(def~ index-tree                      ; -> (tree . leaves so far, last first, each (code . its axes' indices))
+  (fn (s names acc)
+    (let* ((d (syntax->datum s)) (h (if (pair? d) (car d) #f)) (op (if (sym? h) (index-assoc h index-ops) #f)) (fold (if (sym? h) (index-assoc h index-folds) #f))
+           (over (and (pair? fold) (= (length d) 2) (pair? (cadr d)) (eq? (car (cadr d)) 'indexed))))
+      (cond ((and (not over) (not (index-named? d names))) (cons (length acc) (cons (cons (code-of s nil) 'value) acc)))
+            ((sym? d) (cons (list 'index d) acc))
+            (over (let* ((parts (cdr (syntax-parts (cadr (syntax-parts s))))) (ks (map syntax->datum (cdr parts))) (r (index-tree (car parts) (append ks names) acc)))
+                    (cons (list 'over (cdr fold) ks (car r)) (cdr r))))
+            ((eq? h 'index) (index-leaf s names acc))
+            ((and (eq? h '-) (= (length d) 2)) (let r (index-parts (cdr (syntax-parts s)) names acc) (cons (cons 'negate (car r)) (cdr r))))
+            ((and (pair? op) (= (length d) (+ 1 (cadr op)))) (let r (index-parts (cdr (syntax-parts s)) names acc) (cons (cons h (car r)) (cdr r))))
+            ((index-named? h names) (error "array: in index notation" d "isn't an element, a[i], an operator or a call"))
+            (else (let* ((ps (syntax-parts s)) (r (index-parts (cdr ps) names (cons (cons (code-of (car ps) nil) 'function) acc))))
+                    (cons (cons 'call (cons (length acc) (car r))) (cdr r))))))))
+(def~ index-leaf                      ; a[i, 2, k]: a[_, 2, _], with the axes (i k)
+  (fn (s names acc)
+    (let* ((ps (cdr (syntax-parts s))) (keys (cdr ps)) (ds (map syntax->datum keys))
+           (view (if (all-index? ds names) (code-of (car ps) nil)
+                     (gen-app `index (cons (code-of (car ps) nil) (map (fn (k) (if (index-in? (syntax->datum k) names) `'_ (index-key-code k names))) keys))))))
+      (if (index-named? (syntax->datum (car ps)) names) (error "array: in index notation an array is one for every index, not" (syntax->datum (car ps)))
+          (cons (length acc) (cons (cons view (foldr (fn (d r) (if (index-in? d names) (cons d r) r)) nil ds)) acc))))))
+(def~ all-index? (fn (ds names) (or (null? ds) (and (index-in? (car ds) names) (all-index? (cdr ds) names)))))
+(def~ index-key-code
+  (fn (k names) (if (index-named? (syntax->datum k) names) (error "array: an index is a name after for, or a number, not" (syntax->datum k)) (code-of k nil))))

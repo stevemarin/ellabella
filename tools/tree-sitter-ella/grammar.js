@@ -202,6 +202,8 @@ module.exports = grammar({
           ['.*', PREC.term],
           ['./', PREC.term],
           ['.%', PREC.term],
+          [token(prec(-1, '.or')), PREC.or], // a .or b (139a): below a field's ., so that p.order is one
+          [token(prec(-1, '.and')), PREC.and],
           ['@', PREC.term],
           ['in', PREC.compare],
           ['..', PREC.range],
@@ -220,7 +222,7 @@ module.exports = grammar({
         ),
       ),
 
-    not_expression: $ => prec(PREC.not, seq('not', field('operand', $._expression))),
+    not_expression: $ => prec(PREC.not, seq(choice('not', token(prec(-1, '.not'))), field('operand', $._expression))),
 
     unary_expression: $ => prec(PREC.unary, seq(field('operator', choice('-', '.-')), field('operand', $._expression))),
 
@@ -242,7 +244,11 @@ module.exports = grammar({
     field_access: $ =>
       prec(PREC.postfix, seq(field('object', $._expression), token.immediate('.'), field('field', $.identifier))),
 
-    arguments: $ => seq(alias($._lparen, '('), sepTrailing($._argument, ','), alias($._rparen, ')')),
+    arguments: $ => seq(alias($._lparen, '('), choice(sepTrailing($._argument, ','), $.index_notation), alias($._rparen, ')')),
+
+    // array(a[i, k] * v[k] for i, k) (139a)
+    index_notation: $ =>
+      seq(field('value', $._expression), 'for', field('index', $.identifier), repeat(seq(',', field('index', $.identifier)))),
 
     keys: $ => seq(alias($._lbracket, '['), sepTrailing($._argument, ','), alias($._rbracket, ']')),
 

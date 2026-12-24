@@ -91,6 +91,8 @@ experiments/138a-parallel-pool.msp                  18        11       0        
 experiments/139-array-kernels.msp                    8         6       0        0
 experiments/139-arrays.ella                         17        11       0        8
 experiments/139-npy-files.ella                       4         1       0        0
+experiments/139a-array-notation.ella                15        10       0        2
+experiments/139a-array-stencil.msp                   6         3       0        1
 experiments/14-binders-and-constants.msp            19         8       0        0
 experiments/15-wall-clock.msp                        3         2       0        0
 experiments/16-the-trick.msp                         6         2       0        0
@@ -183,11 +185,11 @@ experiments/96-checked-formats.ella                 12        12       0        
 experiments/97-parsed-input.ella                     2         0       0        0
 experiments/98-memo.ella                            10         6       0        1
 experiments/99-bignums.ella                          7         5       0        4
-lib/ndarray.ella                                    79        39       0        2
-lib/npy.ella                                        15        13       0       10
+lib/ndarray.ella                                   102        46       0        3
+lib/npy.ella                                        14        11       0       13
 lib/sqlite.ella                                      3         1       0        2
 lib/std.ella                                        17        13       0        7
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2708      1293       0      140
+total                                             2751      1311       0      147

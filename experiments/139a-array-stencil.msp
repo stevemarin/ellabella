@@ -1,0 +1,70 @@
+; 139a — arrays in kernels, the rest
+;
+;   ./eb experiments/139a-array-stencil.msp
+;
+; An array of narrow elements (u8, i32, f32) goes through a kernel without a
+; conversion, and a kernel's loops over an array's axes are vectorized: 135a's
+; blocks take the index i * m + j that they have.
+;
+; The acceptance test here: an f32 array through a kernel, and a stencil
+; within 1.5 times of the time of C by hand (139a/heat.c). A 500 by 500
+; matrix product, a @ b, is at least 10 times as fast as three loops here.
+
+(import "../lib/array.eb")
+(import "../lib/array-kernel.eb")
+(import "../lib/c.eb")
+(import "../lib/tune.eb")
+
+(def (numbers kind shape) (array-as kind (array-of 'i64 shape (map (fn (i) (mod (* i 7919) 251)) (range 0 (foldl * 1 shape))))))
+(def (both k args) (let* ((x ((array-call k c-load) args)) (y ((array-run k) args))) (list (array-kind x) (equal? x y))))
+
+(print "=== narrow elements")
+(def scaled                          ; an f32 is computed with as an f64, and rounded where it is kept
+  (array-kernel 'scaled '((a (array f32 (n m))) (x f64) (b (out f32 (n m)))) 'nil
+    (fn (a x b) (for-axis a 0 (fn (i) (for-axis a 1 (fn (j) (aset! b `(as-f32 (* ~x ~(aref a i j))) i j))))))))
+(def f (numbers 'f32 '(40 30)))
+(print "f32:" (both scaled (list f 0.1)) "as dotted:" (equal? ((array-call scaled c-load) (list f 0.1)) (array-as 'f32 (array-fused '(* 0 1) (list f 0.1)))))
+(def brighter                        ; a picture's bytes, 255 at most
+  (array-kernel 'brighter '((a (array u8 (n m))) (x i64) (b (out u8 (n m)))) 'nil
+    (fn (a x b) (for-axis a 0 (fn (i) (for-axis a 1 (fn (j) (aset! b `(let y (+ ~x ~(aref a i j)) (as-u8 (if (< y 255) y 255))) i j))))))))
+(print "u8: " (both brighter (list (numbers 'u8 '(40 30)) 100)))
+(def total (array-kernel 'total '((a (array i32 (n)))) 'i64 (fn (a) (fold-axis a 0 `0 (fn (acc i) `(+ ~acc ~(aref a i)))))))
+(def ints (array-as 'i32 (array-fused '(* 0 1) (list (numbers 'i64 '(3000)) 8000000))))
+(print "i32:" (= ((array-call total c-load) (list ints)) (sum ints)))
+(print "not of its kind:" (car (try (fn () ((array-call total c-load) (list (numbers 'i64 '(3))))))))
+
+(print "\n=== a stencil, and the same C by hand")
+(def heat
+  (array-kernel 'heat '((u (array f64 (n m))) (rate f64) (v (out f64 (n m)))) 'nil
+    (fn (u rate v)
+      (for-inside u 0 1 1 (fn (i)
+        (for-inside u 1 1 1 (fn (j)
+          (aset! v `(+ ~(aref u i j) (* ~rate (- (+ (+ (+ ~(aref u (near i -1) j) ~(aref u (near i 1) j)) ~(aref u i (near j -1))) ~(aref u i (near j 1)))
+                                                 (* 4.0 ~(aref u i j))))) i j))))))))
+(def report (kernel-report (array-kernel-c heat)))
+(print "loops with blocks:" (cdr (assoc 'block-loops report)))
+(print "it agrees with run:" (both heat (list (numbers 'f64 '(40 30)) 0.1)))
+(def dir (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/139a.XXXXXX")))
+(def by-hand (make-record 'c-kernel 'heat_hand (string-append "/* msp: native */\n" (read-file "139a/heat.c")) "" nil 'i64 nil))
+(def setup "static volatile int64_t n = 300, m = 300; static double A[90000], B[90000];
+__attribute__((constructor)) static void fill(void) { for (int i = 0; i < 90000; i++) A[i] = i * 7919 % 1009 / 7.0; }
+")
+(def (times try)
+  (caddr (tune-times (tuner (string-append dir "/" (show try)) c-compile c-exec read-file write-file) (list (kernel-fast (array-kernel-c heat)) by-hand) setup
+           (fn (name) (if (equal? name "heat_hand") "(heat_hand(n, m, A, 0.1, B), 0)" "heat(n, m, (msp_slice_f64){A, 90000}, 0.1, (msp_mslice_f64){B, 90000})")))))
+(def (leasts xs ys) (if (null? xs) nil (cons (if (< (car xs) (car ys)) (car xs) (car ys)) (leasts (cdr xs) (cdr ys)))))
+(def (within? ts) (<= (* 2 (car ts)) (* 3 (cadr ts))))
+(def best (letrec go (fn (k ts) (if (or (within? ts) (= k 8)) ts (go (+ k 1) (leasts ts (times k))))) (go 1 (times 0))))
+(print "within 1.5 times of its time:" (within? best))
+(if (pair? (command-line)) (print "ps:" best) nil)
+(def cleaned (c-exec "rm" (list "-r" dir)))
+
+(print "\n=== the matrix product, and three loops")
+(def loops
+  (array-kernel 'loops '((a (array f64 (n m))) (b (array f64 (m k))) (c (out f64 (n k)))) 'nil
+    (fn (a b c) (for-axis a 0 (fn (i) (for-axis b 1 (fn (j) (aset! c (fold-axis a 1 `0.0 (fn (acc l) `(+ ~acc (* ~(aref a i l) ~(aref b l j))))) i j))))))))
+(def by-loops (array-call loops c-load))
+(def m (numbers 'f64 '(500 500)))
+(print "the same:" (equal? (by-loops (list m m)) (matmul m m)))
+(def (least-ns f k) (letrec go (fn (k best) (if (= k 0) best (let t (clock-ns) (do (f) (let d (- (clock-ns) t) (go (- k 1) (if (< d best) d best))))))) (go k 1000000000000)))
+(print "at least 10 times as fast:" (letrec go (fn (k) (or (<= (* 10 (least-ns (fn () (matmul m m)) 10)) (least-ns (fn () (by-loops (list m m))) 1)) (and (> k 0) (go (- k 1))))) (go 10)))

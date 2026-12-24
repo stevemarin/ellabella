@@ -1,0 +1,14 @@
+=== narrow elements
+f32: (f32 #t) as dotted: #t
+u8:  (u8 #t)
+i32: #t
+not of its kind: #f
+
+=== a stencil, and the same C by hand
+loops with blocks: 1
+it agrees with run: (f64 #t)
+within 1.5 times of its time: #t
+
+=== the matrix product, and three loops
+the same: #t
+at least 10 times as fast: #t

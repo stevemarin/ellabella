@@ -11,7 +11,7 @@ LangError: string-ref: index -1 out of range for length 5
   at 119-indexing.ella:21:53
 LangError: xs[k] indexes a vector, a string or a map, not a list: [1, 2]
   at 119-indexing.ella:21:53
-LangError: + expects integers
+LangError: some has no number instance, so no add: write one (instance number[some])
   at 119-indexing.ella:21:51
 
 === a large module-level vector

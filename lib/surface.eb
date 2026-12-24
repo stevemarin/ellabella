@@ -200,7 +200,7 @@
 ;; Operators: two bytes first. ( ) [ ] , : ` $ get names of their own.
 (def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".."))
 (def (dotted-op s i)                   ; a .+ b, element by element (139): the longest at i, or #f
-  (letrec go (fn (os) (cond ((null? os) #f) ((starts-at? s i (symbol->string (car os))) (car os)) (else (go (cdr os))))) (if (= (at s i) #\.) (go '(.== .!= .<= .>= .+ .- .* ./ .% .< .>)) #f)))
+  (letrec go (fn (os) (cond ((null? os) #f) ((starts-at? s i (symbol->string (car os))) (car os)) (else (go (cdr os))))) (if (= (at s i) #\.) (go (if (dotted-word? s i) '(.and .or .not .== .!= .<= .>= .+ .- .* ./ .% .< .>) '(.== .!= .<= .>= .+ .- .* ./ .% .< .>))) #f)))
 (def (spaced? c) (or (= c #\space) (= c #\newline) (= c -1)))
 (def (lex-op s i line depth stack out)
   (let two (if (< (+ i 1) (string-length s)) (substring s i (+ i 2)) "")
@@ -434,7 +434,7 @@
               (with-fields p (+ (cdr v) 1) acc)
               (cons (rev acc) (cdr v)))))
       (cons (rev acc) i)))
-(def (or-expr p i) (binary p i and-expr '((or or))))
+(def (or-expr p i) (binary p i and-expr '((or or) (.or (or)))))
 
 ;; x >>> f >>> g(it) (85): (%pipe x f (g %it)); with no x first, a function,
 ;; (fn (%pv) (%pipe %pv f ...)). A step ends at the next >>>.
@@ -464,11 +464,12 @@
                                         (car b))))
                 (cdr b)))
         l)))
-(def (and-expr p i) (binary p i not-expr '((and and))))
+(def (and-expr p i) (binary p i not-expr '((and and) (.and (and)))))
 (def (not-expr p i)
   (if (word? p i 'not)
       (let e (not-expr p (+ i 1)) (cons (mk (lno p i) (list 'not (car e))) (cdr e)))
-      (comparison p i)))
+      (if (op? p i '.not) (let e (not-expr p (+ i 1)) (cons (mk (lno p i) (list 'dotted 'not (car e))) (cdr e)))
+      (comparison p i))))
 (def comparisons '((== equal?) (!= !=) (< <) (<= <=) (> >) (>= >=) (in in) (.== (equal?)) (.!= (!=)) (.< (<)) (.<= (<=)) (.> (>)) (.>= (>=))))  ; x in s: (in x s)
 (def (comparison p i)
   (let l (pair-expr p i)
@@ -549,7 +550,8 @@
   (if (op? p i close)
       (cons (rev acc) (+ i 1))
       (let a (arg p i)
-        (cond ((op? p (cdr a) 'comma) (args p (+ (cdr a) 1) close (cons (car a) acc)))
+        (cond ((word? p (cdr a) 'for) (let r (index-names p (+ (cdr a) 1) nil) (args-end p (cdr r) close (cons (mk (lno p i) (cons 'indexed (cons (car a) (car r)))) acc))))
+              ((op? p (cdr a) 'comma) (args p (+ (cdr a) 1) close (cons (car a) acc)))
               ((op? p (cdr a) close) (cons (rev (cons (car a) acc)) (+ (cdr a) 1)))
               (else (fail p (cdr a) "expected , or a closing bracket"))))))
 (def (key-args p i close acc)            ; f[a, l: e]: l: e is (%label l e) (94d), as a call's x: e isn't
@@ -1147,3 +1149,14 @@
         ((eq? (kind p i) 'nl) (top-groups p (+ i 1) acc))
         (else (let* ((line (lno p i)) (g (group p i)))
                 (top-groups p (cdr g) (cons (if (form? (car g)) (car g) (mk line (list 'do (car g)))) acc))))))
+;; .and, .or and .not (139a): words, so with a space before, and after a space
+;; or a bracket: x.or is a field
+(def (dotted-word? s i) (and (or (= i 0) (spaced? (at s (- i 1))) (member? (at s (- i 1)) (list #\( #\[ #\{ #\,)))
+                             (member? (atom-text s (+ i 1)) '("and" "or" "not"))))
+(def (atom-text s i) (letrec go (fn (j) (let c (at s j) (if (and (>= c 97) (<= c 122)) (go (+ j 1)) (substring s i j)))) (go i)))
+;; f(e for i, j) (139a), index notation: (f (indexed e i j)). The names go up to
+;; the bracket.
+(def (index-names p i acc)
+  (if (not (eq? (kind p i) 'name)) (fail p i "an index's name follows for in f(a[i] for i)")
+      (if (op? p (+ i 1) 'comma) (index-names p (+ i 2) (cons (val p i) acc)) (cons (rev (cons (val p i) acc)) (+ i 1)))))
+(def (args-end p i close acc) (if (op? p i close) (cons (rev acc) (+ i 1)) (fail p i "expected , or a closing bracket after the indices")))

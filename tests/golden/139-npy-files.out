@@ -16,7 +16,7 @@ none #t
 a view, there and back:   #t #t
 
 === errors
-floats of 4 bytes: LangError: npy_array: elements of type "<f4", not '<i8', '<f8' or '|b1'
+floats of 4 bytes: [0.0, 1.0, 2.0, 3.0]
 not one:           LangError: npy_array: not a .npy file
 cut short:         LangError: npy_array: a shape of 12 elements, and bytes for 11
 in its header:     LangError: npy_array: the file ends in its header

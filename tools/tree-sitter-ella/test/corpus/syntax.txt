@@ -453,3 +453,44 @@ def turn(d: 'north | 'south) -> int | str: 1
       (identifier)
       (identifier))
     (number)))
+
+============================================================
+index notation, and dotted words (139a)
+============================================================
+
+b = array(a[i, k] * v[k] for i, k)
+c = a .> 1 .and .not p.order .or b
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (call
+      (identifier)
+      (arguments
+        (index_notation
+          (binary_expression
+            (index
+              (identifier)
+              (keys
+                (identifier)
+                (identifier)))
+            (index
+              (identifier)
+              (keys
+                (identifier))))
+          (identifier)
+          (identifier)))))
+  (assignment
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (binary_expression
+          (identifier)
+          (number))
+        (not_expression
+          (field_access
+            (identifier)
+            (identifier))))
+      (identifier))))

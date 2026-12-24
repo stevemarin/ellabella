@@ -270,7 +270,7 @@
         (list 'record-tag 1 (bin1 "eb_record_tag")) (list 'record-fields 1 (bin1 "eb_record_fields"))
         (list 'apply 2 (bin "eb_apply_list"))
         ;; traits (94c): an instance's method, the order, the key hash
-        (list 'instance-method 2 (bin "eb_instance_method"))
+        (list 'instance-method 2 (bin "eb_instance_method")) (list 'function-tree 2 (bin "eb_function_tree"))
         (list 'compare 2 (bin "eb_compare")) (list 'hash 1 (bin1 "eb_hash_value"))
         (list 'map-keyed 1 (bin1 "eb_map_keyed")) (list 'map-key-instance 1 (bin1 "eb_map_key_instance"))   ; (94d)
         (list 'apply-with-instances 3 (bin "eb_apply_with_instances")) (list 'take-instances 1 (bin1 "eb_take_instances"))

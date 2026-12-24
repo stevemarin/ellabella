@@ -538,6 +538,20 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   calls it (`ex-package-reader`), so a library's splice can read a file its user names. `eb_c_call` adds what the glue
   allocated to its caller's `kept`, so a large result isn't copied out of the function that made it until as much again
   is allocated. `./eb --sanitize` puts a `cc` of its own first on PATH, with a TMPDIR for what it builds.
+- Since 139a `f.(a)` of a def asks the native program for the def as a tree (`function-tree`, native.eb, a service the
+  runtime calls as it does `instance-method`): its Core with other defs' bodies in place of their calls, a name for
+  what is computed once, and constants. `plan` puts the arguments in it; a name is a block left on the stack, copied by
+  `A_COPY + k` and dropped by `A_LET`. An `if`'s branches are both computed, so a loop that traps is given up and the
+  def called for each element (`inlining`): that gives the def's own error, or the answer, if the trap was in a branch
+  not taken. A def with an effect has no tree, so nothing is done twice. A program with no evaluator (`eb build`'s C)
+  gets `#f`, and calls.
+- Since 139a a kind narrower than 64 bits is only storage: `eb_ablock_in` widens a block of it and `eb_aput` narrows
+  the last one, and `plan` sees `wide(kind)`, so operations stay as they were. The matrix product packs `b` in panels
+  of 12 columns and computes 4 rows of them at once, their sums in 12 of AVX2's 16 registers, over `eb_kh_par`'s
+  threads. It adds each element's products in order, without a fused multiply-add, so its bits are those of the loop.
+- Since 139a the surface reads `f(e for i, j)` as `(f (indexed e i j))`. The splice `indexed` (lib/array.eb) splits `e`
+  into a tree and leaves, each array leaf with the indices its axes have; `index-views` (lib/ndarray.ella) makes each a
+  view with an axis per index, its stride 0 where the leaf hasn't it, and the rest is a dotted expression.
 - Since 139 a kernel's glue takes a string for a slice of `i64`, `f64` or `bool`: its elements' bytes, which is what an
   array's data is. A `(slice t)` points into the string; an `(inout (slice t))` gets a copy with a word before it
   saying it came from a string, so what comes back is a string too (`kslice-bytes`, cgen.eb). lib/array-kernel.eb

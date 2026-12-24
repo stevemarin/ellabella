@@ -622,7 +622,10 @@ print(span_least())
 
 lib/array.eb (139) has arrays: numbers or bools of one kind (`i64`, `f64` or `bool`), not boxed (8 bytes each, a bool
 1), in any number of axes, row by row. `array([[1, 2], [3, 4]])` makes one from lists or vectors, `full(shape, x)` one
-of the same element, and `elements` gives the lists back.
+of the same element, and `elements` gives the lists back. `array_as('u8, a)` keeps `a`'s elements as another kind
+(139a): `u8`, `i32` and `f32` too, which are ways to keep an element, 1 or 4 bytes each, and are computed with as
+`i64`s and `f64`s. An integer that doesn't fit is an error, a float is rounded to the nearest `f32`. A `.npy` file has
+any of the six.
 
 - **Indexing.** Axes and indices count from 0. `a[i, j]` is an element, and with fewer keys, a range `lo..hi` or `_`
   (all of an axis) a **view**: other strides over the same elements, no copy. `transpose`, `permute`, `broadcast` and,
@@ -631,13 +634,21 @@ of the same element, and `elements` gives the lists back.
   function, as in Julia. Shapes are aligned from the last axis and a size of 1 is stretched, as in NumPy; a number goes
   with any shape, and any other difference is an error naming the shapes, found while the file is built where the
   arrays are constants. An integer never meets a float. An expression of them is one loop and makes one array: `dotted`
-  hands its whole tree to the array's `dotted` instance. What is stretched within it is computed once.
+  hands its whole tree to the array's `dotted` instance. What is stretched within it is computed once. `.and`, `.or`
+  and `.not` are for bools. In `f.(a)`, a def that computes with numbers alone (operators, names for values, `if`, and
+  defs like it) becomes part of the loop; any other `f` is called for each element, row by row.
+- **Index notation** (139a). `array(a[i, k] * v[k] for i, k)` has an element for each `i` and `k`, whose ranges are the
+  axes they index: an index along axes of two sizes is an error, as is one no array has. `sum(e for k)`, and the other
+  reductions, is over `k`, alone or inside: `array(sum(a[i, k] * b[k, j] for k) for i, j)`. `a[i, i]` is a diagonal,
+  `a[j, i]` a transpose, and `i` itself a number. An `if` there needs brackets:
+  `array((if i == j: 1 else: 0) for i, j)`.
 - **Reductions.** `sum`, `product`, `least`, `greatest`, `all` and `any` take an array and give a number or a bool, or
   with `axis: k` an array where that axis has size 1, so it broadcasts against the one it came from. A sum of floats
   has an order of its own, the same on any machine: blocks of 1024 elements, each by 8 lanes, then the blocks in order.
 - **`a @ b`** is the matrix product; a vector is a row on the left and a column on the right.
 
-`==` on two arrays is one bool: the same kind, shape and elements. `+` isn't defined on arrays.
+`==` on two arrays is one bool: the same kind, shape and elements. Arrays of one shape add and subtract, and a number
+scales one, as with vectors: `a + b`, `-a`, `2 * a`. `a * b` and `a + 1` are errors that name the dotted form.
 
 ```python
 import "lib/array.eb"
@@ -646,7 +657,8 @@ print(shape(a), a[1, 2], a[_, 1], a[0..1, 1..3])
 print(a .* 2.0 .+ array([10.0, 20.0, 30.0]))
 print(sqrt.(a[0]), a .> 2.5)
 print(sum(a), sum(a, axis: 0), a ./ sum(a, axis: 1))
-print(a @ transpose(a))
+print(a @ transpose(a), array(sum(a[i, k] * a[j, k] for k) for i, j) == a @ transpose(a))
+print(array_as('u8, array([[1.5], [2.5]])), array(a[i, j] - a[i, 0] for i, j))
 print(a .+ array([1.0, 2.0]))
 ```
 
@@ -655,9 +667,10 @@ print(a .+ array([1.0, 2.0]))
 [[12.0, 24.0, 36.0], [18.0, 30.0, 42.0]]
 [1.0, 1.4142135623730951, 1.7320508075688772] [[false, false, true], [true, true, true]]
 21.0 [[5.0, 7.0, 9.0]] [[0.16666666666666666, 0.3333333333333333, 0.5], [0.26666666666666666, 0.3333333333333333, 0.4]]
-[[14.0, 32.0], [32.0, 77.0]]
-!! ndarray.ella:216:20: error[error]: shapes don't match: [2, 3] and [2]: from the last axis, sizes must be the same, or one of them 1
-    216 |     if r == false: error(string_append("shapes don't match: ", join_text(" and ", map(shape_text, shapes)),
+[[14.0, 32.0], [32.0, 77.0]] #t
+[[1], [2]] [[0.0, 1.0, 2.0], [0.0, 1.0, 2.0]]
+!! ndarray.ella:245:20: error[error]: shapes don't match: [2, 3] and [2]: from the last axis, sizes must be the same, or one of them 1
+    245 |     if r == false: error(string_append("shapes don't match: ", join_text(" and ", map(shape_text, shapes)),
         |                    ^^^^^
 ```
 
@@ -1125,7 +1138,7 @@ base.eb or the prelude defines.
 | random values and properties     | `%random-next %random-below %random-in %random-int %random-float %random-bool %random-sym %random-str %random-list %random-vector %random-option %random-pair %shrink-int %shrink-float %shrink-str %shrink-list %shrink-option %shrink-pair %shrink-fields %each-shrunk %each-shrunk-by %each-dropped %take %drop %distinct %in? %same?`: what `@derive(random)` writes calls (112); `%property %seed-of %draw %fails %first-line %without %shrink-case %candidates %first-failing %why %shown`: what a `property` runs (§8.9) |
 | code                             | `code? lift genlet mkgenlet run generated staged-fn same-code? code-const? code-value code-report code-authority source-code surface-show content-hash content-digest qualified-name`, `gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or`                                                                                                                                                                                                                                                               |
 | syntax                           | `code-of code-of-body syntax-parts syntax->datum datum->syntax syntax-bound? syntax-error syntax? splice-generate block-fn`                                                                                                                                                                                                                                                                                                                                                                                                     |
-| arrays                           | `dotted-call dotted-held dotted-instance matmul index-span`, `array-fuse array-reduce array-matmul array-pack array-item`: what lib/array.eb is made of (§8.10)                                                                                                                                                                                                                                                                                                                                                                 |
+| arrays                           | `dotted-call dotted-held dotted-instance matmul index-span`, `array-fuse array-reduce array-matmul array-pack array-item function-tree`: what lib/array.eb is made of (§8.10)                                                                                                                                                                                                                                                                                                                                                   |
 | proofs                           | `index-proof proof? proof-for? proof-index proof-lo proof-hi proof-vectors proof-trusted? trust-index unchecked-ref unchecked-add unchecked-set!`                                                                                                                                                                                                                                                                                                                                                                               |
 | kernels and C                    | `offshore kernel c-prelude c-temp-path c-exit c-fork-join c-hosted-call c-hosted-stats c-image-dump c-image-load hosted-c host-fn? par-map`                                                                                                                                                                                                                                                                                                                                                                                     |
 | images                           | `image-save image-load image-info`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

@@ -1,25 +1,33 @@
 # ndarray.ella: lib/array.eb's functions: arrays of unboxed numbers and bools, of any number of axes (139).
 #
-# An array has a kind ('i64, 'f64 or 'bool), a shape (a list of sizes, the
-# last axis's elements next to each other: row-major) and elements, which
-# never change. A slice, a transpose or a stretched array is a view: other
+# An array has a kind ('i64, 'f64 or 'bool; or 'u8, 'i32 or 'f32, which are
+# how elements are kept: computed with, they are i64s and f64s), a shape (a
+# list of sizes, the last axis's elements next to each other: row-major) and
+# elements, which never change. A slice, a transpose or a stretched array is a view: other
 # strides over the same elements, and no copy.
 
 export array array_of full shape rank size elements reshape transpose permute broadcast broadcast_shape contiguous
 export array_kind array_sum array_product array_least array_greatest array_all array_any array_strides array_apply array_map array_fused matrix_product
-export array_packed array_whole array_zeros array_of_data array_within  # for lib/array-kernel.eb and lib/npy.ella
+export array_packed array_whole array_zeros array_of_data array_within kind_size  # for lib/array-kernel.eb and lib/npy.ella
+export array_converted index_held index_array  # for lib/array.eb's splices
 export ndarray? ndarray_kind ndarray_shape ndarray_strides ndarray_offset ndarray_data
 
 # ---------------------------------------------------------------- the record
-# data: a string's bytes, 8 for a number and 1 for a bool; the element at
+# data: a string's bytes, 8 for an i64 or f64, 1 for a u8 or bool, 4 for an i32 or f32; the element at
 # [i, j, ...] is number offset + i * stride + j * stride + ... of them.
 record ndarray(kind: sym, shape: list[int], strides: list[int], offset: int, data: str)
 
 def times(xs): foldl(fn(a, b): a * b, 1, xs)
-def kind_number(k): if k == 'i64: 0 elif k == 'f64: 1 elif k == 'bool: 2 else: error(
-    "array: a kind is 'i64, 'f64 or 'bool, not",
-    k
-)
+def kind_number(k):
+    if k == 'i64: 0
+    elif k == 'f64: 1
+    elif k == 'bool: 2
+    elif k == 'u8: 3
+    elif k == 'i32: 4
+    elif k == 'f32: 5
+    else: error("array: a kind is 'i64, 'f64, 'bool, 'u8, 'i32 or 'f32, not", k)
+def kind_size(k): if k == 'i64 or k == 'f64: 8 elif k == 'i32 or k == 'f32: 4 else: 1    # an element's bytes
+def wide(k): if k == 'f32: 'f64 elif k == 'u8 or k == 'i32: 'i64 else: k    # what an element is, computed with
 def kind_of(x):
     if int?(x): 'i64
     elif float?(x): 'f64
@@ -41,7 +49,7 @@ def contiguous(a):  # are its elements next to each other, row by row, whatever 
 # a, as an input of the runtime's fused loops
 def input(a): cons(a.data, cons(kind_number(a.kind), cons(a.offset, a.strides)))
 def packed(a):  # a string of just its elements, row by row
-    if contiguous(a) and a.offset == 0 and string_length(a.data) == size(a) * (if a.kind == 'bool: 1 else: 8): a.data
+    if contiguous(a) and a.offset == 0 and string_length(a.data) == size(a) * kind_size(a.kind): a.data
     else: array_fuse([100], [input(a)], a.shape, kind_number(a.kind))
 
 # ---------------------------------------------------------------- making one
@@ -52,12 +60,16 @@ def packed(a):  # a string of just its elements, row by row
 ##     array([[1, 2, 3], [4, 5, 6]])[1, 2]   # => 6
 def array(xs):
     def nested?(x): pair?(x) or null?(x) or vector?(x)
+    if ndarray?(xs): xs                      # array(a[i] for i): made already
+    elif not nested?(xs): error("array: expected a list or a vector, got", xs)
+    else: array_from(xs)
+def array_from(xs):
+    def nested?(x): pair?(x) or null?(x) or vector?(x)
     def items(x): if vector?(x): vector->list(x) else: x
     def shape_at(x): if not nested?(x): nil elif null?(items(x)): [0] else: cons(
         length(items(x)),
         shape_at(car(items(x)))
     )
-    if not nested?(xs): error("array: expected a list or a vector, got", xs)
     s = shape_at(xs)
     if times(s) == 0: error("array: no elements, so no kind: write array_of('f64, shape, nil)")
     def ragged(): error(string_append("array: every row must have the same shape: ", shape_text(s), " is the first's"))
@@ -81,6 +93,7 @@ def check_shape(s):
     else: error("array: a shape is a list of sizes, 0 or more, not", s)
 
 ## The array of kind `k` and shape `s` whose elements, row by row, are `xs`.
+## An `'f32` is the nearest to the float given.
 def array_of(k, s, xs):
     check_shape(s)
     n = if vector?(xs): vector_length(xs) else: length(xs)
@@ -120,10 +133,10 @@ def to_show(x): if x == true: "true" elif x == false: "false" else: show(x)
 instance eq[ndarray]:  # the same kind, shape and elements, as == on each: one bool
     def eq(a, b):
         if not (a.kind == b.kind and a.shape == b.shape): false
-        else: whole(4, false, [100, 101, if a.kind == 'f64: 36 else: 35], [input(a), input(b)], a.shape, 'bool)
+        else: whole(4, false, [100, 101, if wide(a.kind) == 'f64: 36 else: 35], [input(a), input(b)], a.shape, 'bool)
 instance hash[ndarray]:
     def hash(a):  # == takes one NaN for another: they hash as one
-        if not (a.kind == 'f64): hash([a.kind, a.shape, packed(a)])
+        if not (wide(a.kind) == 'f64): hash([a.kind, a.shape, packed(a)])
         else: hash(
             [
                 a.kind,
@@ -136,6 +149,22 @@ instance hash[ndarray]:
                 )
             ]
         )
+
+# a + b and a - b of one shape, a * 2 and 2 * a: what vectors have. The rest is
+# element by element, and says so: a .+ 1, a .* b.
+instance number[ndarray]:
+    def add(a, b): alike("+", a, b)
+    def sub(a, b): alike("-", a, b)
+    def mul(a, b):
+        if ndarray?(a) and ndarray?(b): error("array: a * b is of an array and a number: a .* b is by element, a @ b the matrix product")
+        else: array_fused(['*, 0, 1], [a, b])
+    def neg(a): array_fused(['negate, 0], [a])
+def alike(op, a, b):
+    if not (ndarray?(a) and ndarray?(b)): error(string_append("array: a ", op, " b is of two arrays: a .", op, " b takes a number for every element"))
+    elif not (a.shape == b.shape): error(
+        string_append("array: a ", op, " b is of one shape, not ", shape_text(a.shape), " and ", shape_text(b.shape), ": a .", op, " b stretches them")
+    )
+    else: array_fused([if op == "+": '+ else: '-, 0, 1], [a, b])
 
 # ---------------------------------------------------------------- views
 instance indexed[ndarray]:
@@ -234,30 +263,37 @@ def broadcast(a, s):
 # A tree of operations is a leaf's number, or [op, tree, ...]. It runs as one
 # loop (runtime/eb.c's array-fuse), which allocates only its result: prog is
 # its operations after their operands, a number >= 100 a leaf's elements.
-def int_ops(): '((+ 0) (- 1) (* 2) (/ 7) (mod 8) (< 9) (<= 10) (equal? 11) (negate 18) (int->float 33) (if 37))
-def float_ops(): '((+ 3) (- 4) (* 5) (/ 6) (< 12) (<= 13) (equal? 14) (negate 19) (sqrt 20) (exp 21) (log 22) (sin 23) (cos 24) (tan 25) (atan 26)
+def int_ops(): '((same 35) (+ 0) (- 1) (* 2) (/ 7) (mod 8) (< 9) (<= 10) (equal? 11) (negate 18) (int->float 33) (if 37))
+def float_ops(): '((same 36) (+ 3) (- 4) (* 5) (/ 6) (< 12) (<= 13) (equal? 14) (negate 19) (sqrt 20) (exp 21) (log 22) (sin 23) (cos 24) (tan 25) (atan 26)
                    (floor 27) (ceiling 28) (truncate 29) (round 30) (atan2 31) (pow 32) (float->int 34) (if 37))
-def bool_ops(): '((equal? 11) (not 15) (and 16) (or 17) (if 37))
-def op_text(op): if op == 'equal?: "==" elif op == 'mod: "%" elif op == 'negate: "-" else: show(op)
-def op_kind(op, k): if op == '< or op == '<= or op == 'equal?: 'bool elif op == 'int->float: 'f64 elif op == 'float->int: 'i64 else: k
+def bool_ops(): '((same 35) (equal? 11) (not 15) (and 16) (or 17) (if 37))
+def op_text(op): if op == 'equal? or op == 'same: "==" elif op == 'mod: "%" elif op == 'negate: "-" else: show(op)
+def op_kind(op, k): if op == '< or op == '<= or op == 'equal? or op == 'same: 'bool elif op == 'int->float: 'f64 elif op == 'float->int: 'i64 else: k
 def op_arity(op): if op == 'if: 3 elif assq(
     op,
-    '((+ 0) (- 0) (* 0) (/ 0) (mod 0) (< 0) (<= 0) (equal? 0) (and 0) (or 0) (atan2 0) (pow 0))
+    '((+ 0) (- 0) (* 0) (/ 0) (mod 0) (< 0) (<= 0) (equal? 0) (same 0) (and 0) (or 0) (atan2 0) (pow 0))
 ) != false: 2 else: 1
 def assq(k, xs): if null?(xs): false elif car(car(xs)) == k: car(xs) else: assq(k, cdr(xs))
 
 def as_array(x): if int?(x) or float?(x) or x == true or x == false: full(nil, x) else: x  # a function stays one
 
-# (prog . kind) of tree, its leaves' kinds ks
-def compiled(tree, ks):
+# (prog . kind) of tree, its leaves' kinds ks. at: how many blocks are on the
+# stack before it. ['let, x, e, body] leaves e's there, and x is a copy of it:
+# env has (x at . kind).
+def compiled(tree, ks, at, env):
     if int?(tree): cons([100 + tree], nth(ks, tree))
+    elif sym?(tree): cons([50 + cadr(assq(tree, env))], cddr(assq(tree, env)))
+    elif car(tree) == 'let:
+        e = compiled(nth(tree, 2), ks, at, env)
+        b = compiled(nth(tree, 3), ks, at + 1, cons(cons(nth(tree, 1), cons(at, cdr(e))), env))
+        cons(append(car(e), append(car(b), [38])), cdr(b))
     else:
         op = car(tree)
-        if op == '>: compiled(['<, nth(tree, 2), nth(tree, 1)], ks)
-        elif op == '>=: compiled(['<=, nth(tree, 2), nth(tree, 1)], ks)
-        elif op == '!=: compiled(['not, ['equal?, nth(tree, 1), nth(tree, 2)]], ks)
+        if op == '>: compiled(['<, nth(tree, 2), nth(tree, 1)], ks, at, env)
+        elif op == '>=: compiled(['<=, nth(tree, 2), nth(tree, 1)], ks, at, env)
+        elif op == '!=: compiled(['not, ['equal?, nth(tree, 1), nth(tree, 2)]], ks, at, env)
         else:
-            parts = map(fn(t): compiled(t, ks), cdr(tree))
+            parts = map(fn(k): compiled(nth(tree, k + 1), ks, at + k, env), 0..length(cdr(tree)))
             kinds = map(cdr, parts)
             if not (length(parts) == op_arity(op)): error(
                 string_append(op_text(op), ": ", show(length(parts)), " arguments, not ", show(op_arity(op)))
@@ -284,9 +320,32 @@ def compiled(tree, ks):
 ## loop, and one new array. What is stretched within it is computed once.
 ##
 ##     array_fused(['+, ['*, 0, 1], 2], [array([1, 2]), array([3, 4]), 10])   # => [13, 18]
-def array_fused(tree, leaves):
+def array_fused(tree, leaves): inlining(tree, leaves, fused)
+def fused(tree, leaves):
     p = plan(tree, leaves)
     made(car(p), cadr(p), nth(p, 2), nth(p, 3))
+# go(tree, leaves), the program's functions of numbers in it as operations if
+# they all can be. A loop that stops doesn't say at which element or where in
+# the function: it is done again by calling them.
+def inlining(tree, leaves, go):
+    t = inlined(tree, leaves)
+    if t == false or t == tree: go(tree, leaves)
+    else:
+        r = try(fn(): go(t, leaves))
+        if car(r): cdr(r) else: go(tree, leaves)
+# tree with ['inline, its parameters, its body, argument, ...] for ['call, f, argument, ...], or false
+def inlined(tree, leaves):
+    if int?(tree): tree
+    else:
+        args = map(fn(t): inlined(t, leaves), if car(tree) == 'call: cddr(tree) else: cdr(tree))
+        if foldl(fn(r, t): r or t == false, false, args): false
+        elif not (car(tree) == 'call): cons(car(tree), args)
+        else:
+            f = nth(leaves, cadr(tree))
+            if not (known_op(f, known_ops()) == false): cons('call, cons(cadr(tree), args))
+            else:
+                b = function_tree(f, length(args))
+                if b == false: false else: cons('inline, cons(car(b), cons(cdr(b), args)))
 # The loop goes through memory as its first unstretched input lies there, a
 # transposed one too, and the result lies as that does.
 def made(prog, xs, s, k):
@@ -308,7 +367,7 @@ def plan(tree, leaves):
     all = map(as_array, leaves)
     def shape_of(t):
         if int?(t): nth(all, t).shape
-        else: broadcast_shape(map(shape_of, if car(t) == 'call: cddr(t) else: cdr(t)))
+        else: broadcast_shape(map(shape_of, if car(t) == 'call: cddr(t) elif car(t) == 'inline: cdr(cddr(t)) else: cdr(t)))
     s = shape_of(tree)
     n = times(s)
     # t's parts that aren't of the loop, made first: (tree . leaves, last first)
@@ -320,9 +379,12 @@ def plan(tree, leaves):
             if not (op == false): once(cons(op, cddr(t)), acc)
             else: cons(
                 length(acc),
-                cons(array_map(f, map(fn(x): if int?(x): nth(all, x) else: array_fused(x, all), cddr(t))), acc)
+                cons(array_map(f, map(fn(x): if int?(x): nth(all, x) else: fused(x, all), cddr(t))), acc)
             )
-        elif not (times(shape_of(t)) == n): cons(length(acc), cons(array_fused(t, all), acc))
+        elif not (times(shape_of(t)) == n): cons(length(acc), cons(fused(t, all), acc))
+        elif car(t) == 'inline:
+            r = each(cdr(cddr(t)), acc)
+            placed(nth(t, 2), zipped(cadr(t), car(r)), nil, cdr(r))
         else:
             r = each(cdr(t), acc)
             cons(cons(car(t), car(r)), cdr(r))
@@ -336,14 +398,41 @@ def plan(tree, leaves):
     # only the leaves the loop reads: a function isn't one, nor what an inner loop took
     used = leaves_of(car(r), nil)
     xs = flip(cdr(r))
-    c = compiled(renumbered(car(r), used), map(fn(k): nth(xs, k).kind, used))
+    c = compiled(renumbered(car(r), used), map(fn(k): wide(nth(xs, k).kind), used), 0, nil)
     [car(c), map(fn(k): broadcast(nth(xs, k), s), used), s, cdr(c)]
-def leaves_of(t, seen): if int?(t): if has_axis?(seen, t): seen else: append(seen, [t]) else: foldl(
+# A function's body with its arguments' trees where its names are, and leaves
+# for its constants: (tree . leaves). A name with an operation for its value,
+# used more than once, is computed once: a 'let.
+def zipped(xs, ys): if null?(xs): nil else: cons(cons(car(xs), car(ys)), zipped(cdr(xs), cdr(ys)))
+def uses(t, x): if t == x: 1 elif pair?(t) and not (car(t) == 'const): foldl(fn(n, u): n + uses(u, x), 0, cdr(t)) else: 0
+def placed(body, todo, env, acc):
+    if pair?(todo):
+        x = car(car(todo))
+        v = cdr(car(todo))
+        if pair?(v) and uses(body, x) > 1:
+            r = placed(body, cdr(todo), cons(cons(x, x), env), acc)
+            cons(['let, x, v, car(r)], cdr(r))
+        else: placed(body, cdr(todo), cons(cons(x, v), env), acc)
+    elif sym?(body): cons(cdr(assq(body, env)), acc)
+    elif car(body) == 'const: cons(length(acc), cons(as_array(cadr(body)), acc))
+    elif car(body) == 'let:
+        e = placed(nth(body, 2), nil, env, acc)
+        placed(nth(body, 3), [cons(cadr(body), car(e))], env, cdr(e))
+    else:
+        r = foldl(
+            fn(r, t):
+                p = placed(t, nil, env, cdr(r))
+                cons(cons(car(p), car(r)), cdr(p)),
+            cons(nil, acc),
+            cdr(body)
+        )
+        cons(cons(car(body), flip(car(r))), cdr(r))
+def leaves_of(t, seen): if sym?(t): seen elif int?(t): if has_axis?(seen, t): seen else: append(seen, [t]) else: foldl(
     fn(r, x): leaves_of(x, r),
     seen,
     cdr(t)
 )
-def renumbered(t, used): if int?(t): place(t, used, 0) else: cons(car(t), map(fn(x): renumbered(x, used), cdr(t)))
+def renumbered(t, used): if sym?(t): t elif int?(t): place(t, used, 0) else: cons(car(t), map(fn(x): renumbered(x, used), cdr(t)))
 def place(x, xs, k): if car(xs) == x: k else: place(x, cdr(xs), k + 1)
 # f.(a) of one of these is the runtime's own loop
 def known_ops(): [
@@ -375,6 +464,23 @@ instance dotted[ndarray]:
 ## `op`, a symbol such as `'+` or `'sqrt`, on arrays, element by element.
 def array_apply(op, xs): array_fused(cons(op, 0..length(xs)), xs)
 
+## `a` (an array, or a dotted operation held) with elements of kind `k`. A float
+## is cut to an integer, and an `'f32` rounded; an integer must fit its kind.
+def array_converted(k, a): if pair?(a): inlining(car(a), cdr(a), fn(t, xs): converted(k, plan(t, xs))) elif a.kind == k: a else: converted(k, plan(0, [a]))
+def converted(k, p):
+    from = nth(p, 3)
+    to = wide(k)
+    n = length(cadr(p))
+    def number(x): broadcast(full(nil, x), nth(p, 2))
+    f = from == 'f64
+    [code, more] = (
+        if from == to: [nil, nil]
+        elif from == 'bool: [[100 + n, 101 + n, 37], [number(if to == 'f64: 1.0 else: 1), number(if to == 'f64: 0.0 else: 0)]]
+        elif to == 'bool: [[100 + n, if f: 14 else: 11, 15], [number(if f: 0.0 else: 0)]]
+        else: [[if f: 34 else: 33], nil]
+    )
+    made(append(car(p), code), append(cadr(p), more), nth(p, 2), k)
+
 ## Any function `f` of as many elements as there are arrays, called for each
 ## element, row by row. The first result's kind is the array's, and another
 ## kind an error.
@@ -391,8 +497,10 @@ def array_of_first(s, xs): array_of(kind_of(car(xs)), s, xs)
 # ---------------------------------------------------------------- reductions
 def whole(op, flt, prog, inputs, s, k):  # of every element, a number or a bool
     array_item(kind_number(k), array_reduce(op, flt, prog, inputs, s, 2, kind_number(k)), 0)
-def reduce(name, op, kinds, a, axis):
-    p = if pair?(a): plan(car(a), cdr(a)) else: [[100], [a], a.shape, a.kind]  # (tree . leaves), dotted: reduced as it is computed
+def reduce(name, op, kinds, a, axis):      # a (tree . leaves), dotted: reduced as it is computed
+    if pair?(a): inlining(car(a), cdr(a), fn(t, xs): reduce_plan(name, op, kinds, plan(t, xs), axis))
+    else: reduce_plan(name, op, kinds, [[100], [a], a.shape, wide(a.kind)], axis)
+def reduce_plan(name, op, kinds, p, axis):
     [prog, inputs, s, k] = p
     if assq(k, kinds) == false: error(string_append(name, ": not of elements of ", show(k)))
     flt = k == 'f64
@@ -439,29 +547,97 @@ def array_any(a, axis): reduce("any", 5, '((bool)), a, axis)
 def matrix_product(a, b):
     def bad(): error(string_append("matrix product: ", shape_text(a.shape), " by ", shape_text(b.shape)))
     if rank(a) == 0 or rank(a) > 2 or rank(b) == 0 or rank(b) > 2: bad()
-    if not (a.kind == b.kind) or a.kind == 'bool: error(
+    if not (wide(a.kind) == wide(b.kind)) or a.kind == 'bool: error(
         string_append("matrix product: elements of ", show(a.kind), " and of ", show(b.kind))
     )
     n = if rank(a) == 2: car(a.shape) else: 1
     k = if rank(b) == 2: cadr(b.shape) else: 1
     m = last_of(a.shape)
     if not (car(b.shape) == m): bad()
-    data = array_matmul([n, m, k], a.kind == 'f64, packed(a), packed(b))
+    as = wide(a.kind)
+    data = array_matmul([n, m, k], as == 'f64, packed(array_converted(as, a)), packed(array_converted(as, b)))
     s = append(if rank(a) == 2: [n] else: nil, if rank(b) == 2: [k] else: nil)
-    if null?(s): array_item(kind_number(a.kind), data, 0) else: fresh(a.kind, s, data)
+    if null?(s): array_item(kind_number(as), data, 0) else: fresh(as, s, data)
 
 # ---------------------------------------- for kernels (lib/array-kernel.eb)
 ## `a` with its elements alone in its data, row by row: itself if they are.
 def array_packed(a): fresh(a.kind, a.shape, packed(a))
 ## All the elements in `a`'s data, on one axis.
-def array_whole(a): fresh(a.kind, [string_length(a.data) / (if a.kind == 'bool: 1 else: 8)], a.data)
-def array_zeros(k, s): array_packed(full(s, if k == 'f64: 0.0 elif k == 'i64: 0 else: false))
+def array_whole(a): fresh(a.kind, [string_length(a.data) / kind_size(a.kind)], a.data)
+def array_zeros(k, s): array_packed(array_converted(k, full(s, if wide(k) == 'f64: 0.0 elif k == 'bool: false else: 0)))
 def array_of_data(k, s, data): fresh(k, s, data)
 ## The array whose elements are in `s` from byte `at`: a view, if that is a whole number of elements.
 def array_within(k, shape, at, s):
-    n = if k == 'bool: 1 else: 8
+    n = kind_size(k)
     if at % n == 0: make_ndarray(k, shape, row_strides(shape), at / n, s)
     else:
         b = transient("")
         for i in at..string_length(s): push!(b, string_ref(s, i))
         fresh(k, shape, freeze!(b))
+
+# ---------------------------------------------------------------- index notation (139a)
+# array(a[i, j] * v[j] for i, j): lib/array.eb's splice made a tree of the
+# expression, its leaves, and for each the indices its axes have. A leaf
+# becomes a view with an axis for each index, stretched where it hasn't it (a
+# diagonal's step is its axes' together), and the rest is as dotted. In the tree
+# ['index, i] is i itself, and ['over, f, [k ...], tree] a reduction inside.
+def index_array(tree, leaves, specs, names):
+    [t, xs] = index_views(tree, leaves, specs, names)
+    array_fused(t, xs)
+def index_held(tree, leaves, specs, names):
+    [t, xs] = index_views(tree, leaves, specs, names)
+    cons(t, xs)
+def index_views(tree, leaves, specs, names):
+    def sized(env, x, spec):
+        if sym?(spec): env
+        elif not ndarray?(x): error("array: a[i] in index notation is of an array, not of", x)
+        elif not (rank(x) == length(spec)): error(
+            string_append("array: ", show(length(spec)), if length(spec) == 1: " index" else: " indices", " for an array of shape ", shape_text(x.shape))
+        )
+        else: foldl(
+            fn(env, p):
+                old = assq(car(p), env)
+                if old == false: cons(p, env)
+                elif cdr(old) == cdr(p): env
+                else: error(string_append("array: the index ", show(car(p)), " is along axes of ", show(cdr(old)), " and ", show(cdr(p)))),
+            env,
+            zipped(spec, x.shape)
+        )
+    env = foldl(fn(env, p): sized(env, car(p), cdr(p)), nil, zipped(leaves, specs))
+    def size_of(i):
+        n = assq(i, env)
+        if n == false: error(string_append("array: nothing says how far the index ", show(i), " goes: no array has it")) else: cdr(n)
+    def view(x, spec, names):
+        def step(i): foldl(fn(n, p): if car(p) == i: n + cdr(p) else: n, 0, zipped(spec, x.strides))
+        if spec == 'value: broadcast(as_number(x), map(size_of, names))
+        else: make_ndarray(x.kind, map(size_of, names), map(step, names), x.offset, x.data)
+    def go(t, names, acc):          # (tree . leaves so far, last first)
+        if int?(t): cons(length(acc), cons(view(nth(leaves, t), nth(specs, t), names), acc))
+        elif car(t) == 'index: cons(length(acc), cons(view(array_of('i64, [size_of(cadr(t))], 0..size_of(cadr(t))), [cadr(t)], names), acc))
+        elif car(t) == 'over:
+            ks = nth(t, 2)
+            outer = foldr(fn(i, r): if has_axis?(ks, i) or not mentions?(nth(t, 3), i): r else: cons(i, r), nil, names)
+            r = go(nth(t, 3), append(outer, ks), nil)
+            made = over(cadr(t), [car(r)], flip(cdr(r)), length(outer), length(ks))
+            cons(length(acc), cons(view(reshape(made, map(size_of, outer)), outer, names), acc))
+        elif car(t) == 'call: joined(['call, length(acc)], cddr(t), names, cons(nth(leaves, cadr(t)), acc))
+        else: joined([car(t)], cdr(t), names, acc)
+    def joined(head, ts, names, acc):
+        r = foldl(
+            fn(r, t):
+                p = go(t, names, cdr(r))
+                cons(cons(car(p), car(r)), cdr(p)),
+            cons(nil, acc),
+            ts
+        )
+        cons(append(head, flip(car(r))), cdr(r))
+    def mentions?(t, i):
+        if int?(t): not (nth(specs, t) == 'value) and has_axis?(nth(specs, t), i)
+        elif car(t) == 'index: cadr(t) == i
+        elif car(t) == 'over: not has_axis?(nth(t, 2), i) and mentions?(nth(t, 3), i)
+        else: foldl(fn(r, u): r or mentions?(u, i), false, if car(t) == 'call: cddr(t) else: cdr(t))
+    r = go(tree, names, nil)
+    [car(r), flip(cdr(r))]
+def as_number(x): if ndarray?(as_array(x)): as_array(x) else: error("array: in index notation a name is an array, a[i], or a number, not", x)
+def over(f, tree, leaves, at, n):         # reduced along the axes at, at + 1, ..., the last first
+    foldl(fn(a, k): f(a, at + n - 1 - k), cons(car(tree), leaves), 0..n)

@@ -1,0 +1,105 @@
+# 139a: arrays, the rest
+#
+#   ./eb experiments/139a-array-notation.ella
+#
+# Index notation, array(a[i, k] * v[k] for i, k), is a loop nest without its
+# loops: the indices' ranges are those of the axes they are used on. Elements may
+# be kept narrow (u8, i32, f32) and are computed with as i64s and f64s. f.(a) of a
+# def that computes with numbers is one loop with the operators around it. Arrays
+# add, subtract and scale as vectors do.
+#
+# The acceptance test here: index notation agrees with loops, an f32 array goes
+# through a .npy file, f.(a) takes at most twice the time of f's operators written
+# with dots.
+
+import "../lib/array.eb"
+import "../lib/npy.ella"
+import "../lib/ndarray.ella" ndarray_data
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r)))
+def first_line(s):
+    k = string_find(s, "\n", 0)
+    if k < 0: s else: substring(s, 0, k)
+
+print("=== index notation")
+a = array([[1, 2, 3], [4, 5, 6]])
+b = array([[1, 0], [2, 1], [0, 3]])
+v = array([1, 10, 100])
+def list_of(n, f): map(f, 0..n)
+def total(n, f): foldl((+), 0, map(f, 0..n))
+print("rows scaled:  ", array(a[i, j] * v[j] for i, j), array(a[i, j] * v[j] for i, j) == array(list_of(2, i => list_of(3, j => a[i, j] * v[j]))))
+print("transposed:   ", array(a[i, j] for j, i), array(a[i, j] for j, i) == transpose(a))
+p = array(sum(a[i, k] * b[k, j] for k) for i, j)
+print("a product:    ", p, p == a @ b, p == array(list_of(2, i => list_of(2, j => total(3, k => a[i, k] * b[k, j])))))
+print("a diagonal:   ", array(p[i, i] for i), sum(p[i, i] for i))
+print("an outer one: ", array(v[i] - v[j] for i, j))
+print("the index:    ", array((if i == j: 0 else: a[i, j] + 100 * i) for i, j))
+print("a fixed one:  ", array(a[1, j] * 2 for j), sum(a[i, 0] for i))
+print("two at once:  ", sum(a[i, j] * a[i, j] for i, j), array(greatest(a[i, j] * b[k, l] for j, k) for i, l))
+def third(x): int->float(x) / 3.0
+print("a function:   ", array(third(a[i, j]) for i, j) == third.(a))
+report("sizes differ: ", () => array(a[i, j] * a[j, i] for i, j))
+report("no size:      ", () => array(a[0, j] for i, j))
+report("few indices:  ", () => array(a[i] for i))
+
+print("\n=== elements kept narrow")
+bytes = array_as('u8, a .* 40)
+print("u8:           ", bytes, array_kind(bytes), string_length(ndarray_data(bytes)), "bytes")
+print("computed with:", bytes .+ 100, array_kind(bytes .+ 100), sum(bytes), bytes == array_as('u8, a .* 40))
+print("f32:          ", array_as('f32, int->float.(a) .* 0.1))
+print("to bools:     ", array_as('bool, array([0, 2, 0])), array_as('i32, array([true, false])), array_as('i64, array([2.9, -2.9])))
+report("256 as u8:    ", () => array_as('u8, a .+ 250))
+report("2^31 as i32:  ", () => array_as('i32, a .* 715827883))
+# f32.npy is in column order, and npy_bytes writes rows: the same array, another file
+for name in ["u8", "i32", "f32"]:
+    file = read_file(string_append("139a/", name, ".npy"))
+    x = npy_array(file)
+    print(string_append(name, ".npy:"), array_kind(x), x, npy_array(npy_bytes(x)) == x, "the same file:", npy_bytes(x) == file)
+report("i16.npy:      ", () => npy_array(read_file("139a/i16.npy")))
+
+print("\n=== a def in a dotted expression")
+def square(x): x * x
+def bump(x, y):
+    d = square(x) + 1.0
+    if d < y and x > 0.0: d * 2.0 else: -y / d
+def inverse(x): if x == 0: 0 else: 100 / x
+def noisy(x):
+    print("called with", x)
+    x + 1
+f = array([0.5, -2.0, 3.0])
+print("one loop:     ", bump.(f, 4.0), bump.(f, 4.0) == array(list_of(3, i => bump(f[i], 4.0))))
+print("its tree:     ", function_tree(bump, 2))
+print("a branch that would trap:", inverse.(array([1, 0, 7])))
+print("one with an effect, called for each:", noisy.(array([1, 2])), function_tree(noisy, 1))
+report("a big product:", () => square.(array([4294967296])))
+def n(): 200000
+x = int->float.(array_of('i64, [n()], 0..n())) .* 0.001
+y = x .+ 0.5
+def quickest(f, k, best):
+    if k == 0: best
+    else:
+        t = clock_ns()
+        f()
+        d = clock_ns() - t
+        quickest(f, k - 1, if d < best: d else: best)
+def within(times, f, g, tries): tries > 0 and (quickest(f, 5, 1000000000000) <= times * quickest(g, 5, 1000000000000) or within(times, f, g, tries - 1))
+def dotted_bump():
+    d = x .* x .+ 1.0
+    choose.(d .< y .and x .> 0.0, d .* 2.0, .-y ./ d)
+def choose(c, a, b): if c: a else: b
+print("as by hand:   ", bump.(x, y) == dotted_bump(), "in twice the time or less:", within(2, () => bump.(x, y), dotted_bump, 20))
+
+print("\n=== and, or, not; sums and multiples")
+print(a .> 1 .and a .< 5, .not (a .> 1) .or a .== 6)
+print(a + a, a - 2 * a, -a * 3)
+report("a * a:        ", () => a * a)
+report("a + 1:        ", () => a + 1)
+report("two shapes:   ", () => a + v)
+
+print("\n=== the matrix product")
+m = reshape(int->float.(array_of('i64, [250000], 0..250000) .* 7919 .% 1009) .* 0.001, [500, 500])
+q = m @ m
+def dot(i, j): foldl(fn(acc, k): acc + m[i, k] * m[k, j], 0.0, 0..500)
+print("each a sum in order:", q[0, 0] == dot(0, 0), q[499, 498] == dot(499, 498), q[17, 333] == dot(17, 333))

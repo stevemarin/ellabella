@@ -2059,6 +2059,7 @@
                         (and (cdr (caddr vs)) (cdr (cadr (cddr vs))))))
                  ((and (fl-prim? cg (n@ e 0) '(+ -)) (= (length vs) 2) (cdr (car vs)) (an-int? (n@ e 2)) (cdr (cadr vs)))
                   (cons (cat (list "(" (car (car vs)) " " (c-infix (n@ e 0)) " " (car (cadr vs)) ")")) #f))
+                 ((fl-still? cg fl env e) (cons (fl-base! cg fl (list (cons #f e))) #f))   ; m - 1, too small for a block if it is too large (139a)
                  (else #f))))))
 (def (fl-new k roles)
   (let fl (transient empty-map)
@@ -2426,7 +2427,7 @@
 ;; an inout slice copied, and given back as a string. Before an inout slice's
 ;; elements is whether they were a string's.
 (def (kslice-bytes t ec c)
-  (if (not (in-list? (cadr t) '(long f64 bool))) ""
+  (if (not (in-list? (cadr t) '(long f64 bool u8 i32 f32))) ""
       (cat (list "  if (eb_h->kind(x) == 6 && eb_h->slen(x) % (int64_t)sizeof(" ec ") == 0) {\n    int64_t b = eb_h->slen(x);\n"
                  (if (eq? (car t) 'mslice)
                      (cat (list "    " ec " *q = (" ec " *)eb_kroom((size_t)b, 1);\n    __builtin_memcpy(q, eb_h->sbytes(x), (size_t)b);\n    return (" c "){q, b / (int64_t)sizeof *q};\n"))

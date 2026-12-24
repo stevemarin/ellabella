@@ -264,6 +264,8 @@
         ((and (pair? e) (pair? (assoc (car e) binary-ops)) (= (length e) 3))
          (let o (assoc (car e) binary-ops) (binary (cadr o) (caddr o) (cadr e) (caddr e) p)))
         ((head? e 'dotted) (dotted-text e p))   ; (139)
+        ((and (head? e 'indexed) (> (length e) 2))   ; e for i, j (139a)
+         (let b (ex (cadr e) 1) (if (str? b) (string-append b " for " (join ", " (map name-str (cddr e)))) #f)))
         ((pair? e) (call e))
         (else (string-append "<" (show e) ">"))))
 
@@ -275,6 +277,7 @@
 (def (dotted-text e p)                 ; a .+ b, .-a, f.(a)
   (let* ((o (cadr e)) (o2 (if (eq? o '!=) (list '!= "!=" 4) (if (sym? o) (assoc o binary-ops) #f))))
     (cond ((and (pair? o2) (= (length e) 4)) (binary (string-append "." (cadr o2)) (caddr o2) (caddr e) (cadr (cddr e)) p))
+          ((and (eq? o 'not) (= (length e) 3)) (let a (ex (caddr e) 3) (if (str? a) (paren (string-append ".not " a) 3 p) #f)))
           ((and (eq? o 'negate) (= (length e) 3)) (let a (ex (caddr e) 7) (if (str? a) (paren (string-append ".-" a) 7 p) #f)))
           ((and (pair? o) (= (length o) 2))
            (let* ((f (ex (cadr o) 8)) (as (map (fn (a) (ex a 0)) (cddr e))))

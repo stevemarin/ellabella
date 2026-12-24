@@ -67,7 +67,7 @@
   apply-with-instances c-prelude c-run c-temp-path c-time c-write car cdr ceiling check clock-ns code-authority code-const?
   code-of code-of-body code-report code-value code? command-line compare compiled? compiling? patched? tier-stats hint! cons cos
   content-digest content-hash declare-bounded! declare-instance! declare-instance-taker! declare-trait! declare-typed! declared declared-here? declared-records dump-trace eb-build empty-map eq? equal? error exp
-  float->int float->string float? floor freeze!
+  float->int float->string float? floor freeze! function-tree
   gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or generated genlet
   hash heap-objects heap-reach host-fn? hosted-c hosted-exe hosted-heap hosted-load image-info image-load list-drop list-length reserve! builder-growths warming-up?
   image-save index index-proof instance-declared? instance-lookups instance-method int->float int? kernel lift list list->vector live-peak log make-record map-get
@@ -96,7 +96,7 @@
   (+% () (int int) int) (-% () (int int) int) (*% () (int int) int) (bit-and () (int int) int) (bit-or () (int int) int) (bit-xor () (int int) int) (bit-shl () (int int) int) (bit-shr () (int int) int) (bit-sar () (int int) int) (unsigned-div () (int int) int) (unsigned-mod () (int int) int) (unsigned-less () (int int) bool) (bit-not () (int) int)
   (< ((t ord)) (t t) bool) (<= ((t ord)) (t t) bool) (> ((t ord)) (t t) bool)
   (>= ((t ord)) (t t) bool) (= ((t eq)) (t t) bool)   ; = compares what isn't a number as eq? does (63): 18's (= city 'oslo)
-  (compare ((t ord)) (t t) int) (hash ((t hash)) (t) int) (instance-method () (sym any) any)
+  (compare ((t ord)) (t t) int) (hash ((t hash)) (t) int) (instance-method () (sym any) any) (function-tree () (any int) any)
   (apply-with-instances () (any list any) any) (take-instances () (any) list)   ; (94d)
   (map-keyed (k v h) (any) (map k v h)) (map-key-instance () (any) any)
   (instance-lookups () () int) (negate ((t number)) (t) t)   ; (94e)

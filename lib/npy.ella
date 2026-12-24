@@ -5,7 +5,7 @@
 #
 # A file is "\x93NUMPY", a version, the length of a header, the header (a Python
 # dict of the element's type, the order and the shape) and the elements. Those
-# of the kinds an array has are read: '<i8', '<f8' and '|b1'. The array is a view
+# of the kinds an array has are read: '<i8', '<f8', '|b1', '|u1', '<i4' and '<f4'. The array is a view
 # of the file's bytes; one in column order is the transpose of one in row order.
 
 import "ndarray.ella"
@@ -19,8 +19,8 @@ def byte(b):
     push!(s, b)
     freeze!(s)
 def spaces(n): list->string(map(fn(i): 32, 0..n))
-def descr(k): if k == 'i64: "<i8" elif k == 'f64: "<f8" else: "|b1"
-def element_size(k): if k == 'bool: 1 else: 8
+def descr(k):
+    if k == 'i64: "<i8" elif k == 'f64: "<f8" elif k == 'u8: "|u1" elif k == 'i32: "<i4" elif k == 'f32: "<f4" else: "|b1"
 def tuple_text(s):       # as Python shows one: (), (3,), (3, 4)
     if null?(s): "()"
     elif null?(cdr(s)): string_append("(", show(car(s)), ",)")
@@ -67,15 +67,15 @@ def npy_array(s):
     need(start <= len, "the file ends in its header")
     header = substring(s, at, start)
     type = upto(after(after(header, "'descr': "), "'"), "'")
-    k = if type == "<i8": 'i64 elif type == "<f8": 'f64 elif type == "|b1": 'bool else: error(
-        string_append("npy_array: elements of type ", show(type), ", not '<i8', '<f8' or '|b1'")
+    k = if type == "<i8": 'i64 elif type == "<f8": 'f64 elif type == "|b1": 'bool elif type == "|u1": 'u8 elif type == "<i4": 'i32 elif type == "<f4": 'f32 else: error(
+        string_append("npy_array: elements of type ", show(type), ", not '<i8', '<f8', '|b1', '|u1', '<i4' or '<f4'")
     )
     columns = upto(after(header, "'fortran_order': "), ",")
     need(columns == "True" or columns == "False", string_append("fortran_order is ", columns))
     sizes = map(number, filter(fn(t): not (t == ""), map(trimmed, split(upto(after(header, "'shape': ("), ")"), ","))))
     count = foldl((*), 1, sizes)
-    need(len - start == count * element_size(k), string_append(
-        "a shape of ", show(count), " elements, and bytes for ", show((len - start) / element_size(k))
+    need(len - start == count * kind_size(k), string_append(
+        "a shape of ", show(count), " elements, and bytes for ", show((len - start) / kind_size(k))
     ))
     a = array_within(k, if columns == "True": reversed(sizes) else: sizes, start, s)
     b = if k == 'bool: array_fused(['not, ['not, 0]], [a]) else: a      # any byte but 0 is true

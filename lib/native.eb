@@ -420,6 +420,7 @@
    (list 'apply-with-instances 3 (fn (a) (apply-with-instances (a0 a) (a1 a) (a2 a))))
    (list 'take-instances 1 (fn (a) (take-instances (a0 a))))
    (list 'instance-lookups 0 (fn (a) (instance-lookups))) (list 'negate 1 (fn (a) (- (a0 a))))   ; (94e)
+   (list 'function-tree 2 (fn (a) (function-tree (a0 a) (a1 a))))   ; (139a)
    (list 'instance-method 2 (fn (a) (if (sym? (a0 a)) (ex-instance-fn (a0 a) (a1 a))
                                         (lang-error "instance-method: the method must be a symbol"))))
    (list 'not 1 (fn (a) (not (a0 a))))
@@ -3887,6 +3888,7 @@
         ((eq? op 'do) (later-do-values a #f))   ; a: a do's values, last first
         ((eq? op 'instance) (ex-instance a b))   ; (94c) a record's method: its function, #t or #f
         ((eq? op 'instance-method) (ex-instance-fn a b))
+        ((eq? op 'function-tree) (function-tree a b))
         ((eq? op 'error-text)            ; (104) error's message, its arguments a, in a .ella program
          (let r (try (fn () (show-print (map (fn (x) (if (str? x) x (surface-text x (st 49)))) a))))
            (if (car r) (cdr r) #f)))
@@ -4343,3 +4345,71 @@
     ("__attribute__((__vector_size__(8 * sizeof(float)))) float" f32 8) ("__attribute__((__vector_size__(2 * sizeof(double)))) double" f64 2)
     ("__attribute__((__vector_size__(2 * sizeof(long long)))) long long" i64 2) ("__attribute__((__vector_size__(4 * sizeof(float)))) float" f32 4)))
 (def (c-vector qt ts) (cond ((null? ts) #f) ((equal? qt (car (car ts))) (cons 'vec (cdr (car ts)))) (else (c-vector qt (cdr ts)))))
+
+;; ---------------------------------------------------------------- a function as a tree (139a)
+;; (function-tree f n): f's body, if f is a def of n parameters that computes
+;; with numbers alone (operators, lets, ifs, and calls of others that do), as
+;; ((parameter ...) . tree), or #f: ndarray.ella runs f.(a) as one loop with it.
+;; A tree is (op tree ...), a name, (const v) or (let name tree tree). Every
+;; name in it is its own. An if's branches are both computed there: a def whose
+;; other branch would trap is called again, element by element (inlining).
+(def tree-ops '((+ 2) (- 2) (* 2) (/ 2) (mod 2) (< 2) (<= 2) (> 2) (>= 2) (= 2) (equal? 2) (!= 2) (not 1) (negate 1) (sqrt 1) (exp 1) (log 1) (sin 1) (cos 1)
+                (tan 1) (atan 1) (floor 1) (ceiling 1) (truncate 1) (round 1) (atan2 2) (pow 2) (int->float 1) (float->int 1)))
+(def (function-tree f n)
+  (let* ((names (transient (vector))) (globals (genv-globals (st 6))) (name (if (or (core-closure? f) (tiered-value? f)) (global-named f globals) #f)))
+    (if (not (sym? name)) #f
+        (let ps (map (fn (i) (tree-name names)) (range-to n))
+          (let t (tree-call name ps names globals nil) (if (eq? t #f) #f (cons ps t)))))))
+(def (range-to n) (letrec go (fn (i acc) (if (= i 0) acc (go (- i 1) (cons i acc)))) (go n nil)))
+(def (tree-name names) (do (push! names 0) (string->symbol (string-append "%t" (show-int (vector-length names))))))
+(def (tree-call name args names globals seen)   ; def name's body with args, names or constants, or #f
+  (let c (if (or (in-list? name seen) (> (length seen) 20)) #f (fn-core-of name))
+    (if (not (core-fn? c)) #f
+        (let* ((xs (core-items c)) (ps (vector-ref xs 1)))
+          (if (or (not (= (vector-length xs) 3)) (not (core? ps)) (not (= (vector-length (core-items ps)) (length args)))
+                  (not (every-of? tree-param? (vector->list (core-items ps))))) #f
+              (tree-of (vector-ref xs 2) (tree-env (vector->list (core-items ps)) args) names globals (cons name seen)))))))
+(def (tree-param? p) (or (sym? p) (cv-gsym? p)))
+(def (tree-env xs ys) (if (null? xs) nil (cons (cons (car xs) (car ys)) (tree-env (cdr xs) (cdr ys)))))
+(def (tree-rest v i) (if (>= i (vector-length v)) nil (cons (vector-ref v i) (tree-rest v (+ i 1)))))
+(def (tree-value? v) (or (int? v) (float? v) (eq? v #t) (eq? v #f)))
+(def (tree-trees es env names globals seen)   ; the trees of es, or #f
+  (if (null? es) nil
+      (let t (tree-of (car es) env names globals seen)
+        (if (eq? t #f) #f (let r (tree-trees (cdr es) env names globals seen) (if (eq? r #f) #f (cons t r)))))))
+(def (tree-let x e names k)        ; (k env's entry), with what x is computed first unless it is a name or a constant
+  (if (or (sym? e) (eq? (car e) 'const)) (k (cons x e))
+      (let* ((n (tree-name names)) (b (k (cons x n)))) (if (eq? b #f) #f (list 'let n e b)))))
+(def (tree-of e env names globals seen)
+  (cond ((tree-value? e) (list 'const e))
+        ((or (sym? e) (cv-gsym? e))
+         (let b (assoc-eq e env)
+           (cond ((pair? b) (cdr b))
+                 ((and (sym? e) (map-has? globals e) (tree-value? (map-get globals e))) (list 'const (map-get globals e)))
+                 (else #f))))
+        ((or (not (core? e)) (= (vector-length (core-items e)) 0)) #f)
+        (else
+         (let* ((xs (core-items e)) (h (vector-ref xs 0)) (n (vector-length xs)) (op (if (sym? h) (assoc h tree-ops) #f)))
+           (cond ((not (sym? h)) #f)
+                 ((pair? (assoc-eq h env)) #f)
+                 ((and (eq? h 'quote) (= n 2)) (if (tree-value? (vector-ref xs 1)) (list 'const (vector-ref xs 1)) #f))
+                 ((and (eq? h 'let) (= n 4))
+                  (let v (tree-of (vector-ref xs 2) env names globals seen)
+                    (if (eq? v #f) #f (tree-let (vector-ref xs 1) v names (fn (b) (tree-of (vector-ref xs 3) (cons b env) names globals seen))))))
+                 ((and (eq? h 'if) (= n 4)) (let ts (tree-trees (tree-rest xs 1) env names globals seen) (if (eq? ts #f) #f (cons 'if ts))))
+                 ((and (map-has? globals h) (or (core-closure? (map-get globals h)) (tiered-value? (map-get globals h))))   ; another def's call: its arguments first
+                  (let ts (tree-trees (tree-rest xs 1) env names globals seen)
+                    (if (eq? ts #f) #f
+                        (letrec go (fn (ts args)
+                                     (if (null? ts) (tree-call h (reverse-list args nil) names globals seen)
+                                         (tree-let #f (car ts) names (fn (b) (go (cdr ts) (cons (cdr b) args))))))
+                          (go ts nil)))))
+                 ((and (or (eq? h 'and) (eq? h 'or)) (> n 2))
+                  (let ts (tree-trees (tree-rest xs 1) env names globals seen)
+                    (if (eq? ts #f) #f (letrec go (fn (ts) (if (null? (cdr ts)) (car ts) (list h (car ts) (go (cdr ts))))) (go ts)))))
+                 ((and (eq? h '-) (= n 2)) (let t (tree-of (vector-ref xs 1) env names globals seen) (if (eq? t #f) #f (list 'negate t))))
+                 ((and (pair? op) (= n (+ 1 (cadr op))))
+                  (let ts (tree-trees (tree-rest xs 1) env names globals seen)
+                    (if (eq? ts #f) #f (cons (cond ((eq? h '=) 'equal?) ((eq? h 'equal?) 'same) (else h)) ts))))
+                 (else #f))))))
+(def (assoc-eq x xs) (cond ((null? xs) #f) ((eq? x (car (car xs))) (car xs)) (else (assoc-eq x (cdr xs)))))
