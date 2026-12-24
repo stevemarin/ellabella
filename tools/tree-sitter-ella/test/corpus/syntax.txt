@@ -494,3 +494,47 @@ c = a .> 1 .and .not p.order .or b
             (identifier)
             (identifier))))
       (identifier))))
+
+==================
+bit operators, and a union in a type (133b)
+==================
+
+x = a & b | ~c ^ d << 2 >> 1 == 0
+y = [(&), '<<]
+def f(a: int | str): a
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (binary_expression
+          (identifier)
+          (identifier))
+        (binary_expression
+          (unary_expression
+            (identifier))
+          (binary_expression
+            (binary_expression
+              (identifier)
+              (number))
+            (number))))
+      (number)))
+  (assignment
+    (identifier)
+    (list
+      (operator_section)
+      (symbol)))
+  (statement
+    (identifier)
+    (call
+      (identifier)
+      (arguments
+        (labeled
+          (identifier)
+          (binary_expression
+            (identifier)
+            (identifier)))))
+    (identifier)))

@@ -1853,3 +1853,7 @@
                         (cons (list (car ns) #f (map-two-lists (fn (n c) (list n (desc-tag c) (map (fn (f) (list (car f) (cadr f))) (desc-fields c)))) (desc-cases d) cases) key) seen) key)))))
 (def~ json-by? (fn (k) (and (pair? k) (and (eq? (car k) 'json) (and (pair? (cdr k)) (and (str? (cadr k)) (null? (cddr k))))))))
 (def~ map-two-lists (fn (f xs ys) (if (null? xs) nil (cons (f (car xs) (car ys)) (map-two-lists f (cdr xs) (cdr ys))))))
+;; ------------------------------------------------- a | b in an expression (133b)
+;; The surface reads a | b as (%bar a b): a union where a type is, and
+;; elsewhere the bits of either.
+(def~ (%bar . args) (let as (map (fn (a) (code-of a nil)) args) (foldl (fn (x y) `(bit-or ~x ~y)) (car as) (cdr as))))

@@ -88,7 +88,7 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 - Variants' fields need types.
 - The type check (118a) reports only what can never succeed: a program that runs must check with no error
   (tests/typecheck.py), and a test that wants a type error at run time writes `unchecked(e)`. `|` is read anywhere as
-  `(%union ...)`, a type only where a type is; a change to what it infers changes tests/golden/typecheck.out.
+  `(%bar ...)`, a type only where a type is; a change to what it infers changes tests/golden/typecheck.out.
 - Inside `[ ]` after a name, `l: e` reads as `(%label l e)` (94d), since a call `l(e)` reads as `(l e)`: `stmt`
   unlabels a def's, a splice's, a trait's and an instance's head, and `resolve` makes the rest instances given to a
   call.

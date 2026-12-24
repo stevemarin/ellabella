@@ -1,0 +1,18 @@
+=== each operator
+8 14 6 -1 1024 -16 15
+inside a comparison: #t #f #t
+in order: #t  of signs: #t
+a range of a shift: (0 1 2 3 4 5 6 7)
+each as a function: (8 14 6) -6 16 -5 & <<
+=== | in a type is a union's
+5 four
+3 1 #{1 5}
+=== in quoted code, which prints with them
+fn(r, g, b): (((((0 << 5) | (b & 31)) << 6) | (g & 63)) << 5) | (r & 31)
+4159 4159
+fn(x): (~x & (x ^ 3)) == (x >> 1)
+=== a kernel in .ella: a bit set's next member
+(3 17 63) 8
+=== mistakes
+  LangError: a shift is by 0 to 63 bits
+  LangError: bit-and expects integers, got "a" and 1

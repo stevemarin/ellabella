@@ -61,7 +61,7 @@
 ;; that it is the prototype's.
 (prims
   %quiet * *% + +% - -% / < <= = > >= allocs apply array-fuse array-item array-pack array-matmul array-reduce as-f32 as-i16 as-i32 as-i8 as-u16 as-u32 as-u64 as-u8
-  atan atan2 bit-and bit-not bit-or bit-sar bit-shl bit-shr bit-xor unsigned-div unsigned-less unsigned-mod
+  atan atan2 bit-and bit-not bit-or bit-sar bit-shl bit-shr bit-xor bit-count leading-zeros trailing-zeros unsigned-div unsigned-less unsigned-mod
   block-fn bounded-of builder-arena builder-arena! builder-info c-call c-compile c-debug c-emit c-exe c-exec c-exit
   c-fork-join c-hosted-call c-hosted-run c-hosted-stats c-image-dump c-image-load c-import c-load c-patch c-patch-count
   apply-with-instances c-prelude c-run c-temp-path c-time c-write car cdr ceiling check clock-ns code-authority code-const?
@@ -93,7 +93,7 @@
 (types
   (+ ((t number)) ((.. t)) t) (- ((t number)) ((.. t)) t) (* ((t number)) ((.. t)) t)
   (/ ((t number)) (t t) t) (mod () (int int) int)
-  (+% () (int int) int) (-% () (int int) int) (*% () (int int) int) (bit-and () (int int) int) (bit-or () (int int) int) (bit-xor () (int int) int) (bit-shl () (int int) int) (bit-shr () (int int) int) (bit-sar () (int int) int) (unsigned-div () (int int) int) (unsigned-mod () (int int) int) (unsigned-less () (int int) bool) (bit-not () (int) int)
+  (+% () (int int) int) (-% () (int int) int) (*% () (int int) int) (bit-and () (int int) int) (bit-or () (int int) int) (bit-xor () (int int) int) (bit-shl () (int int) int) (bit-shr () (int int) int) (bit-sar () (int int) int) (unsigned-div () (int int) int) (unsigned-mod () (int int) int) (unsigned-less () (int int) bool) (bit-not () (int) int) (bit-count () (int) int) (leading-zeros () (int) int) (trailing-zeros () (int) int)
   (< ((t ord)) (t t) bool) (<= ((t ord)) (t t) bool) (> ((t ord)) (t t) bool)
   (>= ((t ord)) (t t) bool) (= ((t eq)) (t t) bool)   ; = compares what isn't a number as eq? does (63): 18's (= city 'oslo)
   (compare ((t ord)) (t t) int) (hash ((t hash)) (t) int) (instance-method () (sym any) any) (function-tree () (any int) any)

@@ -1,0 +1,50 @@
+# 133b — & | ^ ~ << >> in .ella
+#
+#   ./eb experiments/133b-bit-operators.ella
+#
+# The operators of bit_and, bit_or, bit_xor, bit_not, bit_shl and bit_sar
+# (133a), binding as in Python: tighter than a comparison, looser than + -,
+# and << >> before &, & before ^, ^ before |. >> keeps the sign; bit_shr,
+# which doesn't, has no operator, since >>> is the pipeline. Where a type is,
+# | is still a union's.
+
+import "../lib/std.ella" join split_lines
+
+print("=== each operator")
+print(12 & 10, 12 | 10, 12 ^ 10, ~0, 1 << 10, -256 >> 4, bit_shr(-1, 60))
+print("inside a comparison:", 6 & 1 == 0, 5 & 1 == 0, 1 | 2 == 3)
+print("in order:", 1 | 2 ^ 3 & 6 << 1 + 1 == (1 | (2 ^ (3 & (6 << (1 + 1))))), " of signs:", -1 & ~3 << 2 == (-1) & ((~3) << 2))
+print("a range of a shift:", 0..1 << 3)
+print("each as a function:", map(fn(f): f(12, 10), [(&), (|), (^)]), (~)(5), (<<)(1, 4), (>>)(-9, 1), '&, '<<)
+
+print("=== | in a type is a union's")
+def shown(x: int | str) -> str: if int?(x): show(x | 1) else: x
+print(shown(4), shown("four"))
+def flag(s: 'small | 'large, bits: int): bits | (if s == 'large: 2 else: 0)
+print(flag('large, 1), flag('small, 1), {1: 4 | 1})
+
+print("=== in quoted code, which prints with them")
+def packed(widths, xs):  # code for the fields xs, each of its width, in one word
+    if null?(widths): `(0)
+    else: `($packed(cdr(widths), cdr(xs)) << $lift(car(widths)) | $car(xs) & $lift((1 << car(widths)) - 1))
+rgb = `(fn(r, g, b): $packed([5, 6, 5], [`(r), `(g), `(b)]))
+print(surface_show(rgb))
+print(run(rgb)(31, 1, 2), 31 | 1 << 5 | 2 << 11)
+print(surface_show(`(fn(x): ~x & (x ^ 3) == x >> 1)))
+
+print("=== a kernel in .ella: a bit set's next member")
+members = `(fn(set, from):
+    rest = set & -1 << from
+    if rest == 0: -1 else: trailing_zeros(rest))
+next_member = c_load(kernel('next_member, '(i64 i64), 'i64, members))
+def all_members(set):
+    def go(i, acc):
+        k = if i > 63: -1 else: next_member(set, i)
+        if k < 0: foldl(fn(r, x): cons(x, r), nil, acc) else: go(k + 1, cons(k, acc))
+    go(0, nil)
+print(all_members(1 << 3 | 1 << 17 | 1 << 63), bit_count(255))
+
+print("=== mistakes")
+def report(f): print(" ", car(split_lines(cdr(try(f)))))
+report(fn(): 1 << 64)
+report(fn(): unchecked("a" & 1))

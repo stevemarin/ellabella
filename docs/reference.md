@@ -85,12 +85,13 @@ literal at reading (`-1.5` is the literal). The infinities and NaN have no liter
 **Operators and punctuation**, all the reader knows:
 
 ```text
-+  -  *  /  %  +%  -%  *%  ==  !=  <  <=  >  >=  =  =>  ->  >>>  ..  ..=  .  |
++  -  *  /  %  +%  -%  *%  ==  !=  <  <=  >  >=  =  =>  ->  >>>  ..  ..=  .  |  &  ^  ~  <<  >>
 (  )  [  ]  {  }  ,  :  `  $  @
 ```
 
 A `.` with a space on both sides makes a pair (`a . b`); with neither, a field (`p.x`); with a space on one side only,
-it is an error. `|` makes a union, and only a type may be one (§12).
+it is an error. `|` makes a union where a type is (§12), and elsewhere, as `& ^ ~ << >>` do, computes on the bits of an
+`int` of 64 bits (133b); `>>` keeps the sign, and `bit_shr`, which doesn't, has no operator.
 
 **Words.** These are never names: `if`, `elif`, `else`, `fn`, `var`, `quote`, `for`, `while`, `and`, `or`, `not`,
 `true`, `false`, `nil`, `it` and `inspect`. `with` after an expression and `in` after a pattern are operators. Every
@@ -121,10 +122,14 @@ conjunct   = negation { "and" negation }
 negation   = "not" negation | comparison
 comparison = pair [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" | ".==" | ".!=" | ".<" | ".<=" | ".>" | ".>=" ) pair ]
 pair       = range [ "." pair ]
-range      = sum [ ( ".." | "..=" ) sum ]
+range      = bits [ ( ".." | "..=" ) bits ]
+bits       = xor { "|" xor }
+xor        = and { "^" and }
+and        = shift { "&" shift }
+shift      = sum { ( "<<" | ">>" ) sum }
 sum        = term { ( "+" | "-" | "+%" | "-%" | ".+" | ".-" ) term }
 term       = unary { ( "*" | "/" | "%" | "*%" | ".*" | "./" | ".%" | "@" ) unary }
-unary      = "-" unary | ".-" unary | "$" unary | postfix
+unary      = "-" unary | "~" unary | ".-" unary | "$" unary | postfix
 postfix    = primary { [ "." ] "(" [ args ] ")" | "[" [ keys ] "]" [ "(" [ args ] ")" ] | "." name }
 args       = arg { "," arg }          arg = expr [ ":" type ]
 keys       = key { "," key }          key = expr [ ":" type ]
@@ -140,7 +145,8 @@ primary    = number | string | "'" quoted | "true" | "false" | "nil" | name | "i
            | "{" [ item { "," item } ] "}"
 item       = arg | ".." [ name ]
 operator   = "+" | "-" | "*" | "/" | "%" | "+%" | "-%" | "*%" | "==" | "<" | "<=" | ">" | ">=" | "="
-type       = expr { "|" expr } [ "->" type ]
+           | "&" | "|" | "^" | "~" | "<<" | ">>"
+type       = expr [ "->" type ]                    whose "|" is a union's
 ```
 
 What the grammar leaves to the forms: `elif` and `else` continue the `if` on the line before; comparisons and ranges
@@ -153,48 +159,50 @@ the statement's argument, not an index or a call: `for [a, b] in ps`, `assert [x
 
 Each `.ella` statement becomes one S-expression, the same way every time:
 
-| surface                                 | S-expression                                                                                     |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `h a b`, `h` a name                     | `(h a b)`: `h` must be a splice or Core form                                                     |
-| `h a: block`                            | `(h a (%block line ...))`                                                                        |
-| `h a: e` (one line)                     | `(h a e)`                                                                                        |
-| `e: block`, `e` one expression          | `(e (%block ...))`: a clause                                                                     |
-| `p if g: e`                             | `((%guard p g) e)`: a guarded clause                                                             |
-| `f(a, b)`, `f[k](x)`, `f[k]()`, `e[k]`  | `(f a b)`, `(f ([] k) x)`, `((f ([] k)))`, `(index e k)`                                         |
-| `f(x: t)` in a def's header             | `(f (x t))`                                                                                      |
-| `f[ord: i](x)`                          | `(apply-with-instances f (list i) (list x))`                                                     |
-| `m[h: i]`                               | `(with-instance m i)`                                                                            |
-| `x = e`, `var x = e`                    | `(%= x e)`, `(var x e)`                                                                          |
-| `x = e`, `x` a `var` of a block above   | `(set! x e)`                                                                                     |
-| `x: t = e`                              | `(%= x (typed-value 'x (%typed-type t) e))`                                                      |
-| `if c: a elif d: b else: e`             | `(if c a (if d b e))`                                                                            |
-| `fn(x): e`, `x => e`, `(x, y) => e`     | `(fn (x) e)`, `(fn (x) e)`, `(fn (x y) e)`                                                       |
-| `f(a) fn(x):` and a block               | `(f a (fn (x) ...))`                                                                             |
-| `` `(e) ``, `quote:` and a block, `$e`  | `(code e)`, `(code (%block ...))`, `(esc e)`                                                     |
-| `'x`, `'(a b)`, `[a, b]`, `nil`         | `(quote x)`, `(quote (a b))`, `(list a b)`, `()`                                                 |
-| `a . b`, `[a, ..r]`, `[a, .., z]`       | `(cons a b)`, `(cons a r)`, `(%ends (list a) (list z))`                                          |
-| `{k: v}`, `{k: v, ..}`, `{k: v, ..r}`   | `(%map (k v))`, `(%map-open (k v))`, `(%map-rest r (k v))`                                       |
-| `a == b`, `a != b`, `a % b`, `x in s`   | `(equal? a b)`, `(not (equal? a b))`, `(mod a b)`, `(in x s)`                                    |
-| `p.x`, `p with x: 1`                    | `(%field p x)`, `(%with p (x 1))`                                                                |
-| `a .+ b`, `.-a`, `f.(a)`, `a .!= b`     | `(dotted + a b)`, `(dotted negate a)`, `(dotted (call f) a)`, `(dotted not (dotted equal? a b))` |
-| `a @ b`, `a[1..3, _]`                   | `(matmul a b)`, `(index a (index-span 1 3) '_)`                                                  |
-| `x >>> f >>> g(it)`, `>>> f`            | `(%pipe x f (g %it))`, `(fn (%pv) (%pipe %pv f))`                                                |
-| `inspect`, `inspect(a, x)`              | `(%inspect print)`, `(%inspect print a x)`                                                       |
-| `a..b`, `a..=b`                         | `(range a b)`, `(range a (+ b 1))`                                                               |
-| `for x in xs: body`                     | `(for (in x xs) body)`                                                                           |
-| `for x in xs, a = e: body`              | `(for (in x xs) (%acc a e) body)`                                                                |
-| `while c: body`, `while c, a = e: body` | `(while c body)`, `(%while c (%acc a e) body)`                                                   |
-| `(+)`, `(=)`, `()`, `(a, b)`            | `+`, `=`, `(%tuple)`, `(%tuple a b)`                                                             |
-| `x = e` at the top of a file            | `(def x e)`                                                                                      |
-| `[a, b] = e` at the top of a file       | `(def %dN (%let-pattern ...))`, then a `def` per name                                            |
-| a top-level form holding a `$`          | `(esc (code form))`: the form, quoted (45)                                                       |
-| `splice f(p, ...): b`                   | `(def~ (f . %args) (splice-args 'f '(spec ...) %args (fn (p ...) b)))`                           |
-| `@d(a)` then `def f...`                 | `(d a (def f ...))`                                                                              |
-| `@d(a)` then another declaration of `x` | the declaration, then `(d a x)`                                                                  |
-| `import static "m" x`                   | `(import~ "m" x)`                                                                                |
-| `record r(...)`, `variant v: ...`       | the declaration, then `(typed-record r)`                                                         |
-| `trait t[a]: ...`                       | the trait, then `(trait-default t m)` per default                                                |
-| `instance i: t[a]: ...`                 | `(instance (%named i) t[a] ...)`                                                                 |
+| surface                                    | S-expression                                                                                     |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `h a b`, `h` a name                        | `(h a b)`: `h` must be a splice or Core form                                                     |
+| `h a: block`                               | `(h a (%block line ...))`                                                                        |
+| `h a: e` (one line)                        | `(h a e)`                                                                                        |
+| `e: block`, `e` one expression             | `(e (%block ...))`: a clause                                                                     |
+| `p if g: e`                                | `((%guard p g) e)`: a guarded clause                                                             |
+| `f(a, b)`, `f[k](x)`, `f[k]()`, `e[k]`     | `(f a b)`, `(f ([] k) x)`, `((f ([] k)))`, `(index e k)`                                         |
+| `f(x: t)` in a def's header                | `(f (x t))`                                                                                      |
+| `f[ord: i](x)`                             | `(apply-with-instances f (list i) (list x))`                                                     |
+| `m[h: i]`                                  | `(with-instance m i)`                                                                            |
+| `x = e`, `var x = e`                       | `(%= x e)`, `(var x e)`                                                                          |
+| `x = e`, `x` a `var` of a block above      | `(set! x e)`                                                                                     |
+| `x: t = e`                                 | `(%= x (typed-value 'x (%typed-type t) e))`                                                      |
+| `if c: a elif d: b else: e`                | `(if c a (if d b e))`                                                                            |
+| `fn(x): e`, `x => e`, `(x, y) => e`        | `(fn (x) e)`, `(fn (x) e)`, `(fn (x y) e)`                                                       |
+| `f(a) fn(x):` and a block                  | `(f a (fn (x) ...))`                                                                             |
+| `` `(e) ``, `quote:` and a block, `$e`     | `(code e)`, `(code (%block ...))`, `(esc e)`                                                     |
+| `'x`, `'(a b)`, `[a, b]`, `nil`            | `(quote x)`, `(quote (a b))`, `(list a b)`, `()`                                                 |
+| `a . b`, `[a, ..r]`, `[a, .., z]`          | `(cons a b)`, `(cons a r)`, `(%ends (list a) (list z))`                                          |
+| `{k: v}`, `{k: v, ..}`, `{k: v, ..r}`      | `(%map (k v))`, `(%map-open (k v))`, `(%map-rest r (k v))`                                       |
+| `a == b`, `a != b`, `a % b`, `x in s`      | `(equal? a b)`, `(not (equal? a b))`, `(mod a b)`, `(in x s)`                                    |
+| `p.x`, `p with x: 1`                       | `(%field p x)`, `(%with p (x 1))`                                                                |
+| `a .+ b`, `.-a`, `f.(a)`, `a .!= b`        | `(dotted + a b)`, `(dotted negate a)`, `(dotted (call f) a)`, `(dotted not (dotted equal? a b))` |
+| `a @ b`, `a[1..3, _]`                      | `(matmul a b)`, `(index a (index-span 1 3) '_)`                                                  |
+| `a & b`, `a ^ b`, `~a`, `a << b`, `a >> b` | `(bit-and a b)`, `(bit-xor a b)`, `(bit-not a)`, `(bit-shl a b)`, `(bit-sar a b)`                |
+| `a \| b`                                   | `(%bar a b)`: a type's union, elsewhere `(bit-or a b)`                                           |
+| `x >>> f >>> g(it)`, `>>> f`               | `(%pipe x f (g %it))`, `(fn (%pv) (%pipe %pv f))`                                                |
+| `inspect`, `inspect(a, x)`                 | `(%inspect print)`, `(%inspect print a x)`                                                       |
+| `a..b`, `a..=b`                            | `(range a b)`, `(range a (+ b 1))`                                                               |
+| `for x in xs: body`                        | `(for (in x xs) body)`                                                                           |
+| `for x in xs, a = e: body`                 | `(for (in x xs) (%acc a e) body)`                                                                |
+| `while c: body`, `while c, a = e: body`    | `(while c body)`, `(%while c (%acc a e) body)`                                                   |
+| `(+)`, `(=)`, `()`, `(a, b)`               | `+`, `=`, `(%tuple)`, `(%tuple a b)`                                                             |
+| `x = e` at the top of a file               | `(def x e)`                                                                                      |
+| `[a, b] = e` at the top of a file          | `(def %dN (%let-pattern ...))`, then a `def` per name                                            |
+| a top-level form holding a `$`             | `(esc (code form))`: the form, quoted (45)                                                       |
+| `splice f(p, ...): b`                      | `(def~ (f . %args) (splice-args 'f '(spec ...) %args (fn (p ...) b)))`                           |
+| `@d(a)` then `def f...`                    | `(d a (def f ...))`                                                                              |
+| `@d(a)` then another declaration of `x`    | the declaration, then `(d a x)`                                                                  |
+| `import static "m" x`                      | `(import~ "m" x)`                                                                                |
+| `record r(...)`, `variant v: ...`          | the declaration, then `(typed-record r)`                                                         |
+| `trait t[a]: ...`                          | the trait, then `(trait-default t m)` per default                                                |
+| `instance i: t[a]: ...`                    | `(instance (%named i) t[a] ...)`                                                                 |
 
 The reader also makes forms and names a program never writes. Each list it makes is `(%at (line . column) item ...)`,
 which the command line turns into a form that knows its line and column; a statement is
@@ -876,9 +884,11 @@ Core's `set!` and `while` exist: `var x = e` declares a variable a kernel assign
 narrowed with `as-u8` ... (`as-t` traps when a value doesn't fit) or `wrap-u8` ... (`wrap-t` wraps), a slice is a
 vector the kernel reads and writes in place (`inout`), and proofs remove bounds checks (`index-proof`, `trust-index`,
 `unchecked-ref`, which only the standard library may name). A sized integer is an operand wherever an `i64` is, and the
-bit operators are C's, on words of 64 bits. A vector of integers, floats or bools that the code holds as a constant
-(`~(lift v)`) is a `static const` table in the C (133a). The experiments that define kernels are 20, 27, 36–42, 48, 79
-and 81; [examples/07-proofs.ella](../examples/07-proofs.ella) is one in the surface syntax.
+bit operators are C's, on words of 64 bits. A vector that the code holds as a constant (`~(lift v)`) is a
+`static const` table in the C (133a): of integers, floats or bools, or (133b) of strings, or of a record whose fields
+are these; `equal?` compares strings. A function within a kernel takes its parameters' types from its first call, and
+one called with integers of different types takes `i64`s (133b). The experiments that define kernels are 20, 27, 36–42,
+48, 79 and 81; [examples/07-proofs.ella](../examples/07-proofs.ella) is one in the surface syntax.
 
 `c-import` reads a C function's contract (131): the ACSL comment before its declaration, or, for `<ctype.h>`, the one
 in runtime/contracts/. A `requires` on one integer parameter that is a union of ranges is checked at stage 0. The
@@ -1135,7 +1145,7 @@ base.eb or the prelude defines.
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | numbers                          | `+ - * /` (integer `/` rounds down), `mod` (`%`), `+% -% *%` (wrapping), `negate`, `< <= > >= =`, `compare`                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | floats                           | `sqrt exp log sin cos tan atan atan2 pow floor ceiling truncate round`, `int->float float->int`, `float->string string->float`                                                                                                                                                                                                                                                                                                                                                                                                  |
-| words of 64 bits                 | `bit-and bit-or bit-xor bit-not`, `bit-shl bit-shr` (0 comes in), `bit-sar` (the sign does), a shift by 0 to 63; `unsigned-less unsigned-div unsigned-mod`: an integer past 64 bits is an error                                                                                                                                                                                                                                                                                                                                 |
+| words of 64 bits                 | `bit-and bit-or bit-xor bit-not`, `bit-shl bit-shr` (0 comes in), `bit-sar` (the sign does), a shift by 0 to 63; `bit-count`, `leading-zeros`, `trailing-zeros` (both 64 of 0); `unsigned-less unsigned-div unsigned-mod`: an integer past 64 bits is an error                                                                                                                                                                                                                                                                  |
 | sized integers                   | `as-i8 as-i16 as-i32 as-u8 as-u16 as-u32 as-u64` (trap if it doesn't fit), `wrap-i8 wrap-i16 wrap-i32 wrap-u8 wrap-u16 wrap-u32`                                                                                                                                                                                                                                                                                                                                                                                                |
 | any value                        | `eq? equal? not hash show print error try`, `int? float? num? str? sym? pair? null? vector? map? record? code?`                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | pairs and lists                  | `cons car cdr list cadr cddr caddr cadddr`, `map foldl foldr length nth range append assoc lookup apply`, `list-drop list-length` (a packed list's jump, 126)                                                                                                                                                                                                                                                                                                                                                                   |
@@ -1280,4 +1290,4 @@ Every construct the experiments use (as `tests/reference.py` finds them), and wh
 | `dotted`, `matmul`, `index-span`                                                                                    | [8.10](#810-arrays)                                                    |
 | `splice-args`, `%args`, `syntax-datum`, `concat`, `memq`, `assq`, `filter-list`, `dispatch`                         | [9.6](#96-splices)                                                     |
 | `%decorated`                                                                                                        | [9.7](#97-decorators)                                                  |
-| `%sig`, `%result`, `%arrow`, `%typed-sig`, `%typed-type`                                                            | [12](#12-types)                                                        |
+| `%sig`, `%result`, `%arrow`, `%bar`, `%typed-sig`, `%typed-type`                                                    | [12](#12-types)                                                        |

@@ -105,7 +105,7 @@ def folded(n: Node) -> bool:
         n = n.named_children[0]
     if n.type == "number":
         return True
-    return n.type == "unary_expression" and folded(child(n, "operand"))
+    return n.type == "unary_expression" and child(n, "operator").text == b"-" and folded(child(n, "operand"))
 
 
 def child(n: Node, name: str) -> Node:
@@ -121,7 +121,7 @@ def operator_token(n: Node) -> Node | None:
         op = child(n, "operator")
         return None if op.text == b"|" else op
     if t == "unary_expression":
-        return None if folded(child(n, "operand")) else n
+        return None if folded(n) else n
     if t in ("not_expression", "escape", "code"):
         return n
     if t == "with_expression":
@@ -272,7 +272,7 @@ def reader_output(paths: list[str]) -> str:
     return memo.memo(["grammar", "reader", digest], job)
 
 
-OPERATORS = sorted([">>>", "..=", "==", "!=", "<=", ">=", "+%", "-%", "*%", "..", "+", "-", "*", "/", "%", "<", ">",
+OPERATORS = sorted([">>>", "<<", ">>", "&", "^", "~", "..=", "==", "!=", "<=", ">=", "+%", "-%", "*%", "..", "+", "-", "*", "/", "%", "<", ">",
                     ".", "$", "`", "@"], key=len, reverse=True)  # fmt: skip
 WORDS = ("not", "and", "or", "in", "with")
 
@@ -282,7 +282,7 @@ def is_operator(f: Form, text: list[str]) -> bool:
     is at its +), or f a pipeline?"""
     if f.head == "%pipe":
         return True
-    if f.head in ("#", "%decorated"):  # x: e, its label first; @d, a decorator
+    if f.head in ("#", "%decorated", "%bar"):  # x: e, its label first; @d, a decorator; a | b, at a
         return False
     line, col = f.pos
     if not 1 <= line <= len(text):

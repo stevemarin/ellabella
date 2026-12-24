@@ -112,7 +112,7 @@
                  (else (lex-error (pos line s i) "' quotes a name or an S-expression: 'x, '(a b)"))))
           (else (lex-op s i line depth stack out)))))
 
-(def (op-byte? c) (member? c (list #\+ #\- #\* #\/ #\% #\< #\> #\= #\!)))
+(def (op-byte? c) (member? c (list #\+ #\- #\* #\/ #\% #\< #\> #\= #\! 38 94 124 126)))
 (def (op-end s i) (if (op-byte? (at s i)) (op-end s (+ i 1)) i))
 (def (end-of-line s i) (if (or (= (at s i) -1) (= (at s i) #\newline)) i (end-of-line s (+ i 1))))
 (def (digits-end s i) (if (digit? (at s i)) (digits-end s (+ i 1)) i))
@@ -198,7 +198,7 @@
                (foldl (fn (o w) (cons (tok 'dedent nil at) o)) out (cdr stack))))))
 
 ;; Operators: two bytes first. ( ) [ ] , : ` $ get names of their own.
-(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".."))
+(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." "<<" ">>"))
 (def (dotted-op s i)                   ; a .+ b, element by element (139): the longest at i, or #f
   (letrec go (fn (os) (cond ((null? os) #f) ((starts-at? s i (symbol->string (car os))) (car os)) (else (go (cdr os))))) (if (= (at s i) #\.) (go (if (dotted-word? s i) '(.and .or .not .== .!= .<= .>= .+ .- .* ./ .% .< .>) '(.== .!= .<= .>= .+ .- .* ./ .% .< .>))) #f)))
 (def (spaced? c) (or (= c #\space) (= c #\newline) (= c -1)))
@@ -219,8 +219,8 @@
         (let c (at s i)
           (let o (cond ((= c #\() 'lp) ((= c #\)) 'rp) ((= c #\[) 'lb) ((= c #\]) 'rb) ((= c #\{) 'lc) ((= c #\}) 'rc)
                        ((= c #\,) 'comma) ((= c #\:) 'colon) ((= c #\`) 'tick) ((= c #\$) 'dollar)
-                       ((= c #\@) 'atsign) ((= c 124) 'bar)   ; a | b, a union type (118a)
-                       ((member? c (list #\= #\< #\> #\+ #\- #\* #\/ #\%)) (string->symbol (substring s i (+ i 1))))
+                       ((= c #\@) 'atsign) ((= c 124) 'bar)   ; a | b, a union type (118a), or bits (133b)
+                       ((member? c (list #\= #\< #\> #\+ #\- #\* #\/ #\% 38 94 126)) (string->symbol (substring s i (+ i 1))))
                        (else (lex-error (pos line s i) (string-append "unexpected " (show (substring s i (+ i 1)))))))
             (if (and (= depth 0) (member? o '(rp rb rc comma)) (in-brackets? stack))
                 (let r (close-blocks (pos line s i) stack (newline (pos line s i) out))     ; ends a block in brackets
@@ -406,13 +406,14 @@
 (def (all? f xs) (or (null? xs) (and (f (car xs)) (all? f (cdr xs)))))
 
 ;; ------------------------------------------------------------------ expressions
-;; Lowest first: or, and, not, comparison, + -, * / %, unary - and $, then
+;; Lowest first: or, and, not, comparison, .., |, ^, &, << >>, + -, * / %, unary - ~ and $, then
 ;; calls and indexes.
-(def (expr p i)                         ; a | b: (%union a b), a type's (118a); elsewhere %union is unbound
-  (let e (with-expr p i)
+(def (expr p i) (with-expr p i))
+(def (bar-expr p i)                     ; a | b: (%bar a b), a type's (118a); elsewhere bit-or, by the prelude's splice (133b)
+  (let e (xor-expr p i)
     (if (op? p (cdr e) 'bar)
-        (letrec go (fn (acc j) (if (op? p j 'bar) (let r (with-expr p (+ j 1)) (go (cons (car r) acc) (cdr r)))
-                                   (cons (mk (lno p i) (cons '%union (rev acc))) j)))
+        (letrec go (fn (acc j) (if (op? p j 'bar) (let r (xor-expr p (+ j 1)) (go (cons (car r) acc) (cdr r)))
+                                   (cons (mk (lno p i) (cons '%bar (rev acc))) j)))
           (go (list (car e)) (cdr e)))
         e)))
 ;; p with x: e, y: e (94): (%with p (x e) (y e)), a copy of the record p
@@ -489,15 +490,18 @@
         (let r (pair-expr p (+ (cdr l) 1)) (cons (mk (lno p (cdr l)) (list 'cons (car l) (car r))) (cdr r)))
         l)))
 (def (range-expr p i)                 ; a..b: (range a b); a..=b: (range a (+ b 1)) (86)
-  (let l (sum p i)
+  (let l (bar-expr p i)
     (let o (cond ((op? p (cdr l) '..) '..) ((op? p (cdr l) '..=) '..=) (else #f))
       (if (eq? o #f) l
-          (let r (sum p (+ (cdr l) 1))
+          (let r (bar-expr p (+ (cdr l) 1))
             (if (or (op? p (cdr r) '..) (op? p (cdr r) '..=))
                 (fail p (cdr r) "ranges don't chain: a..b is a list, from a up to b")
                 (let at (lno p (cdr l))
                   (cons (mk at (list 'range (car l) (if (eq? o '..) (car r) (mk at (list '+ (car r) 1)))))
                         (cdr r)))))))))
+(def (xor-expr p i) (binary p i amp-expr '((^ bit-xor))))   ; words of 64 bits (133b), as Python has them; >> keeps the sign
+(def (amp-expr p i) (binary p i shift-expr '((& bit-and))))
+(def (shift-expr p i) (binary p i sum '((<< bit-shl) (>> bit-sar))))
 (def (sum p i) (binary p i term '((+ +) (- -) (+% +%) (-% -%) (.+ (+)) (.- (-)))))
 (def (term p i) (binary p i unary '((* *) (/ /) (% mod) (*% *%) (.* (*)) (./ (/)) (.% (mod)) (atsign matmul))))
 (def (op-of p i table)              ; the eb name of the operator at i, or #f
@@ -514,6 +518,7 @@
   (cond ((op? p i '-)
          (let e (unary p (+ i 1))
            (cons (if (num? (car e)) (- (car e)) (mk (lno p i) (list '- (car e)))) (cdr e))))
+        ((op? p i (string->symbol "~")) (let e (unary p (+ i 1)) (cons (mk (lno p i) (list 'bit-not (car e))) (cdr e))))
         ((op? p i '.-) (let e (unary p (+ i 1)) (cons (mk (lno p i) (list 'dotted 'negate (car e))) (cdr e))))
         ((op? p i 'dollar)
          (let e (unary p (+ i 1)) (cons (mk (lno p i) (list 'esc (car e))) (cdr e))))
@@ -616,9 +621,10 @@
           ((pair? (cdr (the-dots xs))) (mk line (cons '%map-rest (cons (cadr (the-dots xs)) es))))
           (else (mk line (cons '%map-open es))))))
 
-(def operator-names
-  '((+ +) (- -) (* *) (/ /) (% mod) (+% +%) (-% -%) (*% *%)
-    (== equal?) (< <) (<= <=) (> >) (>= >=) (= =)))     ; (=): eb's numeric =
+(def operator-names          ; ~ added by itself: '(~ x) is an escape
+  (cons (list (string->symbol "~") 'bit-not) '((+ +) (- -) (* *) (/ /) (% mod) (+% +%) (-% -%) (*% *%)
+    (== equal?) (< <) (<= <=) (> >) (>= >=) (= =)
+    (& bit-and) (bar bit-or) (^ bit-xor) (<< bit-shl) (>> bit-sar))))     ; (=): eb's numeric =
 (def (primary p i)
   (let k (kind p i)
     (cond ((or (eq? k 'num) (eq? k 'str)) (cons (val p i) (+ i 1)))
@@ -998,7 +1004,7 @@
   (cond ((null? t) nil-name)
         ((or (sym? t) (int? t) (eq? t #t) (eq? t #f)) t)
         ((and (head? t 'quote) (sym? (cadr (items t)))) (list 'quote (cadr (items t))))   ; 'north (118a)
-        ((head? t '%union)
+        ((head? t '%bar)
          (let ms (map (fn (a) (type-datum line a)) (cdr (items t))) (if (null? (cdr ms)) (car ms) (cons 'union ms))))
         ((and (head? t 'index) (sym? (cadr (items t))))
          (cons (cadr (items t)) (map (fn (a) (type-datum line a)) (cddr (items t)))))
@@ -1035,7 +1041,7 @@
        (type-shaped? (cadr (items q)))))
 (def (type-shaped? t)                   ; what type-datum reads; point(x: a) isn't, so it's a pattern (94)
   (or (null? t) (sym? t) (int? t) (eq? t #t) (eq? t #f)
-      (and (form? t) (pair? (items t)) (member? (car (items t)) '(index list cons %arrow %union)))))
+      (and (form? t) (pair? (items t)) (member? (car (items t)) '(index list cons %arrow %bar)))))
 (def (typed? q) (and (form? q) (not (pattern-form? q)) (= (length (items q)) 2) (head? (cadr (items q)) 'quote)))
 (def (type-of q) (cadr (items (cadr (items q)))))
 (def (with-type line q)                 ; (x t) -> (x 't), in a [ ] group too
@@ -1069,10 +1075,10 @@
       q))
 (def (has-type? q)
   (if (head? q square-name) (ty-any? has-type? (cdr (items q))) (typed? q)))
-(def (lone-literal q)                   ; d: 'north, read (d 'north): (d (%union 'north)), so it isn't taken as typed
+(def (lone-literal q)                   ; d: 'north, read (d 'north): (d (%bar 'north)), so it isn't taken as typed
   (cond ((head? q square-name) (mk (cadr q) (cons square-name (map lone-literal (cdr (items q))))))
         ((and (form? q) (not (pattern-form? q)) (= (length (items q)) 2) (head? (cadr (items q)) 'quote))
-         (mk (cadr q) (list (car (items q)) (mk (cadr q) (list '%union (cadr (items q)))))))
+         (mk (cadr q) (list (car (items q)) (mk (cadr q) (list '%bar (cadr (items q)))))))
         (else q)))
 (def (typed-header line h)              ; def f(x: t, ...) -> r: the header, its types read
   (if (not (and (form? h) (pair? (items h)) (sym? (car (items h))))) h

@@ -680,6 +680,9 @@ static V eb_bit_and(V a, V b) { return eb_int(eb_ival(a, "bit-and") & eb_ival(b,
 static V eb_bit_or(V a, V b) { return eb_int(eb_ival(a, "bit-or") | eb_ival(b, "bit-or")); }
 static V eb_bit_xor(V a, V b) { return eb_int(eb_ival(a, "bit-xor") ^ eb_ival(b, "bit-xor")); }
 static V eb_bit_not(V a) { return eb_int(~eb_ival(a, "bit-not")); }
+static V eb_bit_count(V a) { return EB_FIX(__builtin_popcountll((uint64_t)eb_ival(a, "bit-count"))); }
+static V eb_leading_zeros(V a) { long x = eb_ival(a, "leading-zeros"); return EB_FIX(x ? __builtin_clzll((uint64_t)x) : 64); }
+static V eb_trailing_zeros(V a) { long x = eb_ival(a, "trailing-zeros"); return EB_FIX(x ? __builtin_ctzll((uint64_t)x) : 64); }
 static V eb_bit_shl(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "bit-shl") << eb_shift(b, "bit-shl"))); }
 static V eb_bit_shr(V a, V b) { return eb_int((long)((uint64_t)eb_ival(a, "bit-shr") >> eb_shift(b, "bit-shr"))); }
 static V eb_bit_sar(V a, V b) { return eb_int(eb_ival(a, "bit-sar") >> eb_shift(b, "bit-sar")); }
@@ -4954,6 +4957,9 @@ EB_J2(udiv, "unsigned-div", eb_udiv(a, b))
 EB_J2(umod, "unsigned-mod", eb_umod(a, b))
 EB_J2(uless, "unsigned-less", eb_uless(a, b))
 EB_J1(bit_not, "bit-not", eb_bit_not(a))
+EB_J1(bit_count, "bit-count", eb_bit_count(a))
+EB_J1(leading_zeros, "leading-zeros", eb_leading_zeros(a))
+EB_J1(trailing_zeros, "trailing-zeros", eb_trailing_zeros(a))
 EB_J2(lt, "<", eb_lt(a, b))
 EB_J2(gt, ">", eb_gt(a, b))
 EB_J2(le, "<=", eb_le(a, b))
@@ -5081,7 +5087,7 @@ static int eb_is_patched(V f) {
 static const struct { const char *name; void *fn; } eb_jit_fns[] = {
   {"add", (void *)eb_j_add}, {"sub", (void *)eb_j_sub}, {"mul", (void *)eb_j_mul}, {"div", (void *)eb_j_div},
   {"mod", (void *)eb_j_mod}, {"add_wrap", (void *)eb_j_add_wrap}, {"sub_wrap", (void *)eb_j_sub_wrap}, {"mul_wrap", (void *)eb_j_mul_wrap},
-  {"bit_and", (void *)eb_j_bit_and}, {"bit_or", (void *)eb_j_bit_or}, {"bit_xor", (void *)eb_j_bit_xor}, {"bit_shl", (void *)eb_j_bit_shl}, {"bit_shr", (void *)eb_j_bit_shr}, {"bit_sar", (void *)eb_j_bit_sar}, {"udiv", (void *)eb_j_udiv}, {"umod", (void *)eb_j_umod}, {"uless", (void *)eb_j_uless}, {"bit_not", (void *)eb_j_bit_not},
+  {"bit_and", (void *)eb_j_bit_and}, {"bit_or", (void *)eb_j_bit_or}, {"bit_xor", (void *)eb_j_bit_xor}, {"bit_shl", (void *)eb_j_bit_shl}, {"bit_shr", (void *)eb_j_bit_shr}, {"bit_sar", (void *)eb_j_bit_sar}, {"udiv", (void *)eb_j_udiv}, {"umod", (void *)eb_j_umod}, {"uless", (void *)eb_j_uless}, {"bit_not", (void *)eb_j_bit_not}, {"bit_count", (void *)eb_j_bit_count}, {"leading_zeros", (void *)eb_j_leading_zeros}, {"trailing_zeros", (void *)eb_j_trailing_zeros},
   {"lt", (void *)eb_j_lt}, {"gt", (void *)eb_j_gt}, {"le", (void *)eb_j_le},
   {"ge", (void *)eb_j_ge}, {"num_eq", (void *)eb_j_num_eq}, {"eqv", (void *)eb_j_eqv}, {"equal", (void *)eb_j_equal},
   {"vector_ref", (void *)eb_j_vector_ref}, {"string_ref", (void *)eb_j_string_ref}, {"neg", (void *)eb_j_neg},

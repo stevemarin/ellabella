@@ -1,0 +1,27 @@
+=== counts of bits
+(0 1 8 64) (64 63 56 0) (64 0 8 0)
+  bit-count 200 of 200 agree, by the evaluator, a kernel and a loop
+  leading-zeros 200 of 200 agree, by the evaluator, a kernel and a loop
+  trailing-zeros 200 of 200 agree, by the evaluator, a kernel and a loop
+  past 64 bits: LangError: bit-count: 18446744073709551616 doesn't fit in 64 bits
+
+=== a hash whose rounds are a function, of bytes and of words
+  of nothing, and of 3 words and 2 bytes: 4432863957361201740 -5948778788533169717
+  as the same C, and as run has it, on 100 inputs: #t
+  a u16, then an i64:        (0 #t)
+  a u8, then an i8:          (200 #t)
+  a u8, then 300:            (557 #t)
+  only bytes, which it stores: (0 (0 #(2 1)))
+  one that asks if it is a byte: (10 #t)
+  and a float is still refused: OffshoreError: an argument of half_3: f64 where u8 is needed
+
+=== a perfect hash: C's keywords, each in a slot of its own
+  34 keywords in 64 slots, each found where it is: #t
+  others: (-1 -1 -1 -1 -1 -1 -1 -1 -1)  as run has it: #t
+
+=== a table of records
+  sizes: (1 5 3 5)  costs: (0.25 1.0 0.5 3.0)  jumps: (#f #t #f #t)  names' lengths: (3 3 3 9)
+  a program's cost: (5.25 #t)
+  past its end: LangError: past: index out of range
+  of two kinds: OffshoreError: a value persisted from generation time can't be offshored: #(#<insn "a" 1 1.0 #t> "b")
+  a list in it: OffshoreError: a value persisted from generation time can't be offshored: #("a" (1))

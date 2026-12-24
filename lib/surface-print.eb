@@ -223,11 +223,12 @@
 (def binary-ops
   '((or "or" 1) (and "and" 2)
     (equal? "==" 4) (< "<" 4) (<= "<=" 4) (> ">" 4) (>= ">=" 4) (in "in" 4)   ; for's x in xs (104)
-    (+ "+" 5) (- "-" 5) (+% "+%" 5) (-% "-%" 5)
-    (* "*" 6) (/ "/" 6) (mod "%" 6) (*% "*%" 6) (matmul "@" 6)))
+    (bit-or "|" 4) (bit-xor "^" 4) (bit-and "&" 4) (bit-shl "<<" 4) (bit-sar ">>" 4)   ; (133b) each in ( ) within another
+    (+ "+" 5) (- "-" 5) (+% "+%" 5) (-% "-%" 5) (* "*" 6) (/ "/" 6) (mod "%" 6) (*% "*%" 6) (matmul "@" 6)))
 (def operator-fns                      ; an operator as a value: (+)
   '((+ "(+)") (- "(-)") (* "(*)") (/ "(/)") (mod "(%)") (+% "(+%)") (-% "(-%)") (*% "(*%)")
-    (equal? "(==)") (< "(<)") (<= "(<=)") (> "(>)") (>= "(>=)") (= "(=)")))
+    (equal? "(==)") (< "(<)") (<= "(<=)") (> "(>)") (>= "(>=)") (= "(=)")
+    (bit-and "(&)") (bit-or "(|)") (bit-xor "(^)") (bit-not "(~)") (bit-shl "(<<)") (bit-sar "(>>)")))
 
 (def (paren s p q) (if (< p q) (string-append "(" s ")") s))
 
@@ -256,6 +257,7 @@
              (let a (ex (cadr e) 3) (if (str? a) (paren (string-append "not " a) 3 p) #f))))
         ((and (head? e '-) (= (length e) 2))
          (let a (ex (cadr e) 7) (if (str? a) (paren (string-append "-" a) 7 p) #f)))
+        ((and (head? e 'bit-not) (= (length e) 2)) (let a (ex (cadr e) 7) (if (str? a) (paren (string-append "~" a) 7 p) #f)))
         ((and (head? e 'index) (= (length e) 3))
          (let a (ex (cadr e) 8)
            (let k (ex (caddr e) 0) (if (and (str? a) (str? k)) (string-append a "[" k "]") #f))))

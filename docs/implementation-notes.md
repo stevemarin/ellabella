@@ -538,6 +538,13 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   calls it (`ex-package-reader`), so a library's splice can read a file its user names. `eb_c_call` adds what the glue
   allocated to its caller's `kept`, so a large result isn't copied out of the function that made it until as much again
   is allocated. `./eb --sanitize` puts a `cc` of its own first on PATH, with a TMPDIR for what it builds.
+- Since 133b `|` is parsed as an operator above `^`, `&` and the shifts, and is `(%bar a b)` everywhere: types.eb takes
+  it where a type is, and a prelude splice of that name makes it `bit-or` elsewhere. In eb `'~` starts an escape, so
+  surface.eb makes the symbol from a string.
+- Since 133b `kernel-check` (types.eb) checks a kernel again when a function within it is called with integers of
+  different types: it gives back the names of the parameters to be `i64` (`'widen`), and `cg-function` infers with
+  them. A table of records is an array of the record's struct (`kc-table-record`, `table-item`), a string in one a
+  pointer and a length, and `equal?` on two strings is `msp_same`.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

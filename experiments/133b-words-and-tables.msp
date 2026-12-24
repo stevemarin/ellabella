@@ -1,0 +1,101 @@
+; 133b — a function called with bytes and words, counts of bits, and tables
+; of strings and records
+;
+;   ./eb experiments/133b-words-and-tables.msp
+;
+; 133a left: a function within a kernel took its parameters' types from its
+; first call, so one called with a u8 and then an i64 was refused; a count of
+; the bits set, or of the zeros before the first or after the last, was a
+; loop; and a table held only numbers and bools. In .ella the bit operators
+; are & | ^ ~ << >> (133b-bit-operators.ella).
+;
+; The acceptance test: a hash whose rounds are a function called with bytes
+; and words, and a perfect hash's table of strings in a kernel.
+
+(import "../lib/slices.eb")
+(def (report label f) (let r (try f) (print label (if (car r) (cdr r) (first-line (cdr r))))))
+(def (first-line s) (let k (string-find s "\n" 0) (if (< k 0) s (substring s 0 k))))
+(def (next s) (mod (* s 48271) 2147483647))
+(def (word s) (let a (next s) (let b (next a) (bit-xor (bit-shl a 33) (bit-xor (bit-shl b 11) (next b))))))
+
+(print "=== counts of bits")
+(print (map bit-count '(0 1 255 -1)) (map leading-zeros '(0 1 255 -1)) (map trailing-zeros '(0 1 256 -1)))
+(def (slow-count x) (if (= x 0) 0 (+ 1 (slow-count (bit-and x (-% x 1))))))
+(def (slow-leading x) (letrec go (fn (k) (if (= k 64) 64 (if (= (bit-and (bit-shr x (- 63 k)) 1) 1) k (go (+ k 1))))) (go 0)))
+(def (slow-trailing x) (letrec go (fn (k) (if (= k 64) 64 (if (= (bit-and (bit-shr x k) 1) 1) k (go (+ k 1))))) (go 0)))
+(def (agree name code slow)
+  (let* ((r (run code)) (k (c-load (kernel 'k '(i64) 'i64 code))))
+    (letrec go (fn (i s same)
+                 (if (= i 200) (print " " name same "of 200 agree, by the evaluator, a kernel and a loop")
+                     (let x (bit-shr (word s) (mod i 60)) (go (+ i 1) (next s) (if (and (= (r x) (k x)) (= (r x) (slow x))) (+ same 1) same)))))
+      (go 0 7 0))))
+(agree 'bit-count `(fn (x) (bit-count x)) slow-count)
+(agree 'leading-zeros `(fn (x) (leading-zeros x)) slow-leading)
+(agree 'trailing-zeros `(fn (x) (trailing-zeros x)) slow-trailing)
+(report "  past 64 bits:" (fn () (bit-count (* 4294967296 4294967296))))
+
+(print "\n=== a hash whose rounds are a function, of bytes and of words")
+(def hash-code
+  `(fn (words bytes)
+     (letrec round (fn (h x r) (let y (bit-xor h x) (*% (bit-or (bit-shl y r) (bit-shr y (- 64 r))) -7046029254386353131)))
+       (letrec tail (fn (i h)
+                      (if (< i (vector-length bytes)) (tail (+ i 1) (round h (vector-ref bytes i) 11))
+                          (let e (round h (+ (* (vector-length words) 4) (vector-length bytes)) 31) (bit-xor e (bit-shr e 29)))))
+         (letrec go (fn (i h) (if (< i (vector-length words)) (go (+ i 1) (round h (vector-ref words i) 23)) (tail 0 h)))
+           (go 0 7))))))
+(def hash-kernel (kernel 'rounds '((slice u32) (slice u8)) 'i64 hash-code))
+(def hash (c-load hash-kernel))
+(def hand (car (c-import "133b/hash.h" 'hand_hash)))
+(def (some n s top) (let b (transient (vector)) (letrec go (fn (i s) (if (= i n) (freeze! b) (do (push! b (bit-and (word s) top)) (go (+ i 1) (next s))))) (go 0 s))))
+(print "  of nothing, and of 3 words and 2 bytes:" (hash (vector) (vector)) (hash (vector 1 2 3) (vector 4 5)))
+(print "  as the same C, and as run has it, on 100 inputs:"
+       (foldl (fn (ok n) (and ok (let* ((w (some (mod n 13) (+ n 1) 4294967295)) (b (some (mod n 7) (+ n 9) 255)) (h (hash w b)))
+                                   (and (= h (hand w (vector-length w) b (vector-length b))) (= h ((run hash-code) w b))))))
+              #t (range 0 100)))
+(def (loads name types result code args)
+  (report (string-append "  " name) (fn () (let r (apply (run code) args) (list r (let k (apply (c-load (kernel 'sized types result code)) args) (if (pair? k) k (equal? r k))))))))
+(loads "a u16, then an i64:       " '((slice u16) i64) 'i64 `(fn (xs n) (letrec half (fn (x) (/ x 2)) (+ (half (vector-ref xs 0)) (half n)))) (list (vector 9) -7))
+(loads "a u8, then an i8:         " '((slice u8) (slice i8)) 'i64 `(fn (a b) (letrec twice (fn (x) (* x 2)) (+ (twice (vector-ref a 0)) (twice (vector-ref b 0))))) (list (vector 200) (vector -100)))
+(loads "a u8, then 300:           " '((slice u8)) 'i64 `(fn (a) (letrec next (fn (x) (+ x 1)) (+ (next (vector-ref a 0)) (next 300)))) (list (vector 255)))
+(loads "only bytes, which it stores:" '((slice u8) (inout (slice u8))) 'i64
+       `(fn (a out) (letrec put (fn (i x) (do (vector-set! out i x) 0)) (+ (put 0 (vector-ref a 1)) (put 1 (vector-ref a 0))))) (list (vector 1 2) (transient (vector 0 0))))
+(loads "one that asks if it is a byte:" '((slice u8) i64) 'i64
+       `(fn (a n) (letrec small (fn (x) (if (= (bit-and x 255) x) 1 0)) (+ (* 10 (small (vector-ref a 0))) (small n)))) (list (vector 200) 300))
+(report "  and a float is still refused:"
+        (fn () (kernel 'sized '((slice u8) f64) 'i64 `(fn (a n) (letrec half (fn (x) (/ x 2)) (+ (half (vector-ref a 0)) (half n)))))))
+
+(print "\n=== a perfect hash: C's keywords, each in a slot of its own")
+(def keywords
+  '("auto" "break" "case" "char" "const" "continue" "default" "do" "double" "else" "enum" "extern" "float" "for" "goto" "if" "inline"
+    "int" "long" "register" "restrict" "return" "short" "signed" "sizeof" "static" "struct" "switch" "typedef" "union" "unsigned" "void" "volatile" "while"))
+(def (slot-of s m) (bit-shr (*% (+ (* (string-ref s 0) 256) (+ (* (string-ref s (- (string-length s) 1)) 31) (* (string-length s) 7919))) m) 58))
+(def (filled m)                      ; keywords' slots by multiplier m, or #f where two meet
+  (let slots (transient (list->vector (map (fn (i) "") (range 0 64))))
+    (letrec go (fn (ks) (if (null? ks) (freeze! slots)
+                            (let i (slot-of (car ks) m) (if (equal? (vector-ref slots i) "") (do (vector-set! slots i (car ks)) (go (cdr ks))) #f))))
+      (go keywords))))
+(def multiplier (letrec go (fn (s) (let m (bit-or (word s) 1) (if (vector? (filled m)) m (go (next s))))) (go 1)))
+(def slots (filled multiplier))
+(def keyword-code
+  `(fn (s)
+     (let n (string-length s)
+       (if (= n 0) -1
+           (let i (bit-shr (*% (+ (* (string-ref s 0) 256) (+ (* (string-ref s (- n 1)) 31) (* n 7919))) ~(lift multiplier)) 58)
+             (if (equal? (vector-ref ~(lift slots) i) s) i -1))))))
+(def keyword (c-load (kernel 'keyword '(str) 'i64 keyword-code)))
+(print "  34 keywords in 64 slots, each found where it is:" (foldl (fn (ok k) (and ok (equal? (vector-ref slots (keyword k)) k))) #t keywords))
+(def others '("" "a" "iff" "Auto" "whale" "volatile " "do\000" "structs" "éclair"))
+(print "  others:" (map keyword others) " as run has it:" (equal? (map keyword (append keywords others)) (map (run keyword-code) (append keywords others))))
+
+(print "\n=== a table of records")
+(record insn (name str) (size int) (cost float) (jumps bool))
+(def insns (vector (make-insn "nop" 1 0.25 #f) (make-insn "jmp" 5 1.0 #t) (make-insn "add" 3 0.5 #f) (make-insn "call \"x\"\n" 5 3.0 #t)))
+(def (field f) `(fn (i) ~(f `(vector-ref ~(lift insns) i))))
+(def (each-insn type f) (let k (c-load (kernel 'insn '(i64) type (field f))) (map k (range 0 4))))
+(print "  sizes:" (each-insn 'i64 (fn (r) `(insn-size ~r))) " costs:" (each-insn 'f64 (fn (r) `(insn-cost ~r))) " jumps:" (each-insn 'bool (fn (r) `(insn-jumps ~r)))
+       " names' lengths:" (each-insn 'i64 (fn (r) `(string-length (insn-name ~r)))))
+(def cost-code `(fn (code) (letrec go (fn (i sum) (if (>= i (vector-length code)) sum (go (+ i 1) (+ sum (insn-cost (vector-ref ~(lift insns) (vector-ref code i))))))) (go 0 0.0))))
+(loads "a program's cost:" '((slice u8)) 'f64 cost-code (list (vector 0 1 2 3 2)))
+(report "  past its end:" (fn () ((c-load (kernel 'past '(i64) 'i64 (field (fn (r) `(insn-size ~r))))) 4)))
+(report "  of two kinds:" (fn () (kernel 'mixed '(i64) 'i64 `(fn (i) (insn-size (vector-ref ~(lift (vector (make-insn "a" 1 1.0 #t) "b")) i))))))
+(report "  a list in it:" (fn () (kernel 'mixed '(i64) 'i64 `(fn (i) (string-length (vector-ref ~(lift (vector "a" '(1))) i))))))

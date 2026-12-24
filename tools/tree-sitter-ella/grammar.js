@@ -19,7 +19,6 @@
 const PREC = {
   statement: -2,
   body: -1,
-  union: 1,
   with: 1,
   pipe: 2,
   lambda: 3,
@@ -29,10 +28,14 @@ const PREC = {
   compare: 7,
   pair: 8,
   range: 9,
-  sum: 10,
-  term: 11,
-  unary: 12,
-  postfix: 13,
+  bit_or: 10,
+  bit_xor: 11,
+  bit_and: 12,
+  shift: 13,
+  sum: 14,
+  term: 15,
+  unary: 16,
+  postfix: 17,
 };
 
 const sep1 = (rule, by) => seq(rule, repeat(seq(by, rule)));
@@ -174,7 +177,11 @@ module.exports = grammar({
     binary_expression: $ =>
       choice(
         ...[
-          ['|', PREC.union], // a | b, a union type (118a): the reader takes it where a type is
+          ['|', PREC.bit_or], // a | b, a union type (118a), or bits (133b)
+          ['^', PREC.bit_xor],
+          ['&', PREC.bit_and],
+          ['<<', PREC.shift],
+          ['>>', PREC.shift],
           ['or', PREC.or],
           ['and', PREC.and],
           ['+', PREC.sum],
@@ -224,7 +231,7 @@ module.exports = grammar({
 
     not_expression: $ => prec(PREC.not, seq(choice('not', token(prec(-1, '.not'))), field('operand', $._expression))),
 
-    unary_expression: $ => prec(PREC.unary, seq(field('operator', choice('-', '.-')), field('operand', $._expression))),
+    unary_expression: $ => prec(PREC.unary, seq(field('operator', choice('-', '~', '.-')), field('operand', $._expression))),
 
     // $e: an escape, the value of e while the code around it is built
     escape: $ => prec(PREC.unary, seq('$', field('operand', $._expression))),
@@ -334,7 +341,7 @@ module.exports = grammar({
     operator_section: $ =>
       seq(
         alias($._lparen, '('),
-        field('operator', choice('+', '-', '*', '/', '%', '+%', '-%', '*%', '==', '<', '<=', '>', '>=', '=')),
+        field('operator', choice('+', '-', '*', '/', '%', '+%', '-%', '*%', '==', '<', '<=', '>', '>=', '=', '&', '|', '^', '~', '<<', '>>')),
         alias($._rparen, ')'),
       ),
 
@@ -351,7 +358,7 @@ module.exports = grammar({
       token(
         choice(
           /'%?[A-Za-z_][A-Za-z0-9_]*(->[A-Za-z_][A-Za-z0-9_]*)*[?!]?/,
-          /'[-+*\/%<>=!]+/,
+          /'[-+*\/%<>=!&^~]+/,
         ),
       ),
 

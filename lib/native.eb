@@ -535,7 +535,7 @@
    (list 'unsigned-div 2 (fn (a) (unsigned-div (wrap-ints "unsigned-div" a) (a1 a))))
    (list 'unsigned-mod 2 (fn (a) (unsigned-mod (wrap-ints "unsigned-mod" a) (a1 a))))
    (list 'unsigned-less 2 (fn (a) (unsigned-less (wrap-ints "unsigned-less" a) (a1 a))))
-   (list 'bit-not 1 (fn (a) (bit-not (a0 a))))
+   (list 'bit-not 1 (fn (a) (bit-not (a0 a)))) (list 'bit-count 1 (fn (a) (bit-count (a0 a)))) (list 'leading-zeros 1 (fn (a) (leading-zeros (a0 a)))) (list 'trailing-zeros 1 (fn (a) (trailing-zeros (a0 a))))
    ;; privileged (28, 36, 42): what C emits unchecked, checked here as stage 0 does
    (list 'unchecked-add 2 (fn (a) (+ (a0 a) (a1 a))))
    (list 'unchecked-ref 2 (fn (a) (vector-ref (a0 a) (in-range "vector-ref" (a1 a) (vector-length (a0 a))))))
@@ -3963,7 +3963,7 @@
 (def (patch-prims)
   '((+ 2 "add" #t) (- 2 "sub" #t) (- 1 "neg" #t) (* 2 "mul" #t) (/ 2 "div" #t) (mod 2 "mod" #t)
     (+% 2 "add_wrap" #t) (-% 2 "sub_wrap" #t) (*% 2 "mul_wrap" #t)
-    (bit-and 2 "bit_and" #t) (bit-or 2 "bit_or" #t) (bit-xor 2 "bit_xor" #t) (bit-shl 2 "bit_shl" #t) (bit-shr 2 "bit_shr" #t) (bit-sar 2 "bit_sar" #t) (unsigned-div 2 "udiv" #t) (unsigned-mod 2 "umod" #t) (unsigned-less 2 "uless" #t) (bit-not 1 "bit_not" #t)
+    (bit-and 2 "bit_and" #t) (bit-or 2 "bit_or" #t) (bit-xor 2 "bit_xor" #t) (bit-shl 2 "bit_shl" #t) (bit-shr 2 "bit_shr" #t) (bit-sar 2 "bit_sar" #t) (unsigned-div 2 "udiv" #t) (unsigned-mod 2 "umod" #t) (unsigned-less 2 "uless" #t) (bit-not 1 "bit_not" #t) (bit-count 1 "bit_count" #t) (leading-zeros 1 "leading_zeros" #t) (trailing-zeros 1 "trailing_zeros" #t)
     (< 2 "lt" #t) (> 2 "gt" #t) (<= 2 "le" #t) (>= 2 "ge" #t) (= 2 "num_eq" #t) (eq? 2 "eqv" #t)
     (equal? 2 "equal" #t) (not 1 "not" #t) (null? 1 "null" #t) (pair? 1 "pair" #t) (int? 1 "int_p" #t)
     (vector? 1 "vector_p" #t) (vector-length 1 "vector_length" #t) (string-length 1 "string_length" #t)
