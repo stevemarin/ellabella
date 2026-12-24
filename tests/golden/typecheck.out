@@ -85,6 +85,7 @@ experiments/133b-words-and-tables.msp               19         8       0        
 experiments/134-autotuning.msp                      15         7       0        0
 experiments/135-vectors.msp                         33        23       0        0
 experiments/135a-more-vectors.msp                   20        14       0        0
+experiments/135b-gathers.msp                        25        18       0        0
 experiments/136-vector-types.msp                    22        16       0        0
 experiments/136a-narrow-lanes.msp                   24        17       0        0
 experiments/137-intrinsics.msp                      15        10       0        0
@@ -195,4 +196,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2825      1341       0      149
+total                                             2850      1359       0      149

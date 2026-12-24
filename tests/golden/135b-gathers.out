@@ -1,0 +1,37 @@
+=== which loops have blocks
+  bins 1
+  permute 1
+  permute32 1
+  permute_f32 1
+  look_up 1
+  twice 1
+  bytes_of 1
+  least 1
+  greatest 1
+  over 1
+  halves 1
+  drain 1
+  clear_over 1
+  total 0
+  total, in any order: 1
+=== the same answers and the same traps
+  bins 175 inputs, 102 trap, 0 differ
+  permute 105 inputs, 70 trap, 0 differ
+  permute32 102 inputs, 68 trap, 0 differ
+  permute_f32 103 inputs, 69 trap, 0 differ
+  look_up 54 inputs, 34 trap, 0 differ
+  twice 102 inputs, 68 trap, 0 differ
+  bytes_of 102 inputs, 68 trap, 0 differ
+  least 505 inputs, 0 trap, 0 differ
+  greatest 505 inputs, 0 trap, 0 differ
+  over 18 inputs, 0 trap, 0 differ
+  halves 18 inputs, 1 trap, 0 differ
+  drain 6 inputs, 0 trap, 0 differ
+  clear_over 6 inputs, 0 trap, 0 differ
+=== a float's sum
+  in order: 299.9999999999997  the same as plain: #t
+  in any order, asked for: within a billionth: #t  of whole numbers, the same: #t
+=== the speed, on 1000 numbers, against the checked loop built with the same flags
+  bin numbers at least 1.5 times as fast: #t
+  a permuted copy: #t
+  a float's least: #t

@@ -946,8 +946,12 @@ index it stores to. A filter's sum is one (135a), an `if` in it computed both wa
 constant, a store through `as-u8` and the other sized integers, checked for a block at once, and an index `i * w + j`
 whose `i * w` stays the same. What needs at most 31 bits is computed in 32: a `u8` dot product has lanes of 32 bits.
 After a block fails, the checked loop does the next 1024 iterations and blocks are tried again, after twice as many
-each time. A float's sum and a loop that stores its running sum keep only the checked loop. `(kernel-fast k)` is the
-kernel with that C, for `kernel-source`, `c-time` and `c-emit`; its `kernel-report` counts the loops with blocks as
+each time. A block also takes (135b) a float's least or greatest (a NaN, or zeros of both signs, end it), `float->int`
+whose results fit 32 bits, `floor`, `sqrt` and the like, a store under an `if`, and a gather,
+`(vector-ref a (vector-ref ix i))`, whose indices are checked for the block at once. A float's sum keeps the checked
+loop, since lanes add in another order, unless the program asks: `(c-load (kernel-any-order k))` is `k` with its
+floats' sums added in any order. A loop that stores its running sum keeps only the checked loop. `(kernel-fast k)` is
+the kernel with that C, for `kernel-source`, `c-time` and `c-emit`; its `kernel-report` counts the loops with blocks as
 `block-loops`. `(c-load k 'plain)` loads the kernel's own C at `-O2`, and `(c-load k 'check-proofs)` that C with its
 proofs checked. `c-compile` and `c-time` use the machine's flags for C with the line `/* msp: native */`; `c-emit` and
 `eb build` write no such line.

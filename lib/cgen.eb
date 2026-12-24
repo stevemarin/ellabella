@@ -33,7 +33,7 @@
     (do (cg-set! cg 'config config)
         (cg-set! cg 'name (cg-c-name name)) (cg-set! cg 'unit (cg-c-name name))
         (cg-set! cg 'lines lines) (cg-set! cg 'modules modules) (cg-set! cg 'at-line #f)
-        (cg-set! cg 'fast #f) (cg-set! cg 'kernel-params nil) (cg-set! cg 'serial 0) (cg-set! cg 'n 0) (cg-set! cg 'cur 'top) (cg-set! cg 'stated #f) (cg-set! cg 'wide nil)
+        (cg-set! cg 'fast #f) (cg-set! cg 'any-order #f) (cg-set! cg 'fl-pin #f) (cg-set! cg 'kernel-params nil) (cg-set! cg 'serial 0) (cg-set! cg 'n 0) (cg-set! cg 'cur 'top) (cg-set! cg 'stated #f) (cg-set! cg 'wide nil)
         (cg-set! cg 'loop-stack nil) (cg-set! cg 'within nil) (cg-set! cg 'decl-seq 0)
         (map (fn (k) (cg-set! cg k (transient empty-map)))
              '(headers ty tyq funs loops lifted owner structs variants case-of built inout decls
@@ -1598,9 +1598,9 @@
                     (cons (map (fn (p) (if (has? cg 'inout p) (list 'inout (cg-tres (map-get env p))) (cg-tres (map-get env p)))) (n@ e 1))
                           (cg-tres rt))))))))
 (def (cg-units cg kernels)         ; several kernels, (name ast sig result), as one C unit (38): -> (header . source)
-  (let plans (mapo (fn (k) (cons (eq? (cadr (cdddr k)) 'fast) (infer-kernel cg (car k) (cadr k) (caddr k) (cadddr k)))) kernels)   ; fast or plain (135)
+  (let plans (mapo (fn (k) (cons (cadr (cdddr k)) (infer-kernel cg (car k) (cadr k) (caddr k) (cadddr k)))) kernels)   ; fast or plain (135)
     (do (emit-instances cg)
-        (let pts (mapo (fn (fp) (let p (cdr fp) (do (cg-set! cg 'fast (car fp)) (emit-kernel cg (car p) (cadr p) (caddr p) (cadddr p))))) plans)
+        (let pts (mapo (fn (fp) (let p (cdr fp) (do (cg-fast! cg (car fp)) (emit-kernel cg (car p) (cadr p) (caddr p) (cadddr p))))) plans)
           (cons (header cg (map car pts)) (assemble cg (map cdr pts)))))))
 (def (cg-report cg) (cg-get cg 'rep))
 (def (cg-header cg protos) (header cg protos))
@@ -1910,7 +1910,7 @@
 ;; A value is (kind text bits): kind int, flt or bool; an int's bits say
 ;; -2^bits <= value < 2^bits, or #f: any i64. An operand of a checked
 ;; operation whose bits aren't known is assumed to have k, and checked to.
-(def (cg-fast! cg) (cg-set! cg 'fast #t))
+(def (cg-fast! cg how) (do (cg-set! cg 'fast (in-list? how '(fast any-order #t))) (cg-set! cg 'any-order (eq? how 'any-order))))   ; any-order: a float's sum may be by lanes (135b)
 (def (fl-get fl k) (map-get fl k))
 (def (fl-out! fl line) (if (str-in? line (buf-list (fl-get fl 'out))) nil (push! (fl-get fl 'out) line)))
 (def (fl-role fl v) (let r (lookup v (fl-get fl 'roles)) (if (pair? r) (cdr r) #f)))   ; counter, acc, same (letrec), or #f
@@ -1946,7 +1946,7 @@
   (let i (fl-index cg fl env ix)
     (if (not (pair? i)) #f
         (let c (cat (list (cg-c-name s) ".p[" (cg-c-name (car i)) " + msp_j" (if (eq? (cdr i) 0) "" (cat (list " + " (fl-offset cg (cdr i))))) "]"))
-          (do (push! (fl-get fl (if write 'writes 'reads)) (cons s c))
+          (do (push! (fl-get fl (if write 'writes 'reads)) (cons s c)) (map-set! (fl-get fl 'direct) c (cons (cat (list (cg-c-name s) ".p + " (cg-c-name (car i)) (if (eq? (cdr i) 0) "" (cat (list " + " (fl-offset cg (cdr i))))))) (fl-elem cg s)))
               (fl-bound! fl (list (car i) (cdr i) (string-append (cg-c-name s) ".n")))
               c)))))
 (def (fl-value cg fl env e)        ; -> (kind text bits), or #f
@@ -1968,10 +1968,10 @@
         ((and (fl-prim? cg (n@ e 0) '(vector-ref unchecked-ref)) (= (n-len e) 3))
          (let* ((s (n@ e 1)) (t (fl-elem cg s))
                 (kind (cond ((in-list? t '(f64 f32)) 'flt) ((or (eq? t 'long) (and (sym? t) (not (eq? t 'u64)) (pair? (sized-info t)))) 'int) (else #f)))
-                (c (if (sym? kind) (fl-at cg fl env s (n@ e 2) #f) #f)))
+                (c0 (if (sym? kind) (fl-at cg fl env s (n@ e 2) #f) #f)) (c (if (or (str? c0) (not (sym? kind))) c0 (fl-gather cg fl env s (n@ e 2)))))
            (if (not (str? c)) #f
                (let bits (if (or (eq? kind 'flt) (eq? t 'long)) #f (let b (int-bits (caddr (sized-info t))) (if (<= b (fl-get fl 'k)) b #f)))
-                 (list kind (if (or (eq? kind 'flt) (eq? t 'long)) (if (eq? t 'f32) (string-append "(double)" c) c) (string-append (if (fl-narrow? bits) "(int32_t)" "(int64_t)") c)) bits)))))
+                 (fl-read fl c t (list kind (if (or (eq? kind 'flt) (eq? t 'long)) (if (eq? t 'f32) (string-append "(double)" c) c) (string-append (if (fl-narrow? bits) "(int32_t)" "(int64_t)") c)) bits))))))
         ((and (fl-prim? cg (n@ e 0) '(vector-length)) (not (eq? (fl-elem cg (n@ e 1)) #f))) (list 'int (string-append (cg-c-name (n@ e 1)) ".n") #f))
         (else (fl-op cg fl e (n@ e 0) (mapo (fn (x) (fl-value cg fl env x)) (n-from e 1))))))
 (def (boolean-const? e) (or (eq? e #t) (eq? e #f)))
@@ -1990,7 +1990,7 @@
                              (cat (list "(" (join (cat (list " " (if (eq? h '/) "/" (c-infix h)) " ")) (map cadr vs)) ")")) #f))))
           ((and (fl-prim? cg h '(as-f32)) (fl-kinds? 'flt vs)) (list 'flt (cat (list "((double)(float)" (cadr a) ")")) #f))
           ((and (fl-prim? cg h '(int->float)) (fl-kinds? 'int vs)) (list 'flt (cat (list "((double)" (cadr a) ")")) #f))
-          ((not (fl-kinds? 'int vs)) #f)
+          ((and (= n 1) (eq? (car a) 'flt)) (fl-from-float cg fl h a)) ((not (fl-kinds? 'int vs)) #f)
           ((and (= n 1) (fl-prim? cg h '(-))) (fl-checked fl "-" (list 'int "0" 0) a))
           ((and (> n 1) (fl-prim? cg h '(+ - *))) (fl-fold fl (c-infix h) a (cdr vs)))
           ((and (= n 1) (fl-prim? cg h '(bit-not))) (list 'int (cat (list "(~" (cadr a) ")")) #f))
@@ -2013,15 +2013,15 @@
          (made (fn (how) (and (node? x) (and (= (n-len x) 2) (and narrow (fl-prim? cg (n@ x 0) (list (string->symbol (string-append how (symbol->string t))))))))))
          (wraps (made "wrap-")) (as (made "as-"))
          (v (fl-value cg fl env (if (or wraps as) (n@ x 1) x)))
-         (ok (and (pair? v) (null? (fl-get fl 'guards)) (in-list? s (cg-get cg 'kernel-params)) (or (and (or wraps as) (eq? (car v) 'int)) (and (eq? t 'f32) (eq? (car v) 'flt)) (eq? t (if (eq? (car v) 'int) 'long (if (eq? (car v) 'flt) 'f64 #f))))))
+         (ok (and (pair? v) (in-list? s (cg-get cg 'kernel-params)) (or (and narrow (eq? (car v) 'int)) (and (eq? t 'f32) (eq? (car v) 'flt)) (eq? t (if (eq? (car v) 'int) 'long (if (eq? (car v) 'flt) 'f64 #f))))))
          (c (if ok (fl-at cg fl env s (n@ e 2) #t) #f)))
     (if (str? c) (do (if as (fl-in-range! fl v (sized-info t)) nil)
-                     (push! (fl-get fl 'out) (cat (list c " = " (if (or wraps as) (cat (list "(" (car (sized-info t)) ")")) (if (eq? t 'f32) "(float)" "")) (cadr v) ";"))) #t) #f)))
+                     (push! (fl-get fl 'out) (let g (fl-guard fl) (cat (list c " = " (if (str? g) (cat (list "(" g ") ? ")) "") (if narrow (cat (list "(" (car (sized-info t)) ")")) (if (eq? t 'f32) "(float)" "")) (cadr v) (if (str? g) (cat (list " : " c ";")) ";"))))) #t) #f)))
 (def (fl-let cg fl env e)          ; a let's line; -> the env with it, or #f
   (let v (fl-value cg fl env (n@ e 2))
     (if (not (pair? v)) #f
         (let c (cg-c-name (n@ e 1))
-          (do (push! (fl-get fl 'out) (cat (list "const " (cond ((eq? (car v) 'int) (if (fl-narrow? (caddr v)) "int32_t " "int64_t ")) ((eq? (car v) 'flt) "double ") (else "bool ")) c " = " (cadr v) ";")))
+          (do (fl-let! fl v c)
               (cons (cons (n@ e 1) (list (car v) c (caddr v))) env))))))
 ;; what an accumulator's new value adds to it: ((op . term) ...), op + - or +%, or #f
 (def (fl-terms cg p e)
@@ -2032,12 +2032,12 @@
 (def (fl-add cg fl env p e)        ; what accumulator p's new value e adds, under the tests it is under (135a); -> #t, or #f
   (cond ((eq? e p) #t)
         ((pair? (fl-least cg p e))
-         (let* ((l (fl-least cg p e)) (v (fl-value cg fl env (cdr l)))) (if (and (pair? v) (eq? (car v) 'int)) (fl-gives! fl p (car l) (list v)) #f)))
+         (let* ((l (fl-least cg p e)) (v (fl-value cg fl env (cdr l)))) (cond ((not (pair? v)) #f) ((eq? (car v) 'int) (fl-gives! fl p (car l) (list v))) ((eq? (car v) 'flt) (fl-gives! fl p (if (eq? (car l) 'least) 'fleast 'fgreatest) (list (list 'flt (fl-pin fl v) (fl-strict? p e))))) (else #f))))
         ((is? e 'if) (fl-under cg fl env (n@ e 1) (fn () (fl-add cg fl env p (n@ e 2))) (fn () (fl-add cg fl env p (n@ e 3)))))
         ((is? e 'let) (let env2 (fl-let cg fl env e) (if (eq? env2 #f) #f (fl-add cg fl env2 p (n@ e 3)))))
         (else
-         (let* ((ts (fl-terms cg p e)) (vs (if (pair? ts) (map (fn (t) (let v (fl-value cg fl env (cdr t)) (if (and (pair? v) (eq? (car v) 'int)) (cons (car t) v) #f))) ts) (list #f))))
-           (if (in-list? #f vs) #f (fl-gives! fl p (if (eq? (car (car ts)) '+%) 'wrap 'add) vs))))))
+         (let* ((ts (fl-terms cg p e)) (vs (if (pair? ts) (map (fn (t) (let v (fl-value cg fl env (cdr t)) (if (and (pair? v) (in-list? (car v) '(int flt))) (cons (car t) v) #f))) ts) (list #f))))
+           (cond ((in-list? #f vs) #f) ((every? (fn (v) (eq? (cadr v) 'int)) vs) (fl-gives! fl p (if (eq? (car (car ts)) '+%) 'wrap 'add) vs)) (else (and (cg-get cg 'any-order) (fl-gives! fl p 'fsum vs))))))))
 ;; a bound the loop doesn't change: -> (C text . whether it is made of lengths alone), or #f
 (def (fl-bound cg fl env e)
   (cond ((an-int? e) (cons (atom cg e) (and (>= e 0) (< e 1000000))))
@@ -2062,10 +2062,10 @@
                   (cons (cat (list "(" (car (car vs)) " " (c-infix (n@ e 0)) " " (car (cadr vs)) ")")) #f))
                  ((fl-still? cg fl env e) (cons (fl-base! cg fl (list (cons #f e))) #f))   ; m - 1, too small for a block if it is too large (139a)
                  (else #f))))))
-(def (fl-new k roles)
+(def (fl-new cg k roles)
   (let fl (transient empty-map)
-    (do (map-set! fl 'guards nil) (map-set! fl 'ranged nil) (map-set! fl 'k k) (map-set! fl 'roles roles) (map-set! fl 'big #f) (map-set! fl 'guarded #f)
-        (each (fn (n) (map-set! fl n (transient (vector)))) '(out bounds reads writes accs gives bases))
+    (do (map-set! fl 'guards nil) (map-set! fl 'ranged nil) (map-set! fl 'k k) (map-set! fl 'roles roles) (map-set! fl 'big #f) (map-set! fl 'guarded #f) (map-set! fl 'pins 0) (map-set! fl 'pin (cg-get cg 'fl-pin)) (map-set! fl 'direct (transient empty-map))
+        (each (fn (n) (map-set! fl n (transient (vector)))) '(out bounds reads writes accs gives bases lets gathers pre tests after))
         fl)))
 (def (fl-test! cg fl env t op)     ; a test (op counter bound) that goes on, or stops: its bound kept; -> #t, or #f
   (if (not (and (node? t) (= (n-len t) 3) (sym? (n@ t 1)) (eq? (fl-role fl (n@ t 1)) 'counter) (fl-prim? cg (n@ t 0) op))) #f
@@ -2085,7 +2085,7 @@
                       (let b (fl-bound cg fl benv (n@ e 2)) (if (pair? b) (go (n@ e 3) (cons (cons (n@ e 1) b) benv) env #f) #f)))
                      ((eq? (n@ e 0) 'let) (let env2 (fl-let cg fl env e) (if (eq? env2 #f) #f (go (n@ e 3) benv env2 #t))))
                      ((and (eq? (n@ e 0) 'do) started)
-                      (and (every? (fn (s) (and (fl-store? cg s) (fl-store cg fl env s))) (but-last (n-from e 1)))
+                      (and (every? (fn (s) (fl-stmt cg fl env s)) (but-last (n-from e 1)))
                            (go (last (n-from e 1)) benv env #t)))
                      (else #f)))
     (go body nil nil #f)))
@@ -2095,7 +2095,7 @@
   (let rs (letrec go (fn (ps k)
                        (if (null? ps) nil
                            (cons (let* ((p (car ps)) (as (map (fn (c) (list-ref c k)) calls)) (steps (map (fn (a) (step cg p a)) as)) (all (fn (n) (every? (fn (s) (eq? s n)) steps))))
-                                   (cond ((all 0) (cons p 'same)) ((not (eq? (cg-tres (at cg 'ty p)) 'long)) #f) ((all 1) (cons p 'counter))
+                                   (cond ((all 0) (cons p 'same)) ((and (eq? (cg-tres (at cg 'ty p)) 'f64) (every? (fn (a) (fl-adds? cg p a)) as)) (cons p 'acc)) ((not (eq? (cg-tres (at cg 'ty p)) 'long)) #f) ((all 1) (cons p 'counter))
                                          ((every? (fn (a) (fl-adds? cg p a)) as) (cons p 'acc)) (else #f)))
                                  (go (cdr ps) (+ k 1)))))
             (go ps 0))
@@ -2118,29 +2118,30 @@
     (go body nil)))
 (def (fl-build make)               ; make k -> an fl or #f: with the most bits per value that fit
   (letrec go (fn (k) (if (< k 8) #f
-                         (let r (make k) (cond ((pair? r) (car r)) ((eq? r 'big) (go (- k 1))) (else #f)))))
+                         (let r (make k) (cond ((pair? r) (car r)) ((eq? r 'big) (go (- k 1))) ((eq? r 'pin) (go k)) (else #f)))))
     (go 52)))
 (def (fl-made cg fl ok0)
   (let ok (and ok0 (fl-accs! fl))
     (cond (ok (let* ((rs (buf-list (fl-get fl 'reads))) (ws (buf-list (fl-get fl 'writes))) (wn (map car ws)))
-                (if (and (pair? (append rs ws)) (= (length wn) (length (uniq wn)))
+                (if (and (pair? (append rs ws)) (every? (fn (w) (every? (fn (x) (or (not (eq? (car w) (car x))) (equal? (cdr w) (cdr x)))) ws)) ws)
                          (or (null? ws) (and (every? (fn (r) (or (not (in-list? (car r) wn)) (and (str-in? (cdr r) (map cdr ws)) (and (not (fl-get fl 'guarded)) (null? (fl-get fl 'ranged)))))) rs)   ; what a block that fails has stored isn't read again
                                              (every? (fn (r) (in-list? (car r) (cg-get cg 'kernel-params))) rs))))
-                    (list fl) #f)))
+                    (if (and (not (fl-get fl 'pin)) (any? (fn (r) (in-list? (car r) wn)) rs)) (do (cg-set! cg 'fl-pin #t) 'pin) (list fl)) #f)))
           ((fl-get fl 'big) 'big)
           (else #f))))
-(def (fast-letrec cg e)            ; the blocks before loop e, a letrec of one function, or nil
+(def (fast-letrec cg e) (fast-letrec-lines (do (cg-set! cg 'fl-pin #f) cg) e))   ; the blocks before loop e, a letrec of one function, or nil
+(def (fast-letrec-lines cg e)
   (let* ((b (car (n@ e 1))) (name (car b)) (ps (n@ (cdr b) 1)) (body (n@ (cdr b) 2)) (calls (calls-to name body)))
     (if (not (and (cg-get cg 'fast) (pair? calls) (every? (fn (c) (= (n-len c) (+ 1 (length ps)))) calls))) nil
         (let roles (fl-roles cg ps (map (fn (c) (n-from c 1)) calls))
           (if (not (pair? roles)) nil
-              (fl-lines cg (fl-build (fn (k) (let fl (fl-new k roles) (fl-made cg fl (fl-letrec cg fl name ps body)))))))))))
+              (fl-lines cg (fl-build (fn (k) (let fl (fl-new cg k roles) (fl-made cg fl (fl-letrec cg fl name ps body)))))))))))
 (def (fast-while cg e)             ; the same for a while
-  (let* ((sets (calls-to 'set! (n-from e 2))) (vs (map (fn (s) (n@ s 1)) sets)))
+  (let* ((sets (do (cg-set! cg 'fl-pin #f) (calls-to 'set! (n-from e 2)))) (vs (map (fn (s) (n@ s 1)) sets)))
     (if (not (and (cg-get cg 'fast) (pair? sets) (= (length vs) (length (uniq vs))) (every? (fn (v) (and (has? cg 'ty v) (not (has? cg 'inout v)) (not (pair? (lookup v (lets-of (n-from e 2))))))) vs))) nil
         (let roles (fl-roles cg vs (list (map (fn (s) (n@ s 2)) sets)))
           (if (not (pair? roles)) nil
-              (fl-lines cg (fl-build (fn (k) (let fl (fl-new k roles)
+              (fl-lines cg (fl-build (fn (k) (let fl (fl-new cg k roles)
                                                (fl-made cg fl (and (fl-test! cg fl nil (n@ e 1) '(<)) (fl-while cg fl (n-from e 2)))))))))))))
 (def (fl-lines cg fl)              ; the blocks, as C
   (if (eq? fl #f) nil
@@ -2150,8 +2151,9 @@
              (sum (fn (a) (string-append "msp_" (cg-c-name (car a))))) (guarded (fl-get fl 'guarded)) (ranged (fl-get fl 'ranged))
              (written (map (fn (s) (cat (list (cg-c-name s) ".p[0 .. " (cg-c-name s) ".n - 1]"))) (uniq (map car (buf-list (fl-get fl 'writes))))))
              (sums (keep (fn (a) (in-list? (cdr a) '(add wrap add32))) accs)) (most (keep (fn (a) (in-list? (cdr a) '(least greatest))) accs))
+             (gathered (fl-gathered fl)) (out (cdr gathered)) (fsums (keep (fn (a) (eq? (cdr a) 'fsum)) accs)) (fmost (keep (fn (a) (in-list? (cdr a) '(fleast fgreatest))) accs)) (kind (fn (k) (map sum (keep (fn (a) (eq? (cdr a) k)) accs))))
              (temps (append (map sum accs) (append (if guarded (list "msp_m") nil) ranged)))
-             (again (if (or guarded (or (pair? ranged) (any? (fn (a) (eq? (cdr a) 'add)) accs))) (tmp cg "again") #f))
+             (again (if (or guarded (or (pair? ranged) (or (pair? (buf-list (fl-get fl 'gathers))) (any? (fn (a) (in-list? (cdr a) '(add fleast fgreatest))) accs)))) (tmp cg "again") #f))
              (reduction (fn (op names) (if (null? names) "" (cat (list " reduction(" op ":" (join ", " names) ")")))))
              (inside (map (fn (b) (let* ((i (cg-c-name (car b))) (at (if (eq? (cadr b) 0) i (cat (list i " + " (fl-offset cg (cadr b)))))))
                                     (cat (list "loop invariant msp_n > 0 ==> 0 <= " i (if (eq? (cadr b) 0) "" (cat (list " && 0 <= " at))) " && " at " + msp_n <= " (caddr b) ";")))) bounds)))
@@ -2167,20 +2169,21 @@
                               (join ", " (append (cons "msp_n" (map cg-c-name (append counters (map car accs)))) written)) "; loop variant msp_n; */"))
                    "  while (msp_n > 0) {" "    int64_t msp_e = msp_n < 1024 ? msp_n : 1024;")
              (map (fn (a) (cat (list (if (eq? (cdr a) 'add32) "    uint32_t " "    uint64_t ") (sum a) " = 0;"))) sums)
-             (map (fn (a) (cat (list "    int64_t " (sum a) " = " (cg-c-name (car a)) ";"))) most)
+             (map (fn (a) (cat (list "    int64_t " (sum a) " = " (cg-c-name (car a)) ";"))) most) (map (fn (a) (cat (list "    double " (sum a) " = 0.0;"))) fsums) (map (fn (a) (cat (list "    double " (sum a) " = " (cg-c-name (car a)) ";"))) fmost)
              (if guarded (list "    uint64_t msp_m = 0;") nil)
              (map (fn (r) (cat (list (if (equal? r "msp_r32") "    uint32_t " "    uint64_t ") r " = 0;"))) ranged)
              (map (fn (a) (cat (list "    if (((uint64_t)" (cg-c-name (car a)) " + " (pow2-text 62) ") >> 63) break;"))) (keep (fn (a) (in-list? (cdr a) '(add add32))) accs))
-             (list (cat (list "#pragma omp simd" (reduction "+" (map sum sums)) (reduction "min" (map sum (keep (fn (a) (eq? (cdr a) 'least)) most)))
-                              (reduction "max" (map sum (keep (fn (a) (eq? (cdr a) 'greatest)) most))) (reduction "|" (append (if guarded (list "msp_m") nil) ranged))))
+             (map (fn (a) (let x (cg-c-name (car a)) (cat (list "    if (" x " != " x ") break;")))) fmost) (car gathered)
+             (list (cat (list "#pragma omp simd" (reduction "+" (append (map sum sums) (kind 'fsum))) (reduction "min" (append (kind 'least) (kind 'fleast)))
+                              (reduction "max" (append (kind 'greatest) (kind 'fgreatest))) (reduction "|" (append (if guarded (list "msp_m") nil) ranged))))
                    (cat (list "    /*@ loop invariant 0 <= msp_j <= msp_e; loop assigns " (join ", " (append (cons "msp_j" temps) written)) "; loop variant msp_e - msp_j; */"))
                    "    for (int64_t msp_j = 0; msp_j < msp_e; msp_j++) {")
-             (map (fn (l) (string-append "      " l)) (buf-list (fl-get fl 'out)))
+             (map (fn (l) (string-append "      " l)) out)
              (list "    }")
              (if guarded (list (cat (list "    if (msp_m >> " (int-text (+ 1 (fl-get fl 'k))) ") break;"))) nil)
-             (map (fn (r) (cat (list "    if (" r ") break;"))) ranged)
+             (map (fn (r) (cat (list "    if (" r ") break;"))) ranged) (buf-list (fl-get fl 'tests))
              (map (fn (a) (let* ((x (cg-c-name (car a))) (s (string-append (if (eq? (cdr a) 'add32) "(int64_t)(int32_t)" "(int64_t)") (sum a))))
-                            (cat (list "    " x " = " (cond ((eq? (cdr a) 'wrap) (fl-wrap x "+" (sum a))) ((in-list? (cdr a) '(add add32)) (cat (list "msp_add(" x ", " s ")"))) (else (sum a))) ";")))) accs)
+                            (cat (list "    " x " = " (cond ((eq? (cdr a) 'wrap) (fl-wrap x "+" (sum a))) ((in-list? (cdr a) '(add add32)) (cat (list "msp_add(" x ", " s ")"))) ((eq? (cdr a) 'fsum) (cat (list x " + " (sum a)))) ((in-list? (cdr a) '(fleast fgreatest)) (cat (list (sum a) " != " x " ? " (sum a) " : " x))) (else (sum a))) ";")))) accs)
              (map (fn (c) (cat (list "    " (cg-c-name c) " += msp_e;"))) counters)
              (list "    msp_n -= msp_e;" "  }")
              (if (str? again) (list "#ifndef __FRAMAC__" (cat (list "  " again "_left = msp_n > 0 && " again "_run < ((int64_t)1 << 40) ? (" again "_run *= 2) : INT64_MAX;")) "#endif") nil)
@@ -2544,7 +2547,7 @@
   (let* ((lo (cadr info)) (bits (if (< lo 0) (+ 1 (int-bits (caddr info))) (int-bits (caddr info)))) (narrow (and (fl-narrow? (caddr v)) (< bits 32))) (r (if narrow "msp_r32" "msp_r")))
     (if (and (< lo 0) (and (int? (caddr v)) (< (caddr v) bits))) nil
         (do (if (str-in? r (fl-get fl 'ranged)) nil (map-set! fl 'ranged (cons r (fl-get fl 'ranged))))
-            (push! (fl-get fl 'out) (cat (list r " |= ((" (if narrow "uint32_t)" "uint64_t)") (cadr v) (if (< lo 0) (cat (list " + " (int-text (- 0 lo)) "u")) "") ") >> " (int-text bits) ";")))))))
+            (push! (fl-get fl 'out) (let g (fl-guard fl) (cat (list r " |= " (if (str? g) (cat (list "(" g ") ? ")) "") "((" (if narrow "uint32_t)" "uint64_t)") (cadr v) (if (< lo 0) (cat (list " + " (int-text (- 0 lo)) "u")) "") ") >> " (int-text bits) (if (str? g) " : 0;" ";")))))))))
 ;; an accumulator's new value: p, p and terms, the least of p and a value, or one of these by a test
 (def (fl-adds? cg p e)
   (or (eq? e p) (or (pair? (fl-terms cg p e)) (or (pair? (fl-least cg p e))
@@ -2567,7 +2570,7 @@
 (def (fl-accs! fl)                 ; -> #t, each accumulator's lines out, or #f
   (every? (fn (p)
             (let* ((gs (keep (fn (g) (eq? (car g) p)) (buf-list (fl-get fl 'gives)))) (kinds (uniq (map cadr gs))) (kind (if (null? gs) #f (car kinds))) (s (string-append "msp_" (cg-c-name p))))
-              (cond ((null? gs) #f)
+              (cond ((null? gs) #f) ((and (pair? (cdr kinds)) (in-list? 'fsum kinds)) #f) ((in-list? kind '(fsum fleast fgreatest)) (if (pair? (cdr kinds)) #f (fl-float-acc fl p kind s gs)))
                     ((pair? (cdr kinds)) #f)
                     ((in-list? kind '(least greatest))
                      (do (each (fn (g) (let* ((v (cadr (car (cdddr g)))) (better (cat (list "(int64_t)" v (if (eq? kind 'least) " < " " > ") s))))
@@ -2660,3 +2663,124 @@
 (def (once-c name text)              ; a helper in a program's header and in its C: declared by the first (133b)
   (cat (list "#ifndef MSP_" name "_ONCE\n#define MSP_" name "_ONCE\n" text (if (ends-in-newline? text) "" "\n") "#endif")))
 (def (ends-in-newline? s) (and (> (string-length s) 0) (= (string-ref s (- (string-length s) 1)) 10)))
+
+;; ---------------------------------------------------------------- still more loops cc can vectorize (135b)
+;; What a block does beside 135's and 135a's. A float's least or greatest:
+;; lanes give the same number as the loop unless a NaN is met or zeros of
+;; both signs might be, and then the block fails. A float's sum, where the
+;; kernel is one that kernel-any-order made: lanes add in another order. A
+;; store under a test, which stores what was there where the test fails.
+;; float->int, whose results of 32 bits are checked for a block at once. And
+;; a gather, (vector-ref a ix) with ix no counter: before the block's loop a
+;; helper checks 1024 indices and reads the elements they name, into an array
+;; of the block's or, where the loop only stores them, where they go.
+;;
+;; A slice that is both read and written is read into a constant where the
+;; program reads it (pins): what an accumulator adds is written after the
+;; stores.
+(def (fl-stmt cg fl env e)         ; a statement: stores, some under tests; -> #t, or #f
+  (cond ((or (not (node? e)) (= (n-len e) 0)) (not (sym? e)))
+        ((fl-store? cg e) (fl-store cg fl env e))
+        ((is? e 'do) (every? (fn (s) (fl-stmt cg fl env s)) (n-from e 1)))
+        ((and (is? e 'if) (= (n-len e) 4)) (fl-under cg fl env (n@ e 1) (fn () (fl-stmt cg fl env (n@ e 2))) (fn () (fl-stmt cg fl env (n@ e 3)))))
+        ((is? e 'let) (let env2 (fl-let cg fl env e) (if (eq? env2 #f) #f (fl-stmt cg fl env2 (n@ e 3)))))
+        (else #f)))
+(def (fl-let! fl v c)              ; value v named c, a constant of the block's loop
+  (let line (cat (list "const " (cond ((eq? (car v) 'int) (if (fl-narrow? (caddr v)) "int32_t " "int64_t ")) ((eq? (car v) 'flt) "double ") (else "bool ")) c " = " (cadr v) ";"))
+    (do (push! (fl-get fl 'out) line) (push! (fl-get fl 'lets) line)
+        (if (map-has? (fl-get fl 'direct) (cadr v)) (map-set! (fl-get fl 'direct) c (map-get (fl-get fl 'direct) (cadr v))) nil))))
+(def (fl-name! fl base) (let n (fl-get fl 'pins) (do (map-set! fl 'pins (+ n 1)) (string-append base (int-text n)))))
+(def (fl-pin fl v) (let c (fl-name! fl "msp_t") (do (fl-let! fl v c) c)))
+(def (fl-read fl c t v)            ; an element's value v, its C c: named if its slice is written too
+  (do (if (and (in-list? t '(long i32)) (map-has? (fl-get fl 'direct) c)) (map-set! (fl-get fl 'direct) (cadr v) (map-get (fl-get fl 'direct) c)) nil)
+      (if (fl-get fl 'pin) (list (car v) (fl-pin fl v) (caddr v)) v)))
+(def (fl-ranged! fl r) (if (str-in? r (fl-get fl 'ranged)) nil (map-set! fl 'ranged (cons r (fl-get fl 'ranged)))))
+(def (fl-from-float cg fl h a)     ; an operation on a float that isn't arithmetic
+  (cond ((fl-prim? cg h '(sqrt floor ceiling truncate round))
+         (do (decl-default! cg "#include <math.h>" "#include <math.h>") (list 'flt (cat (list (f64-c-name h) "(" (cadr a) ")")) #f)))
+        ((fl-prim? cg h '(float->int))
+         (let* ((x (fl-pin fl a)) (fits (cat (list "(" x " > -2147483649.0 && " x " < 2147483648.0)"))) (g (fl-guard fl)))
+           (do (fl-ranged! fl "msp_r32")
+               (push! (fl-get fl 'out) (cat (list "msp_r32 |= " (if (str? g) (cat (list "(" g ") && ")) "") "!" fits ";")))
+               (let v (list 'int (cat (list "(int32_t)(" fits " ? " x " : 0.0)")) 31) (list 'int (fl-pin fl v) 31)))))
+        (else #f)))
+(def (fl-strict? p e)              ; is p left as it is by a value equal to it? (if (< x p) x p)
+  (and (in-list? (n@ (n@ e 1) 0) '(< >)) (eq? (n@ e 3) p)))
+(def (fl-float-acc fl p kind s gs) ; the lines of a float's accumulator, given gs
+  (let* ((q (cg-c-name p)) (under (fn (g yes no) (if (str? (caddr g)) (cat (list "(" (caddr g) ") " yes)) no))))
+    (do (if (eq? kind 'fsum)
+            (each (fn (g) (each (fn (v) (push! (fl-get fl 'out) (cat (list s (if (eq? (car v) '-) " -= " " += ") (under g "? " "") (caddr v) (under g ": 0.0" "") ";")))) (cdddr g))) gs)
+            (do (fl-ranged! fl "msp_r")
+                (each (fn (g) (let x (cadr (cadddr g))
+                                (do (push! (fl-get fl 'out) (cat (list "msp_r |= (uint64_t)(" x " != " x ");")))
+                                    (push! (fl-get fl 'out) (cat (list s " = " (under g "&& " "") x (if (eq? kind 'fleast) " < " " > ") s " ? " x " : " s ";")))))) gs)
+                (push! (fl-get fl 'tests) (cat (list "    if (" s " == 0.0" (if (every? (fn (g) (caddr (cadddr g))) gs) (cat (list " && " q " != 0.0")) "") ") break;")))))
+        (push! (fl-get fl 'accs) (cons p kind)) #t)))
+;; (vector-ref s ix), ix an int the block computes: the C of the element, or #f
+(def (fl-gather cg fl env s ix)
+  (let* ((v (if (in-list? s (cg-get cg 'kernel-params)) (fl-value cg fl env ix) #f)) (t (fl-elem cg s)) (ct (if (eq? t 'long) "int64_t" (if (eq? t 'f64) "double" (if (eq? t 'f32) "float" (car (sized-info t)))))))
+    (if (not (and (pair? v) (eq? (car v) 'int))) #f
+        (let* ((d (if (map-has? (fl-get fl 'direct) (cadr v)) (map-get (fl-get fl 'direct) (cadr v)) #f)) (out (fl-name! fl "msp_g")))
+          (if (and (not (pair? d)) (fl-get fl 'pin)) #f
+              (let x (if (pair? d) (car d) (fl-indices fl (cadr v)))
+                (do (push! (fl-get fl 'reads) (cons s out))
+                    (push! (fl-get fl 'gathers) (vector out ct))
+                    (push! (fl-get fl 'pre) (list out (gather-name! cg ct (if (pair? d) (if (eq? (cdr d) 'i32) "int32_t" "int64_t") "int64_t")) (cat (list (cg-c-name s) ".p, " (cg-c-name s) ".n, " x))))
+                    (cat (list out "[msp_j]")))))))))
+(def (fl-indices fl text)          ; an array of the values of text, computed before the block's loop
+  (let x (fl-name! fl "msp_x")
+    (do (push! (fl-get fl 'pre) (append (list (cat (list "    int64_t " x "[1024];")) "#pragma omp simd"
+                                              (cat (list "    /*@ loop invariant 0 <= msp_j <= msp_e; loop assigns msp_j, " x "[0 .. 1023]; loop variant msp_e - msp_j; */"))
+                                              "    for (int64_t msp_j = 0; msp_j < msp_e; msp_j++) {")
+                                        (append (map (fn (l) (string-append "      " l)) (buf-list (fl-get fl 'lets))) (list (cat (list "      " x "[msp_j] = " text ";")) "    }"))))
+        x)))
+;; the lines before the block's loop, and the loop's own: a gather that is
+;; only stored, by one line, goes where it is stored
+(def (fl-gathered fl)
+  (let* ((lines (buf-list (fl-get fl 'out))) (writes (buf-list (fl-get fl 'writes))) (reads (map car (buf-list (fl-get fl 'reads)))) (pres (buf-list (fl-get fl 'pre)))
+         (uses (fn (g l) (>= (byte-find l (string-append g "[") 0) 0)))
+         (place (fn (g)
+                  (let* ((in (keep (fn (l) (uses g l)) lines)) (w (if (= (length in) 1) (keep (fn (w) (equal? (cat (list (cdr w) " = " g "[msp_j];")) (car in))) writes) nil)))
+                    (if (and (pair? w) (and (not (in-list? (car (car w)) reads)) (and (= 1 (length (keep (fn (x) (eq? (car x) (car (car w)))) writes))) (not (any? (fn (p) (and (not (equal? (car p) g)) (any? (fn (l) (uses g l)) p))) pres)))))
+                        (cons (car in) (car (map-get (fl-get fl 'direct) (cdr (car w))))) #f))))
+         (gs (map (fn (g) (cons (vector-ref g 0) (cons (vector-ref g 1) (place (vector-ref g 0))))) (buf-list (fl-get fl 'gathers))))
+         (gone (map (fn (g) (car (cddr g))) (keep (fn (g) (pair? (cddr g))) gs))))
+    (cons (appends (map (fn (p) (let g (assoc (car p) gs)
+                                  (if (not (pair? g)) p
+                                      (append (if (pair? (cddr g)) nil (list (cat (list "    " (cadr g) " " (car g) "[1024];"))))
+                                              (list (cat (list "    if (" (cadr p) "(" (if (pair? (cddr g)) (cdr (cddr g)) (car g)) ", " (caddr p) ", msp_e)) break;")))))))
+                        pres))
+          (keep (fn (l) (not (str-in? l gone))) lines))))
+(def (byte-find s x i) (cond ((> (+ i (string-length x)) (string-length s)) -1) ((bytes-at? s x i) i) (else (byte-find s x (+ i 1)))))
+;; The helper: AVX2's gathers, each lane loaded only where its index is one
+;; (gcc writes none for this machine, whose gathers it takes to be slow).
+(def (gather-name! cg t x)
+  (let name (cat (list "msp_gather_" t "_" x))
+    (do (decl-default! cg "#ifdef __AVX2__" "#ifdef __AVX2__\n#include <immintrin.h>\n#endif")
+        (decl-default! cg (string-append "#" name) (gather-c name t x)) name)))
+(def (gather-c name t x)
+  (let* ((eight (or (equal? t "int64_t") (equal? t "double"))) (four (or (equal? t "int32_t") (equal? t "float"))) (narrow (equal? x "int32_t")))
+    (string-concat
+     (list "/* to o, the elements of a that x's e indices name; or 1, where one names none (135b) */\n"
+           "/*@ requires 0 <= n && 0 <= e <= 1024 && \\valid_read(a + (0 .. n - 1)) && \\valid_read(x + (0 .. e - 1)) && \\valid(o + (0 .. e - 1));\n"
+           "    requires \\separated(o + (0 .. e - 1), a + (0 .. n - 1)) && \\separated(o + (0 .. e - 1), x + (0 .. e - 1));\n    assigns o[0 .. e - 1]; */\n"
+           "static inline int " name "(" t " *restrict o, const " t " *a, int64_t n, const " x " *x, int64_t e) {\n  int64_t j = 0;\n"
+           (if (not (or eight four)) ""
+               (string-concat
+                (append (list "#if defined(__AVX2__) && !defined(__FRAMAC__)\n  __m256i bad = _mm256_setzero_si256();\n")
+                        (append
+                         (if (and four narrow)
+                             (list "  const __m256i top = _mm256_set1_epi32(n > INT32_MAX ? INT32_MAX : (int32_t)(n - 1));\n  for (; j + 8 <= e; j += 8) {\n"
+                                   "    const __m256i i = _mm256_loadu_si256((const __m256i *)(x + j)), m = _mm256_or_si256(i, _mm256_sub_epi32(top, i));\n"
+                                   "    bad = _mm256_or_si256(bad, m);\n"
+                                   "    _mm256_storeu_si256((__m256i *)(o + j), _mm256_mask_i32gather_epi32(_mm256_setzero_si256(), (const int *)a, i, _mm256_xor_si256(m, _mm256_set1_epi32(-1)), 4));\n  }\n"
+                                   "  if (_mm256_movemask_ps(_mm256_castsi256_ps(bad))) return 1;\n")
+                             (list "  const __m256i top = _mm256_set1_epi64x(n - 1);\n  for (; j + 4 <= e; j += 4) {\n"
+                                   (if narrow "    const __m256i i = _mm256_cvtepi32_epi64(_mm_loadu_si128((const __m128i *)(x + j))),\n" "    const __m256i i = _mm256_loadu_si256((const __m256i *)(x + j)),\n")
+                                   "                  m = _mm256_or_si256(i, _mm256_sub_epi64(top, i)), ok = _mm256_xor_si256(m, _mm256_set1_epi64x(-1));\n    bad = _mm256_or_si256(bad, m);\n"
+                                   (if eight "    _mm256_storeu_si256((__m256i *)(o + j), _mm256_mask_i64gather_epi64(_mm256_setzero_si256(), (const long long *)a, i, ok, 8));\n"
+                                       "    _mm_storeu_si128((__m128i *)(o + j), _mm256_mask_i64gather_epi32(_mm_setzero_si128(), (const int *)a, i, _mm256_castsi256_si128(_mm256_permutevar8x32_epi32(ok, _mm256_setr_epi32(1, 3, 5, 7, 1, 3, 5, 7))), 4));\n")
+                                   "  }\n  if (_mm256_movemask_pd(_mm256_castsi256_pd(bad))) return 1;\n"))
+                         (list "#endif\n")))))
+           "  /*@ loop invariant 0 <= j <= e; loop assigns j, o[0 .. e - 1]; loop variant e - j; */\n"
+           "  for (; j < e; j++) {\n    const int64_t i = x[j];\n    if (i < 0 || i >= n) return 1;\n    o[j] = a[i];\n  }\n  return 0;\n}"))))

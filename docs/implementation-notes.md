@@ -538,6 +538,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   calls it (`ex-package-reader`), so a library's splice can read a file its user names. `eb_c_call` adds what the glue
   allocated to its caller's `kept`, so a large result isn't copied out of the function that made it until as much again
   is allocated. `./eb --sanitize` puts a `cc` of its own first on PATH, with a TMPDIR for what it builds.
+- Since 135b a block may read through an index it computed: a helper (`msp_gather_T_X`) checks 1024 indices and reads
+  their elements with AVX2's gathers, which gcc doesn't write for this machine, and scalar code elsewhere. In a slice
+  that is both read and written, a read is pinned (`fl-pin`) to a constant where the program has it: before this, an
+  accumulator in a `while` that added an element stored to later in the iteration added the new one.
 - Since 133b `|` is parsed as an operator above `^`, `&` and the shifts, and is `(%bar a b)` everywhere: types.eb takes
   it where a type is, and a prelude splice of that name makes it `bit-or` elsewhere. In eb `'~` starts an escape, so
   surface.eb makes the symbol from a string.

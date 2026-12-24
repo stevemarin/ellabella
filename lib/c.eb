@@ -37,7 +37,7 @@
 ;; make-point and point-x on a struct. So the same code also runs with run,
 ;; except set! and while, which only kernels have.
 
-(export c-export c-type kernel-fast kernel-name kernel-source kernel-header kernel-report c-field c-printer
+(export c-export c-type kernel-fast kernel-any-order kernel-name kernel-source kernel-header kernel-report c-field c-printer
         c-enum-value with-resource resource-address c-attributes c-const? c-fold c-contract c-grade c-grade-reason c-needs c-closer c-index c-index-trusting)
 
 (def~ c-field-type                 ; a record field's declared type -> a C type
@@ -278,3 +278,7 @@
 ;; loads; (c-load k 'plain) loads k's own C.
 (def (kernel-fast k)
   (kernel (kernel-name k) (record-get k 'c-kernel 3) (record-get k 'c-kernel 4) (record-get k 'c-kernel 6) 'fast))
+;; (kernel-any-order k): kernel-fast, and a sum of floats is made by lanes,
+;; which add in another order than k's and may round otherwise (135b).
+(def (kernel-any-order k)
+  (kernel (kernel-name k) (record-get k 'c-kernel 3) (record-get k 'c-kernel 4) (record-get k 'c-kernel 6) 'any-order))

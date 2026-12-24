@@ -1,0 +1,137 @@
+; 135b — a gather, float->int, a float's least and stores under a test, in blocks
+;
+;   ./eb experiments/135b-gathers.msp
+;
+; 135's blocks (1024 iterations computed wrapping, then checked at once) left
+; these loops as they were. A gather, (vector-ref a (vector-ref ix i)), has
+; its indices checked for a block at once and its elements read by AVX2's
+; gathers, each lane only where its index is one. float->int is computed in
+; 32 bits. A float's least or greatest is lanes', unless a NaN or zeros of
+; both signs could make it another number: then the block fails, and the
+; checked loop decides. A store under a test stores what was there where the
+; test fails. A float's sum by lanes is another sum, which rounds otherwise:
+; a program asks for it, by kernel-any-order.
+;
+; And a mistake of 135's: in a while, what a sum added was read after the
+; iteration's stores, so one that sums a slice and clears it summed zeros.
+;
+; The acceptance test: a histogram's bin numbers and a permuted copy at least
+; 1.5 times as fast as the checked loop, with the same answers and traps.
+
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+(import "../lib/tune.eb")
+
+;; ---------------------------------------- the kernels
+(def (each-of n body)                ; code: body for each i from 0 to n - 1, then 0
+  `(letrec loop (fn (i) (if (>= i ~n) 0 (do ~(body `i) (loop (+ i 1))))) (loop 0)))
+(def (fold-of n zero body)           ; code: body i p for each i, p what it gave before, first zero
+  `(letrec loop (fn (i p) (if (>= i ~n) p (loop (+ i 1) ~(body `i `p)))) (loop 0 ~(lift zero))))
+(def ints '(slice i64)) (def floats '(slice f64)) (def new-ints '(inout (slice i64))) (def new-floats '(inout (slice f64)))
+(def bins (kernel 'bins (list floats 'f64 'f64 '(inout (slice u8))) 'i64
+  `(fn (x lo by out) ~(each-of `(vector-length x) (fn (i) `(vector-set! out ~i (as-u8 (float->int (* (- (vector-ref x ~i) lo) by)))))))))
+(def permute (kernel 'permute (list ints ints new-ints) 'i64
+  `(fn (a ix out) ~(each-of `(vector-length ix) (fn (i) `(vector-set! out ~i (vector-ref a (vector-ref ix ~i))))))))
+(def permute32 (kernel 'permute32 (list floats '(slice i32) new-floats) 'i64
+  `(fn (a ix out) ~(each-of `(vector-length ix) (fn (i) `(vector-set! out ~i (vector-ref a (vector-ref ix ~i))))))))
+(def permute-f32 (kernel 'permute_f32 '((slice f32) (slice i32) (inout (slice f32))) 'i64
+  `(fn (a ix out) ~(each-of `(vector-length ix) (fn (i) `(vector-set! out ~i (vector-ref a (vector-ref ix ~i))))))))
+(def look-up (kernel 'look_up '((slice i32) (slice u8)) 'i64    ; a sum of a table's rows of two, by a computed index
+  `(fn (a ix) ~(fold-of `(vector-length ix) 0 (fn (i p) `(+ ~p (+ (vector-ref a (* 2 (vector-ref ix ~i))) (vector-ref a (+ (* 2 (vector-ref ix ~i)) 1)))))))))
+(def twice (kernel 'twice (list ints ints) 'i64      ; a gather of a gather
+  `(fn (a ix) ~(fold-of `(vector-length ix) 0 (fn (i p) `(+% ~p (vector-ref a (vector-ref ix (vector-ref ix ~i)))))))))
+(def bytes-of (kernel 'bytes_of '((slice u8) (slice i64) (inout (slice u8))) 'i64
+  `(fn (a ix out) ~(each-of `(vector-length ix) (fn (i) `(vector-set! out ~i (vector-ref a (vector-ref ix ~i))))))))
+(def least (kernel 'least (list floats) 'f64
+  `(fn (x) ~(fold-of `(vector-length x) 1000.0 (fn (i p) `(if (< (vector-ref x ~i) ~p) (vector-ref x ~i) ~p))))))
+(def greatest (kernel 'greatest (list floats) 'f64
+  `(fn (x) ~(fold-of `(vector-length x) -1000.0 (fn (i p) `(if (<= ~p (vector-ref x ~i)) (vector-ref x ~i) ~p))))))
+(def over (kernel 'over (list ints new-ints 'i64) 'i64          ; only where x is over k
+  `(fn (x out k) ~(each-of `(vector-length x) (fn (i) `(if (> (vector-ref x ~i) k) (vector-set! out ~i (vector-ref x ~i)) 0))))))
+(def halves (kernel 'halves '((slice i64) (inout (slice u8)) (inout (slice i64))) 'i64      ; a store checked only where it is made
+  `(fn (x small big) ~(each-of `(vector-length x)
+     (fn (i) `(let v (vector-ref x ~i) (if (< (bit-and v -256) 1) (if (>= v 0) (vector-set! small ~i (as-u8 v)) 0) (vector-set! big ~i v))))))))
+(def drain (kernel 'drain '((inout (slice i32))) 'i64
+  `(fn (x) (let i 0 (let s 0 (do (while (< i (vector-length x)) (set! s (+ s (vector-ref x i))) (vector-set! x i 0) (set! i (+ i 1))) s))))))
+(def clear-over (kernel 'clear_over '((inout (slice i32)) i64) 'i64      ; a test of what the loop writes
+  `(fn (x k) (let i 0 (let n 0 (do (while (< i (vector-length x))
+                                    (if (> (vector-ref x i) k) (vector-set! x i 0) 0) (set! n (if (= (vector-ref x i) 0) (+ n 1) n)) (set! i (+ i 1))) n))))))
+(def total (kernel 'total (list floats) 'f64 `(fn (x) ~(fold-of `(vector-length x) 0.0 (fn (i p) `(+ ~p (vector-ref x ~i)))))))
+(def all (list bins permute permute32 permute-f32 look-up twice bytes-of least greatest over halves drain clear-over total))
+
+(print "=== which loops have blocks")
+(def (blocks k) (cdr (assoc 'block-loops (kernel-report k))))
+(map (fn (k) (print " " (kernel-name k) (blocks (kernel-fast k)))) all)
+(print "  total, in any order:" (blocks (kernel-any-order total)))
+
+(print "=== the same answers and the same traps")
+(def (next s) (mod (+ (* s 1103515245) 12345) 2147483648))
+(def (random n s f) (letrec go (fn (n s acc) (if (= n 0) (list->vector acc) (go (- n 1) (next s) (cons (f (/ s 8)) acc)))) (go n s nil)))
+(def (below m) (fn (r) (mod r m)))
+(def (put v i x) (if (>= i (vector-length v)) v (let b (transient v) (do (vector-set! b i x) (freeze! b)))))
+(def lengths '(0 1 7 1023 1024 1025 2600))
+(def (appends xss) (foldl (fn (acc xs) (append acc xs)) nil xss))
+(def (zeros n) (random n 1 (fn (r) 0)))
+(def (outcome f args) (let r (try (fn () (apply f (map (fn (a) (if (pair? a) ((cdr a)) a)) args)))) (cons (car r) (show (cdr r)))))
+(def (count-if f xs) (foldl (fn (n x) (if (f x) (+ n 1) n)) 0 xs))
+(def (agree k cases)                 ; (new . thunk) in a case makes a builder the kernel writes
+  (let* ((fast (c-load k)) (plain (c-load k 'plain)) (rs (map (fn (c) (cons (outcome fast c) (outcome plain c))) cases)))
+    (print " " (kernel-name k) (length rs) "inputs," (count-if (fn (r) (not (car (car r)))) rs) "trap,"
+           (count-if (fn (r) (not (equal? (car r) (cdr r)))) rs) "differ")))
+(def (new n) (cons 'new (fn () (transient (zeros n)))))
+(def (new-f n) (cons 'new (fn () (transient (random n 1 (fn (r) 0.5))))))
+(def (real r) (/ (int->float (- (mod r 2001) 1000)) 8.0))
+(def nan (/ 0.0 0.0))
+(def inf (/ 1.0 0.0))
+;; v with x early, in a later block, last, and early and late
+(def (spoiled v x) (list (put v 5 x) (put v 1500 x) (put v (- (vector-length v) 1) x) (put (put v 3 x) 2000 x)))
+(def (cases-of f) (appends (map f (cdr lengths))))
+(def (indices n) (let v (random n (+ n 3) (below n)) (cons v (appends (map (fn (x) (spoiled v x)) (list -1 n 9223372036854775807 -9223372036854775807))))))
+(def (indices32 n) (let v (random n (+ n 3) (below n)) (cons v (appends (map (fn (x) (spoiled v x)) (list -1 n 2147483647 -2147483648))))))
+(agree bins (cons (list (vector) 0.0 1.0 (new 0))
+  (cases-of (fn (n) (let x (random n n (fn (r) (/ (int->float (mod r 1000)) 8.0)))
+    (map (fn (x) (list x 0.0 2.0 (new n))) (cons x (appends (map (fn (y) (spoiled x y)) (list nan inf -0.25 -0.75 128.0 1.0e30 -5000000000.0))))))))))
+(agree permute (cons (list (vector 1) (vector) (new 0)) (cons (list (vector) (vector 0) (new 1)) (cons (list (vector 4 5) (vector 1 0 1) (new 2))
+  (cases-of (fn (n) (map (fn (ix) (list (random n 5 (below 1000)) ix (new n))) (indices n))))))))
+(agree permute32 (cases-of (fn (n) (map (fn (ix) (list (random n 5 real) ix (new-f n))) (indices32 n)))))
+(agree permute-f32 (cons (list (vector) (vector 0) (new-f 1)) (cases-of (fn (n) (map (fn (ix) (list (random n 5 real) ix (new-f n))) (indices32 n))))))
+(agree look-up (cases-of (fn (n) (let v (random n n (below 100)) (map (fn (ix) (list (random 200 5 (below 1000000)) ix)) (cons v (append (spoiled v 100) (spoiled v 255))))))))
+(agree twice (cases-of (fn (n) (map (fn (ix) (list (random n 5 (below 1000)) ix)) (indices n)))))
+(agree bytes-of (cases-of (fn (n) (map (fn (ix) (list (random n 5 (below 256)) ix (new n))) (indices n)))))
+(def reals (cons (list (vector)) (cases-of (fn (n) (map list (appends (map (fn (v) (cons v (appends (map (fn (x) (spoiled v x)) (list nan inf (- 0.0 inf) 0.0 -0.0)))))
+  (list (random n n real) (random n n (fn (r) (+ 1.0 (real (mod r 1000))))) (random n n (fn (r) (if (= (mod r 2) 0) 0.0 -0.0))) (random n n (fn (r) -0.0))))))))))
+(agree least reals)
+(agree greatest reals)
+(def (wild r) (if (= (mod r 7) 0) (- 0 r) (mod r 400)))
+(agree over (cases-of (fn (n) (list (list (random n n (below 100)) (new n) 50) (list (random n n wild) (new n) -3) (list (random n n wild) (new (- n 1)) 1000)))))
+(agree halves (cases-of (fn (n) (list (list (random n n (below 256)) (new n) (new n)) (list (random n n wild) (new n) (new n)) (list (random n n wild) (new n) (new (- n 1)))))))
+(agree drain (cases-of (fn (n) (list (list (cons 'new (fn () (transient (random n n (below 1000))))))))))
+(agree clear-over (cases-of (fn (n) (list (list (cons 'new (fn () (transient (random n n (below 100))))) 50)))))
+
+(print "=== a float's sum")
+(def tenths (random 3000 1 (fn (r) 0.1)))
+(def in-order ((c-load total) tenths))
+(def by-lanes ((c-load (kernel-any-order total)) tenths))
+(print "  in order:" in-order " the same as plain:" (= in-order ((c-load total 'plain) tenths)))
+(def (within a b) (< (if (< a b) (- b a) (- a b)) 0.000000001))
+(print "  in any order, asked for: within a billionth:" (within in-order by-lanes) " of whole numbers, the same:"
+       (= ((c-load (kernel-any-order total)) (random 3000 1 (fn (r) (int->float (mod r 100))))) ((c-load total) (random 3000 1 (fn (r) (int->float (mod r 100)))))))
+
+(print "=== the speed, on 1000 numbers, against the checked loop built with the same flags")
+(def dir (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/135b.XXXXXX")))
+(def setup "#define N 1000\nstatic volatile int64_t n = N; static int64_t A[N], I[N], O[N]; static double X[N]; static uint8_t B[N];
+__attribute__((constructor)) static void fill(void) { for (int i = 0; i < N; i++) A[i] = i * 3, I[i] = i * 7919L % N, X[i] = (i * 7919L % N) / 8.0 + 1; }\n")
+(def (checked k name)                ; k's plain C as c-load builds its fast C
+  (let p (kernel name (record-get k 'c-kernel 3) (record-get k 'c-kernel 4) (record-get k 'c-kernel 6))
+    (make-record 'c-kernel name (string-append "/* msp: native */\n" (kernel-source p)) "" nil (record-get k 'c-kernel 4) nil)))
+(def (times ks args try)
+  (caddr (tune-times (tuner (string-append dir "/" (show try)) c-compile c-exec read-file write-file) ks setup (fn (name) (string-append name args)))))
+(def (leasts xs ys) (if (null? xs) nil (cons (if (< (car xs) (car ys)) (car xs) (car ys)) (leasts (cdr xs) (cdr ys)))))
+(def (faster? k name args)           ; 1.5 times, by the least times of up to 40 tries
+  (let ks (list (kernel-fast k) (checked k name))
+    (letrec go (fn (n least) (or (<= (* 3 (car least)) (* 2 (cadr least))) (and (< n 40) (go (+ n 1) (leasts least (times ks args n))))))
+      (go 1 (times ks args 0)))))
+(print "  bin numbers at least 1.5 times as fast:" (faster? bins 'bins_checked "((msp_slice_f64){X, n}, 0.0, 2.0, (msp_mslice_u8){B, n})"))
+(print "  a permuted copy:" (faster? permute 'permute_checked "((msp_slice_i64){A, n}, (msp_slice_i64){I, n}, (msp_mslice_i64){O, n})"))
+(print "  a float's least:" (faster? least 'least_checked "((msp_slice_f64){X, n})"))
+(def cleaned (c-exec "rm" (list "-r" dir)))
