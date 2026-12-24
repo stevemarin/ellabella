@@ -2271,8 +2271,7 @@
                (r (try1 (n@ x 1) (n@ x 2))))
           (if (pair? r) r (try1 (n@ x 2) (n@ x 1)))))))
 (def (par-within? cg x0 w lets ranges)   ; 0 <= x < w
-  (let* ((x (par-resolve cg x0 lets)) (r (if (sym? x) (lookup x ranges) #f)))
-    (cond ((an-int? x) (and (int? w) (<= 0 x) (< x w))) ((pair? r) (or (equal? (cdr r) w) (and (int? (cdr r)) (int? w) (<= (cdr r) w)))) (else #f))))
+  (par-lanes-within? cg x0 w lets ranges 1))
 (def (par-key cg ix i lets ranges bound)   ; which elements the iteration has: (c) or (c w), or #f
   (let* ((x (par-resolve cg ix lets)) (c (par-shift cg x i lets bound))
          (row (fn (a j) (let r (par-row cg a i lets bound) (if (and (pair? r) (par-within? cg j (cadr r) lets ranges)) r #f)))))
@@ -2286,7 +2285,7 @@
                (up? (fn (a) (and (par-op? cg a '+) (or (and (eq? (n@ a 1) j) (an-int? (n@ a 2)) (>= (n@ a 2) 0)) (and (eq? (n@ a 2) j) (an-int? (n@ a 1)) (>= (n@ a 1) 0)))))))
           (if (and (not (eq? w #f)) (every? (fn (c) (let a (at c) (or (eq? a j) (up? a)))) (calls-to name body))
                    (every? (fn (c) (let a (par-resolve cg (at c) lets) (and (an-int? a) (>= a 0)))) (calls-to name (n@ e 2))))
-              (cons (cons j w) (n@ body (if down 3 2))) #f)))))
+              (cons (cons j (cons w (if less (n@ x 2) 0))) (n@ body (if down 3 2))) #f)))))   ; (j w . c): j < w - c
 (def (par-pure? cf) (or (inline-cf? cf) (any? (fn (a) (in-list? (car a) '(const pure))) (cf-attributes cf))))
 (def (par-independent! cg p)
   (let* ((i (cadddr p)) (uses (transient (vector))) (rest (cdr (cdddr p))))
@@ -2301,6 +2300,8 @@
                   (cond ((and (sym? h) (in-list? h '(vector-ref unchecked-ref vector-set! unchecked-set!)) (par-mutable? cg (n@ e 1)))
                          (do (push! uses (list (n@ e 1) (par-key cg (n@ e 2) i lets ranges bound) (in-list? h '(vector-set! unchecked-set!)) (n@ e 2))) (all (n-from e 2))))
                         ((and (eq? h 'vector-length) (sym? (n@ e 1))) nil)
+                        ((int? (par-lanes cg e))     ; a vec-load or vec-store! (138a)
+                         (do (push! uses (list (n@ e 1) (par-key-lanes cg (n@ e 2) i lets ranges bound (par-lanes cg e)) (= (n-len e) 4) (n@ e 2))) (all (n-from e 2))))
                         ((eq? h 'set!) (all (n-from e 2)))   ; its own: infer refuses one another function's
                         ((eq? h 'let) (do (walk (n@ e 2) i lets ranges bound) (walk (n@ e 3) i (cons (cons (n@ e 1) (n@ e 2)) lets) ranges (cons (n@ e 1) bound))))
                         ((eq? h 'letrec)
@@ -2375,13 +2376,14 @@
 (def (par-c)
   (string-concat
    (list "#ifndef MSP_PARALLEL\n#define MSP_PARALLEL\n"
-         "/* the iterations 0 .. n of a loop, grain at a time over threads where c-load's glue\n   has them, and in order in C on its own (138) */\n"
+         "/* the iterations 0 .. n of a loop, grain at a time over threads: those c-load's glue\n   has, or in C on its own its own (138a), unless a trap there doesn't end the program */\n"
          "#ifdef MSP_THREADS\n"
          "static void msp_parallel(void (*run)(void *, int64_t, int64_t), void *env, int64_t n, int64_t grain);\n"
          "static void *msp_par_alloc(int64_t n, int64_t size);\nstatic void msp_par_free(void *p);\n"
+         "#elif defined(MSP_TRAP_EXITS) && defined(__linux__) && !defined(MSP_SEQUENTIAL)\n" (pool-c)
          "#else\n"
          "static inline void msp_parallel(void (*run)(void *, int64_t, int64_t), void *env, int64_t n, int64_t grain) {\n"
-         "  (void)grain;\n  if (n > 0) run(env, 0, n);\n}\n"
+         "  (void)grain;\n  if (n > 0) run(env, 0, n);\n}\n#endif\n#ifndef MSP_THREADS\n"
          "static inline void *msp_par_alloc(int64_t n, int64_t size) {\n  void *p = __builtin_calloc(n > 0 ? (unsigned long)n : 1, (unsigned long)size);\n"
          "  if (!p) MSP_TRAP(\"out of memory\");\n  return p;\n}\n"
          "static inline void msp_par_free(void *p) { __builtin_free(p); }\n"
@@ -2581,3 +2583,27 @@
          "  const int64_t m = (int64_t)1 << 61;\n  return a < -m || a > m || b < -m || b > m ? INT64_MIN : a + b;\n}\n"
          "/*@ assigns \\nothing; */\nstatic inline int64_t msp_bmul(int64_t a, int64_t b) {\n"
          "  const int64_t m = (int64_t)1 << 30;\n  return a < -m || a > m || b < -m || b > m ? INT64_MIN : a * b;\n}\n#endif")))
+
+;; ---------------------------------------------------------------- more parallel loops (138a)
+;; A vec-load or vec-store! (136) of n lanes touches the n elements from its
+;; index on: in a row i * w + j, those of j .. j + n, which the row must
+;; hold: j < w - c with n - 1 <= c.
+(def (par-lanes cg e)              ; how many elements of an inout slice e, a call, touches; or #f
+  (if (not (and (node? e) (and (> (n-len e) 2) (has? cg 'c-calls (n-id e))))) #f
+      (let cf (at cg 'c-calls (n-id e))
+        (if (not (and (inline-cf? cf) (and (par-mutable? cg (n@ e 1)) (bytes-at? (cf-name cf) "msp_" 0)))) #f
+            (let v (if (= (n-len e) 4) (last (cf-params cf)) (cf-result cf))
+              (if (and (pair? v) (and (eq? (car v) 'vec) (or (str-ends? (cf-name cf) (if (= (n-len e) 4) "_store" "_load")) (str-ends? (cf-name cf) (if (= (n-len e) 4) "_store_proved" "_load_proved"))))) (caddr v) #f))))))
+(def (str-ends? s x) (let d (- (string-length s) (string-length x)) (and (>= d 0) (bytes-at? s x d))))
+(def (par-lanes-within? cg x0 w lets ranges n)      ; 0 <= x and x + n <= w
+  (let* ((x (par-resolve cg x0 lets)) (r (if (sym? x) (lookup x ranges) #f)))
+    (cond ((an-int? x) (and (int? w) (<= 0 x) (<= (+ x n) w)))
+          ((pair? r) (let* ((top (cadr r)) (c (cddr r))) (if (and (int? top) (int? w)) (<= (- (+ top n) (+ c 1)) w) (and (equal? top w) (<= (- n 1) c)))))
+          (else #f))))
+(def (par-key-lanes cg ix i lets ranges bound n)
+  (let* ((x (par-resolve cg ix lets))
+         (row (fn (a j) (let r (par-row cg a i lets bound) (if (and (pair? r) (par-lanes-within? cg j (cadr r) lets ranges n)) r #f)))))
+    (cond ((or (par-op? cg x '+) (par-op? cg x 'unchecked-add)) (let r (row (n@ x 1) (n@ x 2)) (if (pair? r) r (row (n@ x 2) (n@ x 1))))) (else (row x 0)))))
+;; The threads of C on its own: runtime/eb.c's, but a trap ends the program.
+(def (pool-c)
+  "#include <pthread.h>\n#include <sched.h>\n#include <stdlib.h>\n#include <time.h>\n#include <unistd.h>\nstatic _Thread_local int msp_inside;\ntypedef struct {\n  void (*run)(void *, int64_t, int64_t);\n  void *ctx;\n  int64_t n, grain, runs, next;\n} msp_loop;\nstatic struct {\n  pthread_mutex_t lock;\n  pthread_cond_t wake;\n  uint64_t state;  \n  msp_loop *loop;\n  long threads, sleeping, room, pid, busy;\n} msp_pool = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};\n#define MSP_POOL_OPEN ((uint64_t)1 << 16)\n#define MSP_POOL_IN(s) ((long)((s) & 0xffff))\nstatic void msp_pool_work(msp_loop *p) {\n  for (;;) {\n    int64_t k = __atomic_fetch_add(&p->next, 1, __ATOMIC_RELAXED);\n    if (k >= p->runs) return;\n    int64_t lo = k * p->grain;\n    p->run(p->ctx, lo, p->n - lo < p->grain ? p->n : lo + p->grain);\n  }\n}\nstatic inline void msp_pause(void) {\n#if defined(__x86_64__)\n  __builtin_ia32_pause();\n#endif\n}\nstatic long msp_pool_ns(void) {\n  struct timespec t;\n  timespec_get(&t, TIME_UTC);\n  return t.tv_sec * 1000000000L + t.tv_nsec;\n}\nstatic void *msp_pool_thread(void *arg) {\n  msp_inside = 1;\n  uint64_t seen = (uint64_t)(uintptr_t)arg;\n  for (;;) {\n    uint64_t s;\n    long since = msp_pool_ns();\n    for (long k = 1;; k++) {\n      s = __atomic_load_n(&msp_pool.state, __ATOMIC_ACQUIRE);\n      if (s >> 17 != seen && (s & MSP_POOL_OPEN)) break;\n      msp_pause();\n      if (k % 64 || msp_pool_ns() - since < 100000) continue;\n      pthread_mutex_lock(&msp_pool.lock);\n      msp_pool.sleeping++;\n      while (s = __atomic_load_n(&msp_pool.state, __ATOMIC_SEQ_CST), s >> 17 == seen || !(s & MSP_POOL_OPEN))\n        pthread_cond_wait(&msp_pool.wake, &msp_pool.lock);\n      msp_pool.sleeping--;\n      pthread_mutex_unlock(&msp_pool.lock);\n      break;\n    }\n    seen = s >> 17;\n    while (s >> 17 == seen && (s & MSP_POOL_OPEN) && MSP_POOL_IN(s) < __atomic_load_n(&msp_pool.room, __ATOMIC_RELAXED))\n      if (__atomic_compare_exchange_n(&msp_pool.state, &s, s + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {\n        msp_pool_work(msp_pool.loop);\n        __atomic_fetch_sub(&msp_pool.state, 1, __ATOMIC_RELEASE);\n        break;\n      }\n  }\n  return 0;\n}\nstatic void msp_parallel(void (*run)(void *, int64_t, int64_t), void *ctx, int64_t n, int64_t grain) {\n  if (n < 1) return;\n  if (grain < 1) grain = 1;\n  msp_loop p = {run, ctx, n, grain, (n - 1) / grain + 1, 0};\n  static long processors;\n  if (!processors) processors = sysconf(_SC_NPROCESSORS_ONLN);\n  const char *e = getenv(\"MSP_THREADS_MAX\");\n  long want = e && *e ? atol(e) : processors;\n  if (want > 256) want = 256;\n  if (want > p.runs) want = (long)p.runs;\n  if (msp_pool.pid != (long)getpid()) {\n    pthread_mutex_init(&msp_pool.lock, 0), pthread_cond_init(&msp_pool.wake, 0);\n    msp_pool.state = 0, msp_pool.threads = msp_pool.sleeping = msp_pool.busy = 0;\n    msp_pool.pid = (long)getpid();\n  }\n  if (want < 2 || msp_inside || __atomic_exchange_n(&msp_pool.busy, 1, __ATOMIC_ACQUIRE)) {\n    run(ctx, 0, n);\n    return;\n  }\n  uint64_t s = __atomic_load_n(&msp_pool.state, __ATOMIC_RELAXED) >> 17;\n  while (msp_pool.threads < want - 1) {\n    pthread_t t;\n    if (pthread_create(&t, 0, msp_pool_thread, (void *)(uintptr_t)s)) break;\n    pthread_detach(t), msp_pool.threads++;\n  }\n  msp_pool.loop = &p;\n  __atomic_store_n(&msp_pool.room, want - 1, __ATOMIC_RELAXED);\n  pthread_mutex_lock(&msp_pool.lock);\n  __atomic_store_n(&msp_pool.state, (s + 1) << 17 | MSP_POOL_OPEN, __ATOMIC_SEQ_CST);\n  if (msp_pool.sleeping) pthread_cond_broadcast(&msp_pool.wake);\n  pthread_mutex_unlock(&msp_pool.lock);\n  msp_inside = 1;\n  msp_pool_work(&p);\n  msp_inside = 0;\n  __atomic_fetch_and(&msp_pool.state, ~MSP_POOL_OPEN, __ATOMIC_ACQ_REL);\n  for (long k = 1; MSP_POOL_IN(__atomic_load_n(&msp_pool.state, __ATOMIC_ACQUIRE)); k++)\n    if (k % 1024) msp_pause(); else sched_yield();\n  __atomic_store_n(&msp_pool.busy, 0, __ATOMIC_RELEASE);\n}\n")

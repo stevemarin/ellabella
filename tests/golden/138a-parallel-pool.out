@@ -1,0 +1,19 @@
+=== a grid's rows, vectorized and in parallel at once
+  smooth: loops over threads 1 with blocks 1
+  its loops that cc vectorizes: 2
+  threads, the plain C and run agree: #t
+=== the same with vectors of 4 lanes written out
+  lanes: loops over threads 1
+  threads, the plain C and run agree: #t
+  and smooth, where 4 divides the width: #t
+  4 lanes from the last column on: OffshoreError: the iterations of a parallel loop must be independent: one may touch an element of out_2 that another writes, at (+ (* i_5 w_3) j_7)
+  at 138a-parallel-pool.msp:83
+  from the last but two: OffshoreError: the iterations of a parallel loop must be independent: one may touch an element of out_2 that another writes, at (+ (* i_5 w_3) j_7)
+  at 138a-parallel-pool.msp:83
+=== the threads and fork
+  par-map's processes, each with threads of its own: #t #t
+=== a loop of about 10 microseconds, and C on its own
+  a loop of under 30 microseconds in order: #t
+  the grain tune chooses is over threads, 1.5 times as fast or more: #t
+  the same numbers for each grain: #t
+  a program in C, a sum over threads 1001 times: 6243750 1 and here: 6243750.0

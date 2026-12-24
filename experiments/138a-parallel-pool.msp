@@ -1,0 +1,127 @@
+; 138a — parallel loops, the rest
+;
+;   ./eb experiments/138a-parallel-pool.msp
+;
+; The threads of a parallel loop are now kept between loops, waiting a little
+; before they sleep, so that starting a loop takes less than a microsecond
+; and one of 10 is worth dividing. C on its own (c-emit, eb build, 134's
+; tuner) has the same threads, so a grain is a parameter tune can choose. A
+; row's inner loop, i * w + j, has 135a's blocks within the threads' runs,
+; and vec.eb's loads and stores are taken for the elements they touch.
+;
+; The acceptance test: a loop of about 10 microseconds faster over threads
+; than in order, a grain chosen by tune, and a grid's rows vectorized and in
+; parallel at once.
+
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+(import "../lib/parallel.eb")
+(import "../lib/tune.eb")
+(import "../lib/vec.eb")
+
+(def fs '(slice f64))
+(def out '(inout (slice f64)))
+(def ints '(slice i64))
+(def (report k name) (let r (assoc name (kernel-report k)) (if (pair? r) (cdr r) 0)))
+(def (float r) (/ (int->float (- (mod r 2000001) 1000000)) 7.0))
+(def (next s) (mod (+ (* s 1103515245) 12345) 2147483648))
+(def (random n s f) (letrec go (fn (n s acc) (if (= n 0) (list->vector acc) (go (- n 1) (next s) (cons (f (/ s 8)) acc)))) (go n s nil)))
+(def (zeros n) (list->vector (map (fn (i) 0.0) (range 0 n))))
+(def (every f xs) (or (null? xs) (and (f (car xs)) (every f (cdr xs)))))
+(def (nth xs k) (if (= k 0) (car xs) (nth (cdr xs) (- k 1))))
+;; run writes into a builder: what it returned, then what is in it, as c-load gives
+(def (by-run code) (fn (a o w) (let b (transient o) (let r ((run code) a b w) (list r (freeze! b))))))
+
+(print "=== a grid's rows, vectorized and in parallel at once")
+(def smooth-code                     ; row i of out from three rows of xs
+  `(fn (xs out w)
+     (let h (- (/ (vector-length xs) w) 2)
+       ~(par-for `h `4
+          (fn (i) `(letrec col (fn (j) (if (>= j w) 0
+                     (do (vector-set! out (+ (* ~i w) j)
+                           (* 0.25 (+ (+ (vector-ref xs (+ (* ~i w) j)) (vector-ref xs (+ (* (+ ~i 2) w) j)))
+                                      (* 2.0 (vector-ref xs (+ (* (+ ~i 1) w) j))))))
+                         (col (+ j 1)))))
+                     (col 0)))))))
+(def grid-sig (list fs out 'i64))
+(def smooth (kernel 'smooth grid-sig 'i64 smooth-code 'fast))
+(print "  smooth: loops over threads" (report smooth 'parallel-loops) "with blocks" (report smooth 'block-loops))
+(def dir (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/138a.XXXXXX")))
+(def (vectorized k)
+  (let path (string-append dir "/" (symbol->string (kernel-name k)) ".c")
+    (do (write-file path (string-append c-prelude (kernel-source (kernel-fast k))))
+        (c-exec "sh" (list "-c" (string-concat (list "gcc -O3 -march=x86-64-v3 -fopenmp-simd -ffp-contract=off -std=c11 -fopt-info-vec -c -o /dev/null " path
+                                                    " 2>&1 | grep -c 'loop vectorized' || true")))))))
+(print "  its loops that cc vectorizes:" (vectorized smooth))
+(def (agree k code)
+  (let* ((fast (c-load k)) (plain (c-load k 'plain)) (f (by-run code)))
+    (every (fn (hw) (let* ((n (* (car hw) (cadr hw))) (a (random n (+ n 1) float)) (r (fast a (zeros n) (cadr hw))))
+                      (and (equal? r (plain a (zeros n) (cadr hw))) (equal? r (f a (zeros n) (cadr hw))))))
+           '((3 1) (3 8) (40 3) (24 64) (9 1100) (70 40)))))
+(print "  threads, the plain C and run agree:" (agree smooth smooth-code))
+
+(print "=== the same with vectors of 4 lanes written out")
+(def v (vec 'f64 4))
+(def (rows4 last)                    ; the columns j with j < last, 4 at a time
+  `(fn (xs out w)
+     (let h (- (/ (vector-length xs) w) 2)
+       ~(par-for `h `4
+          (fn (i) `(letrec col (fn (j) (if (>= j ~(last `w)) 0
+                     (do ~(vec-store! v `out `(+ (* ~i w) j)
+                            (vec-mul v (vec-splat v `0.25)
+                              (vec-add v (vec-add v (vec-load v `xs `(+ (* ~i w) j)) (vec-load v `xs `(+ (* (+ ~i 2) w) j)))
+                                         (vec-mul v (vec-splat v `2.0) (vec-load v `xs `(+ (* (+ ~i 1) w) j))))))
+                         (col (+ j 4)))))
+                     (col 0)))))))
+(def lanes-code (rows4 (fn (w) `(- ~w 3))))
+(def lanes (kernel 'lanes grid-sig 'i64 lanes-code 'fast))
+(print "  lanes: loops over threads" (report lanes 'parallel-loops))
+(print "  threads, the plain C and run agree:" (agree lanes lanes-code))
+(def four-wide (random 640 3 float))
+(print "  and smooth, where 4 divides the width:" (equal? ((c-load lanes) four-wide (zeros 640) 16) ((c-load smooth) four-wide (zeros 640) 16)))
+(def (refused what code)
+  (print " " (string-append what ":") (let r (try (fn () (kernel 'refused grid-sig 'i64 code))) (if (car r) "made" (cdr r)))))
+(refused "4 lanes from the last column on" (rows4 (fn (w) w)))
+(refused "from the last but two" (rows4 (fn (w) `(- ~w 2))))
+
+(print "=== the threads and fork")
+(def fold-code `(fn (xs) ~(par-sum `xs 512)))
+(def sum (c-load (kernel 'sum (list fs) 'f64 fold-code)))
+(def many (random 20000 5 float))
+(def here (sum many))                ; the threads are there now; par-map's processes have none of them
+(print "  par-map's processes, each with threads of its own:" (every (fn (x) (= x here)) (par-map (fn (k) (sum many)) (range 0 8))) (= here (sum many)))
+
+(print "=== a loop of about 10 microseconds, and C on its own")
+(def grains '(16384 2048 256))         ; the first: one run, in order
+(def (work grain)
+  (kernel (string->symbol (string-append "work_" (show grain))) (list fs out) 'i64
+    `(fn (a b) ~(par-for `(vector-length a) (lift grain) (fn (i) `(vector-set! b ~i (sqrt (+ 1.0 (/ (vector-ref a ~i) (+ 2.0 (vector-ref a ~i)))))))))))
+(def kernels (map (fn (g) (work g)) grains))
+(def setup "static volatile int64_t n = 16384; static double A[16384], B[16384];
+__attribute__((constructor)) static void fill(void) { for (int i = 0; i < 16384; i++) A[i] = i * 0.1; }
+")
+(def (call f) (string-append f "((msp_slice_f64){A, n}, (msp_mslice_f64){B, n})"))
+(def (tries ts k)                    ; a busy machine: the least times of up to 60 measurements
+  (let* ((new (caddr (tune-times (tuner (string-append dir "/" (show k)) c-compile c-exec read-file write-file) (map kernel-fast kernels) setup call)))
+         (ts (if (null? ts) new (map (fn (j) (if (< (nth ts j) (nth new j)) (nth ts j) (nth new j))) (range 0 (length ts))))))
+    (if (or (= k 60) (>= (* 2 (nth ts 0)) (* 3 (least ts)))) ts (tries ts (+ k 1)))))
+(def (least ts) (foldl (fn (m t) (if (< t m) t m)) (car ts) ts))
+(def times (tries nil 0))
+(print "  a loop of under 30 microseconds in order:" (< (car times) 30000000))
+(print "  the grain tune chooses is over threads, 1.5 times as fast or more:" (>= (* 2 (car times)) (* 3 (least times))))
+(if (pair? (command-line)) (print "  ps, by grains of" grains times) nil)
+(def a8 (random 16384 6 (fn (r) (int->float (mod r 1000)))))
+(print "  the same numbers for each grain:" (let first ((c-load (car kernels)) a8 (zeros 16384)) (every (fn (k) (equal? first ((c-load k) a8 (zeros 16384)))) (cdr kernels))))
+(def main "#include <stdio.h>
+int main(void) {
+  static double A[100000];
+  for (int i = 0; i < 100000; i++) A[i] = i % 1000 * 0.125;
+  double s = sum((msp_slice_f64){A, 100000}), same = 1;
+  for (int k = 0; k < 1000; k++) same = same && sum((msp_slice_f64){A, 100000}) == s;
+  printf(\"%.17g %d\\n\", s, (int)same);
+}
+")
+(def alone (c-exec (c-compile (string-concat (list c-prelude (kernel-source (kernel-fast (kernel 'sum (list fs) 'f64 fold-code))) "\n" main)) #f) nil))
+(def hundred (list->vector (map (fn (i) (* 0.125 (int->float (mod i 1000)))) (range 0 100000))))
+(print "  a program in C, a sum over threads 1001 times:" alone "and here:" (sum hundred))
+(def cleaned (c-exec "rm" (list "-r" dir)))

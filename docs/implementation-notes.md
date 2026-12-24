@@ -549,13 +549,17 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   instance's `fits`. An array's elements are a string's bytes: one object, no pointers for the collector to follow, and
   `index` on a record asks its `at`. Float reductions add by lanes and blocks whose sizes are part of the meaning, not
   of the machine.
+- Since 138a `eb_kh_par` keeps its threads: a loop is a counter they watch, for about 100 microseconds and then asleep
+  on a condition. The caller works too, and waits only for threads that took a chunk. A process that forks has no
+  threads in its child, so the pool belongs to the process id that made it, and a child makes its own when it needs
+  one. C on its own has the same pool from `par-glue`, under `MSP_TRAP_EXITS` and Linux, where a trap ends the program;
+  `-DMSP_SEQUENTIAL` leaves it out.
 - Since 138 a kernel's parallel loop is two things. cgen.eb's `prep-par` turns lib/parallel.eb's `par_for` and
   `par_gather` (primitives known by their C function's header) into the letrec that does them in order, marked in
   `par`, so the type checker, the traps and a plain kernel's C know nothing new. In a fast kernel (135) `par-group`
   instead makes the iterations a static function and calls `msp_parallel`, which the glue defines (`par-glue`) through
-  `eb_kh`'s last entry, `par` (runtime/eb.c's `eb_kh_par`: threads made and joined for each loop, so none is there when
-  `c-fork-join` forks). A chunk has a `setjmp` of its own, so `msp_trap_to` and `msp_trap_what` are per thread.
-  `par-independent!` decides whether the kernel is made at all, plain or fast.
+  `eb_kh`'s last entry, `par` (runtime/eb.c's `eb_kh_par`). A chunk has a `setjmp` of its own, so `msp_trap_to` and
+  `msp_trap_what` are per thread. `par-independent!` decides whether the kernel is made at all, plain or fast.
 - Since 136 a kernel type may be `(vec t n)`, which only C functions take and return: lib/vec.eb's operations are
   `c-function` values whose header is their definition's text, starting `#ifndef MSP_INLINE_`. `cf-declare!` (cgen.eb)
   puts that text in the unit instead of an `#include`, and `inline-arg` passes a slice whole. More than 4 lanes are a

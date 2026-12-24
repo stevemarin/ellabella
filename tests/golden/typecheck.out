@@ -84,6 +84,7 @@ experiments/135a-more-vectors.msp                   20        14       0        
 experiments/136-vector-types.msp                    22        16       0        0
 experiments/137-intrinsics.msp                      15         9       0        0
 experiments/138-parallel.msp                        33        20       0        0
+experiments/138a-parallel-pool.msp                  16         9       0        0
 experiments/139-array-kernels.msp                    8         6       0        0
 experiments/139-arrays.ella                         17        11       0        8
 experiments/139-npy-files.ella                       4         1       0        0
@@ -185,4 +186,4 @@ lib/std.ella                                        17        13       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             2603      1236       0      135
+total                                             2619      1245       0      135

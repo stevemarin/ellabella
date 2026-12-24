@@ -40,6 +40,7 @@ _Noreturn static inline void msp_trap(const char *what) {
 #endif
 #ifndef MSP_TRAP
 #define MSP_TRAP(what) msp_trap(what)
+#define MSP_TRAP_EXITS 1 /* so a thread can trap (138a) */
 #endif
 /* integers are i64 and trap on overflow; +% -% *% wrap (36). GCC's and
    Clang's builtins, or, under MSP_PORTABLE (and for Frama-C, which doesn't

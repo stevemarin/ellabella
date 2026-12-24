@@ -950,9 +950,12 @@ with `j` a loop's within `0 .. w`, `c` and `w` the same for all; a loop where on
 writes is refused while the kernel is made, as is one that calls a C function not claimed `const` or `pure`. A
 reduction is `(par-blocks n block zero f join)`, `(par-fold n block zero step join)` or `(par-sum xs block)`: each
 block of `block` indices has its result, and they are joined in order, so a float's sum depends on `block` and not on
-the number of threads. Under `run`, in a plain kernel and in `eb build`'s C these are loops in order; `c-load` uses a
-thread per processor, or `EB_THREADS` of them, started for each loop (about 50 microseconds, none if one grain covers
-it). The answers are the same, and so are the traps: the one told is the first in order.
+the number of threads. Under `run` and in a plain kernel these are loops in order; `c-load` uses a thread per
+processor, or `EB_THREADS` of them, kept between loops (138a): they wait a little for the next one before they sleep,
+so a loop of 10 microseconds is worth dividing, and none is used if one grain covers it. C on its own (`c-emit`,
+`eb build` and the C `tune` times) has the same threads on Linux, so a grain can be chosen by `tune`. The answers are
+the same, and so are the traps: the one told is the first in order. In an iteration, a loop over a row, `i * w + j`,
+has 135's blocks, and [lib/vec.eb](../lib/vec.eb)'s loads and stores count for the elements they touch.
 
 A kernel's variant can be chosen by timing it (134). With [lib/tune.eb](../lib/tune.eb),
 `(tuner dir c-compile c-exec read-file write-file)` holds the effects it needs and the directory choices are kept in,
