@@ -98,7 +98,24 @@ for a in "$@"; do
   esac
 done
 
-KEY=$(sources | xargs -d '\n' cat | digest)
+# KEY, kept in build/native/stamp with what stat says of each source (149):
+# reading them all takes longer than a small program. A change time can't be
+# set, so any write shows; one in the last 2 seconds might share its time
+# with a write to come, so it isn't kept.
+source_key() {
+  local files now kept= newest
+  mapfile -t files < <(sources)
+  now=$(stat -c '%n %d:%i %s %.Z' "${files[@]}")
+  [[ ! -f $CACHE/stamp ]] || kept=$(<"$CACHE/stamp")
+  KEY=${kept%%$'\n'*}
+  [[ $kept != "$KEY"$'\n'"$now" || -z $KEY ]] || return 0
+  KEY=$(cat "${files[@]}" | digest)
+  newest=$(stat -c %Z "${files[@]}" | sort -n | tail -n 1)
+  if (($(date +%s) - newest > 2)) && mkdir -p "$CACHE" 2>/dev/null; then
+    { printf '%s\n%s\n' "$KEY" "$now" >"$CACHE/stamp.$$" && mv "$CACHE/stamp.$$" "$CACHE/stamp"; } 2>/dev/null || true
+  fi
+}
+source_key
 if [[ ${ARGS[0]:-} == --version ]]; then
   echo "eb $(<"$ROOT/VERSION") ($KEY)"
   exit

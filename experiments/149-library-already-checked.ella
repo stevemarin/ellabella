@@ -1,0 +1,53 @@
+# 149 — the standard library loaded already checked
+#
+#   ./eb experiments/149-library-already-checked.ella
+#
+# A program that imports std.ella read, expanded, checked and ran the prelude
+# and the library before its first line, every time it started. What that
+# leaves is the same each time, so it is kept: an image (32) of the globals,
+# the expander's tables and the type check's, in the unit cache, for each set
+# of libraries a program imports (lib/native.eb's "snapshots"). A start reads
+# it, and only the program's own forms are expanded and checked. It begins
+# with the digest of each file it was made from, so an edit is seen.
+#
+# The acceptance test: the start in under half the time (it was 170 ms, and
+# is about 35), and an edit to std.ella seen by the next run.
+
+import "../lib/std.ella" min split_lines string->int trim
+
+def sh(script): trim(cdr(run_process(["sh", "-c", script], "")))
+dir = sh("mkdir -p build && mktemp -d build/149.XXXXXX")
+def in_dir(script): sh(string_append("cd ", string_append(dir, string_append(" && export TMPDIR=$PWD/tmp && ", script))))
+def snapshots(): in_dir("ls tmp/eb-c-*/*.snap | wc -l | tr -d ' '")
+
+setup = in_dir("mkdir tmp && ln -s ../../../eb eb && ln -s ../../../lib lib")
+a = write_file(string_append(dir, "/a.ella"), "import \"@std/std.ella\" sum sort\nprint(sum(sort((<), [3, 1, 2])))\n")
+b = write_file(string_append(dir, "/b.ella"), "import \"@std/std.ella\" sum\ndef half(n): n // 2\ndef middle(s: str): half(s)\nprint(sum([1, 2]))\nprint(middle(\"north\"))\n")
+c = write_file(string_append(dir, "/c.ella"), "import \"@std/tasks.ella\"\nimport \"@std/std.ella\" sum\nprint(sum([20, 22]))\n")
+d = write_file(string_append(dir, "/d.ella"), "import \"@std/sqlite.ella\"\nimport \"@std/std.ella\" sum\nprint(sum([20, 23]))\n")
+
+print("=== one for each set of libraries, whatever the program")
+print("made:", in_dir("./eb a.ella"), " loaded:", in_dir("./eb a.ella"), " snapshots:", snapshots())
+print("another program's errors, with the call that passed the value:")
+for l in split_lines(in_dir("./eb b.ella 2>&1")): print("   ", l)
+print("snapshots:", snapshots(), " with another library:", in_dir("./eb c.ella"), in_dir("./eb c.ella"), " snapshots:", snapshots())
+print("interpreted, its own:", in_dir("./eb --interpret a.ella"), in_dir("./eb --interpret a.ella"), " snapshots:", snapshots())
+print("a library whose C is loaded has none, and runs:", in_dir("./eb d.ella"), in_dir("./eb d.ella"), in_dir("grep -al '^none' tmp/eb-c-*/*.snap | wc -l | tr -d ' '"))
+
+print("=== the start")
+def ms(script): value_or(string->int(in_dir(string_append("s=$(date +%s%N); ", string_append(script, "; echo $((($(date +%s%N) - s) / 1000000))"))), 10), 0)
+def best(k, script): if k == 1: ms(script) else: min(ms(script), best(k - 1, script))
+without = best(3, "rm -f tmp/eb-c-*/*.snap; ./eb a.ella > /dev/null")
+with_one = best(8, "./eb a.ella > /dev/null")
+print("under half the time of one without:", with_one * 2 < without)
+
+print("=== an edit to std.ella")
+copied = in_dir("mkdir std && cp -r lib/ std/lib && cp ../../../*.eb std/ && mkdir std/runtime && cp ../../../runtime/*.* std/runtime/")
+def edited(): in_dir("./eb --stdlib=$PWD/std a.ella 2>&1")
+print("before:", edited(), edited())
+edit = in_dir("sed -i 's/^def sum\\[.*/def sum(xs): foldl((+), 1000, xs)/' std/lib/std.ella")
+print("after: ", edited(), edited())
+broken = in_dir("sed -i 's/^def sum(.*/def sum(xs): foldl((+), 1000, ys)/' std/lib/std.ella")
+print("one that doesn't check:")
+for l in split_lines(edited()): print("   ", l)
+cleaned = sh(string_append("rm -r ", dir))

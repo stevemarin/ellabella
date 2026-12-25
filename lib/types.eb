@@ -15,7 +15,7 @@
 ;;   (sig-of-fn f)                  a Core (fn params body)'s signature, or #f
 
 (import "code.eb")
-(export typed-entry-check typed-value-check entry-fail-text value-fail-text with-inferred-checks type-text type-check-forms type-check-program type-check-full type-check-divisions sig-of-fn
+(export typed-entry-check typed-value-check entry-fail-text value-fail-text with-inferred-checks type-text type-check-forms type-check-program type-check-start type-check-more type-check-full type-check-divisions sig-of-fn
         type-error-hints inferred-text erasure-verdict kernel-check)
 
 ;; ---------------------------------------------------------------- printing
@@ -1008,11 +1008,21 @@
 ;; (flows ...) (def-lines ...)), what the language server shows and a
 ;; run-time error is explained by.
 (def (type-check-full forms sigs prims instances decls)
-  (let* ((tc0 (new-tc sigs prims instances nil #f))
-         (tc (new-tc sigs prims instances decls #t)))
-    (do (scan-forms! tc0 forms) (check-forms! tc0 forms)
+  (type-check-more (type-check-start sigs prims) forms instances decls))
+;; The two checkers before any form (149): type-check-more checks forms with
+;; them, then more forms that may use those, and answers for its own.
+(def (type-check-start sigs prims) (cons (new-tc sigs prims nil nil #f) (new-tc sigs prims nil nil #t)))
+(def (type-check-more tcs forms instances decls)
+  (let* ((tc0 (car tcs)) (tc (cdr tcs)))
+    (do (each-of-list (fn (tc) (do (tc-set! tc 'instances instances) (tc-set! tc 'supplied nil) (tc-set! tc 'errors (transient (vector)))
+                                   (tc-set! tc 'located (transient (vector))) (tc-set! tc 'n-errors 0)))
+                      (list tc0 tc))
+        (declare-decls! tc decls)
+        (scan-forms! tc0 forms) (check-forms! tc0 forms)
         (scan-forms! tc forms) (infer-defs! tc forms) (check-forms! tc forms)
-        (vector (vec->list (freeze! (tc-get tc 'located))) (supply-forms forms (tc-get tc0 'supplied)) (tc-info tc) tc))))
+        (let errors (vec->list (freeze! (tc-get tc 'located)))
+          (do (tc-set! tc 'located nil)      ; not the frozen builder: tc may go on, or into a snapshot (149)
+              (vector errors (supply-forms forms (tc-get tc0 'supplied)) (tc-info tc) tc))))))
 ;; Each / of a file written before 147, when / of integers was what // is:
 ;; (its position . int, float or any), what its operands are. An integer and
 ;; a float didn't mix, so one operand known says what both are.

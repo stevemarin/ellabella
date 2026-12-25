@@ -829,6 +829,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 148 the hints for Python's names are lib/errors.eb's `habits`; those for a library's names read its export list
   (lib/native.eb's `library-hint`, whose list of libraries a new one is added to); a run-time error's callers are
   lib/types.eb's `type-error-hints`.
+- Since 149 a run starts from a snapshot (lib/native.eb's "snapshots"): the program state's slots in `snap-slots`, the
+  globals and the checkers. A new slot of the program state that loading a library writes goes into `snap-slots`; a
+  flag that changes how libraries load is left out of `snapshots?`, which then has none. The files are `*.snap` in
+  `/tmp/eb-c-UID`; one that couldn't be made says why after `none:`.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-done.md record results.
 - `tests/golden/`: expected output of every experiment, interpreted (`NN.out`) and compiled where that differs

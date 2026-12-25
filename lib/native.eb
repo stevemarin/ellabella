@@ -801,6 +801,7 @@
           (st-set! 51 (in-list? "--verbose" flags))        ; an error's every position (104)
           (st-set! 58 (in-list? "--erased" flags))         ; the program run unstaged (113)
           (st-set! 43 quiet)
+          (if (snapshots? mode flags) (st-set! 72 (fn (libs own) (snap-start! libs own (snap-key compiling flags stdlib)))) nil)   ; (149)
           (let cd (keep (fn (a) (bytes-at? a "--cache=" 0)) flags)   ; the generation cache (32)
             (if (null? cd) nil
                 (st-set! 44 (transient (vector (substring (car cd) 8 (string-length (car cd))) (in-list? "--cache-trace" flags)
@@ -1529,7 +1530,7 @@
   (let* ((gl (genv-globals (st 6))) (ps (st 24))   ; the prototype's names too, as its check sees them (cli.py)
          (errors (check-forms-located forms (fn (x) (or (map-has? gl x) (map-has? ps x))) (ex-config 'eval-prims) ex-dotted-misfit)))
     (if (null? errors)
-        (let* ((r (type-check-full forms (program-sigs) (prim-sig-names) (ex-instances) (ex-declared-all)))   ; then the types (90)
+        (let* ((r (type-check-program-forms forms))   ; then the types (90)
                (errors (vector-ref r 0)))
           (if (null? errors) (do (st-set! 54 (vector-ref r 2))   ; what explains a run-time error (118a)
                                  (if (eq? (st 42) #f) nil   ; --erase-check: generated code typed by the program's checker (118b)
@@ -1782,7 +1783,7 @@
          (add (fn (e hints) (vector-set! found 0 (cons (cons (string-append (vector-ref e 2) "\n  " (vector-ref e 1)) hints)
                                                        (vector-ref found 0))))))
     (if (null? errors)
-        (let r (type-check-full forms (program-sigs) (prim-sig-names) (ex-instances) (ex-declared-all))
+        (let r (type-check-program-forms forms)
           (do (st-set! 54 (vector-ref r 2)) (each-of (fn (e) (add e nil)) (vector-ref r 0))))
         (each-of (fn (e) (add e (unbound-hints e (append (map-keys gl) (map-keys ps))))) errors))))
 ;; A checker's errors, #(text where msg ...) (check.eb's, types.eb's): in a
@@ -3091,6 +3092,96 @@
            (go i))
     (cons (string->int (substring s i j)) j)))
 
+;; ---------------------------------------------------------------- snapshots (149)
+;; What a program starts from: the preludes and the standard library's files
+;; it imports, expanded, checked and run, as the image (32) of the state that
+;; leaves: the globals defined, the program state's slots below, and the type
+;; check's two checkers (slot 73), which the program's forms are then given.
+;; c-snapshot keeps it, by what it is of; it begins with each file read
+;; making it and its digest, looked at at each start, so an edit is seen. A
+;; run whose flags watch or change how the libraries load has none; nor has
+;; one whose state isn't imageable (a library's C loaded, a builder of its
+;; own), whose text says so. Made or loaded, the program goes on alike.
+(def snap-slots '(0 1 2 14 16 17 19 20 22 28 30 45 50 52 53 64))
+(def (snapshots? mode flags)
+  (and (or (eq? mode 'run) (eq? mode 'check))
+       (all-in? (fn (f) (or (in-list? f '("--interpret" "--no-hints" "--verbose" "--json" "--stdin" "--check-only"))
+                            (or (bytes-at? f "--stdlib=" 0) (bytes-at? f "--memory=" 0))))
+                flags)))
+(def (all-in? f xs) (or (null? xs) (and (f (car xs)) (all-in? f (cdr xs)))))
+(def (snap-key compiling flags stdlib)
+  (string-concat (list "snapshot 1\n" stdlib "\n" (if compiling "compiling" "interpreted") (if (in-list? "--no-hints" flags) " no-hints\n" "\n"))))
+(def (snap-start! libs own key)
+  (let* ((key (string-concat (cons key (map (fn (l) (string-append l "\n")) libs))))
+         (text (c-snapshot key #f))
+         (at (if (str? text) (snap-current text 0) -1)))   ; where its image begins, if it is of the files as they are
+    (do (if (and (> at 0) (not (bytes-at? text "none" at))) (snap-load! (substring text at (string-length text)))
+            (snap-make! libs key (> at 0)))
+        (map-set! (st 20) own (map-get (st 20) snap-own)) (map-remove! (st 20) snap-own) nil)))
+(def snap-own "the program's")            ; its instance's number (20), whatever its file
+(def (snap-current text i)                ; the lines "digest path" up to an empty one -> what follows, or -1
+  (let j (string-find-from text "\n" i)
+    (cond ((< j 0) -1) ((= j i) (+ i 1))
+          ((let r (try (fn () (content-digest ((st 23) (substring text (+ i 13) j))))) (and (car r) (bytes-at? text (cdr r) i))) (snap-current text (+ j 1)))
+          (else -1))))
+(def (snap-make! libs key none?)
+  (let* ((g (genv-globals (st 6))) (before (transient empty-map)) (paths (st 50)) (msp-paths (st 30)))
+    (do (each-of (fn (k) (map-set! before k #t)) (map-keys g))
+        (st-set! 55 (transient (vector)))   ; the files read
+        (st-set! 50 (transient empty-map)) (st-set! 30 (transient empty-map))   ; not the program's own
+        (map-set! (st 20) snap-own (map-size (st 20)))
+        (run-preludes!)
+        (st-set! 73 (type-check-start (program-sigs) (prim-sig-names)))
+        (each-of (fn (l) (load-library! l snap-checked)) libs)
+        (let files (unique-strs (vec->list (buf->vector (st 55))) nil)
+          (do (st-set! 55 #f)
+              (if none? nil (c-snapshot key (string-concat (append (map snap-file-line files) (list "\n" (snap-image g before))))))))
+        (snap-add! 50 paths) (snap-add! 30 msp-paths))))
+(def (snap-file-line f) (string-concat (list (content-digest ((st 23) f)) " " f "\n")))
+;; The state's text, or "none" and why: two images, the first's length before them.
+;; A function the compiler has wrapped (compiled-def) is a primitive, which
+;; an image only names; so the first holds those functions' Core, wrapped
+;; again as they are loaded, before the second, which names them.
+(def (snap-image g before)
+  (let r (try (fn ()
+           (let* ((new (keep (fn (k) (not (map-has? before k))) (map-keys g)))
+                  (tiered (keep (fn (k) (snap-tiered? k (map-get g k))) new)) (names (transient empty-map)) (asts (transient empty-map)))
+             (do (each-of (fn (k) (map-set! names k #t)) tiered)
+                 (each-of (fn (k) (if (map-has? names k) nil (map-set! asts k (map-get (st 28) k)))) (map-keys (st 28)))
+                 (let* ((a (vector-ref (img-dump (map (fn (k) (cons k (map-get (st 28) k))) tiered) #f) 0))
+                        (b (vector-ref (img-dump (vector (map (fn (k) (cons k (map-get g k))) (keep (fn (k) (not (map-has? names k))) new))
+                                                         (map (fn (i) (cons i (if (= i 28) asts (st i)))) snap-slots) (st 73)) #f) 0)))
+                   (string-concat (list (show-int (string-length a)) "\n" a b)))))))
+    (if (car r) (cdr r) (string-append "none: " (cdr r)))))
+(def (snap-tiered? k v)                   ; is global k the compiler's wrapping of its Core, as compiled-def made it?
+  (and (tiered-value? v) (map-has? (st 28) k)
+       (let* ((f (record-get (record-get v 'prim 3) 'compiled 0)) (c (core-items (map-get (st 28) k))))
+         (and (core-closure? f) (eq? (record-get f 'closure 3) k) (= (vector-length c) 3)
+              (eq? (record-get f 'closure 2) (st 6)) (eq? (vector-ref c 1) (core-closure-params f)) (eq? (vector-ref c 2) (core-closure-body f))))))
+(def (unique-strs xs acc) (cond ((null? xs) (reverse-of acc)) ((in-list? (car xs) acc) (unique-strs (cdr xs) acc)) (else (unique-strs (cdr xs) (cons (car xs) acc)))))
+(def (snap-checked forms)                 ; a library's forms, as program-checked? does a program's: they have no errors, but in one being written
+  (let* ((gl (genv-globals (st 6))) (ps (st 24))
+         (errors (check-forms-located forms (fn (x) (or (map-has? gl x) (map-has? ps x))) (ex-config 'eval-prims) ex-dotted-misfit))
+         (r (if (null? errors) (type-check-program-forms forms) (vector errors nil))))
+    (if (null? (vector-ref r 0)) (vector-ref r 1)
+        (let e (car (vector-ref r 0)) (error (string-append (vector-ref e 2) "\n  " (vector-ref e 1)))))))
+(def (type-check-program-forms forms)
+  (type-check-more (if (eq? (st 73) #f) (type-check-start (program-sigs) (prim-sig-names)) (st 73)) forms (ex-instances) (ex-declared-all)))
+(def (snap-load! images)
+  (let* ((g (genv-globals (st 6))) (nl (string-find-from images "\n" 0)) (n (string->int (substring images 0 nl)))
+         (load (fn (t) (car (c-image-load t g (st 6) #f 0 #f)))))
+    (do (each-of (fn (p) (let c (core-items (cdr p))
+                           (do (map-set! (st 28) (car p) (cdr p))
+                               (map-set! g (car p) (make-closure (vector-ref c 1) (vector-ref c 2) (st 6) (car p)))
+                               ((cdr (st 29)) (car p)))))
+                 (load (substring images (+ nl 1) (+ nl 1 n))))
+        (let v (load (substring images (+ nl 1 n) (string-length images)))
+          (do (each-of (fn (p) (map-set! g (car p) (cdr p))) (vector-ref v 0))
+              (each-of (fn (p) (if (and (transient? (cdr p)) (map-of? (cdr p))) (snap-add! (car p) (cdr p)) (st-set! (car p) (cdr p)))) (vector-ref v 1))
+              (st-set! 73 (vector-ref v 2)))))))
+(def (snap-add! i m)                      ; a table's entries, but those there: the program's own file's (50)
+  (each-of (fn (k) (if (map-has? (st i) k) nil (map-set! (st i) k (map-get m k)))) (map-keys m)))
+(def (map-of? b) (car (try (fn () (map-size b)))))
 ;; ---------------------------------------------------------------- images and par-map (32, 33; natively 66)
 ;; An image is runtime/eb.c's text (c-image-dump): every object a value
 ;; reaches, shared and cycles kept, symbols and primitives by name, the

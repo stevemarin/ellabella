@@ -5214,6 +5214,47 @@ static V eb_image_load(long nargs, const V *xs) {
   free(at), free(r.objs);
   return eb_cons(v, EB_FIX(r.top));
 }
+/* (c-snapshot key text) (149): the text kept under key by this very program
+   (its file: another build has others), in the cache's directory: with text
+   #f, the one kept, or #f; else text is kept, whole or not at all, -> was it?
+   What reads it isn't noted (eb_note_dep): it says what it was made from. */
+static V eb_c_snapshot(V key, V text) {
+  if (!eb_kind_is(key, K_STR) || !(text == EB_FALSE || eb_kind_is(text, K_STR))) eb_trap("c-snapshot: expected a key and a string or #f");
+  const char *tmp = getenv("TMPDIR");
+  struct stat st;
+  char dir[512], path[600], part[640], id[200];
+  if (stat("/proc/self/exe", &st) != 0) return EB_FALSE;
+  long m = snprintf(id, sizeof id, "%ld %ld %ld %ld.%09ld\n", (long)st.st_dev, (long)st.st_ino, (long)st.st_size, (long)st.st_mtim.tv_sec, (long)st.st_mtim.tv_nsec);
+  eb_text k = {0, 0, 0};
+  eb_text_put(&k, id, m), eb_text_put(&k, EB_STR_BYTES(key), EB_STR_LEN(key));
+  uint64_t d = eb_digest48((const unsigned char *)k.s, k.n);
+  free(k.s);
+  snprintf(dir, sizeof dir, "%s/eb-c-%ld", tmp && *tmp ? tmp : "/tmp", (long)getuid());
+  snprintf(path, sizeof path, "%s/%012lx.snap", dir, (unsigned long)d);
+  if (text == EB_FALSE) {
+    int f = open(path, O_RDONLY);
+    if (f < 0) return EB_FALSE;
+    char *b = fstat(f, &st) == 0 && st.st_uid == getuid() ? malloc((size_t)st.st_size + 1) : 0;
+    long n = 0;
+    for (ssize_t r; b && n < st.st_size && (r = read(f, b + n, (size_t)(st.st_size - n))) > 0;) n += r;
+    futimens(f, 0); /* used: the last to be pruned */
+    close(f);
+    V s = b && n == st.st_size ? eb_string(b, n) : EB_FALSE;
+    free(b);
+    return s;
+  }
+  mkdir(dir, 0700);
+  snprintf(part, sizeof part, "%s.%ld.tmp", path, (long)getpid());
+  int f = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (f < 0) return EB_FALSE;
+  long n = 0, all = EB_STR_LEN(text);
+  for (ssize_t r; n < all && (r = write(f, EB_STR_BYTES(text) + n, (size_t)(all - n))) > 0;) n += r;
+  if (close(f) != 0 || n != all || rename(part, path) != 0) {
+    unlink(part);
+    return EB_FALSE;
+  }
+  return EB_TRUE;
+}
 /* A unit's large constant (119): its image (hosted.eb's datum-init), read
    back at load. It holds no primitive and no generator's environment. */
 static V eb_datum_image(const char *s, long n) {

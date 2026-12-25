@@ -1,0 +1,20 @@
+=== one for each set of libraries, whatever the program
+made: 6  loaded: 6  snapshots: 1
+another program's errors, with the call that passed the value:
+    3
+    !! b.ella:2:16: error[type]: // expects numbers, got "north"
+        2 | def half(n): n // 2
+          |                ^
+          = hint: n is a str when half is called at line 3
+snapshots: 1  with another library: 42 42  snapshots: 2
+interpreted, its own: 6 6  snapshots: 3
+a library whose C is loaded has none, and runs: 43 43 1
+=== the start
+under half the time of one without: #t
+=== an edit to std.ella
+before: 6 6
+after:  1006 1006
+one that doesn't check:
+    !! std.ella:169:31: error[unbound]: unbound variable ys
+        169 | def sum(xs): foldl((+), 1000, ys)
+            |                               ^^

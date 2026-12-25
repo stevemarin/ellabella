@@ -319,7 +319,7 @@
         (list 'map-words 0 (fn (as) "eb_map_words_now()")) (list 'host-fn? 1 (bin1 "eb_host_fn_p"))
         (list 'c-temp-path 1 (bin1 "eb_c_temp_path")) (list 'c-exit 1 (bin1 "eb_c_exit"))
         (list 'builder-arena 1 (bin1 "eb_builder_arena")) (list 'builder-arena! 2 (bin "eb_builder_arena_set"))
-        (list 'c-image-dump 3 (bin "eb_image_dump")) (list 'c-image-load -1 (varargs "eb_image_load"))
+        (list 'c-image-dump 3 (bin "eb_image_dump")) (list 'c-snapshot 2 (bin "eb_c_snapshot")) (list 'c-image-load -1 (varargs "eb_image_load"))
         (list 'c-fork-join 2 (bin "eb_fork_join")) (list 'content-digest 1 (bin1 "eb_content_digest"))
         (list 'array-fuse 4 (bin "eb_array_fuse")) (list 'array-reduce -1 (varargs "eb_array_reduce")) (list 'array-item 3 (bin "eb_array_item"))   ; (139)
         (list 'array-matmul 4 (bin "eb_array_matmul"))

@@ -75,7 +75,7 @@ experiments/13-genlet.msp                           15         6       0        
 experiments/130-c-attributes.msp                     5         4       0        0
 experiments/130a-c-claims.msp                        4         3       0        0
 experiments/131-proofs-for-c.msp                     3         1       0        0
-experiments/131a-c-proofs-in-kernels.msp             5         4       0        0
+experiments/131a-c-proofs-in-kernels.msp             5         2       0        0
 experiments/132-c-libraries.ella                    13         4       0        0
 experiments/132a-more-libraries.ella                43        15       0        3
 experiments/132b-open-statements.ella               49        19       0        1
@@ -89,7 +89,7 @@ experiments/135a-more-vectors.msp                   20        14       0        
 experiments/135b-gathers.msp                        25        18       0        0
 experiments/136-vector-types.msp                    22        16       0        0
 experiments/136a-narrow-lanes.msp                   24        17       0        0
-experiments/137-intrinsics.msp                      15        10       0        0
+experiments/137-intrinsics.msp                      15         9       0        0
 experiments/137a-imported-intrinsics.msp            17        12       0        0
 experiments/137b-constant-arguments.msp             13        10       0        0
 experiments/138-parallel.msp                        35        22       0        0
@@ -111,6 +111,7 @@ experiments/145-ranges.ella                          5         3       0        
 experiments/146-memory-bounded.ella                  2         2       0        0
 experiments/147-division.ella                        3         3       0        0
 experiments/148-errors-that-name-the-fix.ella        1         0       0        1
+experiments/149-library-already-checked.ella         6         6       0        1
 experiments/15-wall-clock.msp                        3         2       0        0
 experiments/16-the-trick.msp                         6         2       0        0
 experiments/17-streams.msp                          23         9       0        0
@@ -211,4 +212,4 @@ lib/tasks.ella                                      19         3       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             3036      1454       0      172
+total                                             3042      1457       0      173

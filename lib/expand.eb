@@ -101,7 +101,7 @@
         ex-splice-located ex-syntax ex-syntax-env ex-syntax-datum ex-syntax-n ex-syntax-module
         ex-nth ex-var-binding? ex-splice? ex-module-build? ex-config ex-fn-asts ex-source-path ex-check-forms ex-dotted-misfit path-join
         ex-instance ex-instance-fn ex-instances ex-ev ex-index ex-declared-all test-report
-        repl-start! repl-expand repl-def-name repl-own? repl-def-hash repl-run-form repl-register! repl-define!)
+        run-preludes! load-library! repl-start! repl-expand repl-def-name repl-own? repl-def-hash repl-run-form repl-register! repl-define!)
 
 ;; ---------------------------------------------------------------- state
 (def (ex-init! cfg read)
@@ -141,6 +141,7 @@
         (push! s "") (push! s "")          ; 68, 69: where the splice call being expanded is (132b), why a unit wasn't made (154)
         (push! s #f)                       ; 70: the local functions the evaluator applies, lifted when hot (lift.eb, 143)
         (push! s #f)                       ; 71: the last two of them compiled code called, for the runtime to call (144)
+        (push! s #f) (push! s #f)          ; 72, 73: starting from a snapshot, (fn (library files, the program's instance)), and its checkers (149)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -1031,15 +1032,30 @@
 ;; forms) -> #t to run them: the level check of the whole program, once it
 ;; is expanded (cli.py's, check.eb's check-forms).
 (def (run-source file text checked)
-  (do (run-preludes!)
+  (let source (source-forms text file)   ; read first: what it imports says what it can start from (149)
+   (do (if (eq? (st 72) #f) (run-preludes!) ((st 72) (library-imports source file) (inst-key file 0)))
       (let pc (new-ctx file 0 #t (st 16) #t)
         (do (st-set! 27 pc)
             (st-set! 49 (if (ends-with? file ".ella") 'value #f))   ; (104)
-            (let forms (expand-forms (source-forms text file) pc)
+            (let forms (expand-forms source pc)
               (let fs (if (eq? checked #f) forms (checked forms))   ; (checked forms): the forms to run, or #f
                 (cond ((eq? fs #f) nil)
                       ((st 58) (do (st-set! 26 'eval) (ex-run-forms fs)))   ; --erased (113): built staged, run unstaged
-                      (else (ex-run-forms fs)))))))))
+                      (else (ex-run-forms fs))))))))))
+;; The standard library's files a program's forms import, in order, each
+;; once (149): what a snapshot holds loaded, and checked (native.eb).
+(def (library-imports forms file)
+  (let* ((lib (string-append (config 'stdlib) "/lib")) (d (dirname file)) (dir (if (equal? d "") "." d)))
+    (letrec go (fn (forms acc)
+                 (if (null? forms) (rev acc)
+                     (let fs (if (core? (car forms)) (core-items (car forms)) (vector))
+                       (if (and (> (vector-length fs) 1) (eq? (vector-ref fs 0) 'import) (str? (vector-ref fs 1)))
+                           (let r (try (fn () (import-path dir (vector-ref fs 1))))
+                             (go (cdr forms) (if (and (car r) (equal? (dirname (cdr r)) lib) (not (in-list? (cdr r) acc))) (cons (cdr r) acc) acc)))
+                           (go (cdr forms) acc)))))
+      (go forms nil))))
+(def (load-library! path checked)  ; path's module made, its forms checked, then run, before the program's
+  (ex-run-forms (checked (cdr (instantiate path 0)))))
 
 ;; The Python prelude, then prelude.eb, run, its splices the program's
 (def (run-preludes!)
