@@ -3351,7 +3351,7 @@
   (let r (c-image-dump v (genv-globals (st 6)) fork?)
     (if (car r) (cdr r)
         (error (if (transient? (cdr r)) "NotImageable: not imageable: a Builder is a resource"   ; the prototype's words
-                   (string-append "NotImageable: not imageable: " (show-value (cdr r))
+                   (string-append "NotImageable: not imageable: " (if (and (record-of? (cdr r) 'prim) (sym? (record-get (cdr r) 'prim 0))) (string-append (symbol->string (record-get (cdr r) 'prim 0)) ", ") "") (show-value (cdr r))
                                   " is a host function (compiled code), a resource"))))))
 (def (img-load text fork? renames)
   (let* ((offset (st 0)) (r (c-image-load text (genv-globals (st 6)) (st 6) fork? (if fork? 0 offset) renames)))
@@ -4297,6 +4297,8 @@
         ((eq? op 'error-text)            ; (104) error's message, its arguments a, in a .ella program
          (let r (try (fn () (show-print (map (fn (x) (if (str? x) x (surface-text x (st 49)))) a))))
            (if (car r) (cdr r) #f)))
+        ((eq? op 'package-reader)        ; (149b) an image's: a library's own only
+         (if (bytes-at? a (path-join (ex-config 'stdlib) "lib") 0) (package-reader-at a) #f))
         ((eq? op 'said) (let r (try (fn () (said a))) (if (car r) (cdr r) #f)))   ; (152) a value in a trap's message
         (else (error "hosted: a unit asked for" op))))
 

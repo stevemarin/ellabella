@@ -32,7 +32,7 @@ print("another program's errors, with the call that passed the value:")
 for l in split_lines(in_dir("./eb b.ella 2>&1")): print("   ", l)
 print("snapshots:", snapshots(), " with another library:", in_dir("./eb c.ella"), in_dir("./eb c.ella"), " snapshots:", snapshots())
 print("interpreted, its own:", in_dir("./eb --interpret a.ella"), in_dir("./eb --interpret a.ella"), " snapshots:", snapshots())
-print("a library whose C is loaded has none, and runs:", in_dir("./eb d.ella"), in_dir("./eb d.ella"), in_dir("grep -al '^none' tmp/eb-c-*/*.snap | wc -l | tr -d ' '"))
+print("a library whose C is loaded has one too (149b):", in_dir("./eb d.ella"), in_dir("./eb d.ella"), " snapshots:", snapshots(), " that say none:", in_dir("grep -al '^none' tmp/eb-c-*/*.snap | wc -l | tr -d ' '"))
 
 print("=== the start")
 def ms(script): value_or(string->int(in_dir(string_append("s=$(date +%s%N); ", string_append(script, "; echo $((($(date +%s%N) - s) / 1000000))"))), 10), 0)

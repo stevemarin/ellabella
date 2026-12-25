@@ -5438,11 +5438,14 @@ static void eb_img_item(eb_imager *w, V v) {
   else if (eb_kind_is(v, K_STR)) eb_img_bytes(t, " \"", EB_STR_BYTES(v), EB_STR_LEN(v));
   else if (eb_kind_is(v, K_CLO)) w->bad = v;
   else if (eb_kind_is(v, K_REC) && EB_OBJ(v)[1] == w->genv) eb_text_puts(t, " G");
-  else if (eb_kind_is(v, K_REC) && EB_OBJ(v)[1] == w->prim) {
+  else if (eb_kind_is(v, K_REC) && EB_OBJ(v)[1] == w->prim && (EB_NSHOWN(EB_OBJ(v)) < 2 || eb_kind_is(EB_OBJ(v)[3], K_CLO))) { /* but one a library
+      made of a function of its own (parallel.eb's) is an object as any other (149b) */
     V name = EB_NSHOWN(EB_OBJ(v)) > 1 ? EB_OBJ(v)[2] : EB_NIL;
     V *at = EB_ISSYM(name) ? eb_map_place(w->prims, name, "image") : 0;
     if (!at || *at != v) {
-      w->bad = v;
+      if (EB_NSHOWN(EB_OBJ(v)) == 5 && eb_kind_is(EB_OBJ(v)[5], K_STR) && eb_service("package-reader", EB_OBJ(v)[5], EB_NIL, EB_NIL) != EB_FALSE)
+        eb_img_bytes(t, " R", EB_STR_BYTES(EB_OBJ(v)[5]), EB_STR_LEN(EB_OBJ(v)[5])); /* a library's read-file, by its directory (149b) */
+      else w->bad = v;
       return;
     }
     long *seen = eb_idmap_slot(&w->syms, v);
@@ -5606,6 +5609,12 @@ static V eb_unimg_item(eb_unimager *r) {
     V *at = eb_map_place(r->prims, eb_intern(name), "image-load");
     if (!at) eb_trap("image-load: the image names a primitive this program doesn't have");
     return *at;
+  }
+  case 'R': { /* a library's read-file (149b) */
+    p = eb_unimg_bytes(r, &len);
+    V f = eb_service("package-reader", eb_string(p, len), EB_NIL, EB_NIL);
+    if (f == EB_FALSE) eb_trap("image-load: the image reads files of a package");
+    return f;
   }
   case 's': {
     p = eb_unimg_bytes(r, &len);

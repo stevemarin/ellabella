@@ -636,6 +636,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   Units are built with `-g1` for it, and C that hosted.eb writes must store `eb_pos` on a line before a call, not on
   the call's. Patched code notes its calls as the error passes them. native.eb's `calls-out` prints them, from
   `call-note`.
+- Since 149b a primitive whose function is a closure of the program's own is written in an image as any record, and a
+  library's `read-file` as an `R` and its directory, made again by `package-reader-at` when it is loaded; one of a
+  package's isn't.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

@@ -97,7 +97,7 @@
 (export cache-report basename ex-init! in-arena arena-what run-program run-source ex-run-forms ex-prims src->core
         ex-state ex-state-set! ex-protect ex-ctx-splices ex-ctx-lookup ex-ctx-stdlib? ex-ctx-program?
         ex-ctx-path ex-effect-name? ex-privileged? ex-global? ex-defined? ex-keyword?
-        ex-unbound-in-bracket ex-stage-error ex-lang-error ex-package-reader ex-generated-effect
+        ex-unbound-in-bracket ex-stage-error ex-lang-error ex-package-reader package-reader-at ex-generated-effect
         ex-basename ex-statement? ex-clip-flat ex-splice-of ex-splice-fn ex-splice-fixed ex-here
         ex-splice-located ex-syntax ex-syntax-env ex-syntax-datum ex-syntax-n ex-syntax-module
         ex-nth ex-var-binding? ex-splice? ex-module-build? ex-config ex-fn-asts ex-source-path ex-check-forms ex-dotted-misfit path-join
@@ -1041,7 +1041,7 @@
          (string-concat (list "{" (string-join-with " " (map (fn (k) (string-concat (list (value-canon k flags) ":" (value-canon (map-get v k) flags))))
                                                               (map-keys v))) "}")))
         ((code-value? v) (string-append "code " (core-canon (closed-ast v) (transient empty-map) (transient empty-map) flags 0)))
-        ((and (prim? v) (= (length (record-fields v)) 3)) (string-append "prim " (symbol->string (record-get v 'prim 0))))
+        ((and (prim? v) (or (= (length (record-fields v)) 3) (str? (record-get v 'prim 3)))) (string-append "prim " (symbol->string (record-get v 'prim 0))))
         ((and (record? v) (not (transient? v)) (not (core-closure? v)) (not (prim? v)) (not (host-fn? v)))
          (string-append "record " (show-value v)))
         (else (do (impure! flags) "?"))))
@@ -1277,17 +1277,18 @@
   (error (string-append "unbound variable " (symbol-name e) " in a bracket, when its code was built")))
 (def (ex-stage-error msg) (stage-error msg))
 (def (ex-lang-error msg) (lang-error msg))
-(def (ex-package-reader c)         ; read-file for stage -1 code: files under the module's directory only (26), or,
+(def (ex-package-reader c) (package-reader-at (cx c 5)))
+(def (package-reader-at dir)       ; read-file for stage -1 code: files under the module's directory only (26), or,
   (letrec from (fn (d p next)      ; a splice's, under that of the module that calls it (132a)
                   (let full (path-join d p)
                     (if (starts-with? full (string-append d "/"))
                         (let r (try (fn () (read-text full))) (if (car r) (esc-read! full (cdr r)) (next (cdr r))))
                         (lang-error (string-append "read-file at stage -1: " p " is outside the package")))))
-    (make-prim 'read-file
+    (make-record 'prim 'read-file
                (fn (a) (let p (vector-ref a 0)
-                         (from (cx c 5) p (fn (m) (if (or (null? (st 12)) (equal? (cx (st 12) 5) (cx c 5))) (error m)
+                         (from dir p (fn (m) (if (or (null? (st 12)) (equal? (cx (st 12) 5) dir)) (error m)
                                                       (from (cx (st 12) 5) p (fn (m) (error m))))))))
-               1)))
+               1 dir)))   ; which an image has in its place (149b)
 (def (ex-generated-effect e name)  ; an effect named in a surface splice's body: generated (R6)
   (make-prim e (fn (a) (if (generating?) (build-code name (vec->list a))
                            (stage-error (string-append (symbol-name e) " is an effect: in a splice's body it is generated, and "
