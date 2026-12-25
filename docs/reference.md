@@ -145,11 +145,11 @@ and        = shift { ( "&" | ".&" ) shift }
 shift      = sum { ( "<<" | ">>" | ".<<" | ".>>" ) sum }
 sum        = term { ( "+" | "-" | "+%" | "-%" | ".+" | ".-" ) term }
 term       = unary { ( "*" | "/" | "%" | "*%" | ".*" | "./" | ".%" | "@" ) unary }
-unary      = "-" unary | "~" unary | ".-" unary | ".~" unary | operand [ "**" unary ]
+unary      = "-" unary | "~" unary | ".-" unary | ".~" unary | operand [ ( "**" | ".**" ) unary ]
 operand    = "$" operand | postfix
 postfix    = primary { [ "." ] "(" [ args ] ")" | "[" [ keys ] "]" [ "(" [ args ] ")" ] | "." name }
 args       = arg { "," arg }          arg = expr [ ":" type ] [ "=" expr ]    "=" in a def's header only
-keys       = key { "," key }          key = expr [ ":" type ]
+keys       = key { "," key }          key = expr [ ":" type ] | [ bits ] ".." [ "by" bits ] | ( ".." | "..=" ) bits [ "by" bits ]
 primary    = number | string | fstring | "'" quoted | "true" | "false" | "nil" | name | "it"
            | "if" expr ":" body { "elif" expr ":" body } [ "else" ":" body ]
            | "fn" "(" [ args ] ")" [ "->" type ] ":" body
@@ -178,58 +178,59 @@ the statement's argument, not an index or a call: `for [a, b] in ps`, `assert [x
 
 Each `.ella` statement becomes one S-expression, the same way every time:
 
-| surface                                    | S-expression                                                                                     |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `h a b`, `h` a name                        | `(h a b)`: `h` must be a splice or Core form                                                     |
-| `h a: block`                               | `(h a (%block line ...))`                                                                        |
-| `h a: e` (one line)                        | `(h a e)`                                                                                        |
-| `e: block`, `e` one expression             | `(e (%block ...))`: a clause                                                                     |
-| `p if g: e`                                | `((%guard p g) e)`: a guarded clause                                                             |
-| `f(a, b)`, `f[k](x)`, `f[k]()`, `e[k]`     | `(f a b)`, `(f ([] k) x)`, `((f ([] k)))`, `(index e k)`                                         |
-| `f(x: t)` in a def's header                | `(f (x t))`                                                                                      |
-| `def f(x, y = e): b`                       | `(def (f x y) b)`, then `(def (f·d1 x) (f x e))`                                                 |
-| `f[ord: i](x)`                             | `(apply-with-instances f (list i) (list x))`                                                     |
-| `m[h: i]`                                  | `(with-instance m i)`                                                                            |
-| `x = e`, `var x = e`                       | `(%= x e)`, `(var x e)`                                                                          |
-| `x = e`, `x` a `var` of a block above      | `(set! x e)`                                                                                     |
-| `x: t = e`                                 | `(%= x (typed-value 'x (%typed-type t) e))`                                                      |
-| `if c: a elif d: b else: e`                | `(if c a (if d b e))`                                                                            |
-| `fn(x): e`, `x => e`, `(x, y) => e`        | `(fn (x) e)`, `(fn (x) e)`, `(fn (x y) e)`                                                       |
-| `f(a) fn(x):` and a block                  | `(f a (fn (x) ...))`                                                                             |
-| `` `(e) ``, `quote:` and a block, `$e`     | `(code e)`, `(code (%block ...))`, `(esc e)`                                                     |
-| `'x`, `'(a b)`, `[a, b]`, `nil`            | `(quote x)`, `(quote (a b))`, `(list a b)`, `()`                                                 |
-| `a . b`, `[a, ..r]`, `[a, .., z]`          | `(cons a b)`, `(cons a r)`, `(%ends (list a) (list z))`                                          |
-| `{k: v}`, `{k: v, ..}`, `{k: v, ..r}`      | `(%map (k v))`, `(%map-open (k v))`, `(%map-rest r (k v))`                                       |
-| `a == b`, `a != b`, `a % b`, `x in s`      | `(equal? a b)`, `(not (equal? a b))`, `(mod a b)`, `(in x s)`                                    |
-| `x not in s`, `a ** b`                     | `(not (in x s))`, `(** a b)`                                                                     |
-| `f"a{x}{y:8}{z:.2f}"`                      | `(string-append "a" (%text x) (%wide (%text y) 8) (%fixed z 2))`                                 |
-| `[e for x in xs]`                          | `(map (fn (x) e) xs)`                                                                            |
-| `[e for x in xs if c]`                     | `foldl`s in one another, over a list turned at the end                                           |
-| `{k: v for x in xs}`                       | `(foldl (fn (%acc x) (map-set %acc k v)) empty-map xs)`                                          |
-| `a / b`, `a // b`                          | `(float-div a b)`, `(// a b)`                                                                    |
-| `p.x`, `p with x: 1`                       | `(%field p x)`, `(%with p (x 1))`                                                                |
-| `a .+ b`, `.-a`, `f.(a)`, `a .!= b`        | `(dotted + a b)`, `(dotted negate a)`, `(dotted (call f) a)`, `(dotted not (dotted equal? a b))` |
-| `a @ b`, `a[1..3, _]`                      | `(matmul a b)`, `(index a (index-span 1 3) '_)`                                                  |
-| `a & b`, `a ^ b`, `~a`, `a << b`, `a >> b` | `(bit-and a b)`, `(bit-xor a b)`, `(bit-not a)`, `(bit-shl a b)`, `(bit-sar a b)`                |
-| `a \| b`                                   | `(%bar a b)`: a type's union, elsewhere `(bit-or a b)`                                           |
-| `x >>> f >>> g(it)`, `>>> f`               | `(%pipe x f (g %it))`, `(fn (%pv) (%pipe %pv f))`                                                |
-| `inspect`, `inspect(a, x)`                 | `(%inspect print)`, `(%inspect print a x)`                                                       |
-| `a..b by c`, `a..=b by c`                  | `(range-by a b c)`, `(range-through a b c)`; in `[ ]`, `(index-steps a b c)`                     |
-| `a..b`, `a..=b`                            | `(range a b)`, `(range a (+ b 1))`                                                               |
-| `for x in xs: body`                        | `(for (in x xs) body)`                                                                           |
-| `for x in xs, a = e: body`                 | `(for (in x xs) (%acc a e) body)`                                                                |
-| `while c: body`, `while c, a = e: body`    | `(while c body)`, `(%while c (%acc a e) body)`                                                   |
-| `(+)`, `(=)`, `()`, `(a, b)`               | `+`, `=`, `(%tuple)`, `(%tuple a b)`                                                             |
-| `x = e` at the top of a file               | `(def x e)`                                                                                      |
-| `[a, b] = e` at the top of a file          | `(def %dN (%let-pattern ...))`, then a `def` per name                                            |
-| a top-level form holding a `$`             | `(esc (code form))`: the form, quoted (45)                                                       |
-| `splice f(p, ...): b`                      | `(def~ (f . %args) (splice-args 'f '(spec ...) %args (fn (p ...) b)))`                           |
-| `@d(a)` then `def f...`                    | `(d a (def f ...))`                                                                              |
-| `@d(a)` then another declaration of `x`    | the declaration, then `(d a x)`                                                                  |
-| `import static "m" x`                      | `(import~ "m" x)`                                                                                |
-| `record r(...)`, `variant v: ...`          | the declaration, then `(typed-record r)`                                                         |
-| `trait t[a]: ...`                          | the trait, then `(trait-default t m)` per default                                                |
-| `instance i: t[a]: ...`                    | `(instance (%named i) t[a] ...)`                                                                 |
+| surface                                    | S-expression                                                                                      |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `h a b`, `h` a name                        | `(h a b)`: `h` must be a splice or Core form                                                      |
+| `h a: block`                               | `(h a (%block line ...))`                                                                         |
+| `h a: e` (one line)                        | `(h a e)`                                                                                         |
+| `e: block`, `e` one expression             | `(e (%block ...))`: a clause                                                                      |
+| `p if g: e`                                | `((%guard p g) e)`: a guarded clause                                                              |
+| `f(a, b)`, `f[k](x)`, `f[k]()`, `e[k]`     | `(f a b)`, `(f ([] k) x)`, `((f ([] k)))`, `(index e k)`                                          |
+| `f(x: t)` in a def's header                | `(f (x t))`                                                                                       |
+| `def f(x, y = e): b`                       | `(def (f x y) b)`, then `(def (f·d1 x) (f x e))`                                                  |
+| `f[ord: i](x)`                             | `(apply-with-instances f (list i) (list x))`                                                      |
+| `m[h: i]`                                  | `(with-instance m i)`                                                                             |
+| `x = e`, `var x = e`                       | `(%= x e)`, `(var x e)`                                                                           |
+| `x = e`, `x` a `var` of a block above      | `(set! x e)`                                                                                      |
+| `x: t = e`                                 | `(%= x (typed-value 'x (%typed-type t) e))`                                                       |
+| `if c: a elif d: b else: e`                | `(if c a (if d b e))`                                                                             |
+| `fn(x): e`, `x => e`, `(x, y) => e`        | `(fn (x) e)`, `(fn (x) e)`, `(fn (x y) e)`                                                        |
+| `f(a) fn(x):` and a block                  | `(f a (fn (x) ...))`                                                                              |
+| `` `(e) ``, `quote:` and a block, `$e`     | `(code e)`, `(code (%block ...))`, `(esc e)`                                                      |
+| `'x`, `'(a b)`, `[a, b]`, `nil`            | `(quote x)`, `(quote (a b))`, `(list a b)`, `()`                                                  |
+| `a . b`, `[a, ..r]`, `[a, .., z]`          | `(cons a b)`, `(cons a r)`, `(%ends (list a) (list z))`                                           |
+| `{k: v}`, `{k: v, ..}`, `{k: v, ..r}`      | `(%map (k v))`, `(%map-open (k v))`, `(%map-rest r (k v))`                                        |
+| `a == b`, `a != b`, `a % b`, `x in s`      | `(equal? a b)`, `(not (equal? a b))`, `(mod a b)`, `(in x s)`                                     |
+| `x not in s`, `a ** b`                     | `(not (in x s))`, `(** a b)`                                                                      |
+| `f"a{x}{y:8}{z:.2f}"`                      | `(string-append "a" (%text x) (%wide (%text y) 8) (%fixed z 2))`                                  |
+| `[e for x in xs]`                          | `(map (fn (x) e) xs)`                                                                             |
+| `[e for x in xs if c]`                     | `foldl`s in one another, over a list turned at the end                                            |
+| `{k: v for x in xs}`                       | `(foldl (fn (%acc x) (map-set %acc k v)) empty-map xs)`                                           |
+| `a / b`, `a // b`                          | `(float-div a b)`, `(// a b)`                                                                     |
+| `p.x`, `p with x: 1`                       | `(%field p x)`, `(%with p (x 1))`                                                                 |
+| `a .+ b`, `.-a`, `f.(a)`, `a .!= b`        | `(dotted + a b)`, `(dotted negate a)`, `(dotted (call f) a)`, `(dotted not (dotted equal? a b))`  |
+| `a @ b`, `a[1..3, _]`                      | `(matmul a b)`, `(index a (index-span 1 3) '_)`                                                   |
+| `a & b`, `a ^ b`, `~a`, `a << b`, `a >> b` | `(bit-and a b)`, `(bit-xor a b)`, `(bit-not a)`, `(bit-shl a b)`, `(bit-sar a b)`                 |
+| `a \| b`                                   | `(%bar a b)`: a type's union, elsewhere `(bit-or a b)`                                            |
+| `x >>> f >>> g(it)`, `>>> f`               | `(%pipe x f (g %it))`, `(fn (%pv) (%pipe %pv f))`                                                 |
+| `inspect`, `inspect(a, x)`                 | `(%inspect print)`, `(%inspect print a x)`                                                        |
+| `a[lo..]`, `a[..hi]`, `a[.. by c]`         | `(index a (index-span lo '_))`, `(index a (index-span '_ hi))`, `(index a (index-steps '_ '_ c))` |
+| `a..b by c`, `a..=b by c`                  | `(range-by a b c)`, `(range-through a b c)`; in `[ ]`, `(index-steps a b c)`                      |
+| `a..b`, `a..=b`                            | `(range a b)`, `(range a (+ b 1))`                                                                |
+| `for x in xs: body`                        | `(for (in x xs) body)`                                                                            |
+| `for x in xs, a = e: body`                 | `(for (in x xs) (%acc a e) body)`                                                                 |
+| `while c: body`, `while c, a = e: body`    | `(while c body)`, `(%while c (%acc a e) body)`                                                    |
+| `(+)`, `(=)`, `()`, `(a, b)`               | `+`, `=`, `(%tuple)`, `(%tuple a b)`                                                              |
+| `x = e` at the top of a file               | `(def x e)`                                                                                       |
+| `[a, b] = e` at the top of a file          | `(def %dN (%let-pattern ...))`, then a `def` per name                                             |
+| a top-level form holding a `$`             | `(esc (code form))`: the form, quoted (45)                                                        |
+| `splice f(p, ...): b`                      | `(def~ (f . %args) (splice-args 'f '(spec ...) %args (fn (p ...) b)))`                            |
+| `@d(a)` then `def f...`                    | `(d a (def f ...))`                                                                               |
+| `@d(a)` then another declaration of `x`    | the declaration, then `(d a x)`                                                                   |
+| `import static "m" x`                      | `(import~ "m" x)`                                                                                 |
+| `record r(...)`, `variant v: ...`          | the declaration, then `(typed-record r)`                                                          |
+| `trait t[a]: ...`                          | the trait, then `(trait-default t m)` per default                                                 |
+| `instance i: t[a]: ...`                    | `(instance (%named i) t[a] ...)`                                                                  |
 
 The reader also makes forms and names a program never writes. Each list it makes is `(%at (line . column) item ...)`,
 which the command line turns into a form that knows its line and column; a statement is
@@ -736,21 +737,23 @@ of the same element, and `elements` gives the lists back. `array_as('u8, a)` kee
 any of the six.
 
 - **Indexing.** Axes and indices count from 0. `a[i, j]` is an element, and with fewer keys, a range `lo..hi`, one with
-  a step, `lo..hi by k` (139c), or `_` (all of an axis) a **view**: other strides over the same elements, no copy.
-  `transpose`, `permute`, `broadcast` and, where the elements are next to each other, `reshape` are views too.
+  a step, `lo..hi by k` (139c), one with an end left out, `lo..`, `..hi` or `..` (151b), or `_` (all of an axis) a
+  **view**: other strides over the same elements, no copy. `transpose`, `permute`, `broadcast` and, where the elements
+  are next to each other, `reshape` are views too.
 - **Shapes while a bracket is made** (139c). Where a bracket is built, `` `(fn(x): x .+ a .* b) ``, the shapes of the
   arrays put into it are known, so two that don't fit are an error there, not when it runs. What isn't known until
   then, as `x`'s shape, is still checked then.
-- **Element by element.** An operator with a dot, `.+ .- .* ./ .% .& .| .^ .<< .>> .== .!= .< .<= .> .>=` and `.~`
+- **Element by element.** An operator with a dot, `.+ .- .* ./ .** .% .& .| .^ .<< .>> .== .!= .< .<= .> .>=` and `.~`
   (bits, of integers: 133c), and `f.(a, b)` for any function, as in Julia. Shapes are aligned from the last axis and a
   size of 1 is stretched, as in NumPy; a number goes with any shape, and any other difference is an error naming the
-  shapes, found while the file is built where the arrays are constants. An integer never meets a float. An expression
-  of them is one loop and makes one array: `dotted` hands its whole tree to the array's `dotted` instance. What is
-  stretched within it is computed once. `.and`, `.or` and `.not` are for bools. In `f.(a)`, a def that computes with
-  numbers alone (operators, names for values, `if`, and defs like it) becomes part of the loop; so does a function
-  written there, `(x => x * k).(a)` (139b), of operators, numbers, names of numbers and calls of such defs (139c); any
-  other `f` is called for each element, row by row. A large expression, and a reduction of a whole one, is computed by
-  every processor, with the same result.
+  shapes, found while the file is built where the arrays are constants. An integer never meets a float, but in `./` and
+  `.**`; `a .** b` of integers is exact, an error past 64 bits or with a `b` less than 0 (151b). An expression of them
+  is one loop and makes one array: `dotted` hands its whole tree to the array's `dotted` instance. What is stretched
+  within it is computed once. `.and`, `.or` and `.not` are for bools. In `f.(a)`, a def that computes with numbers
+  alone (operators, names for values, `if`, and defs like it) becomes part of the loop; so does a function written
+  there, `(x => x * k).(a)` (139b), of operators, numbers, names of numbers and calls of such defs (139c); any other
+  `f` is called for each element, row by row. A large expression, and a reduction of a whole one, is computed by every
+  processor, with the same result.
 - **Index notation** (139a). `array(a[i, k] * v[k] for i, k)` has an element for each `i` and `k`, whose ranges are the
   axes they index: an index along axes of two sizes is an error, as is one no array has. `sum(e for k)`, and the other
   reductions, is over `k`, alone or inside: `array(sum(a[i, k] * b[k, j] for k) for i, j)`. `a[i, i]` is a diagonal,

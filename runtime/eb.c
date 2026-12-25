@@ -6013,7 +6013,7 @@ static const eb_cell *eb_ablock_in(const eb_ain *x, int64_t at, int64_t step, in
 }
 enum { A_ADD, A_SUB, A_MUL, A_FADD, A_FSUB, A_FMUL, A_FDIV, A_IDIV, A_MOD, A_LT, A_LE, A_EQ, A_FLT, A_FLE, A_FEQ, A_NOT, A_AND,
        A_OR, A_NEG, A_FNEG, A_SQRT, A_EXP, A_LOG, A_SIN, A_COS, A_TAN, A_ATAN, A_FLOOR, A_CEIL, A_TRUNC, A_ROUND, A_ATAN2, A_POW,
-       A_FLOAT, A_INT, A_SAME, A_FSAME, A_IF, A_LET, A_RATIO, A_FFLOOR, A_XOR, A_SHL, A_SAR, A_BNOT, A_COPY = 50 }; /* A_COPY + k: the block k from the stack's bottom, again (139a) */
+       A_FLOAT, A_INT, A_SAME, A_FSAME, A_IF, A_LET, A_RATIO, A_FFLOOR, A_XOR, A_SHL, A_SAR, A_BNOT, A_IPOW, A_COPY = 50 }; /* A_COPY + k: the block k from the stack's bottom, again (139a) */
 static void eb_aover(void) { eb_trap("array: integer overflow: an element is 64 bits"); }
 /* the result may be an operand's own block, element on element: ivdep */
 #define EB_AEACH(e) do { _Pragma("GCC ivdep") for (int64_t i = 0; i < n; i++) e; } while (0)
@@ -6077,6 +6077,18 @@ EB_AFAST static void eb_aop(int op, eb_cell *r, const eb_cell *a, const eb_cell 
     if (bad) eb_trap("array: a shift is by 0 to 63 bits");
     if (op == A_SHL) EB_AEACH(r[i].i = (int64_t)((uint64_t)a[i].i << b[i].i));
     else EB_AEACH(r[i].i = a[i].i >> b[i].i);
+    break;
+  case A_IPOW: /* ** of integers (151b) */
+    for (int64_t i = 0; i < n; i++) {
+      int64_t x = a[i].i, y = b[i].i, z = 1;
+      if (y < 0) eb_trap("array: ** of integers takes a power of 0 or more: a float's may be less");
+      for (;;) {
+        if ((y & 1) && __builtin_mul_overflow(z, x, &z)) eb_aover();
+        if (!(y >>= 1)) break;
+        if (__builtin_mul_overflow(x, x, &x)) eb_aover();
+      }
+      r[i].i = z;
+    }
     break;
   case A_SQRT: EB_AEACH(r[i].f = sqrt(a[i].f)); break;
   case A_EXP: EB_AEACH(r[i].f = exp(a[i].f)); break;

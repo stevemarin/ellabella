@@ -114,7 +114,7 @@
           ((dotted-word? s j) (name-end s (+ j 1)))
           ((= c #\") (string-end s (+ j 1)))
           ((= c #\') (quoted-end s (+ j 1)))
-          ((or (bytes-at? s ">>>" j) (bytes-at? s "..=" j) (bytes-at? s ".==" j) (bytes-at? s ".!=" j) (bytes-at? s ".<=" j) (bytes-at? s ".>=" j) (bytes-at? s ".//" j) (bytes-at? s ".<<" j) (bytes-at? s ".>>" j)) (+ j 3))
+          ((or (bytes-at? s ">>>" j) (bytes-at? s "..=" j) (bytes-at? s ".==" j) (bytes-at? s ".!=" j) (bytes-at? s ".<=" j) (bytes-at? s ".>=" j) (bytes-at? s ".//" j) (bytes-at? s ".**" j) (bytes-at? s ".<<" j) (bytes-at? s ".>>" j)) (+ j 3))
           ((and (< (+ j 1) (string-length s)) (str-in? (substring s j (+ j 2)) two-byte-ops)) (+ j 2))
           (else (+ j 1)))))
 (def (token-kind s j e)               ; num name str quoted op, or field: p.x, a . without spaces
@@ -179,6 +179,7 @@
                  ((str-in? t '("-" ".-" ".." "..="))
                   (if (sym-in? prev '(operand close)) (if (str-in? t '("-" ".-")) 'binop 'range) 'prefix))
                  (else 'binop)))
+          ((and (eq? prev 'range) (and (eq? k 'name) (equal? t "by"))) 'after-range)   ; a[2.. by 2] (151b)
           ((and (eq? k 'name) (str-in? t fmt-keywords)) 'keyword)
           (else 'operand))))
 (def (gap prev cls spaced)            ; spaces between a token of class prev and one of class cls
@@ -186,6 +187,7 @@
         ((sym-in? cls '(close comma colon)) 0)
         ((sym-in? prev '(comma colon)) 1)
         ((eq? prev 'prefix) 0)
+        ((eq? cls 'after-range) 1)
         ((or (sym-in? cls '(field range)) (sym-in? prev '(field range))) 0)
         ((eq? cls 'open) (if (or (eq? prev 'binop) spaced) 1 0))
         (else 1)))

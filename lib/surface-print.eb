@@ -306,6 +306,7 @@
 (def (dotted-text e p)                 ; a .+ b, .-a, f.(a)
   (let* ((o (cadr e)) (o2 (if (eq? o '!=) (list '!= "!=" 4) (if (sym? o) (assoc o binary-ops) #f))))
     (cond ((and (pair? o2) (= (length e) 4)) (binary (string-append "." (cadr o2)) (caddr o2) (caddr e) (cadr (cddr e)) p))
+          ((and (eq? o '**) (= (length e) 4)) (let* ((a (ex (caddr e) 8)) (b (ex (cadr (cddr e)) 7))) (if (and (str? a) (str? b)) (paren (string-append a " .** " b) 7 p) #f)))
           ((and (eq? o 'not) (= (length e) 3)) (let a (ex (caddr e) 3) (if (str? a) (paren (string-append ".not " a) 3 p) #f)))
           ((and (eq? o 'bit-not) (= (length e) 3)) (let a (ex (caddr e) 7) (if (str? a) (paren (string-append ".~" a) 7 p) #f)))
           ((and (eq? o 'negate) (= (length e) 3)) (let a (ex (caddr e) 7) (if (str? a) (paren (string-append ".-" a) 7 p) #f)))

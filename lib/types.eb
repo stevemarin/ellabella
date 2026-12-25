@@ -1813,7 +1813,7 @@
 (def kc-f64-fns '(as-f32 sqrt exp log sin cos tan atan floor ceiling truncate round))
 (def (kc-prim name)
   (cond ((memq-sym name '(+ - *)) (cons 'n 'int))
-        ((eq? name 'float-div) (cons '(int int) 'float)) ((memq-sym name '(/ // mod +% -% *% unchecked-add bit-and bit-or bit-xor bit-shl bit-shr bit-sar unsigned-div unsigned-mod)) (cons '(int int) 'int))
+        ((eq? name 'float-div) (cons '(int int) 'float)) ((memq-sym name '(/ // ** mod +% -% *% unchecked-add bit-and bit-or bit-xor bit-shl bit-shr bit-sar unsigned-div unsigned-mod)) (cons '(int int) 'int))
         ((memq-sym name '(bit-not bit-count leading-zeros trailing-zeros)) (cons '(int) 'int)) ((eq? name 'unsigned-less) (cons '(int int) 'bool))
         ((memq-sym name '(= < > <= >=)) (cons '(int int) 'bool))
         ((memq-sym name '(eq? equal?)) (cons #f 'bool))
@@ -1988,6 +1988,8 @@
           ((and (memq-sym h '(// float-div)) (and (= (length ts) 2) (any-of? (fn (t) (eq? (kc-find kc t) 'float)) ts)))   ; (147) an integer beside a float is taken as one
            (do (kc-each (fn (t) (if (kc-int? kc t) nil (kc-unify kc t 'float (string-append "an argument of " (if (eq? h '//) "//" "/"))))) ts)
                res))
+          ((and (eq? h '**) (and (= (length ts) 2) (any-of? (fn (t) (eq? (kc-find kc t) 'float)) ts)))   ; (151b)
+           (do (kc-each (fn (t) (if (kc-int? kc t) nil (kc-unify kc t 'float "an argument of **"))) ts) 'float))
           ((eq? args 'vector)
            (let* ((arity (cond ((not (sym? res)) 2) ((eq? res 'set) 3) (else 1))) (elt (kc-tv kc)))
              (if (not (= (length ts) arity)) (kc-tv kc)

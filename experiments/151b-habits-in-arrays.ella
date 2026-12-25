@@ -1,0 +1,74 @@
+# 151b: what is typed by habit, in arrays and kernels
+#
+#   ./eb experiments/151b-habits-in-arrays.ella
+#
+# a .** b on arrays: of integers exact, or an error past 64 bits; with a float,
+# pow. ** in a kernel is the same. And an end of a range in [ ] may be left out:
+# s[2..], s[..3], a[.., 1], a[..=3], a[1.. by 2].
+#
+# The acceptance test: each of these on an array and in a kernel, against NumPy's
+# (151b/numpy.txt, which 151b/expected.py writes).
+
+import "../lib/array.eb"
+import "../lib/std.ella" compile split split_lines string->float
+import "151b/kernel.eb"
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: car(split_lines(cdr(r))))
+
+print("=== against NumPy")
+a = array(1..13)
+x = int->float.(a) .* 0.5
+m = reshape(array(0..12), [3, 4])
+ours = {
+    "cubes": a .** 3,
+    "by an array": a .** (a .% 4),
+    "floats squared": x .** 2,
+    "a float's roots": x .** 0.5,
+    "negative powers": x .** -1,
+    "powers of two": 2.0 .** (a .- 6),
+    "minus a square": 0 .- a .** 2,
+    "sum of squares": array([sum(a .** 2)]),
+    "from the third": a[2..],
+    "the first three": a[..3],
+    "through index 3": a[..=3],
+    "all": a[..],
+    "every second": a[.. by 2],
+    "every third from 1": a[1.. by 3],
+    "to 7 by 2": a[..7 by 2],
+    "rows from 1": m[1..],
+    "columns to 2": m[.., ..2],
+    "rows and columns": m[1.., 2..],
+    "a column's end": m[1.., 0],
+    "nothing": a[12..]
+}
+def numbers(s): list->vector(if s == "": [] else: map(t => value_or(string->float(t), -0.5), split(s, ",")))
+def flat(r): list->vector(elements(reshape(if array_kind(r) == 'f64: r else: int->float.(r), [size(r)])))
+def close(p, q): p == q or abs(p - q) <= 0.000000000001 * abs(q)
+def agree(ps, qs): vector_length(ps) == vector_length(qs) and foldl((ok, i) => ok and close(ps[i], qs[i]), true, 0..vector_length(ps))
+for l in split_lines(read_file("151b/numpy.txt")):
+    [what, es] = split(l, ";")
+    print(" ", what, agree(flat(map_get(ours, what, a)), numbers(es)))
+
+print("\n=== in a kernel")
+print("sums of powers:", power_sum(c_load)(10, 2), sum(array(1..11) .** 2), power_sum(c_load)(20, 13) == sum(array(1..21) .** 13))
+print("of a float:    ", horner(c_load)(0.5, 8), sum(0.5 .** array(0..8)), root(c_load)(2.0) == 2.0 ** 0.5)
+report("past 64 bits:  ", () => power_sum(c_load)(10, 40))
+report("of an array:   ", () => array([10]) .** 40)
+report("less than 0:   ", () => array([2, 3]) .** -1)
+report("in a kernel:   ", () => power_sum(c_load)(2, -1))
+print("one loop:      ", ((p, q) => p ** 2 + q ** 2).(array([3, 5]), array([4, 12])), (p => p ** 0.5).(array([4.0, 9.0])))
+
+print("\n=== strings and vectors")
+s = "hello"
+v = vector(1, 2, 3, 4)
+print(s[2..], s[..3], s[..], s[..=0], v[1..], v[..2], v[.. by 2])
+@compile
+def ends(s, v, k): [s[k..], s[..k], v[k..], v[..k], v[k..][0]]
+print(ends(s, v, 1), ends(s, v, 2) == [s[2..], s[..2], v[2..], v[..2], 3])
+report("too far:", () => s[9..])
+
+print("\n=== elsewhere it is an error")
+for file in ["no-end", "no-start"]:
+    print(cdr(run_process(["sh", "-c", f"../eb 151b/{file}.ella 2>&1"], "")))

@@ -342,7 +342,8 @@
             (error (string-append "index: a key proof for another map: " (clip (said kk) 30) " isn't in this one"))))
       (m-words! (if (map-has? m k) (make-record 'some (map-get m k)) (make-record 'none)))))
 (def (index-slice x k)              ; s[lo..hi], v[lo..hi] (151)
-  (let* ((lo (record-get k 'index-span 0)) (hi (record-get k 'index-span 1)) (step (record-get k 'index-span 2)) (n (if (str? x) (string-length x) (vector-length x))))
+  (let* ((lo (record-get k 'index-span 0)) (hi (record-get k 'index-span 1)) (step (record-get k 'index-span 2)) (n (if (str? x) (string-length x) (vector-length x)))
+         (lo (if (eq? lo '_) 0 lo)) (hi (if (eq? hi '_) n hi)))   ; an end left out (151b)
     (do (if (and (int? lo) (int? hi)) nil (error (string-append "a slice goes from an integer to one, not " (said lo) ".." (said hi))))
         (if (and (<= 0 lo) (and (<= lo hi) (<= hi n))) nil
             (error (string-append "the slice " (said lo) ".." (said hi) " is out of range for length " (show-int n))))
@@ -2098,11 +2099,11 @@
         (cons 'file-dir (program-dir))
         (cons 'exists? (fn (p) (file-exists? read p)))
         (cons 'source-path (fn (f) (ex-source-path f)))))
-(def (orig-prim? h)                ; is h, as a global, the primitive installed as h?
+(def (orig-prim? h)                ; is h, as a global, the primitive installed as h? ** is the prelude's (151b)
   (let gl (genv-globals (st 6))
-    (and (sym? h) (map-has? gl h)
+    (if (eq? h '**) #t (and (sym? h) (map-has? gl h)
          (let v (map-get gl h)        ; a function --compile compiled (compiled-def) is a prim named so too
-           (and (prim? v) (eq? (prim-name v) h) (not (and (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled))))))))
+           (and (prim? v) (eq? (prim-name v) h) (not (and (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled)))))))))
 (def (program-dir) (let c (st 27) (if (null? c) "." (vector-ref c 5))))
 (def (closed-kernel-ast c who)     ; c's closed Core, for offshore and kernel
   (do (if (code-value? c) nil (lang-error (string-append who " expects code, got " (said c))))
@@ -4811,7 +4812,7 @@
 ;; A tree is (op tree ...), a name, (const v) or (let name tree tree). Every
 ;; name in it is its own. An if's branches are both computed there: a def whose
 ;; other branch would trap is called again, element by element (inlining).
-(def tree-ops '((+ 2) (- 2) (* 2) (/ 2) (// 2) (float-div 2) (mod 2) (< 2) (<= 2) (> 2) (>= 2) (= 2) (equal? 2) (!= 2) (not 1) (negate 1) (sqrt 1) (exp 1) (log 1) (sin 1) (cos 1)
+(def tree-ops '((+ 2) (- 2) (* 2) (** 2) (/ 2) (// 2) (float-div 2) (mod 2) (< 2) (<= 2) (> 2) (>= 2) (= 2) (equal? 2) (!= 2) (not 1) (negate 1) (sqrt 1) (exp 1) (log 1) (sin 1) (cos 1)
                 (tan 1) (atan 1) (floor 1) (ceiling 1) (truncate 1) (round 1) (atan2 2) (pow 2) (int->float 1) (float->int 1)))
 (def (function-tree f n)
   (let* ((names (transient (vector))) (globals (genv-globals (st 6))) (name (if (or (core-closure? f) (tiered-value? f)) (global-named f globals) #f)))
@@ -4855,7 +4856,7 @@
                   (let v (tree-of (vector-ref xs 2) env names globals seen)
                     (if (eq? v #f) #f (tree-let (vector-ref xs 1) v names (fn (b) (tree-of (vector-ref xs 3) (cons b env) names globals seen))))))
                  ((and (eq? h 'if) (= n 4)) (let ts (tree-trees (tree-rest xs 1) env names globals seen) (if (eq? ts #f) #f (cons 'if ts))))
-                 ((and (map-has? globals h) (or (core-closure? (map-get globals h)) (tiered-value? (map-get globals h))))   ; another def's call: its arguments first
+                 ((and (not (eq? h '**)) (and (map-has? globals h) (or (core-closure? (map-get globals h)) (tiered-value? (map-get globals h)))))   ; another def's call: its arguments first
                   (let ts (tree-trees (tree-rest xs 1) env names globals seen)
                     (if (eq? ts #f) #f
                         (letrec go (fn (ts args)

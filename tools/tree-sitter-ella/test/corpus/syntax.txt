@@ -677,3 +677,44 @@ flip = .~a
     (identifier)
     (unary_expression
       (identifier))))
+
+==================
+ranges with an end left out, and powers of arrays
+==================
+
+a[2.., ..3, ..=n]
+v[..]
+v[1.. by 2]
+v[.. by 2]
+a .** 2
+
+---
+
+(source_file
+  (index
+    (identifier)
+    (keys
+      (open_range
+        (number))
+      (open_range
+        (number))
+      (open_range
+        (identifier))))
+  (index
+    (identifier)
+    (keys
+      (open_range)))
+  (index
+    (identifier)
+    (keys
+      (open_range
+        (number)
+        (number))))
+  (index
+    (identifier)
+    (keys
+      (open_range
+        (number))))
+  (binary_expression
+    (identifier)
+    (number)))

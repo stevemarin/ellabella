@@ -639,6 +639,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 149b a primitive whose function is a closure of the program's own is written in an image as any record, and a
   library's `read-file` as an `R` and its directory, made again by `package-reader-at` when it is loaded; one of a
   package's isn't.
+- Since 151b a range with an end left out is read only in `[ ]`: `a[lo..]` is `(index-span lo '_)`, whose `'_` each
+  `index` instance takes as its axis's end. `(%open-range lo)` is what the reader makes of `lo..` elsewhere, and is an
+  error.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

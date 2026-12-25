@@ -1,0 +1,7 @@
+;; ** in kernels: of integers it is exact or an error, of a float C's pow.
+(export power-sum horner root)
+(def (power-sum c-load) (c-load (kernel 'power-sum '(i64 i64) 'i64 `(fn (n k)
+  (letrec go (fn (i s) (if (> i n) s (go (+ i 1) (+ s (** i k))))) (go 1 0))))))
+(def (horner c-load) (c-load (kernel 'horner '(f64 i64) 'f64 `(fn (x n)
+  (letrec go (fn (i s) (if (= i n) s (go (+ i 1) (+ s (** x i))))) (go 0 0.0))))))
+(def (root c-load) (c-load (kernel 'root '(f64) 'f64 `(fn (x) (** x 0.5)))))

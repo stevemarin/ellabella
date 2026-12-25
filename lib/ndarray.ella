@@ -190,8 +190,8 @@ def view_at(a, keys):
                 else: go(cdr(ks), cdr(s), cdr(t), at + k * car(t), s2, t2)
             elif k == '_: go(cdr(ks), cdr(s), cdr(t), at, cons(n, s2), cons(car(t), t2))
             elif record_of?(k, 'index_span):
-                lo = record_get(k, 'index_span, 0)
-                hi = record_get(k, 'index_span, 1)
+                lo = if record_get(k, 'index_span, 0) == '_: 0 else: record_get(k, 'index_span, 0)      # an end left out (151b)
+                hi = if record_get(k, 'index_span, 1) == '_: n else: record_get(k, 'index_span, 1)
                 by = record_get(k, 'index_span, 2)
                 if not (int?(lo) and int?(hi) and 0 <= lo and lo <= hi and hi <= n): out_of(
                     string_append(show(lo), "..", show(hi)),
@@ -265,9 +265,9 @@ def broadcast(a, s):
 # A tree of operations is a leaf's number, or [op, tree, ...]. It runs as one
 # loop (runtime/eb.c's array-fuse), which allocates only its result: prog is
 # its operations after their operands, a number >= 100 a leaf's elements.
-def int_ops(): '((same 35) (+ 0) (- 1) (* 2) (/ 7) (// 7) (float-div 39) (mod 8) (< 9) (<= 10) (equal? 11) (negate 18) (int->float 33) (if 37)
+def int_ops(): '((same 35) (+ 0) (- 1) (* 2) (** 45) (/ 7) (// 7) (float-div 39) (mod 8) (< 9) (<= 10) (equal? 11) (negate 18) (int->float 33) (if 37)
                  (bit-and 16) (bit-or 17) (bit-xor 41) (bit-shl 42) (bit-sar 43) (bit-not 44) (%bar 17))
-def float_ops(): '((same 36) (+ 3) (- 4) (* 5) (/ 6) (float-div 6) (// 40) (< 12) (<= 13) (equal? 14) (negate 19) (sqrt 20) (exp 21) (log 22) (sin 23) (cos 24) (tan 25) (atan 26)
+def float_ops(): '((same 36) (+ 3) (- 4) (* 5) (** 32) (/ 6) (float-div 6) (// 40) (< 12) (<= 13) (equal? 14) (negate 19) (sqrt 20) (exp 21) (log 22) (sin 23) (cos 24) (tan 25) (atan 26)
                    (floor 27) (ceiling 28) (truncate 29) (round 30) (atan2 31) (pow 32) (float->int 34) (if 37))
 def bool_ops(): '((same 35) (equal? 11) (not 15) (and 16) (or 17) (if 37))
 def op_text(op): if op == 'equal? or op == 'same: "==" elif op == 'mod: "%" elif op == 'negate: "-" elif op == 'float_div: "/" elif assq(op, bit_texts()) != false: cdr(assq(op, bit_texts())) else: symbol->string(op)
@@ -275,15 +275,15 @@ def bit_texts(): [cons('bit_and, "&"), cons('bit_or, "|"), cons('%bar, "|"), con
 def op_kind(op, k): if op == '< or op == '<= or op == 'equal? or op == 'same: 'bool elif op == 'int->float or op == 'float_div: 'f64 elif op == 'float->int or op == '//: 'i64 else: k
 def op_arity(op): if op == 'if: 3 elif assq(
     op,
-    '((+ 0) (- 0) (* 0) (/ 0) (// 0) (float-div 0) (mod 0) (< 0) (<= 0) (equal? 0) (same 0) (and 0) (or 0) (atan2 0) (pow 0) (bit-and 0) (bit-or 0) (bit-xor 0) (bit-shl 0) (bit-sar 0) (%bar 0))
+    '((+ 0) (- 0) (* 0) (** 0) (/ 0) (// 0) (float-div 0) (mod 0) (< 0) (<= 0) (equal? 0) (same 0) (and 0) (or 0) (atan2 0) (pow 0) (bit-and 0) (bit-or 0) (bit-xor 0) (bit-shl 0) (bit-sar 0) (%bar 0))
 ) != false: 2 else: 1
 def assq(k, xs): if null?(xs): false elif car(car(xs)) == k: car(xs) else: assq(k, cdr(xs))
 
 def as_array(x): if int?(x) or float?(x) or eq?(x, true) or eq?(x, false): full(nil, x) else: x  # a function stays one
 
-# (147) the operands of / and //, an integer beside a float made one
+# (147) the operands of /, // and ** (151b), an integer beside a float made one
 def beside_floats(op, parts):
-    mixed = (op == 'float_div or op == '//) and foldl(fn(r, p): r or cdr(p) == 'f64, false, parts)
+    mixed = (op == 'float_div or op == '// or op == '**) and foldl(fn(r, p): r or cdr(p) == 'f64, false, parts)
     map(fn(p): if mixed and cdr(p) == 'i64: cons(append(car(p), [33]), 'f64) else: p, parts)
 
 # (prog . kind) of tree, its leaves' kinds ks. at: how many blocks are on the

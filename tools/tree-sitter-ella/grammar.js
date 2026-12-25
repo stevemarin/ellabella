@@ -238,7 +238,7 @@ module.exports = grammar({
         // a ** b: binds tighter than a - before it, not one after it (151)
         prec.right(
           PREC.power,
-          seq(field('left', $._expression), field('operator', '**'), field('right', $._expression)),
+          seq(field('left', $._expression), field('operator', choice('**', '.**')), field('right', $._expression)),
         ),
         // a . b, a pair (84): spaced, where a.b is a field
         prec.right(
@@ -281,7 +281,15 @@ module.exports = grammar({
     index_notation: $ =>
       seq(field('value', $._expression), 'for', field('index', $.identifier), repeat(seq(',', field('index', $.identifier)))),
 
-    keys: $ => seq(alias($._lbracket, '['), sepTrailing($._argument, ','), alias($._rbracket, ']')),
+    keys: $ => seq(alias($._lbracket, '['), sepTrailing(choice($._argument, $.open_range), ','), alias($._rbracket, ']')),
+
+    // a[lo..], a[..hi], a[..], a[.. by 2]: a range with an end left out (151b)
+    open_range: $ =>
+      choice(
+        prec.left(PREC.range, seq(field('left', $._expression), field('operator', '..'), optional(seq('by', field('step', $._expression))))),
+        prec.left(PREC.range, seq(field('operator', '..'), optional(choice(field('right', $._expression), seq('by', field('step', $._expression)))))),
+        prec.left(PREC.range, seq(field('operator', '..='), field('right', $._expression))),
+      ),
 
     _argument: $ => choice($._expression, $.labeled, $.default),
 

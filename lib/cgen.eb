@@ -234,7 +234,7 @@
 ;; element's), or set
 (def (c-prim name)
   (cond ((in-list? name '(+ - *)) (cons 'n 'long))
-        ((eq? name 'float-div) (cons '(long long) 'f64)) ((in-list? name '(/ // mod +% -% *% unchecked-add bit-and bit-or bit-xor bit-shl bit-shr bit-sar unsigned-div unsigned-mod)) (cons '(long long) 'long)) ((in-list? name '(bit-not bit-count leading-zeros trailing-zeros)) (cons '(long) 'long)) ((eq? name 'unsigned-less) (cons '(long long) 'bool))
+        ((eq? name 'float-div) (cons '(long long) 'f64)) ((in-list? name '(/ // ** mod +% -% *% unchecked-add bit-and bit-or bit-xor bit-shl bit-shr bit-sar unsigned-div unsigned-mod)) (cons '(long long) 'long)) ((in-list? name '(bit-not bit-count leading-zeros trailing-zeros)) (cons '(long) 'long)) ((eq? name 'unsigned-less) (cons '(long long) 'bool))
         ((in-list? name '(= < > <= >=)) (cons '(long long) 'bool))
         ((in-list? name '(eq? equal?)) (cons #f 'bool))
         ((eq? name 'not) (cons '(bool) 'bool))
@@ -293,6 +293,18 @@
              "  if (m != 0 && (m < 0) != (y < 0)) q -= 1;\n"
              "  double f = floor(q);\n"
              "  return msp_f2i(q - f > 0.5 ? f + 1 : f);\n}")))
+(def (ipow-c)                      ; ** of two integers (151b): b squarings at most, checked as * is; a * a only while there is more of b
+  (cat (list "/*@ assigns \\nothing; exits \\true; */\n"
+             "static inline int64_t msp_ipow(int64_t a, int64_t b) {\n"
+             "  int64_t r = 1;\n"
+             "  if (b < 0) MSP_TRAP(\"a ** b of integers takes a b of 0 or more\");\n"
+             "  /*@ loop invariant b >= 0; loop assigns a, b, r; loop variant b; */\n"
+             "  while (b > 0) {\n"
+             "    if (b % 2 == 1) r = msp_mul(r, a);\n"
+             "    b /= 2;\n"
+             "    if (b > 0) a = msp_mul(a, a);\n"
+             "  }\n"
+             "  return r;\n}")))
 (def (c-checked name) (cond ((eq? name '+) "msp_add") ((eq? name '-) "msp_sub") ((eq? name '*) "msp_mul") (else #f)))
 (def (c-wrapping name) (cond ((eq? name '+%) "+") ((eq? name '-%) "-") ((eq? name '*%) "*") (else #f)))
 (def (c-infix name)
@@ -706,6 +718,9 @@
            (do (each (fn (t) (if (is-int t) nil (tunify t 'f64 (string-append "an argument of " (if (eq? h '//) "//" "/"))))) ts)
                (put! cg (if (and (eq? h 'float-div) (not (any? is-int ts))) 'f64-op 'f64-mixed) (n-id e) (map is-int ts))
                res))
+          ;; ** (151b): of integers, one; of a float and a number, C's pow
+          ((and (eq? h '**) (and (= (length ts) 2) (any? (fn (t) (eq? (tfind t) 'f64)) ts)))
+           (do (each (fn (t) (if (is-int t) nil (tunify t 'f64 "an argument of **"))) ts) (put! cg 'f64-mixed (n-id e) (map is-int ts)) 'f64))
           ((eq? args 'slice)
            (let* ((arity (cond ((not (sym? res)) 2) ((eq? res 'set) 3) (else 1))) (elt (tv-new cg)))
              (do (if (= (length ts) arity) nil (offshore-error (string-append name ": wrong number of arguments")))
@@ -1011,7 +1026,7 @@
                            (cat (list "(" (join (cat (list " " (if (in-list? name '(/ float-div)) "/" (c-infix name)) " ")) args) ")")))))
           ((has? cg 'f64-mixed (n-id e))   ; (147)
            (let* ((is (at cg 'f64-mixed (n-id e))) (x (if (car is) (cat (list "((double)" a0 ")")) a0)) (y (if (cadr is) (cat (list "((double)" a1 ")")) a1)))
-             (if (eq? name 'float-div) (cons stmts (cat (list "(" x " / " y ")")))
+             (if (in-list? name '(float-div **)) (do (if (eq? name '**) (decl-default! cg "#include <math.h>" "#include <math.h>") nil) (cons stmts (cat (if (eq? name '**) (list "pow(" x ", " y ")") (list "(" x " / " y ")")))))
                  (do (decl-default! cg "#include <math.h>" "#include <math.h>") (decl-default! cg "#f2i" (once-c "F2I" (f2i-c))) (decl-default! cg "#floor-div" (once-c "FLOOR_DIV" (floor-div-c)))
                      (cons stmts (cat (list "msp_floor_div(" x ", " y ")")))))))
           ((eq? name 'float-div)
@@ -1023,6 +1038,7 @@
           ((eq? name 'int->float) (cons stmts (cat (list "((double)" a0 ")"))))
           ((eq? name 'float->int)
            (do (decl-default! cg "#f2i" (once-c "F2I" (f2i-c))) (cons stmts (cat (list "msp_f2i(" a0 ")")))))
+          ((eq? name '**) (do (decl-default! cg "#ipow" (once-c "IPOW" (ipow-c))) (cons stmts (cat (list "msp_ipow(" a0 ", " a1 ")")))))
           ((in-list? name '(/ // mod)) (cons stmts (cat (list (if (eq? name 'mod) "msp_mod(" "msp_div(") a0 ", " a1 ")"))))
           ((and (eq? name '-) (= (length args) 1)) (cons stmts (cat (list "msp_sub(0, " a0 ")"))))
           ((and (str? (c-checked name)) (> (length args) 1))
