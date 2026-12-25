@@ -19,6 +19,10 @@
 #   ./eb lock [dir]                        dir's eb.json's packages found, kept in ~/.cache/eb/packages by the
 #                                          hash of what is in them, and written in its eb.lock (141)
 #   ./eb fetch [dir]                       those eb.lock names that this machine lacks, got again
+#   ./eb vendor [dir]                      those eb.lock names, kept in dir's eb-packages/, read before any other (141b)
+#   ./eb outdated [dir [name ...]]         the git packages of eb.json that have newer commits, and what differs
+#   ./eb update [dir [name ...]]           those commits written in eb.json, and eb lock
+#   ./eb add dir name address [subdir]     a package put in eb.json, by its directory or its git repository, and eb lock
 #   ./eb debug [--json] [--break=file:line ...] [--replay=LOG] file [arg ...]
 #                                          the program run interpreted under a debugger (115):
 #                                          its commands on stdin (help lists them)
@@ -158,7 +162,7 @@ FLAGS=()
 FILES=()
 PROGRAM_ARGS=()  # after a program's file: its own (101)
 for a in ${ARGS[@]+"${ARGS[@]}"}; do
-  if ((${#FILES[@]} == 1)) && [[ ${FILES[0]} != build && ${FILES[0]} != fmt && ${FILES[0]} != check && ${FILES[0]} != doc && ${FILES[0]} != repl && ${FILES[0]} != debug && ${FILES[0]} != lock && ${FILES[0]} != fetch ]]; then
+  if ((${#FILES[@]} == 1)) && [[ ${FILES[0]} != build && ${FILES[0]} != fmt && ${FILES[0]} != check && ${FILES[0]} != doc && ${FILES[0]} != repl && ${FILES[0]} != debug && ! ${FILES[0]} =~ ^(lock|fetch|vendor|outdated|update|add)$ ]]; then
     PROGRAM_ARGS+=("$a")
     continue
   fi
@@ -215,12 +219,15 @@ if [[ ${FILES[0]:-} == fmt ]]; then
 fi
 
 # packages (141): the tool is a program, run where eb.json is
-if [[ ${FILES[0]:-} == lock || ${FILES[0]:-} == fetch ]]; then
-  if ((${#FILES[@]} > 2)); then
-    echo "usage: eb lock|fetch [directory of eb.json]"
+if [[ ${FILES[0]:-} =~ ^(lock|fetch|vendor|outdated|update|add)$ ]]; then
+  if [[ ${FILES[0]} == add ]] && ((${#FILES[@]} < 4 || ${#FILES[@]} > 5)); then
+    echo "usage: eb add directory-of-eb.json name address [directory in it]"
+    exit 2
+  elif [[ ${FILES[0]} =~ ^(lock|fetch|vendor)$ ]] && ((${#FILES[@]} > 2)); then
+    echo "usage: eb lock|fetch|vendor [directory of eb.json]"
     exit 2
   fi
-  exec "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} --interpret "$ROOT/lib/packages.ella" "${FILES[0]}" "$(realpath "${FILES[1]:-.}")"
+  exec "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} --interpret "$ROOT/lib/packages.ella" "${FILES[0]}" "$(realpath "${FILES[1]:-.}")" "${FILES[@]:2}"
 fi
 
 if [[ ${FILES[0]:-} == doc ]]; then

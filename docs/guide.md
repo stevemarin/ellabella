@@ -742,7 +742,8 @@ Those over a C library take the program's `c_compile` and `c_call`: `lite = sqli
 
 **Packages.** Someone else's code is a package: name it in `eb.json` by its directory, or its git repository and
 commit, run `./eb lock`, and `import "@name/file.ella"`. `eb.lock` pins what was found; `./eb fetch` gets the same on
-another machine (§7 of the reference).
+another machine, and `./eb vendor` keeps the packages beside the program, for one with no network. `./eb add`,
+`./eb outdated` and `./eb update` change `eb.json` for you (§7 of the reference).
 
 ## Tasks
 

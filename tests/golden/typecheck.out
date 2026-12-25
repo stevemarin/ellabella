@@ -112,6 +112,7 @@ experiments/14-binders-and-constants.msp            19         8       0        
 experiments/140-tasks.ella                          16         6       0        2
 experiments/140b-interrupted.ella                   21        11       0        8
 experiments/141-packages.ella                        5         5       0        0
+experiments/141b-packages-kept.ella                  6         6       0        0
 experiments/143-loops-compiled-while-they-run.ella    10         5       0        5
 experiments/143-unfinished-letrec.msp                4         4       0        0
 experiments/144-lambdas-called-directly.ella         8         8       0        2
@@ -218,11 +219,11 @@ experiments/98-memo.ella                            10         6       0        
 experiments/99-bignums.ella                          7         5       0        4
 lib/ndarray.ella                                   125        52       0        6
 lib/npy.ella                                        14        11       0       13
-lib/packages.ella                                   26        14       0        6
+lib/packages.ella                                   36        21       0       20
 lib/sqlite.ella                                      6         1       0        2
 lib/std.ella                                        17        13       0        9
 lib/tasks.ella                                      28         6       0        1
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             3281      1568       0      187
+total                                             3297      1581       0      201

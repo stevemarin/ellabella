@@ -1,0 +1,69 @@
+# 141b: packages kept with the program, updated and added
+#
+#   ./eb experiments/141b-packages-kept.ella
+#
+# eb vendor copies the packages eb.lock names into eb-packages/, beside it, by
+# their hashes; an import looks there before the store. eb outdated says which git
+# packages have newer commits, and what differs; eb update writes those commits in
+# eb.json, and nothing else changes one. eb add puts a package in eb.json by its
+# address. There is no registry.
+#
+# The acceptance test: a program built without a network from the packages kept in
+# its own directory.
+
+def sh(script, args): run_process(append(["sh", "-c", string_append("exec 2>&1; ", script), "141b"], args), "")
+top = cdr(sh("mkdir -p ../build && cd ../build && mktemp -d \"$PWD/141b.XXXXXX\"", nil))
+dir = substring(top, 0, string_find(top, "\n", 0))
+def shown(r):                            # its output, but for the directory's name
+    def go(s):
+        k = string_find(s, dir, 0)
+        if k < 0: s else: string_append(substring(s, 0, k), "DIR", go(substring(s, k + string_length(dir), string_length(s))))
+    print(if car(r) == 0: "" else: string_append("(status ", show(car(r)), ")\n"), go(cdr(r)))
+# https://example.com/ is a directory here, or, with no network, nothing
+def eb_at(web, store, args): sh("w=$1; s=$2; shift 2; GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.$w/.insteadOf GIT_CONFIG_VALUE_0=https://example.com/ EB_PACKAGES=$s exec ../eb \"$@\"", append([web, store], args))
+def at(p): string_append(dir, "/", p)
+def eb(args): eb_at(dir, at("store"), args)
+def eb_alone(args): eb_at("/nonexistent", at("no-store"), args)
+
+sh("sh 141/setup.sh \"$1\"", [dir])
+print("=== eb vendor")
+shown(eb(["lock", at("house")]))
+shown(eb(["vendor", at("house")]))
+print("=== the program's directory alone, with no network and no store")
+sh("mkdir \"$1/other\" && cp -r \"$1/house\" \"$1/other/\"", [dir])
+shown(eb_alone([at("other/house/house.ella")]))
+print("without eb-packages:")
+sh("mv \"$1/other/house/eb-packages\" \"$1/other/aside\"", [dir])
+shown(eb_alone([at("other/house/house.ella")]))
+sh("mv \"$1/other/aside\" \"$1/other/house/eb-packages\"", [dir])
+print("eb fetch takes them from there too:")
+shown(eb_alone(["fetch", at("other/house")]))
+print("the same packages:", car(sh("test \"$(ls \"$1/store\")\" = \"$(ls \"$1/no-store\")\"", [dir])) == 0)
+
+print("=== but not one that was changed there")
+sh("for f in \"$1\"/other/house/eb-packages/*/walls.ella; do echo '# more' >> \"$f\"; done; chmod -R u+w \"$1/no-store\"; rm -r \"$1/no-store\"", [dir])
+shown(eb_alone(["fetch", at("other/house")]))
+
+print("=== eb outdated")
+shown(eb(["outdated", at("walls")]))
+print("=== eb update")
+shown(eb(["update", at("walls")]))
+shown(sh("cat \"$1/walls/eb.json\"", [dir]))
+shown(eb(["update", at("walls")]))
+print("=== the program, once it has the new walls: its eb-packages has what it needs, and no more")
+shown(eb(["lock", at("house")]))
+shown(eb_alone([at("house/house.ella")]))
+print(car(sh("test \"$(ls \"$1/house/eb-packages\")\" = \"$(sed -n 's/^    \"\\([0-9a-f]*\\)\": {.*/\\1/p' \"$1/house/eb.lock\" | sort)\"", [dir])) == 0)
+
+print("=== eb add")
+sh("mkdir \"$1/shed\"", [dir])
+write_file(at("shed/shed.ella"), "import \"@floors/floors.ella\"\nimport \"@shapes/shapes.ella\"\nprint(\"built\")\n")
+shown(eb(["add", at("shed"), "floors", "https://example.com/rooms.git", "floors"]))
+shown(eb(["add", at("shed"), "shapes", "https://example.com/shapes.git"]))
+shown(sh("cat \"$1/shed/eb.json\"", [dir]))
+shown(eb([at("shed/shed.ella")]))
+shown(eb(["add", at("shed"), "shapes", "../walls"]))
+shown(eb(["add", at("shed"), "walls", "../nowhere"]))
+shown(eb(["outdated", at("shed"), "windows"]))
+shown(eb(["outdated", at("shed")]))
+sh("chmod -R u+w \"$1\"; rm -r \"$1\"", [dir])

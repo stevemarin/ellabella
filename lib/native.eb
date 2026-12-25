@@ -4674,7 +4674,7 @@
 ;; the directory the program runs in, to look for eb.lock above
 (def (package-config env)
   (let* ((own (env "EB_PACKAGES")) (cache (env "XDG_CACHE_HOME")) (home (env "HOME")) (pwd (env "PWD")))
-    (list (cons 'lock (transient (vector nil)))
+    (list (cons 'lock (transient (vector nil "")))
           (cons 'store (cond ((some-text? own) (record-get own 'some 0)) ((some-text? cache) (string-append (record-get cache 'some 0) "/eb/packages"))
                              ((some-text? home) (string-append (record-get home 'some 0) "/.cache/eb/packages")) (else "/nonexistent")))
           (cons 'cwd (if (some-text? pwd) (record-get pwd 'some 0) ".")))))

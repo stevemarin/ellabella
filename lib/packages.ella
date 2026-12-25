@@ -1,4 +1,4 @@
-# packages.ella: other people's packages (141). eb lock and eb fetch run this.
+# packages.ella: other people's packages (141). eb lock, fetch, vendor, outdated, update and add run this.
 #
 # A package is a directory with an eb.json:
 #
@@ -13,8 +13,15 @@
 # whose hash isn't what it says. Nothing chooses a version: a package has the
 # one it names, and two versions of a third are two packages.
 #
+# eb vendor keeps the packages with the program (141b), in eb-packages/ by their
+# hashes: an import looks there first, so a machine with neither a store nor a
+# network builds it. eb outdated says which git packages have newer commits (of
+# "branch", or the repository's own), and what differs; eb update writes them in
+# eb.json, which only then changes. eb add puts a package there by its address: there
+# is no registry to look one up in.
+#
 # The hash is sha256 of a line for each file, "its sha256  its path", in the
-# order of their paths. Files of git's own, eb.lock and build/ aren't counted, and a
+# order of their paths. Files of git's own, eb.lock, eb-packages/ and build/ aren't counted, and a
 # link isn't followed: a package with one is refused.
 
 import "json.eb"
@@ -28,7 +35,7 @@ def or_else(x, y): if none?(x) or some_value(x) == "": y else: some_value(x)
 def store(): or_else(env_var("EB_PACKAGES"), string_append(
     or_else(env_var("XDG_CACHE_HOME"), string_append(or_else(env_var("HOME"), "/nonexistent"), "/.cache")), "/eb/packages"))
 
-files_of = "find . -name .git -prune -o -path ./build -prune -o -path ./eb.lock -prune -o -path ./.eb-package -prune"
+files_of = "find . -name .git -prune -o -path ./eb-packages -prune -o -path ./build -prune -o -path ./eb.lock -prune -o -path ./.eb-package -prune"
 def hash_of(dir):
     if works(string_append("cd \"$1\" && ", files_of, " -o -type l -print | grep -q ."), [dir]): error(string_append("packages: a link in ", dir))
     first_word(sh(string_append("cd \"$1\" && ", files_of, " -o -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum"), [dir]))
@@ -141,6 +148,7 @@ def with_work(f):                        # f of a directory for checkouts, gone 
 def lock(dir): with_work(fn(work):
     [deps, all] = resolve(dir, nil, dir, work, {}, set([]))
     write_file(string_append(dir, "/eb.lock"), lock_text(deps, all))
+    if works("test -d \"$1\"", [kept(dir)]): keep_all(dir, all)
     print("eb.lock:", map_size(all), if map_size(all) == 1: "package" else: "packages"))
 def fetch(dir): with_work(fn(work):
     all = field(json_file(string_append(dir, "/eb.lock")), "packages", {})
@@ -148,7 +156,8 @@ def fetch(dir): with_work(fn(work):
         if works("test -e \"$1/.eb-package\"", [string_append(store(), "/", h)]): n
         else:
             p = map_get(all, h, nil)
-            d = place(field(p, "from", nil), dir, work)
+            own = string_append(kept(dir), "/", h)
+            d = if works("test -e \"$1/.eb-package\"", [own]): own else: place(field(p, "from", nil), dir, work)
             has = hash_of(d)
             if not (has == h): error(string_append("packages: ", text_field(p, "name"), " isn't what eb.lock was written with: its hash is ", has, ", not ", h))
             keep(d)
@@ -156,8 +165,124 @@ def fetch(dir): with_work(fn(work):
             n + 1, 0, in_order(all))
     print("fetched", got, "of", map_size(all)))
 
-def main(what, dir): if what == "lock": lock(dir) else: fetch(dir)
-r = try(fn(): main(car(command_line()), cadr(command_line())))
+# ---------------------------------------------------------------- kept with the program (141b)
+def kept(dir): string_append(dir, "/eb-packages")
+def keep_all(dir, all):                  # eb-packages/ is what all names, copied from the store, and nothing else
+    sh(
+        string_append(
+            "set -e; to=$1; from=$2; shift 2; mkdir -p \"$to\"; ",
+            "for p in \"$to\"/*; do [ -e \"$p/.eb-package\" ] || continue; k=; for h in \"$@\"; do [ \"$p\" != \"$to/$h\" ] || k=1; done; [ -n \"$k\" ] || rm -r \"$p\"; done; ",
+            "for h in \"$@\"; do [ ! -e \"$to/$h/.eb-package\" ] || continue; rm -rf \"$to/$h.new\"; cp -r \"$from/$h\" \"$to/$h.new\"; chmod -R u+w \"$to/$h.new\"; mv -T \"$to/$h.new\" \"$to/$h\"; done"
+        ),
+        append([kept(dir), store()], in_order(all))
+    )
+    print("eb-packages:", map_size(all), if map_size(all) == 1: "package" else: "packages")
+def vendor(dir):
+    fetch(dir)
+    keep_all(dir, field(json_file(string_append(dir, "/eb.lock")), "packages", {}))
+
+# ---------------------------------------------------------------- newer commits
+# a repository's history, in work: its directory
+def history(git, work):
+    to = string_append(work, "/", first_word(string_append(sh("printf %s \"$1\" | sha256sum", [git]), " ")))
+    if not works("test -d \"$1\"", [to]): sh("git clone -q --bare -- \"$1\" \"$2\"", [git, to])
+    to
+def newest(from, to):                    # the commit its branch is at
+    branch = text_field(from, "branch")
+    r = try(fn(): sh("cd \"$1\" && git rev-parse --verify -q \"$2^{commit}\"", [to, if branch == "": "HEAD" else: string_append("refs/heads/", branch)]))
+    if car(r): cdr(r) else: error(string_append("packages: ", text_field(from, "git"), " has no branch ", if branch == "": "of its own" else: branch))
+## Those of names (all, if none are given) whose git repository has a newer commit, told: (name old new) each.
+def newer(dir, names, work):
+    deps = field(json_file(string_append(dir, "/eb.json")), "dependencies", {})
+    for n in names: if not map_has?(deps, n): error(string_append("packages: eb.json names no package ", n))
+    foldl(
+        fn(r, name):
+            from = map_get(deps, name, nil)
+            git = text_field(from, "git")
+            if git == "" or (pair?(names) and not (name in names)): r
+            else:
+                to = history(git, work)
+                old = text_field(from, "commit")
+                new = newest(from, to)
+                if old == new:
+                    print(string_append("  ", name, " ", substring(old, 0, 12), ", the newest"))
+                    r
+                else:
+                    differs(name, to, old, new, text_field(from, "dir"))
+                    append(r, [[name, old, new]]),
+        nil,
+        in_order(deps)
+    )
+def differs(name, to, old, new, sub):    # its commits since, and its files that differ
+    there = if sub == "": "." else: sub
+    print(string_append("  ", name, " ", substring(old, 0, 12), " -> ", substring(new, 0, 12)))
+    said = sh(
+        string_append(
+            "cd \"$1\"; if ! git cat-file -e \"$2^{commit}\" 2> /dev/null; then echo '    its commit is no longer in the repository'; exit 0; fi; ",
+            "git merge-base --is-ancestor \"$2\" \"$3\" || echo '    not after it: the history was rewritten, or it is of another branch'; ",
+            "git log --format='    %h %s' --abbrev=12 \"$2..$3\" -- \"$4\"; git diff --stat=88 \"$2\" \"$3\" -- \"$4\" | sed 's/^/    /'; echo ."
+        ),
+        [to, old, new, there]
+    )
+    for l in split_lines(said): if not (l == "."): print(if starts_with?(l, "    "): l else: string_append("    ", l))
+def outdated(dir, names): with_work(fn(work):
+    n = length(newer(dir, names, work))
+    print(if n == 0: "nothing is newer" else: string_append(show(n), if n == 1: " is" else: " are", " newer: eb update writes ", if n == 1: "it" else: "them", " in eb.json")))
+def update(dir, names):
+    path = string_append(dir, "/eb.json")
+    found = with_work(fn(work): newer(dir, names, work))
+    if null?(found): print("nothing is newer")
+    else:
+        # the text as it was written, but for the commits
+        text = foldl(
+            fn(text, f):
+                [name, old, new] = f
+                k = string_find(text, old, string_find(text, quoted(name), string_find(text, "\"dependencies\"", 0)))
+                string_append(substring(text, 0, k), new, substring(text, k + 40, string_length(text))),
+            read_file(path),
+            found
+        )
+        write_file(path, text)
+        now = field(json_file(path), "dependencies", {})
+        for f in found: if not (text_field(map_get(now, car(f), nil), "commit") == caddr(f)): error(string_append("packages: write ", car(f), "'s new commit in eb.json yourself: ", caddr(f)))
+        lock(dir)
+
+# ---------------------------------------------------------------- a new one
+def add_one(dir, name, address, sub):
+    check_name(name)
+    path = string_append(dir, "/eb.json")
+    if not works("test -e \"$1\"", [path]): write_file(path, "{\n  \"dependencies\": {}\n}\n")
+    text = read_file(path)
+    deps = field(json_file(path), "dependencies", nil)
+    if map?(deps) and map_has?(deps, name): error(string_append("packages: eb.json has a package ", name, " already"))
+    git? = contains?(address, "://") or ends_with?(address, ".git") or starts_with?(address, "git@")
+    entry = (
+        if git?:
+            commit = with_work(fn(work): newest({"git": address}, history(address, work)))
+            string_append("{ \"git\": ", quoted(address), ", \"commit\": ", quoted(commit), if sub == "": "" else: string_append(", \"dir\": ", quoted(sub)), " }")
+        else: string_append("{ \"path\": ", quoted(if sub == "": address else: string_append(address, "/", sub)), " }")
+    )
+    line = string_append("\n    ", quoted(name), ": ", entry)
+    k = string_find(text, "\"dependencies\"", 0)
+    if k < 0:                              # the object's first field
+        o = string_find(text, "{", 0) + 1
+        write_file(path, string_append(substring(text, 0, o), "\n  \"dependencies\": {", line, "\n  }", if map_size(json_parse(text)) == 0: "\n" else: ",", substring(text, o, string_length(text))))
+    else:
+        o = string_find(text, "{", k) + 1
+        write_file(path, string_append(substring(text, 0, o), line, if map_size(deps) == 0: "\n  " else: ",", substring(text, o, string_length(text))))
+    r = try(fn(): lock(dir))
+    if not car(r):                       # as it was, if it can't be locked
+        write_file(path, text)
+        error(cdr(r))
+
+def main(what, dir, more):
+    if what == "lock": lock(dir)
+    elif what == "fetch": fetch(dir)
+    elif what == "vendor": vendor(dir)
+    elif what == "outdated": outdated(dir, more)
+    elif what == "update": update(dir, more)
+    else: add_one(dir, car(more), cadr(more), if length(more) > 2: caddr(more) else: "")
+r = try(fn(): main(car(command_line()), cadr(command_line()), cddr(command_line())))
 if not car(r):
     m = cdr(r)
     def bare(m): if starts_with?(m, "LangError: "): bare(substring(m, 11, string_length(m))) else: m

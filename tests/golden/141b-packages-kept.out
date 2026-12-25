@@ -1,0 +1,100 @@
+=== eb vendor
+   walls ab3e1cedea05 ../walls
+  shapes 32c665ad1105 https://example.com/shapes.git
+  floors b1bb2e8bd8a0 https://example.com/rooms.git
+  shapes 3fa4181897de https://example.com/shapes.git
+eb.lock: 4 packages
+
+ fetched 0 of 4
+eb-packages: 4 packages
+
+=== the program's directory alone, with no network and no store
+ paint: 27 boards: 18 shapes 2
+make_rectangle(4, 3) make_rectangle(5, 4, 2)
+
+without eb-packages:
+(status 1)
+ !! house.ella:1:1: error[error]: import: the package walls isn't on this machine: run eb fetch
+    1 | import "@walls/walls.ella"
+      | ^^^^^^
+
+eb fetch takes them from there too:
+   shapes 32c665ad1105
+  shapes 3fa4181897de
+  walls ab3e1cedea05
+  floors b1bb2e8bd8a0
+fetched 4 of 4
+
+the same packages: true
+=== but not one that was changed there
+(status 1)
+   shapes 32c665ad1105
+  shapes 3fa4181897de
+!! packages: walls isn't what eb.lock was written with: its hash is d12d72f4a867507817f810f683e4020d4709ac1ba8118fb7bd175863cdc0ec26, not ab3e1cedea05bec20d747fc30af4714438feede9438381c95beffb41bbdfa0bb
+
+=== eb outdated
+   shapes f14f14781b54 -> 6efb12ba2d51
+    6efb12ba2d51 two
+     shapes.ella | 8 ++++----
+     1 file changed, 4 insertions(+), 4 deletions(-)
+1 is newer: eb update writes it in eb.json
+
+=== eb update
+   shapes f14f14781b54 -> 6efb12ba2d51
+    6efb12ba2d51 two
+     shapes.ella | 8 ++++----
+     1 file changed, 4 insertions(+), 4 deletions(-)
+  shapes 3fa4181897de https://example.com/shapes.git
+eb.lock: 1 package
+
+ {"name": "walls", "dependencies": {"shapes": {"git": "https://example.com/shapes.git", "commit": "6efb12ba2d51b3bf234b2cf2f9309926bd798423"}}}
+
+   shapes 6efb12ba2d51, the newest
+nothing is newer
+
+=== the program, once it has the new walls: its eb-packages has what it needs, and no more
+   walls 19b20d464b39 ../walls
+  shapes 3fa4181897de https://example.com/shapes.git
+  floors b1bb2e8bd8a0 https://example.com/rooms.git
+  shapes 3fa4181897de https://example.com/shapes.git
+eb-packages: 3 packages
+eb.lock: 3 packages
+
+(status 1)
+ !! walls.ella:4:17: error[arity]: make_rectangle takes 3 arguments, but is given 2
+    4 | def wall(w, h): make_rectangle(w, h)
+      |                 ^^^^^^^^^^^^^^
+
+true
+=== eb add
+   floors b1bb2e8bd8a0 https://example.com/rooms.git
+  shapes 3fa4181897de https://example.com/shapes.git
+eb.lock: 2 packages
+
+   shapes 3fa4181897de https://example.com/shapes.git
+  floors b1bb2e8bd8a0 https://example.com/rooms.git
+  shapes 3fa4181897de https://example.com/shapes.git
+eb.lock: 2 packages
+
+ {
+  "dependencies": {
+    "shapes": { "git": "https://example.com/shapes.git", "commit": "6efb12ba2d51b3bf234b2cf2f9309926bd798423" },
+    "floors": { "git": "https://example.com/rooms.git", "commit": "8ec0cbc9ff053c3414ccb7578c85ee65162ecfd0", "dir": "floors" }
+  }
+}
+
+ built
+
+(status 1)
+ !! packages: eb.json has a package shapes already
+
+(status 1)
+ !! packages: walls: no eb.json in DIR/shed/../nowhere
+
+(status 1)
+ !! packages: eb.json names no package windows
+
+   floors 8ec0cbc9ff05, the newest
+  shapes 6efb12ba2d51, the newest
+nothing is newer
+

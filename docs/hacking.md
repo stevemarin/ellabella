@@ -32,7 +32,8 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 - `tools/release.sh` writes a release archive and `tools/install.sh`, which is in it, installs one (142); `VERSION` is
   its version. tests/install.py installs one in a sandbox.
 - `lib/tasks.ella`: tasks and channels (140), over runtime/eb.c's "tasks".
-- `lib/packages.ella`: `./eb lock` and `./eb fetch` (141), a program; the imports are lib/expand.eb's `import-path`.
+- `lib/packages.ella`: `./eb lock`, `fetch` (141), `vendor`, `outdated`, `update` and `add` (141b), a program; the
+  imports are lib/expand.eb's `import-path`.
 - `lib/json.eb`, `lib/compress.eb`: JSON, zlib and zstd for programs, each a reference in eb and glue to the C library
   (132). `lib/clib.eb`: what such glue shares, and `lib/sqlite-c.eb`, `lib/pcre.eb`, `lib/utf8proc.eb`, `lib/crypto.eb`
   and `lib/hash.eb` on it (132a). `lib/sqlite.ella`: SQLite for programs, its queries checked while building by
@@ -118,6 +119,7 @@ The Makefile names the common ones (`make help` lists them: `make run FILE=...`,
 ./eb [--cache=DIR [--cache-trace]] [--erase-check] [--check-proofs] [--check-core] [--unchecked] file.msp   # --cache-trace: each def's fate, a store's why (117)
 ./eb -v file.ella                           # an error with every position it names, the prelude's too (104)
 ./eb lock [dir]; ./eb fetch [dir]           # the packages dir/eb.json names found and written in eb.lock; those of eb.lock fetched (141)
+./eb vendor [dir]; ./eb outdated|update [dir [name ...]]; ./eb add dir name address [subdir]   # kept in dir/eb-packages/; newer commits told, or written in eb.json; one put there (141b)
 tools/release.sh [dir]                      # build/release/eb-VERSION-linux-x86_64.tar.gz and its .sha256 (142); sh install.sh [--prefix=DIR] [archive | --uninstall]
 ./eb --erased file.ella                       # the program run with its staging erased (113): brackets and run the identity, f[k] f called with k
 ./eb --eager file.ella                      # every function patched, local ones lifted, at its first call (143): the tiers tested on short programs

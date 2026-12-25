@@ -400,8 +400,17 @@ the hash of what is in it, and writes `eb.lock`: the hash of each name, in the p
 `import "@walls/walls.ella"` reads that file of that package. A package's own imports have the versions it was locked
 with, so two versions of one package can be in a program, each its own module. With `eb.lock` alone, `./eb fetch` gets
 the same packages on another machine, and refuses one whose hash is another. Nothing is run when a package is fetched,
-and a package is a library: it is given the effects it uses (§10). `import "@std/array.eb"` reads the standard
-library's file, wherever the program is, and `std_dir("vendor/yyjson")` is a directory beside it.
+and a package is a library: it is given the effects it uses (§10).
+
+`./eb vendor` copies the packages `eb.lock` names into `eb-packages/` beside it (141b). An import looks there before
+the store, so a program kept with that directory builds with no network and no store; `eb lock` and `eb update` keep it
+in step. `./eb outdated` lists the git packages whose branch (`"branch"`, or the repository's own) has newer commits,
+with those commits and the files that differ, and `./eb update` writes the new commits into `eb.json` and locks again:
+only that changes one. `./eb add . shapes https://example.com/shapes.git` puts a package into `eb.json`, by a
+repository's address or a directory. There is no registry to look one up in.
+
+`import "@std/array.eb"` reads the standard library's file, wherever the program is, and `std_dir("vendor/yyjson")` is
+a directory beside it.
 
 **Names.** A name means its innermost binder: a parameter, a block's `=`, a local `def`, a module-level definition, an
 import, then the prelude's and the primitives'. A name the prelude or a module defines as a splice can't be bound as a

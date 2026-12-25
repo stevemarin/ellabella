@@ -614,6 +614,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   program's own code doesn't. The task then looks whether something has come, and only if so is it copied out, at most
   a twentieth of the time. It isn't ready again until the poller has woken what came. Sockets are numbers in the shared
   state, and what a socket gives is logged as an effect is.
+- Since 141b an import's package is looked for in `eb-packages/` beside the `eb.lock` it comes from before the store
+  (expand.eb's `package-dir`). `eb fetch` hashes a package it takes from there, so one changed by hand is refused; an
+  import trusts both places alike.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.
