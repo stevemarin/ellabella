@@ -91,6 +91,7 @@ experiments/134-autotuning.msp                      15         7       0        
 experiments/135-vectors.msp                         33        23       0        0
 experiments/135a-more-vectors.msp                   20        14       0        0
 experiments/135b-gathers.msp                        25        18       0        0
+experiments/135c-short-loops-in-loops.msp           20        16       0        0
 experiments/136-vector-types.msp                    22        16       0        0
 experiments/136a-narrow-lanes.msp                   24        17       0        0
 experiments/137-intrinsics.msp                      15         9       0        0
@@ -221,4 +222,4 @@ lib/tasks.ella                                      19         3       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             3198      1523       0      177
+total                                             3218      1539       0      177

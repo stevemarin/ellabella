@@ -1,0 +1,19 @@
+=== which loops are one
+  by_channels #t
+  by_rows #f
+  in_place #t
+  total #t
+  over #f
+  but_alpha #f
+  with_gaps #f
+=== the same answers and the same traps
+  by_bytes 84 inputs, 27 trap, 0 differ
+  by_channels 84 inputs, 27 trap, 0 differ
+  but_alpha 84 inputs, 21 trap, 0 differ
+  with_gaps 84 inputs, 21 trap, 0 differ
+  by_rows 35 inputs, 4 trap, 0 differ
+  in_place 21 inputs, 7 trap, 0 differ
+  total 140 inputs, 30 trap, 0 differ
+  over 28 inputs, 0 trap, 0 differ
+=== a picture of 3 channels, by two loops and by one over its bytes
+  as fast as one, within a quarter: #t  at least 5 times as fast as checked: #t

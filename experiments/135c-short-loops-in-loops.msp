@@ -1,0 +1,117 @@
+; 135c — a short loop in a loop is one loop, in blocks
+;
+;   ./eb experiments/135c-short-loops-in-loops.msp
+;
+; A picture's kernel has a loop over its pixels and in it one over their 3
+; channels. 135's blocks were made for the inner loop, 3 iterations at a
+; time, which is no use. Where the body uses the counters i and c only as
+; i * w + c, the two are one loop of k below n * w, and a fast kernel's
+; blocks are that loop's now, a whole number of rows each: w is a number or a
+; variable, as `channels` is. The loops as they are written do what is left,
+; and everything a block can't, so a trap comes where it did.
+;
+; The acceptance test: a picture of 3 channels made brighter by two loops as
+; fast as by one over its bytes.
+
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+(import "../lib/tune.eb")
+
+;; ---------------------------------------- the kernels
+(def picture '((slice u8) i64 (inout (slice u8))))
+(def (brighter x) `(as-u8 (+ (// ~x 2) 40)))
+(def by-bytes (kernel 'by_bytes picture 'i64      ; one loop, over the bytes
+  `(fn (p n out) (letrec go (fn (k) (if (< k (* n 3)) (do (vector-set! out k ~(brighter `(vector-ref p k))) (go (+ k 1))) 0)) (go 0)))))
+(def by-channels (kernel 'by_channels picture 'i64
+  `(fn (p n out)
+     (letrec pixel (fn (i) (if (>= i n) 0
+                               (do (letrec channel (fn (c) (if (< c 3) (do (vector-set! out (+ (* i 3) c) ~(brighter `(vector-ref p (+ (* i 3) c)))) (channel (+ c 1))) 0)) (channel 0))
+                                   (pixel (+ i 1)))))
+       (pixel 0)))))
+(def by-rows (kernel 'by_rows '((slice u8) i64 i64 (inout (slice u8))) 'i64      ; three loops, as they are written: whiles
+  `(fn (p w h out)
+     (let y 0 (do (while (< y h)
+                    (let x 0 (while (< x w)
+                      (let c 0 (while (< c 3)
+                        (let at (+ (* (+ (* y w) x) 3) c) (vector-set! out at ~(brighter `(vector-ref p at))))
+                        (set! c (+ c 1))))
+                      (set! x (+ x 1))))
+                    (set! y (+ y 1)))
+                  0)))))
+(def in-place (kernel 'in_place '((inout (slice u8)) i64) 'i64
+  `(fn (p n) (let i 0 (do (while (< i n) (let row (* i 4) (let c 0 (while (< c 4) (vector-set! p (+ row c) (wrap-u8 (+ (vector-ref p (+ row c)) 90))) (set! c (+ c 1))))) (set! i (+ i 1))) 0)))))
+(def total (kernel 'total '((slice i64) i64 i64) 'i64       ; w a variable, and a sum through both loops
+  `(fn (x n w)
+     (letrec row (fn (i t) (if (= i n) t (row (+ i 1) (letrec col (fn (c u) (if (>= c w) u (col (+ c 1) (+ u (vector-ref x (+ c (* w i))))))) (col 0 t)))))
+       (row 0 0)))))
+(def over (kernel 'over '((slice i64) i64) 'i64             ; a count under a test
+  `(fn (x n) (let i 0 (let t 0 (do (while (< i n) (let c 0 (while (< c 2) (if (> (vector-ref x (+ (* 2 i) c)) 100) (set! t (+ t 1)) 0) (set! c (+ c 1)))) (set! i (+ i 1))) t))))))
+;; and some whose loops aren't one
+(def but-alpha (kernel 'but_alpha picture 'i64              ; what is done depends on c
+  `(fn (p n out)
+     (letrec pixel (fn (i) (if (>= i n) 0
+                               (do (letrec channel (fn (c) (if (< c 4) (do (vector-set! out (+ (* i 4) c) (as-u8 (if (< c 3) (// (vector-ref p (+ (* i 4) c)) 2) 255))) (channel (+ c 1))) 0)) (channel 0))
+                                   (pixel (+ i 1)))))
+       (pixel 0)))))
+(def with-gaps (kernel 'with_gaps picture 'i64              ; rows of 4, of which 3 are used
+  `(fn (p n out)
+     (letrec pixel (fn (i) (if (>= i n) 0
+                               (do (letrec channel (fn (c) (if (< c 3) (do (vector-set! out (+ (* i 4) c) ~(brighter `(vector-ref p (+ (* i 4) c)))) (channel (+ c 1))) 0)) (channel 0))
+                                   (pixel (+ i 1)))))
+       (pixel 0)))))
+
+(print "=== which loops are one")
+(def (one? k)                        ; is msp_k, the one loop's counter, in its C?
+ (let s (kernel-source (kernel-fast k)) (letrec go (fn (i) (cond ((> (+ i 6) (string-length s)) #f) ((equal? (substring s i (+ i 6)) "msp_k ") #t) (else (go (+ i 1))))) (go 0))))
+(map (fn (k) (print " " (kernel-name k) (one? k))) (list by-channels by-rows in-place total over but-alpha with-gaps))
+
+(print "=== the same answers and the same traps")
+(def (next s) (mod (+ (* s 1103515245) 12345) 2147483648))
+(def (random n s f) (letrec go (fn (n s acc) (if (= n 0) (list->vector acc) (go (- n 1) (next s) (cons (f (// s 8)) acc)))) (go n s nil)))
+(def (below m) (fn (r) (mod r m)))
+(def (put v i x) (if (>= i (vector-length v)) v (let b (transient v) (do (vector-set! b i x) (freeze! b)))))
+(def (appends xss) (foldl (fn (acc xs) (append acc xs)) nil xss))
+(def (outcome k args)                ; its answer or its error, and what it wrote
+  (let* ((bs (map (fn (a) (if (pair? a) (transient (cdr a)) a)) args)) (r (try (fn () (apply k bs)))))
+    (cons (car r) (cons (show (cdr r)) (if (car r) (map (fn (b) (if (int? b) b (vector-length b))) bs) nil)))))
+(def (written k args)
+  (let bs (map (fn (a) (if (pair? a) (transient (cdr a)) a)) args) (do (try (fn () (apply k bs))) (map (fn (ab) (if (pair? (car ab)) (freeze! (cdr ab)) 0)) (letrec zip (fn (xs ys) (if (null? xs) nil (cons (cons (car xs) (car ys)) (zip (cdr xs) (cdr ys))))) (zip args bs))))))
+(def (count-if f xs) (foldl (fn (n x) (if (f x) (+ n 1) n)) 0 xs))
+(def (agree k cases)
+  (let* ((fast (c-load k)) (plain (c-load k 'plain))
+         (rs (map (fn (c) (list (outcome fast c) (outcome plain c) (or (not (car (outcome plain c))) (equal? (written fast c) (written plain c))))) cases)))
+    (print " " (kernel-name k) (length rs) "inputs," (count-if (fn (r) (not (car (car r)))) rs) "trap,"
+           (count-if (fn (r) (not (and (equal? (car r) (cadr r)) (caddr r)))) rs) "differ")))
+(def (bytes n) (random n (+ n 5) (below 256)))
+(def (new n) (cons 'new (random n (+ n 9) (below 200))))
+(def sizes '(0 1 2 341 342 683 1100))
+(def (pictures w)                    ; n pixels in slices of the right size, too short, too long, and too many or few pixels
+  (appends (map (fn (n) (appends (map (fn (d) (map (fn (m) (list (bytes (+ (* n w) (if (< (+ (* n w) d) 0) 0 d))) m (new (* n w)))) (list n (- n 1) (+ n 1) -1))) '(-1 0 5)))) sizes)))
+(agree by-bytes (pictures 3))
+(agree by-channels (pictures 3))
+(agree but-alpha (pictures 4))
+(agree with-gaps (pictures 4))
+(agree by-rows (appends (map (fn (n) (map (fn (wh) (list (bytes (* n 3)) (car wh) (cdr wh) (new (* n 3)))) (list (cons n 1) (cons 1 n) (cons (// n 2) 2) (cons (// n 3) 4) (cons -1 -1)))) sizes)))
+(agree in-place (appends (map (fn (n) (map (fn (m) (list (new (* n 4)) m)) (list n (- n 1) (+ n 1)))) sizes)))
+(def big 9223372036854775807)
+(def (ints n) (random n (+ n 3) (fn (r) (- (mod r 2001) 1000))))
+(def (spoiled v) (list v (put v 5 big) (put v 1500 big) (put (put v 3 big) 700 (- 0 big))))
+(agree total (appends (map (fn (n) (appends (map (fn (w) (map (fn (v) (list v n w)) (spoiled (ints (* n (if (< w 0) 1 w)))))) '(-1 0 1 2 3 7 513)))) '(0 1 2 341 683))))
+(agree over (appends (map (fn (n) (map (fn (v) (list v n)) (spoiled (ints (* n 2))))) sizes)))
+
+(print "=== a picture of 3 channels, by two loops and by one over its bytes")
+(def dir (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/135c.XXXXXX")))
+(def setup "#define N 3000\nstatic volatile int64_t n = N; static uint8_t P[3 * N], O[3 * N];
+__attribute__((constructor)) static void fill(void) { for (int i = 0; i < 3 * N; i++) P[i] = (uint8_t)(i * 7919L); }\n")
+(def (checked k name)                ; k's plain C as c-load builds its fast C
+  (let p (kernel name (record-get k 'c-kernel 3) (record-get k 'c-kernel 4) (record-get k 'c-kernel 6))
+    (make-record 'c-kernel name (string-append "/* msp: native */\n" (kernel-source p)) "" nil (record-get k 'c-kernel 4) nil)))
+(def (times try)                     ; one loop's, two loops', two loops' as they are written
+  (caddr (tune-times (tuner (string-append dir "/" (show try)) c-compile c-exec read-file write-file)
+                     (list (kernel-fast by-bytes) (kernel-fast by-channels) (checked by-channels 'channels_checked))
+                     setup (fn (name) (string-append name "((msp_slice_u8){P, 3 * n}, n, (msp_mslice_u8){O, 3 * n})")))))
+(def (leasts xs ys) (if (null? xs) nil (cons (if (< (car xs) (car ys)) (car xs) (car ys)) (leasts (cdr xs) (cdr ys)))))
+(def (enough? ts) (and (<= (* 4 (cadr ts)) (* 5 (car ts))) (<= (* 5 (cadr ts)) (caddr ts))))
+(def least (letrec go (fn (n least) (if (or (enough? least) (= n 40)) least (go (+ n 1) (leasts least (times n))))) (go 1 (times 0))))
+(print "  as fast as one, within a quarter:" (<= (* 4 (cadr least)) (* 5 (car least))) " at least 5 times as fast as checked:" (<= (* 5 (cadr least)) (caddr least)))
+(def cleaned (c-exec "rm" (list "-r" dir)))

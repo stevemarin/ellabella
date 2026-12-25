@@ -1,6 +1,6 @@
 === a grid's rows, vectorized and in parallel at once
-  smooth: loops over threads 1 with blocks 1
-  its loops that cc vectorizes: 2
+  smooth: loops over threads 1 with blocks 2
+  its loops that cc vectorizes: 4
   threads, the plain C and run agree: #t
 === the same with vectors of 4 lanes written out
   lanes: loops over threads 1
