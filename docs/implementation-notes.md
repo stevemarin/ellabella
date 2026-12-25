@@ -552,6 +552,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 140 a builder older than the tasks (a cache, the program state) may be given something of the running task's:
   `eb_task_share` copies that into the gap when the task stops, where it stays until all are done. The program state
   slots that a call sets and puts back are kept for each task (`eb_task_slots`): a new slot of that kind goes there.
+- Since 144b a collection scans such a builder once. The task that made it still holds its old header, so it was
+  scanned as an older builder's slots and again through that header, whose second pass took moved addresses for unmoved
+  ones.
 - Since 140 tasks give way only where they wait. The evaluator's count of tail calls (72) would interrupt a long one,
   but where it falls depends on when a function's compiled code lands, and so would the program's order.
 - Since 140 `task-poll`, which waits for timers, stdin and programs, is an effect that `--record` keeps, so a replay
@@ -617,6 +620,13 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 141b an import's package is looked for in `eb-packages/` beside the `eb.lock` it comes from before the store
   (expand.eb's `package-dir`). `eb fetch` hashes a package it takes from there, so one changed by hand is refused; an
   import trusts both places alike.
+- Since 144b what was hot is a text `c-snapshot` keeps under the program's path (native.eb's `hot-table`): each
+  function compiled and what the `x[i]` sites its unit asked about had been given, since a unit's text depends on them;
+  and for one not compiled yet, the steps it has taken in all runs (`hot-end!`). At a function's first call `hot-first`
+  writes its unit's text again with those and loads it if the cache has it, or runs `cc` if its steps have paid for
+  that. A program with one of `hot-words` in it, or a function that checks something only while warming up (120g),
+  isn't remembered. Patched code tests an annotated function's arguments in place (`eb_j_kinds`), with the evaluator's
+  `typed-entry` as an island where that isn't enough.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

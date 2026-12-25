@@ -18,7 +18,7 @@ import "../lib/std.ella" min split_lines string->int trim
 def sh(script): trim(cdr(run_process(["sh", "-c", script], "")))
 dir = sh("mkdir -p build && mktemp -d build/149.XXXXXX")
 def in_dir(script): sh(string_append("cd ", string_append(dir, string_append(" && export TMPDIR=$PWD/tmp && ", script))))
-def snapshots(): in_dir("ls tmp/eb-c-*/*.snap | wc -l | tr -d ' '")
+def snapshots(): in_dir("head -qc1 tmp/eb-c-*/*.snap | tr -d '=~' | wc -c | tr -d ' '")   # but not what 144b remembers
 
 setup = in_dir("mkdir tmp && ln -s ../../../eb eb && ln -s ../../../lib lib")
 a = write_file(string_append(dir, "/a.ella"), "import \"@std/std.ella\" sum sort\nprint(sum(sort((<), [3, 1, 2])))\n")

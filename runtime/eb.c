@@ -235,6 +235,10 @@ static void eb_init_arena(void) {
     perror("eb: mmap");
     exit(71);
   }
+#ifdef MADV_HUGEPAGE /* a program that uses much takes 2 MB at a time, past the first (144b): 4 KB at a time took a third of a short one's time */
+  madvise((char *)eb_base + (1 << 21), EB_RESERVE - (1 << 21), MADV_HUGEPAGE);
+  madvise((char *)eb_scratch + (1 << 21), EB_RESERVE - (1 << 21), MADV_HUGEPAGE);
+#endif
   eb_top = eb_base;
   eb_end = (V *)((char *)eb_base + EB_RESERVE);
   eb_root.mark = eb_base;
@@ -439,7 +443,7 @@ static long eb_collect(V *mark, long n, V *roots) {
     while (scan < eb_copy_free) {
       long raw = EB_RAW(scan), nf = EB_NFIELDS(scan);
       for (long i = 0; i < nf; i++) scan[1 + raw + i] = eb_copy(scan[1 + raw + i]);
-      if (EB_KIND(scan) == K_BLD && scan[1]) eb_bld_scan((eb_bld *)scan[1]);
+      if (EB_KIND(scan) == K_BLD && scan[1] && ((eb_bld *)scan[1])->hdr >= mark) eb_bld_scan((eb_bld *)scan[1]); /* a task's, shared since (140): scanned above */
       scan += 1 + raw + nf;
     }
     if (!eb_nlarge_todo) break;
@@ -2691,6 +2695,12 @@ static int eb_direct_tiered(eb_bld *b, V f, long n, const V *xs, V *out) {
   return 1;
 }
 static V eb_apply_hook(V f, long n, const V *xs) {
+  static V show;
+  if (n == 1 && EB_ISFIX(xs[0]) && eb_kind_is(f, K_REC) && eb_rec_n(f) == 4 && eb_rec_at(f, 1) == eb_sym_of("show", &show) &&
+      strcmp(eb_sym_name(eb_rec_tag(f)), "prim") == 0) { /* the primitive show of an integer (144b); a C function has a field more */
+    char t[24];
+    return eb_string(t, sprintf(t, "%ld", EB_UNFIX(xs[0])));
+  }
   eb_bld *b = eb_state ? eb_bld_of(eb_state) : 0;
   if (!b || b->n <= EB_APPLY_SLOT || !eb_kind_is(b->slots[EB_APPLY_SLOT], K_CLO)) eb_trap("not a function");
   /* a primitive's error is the call's, at its position; an interpreted
@@ -6954,6 +6964,33 @@ EB_J1(string_length, "string-length", eb_string_length(a))
 static V eb_j_cons(V a, V d) { return eb_cons(a, d); }
 static V eb_j_int_p(V a) { return EB_BOOL(eb_isint(a)); }
 static V eb_j_vector_p(V a) { return EB_BOOL(eb_kind_is(a, K_VEC)); }
+static V eb_j_kinds(long n, const V *a) { /* (kind value) ...: is each surely of its kind, native.eb's pt-kind? (144b) */
+  static V some, none;
+  for (long i = 0; i < n; i += 2) {
+    V k = a[i], v = a[i + 1];
+    int ok = 0;
+    if (!EB_ISFIX(k)) ok = eb_record_of(v, k);
+    else
+      switch (EB_UNFIX(k)) {
+      case 0: ok = 1; break;
+      case 1: ok = eb_isint(v); break;
+      case 2: ok = eb_isflt(v); break;
+      case 3: ok = eb_kind_is(v, K_STR); break;
+      case 4: ok = v == EB_TRUE || v == EB_FALSE; break;
+      case 5: ok = EB_ISSYM(v); break;
+      case 6: ok = v == EB_NIL; break;
+      case 7: ok = v == EB_NIL || eb_j_pair(v) == EB_TRUE; break;
+      case 8: ok = eb_j_pair(v) == EB_TRUE; break;
+      case 9: ok = eb_kind_is(v, K_VEC); break;
+      case 10: ok = eb_kind_is(v, K_MAP); break;
+      case 11:
+        if (!some) some = eb_intern("some"), none = eb_intern("none");
+        ok = eb_record_of(v, some) || eb_record_of(v, none);
+      }
+    if (!ok) return EB_FALSE;
+  }
+  return EB_TRUE;
+}
 static V eb_j_code_p(V a) { return EB_BOOL(eb_is_code(a)); }
 static V eb_j_index(V x, V i) { /* x[i]: 119's test in place, else the native program's index */
   V r;
@@ -7075,7 +7112,7 @@ static const struct { const char *name; void *fn; } eb_jit_fns[] = {
   {"cond_last_or", (void *)eb_j_cond_last_or}, {"test", (void *)eb_j_test}, {"global", (void *)eb_global_ref},
   {"call", (void *)eb_jit_pcall}, {"self", (void *)eb_jit_selfcall}, {"tail", (void *)eb_jit_tail},
   {"escape", (void *)eb_jit_escape}, {"vector", (void *)eb_vector}, {"code_p", (void *)eb_j_code_p},
-  {"island", (void *)eb_island},
+  {"island", (void *)eb_island}, {"kinds", (void *)eb_j_kinds},
 };
 
 /* What patched code keeps for good (122e): its constants' copies, its

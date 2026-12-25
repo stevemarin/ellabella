@@ -163,3 +163,20 @@ print("  a message of", string_length(big), "bytes:", tasks(fn(s):
     got = all_of(nil)
     hang_up(c)
     got == big))
+
+print("\n=== a builder made in a task, which a builder outside holds too")
+def some_pairs(k): [[i, i * k] for i in 0..20]
+def seconds(ps): foldl(fn(acc, p): acc + nth(p, 1), 0, ps)
+def held_too(kept):
+    b = transient(vector(0))
+    vector_set!(kept, 0, b)
+    yield_now()                      # from here on b is every task's
+    unused = seconds(some_pairs(1)) + seconds(some_pairs(2)) + seconds(some_pairs(3)) + seconds(some_pairs(4))
+    vector_set!(b, 0, some_pairs(5))
+    [unused, b, some_pairs(6)]       # and is kept once, though this holds it as well
+def held_outside():
+    kept = transient(vector(0))
+    tasks(fn(s):
+        r = held_too(kept)
+        [car(r), seconds(nth(r, 1)[0]), seconds(nth(r, 2)), seconds(kept[0][0])])
+print(" ", held_outside())

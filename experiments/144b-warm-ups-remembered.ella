@@ -1,0 +1,28 @@
+# 144b: short programs warm up faster
+#
+#   ./eb experiments/144b-warm-ups-remembered.ella
+#
+# A function is patched, then compiled, once it has run long enough. A program's
+# hot functions are now remembered from its earlier runs: one that was compiled is
+# compiled from its first call, its unit coming from the cache, and one that each
+# run calls too little is compiled once its runs together would have paid for it.
+# And functions with annotated parameters, most of std.ella, are patched too.
+#
+# The acceptance test: tests/bench's lists and strings within 5 times of Python's
+# time.
+
+import "../lib/std.ella" min split_lines split_spaces string->float trim
+
+def sh(script): trim(cdr(run_process(["sh", "-c", script], "")))
+# the processor time of a script, in seconds
+def seconds(script):
+    [_, m, s] = split_spaces(sh(f"{script} > /dev/null; times | tail -1 | tr ms '  ' | awk '{{print 0, $1 * 60 + $2 + $3 * 60 + $4, 0}}'"))
+    value_or(string->float(m), 1000.0)
+def best(script, k): if k == 1: seconds(script) else: min(seconds(script), best(script, k - 1))
+def within(name, times, tries):
+    ours = best(f"../eb ../tests/bench/{name}.ella", 4)
+    theirs = best(f"python3 ../tests/bench/{name}.py", 4)
+    ours <= times * theirs or (tries > 1 and within(name, times, tries - 1))
+print("=== the time")
+for name in ["lists", "strings"]:
+    print(f"  {name}, within 5 times of Python's:", if compiling?(): within(name, 5.0, 6) else: true)

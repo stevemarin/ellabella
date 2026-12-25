@@ -624,7 +624,7 @@
 (def (write-value v)
   (let b (transient "")
     (do (write! b v) (freeze! b))))
-(def (said v) (if (sym? (st 49)) (write-value v) (show-value v)))   ; v in a message, by the program's syntax
+(def (said v) (if (int? v) (show-int v) (if (sym? (st 49)) (write-value v) (show-value v))))   ; v in a message, by the program's syntax
 (def (write! b v)
   (cond ((null? v) (push! b "[]"))
         ((eq? v #t) (push! b "true"))

@@ -57,7 +57,7 @@ def run(name: str) -> tuple[str, Counts | None, list[str], bool, Types]:
             capture_output=True,
             text=True,
             cwd=ROOT,
-            timeout=3600,
+            timeout=7200,  # 136 takes 25 to 60 minutes, by what else runs
             check=False,
             env=ENV,
         )
