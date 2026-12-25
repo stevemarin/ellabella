@@ -292,7 +292,7 @@ maximum([3, 1, 2])  # => 3
 ## Strings
 
 A string is bytes (24): `string_ref` is a byte, and lengths count bytes. In another base than 10, numbers are
-`string->int` and `int->string` (under Bases).
+`parse_int` and `int->string` (under Bases).
 
 ### `string_index`
 
@@ -551,18 +551,18 @@ s with its ASCII letters in lower case, its other bytes as they are.
 downcase("ABC")  # => "abc"
 ```
 
-### `string->float`
+### `parse_float`
 
 ```python
-def string->float(s: str) -> option[float]
+def parse_float(s: str) -> option[float]
 ```
 
-`some` of the float s spells, or `none()`; an integer's spelling is a float's too. (An integer: `string->int(s, 10)`.)
+`some` of the float s spells, or `none()`; an integer's spelling is a float's too. (An integer: `parse_int(s)`.)
 
 ```python
-string->float("2.5e-3")  # => some(0.0025)
-string->float("-42")     # => some(-42.0)
-string->float("4x")      # => none()
+parse_float("2.5e-3")  # => some(0.0025)
+parse_float("-42")     # => some(-42.0)
+parse_float("4x")      # => none()
 ```
 
 ### `number->string`
@@ -719,18 +719,19 @@ enumerate(["a", "b"])  # => [0 . "a", 1 . "b"]
 
 ## Bases (89)
 
-### `string->int`
+### `parse_int`
 
 ```python
-def string->int(s, base) -> option[int]
+def parse_int(s, base = 10) -> option[int]
 ```
 
-`some` of the integer s spells in base 2 to 36 (its letters either case, with a leading - for a negative), or `none()`.
+`some` of the integer s spells in base 2 to 36, 10 if none is given (its letters either case, with a leading - for a
+negative), or `none()`.
 
 ```python
-string->int("ff", 16)  # => some(255)
-string->int("-101", 2)  # => some(-5)
-string->int("12", 2)   # => none()
+parse_int("ff", 16)   # => some(255)
+parse_int("-101", 2)  # => some(-5)
+parse_int("12", 2)    # => none()
 ```
 
 ### `int->string`

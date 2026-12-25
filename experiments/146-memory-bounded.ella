@@ -16,7 +16,7 @@
 # The acceptance test: def f(n): 1 + f(n + 1) an error at its place,
 # 50,000,000 calls deep still working, and the cache under its size.
 
-import "../lib/std.ella" split_lines string->int trim
+import "../lib/std.ella" split_lines parse_int trim
 
 def shown(args): map((l) => print(" ", l), split_lines(cdr(run_process(["sh", "-c", args], ""))))
 # how much it held when it was stopped isn't the same each time
@@ -33,7 +33,7 @@ print("=== a size that isn't one")
 shown("../eb --memory=lots 146/runaway.ella 2>&1 | head -1")
 
 print("=== 50,000,000 calls deep, without --memory")
-print(if compiling?(): string->int(trim(cdr(run_process(["../eb", "146/deep.ella"], ""))), 10) else: some(50000000))
+print(if compiling?(): parse_int(trim(cdr(run_process(["../eb", "146/deep.ella"], ""))), 10) else: some(50000000))
 
 print("=== the cache of units")
 shown("sh 146/cache.sh")

@@ -2,7 +2,7 @@
 # it uses as arguments, since a library has none of its own (26). A test
 # gives it fakes.
 
-import "../../lib/std.ella" sort_by split_lines join enumerate trim string->int
+import "../../lib/std.ella" sort_by split_lines join enumerate trim parse_int
 
 # The filter: the lines read_all gives, sorted and numbered, written to
 # path with write. -> how many
@@ -14,5 +14,5 @@ def sort_lines(read_all, write, path):
 # Words counted by wc, run with run (run_process): its status checked
 def count_words(run, text):
     r = run(["wc", "-w"], text)
-    if car(r) == 0: value_or(string->int(trim(cdr(r)), 10), -1)
+    if car(r) == 0: value_or(parse_int(trim(cdr(r)), 10), -1)
     else: error("wc failed with status", car(r))

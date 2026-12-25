@@ -12,7 +12,7 @@
 #                      windows, enumerate
 #   grids              a vector of rows: grid(text), grid_get with bounds,
 #                      neighbours, grid_find, grid_set
-#   bases              string->int(s, base), int->string(n, base)
+#   bases              parse_int(s, base), int->string(n, base)
 #   order              compare (numbers, strings, symbols, lists) and
 #                      string_less?, so sort works on names
 #
@@ -114,13 +114,13 @@ check("enumerate, nil  ", enumerate(nil), nil)
 
 print("")
 print("=== bases")
-check("string->int     ", [string->int("ff", 16), string->int("FF", 16), string->int("-101", 2), string->int("z", 36)],
+check("parse_int     ", [parse_int("ff", 16), parse_int("FF", 16), parse_int("-101", 2), parse_int("z", 36)],
       [some(255), some(255), some(-5), some(35)])
-check("string->int, 10 ", string->int("0042", 10), some(42))
-check("not a number    ", map(fn(t): string->int(t, 2), ["", "-", "102", "1 0"]), [none(), none(), none(), none()])
+check("parse_int, 10 ", parse_int("0042", 10), some(42))
+check("not a number    ", map(fn(t): parse_int(t, 2), ["", "-", "102", "1 0"]), [none(), none(), none(), none()])
 check("int->string     ", [int->string(255, 16), int->string(-5, 2), int->string(0, 7), int->string(35, 36)],
       ["ff", "-101", "0", "z"])
-check("round trip      ", all?(fn(n): string->int(int->string(n, 7), 7) == some(n), range(-50, 50)), true)
+check("round trip      ", all?(fn(n): parse_int(int->string(n, 7), 7) == some(n), range(-50, 50)), true)
 
 print("")
 print("=== order")
@@ -161,7 +161,7 @@ report("pop_back, empty:", fn(): pop_back(empty_deque))
 report("heap_pop, empty:", fn(): heap_pop(empty_heap))
 report("min_by of nil:  ", fn(): min_by(abs, nil))
 report("windows of 0:   ", fn(): windows([1], 0))
-report("a base of 1:    ", fn(): string->int("1", 1))
+report("a base of 1:    ", fn(): parse_int("1", 1))
 report("compare 1, \"a\": ", fn(): compare(1, "a"))
 report("grid_set out:   ", fn(): grid_set(g, 5, 5, "#"))
 
@@ -191,7 +191,7 @@ print("  maze steps:", steps(maze, some_value(grid_find(maze, "S")), some_value(
 # from the top left to the bottom right (AoC 2021 day 15's example).
 risks = grid(join(["1163751742", "1381373672", "2136511328", "3694931569", "7463417111",
                    "1319128137", "1359912421", "3125421639", "1293138521", "2311944581"], "\n"))
-def risk(p): grid_get(risks, car(p), cdr(p)) >>> some(c) => c >>> string->int(it, 10) >>> some(n) => n
+def risk(p): grid_get(risks, car(p), cdr(p)) >>> some(c) => c >>> parse_int(it, 10) >>> some(n) => n
 def least_risk(g, start, goal):
     def go(h, done):
         if heap_empty?(h): false

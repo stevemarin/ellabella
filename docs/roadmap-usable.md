@@ -1026,9 +1026,8 @@ All of it is done (88–101): its rows are in [roadmap-done.md](roadmap-done.md)
 Before the tools and the types, which need one answer to what a program means. 102, the reference, is done: its row is
 in [roadmap-done.md](roadmap-done.md), and the reference is [reference.md](reference.md).
 
-| exp | step               | acceptance test                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| --- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 103 | a stability policy | 84–87 each changed the reader, and each change can break a program written against the last. Plan: say what is stable (the forms in the reference, 102) and what isn't yet; a change to a stable form keeps the old one working with a warning for a release and a rewrite the formatter (106) can apply; criteria for 1.0 (the reference, 118's types, 107's language server). The acceptance test: the policy written, and one deprecation carried through: warned, rewritten by the formatter, removed |
+| exp | step | acceptance test |
+| --- | ---- | --------------- |
 
 #### C. Errors and the editor
 

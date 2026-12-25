@@ -18,7 +18,7 @@
 # code it was, and the native program's own run times are the same
 # (timed below and in docs/implementation-notes.md).
 
-import "../lib/std.ella" product sum int->string string->int sort_by
+import "../lib/std.ella" product sum int->string parse_int sort_by
 
 def pow(b, n): if n == 0: 1 else: b * pow(b, n - 1)
 def digit_sum(n): if n == 0: 0 else: mod(n, 10) + digit_sum(n // 10)
@@ -48,7 +48,7 @@ print("a map key:", map_get(m, pow(2, 40) * pow(2, 40)), map_has?(m, pow(2, 80) 
       hash(pow(2, 80)) == hash(pow(4, 40)))
 print("in order:", sort_by(fn(x): x, [pow(2, 70), -pow(2, 70), 5, pow(3, 50), -9223372036854775808]))
 print("a literal:", 123456789012345678901234567890 + 1, -123456789012345678901234567890)
-print("base 16:", int->string(pow(2, 100), 16), some_value(string->int("10000000000000000000000000", 16)))
+print("base 16:", int->string(pow(2, 100), 16), some_value(parse_int("10000000000000000000000000", 16)))
 print("floats:", int->float(pow(2, 100)), float->int(1e30), float->int(-1e19))
 
 # ---------------------------------------- the trap gone at stage 0

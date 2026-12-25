@@ -96,7 +96,7 @@ m = reshape(int->float.(mixed(1000000, 1009)) .* 0.001, [1000, 1000])
 def notation(): array(sum(m[i, k] * m[k, j] for k) for i, j)
 print("a product:    ", notation() == m @ m, "in 1.2 times the time of @ or less:", within(6, 5, notation, () => m @ m, 40))
 print("turned:       ", array(sum(m[k, i] * m[j, k] for k) for i, j) == transpose(m) @ transpose(m))
-def number(s): some_value(string->int(s, 10))
+def number(s): some_value(parse_int(s, 10))
 def large(threads):                      # its least time in ns, and its sums, by a program of its own
     r = run_process(["env", string_append("EB_THREADS=", threads), "../eb", "139b/large.ella"], "")
     split_spaces(trim(cdr(r)))

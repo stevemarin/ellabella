@@ -13,7 +13,7 @@
 # shapes, and an expression of five operations allocates one array.
 
 import "../lib/array.eb"
-import "../lib/std.ella" split string->int filter reverse
+import "../lib/std.ella" split parse_int filter reverse
 
 def report(label, thunk):
     r = try(thunk)
@@ -60,7 +60,7 @@ print(a @ transpose(a), a @ array([1, 0, 1]), array([1, 2, 3]) @ array([1, 2, 3]
 
 print("")
 print("=== as NumPy has it")
-def int_of(s): some_value(string->int(s, 10))
+def int_of(s): some_value(parse_int(s, 10))
 def ints(s): if s == "": nil else: map(int_of, split(s, ","))
 def upto(s, from): array_of('i64, s, from..from + foldl((*), 1, s))
 def answer(op, p, q):

@@ -77,7 +77,7 @@ check("string_index    ", [string_index("ellabella", "bel"), string_index("abc",
 check("repeat_string   ", repeat_string("ab", 3), "ababab")
 check("upcase, downcase", [upcase("Hello, ella!"), downcase("Hello, ELLA!")], ["HELLO, ELLA!", "hello, ella!"])
 check("upcase, UTF-8   ", upcase("café"), "CAFé")
-check("string->float   ", map(string->float, ["2.5", "-7", "1e3", "", "-", "4x2"]), [some(2.5), some(-7.0), some(1000.0), none(), none(), none()])
+check("parse_float   ", map(parse_float, ["2.5", "-7", "1e3", "", "-", "4x2"]), [some(2.5), some(-7.0), some(1000.0), none(), none(), none()])
 check("number->string  ", number->string(-120), "-120")
 check("UTF-8, split    ", split("año,niño", ","), ["año", "niño"])
 

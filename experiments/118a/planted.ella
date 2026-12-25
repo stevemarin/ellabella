@@ -1,8 +1,8 @@
 # 118a's planted mistakes: each a use that can never succeed, found while
 # the file is built, at its line. Only the match's cases are declared.
-import "../../lib/std.ella" string->int
+import "../../lib/std.ella" parse_int
 
-def parse(s): string->int(s, 10)
+def parse(s): parse_int(s, 10)
 total = parse("4") + 1
 
 counts = {"a": 1, "b": 2}

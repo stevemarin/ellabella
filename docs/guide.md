@@ -27,7 +27,7 @@ type, go to definition, hover, completion, formatting on save (docs/hacking.md h
 # a comment
 import "@std/std.ella" pad_left        # what isn't known without one ("Names without an import")
 
-def parse(text): text >>> split_lines >>> map(s => some_value(string->int(s, 10)))
+def parse(text): text >>> split_lines >>> map(s => some_value(parse_int(s)))
 
 def part1(xs): sum(xs)
 
@@ -92,7 +92,7 @@ def hyp2(a, b):
   name is the way to "update": `total2 = total + x`.
 - **Values are immutable.** `map_set`, `vector_set` and the like return a new value and leave the old one alone.
 - **`_` in a name is `-`**: `string_append` is `string-append`. A name may end in `?` or `!`, and may contain `->`
-  (`string->int`). `a-b` is subtraction, not a name.
+  (`int->float`). `a-b` is subtraction, not a name.
 - **`it` is reserved** for pipelines.
 
 ## Functions
@@ -260,7 +260,7 @@ A `.ella` file has std.ella's most used names without importing them:
   `unique`, `sort`, `sort_by`, `min_by`, `max_by`, `group_by`, `enumerate`
 - numbers: `sum`, `product`, `abs`, `min`, `max`, `minimum`, `maximum`
 - strings: `split`, `split_spaces`, `split_lines`, `join`, `chars`, `trim`, `starts_with?`, `ends_with?`, `contains?`,
-  `string_index`, `repeat_string`, `upcase`, `downcase`, `string->int`, `int->string`, `number->string`
+  `string_index`, `repeat_string`, `upcase`, `downcase`, `parse_int`, `int->string`, `number->string`
 - maps: `map_entries`, `map_values`, `map_from`, `map_update`
 
 They come last: a name the file defines, or imports from another library, is its own, so `def sum(xs): ...` needs no
@@ -315,13 +315,13 @@ appear twice in one pattern.
 ```python
 p = read_file("input.txt")
     >>> split_lines                  # a name or lambda: called on the value
-    >>> map(string->float)           # a call: the value goes last
+    >>> map(parse_float)             # a call: the value goes last
     >>> map(some_value)
     >>> take(it, 3)                  # it: the value, wherever you write it
     >>> map(k . _ => k)              # a lambda with a pattern
     >>> product
 
-parse = >>> split_lines >>> map(string->float)   # no value first: a function
+parse = >>> split_lines >>> map(parse_float)     # no value first: a function
 ```
 
 - `>>> inspect` prints the value and passes it on; `>>> inspect("label:")` prints a label first. Outside a pipeline,
@@ -464,7 +464,7 @@ and `counts(xs)` (each element to how many times it occurs).
 total = for p in keys_of(prices), acc = 0: acc + prices[p]
 ```
 
-- std.ella's lookups return options too: `find`, `grid_get`, `grid_find`, `string->int`, `string->float`.
+- std.ella's lookups return options too: `find`, `grid_get`, `grid_find`, `parse_int`, `parse_float`.
 - **A map known while the file is built is unrolled** in a staged function: with `def f[m](c): map_get(m, c, 0)`,
   `f[colors]` compares `c` with each key (up to 16 keys; past that it looks the key up in the map as a constant), so a
   kernel can index a known map too.
@@ -489,7 +489,7 @@ string(104, 105)               # "hi", from bytes
 
 From std.ella: `split(s, sep)`, `split_spaces`, `split_lines`, `join(strs, sep)`, `chars(s)` (a list of one-character
 strings, UTF-8 aware), `trim`, `starts_with?`, `ends_with?`, `contains?`, `string_index`, `repeat_string`, `upcase`,
-`downcase`, `string->float` (an option), `number->string`, `string->int(s, base)` (an option) and
+`downcase`, `parse_float` (an option), `number->string`, `parse_int(s, base = 10)` (an option) and
 `int->string(n, base)` (bases 2 to 36), and `string_less?` and `compare` for order. `char_count(s)` counts code points
 (`string_length` counts bytes), `code_points(s)` is a list of numbers and `from_code_points(cs)` the string again.
 
@@ -739,6 +739,12 @@ with_part(a, [0, _], 0.0)                # a copy with a row replaced: an array 
 | `sqlite.ella`              | SQLite: `sql("schema.sql", "select ...")` is checked while the program is built             |
 | `compress.eb`, `crypto.eb` | zlib and zstd; hashes, sealing, signing and passwords, by libsodium                         |
 | `pcre.eb`, `unicode.ella`  | PCRE2's patterns; graphemes and normalization                                               |
+
+A library that gives a function a better name keeps the old one working with a line at its end,
+`renamed "0.3.0" old_name new_name` (103): a program that uses `old_name` is warned, `./eb fmt --upgrade program.ella`
+writes `new_name` in it, and from the library's version 0.3.0 on (the file `VERSION` beside it or in the directory
+above) the old name is an error that says so. [stability.md](stability.md) says what else of the language a program may
+rely on.
 
 Those over a C library take the program's `c_compile` and `c_call`: `lite = sqlite(c_compile, c_call)`. See
 [reference.md](reference.md) §9.8.

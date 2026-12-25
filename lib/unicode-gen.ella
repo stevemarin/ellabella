@@ -26,12 +26,12 @@
 #                      composite (not Full_Composition_Exclusion)
 #   nfc_quick_check    "s:v ...", ranges as above: NFC_QC, 1 No, 2 Maybe, 0 Yes
 
-import "std.ella" split split_lines trim string->int int->string string_index sort_by filter join reverse
+import "std.ella" split split_lines trim parse_int int->string string_index sort_by filter join reverse
 
 files = "../build/ucd/"
 def ucd(name): read_file(string_append(files, name))
 
-def hex(s): value_or(string->int(trim(s), 16), -1)
+def hex(s): value_or(parse_int(trim(s), 16), -1)
 def hexs(n): int->string(n, 16)
 
 def content(line):                      # line without its comment
@@ -78,7 +78,7 @@ data = map(fn(l): split(l, ";"), filter(fn(l): string_length(l) > 0, split_lines
 def ccc_map():
     m = transient(empty_map)
     for fs in data:
-        ccc = value_or(string->int(nth(fs, 3), 10), 0)
+        ccc = value_or(parse_int(nth(fs, 3), 10), 0)
         if ccc != 0: map_set!(m, hex(car(fs)), ccc)
     freeze!(m)
 

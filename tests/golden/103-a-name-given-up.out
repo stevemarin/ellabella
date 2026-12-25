@@ -1,0 +1,44 @@
+=== lib/shapes.ella 0.1.0, which renamed two names: warned, and it runs
+  !! warning: plain.ella: extent of shapes.ella is area now, and goes in 0.3.0: ./eb fmt --upgrade plain.ella writes it so
+  !! warning: plain.ella: double of shapes.ella is twice now, and goes in 0.3.0: ./eb fmt --upgrade plain.ella writes it so
+  extent 12 and 12: {extent} 8
+  !! warning: named.ella: extent of shapes.ella is area now, and goes in 0.3.0: ./eb fmt --upgrade named.ella writes it so
+  !! warning: named.ella: double of shapes.ella is twice now, and goes in 0.3.0: ./eb fmt --upgrade named.ella writes it so
+  30 8
+
+=== rewritten: ./eb fmt --upgrade
+  3,4c3,4
+  < def total(ws): if null?(ws): 0 else: extent(car(ws), 2) + total(cdr(ws))
+  < print("extent", total([1, 2, 3]), f"and {extent(3, 4)}: {{extent}}", double(4))
+  ---
+  > def total(ws): if null?(ws): 0 else: area(car(ws), 2) + total(cdr(ws))
+  > print("extent", total([1, 2, 3]), f"and {area(3, 4)}: {{extent}}", twice(4))
+  extent 12 and 12: {extent} 8
+
+=== 0.3.0: removed
+  !! before.ella:3:1: error[error]: shapes.ella has no extent since 0.3.0: it is area, and ./eb fmt --upgrade before.ella writes it so
+      3 | def total(ws): if null?(ws): 0 else: extent(car(ws), 2) + total(cdr(ws))
+        | ^^^
+  !! named.ella:1:1: error[error]: shapes.ella has no extent since 0.3.0: it is area, and ./eb fmt --upgrade named.ella writes it so
+      1 | import "lib/shapes.ella" extent double(two_of)
+        | ^^^^^^
+  extent 12 and 12: {extent} 8
+a program not rewritten in time still can be:
+  import "lib/shapes.ella" area twice(two_of)
+  print(area(5, 6), two_of(4))
+  30 8
+  extent 12 and 12: {extent} 8
+  same
+
+=== std.ella's string->float and string->int
+  !! warning: numbers.ella: string->float of std.ella is parse_float now, and goes in 0.3.0: ./eb fmt --upgrade numbers.ella writes it so
+  !! warning: numbers.ella: string->int of std.ella is parse_int now, and goes in 0.3.0: ./eb fmt --upgrade numbers.ella writes it so
+  some(2.5) some(255) [1, 0]
+  import "@std/std.ella" parse_float
+  print(parse_float("2.5"), parse_int("ff", 16), map(t => value_or(parse_int(t, 10), 0), ["1", "x"]))
+  some(2.5) some(255) [1, 0]
+a standard library whose VERSION is 0.3.0:
+  !! later.ella:1:1: error[error]: std.ella has no string->float since 0.3.0: it is parse_float, and ./eb fmt --upgrade later.ella writes it so
+      1 | import "@std/std.ella" string->float
+        | ^^^^^^
+  some(2.5) some(255) [1, 0]

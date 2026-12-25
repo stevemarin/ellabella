@@ -14,11 +14,11 @@ text = $lift(read_file("06-units.txt"))
 
 # Turning the text into a table is ordinary code, with the standard
 # library's string functions: "mm 1\ncm 10\n..." -> [cons('mm, 1), ...].
-import "../lib/std.ella" split_lines split_spaces string->int
+import "../lib/std.ella" split_lines split_spaces parse_int
 
 def entry(line):
     words = split_spaces(line)
-    cons(string->symbol(car(words)), some_value(string->int(cadr(words), 10)))
+    cons(string->symbol(car(words)), some_value(parse_int(cadr(words), 10)))
 
 table = map(entry, split_lines(text))
 print("the table:", table)

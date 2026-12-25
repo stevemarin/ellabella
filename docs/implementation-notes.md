@@ -646,6 +646,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `eb_va_part_set`, which find the part's shape and steps (`eb_va_chosen`) and copy; at most 16 axes. lib/vars.eb goes
   into a `staged-fn`'s body, which is stage 0's, and still leaves brackets alone. A binder whose name ends in digits
   keeps the name it was written with in state 1 (`cv-fresh`), where `source-name` finds it.
+- Since 103 `renamed` is a form of a module (expand.eb's `renamed!`): slot 22 of its context has its former names. An
+  import of one goes to `gave-up`, which asks program state 77 (native.eb's `old-name-warner`, or `fmt-upgrade`'s,
+  which notes the names and lets even those gone through) and compares versions. A plain import binds no former names:
+  they are looked up when nothing else has the name (`old-name!`), so that only a use is warned of.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

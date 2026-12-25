@@ -25,7 +25,7 @@
 # least as many (its 86 less day02's 4, examples/aoc not being in the
 # repository); 94d's and 94e's more are the instance arguments.
 
-import "../lib/std.ella" split_lines string->int
+import "../lib/std.ella" split_lines parse_int
 
 def report(file):
     r = run_process(["sh", "-c", string_append("../eb --profile ", file)], "")
@@ -35,7 +35,7 @@ def report(file):
     upto(from(split_lines(cdr(r))))
 
 # the number after "staged keys (124b): "
-def found(ls): if null?(ls): 0 else: some_value(string->int(substring(car(ls), 20, string_find(car(ls), ",", 0)), 10))
+def found(ls): if null?(ls): 0 else: some_value(parse_int(substring(car(ls), 20, string_find(car(ls), ",", 0)), 10))
 
 # file, and what bta.py's scan counted in it
 scanned = [["122-patching.ella", 9], ["44-surface-syntax.ella", 17], ["46-surface-printer.ella", 14],

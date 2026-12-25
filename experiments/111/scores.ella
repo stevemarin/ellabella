@@ -3,13 +3,13 @@
 #
 #   ./eb scores.ella scores.txt     a line "name score" each
 
-import "../../lib/std.ella" split_lines split_spaces string->int sum max_by fmt with_fakes
+import "../../lib/std.ella" split_lines split_spaces parse_int sum max_by fmt with_fakes
 
 # the file's (name . score) pairs
 def scores(read_file, path):
     def entry(line):
         [name, n] = split_spaces(line)
-        cons(name, some_value(string->int(n, 10)))
+        cons(name, some_value(parse_int(n, 10)))
     map(entry, split_lines(read_file(path)))
 
 def report(read_file, print, path):

@@ -37,7 +37,7 @@
 
 (import "code.eb")
 (import "surface.eb")
-(export format-files format-source divided-source)
+(export format-files format-source divided-source upgraded-source)
 
 (def fmt-width 120)
 (def (rev xs) (foldl (fn (acc x) (cons x acc)) nil xs))
@@ -450,6 +450,30 @@
                                (else (go j (car next) (cdr next) from parts (cons (list line col "/ of what the checker can't tell: // if they are integers") warns))))))
                       ((equal? t "./") (go j (car next) (cdr next) from parts (cons (list line col "./ makes floats: .// if the arrays are of integers") warns)))
                       (else (go j (car next) (cdr next) from parts warns)))))))) (go 0 1 1 0 nil nil)))
+;; (upgraded-source src names) -> src with each name that names, ((old .
+;; new) ...), has the old one of written as the new one (103; ./eb fmt
+;; --upgrade), in the { } of an f"..." too, but not in a string or a comment
+(def (upgraded-source src names)
+  (letrec go (fn (i from parts)
+    (let c (at src i)
+      (cond ((= c -1) (string-concat (rev (cons (substring src from i) parts))))
+            ((or (= c #\newline) (= c #\space)) (go (+ i 1) from parts))
+            ((= c #\#) (go (end-of-line src i) from parts))
+            (else
+              (let* ((j (fmt-max (+ i 1) (token-end src i))) (t (substring src i j)) (new (assoc t names)))
+                (cond ((pair? new) (go j j (cons (cdr new) (cons (substring src from i) parts))))
+                      ((and (= c 102) (= (at src (+ i 1)) 34)) (go j j (cons (upgraded-holes t names) (cons (substring src from i) parts))))
+                      (else (go j from parts)))))))) (go 0 0 nil)))
+(def (upgraded-holes t names)          ; an f"..." with each { }'s code upgraded
+  (letrec go (fn (i from depth parts)
+    (let c (at t i)
+      (cond ((= c -1) (string-concat (rev (cons (substring t from i) parts))))
+            ((= c 92) (go (+ i 2) from depth parts))
+            ((and (= depth 0) (or (bytes-at? t "{{" i) (bytes-at? t "}}" i))) (go (+ i 2) from depth parts))
+            ((= c 123) (if (= depth 0) (go (+ i 1) (+ i 1) 1 (cons (substring t from (+ i 1)) parts)) (go (+ i 1) from (+ depth 1) parts)))
+            ((and (= c 125) (> depth 0))
+             (if (= depth 1) (go (+ i 1) i 0 (cons (upgraded-source (substring t from i) names) parts)) (go (+ i 1) from (- depth 1) parts)))
+            (else (go (+ i 1) from depth parts))))) (go 0 0 0 nil)))
 (def (after-text s i j line col)       ; (line . column) after the bytes i to j
   (cond ((>= i j) (cons line col)) ((= (at s i) #\newline) (after-text s (+ i 1) j (+ line 1) 1))
         ((= (/ (at s i) 64) 2) (after-text s (+ i 1) j line col)) (else (after-text s (+ i 1) j line (+ col 1)))))

@@ -9,7 +9,7 @@
 # of the file's bytes; one in column order is the transpose of one in row order.
 
 import "ndarray.ella"
-import "std.ella" split string->int filter
+import "std.ella" split parse_int filter
 export npy_bytes npy_array
 
 def magic(): [147, 78, 85, 77, 80, 89]                    # \x93NUMPY
@@ -51,7 +51,7 @@ def trimmed(s):
     elif n > 0 and string_ref(s, n - 1) == 32: trimmed(substring(s, 0, n - 1))
     else: s
 def number(s):
-    n = string->int(s, 10)
+    n = parse_int(s, 10)
     need(some?(n) and some_value(n) >= 0, string_append("not a size: ", show(s)))
     some_value(n)
 

@@ -1,0 +1,42 @@
+# 103: a stability policy, and a name given up by it
+#
+#   ./eb experiments/103-a-name-given-up.ella
+#
+# docs/stability.md says what a program may rely on, and how a part of it goes: it
+# works with a warning for a release at least, `./eb fmt --upgrade` writes a
+# program as it is now, and only then is it an error, which says the same.
+#
+# The acceptance test: one carried through, warned, rewritten and removed: a
+# library's whose version goes from 0.1.0 to 0.3.0, and std.ella's own
+# string->float, which is parse_float.
+
+import "../lib/std.ella" split_lines trim
+
+dir = trim(cdr(run_process(["sh", "-c", "mktemp -d"], "")))
+def sh(script): cdr(run_process(["sh", "-c", f"exec 2>&1; here=$PWD; eb=$PWD/../eb; cd {dir}; {script}"], ""))
+def show_lines(ls):
+    if null?(ls): nil
+    else:
+        print(" ", car(ls))
+        show_lines(cdr(ls))
+def shown(script): show_lines(split_lines(sh(script)))
+def at_version(v): sh(f"echo {v} > VERSION")
+
+sh("cp -r $here/103/* .")
+print("=== lib/shapes.ella 0.1.0, which renamed two names: warned, and it runs")
+at_version("0.1.0")
+shown("$eb plain.ella")
+shown("$eb named.ella")
+print("\n=== rewritten: ./eb fmt --upgrade")
+shown("cp plain.ella before.ella; $eb fmt --upgrade plain.ella; diff before.ella plain.ella; $eb plain.ella")
+print("\n=== 0.3.0: removed")
+at_version("0.3.0")
+shown("$eb before.ella; $eb named.ella; $eb plain.ella")
+print("a program not rewritten in time still can be:")
+shown("$eb fmt --upgrade named.ella before.ella; cat named.ella; $eb named.ella; $eb before.ella; cmp plain.ella before.ella && echo same")
+print("\n=== std.ella's string->float and string->int")
+shown("$eb numbers.ella; cp numbers.ella later.ella; $eb fmt --upgrade numbers.ella; cat numbers.ella; $eb numbers.ella")
+print("a standard library whose VERSION is 0.3.0:")
+sh("mkdir std; for f in $here/../*; do ln -s $f std/; done; rm std/VERSION; echo 0.3.0 > std/VERSION")
+shown("$eb --stdlib=$PWD/std later.ella; $eb --stdlib=$PWD/std numbers.ella")
+sh(f"rm -r {dir}")

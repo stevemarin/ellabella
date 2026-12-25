@@ -270,8 +270,8 @@
     ("pass" . "nil is the value of nothing to do")
     ("len" . "length(xs) of a list, vector_length(v) of a vector, string_length(s) of a string")
     ("str" . "show(x) is x as text; string_append joins texts, and f\"{x}\" puts values in one")
-    ("float" . "int->float(n), or string->float(s) of std.ella")
-    ("int" . "float->int(x) drops what is past the point, string->int(s, 10) of std.ella reads digits")
+    ("float" . "int->float(n), or parse_float(s) of std.ella, an option")
+    ("int" . "float->int(x) drops what is past the point, parse_int(s) reads digits, an option")
     ("True" . "true") ("False" . "false") ("None" . "none() is an option without a value, nil the empty list") ("null" . "nil, the empty list")))
 (def (habit-of name) (let h (assoc name habits) (if (pair? h) (list h) nil)))
 ;; t = t + x at a block's end, in a loop: t is an accumulator

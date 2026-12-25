@@ -27,7 +27,7 @@
 # twice the time, where string_append's quadruples.
 
 import "../lib/std.ella" chars char_count code_points from_code_points string_builder append! split_lines
-import "../lib/std.ella" split_spaces string_index trim string->int reverse count append_all filter
+import "../lib/std.ella" split_spaces string_index trim parse_int reverse count append_all filter
 import "../lib/unicode.ella" graphemes normalize decompose
 import "../lib/unicode-tables.ella" unicode_version
 
@@ -74,7 +74,7 @@ print("ASCII is left as it is:", normalize("plain") == "plain", " so is an NFC s
 # ---------------------------------------- Unicode's test files
 print("")
 print("=== Unicode's own tests")
-def hex(s): value_or(string->int(s, 16), -1)
+def hex(s): value_or(parse_int(s, 16), -1)
 def content(line):                        # the line without its comment
     i = string_index(line, "#")
     trim(if i < 0: line else: substring(line, 0, i))

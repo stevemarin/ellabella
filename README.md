@@ -37,6 +37,7 @@ writes an archive that installs without it (142). Then:
 
 - [docs/guide.md](docs/guide.md): writing programs. [docs/std.md](docs/std.md): the library.
 - [docs/reference.md](docs/reference.md): what each form means, its examples run as tests.
+- [docs/stability.md](docs/stability.md): what a program may rely on in the next version.
 - [docs/hacking.md](docs/hacking.md): the layout, the rules and every command.
 
 **A file is a bracket** (23). Before a file runs, each top-level form is _built_, as if the whole file were inside a
@@ -753,6 +754,7 @@ see. Compiled code also carries no source positions (22) and doesn't trap on int
 | 149b | a snapshot with C loaded                                                 | yes            | a program that imports sqlite.ella starts in 17 ms                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 151b | the habits in arrays and kernels                                         | yes            | `a .** 2`, `**` in kernels, `s[2..]`, `m[.., ..2]`, as NumPy's                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | 153b | more of what `a[i] = x` fills                                            | yes            | `a[i] = row`, `a[.., j] = col`, two rows swapped in place, and `var`s while code is made                                                                                                                                                                                                                                                                                                                                                                                             |
+| 103  | a stability policy                                                       | yes            | docs/stability.md; a name given up is warned of, rewritten by `./eb fmt --upgrade`, then an error that says the new one                                                                                                                                                                                                                                                                                                                                                              |
 
 ### What plain MSP can do
 

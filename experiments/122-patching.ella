@@ -33,7 +33,7 @@
 # layout sharing one instance (cgen's C names a record's fields), and
 # copy and patch elsewhere than x86-64 Linux, where the tiers go to cc.
 
-import "../lib/std.ella" split_lines string->int
+import "../lib/std.ella" split_lines parse_int
 
 print("=== 1,000 keys, the same up to constants")
 def poly[k](x): x * x + k * x + k
@@ -66,7 +66,7 @@ print(warm(2000, 0))
 
 print("")
 print("=== patching, 1,000x faster than cc (122/cold.sh: an empty unit cache)")
-stats = map((s) => value_or(string->int(s, 10), 0), split_lines(cdr(run_process(["sh", "122/cold.sh"], ""))))
+stats = map((s) => value_or(parse_int(s, 10), 0), split_lines(cdr(run_process(["sh", "122/cold.sh"], ""))))
 def per(n, ns): if n == 0: 0 else: ns // n
 patch_ns = per(nth(stats, 0), nth(stats, 1))
 cc_ns = per(nth(stats, 2), nth(stats, 3))

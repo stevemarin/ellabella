@@ -1,13 +1,13 @@
 # An Advent of Code style day (experiment 110): a column of numbers, and
 # the sample's answers as tests, which ./eb --test runs.
 
-import "../../../lib/std.ella" sum minimum maximum split_lines string->int
+import "../../../lib/std.ella" sum minimum maximum split_lines parse_int
 
 def numbers(filename):
     filename
         >>> read_file
         >>> split_lines
-        >>> map(s => some_value(string->int(s, 10)))
+        >>> map(s => some_value(parse_int(s, 10)))
 
 # part 1: the sum
 def part1(filename): sum(numbers(filename))

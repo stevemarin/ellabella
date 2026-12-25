@@ -145,6 +145,7 @@
         (push! s #f) (push! s #f)          ; 72, 73: starting from a snapshot, (fn (library files, the program's instance)), and its checkers (149)
         (push! s #f)                       ; 74: core-call's call of a C function whose header's claims are checked (120g)
         (push! s #f) (push! s ex-dotted-misfit)   ; 75, 76: has the bracket being built a dotted operation, and what is wrong with one (139c)
+        (push! s #f)                       ; 77: told of a name a library gave up, (fn (importer library old new until gone?)) -> does it still work? (103)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -284,6 +285,7 @@
         (push! c #f)               ; 18: may its names be defined again? a REPL's session (109)
         (push! c empty-map)        ; 19: where its defs are, before they are expanded (148)
         (push! c #f) (push! c empty-map)   ; 20, 21: std.ella's instance, whose common names it has without an import, and those used (150)
+        (push! c empty-map) (push! c empty-map)   ; 22: the names it gave up, old -> (new . until) (103), 23: those of its plain imports, old -> (instance form stage)
         c)))
 
 (def (inst-key path phase) (string-append path "|" (show-int phase)))
@@ -417,6 +419,7 @@
                        (lang-error "export: expected (export name ...) in a module") nil)
                    (cx! c 15 (append (if (eq? (cx c 15) 'all) nil (cx c 15)) (vec-from f 1)))
                    nil))
+              ((and (eq? h 'renamed) (not (map-has? (splices-here) h))) (renamed! c f))
               ((eq? h 'esc)
                (let v (with-slot 46 #t (fn () (ev-now (build-module (vector-ref f 1) -1))))
                  (do (if (code-value? v) nil
@@ -544,14 +547,18 @@
                (exported (if (eq? (cx inst 15) 'all) (append (rev (cx inst 10)) (rev (cx inst 11))) (cx inst 15)))
                (specs (if (> (vector-length f) 2) (vec-from f 2) exported)))
           (do (ex-each (fn (spec) (import-spec c inst exported spec stage f)) specs)
+              (if (> (vector-length f) 2) nil
+                  (ex-each (fn (old) (cx! c 23 (map-set (cx c 23) old (list inst f stage)))) (map-keys (cx inst 22))))
               (cdr r))))))
 (def (import-spec c inst exported spec stage f)
   (let* ((two (and (core? spec) (= (vector-length (core-items spec)) 2)))
-         (old (if two (vector-ref (core-items spec) 0) spec))
+         (asked (if two (vector-ref (core-items spec) 0) spec))
+         (now (if (sym? asked) (map-get (cx inst 22) asked #f) #f))
+         (old (if (pair? now) (do (gave-up c inst asked now) (car now)) asked))
          (new (if two (vector-ref (core-items spec) 1) spec))
          (who (symbol-name (vector-ref f 0))))
     (do (if (and (sym? old) (sym? new)) nil (lang-error (string-append who ": bad spec " (flat spec))))
-        (if (in-list? old exported) nil (lang-error (string-append (vector-ref f 1) " doesn't export " (symbol-name old))))
+        (if (or (pair? now) (in-list? old exported)) nil (lang-error (string-append (vector-ref f 1) " doesn't export " (symbol-name old))))
         (if (and (map-has? (box-map (cx inst 8)) old) (not (map-has? (cx inst 9) old)))
             (if (= stage 0)         ; import~ brings values for stage -1 code, not splices
                 (let* ((mine (box-map (cx c 8))) (theirs (map-get (box-map (cx inst 8)) old)))
@@ -1217,6 +1224,7 @@
   (let q (map-get (cx c (scope-slot stage)) e #f)
     (cond ((not (eq? q #f)) q)
           ((common-name! c e) (ex-ctx-lookup c stage e))
+          ((old-name! c e) (ex-ctx-lookup c stage e))
           ((= stage -1) (stage-1-view c e))
           (else #f))))
 ;; The names of std.ella that a .ella file has without an import (150): the
@@ -1227,7 +1235,7 @@
 (def (map-of-list xs m) (if (null? xs) m (map-of-list (cdr xs) (map-set m (car xs) #t))))
 (def common-names (map-of-list '(filter reject reverse any? all? find count counts take drop last zip unique sort sum product abs min max
                                  minimum maximum split split-spaces split-lines join chars trim starts-with? ends-with? contains? string-index
-                                 repeat-string upcase downcase number->string string->int int->string map-entries map-values map-from
+                                 repeat-string upcase downcase number->string string->int parse-int int->string map-entries map-values map-from
                                  map-update sort-by min-by max-by group-by enumerate) empty-map))
 (def (common-name! c e)            ; is e one, not yet looked up? Then it is imported
   (if (and (not (eq? (cx c 20) #f)) (sym? e) (map-has? common-names e) (not (map-has? (cx c 21) e)) (not (map-has? (cx c 9) e))
@@ -1236,6 +1244,39 @@
           (cx! c 21 (map-set (cx c 21) e #t))
           #t)
       #f))
+;; A name a library gave up (103, docs/stability.md). In the library,
+;; renamed "0.3.0" old new: old still means new, with a warning, until the
+;; library's version, the VERSION beside it or in the directory above, is
+;; 0.3.0; then it is an error that says so.
+(def (renamed! c f)
+  (if (or (null? c) (or (not (= (vector-length f) 4)) (or (not (str? (vector-ref f 1))) (ex-any? (fn (x) (not (sym? x))) (vec-from f 2)))))
+      (lang-error "renamed: expected renamed \"version\" old new in a module")
+      (do (cx! c 22 (map-set (cx c 22) (vector-ref f 2) (cons (vector-ref f 3) (vector-ref f 1)))) nil)))
+(def (gave-up c inst old now)      ; c uses old, which is (car now) from version (cdr now) on
+  (let* ((gone (version>=? (version-of (dirname (cx inst 0))) (cdr now))) (lib (basename (cx inst 0))) (tell (st 77)))
+    (if (if (eq? tell #f) (not gone) (tell (cx c 0) lib old (car now) (cdr now) gone)) nil
+        (lang-error (string-append lib " has no " (spelled (symbol-name old)) " since " (cdr now) ": it is " (spelled (symbol-name (car now)))
+                                   ", and ./eb fmt --upgrade " (basename (cx c 0)) " writes it so")))))
+(def (version-of dir)              ; "" if it says none
+  (let r (try (fn () ((st 23) (path-join dir "VERSION"))))
+    (if (car r) (cdr r)
+        (let r2 (try (fn () ((st 23) (path-join (dirname dir) "VERSION")))) (if (car r2) (cdr r2) "")))))
+(def (version-part s i)            ; (the number at i . what follows it)
+  (letrec go (fn (i n) (if (and (< i (string-length s)) (and (>= (string-ref s i) 48) (<= (string-ref s i) 57)))
+                           (go (+ i 1) (+ (* n 10) (- (string-ref s i) 48))) (cons n i))) (go i 0)))
+(def (version>=? a b)              ; "" is before any
+  (letrec go (fn (i j)
+               (let* ((p (version-part a i)) (q (version-part b j)))
+                 (cond ((> (car p) (car q)) #t) ((< (car p) (car q)) #f)
+                       ((>= (cdr q) (string-length b)) (> (string-length a) 0))
+                       (else (go (if (and (< (cdr p) (string-length a)) (= (string-ref a (cdr p)) 46)) (+ (cdr p) 1) (string-length a)) (+ (cdr q) 1))))))
+    (go 0 0)))
+(def (old-name! c e)               ; is e one a plain import's library gave up, not yet looked up?
+  (let l (if (sym? e) (map-get (cx c 23) e #f) #f)
+    (if (not (pair? l)) #f
+        (do (cx! c 23 (map-remove (cx c 23) e))
+            (import-spec c (car l) nil e (caddr l) (cadr l))
+            #t))))
 (def (common-names! c)             ; std.ella's instance made for c -> its forms to run, if it is new
   (let r (instantiate (common-library) (cx c 1)) (do (cx! c 20 (car r)) (cdr r))))
 (def (common-library) (string-append (config 'stdlib) "/lib/std.ella"))

@@ -18,11 +18,11 @@ import static "regex.eb" regex(compile_regex) regex_problem
 export filter reject reverse any? all? find count counts take drop last zip append_all unique sort
 export sum product abs min max minimum maximum
 export split split_spaces split_lines join chars trim starts_with? ends_with? contains? string_index
-export repeat_string upcase downcase string->float number->string
+export repeat_string upcase downcase parse_float number->string
 export char_count code_points from_code_points string_builder append!
 export map_entries map_values map_from map_update
 export sort_by min_by max_by group_by partition windows enumerate
-export string->int int->string string_less?
+export parse_int int->string string_less?
 export set add remove has? union intersection difference set_items set_size
 export empty_queue enqueue dequeue queue_empty? empty_deque push_front push_back pop_front pop_back deque_empty?
 export empty_heap heap_push heap_pop heap_empty?
@@ -203,7 +203,7 @@ def maximum[t: number](xs: list[t]) -> t:
 ## Strings
 ##
 ## A string is bytes (24): `string_ref` is a byte, and lengths count bytes. In another base than 10, numbers are
-## `string->int` and `int->string` (under Bases).
+## `parse_int` and `int->string` (under Bases).
 
 # Comparing bytes rather than taking substrings: substring refuses to split
 # a UTF-8 character, and a candidate match may start inside one.
@@ -396,14 +396,14 @@ def upcase(s: str) -> str: map_bytes(fn(c): if c >= 97 and c <= 122: c - 32 else
 def downcase(s: str) -> str: map_bytes(fn(c): if c >= 65 and c <= 90: c + 32 else: c, s)
 
 ## `some` of the float s spells, or `none()`; an integer's spelling is a float's too. (An integer:
-## `string->int(s, 10)`.)
+## `parse_int(s)`.)
 ##
-##     string->float("2.5e-3")  # => some(0.0025)
-##     string->float("-42")     # => some(-42.0)
-##     string->float("4x")      # => none()
-def string->float(s: str) -> option[float]:
+##     parse_float("2.5e-3")  # => some(0.0025)
+##     parse_float("-42")     # => some(-42.0)
+##     parse_float("4x")      # => none()
+def parse_float(s: str) -> option[float]:
     f = read_float(s)
-    n = string->int(s, 10)
+    n = parse_int(s, 10)
     if float?(f): some(f) elif some?(n): some(int->float(some_value(n))) else: none()
 
 ## n's digits; a float's, the shortest that read back as n. (In another base: `int->string`.)
@@ -509,14 +509,14 @@ def check_base(who: str, base) -> nil:
     if not int?(base) or base < 2 or base > 36: error(string_append(who, ": a base is 2 to 36, not"), base)
     else: nil
 
-## `some` of the integer s spells in base 2 to 36 (its letters either case, with a leading - for a
+## `some` of the integer s spells in base 2 to 36, 10 if none is given (its letters either case, with a leading - for a
 ## negative), or `none()`.
 ##
-##     string->int("ff", 16)  # => some(255)
-##     string->int("-101", 2)  # => some(-5)
-##     string->int("12", 2)   # => none()
-def string->int(s, base) -> option[int]:
-    check_base("string->int", base)
+##     parse_int("ff", 16)   # => some(255)
+##     parse_int("-101", 2)  # => some(-5)
+##     parse_int("12", 2)    # => none()
+def parse_int(s, base = 10) -> option[int]:
+    check_base("parse_int", base)
     neg = string_length(s) > 0 and string_ref(s, 0) == 45
     start = if neg: 1 else: 0
     def go(i, n):
@@ -1167,3 +1167,7 @@ splice unboxed(d: syntax):
     kept = with_floats(cases)
     if null?(kept): bad(string_append(spelled(n), " has no float field: its other fields are one word each already"))
     gen_do(map(c => gen_app(`(hint!), [lift(nth(c, 4)), lift('unboxed), lift(n)]), kept))
+
+# The names the primitives have too, which mean something else there (103, docs/stability.md)
+renamed "0.3.0" string->float parse_float
+renamed "0.3.0" string->int parse_int

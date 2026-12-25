@@ -13,7 +13,7 @@
 # The acceptance test: the start in under half the time (it was 170 ms, and
 # is about 35), and an edit to std.ella seen by the next run.
 
-import "../lib/std.ella" min split_lines string->int trim
+import "../lib/std.ella" min split_lines parse_int trim
 
 def sh(script): trim(cdr(run_process(["sh", "-c", script], "")))
 dir = sh("mkdir -p build && mktemp -d build/149.XXXXXX")
@@ -35,7 +35,7 @@ print("interpreted, its own:", in_dir("./eb --interpret a.ella"), in_dir("./eb -
 print("a library whose C is loaded has one too (149b):", in_dir("./eb d.ella"), in_dir("./eb d.ella"), " snapshots:", snapshots(), " that say none:", in_dir("grep -al '^none' tmp/eb-c-*/*.snap | wc -l | tr -d ' '"))
 
 print("=== the start")
-def ms(script): value_or(string->int(in_dir(string_append("s=$(date +%s%N); ", string_append(script, "; echo $((($(date +%s%N) - s) / 1000000))"))), 10), 0)
+def ms(script): value_or(parse_int(in_dir(string_append("s=$(date +%s%N); ", string_append(script, "; echo $((($(date +%s%N) - s) / 1000000))"))), 10), 0)
 def best(k, script): if k == 1: ms(script) else: min(ms(script), best(k - 1, script))
 without = best(3, "rm -f tmp/eb-c-*/*.snap; ./eb a.ella > /dev/null")
 with_one = best(8, "./eb a.ella > /dev/null")

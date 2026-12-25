@@ -17,7 +17,7 @@
 #
 # The acceptance test: each changes the generated code and no output.
 
-import "../lib/std.ella" static dynamic split_lines string->int
+import "../lib/std.ella" static dynamic split_lines parse_int
 
 @static(op)
 def apply_op(op, x, y): if op == 'add: x + y else: x * y
@@ -54,7 +54,7 @@ if null?(command_line()):
         r = run_process(["sh", "-c", string_append("../eb --profile ", string_append(flags, " 123c/loop.ella"))], "")
         def at(ls): if string_find(car(ls), "profile: ", 0) == 0: car(ls) else: at(cdr(ls))
         l = at(split_lines(cdr(r)))
-        some_value(string->int(substring(l, 9, string_find(l, " ", 9)), 10))
+        some_value(parse_int(substring(l, 9, string_find(l, " ", 9)), 10))
     print("")
     print("=== @static's calls run generated code: 123c/loop.ella's 2000 calls of power(10, 2)")
     print("fewer steps than its body's (--no-hints):", steps("") * 2 < steps("--no-hints"))

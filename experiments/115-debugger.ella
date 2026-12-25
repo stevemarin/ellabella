@@ -29,7 +29,7 @@
 # (examples/aoc/2026/day02.ella's part2) hit, its locals shown, a step back
 # to the call before, and on from there.
 
-import "../lib/std.ella" split_lines starts_with? filter string->int
+import "../lib/std.ella" split_lines starts_with? filter parse_int
 
 # a session: the commands, one a line, given to ./eb debug on day02 ->
 # what it printed, each stop's step left out (they change with std.ella),
@@ -40,7 +40,7 @@ def session(commands):
     def unstepped(l):
         i = string_find(l, ", step ", 0)
         if starts_with?(l, "-- stopped at ") and i >= 0: substring(l, 0, i) else: l
-    def step_of(l): string->int(substring(l, string_find(l, ", step ", 0) + 7, string_length(l)), 10)
+    def step_of(l): parse_int(substring(l, string_find(l, ", step ", 0) + 7, string_length(l)), 10)
     for l in lines: print(unstepped(l))
     print("status", car(r))
     map(

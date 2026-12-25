@@ -1,5 +1,5 @@
 # strings: 200,000 numbers written one a line, split and parsed back
-import "../../lib/std.ella" split_lines join string->int number->string
+import "../../lib/std.ella" split_lines join parse_int number->string
 text = join(map(fn(i): number->string(i * 7), range(0, 200000)), "\n")
-def total(ls, acc): if null?(ls): acc else: total(cdr(ls), acc + some_value(string->int(car(ls), 10)))
+def total(ls, acc): if null?(ls): acc else: total(cdr(ls), acc + some_value(parse_int(car(ls), 10)))
 print(total(split_lines(text), 0))

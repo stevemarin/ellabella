@@ -10,7 +10,7 @@
 # (151b/numpy.txt, which 151b/expected.py writes).
 
 import "../lib/array.eb"
-import "../lib/std.ella" compile split split_lines string->float
+import "../lib/std.ella" compile split split_lines parse_float
 import "151b/kernel.eb"
 
 def report(label, thunk):
@@ -43,7 +43,7 @@ ours = {
     "a column's end": m[1.., 0],
     "nothing": a[12..]
 }
-def numbers(s): list->vector(if s == "": [] else: map(t => value_or(string->float(t), -0.5), split(s, ",")))
+def numbers(s): list->vector(if s == "": [] else: map(t => value_or(parse_float(t), -0.5), split(s, ",")))
 def flat(r): list->vector(elements(reshape(if array_kind(r) == 'f64: r else: int->float.(r), [size(r)])))
 def close(p, q): p == q or abs(p - q) <= 0.000000000001 * abs(q)
 def agree(ps, qs): vector_length(ps) == vector_length(qs) and foldl((ok, i) => ok and close(ps[i], qs[i]), true, 0..vector_length(ps))

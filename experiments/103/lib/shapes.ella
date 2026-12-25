@@ -1,0 +1,6 @@
+# a library that called area extent until its version 0.2.0
+export area twice
+def area(w, h): w * h
+def twice(x): 2 * x
+renamed "0.3.0" extent area
+renamed "0.3.0" double twice

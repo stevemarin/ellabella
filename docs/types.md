@@ -461,8 +461,8 @@ It needs the primitives' types (builtins.eb, §10), the prelude's traits (§5.4)
 Unannotated code is checked by success typing ([staged-types.md](staged-types.md) §2): the checker infers what each def
 returns (level 0: its parameters `any`), joins branches to unions instead of `any`, narrows on tests, skips a branch
 that can't run, and reports only a use that can never succeed. It finds an option used as a number (`parse(s) + 1`
-where `parse` returns `string->int(s, 10)`), `m[k]` used as its value, a list as a key of a map whose keys are strings,
-a condition that can't be a bool, the wrong number of arguments to an unannotated def, a field the record doesn't have,
+where `parse` returns `parse_int(s)`), `m[k]` used as its value, a list as a key of a map whose keys are strings, a
+condition that can't be a bool, the wrong number of arguments to an unannotated def, a field the record doesn't have,
 and a `match` over an annotated union of literals missing one; a record's declared field types are its fields' types. A
 run-time type error the check can't see (a value through an untyped parameter) is explained by it:
 `x is an option[int] when double is called at line 8, from parse("21") at line 7`. 90's pass runs first and alone
@@ -492,7 +492,7 @@ variant option[t]:
 ```
 
 `m[k]` on a map is an `option[v]`; `map_get(m, k, default)` stays a `v`. std.ella's functions that return a value or
-`false` return an option: `find`, `grid_get`, `grid_find`, `string->float`, `string->int`, and the primitive `assoc`.
+`false` return an option: `find`, `grid_get`, `grid_find`, `parse_float`, `parse_int`, and the primitive `assoc`.
 `map_get(m, k)` without a default goes, since its `nil` for a missing key can't be told from a stored `nil`. That
 migration is 92's, and it changes experiments 74 and 89.
 
@@ -578,7 +578,7 @@ sum[t: number](xs: list[t]) -> t                             product: the same
 abs[t: number](n: t) -> t
 min[t: number](a: t, b: t) -> t                              max: the same
 minimum[t: number](xs: list[t]) -> t                         maximum: the same
-string->int(s: str, base: int) -> option[int]
+parse_int(s: str, base: int = 10) -> option[int]
 int->string(n: int, base: int) -> str
 
 # order
@@ -593,7 +593,7 @@ trim(s: str) -> str                                          upcase, downcase: t
 starts_with?(s: str, p: str) -> bool                         ends_with?, contains?: the same
 string_index(s: str, t: str) -> int
 repeat_string(s: str, n: int) -> str
-string->float(s: str) -> option[float]                       (string->number split, 118a: string->int, string->float)
+parse_float(s: str) -> option[float]                         (string->number split, 118a: string->int, string->float)
 number->string[t: number + show](n: t) -> str
 
 # maps
@@ -644,7 +644,8 @@ What writing them down shows:
   pair of a cost and a tie-breaker included.
 - `string->number` returned an `int` or a `float`, which no single type is; it split into `string->int` and
   `string->float` (decided 21 December 2026, done in 118a), std.ella's `string->float` returning an option (the
-  primitive's `#f` for a non-float hidden under it); a caller for an integer writes `string->int(s, 10)`.
+  primitive's `#f` for a non-float hidden under it); a caller for an integer writes `string->int(s, 10)`. Since 103
+  std.ella's are `parse_float` and `parse_int`.
 - `sum` of an empty list is `zero()`: a `[t: number]` body can't write `0`.
 
 ## 12. Choices this design makes, and their costs

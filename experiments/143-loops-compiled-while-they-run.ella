@@ -17,7 +17,7 @@
 # of a file, within 1.5 times of the time under @compile, with the units
 # cached.
 
-import "../lib/std.ella" compile string->int trim zip
+import "../lib/std.ella" compile parse_int trim zip
 
 # ---------------------------------------------------------------- the same values
 def kinds(n):
@@ -60,7 +60,7 @@ print(try(() => wrong(20000)))
 
 # ---------------------------------------------------------------- the acceptance test
 print("=== 3,000,000 steps, within 1.5 times of the time under @compile:")
-def time_of(file): value_or(string->int(trim(cdr(run_process(["../eb", string_append("143/", file)], ""))), 10), 0)
+def time_of(file): value_or(parse_int(trim(cdr(run_process(["../eb", string_append("143/", file)], ""))), 10), 0)
 def smaller(a, b): if a == 0 or b < a: b else: a
 def least(times, k):                      # each one's least of k + 1 runs, taken in turn: a busy machine slows some
     now = map(time_of, ["def.ella", "top.ella", "compiled.ella"])

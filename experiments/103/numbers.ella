@@ -1,0 +1,2 @@
+import "@std/std.ella" string->float
+print(string->float("2.5"), string->int("ff", 16), map(t => value_or(string->int(t, 10), 0), ["1", "x"]))

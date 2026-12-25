@@ -47,10 +47,11 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   the language server it starts (`server.js`, 107), which runs `./eb check --json` and `./eb fmt`, and the debug
   adapter (`debug-adapter.js`, 115), which runs `./eb debug --json`.
 - Docs: README.md (results table), docs/roadmap-usable.md (plan, §6.1 the open steps), docs/roadmap-done.md (the
-  finished steps' rows), docs/reference.md (the language, its examples run by tests/reference.py), docs/guide.md,
-  docs/surface-syntax.md, docs/types.md, docs/staged-types.md (a proposal beyond 118), docs/c-bodies.md (133),
-  docs/std.md (std.ella's reference, generated: edit std.ella's `##` comments, then
-  `./eb doc lib/std.ella docs/std.md`; 108's golden checks it and runs their examples).
+  finished steps' rows), docs/reference.md (the language, its examples run by tests/reference.py), docs/stability.md
+  (what a program may rely on, and how a part of it goes: 103), docs/guide.md, docs/surface-syntax.md, docs/types.md,
+  docs/staged-types.md (a proposal beyond 118), docs/c-bodies.md (133), docs/std.md (std.ella's reference, generated:
+  edit std.ella's `##` comments, then `./eb doc lib/std.ella docs/std.md`; 108's golden checks it and runs their
+  examples).
 
 ## Native libraries
 
@@ -133,6 +134,7 @@ tools/release.sh [dir]                      # build/release/eb-VERSION-linux-x86
 ./eb build file.msp [dir/name]              # run it, then write its kernels as C (41, 64)
 ./eb fmt [--check] file.ella ...            # format in place (106); --check: name those it would change, status 1
 ./eb fmt --division file.ella ...           # a / of integers written before 147 made //, those it can't tell named
+./eb fmt --upgrade file.ella ...            # names a library gave up written as they are now (103, docs/stability.md)
 ./eb check [--json] [--stdin] file.ella     # build it, not run it (107): its errors; --json: them and its names; --stdin: the editor's text
 ./eb doc [--check | --test] file.ella [page.md]  # its page from its ## comments (108); --check: page.md current, every export documented; --test: its examples
 ./eb repl [session.img]                     # a REPL (109): stdin's inputs in one session; :save writes session.img, which a start restores

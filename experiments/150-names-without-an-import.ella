@@ -21,7 +21,7 @@ print("=== with no import of std.ella")
 words = split_spaces("the quick brown fox jumps over the lazy dog")
 print(sort((<), [3, 1, 2]), sum([1, 2, 3]), join(reverse(words), " "))
 print(filter((w) => string_length(w) > 4, words), counts(["a", "b", "a"]), trim("  x  "))
-print(value_or(string->int("42", 10), 0), starts_with?("abc", "ab"), zip([1, 2], ["a", "b"]))
+print(value_or(parse_int("42", 10), 0), starts_with?("abc", "ab"), zip([1, 2], ["a", "b"]))
 
 print("=== the file's own come first, then what it imports")
 def last(xs): "the file's last"
@@ -41,7 +41,7 @@ dir = sh("mkdir -p build && mktemp -d build/150.XXXXXX")
 def without(day):
     file = string_append(day, ".ella")
     made = sh(join(["cd ", dir, " && ln -sf ../../../examples/aoc/2026/*.txt . && grep -v '^import .*std.ella' ../../../examples/aoc/2026/", file, " > ", file], ""))
-    new = sh(join(["../eb ", dir, "/", file, " 2>&1"], ""))
-    new == sh(join(["../eb ../examples/aoc/2026/", file, " 2>&1"], "")) and not contains?(new, "!!")
+    new = sh(join(["../eb ", dir, "/", file, " 2>&1 | grep -v '^!! warning'"], ""))
+    new == sh(join(["../eb ../examples/aoc/2026/", file, " 2>&1 | grep -v '^!! warning'"], "")) and not contains?(new, "!!")
 print("day01 and day02 without their imports, the same:", without("day01"), without("day02"))
 cleaned = sh(string_append("rm -r ", dir))

@@ -70,7 +70,7 @@ it or by the `)`, `]` or `,` that ends the item. A line that starts with `>>>` c
 **Comments.** `#` to the end of the line, outside a string.
 
 **Names.** A name is a letter or `_`, then letters, digits and `_`. It may end in one `?` or `!`, and `->` followed by
-a letter continues it (`vector->list`, `string->int`). Every `_` in a name of two or more bytes reads as `-`, so
+a letter continues it (`vector->list`, `int->float`). Every `_` in a name of two or more bytes reads as `-`, so
 `vector_ref` is `vector-ref` and names written in either syntax are the same names; `_` alone stays `_`. `a-b` is
 subtraction, never a name.
 
@@ -362,13 +362,15 @@ print(area(3), area(3, 4))
 
 **Modules.** A file is a module, and a module is a `letrec*` of its definitions. `import "path" a b` reads the module
 at `path` (relative to the importing file) and binds the names it lists; with no names it binds everything the module
-exports. A module says what it exports with `export a b`; an `.eb` library lists them as `(export a b)`. Each module is
-instantiated once per stage that uses it (25): `import` makes its names available to stage 0 and, since 95, to stage −1
-code (a `$`, a splice's body), its stage −1 instance made the first time one is used there; `import static "path" a`
-(`import~`) makes them available to stage −1 only. std.ella's most used names (docs/guide.md, "Names without an
-import") need none in a `.ella` file: one that the file doesn't define or import is looked up there last (150).
-`load "path"` reads a file's forms into this module, as if written here, where a later `load` may redefine an earlier
-one's names.
+exports. A module says what it exports with `export a b`; an `.eb` library lists them as `(export a b)`.
+`renamed "0.3.0" old new` says that `old` is a former name of `new`: an import of it is a warning until the module's
+version, in the file `VERSION` beside it or in the directory above, is 0.3.0, and an error from then on (103,
+[stability.md](stability.md)). Each module is instantiated once per stage that uses it (25): `import` makes its names
+available to stage 0 and, since 95, to stage −1 code (a `$`, a splice's body), its stage −1 instance made the first
+time one is used there; `import static "path" a` (`import~`) makes them available to stage −1 only. std.ella's most
+used names (docs/guide.md, "Names without an import") need none in a `.ella` file: one that the file doesn't define or
+import is looked up there last (150). `load "path"` reads a file's forms into this module, as if written here, where a
+later `load` may redefine an earlier one's names.
 
 ```python
 import "lib/std.ella" sum split
@@ -1486,7 +1488,7 @@ Every construct the experiments use (as `tests/reference.py` finds them), and wh
 | `fn`, `let`, `letrec`, `if`, `cond`, `and`, `or`, `else`, `do`, `quote`                                                        | [6](#6-core-what-a-program-means)                                         |
 | `code`, `esc`, `run`                                                                                                           | [6](#6-core-what-a-program-means), [9.1](#91-brackets-escapes-and-run)    |
 | `set!`, `while`, `var`, `unchecked`                                                                                            | [6](#6-core-what-a-program-means), [9.8](#98-kernels)                     |
-| `def`, `def~`, `import`, `import~`, `export`, `load`                                                                           | [7](#7-definitions-and-modules)                                           |
+| `def`, `def~`, `import`, `import~`, `export`, `renamed`, `load`                                                                | [7](#7-definitions-and-modules)                                           |
 | `%at`, `%stmt`, `%block`, `%=`, `let*`                                                                                         | [4](#4-from-the-surface-to-s-expressions), [8.1](#81-blocks--and-var)     |
 | `%let-pattern`, `%p1`, `%pm`, `%pv`, `%ends`, `%map`, `%map-open`, `%map-rest`, `%dots`                                        | [8.2](#82-patterns)                                                       |
 | `case`, `match`, `%guard`, `%nomatch`, `%pat`                                                                                  | [8.3](#83-case-and-match)                                                 |

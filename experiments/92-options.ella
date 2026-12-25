@@ -7,7 +7,7 @@
 # declaration, and which a lambda or a >>> step takes apart too
 # (some(v) => v). m[k] on a map is some(v) or none(), so a stored nil and
 # a missing key are told apart; map_get(m, k, default) stays. std.ella's
-# find, grid_get, grid_find, string->int and string->float return options.
+# find, grid_get, grid_find, parse_int and parse_float return options.
 #
 # A key proof says its key is in a map: keys_of(m) gives one for each key,
 # key_in(m, k) some(proof) or none(), and key(p) is its key. m[p] is then
@@ -55,8 +55,8 @@ print("map_get:  ", map_get(stock, "kiwis", 0))
 print("")
 print("=== std.ella's lookups")
 print("find:          ", find(fn(x): x > 3, [1, 5, 2, 7]), find(fn(x): x > 9, [1, 5]))
-print("string->int:   ", string->int("ff", 16), string->int("fg", 16))
-print("string->float: ", string->float("2.5"), string->float("x"))
+print("parse_int:   ", parse_int("ff", 16), parse_int("fg", 16))
+print("parse_float: ", parse_float("2.5"), parse_float("x"))
 g = grid("ab\ncd")
 print("grid_get:      ", grid_get(g, 1, 1), grid_get(g, 2, 0))
 print("grid_find:     ", grid_find(g, "c"), grid_find(g, "z"))

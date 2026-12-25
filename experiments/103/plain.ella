@@ -1,0 +1,4 @@
+# extent in a comment, and "extent" in a string, stay as they are
+import "lib/shapes.ella"
+def total(ws): if null?(ws): 0 else: extent(car(ws), 2) + total(cdr(ws))
+print("extent", total([1, 2, 3]), f"and {extent(3, 4)}: {{extent}}", double(4))

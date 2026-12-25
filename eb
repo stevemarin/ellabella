@@ -6,6 +6,7 @@
 #                                          after it are the program's (command-line, 101)
 #   ./eb [flags] build file [dir/name]     run it, then write its kernels as C (41, 64)
 #   ./eb fmt --division file.ella ...      a / of integers written before 147 made //
+#   ./eb fmt --upgrade file.ella ...       names a library gave up written as they are now (docs/stability.md)
 #   ./eb fmt [--check] file.ella ...       format the files in place (106); --check: name
 #                                          those it would change, status 1 if any
 #   ./eb check [--json] [--stdin] file     build it without running it (107): its errors, status 1
@@ -208,10 +209,10 @@ run() {
 
 if [[ ${FILES[0]:-} == fmt ]]; then
   if ((${#FILES[@]} < 2)); then
-    echo "usage: eb fmt [--check | --division] file.ella ..."
+    echo "usage: eb fmt [--check | --division | --upgrade] file.ella ..."
     exit 2
   fi
-  if [[ " ${FLAGS[*]-} " == *" --division "* ]]; then # (147) each file built, not run
+  if [[ " ${FLAGS[*]-} " =~ " --division "|" --upgrade " ]]; then # (147, 103) each file built, not run
     for f in "${FILES[@]:1}"; do run "$f" --fmt || exit; done
     exit
   fi

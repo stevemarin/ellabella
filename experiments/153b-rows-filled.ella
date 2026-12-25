@@ -11,7 +11,7 @@
 # place, against NumPy's inverses (153b/numpy.txt, which 153b/expected.py writes).
 
 import "../lib/array.eb"
-import "../lib/std.ella" split split_lines string->float string->int
+import "../lib/std.ella" split split_lines parse_float parse_int
 
 print("=== an inverse, by elimination in place")
 def inverse(given):
@@ -41,11 +41,11 @@ def identity(n):
     var m = full([n, n], 0.0)
     for i in 0..n: m[i, i] = 1.0
     m
-def numbers(s): map(t => value_or(string->float(t), 0.0), split(s, ","))
+def numbers(s): map(t => value_or(parse_float(t), 0.0), split(s, ","))
 def near(p, q): greatest(abs.(p .- q)) < 0.000000001
 for l in split_lines(read_file("153b/numpy.txt")):
     [size_text, xs, ys] = split(l, ";")
-    n = value_or(string->int(size_text, 10), 0)
+    n = value_or(parse_int(size_text, 10), 0)
     [one, inv] = inverse(array_of('f64, [n, n], numbers(xs)))
     print(f"  {n} by {n}:", near(one, identity(n)), near(inv, array_of('f64, [n, n], numbers(ys))))
 

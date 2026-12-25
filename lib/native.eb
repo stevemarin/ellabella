@@ -833,11 +833,13 @@
               nil)
             (st-set! 36 (fn (f args) (unit-apply f args)))    ; compiled code calling back (68), and hosted-load's (78)
             (st-set! 37 (fn (op a b c) (unit-service op a b c)))   ; and asking (69): instances too (94c)
+            (st-set! 77 (old-name-warner out))               ; names libraries gave up (103)
             (st-set! 48 (fn (op a b) (big-op op a b)))       ; integers past i64 (99, runtime/eb.c's EB_BIGNUM_SLOT)
             (if compiling (do (st-set! 29 (compiler read cc load-c clock tstats (if (and (eq? mode 'run) (not (in-list? "--eager" flags))) (hot-new file read) #f))) (st-set! 62 (transient empty-map)) (st-set! 70 (lift-table (in-list? "--eager" flags)))) nil)
             (let r (try (fn () (cond
                                ((eq? mode 'fmt)                   ; ./eb fmt (106)
-                                (if (in-list? "--division" flags) (each-of (fn (f) (fmt-divisions f read write-c out)) files)
+                                (if (or (in-list? "--division" flags) (in-list? "--upgrade" flags))
+                                    (each-of (fn (f) (if (in-list? "--upgrade" flags) (fmt-upgrade f read write-c) (fmt-divisions f read write-c out))) files)
                                     (if (> (format-files files (in-list? "--check" flags) out read write-c) 0) (c-exit 1) nil)))
                                ((eq? mode 'check)                 ; ./eb check (107)
                                 (let text (if (in-list? "--stdin" flags) ((caddr (assoc 'read-stdin io))) (read file))
@@ -1764,6 +1766,27 @@
             (out (string-concat (list "restored " (show-int (+ (vector-ref counts 0) (vector-ref counts 1))) " definitions from "
                                       (vector-ref s 6) ": " (show-int (vector-ref counts 0)) " from the image, "
                                       (show-int (vector-ref counts 1)) " run")))))))
+;; What a use of a name a library gave up does (103): a warning, once for
+;; each file and name; ./eb fmt --upgrade builds the file and writes the
+;; new names in it instead, those already gone too.
+(def (old-name-warner out)
+  (let said (transient empty-map)
+    (fn (importer lib old new until gone)
+      (let k (string-append importer (string-append " " (symbol-name old)))
+        (do (if (or gone (map-has? said k)) nil
+                (do (map-set! said k #t)
+                    (out (string-concat (list "!! warning: " (basename importer) ": " (surface-spelling (symbol-name old)) " of " lib " is "
+                                              (surface-spelling (symbol-name new)) " now, and goes in " until ": ./eb fmt --upgrade "
+                                              (basename importer) " writes it so")))))
+            (not gone))))))
+(def (fmt-upgrade file read write)
+  (let* ((text (read file)) (found (transient (vector nil))) (spell (if (ella-file? file) surface-spelling (fn (s) s))))
+    (do (st-set! 77 (fn (importer lib old new until gone)
+                      (do (if (equal? (basename importer) (basename file))
+                              (vector-set! found 0 (cons (cons (spell (symbol-name old)) (spell (symbol-name new))) (vector-ref found 0))) nil)
+                          #t)))
+        (run-source file text (fn (forms) #f))
+        (let new (upgraded-source text (vector-ref found 0)) (if (equal? new text) nil (write file new))))))
 ;; ./eb fmt --division (147): a file written before / made floats, its /s of
 ;; integers made //; those the checker can't tell are said, and left
 (def (fmt-divisions file read write out)

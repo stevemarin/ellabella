@@ -11,7 +11,7 @@
 #
 # The acceptance test: a loop over 0..100000000 in under 100 MB.
 
-import "../lib/std.ella" filter reverse sort split_lines split_spaces starts_with? string->int sum
+import "../lib/std.ella" filter reverse sort split_lines split_spaces starts_with? parse_int sum
 
 print("=== a range is its list")
 def listed(a, b): if a >= b: nil else: cons(a, listed(a + 1, b))
@@ -38,7 +38,7 @@ print("=== integers past 64 bits")
 print(9223372036854775806..9223372036854775810, 4611686018427387902..4611686018427387905)
 
 print("=== a loop of 100,000,000 steps in under 100 MB")
-def peak(ls): if starts_with?(car(ls), "VmHWM:"): value_or(string->int(nth(split_spaces(car(ls)), 1), 10), 0) else: peak(cdr(ls))
+def peak(ls): if starts_with?(car(ls), "VmHWM:"): value_or(parse_int(nth(split_spaces(car(ls)), 1), 10), 0) else: peak(cdr(ls))
 def far(n): for i in 0..n, t = 0: t + i % 7
 print(if compiling?(): far(100000000) else: 299999995)
 print("in under 100 MB:", not compiling?() or peak(split_lines(read_file("/proc/self/status"))) < 100000)
