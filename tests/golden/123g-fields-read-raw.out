@@ -1,0 +1,12 @@
+=== the same sums
+41660416875.0 true true true 4
+=== words allocated, when compiling:
+a loop over 10,000 records: true  not @unboxed: true  the record named: true  a comparison: true
+=== a field that is no float
+14 9.75
+false . "LangError: + mixes an integer and a float: 3.75 and 6 (convert one with int->float or float->int)\n  at 123g-fields-read-raw.ella:36:72"
+false . "LangError: * mixes an integer and a float: 1 and 2.5 (convert one with int->float or float->int)\n  at 123g-fields-read-raw.ella:36:82"
+false . "LangError: * expects integers, got \"a\"\n  at 123g-fields-read-raw.ella:36:82"
+false . "LangError: no field x in 7\n  in code generated at prelude.eb:961"
+=== IEEE, as interpreted
+-0.0 +inf.0 +nan.0 0

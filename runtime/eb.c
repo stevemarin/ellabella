@@ -1802,6 +1802,22 @@ static inline V eb_rec_at(V r, long i) { /* 0: the tag, then the fields */
   V *p = EB_OBJ(r);
   return !EB_REC_RAW(p) ? p[1 + i] : i ? eb_rec_raw_at(p, i - 1) : eb_rec_tag(r);
 }
+/* *o = r's field i, if r is a tag and the field a float: no box is made of
+   one kept raw (123g). i is not negative. */
+static inline int eb_field_d(V r, V tag, long i, double *o) {
+  if (!eb_kind_is(r, K_REC)) return 0;
+  V *p = EB_OBJ(r), x;
+  if (EB_REC_RAW(p)) {
+    if (eb_rec_tag(r) != tag) return 0;
+    unsigned m = EB_REC_MASK(p);
+    if (i < 16 && (m >> i & 1)) return memcpy(o, &p[2 + __builtin_popcount(m & ((1u << i) - 1))], sizeof *o), 1;
+  } else if (p[1] != tag) return 0;
+  if (i >= eb_rec_n(r) - 1) return 0;
+  x = eb_rec_at(r, 1 + i);
+  if (!eb_isflt(x)) return 0;
+  *o = eb_fval_of(x);
+  return 1;
+}
 static V eb_record_unbox(V tag) { /* (record-unbox! tag): records made with it from now on keep their floats raw */
   if (!EB_ISSYM(tag)) eb_trap("record-unbox!: expected a record's tag");
   for (long i = 0; i < EB_SH.nunboxed; i++)

@@ -190,6 +190,7 @@
                (let t (eb-ev (vector-ref f 1) env)
                  (if (code-value? t) (code-while t (cddr (vec->list f)) env) (kernel-only h))))
               (else (kernel-only h))))))
+(def (kernel-only? m) (or (bytes-at? (bare-message m) "set! is only for kernels" 0) (bytes-at? (bare-message m) "while is only for kernels" 0)))
 (def (kernel-only h)
   (stage-error (string-append (symbol-name h) " is only for kernels (code that is offshored): "
                               "stage 0 is immutable")))
@@ -303,7 +304,8 @@
          (w (string-concat (list what " (" (join-words (map (fn (x) (clip (show-value x) 20)) xs)) ")"))))
     (do (erase-bump! 2)
         (if (and (car a) (car b)) (compare-erased (cdr a) (cdr b) w)
-            (do (cond ((and (not (car a)) (bytes-at? (cdr a) "StageError: " 0) (car b)) (erase-bump! 3))  ; ill-staged: not a mismatch
+            (do (cond ((and (car a) (kernel-only? (cdr b))) (erase-push! 5 (string-append w ": it sets a variable through an escape")))   ; ~acc is its value, erased (153)
+                      ((and (not (car a)) (bytes-at? (cdr a) "StageError: " 0) (car b)) (erase-bump! 3))  ; ill-staged: not a mismatch
                       ((or (car a) (car b))
                        (erase-push! 4 (string-concat (list w ": staged " (if (car a) "ran" (string-append "failed: " (bare-message (cdr a))))
                                                            ", erased " (if (car b) "ran" (string-append "failed: " (bare-message (cdr b))))))))

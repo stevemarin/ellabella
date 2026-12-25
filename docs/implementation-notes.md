@@ -473,6 +473,11 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   bound in env as `(x dvar "d_x")`, which comp-var boxes; comp-call computes `dtype?` arithmetic with `comp-d` and
   `dcompare?` comparisons in C; a tail call of itself in the twin is `float-tail`. A frameless loop's tail call assigns
   its parameters through `n_` temporaries; `x[i]` with a site's kind is `EB_VEC_AT`/`EB_STR_AT`, one expression.
+- Since 123g arithmetic and comparisons of record fields are C's too (`comp-ftree`, `comp-fcompare`): the fields are
+  read into doubles with `eb_field_d`, which makes no box, and if one isn't a float the expression is compiled as
+  before in the other branch, under `%as-values`. `field-of` knows a field read by its shape, the field chain `%field`
+  makes, also with a tier's `%code?` tests in it (`plain-if`). A loop that reads fields has no frame only when it gets
+  a float twin (`without-fields` in `lift`): otherwise its boxes would be garbage no one collects.
 - Since 121d `compilable-call?` takes builders and `evaluators-own` is `print`, `error` and the effects: hosted.eb's
   `arena-guard` wraps a builder write as `(eb_arena_ok(b) ? write : eb_r1(name, ...))` and `transient` as
   `eb_transient_here`.

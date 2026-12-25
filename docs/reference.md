@@ -653,9 +653,10 @@ generated for their k, and `@dynamic(n)` before `def f[k, n](x)` keeps n out of 
 serving every n (123c). `@region` compiles a def that collects at each return and tail call (123d), and
 `reserve!(b, n)` gives a builder room for n elements (`builder_growths(b)` counts how often its storage grew): both
 change a cost, never a value. `@unboxed` before a record or a variant keeps its float fields as the numbers themselves,
-one word each in place of three (123e); an array (§8.10) keeps its numbers so already. `kept_words(v)` is how many
-words `v` reaches. Hints combine: `@inline` then `@pure` before one def, in either order, both apply (123f); `@memo`,
-`@static` and `@dynamic` make the def themselves, so they go nearest it.
+one word each in place of three (123e); an array (§8.10) keeps its numbers so already. Compiled arithmetic and
+comparisons read float fields with no box, `@unboxed` or not (123g). `kept_words(v)` is how many words `v` reaches.
+Hints combine: `@inline` then `@pure` before one def, in either order, both apply (123f); `@memo`, `@static` and
+`@dynamic` make the def themselves, so they go nearest it.
 
 ```python
 import "lib/std.ella" fmt regex memo

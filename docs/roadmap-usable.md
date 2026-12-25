@@ -1068,9 +1068,8 @@ and why a build regenerated (117), by content hashes. Their rows are in [roadmap
 125–129 are done, and so is 123e, records whose floats are kept as words: their rows are in
 [roadmap-done.md](roadmap-done.md). What 123e left is below.
 
-| exp  | step                                        | acceptance test                                                                                                                                                                                                                                                                                          |
-| ---- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 123g | hints: `@unboxed` fields read without a box | Left by 123e: compiled code that reads a float field of an `@unboxed` record makes a float of it (two words, dropped at the next return), where 121c's unboxed arithmetic could take the raw word. The acceptance test: a loop over 10,000 records summing the products of two fields allocating nothing |
+| exp | step | acceptance test |
+| --- | ---- | --------------- |
 
 #### I. C and kernels
 

@@ -1,0 +1,71 @@
+# 123g: a record's float fields read with no box
+#
+#   ./eb experiments/123g-fields-read-raw.ella
+#
+# An @unboxed record keeps its floats as raw words (123e), yet compiled code
+# that read one made a float of it, two words, and arithmetic on two made a
+# third. Now arithmetic and comparisons whose operands are fields read them as
+# C doubles: all of them first, each checked to be a float, then the whole
+# expression in C. If one isn't, the expression is computed as it always was,
+# so an int field adds as an int, and an error is the same error.
+#
+#   s + p.x * q.y     with s a loop's float: s stays a double from one iteration
+#                     to the next (121c), so the loop allocates nothing
+#   p.x * p.y         on its own: one float is made, the result
+#   p.x < q.x         none
+#
+# A field may be written as a read of a record (p.x) or of an array's element
+# (ps[i].x), and it may be of a record that isn't @unboxed: its box is read.
+#
+# The acceptance test: a loop over 10,000 records summing the products of two
+# fields, allocating nothing.
+
+import "../lib/std.ella"
+
+@unboxed
+record point(x: float, y: float)
+record boxed(x: float, y: float)
+record loose(x: any, y: any)
+
+def many(n, make):
+    b = transient(vector())
+    for i in 0..n: push!(b, make(0.5 * int->float(i), 0.25 * int->float(i)))
+    freeze!(b)
+
+@compile
+def dot(ps, i, s): if i == vector_length(ps): s else: dot(ps, i + 1, s + ps[i].x * ps[i].y)
+@compile
+def dot_boxed(ps, i, s): if i == vector_length(ps): s else: dot_boxed(ps, i + 1, s + ps[i].x * ps[i].y)
+@compile
+def dot_named(ps, i, s):
+    if i == vector_length(ps): s
+    else:
+        p = ps[i]
+        dot_named(ps, i + 1, s + p.x * p.y - 0.0)
+@compile
+def nearer(ps, i, k): if i == vector_length(ps): k else: nearer(ps, i + 1, if ps[i].x < ps[i].y + 1.0: k + 1 else: k)
+def slow(ps): foldl((s, p) => s + p.x * p.y, 0.0, vector->list(ps))
+
+def words(f):
+    before = car(c_hosted_stats(false))
+    f()
+    car(c_hosted_stats(false)) - before
+
+points = many(10000, make_point)
+boxes = many(10000, make_boxed)
+print("=== the same sums")
+print(dot(points, 0, 0.0), dot(points, 0, 0.0) == slow(points), dot_boxed(boxes, 0, 0.0) == slow(points), dot_named(points, 0, 0.0) == slow(points), nearer(points, 0, 0))
+print("=== words allocated, when compiling:")
+def few?(f): not compiling?() or words(f) - words(() => nil) < 100
+print("a loop over 10,000 records:", few?(() => dot(points, 0, 0.0)), " not @unboxed:", few?(() => dot_boxed(boxes, 0, 0.0)),
+      " the record named:", few?(() => dot_named(points, 0, 0.0)), " a comparison:", few?(() => nearer(points, 0, 0)))
+print("=== a field that is no float")
+print(dot(vector(make_loose(1, 2), make_loose(3, 4)), 0, 0), dot(vector(make_loose(1.5, 2.5), make_loose(2.0, 3.0)), 0, 0.0))
+print(try(() => dot(vector(make_loose(1.5, 2.5), make_loose(2, 3)), 0, 0.0)))
+print(try(() => dot(vector(make_loose(1, 2.5)), 0, 0.0)))
+print(try(() => dot(vector(make_loose("a", 2)), 0, 0.0)))
+print(try(() => dot(vector(make_point(1.0, 2.0), 7), 0, 0.0)))
+print("=== IEEE, as interpreted")
+nan = 0.0 / 0.0
+print(dot(vector(make_point(-0.0, 1.0)), 0, -0.0), dot(vector(make_point(1e300, 1e300)), 0, 0.0), dot(vector(make_point(nan, 1.0)), 0, 0.0),
+      nearer(vector(make_point(nan, 1.0), make_point(1.0, 0.0)), 0, 0))
