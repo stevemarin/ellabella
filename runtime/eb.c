@@ -56,6 +56,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <ucontext.h>
+#include <unwind.h>
 #include <unistd.h>
 
 typedef uintptr_t V;
@@ -71,7 +72,9 @@ typedef struct eb_frame {
   V *mark;
   long kept; /* words its callees copied into its region */
   struct eb_frame *up;
-  long every; /* @region (123d): collect at each return and tail call, however small the region */
+  long every; /* 1: @region (123d), collect at each return and tail call, however small the region; in the
+                 evaluator's frames the form it is at (148b), a V, or 2: one that a collection moved */
+  V first, tail; /* where every is a V or 2: the form it began with, and the last it called in tail position, or 0 */
 } eb_frame;
 typedef struct {
   jmp_buf *trap_to;
@@ -112,6 +115,9 @@ typedef struct {
   void (*interrupt)(void); /* what the program does then: a turn for that one, if it has come */
   struct eb_sock { int fd; } *socks; /* sockets, by number (140b) */
   long nsocks, capsocks;
+  struct eb_under *under; /* the calls under way at the last error, none of a try's (148b) */
+  long nunder, capunder, tries;
+  void (*trapped)(int fresh); /* once a unit is loaded: those in compiled code */
 } eb_shared;
 #ifdef EB_SHARED_UNIT
 static eb_shared *eb_shp; /* the program's: eb_shared_run sets it */
@@ -207,6 +213,10 @@ static _Thread_local char eb_awhat[128];
 static void eb_trap(const char *what) {
   if (eb_achunk) snprintf(eb_awhat, sizeof eb_awhat, "%s", what), longjmp(*eb_achunk, 1);
   snprintf(eb_trap_msg, sizeof eb_trap_msg, "%s", what);
+  if (!EB_SH.tries && (EB_SH.trapped || EB_SH.nunder) && !strstr(eb_trap_msg, "\n  at ")) {
+    EB_SH.nunder = 0; /* a new error: one that has its position is on its way out */
+    if (EB_SH.trapped) EB_SH.trapped(1);
+  }
   if (eb_trap_to) longjmp(*eb_trap_to, 1);
   fflush(stdout);
   fprintf(stderr, "trap: %s\n", what);
@@ -526,15 +536,16 @@ static V eb_leave(eb_frame *f, V r) {
   eb_fp = f->up;
   long region = eb_top - f->mark;
   if (eb_top - eb_base > eb_peak) eb_peak = eb_top - eb_base;
-  if (f->every ? region == 0 : region <= EB_T || (region < 2 * f->kept && (eb_in(r, f->mark) || eb_builders_in(f->mark)))) {
+  if (f->every == 1 ? region == 0 : region <= EB_T || (region < 2 * f->kept && (eb_in(r, f->mark) || eb_builders_in(f->mark)))) {
     eb_fp->kept += f->kept; /* its callees' survivors are now the caller's */
     return r;
   }
   eb_fp->kept += eb_collect(f->mark, 1, &r);
   return r;
 }
-#define EB_ENTER eb_frame eb_f = {eb_top, 0, eb_fp, 0}; eb_fp = &eb_f
-#define EB_ENTER_REGION eb_frame eb_f = {eb_top, 0, eb_fp, 1}; eb_fp = &eb_f /* @region (123d) */
+#define EB_ENTERS(k) eb_frame eb_f; eb_f.mark = eb_top, eb_f.kept = 0, eb_f.up = eb_fp, eb_f.every = (k), eb_fp = &eb_f
+#define EB_ENTER EB_ENTERS(0)
+#define EB_ENTER_REGION EB_ENTERS(1) /* @region (123d) */
 
 /* A call to itself in tail position (51) is a jump: the parameters take the
    new values, and the region, which only builders older than it point
@@ -547,8 +558,14 @@ static void eb_tail(eb_frame *f, long n, V **ps, const V *vals) {
   if (eb_top - eb_base > eb_peak) eb_peak = eb_top - eb_base;
   int in = 0;
   for (long i = 0; i < n; i++) in |= eb_in(nv[i], f->mark);
-  if (f->every ? region > 0 : region > EB_T && (region >= 2 * f->kept || !(in || eb_builders_in(f->mark))))
+  if (f->every == 1 ? region > 0 : region > EB_T && (region >= 2 * f->kept || !(in || eb_builders_in(f->mark)))) {
+    if (f->every > 2) { /* the evaluator's: its forms may be about to move (148b) */
+      if (eb_in(f->first, f->mark)) f->first = 0;
+      if (eb_in(f->tail, f->mark)) f->tail = 0;
+      if (eb_in((V)f->every, f->mark)) f->every = 2;
+    }
     f->kept = eb_collect(f->mark, n, nv);
+  }
   for (long i = 0; i < n; i++) *ps[i] = nv[i];
 }
 #define EB_LEAVE(r) eb_leave(&eb_f, (r))
@@ -2718,6 +2735,23 @@ static int eb_direct(eb_bld *b, V f, long n, const V *xs, V *out) {
    once (144), when the record's call would do no more: xs as many as the
    closure takes, nothing watching, and neither hot nor about to be dropped
    for its failed guards, which are counted here too (tier's 9, 120e). */
+static V eb_patched_call(V g, long n, const V *xs) { /* the calls beyond patched code, if an error comes out of it (148b) */
+  if (!EB_SH.trapped || EB_SH.tries) return eb_call(g, n, xs);
+  jmp_buf jb, *saved = eb_trap_to;
+  eb_frame *fp = eb_fp;
+  eb_trap_to = &jb;
+  if (setjmp(jb)) {
+    eb_trap_to = saved, eb_fp = fp;
+    EB_SH.trapped(0);
+    if (saved) longjmp(*saved, 1);
+    static char msg[sizeof eb_trap_msg];
+    memcpy(msg, eb_trap_msg, sizeof msg);
+    eb_trap(msg);
+  }
+  V r = eb_call(g, n, xs);
+  eb_trap_to = saved;
+  return r;
+}
 static int eb_direct_tiered(eb_bld *b, V f, long n, const V *xs, V *out) {
   static V prim, compiled, closure, core;
   if (!prim) prim = eb_intern("prim"), compiled = eb_intern("compiled"), closure = eb_intern("closure"), core = eb_intern("core");
@@ -2735,7 +2769,7 @@ static int eb_direct_tiered(eb_bld *b, V f, long n, const V *xs, V *out) {
   } else if (EB_UNFIX(t->slots[9]) >= 999)
     return 0;
   long fails = EB_SH.guard_fails;
-  *out = eb_call(g, n, xs);
+  *out = t->slots[1] == EB_FIX(1) ? eb_patched_call(g, n, xs) : eb_call(g, n, xs);
   if (EB_SH.guard_fails != fails && t->slots[1] == EB_FIX(2)) {
     long d = EB_UNFIX(t->slots[9]) + EB_SH.guard_fails - fails;
     t->slots[9] = EB_FIX(d < 999 ? d : 999);
@@ -3339,6 +3373,7 @@ static V eb_c_compile(long nargs, const V *xs) { /* (c-compile src [shared]) */
     eb_text_puts(&cmd, "cc -O2 -std=c11 -D_POSIX_C_SOURCE=199309L -Wall ");
     if (native) eb_text_puts(&cmd, EB_NATIVE_FLAGS); /* a later -O is the one used */
     if (shared) eb_text_puts(&cmd, "-shared -fPIC -Wl,-Bsymbolic "); /* a call inside the unit stays in it */
+    if (EB_STR_LEN(src) > 22 && !memcmp(EB_STR_BYTES(src), "#define EB_SHARED_UNIT", 22)) eb_text_puts(&cmd, "-g1 "); /* its lines (148b) */
     eb_text_puts(&cmd, "-I . -o ");
     eb_text_quote(&cmd, part), eb_text_puts(&cmd, " "), eb_text_quote(&cmd, path);
     eb_text_puts(&cmd, " -lm 2> "), eb_text_quote(&cmd, err), eb_text_put(&cmd, "", 1);
@@ -3670,6 +3705,162 @@ static V eb_to_unit(eb_unit_lib *L, long u, V x) {
   eb_trap("hosted: can't pass that to hosted code");
   return EB_NIL;
 }
+/* ------------------------------------------------------------- the calls under way (148b) */
+/* An error that ends the program tells which calls were under way, though
+   nothing keeps them while it runs. Where it is raised the stacks are read:
+   the evaluator's frames have the forms they are at (form-note!), and a
+   return address in a unit is a call compiled code made. On its way out
+   patched code's calls note the position of each it passes. All have a stack
+   address, by which they are put in order. A unit's C says "eb_pos = POSITION;" on the line before each
+   call, and has line tables, so addr2line, which comes with cc, gives a
+   return address's line and those of what is inlined there. The stack stops
+   at patched code, which has no tables: eb_patched_call goes on from there. */
+typedef struct eb_under {
+  uintptr_t sp, pc; /* pc: in a unit; or 0 */
+  char pos[160];
+} eb_under;
+static void eb_under_add(uintptr_t sp, uintptr_t pc, const char *pos) {
+  if (EB_SH.nunder == EB_SH.capunder) {
+    long cap = EB_SH.capunder ? 2 * EB_SH.capunder : 64;
+    eb_under *g = realloc(EB_SH.under, (size_t)cap * sizeof *g);
+    if (!g) return;
+    EB_SH.under = g, EB_SH.capunder = cap;
+  }
+  eb_under *u = &EB_SH.under[EB_SH.nunder++];
+  u->sp = sp, u->pc = pc;
+  snprintf(u->pos, sizeof u->pos, "%s", pos);
+}
+#ifndef EB_SHARED_UNIT
+#define EB_UNDER_MOST 512 /* frames read, calls noted: a deep recursion's innermost */
+extern char __executable_start[], etext[];
+/* (form-note! e): the evaluator is at the form e, noted in its frame: a word
+   or two stored, read only when an error is raised */
+static inline V eb_form_note(V e) {
+  eb_frame *f = eb_fp;
+  if (f->every == 1) return EB_NIL;
+  if (!f->every) f->first = e, f->tail = 0;
+  f->every = (long)e;
+  return EB_NIL;
+}
+/* (form-tail!): what is evaluated next is the body of the function that form called */
+static inline V eb_form_tail(void) {
+  eb_frame *f = eb_fp;
+  if (f->every > 1) f->tail = f->every > 2 ? (V)f->every : 0;
+  return EB_NIL;
+}
+static int eb_units_loaded;
+static V eb_under_forms[4]; /* the last added: a recursion's are the same */
+static void eb_under_form(V e, uintptr_t sp) {
+  if (!e || !eb_kind_is(e, K_REC) || EB_NSHOWN(EB_OBJ(e)) < 3 || !eb_kind_is(EB_OBJ(e)[3], K_STR)) return;
+  for (int i = 0; i < 4; i++)
+    if (eb_under_forms[i] == e) return;
+  memmove(eb_under_forms + 1, eb_under_forms, 3 * sizeof(V));
+  eb_under_forms[0] = e;
+  if (EB_STR_LEN(EB_OBJ(e)[3]) > 3 && EB_SH.nunder < EB_UNDER_MOST) eb_under_add(sp, 0, EB_STR_BYTES(EB_OBJ(e)[3]));
+}
+typedef struct { uintptr_t past; long n; } eb_under_walk;
+static _Unwind_Reason_Code eb_under_frame(struct _Unwind_Context *c, void *w0) {
+  eb_under_walk *w = w0;
+  uintptr_t pc = _Unwind_GetIP(c) - 1, sp = _Unwind_GetCFA(c);
+  if (++w->n > EB_UNDER_MOST) return _URC_END_OF_STACK;
+  if (sp > w->past && !(pc >= (uintptr_t)__executable_start && pc < (uintptr_t)etext)) eb_under_add(sp, pc, "");
+  return _URC_NO_REASON;
+}
+static void eb_under_read(int fresh) { /* fresh: an error raised here; else on its way out of patched code */
+  eb_under_walk w = {0, 0};
+  if (!fresh)
+    for (long i = 0; i < EB_SH.nunder; i++)
+      if (EB_SH.under[i].pc && EB_SH.under[i].sp > w.past) w.past = EB_SH.under[i].sp;
+  if (fresh) {
+    memset(eb_under_forms, 0, sizeof eb_under_forms);
+    for (eb_frame *f = eb_fp; f; f = f->up)
+      if (f->every > 1) {
+        if (f->every > 2) eb_under_form((V)f->every, (uintptr_t)f);
+        eb_under_form(f->tail, (uintptr_t)f + 1);
+        eb_under_form(f->first, (uintptr_t)f + 2);
+      }
+  }
+  if (eb_units_loaded && EB_SH.nunder < EB_UNDER_MOST) _Unwind_Backtrace(eb_under_frame, &w);
+}
+static int eb_under_cmp(const void *a, const void *b) {
+  const eb_under *x = a, *y = b;
+  return x->sp < y->sp ? -1 : x->sp > y->sp;
+}
+/* the positions of the calls at offset at of the unit path, innermost first, consed onto acc's front in reverse */
+static V eb_under_unit(const char *path, uintptr_t at, V acc) {
+  char cmd[1200], line[600], src[700];
+  if (strchr(path, '\'')) return acc;
+  snprintf(src, sizeof src, "%s.c", path);
+  FILE *f = fopen(src, "r");
+  if (!f) return acc;
+  eb_text t = {0, 0, 0};
+  for (size_t n; (n = fread(line, 1, sizeof line, f)) > 0;) eb_text_put(&t, line, (long)n);
+  fclose(f);
+  snprintf(cmd, sizeof cmd, "addr2line -i -e '%s' 0x%lx 2>/dev/null", path, (unsigned long)at);
+  FILE *p = popen(cmd, "r");
+  while (p && fgets(line, sizeof line, p)) {
+    char *c = strrchr(line, ':');
+    long k = c ? atol(c + 1) : 0, i = 0;
+    for (long l = 1; l < k && i < t.n; i++) l += t.s[i] == '\n';
+    while (k > 0 && i > 0 && i <= t.n) { /* back from line k to the position stored last, within its function */
+      long b = i;
+      while (b > 0 && t.s[b - 1] != '\n') b--;
+      long j = b;
+      while (j < t.n && t.s[j] == ' ') j++;
+      if (t.n - j > 10 && !memcmp(t.s + j, "eb_pos = \"", 10)) {
+        long e = j + 10;
+        while (e < t.n && t.s[e] != '"' && t.s[e] != '\n') e++;
+        acc = eb_cons(eb_string(t.s + j + 10, e - j - 10), acc);
+        break;
+      }
+      if (j == b && b < t.n && (t.s[b] == '}' || !memcmp(t.s + b, "static", 6))) break;
+      i = b - 1;
+    }
+  }
+  if (p) pclose(p);
+  free(t.s);
+  return acc;
+}
+static V eb_under_list(void) { /* the outermost first */
+  V acc = EB_NIL;
+  if (EB_SH.nunder) qsort(EB_SH.under, (size_t)EB_SH.nunder, sizeof *EB_SH.under, eb_under_cmp);
+  long n = EB_SH.nunder;
+  EB_SH.nunder = 0;
+  for (long i = 0, units = 0; i < n; i++) {
+    eb_under *u = &EB_SH.under[i];
+    if (!u->pc) {
+      acc = eb_cons(eb_string(u->pos, (long)strlen(u->pos)), acc);
+      continue;
+    }
+    if (++units > 24) continue; /* a program run for each */
+    char line[1000], path[600] = "";
+    unsigned long a, b, at = 0;
+    FILE *m = fopen("/proc/self/maps", "r");
+    while (m && fgets(line, sizeof line, m)) {
+      char *s = strchr(line, '/');
+      if (!s || sscanf(line, "%lx-%lx", &a, &b) != 2) continue;
+      s[strcspn(s, "\n")] = 0;
+      if (strcmp(s, path)) snprintf(path, sizeof path, "%s", s), at = a; /* its first part: where it begins */
+      if (u->pc >= a && u->pc < b) {
+        size_t k = strlen(path);
+        if (strstr(path, "/eb-c-") && k > 3 && !strcmp(path + k - 3, ".so")) acc = eb_under_unit(path, u->pc - at, acc);
+        break;
+      }
+    }
+    if (m) fclose(m);
+  }
+  return acc;
+}
+/* (call-note x): x a string, the position of a call an error passes on its
+   way out; 1 or -1, a try of the program's begun or ended (0, the program: from now on they are noted); #f, -> the
+   positions noted, the outermost call's first, and none are kept */
+static V eb_call_note(V x) {
+  if (EB_ISFIX(x)) return EB_SH.trapped = eb_under_read, EB_SH.tries += EB_UNFIX(x), EB_NIL;
+  if (x == EB_FALSE) return eb_under_list();
+  if (eb_kind_is(x, K_STR) && !EB_SH.tries && EB_SH.nunder < EB_UNDER_MOST) eb_under_add((uintptr_t)__builtin_frame_address(0), 0, EB_STR_BYTES(x));
+  return EB_NIL;
+}
+#endif
 /* (c-hosted-run path) -> (unit made? . value): load the unit, run it */
 static V eb_c_hosted_run(V path) {
   if (!eb_kind_is(path, K_STR)) eb_trap("c-hosted-run: expected a shared library's path");
@@ -3677,6 +3868,9 @@ static V eb_c_hosted_run(V path) {
   if (!h) eb_hosted_fail(dlerror());
   void *shared = dlsym(h, "eb_shared_run");
   if (shared) { /* a unit on this program's heap (68): its value as it is */
+#ifndef EB_SHARED_UNIT
+    EB_SH.trapped = eb_under_read, eb_units_loaded = 1;
+#endif
     V v = ((V(*)(eb_shared *))shared)(&EB_SH);
     return eb_cons(EB_FALSE, eb_cons(eb_intern("shared"), v));
   }
@@ -4126,12 +4320,19 @@ static V eb_c_hosted_stats(V unit) {
    trap unwinds to here: the frames it skips leave their regions to the
    caller's, which collects them when it returns, so a builder written
    before the trap keeps what was written. */
+#ifdef EB_SHARED_UNIT
+#define EB_TRIES(k) (EB_SH.tries += (k)) /* the program's own try, compiled: what it catches isn't told (148b) */
+#else
+#define EB_TRIES(k) ((void)0) /* the evaluator's */
+#endif
 static V eb_try(V thunk) {
   jmp_buf jb, *saved = eb_trap_to;
   eb_frame *fp = eb_fp;
   const char *pos = eb_pos;
   eb_trap_to = &jb;
+  EB_TRIES(1);
   if (setjmp(jb)) {
+    EB_TRIES(-1);
     eb_trap_to = saved;
     eb_fp = fp;
     if (EB_SH.over) EB_SH.calm();
@@ -4156,6 +4357,7 @@ static V eb_try(V thunk) {
     return eb_cons(EB_FALSE, (V)p);
   }
   V r = EB_CALL0(thunk);
+  EB_TRIES(-1);
   eb_trap_to = saved;
   eb_pos = pos;
   return eb_cons(EB_TRUE, r);
@@ -7120,6 +7322,7 @@ static V eb_jit_pcall(V f, long n, const V *args) {
       snprintf(eb_trap_msg + m, sizeof eb_trap_msg - m, "\n  %s", at);
     }
     eb_pos = pos;
+    if (pos && !EB_SH.tries) eb_under_add((uintptr_t)__builtin_frame_address(0), 0, pos); /* (148b) */
     if (saved) longjmp(*saved, 1);
     static char msg[sizeof eb_trap_msg];
     memcpy(msg, eb_trap_msg, sizeof msg);

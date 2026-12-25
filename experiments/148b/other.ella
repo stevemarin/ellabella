@@ -1,0 +1,4 @@
+import "lib.ella" quarter_of
+def parts(xs):
+    [1 + quarter_of(x) for x in xs]
+print(parts([4, 8]))

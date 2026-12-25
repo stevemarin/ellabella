@@ -1,0 +1,5 @@
+def value(v, i):
+    v[i] + 1
+def total(v, n):
+    for i in 0..n, t = 0: t + value(v, i)
+print(total(vector(1, 2, 3), 4))

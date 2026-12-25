@@ -1,0 +1,3 @@
+def half_of(x): x // 0
+def quarter_of(x):
+    1 + half_of(half_of(x))

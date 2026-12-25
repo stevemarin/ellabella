@@ -1,0 +1,7 @@
+def first(xs): car(xs) + 1
+def safely(xs):
+    try(() => first(xs))
+print(car(safely(nil)))
+def last(xs):
+    1 + first(xs)
+print(last(["a"]))

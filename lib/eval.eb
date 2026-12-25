@@ -37,7 +37,7 @@
 (def (eb-ev e env)
   (let k (%kind e)
     (cond ((eq? k 'form)
-           (let f (%items e)
+           (let f (do (form-note! e) (%items e))   ; for the calls an error tells (148b)
              (if (= (vector-length f) 0) (do (%step!) (error "empty application"))
                  (let h (vector-ref f 0)
                    (cond ((eq? h 'if)        ; R2: a test that is code makes an if of both branches
@@ -72,7 +72,7 @@
                          (else (do (%step!)
                                    (if (%hooked?) (%hook-apply e env) nil)   ; the call, before it is made (115)
                                    (let r (%located e (fn () (ev-call f env)))
-                                     (if (tail? r) (eb-ev (tail-e r) (tail-env r)) r)))))))))
+                                     (if (tail? r) (do (form-tail!) (eb-ev (tail-e r) (tail-env r))) r)))))))))
           ((eq? k 'sym) (do (%step!) (%var e env)))
           ((eq? k 'const) (do (%step!) (%const-value e)))
           (else (do (%step!) (%literal e))))))

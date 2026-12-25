@@ -576,7 +576,7 @@
    (list 'show 1 (fn (a) (do (if (code-value? (a0 a)) (check-scope (a0 a) "show") nil) (said (a0 a)))))
    (list 'surface-show 1 (fn (a) (surface-show (a0 a))))
    (list 'error -1 (fn (a) (error (error-text a))))
-   (list 'try 1 (fn (a) (let* ((f (a0 a)) (run (fn () (call-value f nil)))) (if (core-generating?) (let saved (st 67) (do (st-set! 67 (st 5)) (protect (fn () (try run)) (fn () (st-set! 67 saved))))) (try run)))))
+   (list 'try 1 (fn (a) (let* ((f (a0 a)) (run (fn () (call-value f nil)))) (if (core-generating?) (let saved (st 67) (do (st-set! 67 (st 5)) (protect (fn () (counted-try run)) (fn () (st-set! 67 saved))))) (counted-try run)))))
    (list 'apply 2 (fn (a) (call-value (a0 a) (a1 a))))
    (list 'steps 1 (fn (a) (let* ((f (a0 a)) (was (st 65)) (before (do (st-set! 65 #t) (ticks)))   ; interpreted throughout (122b)
                                  (r (try (fn () (call-value f nil)))) (n (- (ticks) before)))
@@ -849,7 +849,7 @@
                                               (if (in-list? "--prompt" flags) (caddr (assoc 'write-file io)) #f)
                                               (caddr (assoc 'read-line io)) out read write-c))
                                ((eq? mode 'run)
-                                   (do (if (> stop-n 0) (stop-at! (+ (ticks) stop-n)) nil)   ; (114)
+                                   (do (do (call-note 1) (if (> stop-n 0) (stop-at! (+ (ticks) stop-n)) nil))   ; (148b, 114)
                                        (if (in-list? "--debug" flags)   ; ./eb debug (115)
                                            (let d (dbg-state flags out (caddr (assoc 'read-line io)) quiet
                                                              (fn (target breaks)
@@ -866,7 +866,7 @@
                                                  (st-set! 31 (st 32))   ; the meter on
                                                  (vector-set! prof 0 p)))
                                            nil)
-                                       (let checked (if (in-list? "--unchecked" flags) #f (fn (forms) (program-checked? forms file out (in-list? "--check-inferred" flags))))
+                                       (let checked (fn (forms) (let fs (if (in-list? "--unchecked" flags) forms (program-checked? forms file out (in-list? "--check-inferred" flags))) (do (call-note -1) fs)))   ; built: from here on an error tells its calls
                                          (if (in-list? "--stdin" flags)   ; its text from stdin (107's generated code)
                                              (run-source file ((caddr (assoc 'read-stdin io))) checked)
                                              (run-program file checked)))
@@ -1855,7 +1855,50 @@
 ;; position it names, the prelude's too
 (def (report-error out msg read verbose)
   (let ls (render-error msg source-text verbose (run-unbound-hints msg))
-    (if (pair? ls) (each-of out ls) (out (string-append "!! " msg)))))
+    (do (if (pair? ls) (each-of out ls) (out (string-append "!! " msg)))
+        (calls-out msg out))))
+(def (counted-try run) (do (call-note 1) (let r (try run) (do (call-note -1) r))))   ; the program's: what it catches notes no calls
+;; The calls that were under way at the error (148b), innermost first: the
+;; .ella defs of the program's own, each where it called the one before; a def
+;; that called itself is told once. runtime/eb.c's call-note has the positions.
+(def (calls-out msg out)
+  (let* ((own (calls-own (lines-of-text msg))) (all (calls-frames (reverse-of (call-note #f)) nil))
+         (fs (if (and (pair? own) (and (pair? all) (calls-same? own (car all)))) (cdr all) all)))   ; the def the error is in isn't a call of it
+    (if (null? fs) nil
+        (out (string-concat (cons "    " (cons (calls-pad (if (pair? own) (string-length (show-int (cadr own))) 1)) (cons " = called: " (calls-text fs (if (pair? own) (car own) "") 0)))))))))
+(def (calls-own ls)                 ; the frame of the first position in an error's lines, or #f
+  (if (null? ls) #f (let* ((l (car ls)) (f (if (bytes-at? l "  at " 0) (calls-frame (substring l 2 (string-length l))) #f))) (if (pair? f) f (calls-own (cdr ls))))))
+(def (calls-same? f g) (and (equal? (car f) (car g)) (= (cdr (cddr f)) (cdr (cddr g)))))   ; the same def?
+(def (calls-pad n) (if (= n 0) "" (string-append " " (calls-pad (- n 1)))))
+(def (calls-text fs file n)         ; (file line who . the def's line) ..., the nearest four and the last
+  (cond ((null? fs) nil)
+        ((and (= n 4) (and (pair? (cdr fs)) (pair? (cddr fs)))) (append (list ", " (show-int (- (length fs) 1)) " more") (calls-text (last-only fs) file 5)))
+        (else (let f (car fs)
+          (append (list (if (= n 0) "" ", ") (caddr f) (if (equal? (car f) file) " at line " (string-concat (list " at " (car f) ":"))) (show-int (cadr f)))
+                  (calls-text (cdr fs) file (+ n 1)))))))
+(def (last-only xs) (if (null? (cdr xs)) xs (last-only (cdr xs))))
+(def (calls-frames ps acc)
+  (if (null? ps) (reverse-of acc)
+      (let f (calls-frame (car ps))
+        (calls-frames (cdr ps) (if (or (eq? f #f) (and (pair? acc) (calls-same? f (car acc)))) acc (cons f acc))))))
+(def (calls-frame p)                ; "at file:line:col" -> its frame, or #f
+  (let* ((e (first-of-index p '("\n"))) (c (string-index-of p ":" 0)))
+    (if (or (not (bytes-at? p "at " 0)) (< c 0)) #f
+        (let* ((file (substring p 3 c)) (l (calls-number p (+ c 1) 0))
+               (path (if (ella-file? file) (map-get (st 50) file #f) #f)) (text (if (and (str? path) (not (bytes-at? (path-join (ex-config 'cwd) path) (path-join (ex-config 'stdlib) "lib") 0))) (source-text file) #f)))
+          (if (or (not (str? text)) (= l 0)) #f
+              (let ls (list->vector (lines-of-text text))
+                (if (> l (vector-length ls)) #f
+                    (cons file (cons l (calls-def ls (- l 1) (+ 1 (calls-indent (vector-ref ls (- l 1)) 0)))))))))))) 
+(def (calls-number s i n) (if (and (< i (string-length s)) (and (>= (string-ref s i) 48) (<= (string-ref s i) 57))) (calls-number s (+ i 1) (+ (* n 10) (- (string-ref s i) 48))) n))
+(def (calls-indent l i) (if (and (< i (string-length l)) (= (string-ref l i) 32)) (calls-indent l (+ i 1)) i))
+(def (calls-def ls i most)          ; the def that line i is in, indented less than most -> (its name . its line), or the program's
+  (if (or (< i 0) (= most 0)) (cons "the program" 0)
+      (let* ((l (vector-ref ls i)) (k (calls-indent l 0)))
+        (cond ((or (>= k most) (or (= k (string-length l)) (= (string-ref l k) 35))) (calls-def ls (- i 1) most))
+              ((bytes-at? l "def " k) (cons (substring l (+ k 4) (calls-name-end l (+ k 4))) (+ i 1)))
+              (else (calls-def ls (- i 1) k))))))
+(def (calls-name-end l i) (if (or (= i (string-length l)) (in-list? (string-ref l i) '(32 40 58 91))) i (calls-name-end l (+ i 1))))
 (def (run-unbound-hints msg)       ; an unbound name met while expanding or running: the nearest global;
   (let i (string-index-of msg "unbound variable " 0)   ; else what the type check knows of where a wrong value came from (118a)
     (if (< i 0) (if (pair? (st 54)) (type-error-hints (st 54) msg) nil)

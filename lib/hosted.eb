@@ -309,7 +309,7 @@
         (list 'c-hosted-stats 1 (bin1 "eb_c_hosted_stats")) (list 'c-call 3 (bin "eb_c_call"))
         (list 'c-write 2 (bin "eb_c_write"))
         (list 'tick! 0 (fn (as) "eb_tick()")) (list 'ticks 0 (fn (as) "eb_tick_count()"))
-        (list 'stop-at! 1 (bin1 "eb_stop_at")) (list 'exec-self 1 (bin1 "eb_exec_self"))
+        (list 'stop-at! 1 (bin1 "eb_stop_at")) (list 'exec-self 1 (bin1 "eb_exec_self")) (list 'call-note 1 (bin1 "eb_call_note")) (list 'form-note! 1 (bin1 "eb_form_note")) (list 'form-tail! 0 (fn (as) "eb_form_tail()"))
         (list 'clock-ns 0 (fn (as) "eb_clock_ns()"))
         (list 'program-state 0 (fn (as) "eb_program_state()"))
         ;; the memory meters (66)

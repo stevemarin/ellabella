@@ -1,0 +1,42 @@
+=== a value of the wrong type
+!! given.ella:1:18: error[type]: + expects integers, got "a"
+    1 | def add(a, b): a + b
+      |                  ^
+      = called: all_plus at line 2, the program at line 3
+compiling, the same: true 
+
+=== the same, its defs compiled before they are called
+!! compiled.ella:3:18: error[type]: + expects integers, got "a"
+    3 | def add(a, b): a + b
+      |                  ^
+      = called: all_plus at line 5, the program at line 6
+
+=== deep in a recursion
+!! deep.ella:2:16: error[index]: vector-ref: index 1 out of range for length 1
+    2 |     if n == 0: v[n + 1] else: 1 + down(v, n - 1)
+      |                ^
+      = called: start at line 4, the program at line 5
+compiling, the same: true 
+
+=== in another file
+!! lib.ella:1:19: error[zero]: division by zero
+    1 | def half_of(x): x // 0
+      |                   ^
+      = called: quarter_of at line 3, parts at other.ella:3, the program at other.ella:4
+compiling, the same: true 
+
+=== in a kernel's caller, and a loop
+!! loop.ella:2:5: error[index]: vector-ref: index 3 out of range for length 3
+    2 |     v[i] + 1
+      |     ^
+      = called: total at line 4, the program at line 5
+compiling, the same: true 
+
+=== an error that was caught before it
+false
+!! caught.ella:1:24: error[type]: + expects integers, got "a"
+    1 | def first(xs): car(xs) + 1
+      |                        ^
+      = called: last at line 6, the program at line 7
+compiling, the same: true 
+

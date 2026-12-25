@@ -833,6 +833,16 @@ as here, the import that has a name, or the call that passed a value of the wron
       = hint: did you mean length?
 ```
 
+An error met while the program runs also tells the calls that were under way (148b), the nearest first, each at the
+line it was called from: a def that called itself is told once, and the library's own aren't.
+
+```text
+!! given.ella:1:18: error[type]: + expects integers, got "a"
+    1 | def add(a, b): a + b
+      |                  ^
+      = called: all_plus at line 2, the program at line 3
+```
+
 A value in the message is written as you would write it (`[1, 2]`), and a splice's error is at its call; `./eb -v` adds
 every position the error names, the prelude's too. The codes:
 

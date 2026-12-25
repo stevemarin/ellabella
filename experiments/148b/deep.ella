@@ -1,0 +1,5 @@
+def down(v, n):
+    if n == 0: v[n + 1] else: 1 + down(v, n - 1)
+def start(v, n):
+    1 + down(v, n)
+print(start(vector(1), 50))

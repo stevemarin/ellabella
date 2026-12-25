@@ -630,6 +630,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 146b a builder of more than some 1000 slots has a card for each 512 of them: the newest pointer stored there
   since the last collection that read it (runtime/eb.c's cards). A write to a builder's slots goes through the
   functions that keep the card, and an operation that moves slots makes the cards again.
+- Since 148b when an error is raised outside every `try` of the program's, runtime/eb.c's `eb_under_read` notes the
+  calls under way: the forms in the evaluator's frames (`form-note!`, called by eval.eb), and the return addresses in
+  units, which `addr2line` turns into lines of the unit's C, where the `eb_pos` stored last is the call's position.
+  Units are built with `-g1` for it, and C that hosted.eb writes must store `eb_pos` on a line before a call, not on
+  the call's. Patched code notes its calls as the error passes them. native.eb's `calls-out` prints them, from
+  `call-note`.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

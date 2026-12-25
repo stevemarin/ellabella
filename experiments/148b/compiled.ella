@@ -1,0 +1,6 @@
+import "../../lib/std.ella" compile
+@compile
+def add(a, b): a + b
+@compile
+def all_plus(xs, n): map(x => add(x, n), xs)
+print(all_plus([1, "a"], 1))

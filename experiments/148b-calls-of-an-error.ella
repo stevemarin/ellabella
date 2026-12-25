@@ -1,0 +1,29 @@
+# 148b: the calls of an error met while it runs
+#
+#   ./eb experiments/148b-calls-of-an-error.ella
+#
+# An error met while a program runs says what an operation was given, at its line,
+# and now also the calls that led there: which def called, from which line. The
+# evaluator's are noted as the error passes them; compiled code keeps none, so its
+# frames are read by return address, and cc's line table says where each is.
+#
+# The acceptance test: 148/given.ella's error lists all_plus at line 2 and the
+# program at line 3, interpreted and compiled.
+
+import "../lib/std.ella" split_lines
+
+def run_of(file, how): cdr(run_process(["sh", "-c", f"../eb {how} {file}.ella 2>&1"], ""))
+def report(title, file):
+    print("===", title)
+    interpreted = run_of(file, "--interpret")
+    for l in split_lines(interpreted): print(l)
+    print("compiling, the same:", run_of(file, "") == interpreted, "\n")
+
+report("a value of the wrong type", "148/given")
+print("=== the same, its defs compiled before they are called")
+for l in split_lines(run_of("148b/compiled", "")): print(l)
+print("")
+report("deep in a recursion", "148b/deep")
+report("in another file", "148b/other")
+report("in a kernel's caller, and a loop", "148b/loop")
+report("an error that was caught before it", "148b/caught")
