@@ -1,0 +1,5 @@
+def total(xs):
+    var t = 0
+    for x in xs: t + x
+    t
+print(total([1, 2]))

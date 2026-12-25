@@ -1,0 +1,7 @@
+def wait(n):
+    var left = n
+    while left > 0:
+        left = left - 1
+        stop
+    left
+print(wait(3))

@@ -650,6 +650,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   import of one goes to `gave-up`, which asks program state 77 (native.eb's `old-name-warner`, or `fmt-upgrade`'s,
   which notes the names and lets even those gone through) and compares versions. A plain import binds no former names:
   they are looked up when nothing else has the name (`old-name!`), so that only a use is warned of.
+- Since 155 lib/surface.eb goes over each line it has read with whether its value is used (`checked`): `idle?` says
+  which can do nothing, and a call can. A line that is one token is `(%alone x)` until then, so it has a place, and an
+  `if` with no `else` ends in `%no-else`. `surface-read`'s second argument says what is read: a file, a REPL's line
+  (its vars, state 78), or neither (the formatter), whose lines' values may be shown.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

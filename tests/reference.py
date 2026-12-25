@@ -107,7 +107,7 @@ DRIVER = """(import "{root}/lib/read.eb")
         (else nil)))
 (def (ella? p) (let n (string-length p) (and (> n 5) (equal? (substring p (- n 5) n) ".ella"))))
 (map (fn (p) (let src (read-file (string-append "{root}/" p))
-               (map walk (if (ella? p) (surface-read src) (read-forms src p)))))
+               (map walk (if (ella? p) (surface-read src #f) (read-forms src p)))))
      (list {files}))
 """
 

@@ -221,7 +221,7 @@
       x))
 (def (source-forms text path)      ; a file's forms: a .ella file in the surface syntax (44)
   (if (ends-with? path ".ella")
-      (let r (do (map-set! (st 50) (basename path) path) (try (fn () (surface-read text))))
+      (let r (do (map-set! (st 50) (basename path) path) (try (fn () (surface-read text (not (ends-with? path "repl.ella"))))))
         (if (car r) (map (fn (d) (surface->core d (basename path))) (cdr r))
             (let m (error-message (cdr r))   ; "line:column: ..." -> "file:line:column: ..." (104)
               (lang-error (string-append (basename path) (if (and (> (string-length m) 0) (digit-byte? (string-ref m 0))) ":" ": ") m)))))

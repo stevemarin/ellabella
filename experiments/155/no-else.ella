@@ -1,0 +1,4 @@
+def size(n):
+    if n > 10: "big"
+    elif n > 5: "middling"
+print(size(1))

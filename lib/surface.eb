@@ -1,6 +1,6 @@
 ;; surface.eb — the surface syntax's reader (experiment 44,
 ;; docs/surface-syntax.md §5). The command line reads a .ella file with
-;; (surface-read source): the file's forms, the S-expressions the reader of
+;; (surface-read source #t): the file's forms, the S-expressions the reader of
 ;; .eb and .msp files makes, so everything after reading is shared.
 ;;
 ;; Three layers: bytes -> tokens, with INDENT and DEDENT as Python's; tokens
@@ -425,7 +425,7 @@
   (cond ((eq? (kind p i) end) (cons (rev acc) i))
         ((eq? (kind p i) 'nl) (groups p (+ i 1) end acc))
         ((eq? (kind p i) 'eof) (fail p i "unexpected end of file"))
-        (else (let g (group p i) (groups p (cdr g) end (cons (car g) acc))))))
+        (else (let g (group p i) (groups p (cdr g) end (cons (if (form? (car g)) (car g) (mk (lno p i) (list '%alone (car g)))) acc))))))
 (def (block-or-line p i)              ; after `:`: a block, or the rest of the line
   (if (eq? (kind p i) 'nl)
       (if (eq? (kind p (+ i 1)) 'indent) (block p i) (fail p i "expected an indented block"))
@@ -482,6 +482,7 @@
 ;; $f(a) fn(x): (47b).
 (def (juxt p i line parts)
   (cond ((null? (cdr parts)) (car parts))
+        ((and (one-of-names? (car parts) '(def splice)) (pair? (cddr parts))) (error (at-line line (string-append "a " (symbol->string (car parts)) "'s body follows a :, as def f(x): x + 1"))))   ; (155)
         ((sym? (car parts)) (stmt line parts))
         ((and (form? (car parts)) (all? (fn (x) (head? x 'fn)) (cdr parts)))
          (with-lambdas line (car parts) (cdr parts)))
@@ -845,7 +846,7 @@
   (let c (expr p (+ i 1))
     (let a (block-or-line p (expect p (cdr c) 'colon ":"))
       (let j (continues p (cdr a))
-        (let e (cond ((eq? j #f) (cons nil (cdr a)))
+        (let e (cond ((eq? j #f) (cons '%no-else (cdr a)))
                      ((word? p j 'elif) (if-expr p j))
                      (else (block-or-line p (expect p (+ j 1) 'colon ":"))))
           (cons (mk (lno p i) (list 'if (car c) (car a) (car e))) (cdr e)))))))
@@ -1345,10 +1346,10 @@
                            (else (cons (cons (car ps) (car r)) (cdr r)))))))
     (go ps 1)))
 
-(def (surface-read src)
+(def (surface-read src file?)            ; file?: not a REPL's input, whose lines' values are shown
   (let p (list->vector (lex src 0 1 0 (list 0) nil))
     (map (fn (f) (depattern (resolve f nil)))
-         (foldr append nil (map top (top-groups p 0 nil))))))
+         (foldr append nil (map (fn (f) (top (checked f (if file? 'line 'any)))) (top-groups p 0 nil))))))
 ;; The file's lines, as groups reads them; a name or a constant alone on a
 ;; line is (do x) there, so it has the line's position (and x, a name, is
 ;; in the module's scope, as a form's names are)
@@ -1368,3 +1369,87 @@
   (if (not (eq? (kind p i) 'name)) (fail p i "an index's name follows for in f(a[i] for i)")
       (if (op? p (+ i 1) 'comma) (index-names p (+ i 2) (cons (val p i) acc)) (cons (rev (cons (val p i) acc)) (+ i 1)))))
 (def (args-end p i close acc) (if (op? p i close) (cons (rev acc) (+ i 1)) (fail p i "expected , or a closing bracket after the indices")))
+
+;; ------------------------------------------------------------------ lines that do nothing (155)
+;; (checked f use): the form f as it was read, an error at a line whose value
+;; nothing uses and that can have no effect, and at an if without an else
+;; whose value is used. use is what becomes of f's value: 'value, it is used;
+;; 'line, nothing does; 'last, it is a function's; 'any, nobody knows (a
+;; splice's block, a bracket's, a REPL's line). A line that is one name or
+;; constant is read as (%alone x), so that it has a place, and a missing else
+;; as %no-else: neither is there afterwards.
+(def (checked f use)
+  (cond ((not (form? f)) (if (pair? f) (map (fn (x) (checked x 'any)) f) f))
+        ((null? (items f)) f)
+        (else
+         (let* ((h (car (items f))) (n (length (items f))))
+           (do (if (and (eq? use 'line) (idle? f)) (error (at-line (cadr f) (idle-text f))) nil)
+               (cond ((eq? h '%alone) (cadr (items f)))
+                     ((eq? h 'quote) f)
+                     ((and (eq? h 'do) (and (= n 2) (not (form? (cadr (items f)))))) f)
+                     ((eq? h '%block) (rebuild-form f (cons h (checked-lines (cdr (items f)) use))))
+                     ((and (eq? h 'if) (= n 4)) (checked-if f use))
+                     ((and (eq? h 'def) (= n 3)) (rebuild-form f (list h (checked (cadr (items f)) 'value) (checked (caddr (items f)) 'last))))
+                     ((and (eq? h 'fn) (= n 3)) (rebuild-form f (list h (checked (cadr (items f)) 'value) (checked (caddr (items f)) 'last))))
+                     ((and (one-of-names? h '(for while %while)) (>= n 3))
+                      (rebuild-form f (append (map (fn (x) (checked x 'value)) (but-last (items f)))
+                                              (list (checked (last (items f)) (if (and (= n 3) (not (eq? h '%while))) 'line 'value))))))
+                     ((and (one-of-names? h '(match case)) (and (= n 3) (head? (last (items f)) '%block)))
+                      (let b (last (items f))
+                        (rebuild-form f (list h (checked (cadr (items f)) 'value)
+                                              (rebuild-form b (cons '%block (map (fn (c) (checked-clause c use)) (cdr (items b)))))))))
+                     ((and (= n 2) (and (head? h 'test) (head? (cadr (items f)) '%block)))
+                      (rebuild-form f (list h (checked (cadr (items f)) 'line))))
+                     ((eq? h '%decorated) (rebuild-form f (list h (checked (cadr (items f)) 'value) (checked (caddr (items f)) use))))
+                     (else (rebuild-form f (map (fn (x) (checked x (if (or (head? x '%block) (eq? h 'code)) 'any 'value))) (items f))))))))))
+(def (checked-lines ls use)
+  (cond ((null? ls) nil)
+        ((null? (cdr ls)) (list (checked (car ls) use)))
+        (else (cons (checked (car ls) (if (eq? use 'any) 'any 'line)) (checked-lines (cdr ls) use)))))
+(def (checked-clause c use)            ; pattern: body
+  (if (and (form? c) (= (length (items c)) 2))
+      (rebuild-form c (list (checked (car (items c)) 'any) (checked (cadr (items c)) use)))
+      (checked c 'any)))
+(def (checked-if f use)
+  (let* ((xs (items f)) (none (eq? (cadddr xs) '%no-else)))
+    (if (and none (or (eq? use 'value) (and (eq? use 'last) (plain-end? (caddr xs)))))
+        (error (at-line (cadr f) "an if whose value is used needs an else: it has none when its test is false"))
+        (rebuild-form f (list 'if (checked (cadr xs) 'value) (checked (caddr xs) use) (if none nil (checked (cadddr xs) use)))))))
+(def (plain-end? f)                    ; is the value of f's last line there to be used?
+  (cond ((not (form? f)) (not (null? f)))
+        ((head? f '%alone) (not (null? (cadr (items f)))))
+        ((head? f '%block) (plain-end? (last (items f))))
+        ((and (head? f 'if) (= (length (items f)) 4)) (or (plain-end? (caddr (items f))) (and (not (eq? (cadddr (items f)) '%no-else)) (plain-end? (cadddr (items f))))))
+        (else (idle? f))))
+;; What only computes: an operator, a literal, a field, an element. A
+;; comprehension may be there for the calls it makes, and and and or for
+;; their last operand's.
+(def idle-heads '(quote equal? < <= > >= in + - * float-div // mod ** bit-and bit-or bit-xor bit-shl bit-sar bit-not +% -% *% matmul
+                  list cons %map %map-open %map-rest %ends fn %field index range range-by range-through %open-range %bar %tuple %with))
+(def (idle? f)
+  (cond ((not (form? f)) #t)
+        ((null? (items f)) #f)
+        (else
+         (let h (car (items f))
+           (cond ((eq? h '%alone) #t)
+                 ((eq? h 'do) (and (= (length (items f)) 2) (not (form? (cadr (items f))))))
+                 ((eq? h 'not) (idle? (cadr (items f))))
+                 ((one-of-names? h '(and or)) (idle? (last (items f))))
+                 ((eq? h 'dotted) (not (head? (cadr (items f)) 'call)))
+                 ((eq? h 'string-append) (any-hole? (cdr (items f))))
+                 ((one-of-names? h '(%text %fixed %wide)) #t)
+                 ((one-of-names? h '(%comp %comp-map)) (not (calls-in? (cdr (items f)))))
+                 (else (one-of-names? h idle-heads)))))))
+(def (any-hole? xs) (ty-any? (fn (x) (and (form? x) (one-of-names? (car (items x)) '(%text %fixed %wide)))) xs))   ; an f-string's
+(def (calls-in? xs)
+  (ty-any? (fn (x) (and (form? x) (and (pair? (items x))
+                     (or (and (not (one-of-names? (car (items x)) '(for if and or not))) (not (idle? x))) (calls-in? (items x)))))) xs))
+(def (idle-text f)
+  (let* ((x (if (one-of-names? (car (items f)) '(%alone do)) (cadr (items f)) f)) (h (if (form? x) (car (items x)) #f))
+         (l (if (and (form? x) (pair? (cdr (items x)))) (cadr (items x)) #f)))
+    (cond ((and (sym? x) (not (eq? x '_))) (string-append "this line is only a name, " (surface-name x) ", and does nothing: a call is " (surface-name x) "()"))
+          ((and (eq? h 'equal?) (sym? l)) (string-append "this line compares, and nothing uses the answer: " (surface-name l) " = ... gives " (surface-name l) " a value"))
+          ((one-of-names? h '(equal? < <= > >= in not and or)) "this line compares, and nothing uses the answer")
+          ((eq? h '%with) "this line makes a changed copy, and nothing uses it: p = p with x: 1 keeps it")
+          ((eq? h 'fn) "this line is only a function, which nothing calls")
+          (else "this line computes a value, and nothing uses it: name it, x = ..., print it, or take the line out"))))

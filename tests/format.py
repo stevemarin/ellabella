@@ -39,7 +39,7 @@ DRIVER = r"""
              (let x (string->symbol (string-append "%d#" (show (map-size m)))) (do (map-set! m d x) x))))
         ((pair? d) (let a (fmt-renumbered (car d) m) (cons a (fmt-renumbered (cdr d) m))))
         (else d)))
-(def (fmt-forms p) (fmt-renumbered (fmt-bare (surface-read (read-file p))) (transient empty-map)))
+(def (fmt-forms p) (fmt-renumbered (fmt-bare (surface-read (read-file p) #f)) (transient empty-map)))
 (map (fn (pair)
        (let* ((a (try (fn () (fmt-forms (car pair))))) (b (try (fn () (fmt-forms (cadr pair))))))
          (print (string-append "== " (car pair) " "

@@ -1,0 +1,30 @@
+=== a comparison for an assignment
+!! compares.ella:2:7: error[syntax]: this line compares, and nothing uses the answer: x = ... gives x a value
+    2 |     x == 3
+      |       ^
+=== arithmetic for an assignment
+!! arithmetic.ella:3:20: error[syntax]: this line computes a value, and nothing uses it: name it, x = ..., print it, or take the line out
+    3 |     for x in xs: t + x
+      |                    ^
+=== a name for a call
+!! a-name.ella:5:9: error[syntax]: this line is only a name, stop, and does nothing: a call is stop()
+    5 |         stop
+      |         ^^^^
+=== a text for a comment
+!! a-constant.ella:2:5: error[syntax]: this line is only a text, and does nothing: a comment begins with #, and print(...) prints
+    2 |     "doubles x"
+      |     ^
+=== a def without its colon
+!! no-colon.ella:1:1: error[syntax]: a def's body follows a :, as def f(x): x + 1
+    1 | def f(x) x + 1
+      | ^^^
+=== a value that may be none
+!! no-else.ella:3:5: error[syntax]: an if whose value is used needs an else: it has none when its test is false
+    3 |     elif n > 5: "middling"
+      |     ^^^^
+=== lines that do something
+1
+large
+3
+===
+errors in each: [1, 1, 1, 1, 1, 1, 0]

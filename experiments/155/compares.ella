@@ -1,0 +1,4 @@
+def f(x):
+    x == 3
+    x
+print(f(1))

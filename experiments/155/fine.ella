@@ -1,0 +1,6 @@
+def report(x):
+    if x > 2: print("large")  # its value isn't used, so it needs no else
+    print(x)
+    nil
+report(1)
+report(3)

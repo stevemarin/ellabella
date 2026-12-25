@@ -1,0 +1,32 @@
+# 155: lines that do nothing are errors
+#
+#   ./eb experiments/155-lines-that-do-nothing.ella
+#
+# A line of a block whose value nothing uses is there for what it does. One that
+# can do nothing (a comparison, arithmetic, a constant, a name) was computed and
+# thrown away, so x == 3 for x = 3 passed without a word. It is an error now, at
+# the line, as is a def without its colon, and an if with no else whose value is used.
+#
+# The acceptance test: each in a file of its own in 155/, told once, at its
+# line; and fine.ella, whose lines all do something, runs.
+
+import "../lib/std.ella" split_lines starts_with?
+
+def report(title, file):
+    r = run_process(["../eb", string_append("155/", string_append(file, ".ella"))], "")
+    print("===", title)
+    ls = split_lines(cdr(r))
+    for l in ls: print(l)
+    for l in ls, n = 0: if starts_with?(l, "!!"): n + 1 else: n
+
+once = [
+    report("a comparison for an assignment", "compares"),
+    report("arithmetic for an assignment", "arithmetic"),
+    report("a name for a call", "a-name"),
+    report("a text for a comment", "a-constant"),
+    report("a def without its colon", "no-colon"),
+    report("a value that may be none", "no-else"),
+    report("lines that do something", "fine")
+]
+print("===")
+print("errors in each:", once)
