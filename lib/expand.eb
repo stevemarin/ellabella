@@ -221,9 +221,10 @@
   (if (form? x)
       (core (vmap src->core (form-items x)) (string-append "at " (form-file x) ":" (show-int (form-line x))))
       x))
-(def (source-forms text path)      ; a file's forms: a .ella file in the surface syntax (44)
+(def (source-forms text path) (source-forms-as text path (if (ends-with? path "repl.ella") (st 78) #t)))
+(def (source-forms-as text path file?)   ; a file's forms: a .ella file in the surface syntax (44)
   (if (ends-with? path ".ella")
-      (let r (do (map-set! (st 50) (basename path) path) (try (fn () (surface-read text (if (ends-with? path "repl.ella") (st 78) #t)))))
+      (let r (do (map-set! (st 50) (basename path) path) (try (fn () (surface-read-as text file?))))
         (if (car r) (map (fn (d) (surface->core d (basename path))) (cdr r))
             (let m (error-message (cdr r))   ; "line:column: ..." -> "file:line:column: ..." (104)
               (lang-error (string-append (basename path) (if (and (> (string-length m) 0) (digit-byte? (string-ref m 0))) ":" ": ") m)))))
@@ -1261,7 +1262,7 @@
 (def (source-code src file)
   (if (not (and (str? src) (str? file)))
       (lang-error "source-code: expected source and a file name, as strings")
-      (let forms (source-forms src file)
+      (let forms (source-forms-as src file #f)   ; its value is used
         (if (not (= (length forms) 1))
             (lang-error (string-append "source-code: expected one expression, got "
                                        (show-int (length forms)) " forms"))

@@ -1,6 +1,6 @@
 ;; surface.eb — the surface syntax's reader (experiment 44,
 ;; docs/surface-syntax.md §5). The command line reads a .ella file with
-;; (surface-read source #t): the file's forms, the S-expressions the reader of
+;; (surface-read source): the file's forms, the S-expressions the reader of
 ;; .eb and .msp files makes, so everything after reading is shared.
 ;;
 ;; Three layers: bytes -> tokens, with INDENT and DEDENT as Python's; tokens
@@ -31,7 +31,7 @@
 ;; turns into a form with its position. Names map _ to -, so vector_ref is
 ;; vector-ref; `_` alone stays _; vector->list is a name (-> is no operator).
 
-(export surface-read)
+(export surface-read surface-read-as)
 
 (def (bytes-string bs)            ; the string of a list of bytes
   (let b (transient "")
@@ -1443,7 +1443,8 @@
                            (else (cons (cons (car ps) (car r)) (cdr r)))))))
     (go ps 1)))
 
-(def (surface-read src file?)            ; file?: #t; #f, whose lines' values may be shown; or at the REPL the session's vars, a map being built
+(def (surface-read src) (surface-read-as src #f))   ; the forms of any text: an expression, a file's
+(def (surface-read-as src file?)         ; file?: #t; #f, whose lines' values may be shown; or at the REPL the session's vars, a map being built
   (let p (list->vector (lex src 0 1 0 (list 0) nil))
     (map (fn (f) (depattern (resolve f nil)))
          (foldr append nil (map top (let fs (map (fn (f) (exits (checked f (if (eq? file? #t) 'line 'any)) #f #f)) (top-groups p 0 nil)) (if (or (eq? file? #t) (eq? file? #f)) (top-vars fs nil) (session-vars fs file?))))))))
@@ -1498,7 +1499,7 @@
                                               (rebuild-form b (cons '%block (map (fn (c) (checked-clause c use)) (cdr (items b)))))))))
                      ((and (= n 2) (and (head? h 'test) (head? (cadr (items f)) '%block)))
                       (rebuild-form f (list h (checked (cadr (items f)) 'line))))
-                     ((eq? h '%decorated) (rebuild-form f (list h (checked (cadr (items f)) 'value) (checked (caddr (items f)) use))))
+                     ((eq? h '%decorated) (rebuild-form f (list h (checked (cadr (items f)) 'value) (checked (caddr (items f)) 'any))))   ; declared-name says what isn't a declaration
                      (else (rebuild-form f (map (fn (x) (checked x (if (or (head? x '%block) (eq? h 'code)) 'any 'value))) (items f))))))))))
 (def (checked-lines ls use)
   (cond ((null? ls) nil)

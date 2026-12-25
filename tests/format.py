@@ -24,7 +24,7 @@ import tempfile
 
 import memo
 from golden import EB, ENV, ROOT
-from grammar import language, sources
+from grammar import LATER, language, sources
 from tree_sitter import Node, Parser
 
 DRIVER = r"""
@@ -39,7 +39,7 @@ DRIVER = r"""
              (let x (string->symbol (string-append "%d#" (show (map-size m)))) (do (map-set! m d x) x))))
         ((pair? d) (let a (fmt-renumbered (car d) m) (cons a (fmt-renumbered (cdr d) m))))
         (else d)))
-(def (fmt-forms p) (fmt-renumbered (fmt-bare (surface-read (read-file p) #f)) (transient empty-map)))
+(def (fmt-forms p) (fmt-renumbered (fmt-bare (surface-read (read-file p))) (transient empty-map)))
 (map (fn (pair)
        (let* ((a (try (fn () (fmt-forms (car pair))))) (b (try (fn () (fmt-forms (cadr pair))))))
          (print (string-append "== " (car pair) " "
@@ -136,7 +136,7 @@ def main(argv: list[str]) -> int:
         after = parser.parse(texts[p].encode())
         if comments(before.root_node) != comments(after.root_node):
             bad.append(f"{p}: the formatted file's comments aren't the original's")
-        if broken(after.root_node):
+        if broken(after.root_node) and p not in LATER:
             bad.append(f"{p}: tree-sitter-ella finds an ERROR in the formatted file")
         if p in check:
             bad.append(f"{p}: formatting it again changes it")

@@ -829,7 +829,7 @@
               nil)
           (if (in-list? "--erase-check" flags)              ; every run compared with its erasure (31)
               (st-set! 42 (transient (vector (transient empty-map) 0 0 0 (transient (vector)) (transient (vector)) #f
-                                             #f 0 0 0 (transient (vector)))))   ; and each piece of generated code typed (118b)
+                                             #f 0 0 0 (transient (vector)) (car (erase-part flags)) (cdr (erase-part flags)) 0)))   ; and each piece of generated code typed (118b)
               nil)
             (st-set! 36 (fn (f args) (unit-apply f args)))    ; compiled code calling back (68), and hosted-load's (78)
             (st-set! 37 (fn (op a b c) (unit-service op a b c)))   ; and asking (69): instances too (94c)
@@ -1175,6 +1175,10 @@
                           (cons file program-args)))))
 (def (dbg-end out json)            ; the program ended
   (out (if json (string-append "@" (json-obj (list (cons "event" (json-str "exited"))))) "-- the program ended")))
+(def (erase-part flags)             ; --erase-part=K/N (162) -> (K . N), else all
+  (let ps (keep (fn (a) (bytes-at? a "--erase-part=" 0)) flags)
+    (if (null? ps) (cons 0 1)
+        (let* ((p (car ps)) (i (string-index-of p "/" 0))) (cons (calls-number p 13 0) (calls-number p (+ i 1) 0))))))
 (def (json? flags) (in-list? "--json" flags))
 ;; ---------------------------------------------------------------- the profile (116)
 ;; --profile runs the program interpreted, so every function's count is in

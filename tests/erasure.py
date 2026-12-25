@@ -46,24 +46,35 @@ TYPES = re.compile(
 EXPECTED = {"31-builders": 1}
 EXPECTED_TYPES: dict[str, int] = {}
 
+# The long ones in parts (162), each comparing every Nth call, which run
+# beside each other: how many. Each runs the whole program, so a part takes
+# at least what the program takes without the check.
+PARTS = {"136-vector-types": 8, "136a-narrow-lanes": 8, "137-intrinsics": 4}
+
 
 CMD = [*EB, "--interpret"]
 
 
-def run(name: str) -> tuple[str, Counts | None, list[str], bool, Types]:
+type Part = tuple[str, int]
+
+
+def run(part: Part) -> tuple[str, Counts | None, list[str], bool, Types]:
+    name, k = part
+    parts = PARTS.get(name, 1)
+
     def job() -> tuple[str, int]:
         r = memo.run(
-            [*CMD, "--erase-check", experiment(name)],
+            [*CMD, "--erase-check", *([f"--erase-part={k}/{parts}"] if parts > 1 else []), experiment(name)],
             capture_output=True,
             text=True,
             cwd=ROOT,
-            timeout=7200,  # 136 takes 25 to 60 minutes, by what else runs
+            timeout=3600,
             check=False,
             env=ENV,
         )
         return r.stdout + r.stderr, r.returncode
 
-    stderr, code = memo.memo(key(name), job, memo.beside(name))
+    stderr, code = memo.memo(key(part), job, memo.beside(name))
     found = SUMMARY.findall(stderr)  # the last: a program's own output may show another's (113)
     m = found[-1] if found else None
     details = [line.strip() for line in stderr.splitlines()
@@ -81,14 +92,32 @@ def run(name: str) -> tuple[str, Counts | None, list[str], bool, Types]:
     return name, counts, details, failed, types
 
 
-def key(name: str) -> list[str]:
-    return ["erasure", name]
+def key(part: Part) -> list[str]:
+    name, k = part
+    return ["erasure", name, *([f"{k}/{PARTS[name]}"] if name in PARTS else [])]
+
+
+type Result = tuple[str, Counts | None, list[str], bool, Types]
+
+
+def whole(rs: list[Result]) -> Result:
+    """An experiment's result from its parts': the calls compared and what
+    differs are theirs together; its runs, and the pieces typed, each has."""
+    name, counts, _, _, types = rs[0]
+    details = list(dict.fromkeys(d for r in rs for d in r[2]))
+    all_counts = [r[1] for r in rs if r[1] is not None]
+    if counts is None or len(all_counts) < len(rs):
+        return name, None, details, True, types
+    calls, mism, sterr = (sum(c[i] for c in all_counts) for i in (2, 3, 4))
+    return name, (counts[0], counts[1], calls, mism, sterr), details, any(r[3] for r in rs), types
 
 
 def main(argv: list[str]) -> int:
     only = [a for a in argv[1:] if not a.startswith("--")]
     names = experiments(only)
-    results = memo.pmap(run, names, key)
+    parts = [(n, k) for n in names for k in range(PARTS.get(n, 1))]
+    ran = memo.pmap(run, parts, key)
+    results = [whole([r for r, (n, _) in zip(ran, parts) if n == name]) for name in names]
     total = [0, 0, 0, 0, 0]
     ttotal = [0, 0, 0, 0]
     bad = 0

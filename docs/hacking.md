@@ -177,6 +177,9 @@ Every harness reuses a run while none of the files it read has changed (`tests/m
 records what the native program reads, `./eb` the sources it was built from, an audit hook what a Python harness opens,
 all through `EB_DEPS_FILE`; entries in `build/test-memo/`), so all.py runs only what a change can affect: after an edit
 to an experiment, its runs; after one to the native program's sources, every run. Its harnesses share the machine's
-slots and start the slowest runs first. `--fresh` (any harness, or `TEST_FRESH=1`) reuses nothing: use it when what
-changed isn't a file in the repository (cc, the machine). 15-wall-clock's erasure counts vary from run to run (they
-follow the clock), and a reused run keeps the counts it had.
+slots and start the slowest runs first. The goldens that say how long something took are in tests/memo.py's `TIMED`
+(162): they run after every other job, four at a time, or alone where the experiment uses every processor, so a new
+experiment that times something goes there. The longest erasure checks run in parts, each comparing every Nth call
+(tests/erasure.py's `PARTS`, `./eb --erase-check --erase-part=K/N`). `--fresh` (any harness, or `TEST_FRESH=1`) reuses
+nothing: use it when what changed isn't a file in the repository (cc, the machine). 15-wall-clock's erasure counts vary
+from run to run (they follow the clock), and a reused run keeps the counts it had.

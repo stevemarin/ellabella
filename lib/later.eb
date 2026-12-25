@@ -328,8 +328,17 @@
       (do (vector-set! (st 42) 6 #t)
           (protect (fn () (compare-both staged erased-v what xs)) (fn () (vector-set! (st 42) 6 #f))))))
 (def (compare-both staged erased-v what xs)
-  (let* ((a (try (fn () (eb-apply staged (list->vector xs)))))
-         (saved (st 26))
+  (let a (try (fn () (eb-apply staged (list->vector xs))))
+    (if (and (not (erase-mine?)) (not (and (car a) (callable? (cdr a)))))   ; another part's: only what it returns to be called is compared
+        (if (car a) (cdr a) (rethrow (cdr a)))
+        (compare-with a staged erased-v what xs))))
+;; --erase-part=K/N (162): of the calls, every Nth from the Kth is this run's
+;; to compare; slot 12 K, 13 N, 14 the calls so far
+(def (erase-mine?)
+  (let* ((s (st 42)) (n (vector-ref s 14)))
+    (do (vector-set! s 14 (+ n 1)) (= (mod n (vector-ref s 13)) (vector-ref s 12)))))
+(def (compare-with a staged erased-v what xs)   ; a: what the staged one gave, as try does
+  (let* ((saved (st 26))
          (b (do (st-set! 26 'eval)
                 (protect (fn () (quietly (fn () (try (fn () (eb-apply erased-v (list->vector xs)))))))
                          (fn () (st-set! 26 saved)))))

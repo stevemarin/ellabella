@@ -154,7 +154,9 @@
   `(let step (/ 1.0 (int->float ~n))
      (* step ~(par-fold n 65536 `0.0 (fn (a i) `(+ ~a (let x (* step (+ 0.5 (int->float ~i))) (/ 4.0 (+ 1.0 (* x x)))))) (fn (a b) `(+ ~a ~b))))))
 (def pi-c (c-load (kernel 'pi '(i64) 'f64 `(fn (n) ~(pi-loop `n)))))
-;; the same by one thread: a loop within a parallel loop's iteration is run in order
+(def pi-alone (c-load (kernel 'pi_alone '(i64) 'f64
+  `(fn (n) (let step (/ 1.0 (int->float n)) (* step ~(par-fold `n 1000000000 `0.0 (fn (a i) `(+ ~a (let x (* step (+ 0.5 (int->float ~i))) (/ 4.0 (+ 1.0 (* x x)))))) (fn (a b) `(+ ~a ~b)))))))))
+;; the same within a parallel loop's iteration, over threads too since 138c; and by one: one block of all n
 (def pi-one (c-load (kernel 'pi_one '(i64 (inout (slice f64))) 'i64 `(fn (n out) ~(par-for `2 `1 (fn (i) `(vector-set! out ~i (if (= ~i 0) ~(pi-loop `n) 0.0))))))))
 (def (least f) (letrec go (fn (k b) (if (= k 0) b (go (- k 1) (let t (ns f) (if (< t b) t b))))) (go 2 (ns f))))
 (def (times-faster many one)         ; one's least time over many's, both measured again while it is under 2, on a busy machine
@@ -167,7 +169,7 @@
   (do (print " " (string-append what ", by threads over 2 times as fast as by one (if the machine isn't busy):") (or (>= (cdr ts) (* 2 (car ts))) (at-work)))
       (if given (print "    " (/ (car ts) 1000) "and" (/ (cdr ts) 1000) "microseconds") nil)))
 (def two (vector 0.0 0.0))
-(report "a reduction" (times-faster (fn () (pi-c 10000000)) (fn () (pi-one 10000000 two))))
+(report "a reduction" (times-faster (fn () (pi-c 10000000)) (fn () (pi-alone 10000000))))
 (def pi (pi-c 10000000))
 (print "  the same sum, bit for bit:" (= pi (vector-ref (cadr (pi-one 10000000 two)) 0)) pi)
 ;; c-load copies the vectors in and out, longer than a stencil takes: the time

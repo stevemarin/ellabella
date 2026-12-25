@@ -20,7 +20,8 @@ anyway. Entries are in build/test-memo/, one JSON file per key.
 Jobs also share the machine across harnesses running at once
 (tests/all.py): each subprocess holds one of os.cpu_count() slots, file
 locks in build/test-memo/slots/. And `pmap` starts the slowest jobs first,
-by how long each took last time, so a long one doesn't start last.
+by how long each took last time, so a long one doesn't start last, and those
+of TIMED, whose goldens the clock is in, after every other (162).
 """
 
 import fcntl
@@ -46,7 +47,23 @@ VERSION = "1"  # change to forget every entry
 # opened by every run but not what a result depends on: the memo itself (VERSION resets it) and its hook
 NOT_INPUTS = {"tests/memo.py", "tests/deps/sitecustomize.py"}
 OUTPUTS = ("build/", "experiments/build/", "tests/verify/build/", ".venv/", ".git/")
-SLOTS = os.cpu_count() or 4
+SLOTS = int(os.environ.get("TEST_SLOTS") or os.cpu_count() or 4)  # fewer leave the machine to other work
+
+# The experiments whose output says how long something took, or that wait a
+# set time (162): their goldens fail when the machine is busy, so they run
+# after every other job, each holding this many slots: all of them where
+# the experiment itself uses every processor.
+ALONE = SLOTS
+QUIET = max(SLOTS // 4, 1)
+TIMED = {
+    "100-strings": QUIET, "119-indexing": QUIET, "123b-inline": QUIET, "123f-hints-combine": QUIET,
+    "132a-more-libraries": QUIET, "132c-every-join": QUIET, "134-autotuning": ALONE, "135b-gathers": QUIET,
+    "138-parallel": ALONE, "138a-parallel-pool": ALONE, "138c-loops-in-loops": ALONE,
+    "139c-shapes-while-building": ALONE, "140-tasks": ALONE, "140b-interrupted": ALONE,
+    "143-loops-compiled-while-they-run": QUIET, "144-lambdas-called-directly": QUIET, "149-library-already-checked": QUIET,
+    "153-vars-inside-a-function": QUIET, "21c-collect-at-tail-calls": QUIET,
+}  # fmt: skip
+COMPARED = {"golden", "cache"}  # the harnesses that compare what an experiment printed
 
 FRESH = os.environ.get("TEST_FRESH") == "1"
 if "--fresh" in sys.argv:
@@ -104,6 +121,11 @@ def fresh(key: Sequence[str]) -> bool:
     return FRESH or e is None or not _current(e)
 
 
+def need(key: Sequence[str]) -> int:
+    """How many slots the job holds: 1, or a timed experiment's."""
+    return TIMED.get(key[1], 1) if len(key) > 1 and key[0] in COMPARED else 1
+
+
 def seconds(key: Sequence[str]) -> float | None:
     """How long the job's processes ran when it last ran, if it has."""
     e = _load(key)
@@ -152,11 +174,13 @@ def memo[T](key: Sequence[str], job: Callable[[], T], also: Sequence[str] = ()) 
     fd, deps = tempfile.mkstemp(prefix="eb-deps-", suffix=".txt")
     os.close(fd)
     _local.deps, _local.busy = deps, 0.0
-    _local.priority = seconds(key) or 1e6  # a job not timed yet may be long: early
+    _local.need = need(key)
+    # a job not timed yet may be long: early; one that measures time, after the rest
+    _local.priority = 0.0 if _local.need > 1 else seconds(key) or 1e6
     try:
         value = job()
     finally:
-        _local.deps, _local.priority = None, 0.0
+        _local.deps, _local.priority, _local.need = None, 0.0, 1
     took = _local.busy  # the time it held slots, not the time it waited for them
     with open(deps) as f:
         read = {r for line in f.read().splitlines() if (r := _relative(line))}
@@ -176,11 +200,13 @@ def memo[T](key: Sequence[str], job: Callable[[], T], also: Sequence[str] = ()) 
 
 
 @contextmanager
-def slot(priority: float = 0.0) -> Iterator[None]:
-    """One of the machine's slots, shared by every harness running now. A
-    slot that comes free goes to the waiting job with the highest priority
-    (its expected seconds), in whichever harness it is: each waits with a
-    ticket in build/test-memo/waiting/, and only the first ticket tries."""
+def slot(priority: float = 0.0, count: int = 1) -> Iterator[None]:
+    """One of the machine's slots, or count of them, shared by every harness
+    running now. A slot that comes free goes to the waiting job with the
+    highest priority (its expected seconds), in whichever harness it is: each
+    waits with a ticket in build/test-memo/waiting/, and only the first
+    ticket tries. One that wants several keeps those it has while it is
+    first, and gives them back when another comes before it."""
     d, w = os.path.join(DIR, "slots"), os.path.join(DIR, "waiting")
     os.makedirs(d, exist_ok=True)
     os.makedirs(w, exist_ok=True)
@@ -189,25 +215,35 @@ def slot(priority: float = 0.0) -> Iterator[None]:
         n = _tickets[0]
     ticket = os.path.join(w, f"{min(priority, 1e9):013.2f}-{os.getpid()}-{n}")
     open(ticket, "w").close()
+    held: dict[int, int] = {}
     try:
         while True:
             if _first(w) == os.path.basename(ticket):
                 for i in range(SLOTS):
-                    with open(os.path.join(d, str(i)), "w") as f:
+                    if i not in held and len(held) < count:
+                        f = os.open(os.path.join(d, str(i)), os.O_CREAT | os.O_WRONLY)
                         try:
                             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            held[i] = f
                         except BlockingIOError:
-                            continue
-                        os.remove(ticket)
-                        try:
-                            yield
-                        finally:
-                            fcntl.flock(f, fcntl.LOCK_UN)
-                        return
+                            os.close(f)
+                if len(held) == count:
+                    os.remove(ticket)
+                    yield
+                    return
+            else:
+                _release(held)
             time.sleep(0.02)
     finally:
+        _release(held)
         if os.path.exists(ticket):
             os.remove(ticket)
+
+
+def _release(held: dict[int, int]) -> None:
+    for f in held.values():
+        os.close(f)  # and its lock with it
+    held.clear()
 
 
 _tickets = [0]
@@ -243,7 +279,7 @@ def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[Any]:
         env["PYTHONPATH"] = SITE + os.pathsep + env.get("PYTHONPATH", "")
         kw["env"] = env
     check = kw.pop("check", False)
-    with slot(getattr(_local, "priority", 0.0)):
+    with slot(getattr(_local, "priority", 0.0), getattr(_local, "need", 1)):
         t0 = time.time()
         try:
             return subprocess.run(cmd, check=check, **kw)
@@ -254,10 +290,11 @@ def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[Any]:
 def pmap[A, R](f: Callable[[A], R], items: Sequence[A], key: Callable[[A], Sequence[str]],
                first: bool = False) -> list[R]:  # fmt: skip
     """[f(x) for x in items], in parallel, the jobs that will run started
-    slowest first (by their last time; a new one first of all). With first,
+    slowest first (by their last time; a new one first of all), and those
+    that measure time last. With first,
     one job that will run runs alone before the rest (to build what they
     share, such as the native program). Results in items' order."""
-    order = sorted(range(len(items)), key=lambda i: (not fresh(key(items[i])), -(seconds(key(items[i])) or 1e9)))
+    order = sorted(range(len(items)), key=lambda i: (not fresh(key(items[i])), need(key(items[i])) > 1, -(seconds(key(items[i])) or 1e9)))
     out: dict[int, R] = {}
     if first and order and fresh(key(items[order[0]])):
         out[order[0]] = f(items[order[0]])
