@@ -3271,7 +3271,7 @@
 ;; run whose flags watch or change how the libraries load has none; nor has
 ;; one whose state isn't imageable (a library's C loaded, a builder of its
 ;; own), whose text says so. Made or loaded, the program goes on alike.
-(def snap-slots '(0 1 2 14 16 17 19 20 22 28 30 45 50 52 53 64))
+(def snap-slots '(0 1 2 14 16 17 19 20 22 28 30 45 50 52 53 64 79))
 (def (snapshots? mode flags)
   (and (or (eq? mode 'run) (eq? mode 'check))
        (all-in? (fn (f) (or (in-list? f '("--interpret" "--no-hints" "--verbose" "--json" "--stdin" "--check-only"))

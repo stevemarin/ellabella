@@ -400,5 +400,6 @@
            (if (null? (cdr is)) (mk e (list 'set! m (mk e (list 'map-set m (map-puts (car is) m) (map-puts (part (part e 2) 2) m)))))
                (lang-error (string-concat (list (shown m) " is a map: " (shown m) "[k] = x gives one key its value\n  " (core-where e)))))))
         ((and (is? e 'let) (eq? (part e 1) m)) (mk e (list 'let m (map-puts (part e 2) m) (part e 3))))
-        ((and (is? e 'let) (and (held? (part e 1) (part e 3)) (and (is? (part e 2) 'index) (eq? (part (part e 2) 1) m)))) (mk e (list 'map-get m (part (part e 2) 2))))
+        ((and (is? e 'let) (and (held? (part e 1) (part e 3)) (and (is? (part e 2) 'index) (eq? (part (part e 2) 1) m)))) (let* ((at (part e 2)) (k (part at 2)))
+           (mk at (list 'if (mk at (list 'map-has? m k)) (mk at (list 'map-get m k)) (mk at (list 'error (string-append (shown m) "[k] += ... needs a value there, and it has no key") k))))))
         (else (mk e (map (fn (x) (map-puts x m)) (vec->list (core-items e)))))))

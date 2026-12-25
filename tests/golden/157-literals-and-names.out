@@ -1,0 +1,88 @@
+=== the table, beside Python's
+the same: true
+numbers
+  1000000
+  65535
+  170
+  1000.25
+  12300.0
+
+  "Hope" is the thing
+    with feathers""
+
+one line, a "quote" and a tab:	.
+Dear Ada,
+  you owe 1,234.50, "all" of it: {}
+
+0 false true true
+5 true true true
+10 false false true
+  computing a
+  computing b
+  computing c
+false
+  computing a
+  computing b
+false
+[00000] [00000] [0] [           0] [0         ] [0]
+[00007] [00007] [7] [           7] [7         ] [7]
+[-0042] [-0042] [-42] [         -42] [-42       ] [-42]
+[123456] [123456] [123,456] [     123,456] [123456    ] [123456]
+[-1234567] [-1234567] [-1,234,567] [  -1,234,567] [-1234567  ] [-1234567]
+[00000.50] [0.50] [         0.5] [0]
+[-0003.14] [-3.14] [        -3.1] [-3]
+[1234567.89] [1,234,567.89] [ 1,234,567.9] [1,234,568]
+1 2 1 10 1 2 1 10 2 1 1 10 2 3 1 1 1 2 1 3
+  computing b
+  computing a
+  computing d
+2 1 1 3
+[1, 2, 4] [1, 2, 5] [1, 7, 14] [0, 2, 1]
+true false true true
+
+=== a def of another file, and records
+6 4 [1, 2, 9] [2, 2, 1]
+make_point(2, 1) make_point(2, 5) make_point(3, 4)
+true {}
+=== in a bracket
+quote:
+    fn(w):
+        arg = 3
+        area(arg, w) 15
+=== errors
+!! unknown.ella:2:17: error[error]: area has no parameter hight: it has w, h
+    2 | print(area(w=1, hight=2))
+      |                 ^^^^^
+
+!! twice.ella:2:15: error[error]: area is given w twice
+    2 | print(area(1, w=2))
+      |               ^
+
+!! missing.ella:2:7: error[error]: area is given no w, which has no default
+    2 | print(area(h=2))
+      |       ^^^^
+
+!! after.ella:2:7: error[error]: an argument of area without a name comes after one with a name: put it before
+    2 | print(area(w=1, 2))
+      |       ^^^^
+
+!! no-names.ella:1:21: error[error]: string_length's arguments go in order: only those of a def or a record of a file have names
+    1 | print(string_length(s="a"))
+      |                     ^
+
+!! a-local.ella:1:19: error[error]: f's arguments go in order: only those of a def or a record of a file have names
+    1 | def twice(f): f(f(x=1))
+      |                   ^
+
+!! half-a-set.ella:1:7: error[syntax]: a map's entries are key: value, a set's elements have no key, and this has both, at {
+    1 | print({1, 2: 3})
+      |       ^
+
+!! single-quotes.ella:1:7: error[syntax]: 'hello' isn't a string here: write "hello"
+    1 | print('hello')
+      |       ^
+
+!! spec.ella:2:7: error[syntax]: {x:0>5} in an f-string: a width is digits, as {x:8}, {x:<8} or with zeros {x:05}, a comma groups thousands, {x:,}, and decimals are .2f, as {x:.2f} or {x:8,.2f}
+    2 | print(f"{x:0>5}")
+      |       ^
+

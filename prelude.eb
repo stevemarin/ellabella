@@ -1956,3 +1956,23 @@
 ;; ================================================================ for k, v in xs (156)
 ;; A map's keys with their values, as lists of two; anything else as it is.
 (def (entries-of xs) (if (map? xs) (map (fn (k) (list k (map-get xs k))) (map-keys xs)) xs))
+
+;; ================================================================ literals, formats and named arguments (157)
+;; {1, 2, 3}: a map from each element to itself, as std.ella's set makes.
+(def (%set xs) (foldl (fn (s x) (map-set s x x)) empty-map xs))
+;; f"{x:05}", {x:,} and {x:d}: x as a number's text, for zeros before it or commas in it
+(def (%number x whole)
+  (cond ((int? x) (show x))
+        ((and (num? x) (not whole)) (show x))
+        (else (error (if whole "d in an f-string's { } writes an integer, not" "zeros and commas in an f-string's { } are for a number, not") x))))
+(def (%zeroed t n)                     ; -7 to 4 bytes: -007
+  (let k (- n (string-length t))
+    (if (<= k 0) t (if (= (string-ref t 0) 45) (string-append "-" (string-append (%zeros k) (substring t 1 (string-length t)))) (string-append (%zeros k) t)))))
+(def (%grouped t)                      ; 1234567.5: 1,234,567.5
+  (let* ((from (if (= (string-ref t 0) 45) 1 0))
+         (to (letrec go (fn (i) (if (and (< i (string-length t)) (and (>= (string-ref t i) 48) (<= (string-ref t i) 57))) (go (+ i 1)) i)) (go from))))
+    (letrec go (fn (i rest) (if (<= (- i from) 3) (string-append (substring t 0 i) rest) (go (- i 3) (string-append "," (string-append (substring t (- i 3) i) rest)))))
+      (go to (substring t to (string-length t))))))
+;; f(x=1) is a call with x's place found while the file is built (expand.eb):
+;; one that is left was in a call without one.
+(def %argument (fn (name value) (error "an argument with a name is one of a call: f(x=1)" name)))

@@ -65,6 +65,7 @@ module.exports = grammar({
     $._stmt_probe, // never made: valid where a statement may start
     $._error_sentinel, // never made: valid only in error recovery
     $.text, // an f-string's, between its { } (151)
+    $._triple_text, // an f"""-string's (157)
     $._hole_open,
     $._hole_close,
   ],
@@ -455,18 +456,29 @@ module.exports = grammar({
     // vector->list is a name: -> followed by a letter
     identifier: $ => /[A-Za-z_][A-Za-z0-9_]*(->[A-Za-z_][A-Za-z0-9_]*)*[?!]?/,
 
-    number: $ => token(choice(/0x[0-9a-fA-F]+/, /0b[01]+/, /[0-9]+(\.[0-9]+)?(e[+-]?[0-9]+)?/)),
+    number: $ => token(choice(/0x[0-9a-fA-F]+(_[0-9a-fA-F]+)*/, /0b[01]+(_[01]+)*/, /[0-9]+(_[0-9]+)*(\.[0-9]+(_[0-9]+)*)?(e[+-]?[0-9]+)?/)),
 
-    string: $ => token(seq('"', repeat(choice(/[^"\\]/, /\\([ntr"\\]|x[0-9a-fA-F]{2}|\n)/)), '"')),
+    // "text", and """text""" (157), where a " alone or two are text
+    string: $ =>
+      token(
+        choice(
+          seq('"', repeat(choice(/[^"\\]/, /\\([ntr"\\]|x[0-9a-fA-F]{2}|\n)/)), '"'),
+          seq('"""', repeat(seq(optional(choice('"', '""')), choice(/[^"\\]/, /\\([ntr"\\]|x[0-9a-fA-F]{2}|\n)/))), '"""'),
+        ),
+      ),
 
     // f"text {e} {e:8.2f}" (151)
-    fstring: $ => seq('f"', repeat(choice($.text, $.hole)), token.immediate('"')),
+    fstring: $ =>
+      choice(
+        seq('f"', repeat(choice($.text, $.hole)), token.immediate('"')),
+        seq('f"""', repeat(choice(alias($._triple_text, $.text), $.hole)), token.immediate('"""')),
+      ),
 
     hole: $ =>
       seq(
         alias($._hole_open, '{'),
         field('value', $._expression),
-        optional(field('format', alias(token(/:[<>]?[0-9]*(\.[0-9]+f)?/), $.format))),
+        optional(field('format', alias(token(/:[<>]?[0-9]*,?(\.[0-9]+f|d)?/), $.format))),
         alias($._hole_close, '}'),
       ),
 

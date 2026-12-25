@@ -142,6 +142,16 @@ def operator_token(n: Node) -> Node | None:
     return None
 
 
+COMPARE = {"==", "!=", "<", "<=", ">", ">="}
+
+
+def chained(n: Node) -> list[Node]:
+    """The comparisons of a < b < c, the first first; none for any other node."""
+    if n.type != "binary_expression" or child(n, "operator").type not in COMPARE:
+        return []
+    return [*chained(child(n, "left")), n]
+
+
 def form_pos(n: Node, text: Text) -> Pos | None:
     """Where the reader's form for an expression or statement is, or None
     for an atom."""
@@ -221,6 +231,17 @@ def tree_reading(tree_root: Node, text: Text) -> Reading:
             stmt = form_pos(n, text)
             r.statements.append((block, stmt))
         in_type = in_type or (n.start_byte, n.end_byte, n.type) in types
+        links = chained(n)
+        if len(links) > 1:  # a < b < c, one form at its first operator, with one for each after it (157)
+            first = text.pos(child(links[0], "operator").start_point)
+            r.operators.append((first, op))
+            walk(child(links[0], "left"), block, stmt, first, in_type)
+            for link in links:
+                p = text.pos(child(link, "operator").start_point)
+                if p != first:
+                    r.operators.append((p, first))
+                walk(child(link, "right"), block, stmt, p, in_type)
+            return
         tok = None if in_type else operator_token(n)
         if tok is not None:
             p = text.pos(tok.start_point)
@@ -357,7 +378,7 @@ def form_reading(file: Form, text: list[str]) -> Reading:
 
 # ------------------------------------------------------------------ comparing
 MEANT = {"experiments/148/for-pair.ella", "experiments/151/order.ella", "experiments/155/no-colon.ella",
-         "experiments/156/three-values.ella"}  # the reader's errors about what a form means, which the grammar parses
+         "experiments/156/three-values.ella", "experiments/157/half-a-set.ella"}  # the reader's errors about what a form means, which the grammar parses
 LATER = {"experiments/151b/no-end.ella"}  # an error the reader makes once it has read the lines
 
 

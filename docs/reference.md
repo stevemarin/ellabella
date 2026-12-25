@@ -74,13 +74,16 @@ a letter continues it (`vector->list`, `int->float`). Every `_` in a name of two
 `vector_ref` is `vector-ref` and names written in either syntax are the same names; `_` alone stays `_`. `a-b` is
 subtraction, never a name.
 
-**Numbers.** An integer is digits (`42`); integers have no size limit (§11). A float has a `.` and digits after it, an
-exponent, or both: `1.5`, `2.5e-3`, `1e10`. `1.` is not a float. A minus sign is the unary operator, applied to a
-literal at reading (`-1.5` is the literal). The infinities and NaN have no literal.
+**Numbers.** An integer is digits (`42`), which a `_` between two may group (`1_000_000`, 157); integers have no size
+limit (§11). A float has a `.` and digits after it, an exponent, or both: `1.5`, `2.5e-3`, `1e10`. `1.` is not a float.
+A minus sign is the unary operator, applied to a literal at reading (`-1.5` is the literal). The infinities and NaN
+have no literal.
 
 **Strings.** `"..."` holds bytes. `\n` is a newline, `\t` a tab, `\r` a carriage return, `\x` and two hex digits the
 byte they say (152), `\"` a quote and `\\` a backslash; a `\` at the end of a line keeps the line break, and one before
-anything else is an error (147). A string may run over several lines, and holds any UTF-8 text.
+anything else is an error (147). A string may run over several lines, and holds any UTF-8 text. `"""..."""` (157) is a
+string in which one or two `"` are text, and a `\` at the end of a line joins the next to it; nothing else about its
+lines is changed. `'text'` is an error that says to write `"text"`.
 
 **Printed values.** `print` and `show` write a value as a `.ella` file does when the program's main file is one (152):
 `[1, "a"]`, `[]`, `{"k": 1}`, `true`, `'a`, `1 . 2`, `vector(1, 2)`, `some(1)`, `make_point(1, 2)`, code as
@@ -92,8 +95,10 @@ S-expressions: `(1 "a")`, `#t`, `#<point 1 2>`. Error messages, `assert`, a `pro
 **f-strings.** `f"..."`, the `f` touching the quote, is a string with values in it (151): each `{e}` is the expression
 `e` as text, a string as it is and anything else as `show(e)`. After a `:`, `{e:8}` puts spaces before that to 8 bytes,
 as `{e:>8}` does, `{e:<8}` after it, and `{e:.2f}` writes a number with 2 decimals, rounded exactly, a tie to the even
-digit; `{e:8.2f}` is both. `{{` and `}}` are braces. A `{ }` is on one line, may hold strings and f-strings of its own,
-and an `e` with a `:` outside brackets, such as `fn(x): x`, goes in parentheses.
+digit; `{e:8.2f}` is both. `{e:05}` puts zeros before a number, after its sign, `{e:,}` commas between its thousands,
+with decimals as `{e:,.2f}`, and `{e:d}` is for an integer alone (157). `{{` and `}}` are braces. A `{ }` is on one
+line, may hold strings and f-strings of its own, and an `e` with a `:` outside brackets, such as `fn(x): x`, goes in
+parentheses.
 
 **Symbols and data.** `'name` is a symbol (with `_` read as `-` as in names), `'%name` one starting with `%`, `'+` and
 `'<=` an operator's name, and `'(a (b 1) "s")` an S-expression datum, read by the S-expression rules (§5).
@@ -143,7 +148,7 @@ lambda     = disjunct [ "=>" lambda ]
 disjunct   = conjunct { "or" conjunct }
 conjunct   = negation { "and" negation }
 negation   = "not" negation | comparison
-comparison = pair [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" | [ "not" ] "in" | ".==" | ".!=" | ".<" | ".<=" | ".>" | ".>=" ) pair ]
+comparison = pair { ( "==" | "!=" | "<" | "<=" | ">" | ">=" | [ "not" ] "in" | ".==" | ".!=" | ".<" | ".<=" | ".>" | ".>=" ) pair }
 pair       = range [ "." pair ]
 range      = bits [ ( ".." | "..=" ) bits [ "by" bits ] ]
 bits       = xor { ( "|" | ".|" ) xor }
@@ -155,7 +160,7 @@ term       = unary { ( "*" | "/" | "%" | "*%" | ".*" | "./" | ".%" | "@" ) unary
 unary      = "-" unary | "~" unary | ".-" unary | ".~" unary | operand [ ( "**" | ".**" ) unary ]
 operand    = "$" operand | postfix
 postfix    = primary { [ "." ] "(" [ args ] ")" | "[" [ keys ] "]" [ "(" [ args ] ")" ] | "." name }
-args       = arg { "," arg }          arg = expr [ ":" type ] [ "=" expr ]    "=" in a def's header only
+args       = arg { "," arg }          arg = expr [ ":" type ] [ "=" expr ]    a def's default, a call's named argument
 keys       = key { "," key }          key = expr [ ":" type ] | [ bits ] ".." [ "by" bits ] | ( ".." | "..=" ) bits [ "by" bits ]
 primary    = number | string | fstring | "'" quoted | "true" | "false" | "nil" | name | "it"
            | "if" expr ":" body { "elif" expr ":" body } [ "else" ":" body ]
@@ -168,18 +173,20 @@ primary    = number | string | fstring | "'" quoted | "true" | "false" | "nil" |
            | "[" [ item { "," item } | expr clauses ] "]"
            | "{" [ item { "," item } | expr ":" expr clauses ] "}"
 clauses    = "for" expr { "for" expr | "if" expr }      each for's expr is pattern "in" list
-fstring    = 'f"' { text | "{" expr [ ":" format ] "}" } '"'
+fstring    = 'f"' { text | "{" expr [ ":" format ] "}" } '"'      or between 'f"""' and '"""'
+format     = [ "<" | ">" ] [ "0" ] [ digits ] [ "," ] [ "." digits "f" | "d" ]
 item       = arg | ".." [ name ]
 operator   = "+" | "-" | "*" | "**" | "/" | "%" | "+%" | "-%" | "*%" | "==" | "<" | "<=" | ">" | ">=" | "="
            | "&" | "|" | "^" | "~" | "<<" | ">>"
 type       = expr [ "->" type ]                    whose "|" is a union's
 ```
 
-What the grammar leaves to the forms: `elif` and `else` continue the `if` on the line before; comparisons and ranges
-don't chain (`a < b < c` is an error); a statement whose first expression isn't a name is an error ("two expressions
-side by side: a call is f(x)") unless the rest are trailing lambdas (`f(a) fn(x):` and a block); a block can't end with
-a `def`. An expression that ends in a block ends its line. `[` after `for` or `assert`, and `(` after `assert`, start
-the statement's argument, not an index or a call: `for [a, b] in ps`, `assert [x] == y`, `assert (xs >>> sum) == 30`.
+What the grammar leaves to the forms: `elif` and `else` continue the `if` on the line before; `==`, `!=`, `<`, `<=`,
+`>` and `>=` chain, and `in`, the dotted ones and ranges don't; a statement whose first expression isn't a name is an
+error ("two expressions side by side: a call is f(x)") unless the rest are trailing lambdas (`f(a) fn(x):` and a
+block); a block can't end with a `def`. An expression that ends in a block ends its line. `[` after `for` or `assert`,
+and `(` after `assert`, start the statement's argument, not an index or a call: `for [a, b] in ps`, `assert [x] == y`,
+`assert (xs >>> sum) == 30`.
 
 ## 4. From the surface to S-expressions
 
@@ -194,7 +201,7 @@ Each `.ella` statement becomes one S-expression, the same way every time:
 | `p if g: e`                                | `((%guard p g) e)`: a guarded clause                                                                 |
 | `f(a, b)`, `f[k](x)`, `f[k]()`, `e[k]`     | `(f a b)`, `(f ([] k) x)`, `((f ([] k)))`, `(index e k)`                                             |
 | `f(x: t)` in a def's header                | `(f (x t))`                                                                                          |
-| `def f(x, y = e): b`                       | `(def (f x y) b)`, then `(def (f·d1 x) (f x e))`                                                     |
+| `def f(x, y = e): b`                       | `(def (f x y) b)`, then `(def (f·d1 x) (f x e))`, and `(def (f·v1 x) e)` if more follow              |
 | `f[ord: i](x)`                             | `(apply-with-instances f (list i) (list x))`                                                         |
 | `m[h: i]`                                  | `(with-instance m i)`                                                                                |
 | `x = e`, `var x = e`                       | `(%= x e)`, `(var x e)`                                                                              |
@@ -213,6 +220,9 @@ Each `.ella` statement becomes one S-expression, the same way every time:
 | `a . b`, `[a, ..r]`, `[a, .., z]`          | `(cons a b)`, `(cons a r)`, `(%ends (list a) (list z))`                                              |
 | `{k: v}`, `{k: v, ..}`, `{k: v, ..r}`      | `(%map (k v))`, `(%map-open (k v))`, `(%map-rest r (k v))`                                           |
 | `a == b`, `a != b`, `a % b`, `x in s`      | `(equal? a b)`, `(not (equal? a b))`, `(mod a b)`, `(in x s)`                                        |
+| `a < b < c`                                | `(and (< a b) (< b c))`, `a` and `b` named first if they aren't names or constants                   |
+| `f(1, c=2)`                                | `(f 1 (%argument 'c 2))`, then `(f 1 d 2)`, `d` the default between them                             |
+| `{1, 2}`, `{e for x in xs}`                | `(%set (list 1 2))`, `(%set (map (fn (x) e) xs))`                                                    |
 | `x not in s`, `a ** b`                     | `(not (in x s))`, `(** a b)`                                                                         |
 | `f"a{x}{y:8}{z:.2f}"`                      | `(string-append "a" (%text x) (%wide (%text y) 8) (%fixed z 2))`                                     |
 | `[e for x in xs]`                          | `(map (fn (x) e) xs)`                                                                                |
@@ -361,7 +371,22 @@ x = 2
 every parameter after it has one. A call that names the function, or what an import calls it, may leave out the last
 arguments: `f(a)` is then `f(a, e)`, `e` computed at that call, where it sees the parameters before `x` and the names
 of `f`'s own file. As a value (`map(f, xs)`) the function takes every argument. A local `def`, a trait's or an
-instance's, a staged one (`f[k](x)`) and a lambda have no defaults, and no call gives an argument by name.
+instance's, a staged one (`f[k](x)`) and a lambda have no defaults.
+
+**Named arguments** (157). A call of a `def` of a file, or of a record's `make_p`, may name its last arguments:
+`area(w=1, h=2)`. Each name is a parameter's and is given once, by position or by name; the arguments are computed in
+the order written, and a parameter left out has its default. This is settled while the file is built, so an unknown, a
+repeated or a missing name is an error there. A primitive, a staged function, a trait's method, a local `def` and a
+function held in a variable take their arguments by position only.
+
+```python
+def area(w, h = w, scale = 1): w * h * scale
+print(area(scale=10, w=2), area(2, h=3))
+```
+
+```text
+40 6
+```
 
 ```python
 def area(w, h = w): w * h
@@ -1517,7 +1542,7 @@ Every construct the experiments use (as `tests/reference.py` finds them), and wh
 | `case`, `match`, `%guard`, `%nomatch`, `%pat`                                                                                  | [8.3](#83-case-and-match)                                                 |
 | `record`, `variant`, `derive`, `typed-record`, `%field`, `%with`                                                               | [8.4](#84-records-and-variants)                                           |
 | `string-append`, `%text`, `%wide`, `%fixed`                                                                                    | [2](#2-lexical-structure)                                                 |
-| `%default`, `%with-defaults`                                                                                                   | [7](#7-definitions-and-modules)                                           |
+| `%default`, `%default-last`, `%with-defaults`, `%argument`                                                                     | [7](#7-definitions-and-modules)                                           |
 | `%comp`, `%comp-map`                                                                                                           | [4](#4-from-the-surface-to-s-expressions), [8.5](#85-loops-for-and-while) |
 | `**`, `%zeros`, `%decimals`, `%whole`                                                                                          | [11](#11-values-and-their-operations)                                     |
 | `for`, `in`, `%acc`, `%while`                                                                                                  | [8.5](#85-loops-for-and-while)                                            |

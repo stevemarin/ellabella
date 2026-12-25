@@ -56,17 +56,19 @@ again; an edit to `day01.txt` or to `parse` makes the next run parse it again.
 
 | Write                          | It is                                                 |
 | ------------------------------ | ----------------------------------------------------- |
-| `42`, `-7`                     | an integer (any size: past 64 bits a bignum)          |
+| `42`, `-7`, `1_000_000`        | an integer (any size: past 64 bits a bignum)          |
 | `1.5`, `2.5e-3`                | a float: needs a digit after the point                |
 | `f"{x} of {n:4}"`              | a string with values in it (see Strings)              |
 | `[x * x for x in xs if x > 0]` | a list, made from another (see Lists)                 |
 | `"text"`, `"a\tb\n\"q\""`      | a string (bytes; `\\ \" \n \t` escapes, no others)    |
-| `'oslo`                        | a symbol                                              |
+| `"""text"""`                   | a string over several lines, where `"` is itself      |
+| `'oslo`                        | a symbol; there is no `'text'`                        |
 | `true`, `false`, `nil`         | booleans; `nil` is the empty list                     |
 | `[1, 2, 3]`                    | a list                                                |
 | `a . b`                        | a pair, `cons(a, b)`; spaces on both sides of the `.` |
 | `1..4`, `1..=4`                | the lists `[1, 2, 3]` and `[1, 2, 3, 4]`              |
-| `{"x": 1, "y": 2}`             | a map                                                 |
+| `{"x": 1, "y": 2}`, `{}`       | a map                                                 |
+| `{1, 2, 3}`                    | a set (see Sets)                                      |
 | `vector(1, 2, 3)`              | a vector: `v[0]`, `vector_length(v)`                  |
 | `x => x + 1`, `fn(x): x + 1`   | a function                                            |
 | `(+)`, `(<)`                   | an operator as a function: `foldl((+), 0, xs)`        |
@@ -123,8 +125,10 @@ def sum_squares(n):                      # local helpers; loops are tail calls
   building a list, is fine for lists of 100,000 or so.
 - **Default arguments**: `def pad(s, n = 8): ...` may be called `pad(s)`. A default is computed at each call that needs
   it, and sees the parameters before it: `def area(w, h = w): w * h`. They are for a `def` at the top of a file, called
-  by its name, there or where it is imported; the function as a value, as in `map(pad, xs)`, takes them all. Arguments
-  go by position: there is no `f(y = 2)`.
+  by its name, there or where it is imported; the function as a value, as in `map(pad, xs)`, takes them all.
+- **Named arguments**: `pad(n=4, s="a")` gives a `def`'s parameters by name, after those given by position, and
+  `make_point(y=1, x=2)` a record's fields. They are computed in the order written. The names are looked up while the
+  file is built, so it is an error to misspell one, and a function held in a variable has none.
 - A multi-line function value is a local `def`, or `fn(x):` with a block below it.
 
 **Memoization.** `@memo` before a top-level `def` keeps what each call returned, so a recursion that would redo the
@@ -197,7 +201,7 @@ def area(s):                             # match: by a record's case (see Record
   its last line has that line's value, so most need no `return`.
 - `and`, `or` and `not` short-circuit. `==` and `!=` compare structurally: `[1, 2] == [1, 2]` is true; a record by its
   `eq` instance (see Traits).
-- Comparisons don't chain: write `0 <= x and x < 10`.
+- Comparisons chain: `0 <= x < 10` is `0 <= x and x < 10`, with `x` computed once.
 
 ## Operators, loosest first
 
@@ -206,7 +210,7 @@ def area(s):                             # match: by a record's case (see Record
 | `>>>` pipeline                    | `xs >>> sum`                                           |
 | `=>` lambda                       | `x => x + 1`                                           |
 | `or`, `and`, `not`                | `not done and ok`                                      |
-| `== != < <= > >=`, `in`, `not in` | `a == b` (no chaining); `x in xs`                      |
+| `== != < <= > >=`, `in`, `not in` | `0 <= x < n`; `x in xs`, which doesn't chain           |
 | `.` pair (right to left)          | `1 . 2 . nil` is `[1, 2]`                              |
 | `..` `..=` range (no chaining)    | `0..n + 1` is `range(0, n + 1)`                        |
 | `\|`, then `^`, then `&`          | bits, as in Python: `x & 1 == 0` is `(x & 1) == 0`     |

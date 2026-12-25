@@ -1,0 +1,2 @@
+def twice(f): f(f(x=1))
+print(twice(fn(x): x + 1))

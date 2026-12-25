@@ -1,0 +1,33 @@
+# 157: literals, formats, chains and named arguments
+#
+#   ./eb experiments/157-literals-and-names.ella
+#
+# Forms that a Python program has on every page: 1_000_000, """text""" over
+# several lines, 1 < x < 10 with x computed once, {x:05d} and {x:,} in an
+# f-string, f(b=1, a=2) for a def's parameters or a record's fields, and {1, 2, 3}, a set.
+#
+# The acceptance test: 157/table.ella prints what 157/table.py does; an
+# unknown, a repeated or a missing name is an error at the call.
+
+import "../lib/std.ella" set
+import "157/shapes.ella" area box
+
+print("=== the table, beside Python's")
+ours = cdr(run_process(["../eb", "157/table.ella"], ""))
+print("the same:", ours == cdr(run_process(["python3", "157/table.py"], "")))
+print(ours)
+
+print("=== a def of another file, and records")
+print(area(h = 2, w = 3), area(2), box(1, d = 9), box(d = 1, w = 2))
+record point(x: int, y: int)
+p = make_point(y = 1, x = 2)
+print(p, p with y: 5, make_point(3, y = 4))
+print({1, 2} == set([2, 1]), {})
+
+print("=== in a bracket")
+three = `(fn(w): area(h = w, w = $lift(2 + 1)))
+print(three, run(three)(5))
+
+print("=== errors")
+for name in ["unknown", "twice", "missing", "after", "no-names", "a-local", "half-a-set", "single-quotes", "spec"]:
+    print(cdr(run_process(["../eb", f"157/{name}.ella"], "")))

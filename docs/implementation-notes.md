@@ -661,6 +661,11 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `a[i] += e`: a map's is its value, not an option. A file's `var x` is `x·0`, `x·1` ..., one name for each line that
   assigns it (`top-vars`). tree-sitter-ella's `values` is any expression with a comma that no bracket holds, which its
   scanner tells (`_own_comma`): a rule for each place one may be passes the parser's table limit.
+- Since 157 a call's `x = e` is `(%argument 'x e)`, which expand.eb's `fill-named` puts in its place once the form is
+  built, as `fill-defaults` does defaults (151): state 79 has the names of each def's parameters, from its header
+  before any form is expanded, or from the `fn` a splice defines (a record's `make-p`). Arguments not in the
+  parameters' order are bound first, in the order written. A default between two given arguments is `f·vK`, a def the
+  reader makes for each default that others follow. `a < b < c` is `(%chain a (< b) (< c))` until `resolve`.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

@@ -44,6 +44,7 @@ enum TokenType {
   STMT_PROBE,
   ERROR_SENTINEL,
   FSTRING_TEXT, // in f"..." (151): the text up to a { } or the end
+  TRIPLE_TEXT,  // in f"""...""" (157)
   HOLE_OPEN,
   HOLE_CLOSE,
 };
@@ -220,13 +221,24 @@ static int line_end(Scanner *s, TSLexer *lexer, const bool *valid, bool recovery
 
 // In an f-string, outside its { }: its text up to a { or its closing quote,
 // with {{ and }} for braces, or the { itself. The quote is the grammar's.
-static bool fstring_part(Scanner *s, TSLexer *lexer) {
+// In f"""...""", one or two quotes are text (157).
+static bool fstring_part(Scanner *s, TSLexer *lexer, bool triple) {
   bool any = false;
   for (;;) {
     int32_t c = lexer->lookahead;
     lexer->mark_end(lexer);
-    if (lexer->eof(lexer) || c == '"') break;
+    if (lexer->eof(lexer) || (c == '"' && !triple)) break;
     advance(lexer);
+    if (c == '"') {
+      int n = 1;
+      while (n < 3 && lexer->lookahead == '"') {
+        advance(lexer);
+        n++;
+      }
+      if (n == 3) break; // marked before them
+      any = true;
+      continue;
+    }
     if (c == '\\') {
       c = lexer->lookahead;
       if (c != 'n' && c != 't' && c != 'r' && c != 'x' && c != '"' && c != '\\' && c != '\n') return false;
@@ -251,13 +263,13 @@ static bool fstring_part(Scanner *s, TSLexer *lexer) {
     }
     any = true;
   }
-  return any && emit(lexer, FSTRING_TEXT);
+  return any && emit(lexer, triple ? TRIPLE_TEXT : FSTRING_TEXT);
 }
 
 static bool scan(Scanner *s, TSLexer *lexer, const bool *valid) {
   bool recovery = valid[ERROR_SENTINEL];
 
-  if (valid[FSTRING_TEXT] && !recovery) return fstring_part(s, lexer);
+  if ((valid[FSTRING_TEXT] || valid[TRIPLE_TEXT]) && !recovery) return fstring_part(s, lexer, valid[TRIPLE_TEXT]);
 
   while (lexer->lookahead == ' ' || lexer->lookahead == '\r' || lexer->lookahead == '\f' ||
          lexer->lookahead == '\t') {
