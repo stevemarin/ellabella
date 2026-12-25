@@ -250,7 +250,7 @@
      ;; bracket.eb's and place.eb's -> code.eb's
      (%bound? . core-bound?) (%env-ref . core-env-ref) (%ev . ex-ev) (%guarded . guarded)
      ;; bracket.eb's names and splices -> names.eb's (60)
-     (%global-name . global-name) (%splice-call . splice-call) (%statement-check . check-statement)
+     (%global-name . global-name) (%splice-call . splice-call) (%statement-check . bracket-form-check)
      (%splice? . ex-splice?) (%module-build? . ex-module-build?)
      ;; names.eb's -> expand.eb's
      (%acc-code . acc-code) (%build . eb-build) (show . show-value))
@@ -339,13 +339,14 @@
             (error (string-append "index: a key proof for another map: " (clip (said kk) 30) " isn't in this one"))))
       (m-words! (if (map-has? m k) (make-record 'some (map-get m k)) (make-record 'none)))))
 (def (index-slice x k)              ; s[lo..hi], v[lo..hi] (151)
-  (let* ((lo (record-get k 'index-span 0)) (hi (record-get k 'index-span 1)) (n (if (str? x) (string-length x) (vector-length x))))
+  (let* ((lo (record-get k 'index-span 0)) (hi (record-get k 'index-span 1)) (step (record-get k 'index-span 2)) (n (if (str? x) (string-length x) (vector-length x))))
     (do (if (and (int? lo) (int? hi)) nil (error (string-append "a slice goes from an integer to one, not " (said lo) ".." (said hi))))
         (if (and (<= 0 lo) (and (<= lo hi) (<= hi n))) nil
             (error (string-append "the slice " (said lo) ".." (said hi) " is out of range for length " (show-int n))))
-        (if (str? x) (substring x lo hi)
+        (if (and (str? x) (= step 1)) (substring x lo hi)
             (let b (transient (vector))
-              (letrec go (fn (i) (if (= i hi) (freeze! b) (do (push! b (vector-ref x i)) (go (+ i 1))))) (go lo)))))))
+              (letrec go (fn (i) (if (>= i hi) (let v (freeze! b) (if (str? x) (string-concat (vec->list v)) v))   ; by step (139c)
+                                     (do (push! b (if (str? x) (substring x i (+ i 1)) (vector-ref x i))) (go (+ i step))))) (go lo)))))))
 (def (record-from a)               ; make-record's arguments: a tag and up to 16 fields
   (let n (vector-length a)
     (cond ((= n 1) (make-record (vector-ref a 0)))

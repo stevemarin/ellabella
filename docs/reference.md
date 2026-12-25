@@ -138,7 +138,7 @@ conjunct   = negation { "and" negation }
 negation   = "not" negation | comparison
 comparison = pair [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" | [ "not" ] "in" | ".==" | ".!=" | ".<" | ".<=" | ".>" | ".>=" ) pair ]
 pair       = range [ "." pair ]
-range      = bits [ ( ".." | "..=" ) bits ]
+range      = bits [ ( ".." | "..=" ) bits [ "by" bits ] ]
 bits       = xor { ( "|" | ".|" ) xor }
 xor        = and { ( "^" | ".^" ) and }
 and        = shift { ( "&" | ".&" ) shift }
@@ -214,6 +214,7 @@ Each `.ella` statement becomes one S-expression, the same way every time:
 | `a \| b`                                   | `(%bar a b)`: a type's union, elsewhere `(bit-or a b)`                                           |
 | `x >>> f >>> g(it)`, `>>> f`               | `(%pipe x f (g %it))`, `(fn (%pv) (%pipe %pv f))`                                                |
 | `inspect`, `inspect(a, x)`                 | `(%inspect print)`, `(%inspect print a x)`                                                       |
+| `a..b by c`, `a..=b by c`                  | `(range-by a b c)`, `(range-through a b c)`; in `[ ]`, `(index-steps a b c)`                     |
 | `a..b`, `a..=b`                            | `(range a b)`, `(range a (+ b 1))`                                                               |
 | `for x in xs: body`                        | `(for (in x xs) body)`                                                                           |
 | `for x in xs, a = e: body`                 | `(for (in x xs) (%acc a e) body)`                                                                |
@@ -725,9 +726,12 @@ of the same element, and `elements` gives the lists back. `array_as('u8, a)` kee
 `i64`s and `f64`s. An integer that doesn't fit is an error, a float is rounded to the nearest `f32`. A `.npy` file has
 any of the six.
 
-- **Indexing.** Axes and indices count from 0. `a[i, j]` is an element, and with fewer keys, a range `lo..hi` or `_`
-  (all of an axis) a **view**: other strides over the same elements, no copy. `transpose`, `permute`, `broadcast` and,
-  where the elements are next to each other, `reshape` are views too.
+- **Indexing.** Axes and indices count from 0. `a[i, j]` is an element, and with fewer keys, a range `lo..hi`, one with
+  a step, `lo..hi by k` (139c), or `_` (all of an axis) a **view**: other strides over the same elements, no copy.
+  `transpose`, `permute`, `broadcast` and, where the elements are next to each other, `reshape` are views too.
+- **Shapes while a bracket is made** (139c). Where a bracket is built, `` `(fn(x): x .+ a .* b) ``, the shapes of the
+  arrays put into it are known, so two that don't fit are an error there, not when it runs. What isn't known until
+  then, as `x`'s shape, is still checked then.
 - **Element by element.** An operator with a dot, `.+ .- .* ./ .% .& .| .^ .<< .>> .== .!= .< .<= .> .>=` and `.~`
   (bits, of integers: 133c), and `f.(a, b)` for any function, as in Julia. Shapes are aligned from the last axis and a
   size of 1 is stretched, as in NumPy; a number goes with any shape, and any other difference is an error naming the
@@ -735,17 +739,19 @@ any of the six.
   of them is one loop and makes one array: `dotted` hands its whole tree to the array's `dotted` instance. What is
   stretched within it is computed once. `.and`, `.or` and `.not` are for bools. In `f.(a)`, a def that computes with
   numbers alone (operators, names for values, `if`, and defs like it) becomes part of the loop; so does a function
-  written there, `(x => x * k).(a)` (139b), of operators, numbers and names of numbers; any other `f` is called for
-  each element, row by row. A large expression, and a reduction of a whole one, is computed by every processor, with
-  the same result.
+  written there, `(x => x * k).(a)` (139b), of operators, numbers, names of numbers and calls of such defs (139c); any
+  other `f` is called for each element, row by row. A large expression, and a reduction of a whole one, is computed by
+  every processor, with the same result.
 - **Index notation** (139a). `array(a[i, k] * v[k] for i, k)` has an element for each `i` and `k`, whose ranges are the
   axes they index: an index along axes of two sizes is an error, as is one no array has. `sum(e for k)`, and the other
   reductions, is over `k`, alone or inside: `array(sum(a[i, k] * b[k, j] for k) for i, j)`. `a[i, i]` is a diagonal,
   `a[j, i]` a transpose, and `i` itself a number. An `if` there needs brackets:
   `array((if i == j: 1 else: 0) for i, j)`. An index may have something added (139b), `a[i - 1] + a[i + 1]`: `i` then
-  goes where every array has it, and the result's element 0 is for the first such `i`. Any other index of integers is
-  computed, `v[ix[i]]` or `a[n - 1 - i]`, checked, and says nothing of how far `i` goes. `sum(a[i, k] * b[k, j] for k)`
-  is computed as the matrix product, each element a sum in order.
+  goes where every array has it, and the result's element 0 is for the first such `i`. In a sum of two, `a[i + k]`
+  (139c), `i` goes as far as `a` has room for once something else says how far `k` does:
+  `array(sum(v[i + k] * w[k] for k) for i)` is a convolution. Any other index of integers is computed, `v[ix[i]]` or
+  `a[n - 1 - i]`, checked, and says nothing of how far `i` goes. `sum(a[i, k] * b[k, j] for k)` is computed as the
+  matrix product, each element a sum in order.
 - **Reductions.** `sum`, `product`, `least`, `greatest`, `all`, `any`, and for bits `bits_and`, `bits_or` and
   `bits_xor` (133c), take an array and give a number or a bool, or with `axis: k` an array where that axis has size 1,
   so it broadcasts against the one it came from. A sum of floats has an order of its own, the same on any machine:
@@ -779,8 +785,8 @@ print(a .+ array([1.0, 2.0]))
 21.0 [[5.0, 7.0, 9.0]] [[0.16666666666666666, 0.3333333333333333, 0.5], [0.26666666666666666, 0.3333333333333333, 0.4]]
 [[14.0, 32.0], [32.0, 77.0]] true
 [[1], [2]] [[0.0, 1.0, 2.0], [0.0, 1.0, 2.0]]
-!! ndarray.ella:246:20: error[error]: shapes don't match: [2, 3] and [2]: from the last axis, sizes must be the same, or one of them 1
-    246 |     if r == false: error(string_append("shapes don't match: ", join_text(" and ", map(shape_text, shapes)),
+!! ndarray.ella:247:20: error[error]: shapes don't match: [2, 3] and [2]: from the last axis, sizes must be the same, or one of them 1
+    247 |     if r == false: error(string_append("shapes don't match: ", join_text(" and ", map(shape_text, shapes)),
         |                    ^^^^^
 ```
 
@@ -1304,7 +1310,7 @@ base.eb or the prelude defines.
 | words of 64 bits                 | `bit-and bit-or bit-xor bit-not`, `bit-shl bit-shr` (0 comes in), `bit-sar` (the sign does), a shift by 0 to 63; `bit-count`, `leading-zeros`, `trailing-zeros` (both 64 of 0); `unsigned-less unsigned-div unsigned-mod`: an integer past 64 bits is an error                                                                                                                                                                                                                                                                  |
 | sized integers                   | `as-i8 as-i16 as-i32 as-u8 as-u16 as-u32 as-u64` (trap if it doesn't fit), `wrap-i8 wrap-i16 wrap-i32 wrap-u8 wrap-u16 wrap-u32`                                                                                                                                                                                                                                                                                                                                                                                                |
 | any value                        | `eq? equal? not in hash show print error try`, `int? float? num? str? sym? pair? null? vector? map? record? code?`                                                                                                                                                                                                                                                                                                                                                                                                              |
-| pairs and lists                  | `cons car cdr list cadr cddr caddr cadddr`, `map foldl foldr length nth range append assoc lookup apply`, `list-drop list-length` (a packed list's jump, 126), `int-range` (145)                                                                                                                                                                                                                                                                                                                                                |
+| pairs and lists                  | `cons car cdr list cadr cddr caddr cadddr`, `map foldl foldr length nth range append assoc lookup apply`, `list-drop list-length` (a packed list's jump, 126), `int-range` (145), `range-by range-through range-steps` (`a..b by c`, 139c)                                                                                                                                                                                                                                                                                      |
 | strings                          | `string-length string-ref substring string-append string-concat string-find string`, `symbol->string string->symbol symbol-append`                                                                                                                                                                                                                                                                                                                                                                                              |
 | vectors                          | `vector vector-ref vector-length vector-set list->vector vector->list`                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | maps                             | `empty-map map-get map-set map-has? map-remove map-size map-keys`, `map-keyed map-key-instance`, `index`                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -1316,7 +1322,7 @@ base.eb or the prelude defines.
 | random values and properties     | `%random-next %random-below %random-in %random-int %random-float %random-bool %random-sym %random-str %random-list %random-vector %random-option %random-pair %shrink-int %shrink-float %shrink-str %shrink-list %shrink-option %shrink-pair %shrink-fields %each-shrunk %each-shrunk-by %each-dropped %take %drop %distinct %in? %same?`: what `@derive(random)` writes calls (112); `%property %seed-of %draw %fails %first-line %without %shrink-case %candidates %first-failing %why %shown`: what a `property` runs (§8.9) |
 | code                             | `code? lift genlet mkgenlet run generated staged-fn same-code? code-const? code-value code-report code-authority source-code surface-show spelled content-hash content-digest qualified-name`, `gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or`                                                                                                                                                                                                                                                       |
 | syntax                           | `code-of code-of-body syntax-parts syntax->datum datum->syntax syntax-bound? syntax-error syntax? splice-generate block-fn`                                                                                                                                                                                                                                                                                                                                                                                                     |
-| arrays                           | `dotted-call dotted-held dotted-instance matmul index-span`, `var-array var-array-at var-array-at2 var-array-put! var-array-put2! var-array-done var-array-shell var-array-length` (what `a[i] = x` becomes), `array-fuse array-reduce array-matmul array-pack array-item array-take array-put array-order array-scan array-search function-tree`: what lib/array.eb is made of (§8.10)                                                                                                                                         |
+| arrays                           | `dotted-call dotted-held dotted-instance matmul index-span index-steps`, `var-array  var-array-at var-array-at2 var-array-put! var-array-put2! var-array-done var-array-shell var-array-length` (what `a[i] = x` becomes), `array-fuse array-reduce array-matmul array-pack array-item array-take array-put array-order array-scan array-search function-tree`: what lib/array.eb is made of (§8.10)                                                                                                                            |
 | tasks                            | `task-run task-running? task-group task-spawn task-poller task-cancel task-join task-value task-yield task-channel task-send task-receive task-close task-poll task-wake! task-sleep task-input task-process task-process-wait task-process-read task-process-end`: what lib/tasks.ella is made of (§10), privileged                                                                                                                                                                                                            |
 | packages                         | `stdlib-dir`: the directory the standard library's `lib` is in (`std_dir`, §7)                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | proofs                           | `index-proof proof? proof-for? proof-index proof-lo proof-hi proof-vectors proof-trusted? trust-index unchecked-ref unchecked-add unchecked-set!`                                                                                                                                                                                                                                                                                                                                                                               |
@@ -1450,7 +1456,7 @@ Every construct the experiments use (as `tests/reference.py` finds them), and wh
 | `fmt`, `regex`, `memo`, `with-memo`, `compile`, `cold`, `noinline`, `inline`, `pure`, `static`, `dynamic`, `region`, `unboxed` | [8.8](#88-the-librarys-splices)                                           |
 | `std-dir`                                                                                                                      | [7](#7-definitions-and-modules)                                           |
 | `test`, `%test`, `property`                                                                                                    | [8.9](#89-tests)                                                          |
-| `dotted`, `matmul`, `index-span`                                                                                               | [8.10](#810-arrays)                                                       |
+| `dotted`, `matmul`, `index-span`, `index-steps`                                                                                | [8.10](#810-arrays)                                                       |
 | `splice-args`, `%args`, `syntax-datum`, `concat`, `memq`, `assq`, `filter-list`, `dispatch`                                    | [9.6](#96-splices)                                                        |
 | `%decorated`                                                                                                                   | [9.7](#97-decorators)                                                     |
 | `%sig`, `%result`, `%arrow`, `%bar`, `%typed-sig`, `%typed-type`                                                               | [12](#12-types)                                                           |

@@ -1808,7 +1808,7 @@
 ;; a[lo..hi] of a record that is indexed (lib/array.ella's arrays): the
 ;; surface reads a range in the [ ] of an index as (index-span lo hi), and _
 ;; as the symbol _, every index of its axis.
-(def (index-span lo hi) (make-record 'index-span lo hi))
+(def (index-span lo hi) (make-record 'index-span lo hi 1))
 ;; ------------------------------------------------------------------ dots (139)
 ;; a .+ b * c's elements: (dotted + a b), and f.(a), (dotted (call f) a). Dotted
 ;; expressions in one another are one tree, [op, tree ...] with a number for
@@ -1883,8 +1883,8 @@
             ((or (not (sym? h)) (memq h names)) #f)
             ((and (eq? h '-) (= (length d) 2)) (lambda-trees 'negate nil (cdr (syntax-parts s)) names caps))
             ((and (pair? op) (= (length d) (+ 1 (cadr op)))) (lambda-trees h nil (cdr (syntax-parts s)) names caps))
-            ((memq h lambda-calls) (lambda-trees 'call (list h) (cdr (syntax-parts s)) names (lambda-name (car (syntax-parts s)) names caps)))
-            (else #f)))))
+            ((or (memq h lambda-calls) (and (> (length d) 1) (car (try (fn () (code-of (car (syntax-parts s)) nil))))))   ; a splice or a form has no value (139c)
+             (lambda-trees 'call (list h) (cdr (syntax-parts s)) names (lambda-name (car (syntax-parts s)) names caps))) (else #f)))))
 (def~ lambda-trees
   (fn (h more ss names caps)
     (letrec go (fn (ss made caps)
@@ -1935,3 +1935,16 @@
 (def~ %ella? (fn () (equal? (show #t) "true")))
 (def~ spelled                         ; a name as a .ella file writes it, for a message or a show: 'a-b, less its quote
   (fn (s) (let t (show s) (if (and (sym? s) (= (string-ref t 0) 39)) (substring t 1 (string-length t)) (if (sym? s) (symbol->string s) t)))))
+;; ------------------------------------------------------------------ steps (139c)
+;; a..b by c is a, a + c ... up to b, without it, or down to it where c is less
+;; than 0; a..=b by c has b too, if a step ends there. In an index, whose places
+;; go up, it is (index-steps a b c).
+(def (range-by a b step) (range-steps a b step 0))
+(def (range-through a b step) (range-steps a b step 1))
+(def (range-steps a b step last)
+  (if (not (and (int? a) (and (int? b) (int? step)))) (error "a..b by c goes from an integer to one, by one, not" (list a b step))
+      (if (= step 0) (error "a..b by 0 never ends: a step is 1 or more, or less than 0 to go down")
+          (let* ((by (if (< step 0) (- 0 step) step)) (far (+ (if (< step 0) (- a b) (- b a)) last)) (n (if (<= far 0) 0 (// (+ far (- by 1)) by))))
+            (letrec go (fn (i xs) (if (< i 0) xs (go (- i 1) (cons (+ a (* i step)) xs)))) (go (- n 1) nil))))))
+(def (index-steps a b step)
+  (if (and (int? step) (> step 0)) (make-record 'index-span a b step) (error "in [ ] a step is an integer, 1 or more, not" step)))

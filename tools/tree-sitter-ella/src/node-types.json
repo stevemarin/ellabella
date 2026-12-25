@@ -853,6 +853,10 @@
             "named": false
           },
           {
+            "type": "by",
+            "named": false
+          },
+          {
             "type": "in",
             "named": false
           },
@@ -9282,6 +9286,10 @@
   {
     "type": "atom",
     "named": true
+  },
+  {
+    "type": "by",
+    "named": false
   },
   {
     "type": "comment",

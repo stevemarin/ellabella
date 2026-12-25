@@ -830,7 +830,7 @@
 (def (ty-index tc args ts e)
   (let* ((m (walk tc (car ts))) (k (walk tc (cadr ts))))
     (cond ((staged-type? m) (list 'fn (n-anys (caddr m)) (cadddr m)))   ; f[k]: a function of the rest
-          ((and (thead? (cadr args) 'index-span) (or (eq? (widen m) 'str) (and (pair? m) (eq? (car m) 'vector)))) (widen m))   ; a slice (151)
+          ((and (or (thead? (cadr args) 'index-span) (thead? (cadr args) 'index-steps)) (or (eq? (widen m) 'str) (and (pair? m) (eq? (car m) 'vector)))) (widen m))   ; a slice (151)
           ((and (pair? k) (eq? (car k) 'key-of))
            (let* ((want (cadr k)) (have (if (sym? (car args)) (base-name (car args)) 'any)))
              (cond ((and (sym? want) (not (eq? want 'any)) (not (eq? have 'any)) (not (eq? want have)))

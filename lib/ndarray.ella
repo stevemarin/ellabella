@@ -32,7 +32,7 @@ def wide(k): if k == 'f32: 'f64 elif k == 'u8 or k == 'i32: 'i64 else: k    # wh
 def kind_of(x):
     if int?(x): 'i64
     elif float?(x): 'f64
-    elif x == true or x == false: 'bool
+    elif eq?(x, true) or eq?(x, false): 'bool
     else: error("array: an element is an integer, a float or a bool, not", x)
 def join_text(sep, xs): if null?(xs): "" else: foldl(fn(a, b): string_append(a, sep, b), car(xs), cdr(xs))
 def shape_text(s): string_append("[", join_text(", ", map(show, s)), "]")
@@ -192,11 +192,12 @@ def view_at(a, keys):
             elif record_of?(k, 'index_span):
                 lo = record_get(k, 'index_span, 0)
                 hi = record_get(k, 'index_span, 1)
+                by = record_get(k, 'index_span, 2)
                 if not (int?(lo) and int?(hi) and 0 <= lo and lo <= hi and hi <= n): out_of(
                     string_append(show(lo), "..", show(hi)),
                     n
                 )
-                else: go(cdr(ks), cdr(s), cdr(t), at + lo * car(t), cons(hi - lo, s2), cons(car(t), t2))
+                else: go(cdr(ks), cdr(s), cdr(t), at + lo * car(t), cons((hi - lo + by - 1) // by, s2), cons(by * car(t), t2))
             else: error("an array's index is an integer, a range or _, not", k)
     go(keys, a.shape, a.strides, a.offset, nil, nil)
 
@@ -278,7 +279,7 @@ def op_arity(op): if op == 'if: 3 elif assq(
 ) != false: 2 else: 1
 def assq(k, xs): if null?(xs): false elif car(car(xs)) == k: car(xs) else: assq(k, cdr(xs))
 
-def as_array(x): if int?(x) or float?(x) or x == true or x == false: full(nil, x) else: x  # a function stays one
+def as_array(x): if int?(x) or float?(x) or eq?(x, true) or eq?(x, false): full(nil, x) else: x  # a function stays one
 
 # (147) the operands of / and //, an integer beside a float made one
 def beside_floats(op, parts):
@@ -357,16 +358,30 @@ def written_out(tree, leaves, args):
     n = length(nth(tree, 2))
     read = zipped(nth(tree, 3), tree_rest(tree, 5 + n))
     def number?(x): not ndarray?(x) and ndarray?(as_array(x))
-    def go(t):
+    # a def's body, its names for this call alone, with what it is given (139c)
+    def body_of(b, parts, at):
+        def own(x): string->symbol(string_append(symbol->string(x), at))
+        def renamed(t):
+            if sym?(t): own(t)
+            elif car(t) == 'const: t
+            elif car(t) == 'let: ['let, own(cadr(t)), renamed(nth(t, 2)), renamed(nth(t, 3))]
+            else: cons(car(t), map(renamed, cdr(t)))
+        foldr(fn(p, t): ['let, own(car(p)), cdr(p), t], renamed(cdr(b)), zipped(car(b), parts))
+    def go(t, at):
         if sym?(t):
             c = assq(t, read)
             if c == false or number?(nth(leaves, cdr(c))): t else: false
         elif car(t) == 'const: t
         else:
-            op = if car(t) == 'call: known_op(nth(leaves, cdr(assq(cadr(t), read))), known_ops()) else: car(t)
-            parts = map(go, if car(t) == 'call: cddr(t) else: cdr(t))
-            if op == false or foldl(fn(r, t): r or t == false, false, parts): false else: cons(op, parts)
-    body = go(nth(tree, 4))
+            f = if car(t) == 'call: nth(leaves, cdr(assq(cadr(t), read))) else: false
+            op = if eq?(f, false): car(t) else: known_op(f, known_ops())
+            ts = if eq?(f, false): cdr(t) else: cddr(t)
+            parts = map(fn(k): go(nth(ts, k), string_append(at, ".", show(k))), 0..length(ts))
+            b = if op == false: function_tree(f, length(ts)) else: false
+            if foldl(fn(r, t): r or t == false, op == false and b == false, parts): false
+            elif op == false: body_of(b, parts, at)
+            else: cons(op, parts)
+    body = go(nth(tree, 4), "")
     numbers = foldr(fn(p, r): if number?(nth(leaves, cdr(p))): cons(p, r) else: r, nil, read)
     if body == false: false
     else: append(['inline, append(nth(tree, 2), map(car, numbers)), body], append(args, map(cdr, numbers)))
@@ -496,13 +511,12 @@ instance dotted[ndarray]:
     def matmul(a, b): matrix_product(a, b)
     def fits(a, written, leaves):    # the shapes known while building (nil: not): an error if they don't stretch to one
         tree = called(written)
-        def go(t):                # t's shape, or false
+        def go(t):                # t's shape, or false; where something in it isn't known, a size of 1 may be another (139c)
             if int?(t): if null?(nth(leaves, t)): false else: as_array(nth(leaves, t)).shape
             else:
                 all = map(go, if car(t) == 'call: cddr(t) else: cdr(t))
                 known = foldr(fn(s, r): if s == false: r else: cons(s, r), nil, all)
-                s = broadcast_shape(known)
-                if length(known) == length(all): s else: false
+                if null?(known): false else: broadcast_shape(known)
         go(tree)
 
 ## `op`, a symbol such as `'+` or `'sqrt`, on arrays, element by element.
@@ -638,7 +652,10 @@ def index_held(tree, leaves, specs, names):
 # every array has it, from the first place to the last, and the result's first
 # element is for the first. ['gather, leaf, tree ...] is a leaf some of whose
 # axes, false in its spec, are indexed by what the trees compute.
-def index_views(tree, leaves, specs, names):
+def index_views(tree, given, given_specs, names):
+    # (139c) An axis whose index is i + k + c, ['both, i, k, c], is two of its step,
+    # for i and for k: how far i goes is what the axis has for every k, or k's for i.
+    def both?(p): pair?(p) and pair?(cdr(p))
     def index_of(p): if pair?(p): car(p) else: p
     def shift_of(p): if pair?(p): cdr(p) else: 0
     def bounds(x, spec):          # the uses of indices in a leaf: [i, from, to, is it i itself]
@@ -650,17 +667,17 @@ def index_views(tree, leaves, specs, names):
         else: foldr(
             fn(p, r):
                 c = shift_of(car(p))
-                if car(p) == false: r
+                if car(p) == false or both?(car(p)): r
                 elif not int?(c): error("array: what is added to an index is an integer, not", c)
                 else: cons([index_of(car(p)), 0 - c, cdr(p) - c, not pair?(car(p))], r),
             nil,
             zipped(spec, x.shape)
         )
-    all = foldl(fn(r, p): append(r, bounds(car(p), cdr(p))), nil, zipped(leaves, specs))
+    all = foldl(fn(r, p): append(r, bounds(car(p), cdr(p))), nil, zipped(given, given_specs))
     def shifted?(i): foldl(fn(r, u): r or (car(u) == i and not nth(u, 3)), false, all)
     def larger(x, y): if x < y: y else: x
     def smaller(x, y): if x < y: x else: y
-    env = foldl(
+    plain_env = foldl(
         fn(env, u):
             [i, lo, hi, plain] = u
             old = assq(i, env)
@@ -671,6 +688,42 @@ def index_views(tree, leaves, specs, names):
         nil,
         all
     )
+    sums = foldl(
+        fn(r, p): if sym?(cdr(p)): r else: append(
+            r,
+            foldr(fn(q, r): if both?(car(q)): cons([cadr(car(q)), nth(car(q), 2), nth(car(q), 3), cdr(q), car(p).shape], r) else: r, nil, zipped(cdr(p), car(p).shape))
+        ),
+        nil,
+        zipped(given, given_specs)
+    )
+    def reach(env, i, u, at):     # i's range, where the axis u has i + j for every j
+        old = assq(i, env)
+        [c, n] = [nth(u, 2), nth(u, 3)]
+        [lo, hi] = [0 - c - cadr(at), n - c - nth(at, 2) + 1]
+        if old == false or shifted?(i) or sum_only?(i): cons([i, if old == false: lo else: larger(lo, cadr(old)), if old == false: hi else: smaller(hi, nth(old, 2))], env)
+        elif cadr(old) >= lo and nth(old, 2) <= hi or cadr(old) >= nth(old, 2): env
+        else: error(string_append("index ", show(if nth(old, 2) > hi: nth(old, 2) - 1 + nth(at, 2) - 1 + c else: cadr(old) + cadr(at) + c), " out of range for an axis of ", show(n), ", in the shape ", shape_text(nth(u, 4))))
+    def sum_only?(i): foldl(fn(r, u): r and not (car(u) == i), true, all)
+    def summed(env, todo, later, moved):
+        if null?(todo): if null?(later) or not moved: env else: summed(env, flip(later), nil, false)
+        else:
+            u = car(todo)
+            if not int?(nth(u, 2)): error("array: what is added to an index is an integer, not", nth(u, 2))
+            [i, k] = [assq(car(u), env), assq(cadr(u), env)]
+            if not (k == false) and (i == false or not sum_only?(cadr(u))): summed(reach(env, car(u), u, k), cdr(todo), later, true)
+            elif not (i == false): summed(reach(env, cadr(u), u, i), cdr(todo), later, true)
+            else: summed(env, cdr(todo), cons(u, later), moved)
+    env = summed(plain_env, sums, nil, false)
+    def split(x, spec):           # x and its spec, each axis of a sum as two
+        if sym?(spec) or foldl(fn(r, p): r and not both?(p), true, spec): [x, spec]
+        else:
+            def two(xs): foldr(fn(p, r): if both?(car(p)): cons(cdr(p), cons(cdr(p), r)) else: cons(cdr(p), r), nil, zipped(spec, xs))
+            [
+                make_ndarray(x.kind, two(x.shape), two(x.strides), x.offset, x.data),
+                foldr(fn(p, r): if both?(p): cons(cons(cadr(p), nth(p, 3)), cons(nth(p, 2), r)) else: cons(p, r), nil, spec)
+            ]
+    parted = map(fn(p): split(car(p), cdr(p)), zipped(given, given_specs))
+    [leaves, specs] = [map(car, parted), map(cadr, parted)]
     def range_of(i):
         r = assq(i, env)
         if r == false: error(string_append("array: nothing says how far the index ", symbol->string(i), " goes: no array has it")) else: r

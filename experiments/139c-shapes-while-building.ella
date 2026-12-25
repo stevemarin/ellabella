@@ -1,0 +1,92 @@
+# 139c: arrays: shapes while building, and what 139b left
+#
+#   ./eb experiments/139c-shapes-while-building.ella
+#
+# A bracket that adds two arrays whose shapes are known and don't fit isn't made: the
+# error is where the code would have been, not where it runs. A function written in
+# the dots may call defs, and is still one loop. a[i + k], as in a convolution, says how
+# far i goes once something else says how far k does. And a..b by c is a range with a
+# step, in a loop and in an index.
+#
+# The acceptance test: a bracket that adds two arrays whose known shapes don't fit
+# refused while it is made.
+
+import "../lib/array.eb"
+
+def first_line(s):
+    k = string_find(s, "\n", 0)
+    if k < 0: s else: substring(s, 0, k)
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r)))
+
+print("=== shapes, while a bracket is made")
+def adder(a, b): `(fn(x): x .+ a .* b)
+two = array([1, 2])
+three = array([1, 2, 3])
+report("they fit:       ", () => run(adder(three, 10))(1))
+report("they don't:     ", () => adder(two, three))
+report("one inside:     ", () => `(fn(x): if x > 0: sum(two .+ three) else: 0))
+report("stretched:      ", () => run(adder(array([[1], [2]]), three))(0))
+def another(): `(fn(two): two .+ three)
+report("a local's name: ", () => run(another())(10))
+# x's isn't known until it runs
+later = adder(three, three)
+report("one not known:  ", () => run(later)(two))
+def table(rows): `(fn(x): $(foldl((c, r) => `($c .+ r), `(x), rows)))
+report("made in a fold: ", () => table([three, three, two]))
+report("one that fits:  ", () => run(table([three, 1, array([[1], [2]])]))(0))
+
+print("\n=== a def called by a function written in the dots")
+def square(x): x * x
+def bump(x, y):
+    d = square(x) + 1.0
+    if d < y: d * 2.0 else: -y / d
+def noisy(x):
+    print("called with", x)
+    x + 1
+f = array([0.5, -2.0, 3.0])
+k = 4.0
+def list_of(n, f): map(f, 0..n)
+print("one loop:       ", (x => square(x) * k).(f), (x => bump(x, k) + bump(x + 1.0, k)).(f) == array(list_of(3, i => bump(f[i], k) + bump(f[i] + 1.0, k))))
+print("two arrays:     ", ((x, y) => square(x - y)).(f, f .* 2.0))
+print("a def in a def: ", (x => square(square(x) + 1.0)).(f))
+print("called for each:", (x => noisy(x) * 2).(two))
+n = 200000
+x = int->float.(array_of('i64, [n], 0..n)) .* 0.001
+def quickest(f, tries, best):
+    t = clock_ns()
+    f()
+    took = clock_ns() - t
+    low = if best == false or took < best: took else: best
+    if tries == 0: low else: quickest(f, tries - 1, low)
+def in_dots(): (x => bump(x, k)).(x)
+def written(): bump.(x, k)
+def each(): array_map(x => bump(x, k), [x])
+print("as fast as the def's own dots, within a half:", 2 * quickest(in_dots, 20, false) <= 3 * quickest(written, 20, false))
+print("at least 5 times as fast as a call for each: ", 5 * quickest(in_dots, 20, false) <= quickest(each, 2, false))
+
+print("\n=== an index that is a sum of two")
+v = array([1, 2, 4, 8, 16, 32])
+w = array([1, 10, 100])
+def total(n, f): foldl((+), 0, map(f, 0..n))
+print("a convolution:  ", array(sum(v[i + k] * w[k] for k) for i), array(sum(v[i + k] * w[k] for k) for i) == array(list_of(4, i => total(3, k => v[i + k] * w[k]))))
+picture = array(list_of(5, i => list_of(6, j => (i * 7 + j * j) % 11)))
+blur = array([[1, 2, 1], [2, 4, 2], [1, 2, 1]])
+blurred = array(sum(picture[i + k, j + l] * blur[k, l] for k, l) for i, j)
+print("in two axes:    ", shape(blurred), blurred == array(list_of(3, i => list_of(4, j => total(3, k => total(3, l => picture[i + k, j + l] * blur[k, l]))))))
+print("with a number:  ", array(sum(v[i + k + 1] * w[k] for k) for i), array(sum(v[i + k - 1] * w[k] for k) for i))
+print("the greatest of 3 neighbours:", array(greatest(v[i + k] + 0 * w[k] for k) for i))
+print("both known:     ", array(v[i + k] + 0 * w[i] + 0 * w[k] for i, k))
+report("too far:        ", () => array(w[i + k] + 0 * v[i] + 0 * w[k] for i, k))
+report("neither known:  ", () => array(v[i + k] for i, k))
+
+print("\n=== a range with a step")
+print(0..10 by 3, 0..=9 by 3, 10..0 by -4, 10..=0 by -5, 5..5 by 2, [i * i for i in 1..10 by 2])
+for i in 0..100 by 40: print("  at", i)
+print("in an index:    ", v[0..6 by 2], v[1..6 by 2], v[1..=5 by 4], picture[0..5 by 2, 0..6 by 5], (v .+ 0)[0..6 by 2] == v[0..6 by 2])
+print("of others:      ", "a.b.c.d"[0..7 by 2], vector(1, 2, 3, 4, 5)[1..5 by 2])
+print("a part of one:  ", with_part(v, [0..6 by 3], array([0, 0])))
+report("by 0:           ", () => 0..10 by 0)
+report("down an index:  ", () => v[5..0 by -1])
+report("out of range:   ", () => v[0..8 by 2])

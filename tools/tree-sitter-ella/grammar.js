@@ -226,6 +226,7 @@ module.exports = grammar({
           ['in', PREC.compare],
           ['..', PREC.range],
           ['..=', PREC.range],
+          ['by', PREC.range], // a..b by c (139c): (a..b) by c, as a rule of its own passes the table's limit
         ].map(([op, p]) =>
           prec.left(p, seq(field('left', $._expression), field('operator', op), field('right', $._expression))),
         ),

@@ -625,6 +625,35 @@ def pad(s, n: int = 2 ** 3): f"{s:<8} {n}# {{ok}}"
             (number)
             (number)))))))
 
+==================
+A range with a step
+==================
+
+for i in 0..10 by 2: f(a[1..=n by k])
+
+---
+
+(source_file
+  (for_expression
+    (binary_expression
+      (identifier)
+      (binary_expression
+        (binary_expression
+          (number)
+          (number))
+        (number)))
+    (call
+      (identifier)
+      (arguments
+        (index
+          (identifier)
+          (keys
+            (binary_expression
+              (binary_expression
+                (number)
+                (identifier))
+              (identifier))))))))
+
 ================================================================================
 Bits, by element, and in hexadecimal
 ================================================================================

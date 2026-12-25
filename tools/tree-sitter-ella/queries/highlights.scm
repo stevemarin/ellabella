@@ -53,7 +53,7 @@
 (function_type "->" @operator)
 
 ["if" "elif" "else" "fn" "for" "while" "quote" "var" "with"] @keyword
-["and" "or" "not" "in" ".and" ".or" ".not"] @keyword.operator
+["and" "or" "not" "in" "by" ".and" ".or" ".not"] @keyword.operator
 
 (binary_expression operator: _ @operator)
 (unary_expression operator: _ @operator)

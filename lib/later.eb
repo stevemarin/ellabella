@@ -19,7 +19,8 @@
 (import "eval.eb")
 (import "core.eb")
 (import "bracket.eb")
-(export to-code build-code generating? later-code-if later-code-andor later-bind later-ev-do later-do-values later-effect-call later-assigns?
+(import "names.eb")
+(export bracket-form-check to-code build-code generating? later-code-if later-code-andor later-bind later-ev-do later-do-values later-effect-call later-assigns?
         genlet with-locus mkgenlet with-locus-rec lifting effect-names
         gen-fn gen-let gen-app gen-cond gen-seq code-const? code-const-value
         later-ev-py make-key make-staged staged? staged-index known-lookup generated code-set code-while mutable
@@ -168,8 +169,10 @@
         (cond ((and (eq? h 'code) (eq? (builder) 'eval)) (eb-ev (vector-ref f 1) env))   ; erased: its body
               ((and (eq? h 'code) (eq? (builder) 'datum)) (datum-of (vector-ref f 1) env))
               ((eq? h 'code)
-               (let* ((acc (cv-acc-new)) (c (acc-code acc (eb-build (vector-ref f 1) env 1 acc))))
-                 (do (check-scope c (string-append "bracket " (clip (flat e) 50)))
+               (let* ((acc (cv-acc-new)) (was (st 75)) (c (do (st-set! 75 #f) (acc-code acc (eb-build (vector-ref f 1) env 1 acc)))))
+                 (do (if (and (eq? (st 75) #t) (null? (st 12))) (check-dotted (code-ast c)) nil)
+                     (st-set! 75 was)
+                     (check-scope c (string-append "bracket " (clip (flat e) 50)))
                      (if (st 41) (check-core (code-ast c) #t 1 #t #t) nil)   ; --check-core
                      (erase-note! c (vector 'body (vector-ref f 1) env)))))
               ((and (eq? h 'esc) (eq? (builder) 'eval)) (erased (eb-ev (vector-ref f 1) env)))
@@ -190,6 +193,35 @@
                (let t (eb-ev (vector-ref f 1) env)
                  (if (code-value? t) (code-while t (cddr (vec->list f)) env) (kernel-only h))))
               (else (kernel-only h))))))
+(def (bracket-form-check e h)              ; bracket.eb's %statement-check, at each form a bracket builds
+  (do (if (or (eq? h 'dotted-call) (eq? h 'dotted-held)) (st-set! 75 #t) nil) (check-statement e h)))
+;; A bracket's dotted operations (139) whose arrays are known fit one another,
+;; or it isn't made (139c). One that has a leaf that is code is checked as far
+;; as the others go; check.eb's chk-dotted does the same for the program's own,
+;; with their lines, so a bracket a splice makes while a file is built (12) isn't.
+(def (check-dotted e)
+  (if (not (core? e)) nil
+      (let f (core-items e)
+        (if (or (= (vector-length f) 0) (eq? (vector-ref f 0) 'quote)) nil
+            (do (if (and (or (eq? (vector-ref f 0) 'dotted-call) (eq? (vector-ref f 0) 'dotted-held)) (= (vector-length f) 3)) (check-leaves e (vector-ref f 1) (vector-ref f 2)) nil)
+                (letrec go (fn (i) (if (= i (vector-length f)) nil (do (check-dotted (vector-ref f i)) (go (+ i 1))))) (go 0)))))))
+(def (check-leaves e tree leaves)
+  (if (and (core? leaves) (and (> (vector-length (core-items leaves)) 1) (eq? (vector-ref (core-items leaves) 0) 'list)))
+      (let* ((xs (leaves-in leaves)) (own? (= (length xs) (- (vector-length (core-items leaves)) 1)))
+             (m ((st 76) (if own? (leaf-known tree) (cons '+ (range 0 (length xs)))) xs)))
+        (if (str? m) (stage-error (if (> (string-length (core-where e)) 0) (string-append m "\n  " (core-where e)) m)) nil))
+      nil))
+(def (leaves-in leaves)            ; what is known of each; a leaf that is a dotted operation itself has its own in its place
+  (letrec go (fn (xs) (if (null? xs) nil
+                          (let f (if (core? (car xs)) (core-items (car xs)) (vector))
+                            (if (and (= (vector-length f) 3) (and (eq? (vector-ref f 0) 'dotted-call) (core? (vector-ref f 2))))
+                                (append (leaves-in (vector-ref f 2)) (go (cdr xs)))
+                                (cons (leaf-known (car xs)) (go (cdr xs)))))))
+    (go (cdr (vec->list (core-items leaves))))))
+(def (leaf-known x)                ; its value, or nil: not known yet
+  (cond ((const? x) (const-value x))
+        ((core? x) (if (and (= (vector-length (core-items x)) 2) (eq? (vector-ref (core-items x) 0) 'quote)) (let d (vector-ref (core-items x) 1) (if (core? d) (core-datum d) d)) nil))
+        ((sym? x) (let v (map-get (genv-globals (st 6)) x nil) (if (record? v) v nil))) (else x)))   ; a module's: a local's name is its own
 (def (kernel-only? m) (or (bytes-at? (bare-message m) "set! is only for kernels" 0) (bytes-at? (bare-message m) "while is only for kernels" 0)))
 (def (kernel-only h)
   (stage-error (string-append (symbol-name h) " is only for kernels (code that is offshored): "

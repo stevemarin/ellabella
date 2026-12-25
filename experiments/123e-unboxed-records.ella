@@ -51,7 +51,7 @@ print("=== its words, with the header and what it points to")
 print("boxed:", kept_words(make_boxed("a", 1.5, 7, 2.5)) - kept_words("a"), "unboxed:", kept_words(make_point("a", 1.5, 7, 2.5)) - kept_words("a"))
 print("a circle:", kept_words(make_circle(2.0)), "a rectangle:", kept_words(make_rect(2.0, 0.5)))
 def total(ps, x, y): foldl((s, i) => s + x(ps[i]) * y(ps[i]), 0.0, 0..vector_length(ps))
-print("10,000 of them:", kept_words(many(10000, make_boxed)), kept_words(many(10000, make_point)),
+print("10,000 of them, each:", kept_words(many(10000, make_boxed)) // 10000, kept_words(many(10000, make_point)) // 10000,
       " the same sum:", total(many(10000, make_boxed), p => p.x, p => p.y) == total(many(10000, make_point), p => p.x, p => p.y))
 print("an array of 10,000 numbers:", kept_words(array(map(int->float, 0..10000))), " a vector of them:", kept_words(list->vector(map(int->float, 0..10000))))
 

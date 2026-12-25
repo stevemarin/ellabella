@@ -602,6 +602,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   from, the oldest first (runtime/eb.c, and the same in lib/cgen.eb for C on its own). A thread that waits for its loop
   helps only loops opened inside it: helping any other could keep it past its own loop's end, on a stack that only
   grows. Before, a thread-local flag made an inner loop run in order.
+- Since 139c a bracket's builder calls `bracket-form-check` (lib/later.eb, linked in as `%statement-check`) on each
+  form it makes: a dotted form whose leaves are constants goes to `ex-dotted-misfit`, as the check of a file's
+  constants does (states 75 and 76). Its position is the bracket's. A lambda in dots takes a call of a def into its
+  tree when the head's code is known (`lambda-tree`), and ndarray.ella's `written_out` puts the def's own tree in its
+  place; an index that is a sum of two is `(both i k c)` in a leaf's axes, an axis that ndarray.ella splits in two over
+  the same strides.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

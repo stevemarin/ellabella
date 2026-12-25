@@ -13,7 +13,7 @@ false . "LangError: / expects numbers, got \"a\"\n  at 147-division.ella:34:94"
 false . "LangError: float->int: +nan.0 is out of the integer range\n  at 147-division.ella:34:118"
 === arrays: ./ and .//
 [3.5, -3.5, 4.5] [3, -4, 4] [3.5, -3.5, 4.5] [3, -4] [3.75, -3.75]
-false . "LangError: array: division by zero\n  at ndarray.ella:395:34" false . "LangError: array: division by zero\n  at ndarray.ella:395:34"
+false . "LangError: array: division by zero\n  at ndarray.ella:410:34" false . "LangError: array: division by zero\n  at ndarray.ella:410:34"
 === kernels: what they give is what interpreted code gives
   'int_ratio [3.5, -3.5, 9007199254740992.0, -3.0744573456182584e+18, -1.3176245766935393e+18] true
   'int_floor [3, -4, 9007199254740993, -3074457345618258603, -1317624576693539402] true

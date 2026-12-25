@@ -1,0 +1,40 @@
+=== shapes, while a bracket is made
+they fit:        [11, 21, 31]
+they don't:      StageError: shapes don't match: [2] and [3]: from the last axis, sizes must be the same, or one of them 1
+one inside:      StageError: shapes don't match: [2] and [3]: from the last axis, sizes must be the same, or one of them 1
+stretched:       [[1, 2, 3], [2, 4, 6]]
+a local's name:  [11, 12, 13]
+one not known:   LangError: shapes don't match: [2] and [3]: from the last axis, sizes must be the same, or one of them 1
+made in a fold:  StageError: shapes don't match: [3] and [3] and [2]: from the last axis, sizes must be the same, or one of them 1
+one that fits:   [[3, 4, 5], [4, 5, 6]]
+
+=== a def called by a function written in the dots
+one loop:        [1.0, 16.0, 36.0] true
+two arrays:      [0.25, 4.0, 9.0]
+a def in a def:  [1.5625, 25.0, 100.0]
+called with 1
+called with 2
+called for each: [4, 6]
+as fast as the def's own dots, within a half: true
+at least 5 times as fast as a call for each:  true
+
+=== an index that is a sum of two
+a convolution:   [421, 842, 1684, 3368] true
+in two axes:     [3, 4] true
+with a number:   [421, 842, 1684, 3368] [421, 842, 1684, 3368]
+the greatest of 3 neighbours: [4, 8, 16, 32]
+both known:      [[1, 2, 4], [2, 4, 8], [4, 8, 16]]
+too far:         LangError: index 7 out of range for an axis of 3, in the shape [3]
+neither known:   LangError: array: nothing says how far the index i goes: no array has it
+
+=== a range with a step
+[0, 3, 6, 9] [0, 3, 6, 9] [10, 6, 2] [10, 5, 0] [] [1, 9, 25, 49, 81]
+  at 0
+  at 40
+  at 80
+in an index:     [1, 4, 16] [2, 8, 32] [2, 32] [[0, 3], [3, 6], [6, 9]] true
+of others:       abcd vector(2, 4)
+a part of one:   [0, 2, 4, 0, 16, 32]
+by 0:            LangError: a..b by 0 never ends: a step is 1 or more, or less than 0 to go down
+down an index:   LangError: in [ ] a step is an integer, 1 or more, not -1
+out of range:    LangError: index 0..8 out of range for an axis of 6, in the shape [6]

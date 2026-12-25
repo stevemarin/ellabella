@@ -144,6 +144,7 @@
         (push! s #f)                       ; 71: the last two of them compiled code called, for the runtime to call (144)
         (push! s #f) (push! s #f)          ; 72, 73: starting from a snapshot, (fn (library files, the program's instance)), and its checkers (149)
         (push! s #f)                       ; 74: core-call's call of a C function whose header's claims are checked (120g)
+        (push! s #f) (push! s ex-dotted-misfit)   ; 75, 76: has the bracket being built a dotted operation, and what is wrong with one (139c)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))
@@ -1469,14 +1470,15 @@
     (if (sym? n) (let g (genv-globals (st 6)) (if (map-has? g n) (map-get g n) #f)) #f)))
 ;; what is wrong with a dotted operation (139) of leaves (nil: not known
 ;; yet), by the first record's fits, or #f; the level checker asks
-(def (ex-dotted-misfit tree leaves)
+(def (ex-dotted-misfit tree given)   ; a function among the leaves, called for each, is as good as not known
+  (let leaves (map (fn (x) (if (and (record? x) (eq? (ex-instance-fn 'fits x) #f)) nil x)) given)
   (letrec go (fn (xs)
                (if (null? xs) #f
                    (let f (if (record? (car xs)) (ex-instance-fn 'fits (car xs)) #f)
                      (if (eq? f #f) (go (cdr xs))
                          (let r (try (fn () (f (car xs) tree leaves)))
                            (if (car r) #f (message-head (error-message (cdr r)) 0)))))))
-    (go leaves)))
+    (go leaves))))
 (def (message-head s i)             ; without where in the library it was raised
   (cond ((= i (string-length s)) s) ((= (string-ref s i) 10) (substring s 0 i)) (else (message-head s (+ i 1)))))
 (def (ex-instance method v)        ; as ex-instance-fn, but #t for a type of the implementation's own

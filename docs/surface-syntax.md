@@ -725,8 +725,10 @@ acceptance test; its last section is Advent of Code's day 1 as a pipeline.
 `a..b` is the list of integers from `a` up to `b`, without it, and `a..=b` the list up to `b`, with it: `1..4` is
 `(1 2 3)`, `1..=4` is `(1 2 3 4)`, and a range from `a` to anything not above it is `nil`. The reader makes
 `(range a b)` or `(range a (+ b 1))`. `..` binds below `+` and `-`, so `0..n + 1` is `range(0, n + 1)`, and above `.`
-and the comparisons; ranges don't chain. `1..3` lexes as `1`, `..`, `3`, since a float needs a digit after its point.
-In `[ ]` and `{ }` an item that starts with `..` is still a pattern's rest (84): `[first, ..rest] = 1..=4`.
+and the comparisons; ranges don't chain. `a..b by c` (139c) goes by steps of `c`: `0..10 by 4` is `(0 4 8)`, and
+`10..0 by -5` goes down, `(10 5)`. In `[ ]` it takes every `c`th place of an array's axis, a string or a vector, and
+`c` is 1 or more. `1..3` lexes as `1`, `..`, `3`, since a float needs a digit after its point. In `[ ]` and `{ }` an
+item that starts with `..` is still a pattern's rest (84): `[first, ..rest] = 1..=4`.
 [86-ranges.ella](../experiments/86-ranges.ella) is the acceptance test.
 
 ## 18. For loops (87)
