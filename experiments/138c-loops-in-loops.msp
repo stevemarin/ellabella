@@ -1,0 +1,84 @@
+; 138c — parallel loops in one another
+;
+;   ./eb experiments/138c-loops-in-loops.msp
+;
+; A parallel loop inside another's iteration ran in order, so a function
+; that halves its work and calls itself for each half used two threads.
+; Now each is open to every thread that has nothing to do, the oldest first,
+; and a thread that waits for others to finish its loop does iterations of
+; the loops inside it meanwhile. The answers don't depend on it, as before.
+;
+; The acceptance test: a sum over a tree of 2^20 leaves whose halves are
+; parallel loops, at least 4 times as fast as in order.
+
+(import "../lib/slices.eb")
+(import "../lib/c.eb")
+(import "../lib/parallel.eb")
+(import "../lib/tune.eb")
+
+;; ---------------------------------------- the kernels
+(def (mixed x) `(let a (*% (+% ~x 40503) 2654435761) (let b (*% (bit-xor a (bit-shr a 29)) 6364136223846793005) (let c (*% (bit-xor b (bit-shr b 31)) 1181783497276652981) (bit-shr (bit-xor c (bit-shr c 30)) 24)))))
+(def (tree grain)                    ; a leaf is grain numbers or fewer
+  `(fn (x) (letrec sum (fn (lo hi)
+     (if (<= (- hi lo) ~(lift grain))
+         (letrec go (fn (i s) (if (>= i hi) s (go (+ i 1) (+% s ~(mixed `(vector-ref x i)))))) (go lo 0))
+         (let mid (/ (+ lo hi) 2)
+           ~(par-blocks `2 1 `0 (fn (b e) `(if (= ~b 0) (sum lo mid) (sum mid hi))) (fn (a b) `(+% ~a ~b))))))
+     (sum 0 (vector-length x)))))
+(def (table grain)                   ; b[i, j] = a[i] * a[j], both loops parallel
+  `(fn (a b w) ~(par-for `(vector-length a) `1 (fn (i) (par-for `w (lift grain) (fn (j) `(vector-set! b (+ (* ~i w) ~j) (* (vector-ref a ~i) (vector-ref a ~j)))))))))
+(def (blocks outer inner)            ; a sum of sums of rows, the order of its floats the blocks'
+  `(fn (a) ~(par-fold `40 outer `0.0 (fn (s i) `(+ ~s ~(par-fold `(vector-length a) inner `0.0 (fn (s j) `(+ ~s (* (vector-ref a ~j) (int->float ~i)))) (fn (a b) `(+ ~a ~b)))))
+              (fn (a b) `(+ ~a ~b)))))
+(def ints '(slice i64))
+(def (tree-of grain) (kernel 'tree (list ints) 'i64 (tree grain)))
+(def (table-of grain) (kernel 'table (list ints '(inout (slice i64)) 'i64) 'i64 (table grain)))
+(def (blocks-of o i) (kernel 'blocks '((slice f64)) 'f64 (blocks o i)))
+
+(print "=== the same answers for any grain, as the plain C and run")
+(def (random n s) (letrec go (fn (n s acc) (if (= n 0) (list->vector acc) (go (- n 1) (mod (+ (* s 1103515245) 12345) 2147483648) (cons (mod s 1000) acc)))) (go n s nil)))
+(def (zeros n) (list->vector (map (fn (i) 0) (range 0 n))))
+(def (every f xs) (or (null? xs) (and (f (car xs)) (every f (cdr xs)))))
+(def (repeated f) (every (fn (t) (f)) (range 0 20)))
+(def xs (random 20000 5))
+(def few (random 90 3))
+(def tree-plain ((c-load (tree-of 20000) 'plain) xs))
+(print "  a tree:" (every (fn (grain) (let k (c-load (tree-of grain)) (repeated (fn () (= (k xs) tree-plain))))) '(3 100 2500)) " as run:" (= ((run (tree 7)) few) ((c-load (tree-of 7)) few)))
+(def table-plain ((c-load (table-of 1) 'plain) few (zeros 8100) 90))
+(print "  a table:" (every (fn (grain) (let k (c-load (table-of grain)) (repeated (fn () (equal? (k few (zeros 8100) 90) table-plain))))) '(1 7 90)))
+(def reals (list->vector (map (fn (i) (/ (int->float (vector-ref xs i)) 8.1)) (range 0 5000))))
+(print "  sums of sums of floats, bit for bit:" (every (fn (oi) (let* ((k (c-load (blocks-of (car oi) (cdr oi)))) (plain ((c-load (blocks-of (car oi) (cdr oi)) 'plain) reals))) (repeated (fn () (= (k reals) plain))))) '((1 . 64) (3 . 500) (40 . 17))))
+(print "  over 1, 3 and 40 threads:" (every (fn (n) (equal? (c-exec "sh" (list "-c" (string-append "EB_THREADS=" (string-append (show n) " ../eb 138c/threads.msp")))) (show tree-plain))) '(1 3 40)))
+
+(print "=== the trap told is the first in order")
+(def (first-line s) (let k (string-find s "\n" 0) (if (< k 0) s (substring s 0 k))))
+(def (put v i x) (let b (transient v) (do (vector-set! b i x) (freeze! b))))
+(def big 4611686018427387904)
+(def far                             ; a[ix[i * w + j]] in both loops
+  (kernel 'far (list ints ints '(inout (slice i64)) 'i64) 'i64
+    `(fn (a ix b w) ~(par-for `(/ (vector-length ix) w) `1 (fn (i) (par-for `w `2 (fn (j) `(vector-set! b (+ (* ~i w) ~j) (+ (vector-ref a (vector-ref ix (+ (* ~i w) ~j))) (letrec go (fn (k s) (if (>= k 200) s (go (+ k 1) (bit-xor s k)))) (go 0 0)))))))))))
+(def far-threads (c-load far))
+(def far-in-order (c-load far 'plain))
+(def (told k ix) (let r (try (fn () (k (vector 7 8 9) ix (zeros 8100) 90))) (if (car r) "none" (first-line (cdr r)))))
+(def twos (list->vector (map (fn (i) 2) (range 0 8100))))
+(def bad (put (put (put twos 8000 3) 4000 -1) 1234 5))
+(print " " (told far-threads bad))
+(print "  as in order, 20 times:" (repeated (fn () (equal? (told far-threads bad) (told far-in-order bad)))) " none bad:" (told far-threads twos))
+
+(print "=== the speed: 2^20 numbers, by halves down to 2^14 and in order")
+(def dir (c-exec "sh" (list "-c" "mkdir -p build && mktemp -d build/138c.XXXXXX")))
+(def setup "static volatile int64_t n = 1 << 20; static int64_t X[1 << 20];
+__attribute__((constructor)) static void fill(void) { for (int i = 0; i < 1 << 20; i++) X[i] = i * 7919L % 1000; }
+")
+(def kernels (list (kernel 'by_halves (list ints) 'i64 (tree 16384)) (kernel 'in_order (list ints) 'i64 (tree 1048576))))
+(def (times try) (caddr (tune-times (tuner (string-append dir "/" (show try)) c-compile c-exec read-file write-file) (map kernel-fast kernels) setup (fn (f) (string-append f "((msp_slice_i64){X, n})")))))
+(def (leasts xs ys) (if (null? xs) nil (cons (if (< (car xs) (car ys)) (car xs) (car ys)) (leasts (cdr xs) (cdr ys)))))
+(def (enough? ts) (<= (* 4 (car ts)) (cadr ts)))
+(def least (letrec go (fn (n least) (if (or (enough? least) (= n 30)) least (go (+ n 1) (leasts least (times n))))) (go 1 (times 0))))
+;; threads need processors: with half of them at other work, which a whole test suite does, nothing is said of the speed
+(def (at-work) (let s (c-exec "sh" (list "-c" "cut -d' ' -f4 /proc/loadavg | cut -d/ -f1; nproc")) (let ns (numbers (string-append s "\n")) (>= (* 2 (- (car ns) 1)) (cadr ns)))))
+(def (numbers s) (letrec go (fn (i n acc) (if (= i (string-length s)) (foldl (fn (r x) (cons x r)) nil acc)
+                                              (let c (string-ref s i) (if (= c 10) (go (+ i 1) 0 (cons n acc)) (go (+ i 1) (+ (* 10 n) (- c 48)) acc))))) (go 0 0 nil)))
+(print "  at least 4 times as fast (if the machine isn't busy):" (or (enough? least) (at-work)))
+(if (pair? (command-line)) (print "  ps, by halves and in order:" least) nil)
+(def cleaned (c-exec "rm" (list "-r" dir)))

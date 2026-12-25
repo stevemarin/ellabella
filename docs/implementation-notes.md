@@ -598,6 +598,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `flat-while`, at the end of lib/cgen.eb): the loops as they are written follow, and go on where the blocks stop. So a
   block is whole rows of `w`, and whole vectors too where 32 rows fit in it: with blocks of 1023 bytes for rows of 3,
   the 31 left over in each made it 1.75 times as slow.
+- Since 138c a parallel loop is a record on its caller's stack in a list of open loops, which the pool's threads take
+  from, the oldest first (runtime/eb.c, and the same in lib/cgen.eb for C on its own). A thread that waits for its loop
+  helps only loops opened inside it: helping any other could keep it past its own loop's end, on a stack that only
+  grows. Before, a thread-local flag made an inner loop run in order.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

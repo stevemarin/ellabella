@@ -3824,28 +3824,41 @@ static V eb_kh_map(int64_t n, const V *kvs) {
    until there is one. A loop doesn't wait for those still waking: it is
    over when its runs are done and the threads that joined it have left. A
    fork's child has none of them (eb_pool.pid is another's), and makes its
-   own. */
-typedef struct {
+   own.
+     A loop in a chunk of another is open to them as well (138c): the open
+   loops are a list, oldest first, and a thread joins the first that has
+   iterations left, so what it takes is the most work there is. One waiting
+   for threads to leave its loop runs iterations of loops they opened inside
+   it, and of no others, which could keep it longer than it has to wait. */
+typedef struct eb_par {
   eb_chunk chunk;
   void *ctx;
   int64_t n, grain, threads, next, bad;
   const char *what;
-  pthread_mutex_t lock;
+  struct eb_par *up, *before, *after; /* the loop whose chunk this one is in, and its neighbours among those open */
+  long in;                            /* the threads in it, but its own */
+  int lock;
 } eb_par;
 static struct {
-  pthread_mutex_t lock;
+  pthread_mutex_t lock; /* sleeping's */
   pthread_cond_t wake;
-  uint64_t state;   /* the loops so far << 17, whether one is open << 16, how many threads are in it */
-  eb_par *loop;
-  long threads, sleeping, room, pid, busy;
+  int list;             /* first, last and a loop's neighbours': held for a few instructions */
+  eb_par *first, *last;
+  uint64_t opened;      /* the loops so far */
+  long threads, idle, sleeping, pid;
 } eb_pool = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};
-#define EB_POOL_OPEN ((uint64_t)1 << 16)
-#define EB_POOL_IN(s) ((long)((s) & 0xffff))
+static _Thread_local eb_par *eb_par_in; /* the loop whose chunk this thread is running */
 static inline void eb_pause(void) {
 #if defined(__x86_64__)
   __builtin_ia32_pause();
 #endif
 }
+static void eb_hold(int *lock) {
+  for (long k = 1; __atomic_exchange_n(lock, 1, __ATOMIC_ACQUIRE);)
+    for (; __atomic_load_n(lock, __ATOMIC_RELAXED); k++)
+      if (k % 1024) eb_pause(); else sched_yield();
+}
+static void eb_release(int *lock) { __atomic_store_n(lock, 0, __ATOMIC_RELEASE); }
 static long eb_pool_ns(void) {
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
@@ -3854,51 +3867,68 @@ static long eb_pool_ns(void) {
 #define EB_RUN_NS 25000
 static void eb_par_work(eb_par *p) {
   int64_t size = p->grain;
+  eb_par *was = eb_par_in;
   long from = eb_pool_ns();
+  eb_par_in = p;
   for (;;) {
     int64_t left = p->n - __atomic_load_n(&p->next, __ATOMIC_RELAXED), share = left / (2 * p->threads), least = size < p->grain ? size : p->grain;
-    if (left <= 0) return;
+    if (left <= 0) break;
     int64_t take = size < share ? size : share;
     if (take < least) take = least;
     int64_t lo = __atomic_fetch_add(&p->next, take, __ATOMIC_RELAXED); /* others may have taken some since: then the share was a little large */
-    if (lo >= p->n || lo > __atomic_load_n(&p->bad, __ATOMIC_RELAXED)) return;
+    if (lo >= p->n || lo > __atomic_load_n(&p->bad, __ATOMIC_RELAXED)) break;
     if (take > p->n - lo) take = p->n - lo;
     const char *what = p->chunk(p->ctx, lo, lo + take);
     if (what) {
-      pthread_mutex_lock(&p->lock);
+      eb_hold(&p->lock);
       if (lo < p->bad) __atomic_store_n(&p->bad, lo, __ATOMIC_RELAXED), p->what = what;
-      pthread_mutex_unlock(&p->lock);
+      eb_release(&p->lock);
     }
     long now = eb_pool_ns(), took = now - from;
     double fits = (double)take * EB_RUN_NS / (took > 0 ? took : 1), most = 4.0 * take;
     size = fits < 1 ? 1 : (int64_t)(fits < most ? fits : most), from = now;
   }
+  eb_par_in = was;
+}
+/* a loop with iterations left, the first opened, joined; or 0. within: only
+   one inside that loop */
+static eb_par *eb_pool_join(const eb_par *within) {
+  eb_hold(&eb_pool.list);
+  eb_par *p = eb_pool.first;
+  for (; p; p = p->after) {
+    if (__atomic_load_n(&p->next, __ATOMIC_RELAXED) >= p->n || __atomic_load_n(&p->in, __ATOMIC_RELAXED) >= p->threads - 1) continue;
+    const eb_par *up = p->up;
+    while (within && up && up != within) up = up->up;
+    if (within && !up) continue;
+    __atomic_fetch_add(&p->in, 1, __ATOMIC_RELAXED);
+    break;
+  }
+  eb_release(&eb_pool.list);
+  return p;
+}
+static void eb_pool_help(eb_par *p) {
+  eb_par_work(p);
+  __atomic_fetch_sub(&p->in, 1, __ATOMIC_RELEASE); /* p may be gone from here on */
 }
 static void *eb_pool_thread(void *arg) {
-  uint64_t seen = (uint64_t)(uintptr_t)arg; /* the last loop it had to do with */
+  (void)arg;
   for (;;) {
-    uint64_t s;
+    eb_par *p;
+    uint64_t seen = __atomic_load_n(&eb_pool.opened, __ATOMIC_ACQUIRE);
     long since = eb_pool_ns();
-    for (long k = 1;; k++) {
-      s = __atomic_load_n(&eb_pool.state, __ATOMIC_ACQUIRE);
-      if (s >> 17 != seen && (s & EB_POOL_OPEN)) break;
-      eb_pause();
-      if (k % 64 || eb_pool_ns() - since < 100000) continue;
+    for (long k = 1; !(p = eb_pool_join(0)); seen = __atomic_load_n(&eb_pool.opened, __ATOMIC_ACQUIRE)) {
+      while (__atomic_load_n(&eb_pool.opened, __ATOMIC_ACQUIRE) == seen && (k++ % 64 || eb_pool_ns() - since < 100000)) eb_pause();
+      if (__atomic_load_n(&eb_pool.opened, __ATOMIC_ACQUIRE) != seen) continue;
       pthread_mutex_lock(&eb_pool.lock);
-      eb_pool.sleeping++;
-      while (s = __atomic_load_n(&eb_pool.state, __ATOMIC_SEQ_CST), s >> 17 == seen || !(s & EB_POOL_OPEN))
-        pthread_cond_wait(&eb_pool.wake, &eb_pool.lock);
-      eb_pool.sleeping--;
+      __atomic_fetch_add(&eb_pool.sleeping, 1, __ATOMIC_SEQ_CST);
+      while (!(p = eb_pool_join(0))) pthread_cond_wait(&eb_pool.wake, &eb_pool.lock);
+      __atomic_fetch_sub(&eb_pool.sleeping, 1, __ATOMIC_RELAXED);
       pthread_mutex_unlock(&eb_pool.lock);
       break;
     }
-    seen = s >> 17;
-    while (s >> 17 == seen && (s & EB_POOL_OPEN) && EB_POOL_IN(s) < __atomic_load_n(&eb_pool.room, __ATOMIC_RELAXED))
-      if (__atomic_compare_exchange_n(&eb_pool.state, &s, s + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        eb_par_work(eb_pool.loop);
-        __atomic_fetch_sub(&eb_pool.state, 1, __ATOMIC_RELEASE);
-        break;
-      }
+    __atomic_fetch_sub(&eb_pool.idle, 1, __ATOMIC_RELAXED);
+    eb_pool_help(p);
+    __atomic_fetch_add(&eb_pool.idle, 1, __ATOMIC_RELAXED);
   }
   return 0;
 }
@@ -3907,34 +3937,49 @@ static const char *eb_kh_par(eb_chunk chunk, void *ctx, int64_t n, int64_t grain
   static long processors;
   if (!processors) processors = sysconf(_SC_NPROCESSORS_ONLN);
   const char *e = getenv("EB_THREADS");
-  long want = e && *e ? atol(e) : processors;
-  if (want > 256) want = 256;
-  if (want > (n - 1) / grain + 1) want = (long)((n - 1) / grain + 1);
-  if (eb_pool.pid != (long)getpid()) { /* the first loop, or a fork's child */
+  long most = e && *e ? atol(e) : processors;
+  if (most > 256) most = 256;
+  long want = most > (n - 1) / grain + 1 ? (long)((n - 1) / grain + 1) : most;
+  if (!eb_par_in && eb_pool.pid != (long)getpid()) { /* the first loop, or a fork's child */
     pthread_mutex_init(&eb_pool.lock, 0), pthread_cond_init(&eb_pool.wake, 0);
-    eb_pool.state = 0, eb_pool.threads = eb_pool.sleeping = eb_pool.busy = 0;
+    eb_pool.first = eb_pool.last = 0, eb_pool.list = 0;
+    eb_pool.threads = eb_pool.idle = eb_pool.sleeping = 0;
     eb_pool.pid = (long)getpid();
   }
-  if (want < 2 || eb_pool.busy) return chunk(ctx, 0, n); /* a loop within a chunk of another: in order */
-  eb_par p = {chunk, ctx, n, grain, want, 0, INT64_MAX, 0, PTHREAD_MUTEX_INITIALIZER};
-  eb_pool.busy = 1;
-  uint64_t s = __atomic_load_n(&eb_pool.state, __ATOMIC_RELAXED) >> 17;
-  while (eb_pool.threads < want - 1) { /* fewer than wanted: slower, no more */
+  if (want < 2) return chunk(ctx, 0, n);
+  eb_par p = {.chunk = chunk, .ctx = ctx, .n = n, .grain = grain, .threads = want, .bad = INT64_MAX, .up = eb_par_in};
+  eb_hold(&eb_pool.list);
+  while (eb_pool.threads < most - 1 && __atomic_load_n(&eb_pool.idle, __ATOMIC_RELAXED) < want - 1) { /* fewer than wanted: slower, no more */
     pthread_t t;
-    if (pthread_create(&t, 0, eb_pool_thread, (void *)(uintptr_t)s)) break;
+    if (pthread_create(&t, 0, eb_pool_thread, 0)) break;
     pthread_detach(t), eb_pool.threads++;
+    __atomic_fetch_add(&eb_pool.idle, 1, __ATOMIC_RELAXED);
   }
-  eb_pool.loop = &p;
-  __atomic_store_n(&eb_pool.room, want - 1, __ATOMIC_RELAXED);
-  pthread_mutex_lock(&eb_pool.lock); /* so that one about to sleep sees it, or is woken */
-  __atomic_store_n(&eb_pool.state, (s + 1) << 17 | EB_POOL_OPEN, __ATOMIC_SEQ_CST);
-  if (eb_pool.sleeping) pthread_cond_broadcast(&eb_pool.wake);
-  pthread_mutex_unlock(&eb_pool.lock);
+  p.before = eb_pool.last;
+  if (p.before) p.before->after = &p; else eb_pool.first = &p;
+  eb_pool.last = &p;
+  __atomic_fetch_add(&eb_pool.opened, 1, __ATOMIC_RELEASE);
+  eb_release(&eb_pool.list);
+  __atomic_thread_fence(__ATOMIC_SEQ_CST); /* one about to sleep sees the loop, or is seen here */
+  if (__atomic_load_n(&eb_pool.sleeping, __ATOMIC_SEQ_CST)) {
+    pthread_mutex_lock(&eb_pool.lock);
+    if (want > 8) pthread_cond_broadcast(&eb_pool.wake);
+    else for (long i = 1; i < want; i++) pthread_cond_signal(&eb_pool.wake);
+    pthread_mutex_unlock(&eb_pool.lock);
+  }
   eb_par_work(&p);
-  __atomic_fetch_and(&eb_pool.state, ~EB_POOL_OPEN, __ATOMIC_ACQ_REL);
-  for (long k = 1; EB_POOL_IN(__atomic_load_n(&eb_pool.state, __ATOMIC_ACQUIRE)); k++)
-    if (k % 1024) eb_pause(); else sched_yield();
-  eb_pool.busy = 0;
+  eb_hold(&eb_pool.list);
+  if (p.before) p.before->after = p.after; else eb_pool.first = p.after;
+  if (p.after) p.after->before = p.before; else eb_pool.last = p.before;
+  eb_release(&eb_pool.list);
+  uint64_t seen = 0; /* those still in it may have opened loops, whose iterations are what this one waits for */
+  for (long k = 1; __atomic_load_n(&p.in, __ATOMIC_ACQUIRE); k++) {
+    uint64_t now = __atomic_load_n(&eb_pool.opened, __ATOMIC_ACQUIRE);
+    eb_par *q = now != seen ? eb_pool_join(&p) : 0;
+    if (q) eb_pool_help(q);
+    else if (seen = now, k % 1024) eb_pause();
+    else sched_yield();
+  }
   return p.what;
 }
 static const eb_kh eb_kh_table = {

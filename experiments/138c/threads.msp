@@ -1,0 +1,17 @@
+; 138c's tree over EB_THREADS threads
+(import "../../lib/slices.eb")
+(import "../../lib/c.eb")
+(import "../../lib/parallel.eb")
+(def (mixed x) `(let a (*% (+% ~x 40503) 2654435761) (let b (*% (bit-xor a (bit-shr a 29)) 6364136223846793005) (let c (*% (bit-xor b (bit-shr b 31)) 1181783497276652981) (bit-shr (bit-xor c (bit-shr c 30)) 24)))))
+(def (tree grain)                    ; a leaf is grain numbers or fewer
+  `(fn (x) (letrec sum (fn (lo hi)
+     (if (<= (- hi lo) ~(lift grain))
+         (letrec go (fn (i s) (if (>= i hi) s (go (+ i 1) (+% s ~(mixed `(vector-ref x i)))))) (go lo 0))
+         (let mid (/ (+ lo hi) 2)
+           ~(par-blocks `2 1 `0 (fn (b e) `(if (= ~b 0) (sum lo mid) (sum mid hi))) (fn (a b) `(+% ~a ~b))))))
+     (sum 0 (vector-length x)))))
+(def ints '(slice i64))
+(def (random n s) (letrec go (fn (n s acc) (if (= n 0) (list->vector acc) (go (- n 1) (mod (+ (* s 1103515245) 12345) 2147483648) (cons (mod s 1000) acc)))) (go n s nil)))
+(def k (c-load (kernel 'tree (list ints) 'i64 (tree 100))))
+(def xs (random 20000 5))
+(print (car (letrec go (fn (n rs) (if (= n 0) rs (go (- n 1) (cons (k xs) rs)))) (go 50 nil))))
