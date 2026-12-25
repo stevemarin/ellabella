@@ -128,12 +128,29 @@ KINDS: dict[str, tuple[str, tuple[str, ...], str, str]] = {
     "vec2": ("vec", ("int", "int"), "vector({0}, {1})", "[{0}, {1}]"),
     "l2v": ("vec", ("list",), "list->vector({0})", "{0}"),
     "mset": ("map", ("map", "int", "int"), "map_set({0}, {1}, {2})", "({0} | {{{1}: {2}}})"),
+    # what is typed by habit (151)
+    "pow": ("int", ("int", "small"), "({0} ** {1})", "power({0}, {1})"),
+    "fpow": ("float", ("float", "small"), "({0} ** {1})", "fpow({0}, {1})"),
+    "later": ("int", ("int",), "later({0})", "({0} * -3)"),
+    "in": ("bool", ("int", "list"), "({0} in {1})", "({0} in {1})"),
+    "notin": ("bool", ("int", "vec"), "({0} not in {1})", "({0} not in {1})"),
+    "ins": ("bool", ("str", "str"), "({0} in {1})", "({0} in {1})"),
+    "inm": ("bool", ("int", "map"), "({0} in {1})", "({0} in {1})"),
+    "fstr": ("str", ("int", "str"), 'f"<{{({0})}}|{{({1}):3}}|{{({1}):<3}}>"', 'f"<{{({0})}}|{{({1}):>3}}|{{({1}):<3}}>"'),
+    "fixed": ("str", ("float",), 'f"{{({0}):9.2f}}"', "fixed({0})"),
+    "slice": ("str", ("str", "at", "at"), "{0}[{1}..{2}]", "cut({0}, {1}, {2})"),
+    "vslice": ("vec", ("vec", "at", "at"), "{0}[{1}..{2}]", "cut({0}, {1}, {2})"),
+    "comp": ("list", ("list", "int"), "[{1} for {a} in {0}]", "[{1} for {a} in {0}]"),
+    "compif": ("list", ("list", "bool"), "[{a} for {a} in {0} if {1}]", "[{a} for {a} in {0} if {1}]"),
+    "comp2": ("list", ("list", "int"), "[{1} for {a} in {0} for {b} in 0..{a} % 3]", "[{1} for {a} in {0} for {b} in range({a} % 3)]"),
+    "mcomp": ("map", ("list", "int"), "{{{a}: {1} for {a} in {0}}}", "{{{a}: {1} for {a} in {0}}}"),
     # lines only: a local def that recurs, as a tail call and not, called once
     "tail": ("int", ("small", "int", "int"), "", "loop(range({0}, 0, -1), {1}, lambda {a}, {b}: {2})"),
     "deep": ("int", ("small", "int", "int"), "", "deep({0}, lambda: {1}, lambda {a}: {2})"),
 }
 BINDS = {"for": ("int", "int"), "range": ("int", "int"), "while": ("int", "int"), "foldl": ("int", "int"),
-         "ffor": ("int", "float"), "map": ("int",), "filter": ("int",), "tail": ("int", "int"),
+         "ffor": ("int", "float"), "map": ("int",), "filter": ("int",), "comp": ("int",), "compif": ("int",),
+         "comp2": ("int", "int"), "mcomp": ("int",), "tail": ("int", "int"),
          "deep": ("int",)}  # fmt: skip
 TYPES = ("int", "float", "bool", "str", "list", "vec", "map")
 LEAST: dict[str, object] = {"int": 0, "small": 0, "tiny": 0, "float": 0.0, "bool": False, "str": "", "list": (), "vec": (),
@@ -319,7 +336,33 @@ def deep(n: int, base: Callable[[], int], f: Callable[[int], int]) -> int:
     return sum(xs, base())
 
 
-HELPERS = {"mul": mul, "fdiv": fdiv, "ffloor": ffloor, "ratio": ratio, "index": index, "rest": rest, "loop": loop, "fold": fold, "deep": deep}
+def power(a: int, b: int) -> int:
+    if a.bit_length() * b > BITS:
+        raise TooBig
+    r: int = a**b
+    return r
+
+
+def fpow(a: float, b: int) -> float:
+    try:
+        r: float = a**b
+    except OverflowError:
+        raise TooBig from None
+    return r
+
+
+def fixed(x: float) -> str:
+    return f"{x:9.2f}" if math.isfinite(x) else f"{'+nan.0' if math.isnan(x) else '+inf.0' if x > 0 else '-inf.0':>9}"
+
+
+def cut[S: (str, list[int])](xs: S, a: int, b: int) -> S:
+    if not 0 <= a <= b <= len(xs):
+        raise IndexError
+    return xs[a:b]
+
+
+HELPERS = {"mul": mul, "fdiv": fdiv, "ffloor": ffloor, "ratio": ratio, "index": index, "rest": rest, "loop": loop, "fold": fold, "deep": deep,
+           "power": power, "fpow": fpow, "fixed": fixed, "cut": cut}  # fmt: skip
 
 
 def python(p: Program) -> object:
@@ -376,6 +419,7 @@ def source(ps: list[Program]) -> str:
     calls = ",\n        ".join(f"try(() => {call(p, f'p{i}')})" for i, p in enumerate(ps))
     return (
         'import "@std/std.ella" compile filter min max abs join split_lines\n'
+        + "def later(x, y = x * 4): x - y\n"
         + "\n".join(defs)
         + f"\n@compile\ndef all(k):\n    [\n        {calls}\n    ]\n"
         + "def one(r): print(string_append(if car(r): \"value \" else: \"error \", if car(r): show(cdr(r)) else: "
@@ -392,7 +436,8 @@ def tier(src: str, flags: list[str], where: str) -> list[str]:
     r = memo.run([*EB, *flags, path], capture_output=True, text=True, cwd=ROOT, timeout=1800, check=False, env=ENV)
     out = r.stdout.splitlines()
     want = "compiled " + ("#t" if not {"--interpret", "--eager"} & set(flags) else "#f")
-    if not out or out[-1].replace("true", "#t").replace("false", "#f") != want:
+    last = out[-1].replace("true", "#t").replace("false", "#f") if out else ""
+    if last != want and not ("--eager" in flags and last == "compiled #t"):  # all may run long enough to be compiled
         return [f"the file didn't run: {(r.stdout + r.stderr)[-1500:]}"]
     return [line.replace(where, "") for line in out[:-1]]
 

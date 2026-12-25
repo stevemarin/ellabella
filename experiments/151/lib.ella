@@ -1,0 +1,4 @@
+# defaults for 151: a library's work where it is imported, and through a rename
+export greet scaled
+def greet(name: str, greeting: str = "hello", mark = "!") -> str: f"{greeting}, {name}{mark}"
+def scaled(xs, by = length(xs)): [x * by for x in xs]

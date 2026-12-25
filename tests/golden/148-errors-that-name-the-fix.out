@@ -76,7 +76,7 @@
 !! habits.ella:2:7: error[unbound]: unbound variable str
     2 | print(str(total([1, 2])), True)
       |       ^^^
-      = hint: show(x) is x as text; string_append joins texts, and std.ella's fmt puts values in one
+      = hint: show(x) is x as text; string_append joins texts, and f"{x}" puts values in one
 !! habits.ella:2:27: error[unbound]: unbound variable True
     2 | print(str(total([1, 2])), True)
       |                           ^^^^

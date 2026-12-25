@@ -145,11 +145,6 @@
     2 |     if n == 0: error("ran out with", xs)
       |                ^^^^^
 --- the slips AoC 2026 met, each with its hint
-=== x in xs outside a for (slip-in.ella, status 1)
-!! slip-in.ella:2:11: error[unbound]: unbound variable in
-    2 | found = 2 in xs
-      |           ^^
-      = hint: x in xs is part of a for (for x in xs: body), not an expression: has?(s, x) tests a set
 === print x (slip-print.ella, status 1)
 !! slip-print.ella:2:1: error[statement]: print isn't a splice, so a line that starts with it isn't a statement: a call is written print(...)
     2 | print xs

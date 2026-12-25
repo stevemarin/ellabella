@@ -357,6 +357,14 @@
         (if (map-has? m kk) (map-get m kk)
             (error (string-append "index: a key proof for another map: " (clip (show-value kk) 30) " isn't in this one"))))
       (m-words! (if (map-has? m k) (make-record 'some (map-get m k)) (make-record 'none)))))
+(def (index-slice x k)              ; s[lo..hi], v[lo..hi] (151)
+  (let* ((lo (record-get k 'index-span 0)) (hi (record-get k 'index-span 1)) (n (if (str? x) (string-length x) (vector-length x))))
+    (do (if (and (int? lo) (int? hi)) nil (error (string-append "a slice goes from an integer to one, not " (show-value lo) ".." (show-value hi))))
+        (if (and (<= 0 lo) (and (<= lo hi) (<= hi n))) nil
+            (error (string-append "the slice " (show-value lo) ".." (show-value hi) " is out of range for length " (show-int n))))
+        (if (str? x) (substring x lo hi)
+            (let b (transient (vector))
+              (letrec go (fn (i) (if (= i hi) (freeze! b) (do (push! b (vector-ref x i)) (go (+ i 1))))) (go lo)))))))
 (def (record-from a)               ; make-record's arguments: a tag and up to 16 fields
   (let n (vector-length a)
     (cond ((= n 1) (make-record (vector-ref a 0)))
@@ -470,6 +478,7 @@
    (list 'index -1 (fn (a) (let r (do (if (str? (st 63)) (site-note! (st 63) a) nil) (staged-index (a0 a) (frame->list a 1)))
                              (cond ((not (eq? r #f)) r)
                                    ((map? (a0 a)) (index-map (a0 a) (a1 a))) ((record? (a0 a)) (let f (ex-instance-fn 'at (a0 a)) (if (eq? f #f) (error (string-append "xs[k] indexes a vector, a string, a map or a record with an indexed instance, not " (clip (err-show (a0 a)) 40))) (f (a0 a) (frame->list a 1)))))   ; indexed's (139)
+                                   ((and (record-of? (a1 a) 'index-span) (or (str? (a0 a)) (vector? (a0 a)))) (index-slice (a0 a) (a1 a)))   ; (151)
                                    ((str? (a0 a)) (string-ref (a0 a) (in-range "string-ref" (a1 a) (string-length (a0 a)))))
                                    ((or (pair? (a0 a)) (null? (a0 a)))   ; (104)
                                     (error (string-append "xs[k] indexes a vector, a string or a map, not a list: "

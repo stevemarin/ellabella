@@ -1,0 +1,94 @@
+# 151 — what is typed by habit
+#
+#   ./eb experiments/151-by-habit.ella
+#
+# Forms that every program from another language starts with, and that were
+# errors here:
+#
+#   x in xs, x not in xs    in a list or a vector by ==, a map or a set by
+#                           key, a string for a string in it
+#   a ** b                  exact for integers, of any size; binds as
+#                           Python's: -2 ** 2 is -4, 2 ** 3 ** 2 is 2 ** 9
+#   f"{x} {x:8} {x:.2f}"    any expression in the { }, a width as fmt's
+#   [e for x in xs if c]    and {k: v for ...}: several fors, patterns
+#   def f(x, y = e)         a call may leave out the last arguments; e sees
+#                           the parameters before it
+#   s[lo..hi], v[lo..hi]    as an array's
+#
+# The acceptance test: each interpreted and compiled, and what a mistake in
+# one says.
+
+import "../lib/std.ella" compile
+import "151/lib.ella" greet(hail) scaled
+
+print("=== in")
+xs = [3, 1, 2]
+ages = {"ada": 36, "bob": 25}
+print(1 in xs, 5 in xs, 5 not in xs, not 1 in xs, [1] in [[1], [2]])
+print("nan" in "banana", "x" in "banana", 2 in vector(1, 2), "ada" in ages, 36 in ages, 7 in 0..10)
+
+print("=== **")
+print(2 ** 10, 2 ** 100, (-3) ** 3, 7 ** 0, -2 ** 2, 2 ** 3 ** 2, 2 * 3 ** 2)
+print(2.0 ** -1, 2 ** 0.5, 2.5 ** 2, foldl((**), 2, [2, 3]))
+
+print("=== f-strings")
+name = "Ada"
+n = 7
+print(f"{name} has {n}, twice {n * 2}; {xs} {{braces}} \"quotes\"")
+print(f"[{name:8}] [{name:<8}] [{n:4}] [{n:<4}] {f"<{name}>"} {map_get(ages, "ada", 0)}")
+print(
+    f"{2 / 3:.2f} {1234.5:.1f} {2.675:.2f} {0.125:.2f} {0.375:.2f} {-0.001:.2f} {3:.2f} [{-1.5:8.2f}] {1.0e22:.1f} {1.0 / 0.0:.2f}"
+)
+print(f"", f"plain", f"{"a string"}" == "a string")
+
+print("=== comprehensions")
+print([x * x for x in xs], [x for x in 0..10 if x % 2 == 0], [[x, y] for x in 0..3 for y in 0..x])
+print({x: x * x for x in xs}, [a + b for [a, b] in [[1, 2], [3, 4]]], [k for k . v in [1 . 2, 3 . 4] if v > 2])
+print([[row * col for col in 1..4] for row in 1..4], [c for c in xs if c > 1 if c < 3], [x for x in nil])
+
+print("=== default arguments")
+def pad(s: str, n: int = 5, c: str = ".") -> str: if string_length(s) >= n: s else: pad(string_append(s, c), n, c)
+def area(w, h = w): w * h
+def counted(from = 0, step = 1): [from + k * step for k in 0..3]
+def total([a, b], more = 0): a + b + more
+print(pad("a"), pad("a", 3), pad("a", 3, "-"), "b" >>> pad, "b" >>> pad(it, 3))
+print(
+    area(3),
+    area(3, 4),
+    [area(x) for x in xs],
+    counted(),
+    counted(5),
+    counted(5, 10),
+    total([1, 2]),
+    total([1, 2], 3)
+)
+print(hail("Ada"), hail("Ada", "hi"), hail("Ada", "hi", "?"), scaled([1, 2, 3]), scaled([1, 2, 3], 10))
+print("while the file is built:", $lift(length(scaled([1, 2]))), $lift(hail("you")))
+
+print("=== slices")
+v = vector(1, 2, 3, 4)
+print("hello"[1..3], "hello"[0..0] == "", v[1..3], v[0..=1], "hello"[1..string_length("hello")])
+
+print("=== compiled")
+@compile
+def work(xs, k):
+    evens = [x ** 2 for x in xs if x % 2 == 0]
+    label = f"{k}: {length(evens)} of {length(xs):3} {k / 7:.2f}"
+    [label, evens, k in evens, 4 not in evens, pad(label[0..2]), area(k), {x: x in evens for x in [k, 4]}]
+print(work(0..9, 3))
+print(work(0..9, 3) == work(xs, 3), work(xs, 3))
+
+print("=== one if after another")
+def sizes(a, b):
+    if a > 1:
+        print("a is big")
+    if b > 1:
+        print("b is big")
+    else:
+        print("b is small")
+sizes(2, 1)
+
+print("=== mistakes")
+def sh(script): trim(cdr(run_process(["sh", "-c", script], "")))
+for file in ["number", "nothing", "order", "call", "inner", "hole", "spec", "power", "slice", "type", "clause"]:
+    print(sh(f"../eb 151/{file}.ella 2>&1"))

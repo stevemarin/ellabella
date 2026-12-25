@@ -41,6 +41,9 @@ enum TokenType {
   RBRACE,
   STMT_PROBE,
   ERROR_SENTINEL,
+  FSTRING_TEXT, // in f"..." (151): the text up to a { } or the end
+  HOLE_OPEN,
+  HOLE_CLOSE,
 };
 
 typedef struct {
@@ -213,8 +216,41 @@ static int line_end(Scanner *s, TSLexer *lexer, const bool *valid, bool recovery
   return -1;
 }
 
+// In an f-string, outside its { }: its text up to a { or its closing quote,
+// with {{ and }} for braces, or the { itself. The quote is the grammar's.
+static bool fstring_part(Scanner *s, TSLexer *lexer) {
+  bool any = false;
+  for (;;) {
+    int32_t c = lexer->lookahead;
+    lexer->mark_end(lexer);
+    if (lexer->eof(lexer) || c == '"') break;
+    advance(lexer);
+    if (c == '\\') {
+      c = lexer->lookahead;
+      if (c != 'n' && c != 't' && c != '"' && c != '\\' && c != '\n') return false;
+      advance(lexer);
+    } else if (c == '{' || c == '}') {
+      if (lexer->lookahead == c) {
+        advance(lexer);
+      } else if (c == '{' && !any) {
+        lexer->mark_end(lexer);
+        s->depth++;
+        return emit(lexer, HOLE_OPEN);
+      } else if (c == '{') {
+        break; // marked before it
+      } else {
+        return false; // a } alone
+      }
+    }
+    any = true;
+  }
+  return any && emit(lexer, FSTRING_TEXT);
+}
+
 static bool scan(Scanner *s, TSLexer *lexer, const bool *valid) {
   bool recovery = valid[ERROR_SENTINEL];
+
+  if (valid[FSTRING_TEXT] && !recovery) return fstring_part(s, lexer);
 
   while (lexer->lookahead == ' ' || lexer->lookahead == '\r' || lexer->lookahead == '\f' ||
          lexer->lookahead == '\t') {
@@ -242,6 +278,13 @@ static bool scan(Scanner *s, TSLexer *lexer, const bool *valid) {
 
   int32_t c = lexer->lookahead;
   if (c == '#') return false;
+
+  if (c == '}' && valid[HOLE_CLOSE] && !recovery) {
+    advance(lexer);
+    lexer->mark_end(lexer);
+    if (s->depth > 0) s->depth--;
+    return emit(lexer, HOLE_CLOSE);
+  }
 
   // a bracket or comma that ends a block in brackets: its last line ends,
   // then its blocks

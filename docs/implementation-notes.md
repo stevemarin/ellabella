@@ -835,6 +835,11 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   `/tmp/eb-c-UID`; one that couldn't be made says why after `none:`.
 - Since 150 a name a `.ella` file neither defines nor imports is looked up in std.ella if it is one of lib/expand.eb's
   `common-names`; a new one there must not be a primitive's or the prelude's.
+- Since 151 `def f(x, y = e)` is read as the def of `f` and one of `f·d1`, whose entry in state 19 lists the numbers of
+  arguments; lib/expand.eb's `fill-defaults` goes over each form once it is built, only in a program that has defaults,
+  and makes `(f a)` a call of `f·d1`. A call that code makes while the program runs isn't gone over. An f-string is one
+  token (`fstr`) that holds its expressions' tokens; the formatter and the editor grammar's scanner find its end by the
+  same rule, so a change to one is a change to the three.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-done.md record results.
 - `tests/golden/`: expected output of every experiment, interpreted (`NN.out`) and compiled where that differs

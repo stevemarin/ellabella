@@ -76,7 +76,6 @@ cases = [
     ["car of a number", [], "run-type.ella"],
     ["error(...) in compiled code", [], "compiled.ella"],
     "--- the slips AoC 2026 met, each with its hint",
-    ["x in xs outside a for", [], "slip-in.ella"],
     ["print x", [], "slip-print.ella"],
     ["m[k] on a map is an option", [], "slip-option.ella"],
     ["a list indexed", [], "slip-list-index.ella"],

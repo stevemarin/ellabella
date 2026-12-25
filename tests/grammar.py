@@ -139,6 +139,8 @@ def form_pos(n: Node, text: Text) -> Pos | None:
         n = n.named_children[0]
     if n.type in ATOMS or folded(n):
         return None
+    if n.type == "fstring" and not any(c.type == "hole" for c in n.named_children):  # f"a", a string
+        return None
     op = operator_token(n)
     return text.pos((op or n).start_point)
 
@@ -171,7 +173,8 @@ def type_nodes(n: Node) -> list[Node]:
         return []
     out = [c for c in [n.child_by_field_name("result")] if c is not None]
     for ps in params:
-        out += [v for c in ps.named_children if c.type == "labeled" and type_shaped(v := child(c, "value"))]
+        named = [child(c, "parameter") if c.type == "default" else c for c in ps.named_children]  # x: t = e (151)
+        out += [v for c in named if c.type == "labeled" and type_shaped(v := child(c, "value"))]
     return out
 
 
@@ -341,7 +344,7 @@ def form_reading(file: Form, text: list[str]) -> Reading:
 
 
 # ------------------------------------------------------------------ comparing
-MEANT = {"experiments/148/for-pair.ella"}  # the reader's errors about what a form means, which the grammar parses
+MEANT = {"experiments/148/for-pair.ella", "experiments/151/order.ella"}  # the reader's errors about what a form means, which the grammar parses
 
 
 def order(x: tuple[Pos | None, Pos | None]) -> tuple[Pos, Pos]:

@@ -1895,3 +1895,37 @@
 ;; (std-dir "vendor/yyjson"): where that directory of the one the native
 ;; program was built with is, for json-c and its like
 (def~ (std-dir p) (lift (string-append (stdlib-dir) (string-append "/" (syntax->datum p)))))
+;; ------------------------------------------------- what is typed by habit (151)
+;; x in xs reads as (in x xs), a ** b as (** a b), and f"{x:8}" as (%wide (%text x) 8).
+(def (in x xs)                         ; by ==, but in a map or a set by key, and in a string a string
+  (cond ((null? xs) #f)
+        ((pair? xs) (letrec go (fn (ys) (if (pair? ys) (if (equal? x (car ys)) #t (go (cdr ys))) #f)) (go xs)))
+        ((map? xs) (map-has? xs x))
+        ((str? xs) (if (str? x) (>= (string-find xs x 0) 0) (error "x in s: in a string, x is a string, not" x)))
+        ((vector? xs) (letrec go (fn (i) (if (= i (vector-length xs)) #f (if (equal? x (vector-ref xs i)) #t (go (+ i 1))))) (go 0)))
+        (else (error "x in xs: xs is a list, a vector, a string, a map or a set, not" xs))))
+(def (** a b)                          ; integers' is exact, at any size
+  (cond ((and (int? a) (int? b))
+         (if (< b 0) (error (string-append (show a) " ** " (show b) " isn't an integer: " (show a) ".0 ** " (show b) " is a float"))
+             (if (= b 0) 1
+                 (letrec go (fn (a b r) (let r (if (= (mod b 2) 1) (* r a) r) (if (= b 1) r (go (* a a) (/ b 2) r)))) (go a b 1)))))
+        ((and (num? a) (num? b)) (pow (if (int? a) (int->float a) a) (if (int? b) (int->float b) b)))
+        (else (error "a ** b takes numbers, not" (if (num? a) b a)))))
+(def (%text x) (if (str? x) x (show x)))
+(def (%wide s n)                       ; s with spaces to n bytes, before it, or for -n after it
+  (let k (- (if (< n 0) (- 0 n) n) (string-length s))
+    (letrec go (fn (k acc) (if (<= k 0) (if (< n 0) (string-append s acc) (string-append acc s)) (go (- k 1) (string-append acc " ")))) (go k ""))))
+(def (%fixed x n)                      ; x with n decimals, rounded exactly, a tie to the even digit
+  (cond ((int? x) (if (= n 0) (show x) (string-append (show x) "." (%zeros n))))
+        ((not (= (- x x) 0.0)) (show x))   ; an infinity or a nan
+        (else
+         (letrec go (fn (y den)         ; |x| is y / den, y's fraction gone when den is large enough
+                      (if (= (floor y) y) (%decimals (= (string-ref (show x) 0) 45) (%whole y 1) den n) (go (* y 2.0) (* den 2))))
+           (go (if (< x 0.0) (- 0.0 x) x) 1)))))
+(def (%whole y k) (if (< y 9007199254740992.0) (* (float->int y) k) (%whole (/ y 2.0) (* k 2))))   ; k * y as an integer, y whole: from 2^53 up it is even
+(def (%zeros n) (if (<= n 0) "" (string-append "0" (%zeros (- n 1)))))
+(def (%decimals neg? y den n)
+  (let* ((top (* y (** 10 n))) (q (/ top den)) (r (* 2 (mod top den)))
+         (m (if (or (> r den) (and (= r den) (= (mod q 2) 1))) (+ q 1) q))
+         (t (show m)) (t (string-append (%zeros (- (+ n 1) (string-length t))) t)) (k (- (string-length t) n)))
+    (string-append (if neg? "-" "") (substring t 0 k) (if (= n 0) "" ".") (substring t k (string-length t)))))

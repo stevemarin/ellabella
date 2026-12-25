@@ -35,7 +35,8 @@ const PREC = {
   sum: 14,
   term: 15,
   unary: 16,
-  postfix: 17,
+  power: 17,
+  postfix: 18,
 };
 
 const sep1 = (rule, by) => seq(rule, repeat(seq(by, rule)));
@@ -60,6 +61,9 @@ module.exports = grammar({
     $._rbrace,
     $._stmt_probe, // never made: valid where a statement may start
     $._error_sentinel, // never made: valid only in error recovery
+    $.text, // an f-string's, between its { } (151)
+    $._hole_open,
+    $._hole_close,
   ],
 
   extras: $ => [/\s/, $.comment],
@@ -220,6 +224,16 @@ module.exports = grammar({
         ].map(([op, p]) =>
           prec.left(p, seq(field('left', $._expression), field('operator', op), field('right', $._expression))),
         ),
+        // x not in xs (151)
+        prec.left(
+          PREC.compare,
+          seq(field('left', $._expression), field('operator', $.not_in), field('right', $._expression)),
+        ),
+        // a ** b: binds tighter than a - before it, not one after it (151)
+        prec.right(
+          PREC.power,
+          seq(field('left', $._expression), field('operator', '**'), field('right', $._expression)),
+        ),
         // a . b, a pair (84): spaced, where a.b is a field
         prec.right(
           PREC.pair,
@@ -230,6 +244,8 @@ module.exports = grammar({
           ),
         ),
       ),
+
+    not_in: $ => seq('not', 'in'),
 
     not_expression: $ => prec(PREC.not, seq(choice('not', token(prec(-1, '.not'))), field('operand', $._expression))),
 
@@ -261,7 +277,10 @@ module.exports = grammar({
 
     keys: $ => seq(alias($._lbracket, '['), sepTrailing($._argument, ','), alias($._rbracket, ']')),
 
-    _argument: $ => choice($._expression, $.labeled),
+    _argument: $ => choice($._expression, $.labeled, $.default),
+
+    // x = e, x: t = e: a parameter with a default, in a def's header (151)
+    default: $ => seq(field('parameter', choice($._expression, $.labeled)), '=', field('value', $._expression)),
 
     // x: e in brackets: a named argument, a typed parameter, a map's entry,
     // a record's field, a key's label
@@ -277,6 +296,7 @@ module.exports = grammar({
         $.identifier,
         $.number,
         $.string,
+        $.fstring,
         $.symbol,
         $.quoted_list,
         $.boolean,
@@ -343,13 +363,31 @@ module.exports = grammar({
     operator_section: $ =>
       seq(
         alias($._lparen, '('),
-        field('operator', choice('+', '-', '*', '/', '//', '%', '+%', '-%', '*%', '==', '<', '<=', '>', '>=', '=', '&', '|', '^', '~', '<<', '>>')),
+        field('operator', choice('+', '-', '*', '**', '/', '//', '%', '+%', '-%', '*%', '==', '<', '<=', '>', '>=', '=', '&', '|', '^', '~', '<<', '>>')),
         alias($._rparen, ')'),
       ),
 
-    list: $ => seq(alias($._lbracket, '['), sepTrailing(choice($._argument, $.spread), ','), alias($._rbracket, ']')),
+    list: $ =>
+      seq(
+        alias($._lbracket, '['),
+        choice(sepTrailing(choice($._argument, $.spread), ','), $.comprehension),
+        alias($._rbracket, ']'),
+      ),
 
-    map: $ => seq(alias($._lbrace, '{'), sepTrailing(choice($._argument, $.spread), ','), alias($._rbrace, '}')),
+    map: $ =>
+      seq(
+        alias($._lbrace, '{'),
+        choice(sepTrailing(choice($._argument, $.spread), ','), $.comprehension),
+        alias($._rbrace, '}'),
+      ),
+
+    // e for x in xs if c, k: v for x in xs (151)
+    comprehension: $ =>
+      seq(field('value', choice($._expression, $.labeled)), $.for_clause, repeat(choice($.for_clause, $.if_clause))),
+
+    for_clause: $ => seq('for', field('header', $._expression)),
+
+    if_clause: $ => seq('if', field('condition', $._expression)),
 
     // .. or ..rest in a list or map pattern (84)
     spread: $ => seq('..', optional(field('name', choice($.identifier, $.it)))),
@@ -380,6 +418,17 @@ module.exports = grammar({
     number: $ => token(/[0-9]+(\.[0-9]+)?(e[+-]?[0-9]+)?/),
 
     string: $ => token(seq('"', repeat(choice(/[^"\\]/, /\\([nt"\\]|\n)/)), '"')),
+
+    // f"text {e} {e:8.2f}" (151)
+    fstring: $ => seq('f"', repeat(choice($.text, $.hole)), token.immediate('"')),
+
+    hole: $ =>
+      seq(
+        alias($._hole_open, '{'),
+        field('value', $._expression),
+        optional(field('format', alias(token(/:[<>]?[0-9]*(\.[0-9]+f)?/), $.format))),
+        alias($._hole_close, '}'),
+      ),
 
     boolean: $ => choice('true', 'false'),
 

@@ -89,10 +89,26 @@
           ((op-byte? c) (op-end s i))
           ((= c #\() (datum-end s (+ i 1) 1))
           (else i))))
-(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." ".+" ".-" ".*" "./" ".%" ".<" ".>" "<<" ">>" "//"))
+(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." ".+" ".-" ".*" "./" ".%" ".<" ".>" "<<" ">>" "//" "**"))
+;; f"a {e:8}" (151) is one token, as a string is; strings and brackets in its
+;; { } may hold a " or a }.
+(def (fstring-start? s j) (and (= (at s j) #\f) (= (at s (+ j 1)) #\")))
+(def (fstring-end s i)                ; after its opening quote: just past its closing one
+  (let c (at s i)
+    (cond ((= c -1) i) ((= c #\\) (fstring-end s (+ i 2))) ((= c #\") (+ i 1))
+          ((= c #\{) (fstring-end s (if (= (at s (+ i 1)) #\{) (+ i 2) (hole-end s (+ i 1) 0))))
+          (else (fstring-end s (+ i 1))))))
+(def (hole-end s i n)                 ; just past the } of a {, n brackets open in it
+  (let c (at s i)
+    (cond ((= c -1) i)
+          ((= c #\") (hole-end s (if (and (= (at s (- i 1)) #\f) (not (name-byte? (at s (- i 2))))) (fstring-end s (+ i 1)) (string-end s (+ i 1))) n))
+          ((or (= c #\() (= c #\[) (= c #\{)) (hole-end s (+ i 1) (+ n 1)))
+          ((or (= c #\)) (= c #\]) (= c #\})) (if (= n 0) (+ i 1) (hole-end s (+ i 1) (- n 1))))
+          (else (hole-end s (+ i 1) n)))))
 (def (token-end s j)
   (let c (at s j)
-    (cond ((digit? c) (float-end s (digits-end s j)))
+    (cond ((fstring-start? s j) (fstring-end s (+ j 2)))
+          ((digit? c) (float-end s (digits-end s j)))
           ((letter? c) (name-end s j))
           ((dotted-word? s j) (name-end s (+ j 1)))
           ((= c #\") (string-end s (+ j 1)))
@@ -102,7 +118,8 @@
           (else (+ j 1)))))
 (def (token-kind s j e)               ; num name str quoted op, or field: p.x, a . without spaces
   (let c (at s j)
-    (cond ((digit? c) 'num)
+    (cond ((fstring-start? s j) 'str)
+          ((digit? c) 'num)
           ((letter? c) 'name)
           ((= c #\") 'str)
           ((= c #\') 'quoted)

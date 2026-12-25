@@ -271,6 +271,8 @@ expressions completely and splices receive them parsed. This avoids Rhombus's en
 - `1..4` is the list `(1 2 3)` and `1..=4` is `(1 2 3 4)` (86).
 - `for x in xs: body` runs `body` for each `x`, for its effects; `x` may be a pattern (87).
 - `for x in xs, acc = 0: acc + x` builds a value: the body's value is the accumulator's next (88); so does `while`.
+- `x in xs`, `a ** b`, `f"{x:8}"`, `[e for x in xs if c]`, `def f(x, y = 2)` and `s[0..2]` are what they are in Python,
+  with a range for its slices (151). There is no `a if c else b`: `if c: a else: b` is an expression.
 
 ```python
 @derive(eq, show)
@@ -320,6 +322,9 @@ Every statement maps to an S-expression the same way:
 | `for x in xs: body` (87)              | `(for (in x xs) body)`                       |
 | `for x in xs, a = e: body` (88)       | `(for (in x xs) (%acc a e) body)`            |
 | `while c, a = e: body` (88)           | `(%while c (%acc a e) body)`                 |
+| `x in xs`, `x not in xs` (151)        | `(in x xs)`, `(not (in x xs))`               |
+| `f"{x} b"` (151)                      | `(string-append (%text x) " b")`             |
+| `[e for x in xs]` (151)               | `(map (fn (x) e) xs)`                        |
 | `(+)`, `(=)`                          | the functions `+` and `=`                    |
 | `x = e` at the top of a file          | `(def x e)`                                  |
 | `x = $e`, any top-level form with `$` | ``~`(def x ~e)``: the form, quoted           |

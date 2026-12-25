@@ -34,7 +34,7 @@ DRIVER = r"""
         ((pair? d) (cons (fmt-bare (car d)) (fmt-bare (cdr d))))
         (else d)))
 (def (fmt-renumbered d m)          ; %d12, a top-level pattern's name from its line: numbered in order
-  (cond ((and (sym? d) (> (string-length (symbol->string d)) 1) (equal? (substring (symbol->string d) 0 2) "%d"))
+  (cond ((and (sym? d) (> (string-length (symbol->string d)) 1) (= (string-ref (symbol->string d) 0) 37) (= (string-ref (symbol->string d) 1) 100))
          (if (map-has? m d) (map-get m d)
              (let x (string->symbol (string-append "%d#" (show (map-size m)))) (do (map-set! m d x) x))))
         ((pair? d) (let a (fmt-renumbered (car d) m) (cons a (fmt-renumbered (cdr d) m))))

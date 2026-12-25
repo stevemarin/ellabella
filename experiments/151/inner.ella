@@ -1,0 +1,4 @@
+def f(x):
+    def g(y, z = 1): y + z
+    g(x)
+print(f(1))

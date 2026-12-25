@@ -565,3 +565,62 @@ foldl((//), n, [2])
       (identifier)
       (list
         (number)))))
+
+==================
+Typed by habit
+==================
+
+def pad(s, n: int = 2 ** 3): f"{s:<8} {n}# {{ok}}"
+[x for x in xs if x not in ys]
+{k: -k ** 2 for k in 0..9}
+
+---
+
+(source_file
+  (statement
+    (identifier)
+    (call
+      (identifier)
+      (arguments
+        (identifier)
+        (default
+          (labeled
+            (identifier)
+            (identifier))
+          (binary_expression
+            (number)
+            (number)))))
+    (fstring
+      (hole
+        (identifier)
+        (format))
+      (text)
+      (hole
+        (identifier))
+      (text)))
+  (list
+    (comprehension
+      (identifier)
+      (for_clause
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (if_clause
+        (binary_expression
+          (identifier)
+          (not_in)
+          (identifier)))))
+  (map
+    (comprehension
+      (labeled
+        (identifier)
+        (unary_expression
+          (binary_expression
+            (identifier)
+            (number))))
+      (for_clause
+        (binary_expression
+          (identifier)
+          (binary_expression
+            (number)
+            (number)))))))

@@ -299,8 +299,35 @@
           (do (if (eq? q name) nil (cx! c i (map-set (cx c i) name q)))
               (if (map-has? (cx c 9) name) nil (cx! c 10 (cons name (cx c 10))))
               (cx! c 9 (map-set (cx c 9) name (cons stage q)))
-              (map-set! (st 19) q #t)       ; at once: a statement with a $ in it may name it before it is run (150)
+              (if (map-has? (st 19) q) nil (map-set! (st 19) q #t))       ; at once: a statement with a $ in it may name it before it is run (150)
+              (arity-of-def! c name)
               q)))))
+;; Default arguments (151). surface.eb makes def f(x, y = 2) the def of f and one
+;; of f·d1, x to f(x, 2), so f's entry in state 19 is the list of the numbers of
+;; arguments it may be given with fewer than all, (1), and not #t; once a form is
+;; built, a call of f with 1 argument is one of f·d1 (fill-defaults). Imports
+;; and renames need nothing: a call's f is already the name of its module's def.
+(def (arity-of-def! c name)            ; name is f·dK: K goes into f's entry
+  (let* ((s (symbol->string name)) (i (dot-at s 0)))
+    (if (or (< i 0) (or (>= (+ i 3) (string-length s)) (not (= (string-ref s (+ i 2)) 100)))) nil
+        (let f (own-binding c (string->symbol (substring s 0 i)))
+          (if (not (sym? f)) nil
+              (let* ((old (map-get (st 19) f nil)) (ks (if (pair? old) old nil)) (k (digits-of s (+ i 3) 0)))
+                (do (map-set! (st 19) '%defaults #t)
+                    (if (in-list? k ks) nil (map-set! (st 19) f (cons k ks))))))))))
+(def (digits-of s i n) (if (= i (string-length s)) n (digits-of s (+ i 1) (+ (* n 10) (- (string-ref s i) 48)))))
+(def (with-defaults a) (if (map-has? (st 19) '%defaults) (fill-defaults a) a))
+(def (fill-defaults a)
+  (cond ((cv-slot? a) (cv-make-slot (cv-slot-key a) (fill-defaults (cv-slot-ast a))))
+        ((and (core? a) (> (vector-length (core-items a)) 0) (not (eq? (vector-ref (core-items a) 0) 'quote)))
+         (let* ((xs (vmap fill-defaults (core-items a))) (h (vector-ref xs 0)) (ks (if (sym? h) (map-get (st 19) h nil) nil)))
+           (if (and (pair? ks) (in-list? (- (vector-length xs) 1) ks))
+               (core (list->vector (cons (arity-name h (- (vector-length xs) 1)) (vec-from xs 1))) (core-where a))
+               (core xs (core-where a)))))
+        (else a)))
+(def (arity-name q k)                  ; f·q3 and 1: f·d1·q3
+  (let* ((s (symbol->string q)) (i (dot-at s 0)) (j (if (< i 0) (string-length s) i)))
+    (string->symbol (string-append (substring s 0 j) "·d" (show-int k) (substring s j (string-length s))))))
 
 ;; Define name in the current module, once. One exception: a program a
 ;; program loads may redefine what an earlier load defined (21 loads 02 and
@@ -342,7 +369,7 @@
 (def (build-module e stage)
   (closed-ast (in-module (st 12) stage
                          (fn () (let acc (cv-acc-new) (acc-code acc (eb-build e (st 6) 1 acc)))))))
-(def (ev-now ast) (eb-ev ast (st 6)))
+(def (ev-now ast) (eb-ev (with-defaults ast) (st 6)))
 (def (define-global! q v) (map-set! (genv-globals (st 6)) q v))
 
 ;; A file's forms, expanded in module c (none: the Python prelude's).
@@ -355,17 +382,18 @@
         (if (null? c) nil (st-set! 14 (cx c 8)))
         (st-set! 26 'code)
         (protect (fn () (do (if (null? c) nil (ex-each (fn (f) (predefine! c f)) forms))
-                            (append common (flat-map (fn (f) (located-at f (fn () (expand f)))) forms))))
+                            (append common (flat-map (fn (f) (map with-defaults (located-at f (fn () (expand f))))) forms))))
                  (fn () (do (st-set! 12 saved-ctx) (st-set! 14 saved-sp) (st-set! 26 saved-b)
                             (if (null? c) nil
-                                (ex-each (fn (x) (map-set! (st 19) (own-binding c x) #t)) (cx c 10)))))))))
+                                (ex-each (fn (x) (let q (own-binding c x) (if (map-has? (st 19) q) nil (map-set! (st 19) q #t)))) (cx c 10)))))))))
 (def (predefine! c f)              ; module scope is letrec*: forward references are fine
   (if (core? f)
       (let fs (core-items f)
         (cond ((and (>= (vector-length fs) 3) (eq? (vector-ref fs 0) 'def))
                (let* ((x (vector-ref fs 1))
                       (name (if (and (core? x) (> (vector-length (core-items x)) 0)) (vector-ref (core-items x) 0) x)))
-                 (if (sym? name) (do (cx! c 19 (map-set (cx c 19) name (core-where f))) (ctx-define c name 0)) nil)))
+                 (if (sym? name) (do (cx! c 19 (map-set (cx c 19) name (core-where f)))
+                                    (let q (ctx-define c name 0) (if (cx c 18) (map-set! (st 19) q #t) nil))) nil)))   ; a REPL's new f has the new one's defaults
               ((and (= (vector-length fs) 3) (eq? (vector-ref fs 0) 'def~) (sym? (vector-ref fs 1)))
                (ctx-define c (vector-ref fs 1) -1))
               (else nil)))

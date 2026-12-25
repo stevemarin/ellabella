@@ -11,7 +11,6 @@
    raised.ella -> only a run finds it [error]
    run-type.ella -> only a run finds it [type]
    slip-float.ella -> only a run finds it [type]
-   slip-in.ella -> the same report [unbound]
    slip-list-index.ella -> only a run finds it [index]
    slip-option.ella -> the same report [type]
    slip-print.ella -> the same report [statement]
@@ -36,7 +35,7 @@
    unbound-local.ella -> the same report [unbound]
    unbound-typo.ella -> the same report [unbound]
    zero.ella -> only a run finds it [zero]
-same: 26 run time only: 11 different: 0 of 37
+same: 25 run time only: 11 different: 0 of 36
 
 === the editor's text, from stdin
 status 1

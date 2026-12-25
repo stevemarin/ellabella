@@ -3,6 +3,9 @@
 
 (comment) @comment
 (string) @string
+(fstring) @string
+(hole (format) @string.special)
+(hole ["{" "}"] @punctuation.special)
 (number) @number
 (boolean) @boolean
 (nil) @constant.builtin

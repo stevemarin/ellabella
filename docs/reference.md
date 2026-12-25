@@ -82,13 +82,19 @@ literal at reading (`-1.5` is the literal). The infinities and NaN have no liter
 a line keeps the line break, and one before anything else is an error (147). A string may run over several lines, and
 holds any UTF-8 text.
 
+**f-strings.** `f"..."`, the `f` touching the quote, is a string with values in it (151): each `{e}` is the expression
+`e` as text, a string as it is and anything else as `show(e)`. After a `:`, `{e:8}` puts spaces before that to 8 bytes,
+as `{e:>8}` does, `{e:<8}` after it, and `{e:.2f}` writes a number with 2 decimals, rounded exactly, a tie to the even
+digit; `{e:8.2f}` is both. `{{` and `}}` are braces. A `{ }` is on one line, may hold strings and f-strings of its own,
+and an `e` with a `:` outside brackets, such as `fn(x): x`, goes in parentheses.
+
 **Symbols and data.** `'name` is a symbol (with `_` read as `-` as in names), `'%name` one starting with `%`, `'+` and
 `'<=` an operator's name, and `'(a (b 1) "s")` an S-expression datum, read by the S-expression rules (§5).
 
 **Operators and punctuation**, all the reader knows:
 
 ```text
-+  -  *  /  //  %  +%  -%  *%  ==  !=  <  <=  >  >=  =  =>  ->  >>>  ..  ..=  .  |  &  ^  ~  <<  >>
++  -  *  **  /  //  %  +%  -%  *%  ==  !=  <  <=  >  >=  =  =>  ->  >>>  ..  ..=  .  |  &  ^  ~  <<  >>
 (  )  [  ]  {  }  ,  :  `  $  @
 ```
 
@@ -123,7 +129,7 @@ lambda     = disjunct [ "=>" lambda ]
 disjunct   = conjunct { "or" conjunct }
 conjunct   = negation { "and" negation }
 negation   = "not" negation | comparison
-comparison = pair [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" | ".==" | ".!=" | ".<" | ".<=" | ".>" | ".>=" ) pair ]
+comparison = pair [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" | [ "not" ] "in" | ".==" | ".!=" | ".<" | ".<=" | ".>" | ".>=" ) pair ]
 pair       = range [ "." pair ]
 range      = bits [ ( ".." | "..=" ) bits ]
 bits       = xor { "|" xor }
@@ -132,11 +138,12 @@ and        = shift { "&" shift }
 shift      = sum { ( "<<" | ">>" ) sum }
 sum        = term { ( "+" | "-" | "+%" | "-%" | ".+" | ".-" ) term }
 term       = unary { ( "*" | "/" | "%" | "*%" | ".*" | "./" | ".%" | "@" ) unary }
-unary      = "-" unary | "~" unary | ".-" unary | "$" unary | postfix
+unary      = "-" unary | "~" unary | ".-" unary | operand [ "**" unary ]
+operand    = "$" operand | postfix
 postfix    = primary { [ "." ] "(" [ args ] ")" | "[" [ keys ] "]" [ "(" [ args ] ")" ] | "." name }
-args       = arg { "," arg }          arg = expr [ ":" type ]
+args       = arg { "," arg }          arg = expr [ ":" type ] [ "=" expr ]    "=" in a def's header only
 keys       = key { "," key }          key = expr [ ":" type ]
-primary    = number | string | "'" quoted | "true" | "false" | "nil" | name | "it"
+primary    = number | string | fstring | "'" quoted | "true" | "false" | "nil" | name | "it"
            | "if" expr ":" body { "elif" expr ":" body } [ "else" ":" body ]
            | "fn" "(" [ args ] ")" [ "->" type ] ":" body
            | ( "for" | "while" ) expr { "," name "=" expr } ":" body
@@ -144,10 +151,12 @@ primary    = number | string | "'" quoted | "true" | "false" | "nil" | name | "i
            | "inspect" [ "(" [ args ] ")" ]
            | "`" "(" expr ")"
            | "(" operator ")"  |  "(" ")"  |  "(" expr { "," expr } ")"
-           | "[" [ item { "," item } ] "]"
-           | "{" [ item { "," item } ] "}"
+           | "[" [ item { "," item } | expr clauses ] "]"
+           | "{" [ item { "," item } | expr ":" expr clauses ] "}"
+clauses    = "for" expr { "for" expr | "if" expr }      each for's expr is pattern "in" list
+fstring    = 'f"' { text | "{" expr [ ":" format ] "}" } '"'
 item       = arg | ".." [ name ]
-operator   = "+" | "-" | "*" | "/" | "%" | "+%" | "-%" | "*%" | "==" | "<" | "<=" | ">" | ">=" | "="
+operator   = "+" | "-" | "*" | "**" | "/" | "%" | "+%" | "-%" | "*%" | "==" | "<" | "<=" | ">" | ">=" | "="
            | "&" | "|" | "^" | "~" | "<<" | ">>"
 type       = expr [ "->" type ]                    whose "|" is a union's
 ```
@@ -171,6 +180,7 @@ Each `.ella` statement becomes one S-expression, the same way every time:
 | `p if g: e`                                | `((%guard p g) e)`: a guarded clause                                                             |
 | `f(a, b)`, `f[k](x)`, `f[k]()`, `e[k]`     | `(f a b)`, `(f ([] k) x)`, `((f ([] k)))`, `(index e k)`                                         |
 | `f(x: t)` in a def's header                | `(f (x t))`                                                                                      |
+| `def f(x, y = e): b`                       | `(def (f x y) b)`, then `(def (f·d1 x) (f x e))`                                                 |
 | `f[ord: i](x)`                             | `(apply-with-instances f (list i) (list x))`                                                     |
 | `m[h: i]`                                  | `(with-instance m i)`                                                                            |
 | `x = e`, `var x = e`                       | `(%= x e)`, `(var x e)`                                                                          |
@@ -184,6 +194,11 @@ Each `.ella` statement becomes one S-expression, the same way every time:
 | `a . b`, `[a, ..r]`, `[a, .., z]`          | `(cons a b)`, `(cons a r)`, `(%ends (list a) (list z))`                                          |
 | `{k: v}`, `{k: v, ..}`, `{k: v, ..r}`      | `(%map (k v))`, `(%map-open (k v))`, `(%map-rest r (k v))`                                       |
 | `a == b`, `a != b`, `a % b`, `x in s`      | `(equal? a b)`, `(not (equal? a b))`, `(mod a b)`, `(in x s)`                                    |
+| `x not in s`, `a ** b`                     | `(not (in x s))`, `(** a b)`                                                                     |
+| `f"a{x}{y:8}{z:.2f}"`                      | `(string-append "a" (%text x) (%wide (%text y) 8) (%fixed z 2))`                                 |
+| `[e for x in xs]`                          | `(map (fn (x) e) xs)`                                                                            |
+| `[e for x in xs if c]`                     | `foldl`s in one another, over a list turned at the end                                           |
+| `{k: v for x in xs}`                       | `(foldl (fn (%acc x) (map-set %acc k v)) empty-map xs)`                                          |
 | `a / b`, `a // b`                          | `(float-div a b)`, `(// a b)`                                                                    |
 | `p.x`, `p with x: 1`                       | `(%field p x)`, `(%with p (x 1))`                                                                |
 | `a .+ b`, `.-a`, `f.(a)`, `a .!= b`        | `(dotted + a b)`, `(dotted negate a)`, `(dotted (call f) a)`, `(dotted not (dotted equal? a b))` |
@@ -218,8 +233,10 @@ typed header carries `(%sig 'sig)`, read from `(%result t)` and the parameters' 
 `(typed-entry (%typed-sig sig) x ...)`; `(%typed-sig sig)` and `(%typed-type t)` quote their types with each record's
 or variant's name its declaration's tag (118c), as the module's scope names it; `a -> b` in a type is `(%arrow a b)`;
 `instance[t: b] ...` heads its instance with `(%where ...)`; `.. name` in a list or map is `(%dots name)`; `[k, l: e]`
-keeps `l: e` as `(%label l e)` until it is resolved; `@d` is `(%decorated d decl)` until the top of the file places it;
-a splice's parameters are `%args` and its patterns' specs `(%pat ...)`.
+keeps `l: e` as `(%label l e)` until it is resolved, as `(%comp e (for (in x xs)) (if c))` and `(%comp-map (k v) ...)`
+do a comprehension; `x = e` in a header is `(%default x e)`, and a def with one `(%with-defaults def ...)`, the def and
+one more for each number of arguments it may be given; `@d` is `(%decorated d decl)` until the top of the file places
+it; a splice's parameters are `%args` and its patterns' specs `(%pat ...)`.
 
 ## 5. The S-expression syntax
 
@@ -317,6 +334,21 @@ x = 2
 !! example.ella:2:1: error[twice]: x is defined twice (first at example.ella:1:1): rename one of them
     2 | x = 2
       | ^
+```
+
+**Default arguments** (151). A parameter of a `def` at the top of a file may have a default, `x = e` or `x: t = e`, if
+every parameter after it has one. A call that names the function, or what an import calls it, may leave out the last
+arguments: `f(a)` is then `f(a, e)`, `e` computed at that call, where it sees the parameters before `x` and the names
+of `f`'s own file. As a value (`map(f, xs)`) the function takes every argument. A local `def`, a trait's or an
+instance's, a staged one (`f[k](x)`) and a lambda have no defaults, and no call gives an argument by name.
+
+```python
+def area(w, h = w): w * h
+print(area(3), area(3, 4))
+```
+
+```text
+9 12
 ```
 
 **Modules.** A file is a module, and a module is a `letrec*` of its definitions. `import "path" a b` reads the module
@@ -510,9 +542,9 @@ print(p.x + p.y, q, p == make_point(3, 4), area(make_circle(2)), area(make_rect(
 
 ### 8.5 Loops: `for` and `while`
 
-`for p in xs: body` runs `body` for each element of the list `xs` (`in` is part of `for`, not an expression), and is
-`nil`. With accumulators, `for x in xs, a = e: body` builds a value: the body's value is the accumulator's next value,
-and the loop's value the last; with several, the body gives a tuple and the loop is their list. `while c, a = e: body`
+`for p in xs: body` runs `body` for each element of the list `xs` (here `in` is part of the `for`), and is `nil`. With
+accumulators, `for x in xs, a = e: body` builds a value: the body's value is the accumulator's next value, and the
+loop's value the last; with several, the body gives a tuple and the loop is their list. `while c, a = e: body`
 (`%while`) does the same with a test in place of the list. Both are tail calls. `while` without accumulators is a
 kernel's loop (§9.8).
 
@@ -528,6 +560,21 @@ print(total, n, steps)
 3
 7
 10 1 111
+```
+
+A **comprehension** (151) is a list or a map in one expression: `[e for p in xs]` is `map`, and more clauses, each a
+`for` or an `if`, nest from the left, so the last `for` turns fastest and an `if` skips what follows it.
+`{k: v for p in xs}` sets each key in order, so a key's last value stays. A `p` that doesn't match an element is an
+error, as in a `for`.
+
+```python
+print([x * x for x in 1..4], [[x, y] for x in 0..3 for y in 0..x if x + y > 1])
+print(map_get({w: string_length(w) for w in ["a", "bcd"]}, "bcd"))
+```
+
+```text
+(1 4 9) ((2 0) (2 1))
+3
 ```
 
 ### 8.6 Pipelines, `inspect` and `assert`
@@ -1211,8 +1258,11 @@ structurally (a record by its `eq` instance), `eq?` compares identity (and small
 and `=` is numeric; an integer is never `==` a float, and where both types are known the type check says so (147).
 **Division**: `/` makes a float and `//` an integer, rounding down as `%` does; each takes integers, floats or one of
 each. A quotient of integers is the float nearest the exact one, or an error past the largest. `x / 0` and `x // 0` are
-errors, but a float's `/` is IEEE's: `1.0 / 0.0` is an infinity. In S-expressions these are `float-div` and `//`; their
-`/` is of two integers, rounding down, or of two floats.
+errors, but a float's `/` is IEEE's: `1.0 / 0.0` is an infinity. **Powers**: `a ** b` of integers is exact, of any
+size, and an error if `b` is below 0; with a float in it, it is `pow` of the two as floats. **Membership**: `x in xs`
+is true if an element of the list or vector `xs` is `==` to `x`, if `x` is a key of the map or set `xs`, or if the
+string `x` occurs in the string `xs`. In S-expressions these are `float-div` and `//`; their `/` is of two integers,
+rounding down, or of two floats.
 
 ```python
 print([1, [2]] == [1, [2]], eq?('a, 'a), 7 / 2, 7 // 2, -7 // 2, -7 % 2, 7.5 // 2)
@@ -1229,11 +1279,11 @@ base.eb or the prelude defines.
 
 | on                               | operations                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| numbers                          | `+ - * /` (of integers it rounds down), `//` and `float-div` (`.ella`'s `//` and `/`), `mod` (`%`), `+% -% *%` (wrapping), `negate`, `< <= > >= =`, `compare`                                                                                                                                                                                                                                                                                                                                                                   |
+| numbers                          | `+ - * ** /` (of integers it rounds down), `//` and `float-div` (`.ella`'s `//` and `/`), `mod` (`%`), `+% -% *%` (wrapping), `negate`, `< <= > >= =`, `compare`                                                                                                                                                                                                                                                                                                                                                                |
 | floats                           | `sqrt exp log sin cos tan atan atan2 pow floor ceiling truncate round`, `int->float float->int`, `float->string string->float`                                                                                                                                                                                                                                                                                                                                                                                                  |
 | words of 64 bits                 | `bit-and bit-or bit-xor bit-not`, `bit-shl bit-shr` (0 comes in), `bit-sar` (the sign does), a shift by 0 to 63; `bit-count`, `leading-zeros`, `trailing-zeros` (both 64 of 0); `unsigned-less unsigned-div unsigned-mod`: an integer past 64 bits is an error                                                                                                                                                                                                                                                                  |
 | sized integers                   | `as-i8 as-i16 as-i32 as-u8 as-u16 as-u32 as-u64` (trap if it doesn't fit), `wrap-i8 wrap-i16 wrap-i32 wrap-u8 wrap-u16 wrap-u32`                                                                                                                                                                                                                                                                                                                                                                                                |
-| any value                        | `eq? equal? not hash show print error try`, `int? float? num? str? sym? pair? null? vector? map? record? code?`                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| any value                        | `eq? equal? not in hash show print error try`, `int? float? num? str? sym? pair? null? vector? map? record? code?`                                                                                                                                                                                                                                                                                                                                                                                                              |
 | pairs and lists                  | `cons car cdr list cadr cddr caddr cadddr`, `map foldl foldr length nth range append assoc lookup apply`, `list-drop list-length` (a packed list's jump, 126), `int-range` (145)                                                                                                                                                                                                                                                                                                                                                |
 | strings                          | `string-length string-ref substring string-append string-concat string-find string`, `symbol->string string->symbol symbol-append`                                                                                                                                                                                                                                                                                                                                                                                              |
 | vectors                          | `vector vector-ref vector-length vector-set list->vector vector->list`                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -1360,23 +1410,27 @@ print(r, try(() => 1 + 1))
 
 Every construct the experiments use (as `tests/reference.py` finds them), and where it is described.
 
-| construct                                                                                                                      | section                                                                |
-| ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| `fn`, `let`, `letrec`, `if`, `cond`, `and`, `or`, `else`, `do`, `quote`                                                        | [6](#6-core-what-a-program-means)                                      |
-| `code`, `esc`, `run`                                                                                                           | [6](#6-core-what-a-program-means), [9.1](#91-brackets-escapes-and-run) |
-| `set!`, `while`, `var`, `unchecked`                                                                                            | [6](#6-core-what-a-program-means), [9.8](#98-kernels)                  |
-| `def`, `def~`, `import`, `import~`, `export`, `load`                                                                           | [7](#7-definitions-and-modules)                                        |
-| `%at`, `%stmt`, `%block`, `%=`, `let*`                                                                                         | [4](#4-from-the-surface-to-s-expressions), [8.1](#81-blocks--and-var)  |
-| `%let-pattern`, `%p1`, `%pm`, `%pv`, `%ends`, `%map`, `%map-open`, `%map-rest`, `%dots`                                        | [8.2](#82-patterns)                                                    |
-| `case`, `match`, `%guard`, `%nomatch`, `%pat`                                                                                  | [8.3](#83-case-and-match)                                              |
-| `record`, `variant`, `derive`, `typed-record`, `%field`, `%with`                                                               | [8.4](#84-records-and-variants)                                        |
-| `for`, `in`, `%acc`, `%while`                                                                                                  | [8.5](#85-loops-for-and-while)                                         |
-| `%pipe`, `%it`, `%inspect`, `assert`, `%tuple`                                                                                 | [8.6](#86-pipelines-inspect-and-assert)                                |
-| `trait`, `instance`, `trait-default`, `with-bounds`, `%named`, `%where`, `%label`                                              | [8.7](#87-traits-and-instances)                                        |
-| `fmt`, `regex`, `memo`, `with-memo`, `compile`, `cold`, `noinline`, `inline`, `pure`, `static`, `dynamic`, `region`, `unboxed` | [8.8](#88-the-librarys-splices)                                        |
-| `std-dir`                                                                                                                      | [7](#7-definitions-and-modules)                                        |
-| `test`, `%test`, `property`                                                                                                    | [8.9](#89-tests)                                                       |
-| `dotted`, `matmul`, `index-span`                                                                                               | [8.10](#810-arrays)                                                    |
-| `splice-args`, `%args`, `syntax-datum`, `concat`, `memq`, `assq`, `filter-list`, `dispatch`                                    | [9.6](#96-splices)                                                     |
-| `%decorated`                                                                                                                   | [9.7](#97-decorators)                                                  |
-| `%sig`, `%result`, `%arrow`, `%bar`, `%typed-sig`, `%typed-type`                                                               | [12](#12-types)                                                        |
+| construct                                                                                                                      | section                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| `fn`, `let`, `letrec`, `if`, `cond`, `and`, `or`, `else`, `do`, `quote`                                                        | [6](#6-core-what-a-program-means)                                         |
+| `code`, `esc`, `run`                                                                                                           | [6](#6-core-what-a-program-means), [9.1](#91-brackets-escapes-and-run)    |
+| `set!`, `while`, `var`, `unchecked`                                                                                            | [6](#6-core-what-a-program-means), [9.8](#98-kernels)                     |
+| `def`, `def~`, `import`, `import~`, `export`, `load`                                                                           | [7](#7-definitions-and-modules)                                           |
+| `%at`, `%stmt`, `%block`, `%=`, `let*`                                                                                         | [4](#4-from-the-surface-to-s-expressions), [8.1](#81-blocks--and-var)     |
+| `%let-pattern`, `%p1`, `%pm`, `%pv`, `%ends`, `%map`, `%map-open`, `%map-rest`, `%dots`                                        | [8.2](#82-patterns)                                                       |
+| `case`, `match`, `%guard`, `%nomatch`, `%pat`                                                                                  | [8.3](#83-case-and-match)                                                 |
+| `record`, `variant`, `derive`, `typed-record`, `%field`, `%with`                                                               | [8.4](#84-records-and-variants)                                           |
+| `string-append`, `%text`, `%wide`, `%fixed`                                                                                    | [2](#2-lexical-structure)                                                 |
+| `%default`, `%with-defaults`                                                                                                   | [7](#7-definitions-and-modules)                                           |
+| `%comp`, `%comp-map`                                                                                                           | [4](#4-from-the-surface-to-s-expressions), [8.5](#85-loops-for-and-while) |
+| `**`, `%zeros`, `%decimals`, `%whole`                                                                                          | [11](#11-values-and-their-operations)                                     |
+| `for`, `in`, `%acc`, `%while`                                                                                                  | [8.5](#85-loops-for-and-while)                                            |
+| `%pipe`, `%it`, `%inspect`, `assert`, `%tuple`                                                                                 | [8.6](#86-pipelines-inspect-and-assert)                                   |
+| `trait`, `instance`, `trait-default`, `with-bounds`, `%named`, `%where`, `%label`                                              | [8.7](#87-traits-and-instances)                                           |
+| `fmt`, `regex`, `memo`, `with-memo`, `compile`, `cold`, `noinline`, `inline`, `pure`, `static`, `dynamic`, `region`, `unboxed` | [8.8](#88-the-librarys-splices)                                           |
+| `std-dir`                                                                                                                      | [7](#7-definitions-and-modules)                                           |
+| `test`, `%test`, `property`                                                                                                    | [8.9](#89-tests)                                                          |
+| `dotted`, `matmul`, `index-span`                                                                                               | [8.10](#810-arrays)                                                       |
+| `splice-args`, `%args`, `syntax-datum`, `concat`, `memq`, `assq`, `filter-list`, `dispatch`                                    | [9.6](#96-splices)                                                        |
+| `%decorated`                                                                                                                   | [9.7](#97-decorators)                                                     |
+| `%sig`, `%result`, `%arrow`, `%bar`, `%typed-sig`, `%typed-type`                                                               | [12](#12-types)                                                           |

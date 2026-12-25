@@ -53,20 +53,22 @@ again; an edit to `day01.txt` or to `parse` makes the next run parse it again.
 
 ## Values
 
-| Write                        | It is                                                 |
-| ---------------------------- | ----------------------------------------------------- |
-| `42`, `-7`                   | an integer (any size: past 64 bits a bignum)          |
-| `1.5`, `2.5e-3`              | a float: needs a digit after the point                |
-| `"text"`, `"a\tb\n\"q\""`    | a string (bytes; `\\ \" \n \t` escapes, no others)    |
-| `'oslo`                      | a symbol                                              |
-| `true`, `false`, `nil`       | booleans; `nil` is the empty list                     |
-| `[1, 2, 3]`                  | a list                                                |
-| `a . b`                      | a pair, `cons(a, b)`; spaces on both sides of the `.` |
-| `1..4`, `1..=4`              | the lists `[1, 2, 3]` and `[1, 2, 3, 4]`              |
-| `{"x": 1, "y": 2}`           | a map                                                 |
-| `vector(1, 2, 3)`            | a vector: `v[0]`, `vector_length(v)`                  |
-| `x => x + 1`, `fn(x): x + 1` | a function                                            |
-| `(+)`, `(<)`                 | an operator as a function: `foldl((+), 0, xs)`        |
+| Write                          | It is                                                 |
+| ------------------------------ | ----------------------------------------------------- |
+| `42`, `-7`                     | an integer (any size: past 64 bits a bignum)          |
+| `1.5`, `2.5e-3`                | a float: needs a digit after the point                |
+| `f"{x} of {n:4}"`              | a string with values in it (see Strings)              |
+| `[x * x for x in xs if x > 0]` | a list, made from another (see Lists)                 |
+| `"text"`, `"a\tb\n\"q\""`      | a string (bytes; `\\ \" \n \t` escapes, no others)    |
+| `'oslo`                        | a symbol                                              |
+| `true`, `false`, `nil`         | booleans; `nil` is the empty list                     |
+| `[1, 2, 3]`                    | a list                                                |
+| `a . b`                        | a pair, `cons(a, b)`; spaces on both sides of the `.` |
+| `1..4`, `1..=4`                | the lists `[1, 2, 3]` and `[1, 2, 3, 4]`              |
+| `{"x": 1, "y": 2}`             | a map                                                 |
+| `vector(1, 2, 3)`              | a vector: `v[0]`, `vector_length(v)`                  |
+| `x => x + 1`, `fn(x): x + 1`   | a function                                            |
+| `(+)`, `(<)`                   | an operator as a function: `foldl((+), 0, xs)`        |
 
 Integers and floats never mix: `1 + 1.5` is an error. Convert with `int->float(n)` and `float->int(x)`. The two
 divisions take either, or one of each: `/` makes a float (`7 / 2` is `3.5`) and `//` an integer, which rounds toward
@@ -118,6 +120,10 @@ def sum_squares(n):                      # local helpers; loops are tail calls
 - Local `def`s in a row can call each other (mutual recursion works).
 - Tail calls don't grow the stack, so recursion is the loop. A recursion that isn't a tail call, such as `filter`
   building a list, is fine for lists of 100,000 or so.
+- **Default arguments**: `def pad(s, n = 8): ...` may be called `pad(s)`. A default is computed at each call that needs
+  it, and sees the parameters before it: `def area(w, h = w): w * h`. They are for a `def` at the top of a file, called
+  by its name, there or where it is imported; the function as a value, as in `map(pad, xs)`, takes them all. Arguments
+  go by position: there is no `f(y = 2)`.
 - A multi-line function value is a local `def`, or `fn(x):` with a block below it.
 
 **Memoization.** `@memo` before a top-level `def` keeps what each call returned, so a recursion that would redo the
@@ -191,20 +197,22 @@ def area(s):                             # match: by a record's case (see Record
 
 ## Operators, loosest first
 
-| Operator                           | Example                                            |
-| ---------------------------------- | -------------------------------------------------- |
-| `>>>` pipeline                     | `xs >>> sum`                                       |
-| `=>` lambda                        | `x => x + 1`                                       |
-| `or`, `and`, `not`                 | `not done and ok`                                  |
-| `== != < <= > >=`                  | `a == b` (no chaining)                             |
-| `.` pair (right to left)           | `1 . 2 . nil` is `[1, 2]`                          |
-| `..` `..=` range (no chaining)     | `0..n + 1` is `range(0, n + 1)`                    |
-| `\|`, then `^`, then `&`           | bits, as in Python: `x & 1 == 0` is `(x & 1) == 0` |
-| `<< >>`                            | shifts; `>>` keeps the sign, `bit_shr` doesn't     |
-| `+ -`                              |                                                    |
-| `* / // % @`                       | `@` is the matrix product                          |
-| unary `-` `~`, then `f(x)`, `v[i]` | `~x` flips the bits                                |
-| `.+ .* .<` ...                     | as without the dot, element by element             |
+| Operator                          | Example                                                |
+| --------------------------------- | ------------------------------------------------------ |
+| `>>>` pipeline                    | `xs >>> sum`                                           |
+| `=>` lambda                       | `x => x + 1`                                           |
+| `or`, `and`, `not`                | `not done and ok`                                      |
+| `== != < <= > >=`, `in`, `not in` | `a == b` (no chaining); `x in xs`                      |
+| `.` pair (right to left)          | `1 . 2 . nil` is `[1, 2]`                              |
+| `..` `..=` range (no chaining)    | `0..n + 1` is `range(0, n + 1)`                        |
+| `\|`, then `^`, then `&`          | bits, as in Python: `x & 1 == 0` is `(x & 1) == 0`     |
+| `<< >>`                           | shifts; `>>` keeps the sign, `bit_shr` doesn't         |
+| `+ -`                             |                                                        |
+| `* / // % @`                      | `@` is the matrix product                              |
+| unary `-` `~`                     | `~x` flips the bits                                    |
+| `**` (right to left)              | `-2 ** 2` is `-4`; `2 ** -1` an error, `2.0 ** -1` not |
+| `f(x)`, `v[i]`                    |                                                        |
+| `.+ .* .<` ...                    | as without the dot, element by element                 |
 
 So `1..=3 == [1, 2, 3]` is a comparison, and a pipeline inside a comparison needs parentheses:
 `assert (xs >>> sum) == 10`.
@@ -219,6 +227,19 @@ map(f, xs)  foldl(fn(acc, x): acc + x, 0, xs)  foldr(cons, nil, xs)
 range(0, 5)  0..5  1..=5                 # [0..4], [0..4], [1..5]
 assoc(k, pairs)                          # the first (k . v) in pairs, or false
 ```
+
+`x in xs` tests a list or a vector by `==`, a map or a set by key, and a string for a string in it; `x not in xs` is
+its opposite. A **comprehension** makes a list or a map from others:
+
+```python
+[x * x for x in xs]
+[x for x in 0..100 if x % 7 == 0]
+[[x, y] for x in xs for y in ys if x != y]        # the last for turns fastest
+[k for k . v in map_entries(m) if v > 10]         # a pattern, as in any for
+{w: string_length(w) for w in words}
+```
+
+A choice inside one goes in parentheses: `[(if x > 0: x else: 0) for x in xs]`.
 
 `map` takes one list. These are std.ella's, known without an import but for `append_all partition windows`:
 `filter reject reverse any? all? find count counts take drop last zip append_all unique sort`,
@@ -423,7 +444,7 @@ total = for p in keys_of(prices), acc = 0: acc + prices[p]
 ```python
 string_length(s)               # in bytes
 string_ref(s, i)               # byte i, a number: string_ref("a", 0) is 97
-substring(s, i, j)             # bytes i up to j
+substring(s, i, j)             # bytes i up to j, also s[i..j]; a vector's v[i..j] too
 string_append("a", "b", "c")   # any number of arguments
 string_find(s, t, i)           # the first byte from i where t occurs in s, or -1
 show(value)                    # any value as text
@@ -457,6 +478,14 @@ def csv_line(xs):
         append!(b, x)                  # a string as it is, anything else as show(x)
         append!(b, ",")
     freeze!(b)
+```
+
+An **f-string** puts values in a text: any expression in `{ }`, a string as it is and anything else as `show` gives it.
+
+```python
+f"{name} has {n} of {length(xs)}"
+f"{name:<8}|{n:4}|{share:.2f}"  # to 8 bytes, spaces after; to 4, before; a number with 2 decimals
+f"{{braces}} {ages["ada"]}"      # {{ and }} are braces; quotes inside { } are fine
 ```
 
 `fmt` and `regex` (std.ella) read their string while the file is built, so a mistake in it is an error at that line
@@ -797,7 +826,6 @@ every position the error names, the prelude's too. The codes:
   "for and assert".
 - **`m[k]` on a map is an option**, `some(v)` or `none()`, not the value: match it, or index with a key proof.
 - **`f [x]` with a space is still `f[x]`**, an index. `for [a, b] in` and `assert [x] == y` are the exceptions.
-- **`in` is only part of `for`.** `x in xs` isn't an expression: `has?(s, x)` tests a set.
 - **`print x` isn't a call**: write `print(x)`.
 - **There is no `return`**: a function's value is its last line's, and `if c: a else: b` is a value.
 - **`for k . v in xs`** takes pairs apart, without parentheses; `for [k, v] in xs` lists.

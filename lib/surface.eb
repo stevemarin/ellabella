@@ -16,6 +16,9 @@
 ;;   fn(x): e            (fn (x) e); a call followed by fn(x): and a block
 ;;                       gets the lambda as its last argument
 ;;   a: b in ( )         (a b): a record's field, a pattern's clause
+;;   f"a{x:8}"           (string-append "a" (%wide (%text x) 8)) (151)
+;;   [e for x in xs]     (map (fn (x) e) xs); with more fors or an if, folds
+;;   def f(x, y = e): b  (def (f x y) b) and (def (f·d1 x) (f x e))
 ;;
 ;; At the top of a file (45):
 ;;
@@ -91,6 +94,7 @@
            (let* ((j (digits-end s i)) (k (float-end s j)))
              (lex s k line depth stack
                   (cons (tok 'num (if (= k j) (number s i j 0) (string->float (substring s i k))) (pos line s i)) out))))
+          ((and (= c #\f) (= (at s (+ i 1)) #\")) (lex-fstring s (+ i 2) line depth stack out nil nil (pos line s i)))   ; (151)
           ((letter? c)
            (let j (name-end s i)
              (lex s j line depth stack (cons (tok 'name (name s i j) (pos line s i)) out))))
@@ -139,11 +143,53 @@
     (cond ((= c -1) (lex-error start "a string isn't closed"))
           ((= c #\") (lex s (+ i 1) line depth stack (cons (tok 'str (bytes-string (rev acc)) start) out)))
           ((= c #\\)
-           (let e (at s (+ i 1))
-             (lex-string s (+ i 2) line depth stack out
-                         (cons (cond ((= e #\n) #\newline) ((= e #\t) #\tab) ((member? e (list #\" #\\ #\newline)) e)   ; (147)
-                                     (else (lex-error (pos line s i) (string-append "\\" (bytes-string (list e)) " isn't an escape: a string has \\n, \\t, \\\" and \\\\, a backslash")))) acc) start)))
+           (lex-string s (+ i 2) line depth stack out (cons (escaped s i line) acc) start))
           (else (lex-string s (+ i 1) (if (= c #\newline) (+ line 1) line) depth stack out (cons c acc) start)))))
+(def (escaped s i line)                 ; the byte that the \ at i and the byte after it stand for
+  (let e (at s (+ i 1))
+    (cond ((= e #\n) #\newline) ((= e #\t) #\tab) ((member? e (list #\" #\\ #\newline)) e)   ; (147)
+          (else (lex-error (pos line s i) (string-append "\\" (bytes-string (list e)) " isn't an escape: a string has \\n, \\t, \\\" and \\\\, a backslash"))))))
+
+;; f"text {e} {e:8}" (151): one token, fstr, its value the parts in order: a
+;; string, or for each {e} (tokens spec), the tokens of e as a file of its own
+;; would have them, at their positions here, and what follows its `:`, or "".
+(def (lex-fstring s i line depth stack out acc parts start)
+  (let* ((c (at s i)) (two (= c (at s (+ i 1)))))
+    (cond ((= c -1) (lex-error start "a string isn't closed"))
+          ((= c #\") (lex s (+ i 1) line depth stack (cons (tok 'fstr (rev (text-part acc parts)) start) out)))
+          ((= c #\\) (lex-fstring s (+ i 2) line depth stack out (cons (escaped s i line) acc) parts start))
+          ((and two (or (= c #\{) (= c #\}))) (lex-fstring s (+ i 2) line depth stack out (cons c acc) parts start))
+          ((= c #\}) (lex-error (pos line s i) "a } alone in an f-string: }} is a brace in its text"))
+          ((= c #\{)
+           (let* ((p0 (pos line s i)) (j (hole-end s (+ i 1) 0 p0)) (k (if (= (at s j) #\:) (spec-end s j p0) j)))
+             (if (= (spaces-end s (+ i 1)) j) (lex-error p0 "an f-string's { } has an expression in it: {{ is a brace in its text")
+                 (lex-fstring s (+ k 1) line depth stack out nil
+                              (cons (list (hole-tokens (substring s (+ i 1) j) line (cdr p0)) (if (= k j) "" (substring s (+ j 1) k)))
+                                    (text-part acc parts))
+                              start))))
+          (else (lex-fstring s (+ i 1) (if (= c #\newline) (+ line 1) line) depth stack out (cons c acc) parts start)))))
+(def (text-part acc parts) (if (null? acc) parts (cons (bytes-string (rev acc)) parts)))
+(def (hole-tokens t line col)          ; t's tokens, t's first byte in column col + 1
+  (lex (string-append (bytes-string (map (fn (k) #\space) (range 0 col))) t) col line 0 (list 0) nil))
+(def (hole-end s i n p0)               ; where the expression of the { at p0 ends: its : or }; n brackets open in it
+  (let c (at s i)
+    (cond ((or (= c -1) (= c #\newline)) (lex-error p0 "a { in an f-string is closed by a } on its line: {{ is a brace in its text"))
+          ((= c #\") (hole-end s (quote-end s (+ i 1) (and (= (at s (- i 1)) #\f) (not (name-byte? (at s (- i 2))))) p0) n p0))
+          ((and (= n 0) (or (= c #\}) (= c #\:))) i)
+          ((or (= c #\() (= c #\[) (= c #\{)) (hole-end s (+ i 1) (+ n 1) p0))
+          ((or (= c #\)) (= c #\]) (= c #\})) (hole-end s (+ i 1) (if (= n 0) 0 (- n 1)) p0))
+          (else (hole-end s (+ i 1) n p0)))))
+(def (quote-end s i f p0)              ; past the closing quote of a string in a { }, itself an f-string if f
+  (let c (at s i)
+    (cond ((= c -1) (lex-error p0 "a { in an f-string is closed by a } on its line: {{ is a brace in its text"))
+          ((= c #\") (+ i 1))
+          ((= c #\\) (quote-end s (+ i 2) f p0))
+          ((and f (= c #\{)) (if (= (at s (+ i 1)) #\{) (quote-end s (+ i 2) f p0) (quote-end s (+ (spec-end s (hole-end s (+ i 1) 0 p0) p0) 1) f p0)))
+          (else (quote-end s (+ i 1) f p0)))))
+(def (spec-end s i p0)
+  (cond ((= (at s i) #\}) i)
+        ((or (= (at s i) -1) (= (at s i) #\newline)) (lex-error p0 "a { in an f-string is closed by a } on its line: {{ is a brace in its text"))
+        (else (spec-end s (+ i 1) p0))))
 
 ;; Inside brackets, a line ended with `:`: a block if the next line is
 ;; indented past the enclosing block, else the brackets go on.
@@ -199,7 +245,7 @@
                (foldl (fn (o w) (cons (tok 'dedent nil at) o)) out (cdr stack))))))
 
 ;; Operators: two bytes first. ( ) [ ] , : ` $ get names of their own.
-(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." "<<" ">>" "//"))
+(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." "<<" ">>" "//" "**"))
 (def (dotted-op s i)                   ; a .+ b, element by element (139): the longest at i, or #f
   (letrec go (fn (os) (cond ((null? os) #f) ((starts-at? s i (symbol->string (car os))) (car os)) (else (go (cdr os))))) (if (= (at s i) #\.) (go (if (dotted-word? s i) '(.and .or .not .== .!= .<= .>= .+ .- .* .// ./ .% .< .>) '(.== .!= .<= .>= .+ .- .* .// ./ .% .< .>))) #f)))
 (def (spaced? c) (or (= c #\space) (= c #\newline) (= c -1)))
@@ -279,6 +325,7 @@
           ((eq? k 'indent) "an indented line")
           ((eq? k 'dedent) "the end of a block")
           ((null? (val p i)) (symbol->string k))
+          ((eq? k 'fstr) "an f-string")
           ((eq? k 'name) (surface-name (val p i)))
           ((and (eq? k 'op) (pair? (assoc (val p i) op-texts))) (cadr (assoc (val p i) op-texts)))
           (else (show (val p i))))))
@@ -307,10 +354,43 @@
                     ((and (pair? items) (one-of-names? (car items) '(trait instance)) (pair? (cdr items)))
                      (cons (car items) (map (fn (x) (if (head? x '%block) x (unlabel x))) (cdr items))))   ; trait ranked[t: ord] (94d)
                     ((and (pair? items) (one-of-names? (car items) '(def splice)) (pair? (cdr items)))
-                     (cons (car items) (cons (if (eq? (car items) 'def) (typed-header line (unlabel (header-of (cadr items))))
-                                                 (unlabel (header-of (cadr items))))
-                                             (cddr items))))
+                     (if (and (eq? (car items) 'def) (has-default? (header-of (cadr items))))
+                         (cons '%with-defaults (defaults-of line (unlabel (header-of (cadr items))) (cddr items)))   ; (151)
+                         (cons (car items) (cons (if (eq? (car items) 'def) (typed-header line (unlabel (header-of (cadr items))))
+                                                     (unlabel (header-of (cadr items))))
+                                                 (cddr items)))))
                     (else items)))))
+;; def f(x, y = e): b (151): (%with-defaults (def (f x y) b) (def (f·d1 x) (f x e))),
+;; a function f·dK for each number K of arguments f may be given; a call f(a) is
+;; one of f·d1 once names mean something (expand.eb's fill-defaults). A default
+;; sees the parameters before it.
+(def (default? q) (head? q '%default))
+(def (has-default? h) (and (form? h) (ty-any? default? (items h))))
+(def (defaults-of line h body)
+  (let* ((f (car (items h))) (qs (ty-drop (fn (q) (or (head? q '%result) (head? q square-name))) (cdr (items h))))
+         (keep (ty-keep (fn (q) (head? q square-name)) (cdr (items h)))) (result (ty-keep (fn (q) (head? q '%result)) (cdr (items h))))
+         (header (fn (g ps) (mk (cadr h) (cons g (append keep (append ps result))))))
+         (full (header f (map (fn (q) (if (default? q) (cadr (items q)) q)) qs))))
+    (do (if (any-staged? (cdr (items (typed-header line full)))) (error (at-line line "a staged def, f[k](x), has no default arguments")) nil)
+        (cons (stmt line (cons 'def (cons full body)))
+              (letrec go (fn (ps k before)   ; before: the parameters so far, last first, a pattern as a name
+                           (if (null? ps) nil
+                               (let* ((q (car ps)) (p (if (default? q) (cadr (items q)) q)) (rest (go (cdr ps) (+ k 1) (cons (named-param p k) before))))
+                                 (cond ((default? q)
+                                        (cons (stmt (cadr q) (list 'def (header (string->symbol (string-append (symbol->string f) "·d" (show k))) (rev before))
+                                                                   (mk (cadr q) (cons f (append (map param-name (rev before)) (list (caddr (items q))))))))
+                                              rest))
+                                       ((ty-any? default? before) nil)
+                                       ((ty-any? default? (list-until ps qs)) (error (at-line line "a parameter without a default comes after one that has one: put it before")))
+                                       (else rest)))))
+                (go qs 0 nil))))))
+(def (list-until ps qs) (if (= (length ps) (length qs)) nil (cons (car qs) (list-until ps (cdr qs)))))   ; qs up to its tail ps
+(def (param-name p) (if (form? p) (car (items p)) p))
+(def (named-param p k)                 ; x or x: t as it is, a pattern as %ak, with its type if it has one
+  (let x (string->symbol (string-append "%a" (show k)))
+    (cond ((sym? p) p)
+          ((type-annotation? p) (if (sym? (car (items p))) p (mk (cadr p) (cons x (cdr (items p))))))
+          (else x))))
 (def (with-nomatch line b) (mk (cadr b) (append (items b) (list (mk line (list '%nomatch (fail-form line)))))))
 ;; (error %pm %pv) at line: a splice that takes something apart makes its
 ;; error from it, so the error is at the source's line, not the splice's.
@@ -357,7 +437,7 @@
       (else
         (let e (expr p i)
           (cond
-            ((word? p (cdr e) 'if)          ; pattern if test: body, a match's guarded clause (91)
+            ((and (word? p (cdr e) 'if) (not (eq? (kind p (- (cdr e) 1)) 'dedent)))   ; pattern if test: body, a match's guarded clause (91)
              (let* ((t (expr p (+ (cdr e) 1))) (b (block-or-line p (expect p (cdr t) 'colon ":"))))
                (cons (mk line (list (mk line (list '%guard (car e) (car t))) (car b))) (cdr b))))
             ((op? p (cdr e) '=)
@@ -375,7 +455,7 @@
 (def inspect-reserved "inspect is reserved: inspect(x) prints x and is x, not a name to bind")
 (def (starts-expr? p i)
   (let k (kind p i)
-    (cond ((member? k '(num str quoted)) #t)
+    (cond ((member? k '(num str fstr quoted)) #t)
           ((eq? k 'name) (not (member? (val p i) '(else elif))))
           ((eq? k 'op) (member? (val p i) '(lp lb lc tick dollar)))
           (else #f))))
@@ -408,7 +488,7 @@
 
 ;; ------------------------------------------------------------------ expressions
 ;; Lowest first: or, and, not, comparison, .., |, ^, &, << >>, + -, * / %, unary - ~ and $, then
-;; calls and indexes.
+;; calls and indexes; ** binds tighter than a - before it, not one after it (151).
 (def (expr p i) (with-expr p i))
 (def (bar-expr p i)                     ; a | b: (%bar a b), a type's (118a); elsewhere bit-or, by the prelude's splice (133b)
   (let e (xor-expr p i)
@@ -476,7 +556,7 @@
 (def (comparison p i)
   (let l (pair-expr p i)
     (let o (op-of p (cdr l) comparisons)
-      (if (eq? o #f) l
+      (if (eq? o #f) (if (and (word? p (cdr l) 'not) (word? p (+ (cdr l) 1) 'in)) (not-in p l) l)
           (let r (pair-expr p (+ (cdr l) 1))
             (if (not (eq? (op-of p (cdr r) comparisons) #f))
                 (fail p (cdr r) "comparisons don't chain: write a < b and b < c")
@@ -484,6 +564,10 @@
                           (if (eq? o '!=) (list 'not (mk (lno p (cdr l)) (list 'equal? (car l) (car r))))
                               (op-form o (car l) (car r))))
                       (cdr r))))))))
+(def (not-in p l)                     ; x not in xs: (not (in x xs)) (151)
+  (let* ((r (pair-expr p (+ (cdr l) 2))) (at (lno p (cdr l))))
+    (if (or (word? p (cdr r) 'not) (not (eq? (op-of p (cdr r) comparisons) #f))) (fail p (cdr r) "comparisons don't chain: write a < b and b < c")
+        (cons (mk at (list 'not (mk at (list 'in (car l) (car r))))) (cdr r)))))
 (def (op-form o a b) (if (pair? o) (list 'dotted (car o) a b) (list o a b)))   ; a dotted operator's is (+), one of a table's lists (139)
 (def (pair-expr p i)                  ; a . b . c: (cons a (cons b c)) (84)
   (let l (range-expr p i)
@@ -521,9 +605,13 @@
            (cons (if (num? (car e)) (- (car e)) (mk (lno p i) (list '- (car e)))) (cdr e))))
         ((op? p i (string->symbol "~")) (let e (unary p (+ i 1)) (cons (mk (lno p i) (list 'bit-not (car e))) (cdr e))))
         ((op? p i '.-) (let e (unary p (+ i 1)) (cons (mk (lno p i) (list 'dotted 'negate (car e))) (cdr e))))
-        ((op? p i 'dollar)
-         (let e (unary p (+ i 1)) (cons (mk (lno p i) (list 'esc (car e))) (cdr e))))
-        (else (postfix p i (primary p i)))))
+        (else (let l (operand p i)
+                (if (op? p (cdr l) '**) (let r (unary p (+ (cdr l) 1)) (cons (mk (lno p (cdr l)) (list '** (car l) (car r))) (cdr r))) l)))))   ; a ** b ** c is a ** (b ** c) (151)
+(def (operand p i)                     ; what ** takes on its left: $x, or a term with its calls
+  (if (op? p i 'dollar)
+      (let e (if (or (op? p (+ i 1) '-) (op? p (+ i 1) (string->symbol "~"))) (unary p (+ i 1)) (operand p (+ i 1)))
+        (cons (mk (lno p i) (list 'esc (car e))) (cdr e)))
+      (postfix p i (primary p i))))
 
 ;; f(a, b), f[k], f[k](a)
 (def (postfix p start r)              ; start: where the expression began, its position (104)
@@ -577,10 +665,13 @@
         ((form? f) (cons (car f) (cons (cadr f) (map unlabel (items f)))))
         (else f)))
 (def (arg p i)
-  (let e (expr p i)
-    (if (op? p (cdr e) 'colon)
-        (let v (type-expr p (+ (cdr e) 1)) (cons (mk (lno p i) (list (car e) (car v))) (cdr v)))
-        e)))
+  (let* ((e (expr p i))
+         (a (if (op? p (cdr e) 'colon)
+                (let v (type-expr p (+ (cdr e) 1)) (cons (mk (lno p i) (list (car e) (car v))) (cdr v)))
+                e)))
+    (if (op? p (cdr a) '=)              ; x = e, x: t = e: (%default x e), for a def's header (151)
+        (let v (expr p (+ (cdr a) 1)) (cons (mk (lno p i) (list '%default (car a) (car v))) (cdr v)))
+        a)))
 ;; The items of [ ] or { }, where .. or ..name may be one (84): (%dots) or
 ;; (%dots name).
 (def (seq p i close acc)
@@ -591,9 +682,39 @@
                      (cons (list '%dots (if (eq? (val p (+ i 1)) 'it) '%it (val p (+ i 1)))) (+ i 2))
                      (cons (list '%dots) (+ i 1)))
                  (arg p i))
-        (cond ((op? p (cdr a) 'comma) (seq p (+ (cdr a) 1) close (cons (car a) acc)))
+        (cond ((and (word? p (cdr a) 'for) (null? acc))   ; [e for x in xs if c] (151): (%comp e (for (in x xs)) (if c))
+               (let r (comp-clauses p (cdr a) close nil)
+                 (cons (list (mk (lno p i) (cons '%comp (cons (car a) (car r))))) (cdr r))))
+              ((op? p (cdr a) 'comma) (seq p (+ (cdr a) 1) close (cons (car a) acc)))
               ((op? p (cdr a) close) (cons (rev (cons (car a) acc)) (+ (cdr a) 1)))
               (else (fail p (cdr a) "expected , or a closing bracket"))))))
+;; for x in xs and if c, up to close
+(def (comp-clauses p i close acc)
+  (cond ((op? p i close) (cons (rev acc) (+ i 1)))
+        ((word? p i 'for)
+         (let h (expr p (+ i 1))
+           (if (and (head? (car h) 'in) (= (length (items (car h))) 3))
+               (comp-clauses p (cdr h) close (cons (mk (lno p i) (list 'for (car h))) acc))
+               (fail p (+ i 1) "expected x in xs after for, as in [e for x in xs]"))))
+        ((word? p i 'if) (let c (expr p (+ i 1)) (comp-clauses p (cdr c) close (cons (mk (lno p i) (list 'if (car c))) acc))))
+        (else (fail p i "expected if, for or a closing bracket, as in [e for x in xs if c]"))))
+;; (%comp e (for (in x xs))) is (map (fn (x) e) xs); more clauses, and {k: v
+;; for ...}, are folds in one another, a list's last first and then turned.
+(def (comp-form f)
+  (let* ((line (cadr f)) (as? (eq? (car (items f)) '%comp-map)) (e (cadr (items f))) (cs (cddr (items f))))
+    (if (and (null? (cdr cs)) (not as?)) (mk line (list 'map (comp-fn (car cs) nil e) (caddr (items (cadr (items (car cs)))))))
+        (letrec go (fn (cs acc)
+                     (cond ((null? cs) (mk line (if as? (list 'map-set '%acc (car (items e)) (cadr (items e))) (list 'cons e '%acc))))
+                           ((head? (car cs) 'if) (mk (cadr (car cs)) (list 'if (cadr (items (car cs))) (go (cdr cs) '%acc) '%acc)))
+                           (else (mk line (list 'foldl (comp-fn (car cs) (list '%acc) (go (cdr cs) '%acc)) acc (caddr (items (cadr (items (car cs))))))))))
+          (if as? (go cs 'empty-map)
+              (mk line (list 'foldl (mk line (list 'fn (mk line (list '%acc '%p1)) (mk line (list 'cons '%p1 '%acc)))) nil (go cs nil))))))))
+(def (comp-fn c before body)           ; (fn (before ... x) body), x the pattern of c, for x in xs
+  (let* ((line (cadr c)) (x (cadr (items (cadr (items c))))))
+    (if (or (pattern-form? x) (record-pattern? x))
+        (mk line (list 'fn (mk line (append before (list '%p1))) (mk line (list '%let-pattern x '%p1 body (fail-form line)))))
+        (if (sym? x) (mk line (list 'fn (mk line (append before (list x))) body))
+            (error (at-line line "for's x is a name or a pattern, as in [e for x in xs]"))))))
 (def (dots? x) (and (pair? x) (eq? (car x) '%dots)))
 (def (count-dots xs) (foldl (fn (n x) (if (dots? x) (+ n 1) n)) 0 xs))
 (def (before-dots xs) (if (or (null? xs) (dots? (car xs))) nil (cons (car xs) (before-dots (cdr xs)))))
@@ -623,13 +744,16 @@
           (else (mk line (cons '%map-open es))))))
 
 (def operator-names          ; ~ added by itself: '(~ x) is an escape
-  (cons (list (string->symbol "~") 'bit-not) '((+ +) (- -) (* *) (/ float-div) (// //) (% mod) (+% +%) (-% -%) (*% *%)
+  (cons (list (string->symbol "~") 'bit-not) '((+ +) (- -) (* *) (** **) (/ float-div) (// //) (% mod) (+% +%) (-% -%) (*% *%)
     (== equal?) (< <) (<= <=) (> >) (>= >=) (= =)
     (& bit-and) (bar bit-or) (^ bit-xor) (<< bit-shl) (>> bit-sar))))     ; (=): eb's numeric =
 (def (primary p i)
   (let k (kind p i)
     (cond ((or (eq? k 'num) (eq? k 'str)) (cons (val p i) (+ i 1)))
           ((eq? k 'quoted) (cons (mk (lno p i) (list 'quote (val p i))) (+ i 1)))
+          ((eq? k 'fstr)                 ; (151)
+           (let xs (map (fn (x) (if (str? x) x (hole-form (lno p i) (list->vector (car x)) (cadr x)))) (val p i))
+             (cons (cond ((null? xs) "") ((null? (cdr xs)) (car xs)) (else (mk (lno p i) (cons 'string-append xs)))) (+ i 1))))
           ((word? p i nil-name) (cons nil (+ i 1)))
           ((eq? k 'name)
            (case (val p i)
@@ -657,13 +781,31 @@
                             (cons (mk (lno p i) (cons '%tuple (cons (car e) (car r)))) (cdr r)))
                           (cons (car e) (expect p (cdr e) 'rp ")"))))))))
           ((op? p i 'lb)
-           (let a (seq p (+ i 1) 'rb nil) (cons (list-of p i (lno p i) (car a)) (cdr a))))
+           (let a (seq p (+ i 1) 'rb nil) (cons (if (comp? (car a)) (mk (lno p i) (items (car (car a)))) (list-of p i (lno p i) (car a))) (cdr a))))
           ((op? p i 'lc)
-           (let a (seq p (+ i 1) 'rc nil) (cons (map-of p i (lno p i) (car a)) (cdr a))))
+           (let a (seq p (+ i 1) 'rc nil)
+             (cons (if (comp? (car a)) (let c (items (car (car a))) (do (map-of p i (lno p i) (list (cadr c))) (mk (lno p i) (cons '%comp-map (cdr c)))))
+                       (map-of p i (lno p i) (car a))) (cdr a))))
           ((op? p i 'tick)
            (let e (expr p (expect p (+ i 1) 'lp "( after `"))
              (cons (mk (lno p i) (list 'code (car e))) (expect p (cdr e) 'rp ")"))))
           (else (fail p i "expected an expression")))))
+
+(def (comp? xs) (and (pair? xs) (head? (car xs) '%comp)))
+;; {e:spec} of an f-string: (%text e), a string as it is and anything else as
+;; show(e); {e:8} and {e:>8} (%wide (%text e) 8), {e:<8} (%wide (%text e) -8),
+;; {e:.2f} (%fixed e 2) in place of (%text e).
+(def (hole-form line p spec)
+  (let* ((r (expr p 0)) (n (string-length spec))
+         (bad (fn () (error (at-line line (string-append "{x:" spec "} in an f-string: a width is digits, as {x:8} or {x:<8}, and decimals .2f, as {x:.2f} or {x:8.2f}")))))
+         (side (and (> n 0) (or (= (at spec 0) #\<) (= (at spec 0) #\>)))) (i (if side 1 0)) (j (digits-end spec i))
+         (dot (= (at spec j) #\.)) (k (if dot (digits-end spec (+ j 1)) j)))
+    (cond ((not (eq? (kind p (cdr r)) 'nl)) (fail p (cdr r) "expected } or :width after an f-string's expression"))
+          ((and (= n 0)) (mk line (list '%text (car r))))
+          ((or (and side (= i j)) (if dot (or (= k (+ j 1)) (not (and (= (at spec k) #\f) (= (+ k 1) n)))) (not (= j n)))) (bad))
+          (else (let e (mk line (if dot (list '%fixed (car r) (number spec (+ j 1) k 0)) (list '%text (car r))))
+                  (if (= i j) e
+                      (mk line (list '%wide e (let w (number spec i j 0) (if (and side (= (at spec 0) #\<)) (- w) w))))))))))
 
 ;; if c: a elif d: b else: e, on one line or with blocks
 (def (if-expr p i)
@@ -725,6 +867,10 @@
 (def (resolve f vars)
   (cond ((head? f '%block) (mk (cadr f) (cons '%block (resolve-lines (cdr (items f)) vars))))
         ((head? f 'quote) f)
+        ((or (head? f '%comp) (head? f '%comp-map)) (resolve (comp-form f) vars))   ; (151)
+        ((head? f '%with-defaults) (error (at-line (cadr f) "default arguments are for a def at the top of a file")))
+        ((head? f '%default)
+         (error (at-line (cadr f) "x = e in ( ) is a default argument, for a def at the top of a file; a call's arguments go by position")))
         ((head? f '%=)                  ; a line of its own, as an if's branch: if c: n = n + 1
          (if (member? (cadr (items f)) vars)
              (mk (cadr f) (list 'set! (cadr (items f)) (resolve (caddr (items f)) vars)))
@@ -835,7 +981,11 @@
 ;; A file is a block at indentation 0: x = e there is (def x e), and the
 ;; forms above are rewritten. -> a list of forms
 (def (top f)
-  (cond ((head? f '%decorated)             ; before a def, d is given the def, and its code replaces it (98)
+  (cond ((head? f '%with-defaults) (foldr append nil (map top (cdr (items f)))))   ; (151)
+        ((and (head? f '%decorated) (head? (caddr (items f)) '%with-defaults))
+         (let ds (cdr (items (caddr (items f))))
+           (append (top (mk (cadr f) (list '%decorated (cadr (items f)) (car ds)))) (foldr append nil (map top (cdr ds))))))
+        ((head? f '%decorated)             ; before a def, d is given the def, and its code replaces it (98)
          (let d (cadr (items f))
            (let decl (caddr (items f))
              (if (head? decl 'def)

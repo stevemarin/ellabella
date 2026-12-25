@@ -1,0 +1,1 @@
+print([2 ** n for n in [1, -1]])
