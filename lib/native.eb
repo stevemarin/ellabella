@@ -2753,7 +2753,7 @@
 (def (wp-grade name contract params result names header run-c attrs)   ; Frama-C's WP on the header's body, or else the fuzzer
   (let* ((c (c-temp-path ".c"))
          (out (cdr (try (fn () (run-c "sh" (list "-c" (string-append "command -v frama-c > /dev/null || { echo no-frama-c; exit 0; }; case \"$2\" in /*) h=\"$2\";; *) h=\"$PWD/$2\";; esac; printf '#include \"%s\"\\n' \"$h\" > \"$1\" && "
-                                                                      "frama-c -wp -wp-rte -wp-timeout 10 -wp-fct \"$3\" \"$1\" 2>&1 | grep 'Proved goals' ; rm -f \"$1\"")
+                                                                      "PATH=\"${EB_PLAIN_PATH:-$PATH}\" LD_PRELOAD= frama-c -wp -wp-rte -wp-timeout 10 -wp-fct \"$3\" \"$1\" 2>&1 | grep 'Proved goals' ; rm -f \"$1\"")
                                                  "sh" c header name)))))))
     (let* ((t (if (str? out) (squeeze out) "")) (k (byte-index t 47 0)))
       (if (and (bytes-at? t "[wp] Proved goals: " 0) (< k (string-length t)))

@@ -1,0 +1,48 @@
+=== every join, checked while building
+make_pairing(none(), some("Nobody's"), none())
+make_pairing(some("cup"), some("Kiln"), some(4.0))
+make_pairing(some("fork"), none(), some(1.5))
+make_pairing(some("spoon"), some("O'Hara"), some(1.25))
+a natural left join's counts: [vector(1, 2), vector(2, 1), vector(3, 1)]
+the trigger's log: [vector("mug", 4.0, 4.5)]
+done
+=== a mistake is an error while building, at the call
+!! null.ella:4:10: error[splice]: sql: column name can be null: the record's field is an option['str], or the column not null
+    4 | paired = sql_as("shop.sql", "select i.name, m.name as maker from item i right join maker m on m.id = i.maker", pairing)
+      |          ^^^^^^
+!! trigger.ella:2:5: error[splice]: sql: table item has no column nme at byte 91
+    2 | n = sql("create table item (name text); create trigger t after insert on item begin update item set nme = new.name; end", "select count(*) from item")
+      |     ^^^
+=== triggers
+  create trigger t before delete on item when old.price > 3.0 begin select case when old.maker = 1 then raise(abort, 'kept') end; end; 
+     taken
+  create trigger t instead of insert on dear begin insert into item (name) values (new.name); end; 
+     taken
+  create trigger t after insert on item begin insert into log values (old.name, 1.0, 2.0); end; 
+     LangError: sql: no column old.name at byte 509
+  create trigger t after insert on item begin insert into log values (new.name, new.prise, 2.0); end; 
+     LangError: sql: no column new.prise at byte 519
+  create trigger t after insert on dear begin select 1; end; 
+     LangError: sql: dear is a view, whose triggers are instead of: at byte 458
+=== what the checker takes SQLite takes, with the same columns, and what it refuses SQLite refuses
+182 statements, 122 of them taken; SQLite says another thing of: []
+  select x from t1 natural join t2 
+     sql: no column x at byte 7
+  select a from t1 join t2 
+     sql: column a is in more than one table at byte 7
+  select 1 from t1 natural join t2 using (a) 
+     sql: a natural join has no on or using: at byte 33
+  select t2.q from t1 right join t2 using (a) 
+     sql: no column t2.q at byte 7
+  select 1 from t1 left join t2 on t5.x = 1 join t5 
+     sql: no column t5.x at byte 33
+  select (a, b) = (1, 2, 3) from t1 
+     sql: a row of 2 and one of 3 are compared at byte 14
+  select (a, b) from t1 
+     sql: a row of values where a value goes at byte 7
+  select 1 from t1 where (a, b) in (select a from t2) 
+     sql: 1 value for 2 columns at byte 34
+  select * from t3 right join (t1 natural join t2) using (b) 
+     sql: * of a right or a full join and a join in parentheses that shares names, whose columns SQLite may have twice: name them, not * at byte 7
+=== a proof under --sanitize, whose cc and runtime Frama-C no longer gets
+the same as without it

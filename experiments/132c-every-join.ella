@@ -1,0 +1,88 @@
+# 132c — the libraries' rest: SQL's natural, right and full joins, row values
+# and triggers checked while building, and Frama-C under --sanitize
+#
+#   ./eb experiments/132c-every-join.ella
+#
+# 132b's checker refused these joins and row values, and passed over a
+# trigger, whose mistakes SQLite reports when it first runs. Now
+#
+#   a natural join or a using   shares a column: its name alone is one of the
+#                               two, coalesce of both where a right or a full
+#                               join may leave the left one null
+#   a right or a full join      makes the columns of the tables before it null
+#                               where a row has no match, so a record's field
+#                               for one is an option
+#   (a, b) = (c, d), in, is, <, between, and update ... set (a, b) = ...
+#                               take rows of the same number of values
+#   a trigger                   is read once all tables are known, with new
+#                               and old the row it is for
+#
+# A * over a right or full join and a join in parentheses that shares names
+# is refused: SQLite gives some of its columns twice.
+#
+# The acceptance test: joins checked while building as SQLite takes them, the
+# corpus of 132c/joins.sql, and 131a's experiment under --sanitize.
+
+import "../lib/sqlite.ella"
+import "../lib/sql.eb" sql_schema sql_problem sql_shape
+import "../lib/std.ella" split_lines filter join split
+
+print("=== every join, checked while building")
+@derive(eq)
+record pairing(name: option[str], maker: option[str], price: option[float])
+lite = sqlite(c_compile, c_call)
+paired = sql_as("132c/shop.sql", "select i.name, m.name as maker, price from item i full join maker m on m.id = i.maker where price is null or price < ? order by i.name, maker", pairing)
+stocked = sql("132c/shop.sql", "select maker, count(*) from (select id as maker from maker) natural left join item group by maker order by maker")
+swap = sql("132c/shop.sql", "update item set (name, price) = (?, ?) where (name, maker) in (values (?, ?), ('none', 0))")
+logged = sql("132c/shop.sql", "select what, was, is_now from log order by what")
+def shop(db):
+    run_sql(db, read_file("132c/shop.sql"))
+    run_many(db, "insert into maker values (?, ?)", [[1, "Kiln"], [2, "O'Hara"], [3, "Nobody's"]])
+    run_many(db, "insert into item (name, price, maker) values (?, ?, ?)", [["cup", 4.0, 1], ["plate", 8.0, 1], ["spoon", 1.25, 2], ["fork", 1.5, 9]])
+    print(join(map(show, paired(db, 5.0)), "\n"))
+    print("a natural left join's counts:", stocked(db))
+    swap(db, "mug", 4.5, "cup", 1)
+    print("the trigger's log:", logged(db))
+    "done"
+print(with_database(lite, ":memory:", shop))
+
+print("=== a mistake is an error while building, at the call")
+for f in ["null", "trigger"]: print(c_exec("sh", ["-c", string_append("../eb 132c/", f, ".ella 2>&1 | head -4")]))
+
+print("=== triggers")
+text = read_file("132c/shop.sql")
+def trigger(s):
+    r = try(fn(): sql_schema(string_append(text, s)))
+    print(" ", s, "\n    ", if car(r): "taken" else: car(split_lines(cdr(r))))
+trigger("create trigger t before delete on item when old.price > 3.0 begin select case when old.maker = 1 then raise(abort, 'kept') end; end;")
+trigger("create trigger t instead of insert on dear begin insert into item (name) values (new.name); end;")
+trigger("create trigger t after insert on item begin insert into log values (old.name, 1.0, 2.0); end;")
+trigger("create trigger t after insert on item begin insert into log values (new.name, new.prise, 2.0); end;")
+trigger("create trigger t after insert on dear begin select 1; end;")
+
+print("=== what the checker takes SQLite takes, with the same columns, and what it refuses SQLite refuses")
+tables = "create table t1 (a integer not null, b text, c real not null); create table t2 (a integer, b text not null, d integer not null); create table t3 (b text not null, c integer, e real); create table t4 (a integer not null, e text not null); create table t5 (x integer not null); create view v1 as select a, d as q from t2;"
+schema = sql_schema(tables)
+corpus = filter(fn(q): string_length(q) > 0, split_lines(read_file("132c/joins.sql")))
+def differ(db, q):
+    theirs = try(fn(): describe_sql(db, q))
+    ours = try(fn(): sql_shape(schema, q))
+    if car(ours) and car(theirs): vector_length(cdr(ours)) != vector_length(cdr(theirs)) else: car(ours) != car(theirs)
+def compared(db):
+    run_sql(db, tables)
+    filter(fn(q): differ(db, q), corpus)
+print(length(corpus), "statements,", length(filter(fn(q): sql_problem(schema, q) == false, corpus)), "of them taken; SQLite says another thing of:", with_database(lite, ":memory:", compared))
+def problem(q): print(" ", q, "\n    ", sql_problem(schema, q))
+problem("select x from t1 natural join t2")
+problem("select a from t1 join t2")
+problem("select 1 from t1 natural join t2 using (a)")
+problem("select t2.q from t1 right join t2 using (a)")
+problem("select 1 from t1 left join t2 on t5.x = 1 join t5")
+problem("select (a, b) = (1, 2, 3) from t1")
+problem("select (a, b) from t1")
+problem("select 1 from t1 where (a, b) in (select a from t2)")
+problem("select * from t3 right join (t1 natural join t2) using (b)")
+
+print("=== a proof under --sanitize, whose cc and runtime Frama-C no longer gets")
+proofs = c_exec("sh", ["-c", "../eb 131a-c-proofs-in-kernels.msp > /tmp/eb-132c-$$; ../eb --sanitize 131a-c-proofs-in-kernels.msp | diff /tmp/eb-132c-$$ - && echo the same as without it; rm /tmp/eb-132c-$$"])
+print(proofs)

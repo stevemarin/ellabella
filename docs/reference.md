@@ -1134,12 +1134,13 @@ These libraries reach C libraries this way (132, 132a). They name no effect: the
   table or column it hasn't, or values that don't match in number, are errors at the call. `sql_as(schema, q, r)` gives
   records `r`, each field the column of its name. The checker, [lib/sql.eb](../lib/sql.eb), takes `select`, `insert`,
   `update` and `delete`, with `with`, windows and `on conflict` (whose columns must have a unique constraint),
-  `values`, `create view`, `create table ... as` and `pragma` (132b); not natural, right or full joins or row values,
-  which `query_sql` does. `sql_fold(schema, q)` is a function `(db, ..., zero, f)` that folds `f(acc, row)` over the
-  rows, read from the open statement 64 at a time, so a result of any size takes constant memory;
-  `fold_sql(db, text, args, zero, f)` is the same unchecked, and `with_rows(db, text, args, body)` calls `body(next)`,
-  `next()` a row as `some(row)`, or `none()` after the last. A blob is a record `make_blob(bytes)`, bound and returned
-  as one, since a string is SQLite's text.
+  `values`, `create view`, `create table ... as` and `pragma` (132b), every join, row values (`(a, b) in (...)`,
+  `set (a, b) = ...`) and a schema's triggers (132c); not `*` over a right or full join together with a join in
+  parentheses that shares names, where SQLite repeats columns: name them. `sql_fold(schema, q)` is a function
+  `(db, ..., zero, f)` that folds `f(acc, row)` over the rows, read from the open statement 64 at a time, so a result
+  of any size takes constant memory; `fold_sql(db, text, args, zero, f)` is the same unchecked, and
+  `with_rows(db, text, args, body)` calls `body(next)`, `next()` a row as `some(row)`, or `none()` after the last. A
+  blob is a record `make_blob(bytes)`, bound and returned as one, since a string is SQLite's text.
 - [lib/pcre.eb](../lib/pcre.eb): `pcre_match?(c, p, how, s)`, `pcre_find`, `pcre_all`, `pcre_replace` and `pcre_group`,
   by PCRE2, for a pattern made while the program runs, or one with what lib/regex.eb's don't have. One that backtracks
   past PCRE2's limit is an error.

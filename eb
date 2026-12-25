@@ -184,7 +184,7 @@ if ((SANITIZE)); then
   mkdir -p "$dir/bin" "$dir/tmp"
   printf '#!/bin/sh\nexec %s "$@" -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined\n' "$(command -v cc)" >"$dir/bin/cc.$$"
   chmod +x "$dir/bin/cc.$$" && mv "$dir/bin/cc.$$" "$dir/bin/cc"
-  SANITIZED=(env "PATH=$dir/bin:$PATH" "TMPDIR=$dir/tmp" "ASAN_OPTIONS=detect_leaks=0"
+  SANITIZED=(env "EB_PLAIN_PATH=$PATH" "PATH=$dir/bin:$PATH" "TMPDIR=$dir/tmp" "ASAN_OPTIONS=detect_leaks=0"
     "LD_PRELOAD=$(cc -print-file-name=libasan.so) $(cc -print-file-name=libubsan.so)")
 fi
 

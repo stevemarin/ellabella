@@ -1,0 +1,4 @@
+import "../../lib/sqlite.ella"
+@derive(eq)
+record pairing(name: str, maker: str)
+paired = sql_as("shop.sql", "select i.name, m.name as maker from item i right join maker m on m.id = i.maker", pairing)

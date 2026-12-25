@@ -81,6 +81,7 @@ experiments/131a-c-proofs-in-kernels.msp             5         2       0        
 experiments/132-c-libraries.ella                    13         4       0        0
 experiments/132a-more-libraries.ella                43        15       0        3
 experiments/132b-open-statements.ella               49        19       0        1
+experiments/132c-every-join.ella                    14         7       0        0
 experiments/133-c-bodies.msp                        11         7       0        0
 experiments/133a-words.msp                          13         7       0        0
 experiments/133b-bit-operators.ella                  3         3       0        1
@@ -219,4 +220,4 @@ lib/tasks.ella                                      19         3       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             3175      1514       0      175
+total                                             3189      1521       0      175
