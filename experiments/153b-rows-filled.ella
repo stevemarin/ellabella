@@ -1,0 +1,135 @@
+# 153b: more of what a[i] = x fills
+#
+#   ./eb experiments/153b-rows-filled.ella
+#
+# An array that a var holds is filled a part at a time as well: a[i] = row,
+# a[.., j] = col, a[1.., 0..2] = 0.0, the part on the right stretched as
+# with_part's is; and while it is filled a[i] and a[lo..hi, j] are copies of what is
+# there. A staged function's own code, which runs while code is made, has vars too.
+#
+# The acceptance test: a Gaussian elimination that swaps and scales rows in
+# place, against NumPy's inverses (153b/numpy.txt, which 153b/expected.py writes).
+
+import "../lib/array.eb"
+import "../lib/std.ella" split split_lines string->float string->int
+
+print("=== an inverse, by elimination in place")
+def inverse(given):
+    [n, _] = shape(given)
+    var a = given
+    var b = identity(n)
+    for c in 0..n:
+        p = pivot(a[.., c], c)
+        if p != c:
+            row = a[c]
+            a[c] = a[p]
+            a[p] = row
+            other = b[c]
+            b[c] = b[p]
+            b[p] = other
+        scale = 1.0 / a[c, c]
+        a[c] = a[c] .* scale
+        b[c] = b[c] .* scale
+        for r in 0..n:
+            if r != c:
+                f = a[r, c]
+                a[r] = a[r] .- a[c] .* f
+                b[r] = b[r] .- b[c] .* f
+    [a, b]
+def pivot(col, c): foldl((best, r) => if abs(col[r]) > abs(col[best]): r else: best, c, c..size(col))
+def identity(n):
+    var m = full([n, n], 0.0)
+    for i in 0..n: m[i, i] = 1.0
+    m
+def numbers(s): map(t => value_or(string->float(t), 0.0), split(s, ","))
+def near(p, q): greatest(abs.(p .- q)) < 0.000000001
+for l in split_lines(read_file("153b/numpy.txt")):
+    [size_text, xs, ys] = split(l, ";")
+    n = value_or(string->int(size_text, 10), 0)
+    [one, inv] = inverse(array_of('f64, [n, n], numbers(xs)))
+    print(f"  {n} by {n}:", near(one, identity(n)), near(inv, array_of('f64, [n, n], numbers(ys))))
+
+print("\n=== parts")
+def parts():
+    var a = full([4, 5], 0)
+    a[1] = array([1, 2, 3, 4, 5])
+    a[.., 0] = 7
+    a[2.., 3..] = array([[1, 2], [3, 4]])
+    a[0, .. by 2] = array([10, 20, 30])
+    a[3, ..3] = a[1, 2..]
+    a
+print(parts())
+def cubes():
+    var a = full([2, 2, 2], 0)
+    a[0] = array([[1, 2], [3, 4]])
+    a[1, 1] = a[0, 1] .* 10
+    a[.., .., 0] = a[.., .., 1] .+ 1
+    a
+print(cubes())
+def stretched():                      # a row for each row, a column for each column
+    var a = full([2, 3], 0.0)
+    a[..] = array([1.0, 2.0, 3.0])
+    a[.., 1..] = array([[10.0], [20.0]])
+    a
+print(stretched())
+def held():                           # what was read is as it was
+    var a = array([[1, 2], [3, 4]])
+    first = a[0]
+    a[0] = a[1]
+    a[1, 1] = 0
+    [first, a]
+print(held())
+def of_vector(v0):
+    var v = v0
+    v[1..3] = vector("x", "y")
+    w = v[2..]
+    v[0] = "z"
+    [v, w]
+print(of_vector(vector("a", "b", "c", "d")))
+def bytes_of():
+    var a = array_as('u8, array([1, 2, 3]))
+    a[1..] = array([200, 255])
+    a
+print(bytes_of(), array_kind(bytes_of()))
+
+print("\n=== vars while code is made")
+def power[n](x):
+    var k = n
+    var code = `(1)
+    while k > 0:
+        code = `($code * $x)
+        k = k - 1
+    code
+print(run(`(fn(y): $(power[3](`(y)))))(5), power[4](2))
+
+print("\n=== and errors")
+def report(f):
+    r = try(f)
+    print(" ", if car(r): cdr(r) else: cdr(r))
+def short():
+    var a = full([2, 3], 0)
+    a[1] = array([1, 2])
+    a
+def mixed():
+    var a = full([2, 3], 0)
+    a[1] = array([1.0, 2.0, 3.0])
+    a
+def past():
+    var a = full([2, 3], 0)
+    a[0, 2..5] = 1
+    a
+def wide():
+    var a = array_as('u8, array([1, 2]))
+    a[..] = array([1, 256])
+    a
+def many():
+    var a = full([2], 0)
+    a[0, 1] = 1
+    a
+report(short)
+report(mixed)
+report(past)
+report(wide)
+report(many)
+print(cdr(run_process(["sh", "-c", "../eb 153b/digits.ella 2>&1"], "")))
+print(cdr(run_process(["sh", "-c", "../eb 153b/misspelt.ella 2>&1"], "")))

@@ -908,18 +908,21 @@ it, is an error at the use.
 before it is checked, compiled, cached or run: `x = e` binds a new `x` for what runs after it, an `if` gives the `x`s
 its branches assign, and a loop is a local function of the `x`s its body assigns. So the type check sees names that are
 bound once, a function with `var`s in it is as pure as one without, and the erasure (113), a replay (114), the
-generation cache (32) and `@pure` needed no change. Code that runs is written the same way when `run` is given it. In a
-kernel, and in a staged function's generator, `var` and `while` are what they were: C's.
+generation cache (32) and `@pure` needed no change. Code that runs is written the same way when `run` is given it, and
+so is a staged function's own code, which runs while code is made (153b). In a kernel `var` and `while` are what they
+were: C's.
 
 **Filled arrays.** `var a = e` copies `e`'s elements once, into storage only `a` reaches, so the array `e` was is never
 seen to change; writes are in place, and the use of `a` as a whole gives that storage back as an array, with no copy.
-`a[i]`, `shape(a)`, `size(a)` and `rank(a)` read it while it is filled.
+`a[i]`, `shape(a)`, `size(a)` and `rank(a)` read it while it is filled. With fewer indices than axes, a range or `_`
+among them, `a[i]` is a part of it (153b): read, it is a copy, which later writes don't change; written, `a[i] = x`
+takes an array stretched to the part's shape as `with_part` does, or one number for all of it.
 
 **Refused**, each at its line: a `var` in a nested function, a lambda or a task; `a[i] = x` where `a` is not a `var` of
-this function; a filled array used whole before its last write; a list, a map, a string or a record filled. Not yet
-(153b): a row at a time (`a[i] = row`), `a[i]` of a matrix as a row while it is filled, and `var`s in a staged
-function's own code at stage 0. [153-vars-inside-a-function.ella](../experiments/153-vars-inside-a-function.ella) is
-the acceptance test.
+this function; a filled array used whole before its last write; a list, a map, a string or a record filled; a part
+given an array of another shape or kind of element. The acceptance tests are
+[153-vars-inside-a-function.ella](../experiments/153-vars-inside-a-function.ella) and
+[153b-rows-filled.ella](../experiments/153b-rows-filled.ella).
 
 ## References
 

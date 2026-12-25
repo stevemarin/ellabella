@@ -1,0 +1,5 @@
+def last_of(xs):
+    var v6 = 0
+    for x in xs: v6 = x
+    fn(): v6
+print(last_of([1, 2]))

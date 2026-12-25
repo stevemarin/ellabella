@@ -642,6 +642,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
 - Since 151b a range with an end left out is read only in `[ ]`: `a[lo..]` is `(index-span lo '_)`, whose `'_` each
   `index` instance takes as its axis's end. `(%open-range lo)` is what the reader makes of `lo..` elsewhere, and is an
   error.
+- Since 153b a key of a filled array that isn't an integer for each axis goes to runtime/eb.c's `eb_va_part_get` and
+  `eb_va_part_set`, which find the part's shape and steps (`eb_va_chosen`) and copy; at most 16 axes. lib/vars.eb goes
+  into a `staged-fn`'s body, which is stage 0's, and still leaves brackets alone. A binder whose name ends in digits
+  keeps the name it was written with in state 1 (`cv-fresh`), where `source-name` finds it.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

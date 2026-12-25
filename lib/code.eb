@@ -34,7 +34,7 @@
 (import "place.eb")
 (import "surface-print.eb")
 (export core core? core-items core-where core-datum make-const const? const-value
-        show-value write-value write! said show-print surface-show spelled error-message contains? symbol-name show-int clip flat
+        show-value write-value write! said show-print surface-show spelled error-message contains? symbol-name source-name show-int clip flat
         code-init! in-list? bytes-at? keep vec->list mset-remove! each-item st st-set! serial! stage-error lang-error protect rethrow buf->vector
         make-code code-ast code-fv code-vb code-cand code-value? empty-set
         set-items set-has? set-size set-meets? set-of mset-new mset-add! set-union! set-freeze
@@ -327,6 +327,7 @@
        (let* ((s (symbol->string x)) (i (dot-at s 0)))
          (and (>= i 0) (< (+ i 2) (string-length s))
               (let c (string-ref s (+ i 2)) (or (= c 103) (= c 99)))))))
+(def (source-name x) (let n (map-get (st 1) (cons 'name x) #f) (if (eq? n #f) (symbol-name x) n)))   ; as the program wrote it: v6 for v·g12 (153b)
 (def (base-name x)                 ; x for x, x_12 or x2
   (let* ((s (symbol-name x))
          (n (letrec go (fn (n) (if (and (> n 0) (let c (string-ref s (- n 1)) (or (= c 95) (and (>= c 48) (<= c 57)))))
@@ -341,6 +342,7 @@
           nil)
       (let g (string->symbol (string-append (base-name x) "·g" (show-int (serial!))))
         (do (map-set! (st 1) g src)
+            (let n (source-name x) (if (equal? n (base-name x)) nil (map-set! (st 1) (cons 'name g) n)))   ; (153b)
             (if (and (> (vector-length (program-state)) 60) (not (eq? (st 60) #f))) (map-set! (st 60) g x) nil)   ; the debugger's names (115)
             g))))
 (def (splice-in-scope? x)          ; is x a splice where code is built? (expand.eb's state 14: a box)

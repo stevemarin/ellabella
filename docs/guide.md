@@ -397,9 +397,12 @@ def primes(n):
     count
 ```
 
-`a[i, j] = x` fills a matrix. Return the array and it is an ordinary one that never changes again, with no copy made;
-while it is still being filled only its elements and its `shape`, `size` and `rank` can be used. Outside its function
-nothing of this shows: the same arguments give the same result, and lists, maps and records don't change at all.
+`a[i, j] = x` fills a matrix, and a part of one is filled at once: `a[i] = row`, `a[.., j] = column`, `a[1..] = 0.0`.
+Read while it is filled, `a[i]` of a matrix is a copy of the row, so two rows change places with `row = a[i]`,
+`a[i] = a[j]`, `a[j] = row`. Return the array and it is an ordinary one that never changes again, with no copy made;
+while it is still being filled only its elements, its parts and its `shape`, `size` and `rank` can be used. Outside its
+function nothing of this shows: the same arguments give the same result, and lists, maps and records don't change at
+all.
 
 Without a `var`, `for`'s value is `nil`. To build a value in a loop itself, give the loop **accumulators**,
 `name = start` after its list: the body's value is the next value, and the loop's value the last. With several, the

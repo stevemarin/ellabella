@@ -429,10 +429,11 @@ is the Core it makes, and an error in its use is reported at the line that used 
 A block (`%block`) is an expression: its lines run in order and its value is its last line's. `x = e` binds `x` for the
 lines after it, as nested `let`s; binding a name twice in one block is an error, so `=` never changes anything. Local
 `def`s in a row are one `letrec`, so they may call each other. `var x = e` declares a variable, `x = e` after it
-assigns it (`set!`), and `a[i] = e` fills an array or a vector that it holds, all in the function that declares it
-(153): a nested function that mentions a `var`, and a filled array used whole before its last write, are errors. Each
-is written away before the form is checked (lib/vars.eb), so nothing outside the function sees a change; a kernel's are
-C's (§9.8). `let*` is the S-expression form of a block's bindings, with patterns.
+assigns it (`set!`), and `a[i] = e` fills an array or a vector that it holds, an element or a part of it at a time
+(`a[i] = row`, `a[.., j] = col`, 153b), all in the function that declares it (153): a nested function that mentions a
+`var`, and a filled array used whole before its last write, are errors. Each is written away before the form is checked
+(lib/vars.eb), so nothing outside the function sees a change; a kernel's are C's (§9.8). `let*` is the S-expression
+form of a block's bindings, with patterns.
 
 ```python
 def hyp2(a, b):

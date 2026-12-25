@@ -1096,9 +1096,8 @@ A review on 24 December 2026, once 142 was done, ran small programs as someone w
 [language-review.md](language-review.md) has what it saw. 143 comes first, since it touches nearly every ordinary
 program; 154 is built first, beside it, since 143 and 144 change when code is compiled.
 
-| exp  | step                          | acceptance test                                                                                                                                                                                                                                                                                                                                                                            |
-| ---- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 153b | more of what `a[i] = x` fills | Left by 153: a row at a time (`a[i] = row`, `a[.., j] = col`), `a[i]` of a matrix read as a row while it is filled, and `var`s in a staged function's own code at stage 0. Also an error names a `var` without the digits it ends in (`v` for `v6`), as generated names lose them. The acceptance test: a Gaussian elimination that swaps and scales rows in place, against NumPy's answer |
+| exp | step | acceptance test |
+| --- | ---- | --------------- |
 
 ## 7. Decisions (settled 9 December 2026)
 

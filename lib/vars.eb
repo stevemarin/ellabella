@@ -41,8 +41,8 @@
 (def (each f xs) (if (null? xs) nil (do (f (car xs)) (each f (cdr xs)))))
 (def (last xs) (if (null? (cdr xs)) (car xs) (last (cdr xs))))
 (def (join xs ys) (if (null? xs) ys (cons (car xs) (join (cdr xs) ys))))
-;; What isn't stage 0's code: a quotation, a bracket, and a staged function's
-;; generator, whose vars are its code's
+;; What has no assignment of a function's vars: a quotation, a bracket, and a
+;; staged function, whose vars are its own (153b)
 (def (apart? e) (or (is? e 'quote) (or (is? e 'code) (is? e 'staged-fn))))
 (def (loop? e)                     ; (letrec go (fn ...) e) of a derived form: for's, while's with accumulators
   (and (is? e 'letrec)
@@ -80,7 +80,7 @@
 
 (def (lower-vars e) (if (changes? e) (top e) e))
 (def (changes? e)
-  (and (form? e) (not (apart? e))
+  (and (form? e) (or (not (apart? e)) (is? e 'staged-fn))
        (or (eq? (head e) 'set!) (or (eq? (head e) 'while) (any? changes? (vec->list (core-items e)))))))
 (def (top e)                       ; down to the functions and expressions with vars of their own
   (cond ((not (changes? e)) e)
@@ -88,6 +88,26 @@
          (let env (if (form? (part e 1)) (params (parts (part e 1) 1) nil) nil)
            (mk e (list 'def (part e 1) (low (if (= (size e) 3) (part e 2) (mk e (cons 'do (parts e 2)))) env (tail-k))))))
         (else (low e nil (tail-k)))))
+
+;; A staged function whose loop, or a value it assigns, is of a later
+;; parameter's: its vars are the code's, a kernel's (43), and it is left as it
+;; was. A bracket's mention of one isn't its value. later: the names of values
+;; not known while generating
+(def (later-loop? e)
+  (letrec go (fn (ms ps later)
+               (if (or (null? ms) (null? ps)) (late-code? (part (part e 3) 2) later)
+                   (go (cdr ms) (cdr ps) (if (eq? (car ms) #t) later (cons (car ps) later)))))
+    (go (let m (part (part e 2) 1) (if (core? m) (vec->list (core-items m)) m)) (vec->list (core-items (part (part e 3) 1))) nil)))
+(def (late? e later)               ; is e's value of one of them?
+  (if (form? e) (and (not (apart? e)) (any? (fn (x) (late? x later)) (vec->list (core-items e)))) (in-list? e later)))
+(def (late-code? e later)
+  (cond ((or (not (form? e)) (apart? e)) #f)
+        ((and (eq? (head e) 'set!) (late? (part e 2) later)) #t)
+        ((and (or (eq? (head e) 'while) (and (eq? (head e) 'if) (changes? e))) (late? (part e 1) later)) #t)
+        ((eq? (head e) 'let) (or (late-code? (part e 2) later) (late-code? (part e 3) (if (late? (part e 2) later) (cons (part e 1) later) later))))
+        ((and (loop? e) (late? e later))   ; a for over one: what it walks, and what it has so far
+         (let ps (vec->list (core-items (part (loop-fn e) 1))) (late-code? (part (loop-fn e) 2) (join ps later))))
+        (else (any? (fn (x) (late-code? x later)) (vec->list (core-items e))))))
 
 ;; ---------------------------------------------------------------- environments
 ;; ((x new kind) ...), the innermost first: x is new here; kind is let, var
@@ -143,7 +163,7 @@
 (def (mk-at e xs) (core (list->vector xs) ""))
 (def (low-form e h env k)
   (cond ((eq? h 'code) (then k (renamed e env)))
-        ((eq? h 'staged-fn) (do (no-capture e env) (then k (renamed e env))))
+        ((eq? h 'staged-fn) (do (no-capture e env) (then k (if (and (changes? e) (not (later-loop? e))) (mk e (list h (part e 1) (part e 2) (low-fn (part e 3) env nil (tail-k)))) (renamed e env)))))
         ((eq? h 'fn) (do (no-capture e env) (then k (low-fn e env nil (tail-k)))))
         ((eq? h 'let) (low-let e (part e 1) (part e 2) (part e 3) env k))
         ((eq? h 'set!) (low-set e env k))
@@ -229,7 +249,7 @@
         ((null? (cdr xs)) (low (car xs) env k))
         (else (low (car xs) env (drop-k (fn (v) (then-do e v (low-do e (cdr xs) env k))))))))
 (def (then-do e v rest)            ; v for what it does, then rest
-  (cond ((or (not (form? v)) (is? v 'quote)) rest)
+  (cond ((or (and (not (form? v)) (or (not (sym? v)) (cv-gsym? v))) (is? v 'quote)) rest)   ; a name stays, for the check to know it: a misspelt one, or break
         ((is? rest 'do) (mk e (cons 'do (cons v (parts rest 1)))))
         (else (mk e (list 'do v rest)))))
 
@@ -324,7 +344,7 @@
                                                      "\n  " (core-where e))))
                     nil))
         env))
-(def (shown x) (spelled (symbol-name x)))
+(def (shown x) (spelled (source-name x)))
 (def (renamed e env)               ; code of a later stage: the names it uses that have new ones here
   (cond ((sym? e) (new-name e env))
         ((or (not (form? e)) (is? e 'quote)) e)
