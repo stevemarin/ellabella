@@ -32,6 +32,8 @@ enum TokenType {
   DEDENT,
   CONTINUE,
   JUXT,
+  OWN_COMMA,
+  ACC_COMMA,
   WITH_COMMA,
   LPAREN,
   RPAREN,
@@ -316,18 +318,24 @@ static bool scan(Scanner *s, TSLexer *lexer, const bool *valid) {
     lexer->mark_end(lexer);
     if (s->depth > 0) s->depth--;
     return emit(lexer, c == ')' ? RPAREN : c == ']' ? RBRACKET : RBRACE);
-  case ',':
-    if (valid[WITH_COMMA] && !recovery) { // , name: goes on with the fields of a with (94)
+  case ',': {
+    bool own = valid[OWN_COMMA] && !recovery && s->depth == 0; // no bracket around it holds it (156)
+    if ((valid[WITH_COMMA] || valid[ACC_COMMA]) && !recovery) { // , name: goes on with the fields of a with (94), , name = with a loop's accumulators
       advance(lexer);
       while (lexer->lookahead == ' ' || lexer->lookahead == '\n') advance(lexer);
       char w[64];
-      if (!name_char(lexer->lookahead) || (lexer->lookahead >= '0' && lexer->lookahead <= '9')) return false;
-      read_word(lexer, w, sizeof w);
-      if (!w[0]) return false;
-      while (lexer->lookahead == ' ') advance(lexer);
-      return lexer->lookahead == ':' ? emit(lexer, WITH_COMMA) : false;
+      if (name_char(lexer->lookahead) && !(lexer->lookahead >= '0' && lexer->lookahead <= '9')) {
+        read_word(lexer, w, sizeof w);
+        while (lexer->lookahead == ' ') advance(lexer);
+        if (w[0] && valid[WITH_COMMA] && lexer->lookahead == ':') return emit(lexer, WITH_COMMA);
+        if (w[0] && valid[ACC_COMMA] && lexer->lookahead == '=') {
+          advance(lexer);
+          if (lexer->lookahead != '=') return emit(lexer, ACC_COMMA);
+        }
+      }
     }
-    return false;
+    return own && emit(lexer, OWN_COMMA);
+  }
   default:
     break;
   }

@@ -130,6 +130,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -274,6 +278,10 @@
           "named": true
         },
         {
+          "type": "values",
+          "named": true
+        },
+        {
           "type": "while_expression",
           "named": true
         },
@@ -405,11 +413,29 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
           {
             "type": "with_expression",
+            "named": true
+          }
+        ]
+      },
+      "operator": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "=",
+            "named": false
+          },
+          {
+            "type": "augmented",
             "named": true
           }
         ]
@@ -528,6 +554,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -660,6 +690,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -995,6 +1029,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -1127,6 +1165,10 @@
           "named": true
         },
         {
+          "type": "return_statement",
+          "named": true
+        },
+        {
           "type": "statement",
           "named": true
         },
@@ -1148,6 +1190,10 @@
         },
         {
           "type": "unary_expression",
+          "named": true
+        },
+        {
+          "type": "values",
           "named": true
         },
         {
@@ -1301,6 +1347,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -1430,6 +1480,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -1566,6 +1620,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -1715,6 +1773,10 @@
             "named": true
           },
           {
+            "type": "return_statement",
+            "named": true
+          },
+          {
             "type": "statement",
             "named": true
           },
@@ -1736,6 +1798,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -1866,6 +1932,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -2005,6 +2075,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -2128,6 +2202,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -2259,6 +2337,10 @@
             "named": true
           },
           {
+            "type": "return_statement",
+            "named": true
+          },
+          {
             "type": "statement",
             "named": true
           },
@@ -2280,6 +2362,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -2413,6 +2499,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -2541,6 +2631,10 @@
             "named": true
           },
           {
+            "type": "return_statement",
+            "named": true
+          },
+          {
             "type": "statement",
             "named": true
           },
@@ -2562,6 +2656,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -2697,6 +2795,10 @@
             "named": true
           },
           {
+            "type": "return_statement",
+            "named": true
+          },
+          {
             "type": "statement",
             "named": true
           },
@@ -2718,6 +2820,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -2854,6 +2960,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -2999,6 +3109,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -3141,6 +3255,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -3157,7 +3275,7 @@
     "named": true,
     "fields": {
       "header": {
-        "multiple": false,
+        "multiple": true,
         "required": true,
         "types": [
           {
@@ -3270,6 +3388,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -3401,6 +3523,10 @@
             "named": true
           },
           {
+            "type": "return_statement",
+            "named": true
+          },
+          {
             "type": "statement",
             "named": true
           },
@@ -3422,6 +3548,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -3552,6 +3682,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -3712,6 +3846,10 @@
             "named": true
           },
           {
+            "type": "return_statement",
+            "named": true
+          },
+          {
             "type": "statement",
             "named": true
           },
@@ -3733,6 +3871,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -3880,6 +4022,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -4009,6 +4155,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -4142,6 +4292,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -4270,6 +4424,10 @@
             "named": true
           },
           {
+            "type": "return_statement",
+            "named": true
+          },
+          {
             "type": "statement",
             "named": true
           },
@@ -4291,6 +4449,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -4424,6 +4586,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -4547,6 +4713,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -4692,6 +4862,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -4821,6 +4995,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -4966,6 +5144,10 @@
             "named": true
           },
           {
+            "type": "return_statement",
+            "named": true
+          },
+          {
             "type": "statement",
             "named": true
           },
@@ -4987,6 +5169,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -5117,6 +5303,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -5262,6 +5452,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -5401,6 +5595,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -5548,6 +5746,10 @@
           "named": true
         },
         {
+          "type": "values",
+          "named": true
+        },
+        {
           "type": "while_expression",
           "named": true
         },
@@ -5679,6 +5881,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -5806,6 +6012,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -5941,6 +6151,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -6064,6 +6278,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -6215,6 +6433,10 @@
           "named": true
         },
         {
+          "type": "values",
+          "named": true
+        },
+        {
           "type": "while_expression",
           "named": true
         },
@@ -6362,6 +6584,10 @@
           "named": true
         },
         {
+          "type": "values",
+          "named": true
+        },
+        {
           "type": "while_expression",
           "named": true
         },
@@ -6490,6 +6716,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -6627,6 +6857,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -6770,6 +7004,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -6893,6 +7131,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -7128,6 +7370,10 @@
           "named": true
         },
         {
+          "type": "values",
+          "named": true
+        },
+        {
           "type": "while_expression",
           "named": true
         },
@@ -7259,6 +7505,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -7382,6 +7632,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -7513,6 +7767,10 @@
             "named": true
           },
           {
+            "type": "return_statement",
+            "named": true
+          },
+          {
             "type": "statement",
             "named": true
           },
@@ -7534,6 +7792,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -7565,6 +7827,142 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "return_statement",
+    "named": true,
+    "fields": {
+      "value": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call",
+            "named": true
+          },
+          {
+            "type": "code",
+            "named": true
+          },
+          {
+            "type": "escape",
+            "named": true
+          },
+          {
+            "type": "field_access",
+            "named": true
+          },
+          {
+            "type": "for_expression",
+            "named": true
+          },
+          {
+            "type": "fstring",
+            "named": true
+          },
+          {
+            "type": "function",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "index",
+            "named": true
+          },
+          {
+            "type": "it",
+            "named": true
+          },
+          {
+            "type": "lambda",
+            "named": true
+          },
+          {
+            "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
+            "named": true
+          },
+          {
+            "type": "nil",
+            "named": true
+          },
+          {
+            "type": "not_expression",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "operator_section",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "pipeline",
+            "named": true
+          },
+          {
+            "type": "quote_expression",
+            "named": true
+          },
+          {
+            "type": "quoted_list",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "symbol",
+            "named": true
+          },
+          {
+            "type": "tuple",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
+            "named": true
+          },
+          {
+            "type": "while_expression",
+            "named": true
+          },
+          {
+            "type": "with_expression",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -7712,6 +8110,10 @@
           "named": true
         },
         {
+          "type": "return_statement",
+          "named": true
+        },
+        {
           "type": "statement",
           "named": true
         },
@@ -7733,6 +8135,10 @@
         },
         {
           "type": "unary_expression",
+          "named": true
+        },
+        {
+          "type": "values",
           "named": true
         },
         {
@@ -7891,6 +8297,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -8013,6 +8423,10 @@
             "named": true
           },
           {
+            "type": "return_statement",
+            "named": true
+          },
+          {
             "type": "statement",
             "named": true
           },
@@ -8034,6 +8448,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -8167,6 +8585,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -8294,6 +8716,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -8434,6 +8860,10 @@
         },
         {
           "type": "unary_expression",
+          "named": true
+        },
+        {
+          "type": "values",
           "named": true
         },
         {
@@ -8582,6 +9012,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -8705,6 +9139,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -8840,6 +9278,10 @@
             "named": true
           },
           {
+            "type": "values",
+            "named": true
+          },
+          {
             "type": "while_expression",
             "named": true
           },
@@ -8874,6 +9316,141 @@
     }
   },
   {
+    "type": "values",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "binary_expression",
+          "named": true
+        },
+        {
+          "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "call",
+          "named": true
+        },
+        {
+          "type": "code",
+          "named": true
+        },
+        {
+          "type": "escape",
+          "named": true
+        },
+        {
+          "type": "field_access",
+          "named": true
+        },
+        {
+          "type": "for_expression",
+          "named": true
+        },
+        {
+          "type": "fstring",
+          "named": true
+        },
+        {
+          "type": "function",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "if_expression",
+          "named": true
+        },
+        {
+          "type": "index",
+          "named": true
+        },
+        {
+          "type": "it",
+          "named": true
+        },
+        {
+          "type": "lambda",
+          "named": true
+        },
+        {
+          "type": "list",
+          "named": true
+        },
+        {
+          "type": "map",
+          "named": true
+        },
+        {
+          "type": "nil",
+          "named": true
+        },
+        {
+          "type": "not_expression",
+          "named": true
+        },
+        {
+          "type": "number",
+          "named": true
+        },
+        {
+          "type": "operator_section",
+          "named": true
+        },
+        {
+          "type": "parenthesized_expression",
+          "named": true
+        },
+        {
+          "type": "pipeline",
+          "named": true
+        },
+        {
+          "type": "quote_expression",
+          "named": true
+        },
+        {
+          "type": "quoted_list",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "symbol",
+          "named": true
+        },
+        {
+          "type": "tuple",
+          "named": true
+        },
+        {
+          "type": "unary_expression",
+          "named": true
+        },
+        {
+          "type": "values",
+          "named": true
+        },
+        {
+          "type": "while_expression",
+          "named": true
+        },
+        {
+          "type": "with_expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "var_declaration",
     "named": true,
     "fields": {
@@ -8883,6 +9460,140 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call",
+            "named": true
+          },
+          {
+            "type": "code",
+            "named": true
+          },
+          {
+            "type": "escape",
+            "named": true
+          },
+          {
+            "type": "field_access",
+            "named": true
+          },
+          {
+            "type": "for_expression",
+            "named": true
+          },
+          {
+            "type": "fstring",
+            "named": true
+          },
+          {
+            "type": "function",
+            "named": true
+          },
+          {
+            "type": "function_type",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "index",
+            "named": true
+          },
+          {
+            "type": "it",
+            "named": true
+          },
+          {
+            "type": "lambda",
+            "named": true
+          },
+          {
+            "type": "list",
+            "named": true
+          },
+          {
+            "type": "map",
+            "named": true
+          },
+          {
+            "type": "nil",
+            "named": true
+          },
+          {
+            "type": "not_expression",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "operator_section",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "pipeline",
+            "named": true
+          },
+          {
+            "type": "quote_expression",
+            "named": true
+          },
+          {
+            "type": "quoted_list",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "symbol",
+            "named": true
+          },
+          {
+            "type": "tuple",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
+            "named": true
+          },
+          {
+            "type": "while_expression",
+            "named": true
+          },
+          {
+            "type": "with_expression",
             "named": true
           }
         ]
@@ -9001,6 +9712,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -9132,6 +9847,10 @@
             "named": true
           },
           {
+            "type": "return_statement",
+            "named": true
+          },
+          {
             "type": "statement",
             "named": true
           },
@@ -9153,6 +9872,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -9283,6 +10006,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -9425,6 +10152,10 @@
           },
           {
             "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "values",
             "named": true
           },
           {
@@ -9698,6 +10429,10 @@
     "named": true
   },
   {
+    "type": "augmented",
+    "named": true
+  },
+  {
     "type": "by",
     "named": false
   },
@@ -9768,6 +10503,10 @@
   },
   {
     "type": "quote",
+    "named": false
+  },
+  {
+    "type": "return",
     "named": false
   },
   {

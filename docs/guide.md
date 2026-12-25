@@ -191,7 +191,10 @@ def area(s):                             # match: by a record's case (see Record
         rect(w, h): w * h
 ```
 
-- `if c: x` with no `else` is fine where the value isn't used (its value is `nil`).
+- `if c: x` with no `else` is fine where the value isn't used. Where it is used, as a function's last line is, it needs
+  its `else`.
+- `return e` leaves the function around it, from inside a loop too; `return` alone gives `nil`. A function that reaches
+  its last line has that line's value, so most need no `return`.
 - `and`, `or` and `not` short-circuit. `==` and `!=` compare structurally: `[1, 2] == [1, 2]` is true; a record by its
   `eq` instance (see Traits).
 - Comparisons don't chain: write `0 <= x and x < 10`.
@@ -370,6 +373,17 @@ and the report names the least, as code you can paste into a test:
 `failed for t = make_node(make_node(make_leaf(), 0, make_leaf()), 0, make_leaf()), k = 0`. The cases are the same on
 every run. See [experiments/112-random-and-properties.ella](../experiments/112-random-and-properties.ella).
 
+`break` ends the nearest loop and `continue` goes on to its next turn. `for k, v in m` takes a map's keys with their
+values, and `for i, x in enumerate(xs)` or `for a, b in zip(xs, ys)` a pair's halves:
+
+```python
+def find(grid, x):
+    for i, row in enumerate(grid):
+        for j, y in enumerate(row):
+            if y == x: return i, j       # a list, [i, j]
+    nil
+```
+
 A name bound with `=` never changes. One declared with **`var`** does, inside the function that declares it (153):
 
 ```python
@@ -392,17 +406,29 @@ def primes(n):
     var count = 0
     for i in 2..n:
         if not composite[i]:
-            count = count + 1
+            count += 1
             for j in i..=(n - 1) // i: composite[i * j] = true
     count
 ```
 
 `a[i, j] = x` fills a matrix, and a part of one is filled at once: `a[i] = row`, `a[.., j] = column`, `a[1..] = 0.0`.
-Read while it is filled, `a[i]` of a matrix is a copy of the row, so two rows change places with `row = a[i]`,
-`a[i] = a[j]`, `a[j] = row`. Return the array and it is an ordinary one that never changes again, with no copy made;
-while it is still being filled only its elements, its parts and its `shape`, `size` and `rank` can be used. Outside its
-function nothing of this shows: the same arguments give the same result, and lists, maps and records don't change at
-all.
+Read while it is filled, `a[i]` of a matrix is a copy of the row, so `a[i], a[j] = a[j], a[i]` makes two rows change
+places, as `x, y = y, x` does two vars. Return the array and it is an ordinary one that never changes again, with no
+copy made; while it is still being filled only its elements, its parts and its `shape`, `size` and `rank` can be used.
+Outside its function nothing of this shows: the same arguments give the same result, and lists, maps and records don't
+change at all.
+
+A `var` that begins as a map takes `m[k] = v`, which is a new map each time, and `m[k] += 1`, an error if `k` isn't
+there yet:
+
+```python
+def tally(xs):
+    var m = {}
+    for x in xs: m[x] = map_get(m, x, 0) + 1
+    m
+```
+
+A `var` at the top of a file is for the file's own lines and loops. Its functions can't use it: pass it to them.
 
 Without a `var`, `for`'s value is `nil`. To build a value in a loop itself, give the loop **accumulators**,
 `name = start` after its list: the body's value is the next value, and the loop's value the last. With several, the
@@ -428,7 +454,7 @@ def squares(n):
         push!(b, i * i)
     freeze!(b)                         # vector(1, 4, 9, 16, 25): an ordinary, immutable vector
 
-def tally(xs):
+def tally_fast(xs):
     m = transient(empty_map)           # a map builder
     for x in xs:
         map_set!(m, x, map_get(m, x, 0) + 1)
@@ -884,8 +910,10 @@ every position the error names, the prelude's too. The codes:
 - **`m[k]` on a map is an option**, `some(v)` or `none()`, not the value: match it, or index with a key proof.
 - **`f [x]` with a space is still `f[x]`**, an index. `for [a, b] in` and `assert [x] == y` are the exceptions.
 - **`print x` isn't a call**: write `print(x)`.
-- **There is no `return`**: a function's value is its last line's, and `if c: a else: b` is a value.
-- **`for k . v in xs`** takes pairs apart, without parentheses; `for [k, v] in xs` lists.
+- **A line that does nothing is an error**: `x == 3` for `x = 3`, `t + x` for `t += x`, a text where a comment is
+  meant.
+- **`for k, v in m`** takes a map's entries; of a list of pairs, write `for k . v in xs`, and of one of lists
+  `for [k, v] in xs`.
 - **A record `p` is made by `make_p(...)`**, not `p(...)`.
 - **`xs[k]` indexes a vector, not a list**: `nth(xs, k)`, or `list->vector(xs)` once.
 - **A record you declare has no `==`, hash, order or `+` until it derives or writes them** (`@derive(eq, hash)`): see

@@ -267,6 +267,7 @@
   (let two (if (< (+ i 1) (string-length s)) (substring s i (+ i 2)) "")
     (cond
       ((starts-at? s i ">>>") (lex s (+ i 3) line depth stack (cons (tok 'op '>>> (pos line s i)) out)))
+      ((sym? (aug-at s i)) (let o (aug-at s i) (lex s (+ i (string-length (car (aug-row o)))) line depth stack (cons (tok 'op o (pos line s i)) out))))   ; (156)
       ((starts-at? s i "..=") (lex s (+ i 3) line depth stack (cons (tok 'op '..= (pos line s i)) out)))
       ((sym? (dotted-op s i)) (let o (dotted-op s i) (lex s (+ i (string-length (dotted-text-of o))) line depth stack (cons (tok 'op o (pos line s i)) out))))
       ((member? two two-byte-ops)
@@ -442,6 +443,10 @@
                (cons (mk line (list '%decorated (car d) (car g))) (cdr g)))
              (fail p (cdr d) "a decorator is on a line of its own"))))
       ((and (word? p i 'var) (word? p (+ i 1) 'it)) (fail p (+ i 1) it-reserved))
+      ((leave-line? p i) (leave-line p i))      ; break, continue, return e (156)
+      ((and (word? p i 'var) (and (eq? (kind p (+ i 1)) 'name) (op? p (+ i 2) 'colon)))   ; var x: t = e
+        (let g (group p (+ i 1))
+          (if (head? (car g) '%=) (cons (mk line (cons 'var (cdr (items (car g))))) (cdr g)) (fail p i "a var is written var x = e, or var x: type = e"))))
       ((word? p i 'var)
         (let e (expr p (expect p (+ i 2) '= "="))
           (cons (mk line (list 'var (val p (+ i 1)) (car e))) (cdr e))))
@@ -457,6 +462,9 @@
             ((op? p (cdr e) '=)
               (let r (cond ((eq? (car e) '%it) (fail p i it-reserved)) ((head? (car e) '%inspect) (fail p i inspect-reserved)) (else (expr p (+ (cdr e) 1))))
                 (cons (mk line (list '%= (car e) (car r))) (cdr r))))
+            ((and (eq? (kind p (cdr e)) 'op) (pair? (aug-row (val p (cdr e)))))   ; x += e (156)
+              (let r (expr p (+ (cdr e) 1)) (cons (mk line (list '%aug (car e) (caddr (aug-row (val p (cdr e)))) (car r))) (cdr r))))
+            ((and (op? p (cdr e) 'comma) (own-line? p (cdr e) 0)) (several p line (cdr e) (list (car e))))   ; a, b = b, a
             (else
               (let more (let j (juxtaposed p (cdr e) nil) (with-result p line (cons (car e) (car j)) (cdr j)))
                 (let parts (car more)
@@ -726,7 +734,7 @@
 (def (comp-clauses p i close acc)
   (cond ((op? p i close) (cons (rev acc) (+ i 1)))
         ((word? p i 'for)
-         (let h (expr p (+ i 1))
+         (let h (for-head p (+ i 1))
            (if (and (head? (car h) 'in) (= (length (items (car h))) 3))
                (comp-clauses p (cdr h) close (cons (mk (lno p i) (list 'for (car h))) acc))
                (fail p (+ i 1) "expected x in xs after for, as in [e for x in xs]"))))
@@ -866,7 +874,7 @@
     (if (or (op? p (+ i 1) 'lp) (not (starts-expr? p (+ i 1))))
         (fail p i (string-append (symbol->string w) (if (and (eq? w 'for) (for-in-parens? p (+ i 2) 1)) "'s pattern is written without ( ): " " is a keyword: ") (symbol->string w)
                                  (if (eq? w 'for) (if (for-in-parens? p (+ i 2) 1) " k . v in xs: body" " x in xs: body, not a name") " test: body, not a name")))
-        (let* ((h (expr p (+ i 1))) (as (accumulators p (cdr h) nil))
+        (let* ((h (if (eq? w 'for) (for-head p (+ i 1)) (expr p (+ i 1)))) (as (accumulators p (cdr h) nil))
                (b (block-or-line p (expect p (cdr as) 'colon ":"))))
           (cons (stmt (lno p i) (cons (if (and (eq? w 'while) (pair? (car as))) '%while w)
                                       (cons (car h) (append (car as) (list (car b))))))
@@ -909,6 +917,7 @@
         ((head? f '%default)
          (error (at-line (cadr f) "x = e in ( ) is a default argument, for a def at the top of a file; a call's arguments go by position")))
         ((and (head? f '%=) (head? (cadr (items f)) 'index)) (fill-line f vars))   ; a[i] = x (153)
+        ((head? f '%several) (resolve (mk (cadr f) (list '%block f)) vars))
         ((head? f '%=)                  ; a line of its own, as an if's branch: if c: n = n + 1
          (if (member? (cadr (items f)) vars)
              (mk (cadr f) (list 'set! (cadr (items f)) (resolve (caddr (items f)) vars)))
@@ -968,6 +977,7 @@
                                                                  (mk (cadr d) (list (car sig) (local-fn (cadr d) sig (resolve (caddr (items d)) vars))))))
                                                        defs))
                                      (mk (cadr l) (cons '%block (resolve-lines rest vars)))))))))
+              ((head? l '%several) (resolve-lines (append (several-lines l vars) (cdr ls)) vars))   ; (156)
               ((and (head? l '%=) (member? (cadr (items l)) vars))
                (cons (mk (cadr l) (list 'set! (cadr (items l)) (resolve (caddr (items l)) vars)))
                      (resolve-lines (cdr ls) vars)))
@@ -1041,6 +1051,7 @@
                                                       (list (declared-name decl))))))))))
         ((and (head? f '%=) (or (pattern-form? (cadr (items f))) (record-pattern? (cadr (items f))))) (top-pattern f))
         ((head? f '%=) (list (at-build (mk (cadr f) (cons 'def (cdr (items f)))))))
+        ((head? f '%several) (let ls (several-lines f nil) (if (null? (cdr ls)) (top (car ls)) (list f))))   ; a, b = 1, 2 (156)
         ((head? f 'splice) (list (splice-def f)))
         ((head? f 'var) (error (at-line (cadr f) "a var belongs to a function: declare it in the def that assigns it; a name of the whole file is bound once, x = ...")))
         ((named-instance? f)             ; instance case_blind: key[str]: defs (94d)
@@ -1346,10 +1357,10 @@
                            (else (cons (cons (car ps) (car r)) (cdr r)))))))
     (go ps 1)))
 
-(def (surface-read src file?)            ; file?: not a REPL's input, whose lines' values are shown
+(def (surface-read src file?)            ; file?: #t; #f, whose lines' values may be shown; or at the REPL the session's vars, a map being built
   (let p (list->vector (lex src 0 1 0 (list 0) nil))
     (map (fn (f) (depattern (resolve f nil)))
-         (foldr append nil (map (fn (f) (top (checked f (if file? 'line 'any)))) (top-groups p 0 nil))))))
+         (foldr append nil (map top (let fs (map (fn (f) (exits (checked f (if (eq? file? #t) 'line 'any)) #f #f)) (top-groups p 0 nil)) (if (or (eq? file? #t) (eq? file? #f)) (top-vars fs nil) (session-vars fs file?))))))))
 ;; The file's lines, as groups reads them; a name or a constant alone on a
 ;; line is (do x) there, so it has the line's position (and x, a name, is
 ;; in the module's scope, as a form's names are)
@@ -1385,6 +1396,7 @@
          (let* ((h (car (items f))) (n (length (items f))))
            (do (if (and (eq? use 'line) (idle? f)) (error (at-line (cadr f) (idle-text f))) nil)
                (cond ((eq? h '%alone) (cadr (items f)))
+                     ((eq? h '%aug) (checked (augmented (cadr f) (cadr (items f)) (caddr (items f)) (cadddr (items f))) use))
                      ((eq? h 'quote) f)
                      ((and (eq? h 'do) (and (= n 2) (not (form? (cadr (items f)))))) f)
                      ((eq? h '%block) (rebuild-form f (cons h (checked-lines (cdr (items f)) use))))
@@ -1452,4 +1464,244 @@
           ((one-of-names? h '(equal? < <= > >= in not and or)) "this line compares, and nothing uses the answer")
           ((eq? h '%with) "this line makes a changed copy, and nothing uses it: p = p with x: 1 keeps it")
           ((eq? h 'fn) "this line is only a function, which nothing calls")
+          ((and (not (form? x)) (str? x)) "this line is only a text, and does nothing: a comment begins with #, and print(...) prints")
           (else "this line computes a value, and nothing uses it: name it, x = ..., print it, or take the line out"))))
+
+;; ------------------------------------------------------------------ leaving early, and assignments (156)
+;; break, continue and return e, each a line: (%leave %break), (%leave
+;; %continue), (%leave %return e).
+(def aug-table '(("**=" **= **) ("//=" //= //) ("<<=" <<= bit-shl) (">>=" >>= bit-sar) ("+=" += +) ("-=" -= -) ("*=" *= *) ("/=" /= float-div)
+                 ("%=" %= mod) ("&=" &= bit-and) ("|=" bar= bit-or) ("^=" ^= bit-xor)))
+(def (aug-at s i) (letrec go (fn (rs) (cond ((null? rs) #f) ((starts-at? s i (car (car rs))) (cadr (car rs))) (else (go (cdr rs))))) (go aug-table)))
+(def (aug-row o) (letrec go (fn (rs) (cond ((null? rs) nil) ((eq? o (cadr (car rs))) (car rs)) (else (go (cdr rs))))) (go aug-table)))
+(def (line-ends? p i) (or (one-of-names? (kind p i) '(nl eof dedent)) (or (word? p i 'else) (word? p i 'elif))))
+(def (leave-line? p i)
+  (or (and (or (word? p i 'break) (word? p i 'continue)) (line-ends? p (+ i 1)))
+      (and (word? p i 'return) (not (or (op? p (+ i 1) '=) (op? p (+ i 1) 'colon))))))
+(def (leave-line p i)
+  (let line (lno p i)
+    (cond ((not (word? p i 'return)) (cons (mk line (list '%leave (if (word? p i 'break) '%break '%continue))) (+ i 1)))
+          ((line-ends? p (+ i 1)) (cons (mk line (list '%leave '%return nil)) (+ i 1)))
+          (else (let r (exprs p (+ i 1) nil) (cons (mk line (list '%leave '%return (if (null? (cdr (car r))) (car (car r)) (mk line (cons 'list (car r)))))) (cdr r)))))))
+(def (own-line? p i n)                 ; does the line end before a bracket around i does? In f(fn(x): x, y) the comma is f's
+  (cond ((one-of-names? (kind p i) '(nl eof dedent)) #t)
+        ((not (eq? (kind p i) 'op)) (own-line? p (+ i 1) n))
+        ((one-of-names? (val p i) '(lp lb lc)) (own-line? p (+ i 1) (+ n 1)))
+        ((one-of-names? (val p i) '(rp rb rc)) (and (> n 0) (own-line? p (+ i 1) (- n 1))))
+        (else (own-line? p (+ i 1) n))))
+(def (exprs p i acc)                   ; e, e, ...
+  (let e (expr p i) (if (and (op? p (cdr e) 'comma) (own-line? p (cdr e) 0)) (exprs p (+ (cdr e) 1) (cons (car e) acc)) (cons (rev (cons (car e) acc)) (cdr e)))))
+;; x += e is x = x + e; a[i] += e computes i once, and (let %held a[i] %held) says that a map's m[i] is the value, not an option
+(def (augmented line x op e)
+  (cond ((sym? x) (mk line (list '%= x (mk line (list op x e)))))
+        ((head? x 'index)
+         (let* ((ks (cddr (items x))) (held (map (fn (k) (if (form? k) (temp line k) k)) ks)) (x2 (mk line (cons 'index (cons (cadr (items x)) held))))
+                (set (mk line (list '%= x2 (mk line (list op (mk line (list 'let '%held x2 '%held)) e))))))
+           (if (ty-any? form? ks)
+               (mk line (cons '%block (append (foldr append nil (map-both (fn (k t) (if (form? k) (list (mk line (list '%= t k))) nil)) ks held)) (list set))))
+               set)))
+        (else (error (at-line line "what += changes is a var, x += 1, or an element of one, a[i] += 1")))))
+(def (map-both f xs ys) (if (null? xs) nil (cons (f (car xs) (car ys)) (map-both f (cdr xs) (cdr ys)))))
+(def (temp line k) (string->symbol (string-append "%t" (pos-text (if (form? k) (cadr k) line)))))
+;; a, b = b, a: (%several 2 a b b a), every value computed before any is
+;; given; one value, for two or more names, is a list. Names that are all new
+;; are a pattern's.
+(def (several p line i ts)             ; i: the comma after the targets ts, last first
+  (let* ((e (expr p (+ i 1))) (ts (cons (car e) ts)))
+    (cond ((op? p (cdr e) 'comma) (several p line (cdr e) ts))
+          ((op? p (cdr e) '=)
+           (let* ((r (exprs p (+ (cdr e) 1) nil)) (n (length (car r))))
+             (if (and (not (= n 1)) (not (= n (length ts)))) (error (at-line line (string-append (show (length ts)) " names on the left of =, and " (show n) " values on its right")))
+                 (cons (mk line (cons '%several (cons (length ts) (append (rev ts) (car r))))) (cdr r)))))
+          (else (fail p (cdr e) "expected =, as in a, b = b, a")))))
+(def (several-targets l) (letrec go (fn (xs n) (if (= n 0) nil (cons (car xs) (go (cdr xs) (- n 1))))) (go (cddr (items l)) (cadr (items l)))))
+(def (ty-tail xs n) (if (= n 0) xs (ty-tail (cdr xs) (- n 1))))
+(def (several-lines l vars)
+  (let* ((line (cadr l)) (ts (several-targets l)) (es (ty-tail (cddr (items l)) (cadr (items l)))) (one (null? (cdr es))))
+    (if (all? (fn (t) (and (not (member? t vars)) (not (head? t 'index)))) ts)
+        (list (mk line (list '%= (mk line (cons 'list ts)) (if one (car es) (mk line (cons 'list es))))))
+        (let held (map (fn (k) (string->symbol (string-append "%t" (string-append (pos-text line) (string-append "." (show k)))))) (range 0 (length ts)))
+          (append (if one (list (mk line (list '%= (mk line (cons 'list held)) (car es)))) (map-both (fn (t e) (mk line (list '%= t e))) held es))
+                  (map-both (fn (t h) (mk line (list '%= t h))) ts held))))))
+;; for k, v in xs: the elements are pairs where xs is enumerate(...), zip(...)
+;; or map_entries(...), else lists; a map's are its keys with their values.
+(def (for-head p i)
+  (let h (expr p i)
+    (if (and (op? p (cdr h) 'comma) (not (head? (car h) 'in)))
+        (letrec go (fn (names j)
+                     (let e (expr p j)
+                       (cond ((and (head? (car e) 'in) (= (length (items (car e))) 3))
+                              (let* ((in-f (car e)) (xs (caddr (items in-f))) (names (rev (cons (cadr (items in-f)) names))))
+                                (cons (mk (cadr in-f) (list 'in (names-pattern (lno p i) names xs)
+                                                          (if (and (= (length names) 2) (not (pairs? xs))) (mk (lno p i) (list 'entries-of xs)) xs)))
+                                      (cdr e))))
+                             ((op? p (cdr e) 'comma) (go (cons (car e) names) (+ (cdr e) 1)))
+                             (else (fail p (cdr e) "expected in, as in for k, v in xs")))))
+          (go (list (car h)) (+ (cdr h) 1)))
+        h)))
+(def (pairs? xs) (sym? (pairs-from xs)))
+(def (pairs-from xs)                   ; enumerate, zip or map-entries, whose call xs is, or #f
+  (let h (if (form? xs) (car (items xs)) xs)
+    (cond ((and (form? xs) (eq? h '%pipe)) (let l (last (items xs)) (pairs-from (if (sym? l) (list '%at 0 l) l))))
+          ((and (form? xs) (one-of-names? h '(enumerate zip map-entries))) h)
+          (else #f))))
+(def (names-pattern line names xs)
+  (let* ((inner (if (and (eq? (pairs-from xs) 'enumerate) (and (eq? (car (items xs)) 'enumerate) (pair? (cdr (items xs))))) (cadr (items xs)) nil))
+         (ps (map (fn (x) (if (head? x '%tuple) (names-pattern line (cdr (items x)) inner) x)) names)))
+    (mk line (if (and (= (length ps) 2) (pairs? xs)) (cons 'cons ps) (cons 'list ps)))))
+
+;; Where a line leaves early (156). A return whose value is the function's
+;; anyway is that value, and a line after if c: return a is in that if's else;
+;; continue is the same in a loop's body. So a loop that uses none of them, and
+;; a function that returns early outside its loops, are as they would be
+;; written without. Any other is a label: (let %return '%leaving body), whose
+;; value is body's, or e where (set! %return e) runs in it: lib/vars.eb writes
+;; both away.
+(def (exits f fun loop)                ; fun, loop: is f in a function, a loop of its own?
+  (cond ((not (form? f)) (if (pair? f) (map (fn (x) (exits x fun loop)) f) f))
+        ((null? (items f)) f)
+        (else
+         (let* ((h (car (items f))) (n (length (items f))))
+           (cond ((eq? h 'quote) f)
+                 ((eq? h '%leave)
+                  (let k (cadr (items f))
+                    (cond ((and (eq? k '%return) (not fun)) (error (at-line (cadr f) "a return is outside a function: only a def or an fn has one")))
+                          ((and (not (eq? k '%return)) (not loop))
+                           (error (at-line (cadr f) (string-append (if (eq? k '%break) "break" "continue") " is outside a loop: only a for or a while, in the same function, has one"))))
+                          (else (rebuild-form f (map (fn (x) (exits x fun loop)) (items f)))))))
+                 ((and (one-of-names? h '(def fn)) (= n 3)) (rebuild-form f (list h (exits (cadr (items f)) #f #f) (function-body (exits (caddr (items f)) #t #f)))))
+                 ((and (one-of-names? h '(for while %while)) (>= n 3))
+                  (loop-exits (rebuild-form f (append (map (fn (x) (exits x #f #f)) (but-last (items f))) (list (exits (last (items f)) fun #t))))))
+                 ((eq? h 'code) (rebuild-form f (map (fn (x) (exits x #f #f)) (items f))))
+                 (else (rebuild-form f (map (fn (x) (exits x fun loop)) (items f)))))))))
+(def (leaves? f k)                     ; is there a (%leave k) in f, of f's own function?
+  (and (form? f) (and (pair? (items f)) (not (one-of-names? (car (items f)) '(quote fn def code))))
+       (or (and (eq? (car (items f)) '%leave) (eq? (cadr (items f)) k)) (ty-any? (fn (x) (leaves? x k)) (items f)))))
+(def (label line k body) (mk line (list 'let k (mk line (list 'quote '%leaving)) (set-leaves body k))))
+(def (set-leaves f k)
+  (cond ((not (leaves? f k)) f)
+        ((eq? (car (items f)) '%leave) (mk (cadr f) (list 'set! k (caddr (items f)))))
+        (else (rebuild-form f (map (fn (x) (set-leaves x k)) (items f))))))
+(def (give-leaves f k v)               ; each (%leave k) with its value, v
+  (cond ((not (leaves? f k)) f)
+        ((eq? (car (items f)) '%leave) (mk (cadr f) (list '%leave k v)))
+        (else (rebuild-form f (map (fn (x) (give-leaves x k v)) (items f))))))
+(def (function-body b)
+  (if (not (leaves? b '%return)) b
+      (let b (tail-ends b '%return)
+        (if (leaves? b '%return) (label (cadr b) '%return b) b))))
+(def (loop-exits f)
+  (let* ((xs (items f)) (line (cadr f)) (names (map (fn (a) (cadr (items a))) (ty-keep (fn (a) (head? a '%acc)) (cddr xs)))) (many (and (pair? names) (pair? (cdr names))))
+         (now (fn (h) (cond ((null? names) nil) (many (mk line (cons h names))) (else (car names)))))
+         (b0 (last xs)) (b1 (if (leaves? b0 '%continue) (tail-ends (give-leaves b0 '%continue (now '%tuple)) '%continue) b0))
+         (b2 (cond ((not (leaves? b1 '%continue)) b1)
+                   (many (let ns (map (fn (k) (string->symbol (string-append "%n" (show k)))) (range 0 (length names)))
+                           (mk line (list '%let-pattern (mk line (cons 'list ns)) (label line '%continue (give-leaves (tuple-ends b1) '%continue (now 'list)))
+                                          (mk line (cons '%tuple ns)) (fail-form line)))))
+                   (else (label line '%continue b1))))
+         (g (rebuild-form f (append (but-last xs) (list b2)))))
+    (if (leaves? g '%break) (label line '%break (give-leaves g '%break (now 'list))) g)))
+(def (tuple-ends f)                    ; (a, b) at f's ends, as [a, b]
+  (at-ends f (fn (x) (if (head? x '%tuple) (mk (cadr x) (cons 'list (cdr (items x)))) x))))
+(def (at-ends f g)
+  (cond ((head? f '%block) (rebuild-form f (append (but-last (items f)) (list (at-ends (last (items f)) g)))))
+        ((and (head? f 'if) (= (length (items f)) 4)) (rebuild-form f (list 'if (cadr (items f)) (at-ends (caddr (items f)) g) (at-ends (cadddr (items f)) g))))
+        ((clauses-of? f)
+         (let b (last (items f))
+           (rebuild-form f (append (but-last (items f)) (list (rebuild-form b (cons '%block (map (fn (c) (if (= (length (items c)) 2) (rebuild-form c (list (car (items c)) (at-ends (cadr (items c)) g))) c))
+                                                                                            (cdr (items b))))))))))
+        (else (g f))))
+(def (clauses-of? f) (and (form? f) (and (pair? (items f)) (and (one-of-names? (car (items f)) '(match case)) (and (= (length (items f)) 3) (head? (last (items f)) '%block))))))
+;; (tail-ends f k): f, its value wanted, with each (%leave k v) that ends it v
+(def (tail-ends f k)
+  (cond ((not (leaves? f k)) f)
+        ((head? f '%block) (rebuild-form f (cons '%block (tail-lines (cdr (items f)) k))))
+        ((or (clauses-of? f) (head? f 'if)) (at-ends-once f (fn (x) (tail-ends x k))))
+        ((head? f '%leave) (caddr (items f)))
+        (else f)))
+(def (at-ends-once f g)                ; g of an if's branches, of a match's bodies
+  (if (head? f 'if) (rebuild-form f (list 'if (cadr (items f)) (g (caddr (items f))) (g (cadddr (items f)))))
+      (let b (last (items f))
+        (rebuild-form f (append (but-last (items f)) (list (rebuild-form b (cons '%block (map (fn (c) (if (= (length (items c)) 2) (rebuild-form c (list (car (items c)) (g (cadr (items c))))) c))
+                                                                                         (cdr (items b)))))))))))
+(def (tail-lines ls k)
+  (cond ((null? (cdr ls)) (list (tail-ends (car ls) k)))
+        ((and (head? (car ls) '%leave) (eq? (cadr (items (car ls))) k)) (list (caddr (items (car ls)))))
+        ((and (head? (car ls) 'if) (and (leaves? (car ls) k) (= (gaps (car ls)) 1))) (list (fill-gap (car ls) (cdr ls) k (cadr (car ls)))))
+        (else (cons (car ls) (tail-lines (cdr ls) k)))))
+(def (gaps f)                          ; how many ways through the if f go on after it: an empty branch is 1, one with lines 2
+  (cond ((null? f) 1) ((always-leaves? f) 0) ((head? f 'if) (+ (gaps (caddr (items f))) (gaps (cadddr (items f))))) (else 2)))
+(def (fill-gap f rest k line)
+  (cond ((null? f) (let ls (tail-lines rest k) (if (null? (cdr ls)) (car ls) (mk (if (form? (car rest)) (cadr (car rest)) line) (cons '%block ls)))))
+        ((always-leaves? f) (tail-ends f k))
+        (else (rebuild-form f (list 'if (cadr (items f)) (fill-gap (caddr (items f)) rest k line) (fill-gap (cadddr (items f)) rest k line))))))
+(def (always-leaves? f)
+  (cond ((not (form? f)) #f)
+        ((head? f '%leave) #t)
+        ((head? f 'set!) (one-of-names? (cadr (items f)) '(%break %continue %return)))
+        ((head? f '%block) (ty-any? always-leaves? (cdr (items f))))
+        ((head? f 'if) (and (always-leaves? (caddr (items f))) (always-leaves? (cadddr (items f)))))
+        (else #f)))
+
+;; A var at the top of a file (156) is its own lines': var x = e is x·0 = e,
+;; and a line that uses x is a block of its own that begins with var x = x·0.
+;; One that assigns x is x·1 = that block, whose last line is x. So each is
+;; bound once, as any name of a file is.
+(def (top-vars fs vars)                ; vars: ((x now k map?) ...), x's name now, x·k, and whether it began as a map
+  (if (null? fs) nil
+      (let f (car fs)
+        (if (head? f 'var)
+            (let* ((x (cadr (items f))) (new (var-name x 0)))
+              (do (if (pair? (assoc x vars)) (error (at-line (cadr f) (string-append (surface-name x) " is a var already: " (surface-name x) " = ... gives it a value"))) nil)
+                  (cons (mk (cadr f) (list '%= new (with-top-vars (cadr f) (vars-in (caddr (items f)) vars) (caddr (items f)) nil))) (top-vars (cdr fs) (cons (list x new 0 (map-shown? (caddr (items f)))) vars)))))
+            (let used (if (null? vars) nil (vars-in f vars))
+              (cond ((null? used) (cons f (top-vars (cdr fs) vars)))
+                    ((and (form? f) (one-of-names? (car (items f)) '(def splice record variant trait instance %decorated %with-defaults import export)))
+                     (let x (ty-keep (fn (v) (not (binds? f (car v)))) used)
+                       (if (null? x) (cons f (top-vars (cdr fs) vars))
+                           (error (at-line (cadr f) (string-append (surface-name (car (car x))) " is a var of the file's own lines, and a function can't use it: give it to the function as an argument"))))))
+                    (else
+                     (let* ((set (ty-keep (fn (v) (sets? f (car v))) used)) (line (cadr f)))
+                       (if (null? set)
+                           (cons (if (head? f '%=) (rebuild-form f (list '%= (cadr (items f)) (with-top-vars line used (caddr (items f)) nil))) (with-top-vars line used f nil))
+                                 (top-vars (cdr fs) vars))
+                           (let* ((next (map (fn (v) (list (car v) (var-name (car v) (+ (caddr v) 1)) (+ (caddr v) 1) (cadddr v))) set)) (xs (map car set)))
+                             (cons (mk line (list '%= (if (null? (cdr xs)) (cadr (car next)) (mk line (cons 'list (map cadr next))))
+                                                  (with-top-vars line used f (if (null? (cdr xs)) (car xs) (mk line (cons 'list xs))))))
+                                   (top-vars (cdr fs) (append next vars)))))))))))))
+;; At the REPL (156) a name may be given again, so a var is an ordinary name
+;; there, and a line that assigns one is x = a block that begins with var x = x.
+(def (session-vars fs vars)            ; vars: x -> (x x 0 map?), for each so far
+  (map (fn (f)
+         (if (head? f 'var)
+             (let* ((x (cadr (items f))) (e (caddr (items f))) (v (list x x 0 (map-shown? e))))
+               (do (map-set! vars x v) (mk (cadr f) (list '%= x e))))
+             (let set (ty-keep (fn (v) (and (sets? f (car v)) (not (binds-def? f)))) (vars-in f (map (fn (x) (map-get vars x)) (map-keys vars))))
+               (if (or (null? set) (and (head? f '%=) (sym? (cadr (items f))))) f
+                   (let* ((xs (map car set)) (line (cadr f)) (l (if (null? (cdr xs)) (car xs) (mk line (cons 'list xs)))))
+                     (mk line (list '%= l (with-top-vars line set f l))))))))
+       fs))
+(def (binds-def? f) (one-of-names? (car (items f)) '(def splice record variant trait instance %decorated %with-defaults import export)))
+(def (var-name x k) (string->symbol (string-append (symbol->string x) (string-append "·" (show k)))))
+(def (vars-in f vars)                  ; the vars that f mentions, each once, as they are now
+  (letrec go (fn (vs seen) (cond ((null? vs) nil)
+                                 ((or (member? (car (car vs)) seen) (not (names? f (car (car vs))))) (go (cdr vs) seen))
+                                 (else (cons (car vs) (go (cdr vs) (cons (car (car vs)) seen))))))
+    (go vars nil)))
+(def (with-top-vars line used f end)   ; f where each var used is a block's, then end if there is one
+  (if (null? used) f
+      (mk line (cons '%block (append (map (fn (v) (mk line (list 'var (car v) (if (cadddr v) (typed-value line (car v) (mk line (list 'index 'map 'any 'any)) (cadr v)) (cadr v))))) used) (if (null? end) (list f) (list f end)))))))
+(def (sets? f x)
+  (and (form? f) (and (pair? (items f)) (not (head? f 'quote)))
+       (or (and (head? f '%=) (target? (cadr (items f)) x))
+           (or (and (head? f '%several) (ty-any? (fn (t) (target? t x)) (several-targets f))) (ty-any? (fn (y) (sets? y x)) (items f))))))
+(def (target? t x) (or (eq? t x) (and (head? t 'index) (eq? (cadr (items t)) x))))
+(def (binds? f x)                      ; is x a parameter in f, or bound in its body?
+  (and (form? f) (and (pair? (items f)) (not (head? f 'quote)))
+       (or (and (one-of-names? (car (items f)) '(%= var for in %acc)) (names? (cadr (items f)) x))
+           (or (and (one-of-names? (car (items f)) '(def fn)) (names? (cadr (items f)) x)) (ty-any? (fn (y) (binds? y x)) (items f))))))
+(def (map-shown? e)                    ; is e a map as it is written? lib/vars.eb's map-code?
+  (if (not (form? e)) (eq? e 'empty-map)
+      (let h (car (items e))
+        (or (one-of-names? h '(%map %comp-map map-set map-remove map-merge map-from map-update map-map map-filter group-by list->map counts))
+            (and (eq? h 'typed-value) (let t (cadr (items (caddr (items e)))) (and (pair? t) (eq? (car t) 'map))))))))

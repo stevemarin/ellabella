@@ -718,3 +718,63 @@ a .** 2
   (binary_expression
     (identifier)
     (number)))
+
+==================
+var, +=, a swap, k and v, and leaving a loop or a function (156)
+==================
+
+a, b = b, a
+var n: int = 0
+def f(m):
+    for k, v in m, acc = 0:
+        n += v
+        if v == 1: break
+        return k, [v]
+    return
+
+---
+
+(source_file
+  (assignment
+    (values
+      (identifier)
+      (identifier))
+    (values
+      (identifier)
+      (identifier)))
+  (var_declaration
+    (identifier)
+    (identifier)
+    (number))
+  (statement
+    (identifier)
+    (call
+      (identifier)
+      (arguments
+        (identifier)))
+    (block
+      (for_expression
+        (values
+          (identifier)
+          (binary_expression
+            (identifier)
+            (identifier)))
+        (accumulator
+          (identifier)
+          (number))
+        (block
+          (assignment
+            (identifier)
+            (augmented)
+            (identifier))
+          (if_expression
+            (binary_expression
+              (identifier)
+              (number))
+            (identifier))
+          (return_statement
+            (values
+              (identifier)
+              (list
+                (identifier))))))
+      (return_statement))))

@@ -1,0 +1,9 @@
+# a kernel is C, and its loops end when their tests do
+first_over = c_load(kernel('first_over, '((slice f64) f64), 'i64, `(fn(xs, x):
+    var at = -1
+    for i in 0..length(xs):
+        if xs[i] > x:
+            at = i
+            break
+    at)))
+print(first_over(vector(1.0, 5.0), 2.0))

@@ -6705,7 +6705,8 @@ static V eb_var_array(V x) {
     s[VA_KIND] = EB_FIX(kind), s[VA_SHAPE] = eb_rec_at(x, 2), s[VA_STRIDES] = eb_va_strides(s[VA_SHAPE], &n);
     s[VA_DATA] = eb_abuf(n, kind);
     if (n) eb_va_copy((char *)EB_STR_BYTES(s[VA_DATA]), EB_STR_BYTES(eb_rec_at(x, 5)), s[VA_SHAPE], eb_rec_at(x, 3), eb_ival(eb_rec_at(x, 4), "array"), eb_asize(kind));
-  } else eb_trap_got("a[i] = x fills an array or a vector: what the var a begins as is neither", x);
+  } else if (eb_kind_is(x, K_MAP)) eb_trap("m[k] = x, where m begins as a map that isn't written there: say so, var m: map[str, int] = ...");
+  else eb_trap_got("a[i] = x fills an array or a vector: what the var a begins as is neither", x);
   return eb_transient(eb_vector(VA_SLOTS, s));
 }
 static void eb_va_one(int kind, char *o, V x) { /* x as an element at o */

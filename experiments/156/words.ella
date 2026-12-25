@@ -1,0 +1,32 @@
+import "../../lib/std.ella" split_spaces
+
+text = "the cat saw the dog and the dog saw the cat"
+
+def count_words(text):
+    var counts = {}
+    for w in split_spaces(text):
+        counts[w] = map_get(counts, w, 0) + 1
+    counts
+
+counts = count_words(text)
+for w, n in counts: print(w, n)
+
+# as a script: no function around it
+var longest = ""
+var seen = {}
+for w, n in counts:
+    if n == 1: continue
+    if string_length(w) > string_length(longest): longest = w
+    seen[w] = n * 10
+    seen[w] += 1
+print(longest, map_get(seen, "the"), map_get(seen, "dog"))
+var total = 0
+var i = 0
+while true:
+    i += 1
+    if i > 5: break
+    total += i * i
+total //= 2
+print(total, i)
+lo, hi = 3, 8
+print(hi - lo)

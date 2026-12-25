@@ -1,0 +1,62 @@
+=== search: true
+[1, 0] []
+[7, 3, 7, 7]
+["negative", "zero", "large", "over 30", "small"]
+
+=== sort: true
+[1, 2, 5, 5, 6, 9] []
+12 1
+[25, 11]
+
+=== words: true
+the 4
+cat 2
+saw 2
+dog 2
+and 1
+the 41 21
+27 6
+5
+
+=== where what follows a loop is long, and in lambdas
+[16, 5, 9, 1] [2, -1, 2, 1] [0, -1, 1, 1]
+[7, 16] [5, 4]
+3 1 50
+vector(0, 1, 0)
+6 -21
+6 2
+[4, -1, 3, 1] 301 6
+4
+
+=== errors
+!! no-loop.ella:1:1: error[syntax]: break is outside a loop: only a for or a while, in the same function, has one
+    1 | break
+      | ^^^^^
+
+!! in-a-lambda.ella:4:13: error[syntax]: break is outside a loop: only a for or a while, in the same function, has one
+    4 |             break
+      |             ^^^^^
+
+!! no-function.ella:1:1: error[syntax]: a return is outside a function: only a def or an fn has one
+    1 | return 3
+      | ^^^^^^
+
+!! top-var.ella:2:1: error[syntax]: x is a var of the file's own lines, and a function can't use it: give it to the function as an argument
+    2 | def f(y): y + x
+      | ^^^
+
+!! three-values.ella:1:1: error[syntax]: 2 names on the left of =, and 3 values on its right
+    1 | a, b = 1, 2, 3
+      | ^
+
+!! given-map.ella:2:5: error[error]: m[k] = x, where m begins as a map that isn't written there: say so, var m: map[str, int] = ...
+    2 |     var n = m
+      |     ^^^
+      = called: the program at line 5
+
+!! kernel.ella:2:21: error[error]: break, continue and return can't leave a loop in a kernel: end it by its test, as while i < n and not found does
+    2 | first_over = c_load(kernel('first_over, '((slice f64) f64), 'i64, `(fn(xs, x):
+      |                     ^^^^^^
+
+=== a loop of a million, left from the middle
+[200, 447]

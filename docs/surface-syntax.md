@@ -924,6 +924,40 @@ given an array of another shape or kind of element. The acceptance tests are
 [153-vars-inside-a-function.ella](../experiments/153-vars-inside-a-function.ella) and
 [153b-rows-filled.ella](../experiments/153b-rows-filled.ella).
 
+## 26. Leaving early, and assignments (156)
+
+```python
+def first_factor(n):
+    var d = 2
+    while d * d <= n:
+        if n % d == 0: return d
+        d += 1
+    n
+```
+
+**The rule.** `return e` leaves the nearest `def` or `fn`, `break` and `continue` the nearest loop of the same
+function. Each is a line of its own, or what follows `if c:`. A function that reaches its last line has that line's
+value still.
+
+**What it means.** No jump and no exception. Most of them the reader removes: a `return` that would be the function's
+value anyway is that value, and lines after `if c: return a` are that `if`'s `else`. One inside a loop is a label
+around the function's body, `(let %return '%leaving body)`, that `(set! %return e)` leaves.
+[lib/vars.eb](../lib/vars.eb) writes labels away with the `var`s: what follows a loop is called where the loop ends and
+is not called where it is left, so both are tail calls, and a function without a loop to leave is the same code as
+before.
+
+**Assignments.** `x += e` is `x = x + e`, for each binary operator that computes; `a[i] += e` computes `i` once.
+`a, b = b, a` computes every value before it gives any. `m[k] = e`, where the `var` begins as a map, is a new map each
+time, so `m` may be used whole between; an array's `a[i] = e` still writes in place (153).
+
+**The top of a file.** There a `var` is a name for each value it has had: `var x = e` is `x·0 = e`, and a line that
+assigns `x` is `x·1 =` a block that begins with `var x = x·0` and ends with `x`. So a file's names are still bound
+once, and a function of the file, which may run at any time, can't use one. At the REPL a `var` is an ordinary name,
+which may be given again there anyway.
+
+The acceptance test is [156-leaving-and-assigning.ella](../experiments/156-leaving-and-assigning.ella), whose programs
+print what the same ones in Python do.
+
 ## References
 
 - **[AR18]** Nada Amin and Tiark Rompf. Collapsing Towers of Interpreters. Proc. ACM Program. Lang. 2, POPL, Article

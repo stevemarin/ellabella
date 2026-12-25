@@ -95,7 +95,7 @@ class Text:
 
 
 ATOMS = {"identifier", "number", "string", "boolean", "nil", "it", "operator_section"}
-STATEMENTS = {"statement", "assignment", "var_declaration", "typed_binding", "guarded_clause", "else_clause",
+STATEMENTS = {"statement", "assignment", "var_declaration", "typed_binding", "guarded_clause", "return_statement", "else_clause",
               "decorated"}  # fmt: skip
 
 
@@ -121,11 +121,15 @@ def operator_token(n: Node) -> Node | None:
         op = child(n, "operator")
         if op.text == b"by":  # a..b by c is one form, at its .. (139c)
             left = child(n, "left")
-            return child(left, "operator") if left.type == "binary_expression" else op
+            if left.type == "binary_expression":
+                return child(left, "operator")
+            return None if n.parent is not None and n.parent.type == "open_range" else op  # a[..7 by 2], at its .. (151b)
         p = n.parent
         if p is not None and p.type == "binary_expression" and child(p, "operator").text == b"by" and child(p, "left") == n:
             return None
         return None if op.text == b"|" else op
+    if t == "open_range":
+        return n.child_by_field_name("operator")
     if t == "unary_expression":
         return None if folded(n) else n
     if t in ("not_expression", "escape", "code"):
@@ -143,6 +147,8 @@ def form_pos(n: Node, text: Text) -> Pos | None:
     for an atom."""
     while n.type == "parenthesized_expression":
         n = n.named_children[0]
+    if n.type == "identifier" and n.text in (b"break", b"continue") and n.parent and n.parent.type != "call":
+        return text.pos(n.start_point)  # a line of its own (156)
     if n.type in ATOMS or folded(n):
         return None
     if n.type == "fstring" and not any(c.type == "hole" for c in n.named_children):  # f"a", a string
@@ -242,7 +248,7 @@ DRIVER = r"""
 (def (read-groups src) (car (groups (list->vector (lex src 0 1 0 (list 0) nil)) 0 'eof nil)))
 (def (at-text at) (if (pair? at) (string-append (show (car at)) " " (show (cdr at))) (string-append (show at) " 0")))
 (def (emit-form f)
-  (if (form? f)
+  (if (and (form? f) (not (head? f '%alone)))
       (do (print (string-append "( " (at-text (cadr f)) " "
                                 (if (and (pair? (items f)) (sym? (car (items f)))) (symbol->string (car (items f))) "#")))
           (map emit-form (items f))
@@ -350,7 +356,9 @@ def form_reading(file: Form, text: list[str]) -> Reading:
 
 
 # ------------------------------------------------------------------ comparing
-MEANT = {"experiments/148/for-pair.ella", "experiments/151/order.ella"}  # the reader's errors about what a form means, which the grammar parses
+MEANT = {"experiments/148/for-pair.ella", "experiments/151/order.ella", "experiments/155/no-colon.ella",
+         "experiments/156/three-values.ella"}  # the reader's errors about what a form means, which the grammar parses
+LATER = {"experiments/151b/no-end.ella"}  # an error the reader makes once it has read the lines
 
 
 def order(x: tuple[Pos | None, Pos | None]) -> tuple[Pos, Pos]:
@@ -360,6 +368,8 @@ def order(x: tuple[Pos | None, Pos | None]) -> tuple[Pos, Pos]:
 
 def compare(path: str, tree: Reading, reader: Reading) -> list[str]:
     """What the two disagree on, as lines to print."""
+    if path in LATER:
+        return [] if tree.errors else [f"{path}: the grammar parses it"]
     if reader.errors or tree.errors:
         if path in MEANT:
             return [] if reader.errors else [f"{path}: the reader reads it"]

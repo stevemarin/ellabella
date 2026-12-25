@@ -52,7 +52,8 @@
 (field_update field: (identifier) @property)
 (function_type "->" @operator)
 
-["if" "elif" "else" "fn" "for" "while" "quote" "var" "with"] @keyword
+["if" "elif" "else" "fn" "for" "while" "quote" "var" "with" "return"] @keyword
+((identifier) @keyword (#any-of? @keyword "break" "continue"))
 ["and" "or" "not" "in" "by" ".and" ".or" ".not"] @keyword.operator
 
 (binary_expression operator: _ @operator)
@@ -61,6 +62,7 @@
 (escape "$" @operator)
 (code "`" @operator)
 ["=" "=>" ">>>" "->" ".."] @operator
+(augmented) @operator
 
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket
 ["," ":"] @punctuation.delimiter

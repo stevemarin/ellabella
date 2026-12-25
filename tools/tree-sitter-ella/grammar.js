@@ -19,24 +19,25 @@
 const PREC = {
   statement: -2,
   body: -1,
-  with: 1,
-  pipe: 2,
-  lambda: 3,
-  or: 4,
-  and: 5,
-  not: 6,
-  compare: 7,
-  pair: 8,
-  range: 9,
-  bit_or: 10,
-  bit_xor: 11,
-  bit_and: 12,
-  shift: 13,
-  sum: 14,
-  term: 15,
-  unary: 16,
-  power: 17,
-  postfix: 18,
+  values: 1, // a, b = b, a (156): above a line's own, 0
+  with: 2,
+  pipe: 3,
+  lambda: 4,
+  or: 5,
+  and: 6,
+  not: 7,
+  compare: 8,
+  pair: 9,
+  range: 10,
+  bit_or: 11,
+  bit_xor: 12,
+  bit_and: 13,
+  shift: 14,
+  sum: 15,
+  term: 16,
+  unary: 17,
+  power: 18,
+  postfix: 19,
 };
 
 const sep1 = (rule, by) => seq(rule, repeat(seq(by, rule)));
@@ -52,6 +53,8 @@ module.exports = grammar({
     $._dedent,
     $._continue, // before an else or elif that continues an if
     $._juxt, // between the parts of a statement, h a b
+    $._own_comma, // before the , of a, b = b, a (156): one no bracket around it holds
+    $._acc_comma, // before the , of for x in xs, a = 0, in brackets or not (88)
     $._with_comma, // before the , of p with x: 1, y: 2
     $._lparen,
     $._rparen,
@@ -70,7 +73,9 @@ module.exports = grammar({
 
   word: $ => $.identifier,
 
-  conflicts: $ => [[$.typed_binding, $._primary]],
+  conflicts: $ => [
+    [$.typed_binding, $._primary],
+  ],
 
   rules: {
     source_file: $ => repeat($._statement),
@@ -92,6 +97,7 @@ module.exports = grammar({
         $.var_declaration,
         $.typed_binding,
         $.assignment,
+        $.return_statement,
         $.guarded_clause,
         $.statement,
         prec(PREC.body, $._expression),
@@ -127,7 +133,9 @@ module.exports = grammar({
         ),
       ),
 
-    var_declaration: $ => seq('var', field('name', $.identifier), '=', field('value', $._expression)),
+    // var x = e, var x: t = e
+    var_declaration: $ =>
+      seq('var', field('name', $.identifier), optional(seq(':', field('type', $._type))), '=', field('value', $._expression)),
 
     // x: t = e (90)
     typed_binding: $ =>
@@ -136,7 +144,16 @@ module.exports = grammar({
         seq(field('name', $.identifier), ':', field('type', $._type), '=', field('value', $._expression)),
       ),
 
-    assignment: $ => seq(field('left', $._expression), '=', field('right', $._expression)),
+    assignment: $ =>
+      prec.right(seq(field('left', $._expression), field('operator', $._assign_op), field('right', $._expression))),
+
+    _assign_op: $ => choice('=', $.augmented),
+
+    // x += e (156)
+    augmented: $ => token(choice('+=', '-=', '*=', '/=', '//=', '%=', '**=', '&=', '|=', '^=', '<<=', '>>=')),
+
+    // return, return e, return a, b (156); break and continue are names
+    return_statement: $ => prec.right(seq('return', optional(field('value', $._expression)))),
 
     // pattern if test: body, a match's guarded clause (91)
     guarded_clause: $ =>
@@ -148,6 +165,7 @@ module.exports = grammar({
     // ------------------------------------------------------------ expressions
     _expression: $ =>
       choice(
+        $.values,
         $.with_expression,
         $.pipeline,
         $.lambda,
@@ -157,6 +175,11 @@ module.exports = grammar({
         $.escape,
         $._postfix,
       ),
+
+    // a, b with no bracket around it (156): a, b = b, a; return a, b; for k, v in m.
+    // Any expression may be one here: the scanner says which commas these are,
+    // and a statement of its own for each place passes the table's limit
+    values: $ => prec.left(PREC.values, seq($._expression, $._own_comma, ',', $._expression)),
 
     // p with x: e, y: e (94)
     with_expression: $ =>
@@ -251,6 +274,7 @@ module.exports = grammar({
         ),
       ),
 
+    // x not in xs (151)
     not_in: $ => seq('not', 'in'),
 
     not_expression: $ => prec(PREC.not, seq(choice('not', token(prec(-1, '.not'))), field('operand', $._expression))),
@@ -350,10 +374,12 @@ module.exports = grammar({
 
     // for x in xs, acc = a: body (87, 88)
     for_expression: $ =>
-      prec.right(seq('for', field('header', $._expression), repeat(seq(',', $.accumulator)), $._colon_body)),
+      prec.right(
+        seq('for', field('header', $._expression), repeat(seq($._acc_comma, ',', $.accumulator)), $._colon_body), // k, v in m (156)
+      ),
 
     while_expression: $ =>
-      prec.right(seq('while', field('condition', $._expression), repeat(seq(',', $.accumulator)), $._colon_body)),
+      prec.right(seq('while', field('condition', $._expression), repeat(seq($._acc_comma, ',', $.accumulator)), $._colon_body)),
 
     accumulator: $ => seq(field('name', $.identifier), '=', field('value', $._expression)),
 
@@ -399,7 +425,7 @@ module.exports = grammar({
     comprehension: $ =>
       seq(field('value', choice($._expression, $.labeled)), $.for_clause, repeat(choice($.for_clause, $.if_clause))),
 
-    for_clause: $ => seq('for', field('header', $._expression)),
+    for_clause: $ => seq('for', sep1(field('header', $._expression), ',')),
 
     if_clause: $ => seq('if', field('condition', $._expression)),
 

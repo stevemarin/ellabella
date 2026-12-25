@@ -1,0 +1,47 @@
+# 156: loops that end early, and assignments
+#
+#   ./eb experiments/156-leaving-and-assigning.ella
+#
+# break and continue in a loop, and return anywhere in a function; x += 1 and
+# its kin; a, b = b, a; for k, v in m; m[k] = v where the var is a map, a new
+# map each time as x = ... is a new x; and var at the top of a file.
+#
+# None of them is a jump: the reader and lib/vars.eb write each as what is
+# there already, calls in tail position, so a loop that uses none costs nothing.
+#
+# The acceptance test: a search that returns from two loops deep, bubble
+# sort, and word counts with a script at the top of the file, each printing what the
+# same program in Python prints (156/*.py; a string in a list has its own quotes).
+
+import "../lib/std.ella" split_lines join
+
+def ran(command): cdr(run_process(command, ""))
+def quotes(s): string_map(fn(b): if b == 39: 34 else: b, s)  # 'a', as Python writes it
+def string_map(f, s):
+    var out = ""
+    for i in 0..string_length(s):
+        c = string_ref(s, i)
+        out = string_append(out, if c == f(c): substring(s, i, i + 1) else: "\"")
+    out
+
+for name in ["search", "sort", "words"]:
+    ours = ran(["../eb", f"156/{name}.ella"])
+    print(f"=== {name}:", ours == quotes(ran(["python3", f"156/{name}.py"])))
+    print(ours)
+
+print("=== where what follows a loop is long, and in lambdas")
+print(ran(["../eb", "156/leaving.ella"]))
+
+print("=== errors")
+for name in ["no-loop", "in-a-lambda", "no-function", "top-var", "three-values", "given-map", "kernel"]:
+    print(ran(["../eb", f"156/{name}.ella"]))
+
+print("=== a loop of a million, left from the middle")
+def first_over(limit):
+    var total = 0
+    for i in 0..1000:
+        for j in 0..1000:
+            total += j
+            if total > limit: return i, j
+    nil
+print(first_over(100000000))

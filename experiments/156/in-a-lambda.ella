@@ -1,0 +1,5 @@
+def f(xs):
+    for x in xs:
+        g = fn(y):
+            break
+        g(x)

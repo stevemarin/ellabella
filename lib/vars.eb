@@ -19,6 +19,14 @@
 ;;                            nothing is written after it, is that storage as
 ;;                            an array (var-array-done), with no copy
 ;;
+;;   (let l '%leaving e)      a labelled block (156), the reader's of break,
+;;   (set! l x)               continue and return: e's value, or x where the
+;;                            set! runs, after which nothing more of e does.
+;;                            What follows e follows each of them, once: as a
+;;                            function j of its value and the vars, if it is
+;;                            more than a call
+;;   var m, m[k] = x          where m begins as a map: (set! m (map-set m k x))
+;;
 ;; What runs after e is a function k of e's value's code (e's continuation),
 ;; so the rest of a function goes inside the lets and the loops before it. A
 ;; name bound there is renamed if the code k makes might mean another.
@@ -111,11 +119,12 @@
 
 ;; ---------------------------------------------------------------- environments
 ;; ((x new kind) ...), the innermost first: x is new here; kind is let, var
-;; (assigned), array (filled) or loop (a loop's name, then its vars)
+;; (assigned), array (filled), loop (a loop's name, then its vars) or exit (a
+;; label, then the k of its block)
 (def (find x env) (cond ((null? env) #f) ((eq? x (car (car env))) (car env)) (else (find x (cdr env)))))
 (def (kind-of x env) (let b (find x env) (if (eq? b #f) #f (caddr b))))
 (def (new-name x env) (let b (find x env) (if (eq? b #f) x (cadr b))))
-(def (changing? x env) (let k (kind-of x env) (or (eq? k 'var) (eq? k 'array))))
+(def (changing? x env) (let k (kind-of x env) (or (eq? k 'exit) (or (eq? k 'var) (eq? k 'array)))))
 ;; k: (k simple f drop): f makes what follows of a value's code; simple, it is
 ;; no more than the value or a call, so it may be made twice; drop, it doesn't
 ;; use the value
@@ -191,12 +200,13 @@
     (mk e (list 'fn (mk (part e 1) (join ps (map (fn (x) (new-name x env)) more))) (low (part e 2) env2 k)))))
 (def (params ps env) (if (null? ps) env (params (cdr ps) (bind env (car ps) (car ps) 'let))))
 
-(def (low-let e x v body env k)
-  (if (join-fn? x v body env) (low-join e x v body env k)
+(def (low-let e x v0 body0 env k)
+  (let* ((map (and (puts? body0 x) (map-code? v0))) (v v0) (body (if map (map-puts body0 x) body0)))
+  (cond ((held? x body) (low v env k)) ((label? v) (low-label x body env k)) ((join-fn? x v body env) (low-join e x v body env k)) (else
   (let kind (cond ((puts? body x) (do (whole-uses body x #f) 'array)) ((assigns? body x) 'var) (else 'let))
     (low v env (make-k #f (fn (c)
       (let nx (bind-name x env k)
-        (mk e (list 'let nx (if (eq? kind 'array) (mk e (list 'var-array c)) c) (low body (bind env x nx kind) k))))))))))
+        (mk e (list 'let nx (if (eq? kind 'array) (mk e (list 'var-array c)) c) (low body (bind env x nx kind) k))))))))))))
 (def (low-applied e f ps args env k)   ; ((fn (x) body) v), as a let
   (if (not (= (length ps) (length args))) (low-app e (cons (alone f env) args) env k)
       (letrec go (fn (ps args env2)
@@ -207,7 +217,8 @@
 
 (def (low-set e env k)
   (let x (part e 1)
-    (cond ((put? e)
+    (cond ((eq? (kind-of x env) 'exit) (low (part e 2) env (cadr (cddr (find x env)))))   ; and k is never reached
+          ((put? e)
            (if (not (eq? (kind-of x env) 'array)) (outside e x)
                (low-args (parts (part e 2) 2) env
                          (fn (cs) (mk e (list 'do (put-code e (new-name x env) (car cs) (cdr cs)) (then k nil)))))))
@@ -256,13 +267,17 @@
 (def (low-if e c a b env k)
   (low c env (make-k #f (fn (cc)
     (let both (fn (k2) (mk e (list 'if cc (low a env k2) (low b env k2))))
-      (if (or (again? a env) (again? b env)) (both k)
-          (joined e (join (assigned a env) (keep (fn (x) (not (assigns? a x))) (assigned b env))) env k both)))))))
+      (if (or (or (leaves? a env) (leaves? b env)) (or (again? a env) (again? b env))) (both k)
+          (joined e (list a b) (join (assigned a env) (keep (fn (x) (not (assigns? a x))) (assigned b env))) env k both)))))))
 ;; k after code of several ends, (ends k2) with each end's k2: the vars xs that
 ;; it leaves changed are what it is, with its value if k uses that
-(def (joined e xs env k ends)
+(def (joined e inside xs env k ends)   ; inside: the forms whose ends they are
   (let ns (map (fn (x) (new-name x env)) xs)
     (cond ((simple? k) (ends k))
+          ((any? (fn (x) (leaving? x env)) inside)   ; one of its ends isn't k: k is a function they call
+           (let* ((j (cv-fresh 'after "what follows an if")) (r (cv-fresh 'value "its value")))
+             (mk e (list 'let j (mk e (list 'fn (mk e (if (drop? k) ns (cons r ns))) (then k (if (drop? k) nil r))))
+                         (ends (make-k #t (fn (v) (if (drop? k) (then-do e v (mk e (cons j ns))) (mk e (cons j (cons v ns)))))))))))
           ((null? xs) (then k (ends (tail-k))))
           ((and (null? (cdr xs)) (drop? k))
            (mk e (list 'let (car ns) (ends (make-k #t (fn (v) (then-do e v (car ns))))) (then k nil))))
@@ -274,7 +289,7 @@
 (def (join-fn? x v body env) (and (is? v 'fn) (and (derived? v x) (and (tails? x body) (or (effects? v env) (and (effects? body env) (mentions? body x)))))))
 (def (low-join e x f body env k)
   (let xs (assigned (mk e (list 'do f body)) env)
-    (joined e xs env k (fn (k2) (mk e (list 'let x (low-fn f env xs k2) (low body (cons (cons x (cons x (cons 'loop xs))) env) k2)))))))
+    (joined e (list f body) xs env k (fn (k2) (mk e (list 'let x (low-fn f env xs k2) (low body (cons (cons x (cons x (cons 'loop xs))) env) k2)))))))
 (def (unpack e r ns i rest)
   (if (null? ns) rest (mk e (list 'let (car ns) (mk e (list 'vector-ref r i)) (unpack e r (cdr ns) (+ i 1) rest)))))
 (def (again? e env)                ; does e end in a call of a loop around it?
@@ -320,7 +335,8 @@
         (else
          (let h (head e)
            (protect-at e (fn ()
-             (cond ((put? e) (each (fn (y) (whole-uses y x #t)) (parts (part e 2) 2)))
+             (cond ((and (eq? h 'set!) (equal? (source-name (part e 1)) "%return")) (whole-uses (part e 2) x #f))   ; nothing is written after it
+                   ((put? e) (each (fn (y) (whole-uses y x #t)) (parts (part e 2) 2)))
                    ((eq? h 'let) (do (whole-uses (part e 2) x (or after (puts? (part e 3) x)))
                                      (if (eq? (part e 1) x) nil (whole-uses (part e 3) x after))))
                    ((or (eq? h 'while) (loop? e)) (let a (or after (puts? e x)) (each (fn (y) (whole-uses y x a)) (parts e 1))))
@@ -339,9 +355,10 @@
 ;; ---------------------------------------------------------------- what a function may not do
 (def (no-capture e env)
   (each (fn (b) (if (and (changing? (car b) env) (mentions? e (car b)))
+                    (if (eq? (kind-of (car b) env) 'exit) (lang-error (string-concat (list (shown-exit (car b)) " is in a block that runs as a function of its own, which it can't leave: give the block a value, and " (shown-exit (car b)) " after it\n  " (core-where e))))
                     (lang-error (string-concat (list (shown (car b)) " is a var, and a function inside this one can't use it, as it may run when "
                                                      (shown (car b)) " has changed: give it a name of its own first, " (shown (car b)) "_now = " (shown (car b))
-                                                     "\n  " (core-where e))))
+                                                     "\n  " (core-where e)))))
                     nil))
         env))
 (def (shown x) (spelled (source-name x)))
@@ -349,3 +366,39 @@
   (cond ((sym? e) (new-name e env))
         ((or (not (form? e)) (is? e 'quote)) e)
         (else (mk e (map (fn (y) (renamed y env)) (vec->list (core-items e)))))))
+
+;; ---------------------------------------------------------------- leaving a block early (156)
+(def (label? v) (and (is? v 'quote) (eq? (let d (part v 1) (if (core? d) (core-datum d) d)) '%leaving)))
+(def (shown-exit x) (let s (source-name x) (substring s 1 (string-length s))))
+(def (low-label x body env k)
+  (if (not (assigns? body x)) (low body env k)
+      (let go (fn (k2) (low body (cons (list x x 'exit k2) env) k2))
+        (joined body (list body) (assigned body env) env k go))))
+(def (leaving? e env)                  ; may e leave a block that env is inside of?
+  (and (changes? e) (any? (fn (b) (and (eq? (kind-of (car b) env) 'exit) (assigns? e (car b)))) env)))
+(def (leaves? e env)                   ; does e always?
+  (and (form? e) (not (apart? e))
+       (cond ((eq? (head e) 'set!) (eq? (kind-of (part e 1) env) 'exit))
+             ((eq? (head e) 'do) (any? (fn (x) (leaves? x env)) (parts e 1)))
+             ((eq? (head e) 'let) (and (not (label? (part e 2))) (leaves? (part e 3) env)))
+             ((eq? (head e) 'if) (and (= (size e) 4) (and (leaves? (part e 2) env) (leaves? (part e 3) env))))
+             (else #f))))
+(def (held? x body) (and (eq? x body) (and (sym? x) (equal? (source-name x) "%held"))))   ; the a[i] of a[i] += e, which the reader marks
+;; Is v a map, as far as its code shows? m[k] = x is then a new map each time,
+;; as m = map_set(m, k, x) is, so m may be used whole between.
+(def (map-code? v)
+  (cond ((sym? v) (eq? v 'empty-map))
+        ((not (form? v)) #f)
+        ((is? v 'let) (map-code? (part v 3)))
+        ((is? v 'typed-value) (let t (part v 2) (let d (cond ((const? t) (const-value t)) ((is? t 'quote) (core-datum (part t 1))) (else #f)) (and (pair? d) (eq? (car d) 'map)))))
+        (else (and (sym? (head v)) (in-list? (string->symbol (source-name (head v)))
+                                             '(map-set map-remove map-merge list->map map-from map-update map-map map-filter group-by counts))))))
+(def (map-puts e m)                    ; e with each m[k] = x as m = map-set(m, k, x)
+  (cond ((or (not (form? e)) (apart? e)) e)
+        ((and (put? e) (eq? (part e 1) m))
+         (let is (parts (part e 2) 3)
+           (if (null? (cdr is)) (mk e (list 'set! m (mk e (list 'map-set m (map-puts (car is) m) (map-puts (part (part e 2) 2) m)))))
+               (lang-error (string-concat (list (shown m) " is a map: " (shown m) "[k] = x gives one key its value\n  " (core-where e)))))))
+        ((and (is? e 'let) (eq? (part e 1) m)) (mk e (list 'let m (map-puts (part e 2) m) (part e 3))))
+        ((and (is? e 'let) (and (held? (part e 1) (part e 3)) (and (is? (part e 2) 'index) (eq? (part (part e 2) 1) m)))) (mk e (list 'map-get m (part (part e 2) 2))))
+        (else (mk e (map (fn (x) (map-puts x m)) (vec->list (core-items e)))))))

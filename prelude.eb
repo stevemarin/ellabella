@@ -1952,3 +1952,7 @@
 ;; a[2..]: the surface makes an index's key of it, (index-span 2 '_); it is
 ;; (%open-range 2) anywhere else, as in xs = [2..].
 (def~ (%open-range . args) (syntax-error (car args) "a range with no end is an index's key, as in a[2..]"))
+
+;; ================================================================ for k, v in xs (156)
+;; A map's keys with their values, as lists of two; anything else as it is.
+(def (entries-of xs) (if (map? xs) (map (fn (k) (list k (map-get xs k))) (map-keys xs)) xs))

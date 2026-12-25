@@ -89,7 +89,7 @@
           ((op-byte? c) (op-end s i))
           ((= c #\() (datum-end s (+ i 1) 1))
           (else i))))
-(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." ".+" ".-" ".*" "./" ".%" ".<" ".>" ".&" ".|" ".^" ".~" "<<" ">>" "//" "**"))
+(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." ".+" ".-" ".*" "./" ".%" ".<" ".>" ".&" ".|" ".^" ".~" "<<" ">>" "//" "**" "+=" "-=" "*=" "/=" "%=" "&=" "|=" "^="))
 ;; f"a {e:8}" (151) is one token, as a string is; strings and brackets in its
 ;; { } may hold a " or a }.
 (def (fstring-start? s j) (and (= (at s j) #\f) (= (at s (+ j 1)) #\")))
@@ -114,6 +114,7 @@
           ((dotted-word? s j) (name-end s (+ j 1)))
           ((= c #\") (string-end s (+ j 1)))
           ((= c #\') (quoted-end s (+ j 1)))
+          ((or (bytes-at? s "**=" j) (bytes-at? s "//=" j) (bytes-at? s "<<=" j) (bytes-at? s ">>=" j)) (+ j 3))   ; (156)
           ((or (bytes-at? s ">>>" j) (bytes-at? s "..=" j) (bytes-at? s ".==" j) (bytes-at? s ".!=" j) (bytes-at? s ".<=" j) (bytes-at? s ".>=" j) (bytes-at? s ".//" j) (bytes-at? s ".**" j) (bytes-at? s ".<<" j) (bytes-at? s ".>>" j)) (+ j 3))
           ((and (< (+ j 1) (string-length s)) (str-in? (substring s j (+ j 2)) two-byte-ops)) (+ j 2))
           (else (+ j 1)))))
@@ -166,7 +167,7 @@
 ;; comma colon field, binop (- after an operand, ., =, >>> ...), range (..
 ;; after an operand), prefix (- $ ` @, a .. that starts), keyword (and or
 ;; not in if elif else for while with match), operand.
-(def fmt-keywords '("and" "or" "not" "in" "if" "elif" "else" "for" "while" "with" "match"))
+(def fmt-keywords '("and" "or" "not" "in" "if" "elif" "else" "for" "while" "with" "match" "return"))
 (def (token-class tk prev)
   (let* ((k (vector-ref tk 0)) (t (vector-ref tk 1)))
     (cond ((eq? k 'field) 'field)

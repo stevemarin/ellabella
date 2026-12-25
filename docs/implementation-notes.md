@@ -654,6 +654,13 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   which can do nothing, and a call can. A line that is one token is `(%alone x)` until then, so it has a place, and an
   `if` with no `else` ends in `%no-else`. `surface-read`'s second argument says what is read: a file, a REPL's line
   (its vars, state 78), or neither (the formatter), whose lines' values may be shown.
+- Since 156 leaving early is a label, `(let %return '%leaving body)`, that `(set! %return e)` gives its value:
+  lib/surface.eb's `exits` makes one only where an `if`'s `else` can't say it, and lib/vars.eb writes it away with the
+  vars, since what follows a loop is already a function it calls at its end (`low-label`, `leaves?`). So nothing after
+  vars.eb knows of it, but brackets, and cgen.eb refuses it in a kernel. `(let %held a[i] %held)` is the `a[i]` of
+  `a[i] += e`: a map's is its value, not an option. A file's `var x` is `x·0`, `x·1` ..., one name for each line that
+  assigns it (`top-vars`). tree-sitter-ella's `values` is any expression with a comma that no bracket holds, which its
+  scanner tells (`_own_comma`): a rule for each place one may be passes the parser's table limit.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

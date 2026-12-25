@@ -393,6 +393,8 @@
                w))
           ((eq? h 'fn) (mk cg (list->vector (cons 'fn (cons (vec->list (citems (vector-ref items 1))) (map (fn (x) (prep cg x)) (vec-from items 2))))) w))
           ((eq? h 'let) (mk cg (list->vector (cons 'let (cons (vector-ref items 1) (map (fn (x) (prep cg x)) (vec-from items 2))))) w))
+          ((and (eq? h 'quote) (eq? (vector-ref items 1) '%leaving))   ; (156)
+           (offshore-error "break, continue and return can't leave a loop in a kernel: end it by its test, as while i < n and not found does"))
           ((eq? h 'quote) (offshore-error (string-append "quoted data can't be offshored: " (clip (flat e) 60))))
           ((and (orig? cg h 'record-get) (= n 4) (quoted-core? (vector-ref items 2)))
            (mk cg (vector '%get (prep cg (vector-ref items 1)) (core-datum (citem (vector-ref items 2) 1)) (vector-ref items 3)) w))
