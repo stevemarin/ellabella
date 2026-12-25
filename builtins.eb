@@ -127,7 +127,7 @@
   (print () ((.. any)) nil) (error () ((.. any)) any)
   (map (a b) ((fn (a) b) (list a)) (list b))
   (foldl (a r) ((fn (r a) r) r (list a)) r) (foldr (a r) ((fn (a r) r) r (list a)) r)
-  (length (t) ((list t)) int) (nth (t) ((list t) int) t) (range () (int int) (list int)) (range-by () (int int int) (list int)) (range-through () (int int int) (list int))
+  (length () (any) int) (nth (t) ((list t) int) t) (range () (int int) (list int)) (range-by () (int int int) (list int)) (range-through () (int int int) (list int))
   (list-drop (t) ((list t) int) (list t)) (list-length (t) ((list t)) int) (int-range () (int int) (list int))
   (append (t) ((list t) (list t)) (list t))
   (some (t) (t) (option t)) (none (t) () (option t)) (some? () (any) bool) (none? () (any) bool)

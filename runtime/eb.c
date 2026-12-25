@@ -1120,8 +1120,10 @@ static V eb_list_drop(V xs, V k) {
   }
   return xs;
 }
+static V eb_count_of(V x);
 static V eb_list_length(V xs) {
   long n = 0;
+  if (xs != EB_NIL && !EB_ISRUN(xs) && !eb_kind_is(xs, K_PAIR)) return eb_count_of(xs);
   while (xs != EB_NIL) {
     if (EB_ISRUN(xs)) {
       V *r = EB_RUN_OBJ(xs);
@@ -2322,6 +2324,26 @@ static V eb_map_get(long n, const V *xs) { /* (map-get m k [default]) */
   return at ? *at : n == 3 ? xs[2] : EB_NIL;
 }
 static V eb_map_has(V m, V k) { return EB_BOOL(eb_map_place(m, k, "map-has?") != 0); }
+/* length of what isn't a list (159): a string's bytes, a vector's elements,
+   a map's keys, a builder's of any of them so far, an array's first axis
+   (lib/ndarray.ella's record, whose second field is its shape) */
+static int eb_array_tag(const char *t) { return !strncmp(t, "ndarray", 7) && (!t[7] || (unsigned char)t[7] >= 128); } /* ndarray, or a module's ndarray·qN */
+static V eb_count_of(V x) {
+  if (eb_kind_is(x, K_STR)) return EB_FIX(EB_STR_LEN(x));
+  if (eb_kind_is(x, K_VEC)) return eb_vector_length(x);
+  if (eb_kind_is(x, K_MAP)) return EB_FIX(eb_map_count(x, "length"));
+  if (eb_kind_is(x, K_BLD) && EB_OBJ(x)[1]) {
+    int kind = ((eb_bld *)EB_OBJ(x)[1])->kind;
+    return kind == B_VEC ? eb_vector_length(x) : kind == B_STR ? EB_FIX(((eb_bld *)EB_OBJ(x)[1])->n) : EB_FIX(eb_map_count(x, "length"));
+  }
+  if (eb_kind_is(x, K_REC) && eb_array_tag(eb_sym_name(eb_rec_tag(x)))) {
+    V shape = eb_rec_at(x, 2);
+    if (shape == EB_NIL) eb_trap("length: an array with no axes has no first one");
+    return eb_car(shape);
+  }
+  eb_trap_got("length wants a list, vector, string, map, array or builder", x);
+  return 0;
+}
 static V eb_map_size(V m) { return EB_FIX(eb_map_count(m, "map-size")); }
 static V eb_map_set(V m, V k, V v) {
   if (!eb_kind_is(m, K_MAP)) eb_trap("map-set: not a map");

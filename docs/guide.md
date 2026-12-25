@@ -69,7 +69,7 @@ again; an edit to `day01.txt` or to `parse` makes the next run parse it again.
 | `1..4`, `1..=4`                | the lists `[1, 2, 3]` and `[1, 2, 3, 4]`              |
 | `{"x": 1, "y": 2}`, `{}`       | a map                                                 |
 | `{1, 2, 3}`                    | a set (see Sets)                                      |
-| `vector(1, 2, 3)`              | a vector: `v[0]`, `vector_length(v)`                  |
+| `vector(1, 2, 3)`              | a vector: `v[0]`, `length(v)`                         |
 | `x => x + 1`, `fn(x): x + 1`   | a function                                            |
 | `(+)`, `(<)`                   | an operator as a function: `foldl((+), 0, xs)`        |
 
@@ -227,6 +227,9 @@ So `1..=3 == [1, 2, 3]` is a comparison, and a pipeline inside a comparison need
 
 ## Lists and ranges
 
+`length(x)` counts what `x` has: a list's or vector's elements, a string's bytes, a map's or set's keys, a builder's so
+far, an array's first axis (159). `vector_length`, `string_length` and `map_size` are the same for one kind only.
+
 ```python
 xs = [3, 1, 2]
 car(xs)  cdr(xs)  cons(0, xs)            # 3, [1, 2], [0, 3, 1, 2]
@@ -244,7 +247,7 @@ its opposite. A **comprehension** makes a list or a map from others:
 [x for x in 0..100 if x % 7 == 0]
 [[x, y] for x in xs for y in ys if x != y]        # the last for turns fastest
 [k for k . v in map_entries(m) if v > 10]         # a pattern, as in any for
-{w: string_length(w) for w in words}
+{w: length(w) for w in words}
 ```
 
 A choice inside one goes in parentheses: `[(if x > 0: x else: 0) for x in xs]`.
@@ -394,7 +397,7 @@ A name bound with `=` never changes. One declared with **`var`** does, inside th
 def longest(lines):
     var best = ""
     for line in lines:
-        if string_length(line) > string_length(best): best = line
+        if length(line) > length(best): best = line
     best
 ```
 
@@ -507,7 +510,7 @@ total = for p in keys_of(prices), acc = 0: acc + prices[p]
 ## Strings
 
 ```python
-string_length(s)               # in bytes
+length(s)                      # in bytes
 string_ref(s, i)               # byte i, a number: string_ref("a", 0) is 97
 substring(s, i, j)             # bytes i up to j, also s[i..j]; a vector's v[i..j] too
 string_append("a", "b", "c")   # any number of arguments
@@ -521,7 +524,7 @@ From std.ella: `split(s, sep)`, `split_spaces`, `split_lines`, `join(strs, sep)`
 strings, UTF-8 aware), `trim`, `starts_with?`, `ends_with?`, `contains?`, `string_index`, `repeat_string`, `upcase`,
 `downcase`, `parse_float` (an option), `number->string`, `parse_int(s, base = 10)` (an option) and
 `int->string(n, base)` (bases 2 to 36), and `string_less?` and `compare` for order. `char_count(s)` counts code points
-(`string_length` counts bytes), `code_points(s)` is a list of numbers and `from_code_points(cs)` the string again.
+(`length` counts bytes), `code_points(s)` is a list of numbers and `from_code_points(cs)` the string again.
 
 Go through a string's characters with `chars(s)`. A character there is a code point; what a reader sees as one
 character may be several (a flag, a family emoji, a letter and its accent), and one text may be spelled two ways (`é`
@@ -579,7 +582,7 @@ grid_set(g, x, y, "#")         # a new grid
 ```python
 v = vector(10, 20, 30)
 v[1]                          # 20
-vector_length(v)
+length(v)                     # 3
 w = vector_set(v, 1, 99)      # a new vector
 list->vector(xs)  vector->list(v)
 ```
@@ -683,7 +686,7 @@ instance case_blind: key[str]:              # a named instance, no type's own: a
     def eq(a, b): downcase(a) == downcase(b)
 m = empty_map[h: case_blind]                # keyed by it: "Apple" and "APPLE" are one key
 instance by_length: ord[str]:
-    def compare(a, b): compare(string_length(a), string_length(b))
+    def compare(a, b): compare(length(a), length(b))
 sort_by[ord: by_length](fn(w): w, words)    # given to this one call
 
 def total[t: number](xs: list[t]) -> t: foldl(fn(a, x): a + x, zero(), xs)

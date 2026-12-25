@@ -281,7 +281,7 @@
   '(("class" . "record point(x: int, y: int) declares a record; its functions are defs that take one")
     ("raise" . "error(\"what is wrong\") stops, and try(f) catches it: true . value, or false . message")
     ("pass" . "nil is the value of nothing to do")
-    ("len" . "length(xs) of a list, vector_length(v) of a vector, string_length(s) of a string")
+    ("len" . "length(x), of a list, vector, string, map or array")
     ("str" . "show(x) is x as text; string_append joins texts, and f\"{x}\" puts values in one")
     ("float" . "int->float(n), or parse_float(s) of std.ella, an option")
     ("int" . "float->int(x) drops what is past the point, parse_int(s) reads digits, an option")

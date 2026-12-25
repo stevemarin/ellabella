@@ -1,0 +1,66 @@
+# 159 — one length
+#
+#   ./eb experiments/159-one-length.ella
+#
+# length counted a list, and each other kind had a name of its own:
+# vector_length, string_length, map_size, a loop for an array. length(x) is
+# now that of whatever x is: a list's or vector's elements, a string's
+# bytes, a map's or set's keys, a builder's so far, an array's first axis.
+# Anything else is an error, before the program runs where the type is
+# known. The older names stay, and say which kind they are given.
+#
+# In a kernel length of a slice or a string is the field that
+# vector_length and string_length read.
+#
+# The acceptance test: length agrees with each kind's own name, and a
+# kernel written with it is, but for its name, the C of one written with
+# the older ones.
+
+import "../lib/std.ella" set
+import "../lib/array.eb" array reshape
+import "../lib/c.eb"
+
+print("=== of each kind, beside its own name")
+xs = [3, 1, 2]
+v = vector(1, 2, 3, 4)
+s = "naïve"  # bytes: the ï is two
+m = {"a": 1, "b": 2}
+print("list", length(xs), length([]), length(0..1000))
+print("vector", length(v), vector_length(v), length(vector()))
+print("string", length(s), string_length(s), length(""))
+print("map", length(m), map_size(m), length({}))
+print("set", length({1, 2, 2, 3}), length(set([1, 1])))
+print("array", length(reshape(array(0..6), [3, 2])), length(array([1.0])))
+def building():
+    v = transient(vector())
+    push!(v, 1)
+    s = transient("")
+    push!(s, "abc")
+    m = transient({})
+    map_set!(m, 1, 2)
+    [length(v), length(s), length(m)]
+print("builders", building())
+print("as a value", map(length, [[1, 2], [3]]), map(length, ["ab", "c", ""]))
+
+print("=== of what has none")
+def of(x): length(x)
+for x in [5, 1.5, 'a, true, some(1)]: print(cdr(try(() => of(x))))
+def told(name): cdr(run_process(["../eb", "check", string_append("159/", name)], ""))
+print(told("wrong.ella"))
+
+print("=== in kernels: the C of the kind's own name")
+def both(name, params, result, now, older):
+    a = kernel(name, params, result, now)
+    b = kernel(name, params, result, older)
+    print(name, kernel_source(a) == kernel_source(b))
+    c_load(a)
+# count is a call of the kind's own length, or of length
+def summing(count): `(fn(xs):
+    def go(i, t): if i >= $count(`(xs)): t else: go(i + 1, t + vector_ref(xs, i))
+    go(0, 0.0))
+def counting(count): `(fn(s):
+    def go(i, n): if i >= $count(`(s)): n elif string_ref(s, i) == 32: go(i + 1, n + 1) else: go(i + 1, n)
+    go(0, 0))
+total = both('total, '((slice f64)), 'f64, summing(x => `(length($x))), summing(x => `(vector_length($x))))
+spaces = both('spaces, '(str), 'i64, counting(x => `(length($x))), counting(x => `(string_length($x))))
+print(total(vector(1.5, 2.5, 3.0)), spaces("a b  c"))

@@ -670,6 +670,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   which look at the tokens only once the file doesn't read, so nothing that reads changes; a name's are errors.eb's
   `habits` and `methods`. An error whose lines name no `.ella` place takes the innermost of the calls that `call-note`
   kept (`called-from`).
+- Since 159 the primitive `list-length` counts whatever it is given: runtime/eb.c's `eb_list_length` tests for a list
+  first, and `eb_count_of` has the rest (an array is known by its record's name, `ndarray`). base.eb's `length` still
+  calls it. In a kernel cgen.eb's `prep-list` reads base.eb's `length` as `vector-length`, which there takes a string
+  too.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

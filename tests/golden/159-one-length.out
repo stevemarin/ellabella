@@ -1,0 +1,31 @@
+=== of each kind, beside its own name
+list 3 0 1000
+vector 4 4 0
+string 6 6 0
+map 2 2 0
+set 3 1
+array 3 1
+builders [1, 3, 1]
+as a value [2, 1] [2, 1, 0]
+=== of what has none
+LangError: length wants a list, vector, string, map, array or builder, got 5
+  at prelude:5
+LangError: length wants a list, vector, string, map, array or builder, got 1.5
+  at prelude:5
+LangError: length wants a list, vector, string, map, array or builder, got 'a
+  at prelude:5
+LangError: length wants a list, vector, string, map, array or builder, got true
+  at prelude:5
+LangError: length wants a list, vector, string, map, array or builder, got some(1)
+  at prelude:5
+!! wrong.ella:1:27: error[type]: length wants a list, vector, string, map, array or builder, but this is an int
+    1 | def twice(n: int) -> int: length(n) * 2
+      |                           ^^^^^^
+!! wrong.ella:2:7: error[type]: length wants a list, vector, string, map, array or builder, but this is a float
+    2 | print(length(3.5))
+      |       ^^^^^^
+
+=== in kernels: the C of the kind's own name
+'total true
+'spaces true
+7.0 3

@@ -402,6 +402,8 @@
            (mk cg (list->vector (cons '%make (cons (core-datum (citem (vector-ref items 1) 1)) (map (fn (x) (prep cg x)) (vec-from items 2))))) w))
           ((and (orig? cg h 'record-of?) (= n 3) (quoted-core? (vector-ref items 2)))
            (mk cg (vector '%is (prep cg (vector-ref items 1)) (core-datum (citem (vector-ref items 2) 1))) w))
+          ((and (eq? h 'length) (and (= n 2) (base-length? cg)))   ; (159): a slice's or a string's .n, as vector-length's
+           (mk cg (vector 'vector-length (prep cg (vector-ref items 1))) w))
           ((orig? cg h 'error)
            (do (each (fn (x) (if (and (core? x) (not (quoted-core? x)))
                                  (offshore-error (string-append "an error's details must be variables or constants: " (clip (flat x) 40)))
@@ -414,6 +416,8 @@
            (let hh (prep cg h)
              (mk cg (vector 'letrec (n@ hh 1) (mk cg (list->vector (cons (n@ hh 2) (map (fn (x) (prep cg x)) (vec-from items 1)))) "")) w)))
           (else (let par (par-form cg h) (if (str? par) (prep-par cg par items w) (mk cg (list->vector (map (fn (x) (prep cg x)) (vec->list items))) w)))))))   ; par: 138
+(def (base-length? cg)              ; is length base.eb's, not a def of the program's?
+  (let a ((cg-cfg cg 'fn-ast) 'length) (and (core? a) (>= (byte-find (flat a) "list-length" 0) 0))))
 ;; (typed-entry 'SIG x ...): an annotated function's, or a record
 ;; constructor's (118c), shallow check of what it is given
 (def (entry-check? cg x) (and (core? x) (> (vector-length (citems x)) 0) (orig? cg (citem x 0) 'typed-entry)))
@@ -727,7 +731,8 @@
            (let* ((arity (cond ((not (sym? res)) 2) ((eq? res 'set) 3) (else 1))) (elt (tv-new cg)))
              (do (if (= (length ts) arity) nil (offshore-error (string-append name ": wrong number of arguments")))
                  (let s (tfind (car ts))
-                   (cond ((eq? res 'set)
+                   (cond ((and (eq? h 'vector-length) (eq? s 'str)) 'long)   ; length(s) (159)
+                         ((eq? res 'set)
                           (do (if (and (pair? s) (eq? (car s) 'mslice)) nil
                                   (offshore-error (string-append name " writes only a slice the kernel was given as (inout (slice t))")))
                               (tunify s (list 'mslice elt) (string-append "the vector of " name))
