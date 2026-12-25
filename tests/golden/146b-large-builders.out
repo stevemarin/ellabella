@@ -1,0 +1,8 @@
+=== the time
+  4,000,000 pushes in at most 12 times the time of 400,000: true
+  the same for 1,000,000 and 100,000 keys of a map, at most 25 times: true
+
+=== the values
+  true
+  writes all over a vector: true true
+  writes to a map, and keys removed: true true

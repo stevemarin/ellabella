@@ -406,6 +406,8 @@ typedef struct eb_bld {
   long arena; /* the object program's arena it was made in (49, natively 66); 0: any */
   long seq; /* a map: the next entry's number (94b) */
   long growths; /* how often its storage grew (123d's builder-growths) */
+  V *card;      /* past 1024 slots: hi for each EB_CARD of them (146b), or 0 */
+  long ncard;
 } eb_bld;
 enum { B_VEC, B_MAP, B_STR };
 #define EB_UNSET ((V)0x1a) /* an empty slot of a map's table: no value is it */
@@ -416,17 +418,44 @@ static void eb_bld_free(eb_bld *b) {
   if (b->kind == B_VEC && b->slots) free(b->slots - 1); /* its block has a word in front (127) */
   else free(b->slots);
   if (b->kind == B_VEC && b->n >= EB_LARGE) EB_SH.growing--;
-  free(b->bytes), free(b);
+  free(b->bytes), free(b->card), free(b);
 }
 static long eb_bld_nslots(eb_bld *b) {
   return b->kind == B_VEC ? b->n : b->kind == B_MAP ? 3 * b->cap : 0;
 }
+/* A large builder is read again only where it was written since (146b): its
+   slots are in runs of EB_CARD, and card[k] is the newest pointer that may
+   be in run k, as hi is of all. A collection from mark on passes over the
+   runs with none that new, so n pushes don't read n slots each time. */
+#define EB_CARD 512
+static long eb_card_next(const eb_bld *b, long i, long n, V lo) { /* the first slot from i on, a run's start, in a run that may hold a pointer from lo on; or n */
+  if (b->card)
+    while (i < n && b->card[i / EB_CARD] < lo) i += EB_CARD;
+  return i < n ? i : n;
+}
+static void eb_bld_cards(eb_bld *b) { /* its storage has grown */
+  long size = b->kind == B_VEC ? b->cap : 3 * b->cap, n = size / EB_CARD + 1;
+  if (size <= 2 * EB_CARD || n <= b->ncard) return;
+  V *c = realloc(b->card, (size_t)n * sizeof(V));
+  if (!c) eb_trap("out of memory");
+  for (long k = b->ncard; k < n; k++) c[k] = b->card ? 0 : b->hi;
+  b->card = c, b->ncard = n;
+}
 static void eb_bld_scan(eb_bld *b) { /* copy what its slots reach */
   V hi = 0, *s = b->slots;
-  for (long i = 0, n = eb_bld_nslots(b); i < n; i++) {
-    s[i] = eb_copy(s[i]);
-    if (EB_ISREF(s[i]) && eb_ref_at(s[i]) > hi) hi = eb_ref_at(s[i]);
+  long n = eb_bld_nslots(b);
+  for (long i = 0; (i = eb_card_next(b, i, n, (V)eb_copy_mark)) < n;) {
+    V h = 0;
+    long k = i / EB_CARD, to = b->card && (k + 1) * EB_CARD < n ? (k + 1) * EB_CARD : n;
+    for (; i < to; i++) {
+      s[i] = eb_copy(s[i]);
+      if (EB_ISREF(s[i]) && eb_ref_at(s[i]) > h) h = eb_ref_at(s[i]);
+    }
+    if (b->card) b->card[k] = h;
+    else hi = h;
   }
+  for (long k = 0; b->card && k * EB_CARD < n; k++)
+    if (b->card[k] > hi) hi = b->card[k];
   b->hi = hi;
 }
 
@@ -2344,8 +2373,11 @@ static V eb_bld_new(long kind) {
   eb_blds[eb_nblds++] = b;
   return (V)h;
 }
-static void eb_bld_note(eb_bld *b, V x) { /* x was stored in b */
-  if (EB_ISREF(x) && eb_ref_at(x) > b->hi) b->hi = eb_ref_at(x);
+static void eb_bld_note(eb_bld *b, long i, V x) { /* x was stored in b's slot i */
+  if (!EB_ISREF(x)) return;
+  V at = eb_ref_at(x);
+  if (at > b->hi) b->hi = at;
+  if (b->card && at > b->card[i / EB_CARD]) b->card[i / EB_CARD] = at;
 }
 static void eb_vslots(eb_bld *b, long need) { /* a vector builder's slots: a block with a word in front (127) */
   if (need <= b->cap) return;
@@ -2355,6 +2387,7 @@ static void eb_vslots(eb_bld *b, long need) { /* a vector builder's slots: a blo
   V *blk = realloc(b->slots ? b->slots - 1 : 0, (size_t)(c + 1) * sizeof(V));
   if (!blk) eb_trap("out of memory");
   b->slots = blk + 1, b->cap = c, b->growths++;
+  eb_bld_cards(b);
 }
 static void *eb_grow(void *p, long *cap, long need, long size) {
   if (need <= *cap) return p;
@@ -2444,7 +2477,7 @@ static V eb_transient(V v) { /* a builder starting from vector, map or string v 
     b->n = n;
     if (n >= EB_LARGE && ++EB_SH.growing > EB_SH.growing_peak) EB_SH.growing_peak = EB_SH.growing;
     if (n >= EB_LARGE) EB_SH.growing_all++;
-    for (long i = 0; i < n; i++) eb_bld_note(b, b->slots[i]);
+    for (long i = 0; i < n; i++) eb_bld_note(b, i, b->slots[i]);
     return h;
   }
   if (eb_kind_is(v, K_MAP)) {
@@ -2460,7 +2493,8 @@ static V eb_transient(V v) { /* a builder starting from vector, map or string v 
       eb_ents es = eb_map_entries(v, "transient");
       for (long i = 0; i < es.n; i++) eb_tab_put(b->slots, cap, es.e[i].k, es.e[i].v, EB_FIX(i));
       free(es.e);
-      for (long i = 0; i < 3 * cap; i++) eb_bld_note(b, b->slots[i]);
+      eb_bld_cards(b);
+      for (long i = 0; i < 3 * cap; i++) eb_bld_note(b, i, b->slots[i]);
     }
     return h;
   }
@@ -2506,7 +2540,7 @@ static V eb_push(V h, V x) { /* (push! b x) -> b, with x at its end */
   b->slots[b->n++] = x;
   if (b->n == EB_LARGE && ++EB_SH.growing > EB_SH.growing_peak) EB_SH.growing_peak = EB_SH.growing;
   if (b->n == EB_LARGE) EB_SH.growing_all++;
-  eb_bld_note(b, x);
+  eb_bld_note(b, b->n - 1, x);
   return h;
 }
 static V eb_vector_set_x(V h, V i, V x) {
@@ -2521,7 +2555,7 @@ static V eb_vector_set_x(V h, V i, V x) {
     eb_trap_of("vector-set!: index ", i, m);
   }
   b->slots[k] = x;
-  eb_bld_note(b, x);
+  eb_bld_note(b, k, x);
   return x;
 }
 static V eb_vector_set_proved(V h, V i, V x) {   /* unchecked-set! (73): as eb_vector_ref_proved */
@@ -2536,7 +2570,7 @@ static V eb_vector_set_proved(V h, V i, V x) {   /* unchecked-set! (73): as eb_v
   long k = EB_UNFIX(i);
 #endif
   b->slots[k] = x;
-  eb_bld_note(b, x);
+  eb_bld_note(b, k, x);
   return x;
 }
 static void eb_map_regrow(eb_bld *b, long n) { /* a map builder's table, rehashed, with room for n */
@@ -2549,6 +2583,11 @@ static void eb_map_regrow(eb_bld *b, long n) { /* a map builder's table, rehashe
       eb_tab_put(tab, cap, b->slots[EB_TS * j], b->slots[EB_TS * j + 1], b->slots[EB_TS * j + 2]);
   free(b->slots);
   b->slots = tab, b->cap = cap, b->growths++;
+  free(b->card), b->card = 0, b->ncard = 0;
+  eb_bld_cards(b);
+  if (!b->card) return;
+  memset(b->card, 0, (size_t)b->ncard * sizeof(V));
+  for (long i = 0; i < 3 * cap; i++) eb_bld_note(b, i, tab[i]);
 }
 /* (reserve! b n) -> b, with room for n elements, so that growing to n
    moves and rehashes nothing (123d): a hint, which changes no value */
@@ -2561,6 +2600,7 @@ static V eb_reserve_x(V h, V nv) {
     V *blk = realloc(b->slots ? b->slots - 1 : 0, (size_t)(n + 1) * sizeof(V));
     if (!blk) eb_trap("out of memory");
     b->slots = blk + 1, b->cap = n, b->growths++;
+    eb_bld_cards(b);
   } else if (b->kind == B_STR) b->bytes = eb_grow(b->bytes, &b->cap, n + 1, 1);
   else if (b->kind == B_MAP && 2 * (n + 1) > b->cap) eb_map_regrow(b, n + 1);
   return h;
@@ -2581,15 +2621,23 @@ static V eb_map_set_x(V h, V k, V v) {
     i = eb_probe(b->slots, b->cap, k, "map-set!");
     b->slots[EB_TS * i] = k, b->slots[EB_TS * i + 2] = EB_FIX(b->seq++);
     b->n++;
-    eb_bld_note(b, k);
+    eb_bld_note(b, EB_TS * i, k);
   }
   b->slots[EB_TS * i + 1] = v;
-  eb_bld_note(b, v);
+  eb_bld_note(b, EB_TS * i + 1, v);
   return h;
 }
 static V eb_map_remove_x(V h, V k) {
   eb_bld *b = eb_writable(h, B_MAP, "map-remove!");
   long i = eb_find(b->slots, b->cap, k, "map-remove!");
+  if (i >= 0 && b->card) { /* entries after it may move back: each run they are in has what any of them had */
+    V hi = 0;
+    long j, m = b->cap - 1;
+    for (j = i; b->slots[EB_TS * j] != EB_UNSET; j = (j + 1) & m)
+      for (long k = EB_TS * j; k < EB_TS * (j + 1); k++)
+        if (b->card[k / EB_CARD] > hi) hi = b->card[k / EB_CARD];
+    for (j = i; b->slots[EB_TS * j] != EB_UNSET; j = (j + 1) & m) b->card[EB_TS * j / EB_CARD] = b->card[(EB_TS * j + 2) / EB_CARD] = hi;
+  }
   if (i >= 0) eb_tab_remove(b->slots, b->cap, i), b->n--;
   return h;
 }
@@ -4205,7 +4253,7 @@ static void *eb_task_room(void *p, long n, long *cap, size_t size) {
 static eb_bld *eb_bld_clone(const eb_bld *b) {
   eb_bld *c = malloc(sizeof *c);
   if (!c) { fputs("eb: out of memory\n", stderr); exit(71); }
-  *c = *b;
+  *c = *b, c->card = 0, c->ncard = 0; /* read whole, until it grows */
   size_t n = b->kind == B_VEC ? (size_t)b->cap + 1 : b->kind == B_MAP ? 3 * (size_t)b->cap : 0; /* a vector's has a word in front (127) */
   if (b->slots && n) {
     c->slots = malloc(n * sizeof(V));
@@ -4294,7 +4342,7 @@ static void eb_blds_free(V *p, V *end) { /* the builders copied into p .. end */
       if (c->kind == B_VEC && c->slots) free(c->slots - 1);
       else free(c->slots);
       if (c->kind == B_VEC && c->n >= EB_LARGE) EB_SH.growing--;
-      free(c->bytes), free(c);
+      free(c->bytes), free(c->card), free(c);
     }
 }
 static void eb_blob_drop(eb_blob *b) { /* and its builders */
@@ -4329,7 +4377,7 @@ static V eb_blob_put(eb_blob *b, int keep) { /* at the running task's top */
         if (!eb_blds) { fputs("eb: out of memory\n", stderr); exit(71); }
       }
       p[1] = (V)c, c->hdr = p, c->hi = 0, c->idx = eb_nblds, eb_blds[eb_nblds++] = c;
-      for (long i = 0, n = eb_bld_nslots(c); i < n; i++) c->slots[i] = eb_moved(c->slots[i], b->from, b->n, to), eb_bld_note(c, c->slots[i]);
+      for (long i = 0, n = eb_bld_nslots(c); i < n; i++) c->slots[i] = eb_moved(c->slots[i], b->from, b->n, to), eb_bld_note(c, i, c->slots[i]);
     }
   V v = eb_moved(b->v, b->from, b->n, to);
   if (!keep) free(b->w), *b = (eb_blob){EB_NIL, 0, 0, 0}; /* its builders are the task's now */
@@ -4345,7 +4393,8 @@ static void eb_task_share(void) {
   for (long i = 0; i < ET->nblds; i++) {
     eb_bld *b = eb_blds[i];
     if (!b || b->hi < (V)ET->base) continue;
-    for (long k = 0, n = eb_bld_nslots(b); k < n; k++) b->slots[k] = eb_out(b->slots[k]);
+    for (long k = 0, n = eb_bld_nslots(b); (k = eb_card_next(b, k, n, (V)ET->base)) < n;)
+      for (long to = b->card && (k / EB_CARD + 1) * EB_CARD < n ? (k / EB_CARD + 1) * EB_CARD : n; k < to; k++) b->slots[k] = eb_out(b->slots[k]);
   }
   for (;;) { /* a builder reached is the shared part's from now on, and what it holds too */
     V *end = eb_out_free;
@@ -4360,6 +4409,7 @@ static void eb_task_share(void) {
           b->idx = ET->nblds, eb_blds[ET->nblds++] = b;
         }
         b->hdr = p;
+        for (long k = 0; k < b->ncard; k++) b->card[k] = (V)ET->base;
         for (long k = 0, n = eb_bld_nslots(b); k < n; k++) b->slots[k] = eb_out(b->slots[k]);
       }
     scan = end;
@@ -4378,7 +4428,13 @@ static void eb_task_share(void) {
     if (b->hdr >= eb_scratch && b->hdr < eb_scratch + n) b->hdr = to + (b->hdr - eb_scratch), b->hi = (V)ET->base;
     if (b->hi < (V)ET->base) continue;
     b->hi = 0;
-    for (long k = 0, m = eb_bld_nslots(b); k < m; k++) b->slots[k] = eb_moved(b->slots[k], eb_scratch, n, to), eb_bld_note(b, b->slots[k]);
+    for (long k = 0, m = eb_bld_nslots(b); (k = eb_card_next(b, k, m, (V)ET->base)) < m;) {
+      long end = b->card && (k / EB_CARD + 1) * EB_CARD < m ? (k / EB_CARD + 1) * EB_CARD : m;
+      if (b->card) b->card[k / EB_CARD] = 0;
+      for (; k < end; k++) b->slots[k] = eb_moved(b->slots[k], eb_scratch, n, to), eb_bld_note(b, k, b->slots[k]);
+    }
+    for (long k = 0; k < b->ncard; k++)
+      if (b->card[k] > b->hi) b->hi = b->card[k];
   }
 }
 static void eb_task_get(eb_task_state *s) { /* the shared state that is a task's own */
@@ -4392,7 +4448,7 @@ static void eb_task_set(const eb_task_state *s) {
   EB_SH.pend_f = s->pend_f, EB_SH.pend_insts = s->pend_insts;
   eb_bld *b = eb_state ? eb_bld_of(eb_state) : 0;
   for (long i = 0; b && i < EB_TASK_NSLOTS; i++)
-    if (eb_task_slots[i] < b->n) b->slots[eb_task_slots[i]] = s->slots[i], eb_bld_note(b, s->slots[i]);
+    if (eb_task_slots[i] < b->n) b->slots[eb_task_slots[i]] = s->slots[i], eb_bld_note(b, eb_task_slots[i], s->slots[i]);
 }
 static void eb_task_ready(eb_task *t) {
   t->state = ET_READY, t->next = 0;

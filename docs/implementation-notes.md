@@ -627,6 +627,9 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   that. A program with one of `hot-words` in it, or a function that checks something only while warming up (120g),
   isn't remembered. Patched code tests an annotated function's arguments in place (`eb_j_kinds`), with the evaluator's
   `typed-entry` as an island where that isn't enough.
+- Since 146b a builder of more than some 1000 slots has a card for each 512 of them: the newest pointer stored there
+  since the last collection that read it (runtime/eb.c's cards). A write to a builder's slots goes through the
+  functions that keep the card, and an operation that moves slots makes the cards again.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

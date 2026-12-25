@@ -1,0 +1,89 @@
+# 146b: a builder's pushes, whatever its size
+#
+#   ./eb experiments/146b-large-builders.ella
+#
+# Each collection read a whole builder again, for what in it points into the memory
+# collected, so a push cost more the larger the builder was. Now a large one's
+# slots are in runs of 512, each with the newest pointer that may be in it, and a
+# collection reads only the runs that have one new enough.
+#
+# The acceptance test: 4,000,000 pushes in at most 12 times the time of 400,000.
+
+import "../lib/std.ella"
+
+def pushed(n):                           # each push a new list
+    b = transient(vector())
+    def go(i):
+        if i < n:
+            push!(b, [i, i + 1])
+            go(i + 1)
+    go(0)
+    freeze!(b)
+def mapped(n):
+    m = transient({})
+    def go(i):
+        if i < n:
+            map_set!(m, i * 7919 % n, [i])
+            go(i + 1)
+    go(0)
+    freeze!(m)
+def quickest(f, tries, best):
+    t = clock_ns()
+    f()
+    took = clock_ns() - t
+    low = if best == false or took < best: took else: best
+    if tries == 1: low else: quickest(f, tries - 1, low)
+# interpreted, a tenth as many
+k = if compiling?(): 1 else: 10
+def in_time?(f, small, large, times, tries): (
+    quickest(() => f(large), 1, false) <= times * quickest(() => f(small), 3, false) or (tries > 1 and in_time?(f, small, large, times, tries - 1)))
+
+print("=== the time")
+pushed(1000)
+print("  4,000,000 pushes in at most 12 times the time of 400,000:", in_time?(pushed, 400000 // k, 4000000 // k, 12, 4))
+print("  the same for 1,000,000 and 100,000 keys of a map, at most 25 times:", in_time?(mapped, 100000 // k, 1000000 // k, 25, 4))
+
+print("\n=== the values")
+def sum_of(v, n): foldl((t, i) => t + car(v[i]) * 3 + cadr(v[i]), 0, 0..n)
+print(" ", sum_of(pushed(300000 // k), 300000 // k) == foldl((t, i) => t + 4 * i + 1, 0, 0..300000 // k))
+def next(s): (s * 1103515245 + 12345) % 2147483648
+# n steps chosen by chance on a builder and on a value of the same kind: writes all
+# over it, of what was just made and of what is old, and garbage between them
+def garbage(k, acc): if k == 0: length(acc) else: garbage(k - 1, cons([k], take(acc, 3)))
+def vectors(n, s, size):
+    b = transient(list->vector(map(i => [i], 0..size)))
+    def go(k, s, m):
+        if k == 0: m
+        else:
+            i = s // 16 % size
+            x = [k, s]
+            garbage(s // 512 % 400, nil)
+            old = b[(i * 31 + 7) % size]
+            if s // 65536 % 3 == 0:
+                vector_set!(b, i, old)
+                go(k - 1, next(s), map_set(m, i, old))
+            else:
+                vector_set!(b, i, x)
+                go(k - 1, next(s), map_set(m, i, x))
+    m = go(n, s, {})
+    v = freeze!(b)
+    foldl((ok, i) => ok and v[i] == map_get(m, i, [i]), true, 0..size)
+print("  writes all over a vector:", vectors(20000 // k, 1, 3000), vectors(20000 // k, 2, 40000))
+def maps(n, s, size):
+    b = transient({})
+    def go(k, s, m):
+        if k == 0: m
+        else:
+            i = s // 16 % size
+            garbage(s // 512 % 400, nil)
+            if s // 65536 % 3 == 0:
+                map_remove!(b, i)
+                go(k - 1, next(s), map_remove(m, i))
+            else:
+                x = [k, s]
+                map_set!(b, i, x)
+                go(k - 1, next(s), map_set(m, i, x))
+    m = go(n, s, {})
+    v = freeze!(b)
+    map_size(v) == map_size(m) and foldl((ok, i) => ok and map_get(v, i, nil) == map_get(m, i, nil), true, 0..size)
+print("  writes to a map, and keys removed:", maps(20000 // k, 3, 2000), maps(40000 // k, 4, 30000))
