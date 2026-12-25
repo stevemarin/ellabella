@@ -1,0 +1,2 @@
+s = "ab"
+for c in s: print(c)

@@ -1824,11 +1824,17 @@
                                                        (vector-ref found 0))))))
     (if (null? errors)
         (let r (type-check-program-forms forms)
-          (do (st-set! 54 (vector-ref r 2)) (each-of (fn (e) (add e nil)) (vector-ref r 0))))
-        (each-of (fn (e) (add e (unbound-hints e (append (map-keys gl) (map-keys ps))))) errors))))
+          (do (st-set! 54 (vector-ref r 2)) (each-of (fn (e) (add e nil)) (same-errors (vector-ref r 0) nil))))
+        (each-of (fn (e) (add e (unbound-hints e (append (map-keys gl) (map-keys ps))))) (same-errors errors nil)))))
 ;; A checker's errors, #(text where msg ...) (check.eb's, types.eb's): in a
 ;; .ella file each at its line and column (104), else as they were
-(def (report-checked out kind file errors hints)
+(def (same-errors errors seen)        ; each of errors once: the same words at the same place are one (158)
+  (cond ((null? errors) nil)
+        ((ty-ex? (fn (e) (and (equal? (vector-ref e 1) (vector-ref (car errors) 1)) (equal? (vector-ref e 2) (vector-ref (car errors) 2)))) seen) (same-errors (cdr errors) seen))
+        (else (cons (car errors) (same-errors (cdr errors) (cons (car errors) seen))))))
+(def (ty-ex? ok? xs) (and (pair? xs) (or (ok? (car xs)) (ty-ex? ok? (cdr xs)))))
+(def (report-checked out kind file errors0 hints)
+  (let errors (same-errors errors0 nil)
   (if (ella-file? file)
       (each-of (fn (e) (let ls (render-error (string-append (vector-ref e 2) "\n  " (vector-ref e 1)) source-text
                                              (st-verbose) (hints e))
@@ -1836,7 +1842,7 @@
                              (out (string-append "!! " (vector-ref e 0))))))
                errors)
       (do (out (string-append "!! " kind " check failed for " file ":"))
-          (each-of (fn (e) (out (string-append "  - " (vector-ref e 0)))) errors))))
+          (each-of (fn (e) (out (string-append "  - " (vector-ref e 0)))) errors)))))
 (def (unbound-hints e globals)     ; did you mean: the nearest name in scope
   (let m (vector-ref e 2)
     (if (and (bytes-at? m "unbound variable " 0) (> (vector-length e) 3))
@@ -1877,16 +1883,26 @@
 ;; The error the program stopped with: in a .ella file at its line and
 ;; column, with the line and a caret (104); --verbose (-v) keeps every
 ;; position it names, the prelude's too
-(def (report-error out msg read verbose)
-  (let ls (render-error msg source-text verbose (run-unbound-hints msg))
+(def (report-error out msg0 read verbose)
+  (let* ((notes (reverse-of (call-note #f)))   ; read once: reading them forgets them
+         (msg (if (eq? (error-parts msg0 source-text nil) #f) (called-from msg0 notes) msg0)) (ls (render-error msg source-text verbose (run-unbound-hints msg))))
     (do (if (pair? ls) (each-of out ls) (out (string-append "!! " msg)))
-        (calls-out msg out))))
+        (calls-out msg notes out))))
 (def (counted-try run) (do (call-note 1) (let r (try run) (do (call-note -1) r))))   ; the program's: what it catches notes no calls
+;; An error in the prelude, or a primitive called through it, is at the
+;; program's call that led there, when that is known (158)
+(def (called-from msg notes)
+  (letrec go (fn (ps) (cond ((null? ps) (called-top msg)) ((pair? (calls-frame (car ps))) (string-append msg (string-append "\n  " (car ps)))) (else (go (cdr ps)))))
+    (go notes)))
+;; and where no call is known, in the line of the file that was being run
+(def (called-top msg)
+  (let* ((w (arena-what (st 33))) (n (string-length "the top-level form ")) (p (if (bytes-at? w "the top-level form " 0) (substring w n (string-length w)) "")))
+    (if (pair? (calls-frame p)) (string-append msg (string-append "\n  " p)) msg)))
 ;; The calls that were under way at the error (148b), innermost first: the
 ;; .ella defs of the program's own, each where it called the one before; a def
 ;; that called itself is told once. runtime/eb.c's call-note has the positions.
-(def (calls-out msg out)
-  (let* ((own (calls-own (lines-of-text msg))) (all (calls-frames (reverse-of (call-note #f)) nil))
+(def (calls-out msg notes out)
+  (let* ((own (calls-own (lines-of-text msg))) (all (calls-frames notes nil))
          (fs (if (and (pair? own) (and (pair? all) (calls-same? own (car all)))) (cdr all) all)))   ; the def the error is in isn't a call of it
     (if (null? fs) nil
         (out (string-concat (cons "    " (cons (calls-pad (if (pair? own) (string-length (show-int (cadr own))) 1)) (cons " = called: " (calls-text fs (if (pair? own) (car own) "") 0)))))))))

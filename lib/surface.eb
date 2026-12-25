@@ -288,7 +288,8 @@
                        ((= c #\,) 'comma) ((= c #\:) 'colon) ((= c #\`) 'tick) ((= c #\$) 'dollar)
                        ((= c #\@) 'atsign) ((= c 124) 'bar)   ; a | b, a union type (118a), or bits (133b)
                        ((member? c (list #\= #\< #\> #\+ #\- #\* #\/ #\% 38 94 126)) (string->symbol (substring s i (+ i 1))))
-                       (else (lex-error (pos line s i) (string-append "unexpected " (show (substring s i (+ i 1)))))))
+                       (else (lex-error (pos line s i) (cond ((= c #\!) "!x is written not x") ((= c #\;) "there is no ; here: each statement is a line of its own") ((= c #\?) "a ? b : c is written if a: b else: c")
+                                                             (else (string-append "unexpected " (show (substring s i (+ i 1)))))))))
             (if (and (= depth 0) (member? o '(rp rb rc comma)) (in-brackets? stack))
                 (let r (close-blocks (pos line s i) stack (newline (pos line s i) out))     ; ends a block in brackets
                   (lex s (+ i 1) line (if (eq? o 'comma) (car r) (- (car r) 1)) (cadr r)
@@ -338,6 +339,35 @@
 (def (word? p i w) (and (eq? (kind p i) 'name) (eq? (val p i) w)))
 (def (fail p i msg)
   (error (string-append (pos-text (lno p i)) ": " msg ", at " (token-text p i))))
+(def (says p i msg) (error (at-line (lno p i) msg)))   ; an error that says what to write (158)
+;; What stands where an expression should (158): the slips that have a name
+(def (line-first p i) (if (or (= i 0) (one-of-names? (kind p (- i 1)) '(nl indent dedent))) i (line-first p (- i 1))))
+(def (no-expr p i)
+  (let* ((s (line-first p i)) (o (if (eq? (kind p i) 'op) (val p i) #f)) (before (if (and (> i 0) (eq? (kind p (- i 1)) 'op)) (val p (- i 1)) #f)))
+    (cond ((eq? (kind p i) 'indent) (says p i "this line is indented further than the one before it, which opens no block: a block follows a :"))
+          ((and (eq? o '&) (eq? before '&)) (says p (- i 1) "&& is written and"))
+          ((and (eq? o 'bar) (eq? before 'bar)) (says p (- i 1) "|| is written or"))
+          ((and (eq? o '>) (eq? before 'bar)) (says p (- i 1) "|> is written >>>: xs >>> f is f(xs)"))
+          ((and (eq? o '=) (one-of-names? (val p s) '(let const val))) (says p s let-text))
+          ((and (eq? o '=) (eq? (val p s) 'def)) (says p i "a def's body follows a :, as def f(x): x + 1"))
+          ((eq? o '=) (says p i "a line names one value: y = 3, and on the next line x = y"))
+          ((and (eq? o 'comma) (eq? (val p s) 'import)) (says p s import-text))
+          ((and (eq? o 'colon) (or (op? p (- i 1) 'lb) (op? p (- i 1) 'comma))) (says p i slice-text))
+          (else (fail p i "expected an expression")))))
+(def let-text "x = 3 names a value, and var x = 3 one that may change: neither has a word like let or const")
+(def slice-text "a slice is written with two dots: xs[1..3], xs[1..], xs[..3], and _ is all of an axis, a[_, 0]")
+(def import-text "an import's names follow the file, with spaces between them: import \"@std/std.ella\" sum join")
+;; Two expressions with nothing between them, the second at i
+(def (side-by-side p i)
+  (cond ((word? p (- i 1) 'lambda) (says p (- i 1) lambda-text))
+        ((word? p i 'if) (says p i "the test goes first: if c: a else: b"))
+        (else (fail p i "two expressions side by side: a call is f(x)"))))
+(def lambda-text "a function without a name is x => e, (a, b) => e or fn(x): e: there is no lambda")
+(def (not-closed p i close)           ; what follows an item of a ( [ or {
+  (cond ((and (word? p (- i 1) 'lambda) (eq? (kind p i) 'name)) (says p (- i 1) lambda-text))
+        ((word? p i 'if) (says p i "the test goes first: if c: a else: b"))
+        ((and (op? p i 'field) (op? p (- i 1) '..)) (says p (- i 1) (if (eq? close 'rc) "a changed copy of a record is p with x: 3, and map_set(m, k, v) is a map with one entry more" "a list is put in last, with two dots, as [3, ..xs]: append(xs, [3]) has 3 after it")))
+        (else (fail p i "expected , or a closing bracket"))))
 (def (token-text p i)                 ; the token at i, as an error names it
   (let k (kind p i)
     (cond ((eq? k 'nl) "the end of the line")
@@ -350,7 +380,7 @@
           ((and (eq? k 'op) (pair? (assoc (val p i) op-texts))) (cadr (assoc (val p i) op-texts)))
           (else (show (val p i))))))
 (def op-texts '((lp "(") (rp ")") (lb "[") (rb "]") (lc "{") (rc "}") (comma ",") (colon ":") (tick "`")
-                (dollar "$") (atsign "@") (dot ".") (field ".")))
+                (dollar "$") (atsign "@") (dot ".") (field ".") (bar "|")))
 (def (surface-name x)                 ; a name as the file spells it: - is _, but in ->
   (let t (if (eq? x 'float-div) "/" (symbol->string x))   ; (147)
     (if (<= (string-length t) 1) t
@@ -359,7 +389,11 @@
                                                ((= (string-ref t k) #\-) (cons #\_ (go (+ k 1))))
                                                (else (cons (string-ref t k) (go (+ k 1))))))
                         (go 0))))))
-(def (expect p i o what) (if (op? p i o) (+ i 1) (fail p i (string-append "expected " what))))
+(def (expect p i o what)
+  (if (op? p i o) (+ i 1)
+      (cond ((and (eq? o 'colon) (op? p i '=)) (says p i "= names a value: == compares two"))
+            ((and (eq? o 'colon) (and (word? p i 'if) (word? p (- i 1) 'else))) (says p i "else if is written elif"))
+            (else (fail p i (string-append "expected " what))))))
 
 (def (mk line items) (cons '%at (cons line items)))
 (def (stmt line items)                  ; h a b: h a splice
@@ -470,17 +504,23 @@
                (cons (mk line (list (mk line (list '%guard (car e) (car t))) (car b))) (cdr b))))
             ((op? p (cdr e) '=)
               (let r (cond ((eq? (car e) '%it) (fail p i it-reserved)) ((head? (car e) '%inspect) (fail p i inspect-reserved)) (else (expr p (+ (cdr e) 1))))
-                (cons (mk line (list '%= (car e) (car r))) (cdr r))))
+                (do (if (and (starts-expr? p (cdr r)) (not (eq? (kind p (- (cdr r) 1)) 'dedent))) (side-by-side p (cdr r)) nil)   ; (158)
+                (cons (mk line (list '%= (car e) (car r))) (cdr r)))))
             ((and (eq? (kind p (cdr e)) 'op) (pair? (aug-row (val p (cdr e)))))   ; x += e (156)
               (let r (expr p (+ (cdr e) 1)) (cons (mk line (list '%aug (car e) (caddr (aug-row (val p (cdr e)))) (car r))) (cdr r))))
             ((and (op? p (cdr e) 'comma) (own-line? p (cdr e) 0)) (several p line (cdr e) (list (car e))))   ; a, b = b, a
             (else
               (let more (let j (juxtaposed p (cdr e) nil) (with-result p line (cons (car e) (car j)) (cdr j)))
                 (let parts (car more)
+                  (do (if (eq? (car parts) 'import) (import-shape p i (cdr more)) nil)
                   (if (op? p (cdr more) 'colon)
                       (let b (block-or-line p (+ (cdr more) 1))
                         (cons (with-block p i line parts (car b)) (cdr b)))
-                      (cons (juxt p i line parts) (cdr more))))))))))))
+                      (cons (juxt p i line parts) (cdr more)))))))))))))
+;; import "file" a b(c), or import static "file" a (158): i the import, end what follows it
+(def (import-shape p i end)
+  (let f (if (word? p (+ i 1) 'static) (+ i 2) (+ i 1))
+    (if (or (not (eq? (kind p f) 'str)) (or (op? p end 'colon) (or (op? p end 'comma) (op? p (+ f 1) 'lp)))) (says p i import-text) nil)))
 (def (at-line line msg) (string-append (pos-text line) ": " msg))
 (def it-reserved "it is reserved: a pipeline step's value, not a name to bind")
 (def inspect-reserved "inspect is reserved: inspect(x) prints x and is x, not a name to bind")
@@ -503,7 +543,7 @@
         ((sym? (car parts)) (stmt line parts))
         ((and (form? (car parts)) (all? (fn (x) (head? x 'fn)) (cdr parts)))
          (with-lambdas line (car parts) (cdr parts)))
-        (else (fail p i "two expressions side by side: a call is f(x)"))))
+        (else (side-by-side p i))))
 (def (with-lambdas line f ls)
   (if (and (head? f 'esc) (form? (cadr (items f))))
       (mk (cadr f) (list 'esc (with-lambdas line (cadr (items f)) ls)))
@@ -716,7 +756,7 @@
         (cond ((word? p (cdr a) 'for) (let r (index-names p (+ (cdr a) 1) nil) (args-end p (cdr r) close (cons (mk (lno p i) (cons 'indexed (cons (car a) (car r)))) acc))))
               ((op? p (cdr a) 'comma) (args p (+ (cdr a) 1) close (cons (car a) acc)))
               ((op? p (cdr a) close) (cons (rev (cons (car a) acc)) (+ (cdr a) 1)))
-              (else (fail p (cdr a) "expected , or a closing bracket"))))))
+              (else (not-closed p (cdr a) close))))))
 (def (key-args p i close acc)            ; f[a, l: e]: l: e is (%label l e) (94d), as a call's x: e isn't
   (if (op? p i close)
       (cons (rev acc) (+ i 1))
@@ -727,7 +767,7 @@
 (def (key-arg p i)
   (let e (if (or (op? p i '..) (op? p i '..=)) (key-from-start p i) (expr p i))
     (if (op? p (cdr e) 'colon)
-        (let v (type-expr p (+ (cdr e) 1)) (cons (mk (lno p i) (list '%label (car e) (car v))) (cdr v)))
+        (let v (if (or (op? p (+ (cdr e) 1) 'rb) (op? p (+ (cdr e) 1) 'comma)) (says p (cdr e) slice-text) (type-expr p (+ (cdr e) 1))) (cons (mk (lno p i) (list '%label (car e) (car v))) (cdr v)))
         e)))
 (def (unlabel f)                        ; a def's header: its [t: ord] as (t ord), as types read them
   (cond ((head? f '%label) (mk (cadr f) (cdr (items f))))
@@ -756,7 +796,7 @@
                  (cons (list (mk (lno p i) (cons '%comp (cons (car a) (car r))))) (cdr r))))
               ((op? p (cdr a) 'comma) (seq p (+ (cdr a) 1) close (cons (car a) acc)))
               ((op? p (cdr a) close) (cons (rev (cons (car a) acc)) (+ (cdr a) 1)))
-              (else (fail p (cdr a) "expected , or a closing bracket"))))))
+              (else (not-closed p (cdr a) close))))))
 ;; {k: v} and {e}, a set's (157): (k v), or (%elem e)
 (def (entry p i)
   (let e (expr p i)
@@ -865,7 +905,7 @@
           ((op? p i 'tick)
            (let e (expr p (expect p (+ i 1) 'lp "( after `"))
              (cons (mk (lno p i) (list 'code (car e))) (expect p (cdr e) 'rp ")"))))
-          (else (fail p i "expected an expression")))))
+          (else (no-expr p i)))))
 
 (def (comp? xs) (and (pair? xs) (head? (car xs) '%comp)))
 ;; {e:spec} of an f-string: (%text e), a string as it is and anything else as
@@ -930,7 +970,7 @@
 
 ;; fn(x, y): e
 (def (fn-expr p i)
-  (let ps0 (args p (expect p (+ i 1) 'lp "( after fn") 'rp nil)
+  (let ps0 (args p (if (eq? (kind p (+ i 1)) 'name) (says p i "a function with a name is a def, def f(x): x + 1, and one without is fn(x): x + 1") (expect p (+ i 1) 'lp "( after fn")) 'rp nil)
     (let ps (if (op? p (cdr ps0) '->)         ; fn(x: t) -> r: e (90)
                 (let t (type-expr p (+ (cdr ps0) 1))
                   (cons (append (car ps0) (list (sig-part (lno p i) 'fn nil (type-datum (lno p i) (car t))))) (cdr t)))
@@ -1074,7 +1114,8 @@
 ;; A file is a block at indentation 0: x = e there is (def x e), and the
 ;; forms above are rewritten. -> a list of forms
 (def (top f)
-  (cond ((head? f '%with-defaults) (foldr append nil (map top (cdr (items f)))))   ; (151)
+  (cond ((and (head? f '%=) (head? (cadr (items f)) 'index)) (fill-line f nil))   ; its a isn't a var (158)
+        ((head? f '%with-defaults) (foldr append nil (map top (cdr (items f)))))   ; (151)
         ((and (head? f '%decorated) (head? (caddr (items f)) '%with-defaults))
          (let ds (cdr (items (caddr (items f))))
            (append (top (mk (cadr f) (list '%decorated (cadr (items f)) (car ds)))) (foldr append nil (map top (cdr ds))))))
@@ -1416,7 +1457,7 @@
 (def (index-names p i acc)
   (if (not (eq? (kind p i) 'name)) (fail p i "an index's name follows for in f(a[i] for i)")
       (if (op? p (+ i 1) 'comma) (index-names p (+ i 2) (cons (val p i) acc)) (cons (rev (cons (val p i) acc)) (+ i 1)))))
-(def (args-end p i close acc) (if (op? p i close) (cons (rev acc) (+ i 1)) (fail p i "expected , or a closing bracket after the indices")))
+(def (args-end p i close acc) (if (op? p i close) (cons (rev acc) (+ i 1)) (if (word? p i 'in) (says p i "what f(e for x in xs) is given is written as a list: f([e for x in xs])") (fail p i "expected , or a closing bracket after the indices"))))
 
 ;; ------------------------------------------------------------------ lines that do nothing (155)
 ;; (checked f use): the form f as it was read, an error at a line whose value
@@ -1456,9 +1497,11 @@
         ((null? (cdr ls)) (list (checked (car ls) use)))
         (else (cons (checked (car ls) (if (eq? use 'any) 'any 'line)) (checked-lines (cdr ls) use)))))
 (def (checked-clause c use)            ; pattern: body
+  (do (if (and (form? c) (pair? (items c)) (or (eq? (car (items c)) 'case) (and (head? (car (items c)) 'index) (eq? (cadr (items (car (items c)))) 'case))))   ; case p: body (158)
+          (error (at-line (cadr c) "a match's clause is its pattern alone, pattern: body, with no case before it")) nil)
   (if (and (form? c) (= (length (items c)) 2))
       (rebuild-form c (list (checked (car (items c)) 'any) (checked (cadr (items c)) use)))
-      (checked c 'any)))
+      (checked c 'any))))
 (def (checked-if f use)
   (let* ((xs (items f)) (none (eq? (cadddr xs) '%no-else)))
     (if (and none (or (eq? use 'value) (and (eq? use 'last) (plain-end? (caddr xs)))))
@@ -1498,7 +1541,7 @@
          (l (if (and (form? x) (pair? (cdr (items x)))) (cadr (items x)) #f)))
     (cond ((and (sym? x) (not (eq? x '_))) (string-append "this line is only a name, " (surface-name x) ", and does nothing: a call is " (surface-name x) "()"))
           ((and (eq? h 'equal?) (sym? l)) (string-append "this line compares, and nothing uses the answer: " (surface-name l) " = ... gives " (surface-name l) " a value"))
-          ((one-of-names? h '(equal? < <= > >= in not and or %chain)) "this line compares, and nothing uses the answer")
+          ((one-of-names? h '(equal? < <= > >= in not and or %chain)) "this line compares, and nothing uses the answer: assert before it makes it a check")
           ((eq? h '%with) "this line makes a changed copy, and nothing uses it: p = p with x: 1 keeps it")
           ((eq? h 'fn) "this line is only a function, which nothing calls")
           ((and (not (form? x)) (str? x)) "this line is only a text, and does nothing: a comment begins with #, and print(...) prints")

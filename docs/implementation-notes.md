@@ -666,6 +666,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   before any form is expanded, or from the `fn` a splice defines (a record's `make-p`). Arguments not in the
   parameters' order are bound first, in the order written. A default between two given arguments is `f·vK`, a def the
   reader makes for each default that others follow. `a < b < c` is `(%chain a (< b) (< c))` until `resolve`.
+- Since 158 the reader's errors for other languages' forms are surface.eb's `no-expr`, `side-by-side` and `not-closed`,
+  which look at the tokens only once the file doesn't read, so nothing that reads changes; a name's are errors.eb's
+  `habits` and `methods`. An error whose lines name no `.ella` place takes the innermost of the calls that `call-note`
+  kept (`called-from`).
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

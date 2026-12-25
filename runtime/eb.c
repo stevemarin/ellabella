@@ -42,6 +42,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <dirent.h>
+#include <errno.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <setjmp.h>
@@ -1376,7 +1377,11 @@ static void eb_note_dep(const char *path) { /* the test harnesses' memo (tests/m
 static V eb_read_file(V path) { /* a file's bytes, as a string */
   if (!eb_kind_is(path, K_STR)) eb_trap("read-file: not a string");
   FILE *f = fopen(EB_STR_BYTES(path), "rb");
-  if (!f) eb_trap("read-file: can't open the file");
+  if (!f) { /* its name, and why (158) */
+    char why[400];
+    snprintf(why, sizeof why, "read-file: can't open %.300s: %s", EB_STR_BYTES(path), strerror(errno));
+    eb_trap(why);
+  }
   eb_note_read(path);
   eb_note_dep(EB_STR_BYTES(path));
   fseek(f, 0, SEEK_END);
@@ -4381,7 +4386,6 @@ static V eb_try(V thunk) {
    eb_task_run, is on the program's own stack. Tasks belong to groups (lib/
    tasks.ella's scopes): the first to fail stops the others, which means
    that where one waits, or waits next, an error is raised in it. */
-#include <errno.h>
 #include <poll.h>
 #include <signal.h>
 #include <semaphore.h>

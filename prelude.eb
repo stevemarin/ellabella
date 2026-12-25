@@ -637,7 +637,7 @@
 ;; assert's line (the reader passes its fail-form); for a comparison, with
 ;; both sides' values.
 (def~ (assert e . fail)
-  (let* ((d (syntax->datum e)) (c (code-of e nil)) (text (string-append "assert failed: " (surface-show c)))
+  (let* ((d (syntax->datum e)) (c (code-of e nil)) (text (let s (surface-show c) (if (memq 10 (map (fn (i) (string-ref s i)) (range 0 (string-length s)))) "assert failed" (string-append "assert failed: " s))))
          (f (if (pair? fail) (car fail) #f)))
     (if (and (pair? d) (memq (car d) '(equal? = < <= > >=)) (= (length d) 3))
         (let ps (syntax-parts e)

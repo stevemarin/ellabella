@@ -862,8 +862,9 @@ is what turns one into a value. A lookup that may miss gives an option instead (
 results are planned.
 
 An error that stops a program is reported where the file has it: its line and column, the line, a caret under what is
-wrong, a short code for its kind, and a hint: for a known slip (the Gotchas below), what a name of Python's is written
-as here, the import that has a name, or the call that passed a value of the wrong type:
+wrong, a short code for its kind, and a hint: for a known slip (the Gotchas below), what a name or a form of Python's
+is written as here (`lambda`, `s.upper()`, `max(xs)`: 158), the import that has a name, or the call that passed a value
+of the wrong type:
 
 ```text
 !! b.ella:2:7: error[unbound]: unbound variable lenght
@@ -908,6 +909,8 @@ every position the error names, the prelude's too. The codes:
 
 ## Gotchas
 
+- **There are no methods**: `s.upper()` is `upcase(s)`, `m.keys()` is `map_keys(m)`, `xs.append(x)` is
+  `append(xs, [x])`, a new list.
 - **`=` binds; it doesn't assign**, unless the name was declared with `var` in the same function. A nested function
   can't use a `var`. Lists, maps and records never change; a builder (`transient`, `push!`, `map_set!`, `freeze!`)
   does: see "for and assert".

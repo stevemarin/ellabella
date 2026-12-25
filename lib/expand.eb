@@ -451,10 +451,12 @@
         (if (null? c) nil (st-set! 14 (cx c 8)))
         (st-set! 26 'code)
         (protect (fn () (do (if (null? c) nil (ex-each (fn (f) (predefine! c f)) forms))
-                            (append common (flat-map (fn (f) (map (fn (x) (with-vars (with-defaults x))) (located-at f (fn () (expand f))))) forms))))
+                            (append common (flat-map (fn (f) (map (fn (x) (placed-as f (with-vars (with-defaults x)))) (located-at f (fn () (expand f))))) forms))))
                  (fn () (do (st-set! 12 saved-ctx) (st-set! 14 saved-sp) (st-set! 26 saved-b)
                             (if (null? c) nil
                                 (ex-each (fn (x) (let q (own-binding c x) (if (map-has? (st 19) q) nil (map-set! (st 19) q #t)))) (cx c 10)))))))))
+(def (placed-as f x)               ; a form a splice made, of a .ella file's line f: at f, not in the prelude (158)
+  (if (and (core? x) (and (core? f) (and (contains? (core-where f) ".ella:" 0) (bytes-at? (core-where x) "in code generated at " 0)))) (core (core-items x) (core-where f)) x))
 (def (predefine! c f)              ; module scope is letrec*: forward references are fine
   (if (core? f)
       (let fs (core-items f)
@@ -660,7 +662,7 @@
     (if (map-has? insts k) (cons (map-get insts k) nil)
         (do (if (in-list? k (st 18)) (lang-error (string-append "import cycle through " (basename path))) nil)
             (let* ((r (try (fn () (read-text path))))
-                   (text (if (car r) (cdr r) (lang-error (string-append "import: no module " path)))))
+                   (text (if (car r) (cdr r) (lang-error (string-append "import: no module " (let here (string-append (ex-config 'cwd) "/") (if (starts-with? path here) (substring path (string-length here) (string-length path)) path)))))))
               (do (st-set! 18 (cons k (st 18)))
                   (let* ((c (new-ctx path phase #t (st 16) #f))
                          (forms (protect (fn () (expand-forms (source-forms text path) c))

@@ -1,0 +1,2 @@
+def firsts(rows): map(car, rows)
+print(firsts([[1, 2], 3]))
