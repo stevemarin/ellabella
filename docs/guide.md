@@ -166,7 +166,8 @@ def turn(d: 'north | 'south) -> 'north | 'south: if d == 'north: 'south else: 'n
 
 - Annotations are optional. Types: `int float str sym bool nil any`, `list[t]`, `vector[t]`, `map[k, v]`, `set[t]`,
   `option[t]`, `[a, b]` (a tuple), `a . b` (a pair), `(a, b) -> r`, a record's name, a union `int | str`, and a
-  symbol's or a bool's literal type (`'north`, `true`).
+  symbol's or a bool's literal type (`'north`, `true`). `i64`, `u8`, `f32` and the like are sizes, for a kernel's types
+  and a record's fields: in a `def`'s they are an error (160).
 - Code without annotations is checked too (118a): the checker infers what each def returns, and reports a use that can
   never work, such as `parse(s) + 1` when `parse` returns an option, `m[k] * 2` (an option, not the value), a list as a
   condition, a call with too few arguments, or a field the record doesn't have. A parameter without a type is `any`.

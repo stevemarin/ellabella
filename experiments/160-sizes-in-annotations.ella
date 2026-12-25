@@ -1,0 +1,39 @@
+# 160 — i64 and f64 in an ordinary function's types
+#
+#   ./eb experiments/160-sizes-in-annotations.ella
+#
+# A kernel's integers are i64, and a record's fields may be u8 or f32: sizes,
+# for C. A def that isn't a kernel has only int and float, and one annotated
+# n: i64 gave an error at each thing it did with n (four for a factorial).
+# Now it is one error, at the def, that says which to write.
+#
+# The acceptance test: the review's fact and scale, and a result, a lambda, a
+# binding and a list of them, give one message each; and with int and float
+# they run. A record's packed fields and a kernel's types stay as they are.
+
+import "../lib/std.ella" split_lines starts_with?
+import "../lib/c.eb"
+
+def errors(text): split_lines(cdr(run_process(["../eb", "check", "--stdin", "160/slip.ella"], text)))
+def one(text):
+    ls = errors(text)
+    for l in ls: print(l)
+    print(for l in ls, n = 0: if starts_with?(l, "!!"): n + 1 else: n)
+
+one("def fact(n: i64) -> i64: if n < 2: 1 else: n * fact(n - 1)\nprint(fact(5))\n")
+one("def scale(x: f64) -> f64: x * 2.0\nprint(scale(1.5))\n")
+one("def total(xs) -> u32: foldl((+), 0, xs)\n")
+one("half = fn(x: f32): x / 2.0\n")
+one("n: i32 = 5\n")
+one("def largest(xs: list[i64]): foldl(max, 0, xs)\n")
+
+print("=== with int and float")
+def fact(n: int) -> int: if n < 2: 1 else: n * fact(n - 1)
+def scale(x: float) -> float: x * 2.0
+print(fact(25), scale(1.5))
+
+print("=== where sizes belong")
+record pixel(r: u8, g: u8, b: u8)
+print(make_pixel(1, 2, 3))
+twice = c_load(kernel('twice, '(i64), 'i64, `(fn(n): n * 2)))
+print(twice(21))

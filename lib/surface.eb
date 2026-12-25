@@ -973,7 +973,7 @@
   (let ps0 (args p (if (eq? (kind p (+ i 1)) 'name) (says p i "a function with a name is a def, def f(x): x + 1, and one without is fn(x): x + 1") (expect p (+ i 1) 'lp "( after fn")) 'rp nil)
     (let ps (if (op? p (cdr ps0) '->)         ; fn(x: t) -> r: e (90)
                 (let t (type-expr p (+ (cdr ps0) 1))
-                  (cons (append (car ps0) (list (sig-part (lno p i) 'fn nil (type-datum (lno p i) (car t))))) (cdr t)))
+                  (cons (append (car ps0) (list (sig-part (lno p i) 'fn nil (plain-type (lno p i) (car t))))) (cdr t)))
                 ps0)
       (let b (block-or-line p (expect p (cdr ps) 'colon ":"))
         (cons (mk (lno p i) (list 'fn (mk (lno p i) (car ps)) (car b))) (cdr b))))))
@@ -1292,6 +1292,14 @@
         (let r (type-expr p (+ (cdr e) 1))
           (cons (mk (lno p (cdr e)) (list '%arrow (car e) (car r))) (cdr r)))
         e)))
+;; A def's, a fn's or a binding's type (160): of a program's own integers and
+;; floats, which are int and float; i64 and the others are a kernel's, a C
+;; function's and a record's packed fields'
+(def (plain-type line t)
+  (let* ((d (type-datum line t)) (sized (ty-keep (fn (x) (one-of-names? x '(i64 i32 i16 i8 u64 u32 u16 u8 f64 f32))) (type-names d))))
+    (if (null? sized) d
+        (let t (symbol->string (car sized))
+          (error (at-line line (string-append t " is the size of a number in a kernel or a record's field: a function's type here is " (if (= (string-ref t 0) #\f) "float" "int"))))))))
 (def (type-datum line t)
   (cond ((null? t) nil-name)
         ((or (sym? t) (int? t) (eq? t #t) (eq? t #f)) t)
@@ -1313,7 +1321,7 @@
   (and (eq? (kind p i) 'name) (not (member? (val p i) '(else elif it))) (op? p (+ i 1) 'colon)
        (starts-expr? p (+ i 2)) (op? p (cdr (type-expr p (+ i 2))) '=)))
 (def (typed-value line x t e)
-  (mk line (list 'typed-value (mk line (list 'quote x)) (mk line (list '%typed-type (type-datum line t))) e)))
+  (mk line (list 'typed-value (mk line (list 'quote x)) (mk line (list '%typed-type (plain-type line t))) e)))
 (def (with-result p line parts i)       ; def f(x) -> t: the header gets (%result t)
   (if (op? p i '->)
       (if (and (eq? (car parts) 'def) (pair? (cdr parts)) (form? (header-of (cadr parts))))
@@ -1340,7 +1348,7 @@
   (cond ((head? q square-name) (mk (cadr q) (cons square-name (map (fn (e) (with-type line e)) (cdr (items q))))))
         ((typed? q) q)
         ((type-annotation? q)
-         (mk (cadr q) (list (car (items q)) (mk (cadr q) (list 'quote (type-datum line (cadr (items q))))))))
+         (mk (cadr q) (list (car (items q)) (mk (cadr q) (list 'quote (plain-type line (cadr (items q))))))))
         (else q)))
 (def (param-type-names q)
   (cond ((head? q square-name) (foldr append nil (map param-type-names (cdr (items q)))))
@@ -1376,7 +1384,7 @@
   (if (not (and (form? h) (pair? (items h)) (sym? (car (items h))))) h
       (let* ((f (car (items h)))
              (rs (ty-keep (fn (q) (head? q '%result)) (cdr (items h))))
-             (result (if (pair? rs) (type-datum line (cadr (items (car rs)))) #f))
+             (result (if (pair? rs) (plain-type line (cadr (items (car rs)))) #f))
              (ps (map (fn (q) (with-type line (lone-literal q))) (ty-drop (fn (q) (head? q '%result)) (cdr (items h)))))
              (named (foldr append (if (eq? result #f) nil (type-names result)) (map param-type-names ps)))
              (tps (foldr append nil (map (fn (q) (type-params line q named)) ps)))
