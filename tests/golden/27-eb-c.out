@@ -165,9 +165,8 @@ int64_t accumulate(struct stats *st_1, msp_slice_i64 xs_2) {
 
 after w:       (8 #<stats 8 31 9>)
 after w again: (16 #<stats 16 62 9>)
-StageError: run refuses while: it is for kernels, which offshore accepts; code that is run is immutable
-    (while (< i (vector-length xs)) (let x (vector-ref xs i) (do (set! st…
-  in code generated at 27-eb-c.msp:88
+LangError: st is assigned here, but it is no var that this function declares: only those change, not a parameter or another function's
+  in code generated at 27-eb-c.msp:90
 
 === memory, per exported function
 sq_evens

@@ -1,0 +1,5 @@
+def twice(x):
+    y = x
+    y = y + 1
+    y
+print(twice(3))

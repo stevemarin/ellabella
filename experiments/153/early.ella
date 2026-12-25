@@ -1,0 +1,8 @@
+import "../../lib/array.eb"
+def total(n):
+    var a = array([0, 0, 0])
+    for i in 0..3:
+        a[i] = i * n
+        print(sum(a))
+    a
+print(total(2))

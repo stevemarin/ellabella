@@ -1,0 +1,6 @@
+def counted(xs):
+    var n = 0
+    def add(x): n = n + x
+    for x in xs: add(x)
+    n
+print(counted([1, 2]))

@@ -62,7 +62,7 @@
 ;; that it is the prototype's.
 (prims
   %quiet * *% + +% - -% / < <= = > >= allocs apply array-fuse array-item array-order array-pack array-put array-matmul array-reduce task-run task-running? task-group task-spawn task-poller task-cancel task-join task-value task-yield task-channel task-send task-receive task-close task-poll task-wake! task-sleep task-input task-process task-process-wait task-process-read task-process-end
-  array-scan array-search array-take as-f32 as-i16 as-i32 as-i8 as-u16 as-u32 as-u64 as-u8
+  array-scan array-search array-take var-array var-array-at var-array-at2 var-array-put! var-array-put2! var-array-done var-array-shell var-array-length as-f32 as-i16 as-i32 as-i8 as-u16 as-u32 as-u64 as-u8
   atan atan2 // float-div bit-and bit-not bit-or bit-sar bit-shl bit-shr bit-xor bit-count leading-zeros trailing-zeros unsigned-div unsigned-less unsigned-mod
   block-fn bounded-of builder-arena builder-arena! builder-info c-call c-compile c-debug c-emit c-exe c-exec c-exit
   c-fork-join c-hosted-call c-hosted-run c-hosted-stats c-image-dump c-image-load c-import c-load c-patch c-patch-count c-snapshot
@@ -102,6 +102,7 @@
   (apply-with-instances () (any list any) any) (take-instances () (any) list)   ; (94d)
   (map-keyed (k v h) (any) (map k v h)) (map-key-instance () (any) any)
   (instance-lookups () () int) (negate ((t number)) (t) t)   ; (94e)
+  (var-array () (any) any) (var-array-at () (any any) any) (var-array-at2 () (any any any) any) (var-array-put! () (any any any) nil) (var-array-put2! () (any any any any) nil) (var-array-done () (any) any) (var-array-shell () (any) any) (var-array-length () (any) int)   ; (153)
   (in () (any any) bool) (** ((t number) (u number)) (t u) any) (%text () (any) str) (%wide () (str int) str) (%fixed ((t number)) (t int) str)   ; (151): prelude.eb's
   (warming-up? () () bool) (not () (any) bool) (eq? () (any any) bool) (equal? () (any any) bool)
   (null? () (any) bool) (pair? () (any) bool) (sym? () (any) bool) (num? () (any) bool) (int? () (any) bool)

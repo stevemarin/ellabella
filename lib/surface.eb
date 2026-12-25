@@ -868,13 +868,17 @@
 ;; ------------------------------------------------------------------ var
 ;; x = e assigns x if x is a var of an enclosing block: (set! x e). A def
 ;; in a block is a letrec around the lines after it.
+(def (vars-held f code vars)      ; code, f's: a comprehension runs where it stands, so a var it uses is read once, before it (153)
+  (foldl (fn (c v) (if (names? f v) (mk (cadr f) (list 'let v v c)) c)) code vars))
+(def (names? f x) (cond ((form? f) (ty-any? (fn (y) (names? y x)) (items f))) ((pair? f) (or (names? (car f) x) (names? (cdr f) x))) (else (eq? f x))))
 (def (resolve f vars)
   (cond ((head? f '%block) (mk (cadr f) (cons '%block (resolve-lines (cdr (items f)) vars))))
         ((head? f 'quote) f)
-        ((or (head? f '%comp) (head? f '%comp-map)) (resolve (comp-form f) vars))   ; (151)
+        ((or (head? f '%comp) (head? f '%comp-map)) (resolve (vars-held f (comp-form f) vars) vars))   ; (151)
         ((head? f '%with-defaults) (error (at-line (cadr f) "default arguments are for a def at the top of a file")))
         ((head? f '%default)
          (error (at-line (cadr f) "x = e in ( ) is a default argument, for a def at the top of a file; a call's arguments go by position")))
+        ((and (head? f '%=) (head? (cadr (items f)) 'index)) (fill-line f vars))   ; a[i] = x (153)
         ((head? f '%=)                  ; a line of its own, as an if's branch: if c: n = n + 1
          (if (member? (cadr (items f)) vars)
              (mk (cadr f) (list 'set! (cadr (items f)) (resolve (caddr (items f)) vars)))
@@ -892,6 +896,13 @@
         ((head? f '%label) (resolve (mk (cadr f) (cdr (items f))) vars))   ; trait ranked[t: ord], instance[t: b]: as (t ord)
         ((form? f) (cons (car f) (cons (cadr f) (map (fn (x) (resolve x vars)) (items f)))))
         (else f)))
+(def (fill-line l vars)               ; (set! a (var-array-put! a x i ...)), for lib/vars.eb
+  (let* ((ks (cdr (items (cadr (items l))))) (a (car ks)))
+    (if (and (sym? a) (member? a vars))
+        (mk (cadr l) (list 'set! a (mk (cadr l) (cons 'var-array-put! (cons a (map (fn (x) (resolve x vars)) (cons (caddr (items l)) (cdr ks))))))))
+        (error (at-line (cadr l) (if (sym? a) (string-append "a[i] = x fills an array that a var holds, in the function that makes it: declare var "
+                                                             (symbol->string a) " = ... before it")
+                                     "a[i] = x fills an array that a var holds: a name goes before the ["))))))
 (def (labelled? x) (head? x '%label))   ; l: e, in a call's [ ]
 (def (instance-call? f)
   (and (form? f) (pair? (items f)) (pair? (cdr (items f))) (head? (cadr (items f)) square-name) (pair? (cdr (items (cadr (items f)))))
@@ -930,6 +941,7 @@
               ((and (head? l '%=) (member? (cadr (items l)) vars))
                (cons (mk (cadr l) (list 'set! (cadr (items l)) (resolve (caddr (items l)) vars)))
                      (resolve-lines (cdr ls) vars)))
+              ((and (head? l '%=) (head? (cadr (items l)) 'index)) (cons (fill-line l vars) (resolve-lines (cdr ls) vars)))   ; a[i] = x (153)
               ((head? l '%=)            ; x = e binds x for the lines after it; [a, b] = e, a pattern (84)
                (cons (mk (cadr l) (append (list '%= (cadr (items l)) (resolve (caddr (items l)) vars))
                                           (if (or (pattern-form? (cadr (items l))) (record-pattern? (cadr (items l))))
@@ -1000,6 +1012,7 @@
         ((and (head? f '%=) (or (pattern-form? (cadr (items f))) (record-pattern? (cadr (items f))))) (top-pattern f))
         ((head? f '%=) (list (at-build (mk (cadr f) (cons 'def (cdr (items f)))))))
         ((head? f 'splice) (list (splice-def f)))
+        ((head? f 'var) (error (at-line (cadr f) "a var belongs to a function: declare it in the def that assigns it; a name of the whole file is bound once, x = ...")))
         ((named-instance? f)             ; instance case_blind: key[str]: defs (94d)
          (let c (caddr (items f))
            (list (decl-block (mk (cadr f) (list 'instance (mk (cadr f) (list '%named (cadr (items f))))

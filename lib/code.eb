@@ -34,7 +34,7 @@
 (import "place.eb")
 (import "surface-print.eb")
 (export core core? core-items core-where core-datum make-const const? const-value
-        show-value write-value write! said show-print surface-show error-message contains? symbol-name show-int clip flat
+        show-value write-value write! said show-print surface-show spelled error-message contains? symbol-name show-int clip flat
         code-init! in-list? bytes-at? keep vec->list mset-remove! each-item st st-set! serial! stage-error lang-error protect rethrow buf->vector
         make-code code-ast code-fv code-vb code-cand code-value? empty-set
         set-items set-has? set-size set-meets? set-of mset-new mset-add! set-union! set-freeze

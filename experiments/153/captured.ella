@@ -1,0 +1,5 @@
+def scaled(xs):
+    var k = 1
+    for x in xs: k = k + x
+    map(x => x * k, xs)
+print(scaled([1, 2]))

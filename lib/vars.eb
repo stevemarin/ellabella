@@ -1,0 +1,331 @@
+;; vars.eb — a var that changes inside its function (153), as Core that
+;; changes nothing.
+;;
+;; The reader makes var x = e a let and x = e on it (set! x e), and while a
+;; Core form; in a kernel they are C's. In code that runs at stage 0 they
+;; are written away here, before the form is checked, compiled, cached or
+;; run, so nothing after this knows of them: a call's result still depends
+;; on its arguments alone, which erasure (113), replay (114), the cache (32)
+;; and a @pure function rely on.
+;;
+;;   (set! x e) rest          (let x e rest): rest sees a new x
+;;   (if c (set! x e)) rest   (let x (if c e x) rest); of several, a vector
+;;   (while c b) rest         (letrec go (fn (x ...) (if c b' (go x ...)
+;;                            rest)) (go x ...)), the x's those b assigns
+;;   for's loop               is a letrec the prelude made (its name is
+;;                            generated): it takes the x's as more parameters
+;;   var a, a[i] = e          a's value is copied once into storage of its own
+;;                            (var-array) and written in place; a itself, where
+;;                            nothing is written after it, is that storage as
+;;                            an array (var-array-done), with no copy
+;;
+;; What runs after e is a function k of e's value's code (e's continuation),
+;; so the rest of a function goes inside the lets and the loops before it. A
+;; name bound there is renamed if the code k makes might mean another.
+;;
+;; A function that mentions a var of the function around it is an error, and
+;; so is a filled array used whole while it is still written.
+
+(import "code.eb")
+(export lower-vars)
+
+(def (form? e) (and (core? e) (> (vector-length (core-items e)) 0)))
+(def (head e) (vector-ref (core-items e) 0))
+(def (part e i) (vector-ref (core-items e) i))
+(def (size e) (vector-length (core-items e)))
+(def (is? e h) (and (form? e) (eq? (head e) h)))
+(def (parts e i) (drop (vec->list (core-items e)) i))
+(def (drop xs n) (if (= n 0) xs (drop (cdr xs) (- n 1))))
+(def (mk e xs) (core (list->vector xs) (core-where e)))   ; a form at e's place
+(def (any? f xs) (and (pair? xs) (or (f (car xs)) (any? f (cdr xs)))))
+(def (each f xs) (if (null? xs) nil (do (f (car xs)) (each f (cdr xs)))))
+(def (last xs) (if (null? (cdr xs)) (car xs) (last (cdr xs))))
+(def (join xs ys) (if (null? xs) ys (cons (car xs) (join (cdr xs) ys))))
+;; What isn't stage 0's code: a quotation, a bracket, and a staged function's
+;; generator, whose vars are its code's
+(def (apart? e) (or (is? e 'quote) (or (is? e 'code) (is? e 'staged-fn))))
+(def (loop? e)                     ; (letrec go (fn ...) e) of a derived form: for's, while's with accumulators
+  (and (is? e 'letrec)
+       (and (or (and (= (size e) 4) (is? (part e 2) 'fn))
+                (and (= (size e) 3) (and (= (size (part e 1)) 1) (is? (part (part (part e 1) 0) 1) 'fn))))
+            (and (derived? (loop-fn e) (loop-name e))
+                 (and (tails? (loop-name e) (part (loop-fn e) 2)) (tails? (loop-name e) (loop-body e)))))))
+;; A name that a derived form made, not the program: its def is no function
+;; of the program's. Every use of it is a call that ends the code (tails?), so
+;; what follows the loop follows each way out of it.
+(def (derived? f x) (and (cv-gsym? x) (bytes-at? (core-where f) "in code generated" 0)))   ; f: its fn
+(def (tails? x e)
+  (cond ((not (form? e)) (not (eq? e x)))
+        ((is? e 'quote) #t)
+        (else
+         (let h (head e)
+           (cond ((eq? h x) (nowhere? x (parts e 1)))
+                 ((and (eq? h 'let) (is? (part e 2) 'fn))   ; a match's next: its body ends the code if its calls do
+                  (and (or (nowhere? x (list (part e 2))) (and (tails? (part e 1) (part e 3)) (tails? x (part (part e 2) 2)))) (tails? x (part e 3))))
+                 ((eq? h 'let) (and (nowhere? x (list (part e 2))) (tails? x (part e 3))))
+                 ((and (eq? h 'letrec) (= (size e) 4))
+                  (and (or (nowhere? x (list (part e 2))) (and (is? (part e 2) 'fn) (and (tails? (part e 1) (part e 3)) (and (tails? (part e 1) (part (part e 2) 2)) (tails? x (part (part e 2) 2)))))) (tails? x (part e 3))))
+                 ((eq? h 'if) (and (nowhere? x (list (part e 1))) (all-tails? x (parts e 2))))
+                 ((eq? h 'cond) (all? (fn (c) (and (nowhere? x (list (part c 0))) (tails? x (part c 1)))) (parts e 1)))
+                 ((and (eq? h 'do) (> (size e) 1)) (and (nowhere? x (but-last (parts e 1))) (tails? x (last (parts e 1)))))
+                 (else (nowhere? x (parts e 0))))))))
+(def (all-tails? x es) (all? (fn (e) (tails? x e)) es))
+(def (nowhere? x es) (all? (fn (e) (not (mentions? e x))) es))
+(def (all? f xs) (or (null? xs) (and (f (car xs)) (all? f (cdr xs)))))
+(def (but-last xs) (if (null? (cdr xs)) nil (cons (car xs) (but-last (cdr xs)))))
+(def (loop-name e) (if (= (size e) 4) (part e 1) (part (part (part e 1) 0) 0)))
+(def (loop-fn e) (if (= (size e) 4) (part e 2) (part (part (part e 1) 0) 1)))
+(def (loop-body e) (if (= (size e) 4) (part e 3) (part e 2)))
+(def (put? e) (and (is? e 'set!) (is? (part e 2) 'var-array-put!)))   ; a[i] = x
+
+(def (lower-vars e) (if (changes? e) (top e) e))
+(def (changes? e)
+  (and (form? e) (not (apart? e))
+       (or (eq? (head e) 'set!) (or (eq? (head e) 'while) (any? changes? (vec->list (core-items e)))))))
+(def (top e)                       ; down to the functions and expressions with vars of their own
+  (cond ((not (changes? e)) e)
+        ((eq? (head e) 'def)
+         (let env (if (form? (part e 1)) (params (parts (part e 1) 1) nil) nil)
+           (mk e (list 'def (part e 1) (low (if (= (size e) 3) (part e 2) (mk e (cons 'do (parts e 2)))) env (tail-k))))))
+        (else (low e nil (tail-k)))))
+
+;; ---------------------------------------------------------------- environments
+;; ((x new kind) ...), the innermost first: x is new here; kind is let, var
+;; (assigned), array (filled) or loop (a loop's name, then its vars)
+(def (find x env) (cond ((null? env) #f) ((eq? x (car (car env))) (car env)) (else (find x (cdr env)))))
+(def (kind-of x env) (let b (find x env) (if (eq? b #f) #f (caddr b))))
+(def (new-name x env) (let b (find x env) (if (eq? b #f) x (cadr b))))
+(def (changing? x env) (let k (kind-of x env) (or (eq? k 'var) (eq? k 'array))))
+;; k: (k simple f drop): f makes what follows of a value's code; simple, it is
+;; no more than the value or a call, so it may be made twice; drop, it doesn't
+;; use the value
+(def (make-k simple f) (make-record 'k simple f #f))
+(def (drop-k f) (make-record 'k #f (fn (v) (f v)) #t))
+(def (drop? k) (record-get k 'k 2))
+(def (tail-k) (make-k #t (fn (v) v)))
+(def (then k v) ((record-get k 'k 1) v))
+(def (simple? k) (record-get k 'k 0))
+;; x bound in what k follows: a name of its own, unless k is simple
+(def (bind-name x env k)
+  (if (and (simple? k) (eq? (find x env) #f)) x (cv-fresh x "a name beside a var")))
+(def (bind env x new kind) (cons (list x new kind) env))
+
+;; ---------------------------------------------------------------- what an expression assigns
+(def (assigned e env)              ; the vars of env that e assigns, but by a[i] = x
+  (keep (fn (x) (and (eq? (kind-of x env) 'var) (assigns? e x))) (names-of env nil)))
+(def (names-of env seen) (cond ((null? env) nil) ((in-list? (car (car env)) seen) (names-of (cdr env) seen))
+                               (else (cons (car (car env)) (names-of (cdr env) (cons (car (car env)) seen))))))
+(def (assigns? e x)
+  (and (form? e) (not (apart? e))
+       (cond ((eq? (head e) 'set!) (or (and (eq? (part e 1) x) (not (put? e))) (assigns? (part e 2) x)))
+             ((eq? (head e) 'let) (or (assigns? (part e 2) x) (and (not (eq? (part e 1) x)) (assigns? (part e 3) x))))
+             (else (any? (fn (y) (assigns? y x)) (vec->list (core-items e)))))))
+(def (puts? e x)                   ; does e write into x, a filled array?
+  (and (form? e) (not (apart? e))
+       (cond ((put? e) (or (eq? (part e 1) x) (any? (fn (y) (puts? y x)) (parts (part e 2) 2))))
+             ((eq? (head e) 'let) (or (puts? (part e 2) x) (and (not (eq? (part e 1) x)) (puts? (part e 3) x))))
+             (else (any? (fn (y) (puts? y x)) (vec->list (core-items e)))))))
+(def (mentions? e x)
+  (cond ((sym? e) (eq? e x))
+        ((or (not (form? e)) (is? e 'quote)) #f)
+        ((and (eq? (head e) 'let) (eq? (part e 1) x)) (mentions? (part e 2) x))
+        ((eq? (head e) 'fn) (and (not (in-list? x (vec->list (core-items (part e 1))))) (mentions? (part e 2) x)))
+        (else (any? (fn (y) (mentions? y x)) (vec->list (core-items e))))))
+(def (effects? e env)              ; does e assign or write anything of env's?
+  (and (changes? e)
+       (any? (fn (b) (and (changing? (car b) env) (or (assigns? e (car b)) (puts? e (car b))))) env)))
+
+;; ---------------------------------------------------------------- the code
+(def (low e env k)
+  (cond ((sym? e) (then k (if (eq? (kind-of e env) 'array) (mk-at e (list 'var-array-done (new-name e env))) (new-name e env))))
+        ((or (not (form? e)) (is? e 'quote)) (then k e))
+        (else (low-form e (head e) env k))))
+(def (mk-at e xs) (core (list->vector xs) ""))
+(def (low-form e h env k)
+  (cond ((eq? h 'code) (then k (renamed e env)))
+        ((eq? h 'staged-fn) (do (no-capture e env) (then k (renamed e env))))
+        ((eq? h 'fn) (do (no-capture e env) (then k (low-fn e env nil (tail-k)))))
+        ((eq? h 'let) (low-let e (part e 1) (part e 2) (part e 3) env k))
+        ((eq? h 'set!) (low-set e env k))
+        ((eq? h 'while) (low-while e env k))
+        ((loop? e) (low-loop e env k))
+        ((eq? h 'letrec) (low-letrec e env k))
+        ((eq? h 'do) (low-do e (parts e 1) env k))
+        ((eq? h 'if) (low-if e (part e 1) (part e 2) (if (= (size e) 4) (part e 3) nil) env k))
+        ((and (eq? h 'cond) (effects? e env)) (low (cond->if e (parts e 1)) env k))
+        ((eq? h 'cond)
+         (then k (mk e (cons 'cond (map (fn (c) (mk c (list (if (eq? (part c 0) 'else) 'else (alone (part c 0) env)) (alone (part c 1) env)))) (parts e 1))))))
+        ((and (or (eq? h 'and) (eq? h 'or)) (any? (fn (x) (effects? x env)) (parts e (if (> (size e) 2) 2 1))))
+         (low (andor->if e h (parts e 1)) env k))
+        ((or (eq? h 'and) (or (eq? h 'or) (eq? h 'unchecked)))
+         (if (any? (fn (x) (effects? x env)) (parts e 1)) (low (part e 1) env (make-k (simple? k) (fn (v) (then k (mk e (cons h (cons v (map (fn (x) (alone x env)) (parts e 2)))))))))
+             (then k (mk e (cons h (map (fn (x) (alone x env)) (parts e 1)))))))
+        ((is? h 'fn) (low-applied e h (vec->list (core-items (part h 1))) (parts e 1) env k))
+        ((eq? (kind-of h env) 'loop) (low-again e (find h env) env))
+        ((and (> (size e) 1) (and (sym? (part e 1)) (eq? (kind-of (part e 1) env) 'array)))
+         (low-read e h (part e 1) env k))
+        (else (low-app e (vec->list (core-items e)) env k))))
+(def (alone e env) (low e env (tail-k)))      ; e's code, where nothing of env's is changed by it
+(def (low-fn e env more k)         ; more: a loop's vars, as more parameters
+  (let* ((ps (vec->list (core-items (part e 1)))) (env2 (params ps env)))
+    (mk e (list 'fn (mk (part e 1) (join ps (map (fn (x) (new-name x env)) more))) (low (part e 2) env2 k)))))
+(def (params ps env) (if (null? ps) env (params (cdr ps) (bind env (car ps) (car ps) 'let))))
+
+(def (low-let e x v body env k)
+  (if (join-fn? x v body env) (low-join e x v body env k)
+  (let kind (cond ((puts? body x) (do (whole-uses body x #f) 'array)) ((assigns? body x) 'var) (else 'let))
+    (low v env (make-k #f (fn (c)
+      (let nx (bind-name x env k)
+        (mk e (list 'let nx (if (eq? kind 'array) (mk e (list 'var-array c)) c) (low body (bind env x nx kind) k))))))))))
+(def (low-applied e f ps args env k)   ; ((fn (x) body) v), as a let
+  (if (not (= (length ps) (length args))) (low-app e (cons (alone f env) args) env k)
+      (letrec go (fn (ps args env2)
+                   (if (null? ps) (low (part f 2) env2 k)
+                       (low (car args) env (make-k #f (fn (c) (let nx (if (in-list? (car ps) (names-of env2 nil)) (cv-fresh (car ps) "a name beside a var") (bind-name (car ps) env k))
+                                                                 (mk e (list 'let nx c (go (cdr ps) (cdr args) (bind env2 (car ps) nx 'let))))))))))
+        (go ps args env))))
+
+(def (low-set e env k)
+  (let x (part e 1)
+    (cond ((put? e)
+           (if (not (eq? (kind-of x env) 'array)) (outside e x)
+               (low-args (parts (part e 2) 2) env
+                         (fn (cs) (mk e (list 'do (put-code e (new-name x env) (car cs) (cdr cs)) (then k nil)))))))
+          ((not (eq? (kind-of x env) 'var)) (outside e x))
+          (else (low (part e 2) env (make-k #f (fn (c) (mk e (list 'let (new-name x env) c (then k nil))))))))))
+(def (put-code e a x is)
+  (cond ((null? (cdr is)) (mk e (list 'var-array-put! a (car is) x)))
+        ((null? (cddr is)) (mk e (list 'var-array-put2! a (car is) (cadr is) x)))
+        (else (mk e (list 'var-array-put! a (mk e (cons 'list is)) x)))))
+(def (outside e x)
+  (lang-error (string-concat (list (shown x) " is assigned here, but it is no var that this function declares: only those change, not a parameter or another function's\n  " (core-where e)))))
+
+(def (low-while e env k)
+  (let* ((xs (assigned e env)) (go (cv-fresh 'while "a while's loop")) (again (map (fn (x) (new-name x env)) xs)))
+    (mk e (list 'letrec go
+                (mk e (list 'fn (mk e again)
+                            (low (part e 1) env
+                                 (make-k #f (fn (c) (mk e (list 'if c (low-do e (parts e 2) env (make-k #t (fn (v) (then-do e v (mk e (cons go again))))))
+                                                                  (then k nil))))))))
+                (mk e (cons go again))))))
+(def (low-loop e env k)            ; what follows the loop goes where the loop ends
+  (let* ((f (loop-fn e)) (name (loop-name e)) (xs (assigned f env)))
+    (if (and (null? xs) (not (effects? f env)))
+        (let env2 (bind env name name 'let)
+          (low (loop-body e) env2 (make-k #f (fn (c) (then k (mk e (list 'letrec name (low-fn f env2 nil (tail-k)) c)))))))
+        (let env2 (cons (cons name (cons name (cons 'loop xs))) env)
+          (mk e (list 'letrec name (low-fn f env2 xs k) (low (loop-body e) env2 k)))))))
+(def (low-again e b env)           ; a loop's own call, a tail: its vars as they are now
+  (low-args (parts e 1) env (fn (cs) (mk e (cons (cadr b) (join cs (map (fn (x) (new-name x env)) (cdr (cddr b)))))))))
+(def (low-letrec e env k)          ; local functions: none may use a var
+  (let* ((one (= (size e) 4)) (bs (if one (list (cons (part e 1) (part e 2))) (map (fn (b) (cons (part b 0) (part b 1))) (vec->list (core-items (part e 1))))))
+         (body (part e (if one 3 2)))
+         (env2 (foldl-binds bs env k)) (cs (map (fn (b) (mk e (list (new-name (car b) env2) (alone (cdr b) env2)))) bs)))
+    (mk e (list 'letrec (mk e cs) (low body env2 k)))))
+(def (foldl-binds bs env k) (if (null? bs) env (foldl-binds (cdr bs) (bind env (car (car bs)) (bind-name (car (car bs)) env k) 'let) k)))
+
+(def (low-do e xs env k)
+  (cond ((null? xs) (then k nil))
+        ((null? (cdr xs)) (low (car xs) env k))
+        (else (low (car xs) env (drop-k (fn (v) (then-do e v (low-do e (cdr xs) env k))))))))
+(def (then-do e v rest)            ; v for what it does, then rest
+  (cond ((or (not (form? v)) (is? v 'quote)) rest)
+        ((is? rest 'do) (mk e (cons 'do (cons v (parts rest 1)))))
+        (else (mk e (list 'do v rest)))))
+
+(def (low-if e c a b env k)
+  (low c env (make-k #f (fn (cc)
+    (let both (fn (k2) (mk e (list 'if cc (low a env k2) (low b env k2))))
+      (if (or (again? a env) (again? b env)) (both k)
+          (joined e (join (assigned a env) (keep (fn (x) (not (assigns? a x))) (assigned b env))) env k both)))))))
+;; k after code of several ends, (ends k2) with each end's k2: the vars xs that
+;; it leaves changed are what it is, with its value if k uses that
+(def (joined e xs env k ends)
+  (let ns (map (fn (x) (new-name x env)) xs)
+    (cond ((simple? k) (ends k))
+          ((null? xs) (then k (ends (tail-k))))
+          ((and (null? (cdr xs)) (drop? k))
+           (mk e (list 'let (car ns) (ends (make-k #t (fn (v) (then-do e v (car ns))))) (then k nil))))
+          (else (let* ((r (cv-fresh 'vars "what an if leaves")) (n (if (drop? k) 0 1)))
+                  (mk e (list 'let r (ends (make-k #t (fn (v) (if (drop? k) (then-do e v (mk e (cons 'vector ns))) (mk e (cons 'vector (cons v ns)))))))
+                              (unpack e r ns n (then k (if (drop? k) nil (mk e (list 'vector-ref r 0))))))))))))
+;; (let next (fn () rest) body): a match's, whose clauses end in (next) (its
+;; name is generated): next is given the vars as they are there
+(def (join-fn? x v body env) (and (is? v 'fn) (and (derived? v x) (and (tails? x body) (or (effects? v env) (and (effects? body env) (mentions? body x)))))))
+(def (low-join e x f body env k)
+  (let xs (assigned (mk e (list 'do f body)) env)
+    (joined e xs env k (fn (k2) (mk e (list 'let x (low-fn f env xs k2) (low body (cons (cons x (cons x (cons 'loop xs))) env) k2)))))))
+(def (unpack e r ns i rest)
+  (if (null? ns) rest (mk e (list 'let (car ns) (mk e (list 'vector-ref r i)) (unpack e r (cdr ns) (+ i 1) rest)))))
+(def (again? e env)                ; does e end in a call of a loop around it?
+  (and (form? e) (not (apart? e)) (not (eq? (head e) 'fn))
+       (or (eq? (kind-of (head e) env) 'loop) (any? (fn (x) (again? x env)) (vec->list (core-items e))))))
+(def (cond->if e cs)
+  (cond ((null? cs) nil) ((eq? (part (car cs) 0) 'else) (part (car cs) 1))
+        (else (mk e (list 'if (part (car cs) 0) (part (car cs) 1) (cond->if e (cdr cs)))))))
+(def (andor->if e h xs)
+  (cond ((null? (cdr xs)) (car xs))
+        ((eq? h 'and) (mk e (list 'if (car xs) (andor->if e h (cdr xs)) #f)))
+        (else (mk e (list 'if (car xs) #t (andor->if e h (cdr xs)))))))
+
+(def (low-app e xs env k) (low-args xs env (fn (cs) (then k (mk e cs)))))
+(def (low-args xs env f)           ; each one's code, in order; what is before one that assigns is held by a name
+  (cond ((null? xs) (f nil))
+        ((any? (fn (x) (effects? x env)) (cdr xs))
+         (low (car xs) env (make-k #f (fn (c) (if (or (and (not (form? c)) (not (sym? c))) (and (sym? c) (not (changing? (car xs) env))))
+                                                  (low-args (cdr xs) env (fn (cs) (f (cons c cs))))
+                                                  (let t (cv-fresh 'arg "an argument before one that assigns")
+                                                    (mk-at c (list 'let t c (low-args (cdr xs) env (fn (cs) (f (cons t cs))))))))))))
+        (else (low (car xs) env (make-k #f (fn (c) (low-args (cdr xs) env (fn (cs) (f (cons c cs))))))))))
+
+;; ---------------------------------------------------------------- filled arrays
+(def (low-read e h a env k)        ; a[i], shape(a) ... of the storage itself; else a whole
+  (let r (reader-of h)
+    (if (eq? r #f) (low-app e (vec->list (core-items e)) env k)
+        (low-args (parts e 2) env (fn (cs) (then k (read-code e r (new-name a env) cs)))))))
+(def (read-code e r a is)
+  (cond ((eq? r 'var-array-shell) (mk e (list (head e) (mk e (list r a)))))
+        ((or (null? is) (null? (cdr is))) (mk e (cons r (cons a is))))
+        ((null? (cddr is)) (mk e (list 'var-array-at2 a (car is) (cadr is))))
+        (else (mk e (list r a (mk e (cons 'list is)))))))
+(def (reader-of h)
+  (cond ((not (sym? h)) #f) ((eq? h 'index) 'var-array-at) ((in-list? h '(length vector-length)) 'var-array-length)
+        ((in-list? (string->symbol (symbol-name h)) '(shape size rank array-kind)) 'var-array-shell) (else #f)))   ; ndarray.ella's: each reads the shape alone
+(def (whole-uses e x after)        ; an error if x is used whole where a write into it may follow (after)
+  (cond ((sym? e)
+         (if (and (eq? e x) after)
+             (lang-error (string-concat (list (shown x) " is filled further on (" (shown x) "[...] = ...), so here it isn't an array yet: use it whole after its last assignment, or copy what is needed of it")))
+             nil))
+        ((or (not (form? e)) (is? e 'quote)) nil)
+        (else
+         (let h (head e)
+           (protect-at e (fn ()
+             (cond ((put? e) (each (fn (y) (whole-uses y x #t)) (parts (part e 2) 2)))
+                   ((eq? h 'let) (do (whole-uses (part e 2) x (or after (puts? (part e 3) x)))
+                                     (if (eq? (part e 1) x) nil (whole-uses (part e 3) x after))))
+                   ((or (eq? h 'while) (loop? e)) (let a (or after (puts? e x)) (each (fn (y) (whole-uses y x a)) (parts e 1))))
+                   ((eq? h 'if) (do (whole-uses (part e 1) x (or after (puts? e x))) (each (fn (y) (whole-uses y x after)) (parts e 2))))
+                   ((eq? h 'cond) (let a (or after (puts? e x)) (each (fn (c) (do (whole-uses (part c 0) x a) (whole-uses (part c 1) x after))) (parts e 1))))
+                   ((and (not (eq? (reader-of h) #f)) (eq? (part e 1) x)) (uses-in-order (parts e 2) x after))
+                   (else (uses-in-order (parts e 0) x after)))))))))
+(def (uses-in-order xs x after)
+  (if (null? xs) nil (do (whole-uses (car xs) x (or after (any? (fn (y) (puts? y x)) (cdr xs)))) (uses-in-order (cdr xs) x after))))
+(def (protect-at e thunk)          ; an error in thunk, at e's place unless it has one
+  (let r (try thunk)
+    (if (car r) (cdr r)
+        (if (or (= (string-length (core-where e)) 0) (bytes-at? (core-where e) "in code generated" 0) (contains? (error-message (cdr r)) "\n  " 0)) (rethrow (cdr r))
+            (error (string-append (error-message (cdr r)) "\n  " (core-where e)))))))
+
+;; ---------------------------------------------------------------- what a function may not do
+(def (no-capture e env)
+  (each (fn (b) (if (and (changing? (car b) env) (mentions? e (car b)))
+                    (lang-error (string-concat (list (shown (car b)) " is a var, and a function inside this one can't use it, as it may run when "
+                                                     (shown (car b)) " has changed: give it a name of its own first, " (shown (car b)) "_now = " (shown (car b))
+                                                     "\n  " (core-where e))))
+                    nil))
+        env))
+(def (shown x) (spelled (symbol-name x)))
+(def (renamed e env)               ; code of a later stage: the names it uses that have new ones here
+  (cond ((sym? e) (new-name e env))
+        ((or (not (form? e)) (is? e 'quote)) e)
+        (else (mk e (map (fn (y) (renamed y env)) (vec->list (core-items e)))))))

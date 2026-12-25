@@ -121,7 +121,7 @@ make; `{x}` is zero or more `x`, `[x]` an optional one.
 ```text
 file       = { group NL }
 group      = "@" expr NL group                         decorator
-           | "var" name "=" expr                        a kernel's variable
+           | "var" name "=" expr                        a variable, assigned below
            | name ":" type "=" expr                     typed binding
            | expr "if" expr ":" body                    guarded clause
            | expr "=" expr                              binding, or assignment to a var
@@ -417,9 +417,11 @@ is the Core it makes, and an error in its use is reported at the line that used 
 
 A block (`%block`) is an expression: its lines run in order and its value is its last line's. `x = e` binds `x` for the
 lines after it, as nested `let`s; binding a name twice in one block is an error, so `=` never changes anything. Local
-`def`s in a row are one `letrec`, so they may call each other. `var x = e` (a kernel's variable) and `x = e` on a `var`
-of an enclosing block (`set!`) are for kernels (§9.8). `let*` is the S-expression form of a block's bindings, with
-patterns.
+`def`s in a row are one `letrec`, so they may call each other. `var x = e` declares a variable, `x = e` after it
+assigns it (`set!`), and `a[i] = e` fills an array or a vector that it holds, all in the function that declares it
+(153): a nested function that mentions a `var`, and a filled array used whole before its last write, are errors. Each
+is written away before the form is checked (lib/vars.eb), so nothing outside the function sees a change; a kernel's are
+C's (§9.8). `let*` is the S-expression form of a block's bindings, with patterns.
 
 ```python
 def hyp2(a, b):
@@ -1303,7 +1305,7 @@ base.eb or the prelude defines.
 | random values and properties     | `%random-next %random-below %random-in %random-int %random-float %random-bool %random-sym %random-str %random-list %random-vector %random-option %random-pair %shrink-int %shrink-float %shrink-str %shrink-list %shrink-option %shrink-pair %shrink-fields %each-shrunk %each-shrunk-by %each-dropped %take %drop %distinct %in? %same?`: what `@derive(random)` writes calls (112); `%property %seed-of %draw %fails %first-line %without %shrink-case %candidates %first-failing %why %shown`: what a `property` runs (§8.9) |
 | code                             | `code? lift genlet mkgenlet run generated staged-fn same-code? code-const? code-value code-report code-authority source-code surface-show spelled content-hash content-digest qualified-name`, `gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or`                                                                                                                                                                                                                                                       |
 | syntax                           | `code-of code-of-body syntax-parts syntax->datum datum->syntax syntax-bound? syntax-error syntax? splice-generate block-fn`                                                                                                                                                                                                                                                                                                                                                                                                     |
-| arrays                           | `dotted-call dotted-held dotted-instance matmul index-span`, `array-fuse array-reduce array-matmul array-pack array-item array-take array-put array-order array-scan array-search function-tree`: what lib/array.eb is made of (§8.10)                                                                                                                                                                                                                                                                                          |
+| arrays                           | `dotted-call dotted-held dotted-instance matmul index-span`, `var-array var-array-at var-array-at2 var-array-put! var-array-put2! var-array-done var-array-shell var-array-length` (what `a[i] = x` becomes), `array-fuse array-reduce array-matmul array-pack array-item array-take array-put array-order array-scan array-search function-tree`: what lib/array.eb is made of (§8.10)                                                                                                                                         |
 | tasks                            | `task-run task-running? task-group task-spawn task-poller task-cancel task-join task-value task-yield task-channel task-send task-receive task-close task-poll task-wake! task-sleep task-input task-process task-process-wait task-process-read task-process-end`: what lib/tasks.ella is made of (§10), privileged                                                                                                                                                                                                            |
 | packages                         | `stdlib-dir`: the directory the standard library's `lib` is in (`std_dir`, §7)                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | proofs                           | `index-proof proof? proof-for? proof-index proof-lo proof-hi proof-vectors proof-trusted? trust-index unchecked-ref unchecked-add unchecked-set!`                                                                                                                                                                                                                                                                                                                                                                               |

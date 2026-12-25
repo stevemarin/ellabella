@@ -4,8 +4,8 @@
 #
 #   total = for x in xs, acc = 0: acc + x
 #
-# A for (87) runs its body for its effects, and a body can't change a var at
-# stage 0, so a loop that adds up or collects was a foldl or a builder: the
+# A for (87) runs its body for its effects, and a body couldn't change a var at
+# stage 0 before 153, so a loop that adds up or collects was a foldl or a builder: the
 # first thing AoC 2026 day 2 tripped on. Now a for may have accumulators,
 # name = value after its list: each starts at its value, the body's value
 # is its next value, and the loop's value is its last.
@@ -28,7 +28,7 @@
 # space. Nothing in the runtime changes.
 #
 # The acceptance test: a loop of day 2's shape as it was first written (a
-# var changed in a for: an error), then with an accumulator; a sum, and a
+# var changed in a for: an error until 153), then with an accumulator; a sum, and a
 # min and max together; while; patterns; the code it builds; 1,000,000
 # steps in constant space; and the misuse.
 
@@ -40,10 +40,15 @@ def misuse(label, src):                # a build error, or the level check's fir
 
 # ---------------------------------------- day 2's loop
 # A path through colours, each step's cost by how far apart its colours
-# are. As it was first written, with a var: stage 0 is immutable.
+# are. As it was first written, with a var: an error until 153.
 print("=== day 2's loop")
-misuse("  with a var:", "def cost(path):\n    var total = 0\n    for [a, b] in path:\n        total = total + abs(a - b)\n    total\n")
 def distance(a, b): if a == b: 6 else: abs(a - b)
+def cost_var(path):
+    var total = 0
+    for [a, b] in path:
+        total = total + distance(a, b)
+    total
+print("  with a var:", cost_var([[1, 3], [2, 2], [5, 1]]))
 def cost(path):
     for [a, b] in path, total = 0: total + distance(a, b)
 print("  with an accumulator:", cost([[1, 3], [2, 2], [5, 1]]))
@@ -111,4 +116,3 @@ misuse("x again:        ", "def f(xs): for x in xs, x = 0: x\n")
 misuse("bound twice:    ", "def f(xs): for x in xs, a = 0, a = 1: (a, a)\n")
 misuse("it:             ", "def f(xs): for x in xs, it = 0: x\n")
 misuse("while, no tuple:", "def f(n): while n > 0, a = 0, b = 1: a\n")
-misuse("a var changed:  ", "def f(xs):\n    var n = 0\n    for x in xs, s = 0:\n        n = n + x\n        s\n")

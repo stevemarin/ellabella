@@ -1,0 +1,24 @@
+# tests/bench's sieve with a var array, compiled: the best of five runs, as a busy machine slows some
+import "../../lib/std.ella" compile
+import "../../lib/array.eb"
+
+@compile
+def sieve(n):
+    var composite = full([n], false)
+    var count = 0
+    for i in 2..n:
+        if not composite[i]:
+            count = count + 1
+            var j = i * i
+            while j < n:
+                composite[j] = true
+                j = j + i
+    count
+def timed(n):
+    t0 = clock_ns()
+    r = sieve(n)
+    [r, clock_ns() - t0]
+sieve(100)
+runs = map(i => timed(500000), 0..5)
+took = minimum(map(r => nth(r, 1), runs))
+print(car(car(runs)), "primes below 500,000", if took < 50000000: "in under 0.05 of a second" else: f"but took {took // 1000000} ms")

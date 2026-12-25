@@ -845,6 +845,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   cached generation (32), since a library may keep a text `show` made. `said` (lib/code.eb) is the text of a value in
   the implementation's messages; `show-value` stays for keys and digests, which mustn't depend on the program. In
   runtime/eb.c a trap's value goes through `eb_said`, which asks the evaluator.
+- Since 153 lib/vars.eb's `lower-vars` goes over each form of a program once it is expanded, before the type check, and
+  over code given to `run`, where it finds a `set!` or a `while` at stage 0: what is left has neither, so no pass after
+  it knows of `var`s. Brackets are left alone. A loop is told from a nested function by its generated name and its
+  place (`derived?`) and by being called only in tail position (`tails?`): a splice that makes a loop of its own passes
+  both, or its body can't assign. A comprehension reads a `var` through a `let` the reader puts around it
+  (`vars-held`).
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-done.md record results.
 - `tests/golden/`: expected output of every experiment, interpreted (`NN.out`) and compiled where that differs

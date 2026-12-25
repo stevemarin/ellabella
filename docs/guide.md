@@ -370,10 +370,41 @@ and the report names the least, as code you can paste into a test:
 `failed for t = make_node(make_node(make_leaf(), 0, make_leaf()), 0, make_leaf()), k = 0`. The cases are the same on
 every run. See [experiments/112-random-and-properties.ella](../experiments/112-random-and-properties.ella).
 
-`for`'s value is `nil`, and its body can't reassign a variable (`total = total + x` is an error). To build a value,
-give the loop **accumulators**, `name = start` after its list: the body's value is the next value, and the loop's value
-the last. With several, the body ends in a tuple, one value each (in every branch of an `if`), and the loop's value is
-their list. `while` takes them too, with a test in place of the list:
+A name bound with `=` never changes. One declared with **`var`** does, inside the function that declares it (153):
+
+```python
+def longest(lines):
+    var best = ""
+    for line in lines:
+        if string_length(line) > string_length(best): best = line
+    best
+```
+
+A `while c:` loop runs its body while `c` is true. A nested function, a lambda or a task can't use a `var` of the
+function around it, as it may run when the `var` has changed: give it a name of its own, `k = best`, first (a
+comprehension can). An array (or a vector) that a `var` holds is filled in place, an element at a time:
+
+```python
+import "../../../lib/array.eb"
+
+def primes(n):
+    var composite = full([n], false)
+    var count = 0
+    for i in 2..n:
+        if not composite[i]:
+            count = count + 1
+            for j in i..=(n - 1) // i: composite[i * j] = true
+    count
+```
+
+`a[i, j] = x` fills a matrix. Return the array and it is an ordinary one that never changes again, with no copy made;
+while it is still being filled only its elements and its `shape`, `size` and `rank` can be used. Outside its function
+nothing of this shows: the same arguments give the same result, and lists, maps and records don't change at all.
+
+Without a `var`, `for`'s value is `nil`. To build a value in a loop itself, give the loop **accumulators**,
+`name = start` after its list: the body's value is the next value, and the loop's value the last. With several, the
+body ends in a tuple, one value each (in every branch of an `if`), and the loop's value is their list. `while` takes
+them too, with a test in place of the list:
 
 ```python
 total = for x in xs, acc = 0: acc + x
@@ -382,8 +413,8 @@ total = for x in xs, acc = 0: acc + x
     (if n % 2 == 0: n // 2 else: 3 * n + 1, steps + 1)
 ```
 
-These are tail calls, so a loop of millions runs in constant space. Or fold, or fill a **builder**, which is a mutable
-vector or map that you freeze when it's done:
+These are tail calls, so a loop of millions runs in constant space. Or fold, or fill a **builder**, a mutable vector or
+map that grows, and that you freeze when it's done:
 
 ```python
 total = foldl((acc, x) => acc + x, 0, xs)
@@ -822,9 +853,9 @@ every position the error names, the prelude's too. The codes:
 
 ## Gotchas
 
-- **`=` binds; it doesn't assign.** A variable never changes; `var` and `while` without accumulators exist only in
-  kernels (code compiled to C). A builder (`transient`, `push!`, `map_set!`, `freeze!`) is the one mutable thing: see
-  "for and assert".
+- **`=` binds; it doesn't assign**, unless the name was declared with `var` in the same function. A nested function
+  can't use a `var`. Lists, maps and records never change; a builder (`transient`, `push!`, `map_set!`, `freeze!`)
+  does: see "for and assert".
 - **`m[k]` on a map is an option**, `some(v)` or `none()`, not the value: match it, or index with a key proof.
 - **`f [x]` with a space is still `f[x]`**, an index. `for [a, b] in` and `assert [x] == y` are the exceptions.
 - **`print x` isn't a call**: write `print(x)`.

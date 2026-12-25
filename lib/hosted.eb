@@ -345,6 +345,10 @@
         (list 'task-process-read 1 (bin1 "eb_task_process_read"))
         (list 'task-process-end 1 (bin1 "eb_task_process_end"))   ; (140)
         (list 'array-pack 2 (bin "eb_array_pack"))
+        (list 'var-array 1 (bin1 "eb_var_array")) (list 'var-array-at 2 (bin "eb_var_array_at")) (list 'var-array-at2 3 (bin "eb_var_array_at2"))
+        (list 'var-array-put! 3 (bin "eb_var_array_put")) (list 'var-array-put2! 4 (bin "eb_var_array_put2"))
+        (list 'var-array-done 1 (bin1 "eb_var_array_done")) (list 'var-array-shell 1 (bin1 "eb_var_array_shell"))
+        (list 'var-array-length 1 (bin1 "eb_var_array_length"))   ; (153)
         (list 'array-take 3 (bin "eb_array_take")) (list 'array-put 4 (bin "eb_array_put")) (list 'array-order 4 (bin "eb_array_order"))   ; (139b)
         (list 'array-scan 4 (bin "eb_array_scan")) (list 'array-search 4 (bin "eb_array_search"))))
 

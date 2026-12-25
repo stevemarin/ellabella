@@ -19,8 +19,8 @@
 # kfor. for [a, b] reads as for, then a pattern, not an index; so
 # does assert [x].
 #
-# Stage 0 is immutable: a body can't change a var (that is a kernel's, 45).
-# To build a value from a list, use map, filter, foldl or a pipeline (85).
+# A body may change a var of its function (153, an error until then). To build
+# a value from a list there are also map, filter, foldl and a pipeline (85).
 #
 # The acceptance test: lists, ranges and nil; each kind of pattern; nested
 # loops; for in a function and in a generator's code; the code it builds;
@@ -75,4 +75,4 @@ print("=== misuse")
 misuse("no in:           ", "def f(xs): for xs: print(1)\n")
 misuse("not a name:      ", "def f(xs): for 3 in xs: print(1)\n")
 misuse("it:              ", "def f(xs): for it in xs: print(it)\n")
-misuse("a var changed:   ", "def f(xs):\n    var n = 0\n    for x in xs:\n        n = n + x\n    n\n")
+misuse("a name changed:  ", "def f(xs, n):\n    for x in xs:\n        n = n + x\n    n\n")

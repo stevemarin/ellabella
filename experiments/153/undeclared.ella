@@ -1,0 +1,4 @@
+def first(xs):
+    xs[0] = 1
+    xs
+print(first(vector(3, 4)))

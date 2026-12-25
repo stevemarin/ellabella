@@ -12,7 +12,7 @@
 ;   offshore   kernels: first-order, mutable. Accepts (set! x e), on a
 ;              variable that a let or a parameter of the same function binds,
 ;              and (while test e ...).
-;   run        stage-0 code: immutable. Refuses both, naming the bracket.
+;   run        stage-0 code: both, of a function's own variables (153).
 ;
 ; A code value never records which consumer it is for.
 
@@ -30,8 +30,8 @@
 (def c-poly (c-load poly-c 'poly))
 (print "  C poly(2) =>" (c-poly 2))         ; 3*8 + 2*2 + 7 = 35
 
-;; run refuses the same code, at the bracket that made the set!:
-(print "run:" (cdr (try (fn () (run poly-kernel)))))
+;; run takes the same code: acc is the function's own, so it may change (153).
+(print "run:" ((run poly-kernel) 2))
 
 ;; The immutable version of the same generator threads the accumulator
 ;; through the recursion instead. Both consumers accept it.
@@ -57,9 +57,9 @@
   `(fn (n) (let c 0 (letrec bump (fn (k) (do (set! c (+ c k)) c)) (bump n)))))
 (print "offshore:" (cdr (try (fn () (offshore 'bump bump)))))
 
-;; Stage 0: set! and while don't exist. The level checker says so before
-;; anything runs:
-(print "check:" (check "(def (count xs) (let n 0 (do (set! n (length xs)) n)))"))
+;; Stage 0: only a function's own vars change (153), not its parameters. The
+;; build says so before anything runs:
+(print "check:" (cdr (try (fn () (check "(def (count n) (do (set! n 1) n))")))))
 
 ;; Not Core at all: a def inside a bracket is not a form of generated code.
 ;; (unchecked: the level checker rejects it statically.)

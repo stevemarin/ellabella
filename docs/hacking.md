@@ -7,15 +7,16 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
 - `eb`: the command (builds the native program into `build/native/` when its sources change, then runs it).
 - `prelude.eb`: the prelude, mostly splices (`def~`); `lib/`: the native program's libraries, in eb. `lib/native.eb`
   links them (primitives, `native-main`, the compiler); `lib/expand.eb` expansion and modules; `lib/eval.eb`/`core.eb`
-  the evaluator, `lib/lift.eb` its hot local functions made module-level ones for the tiers (143);
-  `lib/bracket.eb`/`place.eb`/`code.eb`/`later.eb` brackets and generation; `lib/hosted.eb` Core to C; `lib/cgen.eb`
-  kernels to C; `lib/bigint.eb` integers past i64 (99); `lib/surface.eb` the `.ella` reader, `lib/surface-print.eb` its
-  printer; `lib/errors.eb` how an error in a `.ella` file is reported (104); `lib/formatter.eb` the formatter (106,
-  `./eb fmt`); `lib/lsp.eb` what `./eb check --json` prints (107); `lib/doc.eb` doc comments (108, `./eb doc`); the
-  REPL is native.eb's `repl-command` and expand.eb's `repl-*` (109, `./eb repl`); `lib/types.eb` the type checker (90;
-  118a's inference; 118b's literal types, erasure types and the kernel checker); `lib/std.ella` the standard library
-  for programs, its reference `docs/std.md` written from its `##` comments; `lib/unicode.ella` graphemes and
-  normalization (100), its tables `lib/unicode-tables.ella`, which `lib/unicode-gen.ella` writes from the UCD.
+  the evaluator, `lib/lift.eb` its hot local functions made module-level ones for the tiers (143); `lib/vars.eb` a
+  function's `var`s written away before it is checked or run (153); `lib/bracket.eb`/`place.eb`/`code.eb`/`later.eb`
+  brackets and generation; `lib/hosted.eb` Core to C; `lib/cgen.eb` kernels to C; `lib/bigint.eb` integers past i64
+  (99); `lib/surface.eb` the `.ella` reader, `lib/surface-print.eb` its printer; `lib/errors.eb` how an error in a
+  `.ella` file is reported (104); `lib/formatter.eb` the formatter (106, `./eb fmt`); `lib/lsp.eb` what
+  `./eb check --json` prints (107); `lib/doc.eb` doc comments (108, `./eb doc`); the REPL is native.eb's `repl-command`
+  and expand.eb's `repl-*` (109, `./eb repl`); `lib/types.eb` the type checker (90; 118a's inference; 118b's literal
+  types, erasure types and the kernel checker); `lib/std.ella` the standard library for programs, its reference
+  `docs/std.md` written from its `##` comments; `lib/unicode.ella` graphemes and normalization (100), its tables
+  `lib/unicode-tables.ella`, which `lib/unicode-gen.ella` writes from the UCD.
 - `builtins.eb`: effects, privileged names, the primitives' names (`prims`) and types (`types`). `base.eb`: the Python
   prelude, still read. `runtime/eb.c`: the C runtime. `bootstrap/eb-seed.c`: the seed. `runtime/stencils.c`: the
   copy-and-patch tier's stencils (122), whose bytes `runtime/stencils-gen.c` writes into runtime/eb.c.
@@ -102,9 +103,10 @@ The details CLAUDE.md points to: the layout file by file, the rules that bite in
   patterns path.
 - A module defines each name once (47): an experiment can't redefine a name it defined or one a file it loads defined;
   a later `load` may redefine an earlier load's.
-- Stage 0 is immutable but for builders (49): `transient`/`push!`/`freeze!`, written only in the arena they were made
-  in (each top-level form, each `with-arena`). Build vectors and maps with them (`lib/build.eb`), not with repeated
-  `vector-set`. Kernel sized integers (48) are storage: narrow with `as-t`/`wrap-t`.
+- Stage 0 is immutable but for a function's own `var`s, which lib/vars.eb writes away (153), and builders (49):
+  `transient`/`push!`/`freeze!`, written only in the arena they were made in (each top-level form, each `with-arena`).
+  Build vectors and maps with them (`lib/build.eb`), not with repeated `vector-set`. Kernel sized integers (48) are
+  storage: narrow with `as-t`/`wrap-t`.
 
 ## Commands
 

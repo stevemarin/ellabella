@@ -19,9 +19,7 @@ int64_t poly(int64_t x_1) {
 }
 
   C poly(2) => 35
-run: StageError: run refuses set!: it is for kernels, which offshore accepts; code that is run is immutable
-    (set! acc (+ (* acc x) 3))
-  in code generated at 22c-core.msp:24
+run: 35
 immutable: `(fn (x_1) (+ (* (+ (* (+ (* (+ (* 0 x_1) 3) x_1) 0) x_1) 2) x_1) 7))
   run poly(2) => 35   C poly(2) => 35
 /*@ assigns \nothing;
@@ -40,7 +38,8 @@ int64_t sum_squares(int64_t n_1) {
   sum of squares below 10 => 285
 offshore: OffshoreError: set! of c_2 from inside another function
   at 22c-core.msp:58
-check: ("def count: set! is only for kernels (code that is offshored): stage 0 is immutable\n      in: (set! n (length xs))")
+check: LangError: n is assigned here, but it is no var that this function declares: only those change, not a parameter or another function's
+  at check:1
 def in a bracket: StageError: not Core: def is not a Core form
     (def x 1)
   in code generated at 22c-core.msp:66

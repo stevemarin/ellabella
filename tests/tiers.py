@@ -147,15 +147,19 @@ KINDS: dict[str, tuple[str, tuple[str, ...], str, str]] = {
     # lines only: a local def that recurs, as a tail call and not, called once
     "tail": ("int", ("small", "int", "int"), "", "loop(range({0}, 0, -1), {1}, lambda {a}, {b}: {2})"),
     "deep": ("int", ("small", "int", "int"), "", "deep({0}, lambda: {1}, lambda {a}: {2})"),
+    # and vars: assigned in a for's if, in a while, and a vector filled in place (153)
+    "vfor": ("int", ("list", "int", "int"), "", "fold({1}, {0}, lambda {a}, {b}: {2} if {a} % 2 == 0 else {b} - {a})"),
+    "vwhile": ("int", ("small", "int", "int"), "", "loop(range({0}, 0, -1), {1}, lambda {a}, {b}: {2})"),
+    "vfill": ("vec", ("vec", "int"), "", "[{1} for {a}, {b} in enumerate({0})]"),
 }
 BINDS = {"for": ("int", "int"), "range": ("int", "int"), "while": ("int", "int"), "foldl": ("int", "int"),
          "ffor": ("int", "float"), "map": ("int",), "filter": ("int",), "comp": ("int",), "compif": ("int",),
          "comp2": ("int", "int"), "mcomp": ("int",), "tail": ("int", "int"),
-         "deep": ("int",)}  # fmt: skip
+         "deep": ("int",), "vfor": ("int", "int"), "vwhile": ("int", "int"), "vfill": ("int", "int")}  # fmt: skip
 TYPES = ("int", "float", "bool", "str", "list", "vec", "map")
 LEAST: dict[str, object] = {"int": 0, "small": 0, "tiny": 0, "float": 0.0, "bool": False, "str": "", "list": (), "vec": (),
                             "map": ()}  # fmt: skip
-LINES = {"tail", "deep"}
+LINES = {"tail", "deep", "vfor", "vwhile", "vfill"}
 
 
 class Draw:
@@ -265,6 +269,18 @@ def ella(p: Program, name: str) -> str:
                 b = e.binds[1][0]
                 out.append(f"    def {n}f({a}, {b}): if {a} <= 0: {b} else: {n}f({a} - 1, {k[2]})")
                 out.append(f"    {n} = {n}f({k[0]}, {k[1]})")
+            elif e.kind in ("vfor", "vwhile", "vfill"):  # {b} holds the var's value, as a lambda in the body can't use a var
+                b = e.binds[1][0]
+                v = f"{n}v"
+                if e.kind == "vfor":
+                    body = [f"var {v} = {k[1]}", f"for {a} in {k[0]}:", f"    {b} = {v}", f"    if {a} % 2 == 0: {v} = {k[2]}"]
+                    body.append(f"    else: {v} = {v} - {a}")
+                elif e.kind == "vwhile":
+                    body = [f"var {n}i = {k[0]}", f"var {v} = {k[1]}", f"while {n}i > 0:", f"    {a} = {n}i", f"    {b} = {v}"]
+                    body += [f"    {v} = {k[2]}", f"    {n}i = {a} - 1"]
+                else:
+                    body = [f"var {v} = {k[0]}", f"for {a} in 0..length({v}):", f"    {b} = {v}[{a}]", f"    {v}[{a}] = {k[1]}"]
+                out += [f"    {x}" for x in [*body, f"{n} = {v}"]]
             else:
                 out.append(f"    def {n}f({a}): if {a} <= 0: {k[1]} else: {k[2]} + {n}f({a} - 1)")
                 out.append(f"    {n} = {n}f({k[0]})")

@@ -1,0 +1,44 @@
+=== assigned
+[0, 8, 16, 111]
+[-2, 9]
+[91, [39, 37]]
+21 1
+["8/16", "5/16"]
+6 words, a line starts with fourteen
+=== filled
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]
+[[1, 0, 0, 0, 0], [1, 1, 0, 0, 0], [1, 2, 1, 0, 0], [1, 3, 3, 1, 0], [1, 4, 6, 4, 1]]
+vector(0, 1, 4, 9, 16, 25)
+[1, 3, 6, 10] [1, 2, 3, 4] [4]
+[1.875, [1.0, 0.5, 0.25, 0.125]]
+=== compiled
+41538 primes below 500,000 in under 0.05 of a second
+=== and errors, at their place
+LangError: index 3 out of range for an axis of 3
+  at 153-vars-inside-a-function.ella:115:5
+LangError: a[i] = x: an array of integers holds integers of its kind, got 1.5
+  at 153-vars-inside-a-function.ella:120:5
+LangError: a[i] = x fills an array or a vector: what the var a begins as is neither, got [1, 2, 3]
+  at 153-vars-inside-a-function.ella:124:5
+=== refused
+!! captured.ella:4:9: error[error]: k is a var, and a function inside this one can't use it, as it may run when k has changed: give it a name of its own first, k_now = k
+    4 |     map(x => x * k, xs)
+      |         ^
+!! nested.ella:3:5: error[error]: n is a var, and a function inside this one can't use it, as it may run when n has changed: give it a name of its own first, n_now = n
+    3 |     def add(x): n = n + x
+      |     ^^^
+!! task.ella:4:11: error[error]: n is a var, and a function inside this one can't use it, as it may run when n has changed: give it a name of its own first, n_now = n
+    4 |     tasks(fn(s): spawn(s, fn(): n = n + 1))
+      |           ^^
+!! early.ella:6:9: error[error]: a is filled further on (a[...] = ...), so here it isn't an array yet: use it whole after its last assignment, or copy what is needed of it
+    6 |         print(sum(a))
+      |         ^^^^^
+!! undeclared.ella:2:5: error[syntax]: a[i] = x fills an array that a var holds, in the function that makes it: declare var xs = ... before it
+    2 |     xs[0] = 1
+      |     ^^
+!! again.ella:2:5: error[twice]: y is bound twice in one block: use another name
+    2 |     y = x
+      |     ^
+!! global.ella:1:1: error[syntax]: a var belongs to a function: declare it in the def that assigns it; a name of the whole file is bound once, x = ...
+    1 | var count = 0
+      | ^^^

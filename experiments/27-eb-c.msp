@@ -80,7 +80,7 @@
 
 ;; ---------------------------------------- loops and inout
 ;; Written by hand, as stage-1 code: a while loop over mutable locals, and
-;; an inout struct the caller keeps. run refuses it: stage 0 is immutable.
+;; an inout struct the caller keeps. run refuses it: st is a parameter.
 (record stats (n int) (sum int) (hi int))
 (def add-all-code
   `(fn (st xs)

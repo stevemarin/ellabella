@@ -117,7 +117,7 @@ def sources() -> list[str]:
     out = []
     for d, _, fs in os.walk(os.path.join(ROOT, "experiments")):
         if "/build" in d.removeprefix(ROOT) or d.removeprefix(ROOT).startswith(
-            ("/experiments/104", "/experiments/147", "/experiments/148", "/experiments/151")
+            ("/experiments/104", "/experiments/147", "/experiments/148", "/experiments/151", "/experiments/153")
         ):
             continue  # their files are errors, many of them the reader's
         out += [os.path.relpath(os.path.join(d, f), ROOT) for f in fs if f.endswith((".msp", ".ella", ".eb"))]

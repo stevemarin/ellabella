@@ -87,6 +87,7 @@
 (import "read.eb")
 (import "code.eb")
 (import "place.eb")
+(import "vars.eb")
 (import "eval.eb")
 (import "bracket.eb")
 (import "names.eb")
@@ -317,6 +318,8 @@
                     (if (in-list? k ks) nil (map-set! (st 19) f (cons k ks))))))))))
 (def (digits-of s i n) (if (= i (string-length s)) n (digits-of s (+ i 1) (+ (* n 10) (- (string-ref s i) 48)))))
 (def (with-defaults a) (if (map-has? (st 19) '%defaults) (fill-defaults a) a))
+(def (with-vars a)                   ; its vars written away (153, vars.eb), an error at its place
+  (lower-vars a))
 (def (fill-defaults a)
   (cond ((cv-slot? a) (cv-make-slot (cv-slot-key a) (fill-defaults (cv-slot-ast a))))
         ((and (core? a) (> (vector-length (core-items a)) 0) (not (eq? (vector-ref (core-items a) 0) 'quote)))
@@ -382,7 +385,7 @@
         (if (null? c) nil (st-set! 14 (cx c 8)))
         (st-set! 26 'code)
         (protect (fn () (do (if (null? c) nil (ex-each (fn (f) (predefine! c f)) forms))
-                            (append common (flat-map (fn (f) (map with-defaults (located-at f (fn () (expand f))))) forms))))
+                            (append common (flat-map (fn (f) (map (fn (x) (with-vars (with-defaults x))) (located-at f (fn () (expand f))))) forms))))
                  (fn () (do (st-set! 12 saved-ctx) (st-set! 14 saved-sp) (st-set! 26 saved-b)
                             (if (null? c) nil
                                 (ex-each (fn (x) (let q (own-binding c x) (if (map-has? (st 19) q) nil (map-set! (st 19) q #t)))) (cx c 10)))))))))

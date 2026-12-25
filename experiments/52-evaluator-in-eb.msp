@@ -56,7 +56,7 @@
 (report "a primitive's:" (fn () (car (unchecked 5))))   ; unchecked: the types find it (90)
 (report "inner first:  " (fn () (+ 1 (parity (car (unchecked 'x))))))
 (report "error:        " (fn () ((fn () (error "raised" 'here 42)))))
-(report "set!:         " (fn () (run `(let x 1 (do (set! x 2) x)))))
+(report "set!:         " (fn () (run `(fn (x) (do (set! x 2) x)))))
 
 ;; ---------------------------------------- generating: brackets, and 43's rules
 (print "")

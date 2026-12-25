@@ -1,0 +1,3 @@
+var count = 0
+def more(n): count + n
+print(more(1))

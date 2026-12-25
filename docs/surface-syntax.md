@@ -259,7 +259,7 @@ expressions completely and splices receive them parsed. This avoids Rhombus's en
 
 - `f(x)` is a call. Juxtaposition never means application: it only separates a statement's arguments.
 - `x = e` binds a new immutable name for the rest of the block. Binding the same name twice in one block is an error,
-  so `=` never looks like mutation. In a kernel, `x = e` on a `var` is assignment.
+  so `=` never looks like mutation. `x = e` on a `var` is assignment, in a kernel and, since 153, in a function.
 - Blocks are expressions, and the last line is the value. There is no `return`.
 - `fn(x): e` is a lambda, on one line, and so is `x => e` (84). A multi-line function is a local `def`, or `fn(x):` and
   a block.
@@ -310,6 +310,7 @@ Every statement maps to an S-expression the same way:
 | `f(a, b)`, `f[k](x)`, `e[k]`          | `(f a b)`, `(f [k] x)`, `(index e k)`        |
 | `x = e`, `var x = e`                  | `(%= x e)`, `(var x e)`                      |
 | `x = e`, `x` a `var` of a block above | `(set! x e)`                                 |
+| `a[i, j] = e`, `a` such a `var` (153) | `(set! a (var-array-put! a e i j))`          |
 | `if c: a elif d: b else: e`           | `(if c a (if d b e))`                        |
 | `fn(x): e`; `f(a) fn(x):` + block     | `(fn (x) e)`; `(f a (fn (x) …))`             |
 | `a: b` in parentheses                 | `(a b)`: a field, a pattern                  |
@@ -739,8 +740,8 @@ for [a, b] in pairs: print(a + b)
 `for x in xs: body` runs `body` once for each `x` of the list `xs`, in order, for its effects; its value is `nil`. `x`
 may be a pattern (84), and a value that doesn't match is an error at the `for`'s line. `for` is a prelude splice:
 `(for (in x xs) body)` becomes a `letrec` of its own, a tail call per element, with `body` a function of `x`; the
-reader makes a pattern `x` the name `%p1` and takes it apart in `body`. Stage 0 is immutable, so a body can't change a
-`var` (that is a kernel's loop, 45's): to build a value, use `map`, `filter`, `foldl` or a pipeline (85).
+reader makes a pattern `x` the name `%p1` and takes it apart in `body`. Until 153 a body couldn't change a `var` (that
+was a kernel's loop, 45's); to build a value there is also `map`, `filter`, `foldl` or a pipeline (85).
 `for [a, b] in xs` reads as `for` and then a pattern, not as an index, and so does `assert [x] == y`. `for` is a
 keyword (88), so 45's kernel loop is its module's `kfor`. [87-for.ella](../experiments/87-for.ella) is the acceptance
 test.
@@ -764,9 +765,9 @@ each branch of an `if`, a pattern's body) is the loop's next call, a tail call: 
 nothing in the runtime changed. A tuple is only syntax: with several accumulators the body must end in one in every
 branch, so an `if` without an `else` (which ends in `nil`), a `match` or a call is an error while the file is built,
 naming what it ends in. `for` and `while` are now keywords and expressions, as `if` is: they go on the right of `=` and
-in an argument list, and neither is a name (`for(x)` or `def while()` is an error; 45's kernel loop became `kfor`).
-Stage 0 stays immutable: a `var` changed in a body is still an error.
-[88-accumulating-loops.ella](../experiments/88-accumulating-loops.ella) is the acceptance test.
+in an argument list, and neither is a name (`for(x)` or `def while()` is an error; 45's kernel loop became `kfor`). A
+`var` changed in a body is 153's (§25). [88-accumulating-loops.ella](../experiments/88-accumulating-loops.ella) is the
+acceptance test.
 
 ## 20. Types (90)
 
@@ -879,6 +880,43 @@ record with fields `x` and `y`, and `make_point(...)` is a point. `(record-of? v
 built. Field types weren't the checker's then (a field was `any`); since 118c they are, read as an annotation's, and a
 record's constructor checks them, so an experiment that wants a record with a wrong field builds it with `make-record`
 and the record's tag. [94-records.ella](../experiments/94-records.ella) is the acceptance test.
+
+## 25. Vars inside a function (153)
+
+```python
+def sieve(n):
+    var composite = full([n], false)
+    var count = 0
+    for i in 2..n:
+        if not composite[i]:
+            count = count + 1
+            for j in i..=(n - 1) // i: composite[i * j] = true
+    count
+```
+
+**The rule.** A `var` is assigned only in the function that declares it. A `for`, a `while`, an `if`, a `match` and a
+block are part of that function; a `def`, an `fn`, a `=>` and a task's function in it are not, and may not mention the
+`var` at all, since they may run when it has changed. A comprehension runs where it stands, so it may use one. An array
+or a vector that a `var` holds is filled in place by `a[i] = x`. Used whole (returned, passed, bound to a name) it is
+an ordinary array, and no write may follow that use: one that could, further down or in the next turn of a loop around
+it, is an error at the use.
+
+**What it means.** Nothing changes. [lib/vars.eb](../lib/vars.eb) writes each `var` away once the form is built and
+before it is checked, compiled, cached or run: `x = e` binds a new `x` for what runs after it, an `if` gives the `x`s
+its branches assign, and a loop is a local function of the `x`s its body assigns. So the type check sees names that are
+bound once, a function with `var`s in it is as pure as one without, and the erasure (113), a replay (114), the
+generation cache (32) and `@pure` needed no change. Code that runs is written the same way when `run` is given it. In a
+kernel, and in a staged function's generator, `var` and `while` are what they were: C's.
+
+**Filled arrays.** `var a = e` copies `e`'s elements once, into storage only `a` reaches, so the array `e` was is never
+seen to change; writes are in place, and the use of `a` as a whole gives that storage back as an array, with no copy.
+`a[i]`, `shape(a)`, `size(a)` and `rank(a)` read it while it is filled.
+
+**Refused**, each at its line: a `var` in a nested function, a lambda or a task; `a[i] = x` where `a` is not a `var` of
+this function; a filled array used whole before its last write; a list, a map, a string or a record filled. Not yet
+(153b): a row at a time (`a[i] = row`), `a[i]` of a matrix as a row while it is filled, and `var`s in a staged
+function's own code at stage 0. [153-vars-inside-a-function.ella](../experiments/153-vars-inside-a-function.ella) is
+the acceptance test.
 
 ## References
 

@@ -1,0 +1,6 @@
+import "../../lib/tasks.ella" tasks spawn
+def both():
+    var n = 0
+    tasks(fn(s): spawn(s, fn(): n = n + 1))
+    n
+print(both())

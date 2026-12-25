@@ -6056,6 +6056,143 @@ static V eb_array_item(V kindv, V data, V iv) {
   return kind == 0 ? eb_int(((const int64_t *)p)[i]) : kind == 1 ? eb_flt(((const double *)p)[i]) : p[i] ? EB_TRUE : EB_FALSE;
 }
 
+/* -------------------------------------------- arrays filled in place (153) */
+/* What lib/vars.eb makes of var a = e where a[i] = x follows: e's elements
+   copied once into storage only this var has, so a write is in place, and
+   given back by var-array-done as an array (or a vector) with no copy. It is
+   a vector builder of these slots; an array's storage is a string, as its
+   data is, a vector's a vector builder. */
+enum { VA_KIND, VA_SHAPE, VA_STRIDES, VA_DATA, VA_FROM, VA_DONE, VA_SLOTS };
+static int eb_va_kind(V k) {
+  static const char *const names[] = {"i64", "f64", "bool", "u8", "i32", "f32"};
+  for (int i = 0; i < 6; i++)
+    if (EB_ISSYM(k) && !strcmp(eb_sym_name(k), names[i])) return i;
+  eb_trap("array: not a kind of element");
+  return 0;
+}
+static int eb_is_ndarray(V x) {
+  if (!eb_kind_is(x, K_REC) || eb_rec_n(x) != 6 || !EB_ISSYM(eb_rec_at(x, 0))) return 0;
+  const char *t = eb_sym_name(eb_rec_at(x, 0));
+  return eb_source_len(t) == 7 && !memcmp(t, "ndarray", 7);
+}
+static V eb_va_strides(V shape, int64_t *n) { /* row by row; n: the elements */
+  if (shape == EB_NIL) return *n = 1, EB_NIL;
+  V rest = eb_va_strides(eb_cdr(shape), n);
+  V s = eb_cons(eb_int(*n), rest);
+  *n *= eb_ival(eb_car(shape), "array");
+  return s;
+}
+static char *eb_va_copy(char *o, const char *data, V shape, V strides, int64_t at, long z) {
+  if (shape == EB_NIL) return memcpy(o, data + at * z, z), o + z;
+  int64_t n = eb_ival(eb_car(shape), "array"), step = eb_ival(eb_car(strides), "array");
+  if (step == 1 && eb_cdr(shape) == EB_NIL) return memcpy(o, data + at * z, n * z), o + n * z;
+  for (int64_t i = 0; i < n; i++) o = eb_va_copy(o, data, eb_cdr(shape), eb_cdr(strides), at + i * step, z);
+  return o;
+}
+static V eb_var_array(V x) {
+  V s[VA_SLOTS];
+  s[VA_FROM] = x, s[VA_DONE] = EB_FALSE;
+  if (eb_kind_is(x, K_VEC)) {
+    long n;
+    eb_vec_view(x, &n, "var");
+    s[VA_KIND] = EB_FIX(-1), s[VA_SHAPE] = eb_cons(eb_int(n), EB_NIL), s[VA_STRIDES] = eb_cons(EB_FIX(1), EB_NIL);
+    s[VA_DATA] = eb_transient(x);
+  } else if (eb_is_ndarray(x)) {
+    int kind = eb_va_kind(eb_rec_at(x, 1));
+    int64_t n;
+    s[VA_KIND] = EB_FIX(kind), s[VA_SHAPE] = eb_rec_at(x, 2), s[VA_STRIDES] = eb_va_strides(s[VA_SHAPE], &n);
+    s[VA_DATA] = eb_abuf(n, kind);
+    if (n) eb_va_copy((char *)EB_STR_BYTES(s[VA_DATA]), EB_STR_BYTES(eb_rec_at(x, 5)), s[VA_SHAPE], eb_rec_at(x, 3), eb_ival(eb_rec_at(x, 4), "array"), eb_asize(kind));
+  } else eb_trap_got("a[i] = x fills an array or a vector: what the var a begins as is neither", x);
+  return eb_transient(eb_vector(VA_SLOTS, s));
+}
+static V *eb_va_slots(V a) {
+  eb_bld *b = eb_bld_of(a);
+  if (!b || b->kind != B_VEC || b->n != VA_SLOTS) eb_trap("var-array: not one");
+  return b->slots;
+}
+static int64_t eb_va_step(V *s, V *shape, V *strides, V i) { /* index i along the next axis */
+  if (*shape == EB_NIL || !eb_is_pair(*shape)) eb_trap("a[...]: more indices than the array has axes");
+  if (!EB_ISFIX(i)) eb_trap_got("a[i] of an array that is being filled takes an integer for each axis", i);
+  int64_t k = EB_UNFIX(i), n = eb_ival(eb_pcar(*shape), "array"), step = eb_ival(eb_pcar(*strides), "array");
+  if (k < 0 || k >= n) {
+    char m[96];
+    if (s[VA_KIND] == EB_FIX(-1)) snprintf(m, sizeof m, "vector-ref: index %ld out of range for length %ld", (long)k, (long)n);
+    else snprintf(m, sizeof m, "index %ld out of range for an axis of %ld", (long)k, (long)n);
+    eb_trap(m);
+  }
+  *shape = eb_pcdr(*shape), *strides = eb_pcdr(*strides);
+  return k * step;
+}
+static int64_t eb_va_place(V *s, V i, V j) { /* i an index, or a list of them; j the second, or EB_UNSET */
+  V shape = s[VA_SHAPE], strides = s[VA_STRIDES];
+  int64_t at = 0;
+  if (eb_is_pair(i)) for (; eb_is_pair(i); i = eb_pcdr(i)) at += eb_va_step(s, &shape, &strides, eb_pcar(i));
+  else {
+    at = eb_va_step(s, &shape, &strides, i);
+    if (j != EB_UNSET) at += eb_va_step(s, &shape, &strides, j);
+  }
+  if (shape != EB_NIL) eb_trap("a[...] of an array that is being filled is one element: an index for each axis");
+  return at;
+}
+static V eb_va_get(V a, V i, V j) {
+  V *s = eb_va_slots(a);
+  int64_t at = eb_va_place(s, i, j);
+  long n;
+  if (s[VA_KIND] == EB_FIX(-1)) return eb_vec_view(s[VA_DATA], &n, "vector-ref")[at];
+  return eb_array_item(s[VA_KIND], s[VA_DATA], EB_FIX(at));
+}
+static V eb_va_set(V a, V i, V j, V x) {
+  V *s = eb_va_slots(a);
+  int64_t at = eb_va_place(s, i, j);
+  if (s[VA_DONE] != EB_FALSE) eb_trap("var-array: written after it was given back");
+  long kind = EB_UNFIX(s[VA_KIND]);
+  if (kind < 0) return eb_vector_set_x(s[VA_DATA], EB_FIX(at), x), EB_NIL;
+  char *o = (char *)EB_STR_BYTES(s[VA_DATA]);
+  eb_cell c;
+  if (kind == AK_BOOL) {
+    if (x != EB_TRUE && x != EB_FALSE) eb_trap_got("a[i] = x: an array of 'bool holds bools", x);
+    o[at] = x == EB_TRUE;
+    return EB_NIL;
+  }
+  if (kind == 1 || kind == AK_F32) {
+    if (!eb_isflt(x)) eb_trap_got("a[i] = x: an array of floats holds floats", x);
+    c.f = eb_fval(x, "array");
+  } else {
+    if (!eb_isint(x) || eb_isbig(x)) eb_trap_got("a[i] = x: an array of integers holds integers of its kind", x);
+    c.i = eb_ival(x, "array");
+  }
+  if (kind < 2) ((eb_cell *)(void *)o)[at] = c;
+  else eb_aput((int)kind, o + at * eb_asize((int)kind), &c, 1);
+  return EB_NIL;
+}
+static V eb_var_array_at(V a, V i) { return eb_va_get(a, i, EB_UNSET); }
+static V eb_var_array_at2(V a, V i, V j) { return eb_va_get(a, i, j); }
+static V eb_var_array_put(V a, V i, V x) { return eb_va_set(a, i, EB_UNSET, x); }
+static V eb_var_array_put2(V a, V i, V j, V x) { return eb_va_set(a, i, j, x); }
+static V eb_va_array(V *s, V data) { /* the array that holds data */
+  V r[6] = {eb_rec_at(s[VA_FROM], 0), eb_rec_at(s[VA_FROM], 1), s[VA_SHAPE], s[VA_STRIDES], EB_FIX(0), data};
+  return eb_make_record(6, r);
+}
+static V eb_var_array_done(V a) { /* the value; asked again, the same */
+  V *s = eb_va_slots(a);
+  if (s[VA_DONE] != EB_FALSE) return s[VA_DONE];
+  V r = s[VA_KIND] == EB_FIX(-1) ? eb_freeze(s[VA_DATA]) : eb_va_array(s, s[VA_DATA]);
+  if (s[VA_KIND] == EB_FIX(-1)) eb_vector_set_x(a, EB_FIX(VA_DATA), r);
+  return eb_vector_set_x(a, EB_FIX(VA_DONE), r);
+}
+static V eb_var_array_shell(V a) { /* what shape(a), size(a) and rank(a) read: the array with no elements */
+  V *s = eb_va_slots(a);
+  if (s[VA_DONE] != EB_FALSE) return s[VA_DONE];
+  if (s[VA_KIND] == EB_FIX(-1)) eb_trap("shape: a vector has a length, vector_length(v)");
+  return eb_va_array(s, eb_string("", 0));
+}
+static V eb_var_array_length(V a) {
+  V *s = eb_va_slots(a);
+  if (s[VA_KIND] != EB_FIX(-1)) eb_trap("vector-length: expected a vector, not an array: shape(a)[0], or size(a)");
+  return eb_car(s[VA_SHAPE]);
+}
+
 /* ------------------------------------------------------------- equality */
 static int eb_eqv(V a, V b) { /* eq?: atoms by value, as stage 0 does */
   if (a == b) return 1;

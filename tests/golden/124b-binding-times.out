@@ -4,7 +4,7 @@ staged keys (124b): 9, known while building: 7
   not known: the key at line 46
 === 44-surface-syntax.ella  (bta.py: 17 )
 staged keys (124b): 17, known while building: 16
-  not known: the key at line 127
+  not known: the key at line 125
 === 46-surface-printer.ella  (bta.py: 14 )
 staged keys (124b): 14, known while building: 13
   not known: the key at line 140

@@ -30,6 +30,7 @@
 (import "read.eb")
 (import "code.eb")
 (import "place.eb")
+(import "vars.eb")
 (import "eval.eb")
 (export core-of core-kind core-var core-const-value core-literal
         core-step! core-generating? core-extend core-env-copy
@@ -220,7 +221,7 @@
 (def (run-code c env)              ; (run c): c's closed code, evaluated in the module's scope
   (do (check-closed c)
       (each-rec (code-vb c))
-      (let ast (closed-ast c)
+      (let ast (lower-vars (closed-ast c))   ; its vars written away (153)
         (do (refuse-kernel-forms ast)
             (let c (st 29)               ; --compile (63): the compiler's, which may interpret it
               (if (pair? c) ((car c) ast (genv-of env)) (eb-ev ast (genv-of env))))))))
