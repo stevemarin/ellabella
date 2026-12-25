@@ -1107,6 +1107,18 @@ nothing, the other what most ordinary programs run into.
 | ---- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 162b | a suite that takes 20 minutes | 162's other half. With nothing reused, 25 December's took 61 minutes with 12 jobs at once on 16 processors; `golden`, `cache` and `self` each run most experiments again, and `self` ended last. 138a's test that threads make a loop of 8 microseconds 1.5 times as fast fails on a quiet machine (1.36 times), so it needs a longer loop or another claim. The acceptance test: three runs in a row with no failure to rerun, each under 20 minutes on 16 processors |
 
+#### M. Left by the second review
+
+Seen by a second round of programs once 155–162 were done ([language-review.md](language-review.md), "What is left").
+
+| exp | step                            | acceptance test                                                                                                                                                                                                                                  |
+| --- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 163 | strings in order                | `<`, `<=`, `>` and `>=` of two strings order them by their bytes, as `compare` does, and `sort((<), words)` sorts them. The acceptance test: a list of words sorted as Python sorts them, and an integer loop with `<` that is as fast as before |
+| 164 | `xs[i]` in a kernel             | A bracket written in a `.ella` file may say `xs[i]` for `vector_ref(xs, i)` of a slice and `string_ref(s, i)` of a string. The acceptance test: a kernel written both ways gives the same C                                                      |
+| 165 | lists and maps put into others  | `[..xs, 1, ..ys]` and `{..m, k: v}` as values, the patterns as they are. The acceptance test: each beside Python's `[*xs, 1, *ys]` and `{**m, k: v}`                                                                                             |
+| 166 | loops in kernels that end early | `break`, `continue` and `return` in a kernel's loop, as C's (left by 156). The acceptance test: a search that stops at what it finds, proved by `tests/verify.py` where its loop without `break` is                                              |
+| 167 | a loop over a string            | `for c in s` walks a string's characters, as `chars(s)` gives them, or is an error before the program runs: to decide first. The acceptance test: the review's program                                                                           |
+
 ## 7. Decisions (settled 9 December 2026)
 
 1. **Splices may read their arguments as source.** A splice receives syntax closures and may inspect them as data, but

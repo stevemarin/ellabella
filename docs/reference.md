@@ -225,6 +225,7 @@ Each `.ella` statement becomes one S-expression, the same way every time:
 | `{1, 2}`, `{e for x in xs}`                | `(%set (list 1 2))`, `(%set (map (fn (x) e) xs))`                                                    |
 | `x not in s`, `a ** b`                     | `(not (in x s))`, `(** a b)`                                                                         |
 | `f"a{x}{y:8}{z:.2f}"`                      | `(string-append "a" (%text x) (%wide (%text y) 8) (%fixed z 2))`                                     |
+| `f"{x:05}{y:,}{z:,.2f}"`                   | `(string-append (%zeroed (%number x #f) 5) (%grouped (%number y #t)) (%grouped (%fixed z 2)))`       |
 | `[e for x in xs]`                          | `(map (fn (x) e) xs)`                                                                                |
 | `[e for x in xs if c]`                     | `foldl`s in one another, over a list turned at the end                                               |
 | `{k: v for x in xs}`                       | `(foldl (fn (%acc x) (map-set %acc k v)) empty-map xs)`                                              |
@@ -365,6 +366,7 @@ x = 2
 !! example.ella:2:1: error[twice]: x is defined twice (first at example.ella:1:1): rename one of them
     2 | x = 2
       | ^
+      = hint: = names a value once: var x = 3, at the first, makes one that x = 4 changes
 ```
 
 **Default arguments** (151). A parameter of a `def` at the top of a file may have a default, `x = e` or `x: t = e`, if
@@ -830,7 +832,7 @@ any of the six.
 scales one, as with vectors: `a + b`, `-a`, `2 * a`. `a * b` and `a + 1` are errors that name the dotted form.
 
 ```python
-import "lib/array.eb"
+import "@std/array.eb"
 a = array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
 print(shape(a), a[1, 2], a[_, 1], a[0..1, 1..3])
 print(a .* 2.0 .+ array([10.0, 20.0, 30.0]))
@@ -851,6 +853,7 @@ print(a .+ array([1.0, 2.0]))
 !! ndarray.ella:247:20: error[error]: shapes don't match: [2, 3] and [2]: from the last axis, sizes must be the same, or one of them 1
     247 |     if r == false: error(string_append("shapes don't match: ", join_text(" and ", map(shape_text, shapes)),
         |                    ^^^^^
+      = called: the program at example.ella:9
 ```
 
 **In a kernel** an array is a slice of its elements and a stride for each axis (lib/array-kernel.eb). `array_kernel`
@@ -1541,9 +1544,9 @@ Every construct the experiments use (as `tests/reference.py` finds them), and wh
 | `%let-pattern`, `%p1`, `%pm`, `%pv`, `%ends`, `%map`, `%map-open`, `%map-rest`, `%dots`                                        | [8.2](#82-patterns)                                                       |
 | `case`, `match`, `%guard`, `%nomatch`, `%pat`                                                                                  | [8.3](#83-case-and-match)                                                 |
 | `record`, `variant`, `derive`, `typed-record`, `%field`, `%with`                                                               | [8.4](#84-records-and-variants)                                           |
-| `string-append`, `%text`, `%wide`, `%fixed`                                                                                    | [2](#2-lexical-structure)                                                 |
+| `string-append`, `%text`, `%wide`, `%fixed`, `%number`, `%zeroed`, `%grouped`                                                  | [2](#2-lexical-structure)                                                 |
 | `%default`, `%default-last`, `%with-defaults`, `%argument`                                                                     | [7](#7-definitions-and-modules)                                           |
-| `%comp`, `%comp-map`                                                                                                           | [4](#4-from-the-surface-to-s-expressions), [8.5](#85-loops-for-and-while) |
+| `%comp`, `%comp-map`, `%set`                                                                                                   | [4](#4-from-the-surface-to-s-expressions), [8.5](#85-loops-for-and-while) |
 | `**`, `%zeros`, `%decimals`, `%whole`                                                                                          | [11](#11-values-and-their-operations)                                     |
 | `for`, `in`, `%acc`, `%while`                                                                                                  | [8.5](#85-loops-for-and-while)                                            |
 | `%pipe`, `%it`, `%inspect`, `assert`, `%tuple`                                                                                 | [8.6](#86-pipelines-inspect-and-assert)                                   |

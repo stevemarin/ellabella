@@ -12,7 +12,7 @@ A program that uses only these runs the same with the next version, or is told w
 - The names the prelude defines and the primitives that [reference.md](reference.md) lists, with their arguments and
   results.
 - The names the libraries it lists export, with what their doc comments say; [std.md](std.md) is std.ella's.
-- `./eb` with a file, `fmt`, `check`, `doc`, `test`, and the package commands, with the options
+- `./eb` with a file, `--test`, `fmt`, `check`, `doc`, `repl`, `help`, and the package commands, with the options
   [hacking.md](hacking.md) lists for them, and the files `eb.json` and `eb.lock`.
 - Which programs the type checker refuses: a new version may refuse one that would fail when it runs, and says why.
 

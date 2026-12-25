@@ -100,7 +100,7 @@ def check() -> tuple[int, str]:
             version = f.read().strip()
         code, got = sandbox(install + "eb --version; eb check day01.ella; eb fmt --check day01.ella || true; "
                             "printf '## Two.\\ndef two(): 2\\n' > two.ella; eb doc two.ella | head -1", d)  # fmt: skip
-        say("commands", code == 0 and f"==\neb {version}" in got and "Traceback" not in got and "!!" not in got, "--version, check, fmt, doc")
+        say("commands", code == 0 and f"==\neb {version}" in got and "Traceback" not in got and "!!" not in got.replace("!! warning", ""), "--version, check, fmt, doc")
         if "!!" in got or code:
             out.append(got[-1500:])
         code, got = sandbox(install + "cd; echo mine > .local/bin/mine; sh install.sh --uninstall; find .local -type f; test ! -e .local/lib/eb", d)

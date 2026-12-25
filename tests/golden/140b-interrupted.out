@@ -19,3 +19,6 @@
   answered twice, all open at once: 1000
   no one there: LangError: tcp-connect: Connection refused
   a message of 1288890 bytes: true
+
+=== a builder made in a task, which a builder outside holds too
+  [1900, 950, 1140, 950]

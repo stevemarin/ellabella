@@ -11,20 +11,23 @@ includes warming up and `cc`).
 
 | benchmark |      eb |  OCaml | Python |     C | eb / C |
 | --------- | ------: | -----: | -----: | ----: | -----: |
-| fib       |   86 ms |   7 ms | 114 ms |  2 ms |  40.2× |
-| floats    |  781 ms |  32 ms | 280 ms | 13 ms |  61.9× |
-| lists     | 4333 ms | 127 ms |  68 ms | 81 ms |  53.8× |
-| maps      |  529 ms | 102 ms |  84 ms |  1 ms | 489.8× |
-| sieve     |  321 ms |   4 ms |  25 ms |  2 ms | 189.1× |
-| strings   | 2895 ms |  32 ms |  34 ms |  7 ms | 427.1× |
-| vecsum    |  327 ms |  27 ms | 960 ms | 10 ms |  31.3× |
+| fib       |   44 ms |   7 ms | 109 ms |  2 ms |  21.6× |
+| floats    |   60 ms |  30 ms | 264 ms | 12 ms |   4.9× |
+| lists     |  233 ms | 123 ms |  68 ms | 79 ms |   3.0× |
+| maps      |  292 ms | 104 ms |  83 ms |  1 ms | 245.0× |
+| sieve     |  112 ms |   4 ms |  24 ms |  2 ms |  72.3× |
+| strings   | 1247 ms |  26 ms |  33 ms |  6 ms | 195.1× |
+| vecsum    |  363 ms |  27 ms | 943 ms | 10 ms |  35.0× |
 
 <!-- bench.py: end -->
 
-The table is after 121a–121e and 122's fixes (22 December 2026). Against 121's: fib 691 to 86 ms, floats 1328 to 781,
-lists 6613 to 4333, maps 1016 to 529, sieve 6748 to 321, strings 4156 to 2895, vecsum 2992 to 327. Compiled and warm,
-fib(32) is 12 ms, the floats loop 32 ms and the sieve 16 ms; the rest of each whole process is warming up (121f), and
-the floats benchmark's five-parameter `escapes` compiles only in its caller's unit (121g). The notes below are 121's.
+The table is of 25 December 2026, after 161: against the one after 122, fib 86 to 44 ms, floats 781 to 60, lists 4333
+to 233, maps 529 to 292, sieve 321 to 112 and strings 2895 to 1247; vecsum went from 327 to 363.
+
+After 121a–121e and 122's fixes (22 December 2026), against 121's: fib 691 to 86 ms, floats 1328 to 781, lists 6613 to
+4333, maps 1016 to 529, sieve 6748 to 321, strings 4156 to 2895, vecsum 2992 to 327. Compiled and warm, fib(32) is 12
+ms, the floats loop 32 ms and the sieve 16 ms; the rest of each whole process is warming up (121f), and the floats
+benchmark's five-parameter `escapes` compiles only in its caller's unit (121g). The notes below are 121's.
 
 ## Where eb's time goes
 

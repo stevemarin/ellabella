@@ -53,7 +53,7 @@ ok   string_index     [4, -1]
 ok   repeat_string    "ababab"
 ok   upcase, downcase ["HELLO, ELLA!", "hello, ella!"]
 ok   upcase, UTF-8    "CAFé"
-ok   string->float    [some(2.5), some(-7.0), some(1000.0), none(), none(), none()]
+ok   parse_float    [some(2.5), some(-7.0), some(1000.0), none(), none(), none()]
 ok   number->string   "-120"
 ok   UTF-8, split     ["año", "niño"]
 

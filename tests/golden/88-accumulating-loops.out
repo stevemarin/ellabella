@@ -58,9 +58,8 @@ no tuple:        LangError: for: 2 accumulators, so the body ends in a tuple, (a
 a short tuple:   LangError: for: 2 accumulators, so the body's value is a tuple of 2, not (a, b, x)
   at prelude.eb:716
   expanding (for (in x xs) (%acc a 0) (%acc b 0) (%… at check.ella:1:12
-an if, no else:  LangError: for: 2 accumulators, so the body ends in a tuple, (a, b), in each branch; it ends in nil
-  at prelude.eb:728
-  expanding (for (in x xs) (%acc a 0) (%acc b 0) (i… at check.ella:1:12
+an if, no else:  LangError: check.ella:1:39: an if whose value is used needs an else: it has none when its test is false
+  at 88-accumulating-loops.ella:38:19
 not a name:      LangError: check.ella:1:25: expected an accumulator, name = value, at 3
   at 88-accumulating-loops.ella:38:19
 no value:        LangError: check.ella:1:25: expected an accumulator, name = value, at a

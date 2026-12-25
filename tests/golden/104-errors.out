@@ -89,6 +89,7 @@
 !! twice.ella:2:1: error[twice]: x is defined twice (first at twice.ella:1:1): rename one of them
     2 | x = 2
       | ^
+      = hint: = names a value once: var x = 3, at the first, makes one that x = 4 changes
 === a library naming an effect (effect.ella, status 1)
 !! tidy.ella:2:17: error[effect]: write_file is an effect, and only the program has it: tidy.ella must take it as an argument
     2 | def tidy(path): write_file(path, "")
@@ -107,6 +108,7 @@
 !! no-match.ella:2:5: error[no-match]: match: no clause matches [1, 2, 3]
     2 |     match x:
       |     ^^^^^
+      = called: the program at line 6
 === a pattern that doesn't match (no-match-pattern.ella, status 1)
 !! no-match-pattern.ella:2:1: error[no-match]: [a, b] doesn't match [1, 2, 3]
     2 | [a, b] = pair
@@ -123,6 +125,7 @@
 !! zero.ella:1:20: error[zero]: division by zero
     1 | def ratio(a, b): a / b
       |                    ^
+      = called: the program at line 2
 === an assert (assert.ella, status 1)
 !! assert.ella:1:1: error[assert]: assert failed: 2 + 2 == 5: the sides are [4, 5]
     1 | assert 2 + 2 == 5
@@ -131,10 +134,12 @@
 !! raised.ella:2:20: error[error]: parse: an empty line in ["a", "", "b"]
     2 |     if line == "": error("parse: an empty line in", ["a", "", "b"])
       |                    ^^^^^
+      = called: the program at line 4
 === in the standard library (in-std.ella, status 1)
 !! std.ella:114:19: error[error]: last: an empty list
     114 |     if null?(xs): error("last: an empty list")
         |                   ^^^^^
+      = called: the program at in-std.ella:2
 === car of a number (run-type.ella, status 1)
 !! run-type.ella:1:17: error[type]: car of 5
     1 | print(unchecked(car(5)))
@@ -144,6 +149,7 @@ true
 !! compiled.ella:2:16: error[error]: ran out with [1, [2, 3]]
     2 |     if n == 0: error("ran out with", xs)
       |                ^^^^^
+      = called: the program at line 6
 --- the slips AoC 2026 met, each with its hint
 === print x (slip-print.ella, status 1)
 !! slip-print.ella:2:1: error[statement]: print isn't a splice, so a line that starts with it isn't a statement: a call is written print(...)

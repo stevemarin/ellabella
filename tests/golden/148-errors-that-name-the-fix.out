@@ -1,8 +1,5 @@
 === return
-!! return.ella:3:9: error[statement]: return isn't a statement here
-    3 |         return a
-      |         ^^^^^^
-      = hint: a function's value is its last line's: write the value alone there; an earlier end is if c: a else: b
+2
 === a class
 !! class.ella:1:1: error[statement]: class isn't a statement here
     1 | class Point: nil
@@ -31,11 +28,13 @@
 !! given.ella:1:18: error[type]: + expects integers, got "a"
     1 | def add(a, b): a + b
       |                  ^
+      = called: all_plus at line 2, the program at line 3
 === the same, and which call passed it
 !! called.ella:1:16: error[type]: // expects numbers, got "north"
     1 | def half(n): n // 2
       |                ^
       = hint: n is a str when half is called at line 2
+      = called: middle at line 2, the program at line 3
 === a pattern in parentheses
 !! for-pair.ella:2:1: error[syntax]: for's pattern is written without ( ): for k . v in xs: body, at for
     2 | for (k, v) in m: print(k, v)
@@ -68,7 +67,7 @@
 !! habits.ella:1:19: error[unbound]: unbound variable len
     1 | def total(xs): if len(xs) == 0: None else: foldl((+), 0, xs)
       |                   ^^^
-      = hint: length(xs) of a list, vector_length(v) of a vector, string_length(s) of a string
+      = hint: length(x), of a list, vector, string, map or array
 !! habits.ella:1:33: error[unbound]: unbound variable None
     1 | def total(xs): if len(xs) == 0: None else: foldl((+), 0, xs)
       |                                 ^^^^
@@ -85,5 +84,6 @@
 !! once.ella:2:9: error[type]: + expects numbers, but an argument has type str
     2 | print(1 + "a")
       |         ^
+      = hint: string_append(a, b) joins two texts, and f"{a}{b}" the texts of any two values
 4 1
 each of the others once: false

@@ -8,9 +8,10 @@ tests: 2 passed, 0 failed; 2 ran, 0 cached
 usage: scores.ella file
 tests: 2 passed, 0 failed; 0 ran, 2 cached
 === the program run on the file: it isn't there
-!! scores.ella:13:28: error[error]: read-file: can't open the file
+!! scores.ella:13:28: error[error]: read-file: can't open scores.txt: No such file or directory
     13 |     map(entry, split_lines(read_file(path)))
        |                            ^^^^^^^^^
+       = called: entry at line 10, report at line 16, the program at line 34
 status 1
 === the program run on a real one
 best: bo

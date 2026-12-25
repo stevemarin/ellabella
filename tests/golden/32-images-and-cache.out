@@ -12,6 +12,6 @@ power 4 differs: #f
 data: #t
 
 === what isn't an image
-a C function: NotImageable: not imageable: #<prim> is a host function (compiled code), a resource
+a C function: NotImageable: not imageable: c-load, #<prim> is a host function (compiled code), a resource
   at 32-images-and-cache.msp:64
 a closure: #t

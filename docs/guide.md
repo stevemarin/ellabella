@@ -127,7 +127,7 @@ def sum_squares(n):                      # local helpers; loops are tail calls
 - **Default arguments**: `def pad(s, n = 8): ...` may be called `pad(s)`. A default is computed at each call that needs
   it, and sees the parameters before it: `def area(w, h = w): w * h`. They are for a `def` at the top of a file, called
   by its name, there or where it is imported; the function as a value, as in `map(pad, xs)`, takes them all.
-- **Named arguments**: `pad(n=4, s="a")` gives a `def`'s parameters by name, after those given by position, and
+- **Named arguments**: `pad(n = 4, s = "a")` gives a `def`'s parameters by name, after those given by position, and
   `make_point(y=1, x=2)` a record's fields. They are computed in the order written. The names are looked up while the
   file is built, so it is an error to misspell one, and a function held in a variable has none.
 - A multi-line function value is a local `def`, or `fn(x):` with a block below it.
@@ -284,7 +284,7 @@ Import them from std.ella; each is a value, and an operation returns a new one. 
 set is a map from each element to itself:
 
 ```python
-seen = set([start])                  # any data: positions, lists, strings
+seen = {start}                       # any data: positions, lists, strings; set(xs) is a list's, set([]) the empty one
 add(seen, p)  remove(seen, p)  has?(seen, p)  set_size(seen)  set_items(seen)
 union(a, b)  intersection(a, b)  difference(a, b)
 
@@ -319,8 +319,8 @@ def area({"w": w, "h": h}): w * h
 sort((_ . a, _ . b) => a > b, entries)
 ```
 
-A value that doesn't match is an error at the pattern's line, naming both: `[a, b] doesn't match (1 2 3)`. A name can't
-appear twice in one pattern.
+A value that doesn't match is an error at the pattern's line, naming both: `[a, b] doesn't match [1, 2, 3]`. A name
+can't appear twice in one pattern.
 
 ## Pipelines
 
@@ -351,7 +351,7 @@ for k . v in map_entries(m):
 for [a, b] in pairs: print(a + b)
 
 assert total == 186276               # an error at this line if false:
-                                     # assert failed: total == 186276: the sides are (5 186276)
+                                     # assert failed: total == 186276: the sides are [5, 186276]
 ```
 
 A sample's answer is better as a **test**, which only `./eb --test day01.ella` runs:
@@ -408,7 +408,7 @@ function around it, as it may run when the `var` has changed: give it a name of 
 comprehension can). An array (or a vector) that a `var` holds is filled in place, an element at a time:
 
 ```python
-import "../../../lib/array.eb"
+import "@std/array.eb"
 
 def primes(n):
     var composite = full([n], false)

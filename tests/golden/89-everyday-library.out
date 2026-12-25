@@ -49,8 +49,8 @@ ok   enumerate        [0 . 'a, 1 . 'b, 2 . 'c]
 ok   enumerate, nil   []
 
 === bases
-ok   string->int      [some(255), some(255), some(-5), some(35)]
-ok   string->int, 10  some(42)
+ok   parse_int      [some(255), some(255), some(-5), some(35)]
+ok   parse_int, 10  some(42)
 ok   not a number     [none(), none(), none(), none()]
 ok   int->string      ["ff", "-101", "0", "z"]
 ok   round trip       true
@@ -88,7 +88,7 @@ pop_back, empty: LangError: pop_back: an empty deque
 heap_pop, empty: LangError: heap_pop: an empty heap
 min_by of nil:   LangError: min_by: an empty list
 windows of 0:    LangError: windows: n must be at least 1, not 0
-a base of 1:     LangError: string->int: a base is 2 to 36, not 1
+a base of 1:     LangError: parse_int: a base is 2 to 36, not 1
 compare 1, "a":  LangError: compare: no order between [1, "a"]
 grid_set out:    LangError: grid_set: outside the grid 5 . 5
 

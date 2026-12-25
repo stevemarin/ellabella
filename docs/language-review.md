@@ -1,9 +1,70 @@
-# Language review, 24 December 2026
+# Language review, 25 December 2026
+
+What using the language showed after 143–154, their second halves and 103, on x86-64 Linux. As in the review before it
+(below), small programs were written the way someone who knows Python, JavaScript or Rust would write them, and each
+entry was seen by running one. What was found became 155–162, which are done but for the suite's length (162b), and a
+second round of programs after them gave what is under "What is left".
+
+The language holds up: the REPL, arrays, tasks, packages and printing did what was expected. What was found is of three
+kinds: code that was accepted and did nothing, loops that had to be turned into recursive functions, and forms typed by
+habit that were answered with a syntax error about the wrong thing.
+
+## 1. Found, and done
+
+| found                                                                                                                                    | since                  |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `x == 3` on a line of its own, for `x = 3`, was computed and thrown away; `def f(x) x + 1`, with no `:`, was a definition                | 155: errors            |
+| `if` and `elif` with no `else`, as a function's last lines, gave `[]` when neither held                                                  | 155: an error          |
+| no `break`, `continue`, early `return`, `i += 1`, `a, b = b, a`, `for k, v in m`, `seen[w] = 1` of a map, or `var` at the top of a file  | 156                    |
+| no `1_000_000`, `"""text"""`, `1 < x < 10`, `f(b=1)`, `{x:05}`, `{x:,}` or `{1, 2, 3}`                                                   | 157                    |
+| `lambda`, `let`, `import "std.ella": sum`, `s.upper()`, `max(xs)` and forty more were answered in the reader's words, or by a wrong hint | 158: each says the fix |
+| `read_file` of a missing file said neither which nor why; an error inside the prelude had no line of the program's                       | 158                    |
+| a list, a vector, a string and a map each had a name of its own for its length                                                           | 159: `length(x)`       |
+| `n: i64` on an ordinary function gave four errors, and none said `int`                                                                   | 160: one, which does   |
+| `eb` and `eb --help` printed nothing; a misspelt file name got no name and no list of commands                                           | 161                    |
+| the suite took about an hour, most of it one experiment's erasure check, and the tests that time something failed beside the others      | 162, in part; 162b     |
+| a program of tasks could crash: a builder made in a task and also held outside it was scanned twice in a collection, since 140           | 144b, which found it   |
+
+## 2. What is left
+
+Seen in the second round, after 161:
+
+- **`<` doesn't order strings.** `"a" < "b"` is an error, which names `string_less?` and `compare`; `sort((<), words)`
+  is one too. Python, JavaScript and Rust all order strings with `<`.
+- **`xs[i]` isn't read in a kernel written as a `.ella` bracket**: `vector_ref(xs, i)` is. The error says that `index`
+  can't be offshored.
+- **A list goes only at the end of `[ ]`**: `[1, ..xs]` works, and `[..xs, 1]` and `[..xs, ..ys]` are errors that name
+  `append`. `{..m, k: v}` is a pattern, and there is no value written so.
+- **A `for` over a string** is an error when it runs, and names `chars(s)`; it could be found before, where the type is
+  known, or do what Python does.
+- **`break`, `continue` and `return` don't leave a loop in a kernel**: the loop's test has to end it.
+- **A negative index** is an error, not the element from the end. It stays so: the error says how to write it.
+- `f(e for x in xs)`, without the `[ ]`, stays an error, since `f(a[i] for i)` is index notation (139a).
+
+## 3. Speed
+
+The benchmark suite (`python3 tests/bench.py`), each a whole process, the least of 3 runs, on a quiet machine. `then`
+is eb's time on 22 December.
+
+| program |      eb |    then | Python | eb / Python |
+| ------- | ------: | ------: | -----: | ----------: |
+| fib     |   44 ms |   86 ms | 109 ms |         0.4 |
+| floats  |   60 ms |  781 ms | 264 ms |         0.2 |
+| lists   |  233 ms | 4333 ms |  68 ms |         3.4 |
+| maps    |  292 ms |  529 ms |  83 ms |         3.5 |
+| sieve   |  112 ms |  321 ms |  24 ms |         4.7 |
+| strings | 1247 ms | 2895 ms |  33 ms |        37.8 |
+| vecsum  |  363 ms |  327 ms | 943 ms |         0.4 |
+
+Strings are what is far behind Python, then maps, lists and the sieve: each starts by warming up, and Python's strings
+and dictionaries are C.
+
+## Language review, 24 December 2026
 
 What using the language showed after 132b–142 and 123e, on x86-64 Linux with a quiet machine. Each entry was seen by
 running a small program. Its steps are 143–154 in [roadmap-usable.md](roadmap-usable.md) §6.1, K.
 
-## 1. Speed: code that is called once is never compiled
+### 1. Speed: code that is called once is never compiled
 
 A function switches to compiled code at its next call, so a loop inside one call, or at the top of a file, is
 interpreted to its end.
@@ -28,12 +89,12 @@ Also: a range is made as a whole list (the 800 MB); `repeat_string` copies what 
 (530 KB takes 1.9 s and 2.6 GB); a file that imports `std.ella` starts in 170 ms, against 75 ms without, and `eb check`
 takes as long, so the time is in reading and checking the library again on each run.
 
-## 2. Safety
+### 2. Safety
 
 - Recursion without an end takes the machine's memory until the kernel kills it (seen on 31 GB).
 - `/tmp/eb-c-UID`, the cache of built units, is never pruned: 7.4 GB and 25,000 files here, in memory where `/tmp` is.
 
-## 3. Silent differences from Python
+### 3. Silent differences from Python
 
 The syntax looks like Python's, so these are read wrongly without a word:
 
@@ -41,7 +102,7 @@ The syntax looks like Python's, so these are read wrongly without a word:
 - `"\x41"` was `x41`, an unknown escape losing its backslash; it is an error (147).
 - `1 == 1.0` is `#f`, though `3 < 2.5` is an error for mixing them; the checker says so where it knows the types (147).
 
-## 4. Messages
+### 4. Messages
 
 - `return x` is answered with "write return(x)", which isn't anything either.
 - `sort(...)` without its import suggests `sqrt`; nothing says `std.ella` has it.
@@ -53,12 +114,12 @@ The syntax looks like Python's, so these are read wrongly without a word:
 - A def named as an import (`sum`) is an error at the import's line.
 - `x = x + 1` in a loop gets two different messages, one naming `set!`; neither shows `for x in xs, acc = 0: ...`.
 
-## 5. Missing, and typed by habit
+### 5. Missing, and typed by habit
 
 `2 in xs`, `**`, `0xff`, `f"{x}"`, `[e for x in xs if c]`, `a if c else b`, default arguments. Only `in` has a hint.
 Values print as Lisp (`(1 2)`, `#t`, `#{"a" 1}`) though programs are written `[1, 2]`.
 
-## 6. The steps
+### 6. The steps
 
 | what                                                  | step          |
 | ----------------------------------------------------- | ------------- |

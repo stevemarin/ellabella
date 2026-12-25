@@ -6,9 +6,10 @@ another program's errors, with the call that passed the value:
         2 | def half(n): n // 2
           |                ^
           = hint: n is a str when half is called at line 3
+          = called: middle at line 3, the program at line 5
 snapshots: 1  with another library: 42 42  snapshots: 2
 interpreted, its own: 6 6  snapshots: 3
-a library whose C is loaded has none, and runs: 43 43 1
+a library whose C is loaded has one too (149b): 43 43  snapshots: 4  that say none: 0
 === the start
 under half the time of one without: true
 === an edit to std.ella

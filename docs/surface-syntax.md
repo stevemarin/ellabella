@@ -268,7 +268,7 @@ expressions completely and splices receive them parsed. This avoids Rhombus's en
 - `#` starts a comment, `'oslo` is a symbol, `[1, 2]` a list, `a . b` a pair and `{"x": 1}` a map (84).
 - Wherever a name is bound, a pattern may be: `[a, ..rest] = xs`, `def area({"w": w, "h": h})`, `k . v => v` (84).
 - `x >>> f >>> g(it)` is a pipeline (85), and `it` the value inside a step.
-- `1..4` is the list `(1 2 3)` and `1..=4` is `(1 2 3 4)` (86).
+- `1..4` is the list `[1, 2, 3]` and `1..=4` is `[1, 2, 3, 4]` (86).
 - `for x in xs: body` runs `body` for each `x`, for its effects; `x` may be a pattern (87).
 - `for x in xs, acc = 0: acc + x` builds a value: the body's value is the accumulator's next (88); so does `while`.
 - `x in xs`, `a ** b`, `f"{x:8}"`, `[e for x in xs if c]`, `def f(x, y = 2)` and `s[0..2]` are what they are in Python,
@@ -681,7 +681,7 @@ be:
 A pattern is read as the expression it looks like (a cover grammar, as JavaScript's destructuring is), and prelude.eb's
 `%let-pattern` takes the value apart: the reader makes a parameter that is a pattern a name, `%pN`, and its body
 `(%let-pattern pattern %pN body)`. A value that doesn't match is an error naming the pattern and the value,
-`[a, b] doesn't match (1 2 3)`, at the pattern's line: the reader hands the splice an `(error …)` form at that line,
+`[a, b] doesn't match [1, 2, 3]`, at the pattern's line: the reader hands the splice an `(error …)` form at that line,
 and the splice makes its error from it. A map pattern's keys are literals. Forms that only patterns have (`[a, .., z]`,
 `{k: v, ..}`) and a lambda's `(a, b)` are errors as values. Records and variants are left for later.
 [84-patterns.ella](../experiments/84-patterns.ella) is the acceptance test.
@@ -723,7 +723,7 @@ acceptance test; its last section is Advent of Code's day 1 as a pipeline.
 ## 17. Ranges (86)
 
 `a..b` is the list of integers from `a` up to `b`, without it, and `a..=b` the list up to `b`, with it: `1..4` is
-`(1 2 3)`, `1..=4` is `(1 2 3 4)`, and a range from `a` to anything not above it is `nil`. The reader makes
+`[1, 2, 3]`, `1..=4` is `[1, 2, 3, 4]`, and a range from `a` to anything not above it is `nil`. The reader makes
 `(range a b)` or `(range a (+ b 1))`. `..` binds below `+` and `-`, so `0..n + 1` is `range(0, n + 1)`, and above `.`
 and the comparisons; ranges don't chain. `a..b by c` (139c) goes by steps of `c`: `0..10 by 4` is `(0 4 8)`, and
 `10..0 by -5` goes down, `(10 5)`. In `[ ]` it takes every `c`th place of an array's axis, a string or a vector, and

@@ -39,20 +39,19 @@ b is small
 !! order.ella:1:1: error[syntax]: a parameter without a default comes after one that has one: put it before
     1 | def f(x = 1, y): x + y
       | ^^^
-!! call.ella:2:12: error[syntax]: x = e in ( ) is a default argument, for a def at the top of a file; a call's arguments go by position
-    2 | print(f(1, y = 2))
-      |            ^
+3
 !! inner.ella:2:5: error[syntax]: default arguments are for a def at the top of a file
     2 |     def g(y, z = 1): y + z
       |     ^^^
 !! hole.ella:2:9: error[syntax]: a { in an f-string is closed by a } on its line: {{ is a brace in its text
     2 | print(f"{x")
       |         ^
-!! spec.ella:2:7: error[syntax]: {x:wide} in an f-string: a width is digits, as {x:8} or {x:<8}, and decimals .2f, as {x:.2f} or {x:8.2f}
+!! spec.ella:2:7: error[syntax]: {x:wide} in an f-string: a width is digits, as {x:8}, {x:<8} or with zeros {x:05}, a comma groups thousands, {x:,}, and decimals are .2f, as {x:.2f} or {x:8,.2f}
     2 | print(f"{x:wide}")
       |       ^
-!! LangError: 2 ** -1 isn't an integer: 2.0 ** -1 is a float
-  at prelude.eb:1909
+!! power.ella:1:10: error[error]: 2 ** -1 isn't an integer: 2.0 ** -1 is a float
+    1 | print([2 ** n for n in [1, -1]])
+      |          ^
 !! slice.ella:1:7: error[index]: the slice 1..7 is out of range for length 3
     1 | print("abc"[1..7])
       |       ^

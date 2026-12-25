@@ -39,6 +39,6 @@ LangError: a[i] = x fills an array or a vector: what the var a begins as is neit
 !! again.ella:2:5: error[twice]: y is bound twice in one block: use another name
     2 |     y = x
       |     ^
-!! global.ella:1:1: error[syntax]: a var belongs to a function: declare it in the def that assigns it; a name of the whole file is bound once, x = ...
-    1 | var count = 0
+!! global.ella:2:1: error[syntax]: count is a var of the file's own lines, and a function can't use it: give it to the function as an argument
+    2 | def more(n): count + n
       | ^^^

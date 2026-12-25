@@ -652,8 +652,8 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   they are looked up when nothing else has the name (`old-name!`), so that only a use is warned of.
 - Since 155 lib/surface.eb goes over each line it has read with whether its value is used (`checked`): `idle?` says
   which can do nothing, and a call can. A line that is one token is `(%alone x)` until then, so it has a place, and an
-  `if` with no `else` ends in `%no-else`. `surface-read`'s second argument says what is read: a file, a REPL's line
-  (its vars, state 78), or neither (the formatter), whose lines' values may be shown.
+  `if` with no `else` ends in `%no-else`. `surface-read-as`'s second argument says what is read: a file, a REPL's line
+  (its vars, state 78), or neither (`surface-read`: the formatter, `source_code`), whose lines' values may be used.
 - Since 156 leaving early is a label, `(let %return '%leaving body)`, that `(set! %return e)` gives its value:
   lib/surface.eb's `exits` makes one only where an `if`'s `else` can't say it, and lib/vars.eb writes it away with the
   vars, since what follows a loop is already a function it calls at its end (`low-label`, `leaves?`). So nothing after
@@ -678,6 +678,8 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   record's fields are read by `type-datum`, as before.
 - Since 161 `./eb help` is answered by the script before the native program is looked for: the list is its `commands`,
   and `eb help NAME` prints the lines about NAME of the comment it begins with.
+- Since 162 `--erase-part=K/N` compares only every Nth call (lib/later.eb's `erase-mine?`), and tests/memo.py's `slot`
+  gives a job of `TIMED` a place only once no other waits: all of them for one that uses every processor.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.
