@@ -209,6 +209,11 @@ module.exports = grammar({
           ['.<=', PREC.compare],
           ['.>', PREC.compare],
           ['.>=', PREC.compare],
+          ['.|', PREC.bit_or], // (133c)
+          ['.^', PREC.bit_xor],
+          ['.&', PREC.bit_and],
+          ['.<<', PREC.shift],
+          ['.>>', PREC.shift],
           ['.+', PREC.sum],
           ['.-', PREC.sum],
           ['.*', PREC.term],
@@ -249,7 +254,7 @@ module.exports = grammar({
 
     not_expression: $ => prec(PREC.not, seq(choice('not', token(prec(-1, '.not'))), field('operand', $._expression))),
 
-    unary_expression: $ => prec(PREC.unary, seq(field('operator', choice('-', '~', '.-')), field('operand', $._expression))),
+    unary_expression: $ => prec(PREC.unary, seq(field('operator', choice('-', '~', '.-', '.~')), field('operand', $._expression))),
 
     // $e: an escape, the value of e while the code around it is built
     escape: $ => prec(PREC.unary, seq('$', field('operand', $._expression))),
@@ -415,7 +420,7 @@ module.exports = grammar({
     // vector->list is a name: -> followed by a letter
     identifier: $ => /[A-Za-z_][A-Za-z0-9_]*(->[A-Za-z_][A-Za-z0-9_]*)*[?!]?/,
 
-    number: $ => token(/[0-9]+(\.[0-9]+)?(e[+-]?[0-9]+)?/),
+    number: $ => token(choice(/0x[0-9a-fA-F]+/, /0b[01]+/, /[0-9]+(\.[0-9]+)?(e[+-]?[0-9]+)?/)),
 
     string: $ => token(seq('"', repeat(choice(/[^"\\]/, /\\([ntr"\\]|x[0-9a-fA-F]{2}|\n)/)), '"')),
 

@@ -1,0 +1,20 @@
+=== literals
+255 255 0 10 -16 18446744073709551615 15 [31, 1]
+!! it.ella:1:10: error[syntax]: 0x is followed by hexadecimal digits, as in 0xff
+
+!! it.ella:1:10: error[syntax]: 0b is followed by #time and #time, as in 0b1010
+
+=== element by element
+[8, 2, 1, 62] [14, 11, -1, 9223372036854775807] [6, 9, -2, 9223372036854775745] [-13, -11, 0, -9223372036854775808] [12, 10, 15, 15]
+[1, 256, -9223372036854775808] [6, 5, -1, 4611686018427387903] [[1, 2], [4, 8]]
+in order: [true, true, true, true]
+reduced: 8 63 -9223372036854775802 [[5, 5]]
+of bytes: [254, 253, 0]  a function in it: [28, 26, 31, 31]
+LangError: array: a shift is by 0 to 63 bits
+LangError: &: elements of 'i64 and of 'f64 don't mix: int->float makes floats of integers
+LangError: |: elements of 'i64 and of 'bool don't mix: int->float makes floats of integers
+fn(a, b):
+    dotted_call(<['bit_or, ['bit_and, ['bit_not, 0], ['bit_shl, 1, 2]], 3]>, list(a, b, 2, 255))
+=== a CRC-32, its polynomial in hexadecimal
+384 bytes: 261257690 true
+its check value, of 123456789: true

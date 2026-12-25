@@ -354,9 +354,10 @@ lambda, `f(a) fn(x):` followed by a block, is the last argument of the call, as 
 the call's in `$f(a) fn(x):` (47b).
 
 **Numbers** (80) are integers, `42`, or floats: a `.` followed by digits, an exponent or both, `1.5`, `2.5e-3`, `1e10`.
-`-1.5` is unary minus on `1.5`, read as the literal. An integer and a float don't mix, so `x + 1` on a float is an
-error and `x + 1.0` isn't. The infinities and NaN have no surface literal; they print as `+inf.0`, `-inf.0` and
-`+nan.0`, as the S-expression reader reads them.
+`0xff` and `0b1010` are integers too, written in hexadecimal and in binary (133c); they print in decimal. `-1.5` is
+unary minus on `1.5`, read as the literal. An integer and a float don't mix, so `x + 1` on a float is an error and
+`x + 1.0` isn't. The infinities and NaN have no surface literal; they print as `+inf.0`, `-inf.0` and `+nan.0`, as the
+S-expression reader reads them.
 
 **A block in brackets** (47b). A line inside `(` or `[` that ends with `:`, followed by a line indented past the
 enclosing block, opens a block, as it would outside brackets: a lambda passed in the middle of a call, a bracket of

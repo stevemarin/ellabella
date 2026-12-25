@@ -624,3 +624,27 @@ def pad(s, n: int = 2 ** 3): f"{s:<8} {n}# {{ok}}"
           (binary_expression
             (number)
             (number)))))))
+
+================================================================================
+Bits, by element, and in hexadecimal
+================================================================================
+
+mask = a .& 0xff .^ b .<< 0b11
+flip = .~a
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (number))
+      (binary_expression
+        (identifier)
+        (number))))
+  (assignment
+    (identifier)
+    (unary_expression
+      (identifier))))

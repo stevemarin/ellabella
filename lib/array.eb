@@ -19,8 +19,8 @@
 (import "ndarray.ella")
 (export array array-of full shape rank size elements reshape transpose permute broadcast broadcast-shape contiguous
         array-kind array-strides array-apply array-map array-fused matrix-product
-        array-sum array-product array-least array-greatest array-all array-any
-        sum product least greatest all any array-as indexed kind-size
+        array-sum array-product array-least array-greatest array-all array-any array-bits-and array-bits-or array-bits-xor
+        sum product least greatest all any bits-and bits-or bits-xor array-as indexed kind-size
         array-sorted array-sort-order array-cumulative arrays-joined stacked array-with-part search-sorted search-after
         sorted sort-order joined with-part cumulative-sum cumulative-product cumulative-least cumulative-greatest)
 
@@ -42,6 +42,9 @@
 (def~ (greatest . args) (reduction "greatest" `array-greatest args))
 (def~ (all . args) (reduction "all" `array-all args))
 (def~ (any . args) (reduction "any" `array-any args))
+(def~ (bits-and . args) (reduction "bits_and" `array-bits-and args))   ; (133c)
+(def~ (bits-or . args) (reduction "bits_or" `array-bits-or args))
+(def~ (bits-xor . args) (reduction "bits_xor" `array-bits-xor args))
 (def~ (array-as k a) `(array-converted ~(code-of k nil) ~(reduced a)))
 (def~ (sorted . args) (reduction "sorted" `array-sorted args))              ; (139b)
 (def~ (sort-order . args) (reduction "sort_order" `array-sort-order args))
@@ -76,8 +79,9 @@
   (fn (spec) (if (pair? spec) (gen-app `list (map (fn (x) (if (pair? x) `(cons ~(lift (car x)) ~(cdr x)) (lift x))) spec)) (lift spec))))
 (def~ index-named? (fn (d names) (if (pair? d) (or (index-named? (car d) names) (index-named? (cdr d) names)) (index-in? d names))))
 (def~ index-in? (fn (x xs) (if (null? xs) #f (or (equal? x (car xs)) (index-in? x (cdr xs))))))
-(def~ index-ops '((+ 2) (- 2) (* 2) (/ 2) (// 2) (float-div 2) (mod 2) (< 2) (<= 2) (> 2) (>= 2) (equal? 2) (not 1) (and 2) (or 2) (if 3)))
-(def~ index-folds (list (cons 'sum `array-sum) (cons 'product `array-product) (cons 'least `array-least) (cons 'greatest `array-greatest) (cons 'all `array-all) (cons 'any `array-any)))
+(def~ index-ops '((+ 2) (- 2) (* 2) (/ 2) (// 2) (float-div 2) (mod 2) (< 2) (<= 2) (> 2) (>= 2) (equal? 2) (not 1) (and 2) (or 2) (if 3) (bit-and 2) (bit-or 2) (bit-xor 2) (bit-shl 2) (bit-sar 2) (bit-not 1) (%bar 2)))
+(def~ index-folds (list (cons 'sum `array-sum) (cons 'product `array-product) (cons 'least `array-least) (cons 'greatest `array-greatest) (cons 'all `array-all) (cons 'any `array-any)
+                       (cons 'bits-and `array-bits-and) (cons 'bits-or `array-bits-or) (cons 'bits-xor `array-bits-xor)))
 (def~ index-assoc (fn (x xs) (cond ((null? xs) #f) ((eq? x (car (car xs))) (car xs)) (else (index-assoc x (cdr xs))))))
 (def~ index-parts                     ; the trees of ss: (trees . leaves)
   (fn (ss names acc)

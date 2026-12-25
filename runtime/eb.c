@@ -5449,7 +5449,7 @@ static const eb_cell *eb_ablock_in(const eb_ain *x, int64_t at, int64_t step, in
 }
 enum { A_ADD, A_SUB, A_MUL, A_FADD, A_FSUB, A_FMUL, A_FDIV, A_IDIV, A_MOD, A_LT, A_LE, A_EQ, A_FLT, A_FLE, A_FEQ, A_NOT, A_AND,
        A_OR, A_NEG, A_FNEG, A_SQRT, A_EXP, A_LOG, A_SIN, A_COS, A_TAN, A_ATAN, A_FLOOR, A_CEIL, A_TRUNC, A_ROUND, A_ATAN2, A_POW,
-       A_FLOAT, A_INT, A_SAME, A_FSAME, A_IF, A_LET, A_RATIO, A_FFLOOR, A_COPY = 50 }; /* A_COPY + k: the block k from the stack's bottom, again (139a) */
+       A_FLOAT, A_INT, A_SAME, A_FSAME, A_IF, A_LET, A_RATIO, A_FFLOOR, A_XOR, A_SHL, A_SAR, A_BNOT, A_COPY = 50 }; /* A_COPY + k: the block k from the stack's bottom, again (139a) */
 static void eb_aover(void) { eb_trap("array: integer overflow: an element is 64 bits"); }
 /* the result may be an operand's own block, element on element: ivdep */
 #define EB_AEACH(e) do { _Pragma("GCC ivdep") for (int64_t i = 0; i < n; i++) e; } while (0)
@@ -5505,6 +5505,15 @@ EB_AFAST static void eb_aop(int op, eb_cell *r, const eb_cell *a, const eb_cell 
   case A_NOT: EB_AEACH(r[i].i = !a[i].i); break;
   case A_AND: EB_AEACH(r[i].i = a[i].i & b[i].i); break;
   case A_OR: EB_AEACH(r[i].i = a[i].i | b[i].i); break;
+  case A_XOR: EB_AEACH(r[i].i = a[i].i ^ b[i].i); break; /* bits (133c): & and | are A_AND's and A_OR's */
+  case A_BNOT: EB_AEACH(r[i].i = ~a[i].i); break;
+  case A_SHL:
+  case A_SAR:
+    for (int64_t i = 0; i < n; i++) bad |= (uint64_t)b[i].i & ~(uint64_t)63;
+    if (bad) eb_trap("array: a shift is by 0 to 63 bits");
+    if (op == A_SHL) EB_AEACH(r[i].i = (int64_t)((uint64_t)a[i].i << b[i].i));
+    else EB_AEACH(r[i].i = a[i].i >> b[i].i);
+    break;
   case A_SQRT: EB_AEACH(r[i].f = sqrt(a[i].f)); break;
   case A_EXP: EB_AEACH(r[i].f = exp(a[i].f)); break;
   case A_LOG: EB_AEACH(r[i].f = log(a[i].f)); break;
@@ -5532,7 +5541,7 @@ EB_AFAST static void eb_aop(int op, eb_cell *r, const eb_cell *a, const eb_cell 
   if (bad >> 63) eb_aover();
 }
 static int eb_aarity(int op) {
-  return op == A_IF ? 3 : (op == A_NOT || (op >= A_NEG && op <= A_ROUND) || op == A_FLOAT || op == A_INT) ? 1 : 2;
+  return op == A_IF ? 3 : (op == A_NOT || (op >= A_NEG && op <= A_ROUND) || op == A_BNOT || op == A_FLOAT || op == A_INT) ? 1 : 2;
 }
 /* n elements of the program from at (the inputs' places) along the last
    axis; the result is where it says, out if it can be */
@@ -5684,15 +5693,16 @@ EB_AFAST static double eb_asum_block(const eb_cell *p, int64_t n) {
 static eb_cell eb_afirst(int op, int flt) {
   eb_cell z;
   if (flt) z.f = op == 0 ? 0.0 : op == 1 ? 1.0 : op == 2 ? INFINITY : -INFINITY;
-  else z.i = op == 0 || op == 5 ? 0 : op == 1 || op == 4 ? 1 : op == 2 ? INT64_MAX : INT64_MIN;
+  else z.i = op == 0 || op == 5 || op > 6 ? 0 : op == 6 ? -1 : op == 1 || op == 4 ? 1 : op == 2 ? INT64_MAX : INT64_MIN;
   return z;
 }
 /* r[i] = r[i] op p[i] */
 EB_AFAST static void eb_ajoin(int op, int flt, eb_cell *restrict r, const eb_cell *restrict p, int64_t n) {
   int64_t i;
   if (op < 2) { eb_aop(flt ? (op ? A_FMUL : A_FADD) : (op ? A_MUL : A_ADD), r, r, p, 0, n); return; }
-  if (op == 4) for (i = 0; i < n; i++) r[i].i &= p[i].i;
-  else if (op == 5) for (i = 0; i < n; i++) r[i].i |= p[i].i;
+  if (op == 4 || op == 6) for (i = 0; i < n; i++) r[i].i &= p[i].i; /* 6, 7 and 8: of bits (133c) */
+  else if (op == 8) for (i = 0; i < n; i++) r[i].i ^= p[i].i;
+  else if (op == 5 || op == 7) for (i = 0; i < n; i++) r[i].i |= p[i].i;
   else if (flt && op == 2) for (i = 0; i < n; i++) r[i].f = (p[i].f < r[i].f) | (p[i].f != p[i].f) ? p[i].f : r[i].f;
   else if (flt) for (i = 0; i < n; i++) r[i].f = (p[i].f > r[i].f) | (p[i].f != p[i].f) ? p[i].f : r[i].f;
   else if (op == 2) for (i = 0; i < n; i++) r[i].i = p[i].i < r[i].i ? p[i].i : r[i].i;

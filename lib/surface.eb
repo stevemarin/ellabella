@@ -90,6 +90,9 @@
            (cond ((and (> depth 0) (after-colon? out)) (block-in-brackets s (+ i 1) (+ line 1) depth stack out (pos line s i)))
                  ((> depth 0) (lex s (+ i 1) (+ line 1) depth stack out))
                  (else (line-start s (+ i 1) (+ line 1) stack out (pos line s i)))))
+          ((based? s i)                                  ; 0xff, 0b1010 (133c)
+           (let j (name-end s (+ i 2))
+             (lex s j line depth stack (cons (tok 'num (based-number s (+ i 2) j (if (= (at s (+ i 1)) #\x) 16 2) 0 line) (pos line s i)) out))))
           ((digit? c)
            (let* ((j (digits-end s i)) (k (float-end s j)))
              (lex s k line depth stack
@@ -126,6 +129,12 @@
           ((and (= (at s k) #\e) (or (= (at s (+ k 1)) #\+) (= (at s (+ k 1)) #\-)) (digit? (at s (+ k 2))))
            (digits-end s (+ k 2)))
           (else k))))
+(def (based? s i) (and (= (at s i) #\0) (and (or (= (at s (+ i 1)) #\x) (= (at s (+ i 1)) #\b)) (name-byte? (at s (+ i 2))))))
+(def (based-number s i j base acc line)
+  (if (= i j) acc
+      (let d (hex-value (at s i))
+        (if (or (< d 0) (>= d base)) (lex-error (pos line s i) (if (= base 16) "0x is followed by hexadecimal digits, as in 0xff" "0b is followed by 0s and 1s, as in 0b1010"))
+            (based-number s (+ i 1) j base (+ (* acc base) d) line)))))
 (def (number s i j acc) (if (= i j) acc (number s (+ i 1) j (+ (* acc 10) (- (string-ref s i) #\0)))))
 (def (name-end s i)                   ; vector->list is a name: -> followed by a letter
   (cond ((name-byte? (at s i)) (name-end s (+ i 1)))
@@ -251,14 +260,15 @@
 ;; Operators: two bytes first. ( ) [ ] , : ` $ get names of their own.
 (def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." "<<" ">>" "//" "**"))
 (def (dotted-op s i)                   ; a .+ b, element by element (139): the longest at i, or #f
-  (letrec go (fn (os) (cond ((null? os) #f) ((starts-at? s i (symbol->string (car os))) (car os)) (else (go (cdr os))))) (if (= (at s i) #\.) (go (if (dotted-word? s i) '(.and .or .not .== .!= .<= .>= .+ .- .* .// ./ .% .< .>) '(.== .!= .<= .>= .+ .- .* .// ./ .% .< .>))) #f)))
+  (letrec go (fn (os) (cond ((null? os) #f) ((starts-at? s i (dotted-text-of (car os))) (car os)) (else (go (cdr os))))) (if (= (at s i) #\.) (go (if (dotted-word? s i) '(.and .or .not .<< .>> .== .!= .<= .>= .+ .- .* .// ./ .% .< .> .& .^ .~ .bar) '(.<< .>> .== .!= .<= .>= .+ .- .* .// ./ .% .< .> .& .^ .~ .bar))) #f)))
+(def (dotted-text-of o) (if (eq? o '.bar) ".|" (symbol->string o)))
 (def (spaced? c) (or (= c #\space) (= c #\newline) (= c -1)))
 (def (lex-op s i line depth stack out)
   (let two (if (< (+ i 1) (string-length s)) (substring s i (+ i 2)) "")
     (cond
       ((starts-at? s i ">>>") (lex s (+ i 3) line depth stack (cons (tok 'op '>>> (pos line s i)) out)))
       ((starts-at? s i "..=") (lex s (+ i 3) line depth stack (cons (tok 'op '..= (pos line s i)) out)))
-      ((sym? (dotted-op s i)) (let o (dotted-op s i) (lex s (+ i (string-length (symbol->string o))) line depth stack (cons (tok 'op o (pos line s i)) out))))
+      ((sym? (dotted-op s i)) (let o (dotted-op s i) (lex s (+ i (string-length (dotted-text-of o))) line depth stack (cons (tok 'op o (pos line s i)) out))))
       ((member? two two-byte-ops)
         (lex s (+ i 2) line depth stack (cons (tok 'op (string->symbol two) (pos line s i)) out)))
       ((= (at s i) #\.)                ; a . b, a pair (84); a.b, a record's field (94)
@@ -494,7 +504,8 @@
 ;; Lowest first: or, and, not, comparison, .., |, ^, &, << >>, + -, * / %, unary - ~ and $, then
 ;; calls and indexes; ** binds tighter than a - before it, not one after it (151).
 (def (expr p i) (with-expr p i))
-(def (bar-expr p i)                     ; a | b: (%bar a b), a type's (118a); elsewhere bit-or, by the prelude's splice (133b)
+(def (bar-expr p i) (binary p i plain-bar '((.bar (bit-or)))))   ; a .| b, arrays' (133c)
+(def (plain-bar p i)                    ; a | b: (%bar a b), a type's (118a); elsewhere bit-or, by the prelude's splice (133b)
   (let e (xor-expr p i)
     (if (op? p (cdr e) 'bar)
         (letrec go (fn (acc j) (if (op? p j 'bar) (let r (xor-expr p (+ j 1)) (go (cons (car r) acc) (cdr r)))
@@ -588,9 +599,9 @@
                 (let at (lno p (cdr l))
                   (cons (mk at (list 'range (car l) (if (eq? o '..) (car r) (mk at (list '+ (car r) 1)))))
                         (cdr r)))))))))
-(def (xor-expr p i) (binary p i amp-expr '((^ bit-xor))))   ; words of 64 bits (133b), as Python has them; >> keeps the sign
-(def (amp-expr p i) (binary p i shift-expr '((& bit-and))))
-(def (shift-expr p i) (binary p i sum '((<< bit-shl) (>> bit-sar))))
+(def (xor-expr p i) (binary p i amp-expr '((^ bit-xor) (.^ (bit-xor)))))   ; words of 64 bits (133b), as Python has them; >> keeps the sign
+(def (amp-expr p i) (binary p i shift-expr '((& bit-and) (.& (bit-and)))))
+(def (shift-expr p i) (binary p i sum '((<< bit-shl) (>> bit-sar) (.<< (bit-shl)) (.>> (bit-sar)))))
 (def (sum p i) (binary p i term '((+ +) (- -) (+% +%) (-% -%) (.+ (+)) (.- (-)))))
 (def (term p i) (binary p i unary '((* *) (/ float-div) (// //) (% mod) (*% *%) (.* (*)) (./ (float-div)) (.// (//)) (.% (mod)) (atsign matmul))))
 (def (op-of p i table)              ; the eb name of the operator at i, or #f
@@ -608,6 +619,7 @@
          (let e (unary p (+ i 1))
            (cons (if (num? (car e)) (- (car e)) (mk (lno p i) (list '- (car e)))) (cdr e))))
         ((op? p i (string->symbol "~")) (let e (unary p (+ i 1)) (cons (mk (lno p i) (list 'bit-not (car e))) (cdr e))))
+        ((op? p i '.~) (let e (unary p (+ i 1)) (cons (mk (lno p i) (list 'dotted 'bit-not (car e))) (cdr e))))
         ((op? p i '.-) (let e (unary p (+ i 1)) (cons (mk (lno p i) (list 'dotted 'negate (car e))) (cdr e))))
         (else (let l (operand p i)
                 (if (op? p (cdr l) '**) (let r (unary p (+ (cdr l) 1)) (cons (mk (lno p (cdr l)) (list '** (car l) (car r))) (cdr r))) l)))))   ; a ** b ** c is a ** (b ** c) (151)

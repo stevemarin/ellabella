@@ -89,7 +89,7 @@
           ((op-byte? c) (op-end s i))
           ((= c #\() (datum-end s (+ i 1) 1))
           (else i))))
-(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." ".+" ".-" ".*" "./" ".%" ".<" ".>" "<<" ">>" "//" "**"))
+(def two-byte-ops '("==" "!=" "<=" ">=" "+%" "-%" "*%" "->" "=>" ".." ".+" ".-" ".*" "./" ".%" ".<" ".>" ".&" ".|" ".^" ".~" "<<" ">>" "//" "**"))
 ;; f"a {e:8}" (151) is one token, as a string is; strings and brackets in its
 ;; { } may hold a " or a }.
 (def (fstring-start? s j) (and (= (at s j) #\f) (= (at s (+ j 1)) #\")))
@@ -108,12 +108,13 @@
 (def (token-end s j)
   (let c (at s j)
     (cond ((fstring-start? s j) (fstring-end s (+ j 2)))
+          ((and (digit? c) (and (= c #\0) (str-in? (substring s (+ j 1) (+ j 2)) '("x" "b")))) (name-end s (+ j 1)))   ; 0xff (133c)
           ((digit? c) (float-end s (digits-end s j)))
           ((letter? c) (name-end s j))
           ((dotted-word? s j) (name-end s (+ j 1)))
           ((= c #\") (string-end s (+ j 1)))
           ((= c #\') (quoted-end s (+ j 1)))
-          ((or (bytes-at? s ">>>" j) (bytes-at? s "..=" j) (bytes-at? s ".==" j) (bytes-at? s ".!=" j) (bytes-at? s ".<=" j) (bytes-at? s ".>=" j) (bytes-at? s ".//" j)) (+ j 3))
+          ((or (bytes-at? s ">>>" j) (bytes-at? s "..=" j) (bytes-at? s ".==" j) (bytes-at? s ".!=" j) (bytes-at? s ".<=" j) (bytes-at? s ".>=" j) (bytes-at? s ".//" j) (bytes-at? s ".<<" j) (bytes-at? s ".>>" j)) (+ j 3))
           ((and (< (+ j 1) (string-length s)) (str-in? (substring s j (+ j 2)) two-byte-ops)) (+ j 2))
           (else (+ j 1)))))
 (def (token-kind s j e)               ; num name str quoted op, or field: p.x, a . without spaces
@@ -174,7 +175,7 @@
                  ((str-in? t '(")" "]" "}")) 'close)
                  ((equal? t ",") 'comma)
                  ((equal? t ":") 'colon)
-                 ((and (equal? t "@") (sym-in? prev '(operand close))) 'binop) ((str-in? t '("$" "`" "@" "~")) 'prefix)
+                 ((and (equal? t "@") (sym-in? prev '(operand close))) 'binop) ((str-in? t '("$" "`" "@" "~" ".~")) 'prefix)
                  ((str-in? t '("-" ".-" ".." "..="))
                   (if (sym-in? prev '(operand close)) (if (str-in? t '("-" ".-")) 'binop 'range) 'prefix))
                  (else 'binop)))

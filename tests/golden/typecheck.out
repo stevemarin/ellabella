@@ -86,6 +86,7 @@ experiments/133-c-bodies.msp                        11         7       0        
 experiments/133a-words.msp                          13         7       0        0
 experiments/133b-bit-operators.ella                  3         3       0        1
 experiments/133b-words-and-tables.msp               19         8       0        0
+experiments/133c-hexadecimal-and-dotted-bits.ella     5         2       0        2
 experiments/134-autotuning.msp                      15         7       0        0
 experiments/135-vectors.msp                         33        23       0        0
 experiments/135a-more-vectors.msp                   20        14       0        0
@@ -211,7 +212,7 @@ experiments/96-checked-formats.ella                 12        12       0        
 experiments/97-parsed-input.ella                     2         0       0        0
 experiments/98-memo.ella                            10         6       0        1
 experiments/99-bignums.ella                          7         5       0        4
-lib/ndarray.ella                                   121        52       0        6
+lib/ndarray.ella                                   125        52       0        6
 lib/npy.ella                                        14        11       0       13
 lib/packages.ella                                   26        14       0        6
 lib/sqlite.ella                                      6         1       0        2
@@ -220,4 +221,4 @@ lib/tasks.ella                                      19         3       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             3189      1521       0      175
+total                                             3198      1523       0      177

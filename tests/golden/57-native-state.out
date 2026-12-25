@@ -9,7 +9,7 @@ sieve 10000: same
 
 === maps
 the prelude's heads: same
-  keys: 565  def~: 215  fn: 455  quote: 367
+  keys: 570  def~: 215  fn: 455  quote: 367
 tally: same
   the: 5  and: 2
 persistent: same
@@ -27,7 +27,7 @@ trying: same
    #f
    #(before (1 2))
 moved 100: same
-   #((99 246440) (198))
+   #((99 246600) (198))
 
 === dead builders are freed
 many 20000: same

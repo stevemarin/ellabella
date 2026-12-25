@@ -139,13 +139,13 @@ negation   = "not" negation | comparison
 comparison = pair [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" | [ "not" ] "in" | ".==" | ".!=" | ".<" | ".<=" | ".>" | ".>=" ) pair ]
 pair       = range [ "." pair ]
 range      = bits [ ( ".." | "..=" ) bits ]
-bits       = xor { "|" xor }
-xor        = and { "^" and }
-and        = shift { "&" shift }
-shift      = sum { ( "<<" | ">>" ) sum }
+bits       = xor { ( "|" | ".|" ) xor }
+xor        = and { ( "^" | ".^" ) and }
+and        = shift { ( "&" | ".&" ) shift }
+shift      = sum { ( "<<" | ">>" | ".<<" | ".>>" ) sum }
 sum        = term { ( "+" | "-" | "+%" | "-%" | ".+" | ".-" ) term }
 term       = unary { ( "*" | "/" | "%" | "*%" | ".*" | "./" | ".%" | "@" ) unary }
-unary      = "-" unary | "~" unary | ".-" unary | operand [ "**" unary ]
+unary      = "-" unary | "~" unary | ".-" unary | ".~" unary | operand [ "**" unary ]
 operand    = "$" operand | postfix
 postfix    = primary { [ "." ] "(" [ args ] ")" | "[" [ keys ] "]" [ "(" [ args ] ")" ] | "." name }
 args       = arg { "," arg }          arg = expr [ ":" type ] [ "=" expr ]    "=" in a def's header only
@@ -728,15 +728,16 @@ any of the six.
 - **Indexing.** Axes and indices count from 0. `a[i, j]` is an element, and with fewer keys, a range `lo..hi` or `_`
   (all of an axis) a **view**: other strides over the same elements, no copy. `transpose`, `permute`, `broadcast` and,
   where the elements are next to each other, `reshape` are views too.
-- **Element by element.** An operator with a dot, `.+ .- .* ./ .% .== .!= .< .<= .> .>=`, and `f.(a, b)` for any
-  function, as in Julia. Shapes are aligned from the last axis and a size of 1 is stretched, as in NumPy; a number goes
-  with any shape, and any other difference is an error naming the shapes, found while the file is built where the
-  arrays are constants. An integer never meets a float. An expression of them is one loop and makes one array: `dotted`
-  hands its whole tree to the array's `dotted` instance. What is stretched within it is computed once. `.and`, `.or`
-  and `.not` are for bools. In `f.(a)`, a def that computes with numbers alone (operators, names for values, `if`, and
-  defs like it) becomes part of the loop; so does a function written there, `(x => x * k).(a)` (139b), of operators,
-  numbers and names of numbers; any other `f` is called for each element, row by row. A large expression, and a
-  reduction of a whole one, is computed by every processor, with the same result.
+- **Element by element.** An operator with a dot, `.+ .- .* ./ .% .& .| .^ .<< .>> .== .!= .< .<= .> .>=` and `.~`
+  (bits, of integers: 133c), and `f.(a, b)` for any function, as in Julia. Shapes are aligned from the last axis and a
+  size of 1 is stretched, as in NumPy; a number goes with any shape, and any other difference is an error naming the
+  shapes, found while the file is built where the arrays are constants. An integer never meets a float. An expression
+  of them is one loop and makes one array: `dotted` hands its whole tree to the array's `dotted` instance. What is
+  stretched within it is computed once. `.and`, `.or` and `.not` are for bools. In `f.(a)`, a def that computes with
+  numbers alone (operators, names for values, `if`, and defs like it) becomes part of the loop; so does a function
+  written there, `(x => x * k).(a)` (139b), of operators, numbers and names of numbers; any other `f` is called for
+  each element, row by row. A large expression, and a reduction of a whole one, is computed by every processor, with
+  the same result.
 - **Index notation** (139a). `array(a[i, k] * v[k] for i, k)` has an element for each `i` and `k`, whose ranges are the
   axes they index: an index along axes of two sizes is an error, as is one no array has. `sum(e for k)`, and the other
   reductions, is over `k`, alone or inside: `array(sum(a[i, k] * b[k, j] for k) for i, j)`. `a[i, i]` is a diagonal,
@@ -745,9 +746,10 @@ any of the six.
   goes where every array has it, and the result's element 0 is for the first such `i`. Any other index of integers is
   computed, `v[ix[i]]` or `a[n - 1 - i]`, checked, and says nothing of how far `i` goes. `sum(a[i, k] * b[k, j] for k)`
   is computed as the matrix product, each element a sum in order.
-- **Reductions.** `sum`, `product`, `least`, `greatest`, `all` and `any` take an array and give a number or a bool, or
-  with `axis: k` an array where that axis has size 1, so it broadcasts against the one it came from. A sum of floats
-  has an order of its own, the same on any machine: blocks of 1024 elements, each by 8 lanes, then the blocks in order.
+- **Reductions.** `sum`, `product`, `least`, `greatest`, `all`, `any`, and for bits `bits_and`, `bits_or` and
+  `bits_xor` (133c), take an array and give a number or a bool, or with `axis: k` an array where that axis has size 1,
+  so it broadcasts against the one it came from. A sum of floats has an order of its own, the same on any machine:
+  blocks of 1024 elements, each by 8 lanes, then the blocks in order.
 - **`a @ b`** is the matrix product; a vector is a row on the left and a column on the right.
 - **Order and parts** (139b). `sorted(a)`, `sort_order(a)` (where each was) and `cumulative_sum`, `_product`, `_least`
   and `_greatest` are along the last axis, or `axis: k`. `search_sorted(row, x)` is how many of a sorted row are less

@@ -590,6 +590,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   different types: it gives back the names of the parameters to be `i64` (`'widen`), and `cg-function` infers with
   them. A table of records is an array of the record's struct (`kc-table-record`, `table-item`), a string in one a
   pointer and a length, and `equal?` on two strings is `msp_same`.
+- Since 133c a dotted bar is the token `.bar` in surface.eb, for the reason `|` has a name of its own: `dotted-text-of`
+  gives its text back. The plain operators and the dotted ones share a level in the parser, and a leaf's tree has
+  `%bar` for a bar, which ndarray.ella's tables read as `bit-or`. The array loop's operations 41 to 44 (runtime/eb.c)
+  are the bit operators C's `&` and the bar of two bools didn't cover already, and reductions 6 to 8 are the bits'.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

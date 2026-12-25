@@ -7,7 +7,7 @@
 # strides over the same elements, and no copy.
 
 export array array_of full shape rank size elements reshape transpose permute broadcast broadcast_shape contiguous
-export array_kind array_sum array_product array_least array_greatest array_all array_any array_strides array_apply array_map array_fused matrix_product
+export array_kind array_sum array_product array_least array_greatest array_all array_any array_bits_and array_bits_or array_bits_xor array_strides array_apply array_map array_fused matrix_product
 export array_packed array_whole array_zeros array_of_data array_within kind_size  # for lib/array-kernel.eb and lib/npy.ella
 export array_converted index_held index_array  # for lib/array.eb's splices
 export array_sorted array_sort_order array_cumulative arrays_joined stacked array_with_part search_sorted search_after  # (139b)
@@ -264,15 +264,17 @@ def broadcast(a, s):
 # A tree of operations is a leaf's number, or [op, tree, ...]. It runs as one
 # loop (runtime/eb.c's array-fuse), which allocates only its result: prog is
 # its operations after their operands, a number >= 100 a leaf's elements.
-def int_ops(): '((same 35) (+ 0) (- 1) (* 2) (/ 7) (// 7) (float-div 39) (mod 8) (< 9) (<= 10) (equal? 11) (negate 18) (int->float 33) (if 37))
+def int_ops(): '((same 35) (+ 0) (- 1) (* 2) (/ 7) (// 7) (float-div 39) (mod 8) (< 9) (<= 10) (equal? 11) (negate 18) (int->float 33) (if 37)
+                 (bit-and 16) (bit-or 17) (bit-xor 41) (bit-shl 42) (bit-sar 43) (bit-not 44) (%bar 17))
 def float_ops(): '((same 36) (+ 3) (- 4) (* 5) (/ 6) (float-div 6) (// 40) (< 12) (<= 13) (equal? 14) (negate 19) (sqrt 20) (exp 21) (log 22) (sin 23) (cos 24) (tan 25) (atan 26)
                    (floor 27) (ceiling 28) (truncate 29) (round 30) (atan2 31) (pow 32) (float->int 34) (if 37))
 def bool_ops(): '((same 35) (equal? 11) (not 15) (and 16) (or 17) (if 37))
-def op_text(op): if op == 'equal? or op == 'same: "==" elif op == 'mod: "%" elif op == 'negate: "-" elif op == 'float_div: "/" else: symbol->string(op)
+def op_text(op): if op == 'equal? or op == 'same: "==" elif op == 'mod: "%" elif op == 'negate: "-" elif op == 'float_div: "/" elif assq(op, bit_texts()) != false: cdr(assq(op, bit_texts())) else: symbol->string(op)
+def bit_texts(): [cons('bit_and, "&"), cons('bit_or, "|"), cons('%bar, "|"), cons('bit_xor, "^"), cons('bit_shl, "<<"), cons('bit_sar, ">>"), cons('bit_not, "~")]
 def op_kind(op, k): if op == '< or op == '<= or op == 'equal? or op == 'same: 'bool elif op == 'int->float or op == 'float_div: 'f64 elif op == 'float->int or op == '//: 'i64 else: k
 def op_arity(op): if op == 'if: 3 elif assq(
     op,
-    '((+ 0) (- 0) (* 0) (/ 0) (// 0) (float-div 0) (mod 0) (< 0) (<= 0) (equal? 0) (same 0) (and 0) (or 0) (atan2 0) (pow 0))
+    '((+ 0) (- 0) (* 0) (/ 0) (// 0) (float-div 0) (mod 0) (< 0) (<= 0) (equal? 0) (same 0) (and 0) (or 0) (atan2 0) (pow 0) (bit-and 0) (bit-or 0) (bit-xor 0) (bit-shl 0) (bit-sar 0) (%bar 0))
 ) != false: 2 else: 1
 def assq(k, xs): if null?(xs): false elif car(car(xs)) == k: car(xs) else: assq(k, cdr(xs))
 
@@ -582,6 +584,9 @@ def array_least(a, axis): reduce("least", 2, '((i64) (f64)), a, axis)
 def array_greatest(a, axis): reduce("greatest", 3, '((i64) (f64)), a, axis)
 def array_all(a, axis): reduce("all", 4, '((bool)), a, axis)
 def array_any(a, axis): reduce("any", 5, '((bool)), a, axis)
+def array_bits_and(a, axis): reduce("bits_and", 6, '((i64)), a, axis)
+def array_bits_or(a, axis): reduce("bits_or", 7, '((i64)), a, axis)
+def array_bits_xor(a, axis): reduce("bits_xor", 8, '((i64)), a, axis)
 
 ## The matrix product: `[n, m]` by `[m, k]` is `[n, k]`. A vector on the left is a
 ## row, on the right a column, and that axis isn't in the result: two vectors

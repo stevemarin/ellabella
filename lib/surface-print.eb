@@ -307,6 +307,7 @@
   (let* ((o (cadr e)) (o2 (if (eq? o '!=) (list '!= "!=" 4) (if (sym? o) (assoc o binary-ops) #f))))
     (cond ((and (pair? o2) (= (length e) 4)) (binary (string-append "." (cadr o2)) (caddr o2) (caddr e) (cadr (cddr e)) p))
           ((and (eq? o 'not) (= (length e) 3)) (let a (ex (caddr e) 3) (if (str? a) (paren (string-append ".not " a) 3 p) #f)))
+          ((and (eq? o 'bit-not) (= (length e) 3)) (let a (ex (caddr e) 7) (if (str? a) (paren (string-append ".~" a) 7 p) #f)))
           ((and (eq? o 'negate) (= (length e) 3)) (let a (ex (caddr e) 7) (if (str? a) (paren (string-append ".-" a) 7 p) #f)))
           ((and (pair? o) (= (length o) 2))
            (let* ((f (ex (cadr o) 8)) (as (map (fn (a) (ex a 0)) (cddr e))))
