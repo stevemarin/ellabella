@@ -1103,10 +1103,9 @@ A review on 25 December 2026, once 143–154, their second halves and 103 were d
 [language-review.md](language-review.md) has what it saw. 155 and 156 come first: one is code that is accepted and does
 nothing, the other what most ordinary programs run into.
 
-| exp | step                          | acceptance test                                                                                                                                                                                                                                                                                                             |
-| --- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 161 | the command line helps        | `eb --help`, `eb help` and `eb` with no arguments list the commands; `eb help NAME` tells about one; a file that isn't there is named, with the command or file nearest to it. `:help` in the REPL lists all it has. The acceptance test: each command that the launcher takes is in the list, checked against the launcher |
-| 162 | a suite that takes 20 minutes | The tests that measure time run alone after the rest, so a failure means something; the erasure check of the longest experiments is split into parts that run beside each other. The acceptance test: three runs in a row with no failure to rerun, each under 20 minutes on 16 processors                                  |
+| exp | step                          | acceptance test                                                                                                                                                                                                                                                                            |
+| --- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 162 | a suite that takes 20 minutes | The tests that measure time run alone after the rest, so a failure means something; the erasure check of the longest experiments is split into parts that run beside each other. The acceptance test: three runs in a row with no failure to rerun, each under 20 minutes on 16 processors |
 
 ## 7. Decisions (settled 9 December 2026)
 

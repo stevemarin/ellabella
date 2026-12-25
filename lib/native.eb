@@ -1612,7 +1612,11 @@
                                                    (if (str? (vector-ref s 6)) (vector-ref s 6) "session.img"))
                                              out write)
                                   (go)))
-                             ((bytes-at? text ":" 0) (do (out (string-append "!! " text ": the commands are :save [file] and :quit")) (go)))
+                             ((equal? text ":help")
+                              (do (each-of out '("a line is run, and its value shown; a line that ends with : begins a block, which an empty line ends"
+                                                 ":save [file]  write the session to file, which eb repl file goes on with"
+                                                 ":help         this list" ":quit         end the session, as the end of the input does")) (go)))
+                             ((bytes-at? text ":" 0) (do (out (string-append "!! " text ": the commands are :save [file], :help and :quit")) (go)))
                              (else (do (repl-input s text out) (go))))))
           (go)))))
 ;; The next line, or #f at the end: with prompt, p written first (stdout is

@@ -138,6 +138,7 @@ tools/release.sh [dir]                      # build/release/eb-VERSION-linux-x86
 ./eb check [--json] [--stdin] file.ella     # build it, not run it (107): its errors; --json: them and its names; --stdin: the editor's text
 ./eb doc [--check | --test] file.ella [page.md]  # its page from its ## comments (108); --check: page.md current, every export documented; --test: its examples
 ./eb repl [session.img]                     # a REPL (109): stdin's inputs in one session; :save writes session.img, which a start restores
+./eb help [name]                            # the commands, or the script's comment about one (161)
 build/native/eb --build | --seed            # the native program builds itself (62b), or writes bootstrap/eb-seed.c
 make stencils                               # runtime/stencils.c compiled by clang, its bytes into runtime/eb.c (122)
 python3 tests/all.py [--self] [--no-verify] [NAME ...]  # every harness at once (self if asked), mypy, ruff; reuses unchanged runs

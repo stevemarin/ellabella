@@ -30,6 +30,7 @@
 #   ./eb --sanitize file [arg ...]         the C it calls (a library's, a kernel's) and compiles to (132b), built with
 #                                          the address and undefined-behaviour sanitizers (132a): what
 #                                          they find is told, and ends the run
+#   ./eb help [name]                       the commands, or what is said here of one (161)
 #   ./eb --version                         its version, and its sources' digest (142)
 #   ./eb --self ...                        with eb1, the native program built by the native program (62)
 #
@@ -54,6 +55,98 @@ export LC_ALL=C
 
 ROOT=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")  # through the link tools/install.sh makes (142)
 CACHE=$ROOT/build/native
+
+# the commands (161): what help lists, and what a slip is compared with
+commands() {
+  cat <<'EOF'
+eb file.ella [arg ...]                run a program
+eb check file.ella                    find its errors without running it
+eb fmt [--check] file.ella ...        format files in place
+eb --test file.ella                   run its tests
+eb repl [session.img]                 try things out, a line at a time
+eb debug file.ella [arg ...]          run it under the debugger
+eb doc file.ella [page.md]            write its page from its doc comments
+eb build file.ella [dir/name]         write its kernels as C
+eb lock | fetch | vendor [dir]        the packages of dir's eb.json: find them, get them, keep them with the program
+eb outdated | update [dir [name ...]] the packages that have newer commits, and those commits taken
+eb add dir name address [subdir]      a package put in dir's eb.json
+eb help [name]                        this list, or more about one command
+eb --version                          its version
+EOF
+}
+
+# help name: the header's lines about ./eb name, and those indented after them
+help_about() {
+  awk -v name="$1" '
+    !/^#/ { exit }
+    /^#   \.\/eb/ { line = substr($0, 5); n = split(line, w, " "); on = 0
+      for (i = 2; i <= n && i <= 3; i++) if (w[i] == name || w[i] == "--" name) on = 1 }
+    !/^#   / { on = 0 }
+    on { print substr($0, 5) }' "$ROOT/eb"
+}
+
+# the edit distance of two words
+distance() {
+  local a=$1 b=$2 i j prev cur row
+  row=()
+  for ((j = 0; j <= ${#b}; j++)); do row[j]=$j; done
+  for ((i = 1; i <= ${#a}; i++)); do
+    prev=${row[0]}
+    row[0]=$i
+    for ((j = 1; j <= ${#b}; j++)); do
+      cur=${row[j]}
+      [[ ${a:i-1:1} == "${b:j-1:1}" ]] || prev=$((prev + 1))
+      ((cur + 1 < prev)) && prev=$((cur + 1))
+      ((row[j - 1] + 1 < prev)) && prev=$((row[j - 1] + 1))
+      row[j]=$prev
+      prev=$cur
+    done
+  done
+  printf '%s\n' "${row[${#b}]}"
+}
+
+# nearest word candidate ...: the candidate a slip or two from word, if any
+nearest() {
+  local word=$1 best= most=$((${#1} < 4 ? 1 : ${#1} < 9 ? 2 : 3)) c d
+  shift
+  for c in "$@"; do
+    ((${#c} - ${#word} <= most && ${#word} - ${#c} <= most)) || continue
+    d=$(distance "$word" "$c")
+    ((d <= most)) && best=$c most=$((d - 1))
+  done
+  printf '%s\n' "$best"
+}
+
+COMMANDS=(build check fmt debug doc repl lock fetch vendor outdated update add help)
+
+no_file() { # what was given isn't there (161)
+  local near dir names=()
+  dir=$(dirname "$1")
+  near=$([[ $1 == */* || $1 == *.* ]] || nearest "$1" "${COMMANDS[@]}")
+  if [[ -z $near && -f $1.ella ]]; then
+    near=$1.ella
+  elif [[ -z $near && -d $dir ]]; then
+    mapfile -t names < <(cd "$dir" && compgen -G '*.ella' | head -n 200)
+    near=$(nearest "$(basename "$1")" ${names[@]+"${names[@]}"})
+    [[ -z $near || $1 != */* ]] || near=$dir/$near
+  fi
+  echo "!! eb: there is no file $1$([[ $1 == */* || $1 == *.* ]] || echo ", and no such command")${near:+: did you mean $near?}"
+  [[ -n $near ]] || echo "    eb help lists the commands"
+  exit 2
+}
+
+case ${1:-} in
+  -h | --help | help)
+    if (($# > 1)); then
+      about=$(help_about "${2#--}")
+      [[ -n $about ]] || { near=$(nearest "$2" "${COMMANDS[@]}"); echo "!! eb: there is no command $2${near:+: did you mean $near?}"; exit 2; }
+      printf '%s\n' "$about"
+    else
+      commands
+    fi
+    exit
+    ;;
+esac
 SEED=$ROOT/bootstrap/eb-seed.c
 CC=(cc -O2 -std=c11 -D_POSIX_C_SOURCE=199309L)  # runtime/eb.c's c-compile's
 
@@ -197,6 +290,7 @@ fi
 # signal's said, since a program chooses its own (exit, 101)
 run() {
   local path status=0
+  [[ -e $1 || " ${FLAGS[*]-} " == *" --stdin "* ]] || no_file "$1"   # an editor's file may not be written yet
   path=$(realpath "$1")
   shift
   (cd "$(dirname "$path")" && exec ${SANITIZED[@]+"${SANITIZED[@]}"} "$WANT" ${FLAGS[@]+"${FLAGS[@]}"} "$@" "$path" \
@@ -289,4 +383,6 @@ fi
 
 if ((${#FILES[@]})); then
   run "${FILES[0]}" || exit
+elif ((${#ARGS[@]} == 0 && !SELF)); then
+  commands
 fi

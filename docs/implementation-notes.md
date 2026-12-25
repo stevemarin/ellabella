@@ -676,6 +676,8 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   too.
 - Since 160 surface.eb's `plain-type` reads the types of a def, a `fn` and a binding, and refuses a sized one; a
   record's fields are read by `type-datum`, as before.
+- Since 161 `./eb help` is answered by the script before the native program is looked for: the list is its `commands`,
+  and `eb help NAME` prints the lines about NAME of the comment it begins with.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

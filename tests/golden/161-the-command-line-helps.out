@@ -1,0 +1,59 @@
+=== the list
+$ eb help
+eb file.ella [arg ...]                run a program
+eb check file.ella                    find its errors without running it
+eb fmt [--check] file.ella ...        format files in place
+eb --test file.ella                   run its tests
+eb repl [session.img]                 try things out, a line at a time
+eb debug file.ella [arg ...]          run it under the debugger
+eb doc file.ella [page.md]            write its page from its doc comments
+eb build file.ella [dir/name]         write its kernels as C
+eb lock | fetch | vendor [dir]        the packages of dir's eb.json: find them, get them, keep them with the program
+eb outdated | update [dir [name ...]] the packages that have newer commits, and those commits taken
+eb add dir name address [subdir]      a package put in dir's eb.json
+eb help [name]                        this list, or more about one command
+eb --version                          its version
+eb --help and eb the same: true true
+=== each command the script takes
+["fmt", "lock", "fetch", "vendor", "outdated", "update", "add", "doc", "repl", "check", "debug", "build"]
+not listed: []
+without help: []
+=== about one
+$ eb help fmt
+./eb fmt --division file.ella ...      a / of integers written before 147 made //
+./eb fmt --upgrade file.ella ...       names a library gave up written as they are now (docs/stability.md)
+./eb fmt [--check] file.ella ...       format the files in place (106); --check: name
+                                       those it would change, status 1 if any
+$ eb help chekc
+!! eb: there is no command chekc: did you mean check?
+status 2
+=== what isn't there
+$ eb biuld
+!! eb: there is no file biuld, and no such command: did you mean build?
+status 2
+$ eb 161/helo.ella
+!! eb: there is no file 161/helo.ella: did you mean 161/hello.ella?
+status 2
+$ eb 161/hello
+!! eb: there is no file 161/hello: did you mean 161/hello.ella?
+status 2
+$ eb check 161/nothing-like-it.ella
+!! eb: there is no file 161/nothing-like-it.ella
+    eb help lists the commands
+status 2
+$ eb frobnicate
+!! eb: there is no file frobnicate, and no such command
+    eb help lists the commands
+status 2
+=== in the REPL
+> :help
+a line is run, and its value shown; a line that ends with : begins a block, which an empty line ends
+:save [file]  write the session to file, which eb repl file goes on with
+:help         this list
+:quit         end the session, as the end of the input does
+> :hepl
+!! :hepl: the commands are :save [file], :help and :quit
+> 1 + 1
+2
+> :quit
+

@@ -1,0 +1,58 @@
+# 161 — the command line helps
+#
+#   ./eb experiments/161-the-command-line-helps.ella
+#
+# ./eb alone did nothing and said nothing, --help was a file it couldn't
+# find, and the list of commands was the script's own comment. Now eb, eb
+# help and eb --help list the commands, eb help NAME prints that comment's
+# part about one, a file that isn't there is named, with the command or the
+# file nearest to it, and :help in the REPL lists what it has.
+#
+# The acceptance test: the commands that the script takes, read from its
+# text, are each in the list and each have a help of their own.
+
+import "../lib/std.ella" split_lines split_spaces starts_with? contains? trim split filter reject join
+
+def eb(args): run_process(cons("../eb", args), "")
+def told(args):
+    r = eb(args)
+    print("$ eb", join(args, " "))
+    print(trim(cdr(r)))
+    if car(r) != 0: print("status", car(r))
+
+print("=== the list")
+told(["help"])
+print("eb --help and eb the same:", cdr(eb(["--help"])) == cdr(eb(["help"])), cdr(eb([])) == cdr(eb(["help"])))
+
+print("=== each command the script takes")
+# the script asks whether its first word is NAME, or one of ^(a|b)$
+script = split_lines(read_file("../eb"))
+first = "${FILES[0]:-} "
+def between(l, a, b):  # l's part after its first a, up to the b after it
+    rest = split(l, a)
+    if null?(cdr(rest)): none() else: some(car(split(nth(rest, 1), b)))
+def names(l):
+    match between(l, "${FILES[0]:-} == ", " "):
+        some(n): [n]
+        none(): match between(l, "${FILES[0]:-} =~ ^(", ")"):
+            some(ns): split(ns, "|")
+            none(): []
+commands = foldl((acc, l) => append(acc, names(l)), [], script)
+listed = foldl((acc, l) => append(acc, split_spaces(l)), [], split_lines(cdr(eb(["help"]))))
+print(commands)
+print("not listed:", reject(c => c in listed, commands))
+print("without help:", reject(c => car(eb(["help", c])) == 0, commands))
+
+print("=== about one")
+told(["help", "fmt"])
+told(["help", "chekc"])
+
+print("=== what isn't there")
+told(["biuld"])
+told(["161/helo.ella"])
+told(["161/hello"])
+told(["check", "161/nothing-like-it.ella"])
+told(["frobnicate"])
+
+print("=== in the REPL")
+print(cdr(run_process(["../eb", "repl"], ":help\n:hepl\n1 + 1\n:quit\n")))

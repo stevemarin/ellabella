@@ -10,7 +10,8 @@ library, [std.md](std.md), written from [lib/std.ella](../lib/std.ella)'s doc co
 ./eb fmt program.ella        # lay it out: 4-space blocks, spacing, aligned comments, lines to 120 (106)
 ./eb fmt --check *.ella      # name the files fmt would change (status 1 if any)
 ./eb check program.ella      # its errors, without running it (107)
-./eb repl [session.img]      # try code: an input per line, a block to a blank line; :save, :quit (109)
+./eb repl [session.img]      # try code: an input per line, a block to a blank line; :save, :quit, :help (109)
+./eb help [name]             # the commands, or more about one (161)
 ```
 
 In the REPL a name may be defined again, and the values that reach it run again; `:save` writes the session as an
