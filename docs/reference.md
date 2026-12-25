@@ -78,9 +78,16 @@ subtraction, never a name.
 exponent, or both: `1.5`, `2.5e-3`, `1e10`. `1.` is not a float. A minus sign is the unary operator, applied to a
 literal at reading (`-1.5` is the literal). The infinities and NaN have no literal.
 
-**Strings.** `"..."` holds bytes. `\n` is a newline, `\t` a tab, `\"` a quote and `\\` a backslash; a `\` at the end of
-a line keeps the line break, and one before anything else is an error (147). A string may run over several lines, and
-holds any UTF-8 text.
+**Strings.** `"..."` holds bytes. `\n` is a newline, `\t` a tab, `\r` a carriage return, `\x` and two hex digits the
+byte they say (152), `\"` a quote and `\\` a backslash; a `\` at the end of a line keeps the line break, and one before
+anything else is an error (147). A string may run over several lines, and holds any UTF-8 text.
+
+**Printed values.** `print` and `show` write a value as a `.ella` file does when the program's main file is one (152):
+`[1, "a"]`, `[]`, `{"k": 1}`, `true`, `'a`, `1 . 2`, `vector(1, 2)`, `some(1)`, `make_point(1, 2)`, code as
+`` `(x + 1) ``. Read as an expression, that is an equal value. A string that is an argument of `print` is its text,
+without quotes. What no expression writes prints as `#<fn>`, `#<string builder, 3 so far>` or `+inf.0`, and a type's
+`show` instance decides for its values; a derived one writes `point(x: 1, y: 2)`. A `.msp` or `.eb` program prints
+S-expressions: `(1 "a")`, `#t`, `#<point 1 2>`. Error messages, `assert`, a `property` and the REPL do as `print` does.
 
 **f-strings.** `f"..."`, the `f` touching the quote, is a string with values in it (151): each `{e}` is the expression
 `e` as text, a string as it is and anything else as `show(e)`. After a `:`, `{e:8}` puts spaces before that to 8 bytes,
@@ -313,8 +320,8 @@ print(if 1 < 2: "yes" else: "no", true and false, false or true, car(try(() => i
 ```text
 arg 1
 arg 2
-(nil)
-yes #f #t #f
+[[]]
+yes false true false
 ```
 
 ## 7. Definitions and modules
@@ -367,7 +374,7 @@ print(sum([1, 2, 3]), split("a,b", ","))
 ```
 
 ```text
-6 ("a" "b")
+6 ["a", "b"]
 ```
 
 **Packages** (141). A package is a directory with an `eb.json`, which names the packages its files need, each a
@@ -425,7 +432,7 @@ print(hyp2(3, 4))
 ```
 
 ```text
-(25 #f)
+[25, false]
 ```
 
 ```scheme
@@ -463,7 +470,7 @@ print(first, rest, k, v, n)
 ```
 
 ```text
-1 (2 3) a 1 ada
+1 [2, 3] 'a 1 ada
 !! example.ella:5:1: error[no-match]: [a, b] doesn't match [1, 2, 3]
     5 | [a, b] = [1, 2, 3]
       | ^
@@ -537,7 +544,7 @@ print(p.x + p.y, q, p == make_point(3, 4), area(make_circle(2)), area(make_rect(
 ```
 
 ```text
-7 (point x: 10 y: 4) #t 12 10
+7 point(x: 10, y: 4) true 12 10
 ```
 
 ### 8.5 Loops: `for` and `while`
@@ -573,7 +580,7 @@ print(map_get({w: string_length(w) for w in ["a", "bcd"]}, "bcd"))
 ```
 
 ```text
-(1 4 9) ((2 0) (2 1))
+[1, 4, 9] [[2, 0], [2, 1]]
 3
 ```
 
@@ -596,9 +603,9 @@ assert sum(xs) == 31
 ```
 
 ```text
-tens: (10 20 30)
-(10 20) 30
-#f
+tens: [10, 20, 30]
+[10, 20] 30
+false
 !! example.ella:7:1: error[assert]: assert failed: sum(xs) == 31: the sides are [30, 31]
     7 | assert sum(xs) == 31
       | ^^^^^^
@@ -662,7 +669,7 @@ print(fib(80))
 
 ```text
 x = 7, padded: [  7]
-#t #f
+true false
 23416728348467685
 ```
 
@@ -703,7 +710,7 @@ print(span_least())
 ```
 
 ```text
-#<span 0 0>
+make_span(0, 0)
 ```
 
 ### 8.10 Arrays
@@ -761,11 +768,11 @@ print(a .+ array([1.0, 2.0]))
 ```
 
 ```text
-(2 3) 6.0 [2.0, 5.0] [[2.0, 3.0]]
+[2, 3] 6.0 [2.0, 5.0] [[2.0, 3.0]]
 [[12.0, 24.0, 36.0], [18.0, 30.0, 42.0]]
 [1.0, 1.4142135623730951, 1.7320508075688772] [[false, false, true], [true, true, true]]
 21.0 [[5.0, 7.0, 9.0]] [[0.16666666666666666, 0.3333333333333333, 0.5], [0.26666666666666666, 0.3333333333333333, 0.4]]
-[[14.0, 32.0], [32.0, 77.0]] #t
+[[14.0, 32.0], [32.0, 77.0]] true
 [[1], [2]] [[0.0, 1.0, 2.0], [0.0, 1.0, 2.0]]
 !! ndarray.ella:246:20: error[error]: shapes don't match: [2, 3] and [2]: from the last axis, sizes must be the same, or one of them 1
     246 |     if r == false: error(string_append("shapes don't match: ", join_text(" and ", map(shape_text, shapes)),
@@ -805,7 +812,7 @@ print(c, run(c), `(k + 1), code?(c))
 ```
 
 ```text
-`(+ 1 2) 3 `(+ k 1) #t
+`(1 + 2) 3 `(k + 1) true
 ```
 
 ```scheme
@@ -846,7 +853,7 @@ print(`(fn(y): $twice(`(y))), twice(3))
 ```
 
 ```text
-`(fn (y_1) (+ y_1 y_1)) 6
+`(fn(y): y + y) 6
 ```
 
 ### 9.3 Staged functions
@@ -1175,8 +1182,8 @@ print(r)
 ```
 
 ```text
-nil #<none>
-(0 . "hi\n")
+[] none()
+0 . "hi\n"
 ```
 
 A library may not name an effect:
@@ -1270,7 +1277,7 @@ print(foldl((a, b) => a * b, 1, 1..=25), 2.0 * 1.5)
 ```
 
 ```text
-#t #t 3.5 3 -4 1 3
+true true 3.5 3 -4 1 3
 15511210043330985984000000 3.0
 ```
 
@@ -1294,7 +1301,7 @@ base.eb or the prelude defines.
 | traits and instances             | `declare-trait! declare-instance! declare-instance-taker! instance-declared? instance-method instance-method-of instance? instance-trait instance-in make-instance inst-fn inst-fn0 value-kind in-syms? zero one number-int-instance number-float-instance with-instance apply-with-instances take-instances instance-lookups`                                                                                                                                                                                                  |
 | types                            | `typed-value typed-entry declare-typed! declare-bounded! bounded-of check`                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | random values and properties     | `%random-next %random-below %random-in %random-int %random-float %random-bool %random-sym %random-str %random-list %random-vector %random-option %random-pair %shrink-int %shrink-float %shrink-str %shrink-list %shrink-option %shrink-pair %shrink-fields %each-shrunk %each-shrunk-by %each-dropped %take %drop %distinct %in? %same?`: what `@derive(random)` writes calls (112); `%property %seed-of %draw %fails %first-line %without %shrink-case %candidates %first-failing %why %shown`: what a `property` runs (§8.9) |
-| code                             | `code? lift genlet mkgenlet run generated staged-fn same-code? code-const? code-value code-report code-authority source-code surface-show content-hash content-digest qualified-name`, `gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or`                                                                                                                                                                                                                                                               |
+| code                             | `code? lift genlet mkgenlet run generated staged-fn same-code? code-const? code-value code-report code-authority source-code surface-show spelled content-hash content-digest qualified-name`, `gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or`                                                                                                                                                                                                                                                       |
 | syntax                           | `code-of code-of-body syntax-parts syntax->datum datum->syntax syntax-bound? syntax-error syntax? splice-generate block-fn`                                                                                                                                                                                                                                                                                                                                                                                                     |
 | arrays                           | `dotted-call dotted-held dotted-instance matmul index-span`, `array-fuse array-reduce array-matmul array-pack array-item array-take array-put array-order array-scan array-search function-tree`: what lib/array.eb is made of (§8.10)                                                                                                                                                                                                                                                                                          |
 | tasks                            | `task-run task-running? task-group task-spawn task-poller task-cancel task-join task-value task-yield task-channel task-send task-receive task-close task-poll task-wake! task-sleep task-input task-process task-process-wait task-process-read task-process-end`: what lib/tasks.ella is made of (§10), privileged                                                                                                                                                                                                            |
@@ -1378,7 +1385,7 @@ print(car(nil))
 
 ```text
 before
-!! example.ella:2:7: error[type]: car of nil
+!! example.ella:2:7: error[type]: car of []
     2 | print(car(nil))
       |       ^^^
 ```
@@ -1403,7 +1410,7 @@ print(r, try(() => 1 + 1))
 ```
 
 ```text
-(#f . "LangError: bad input: 42\n  at example.ella:1:15") (#t . 2)
+false . "LangError: bad input: 42\n  at example.ella:1:15" true . 2
 ```
 
 ## Index

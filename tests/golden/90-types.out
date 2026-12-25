@@ -3,9 +3,9 @@ first:      3 a
 biggest:    9 1.5
 apply_to:   42 4
 area:       12
-filter:     (0 2 4 6 8)
+filter:     [0, 2, 4, 6, 8]
 power[3]:   8
-std.ella:   ("a" "bb" "ccc") 6 ("a" "b")
+std.ella:   ["a", "bb", "ccc"] 6 ["a", "b"]
 
 === mistakes, found while the file is built
 a result of the wrong type:

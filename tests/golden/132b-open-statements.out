@@ -1,19 +1,19 @@
 === with, a window and on conflict, checked while building
-added: (#(1 "Kilm"))  again: (#(1 "Kiln")) (#(2 "O'Hara"))
-#<standing "Kiln" "plate" 1 0.5>
-#<standing "Kiln" "cup" 2 0.25>
-#<standing "Kiln" "bowl" 2 0.25>
-#<standing "O'Hara" "fork" 1 0.5454545454545454>
-#<standing "O'Hara" "spoon" 2 0.45454545454545453>
-1 to 1000: (#(500500 1000))  version: (#(0))
-blobs, their bytes as numbers: (("cup" (0 255 127)) ("nothing in it" nil) ("none" null))
-a blob isn't the text of the same bytes: (#(0 "blob" "text"))
+added: [vector(1, "Kilm")]  again: [vector(1, "Kiln")] [vector(2, "O'Hara")]
+make_standing("Kiln", "plate", 1, 0.5)
+make_standing("Kiln", "cup", 2, 0.25)
+make_standing("Kiln", "bowl", 2, 0.25)
+make_standing("O'Hara", "fork", 1, 0.5454545454545454)
+make_standing("O'Hara", "spoon", 2, 0.45454545454545453)
+1 to 1000: [vector(500500, 1000)]  version: [vector(0)]
+blobs, their bytes as numbers: [["cup", [0, 255, 127]], ["nothing in it", []], ["none", 'null]]
+a blob isn't the text of the same bytes: [vector(0, "blob", "text")]
 done
 === a mistake is an error while building, at the call
 !! column.ella:4:10: error[splice]: sql: no column nme at byte 7
     4 | makers = sql("shop.sql", "select nme from maker")
       |          ^^^
-!! null.ella:5:9: error[splice]: sql: column note can be null: the record's field is an option[str], or the column not null
+!! null.ella:5:9: error[splice]: sql: column note can be null: the record's field is an option['str], or the column not null
     5 | notes = sql_as("shop.sql", "select name, note from item", noted)
       |         ^^^^^^
 === what the checker takes SQLite does, and what it refuses for a name or a number SQLite refuses
@@ -38,30 +38,30 @@ done
 === a million rows from an open statement
 of 100,000: 5000938895
 of 1,000,000: 500010388896
-the process grew less than 4 MB for them: #t
+the process grew less than 4 MB for them: true
 === rows one at a time
-in pairs: ((1 2) (3 4) (5 6))
-the first of a billion: #<some #(1)>
-of none: (#<none> #<none>)
+in pairs: [[1, 2], [3, 4], [5, 6]]
+the first of a billion: some(vector(1))
+of none: [none(), none()]
 an error past row 100: LangError: sqlite: integer overflow
 one kept: LangError: resource-address: the resource was closed at the end of its scope
 the values given: LangError: sqlite: the statement has 1 ?, and was given 0 values
 === the key that names a variant's case
 {"kind":"group","parts":[{"kind":"circle","r":1.5},{"kind":"letter","type":"serif"},{"kind":"group","parts":[]}]}
-read back: #t  by the reference: #t
+read back: true  by the reference: true
 another's key: LangError: json: no .kind
-chosen by the reader: #<erased 3> {"op":"drawn","at":4,"kind":"circle"}
+chosen by the reader: make_erased(3) {"op":"drawn","at":4,"kind":"circle"}
 a field's name: LangError: json-keyed: a case has a field of that name: kind
 === a stream sealed a piece at a time
-a header of 24 bytes, pieces of (28 17 26)
-opened: (#("the first, " #f) #("" #f) #("the third" #t))
-out of order: (#f #f)
-by another key: (#f)
+a header of 24 bytes, pieces of [28, 17, 26]
+opened: [vector("the first, ", false), vector("", false), vector("the third", true)]
+out of order: [false, false]
+by another key: [false]
 a short header: LangError: crypto: a stream's header is 24 bytes
 === keys two parties make, each from its own secret and the other's public key
-what one sends by the other receives by: #t  two keys: #t
+what one sends by the other receives by: true  two keys: true
 a letter: dear bob
-no key at all: #f
+no key at all: false
 === eb --sanitize: compiled code too
-without: ("6765 compiled: #f" "6765 compiled: #t")  with: ("6765 compiled: #f" "6765 compiled: #t")
-its units call the sanitizer: #t
+without: ["6765 compiled: false", "6765 compiled: true"]  with: ["6765 compiled: false", "6765 compiled: true"]
+its units call the sanitizer: true

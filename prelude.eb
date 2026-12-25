@@ -1213,8 +1213,8 @@
                  (derive-for d suffix '(r)
                    (fn (d xs)
                      (gen-app `string-append
-                       (concat (list (list (lift (string-append "(" (symbol->string (desc-name d)))))
-                                     (concat (map2-list (fn (f c) (list (lift (string-append " " (symbol->string (car f)) ": "))
+                       (concat (list (list (lift (if (%ella?) (string-append (spelled (desc-name d)) "(") (string-append "(" (symbol->string (desc-name d))))))
+                                     (concat (map2-list (fn (f c) (list (lift (string-append (if (%ella?) (if (eq? f (car (desc-fields d))) "" ", ") " ") (if (%ella?) (spelled (car f)) (symbol->string (car f))) ": "))
                                                                         `(show ~c)))
                                                         (desc-fields d) (fields (desc-name d) (car xs))))
                                      (list (lift ")"))))))
@@ -1929,3 +1929,9 @@
          (m (if (or (> r den) (and (= r den) (= (mod q 2) 1))) (+ q 1) q))
          (t (show m)) (t (string-append (%zeros (- (+ n 1) (string-length t))) t)) (k (- (string-length t) n)))
     (string-append (if neg? "-" "") (substring t 0 k) (if (= n 0) "" ".") (substring t k (string-length t)))))
+;; ------------------------------------------------------------------ printed as written (152)
+;; show writes true in a program whose main file is a .ella file, #t in
+;; another; a derived show follows it: point(x: 1, y: 2), or (point x: 1 y: 2)
+(def~ %ella? (fn () (equal? (show #t) "true")))
+(def~ spelled                         ; a name as a .ella file writes it, for a message or a show: 'a-b, less its quote
+  (fn (s) (let t (show s) (if (and (sym? s) (= (string-ref t 0) 39)) (substring t 1 (string-length t)) (if (sym? s) (symbol->string s) t)))))

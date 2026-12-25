@@ -1,35 +1,35 @@
 === pairs and maps
-1 . 2:           (1 . 2)
-1 . 2 . nil:     (1 2)  is [1, 2]: #t
-n + 1 . rest:    (2 3)
-a pair compared: #t
-a map:           #{"x" 1, "y" 2} 2
-{}:              #{}
+1 . 2:           1 . 2
+1 . 2 . nil:     [1, 2]  is [1, 2]: true
+n + 1 . rest:    [2, 3]
+a pair compared: true
+a map:           {"x": 1, "y": 2} 2
+{}:              {}
 
 === patterns, with =
-[a, b, ..rest]: 1 2 (3 4 5)
+[a, b, ..rest]: 1 2 [3, 4, 5]
 k . v:          key 42
-[first, .., y, z]: (1 4 5) (1 2 3)
+[first, .., y, z]: [1, 4, 5] [1, 2, 3]
 [[p, _], 'tag, ..]: 7
 {"x": x, "y": y}: 3
-{"x": x, ..others}: (1 ("y"))
+{"x": x, ..others}: [1, ["y"]]
 
 === patterns as parameters
-swap(1 . 2): (2 . 1)
-x => e:      (1 2)
+swap(1 . 2): 2 . 1
+x => e:      [1, 2]
 (a, b) => e: 14
-fn(...):     (6 20)
+fn(...):     [6, 20]
 def area({"w": w, "h": h}): 12
 () => e:     42
 
 === a value that doesn't match
 [a, b] of three:    LangError: [a, b] doesn't match [1, 2, 3]
   at 84-patterns.ella:95:1
-[a, ..] of nil:     LangError: [a, ..] doesn't match nil
+[a, ..] of nil:     LangError: [a, ..] doesn't match []
   at 84-patterns.ella:96:1
 [f, .., y, z] of 2: LangError: [first, .., y, z] doesn't match [1, 2]
   at 84-patterns.ella:65:5
-{"x": v} with more:  LangError: {"x": v} doesn't match #{"x" 1, "y" 2}
+{"x": v} with more:  LangError: {"x": v} doesn't match {"x": 1, "y": 2}
   at 84-patterns.ella:97:1
 {"x": v} of 5:       LangError: {"x": v} doesn't match 5
   at 84-patterns.ella:97:1
@@ -37,12 +37,17 @@ a literal:          LangError: ['tag, n] doesn't match ['other, 1]
   at 84-patterns.ella:98:1
 
 === in a bracket
-`(fn (q_1)
-   (let v_2 q_1
-     (if (pair? v_2)
-       (let h_3 (car v_2)
-         (let a_4 h_3 (let t_5 (cdr v_2) (let b_6 t_5 (+ a_4 b_6)))))
-       (error "a . b doesn't match" v_2))))
+quote:
+    fn(q):
+        v = q
+        if pair?(v):
+            h = car(v)
+            a = h
+            t = cdr(v)
+            b = t
+            a + b
+        else:
+            error("a . b doesn't match", v)
 run: 42
 
 === misuse

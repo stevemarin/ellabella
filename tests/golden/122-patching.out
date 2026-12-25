@@ -1,35 +1,35 @@
 === 1,000 keys, the same up to constants
 584332750000
-entries compiled, when compiling: #t
-cc compiles for them, at most 3 (one for the entries): #t
+entries compiled, when compiling: true
+cc compiles for them, at most 3 (one for the entries): true
 133 3001
 LangError: * expects integers, got "a"
   at 122-patching.ella:51:21
 
 === a warm staged entry, patched
 14009000
-patched, not compiled, when compiling: #t
-compiled by cc once hot: #t
+patched, not compiled, when compiling: true
+compiled by cc once hot: true
 14009000
 
 === patching, 1,000x faster than cc (122/cold.sh: an empty unit cache)
-patched and compiled, when compiling: #t
-cc's time over patching's, at least 1,000: #t
+patched and compiled, when compiling: true
+cc's time over patching's, at least 1,000: true
 
 === errors, patched, where the interpreter has them
-sum patched, when compiling: #t
+sum patched, when compiling: true
 10
-(#f . "LangError: + expects integers, got \"b\"\n  at 122-patching.ella:80:59")
-(#f . "LangError: cdr of 5\n  at 122-patching.ella:80:46")
-(#f . "LangError: vector-ref: index 5 out of range for length 2\n  at 122-patching.ella:79:15")
-(#t . 98)
+false . "LangError: + expects integers, got \"b\"\n  at 122-patching.ella:80:59"
+false . "LangError: cdr of 5\n  at 122-patching.ella:80:46"
+false . "LangError: vector-ref: index 5 out of range for length 2\n  at 122-patching.ella:79:15"
+true . 98
 
 === a test that is code, patched: an island, the evaluator's (R2)
-f patched, when compiling: #t
+f patched, when compiling: true
 6
-`(if (< 1 2) 6 4)
+`(if 1 < 2: 6 else: 4)
 6
 
 === one long first call: its inner calls leave the interpreter
 196418
-fib compiled within one call, when compiling: #t
+fib compiled within one call, when compiling: true

@@ -3218,6 +3218,14 @@
 (222: report "recursion on code, no []:   " (222: fn (222:) (222: generated len-of)))
 (223: print "the same, with []:          " (223: generated slen))
 (224: print "slen[]((1 2 3)) =" (224: (224: slen (224: [])) (224: quote (224: 1 2 3))))
+== experiments/44-as-43.msp
+(4: load "44-surface-syntax.ella")
+(6: def (6: compared name code) (6: do (6: print "===" name) (6: print code) (6: print "43's code:" (6: same-as-43 code))))
+(7: compared "power[13]" (7: generated power 13))
+(8: compared "calc[x * x + 1]" (8: generated calc x-squared-plus-1))
+(9: compared "exec-stmt[sum-to-n]" (9: generated exec-stmt sum-to-n (9: quote (9: i acc n))))
+(10: compared "map-into[square]" (10: generated map-into square))
+(11: compared "18 rewritten, the optimised query" (11: generated query (11: optimise q)))
 == experiments/48-sized-integers.msp
 (33: import "../lib/c.eb")
 (35: def (35: report label thunk) (36: let r (36: try thunk) (37: print label (37: if (37: car r) (37: cdr r) (37: first-line (37: cdr r) 0)))))

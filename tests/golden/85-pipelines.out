@@ -3,27 +3,41 @@ a name:           6
 a lambda:         25
 a call, last:     95
 it, anywhere:     4
-it twice:         (5 25)
-a pattern:        (9 "k")
-an operator:      (1 2 3)
+it twice:         [5, 25]
+a pattern:        [9, "k"]
+an operator:      [1, 2, 3]
 several:          12
 
 === a step to a line
-the three least: (12 43 43)
+the three least: [12, 43, 43]
 
 === a pipeline with no value first is a function
-parse:           (1 2 3)
-composed:        (4 6 8)
-in a pipeline:   (10 12)
+parse:           [1, 2, 3]
+composed:        [4, 6, 8]
+in a pipeline:   [10, 12]
 nested:          50
-it in a lambda:  (2 3)
+it in a lambda:  [2, 3]
 
 === the code
-`(fn (q_1) (let it_2 q_1 (let it_3 (map car it_2) (take it_3 2))))
-`(fn (q_1)
-   (let it_2 q_1
-     ((fn (%p_3) (let v_4 %p_3 (if (pair? v_4) (let h_5 (car v_4) (let k_6 h_5 (let t_7 (cdr v_4) (let v_8 t_7 v_8)))) (error "k . v doesn't match" v_4))))
-       it_2)))
+quote:
+    fn(q):
+        it = q
+        it2 = map(car, it)
+        take(it2, 2)
+quote:
+    fn(q):
+        it = q
+        tmp = fn(%p):
+            v = %p
+            if pair?(v):
+                h = car(v)
+                k = h
+                t = cdr(v)
+                v2 = t
+                v2
+            else:
+                error("k . v doesn't match", v)
+        tmp(it)
 
 === assert
 two asserts held
@@ -43,15 +57,17 @@ it in a pattern:       LangError: it is reserved: a pipeline step's value, not a
 a step that isn't:     LangError: >>>: a step is a name, a lambda, a call, or uses it; not if true: 2 else: 3
 
 === inspect
-(1 2 3 4)
-  evens: (2 4)
+[1, 2, 3, 4]
+  evens: [2, 4]
 the sum: 6
   a b 3
 inspect is its last argument: 4
-`(fn (q_1)
-   (let it_2 q_1
-     (let it_3
-       (let inspected_4 it_2 (do (print "got" inspected_4) inspected_4))
-       (car it_3))))
+quote:
+    fn(q):
+        it = q
+        inspected = it
+        print("got", inspected)
+        it2 = inspected
+        car(it2)
 inspect as a name:     LangError: check.ella:1:1: inspect is reserved: inspect(x) prints x and is x, not a name to bind, at inspect
 inspect alone:         LangError: inspect: expected a value, as inspect(x) or inspect("label", x)

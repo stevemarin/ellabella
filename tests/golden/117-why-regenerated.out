@@ -8,7 +8,7 @@
   cache: distances: stored
   cache: dist: stored
   cache: widths: stored
-  printed: 30 (1 2 3) ("ann" "bob")
+  printed: 30 [1, 2, 3] ["ann", "bob"]
 === again, nothing changed: every def hits
   cache: empty-queue: hit
   cache: empty-deque: hit
@@ -19,7 +19,7 @@
   cache: distances: hit
   cache: dist: hit
   cache: widths: hit
-  printed: 30 (1 2 3) ("ann" "bob")
+  printed: 30 [1, 2, 3] ["ann", "bob"]
 === colors edited: what reaches it regenerates, saying how
   cache: empty-queue: hit
   cache: empty-deque: hit
@@ -30,7 +30,7 @@
   cache: distances: stored, because colors changed
   cache: dist: stored, because colors changed (through distances)
   cache: widths: hit
-  printed: 42 (1 2 3) ("ann" "bob")
+  printed: 42 [1, 2, 3] ["ann", "bob"]
 === distances edited: dist, which reaches it, and distances
   cache: empty-queue: hit
   cache: empty-deque: hit
@@ -41,7 +41,7 @@
   cache: distances: stored, because it changed
   cache: dist: stored, because distances changed
   cache: widths: hit
-  printed: 63 (1 2 3) ("ann" "bob")
+  printed: 63 [1, 2, 3] ["ann", "bob"]
 === widths edited: only widths
   cache: empty-queue: hit
   cache: empty-deque: hit
@@ -52,7 +52,7 @@
   cache: distances: hit
   cache: dist: hit
   cache: widths: stored, because it changed
-  printed: 63 (1 2 3 4) ("ann" "bob")
+  printed: 63 [1, 2, 3, 4] ["ann", "bob"]
 === names.txt edited: the $ that read it
   cache: empty-queue: hit
   cache: empty-deque: hit
@@ -63,4 +63,4 @@
   cache: distances: hit
   cache: dist: hit
   cache: widths: hit
-  printed: 63 (1 2 3 4) ("ann" "bob" "cy")
+  printed: 63 [1, 2, 3, 4] ["ann", "bob", "cy"]

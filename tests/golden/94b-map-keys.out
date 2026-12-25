@@ -1,8 +1,8 @@
 === keys of any data
-positions:       #<some "treasure"> #<none>
+positions:       some("treasure") none()
 lists and nil:   1 2 3
-records:         p q #f
-floats:          half / zero / minus zero / #f
+records:         p q false
+floats:          half / zero / minus zero / false
 NaN:             nan
 int 1, float 1.0: 2
 a map as a key:  found
@@ -10,24 +10,24 @@ a vector:        v
 a function:      LangError: map-set: a key must be data, not a function
 
 === keys in the order they were added
-map_keys:        ("pear" "apple" "fig")
-printed:         #{"pear" 1, "apple" 2, "fig" 3}
-set keeps place: ("pear" "apple" "fig") #<some 20>
-removed, added:  ("apple" "fig" "pear")
-a builder:       (30 10 20)
-transient again: (30 10 20 5)
-for:             (0 0) #<some "origin">
-for:             (2 3) #<some "treasure">
-for:             (1 -1) #<some "pit">
-== ignores order: #t
+map_keys:        ["pear", "apple", "fig"]
+printed:         {"pear": 1, "apple": 2, "fig": 3}
+set keeps place: ["pear", "apple", "fig"] some(20)
+removed, added:  ["apple", "fig", "pear"]
+a builder:       [30, 10, 20]
+transient again: [30, 10, 20, 5]
+for:             [0, 0] some("origin")
+for:             [2, 3] some("treasure")
+for:             [1, -1] some("pit")
+== ignores order: true
 
 === sets, counts, group_by
-a set of positions: ((0 0) (1 0) (0 1)) 3 #t #f
-set operations:     ((0 0) (1 0) (0 1) (5 5)) ((1 0) (0 1))
-counts of lists:    #{("a") 2, ("b") 1}
-counts of floats:   #{0.5 2, 1.5 1}
-group_by:           #{3 ("fig" "yam"), 4 ("pear" "kiwi" "plum"), 5 ("apple")}
-group_by records:   (#<point 1 0> #<point 0 0>)
+a set of positions: [[0, 0], [1, 0], [0, 1]] 3 true false
+set operations:     [[0, 0], [1, 0], [0, 1], [5, 5]] [[1, 0], [0, 1]]
+counts of lists:    {["a"]: 2, ["b"]: 1}
+counts of floats:   {0.5: 2, 1.5: 1}
+group_by:           {3: ["fig", "yam"], 4: ["pear", "kiwi", "plum"], 5: ["apple"]}
+group_by records:   [make_point(1, 0), make_point(0, 0)]
 
 === a map of 1,000,000 integers
-size: 1000000  sum of every lookup: 999999000000  first keys: (0 1 2 3 4)
+size: 1000000  sum of every lookup: 999999000000  first keys: [0, 1, 2, 3, 4]

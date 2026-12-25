@@ -1,23 +1,23 @@
 === a record's own hash and eq: keys equal by them are one key
-equal by id:       #t #f
-hashed by id:      #t
-one key for 7:     2 #<some "closed">
+equal by id:       true false
+hashed by id:      true
+one key for 7:     2 some("closed")
 its key, the first: first
 a set of tickets:  2
 
 === derived and written instances
-derived show:      (point x: 1 y: 2) ((point x: 1 y: 2) (point x: 3 y: 4))
-derived eq:        #t #t
-derived ord:       #t #f 0
+derived show:      point(x: 1, y: 2) [point(x: 1, y: 2), point(x: 3, y: 4)]
+derived eq:        true true
+derived ord:       true false 0
 written show:      v1.2 v10.0
-written ord:       #t #t
-sort_by, min_by:   (v1.2 v1.10 v2.0) v0.9
-a field's own eq:  #t
+written ord:       true true
+sort_by, min_by:   [v1.2, v1.10, v2.0] v0.9
+a field's own eq:  true
 derived on a variant:
-   ((circle r: 2) (circle r: 5) (rect w: 1 h: 2)) #t #f
+   [circle(r: 2), circle(r: 5), rect(w: 1, h: 2)] true false
 
 === number: arithmetic on a record
-+ - * and -:       (vec2 x: 11 y: 22) (vec2 x: 0 y: 1) (vec2 x: 3 y: 6) (vec2 x: -1 y: -2)
++ - * and -:       vec2(x: 11, y: 22) vec2(x: 0, y: 1) vec2(x: 3, y: 6) vec2(x: -1, y: -2)
 
 === a program's trait: a default, a generic instance
 each instance:     #3 'hi' <1 2>
@@ -26,8 +26,8 @@ a default, its own: #1, #2 'a', 'b'
 a bound [t: pretty]: typed #5 typed ['x']
 
 === untyped code dispatches on what it is given
-describe:          ("#1" "'two'" "<1 2>")
-larger:            4 b v1.0 (point x: 0 y: 1)
+describe:          ["#1", "'two'", "<1 2>"]
+larger:            4 b v1.0 point(x: 0, y: 1)
 no instance:       LangError: pretty: no pretty instance for 1.5
 
 === a record with no instances
@@ -35,7 +35,7 @@ no instance:       LangError: pretty: no pretty instance for 1.5
 a key:             LangError: bare has no hash instance: derive it (@derive(eq, hash)) or write one (instance hash[bare])
 <:                 LangError: bare has no ord instance: derive it (@derive(ord)) or write one (instance ord[bare])
 +:                 LangError: bare has no number instance, so no add: write one (instance number[bare])
-printed, as data:  #<bare 1>
+printed, as data:  make_bare(1)
 
 === while the file is built
 == without eq:       line 2: top level: == compares a cell, which has no eq instance: derive it (@derive(eq)) or write one (instance eq[cell])

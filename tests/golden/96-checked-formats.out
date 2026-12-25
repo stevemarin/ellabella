@@ -1,14 +1,11 @@
 === fmt
 x = 3, total =     41.5
 x = three, total =        7
-`(fn (x_1 t_2)
-   (string-append
-     "x = "
-     (to-text x_1)
-     ", total = "
-     (pad-left (to-text t_2) 8)))
-the string_append written by hand: #t
-`(fn (n_1) (to-text n_1)) `"no braces"
+quote:
+    fn(x, t):
+        string_append("x = ", to_text(x), ", total = ", pad_left(to_text(t), 8))
+the string_append written by hand: true
+`(fn(n): to_text(n)) `("no braces")
 
 === names in scope
 report: |apples|  30|  60%| {of 50}
@@ -18,8 +15,8 @@ an import: #<fn all?>
 <1><2><3>
 
 === regex
-(#t #f #f #f)
-(#t #f #t)
+[true, false, false, false]
+[true, false, true]
 `(fn (t_1)
    (and
      (and (< 0 (string-length t_1)) (let c_2 (string-ref t_1 0) (= c_2 97)))
@@ -34,10 +31,10 @@ an import: #<fn all?>
              (star_3 (+ j_4 1)))))
        (star_3 1))))
 strings tried: 364
-agrees with the matcher by hand: #t
+agrees with the matcher by hand: true
 
 === a splice of your own
-((x . 3) (y . 4))
+['x . 3, 'y . 4]
 
 === mistakes, while the file is built
 a name in scope:    fine
@@ -46,6 +43,6 @@ an unclosed brace:  LangError: fmt("{x"): a { at byte 0 isn't closed  [expanding
 a stray brace:      LangError: fmt("x}"): a } at byte 1 closes nothing (}} writes one)  [expanding (fmt "x}") at 96.ella:4:5]
 a bad width:        LangError: fmt("{x:wide}"): {x:wide}: a width is digits, as {x:8} or {x:<8}  [expanding (fmt "{x:wide}") at 96.ella:4:5]
 not a name:         LangError: fmt("{x + 1}"): {x + 1} isn't a name  [expanding (fmt "{x + 1}") at 96.ella:4:5]
-not a literal:      LangError: fmt: expected a string literal, got x  [expanding (fmt x) at 96.ella:4:5]
+not a literal:      LangError: fmt: expected a string literal, got 'x  [expanding (fmt x) at 96.ella:4:5]
 a regex's [:        LangError: regex("[a-z"): a [ at byte 0 has no ]  [expanding (regex "[a-z") at 96.ella:3:5]
 a regex's *:        LangError: regex("a**"): * at byte 2 has nothing to repeat  [expanding (regex "a**") at 96.ella:3:5]

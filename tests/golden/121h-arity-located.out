@@ -1,5 +1,5 @@
 3 6 2 3
-compiled, when compiling: #t
+compiled, when compiling: true
 === an interpreted lambda, given 2 for 1
 LangError: arity: #<fn> wants 1 got 2
   at 121h-arity-located.ella:18:17

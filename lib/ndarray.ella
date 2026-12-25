@@ -268,7 +268,7 @@ def int_ops(): '((same 35) (+ 0) (- 1) (* 2) (/ 7) (// 7) (float-div 39) (mod 8)
 def float_ops(): '((same 36) (+ 3) (- 4) (* 5) (/ 6) (float-div 6) (// 40) (< 12) (<= 13) (equal? 14) (negate 19) (sqrt 20) (exp 21) (log 22) (sin 23) (cos 24) (tan 25) (atan 26)
                    (floor 27) (ceiling 28) (truncate 29) (round 30) (atan2 31) (pow 32) (float->int 34) (if 37))
 def bool_ops(): '((same 35) (equal? 11) (not 15) (and 16) (or 17) (if 37))
-def op_text(op): if op == 'equal? or op == 'same: "==" elif op == 'mod: "%" elif op == 'negate: "-" elif op == 'float_div: "/" else: show(op)
+def op_text(op): if op == 'equal? or op == 'same: "==" elif op == 'mod: "%" elif op == 'negate: "-" elif op == 'float_div: "/" else: symbol->string(op)
 def op_kind(op, k): if op == '< or op == '<= or op == 'equal? or op == 'same: 'bool elif op == 'int->float or op == 'float_div: 'f64 elif op == 'float->int or op == '//: 'i64 else: k
 def op_arity(op): if op == 'if: 3 elif assq(
     op,
@@ -662,13 +662,13 @@ def index_views(tree, leaves, specs, names):
             if old == false: cons([i, lo, hi], env)
             elif shifted?(i): cons([i, larger(lo, cadr(old)), smaller(hi, nth(old, 2))], env)
             elif nth(old, 2) == hi: env
-            else: error(string_append("array: the index ", show(i), " is along axes of ", show(nth(old, 2)), " and ", show(hi))),
+            else: error(string_append("array: the index ", symbol->string(i), " is along axes of ", show(nth(old, 2)), " and ", show(hi))),
         nil,
         all
     )
     def range_of(i):
         r = assq(i, env)
-        if r == false: error(string_append("array: nothing says how far the index ", show(i), " goes: no array has it")) else: r
+        if r == false: error(string_append("array: nothing says how far the index ", symbol->string(i), " goes: no array has it")) else: r
     def low(i): cadr(range_of(i))
     def size_of(i): larger(0, nth(range_of(i), 2) - low(i))
     def step(x, spec, i): foldl(fn(n, p): if index_of(car(p)) == i: n + cdr(p) else: n, 0, zipped(spec, x.strides))

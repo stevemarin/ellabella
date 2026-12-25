@@ -1,0 +1,11 @@
+;; The code 44-surface-syntax.ella generates is the code its S-expression twin
+;; in 43 generates. 43's golden output has each as an S-expression, as a .msp
+;; program shows code, so 44 is loaded and compared here (152).
+(load "44-surface-syntax.ella")
+
+(def (compared name code) (do (print "===" name) (print code) (print "43's code:" (same-as-43 code))))
+(compared "power[13]" (generated power 13))
+(compared "calc[x * x + 1]" (generated calc x-squared-plus-1))
+(compared "exec-stmt[sum-to-n]" (generated exec-stmt sum-to-n '(i acc n)))
+(compared "map-into[square]" (generated map-into square))
+(compared "18 rewritten, the optimised query" (generated query (optimise q)))

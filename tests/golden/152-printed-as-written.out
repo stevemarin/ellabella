@@ -1,0 +1,24 @@
+=== print
+[1, "a"] [] {"k": 1, 'two: [2, 2.5]} {} true false
+a string ["a string"] 'a_name vector(1, 2) 1 . 2 [1 . 2, (1 . 2) . 3]
+some(1) none() make_pt(1, 2) [make_pt(3, 4)]
+size_of(wide: 3, label_text: "b") a line from make_pt(1, 2)
+`(1 + 2) #<fn> 1180591620717411303424 -1.5 1e+20
+=== read back
+equal: true of 40
+=== compiled
+["[1, \"s\", true]", "['a, \"s\", true]", "[[], \"s\", true]", "[\"t\", \"s\", true]", "[make_pt(1, 2), \"s\", true]", "[{1: 2}, \"s\", true]"]
+true [true]
+text ["text"]
+size_of(wide: 1, label_text: "n") [size_of(wide: 1, label_text: "n")]
+=== errors
+LangError: car of true
+  at 152-printed-as-written.ella:61:21
+LangError: + expects integers, got [1, true]
+  at 152-printed-as-written.ella:55:16
+LangError: not one: [true, "a"] make_pt(1, 2) name
+  at 152-printed-as-written.ella:63:21
+LangError: if: the condition is [1, 2], not a bool
+  at 152-printed-as-written.ella:64:21
+=== while the file is built
+['x, true]

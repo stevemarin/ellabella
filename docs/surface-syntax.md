@@ -391,11 +391,12 @@ a symbol so); until then `'%` was an operator's name.
 
 ### 5.2 The printer (46)
 
-`surface_show(v)` prints a value as the reader reads it. It prints code as the surface syntax and other values as
-expressions that make them (`[1, 'a, "s"]`, `vector(…)`, `make_point(1, 2)`). The printer is an eb program,
-[lib/surface-print.eb](../lib/surface-print.eb). Only its text comes back to the program: the primitive passes it the
-code's canonical form, so code stays opaque, and `code?` is still the only question a program can ask of it. It has
-three passes:
+`surface_show(v)` prints a value as the reader reads it; since 152 so do `print` and `show` in a `.ella` program. It
+prints code as the surface syntax and other values as expressions that make them (`[1, 'a, "s"]`, `vector(…)`,
+`make_point(1, 2)`). The printer of code is an eb program, [lib/surface-print.eb](../lib/surface-print.eb), and of
+values lib/code.eb's `write-value`. Only its text comes back to the program: the primitive passes it the code's
+canonical form, so code stays opaque, and `code?` is still the only question a program can ask of it. It has three
+passes:
 
 1. **Blocks.** Generated code nests `let`s inside expressions, as in `(* x (let y … ))`, and the surface syntax has no
    inline `let`. Such a `let` becomes statements before the expression. Any operand it would move past, unless that

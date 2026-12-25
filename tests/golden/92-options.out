@@ -1,26 +1,26 @@
 === m[k] is an option
-apples:    #<some 3>
-plums:     #<some nil>  (a stored nil)
-kiwis:     #<none>  (missing)
-counts:    ("3 left" "sold out" "none recorded" "not stocked")
+apples:    some(3)
+plums:     some([])  (a stored nil)
+kiwis:     none()  (missing)
+counts:    ["3 left", "sold out", "none recorded", "not stocked"]
 value_or:  0 3
 a step:    30
-a lambda:  (2 3)
-no match:  LangError: some(n) doesn't match make_none()
+a lambda:  [2, 3]
+no match:  LangError: some(n) doesn't match none()
 map_get:   0
 
 === std.ella's lookups
-find:           #<some 5> #<none>
-string->int:    #<some 255> #<none>
-string->float:  #<some 2.5> #<none>
-grid_get:       #<some "d"> #<none>
-grid_find:      #<some (0 . 1)> #<none>
+find:           some(5) none()
+string->int:    some(255) none()
+string->float:  some(2.5) none()
+grid_get:       some("d") none()
+grid_find:      some(0 . 1) none()
 
 === key proofs
 total:          10
-keys:           ("apples" "pears" "plums")
+keys:           ["apples", "pears", "plums"]
 pears, proved:  3
-kiwis:          #<none>
+kiwis:          none()
 words, m[k]:    2  (its some)
 words, m[p]:    0
 words, a loop:  0

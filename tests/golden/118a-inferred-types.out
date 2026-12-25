@@ -1,5 +1,5 @@
 === unions and literal types
-turn('north): south  size(3): 3  size("four"): 4
+turn('north): 'south  size(3): 3  size("four"): 4
 turn('west):         LangError: turn: d is a 'north | 'south, got west
 size(1.5):           LangError: size: x is an int | str, got 1.5
 a literal of another value:

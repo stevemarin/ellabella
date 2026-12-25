@@ -1,19 +1,19 @@
 === lists and ranges
-  a list: a
-  a list: b
-  a list: c
+  a list: 'a
+  a list: 'b
+  a list: 'c
   1..=3: 1
   1..=3: 2
   1..=3: 3
-  the value: nil
+  the value: []
 
 === patterns
   a . b: one 1
   a . b: two 2
   [a, b]: 3
   [a, b]: 7
-  [a, ..rest]: 1 (2 3)
-  [a, ..rest]: 4 nil
+  [a, ..rest]: 1 [2, 3]
+  [a, ..rest]: 4 []
   {"x": x, ..}: 1
   {"x": x, ..}: 3
   _
@@ -30,23 +30,34 @@
    1 squared is 1
    2 squared is 4
    3 squared is 9
-`(fn (xs_1)
-   (letrec go_2
-     (fn (ys_3)
-       (if (null? ys_3)
-         nil
-         (do ((fn (x_4) (print x_4)) (car ys_3)) (go_2 (cdr ys_3)))))
-     (go_2 xs_1)))
-`(fn (xs_1)
-   (letrec go_2
-     (fn (ys_3)
-       (if (null? ys_3)
-         nil
-         (do
-           ((fn (%p_4) (let v_5 %p_4 (if (pair? v_5) (let h_6 (car v_5) (let k_7 h_6 (let t_8 (cdr v_5) (let v_9 t_8 (print k_7))))) (error "k . v doesn't match" v_5))))
-             (car ys_3))
-           (go_2 (cdr ys_3)))))
-     (go_2 xs_1)))
+quote:
+    fn(xs):
+        def go(ys):
+            if null?(ys):
+                nil
+            else:
+                (fn(x): print(x))(car(ys))
+                go(cdr(ys))
+        go(xs)
+quote:
+    fn(xs):
+        def go(ys):
+            if null?(ys):
+                nil
+            else:
+                tmp = fn(%p):
+                    v = %p
+                    if pair?(v):
+                        h = car(v)
+                        k = h
+                        t = cdr(v)
+                        v2 = t
+                        print(k)
+                    else:
+                        error("k . v doesn't match", v)
+                tmp(car(ys))
+                go(cdr(ys))
+        go(xs)
   the last of 100000 is 100000
 
 === misuse

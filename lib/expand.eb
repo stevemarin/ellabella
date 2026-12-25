@@ -415,7 +415,7 @@
               ((eq? h 'esc)
                (let v (with-slot 46 #t (fn () (ev-now (build-module (vector-ref f 1) -1))))
                  (do (if (code-value? v) nil
-                         (lang-error (string-append "a top-level ~ must return code, got " (show-value v))))
+                         (lang-error (string-append "a top-level ~ must return code, got " (said v))))
                      (check-closed v)
                      (top-forms (at form (closed-ast v))))))
               ((eq? h 'def) (expand-def form f))
@@ -683,7 +683,7 @@
   (do (let h (def-hash name)
         (if (cdr h)
             (do (cache-bump! 2 1) (cache-trace name "effects") (eb-ev e genv))
-            (let* ((key (content-digest (string-concat (list (cache-st 10) " " (car h)))))
+            (let* ((key (content-digest (string-concat (list (cache-st 10) (if (sym? (st 49)) " ella " " ") (car h)))))
                    (path (path-join (cache-st 0) (string-append key ".img")))
                    (r (try (fn () (read-text path)))))
               (if (car r)
@@ -840,7 +840,7 @@
              (if (cdr h)
                  (do (cache-bump! 2 1) (cache-trace name "effects") (eb-ev ast env))
                  (let* ((own (why-esc-own! name ast))
-                        (key (content-digest (string-concat (list (cache-st 10) " $ " (car h)))))
+                        (key (content-digest (string-concat (list (cache-st 10) (if (sym? (st 49)) " ella" "") " $ " (car h)))))
                         (path (path-join (cache-st 0) (string-append key ".img")))
                         (r (try (fn () (read-text path))))
                         (entry (if (car r) (esc-entry (cdr r)) #f)))
@@ -889,7 +889,7 @@
 (def (run-test c)
   (let* ((items (core-items c)) (name (test-name items)) (thunk (vector-ref items 2))
          (h (with-slot 57 #t (fn () (esc-hash thunk))))
-         (key (content-digest (string-concat (list (cache-st 10) " test " name " " (car h)))))
+         (key (content-digest (string-concat (list (cache-st 10) (if (sym? (st 49)) " ella" "") " test " name " " (car h)))))
          (path (path-join (test-st 0) (string-append key ".test")))
          (r (if (eq? (cdr h) #t) (cons #f nil) (try (fn () (read-text path)))))
          (entry (if (car r) (esc-entry (cdr r)) #f))
@@ -1064,10 +1064,10 @@
 ;; is expanded (cli.py's, check.eb's check-forms).
 (def (run-source file text checked)
   (let source (source-forms text file)   ; read first: what it imports says what it can start from (149)
-   (do (if (eq? (st 72) #f) (run-preludes!) ((st 72) (library-imports source file) (inst-key file 0)))
+   (do (st-set! 49 (if (ends-with? file ".ella") 'value #f))   ; (104) before a library runs: show's text goes by it (152)
+      (if (eq? (st 72) #f) (run-preludes!) ((st 72) (library-imports source file) (inst-key file 0)))
       (let pc (new-ctx file 0 #t (st 16) #t)
         (do (st-set! 27 pc)
-            (st-set! 49 (if (ends-with? file ".ella") 'value #f))   ; (104)
             (let forms (expand-forms source pc)
               (let fs (if (eq? checked #f) forms (checked forms))   ; (checked forms): the forms to run, or #f
                 (cond ((eq? fs #f) nil)
@@ -1107,11 +1107,11 @@
 ;; entries), for its hashes: a definition whose hash an input changed is
 ;; run again.
 (def (repl-start! file)
-  (do (run-preludes!)
+  (do (st-set! 49 'value)
+      (run-preludes!)
       (let pc (new-ctx file 0 #t (st 16) #t)
         (do (cx! pc 18 #t)           ; 18: its names may be defined again
-            (st-set! 27 pc)
-            (st-set! 49 'value)))))
+            (st-set! 27 pc)))))
 (def (repl-expand text)            ; an input's text, its lines numbered as the session's -> its forms
   (let pc (st 27) (expand-forms (source-forms text (cx pc 0)) pc)))
 (def (repl-def-name c)             ; c's name if it is a def of the session's own (not an import's), else #f
@@ -1328,7 +1328,7 @@
 ;; ---------------------------------------------------------------- primitives
 ;; Syntax closures, what a splice receives (23), and the module's names.
 (def (syntax-of s who)
-  (if (syn? s) s (lang-error (string-append who ": expected a splice argument (syntax), got " (show-value s)))))
+  (if (syn? s) s (lang-error (string-append who ": expected a splice argument (syntax), got " (said s)))))
 (def (ex-code-of-body ss binds)       ; code for a body of forms, (do s ...) if there is more than one
   (do (ex-each (fn (s) (syntax-of s "code-of-body")) ss)
       (cond ((null? ss) (lang-error "code-of-body: no forms"))
@@ -1344,8 +1344,8 @@
                             binds)))))))
 (def (gen-definition head name c who)
   (do (if (or (not (sym? name)) (cv-gsym? name) (in-list? name keywords))
-          (lang-error (string-append who ": the name must be a symbol, got " (show-value name))) nil)
-      (if (code-value? c) nil (lang-error (string-append who " expects code, got " (show-value c))))
+          (lang-error (string-append who ": the name must be a symbol, got " (said name))) nil)
+      (if (code-value? c) nil (lang-error (string-append who " expects code, got " (said c))))
       (let acc (cv-acc-new)
         (do (cv-acc-add-code! acc c) (acc-code acc (core (vector head name (code-ast c)) ""))))))
 ;; A surface splice's body, f, applied to its parameters' values while
@@ -1380,7 +1380,7 @@
 (def (datum-core d w)
   (cond ((pair? d) (core (list->vector (map (fn (x) (datum-core x w)) d)) w))
         ((or (sym? d) (int? d) (float? d) (str? d) (eq? d #t) (eq? d #f) (null? d)) d)
-        (else (lang-error (string-append "datum->syntax: not a datum: " (show-value d))))))
+        (else (lang-error (string-append "datum->syntax: not a datum: " (said d))))))
 (def (ex-datum->syntax s d)
   (let w (core-where (ex-syntax-datum s))
     (ex-syntax (datum-core d w) (ex-syntax-env s) (ex-syntax-n s) (ex-syntax-module s))))
@@ -1406,13 +1406,13 @@
              (ex-effect-name? e) (ex-global? e) (ex-defined? e)))))
 (def (block-fn s names)
   (do (syntax-of s "block-fn")
-      (if (ex-any? (fn (n) (not (sym? n))) names) (lang-error (string-append "block-fn: expected names, got " (show-value names))) nil)
+      (if (ex-any? (fn (n) (not (sym? n))) names) (lang-error (string-append "block-fn: expected names, got " (said names))) nil)
       (make-prim 'block (fn (a) (block-call s names (vec->list a))) -1)))
 
 (def (plain-code ast) (make-code ast empty-set (vector) empty-map))
 (def (ex-gen-global name)
   (do (if (or (not (sym? name)) (cv-gsym? name) (in-list? name keywords))
-          (lang-error (string-append "gen-global: expected a name, got " (show-value name))) nil)
+          (lang-error (string-append "gen-global: expected a name, got " (said name))) nil)
       (let* ((c (st 12)) (own (if (null? c) #f (map-get (cx c 9) name #f))))
         (if (and (pair? own) (= (car own) 0)) (plain-code (cdr own))
             (plain-code (make-record 'globalref name))))))   ; maybe defined by the same splice: see top-forms

@@ -21,6 +21,8 @@ def occurs?(s, t, i):                 # does t occur in s at i or after?
     elif substring(s, i, i + string_length(t)) == t: true
     else: occurs?(s, t, i + 1)
 
+# 43's golden output is S-expressions, as a .msp program shows code and a .ella program doesn't
+# (152), so 44-as-43.msp loads this file and compares there.
 def same_as_43(code): occurs?(golden, show(code), 0)
 
 # ---------------------------------------- unrolling: 01
@@ -33,7 +35,6 @@ def power[n](x):
 
 print("=== power[13]")
 print(generated(power, 13))
-print("43's code:", same_as_43(generated(power, 13)))
 power13 = power[13]
 print("power[13](2) =", power13(2), "  power(13, 2) =", power(13, 2))
 
@@ -49,7 +50,6 @@ x_squared_plus_1 = '(add (mul (arg) (arg)) (lit 1))
 print("")
 print("=== calc[x * x + 1]")
 print(generated(calc, x_squared_plus_1))
-print("43's code:", same_as_43(generated(calc, x_squared_plus_1)))
 
 # ---------------------------------------- loops in generated code
 def env_ref(env, i): if i == 0: car(env) else: env_ref(cdr(env), i - 1)
@@ -76,7 +76,6 @@ sum_to_n = '(seq (assign acc 0) (seq (assign i 0) (loop (< i n) (seq (assign i (
 print("")
 print("=== exec-stmt[sum-to-n]")
 print(generated(exec_stmt, sum_to_n, '(i acc n)))
-print("43's code:", same_as_43(generated(exec_stmt, sum_to_n, '(i acc n))))
 print("exec-stmt[s](0 0 10) =", exec_stmt[sum_to_n, '(i acc n)]([0, 0, 10]))
 
 # ---------------------------------------- effects happen at run time
@@ -103,7 +102,6 @@ def square(x): x * x
 print("")
 print("=== map-into[square]")
 print(generated(map_into, square))
-print("43's code:", same_as_43(generated(map_into, square)))
 
 # ---------------------------------------- 18's query compiler
 def loop[cols, k](rows, acc):
@@ -158,7 +156,6 @@ def query[p](orders, customers):
 print("")
 print("=== 18 rewritten, the optimised query")
 print(generated(query, optimise(q)))
-print("43's code:", same_as_43(generated(query, optimise(q))))
 q_opt = query[optimise(q)]            # compiled, once
 print("agrees with 18:", same?(q_opt(orders, customers), expected))
 

@@ -5,26 +5,27 @@ part 1, paths from you to out: 172726109
 part 2, through dac and fft:   248137984
 
 === steps, without @memo and with it
-   2 steps from out: 3 paths;  without 904 steps, with 1096  same: #t
-   4 steps from out: 6 paths;  without 2245 steps, with 2313  same: #t
-   6 steps from out: 24 paths;  without 9403 steps, with 5248  same: #t
-   8 steps from out: 342 paths;  without 131717 steps, with 13158  same: #t
-   10 steps from out: 1874 paths;  without 718545 steps, with 17620  same: #t
-   12 steps from out: 5136 paths;  without 1969163 steps, with 19875  same: #t
+   2 steps from out: 3 paths;  without 904 steps, with 1096  same: true
+   4 steps from out: 6 paths;  without 2245 steps, with 2313  same: true
+   6 steps from out: 24 paths;  without 9403 steps, with 5248  same: true
+   8 steps from out: 342 paths;  without 131717 steps, with 13158  same: true
+   10 steps from out: 1874 paths;  without 718545 steps, with 17620  same: true
+   12 steps from out: 5136 paths;  without 1969163 steps, with 19875  same: true
    the whole graph, from svr: 8455810186 paths in 60619 steps
 
 === the table lasts one call
-a call: 60619 steps; the next: 60619 (a new table): #t
-two calls in one with_memo: 60654 steps: the second finds the first's count, #t
-`(with-arena
-   (fn ()
-     (let memoized_1 (ways%with (transient empty-map))
-       ((fn () (memoized_1 "you" "out"))))))
+a call: 60619 steps; the next: 60619 (a new table): true
+two calls in one with_memo: 60654 steps: the second finds the first's count, true
+quote:
+    tmp = fn():
+        memoized = ways%with(transient(empty_map))
+        (fn(): memoized("you", "out"))()
+    with_arena(tmp)
 
 === mistakes, while the file is built
 @memo on a def:       fine
 typed parameters:     fine
 a pattern parameter:  fine
 a staged parameter:   LangError: memo: def f's parameters are names (a [ ] one is staged): it can't be memoized
-@memo on a record:    LangError: memo: @memo goes before a def, not before point
+@memo on a record:    LangError: memo: @memo goes before a def, not before 'point
 with_memo, no @memo:  LangError: with_memo: f isn't an @memo function

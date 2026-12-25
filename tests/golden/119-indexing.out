@@ -1,10 +1,10 @@
-compiled, when compiling: #t
-the same sums: #t 499999500000
-w[i] within 10% of vector_ref, when compiling: #t
+compiled, when compiling: true
+the same sums: true 499999500000
+w[i] within 10% of vector_ref, when compiling: true
 
 === the same results and errors as index
 a string's bytes summed: 532
-one past the end: #f
+one past the end: false
 LangError: vector-ref: index 1000000 out of range for length 1000000
   at 119-indexing.ella:21:53
 LangError: string-ref: index -1 out of range for length 5
@@ -15,6 +15,6 @@ LangError: some has no number instance, so no add: write one (instance number[so
   at 119-indexing.ella:21:51
 
 === a large module-level vector
-sum_big compiled, when compiling: #t
+sum_big compiled, when compiling: true
 its sum: 4999950000
-compiled within #time: #t
+compiled within #time: true

@@ -115,6 +115,7 @@ experiments/149-library-already-checked.ella         6         6       0        
 experiments/15-wall-clock.msp                        3         2       0        0
 experiments/150-names-without-an-import.ella         5         4       0        0
 experiments/151-by-habit.ella                       10         6       0        0
+experiments/152-printed-as-written.ella             23        12       0        0
 experiments/16-the-trick.msp                         6         2       0        0
 experiments/17-streams.msp                          23         9       0        0
 experiments/18-query-compiler.msp                   43        17       0        0
@@ -146,6 +147,7 @@ experiments/40-proofs-from-ranges.msp                8         5       0        
 experiments/41-plan2.msp                             7         5       0        0
 experiments/42-proofs-users-make.msp                12         7       0        0
 experiments/43-code-as-later-values.msp             55        22       0        0
+experiments/44-as-43.msp                            56        24       0        0
 experiments/44-surface-syntax.ella                  55        23       0        3
 experiments/45-surface-splices.ella                 34        17       0        0
 experiments/46-surface-printer.ella                 57        19       0        3
@@ -214,4 +216,4 @@ lib/tasks.ella                                      19         3       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             3057      1467       0      173
+total                                             3136      1503       0      173

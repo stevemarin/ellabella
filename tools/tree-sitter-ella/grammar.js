@@ -417,7 +417,7 @@ module.exports = grammar({
 
     number: $ => token(/[0-9]+(\.[0-9]+)?(e[+-]?[0-9]+)?/),
 
-    string: $ => token(seq('"', repeat(choice(/[^"\\]/, /\\([nt"\\]|\n)/)), '"')),
+    string: $ => token(seq('"', repeat(choice(/[^"\\]/, /\\([ntr"\\]|x[0-9a-fA-F]{2}|\n)/)), '"')),
 
     // f"text {e} {e:8.2f}" (151)
     fstring: $ => seq('f"', repeat(choice($.text, $.hole)), token.immediate('"')),

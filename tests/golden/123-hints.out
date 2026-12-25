@@ -1,18 +1,18 @@
 === @compile: compiled at its first call
 338350 338350
-compiled, when compiling: #t
-its twin not: #t
+compiled, when compiling: true
+its twin not: true
 
 === @cold: never compiled
 12000000
-cold, neither patched nor compiled: #t
-its twin compiled, when compiling: #t
+cold, neither patched nor compiled: true
+its twin compiled, when compiling: true
 
 === @noinline: compiled on its own, not in its caller's unit
 12010000000
-the caller compiled, when compiling: #t
-leaf, compiled in the caller's unit and so for its own calls (121f), when compiling: #t
-leaf2 compiled itself, when compiling: #t
+the caller compiled, when compiling: true
+leaf, compiled in the caller's unit and so for its own calls (121f), when compiling: true
+leaf2 compiled itself, when compiling: true
 
 === @pure: checked
 !! warning: @pure noisy: it calls shout, and shout names print, an effect
@@ -20,4 +20,4 @@ hi
 8 5
 
 === --no-hints: the same output (123/no-hints.sh)
-the same: #t
+the same: true

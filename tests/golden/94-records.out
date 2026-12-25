@@ -10,20 +10,20 @@ width of 5:         LangError: no field w in 5
 run(s):             3
 
 === p with x: e is a copy with fields changed
-q:                  #<point 10 4>  p is still #<point 3 4>
-both fields:        #<point 0 0>
-from its own field: #<point 3 8>
-one of several:     #<box 5 2> #<rect 1 7>
-nested:             #<point 0 8> #<point 3 4>
+q:                  make_point(10, 4)  p is still make_point(3, 4)
+both fields:        make_point(0, 0)
+from its own field: make_point(3, 8)
+one of several:     make_box(5, 2) make_rect(1, 7)
+nested:             make_point(0, 8) make_point(3, 4)
 a point with w:     LangError: no field w in make_point(3, 4)
 
 === record patterns, wherever a pattern goes
 = at the top:       3 4
-= in a block:       #<point 4 3>
+= in a block:       make_point(4, 3)
 a parameter:        25
 by name:            9
 nested patterns:    25
-a lambda:           (7 2)
+a lambda:           [7, 2]
 for:                3 4
 for:                1 2
 for, accumulating:  6
@@ -31,14 +31,9 @@ match by name:      12 10
 match, mixed:       on the y axis / on the diagonal / a point / not a point
 
 === staged: p.x on code tries each record with an x
-`(fn (v_1)
-   (+
-     (if (record-of? v_1 'box)
-       (record-get v_1 'box 0)
-       (if (record-of? v_1 'point)
-         (record-get v_1 'point 0)
-         (error "no field x in" v_1)))
-     1))
+quote:
+    fn(v):
+        (if record_of?(v, 'box): record_get(v, 'box, 0) elif record_of?(v, 'point): record_get(v, 'point, 0) else: error("no field x in", v)) + 1
 shift[]:            4 5
 
 === while the file is built

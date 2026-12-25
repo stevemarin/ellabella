@@ -32,8 +32,9 @@
 ;; program's state, (program-state), set up by code-init!.
 
 (import "place.eb")
+(import "surface-print.eb")
 (export core core? core-items core-where core-datum make-const const? const-value
-        show-value show-print error-message contains? symbol-name show-int clip flat
+        show-value write-value write! said show-print surface-show error-message contains? symbol-name show-int clip flat
         code-init! in-list? bytes-at? keep vec->list mset-remove! each-item st st-set! serial! stage-error lang-error protect rethrow buf->vector
         make-code code-ast code-fv code-vb code-cand code-value? empty-set
         set-items set-has? set-size set-meets? set-of mset-new mset-add! set-union! set-freeze
@@ -614,6 +615,94 @@
 (def (hex-escape c)
   (let digits "0123456789abcdef"
     (string-append "\\x" (substring digits (/ c 16) (+ (/ c 16) 1)) (substring digits (mod c 16) (+ (mod c 16) 1)))))
+
+;; A value as a .ella file writes it (152): [1, "a"], {"k": 1}, true, 'a,
+;; vector(1, 2), [], 1 . 2, some(1), make_pt(1, 2), and code `(x + 1). What no
+;; expression makes (a function, a builder, a proof) is as show! has it, and
+;; a type's show instance says what its records are. print and show write
+;; this in a program whose main file is a .ella file (state 49).
+(def (write-value v)
+  (let b (transient "")
+    (do (write! b v) (freeze! b))))
+(def (said v) (if (sym? (st 49)) (write-value v) (show-value v)))   ; v in a message, by the program's syntax
+(def (write! b v)
+  (cond ((null? v) (push! b "[]"))
+        ((eq? v #t) (push! b "true"))
+        ((eq? v #f) (push! b "false"))
+        ((sym? v) (write-sym! b (symbol-name v)))
+        ((pair? v)
+         (if (proper-list? v) (do (push! b "[") (write-items! b v) (push! b "]"))
+             (letrec go (fn (v)
+                          (if (not (pair? v)) (write! b v)
+                              (let inner (and (pair? (car v)) (not (proper-list? (car v))))
+                                (do (if inner (push! b "(") nil) (write! b (car v)) (if inner (push! b ")") nil)
+                                    (push! b " . ") (go (cdr v))))))
+               (go v))))
+        ((vector? v) (do (push! b "vector(") (write-items! b (vec->list v)) (push! b ")")))
+        ((code-value? v)             ; what the surface syntax has no words for yet, as show! has it
+         (let r (try (fn () (write-code (surface-show v)))) (if (car r) (push! b (cdr r)) (show! b v))))
+        ((and (record? v) (not (or (record-of? v 'closure) (or (record-of? v 'prim) (or (record-of? v 'proof) (host-fn? v))))))
+         (let f (instance-method 'show v)
+           (if (not (eq? f #f)) (show! b v)
+               (do (if (or (record-of? v 'some) (record-of? v 'none)) nil (push! b "make_"))
+                   (push! b (spelled (symbol-name (record-tag v)))) (push! b "(")
+                   (write-items! b (record-fields v)) (push! b ")")))))
+        ((map? v)
+         (do (push! b "{")
+             (letrec go (fn (ks first)
+                          (if (null? ks) (push! b "}")
+                              (do (if first nil (push! b ", "))
+                                  (write! b (car ks)) (push! b ": ") (write! b (map-get v (car ks)))
+                                  (go (cdr ks) #f))))
+               (go (map-keys v) #t))))
+        (else (show! b v))))
+(def (write-items! b xs)
+  (letrec go (fn (xs first) (if (null? xs) nil (do (if first nil (push! b ", ")) (write! b (car xs)) (go (cdr xs) #f))))
+    (go xs #t)))
+(def (proper-list? v) (if (pair? v) (proper-list? (cdr v)) (null? v)))
+(def (write-sym! b t)              ; 'a-b is 'a_b; what 'x can't be is string->symbol("x y")
+  (if (or (plain-name? t) (or (equal? t "_") (op-name? t 0))) (do (push! b "'") (push! b (spelled t)))
+      (do (push! b "string->symbol(") (show-str! b t) (push! b ")"))))
+(def (op-name? t i)                ; '+, '<=, '&: a run of the reader's operator bytes
+  (if (= i (string-length t)) (> i 0) (and (in-list? (string-ref t i) '(33 37 38 42 43 45 47 60 61 62 94 124 126)) (op-name? t (+ i 1)))))
+(def (plain-name? t)
+  (let n (string-length t)
+    (letrec go (fn (i)
+                 (if (= i n) #t
+                     (let* ((c (string-ref t i)) (next (if (< (+ i 1) n) (string-ref t (+ i 1)) 0)))
+                       (cond ((or (and (>= (bit-or c 32) 97) (<= (bit-or c 32) 122)) (>= c 128)) (go (+ i 1)))
+                             ((and (>= c 48) (<= c 57)) (and (> i 0) (and (not (= (string-ref t (- i 1)) 37)) (go (+ i 1)))))
+                             ((and (= c 45) (= next 62)) (and (> i 0) (and (< (+ i 2) n) (go (+ i 2)))))
+                             ((= c 45) (and (> i 0) (go (+ i 1))))
+                             ((or (= c 63) (= c 33)) (and (> i 0) (= (+ i 1) n)))
+                             (else #f)))))
+      (and (> n 0) (if (= (string-ref t 0) 37) (and (> n 1) (go 1)) (go 0))))))   ; '%name too
+(def (spelled t)                   ; - as _, but in ->
+  (let b (transient "")
+    (letrec go (fn (i) (if (= i (string-length t)) (freeze! b)
+                           (do (push! b (if (and (= (string-ref t i) 45) (not (and (< (+ i 1) (string-length t)) (= (string-ref t (+ i 1)) 62)))) 95 (string-ref t i)))
+                               (go (+ i 1)))))
+      (go 0))))
+(def (write-code t)                ; code's text, in its bracket: `(e), or a quote: block
+  (if (not (contains? t "\n" 0)) (string-concat (list "`(" t ")"))
+      (let b (transient "")
+        (do (push! b "quote:\n    ")
+            (letrec go (fn (i) (if (= i (string-length t)) (freeze! b)
+                                   (do (push! b (string-ref t i)) (if (= (string-ref t i) 10) (push! b "    ") nil) (go (+ i 1)))))
+              (go 0))))))
+;; (surface-show v) (46, 61): code in the surface syntax, from its canonical
+;; form as data, with its generated names' bases; a value as write-value has it.
+(def (surface-show v)
+  (if (code-value? v)
+      (let* ((c (canonical (closed-ast v))) (names (cadr c)) (order (vec->list (cddr c))))
+        (show-code (ast->datum (car c))
+                   (map (fn (g) (cons (map-get names g) (string->symbol (symbol-name g)))) order)))
+      (write-value v)))
+(def (ast->datum a)                ; prims.py's ast_datum: a list a list, a constant (%const v),
+  (cond ((core? a) (map ast->datum (vec->list (core-items a))))   ; a module's name name·qN
+        ((const? a) (list '%const (write-value (const-value a))))    ; its name
+        ((sym? a) (string->symbol (symbol-name a)))
+        (else a)))
 
 ;; clip: whitespace runs made one space, and at most n characters
 (def (clip s n)

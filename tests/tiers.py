@@ -435,9 +435,9 @@ def tier(src: str, flags: list[str], where: str) -> list[str]:
         f.write(src.replace("@compile\n", "") if "--eager" in flags else src)
     r = memo.run([*EB, *flags, path], capture_output=True, text=True, cwd=ROOT, timeout=1800, check=False, env=ENV)
     out = r.stdout.splitlines()
-    want = "compiled " + ("#t" if not {"--interpret", "--eager"} & set(flags) else "#f")
-    last = out[-1].replace("true", "#t").replace("false", "#f") if out else ""
-    if last != want and not ("--eager" in flags and last == "compiled #t"):  # all may run long enough to be compiled
+    want = "compiled " + ("true" if not {"--interpret", "--eager"} & set(flags) else "false")
+    last = out[-1] if out else ""
+    if last != want and not ("--eager" in flags and last == "compiled true"):  # all may run long enough to be compiled
         return [f"the file didn't run: {(r.stdout + r.stderr)[-1500:]}"]
     return [line.replace(where, "") for line in out[:-1]]
 

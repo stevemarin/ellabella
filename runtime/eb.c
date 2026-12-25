@@ -898,12 +898,12 @@ static int eb_float_syntax(const char *t, long n) {
 }
 static V eb_float_p(V x) { return EB_BOOL(eb_isflt(x)); }
 static V eb_num_p(V x) { return EB_BOOL(eb_isint(x) || eb_isflt(x)); }
-static void eb_show(FILE *o, V v, int top);
+static void eb_said(FILE *o, V v);
 static void eb_trap_got(const char *what, V v) { /* "what, got v" */
   static char buf[512];
   FILE *o = fmemopen(buf, sizeof buf - 1, "w");
   fprintf(o, "%s, got ", what);
-  eb_show(o, v, 0);
+  eb_said(o, v);
   fclose(o);
   eb_trap(buf);
 }
@@ -1014,11 +1014,12 @@ static inline V eb_cons(V a, V d) {
 }
 /* A trap that names the value, in stage 0's words ("car of 10", 63) */
 static void eb_show(FILE *o, V v, int top);
+static void eb_said(FILE *o, V v);
 static void eb_trap_of(const char *what, V v, const char *after) {
   char m[512];
   FILE *o = fmemopen(m, sizeof m - 1, "w");
   if (!o) eb_trap(what);
-  fputs(what, o), eb_show(o, v, 0), fputs(after, o);
+  fputs(what, o), eb_said(o, v), fputs(after, o);
   fclose(o);
   eb_trap(m);
 }
@@ -6221,6 +6222,23 @@ static V eb_error(long n, const V *xs) {
   fclose(o);
   eb_trap(buf);
   return EB_NIL;
+}
+/* A value in a trap's message, as the evaluator writes it in a .ella
+   program (152), else as show does. */
+static void eb_said(FILE *o, V v) {
+  static int asking;
+  eb_bld *s = eb_state ? eb_bld_of(eb_state) : 0;
+  if (!asking && s && s->n > EB_ERROR_MODE_SLOT && s->slots[EB_ERROR_MODE_SLOT] != EB_FALSE &&
+      eb_kind_is(s->slots[EB_SERVICE_SLOT], K_CLO)) {
+    asking = 1;
+    V t = eb_service("said", v, EB_NIL, EB_NIL);
+    asking = 0;
+    if (eb_kind_is(t, K_STR)) {
+      fwrite(EB_STR_BYTES(t), 1, EB_STR_LEN(t), o);
+      return;
+    }
+  }
+  eb_show(o, v, 0);
 }
 
 /* ------------------------------------------------------------- for hosts */

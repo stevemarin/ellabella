@@ -36,7 +36,8 @@ print("part 1:", part1(xs))
 ```
 
 - A file runs top to bottom. `x = e` at the top defines `x`; define a function before the line that calls it.
-- `print(a, b, ...)` prints its arguments separated by spaces, then a newline.
+- `print(a, b, ...)` prints its arguments separated by spaces, then a newline: a string as its text, any other value as
+  a file writes it, `[1, "a"]`, `{"k": 1}`, `true`, `some(1)`, `make_point(1, 2)` (152). `show(x)` is that text.
 - Indentation is 4 spaces (a tab is an error). A line ending in `:` opens a block.
 - A block's last line is its value. There is no `return`.
 
@@ -391,7 +392,7 @@ def squares(n):
     b = transient(vector())            # an empty vector builder
     for i in 1..=n:
         push!(b, i * i)
-    freeze!(b)                         # #(1 4 9 16 25): an ordinary, immutable vector
+    freeze!(b)                         # vector(1, 4, 9, 16, 25): an ordinary, immutable vector
 
 def tally(xs):
     m = transient(empty_map)           # a map builder
@@ -557,7 +558,7 @@ for point(x, y) in points: print(x, y)
 ```
 
 `p.x` works on any record in scope with a field `x`. A value without one is an error when it runs
-(`no field x in #<box 1 2>`), or while the file is built where the checker knows `p`'s record (`p: point`, or
+(`no field x in make_box(1, 2)`), or while the file is built where the checker knows `p`'s record (`p: point`, or
 `p = make_point(...)`).
 
 `match` takes any pattern (see Patterns), tried in order, the first that matches winning; a clause may have a guard:
@@ -603,8 +604,8 @@ def label[t: pretty](x: t) -> str: pretty(x)   # a bound: t has an instance
 - The prelude's traits: `eq` (`==`), `hash` (a map's keys, `hash(x)`), `ord` (`compare`, `<`, `sort_by`), `show`
   (`show`, `print`) and `number` (`add sub mul neg`: `+ - *` and unary `-`). A record or variant you declare has none
   of them until it derives them (`eq hash ord show`, or `key` for `eq` and `hash`) or writes them; `==` on one is an
-  error, while the file is built where the type is known, else when it runs. Printing one without `show` prints it as
-  data.
+  error, while the file is built where the type is known, else when it runs. Printing one without `show` prints the
+  call that makes it, `make_point(1, 2)`; a derived `show` names its fields, `point(x: 1, y: 2)`.
 - A method finds its instance from its first argument's type when it runs, in typed and untyped code alike, so
   `def describe(x): pretty(x)` works on anything with an instance.
 - An instance goes in the file that declares the trait or the type (`instance ord[str]` in your file is an error),

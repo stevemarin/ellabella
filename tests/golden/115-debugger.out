@@ -4,7 +4,7 @@ breakpoint at day02.ella:50
 -- stopped at day02.ella:50:13
    50 |             go(at, map_set(chs, at, map_get(chs, at) - 1), total + 6, total_counts - 1)
   at = "r"
-  chs = #{"r" 2, "y" 2, "b" 2}
+  chs = {"r": 2, "y": 2, "b": 2}
   total = 0
   total_counts = 6
   go = #<fn go>
@@ -14,7 +14,7 @@ breakpoint at day02.ella:50
 -- stopped at day02.ella:49:14
    49 |         elif map_get(chs, at, 0) > 0:
   at = "r"
-  chs = #{"r" 2, "y" 2, "b" 2}
+  chs = {"r": 2, "y": 2, "b": 2}
   total = 0
   total_counts = 6
   go = #<fn go>
@@ -30,7 +30,7 @@ breakpoint at day02.ella:50
 -- stopped at day02.ella:50:13
    50 |             go(at, map_set(chs, at, map_get(chs, at) - 1), total + 6, total_counts - 1)
   at = "r"
-  chs = #{"r" 1, "y" 2, "b" 2}
+  chs = {"r": 1, "y": 2, "b": 2}
   total = 6
   total_counts = 5
   go = #<fn go>
@@ -38,10 +38,10 @@ breakpoint at day02.ella:50
 breakpoint at day02.ella:50 deleted
 -- the program ended
 status 0
-back went earlier: #t
-where says the same: #t
-stepping on reached the breakpoint's call again: #t
-continue went on: #t
+back went earlier: true
+where says the same: true
+stepping on reached the breakpoint's call again: true
+continue went on: true
 === commands before it runs; one that needs a stop; step from the start
 debugging: 0 breakpoint(s); run, step, or help
 locals: the program hasn't started

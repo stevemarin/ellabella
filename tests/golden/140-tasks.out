@@ -4,18 +4,18 @@
   a 1
   b 1
   b 2
-(3 2)
+[3, 2]
 
 === a ring of 100,000 tasks
 100000 20000
 
 === a pipeline
-  each took: (15000 2500 2500) in all 20000
+  each took: [15000, 2500, 2500] in all 20000
   the sum of 20000 squares: 2666466670000 2666466670000
 
 === what goes between tasks
-  a list: (#<point 7 0.5> "text" #{"a" (7 1180591620717411303424)} #(1 b)) and a function: 8
-  a long one: 100000 ((0 0 0) (0 1 2) (0 2 4))
+  a list: [make_point(7, 0.5), "text", {"a": [7, 1180591620717411303424]}, vector(1, 'b)] and a function: 8
+  a long one: 100000 [[0, 0, 0], [0, 1, 2], [0, 2, 4]]
   a builder: LangError: tasks: a builder is the task's that made it: freeze! it, or make it in the task
 
 === the first to fail stops the others
@@ -25,16 +25,16 @@
   its own:   LangError: ZeroDivisionError: division by zero
   a scope in a task: LangError: inner
   all wait:  LangError: tasks: every task waits for another: nothing will be sent or received
-   #<none>
+   none()
   closed:    LangError: send: the channel is closed
   no scope:  LangError: tasks: only in a scope of tasks, tasks(f)
 
 === time, programs and input
-(("quick" "middling" "slow") "together:" #t)
-(("second in" (3 . "SECOND IN")) ("first in" (0 . "first in")))
+[["quick", "middling", "slow"], "together:", true]
+[["second in", 3 . "SECOND IN"], ["first in", 0 . "first in"]]
   a stopped one: LangError: enough
-  input: nil
+  input: []
 
 === the same under --replay
   recorded, in the order they came: 5 lines
-  the same, with no input and no program started: #t
+  the same, with no input and no program started: true

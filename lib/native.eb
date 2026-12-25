@@ -45,26 +45,6 @@
 (import "doc.eb")
 (export native-main native-links)
 
-;; ---------------------------------------------------------------- surface-show
-;; (surface-show v) (46, 61): code in the surface syntax, from its canonical
-;; form as data, with its generated names' bases; a value as an expression
-;; that makes it, and what isn't data (a function, a map, a builder) as
-;; show prints it.
-(def (surface-show v)
-  (if (code-value? v)
-      (let* ((c (canonical (closed-ast v))) (names (cadr c)) (order (vector->list (cddr c))))
-        (show-code (ast->datum (car c))
-                   (map (fn (g) (cons (map-get names g) (string->symbol (symbol-name g)))) order)))
-      (surface-value v (fn (x) (cond ((code-value? x) (error "show-data: code goes to show-code"))
-                                     ((or (record-of? x 'closure) (record-of? x 'prim) (map? x) (transient? x))
-                                      (show-value x))
-                                     (else #f))))))
-(def (ast->datum a)                ; prims.py's ast_datum: a list a list, a constant (%const v),
-  (cond ((core? a) (map ast->datum (vector->list (core-items a))))   ; a module's name name·qN
-        ((const? a) (list '%const (const-value a)))                  ; its name
-        ((sym? a) (string->symbol (symbol-name a)))
-        (else a)))
-
 ;; ---------------------------------------------------------------- the hosted tier
 ;; (62): hosted.eb compiled in, so the native program compiles code to C
 ;; (hosted-c) and builds programs (hosted-exe) as stage 0 does. What hosted.eb
@@ -73,7 +53,7 @@
 ;; for a primitive or an unbound name. compile-c and run-c are c-compile and
 ;; c-exec, handed in: a library has no effects.
 (def (hosted-text c who links via)
-  (do (if (code-value? c) nil (lang-error (string-append who " expects code, got " (show-value c))))
+  (do (if (code-value? c) nil (lang-error (string-append who " expects code, got " (said c))))
       (check-scope c who)
       (if (= (set-size (code-fv c)) 0) nil
           (lang-error (string-append who " needs closed code; free: "
@@ -122,7 +102,7 @@
   (if (null? xs) "" (string-concat (cons (symbol-name (car xs)) (map (fn (x) (string-append ", " (symbol-name x))) (cdr xs))))))
 (def (link-of pr fns who)          ; (name . to) -> (name . the module-level function to names)
   (if (not (and (pair? pr) (sym? (car pr)) (sym? (cdr pr))))
-      (lang-error (string-append who ": a link is (name . to), got " (show-value pr)))
+      (lang-error (string-append who ": a link is (name . to), got " (said pr)))
       (let to (keep (fn (k) (or (eq? k (cdr pr)) (equal? (symbol-name k) (symbol-name (cdr pr))))) (map-keys fns))
         (if (= (length to) 1) (cons (car pr) (car to))
             (lang-error (string-append who ": " (symbol-name (cdr pr)) ", linked to, isn't one module-level function"))))))
@@ -192,14 +172,14 @@
      (list 'c-hosted-stats 1 (fn (a) (if (eq? (a0 a) #f) (c-hosted-stats #f) (lang-error "c-hosted-stats: only #f, this program's heap (123d)"))))
      (list 'c-exec -1 (fn (a) (run-c (a0 a) (if (> (vector-length a) 1) (a1 a) nil)))))))
 (def (the-string s)                ; as prims.py's utf8: string-length, string-ref and substring's message
-  (if (str? s) s (lang-error (string-append "not a string: " (show-value s)))))
+  (if (str? s) s (lang-error (string-append "not a string: " (said s)))))
 (def (string-find-from s t i)       ; (string-find s t i) (100): the first j >= i with t at j in s, or -1
   (if (and (int? i) (>= i 0) (<= i (string-length s)))
       (letrec go (fn (j) (cond ((> (+ j (string-length t)) (string-length s)) -1)
                                ((bytes-at? s t j) j)
                                (else (go (+ j 1)))))
         (go i))
-      (error (string-append "string-find: index " (show-value i) " out of range for length " (show-int (string-length s))))))
+      (error (string-append "string-find: index " (said i) " out of range for length " (show-int (string-length s))))))
 (def (zip-names ns vs) (if (null? ns) nil (cons (cons (car ns) (car vs)) (zip-names (cdr ns) (cdr vs)))))
 
 ;; Since 78 a hosted-load unit is on this program's heap, as the compiler's
@@ -226,7 +206,7 @@
 (def (hosted-stats-of f)
   (if (and (record-of? f 'prim) (= (length (record-fields f)) 4) (record-of? (record-get f 'prim 3) 'hosted-shared))
       (record-get (record-get f 'prim 3) 'hosted-shared 1)
-      (lang-error (string-append "hosted-heap expects a hosted function, got " (show-value f)))))
+      (lang-error (string-append "hosted-heap expects a hosted function, got " (said f)))))
 (def (vector-fill-0! v i) (if (= i (vector-length v)) nil (do (vector-set! v i 0) (vector-fill-0! v (+ i 1)))))
 (def (hosted-call f st args)       ; what the call did: two asks around it, less the first's own list
   (let* ((xs (map hosted-arg args)) (s0 (transient (vector #f))) (s1 (transient (vector #f)))
@@ -307,18 +287,19 @@
 (def (error-text a)
   (let mode (st 49)
     (if (not (sym? mode)) (message a) (show-print (map (fn (x) (if (str? x) x (surface-text x mode))) (frame->list a 0))))))
+(def (print-text a)                ; print's line, by the program's syntax (152)
+  (if (sym? (st 49)) (show-print (map (fn (x) (if (str? x) x (write-value x))) (frame->list a 0))) (message a)))
 (def (surface-text x mode)         ; x as a .ella file writes it, or as show does if it can't be;
   (let r (try (fn () (cond ((sym? x) (surface-spelling (symbol->string x)))   ; a name given to error is a word
                            ((and (eq? mode 'code) (not (code-value? x))) (show-code x nil))
                            (else (surface-show x)))))
     (if (car r) (cdr r) (show-value x))))
-(def (err-show x) (if (sym? (st 49)) (surface-text x (st 49)) (show-value x)))
 ;; The prototype's messages, where they are the program's
 (def (nonzero b) (if (eq? b 0) (error "ZeroDivisionError: division by zero") b))   ; a float's / is IEEE's (80)
 (def (in-range who i n)
   (if (and (int? i) (>= i 0) (< i n)) i
-      (error (string-append who ": index " (show-value i) " out of range for length " (show-int n)))))
-(def (pair-of who x) (if (pair? x) x (error (string-append who " of " (show-value x)))))
+      (error (string-append who ": index " (said i) " out of range for length " (show-int n)))))
+(def (pair-of who x) (if (pair? x) x (error (string-append who " of " (said x)))))
 ;; A builder is written only in the arena it was made in (49): b, if it is
 (def (in-arena-of b who)
   (let n (if (transient? b) (builder-arena b) #f)
@@ -355,13 +336,13 @@
   (if (record-of? k 'key-in)
       (let kk (record-get k 'key-in 1)
         (if (map-has? m kk) (map-get m kk)
-            (error (string-append "index: a key proof for another map: " (clip (show-value kk) 30) " isn't in this one"))))
+            (error (string-append "index: a key proof for another map: " (clip (said kk) 30) " isn't in this one"))))
       (m-words! (if (map-has? m k) (make-record 'some (map-get m k)) (make-record 'none)))))
 (def (index-slice x k)              ; s[lo..hi], v[lo..hi] (151)
   (let* ((lo (record-get k 'index-span 0)) (hi (record-get k 'index-span 1)) (n (if (str? x) (string-length x) (vector-length x))))
-    (do (if (and (int? lo) (int? hi)) nil (error (string-append "a slice goes from an integer to one, not " (show-value lo) ".." (show-value hi))))
+    (do (if (and (int? lo) (int? hi)) nil (error (string-append "a slice goes from an integer to one, not " (said lo) ".." (said hi))))
         (if (and (<= 0 lo) (and (<= lo hi) (<= hi n))) nil
-            (error (string-append "the slice " (show-value lo) ".." (show-value hi) " is out of range for length " (show-int n))))
+            (error (string-append "the slice " (said lo) ".." (said hi) " is out of range for length " (show-int n))))
         (if (str? x) (substring x lo hi)
             (let b (transient (vector))
               (letrec go (fn (i) (if (= i hi) (freeze! b) (do (push! b (vector-ref x i)) (go (+ i 1))))) (go lo)))))))
@@ -477,12 +458,12 @@
    (list 'staged-fn 3 (fn (a) (make-staged (a0 a) (a1 a) (untiered (a2 a)))))
    (list 'index -1 (fn (a) (let r (do (if (str? (st 63)) (site-note! (st 63) a) nil) (staged-index (a0 a) (frame->list a 1)))
                              (cond ((not (eq? r #f)) r)
-                                   ((map? (a0 a)) (index-map (a0 a) (a1 a))) ((record? (a0 a)) (let f (ex-instance-fn 'at (a0 a)) (if (eq? f #f) (error (string-append "xs[k] indexes a vector, a string, a map or a record with an indexed instance, not " (clip (err-show (a0 a)) 40))) (f (a0 a) (frame->list a 1)))))   ; indexed's (139)
+                                   ((map? (a0 a)) (index-map (a0 a) (a1 a))) ((record? (a0 a)) (let f (ex-instance-fn 'at (a0 a)) (if (eq? f #f) (error (string-append "xs[k] indexes a vector, a string, a map or a record with an indexed instance, not " (clip (said (a0 a)) 40))) (f (a0 a) (frame->list a 1)))))   ; indexed's (139)
                                    ((and (record-of? (a1 a) 'index-span) (or (str? (a0 a)) (vector? (a0 a)))) (index-slice (a0 a) (a1 a)))   ; (151)
                                    ((str? (a0 a)) (string-ref (a0 a) (in-range "string-ref" (a1 a) (string-length (a0 a)))))
                                    ((or (pair? (a0 a)) (null? (a0 a)))   ; (104)
                                     (error (string-append "xs[k] indexes a vector, a string or a map, not a list: "
-                                                          (clip (err-show (a0 a)) 40))))
+                                                          (clip (said (a0 a)) 40))))
                                    (else (vector-ref (a0 a) (in-range "vector-ref" (a1 a) (vector-length (a0 a)))))))))
    (list 'task-run 1 (fn (a) (task-run (a0 a))))
    (list 'task-running? 0 (fn (a) (task-running?)))
@@ -542,7 +523,7 @@
    (list 'make-record -1 (fn (a) (m-words! (record-from a))))   ; a record's words, as a vector's (92)
    (list 'record-get 3 (fn (a) (if (record-of? (a0 a) (a1 a)) (record-get (a0 a) (a1 a) (a2 a))
                                    (error (string-append "expected a " (symbol-name (a1 a)) ", got "
-                                                         (show-value (a0 a)))))))
+                                                         (said (a0 a)))))))
    (list 'record-of? 2 (fn (a) (record-of? (a0 a) (a1 a))))
    (list 'record-in? 2 (fn (a) (record-in? (a0 a) (a1 a))))
    (list 'record-tag 1 (fn (a) (record-tag (a0 a))))
@@ -579,9 +560,9 @@
                              (if (map? v) (m-map v w) (if (str? v) v (m-words! v))))))
    (list 'builder-info 1 (fn (a) (builder-info (a0 a))))
    (list 'unchecked-add 2 (fn (a) (+ (a0 a) (a1 a))))
-   (list 'print -1 (fn (a) (do (if (= (vector-ref quiet 0) 0) (out (message a)) nil) nil)))
+   (list 'print -1 (fn (a) (do (if (= (vector-ref quiet 0) 0) (out (print-text a)) nil) nil)))
    (list '%quiet 1 (fn (a) (do (vector-set! quiet 0 (+ (vector-ref quiet 0) (if (a0 a) 1 -1))) nil)))
-   (list 'show 1 (fn (a) (do (if (code-value? (a0 a)) (check-scope (a0 a) "show") nil) (show-value (a0 a)))))
+   (list 'show 1 (fn (a) (do (if (code-value? (a0 a)) (check-scope (a0 a) "show") nil) (said (a0 a)))))
    (list 'surface-show 1 (fn (a) (surface-show (a0 a))))
    (list 'error -1 (fn (a) (error (error-text a))))
    (list 'try 1 (fn (a) (let* ((f (a0 a)) (run (fn () (call-value f nil)))) (if (core-generating?) (let saved (st 67) (do (st-set! 67 (st 5)) (protect (fn () (try run)) (fn () (st-set! 67 saved))))) (try run)))))
@@ -654,7 +635,7 @@
         (do (st-set! 26 b)
             (protect (fn () (let v (call-value thunk nil) (if (eq? b 'eval) (under-eval (erased v)) v)))
                      (fn () (st-set! 26 saved)))))
-      (error (string-append "with-builder: expected 'code, 'eval or 'datum, got " (show-value b)))))
+      (error (string-append "with-builder: expected 'code, 'eval or 'datum, got " (said b)))))
 (def (under-eval v)                ; an erased function: a call to it still runs under eval
   (if (or (core-closure? v) (prim? v))
       (make-prim 'erased (fn (a) (let saved (builder)
@@ -972,7 +953,7 @@
 (def (rr-message m)                ; a trap's message as error raises it again
   (if (bytes-at? m "LangError: " 0) (substring m 11 (string-length m)) m))
 (def (rr-show name args)
-  (string-append (symbol->string name) "(" (string-concat (rr-commas (map show-value args))) ")"))
+  (string-append (symbol->string name) "(" (string-concat (rr-commas (map said args))) ")"))
 (def (rr-commas xs) (if (or (null? xs) (null? (cdr xs))) xs (cons (car xs) (cons ", " (rr-commas (cdr xs))))))
 (def (rr-write rr)                 ; the log so far, written (--record, the debugger)
   (if (and (not (eq? rr #f)) (not (eq? (vector-ref rr 0) 'replay)))
@@ -1139,7 +1120,7 @@
   (let o (if (eq? (st 60) #f) #f (map-get (st 60) x #f))
     (surface-spelling (base-name-of (symbol->string (if (sym? o) o x))))))
 (def (dbg-value v)                 ; v shown, clipped
-  (let s (show-value v) (if (> (string-length s) 200) (string-append (substring s 0 200) "…") s)))
+  (let s (said v) (if (> (string-length s) 200) (string-append (substring s 0 200) "…") s)))
 (def (dbg-show-locals d bs)
   (if (vector-ref d 5)
       ((vector-ref d 6) (string-append "@" (json-obj (list (cons "locals" (json-list (map (fn (b) (json-obj (list (cons "name" (json-str (dbg-name (car b))))
@@ -1918,7 +1899,7 @@
 ;; and as-t, wrap-t (48).
 (def (wrap-ints who a)             ; (a0 a), once both arguments are integers
   (if (and (int? (a0 a)) (int? (a1 a))) (a0 a)
-      (lang-error (string-concat (list who " expects integers, got " (show-value (a0 a)) " and " (show-value (a1 a)))))))
+      (lang-error (string-concat (list who " expects integers, got " (said (a0 a)) " and " (said (a1 a)))))))
 (def (proof-prims)
   (append
    (list (list 'index-proof -1 (fn (a) (make-proof (vec->list a) "index-proof")))
@@ -1943,11 +1924,11 @@
   '((i8 -128 127) (i16 -32768 32767) (i32 -2147483648 2147483647) (u8 0 255) (u16 0 65535)
     (u32 0 4294967295) (u64 0 9223372036854775807)))
 (def (as-sized t lo hi x)
-  (cond ((not (int? x)) (lang-error (string-concat (list "as-" (symbol->string t) " expects an integer, got " (show-value x)))))
+  (cond ((not (int? x)) (lang-error (string-concat (list "as-" (symbol->string t) " expects an integer, got " (said x)))))
         ((or (< x lo) (> x hi)) (lang-error (string-concat (list "as-" (symbol->string t) ": " (show-int x) " is out of " (symbol->string t) " range"))))
         (else x)))
 (def (wrap-sized t lo hi x)        ; (x - lo) mod 2^bits + lo, with no i64 overflow
-  (if (not (int? x)) (lang-error (string-concat (list "wrap-" (symbol->string t) " expects an integer, got " (show-value x))))
+  (if (not (int? x)) (lang-error (string-concat (list "wrap-" (symbol->string t) " expects an integer, got " (said x))))
       (let m (+ (- hi lo) 1) (+ (mod (- (mod x m) lo) m) lo))))
 (def (same-code? a b)              ; the same variable (a global too, 94e), or constants with the same value (42)
   (if (not (and (code-value? a) (code-value? b))) (lang-error "same-code? expects code")
@@ -1969,7 +1950,7 @@
       (and (null? a) (null? b)) (and (or (eq? a #t) (eq? a #f)) (or (eq? b #t) (eq? b #f)))
       (not (or (int? a) (float? a) (str? a) (sym? a) (pair? a) (null? a) (eq? a #t) (eq? a #f)))))
 (def (any-of? f xs) (and (pair? xs) (or (f (car xs)) (any-of? f (cdr xs)))))
-(def (the-proof p who) (if (record-of? p 'proof) p (lang-error (string-append who " expects a proof, got " (show-value p)))))
+(def (the-proof p who) (if (record-of? p 'proof) p (lang-error (string-append who " expects a proof, got " (said p)))))
 (def (make-proof args who)         ; (i a), (i a n), (i a lo hi), (i a lo hi (list p ...))
   (let* ((i (car args)) (a (cadr args)) (more (cddr args)) (vs (if (pair? a) a (list a))))
     (do (if (and (code-value? i) (pair? vs) (every-of? code-value? vs)) nil
@@ -1977,7 +1958,7 @@
         (if (> (length more) 3) (lang-error (string-append who ": too many arguments")) nil)
         (let* ((lo (if (< (length more) 2) 0 (car more))) (hi (cond ((null? more) 1) ((null? (cdr more)) (car more)) (else (cadr more)))))
           (do (if (and (int? lo) (int? hi) (< lo hi)) nil
-                  (lang-error (string-concat (list who ": offsets must be integers, lo < hi: " (show-value lo) " " (show-value hi)))))
+                  (lang-error (string-concat (list who ": offsets must be integers, lo < hi: " (said lo) " " (said hi)))))
               (let came (if (= (length more) 3) (caddr more) nil)
                 (do (if (every-of? (fn (q) (record-of? q 'proof)) came) nil (lang-error (string-append who ": what it came from must be proofs")))
                     (make-record 'proof i vs lo hi (or (equal? who "trust-index") (any-of? (fn (q) (record-get q 'proof 4)) came))))))))))
@@ -2014,7 +1995,7 @@
             (let errors (check-forms forms (fn (x) (map-has? gl x)) (ex-config 'eval-prims) ex-dotted-misfit)
               (if (null? errors) (type-check-forms forms (program-sigs) (prim-sig-names) (ex-instances) (ex-declared-all)) errors)))))))
 (def (code-authority c)            ; prims.py's: what code c can reach besides its own variables (26)
-  (do (if (code-value? c) nil (lang-error (string-append "code-authority expects code, got " (show-value c))))
+  (do (if (code-value? c) nil (lang-error (string-append "code-authority expects code, got " (said c))))
       (let* ((names (transient empty-map)) (persisted (transient (vector 0))))
         (do (letrec walk (fn (a)
                            (cond ((cv-gsym? a) nil)
@@ -2054,7 +2035,7 @@
            (and (prim? v) (eq? (prim-name v) h) (not (and (= (length (record-fields v)) 4) (record-of? (record-get v 'prim 3) 'compiled))))))))
 (def (program-dir) (let c (st 27) (if (null? c) "." (vector-ref c 5))))
 (def (closed-kernel-ast c who)     ; c's closed Core, for offshore and kernel
-  (do (if (code-value? c) nil (lang-error (string-append who " expects code, got " (show-value c))))
+  (do (if (code-value? c) nil (lang-error (string-append who " expects code, got " (said c))))
       (check-scope c who)
       (if (= (set-size (code-fv c)) 0) nil
           (error (string-append "OffshoreError: " who " needs closed code; free: "
@@ -2843,7 +2824,7 @@
         (each2-of (fn (x pre) (cond ((and (str? pre) (not (and (int? x) (or (and (<= 0 x) (<= x 255)) (= x -1)))))
                                      (lang-error (string-append name ": argument not an unsigned char or EOF")))
                                     ((and (pair? pre) (not (and (int? x) (any-of? (fn (r) (and (<= (car r) x) (<= x (cdr r)))) pre))))   ; 131
-                                     (lang-error (string-concat (list name ": argument " (show-value x) " outside what its contract requires"))))
+                                     (lang-error (string-concat (list name ": argument " (said x) " outside what its contract requires"))))
                                     (else nil)))
                   xs (cf-pre cf))
         (each2-of (fn (x t) (cond ((and (eq? t 'f64) (not (float? x))) (lang-error (string-append name ": argument not a float")))
@@ -3121,7 +3102,7 @@
 (def (snap-key compiling flags stdlib)
   (string-concat (list "snapshot 1\n" stdlib "\n" (if compiling "compiling" "interpreted") (if (in-list? "--no-hints" flags) " no-hints\n" "\n"))))
 (def (snap-start! libs own key)
-  (let* ((key (string-concat (cons key (map (fn (l) (string-append l "\n")) libs))))
+  (let* ((key (string-concat (append (list key (if (sym? (st 49)) "ella\n" "")) (map (fn (l) (string-append l "\n")) libs))))
          (text (c-snapshot key #f))
          (at (if (str? text) (snap-current text 0) -1)))   ; where its image begins, if it is of the files as they are
     (do (if (and (> at 0) (not (bytes-at? text "none" at))) (snap-load! (substring text at (string-length text)))
@@ -4056,6 +4037,7 @@
         ((eq? op 'error-text)            ; (104) error's message, its arguments a, in a .ella program
          (let r (try (fn () (show-print (map (fn (x) (if (str? x) x (surface-text x (st 49)))) a))))
            (if (car r) (cdr r) #f)))
+        ((eq? op 'said) (let r (try (fn () (said a))) (if (car r) (cdr r) #f)))   ; (152) a value in a trap's message
         (else (error "hosted: a unit asked for" op))))
 
 ;; What a unit can be given (to-unit): data, not the implementation's own

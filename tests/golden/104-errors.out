@@ -140,7 +140,7 @@
     1 | print(unchecked(car(5)))
       |                 ^^^
 === error(...) in compiled code (compiled.ella, status 1)
-#t
+true
 !! compiled.ella:2:16: error[error]: ran out with [1, [2, 3]]
     2 |     if n == 0: error("ran out with", xs)
       |                ^^^^^
@@ -164,4 +164,4 @@
 !! slip-float.ella:2:9: error[type]: * mixes an integer and a float: 1.5 and 2 (convert one with int->float or float->int)
     2 | print(x * 2)
       |         ^
---- every report has its line, column and caret: #t
+--- every report has its line, column and caret: true

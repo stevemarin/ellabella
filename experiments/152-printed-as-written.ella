@@ -1,0 +1,68 @@
+# 152 — values printed as they are written
+#
+#   ./eb experiments/152-printed-as-written.ella
+#
+# In a program whose main file is a .ella file, print, show, an error's
+# message, an assert and the REPL write a value as the file would: [1, "a"],
+# {"k": 1}, true, 'a, some(1), make_pt(1, 2). Before, print wrote the
+# S-expressions the prelude is written in, (1 "a") and #t, and errors the
+# surface syntax. A string printed on its own is still its text. A .msp or
+# .eb program prints as it did.
+#
+# The acceptance test: what show writes reads back as an equal value, for
+# lists, strings, maps, options, records and bools, interpreted and compiled.
+
+import "../lib/std.ella" compile all?
+
+@derive(eq, hash)
+record pt(x: int, y: int)
+
+@derive(eq, hash)
+record line_of(from_pt: pt, tags: list)
+
+@derive(eq, hash, show)
+record size_of(wide: int, label_text: str)
+
+instance show[line_of]:
+    def show(l): string_append("a line from ", show(l.from_pt))
+
+print("=== print")
+print([1, "a"], [], {"k": 1, 'two: [2, 2.5]}, {}, true, false)
+print("a string", ["a string"], 'a_name, vector(1, 2), 1 . 2, [1 . 2, (1 . 2) . 3])
+print(some(1), none(), make_pt(1, 2), [make_pt(3, 4)])
+print(make_size_of(3, "b"), make_line_of(make_pt(1, 2), nil))
+print(`(1 + 2), fn(x): x, 2 ** 70, -1.5, 1.0e20)
+
+print("=== read back")
+def back?(x): run(source_code(show(x))) == x
+values = [
+    [], [1, [2, [3]], []], "", "tab\t \"quoted\" \\ \r\n", "\x00\x7f\x1b[0m é ∀", ["a", "b\n"],
+    true, false, [true, false], 0, -7, 2 ** 70, 1.5, -0.1, 1.0e20, 1.0e-7,
+    'a, 'a_b, 'a->b, 'x?, 'if, '+, '<=, string->symbol("two words"), string->symbol(""),
+    {}, {"k": 1}, {1: {2: [3]}, 'k: "v", [1, 2]: true}, {make_pt(1, 2): make_pt(3, 4)},
+    some(1), some(some([none()])), none(), make_pt(1, -2), some(make_pt(0, 0)),
+    1 . 2, [1 . 2, 3], (1 . 2) . 3, 1 . 2 . 3, vector(), vector(1, "a", vector(2))
+]
+print("equal:", all?(back?, values), "of", length(values))
+for v in values: if not back?(v): print("  differs:", v)
+
+print("=== compiled")
+@compile
+def shown(x): show([x, "s", true])
+@compile
+def printed(x): print(x, [x])
+@compile
+def adds(x): x + 1
+print(map(shown, [1, 'a, [], "t", make_pt(1, 2), {1: 2}]))
+for x in [true, "text", make_size_of(1, "n")]: printed(x)
+
+print("=== errors")
+def message(f): cdr(try(f))
+print(message(() => car(unchecked(true))))
+print(message(() => adds(unchecked([1, true]))))
+print(message(() => error("not one:", [true, "a"], make_pt(1, 2), 'name)))
+print(message(() => if unchecked([1, 2]): 1 else: 2))
+
+print("=== while the file is built")
+splice text_of(e: syntax): lift(show([syntax_datum(e), true]))
+print(text_of(x))

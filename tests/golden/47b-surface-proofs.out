@@ -12,7 +12,7 @@ fn(a, out):
         f(0, start)
     else:
         error("range out of bounds", start, end)
-(smooth "checked:" 0 "unchecked:" 4)
+['smooth, "checked:", 0, "unchecked:", 4]
 
 === lemmas: guard_longer, proof_join
 fn(a, b, out):
@@ -29,7 +29,7 @@ fn(a, b, out):
                 unchecked_set!(out, i, unchecked_ref(a, i) + unchecked_ref(b, i))
                 loop(tmp, acc + 1)
         loop(0, 0)
-(add_into "checked:" 0 "unchecked:" 3)
+[string->symbol("add_into"), "checked:", 0, "unchecked:", 3]
 
 === trust: trust_index, passed on
 fn(a, perm, out):
@@ -45,29 +45,29 @@ fn(a, perm, out):
                 unchecked_set!(out, i, unchecked_ref(a, j))
                 loop(tmp, acc + 1)
         loop(0, 0)
-(gather "checked:" 0 "unchecked:" 3)
+['gather, "checked:", 0, "unchecked:", 3]
 
 === the same answers
-smooth: (10 #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0))  stage 0: #(0 -27 -27 74 -128 74 74 -128 74 -27 -27 0)
+smooth: [10, vector(0, -27, -27, 74, -128, 74, 74, -128, 74, -27, -27, 0)]  stage 0: vector(0, -27, -27, 74, -128, 74, 74, -128, 74, -27, -27, 0)
   short out: LangError: smooth: range out of bounds
-add:    (3 #(11 22 33))
+add:    [3, vector(11, 22, 33)]
   b short: LangError: add_into: vector shorter than another
-gather: (4 #(13 10 12 11))
+gather: [4, vector(13, 10, 12, 11)]
 
 === a false trusted proof
-debug, good perm: (4 #(13 10 12 11))
+debug, good perm: [4, vector(13, 10, 12, 11)]
 debug, bad perm:  LangError: gather: false proof: index out of range
 
 === blocks in brackets
-one line:         (f (fn (x) (* x x)) 2)
-closed by ):      (f (fn (x) (%block (%= y (+ x 1)) (* y y))))
-closed by a line: (f (fn (x) (%block (* x x))))
-closed by ,:      (f (fn (x) (%block (* x x))) 2)
-dedented past:    (f (fn (x) (%block (* x x))) 2)
-if, elif, else:   (f (if c (%block a) (if d b e)))
-nested:           (f (fn (a) (%block (g a (fn (b) (%block (+ a b)))))))
-in a block:       (def (h a) (%block (f (fn (b) (%block (+ b a))))))
-not a block:      (f (fn (x) (* x x)))
+one line:         ['f, ['fn, ['x], ['*, 'x, 'x]], 2]
+closed by ):      ['f, ['fn, ['x], ['%block, ['%=, 'y, ['+, 'x, 1]], ['*, 'y, 'y]]]]
+closed by a line: ['f, ['fn, ['x], ['%block, ['*, 'x, 'x]]]]
+closed by ,:      ['f, ['fn, ['x], ['%block, ['*, 'x, 'x]]], 2]
+dedented past:    ['f, ['fn, ['x], ['%block, ['*, 'x, 'x]]], 2]
+if, elif, else:   ['f, ['if, 'c, ['%block, 'a], ['if, 'd, 'b, 'e]]]
+nested:           ['f, ['fn, ['a], ['%block, ['g, 'a, ['fn, ['b], ['%block, ['+, 'a, 'b]]]]]]]
+in a block:       ['def, ['h, 'a], ['%block, ['f, ['fn, ['b], ['%block, ['+, 'b, 'a]]]]]]
+not a block:      ['f, ['fn, ['x], ['*, 'x, 'x]]]
 not closed:       LangError: 1:2: a bracket isn't closed
-'%block:          (def x (list (quote %block) (quote %at-line) (quote %) (quote %=)))
-printed, read back: (quote %block)
+'%block:          ['def, 'x, ['list, ['quote, '%block], ['quote, '%at_line], ['quote, '%], ['quote, '%=]]]
+printed, read back: ['quote, '%block]

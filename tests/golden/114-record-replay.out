@@ -1,31 +1,31 @@
 === recorded
 status 0
-read back: ("pear" "apple" "fig")
-stdin: #<some "first line">
+read back: ["pear", "apple", "fig"]
+stdin: some("first line")
 its other argument: alpha
-missing: #f
+missing: false
 sum: 2001000
-the clock's line: #t
+the clock's line: true
 === run again: the clock differs
-same output: #f
+same output: false
 === replayed, its file removed, no stdin, other arguments
-status 0  same output: #t
-the file written again: ("run.log")
+status 0  same output: true
+the file written again: ["run.log"]
 === replays stopped at a step: the start of that output
-10 : status 0  said: -- stopped at step 10  printed the start of the output: #t  lines: 0
-1000000000 : status 0  said:   printed the start of the output: #t  lines: 6
-partway: status 0  said its step: #t  the start of the output: #t  some of it, not all: #t
+10 : status 0  said: -- stopped at step 10  printed the start of the output: true  lines: 0
+1000000000 : status 0  said:   printed the start of the output: true  lines: 6
+partway: status 0  said its step: true  the start of the output: true  some of it, not all: true
 === a program that changed since its log, replayed: it reads all of stdin
 status 1
-read back: ("pear" "apple" "fig")
+read back: ["pear", "apple", "fig"]
 !! changed.ella:11:17: error[error]: replay: the run calls read-stdin() where the log has read-line()
     11 | print("stdin:", read_stdin())
        |                 ^^^^^^^^^^
 === a program that changed since its log, replayed: another file, in its own try
 status 1
-read back: ("pear" "apple" "fig")
-stdin: #<some "first line">
+read back: ["pear", "apple", "fig"]
+stdin: some("first line")
 its other argument: alpha
-missing: #f
+missing: false
 sum: 2001000
 !! replay: the run calls read-file("other-file.txt") where the log has read-file("no-such-file.txt")

@@ -13,5 +13,5 @@ sites: x[i], what each was given (compiled code tests one kind, else calls index
 hints: parameters 118 infers any, typed by what the profile saw at their x[i] (offered, never trusted)
   v: vector[any]         sites.ella:2 total
   s: str                 sites.ella:3 codes
-its output as without --profile: #t
-written for the language server: #t
+its output as without --profile: true
+written for the language server: true

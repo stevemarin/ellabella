@@ -840,6 +840,11 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   and makes `(f a)` a call of `f·d1`. A call that code makes while the program runs isn't gone over. An f-string is one
   token (`fstr`) that holds its expressions' tokens; the formatter and the editor grammar's scanner find its end by the
   same rule, so a change to one is a change to the three.
+- Since 152 state 49 also decides what `print` and `show` write: a symbol there means the program's main file is a
+  `.ella` file. It is set before the preludes and libraries run, and it is in the key of a snapshot (149) and of a
+  cached generation (32), since a library may keep a text `show` made. `said` (lib/code.eb) is the text of a value in
+  the implementation's messages; `show-value` stays for keys and digests, which mustn't depend on the program. In
+  runtime/eb.c a trap's value goes through `eb_said`, which asks the evaluator.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-done.md record results.
 - `tests/golden/`: expected output of every experiment, interpreted (`NN.out`) and compiled where that differs

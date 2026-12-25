@@ -10,6 +10,6 @@ profile: 395481 steps in 6 defs, interpreted (steps are the evaluator's), the mo
           8    0.0%         0         0         0  primes.ella:13 primes_below
 could run while building (124a): static, more than 10000 steps
   line 22, 395482 steps: move primes_below, banner into a library, then $lift(...) around its arguments: print(banner(), length(primes_below(2000)))
-the hot function first: #t
-the same from run to run: #t
-written for the language server: #t
+the hot function first: true
+the same from run to run: true
+written for the language server: true

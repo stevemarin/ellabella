@@ -5,7 +5,7 @@ scale:    6 80 100
 apply_op['add]: fn(x, y): x + y
 power[3]:       fn(x): x * (x * (x * 1))
 scale['cm, 4]:  fn(n, x): n * x * 10
-scale['cm, 5] the same function: #t
+scale['cm, 5] the same function: true
 === with --no-hints
 apply_op: 5 6
 power:    32 1
@@ -14,10 +14,10 @@ scale:    6 80 100
 apply_op['add]: fn(x, y): x + y
 power[3]:       fn(x): x * (x * (x * 1))
 scale['cm, 4]:  fn(x): 4 * x * 10
-scale['cm, 5] the same function: #f
+scale['cm, 5] the same function: false
 
 === @static's calls run generated code: 123c/loop.ella's 2000 calls of power(10, 2)
-fewer steps than its body's (--no-hints): #t
+fewer steps than its body's (--no-hints): true
 
 === --profile: a @static call whose key is a parameter
 staged keys (124b): 2, known while building: 1

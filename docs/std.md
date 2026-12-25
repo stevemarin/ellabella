@@ -438,7 +438,7 @@ x if it is a string, `show(x)` if not.
 
 ```python
 to_text("a")     # => "a"
-to_text([1, 2])  # => "(1 2)"
+to_text([1, 2])  # => "[1, 2]"
 ```
 
 ### `pad_left`

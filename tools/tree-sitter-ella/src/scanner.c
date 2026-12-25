@@ -227,8 +227,13 @@ static bool fstring_part(Scanner *s, TSLexer *lexer) {
     advance(lexer);
     if (c == '\\') {
       c = lexer->lookahead;
-      if (c != 'n' && c != 't' && c != '"' && c != '\\' && c != '\n') return false;
+      if (c != 'n' && c != 't' && c != 'r' && c != 'x' && c != '"' && c != '\\' && c != '\n') return false;
       advance(lexer);
+      for (int i = 0; c == 'x' && i < 2; i++) {
+        int32_t h = lexer->lookahead;
+        if (!((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F'))) return false;
+        advance(lexer);
+      }
     } else if (c == '{' || c == '}') {
       if (lexer->lookahead == c) {
         advance(lexer);

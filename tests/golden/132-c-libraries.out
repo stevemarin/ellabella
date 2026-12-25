@@ -1,24 +1,24 @@
 === JSON, by the reference
-#{"name" "café", "sizes" (1 2.5 123456789012345678901), "next" null}
+{"name": "café", "sizes": [1, 2.5, 123456789012345678901], "next": 'null}
 {"name":"café","sizes":[1,2.5,123456789012345678901],"next":null}
   [1, 2 LangError: json: expected , or ]  at byte 5
   {"a" 1} LangError: json: expected : at byte 5
   [01] LangError: json: a leading zero at byte 1
   "\ud800" LangError: json: a lone surrogate at byte 2
 === a record's reader
-yyjson: built  where it isn't: #f
-#<shape "square" (#<point 0.0 0.0> #<point 1.5 1.5>) #<none> 7>
-the reference says the same: #t
+yyjson: built  where it isn't: false
+make_shape("square", [make_point(0.0, 0.0), make_point(1.5, 1.5)], none(), 7)
+the reference says the same: true
   a field missing: LangError: json: no .corners[0].y
   a field's type: LangError: json: expected an u8 at .id, got 256
 === what it allocates, and its copy
-20000 points: 9 words each, and under 500 for the call and the meter: #t
-equal to the reference's: #t
-yyjson, then maps of everything: #{"a" (#t)}
+20000 points: 9 words each, and under 500 for the call and the meter: true
+equal to the reference's: true
+yyjson, then maps of everything: {"a": [true]}
 === compression
-zlib: 6000 bytes to under 200  back: #t
-the inflate in eb reads it: #t  zlib reads what eb stored: #t
-zstd: #t
+zlib: 6000 bytes to under 200  back: true
+the inflate in eb reads it: true  zlib reads what eb stored: true
+zstd: true
   more than max: LangError: zlib: the data holds more than 100 bytes
   cut short: LangError: zlib: the data ends early
   the same, in eb: LangError: zlib: the data ends early

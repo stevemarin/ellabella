@@ -143,12 +143,16 @@
     (cond ((= c -1) (lex-error start "a string isn't closed"))
           ((= c #\") (lex s (+ i 1) line depth stack (cons (tok 'str (bytes-string (rev acc)) start) out)))
           ((= c #\\)
-           (lex-string s (+ i 2) line depth stack out (cons (escaped s i line) acc) start))
+           (lex-string s (+ i (escape-length s i)) line depth stack out (cons (escaped s i line) acc) start))
           (else (lex-string s (+ i 1) (if (= c #\newline) (+ line 1) line) depth stack out (cons c acc) start)))))
 (def (escaped s i line)                 ; the byte that the \ at i and the byte after it stand for
   (let e (at s (+ i 1))
     (cond ((= e #\n) #\newline) ((= e #\t) #\tab) ((member? e (list #\" #\\ #\newline)) e)   ; (147)
-          (else (lex-error (pos line s i) (string-append "\\" (bytes-string (list e)) " isn't an escape: a string has \\n, \\t, \\\" and \\\\, a backslash"))))))
+          ((= e #\r) 13) ((and (= e #\x) (hex-pair? s (+ i 2))) (+ (* 16 (hex-value (at s (+ i 2)))) (hex-value (at s (+ i 3)))))   ; (152)
+          (else (lex-error (pos line s i) (string-append "\\" (bytes-string (list e)) " isn't an escape: a string has \\n, \\t, \\r, \\x and two hex digits, \\\" and \\\\, a backslash"))))))
+(def (escape-length s i) (if (= (at s (+ i 1)) #\x) 4 2))
+(def (hex-value c) (cond ((digit? c) (- c 48)) ((and (>= c 97) (<= c 102)) (- c 87)) ((and (>= c 65) (<= c 70)) (- c 55)) (else -1)))
+(def (hex-pair? s i) (and (>= (hex-value (at s i)) 0) (>= (hex-value (at s (+ i 1))) 0)))
 
 ;; f"text {e} {e:8}" (151): one token, fstr, its value the parts in order: a
 ;; string, or for each {e} (tokens spec), the tokens of e as a file of its own
@@ -157,7 +161,7 @@
   (let* ((c (at s i)) (two (= c (at s (+ i 1)))))
     (cond ((= c -1) (lex-error start "a string isn't closed"))
           ((= c #\") (lex s (+ i 1) line depth stack (cons (tok 'fstr (rev (text-part acc parts)) start) out)))
-          ((= c #\\) (lex-fstring s (+ i 2) line depth stack out (cons (escaped s i line) acc) parts start))
+          ((= c #\\) (lex-fstring s (+ i (escape-length s i)) line depth stack out (cons (escaped s i line) acc) parts start))
           ((and two (or (= c #\{) (= c #\}))) (lex-fstring s (+ i 2) line depth stack out (cons c acc) parts start))
           ((= c #\}) (lex-error (pos line s i) "a } alone in an f-string: }} is a brace in its text"))
           ((= c #\{)

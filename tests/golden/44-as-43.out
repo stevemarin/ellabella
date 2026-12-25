@@ -1,0 +1,68 @@
+=== power[13]
+`(fn (x_1)
+   (*
+     x_1
+     (let y_2
+       (let y_3 (* x_1 (let y_4 (* x_1 1) (* y_4 y_4))) (* y_3 y_3))
+       (* y_2 y_2))))
+43's code: #t
+=== calc[x * x + 1]
+`(fn (x_1) (+ (* x_1 x_1) 1))
+43's code: #t
+=== exec-stmt[sum-to-n]
+`(fn (env_1)
+   (let env_2
+     (let env_3 (cdr env_1) (cons (car env_1) (cons 0 (cdr env_3))))
+     (letrec exec-stmt_4
+       (fn (env_5)
+         (let env_6 (cdr env_5)
+           (let env_7 (cdr env_6)
+             (if (< (car env_5) (car env_7))
+               (exec-stmt_4
+                 (let env_8
+                   (let v_9 (+ (car env_5) 1) (cons v_9 (cdr env_5)))
+                   (let env_10 (cdr env_8)
+                     (let v_11 (+ (car env_10) (car env_8))
+                       (cons (car env_8) (cons v_11 (cdr env_10)))))))
+               env_5))))
+       (exec-stmt_4 (cons 0 (cdr env_2))))))
+43's code: #t
+=== map-into[square]
+`(fn (xs_1 out_2)
+   (let i_3 0
+     (do
+       (while
+         (< i_3 (vector-length xs_1))
+         (vector-set! out_2 i_3 (let x_4 (vector-ref xs_1 i_3) (* x_4 x_4)))
+         (set! i_3 (+ i_3 1)))
+       i_3)))
+43's code: #t
+=== 18 rewritten, the optimised query
+`(fn (orders_1 customers_2)
+   (let idx_3 (build-index customers_2 0)
+     (letrec loop_4
+       (fn (rows_5 acc_6)
+         (if (null? rows_5)
+           acc_6
+           (let r_7 (car rows_5)
+             (let t_8 (nth r_7 2)
+               (loop_4
+                 (cdr rows_5)
+                 (if (> t_8 200)
+                   (let t_9 (nth r_7 1)
+                     (letrec loop_10
+                       (fn (rows_11 acc_12)
+                         (if (null? rows_11)
+                           acc_12
+                           (let r_13 (car rows_11)
+                             (let t_14 (nth r_13 2)
+                               (loop_10
+                                 (cdr rows_11)
+                                 (if (= t_14 'oslo)
+                                   (let t_15 (nth r_13 1)
+                                     (cons (list t_15 t_8) acc_12))
+                                   acc_12))))))
+                       (loop_10 (lookup-all t_9 idx_3) acc_6)))
+                   acc_6))))))
+       (loop_4 orders_1 nil))))
+43's code: #t

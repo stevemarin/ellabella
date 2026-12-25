@@ -1,38 +1,38 @@
 === index notation
-rows scaled:   [[1, 20, 300], [4, 50, 600]] #t
-transposed:    [[1, 4], [2, 5], [3, 6]] #t
-a product:     [[5, 11], [14, 23]] #t #t
+rows scaled:   [[1, 20, 300], [4, 50, 600]] true
+transposed:    [[1, 4], [2, 5], [3, 6]] true
+a product:     [[5, 11], [14, 23]] true true
 a diagonal:    [5, 23] 28
 an outer one:  [[0, -9, -99], [9, 0, -90], [99, 90, 0]]
 the index:     [[0, 2, 3], [104, 0, 106]]
 a fixed one:   [8, 10, 12] 5
 two at once:   91 [[6, 9], [12, 18]]
-a function:    #t
+a function:    true
 sizes differ:  LangError: array: the index j is along axes of 3 and 2
 no size:       LangError: array: nothing says how far the index i goes: no array has it
 few indices:   LangError: array: 1 index for an array of shape [2, 3]
 
 === elements kept narrow
-u8:            [[40, 80, 120], [160, 200, 240]] u8 6 bytes
-computed with: [[140, 180, 220], [260, 300, 340]] i64 840 #t
+u8:            [[40, 80, 120], [160, 200, 240]] 'u8 6 bytes
+computed with: [[140, 180, 220], [260, 300, 340]] 'i64 840 true
 f32:           [[0.10000000149011612, 0.20000000298023224, 0.30000001192092896], [0.4000000059604645, 0.5, 0.6000000238418579]]
 to bools:      [false, true, false] [1, 0] [2, -2]
 256 as u8:     LangError: array: 256 is out of u8 range
 2^31 as i32:   LangError: array: 2147483649 is out of i32 range
-u8.npy: u8 [[0, 23, 46, 69], [92, 115, 138, 161], [184, 207, 230, 253]] #t the same file: #t
-i32.npy: i32 [-2100000000, -1400000000, -700000000, 0, 700000000, 1400000000] #t the same file: #t
-f32.npy: f32 [[0.0, 0.1428571492433548, 0.2857142984867096], [0.4285714328289032, 0.5714285969734192, 0.7142857313156128]] #t the same file: #f
+u8.npy: 'u8 [[0, 23, 46, 69], [92, 115, 138, 161], [184, 207, 230, 253]] true the same file: true
+i32.npy: 'i32 [-2100000000, -1400000000, -700000000, 0, 700000000, 1400000000] true the same file: true
+f32.npy: 'f32 [[0.0, 0.1428571492433548, 0.2857142984867096], [0.4285714328289032, 0.5714285969734192, 0.7142857313156128]] true the same file: false
 i16.npy:       LangError: npy_array: elements of type "<i2", not '<i8', '<f8', '|b1', '|u1', '<i4' or '<f4'
 
 === a def in a dotted expression
-one loop:      [2.5, -0.8, -0.4] #t
-its tree:      ((%t1 %t2) let %t3 (+ (* %t1 %t1) (const 1.0)) (if (and (< %t3 %t2) (> %t1 (const 0.0))) (* %t3 (const 2.0)) (float-div (negate %t2) %t3)))
+one loop:      [2.5, -0.8, -0.4] true
+its tree:      [['%t1, '%t2], 'let, '%t3, ['+, ['*, '%t1, '%t1], ['const, 1.0]], ['if, ['and, ['<, '%t3, '%t2], ['>, '%t1, ['const, 0.0]]], ['*, '%t3, ['const, 2.0]], ['float_div, ['negate, '%t2], '%t3]]]
 a branch that would trap: [100, 0, 14]
 called with 1
 called with 2
-one with an effect, called for each: [2, 3] #f
+one with an effect, called for each: [2, 3] false
 a big product: LangError: array: integer overflow: an element is 64 bits
-as by hand:    #t in twice the time or less: #t
+as by hand:    true in twice the time or less: true
 
 === and, or, not; sums and multiples
 [[false, true, true], [true, false, false]] [[true, false, false], [false, false, true]]
@@ -42,4 +42,4 @@ a + 1:         LangError: array: a + b is of two arrays: a .+ b takes a number f
 two shapes:    LangError: array: a + b is of one shape, not [2, 3] and [3]: a .+ b stretches them
 
 === the matrix product
-each a sum in order: #t #t #t
+each a sum in order: true true true

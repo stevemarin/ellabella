@@ -15,4 +15,4 @@ sites: x[i], what each was given (compiled code tests one kind, else calls index
 hints: parameters 118 infers any, typed by what the profile saw at their x[i] (offered, never trusted)
   v: vector[any]         loops.ella:2 total
   s: str                 loops.ella:3 codes
-written for the language server: #t
+written for the language server: true

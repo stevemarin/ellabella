@@ -4,14 +4,14 @@ over a loaded name:      StageError: optimise is defined twice (first at 18-quer
 a splice named check:    StageError: check is a function here, so a splice can't take its name: rename the splice
 a splice named show:     StageError: show is a function here, so a splice can't take its name: rename the splice
 in S-expressions:        StageError: x is defined twice (first at check:1): rename one of them
-a new name is fine:      nil
+a new name is fine:      []
 
 === 2. vector->list
-(1 2) #(3 4) abc
+[1, 2] vector(3, 4) abc
 fn(v): list->vector(vector->list(v))
 
 === 3. f[k](x)
-query[q](orders, customers) agrees with 18: #t
+query[q](orders, customers) agrees with 18: true
 power[5](2) = 32   power(5, 2) = 32 (the erasure, all the way down)
 
 === 4. == in a kernel
@@ -46,8 +46,8 @@ int64_t count_zeros(msp_slice_i64 xs_1) {
 
 zeros in 0 1 0 3 0: 3
 a binding nothing uses:  LangError: check.ella:1:17: y = ... binds a name nothing can use here: assign a var, or write a block
-(=)(a, b) on a line of its own: #t #f
+(=)(a, b) on a line of its own: true false
 
 === 5. = prints as ==
-`(fn (a_1 b_2) (and (= a_1 b_2) (< a_1 10)))
+`(fn(a, b): a == b and a < 10)
 fn(a, b): a == b and a < 10

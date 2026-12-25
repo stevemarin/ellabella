@@ -5,17 +5,17 @@
         |         ^
         = hint: in f: does each call of it come to an end?
 === caught, and the program goes on
-  (#f "LangError: out of memory")
-  (#f "LangError: out of memory")
-  (#f "LangError: out of memory")
+  [false, "LangError: out of memory"]
+  [false, "LangError: out of memory"]
+  [false, "LangError: out of memory"]
   5000050000
 === a builder's storage counts too
-  #f
+  false
   went on
 === a size that isn't one
   !! --memory=SIZE: a number and K, M or G, as --memory=4G
 === 50,000,000 calls deep, without --memory
-#<some 50000000>
+some(50000000)
 === the cache of units
   13
   a unit unused for 8 days: gone

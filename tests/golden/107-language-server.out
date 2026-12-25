@@ -45,7 +45,7 @@ status 1
       = hint: did you mean split_lines?
 
 === checked, not run
-status 0 printed: nil written: #f
+status 0 printed: [] written: false
 
 === every level error at once
 status 1
@@ -59,9 +59,9 @@ status 1
       = hint: did you mean some?
 
 === --json: what expansion knew of the names
-no diagnostics: #t
+no diagnostics: true
 total, the program's:  {"name":"total","id":"total·q0","at":"/experiments/107/main.ella:4:1","stage":0,"type":"total(text) -> int"}
 split_lines, std.ella's: {"name":"split_lines","id":"split-lines·q1","at":"/lib/std.ella:267:1","stage":0}
 in the program's scope: {"name":"split_lines","id":"split-lines·q1"}
 a splice in scope: {"name":"record","module":"/prelude.eb"}
-a global: #t
+a global: true

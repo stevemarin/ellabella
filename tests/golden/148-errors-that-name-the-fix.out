@@ -23,7 +23,7 @@
       |       ^^^^^
       = hint: make_point makes a point
 === a record's fields without types
-!! fields.ella:1:1: error[type]: car of x
+!! fields.ella:1:1: error[type]: car of 'x
     1 | record point(x, y)
       | ^^^^^^
       = hint: a record's fields have types: record point(x: int, y: int)
@@ -86,4 +86,4 @@
     2 | print(1 + "a")
       |         ^
 4 1
-each of the others once: #f
+each of the others once: false

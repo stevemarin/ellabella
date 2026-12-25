@@ -4,13 +4,13 @@ fn(x):
     y2 = x * (y * y)
     y3 = y2 * y2
     x * (y3 * y3)
-reads back as itself: #t
-agrees: #t 8192
+reads back as itself: true
+agrees: true 8192
 
 === calc[x * x + 1]
 fn(x): x * x + 1
-reads back as itself: #t
-agrees: #t
+reads back as itself: true
+agrees: true
 
 === exec-stmt[sum-to-n], a loop
 fn(env):
@@ -28,16 +28,16 @@ fn(env):
         else:
             env4
     exec_stmt(cons(0, cdr(env3)))
-reads back as itself: #t
-agrees: #t (10 55 10)
+reads back as itself: true
+agrees: true [10, 55, 10]
 
 === noisy[3], an effect
 fn(x):
     print("  noisy runs, n =", 3)
     x * 3
-reads back as itself: #t
+reads back as itself: true
   noisy runs, n = 3
-agrees: #t
+agrees: true
 
 === map-into[square], a kernel
 fn(xs, out):
@@ -47,8 +47,8 @@ fn(xs, out):
         vector_set!(out, i, x * x)
         i = i + 1
     i
-reads back as itself: #t
-agrees in C: #t (3 #(1 4 9))
+reads back as itself: true
+agrees in C: true [3, vector(1, 4, 9)]
 
 === sum-sq[square], 45's for
 fn(xs):
@@ -60,12 +60,12 @@ fn(xs):
         acc = acc + x * x
         k = k + 1
     acc
-reads back as itself: #t
-agrees in C: #t
+reads back as itself: true
+agrees in C: true
 
 === unless
 fn(x): if not x > 3: print("small", x)
-reads back as itself: #t
+reads back as itself: true
 
 === nested for
 fn(n, m):
@@ -76,7 +76,7 @@ fn(n, m):
             print(k, k2)
             k2 = k2 + 1
         k = k + 1
-reads back as itself: #t
+reads back as itself: true
 
 === unroll
 fn(v):
@@ -84,7 +84,7 @@ fn(v):
     print(1, v[1])
     print(2, v[2])
     nil
-reads back as itself: #t
+reads back as itself: true
 
 === sum_for, fused by streams
 fn(m, v):
@@ -128,8 +128,8 @@ fn(orders, customers):
                     loop2(tmp2, tmp3)
             loop(tmp, loop2(customers, acc))
     loop(orders, nil)
-reads back as itself: #t
-agrees with 18: #t
+reads back as itself: true
+agrees with 18: true
 
 === query[optimise(q)]
 fn(orders, customers):
@@ -161,10 +161,10 @@ fn(orders, customers):
                 acc
             loop(tmp, tmp2)
     loop(orders, nil)
-reads back as itself: #t
-agrees with 18: #t
+reads back as itself: true
+agrees with 18: true
 
 === values
-[1, -2, "a \"quoted\" line\n", 'sym, true, false, nil]
-vector(1, [2, 3], cons(4, 5))
+[1, -2, "a \"quoted\" line\n", 'sym, true, false, []]
+vector(1, [2, 3], 4 . 5)
 [make_point(1, -2), 'exec_stmt, #<prim>]

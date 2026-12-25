@@ -1,13 +1,13 @@
 === a loop over a vector, compiled for vectors
-compiled, when compiling: #t
+compiled, when compiling: true
 55
 
 === given a string: its guard fails, 10 times a call
-dropped after 1,000, when compiling: #t
+dropped after 1,000, when compiling: true
 1015 55
 
 === compiled again, for both
-compiled again, when compiling: #t
+compiled again, when compiling: true
 1015 55
 LangError: xs[k] indexes a vector, a string or a map, not a list: [1, 2]
   at 120e-deoptimization.ella:27:72

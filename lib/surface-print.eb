@@ -242,7 +242,7 @@
         ((str? e) (quote-str e))
         ((sym? e) (let o (assoc e operator-fns) (if (pair? o) (cadr o) (name-str e))))
         ((head? e 'quote) (quoted (cadr e)))
-        ((head? e const-tag) (string-append "<" (show (cadr e)) ">"))
+        ((head? e const-tag) (let v (cadr e) (string-append "<" (if (str? v) v (show v)) ">")))
         ((head? e 'code) (let b (ex (cadr e) 0) (if (str? b) (string-append "`(" b ")") #f)))
         ((head? e 'esc) (let b (ex (cadr e) 8) (if (str? b) (string-append "$" b) #f)))
         ((head? e 'fn)

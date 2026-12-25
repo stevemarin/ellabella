@@ -1,9 +1,9 @@
 === std.ella's reference, docs/std.md
-0 nil
+0 []
 with a comment edited:
-1 ("!! ../docs/std.md: not what ./eb doc writes from std.ella")
+1 ["!! ../docs/std.md: not what ./eb doc writes from std.ella"]
 === std.ella's examples
-0 ("std.ella: 87 examples, all as their comments say")
+0 ["std.ella: 87 examples, all as their comments say"]
 === 108/shapes.ella's page
 0
 # shapes.ella
@@ -65,7 +65,7 @@ twice(area(make_rect(1, 2)))  # => 4
 ```
 
 its examples:
-0 ("shapes.ella: 3 examples, all as their comments say")
+0 ["shapes.ella: 3 examples, all as their comments say"]
 === 108/wrong.ella
-1 ("!! wrong.ella:8: expected -3, got -4" "wrong.ella: 1 of 1 examples not as their comments say")
-1 ("!! wrong.ella: exported, with no doc comment: double" "!! 108/wrong.md: not what ./eb doc writes from wrong.ella")
+1 ["!! wrong.ella:8: expected -3, got -4", "wrong.ella: 1 of 1 examples not as their comments say"]
+1 ["!! wrong.ella: exported, with no doc comment: double", "!! 108/wrong.md: not what ./eb doc writes from wrong.ella"]

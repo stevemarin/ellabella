@@ -1,15 +1,15 @@
 === a sieve in a vector builder
 2262
-sweep and mark compiled, when compiling: #t
+sweep and mark compiled, when compiling: true
 25
 
 === writes compiled code makes, refused as the evaluator refuses them
-fill compiled, when compiling: #t
-#(0 1 2 3 4)
-(#f . "LangError: push!: the builder was made in another arena (the top-level form at 121d-compiled-builders.ella:46:1; this is the top-level form at 121d-compiled-builders.ella:47:1): only the current arena's builders can be written\n  at 121d-compiled-builders.ella:43:44")
-#(0 1 2)
-(#f . "LangError: push!: the builder was made in another arena (a with-arena; this is the top-level form at 121d-compiled-builders.ella:50:1): only the current arena's builders can be written\n  at 121d-compiled-builders.ella:43:44")
-(#f . "LangError: push!: the builder was frozen\n  at 121d-compiled-builders.ella:43:44")
-put compiled, when compiling: #t
-#{0 3, 1 2, 2 1}
-(#f . "LangError: map-set!: the builder was made in another arena (the top-level form at 121d-compiled-builders.ella:60:1; this is the top-level form at 121d-compiled-builders.ella:61:1): only the current arena's builders can be written\n  at 121d-compiled-builders.ella:57:42")
+fill compiled, when compiling: true
+vector(0, 1, 2, 3, 4)
+false . "LangError: push!: the builder was made in another arena (the top-level form at 121d-compiled-builders.ella:46:1; this is the top-level form at 121d-compiled-builders.ella:47:1): only the current arena's builders can be written\n  at 121d-compiled-builders.ella:43:44"
+vector(0, 1, 2)
+false . "LangError: push!: the builder was made in another arena (a with-arena; this is the top-level form at 121d-compiled-builders.ella:50:1): only the current arena's builders can be written\n  at 121d-compiled-builders.ella:43:44"
+false . "LangError: push!: the builder was frozen\n  at 121d-compiled-builders.ella:43:44"
+put compiled, when compiling: true
+{0: 3, 1: 2, 2: 1}
+false . "LangError: map-set!: the builder was made in another arena (the top-level form at 121d-compiled-builders.ella:60:1; this is the top-level form at 121d-compiled-builders.ella:61:1): only the current arena's builders can be written\n  at 121d-compiled-builders.ella:57:42"

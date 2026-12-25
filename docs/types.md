@@ -297,8 +297,8 @@ while building since 94e (§5.9).
   answer for the implementation's own records.
 - A record or variant a `.ella` file declares has none of these until it derives or writes them; `==` or a key on one
   is an error while building where the checker knows the type, and when it runs. Printing one without a `show` instance
-  prints it as data (`#<bare 1>`), so a value is always printable. Other records (the prelude's and the S-expression
-  files') keep 94b's: compared and hashed field by field.
+  prints it as data (`#<bare 1>`; since 152 `make_bare(1)` in a `.ella` program), so a value is always printable. Other
+  records (the prelude's and the S-expression files') keep 94b's: compared and hashed field by field.
 - `@derive(eq, hash, ord, show)` writes `point_eq?`, `point_hash`, `point_compare` and `point_show` and makes them the
   instances: `==` on each field, `hash` of the list of fields, `compare` on it (a variant's cases in declaration order
   first), and `(point x: 1 y: 2)`.

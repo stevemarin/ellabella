@@ -5,52 +5,52 @@
 
 === one accumulator, and several
   a sum: 31
-  collected: (6 9 5 4)
-  nothing to loop over: start
-  min and max: (1 9)
+  collected: [6, 9, 5, 4]
+  nothing to loop over: 'start
+  min and max: [1, 9]
   taken apart: 1 9 8
   in a function: 4
   nested: 25
 
 === while
-  collatz from 27: (1 111)
-  never runs: kept
+  collatz from 27: [1, 111]
+  never runs: 'kept
   one accumulator: 128
 
 === patterns
   a . b: 6
-  [a, ..rest]: (4 1)
+  [a, ..rest]: [4, 1]
   a mismatch: LangError: [a, b] doesn't match [3]
   at 88-accumulating-loops.ella:84:38
   a pattern in the body: 14
 
 === the code it builds
-`(fn (xs_1)
-   (letrec go_2
-     (fn (ys_3 acc_4)
-       (if (null? ys_3)
-         acc_4
-         (let x_5 (car ys_3) (go_2 (cdr ys_3) (+ acc_4 x_5)))))
-     (go_2 xs_1 0)))
-`(fn (xs_1)
-   (letrec go_2
-     (fn (ys_3 lo_4 hi_5)
-       (if (null? ys_3)
-         (list lo_4 hi_5)
-         (let x_6 (car ys_3)
-           (if (< x_6 lo_4)
-             (go_2 (cdr ys_3) x_6 hi_5)
-             (go_2 (cdr ys_3) lo_4 (max hi_5 x_6))))))
-     (go_2 xs_1 99 0)))
-`(fn (n_1)
-   (letrec go_2
-     (fn (i_3 s_4)
-       (if (< i_3 n_1) (go_2 (+ i_3 1) (+ s_4 i_3)) (list i_3 s_4)))
-     (go_2 0 0)))
+quote:
+    fn(xs):
+        def go(ys, acc):
+            if null?(ys):
+                acc
+            else:
+                x = car(ys)
+                go(cdr(ys), acc + x)
+        go(xs, 0)
+quote:
+    fn(xs):
+        def go(ys, lo, hi):
+            if null?(ys):
+                list(lo, hi)
+            else:
+                x = car(ys)
+                if x < lo: go(cdr(ys), x, hi) else: go(cdr(ys), lo, max(hi, x))
+        go(xs, 99, 0)
+quote:
+    fn(n):
+        def go(i, s): if i < n: go(i + 1, s + i) else: list(i, s)
+        go(0, 0)
 
 === constant space
   1..=1000000 summed: 500000500000
-  1,000,000 steps of while: (1000000 499999500000)
+  1,000,000 steps of while: [1000000, 499999500000]
 
 === misuse
 no tuple:        LangError: for: 2 accumulators, so the body ends in a tuple, (a, b), in each branch; it ends in a + x

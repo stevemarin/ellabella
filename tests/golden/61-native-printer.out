@@ -49,10 +49,10 @@ fn(xs):
         print("empty", n)
         0
 values:
-   [1, -2, "a \"quoted\" line\n", 'sym, true, false, nil]
-   vector(1, [2, 3], cons(4, 5))
+   [1, -2, "a \"quoted\" line\n", 'sym, true, false, []]
+   vector(1, [2, 3], 4 . 5)
    [make_point(1, -2), 'exec_stmt, #<prim>, #<fn spower>]
-   #{b 2, a 1}
+   {'b: 2, 'a: 1}
 === messages
 overflow:   9223372037000250000
             9223372036854775808

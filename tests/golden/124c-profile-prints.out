@@ -1,4 +1,4 @@
 could run while building (124a): static, more than 10000 steps
   line 8, 351855 steps: move count_ok into a library, then $lift(...) around its arguments (it prints: staged, its lines are printed while building): print("cases that pass:", count_ok(300, 0))
   line 9, 351852 steps: move count_ok into a library, then $lift(...) around it (it prints: staged, its lines are printed while building): total = count_ok(300, 0)
-written for the language server, that it prints: #t
+written for the language server, that it prints: true

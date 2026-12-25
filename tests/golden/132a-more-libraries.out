@@ -1,9 +1,9 @@
 === SQLite, its queries checked while building
-cheap: (#("spoon" 1.25) #("cup" 4.5))
-from dk: (#<item "cup" 4.5 #<some "stoneware">> #<item "plate" 7.0 #<none>>)
-per country: (#("dk" 2 5.75) #("ie" 2 3.625))
+cheap: [vector("spoon", 1.25), vector("cup", 4.5)]
+from dk: [make_item("cup", 4.5, some("stoneware")), make_item("plate", 7.0, none())]
+per country: [vector("dk", 2, 5.75), vector("ie", 2, 3.625)]
 undone: LangError: changed my mind
-still there: (#(4))
+still there: [vector(4)]
 SQLite's own check: LangError: sqlite: no such column: nane
 the values given: LangError: sqlite: the statement has 2 ?, and was given 1 values
 done
@@ -22,36 +22,36 @@ a database kept: LangError: with-resource: a handle escapes its scope in its res
   select i.name from item i where exists (select 1 from maker m where m.id = i.makr) 
      sql: no column i.makr at byte 75
   with t as (select 1) select * from t 
-     #f
-32 statements, those SQLite says another thing of: nil
+     false
+32 statements, those SQLite says another thing of: []
 === PCRE2
-a date's parts: ("2026-12-23" "2026" "12" "-23")
-one left out: #f
+a date's parts: ["2026-12-23", "2026", "12", "-23"]
+one left out: false
 <é>clair <a>u <c>afé
-empty matches: (#(0 0) #(1 3) #(3 3) #(4 4))
+empty matches: [vector(0, 0), vector(1, 3), vector(3, 3), vector(4, 4)]
 a mistake: LangError: pcre: missing closing parenthesis at byte 2 of the pattern
 one that backtracks for ever: LangError: pcre: match limit exceeded
-13 patterns on 1365 strings, disagreed on: nil
+13 patterns on 1365 strings, disagreed on: []
 === Unicode, by utf8proc
-as lib/unicode.ella has it: #t
-fine #t
+as lib/unicode.ella has it: true
+fine true
 === libsodium
 sha256("abc"): ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 sealed and opened: 48 bytes, the text
-sent to another, or changed: #f #f
-signed: #t  a letter changed: #f
-a password: #t #f
+sent to another, or changed: false false
+signed: true  a letter changed: false
+a password: true false
 a short key: LangError: crypto: a key is 32 bytes
 === xxHash
 of "" and "abc": ef46db3751d8e999 44bc2cf5ad770999
-eb and libxxhash, on 1365 strings and on long ones: #t #t
-computed while generating: #t
+eb and libxxhash, on 1365 strings and on long ones: true true
+computed while generating: true
 === JSON of a variant
 {"type":"group","parts":[{"type":"circle","r":1.5},{"type":"box","w":2.0,"h":3.0},{"type":"box","w":1.0,"h":1.0,"label":"a \"box\""},{"type":"nothing"},{"type":"group","parts":[]}]}
-read back: #t  by the reference: #t
+read back: true  by the reference: true
 no such case: LangError: json: expected a case of figure at .type, got "star"
 no type: LangError: json: no .parts[0].type
 === a reader's speed, its result handed out and all, against C's
-100,000 records within 1.5 times of yyjson filling C structs: #t
+100,000 records within 1.5 times of yyjson filling C structs: true
 === eb --sanitize: a C function that reads past its slice
 without: read #f  with: AddressSanitizer: heap-buffer-overflow

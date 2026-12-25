@@ -10,7 +10,7 @@ snapshots: 1  with another library: 42 42  snapshots: 2
 interpreted, its own: 6 6  snapshots: 3
 a library whose C is loaded has none, and runs: 43 43 1
 === the start
-under half the time of one without: #t
+under half the time of one without: true
 === an edit to std.ella
 before: 6 6
 after:  1006 1006

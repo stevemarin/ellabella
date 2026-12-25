@@ -1,9 +1,9 @@
 === a loop over floats
-point compiled, when compiling: #t
+point compiled, when compiling: true
 0 1 0 0
 
 === an accumulator: its float boxed once, at the end
-sum_squares compiled, when compiling: #t
+sum_squares compiled, when compiling: true
 71.25 3429234.999999989
 
 === IEEE, as stage 0 has it
@@ -12,8 +12,8 @@ sum_squares compiled, when compiling: #t
 6 0 0
 
 === an integer mixed in: the evaluator's error
-(#f . "LangError: * mixes an integer and a float: 1.0 and 2 (convert one with int->float or float->int)\n  at 121c-unboxed-floats.ella:48:48")
-(#f . "LangError: * mixes an integer and a float: 2 and 1.5 (convert one with int->float or float->int)\n  at 121c-unboxed-floats.ella:48:48")
+false . "LangError: * mixes an integer and a float: 1.0 and 2 (convert one with int->float or float->int)\n  at 121c-unboxed-floats.ella:48:48"
+false . "LangError: * mixes an integer and a float: 2 and 1.5 (convert one with int->float or float->int)\n  at 121c-unboxed-floats.ella:48:48"
 
 === a tail call passing what may not be a float: no twin, the same results
 4.0

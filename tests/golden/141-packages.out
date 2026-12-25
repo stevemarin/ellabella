@@ -13,7 +13,7 @@ eb.lock: 4 packages
 
 === the program, two versions of shapes in it
  paint: 27 boards: 18 shapes 2
-#<rectangle 4 3> #<rectangle 5 4 2>
+make_rectangle(4, 3) make_rectangle(5, 4, 2)
 
 === another machine: the program's directory and git's repositories, and no store
 (status 1)
@@ -28,9 +28,9 @@ eb.lock: 4 packages
 fetched 4 of 4
 
  paint: 27 boards: 18 shapes 2
-#<rectangle 4 3> #<rectangle 5 4 2>
+make_rectangle(4, 3) make_rectangle(5, 4, 2)
 
-the same packages: #t
+the same packages: true
 === a package that has changed since is refused
 (status 1)
    shapes 32c665ad1105

@@ -304,7 +304,7 @@ def repeat_string(s: str, n: int) -> str: join(map(fn(_): s, range(0, n)), "")
 ## x if it is a string, `show(x)` if not.
 ##
 ##     to_text("a")     # => "a"
-##     to_text([1, 2])  # => "(1 2)"
+##     to_text([1, 2])  # => "[1, 2]"
 def to_text(x): if str?(x): x else: show(x)
 ## s with spaces before it, to n bytes.
 ##
@@ -903,7 +903,7 @@ splice memo(d: syntax):
     ps = map(syntax_datum, cdr(hs))
     def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
     if not sym?(name) or not names?(ps):
-        bad(string_append("def ", show(name), "'s parameters are names (a [ ] one is staged): it can't be memoized"))
+        bad(string_append("def ", spelled(name), "'s parameters are names (a [ ] one is staged): it can't be memoized"))
     inner = symbol_append(name, "%memo")
     def call(t, vs): gen_app(gen_global(inner), cons(t, vs))
     def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
@@ -930,7 +930,7 @@ splice with_memo(f: syntax, thunk: syntax):
     name = syntax_datum(f)
     if not sym?(name): syntax_error(f, string_append("with_memo: expected the name of an @memo function, got ", show(name)))
     w = datum->syntax(f, symbol_append(name, "%with"))
-    if not syntax_bound?(w): syntax_error(f, string_append("with_memo: ", show(name), " isn't an @memo function"))
+    if not syntax_bound?(w): syntax_error(f, string_append("with_memo: ", spelled(name), " isn't an @memo function"))
     def run(m): gen_app(code_of(thunk, [cons(name, m)]), nil)
     `(with_arena(() => $(gen_let('memoized, gen_app(code_of(w), [`(transient(empty_map))]), run))))
 
@@ -995,7 +995,7 @@ splice compile(d: syntax):
         name = syntax_datum(car(hs))
         ps = map(syntax_datum, cdr(hs))
         def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
-        if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @compile"))
+        if not sym?(name) or not names?(ps): bad(string_append("def ", spelled(name), "'s parameters are names (not [ ] or typed) for @compile"))
         def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
         gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('compile), lift(name)])])
 ## `@cold` before `def f(...)`: f stays interpreted, never patched or compiled: for code that runs rarely, so the
@@ -1013,7 +1013,7 @@ splice cold(d: syntax):
         name = syntax_datum(car(hs))
         ps = map(syntax_datum, cdr(hs))
         def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
-        if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @cold"))
+        if not sym?(name) or not names?(ps): bad(string_append("def ", spelled(name), "'s parameters are names (not [ ] or typed) for @cold"))
         def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
         gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('cold), lift(name)])])
 ## `@noinline` before `def f(...)`: a compiled caller calls f through its own tier, not a copy of f in the caller's
@@ -1031,7 +1031,7 @@ splice noinline(d: syntax):
         name = syntax_datum(car(hs))
         ps = map(syntax_datum, cdr(hs))
         def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
-        if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @noinline"))
+        if not sym?(name) or not names?(ps): bad(string_append("def ", spelled(name), "'s parameters are names (not [ ] or typed) for @noinline"))
         def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
         gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('noinline), lift(name)])])
 ## `@pure` before `def f(...)`: a claim, checked when f is defined, that f has no effects: it names none, and
@@ -1049,7 +1049,7 @@ splice pure(d: syntax):
         name = syntax_datum(car(hs))
         ps = map(syntax_datum, cdr(hs))
         def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
-        if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @pure"))
+        if not sym?(name) or not names?(ps): bad(string_append("def ", spelled(name), "'s parameters are names (not [ ] or typed) for @pure"))
         def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
         gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('pure), lift(name)])])
 ## `@inline` before `def f(...)`: patched code (122) that calls f runs f's body in place, not a call back through f's
@@ -1071,7 +1071,7 @@ splice inline(d: syntax):
         name = syntax_datum(car(hs))
         ps = map(syntax_datum, cdr(hs))
         def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
-        if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @inline"))
+        if not sym?(name) or not names?(ps): bad(string_append("def ", spelled(name), "'s parameters are names (not [ ] or typed) for @inline"))
         def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
         gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('inline), lift(name)])])
 ## `@static(k)` before `def f(k, x): body`: f is staged on k, as `def f[k](x)` is, and a call `f(k, x)` runs the code
@@ -1091,9 +1091,9 @@ splice static(p: syntax, d: syntax):
     ps = map(syntax_datum, cdr(hs))
     k = syntax_datum(p)
     def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
-    if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @static"))
+    if not sym?(name) or not names?(ps): bad(string_append("def ", spelled(name), "'s parameters are names (not [ ] or typed) for @static"))
     def has?(xs): not null?(xs) and (car(xs) == k or has?(cdr(xs)))
-    if not sym?(k) or not has?(ps): bad(string_append(show(k), " isn't one of ", show(name), "'s parameters"))
+    if not sym?(k) or not has?(ps): bad(string_append(spelled(k), " isn't one of ", spelled(name), "'s parameters"))
     def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
     body = symbol_append(name, "%static")     # its function, defined first: passed to staged_fn, a fn would be let-bound
     gen_do([gen_def(body, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))),
@@ -1122,7 +1122,7 @@ splice dynamic(p: syntax, d: syntax):
     ps = flat(cdr(hs))
     def names?(xs): null?(xs) or (sym?(car(car(xs))) and names?(cdr(xs)))
     def has?(xs): not null?(xs) and ((car(car(xs)) == n and cdr(car(xs))) or has?(cdr(xs)))
-    if not names?(ps) or not has?(ps): bad(string_append(show(n), " isn't one of ", show(name), "'s [ ] parameters"))
+    if not names?(ps) or not has?(ps): bad(string_append(spelled(n), " isn't one of ", spelled(name), "'s [ ] parameters"))
     def binds(xs, vs): if null?(xs): nil else: cons(cons(car(car(xs)), car(vs)), binds(cdr(xs), cdr(vs)))
     def index_of(xs): if car(car(xs)) == n: 0 else: 1 + index_of(cdr(xs))   # by position: its function's parameters are fresh names
     body = symbol_append(name, "%dynamic")
@@ -1145,7 +1145,7 @@ splice region(d: syntax):
         name = syntax_datum(car(hs))
         ps = map(syntax_datum, cdr(hs))
         def names?(xs): null?(xs) or (sym?(car(xs)) and names?(cdr(xs)))
-        if not sym?(name) or not names?(ps): bad(string_append("def ", show(name), "'s parameters are names (not [ ] or typed) for @region"))
+        if not sym?(name) or not names?(ps): bad(string_append("def ", spelled(name), "'s parameters are names (not [ ] or typed) for @region"))
         def binds(xs, vs): if null?(xs): nil else: cons(cons(car(xs), car(vs)), binds(cdr(xs), cdr(vs)))
         gen_do([gen_def(name, gen_fn(ps, fn(vs): code_of(caddr(parts), cons(cons(name, gen_global(name)), binds(ps, vs))))), gen_app(`(hint!), [gen_global(name), lift('region), lift(name)]),
                 gen_app(`(hint!), [gen_global(name), lift('compile), lift(name)])])
@@ -1165,5 +1165,5 @@ splice unboxed(d: syntax):
     cases = if car(r) == 'variant: map(declared, caddr(r)) else: [r]
     def with_floats(cs): if null?(cs): nil elif float_field?(caddr(car(cs))): cons(car(cs), with_floats(cdr(cs))) else: with_floats(cdr(cs))
     kept = with_floats(cases)
-    if null?(kept): bad(string_append(show(n), " has no float field: its other fields are one word each already"))
+    if null?(kept): bad(string_append(spelled(n), " has no float field: its other fields are one word each already"))
     gen_do(map(c => gen_app(`(hint!), [lift(nth(c, 4)), lift('unboxed), lift(n)]), kept))

@@ -1,5 +1,5 @@
---check, before: 1 ("the copy")
-fmt: 0 nil
+--check, before: 1 ["the copy"]
+fmt: 0 []
 === the file, formatted
 # 106/messy.ella: a program laid out by hand, and badly; 106-formatter.ella
 # formats a copy of it.
@@ -49,9 +49,9 @@ print(
     "and the end"
 )
 
---check, after: 0 nil
-it prints what it printed: #t 0
-("12 negative zero positive" "(1 4 9 16 25) ((\"one\" 1) (\"two\" 2)) (3 5 7) 50" "(40 40 40 40 40 40 50 50 50 50 70)" "a call too long for a line: 20000000000 negative zero and the end")
+--check, after: 0 []
+it prints what it printed: true 0
+["12 negative zero positive", "[1, 4, 9, 16, 25] [[\"one\", 1], [\"two\", 2]] [3, 5, 7] 50", "[40, 40, 40, 40, 40, 40, 50, 50, 50, 50, 70]", "a call too long for a line: 20000000000 negative zero and the end"]
 === a file the reader rejects
-fmt: 1 (":2:12: a bracket isn't closed")
-left as it was: #t
+fmt: 1 [":2:12: a bracket isn't closed"]
+left as it was: true

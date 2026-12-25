@@ -2,18 +2,18 @@
    0 -> zero
    1.5 -> one and a half
    "hi" -> a greeting
-   red -> a symbol
-   #t -> true
-   #f -> false
-   nil -> the empty list
-   (7) -> a list of one: 7
-   (1 2) -> a list of two, 1 and 2
-   (1 2 3 4) -> from 1 to 4
-   #{"name" "ada", "age" 36} -> a map naming ada
-   #<circle 2> -> a circle of radius 2
-   #<rect 3 4> -> a rect 3 by 4
+   'red -> a symbol
+   true -> true
+   false -> false
+   [] -> the empty list
+   [7] -> a list of one: 7
+   [1, 2] -> a list of two, 1 and 2
+   [1, 2, 3, 4] -> from 1 to 4
+   {"name": "ada", "age": 36} -> a map naming ada
+   make_circle(2) -> a circle of radius 2
+   make_rect(3, 4) -> a rect 3 by 4
    42 -> anything else: 42
-   #<triangle 1 2> -> anything else: #<triangle 1 2>
+   make_triangle(1, 2) -> anything else: make_triangle(1, 2)
 a pair:    11
 nested:    a dot first / a circle as wide as the rect after it / a circle first / a list / something else
 
@@ -21,7 +21,7 @@ nested:    a dot first / a circle as wide as the rect after it / a circle first 
 sign:      negative, 3 below / zero / positive
 kind:      a big circle / a circle / a square / a rect
 first:     big first / any first / empty
-distance:  (6 4 2 1)
+distance:  [6, 4, 2, 1]
 
 === a value no clause matches
 digit_name(5): LangError: match: no clause matches 5

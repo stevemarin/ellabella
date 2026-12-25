@@ -1,18 +1,18 @@
 === 1. a vector of n squares: words allocated
-  n = 10  vector_set: 110  builder: 10  same: #t
-  n = 100  vector_set: 10100  builder: 100  same: #t
-  n = 1000  vector_set: 1001000  builder: 1000  same: #t
-vector_map: #(2 3 4)  vector_filter: #(3 2)  vector_append: #(1 2 3)
+  n = 10  vector_set: 110  builder: 10  same: true
+  n = 100  vector_set: 10100  builder: 100  same: true
+  n = 1000  vector_set: 1001000  builder: 1000  same: true
+vector_map: vector(2, 3, 4)  vector_filter: vector(3, 2)  vector_append: vector(1, 2, 3)
 
 === 2. a map of n keys: words allocated
-  n = 100  map_set: 3011  builder: 165  same: #t
-  n = 1000  map_set: 49130  builder: 1811  same: #t
-map_map: #{0 0, 1 2, 2 6, 3 12, 4 20}   m unchanged: #{0 0, 1 1, 2 4, 3 9, 4 16}
+  n = 100  map_set: 3011  builder: 165  same: true
+  n = 1000  map_set: 49130  builder: 1811  same: true
+map_map: {0: 0, 1: 2, 2: 6, 3: 12, 4: 20}   m unchanged: {0: 0, 1: 1, 2: 4, 3: 9, 4: 16}
 string_join: a, bc, d
 
 === 3. read while building, then frozen
   so far: #<vector builder, 3 so far>  length 3  b[0] = 10
-  frozen: #(10 2 3)  the builder: #<frozen vector builder>
+  frozen: vector(10, 2, 3)  the builder: #<frozen vector builder>
   a write after freeze!: LangError: push!: the builder was frozen
   freeze! again:         LangError: freeze!: the builder was frozen
   equal? on a builder:   LangError: equal?: a builder has no equality: freeze it first
@@ -21,8 +21,8 @@ string_join: a, bc, d
 from a later form:    LangError: push!: the builder was made in another arena (the top-level form at 49-transients.ella:104:1; this is the top-level form at 49-transients.ella:105:1): only the current arena's builders can be written
   inside with_arena, a builder made outside: LangError: push!: the builder was made in another arena (the top-level form at 49-transients.ella:115:1; this is a with-arena): only the current arena's builders can be written
   after with_arena, a builder made inside:   LangError: push!: the builder was made in another arena (a with-arena; this is the top-level form at 49-transients.ella:115:1): only the current arena's builders can be written
-  made and frozen inside, the value is fine: #(1)
-  and outer is still writable here: #(9)
+  made and frozen inside, the value is fine: vector(1)
+  and outer is still writable here: vector(9)
 
 === 5. a kernel's (inout (slice i64)) given a builder
-written in C, frozen at stage 0: #(0 7 14 21 28)
+written in C, frozen at stage 0: vector(0, 7, 14, 21, 28)

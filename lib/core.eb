@@ -176,10 +176,10 @@
   (if (= i (vector-length fr)) tail (cons (vector-ref fr i) (frame-items fr (+ i 1) tail))))
 
 (def (core-arity-error g n)
-  (error (string-append "arity: " (show-value g) " wants "
+  (error (string-append "arity: " (said g) " wants "
                         (show-int (vector-length (core-items (core-closure-params g))))
                         " got " (show-int n))))
-(def (core-not-a-function g) (error (string-append "not a function: " (show-value g))))
+(def (core-not-a-function g) (error (string-append "not a function: " (said g))))
 
 ;; An error gets the position of the innermost form that has one, as
 ;; Interp.ev gives it: a message that has a position already keeps it.
@@ -200,7 +200,7 @@
 (def (index-form? e)
   (let fs (core-items e) (and (= (vector-length fs) 3) (eq? (vector-ref fs 0) 'index))))
 (def (core-not-a-bool form v)     ; a condition is true or false (90b)
-  (error (string-append form ": the condition is " (show-value v) ", not a bool")))
+  (error (string-append form ": the condition is " (said v) ", not a bool")))
 (def (stage-error? msg)
   (bytes-at? msg "StageError: " 0))
 
