@@ -280,6 +280,7 @@
         (push! c empty-map)        ; 17: where its splices are defined (107)
         (push! c #f)               ; 18: may its names be defined again? a REPL's session (109)
         (push! c empty-map)        ; 19: where its defs are, before they are expanded (148)
+        (push! c #f) (push! c empty-map)   ; 20, 21: std.ella's instance, whose common names it has without an import, and those used (150)
         c)))
 
 (def (inst-key path phase) (string-append path "|" (show-int phase)))
@@ -291,13 +292,14 @@
 
 (def (ctx-define c name stage)     ; ModCtx.define
   (let* ((i (scope-slot stage)) (prev (map-get (cx c i) name #f)))
-    (do (if (and (sym? prev) (not (eq? (own-binding c name) prev)))
+    (do (if (and (sym? prev) (not (eq? (own-binding c name) prev)) (not (map-has? (cx c 21) name)))
             (stage-error (string-append (symbol-name name) " is imported here: rename the import or the definition"))
             nil)
         (let q (if (cx c 2) (qname name (cx c 0) (+ (cx c 1) stage)) name)
           (do (if (eq? q name) nil (cx! c i (map-set (cx c i) name q)))
               (if (map-has? (cx c 9) name) nil (cx! c 10 (cons name (cx c 10))))
               (cx! c 9 (map-set (cx c 9) name (cons stage q)))
+              (map-set! (st 19) q #t)       ; at once: a statement with a $ in it may name it before it is run (150)
               q)))))
 
 ;; Define name in the current module, once. One exception: a program a
@@ -347,12 +349,13 @@
 ;; Expansion builds code, so its splices run under the code builder, even
 ;; in a program --erased runs (113) that expands a file as it runs.
 (def (expand-forms forms c)
-  (let* ((saved-ctx (st 12)) (saved-sp (st 14)) (saved-b (st 26)))
+  (let* ((common (if (and (not (null? c)) (uses-common? forms (cx c 0))) (common-names! c) nil))   ; std.ella's forms, if this makes its instance
+         (saved-ctx (st 12)) (saved-sp (st 14)) (saved-b (st 26)))
     (do (st-set! 12 c)
         (if (null? c) nil (st-set! 14 (cx c 8)))
         (st-set! 26 'code)
         (protect (fn () (do (if (null? c) nil (ex-each (fn (f) (predefine! c f)) forms))
-                            (flat-map (fn (f) (located-at f (fn () (expand f)))) forms)))
+                            (append common (flat-map (fn (f) (located-at f (fn () (expand f)))) forms))))
                  (fn () (do (st-set! 12 saved-ctx) (st-set! 14 saved-sp) (st-set! 26 saved-b)
                             (if (null? c) nil
                                 (ex-each (fn (x) (map-set! (st 19) (own-binding c x) #t)) (cx c 10)))))))))
@@ -537,7 +540,7 @@
                                 (stage-error (string-append (symbol-name new) " is defined here, and imported from " (basename (vector-ref f 1)) ": rename the def, or the import: ("
                                                             (symbol-name old) " other)" (if (equal? w "") "" (string-append "\n  " w)))))
                               nil))
-                        (if (and (sym? prev) (not (eq? prev q)))
+                        (if (and (sym? prev) (not (eq? prev q)) (not (map-has? (cx c 21) new)))
                             (stage-error (string-append (symbol-name new) " is imported twice: rename one, ("
                                                         (symbol-name old) " other)"))
                             nil)
@@ -1053,7 +1056,8 @@
                            (let r (try (fn () (import-path dir (vector-ref fs 1))))
                              (go (cdr forms) (if (and (car r) (equal? (dirname (cdr r)) lib) (not (in-list? (cdr r) acc))) (cons (cdr r) acc) acc)))
                            (go (cdr forms) acc)))))
-      (go forms nil))))
+      (let found (go forms nil)
+        (if (and (uses-common? forms file) (not (in-list? (common-library) found))) (append found (list (common-library))) found)))))
 (def (load-library! path checked)  ; path's module made, its forms checked, then run, before the program's
   (ex-run-forms (checked (cdr (instantiate path 0)))))
 
@@ -1178,7 +1182,41 @@
 (def (ex-ctx-splices c) (cx c 8))
 (def (ex-ctx-lookup c stage e)
   (let q (map-get (cx c (scope-slot stage)) e #f)
-    (cond ((not (eq? q #f)) q) ((= stage -1) (stage-1-view c e)) (else #f))))
+    (cond ((not (eq? q #f)) q)
+          ((common-name! c e) (ex-ctx-lookup c stage e))
+          ((= stage -1) (stage-1-view c e))
+          (else #f))))
+;; The names of std.ella that a .ella file has without an import (150): the
+;; ones programs import most. The file's own def comes first, then what it
+;; imports, whatever library it is from; only then is one of these looked
+;; up, and imported as if the file had said so. std.ella is loaded for a
+;; file that mentions one it doesn't define; its instance is slot 20.
+(def (map-of-list xs m) (if (null? xs) m (map-of-list (cdr xs) (map-set m (car xs) #t))))
+(def common-names (map-of-list '(filter reject reverse any? all? find count counts take drop last zip unique sort sum product abs min max
+                                 minimum maximum split split-spaces split-lines join chars trim starts-with? ends-with? contains? string-index
+                                 repeat-string upcase downcase number->string string->int int->string map-entries map-values map-from
+                                 map-update sort-by min-by max-by group-by enumerate) empty-map))
+(def (common-name! c e)            ; is e one, not yet looked up? Then it is imported
+  (if (and (not (eq? (cx c 20) #f)) (sym? e) (map-has? common-names e) (not (map-has? (cx c 21) e)) (not (map-has? (cx c 9) e))
+           (eq? (map-get (cx c 6) e #f) #f))
+      (do (import-spec c (cx c 20) (list e) e 0 (vector 'import "@std/std.ella"))
+          (cx! c 21 (map-set (cx c 21) e #t))
+          #t)
+      #f))
+(def (common-names! c)             ; std.ella's instance made for c -> its forms to run, if it is new
+  (let r (instantiate (common-library) (cx c 1)) (do (cx! c 20 (car r)) (cdr r))))
+(def (common-library) (string-append (config 'stdlib) "/lib/std.ella"))
+(def (uses-common? forms path)     ; does a .ella file, not the library's own, mention one that it doesn't define?
+  (and (ends-with? path ".ella") (not (equal? (dirname path) (string-append (config 'stdlib) "/lib")))
+       (let own (transient empty-map)
+         (do (ex-each (fn (f) (let n (def-name-of f) (if (sym? n) (map-set! own n #t) nil))) forms)
+             (ex-any? (fn (f) (mentions-common? f own)) forms)))))
+(def (mentions-common? e own)
+  (cond ((sym? e) (and (map-has? common-names e) (not (map-has? own e))))
+        ((core? e) (let fs (core-items e)
+                     (letrec go (fn (i) (and (< i (vector-length fs)) (or (mentions-common? (vector-ref fs i) own) (go (+ i 1))))) (go 0))))
+        ((pair? e) (or (mentions-common? (car e) own) (mentions-common? (cdr e) own)))
+        (else #f)))
 ;; A name a plain import gave the module's stage-0 code, used by its stage
 ;; -1 code (95): the library's instance one phase down, made (and run) the
 ;; first time a $ or a splice's body uses one of its names.

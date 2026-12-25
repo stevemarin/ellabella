@@ -73,4 +73,4 @@ building("a $ using sum:       ", "x = $lift(sum([1, 2]))\n")
 building("a $ using first_line:", "x = $lift(first_line(\"a\", 0))\n")
 # import static's names are still the build's alone.
 building("import static, used at stage 0:",
-         "import static \"../lib/std.ella\" product\nx = product([2, 3])\n")
+         "import static \"../lib/std.ella\" windows\nx = windows([2, 3], 1)\n")

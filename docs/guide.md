@@ -25,7 +25,7 @@ type, go to definition, hover, completion, formatting on save (docs/hacking.md h
 
 ```python
 # a comment
-import "../lib/std.ella" split_lines string->int sum   # name what you use
+import "@std/std.ella" pad_left        # what isn't known without one ("Names without an import")
 
 def parse(text): text >>> split_lines >>> map(s => some_value(string->int(s, 10)))
 
@@ -220,7 +220,7 @@ range(0, 5)  0..5  1..=5                 # [0..4], [0..4], [1..5]
 assoc(k, pairs)                          # the first (k . v) in pairs, or false
 ```
 
-`map` takes one list. Import the rest from std.ella:
+`map` takes one list. These are std.ella's, known without an import but for `append_all partition windows`:
 `filter reject reverse any? all? find count counts take drop last zip append_all unique sort`,
 `sort_by min_by max_by group_by partition windows enumerate`, and `sum product abs min max minimum maximum`.
 
@@ -230,10 +230,24 @@ numbers, strings, symbols, booleans, lists and vectors (element by element), and
 `max_by`, `group_by(key, xs)` (a map of key to elements), `partition(ok?, xs)` (`[yes, no]`), `windows(xs, n)` (each
 run of `n`), `enumerate(xs)` (`[0 . x0, 1 . x1, ...]`).
 
+## Names without an import
+
+A `.ella` file has std.ella's most used names without importing them:
+
+- lists: `filter`, `reject`, `reverse`, `any?`, `all?`, `find`, `count`, `counts`, `take`, `drop`, `last`, `zip`,
+  `unique`, `sort`, `sort_by`, `min_by`, `max_by`, `group_by`, `enumerate`
+- numbers: `sum`, `product`, `abs`, `min`, `max`, `minimum`, `maximum`
+- strings: `split`, `split_spaces`, `split_lines`, `join`, `chars`, `trim`, `starts_with?`, `ends_with?`, `contains?`,
+  `string_index`, `repeat_string`, `upcase`, `downcase`, `string->int`, `int->string`, `number->string`
+- maps: `map_entries`, `map_values`, `map_from`, `map_update`
+
+They come last: a name the file defines, or imports from another library, is its own, so `def sum(xs): ...` needs no
+other name. The rest of the standard library is imported: `import "@std/std.ella" windows pad_left`.
+
 ## Sets, queues and heaps
 
-From std.ella; each is a value, and an operation returns a new one. A pop returns a list, for a pattern. A set is a map
-from each element to itself:
+Import them from std.ella; each is a value, and an operation returns a new one. A pop returns a list, for a pattern. A
+set is a map from each element to itself:
 
 ```python
 seen = set([start])                  # any data: positions, lists, strings

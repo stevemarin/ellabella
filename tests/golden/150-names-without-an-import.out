@@ -1,0 +1,13 @@
+=== with no import of std.ella
+(1 2 3) 6 dog lazy the over jumps fox brown quick the
+("quick" "brown" "jumps") #{"a" 2, "b" 1} x
+42 #t ((1 . "a") (2 . "b"))
+=== the file's own come first, then what it imports
+the file's last own.ella's take of (1 2)
+3 (2 4)
+a library of yours has them too: 2 1
+=== while the file is built
+6 4 a-b
+=== other files
+the file's sum 3 (1 2)
+day01 and day02 without their imports, the same: #t #t

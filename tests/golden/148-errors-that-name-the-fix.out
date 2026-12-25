@@ -9,14 +9,14 @@
       | ^^^^^
       = hint: record point(x: int, y: int) declares a record; its functions are defs that take one
 === a name a library has
-!! import.ella:2:7: error[unbound]: unbound variable sort
-    2 | print(sort(xs), starts_with?("abc", "a"))
-      |       ^^^^
-      = hint: the standard library's std.ella has it: import "@std/std.ella" sort
-!! import.ella:2:17: error[unbound]: unbound variable starts_with?
-    2 | print(sort(xs), starts_with?("abc", "a"))
-      |                 ^^^^^^^^^^^^
-      = hint: the standard library's std.ella has it: import "@std/std.ella" starts_with?
+!! import.ella:2:7: error[unbound]: unbound variable windows
+    2 | print(windows(xs, 2), pad_left("abc", 5))
+      |       ^^^^^^^
+      = hint: the standard library's std.ella has it: import "@std/std.ella" windows
+!! import.ella:2:23: error[unbound]: unbound variable pad_left
+    2 | print(windows(xs, 2), pad_left("abc", 5))
+      |                       ^^^^^^^^
+      = hint: the standard library's std.ella has it: import "@std/std.ella" pad_left
 === a record called by its name
 !! make.ella:2:7: error[unbound]: unbound variable point
     2 | print(point(1, 2).x)

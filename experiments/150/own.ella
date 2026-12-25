@@ -1,0 +1,4 @@
+# a library with a name that std.ella has too
+export take count
+def take(xs): string_append("own.ella's take of ", show(xs))
+def count(xs): length(filter((x) => x > 1, xs))

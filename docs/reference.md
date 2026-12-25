@@ -324,8 +324,10 @@ at `path` (relative to the importing file) and binds the names it lists; with no
 exports. A module says what it exports with `export a b`; an `.eb` library lists them as `(export a b)`. Each module is
 instantiated once per stage that uses it (25): `import` makes its names available to stage 0 and, since 95, to stage −1
 code (a `$`, a splice's body), its stage −1 instance made the first time one is used there; `import static "path" a`
-(`import~`) makes them available to stage −1 only. `load "path"` reads a file's forms into this module, as if written
-here, where a later `load` may redefine an earlier one's names.
+(`import~`) makes them available to stage −1 only. std.ella's most used names (docs/guide.md, "Names without an
+import") need none in a `.ella` file: one that the file doesn't define or import is looked up there last (150).
+`load "path"` reads a file's forms into this module, as if written here, where a later `load` may redefine an earlier
+one's names.
 
 ```python
 import "lib/std.ella" sum split
