@@ -143,6 +143,7 @@
         (push! s #f)                       ; 70: the local functions the evaluator applies, lifted when hot (lift.eb, 143)
         (push! s #f)                       ; 71: the last two of them compiled code called, for the runtime to call (144)
         (push! s #f) (push! s #f)          ; 72, 73: starting from a snapshot, (fn (library files, the program's instance)), and its checkers (149)
+        (push! s #f)                       ; 74: core-call's call of a C function whose header's claims are checked (120g)
         nil)))
 (def (set-of-list xs)
   (let m (transient empty-map) (do (ex-each (fn (x) (map-set! m x #t)) xs) m)))

@@ -1,0 +1,23 @@
+=== pure and const
+  true:  (6 3 42 +nan.0)
+  false: LangError: ticket: its header says it is pure, but called twice with the same arguments it gave 100, then 101
+  at 120g-c-claims-checked.msp:49
+  false, later: LangError: drifting: its header says it is const, but called twice with the same arguments it gave 1.0, then 1.5
+  at 120g-c-claims-checked.msp:50
+=== counted_by
+  what is read: ((malloc) (malloc msg_free 1) (counted_by 0 "struct msg" body len)) ((counted_by 1 "struct msg" body len)) ((malloc) (malloc nums_free 1) (counted_by 0 "nums" xs n))
+  it fits: 1000
+  too few bytes: LangError: msg_short: len says body has 1000 elements, which __counted_by says it has, but what malloc gave has room for 502
+  at 120g-c-claims-checked.msp:56
+  a count grown past it: LangError: msg_grow: len says body has 5000 elements, which __counted_by says it has, but what malloc gave has room for 1006
+  at 120g-c-claims-checked.msp:57
+  a count below 0: LangError: msg_grow: len says body has -1 elements, which __counted_by says it has, but what malloc gave has room for 1006
+  at 120g-c-claims-checked.msp:58
+  a typedef's: LangError: nums_new: n says xs has 200 elements, which __counted_by says it has, but what malloc gave has room for 100
+  at 120g-c-claims-checked.msp:59
+  no word of malloc, not looked into: 1000
+=== compiled: no check, one call each
+  100 calls interpreted are 100 and a few: #t
+  compiled, when compiling: #t
+  100 calls compiled are 100, when compiling: #t
+  a false claim isn't looked for there, when compiling: #t

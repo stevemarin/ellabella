@@ -790,6 +790,7 @@
             (code-init! (make-genv g))
             (ex-init! (append (package-config (caddr (assoc 'env-var io))) (native-config read stdlib)) read)   ; (141)
             (map-set! g 'c-prelude (off-c-prelude))
+            (st-set! 74 (cf-warmer read cc call-c))
           (st-set! 41 (in-list? "--check-core" flags))     ; every bracket checked as Core (tests)
           (st-set! 51 (in-list? "--verbose" flags))        ; an error's every position (104)
           (st-set! 58 (in-list? "--erased" flags))         ; the program run unstaged (113)
@@ -2210,7 +2211,7 @@
                                   (map-set! found name (list 'enum (string->symbol name) (enum-constants (owned-enum (owned-tag n) enums)) header)))
                                  ((and (equal? kind "FunctionDecl") (not (map-has? found name)))
                                   (let* ((qt (jget (jget n "type" empty-map) "qualType" ""))
-                                         (attrs (cpp-function-attributes cpp chunks name qt))   ; 130
+                                         (attrs (append (cpp-function-attributes cpp chunks name qt) (counted-claims decls n qt)))   ; 130, 120g
                                          (params (cf-slices attrs (map (fn (p) (qual-type (jget p "type" empty-map)))
                                                                        (keep (fn (p) (equal? (jget p "kind" #f) "ParmVarDecl")) (jget n "inner" nil))))))
                                     (do (if (ends-with-str? qt "...)") (lang-error (string-concat (list "c-import: " name " takes varargs, which a kernel can't pass"))) nil)
@@ -2283,7 +2284,7 @@
 ;; is ptr, an address, which ellabella holds as an integer and never
 ;; follows; a result may be void, nil to the caller.
 (def (cf-type t)
-  (cond ((and (pair? t) (eq? (car t) 'c) (ends-with-str? (cadr t) "*")) 'ptr)
+  (cond ((and (pair? t) (or (and (eq? (car t) 'c) (ends-with-str? (cadr t) "*")) (and (eq? (car t) 'struct-ref) (ends-with-str? (symbol->string (cadr t)) "*")))) 'ptr)
         ((and (pair? t) (eq? (car t) 'c) (equal? (cadr t) "void")) 'void)
         (else t)))
 (def (cf-stage0-types cf)          ; cf-kernel-types, for a call at stage 0: ptr an i64, a void result too
@@ -2329,6 +2330,34 @@
 ;;                                  (slice t), or a str for char's, and n
 ;;                                  its count, checked against its length
 ;;                                  at stage 0 and in a debug build's kernel
+;; (counted_by argument type array count), argument 0 the result: a pointer to
+;; a struct whose last field, an array of no fixed length, has count elements,
+;; as clang spells its type (120g)
+(def (counted-claims decls n qt)
+  (letrec go (fn (ts k)
+               (if (null? ts) nil
+                   (let c (counted-struct decls (pointee (car ts)))
+                     (if (pair? c) (cons (cons 'counted_by (cons k c)) (go (cdr ts) (+ k 1))) (go (cdr ts) (+ k 1))))))
+    (if (contains? qt "*" 0)
+        (go (cons (substring qt 0 (byte-index qt 40 0))
+                  (map (fn (p) (qual-type (jget p "type" empty-map))) (keep (fn (p) (equal? (jget p "kind" #f) "ParmVarDecl")) (jget n "inner" nil)))) 0)
+        nil)))
+(def (pointee t0)                  ; "const struct msg *" -> "msg"; "" if it is no pointer to a named type
+  (let* ((t (squeeze t0)) (a (if (bytes-at? t "const " 0) 6 0)) (b (if (bytes-at? t "struct " a) (+ a 7) a)) (e (- (string-length t) 2)))
+    (if (and (> e b) (and (ends-with-str? t " *") (all-word? t b e))) (substring t b e) "")))
+(def (all-word? s i e) (or (= i e) (and (word-byte? (string-ref s i)) (all-word? s (+ i 1) e))))
+(def (counted-struct decls name)   ; (type array count) of the struct with that tag or typedef, or #f
+  (if (= (string-length name) 0) #f
+      (let* ((tds (keep (fn (d) (and (equal? (jget d "kind" #f) "TypedefDecl") (equal? (jget d "name" #f) name))) decls))
+             (id (if (pair? tds) (owned-tag (car tds)) #f))
+             (rs (keep (fn (d) (and (equal? (jget d "kind" #f) "RecordDecl")
+                                    (and (pair? (counted-field d)) (or (equal? (jget d "name" #f) name) (and (str? id) (equal? (json-text (jget d "id" #f)) id)))))) decls)))
+        (if (null? rs) #f (cons (if (equal? (jget (car rs) "name" #f) name) (string-append "struct " name) name) (counted-field (car rs)))))))
+(def (counted-field d)             ; (array count), or nil
+  (let fs (keep (fn (f) (and (equal? (jget f "kind" #f) "FieldDecl") (contains? (jget (jget f "type" empty-map) "qualType" "") "[] __counted_by(" 0))) (jget d "inner" nil))
+    (if (null? fs) nil
+        (let* ((t (jget (jget (car fs) "type" empty-map) "qualType" "")) (a (+ (byte-index t 40 0) 1)))
+          (list (string->symbol (jget (car fs) "name" "")) (string->symbol (substring t a (byte-index t 41 a))))))))
 (def cpp-kept '(const pure nonnull returns_nonnull noreturn warn_unused_result malloc access))
 (def (cpp-split out)               ; clang's JSON, and cc -E -dD's text after a \001
   (let i (byte-index out 1 0)
@@ -2813,7 +2842,64 @@
          (lib (transient (vector #f))))
     (make-record 'prim (string->symbol name)
                  (fn (xs) (cf-call cf (vec->list xs) lib read compile-c call-c))
-                 -1 cf)))
+                 (if (or (cf-repeats? cf) (cf-has? cf 'counted_by)) -2 -1) cf)))
+;; What a header claims that C's compilers take on trust, checked while the
+;; program warms up (120g): core.eb's core-call, the evaluator's call of a
+;; primitive, gives a C function with such claims to (st 74), this; compiled
+;; code (unit-apply) gives it a list of arguments, and nothing is checked,
+;; only that what it frees is forgotten. A pure or const function's result is
+;; asked for twice, at its first call and its 2nd, 4th, 8th ...: they must be
+;; the same. An object whose maker's header says what frees it
+;; (malloc(dealloc, k)) is malloc's, so malloc says how large it is: its
+;; __counted_by count must fit, when it is made and after each call it is
+;; given to. Only what malloc gave is looked into: any other address might be
+;; no object's start.
+(def (cf-repeats? cf) (and (or (cf-has? cf 'pure) (cf-has? cf 'const)) (and (not (cf-written cf)) (not (eq? (cf-result cf) 'void)))))
+(def (cf-warmer read compile-c call-c)
+  (let* ((calls (transient empty-map)) (rooms (transient empty-map)) (owned (transient empty-map)))   ; calls of each function, its glue for counts, and each object's (what frees it)
+    (fn (g args)
+      (let* ((cf (record-get g 'prim 3)) (f (record-get g 'prim 1)) (checked? (vector? args)) (xs (if checked? (vec->list args) args)) (key (list (cf-name cf) (cf-header cf))))
+        (do (each-of (fn (x) (if (and (int? x) (equal? (map-get owned x #f) (cf-name cf))) (map-set! owned x #f) nil)) xs)
+            (if (not checked?) (f (list->vector args)) (let v (f args)
+              (do (if (cf-repeats? cf)
+                      (let n (+ (map-get calls key 0) 1)
+                        (do (map-set! calls key n)
+                            (if (power-of-two? n)
+                                (let again (f args)
+                                  (if (or (equal? v again) (and (float? v) (and (not (= v v)) (not (= again again))))) nil
+                                      (lang-error (string-concat (list (cf-name cf) ": its header says it is " (if (cf-has? cf 'const) "const" "pure") ", but called twice with the same arguments it gave "
+                                                                       (said v) ", then " (said again))))))
+                                nil)))
+                      nil)
+                  (let closer (cf-closer cf)
+                    (if (and (str? closer) (and (int? v) (not (= v 0)))) (map-set! owned v closer) nil))
+                  (each-of (fn (c)
+                             (let p (if (= (cadr c) 0) v (nth-of xs (- (cadr c) 1)))
+                               (if (and (int? p) (str? (map-get owned p #f))) (cf-room-check cf c p key rooms read compile-c call-c) nil)))
+                           (keep (fn (a) (eq? (car a) 'counted_by)) (cf-attributes cf)))
+                  v))))))))
+(def (power-of-two? n) (= (bit-and n (- n 1)) 0))
+(def (cf-closer cf)                ; the name of what frees what cf makes, or #f
+  (let ms (keep (fn (a) (and (eq? (car a) 'malloc) (and (pair? (cdr a)) (sym? (cadr a))))) (cf-attributes cf))
+    (if (pair? ms) (symbol->string (cadr (car ms))) #f)))
+(def (cf-room-check cf c p key rooms read compile-c call-c)   ; c: (counted_by argument type array count)
+  (do (if (map-has? rooms key) nil
+          (map-set! rooms key (compile-c (cf-room-glue cf (cg-include-line (cf-header cf) (fn (q) (file-exists? read q)) (program-dir))) #t)))
+      (let ask (fn (what) (call-c (map-get rooms key #f) (string-append "eb_cr_" (cf-name cf)) (list (cadr c) p what)))
+        (if (= (ask 0) 0) nil
+            (lang-error (string-concat (list (cf-name cf) ": " (said (nth-of c 4)) " says " (said (nth-of c 3)) " has " (show-int (ask 1))
+                                             " elements, which __counted_by says it has, but what malloc gave has room for " (show-int (ask 2)))))))))
+(def (cf-room-glue cf include)     ; a: the argument (0: the result), the object, and what is asked: is it too much, the count, or the room
+  (string-concat
+   (append (list include "\n#include <stdint.h>\n#include <stddef.h>\n#include <malloc.h>\nint64_t eb_cr_" (cf-name cf) "(const int64_t *a) {\n  switch (a[0]) {\n")
+     (append (map (fn (c)
+                    (let* ((t (nth-of c 2)) (f (symbol->string (nth-of c 3))) (n (symbol->string (nth-of c 4))))
+                      (string-concat
+                       (list "  case " (show-int (cadr c)) ": {\n    " t " *p = (" t " *)(intptr_t)a[1];\n    size_t all = malloc_usable_size(p), at = offsetof(" t ", " f ");\n"
+                             "    uint64_t room = all < at ? 0 : (all - at) / sizeof p->" f "[0];\n    int bad = p->" n " < 0 || (uint64_t)p->" n " > room;\n"
+                             "    return a[2] == 0 ? bad : a[2] == 1 ? (int64_t)p->" n " : (int64_t)room;\n  }\n"))))
+                  (keep (fn (a) (eq? (car a) 'counted_by)) (cf-attributes cf)))
+             (list "  }\n  return 0;\n}\n")))))
 (def (cf-call cf xs lib read compile-c call-c)
   (let* ((name (cf-name cf)) (r (try (fn () (cf-stage0-types cf)))))
     (do (if (car r) nil (lang-error (error-message (strip-class (cdr r)))))
@@ -4020,7 +4106,7 @@
 ;; What a unit asks (runtime/eb.c's eb_service, program state 37)
 (def (unit-apply f args)            ; compiled code's call of f: an effect, while generating, is generated (R6)
   (if (and (core-generating?) (core-effect? f)) (later-effect-call f (list->vector args))
-      (do (lift-direct! f) (call-value f args))))
+      (do (lift-direct! f) (if (and (record-of? f 'prim) (eq? (record-get f 'prim 2) -2)) ((st 74) f args) (call-value f args)))))   ; -2: no check here (120g)
 (def (unit-service op a b c)
   (cond ((eq? op 'global)
          (let g (genv-globals (st 6))

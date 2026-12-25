@@ -47,6 +47,7 @@ experiments/120c-warm-up-checks.msp                  2         1       0        
 experiments/120d-profiles-shown.ella                 0         0       0        0
 experiments/120e-deoptimization.ella                 3         1       0        1
 experiments/120f-profile-hints.ella                  0         0       0        0
+experiments/120g-c-claims-checked.msp                5         1       0        0
 experiments/121c-unboxed-floats.ella                 8         3       0        8
 experiments/121d-compiled-builders.ella              6         0       0        1
 experiments/121f-callees-compiled.ella               6         3       0        4
@@ -217,4 +218,4 @@ lib/tasks.ella                                      19         3       0        
 lib/unicode-gen.ella                                15        11       0        5
 lib/unicode-tables.ella                              0         0       0        0
 lib/unicode.ella                                    19        13       0        9
-total                                             3153      1511       0      175
+total                                             3158      1512       0      175

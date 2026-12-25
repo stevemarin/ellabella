@@ -1059,10 +1059,9 @@ and why a build regenerated (117), by content hashes. Their rows are in [roadmap
 119–124 and what was split from them are done, but for the two below: their rows are in
 [roadmap-done.md](roadmap-done.md). x86-64 Linux comes first (22 December 2026).
 
-| exp  | step                              | acceptance test                                                                                                                                                                                                                                                                                                                                     |
-| ---- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 120g | warm-up checks for C's attributes | Split from 120c, which built `warming-up?` and 129's deep walk under it. 130 reads what a header says: during warm-up only, that a C function declared `pure` gives the same result twice, and a `__counted_by` length against its object. The acceptance test: a `pure` C function found impure during warm-up, and no check left in compiled code |
-| 122c | copy and patch off x86-64 Linux   | aarch64's stencils and macOS's `MAP_JIT`: elsewhere `c-patch` is `#f` and the tiers go to `cc`, which works. Left until another platform matters: x86-64 Linux is the target (22 December 2026). The acceptance test: experiment 122 the same on aarch64                                                                                            |
+| exp  | step                            | acceptance test                                                                                                                                                                                                                                          |
+| ---- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 122c | copy and patch off x86-64 Linux | aarch64's stencils and macOS's `MAP_JIT`: elsewhere `c-patch` is `#f` and the tiers go to `cc`, which works. Left until another platform matters: x86-64 Linux is the target (22 December 2026). The acceptance test: experiment 122 the same on aarch64 |
 
 #### H. Memory
 

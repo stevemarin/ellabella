@@ -1036,6 +1036,13 @@ of its own, unmapped when the call returns, so C that keeps the pointer faults w
 escaping handle is a warm-up check (120c): `(warming-up?)` is true where the evaluator runs code and false in compiled
 code, so it runs only while `with-resource` is interpreted.
 
+Two more claims are checked while a program warms up (120g), at calls the evaluator makes and never at compiled code's.
+A `pure` or `const` function is called twice at its 1st, 2nd, 4th, 8th ... call, and different results are an error. A
+parameter or result that points to a struct with a flexible array marked `__counted_by(n)` is listed as
+`(counted_by k type array n)`, `k` 0 for the result. If the object came from a function whose header says
+`malloc(dealloc, k)`, its count must fit the size malloc gave it, when it is made and after each call it is passed to.
+malloc rounds sizes up by at most 24 bytes, so a count too large by less than that is not found.
+
 `(c-load k)` builds a kernel for the machine it runs on (135): `-O3 -march=native`, and before each counted loop it can
 rewrite, blocks of 1024 iterations that `cc` can vectorize. A block computes wrapping and checks that its values are
 too small for any sum or product in it to overflow; the first block that isn't so, and the rest, go through the checked

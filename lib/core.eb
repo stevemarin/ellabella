@@ -165,7 +165,7 @@
   (if (core-closure? g) (eb-apply g (cv-seq args))
   (if (host-fn? g) (apply g (vec->list args))
   (let n (record-get g 'prim 2)
-    (if (or (< n 0) (= n (vector-length args))) ((record-get g 'prim 1) args)
+    (if (or (< n 0) (= n (vector-length args))) (if (= n -2) ((st 74) g args) ((record-get g 'prim 1) args))   ; -2: a C function whose claims are checked here (120g)
         (error (string-append (symbol-name (prim-name g)) "() takes " (show-int n)
                               " positional argument" (if (= n 1) "" "s") " but "
                               (show-int (vector-length args)) (if (= (vector-length args) 1) " was" " were")

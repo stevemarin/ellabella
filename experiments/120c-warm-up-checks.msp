@@ -14,7 +14,7 @@
 ; costs the size of the result. Warming up, it walks; compiled, only a
 ; result that is the handle itself is refused. The checks 130 makes
 ; possible (a C function declared pure giving the same result twice, a
-; __counted_by length against its object) are 120g's.
+; __counted_by length against its object) are 120g's, built since.
 ;
 ; The acceptance test: a handle escaping deep in a result refused while
 ; with-resource warms up, and no walk left once it is compiled.

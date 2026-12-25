@@ -1,0 +1,75 @@
+; 120g — a C header's claims, checked while the program warms up
+;
+;   ./eb experiments/120g-c-claims-checked.msp
+;
+; 130 reads what a header claims of its functions and acts on it: a const
+; call is made while generating, a pure one hoisted out of a loop. C's
+; compilers take such claims on trust, and a false one is a wrong answer
+; somewhere else. 120c built the place to check them: while a function is
+; interpreted, before the tiers compile it.
+;
+;   pure, const     a call the evaluator makes is made twice, at the C
+;                   function's 1st, 2nd, 4th, 8th ... call: the results
+;                   must be the same
+;   counted_by(n)   a struct's array with n elements. An object made by a
+;                   function whose header says what frees it (gcc's
+;                   malloc(dealloc, k)) is malloc's, so malloc knows its
+;                   size: n elements must fit, when it is made and after
+;                   each call it is given to
+;
+; malloc gives a little more than it is asked for (up to 24 bytes), so a
+; count too large by less than that isn't found. Nor is a pointer whose
+; header doesn't say it is malloc's: it may be no object's start.
+;
+; The acceptance test: a pure function found impure, and counts found too
+; large, while warming up; the claims that are true left alone; and the
+; check gone from compiled code, where each call is one call.
+
+(import "../lib/c.eb")
+(def (report label x) (print label (cdr (try x))))
+(def h (c-import "120g/claims.h" 'total 'doubled 'ticket 'drifting 'no_number
+                 'msg_new 'msg_free 'msg_short 'msg_len 'msg_grow 'nums_new 'nums_free 'msg_quiet))
+(def (pick k) (nth h k))
+(def total (pick 0))
+(def doubled (pick 1))
+(def ticket (pick 2))
+(def drifting (pick 3))
+(def no-number (pick 4))
+(def msg-new (pick 5))
+(def msg-free (pick 6))
+(def msg-short (pick 7))
+(def msg-len (pick 8))
+(def msg-grow (pick 9))
+(def nums-new (pick 10))
+(def nums-free (pick 11))
+(def msg-quiet (pick 12))
+
+(print "=== pure and const")
+(report "  true: " (fn () (list (total (vector 1 2 3) 3) (total (vector 1 2 3) 2) (doubled 21) (no-number 1.0))))
+(report "  false:" (fn () (ticket 100)))
+(report "  false, later:" (fn () (letrec go (fn (k) (if (= k 0) 'none (do (drifting 1.0) (go (- k 1))))) (go 4))))
+
+(print "=== counted_by")
+(print "  what is read:" (c-attributes msg-new) (c-attributes msg-grow) (c-attributes nums-new))
+(def (scope open body) (with-resource open msg-free (fn (m) (body (resource-address m)))))
+(report "  it fits:" (fn () (scope (fn () (msg-new 1000)) msg-len)))
+(report "  too few bytes:" (fn () (scope (fn () (msg-short 1000)) msg-len)))
+(report "  a count grown past it:" (fn () (scope (fn () (msg-new 1000)) (fn (m) (msg-grow m 5000)))))
+(report "  a count below 0:" (fn () (scope (fn () (msg-new 1000)) (fn (m) (msg-grow m -1)))))
+(report "  a typedef's:" (fn () (nums-new 200)))
+(report "  no word of malloc, not looked into:" (fn () (let m (msg-quiet 1000) (let n (msg-len m) (do (msg-free m) n)))))
+
+(print "=== compiled: no check, one call each")
+; how many calls a loop of n makes: doubled counts them itself, as a negative x asks
+(def (calls-of n)
+  (let before (doubled -1)
+    (if (< before 0) 0
+        (letrec go (fn (k s) (if (= k 0) (- (doubled (- -1 s)) before) (go (- k 1) (+ s (doubled k))))) (go n 0)))))
+(print "  100 calls interpreted are 100 and a few:" (let n (calls-of 100) (and (> n 100) (< n 108))))
+(hint! calls-of 'compile 'calls-of)
+(calls-of 1)
+(print "  compiled, when compiling:" (or (not (compiling?)) (compiled? calls-of)))
+(print "  100 calls compiled are 100, when compiling:" (or (not (compiling?)) (= (calls-of 100) 100)))
+(def (next-ticket) (ticket 0))
+(hint! next-ticket 'compile 'next-ticket)
+(print "  a false claim isn't looked for there, when compiling:" (or (not (compiling?)) (car (try next-ticket))))

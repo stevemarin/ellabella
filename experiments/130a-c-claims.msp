@@ -22,8 +22,8 @@
 ;                       names it, and with-resource refuses to close with
 ;                       another C function
 ;
-; counted_by stays unread: clang takes it only on a struct's flexible
-; array, not on a parameter.
+; counted_by, which clang takes only on a struct's flexible array, not on
+; a parameter, is read since 120g, and checked while warming up.
 ;
 ; The acceptance test: a kernel passing an inout slice to a C function
 ; that writes it, agreeing with stage 0; a pure call hoisted out of a loop;

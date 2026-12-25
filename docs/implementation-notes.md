@@ -851,6 +851,10 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   place (`derived?`) and by being called only in tail position (`tails?`): a splice that makes a loop of its own passes
   both, or its body can't assign. A comprehension reads a `var` through a `let` the reader puts around it
   (`vars-held`).
+- Since 120g a C function whose header claims something checked in warm-up has arity -2 in its `prim` record. core.eb's
+  `core-call`, the evaluator's call, gives such a call to program state slot 74 (native.eb's `cf-warmer`) as a frame;
+  compiled code's comes through `unit-apply` as a list, which means no check, only that an object it frees is
+  forgotten. A kernel calls C itself, so what a kernel frees is not forgotten.
 - `experiments/NN-*.msp`: one numbered experiment per roadmap step, each with an acceptance test; README.md and
   docs/roadmap-done.md record results.
 - `tests/golden/`: expected output of every experiment, interpreted (`NN.out`) and compiled where that differs
