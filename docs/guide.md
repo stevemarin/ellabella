@@ -731,7 +731,7 @@ with_part(a, [0, _], 0.0)                # a copy with a row replaced: an array 
 | -------------------------- | ------------------------------------------------------------------------------------------- |
 | `std.ella`                 | lists, strings, maps, sets, queues, heaps, grids, `fmt`, `regex`, `@memo`: [std.md](std.md) |
 | `array.eb`, `npy.ella`     | arrays, and NumPy's files of them                                                           |
-| `tasks.ella`               | tasks and channels: below                                                                   |
+| `tasks.ella`               | tasks, channels and TCP connections: below                                                  |
 | `json.eb`                  | `json_parse(s)`, `json_write(v)`; `@derive(json)` reads and writes a record                 |
 | `sqlite.ella`              | SQLite: `sql("schema.sql", "select ...")` is checked while the program is built             |
 | `compress.eb`, `crypto.eb` | zlib and zstd; hashes, sealing, signing and passwords, by libsodium                         |
@@ -760,7 +760,12 @@ print(tasks(fn(s):                       # returns when every task of s is done
 
 `wait(spawn(s, f))` is `f()`'s value, `sleep(ms)` waits, and `run(run_process, cmd, input)` and `next_line(read_line)`
 let the others go on meanwhile. The first task to fail stops the others, and `tasks` raises its error. Tasks share one
-processor; arrays and kernels use them all.
+processor; `apart(s, f)` is a task on another, in a process of its own, and arrays and kernels use them all. One that
+computes is interrupted when a time, a line or a connection another waits for has come (140b).
+
+`listen(tcp_listen, host, port)`, `accept(l)`, `connect(tcp_connect, host, port)`, `read_from(c)`, `write_to(c, s)` and
+`hang_up(c)` are TCP connections, one task for each: see
+[experiments/140b-interrupted.ella](../experiments/140b-interrupted.ella).
 
 ## Effects
 

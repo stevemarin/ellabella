@@ -108,6 +108,10 @@ typedef struct {
   void (*calm)(void);   /* what a try that caught that does: the memory given back */
   void (*full)(void);   /* the error it is */
   long memory;          /* the limit, in bytes; 0: none */
+  volatile int due;     /* the task running has run a while, and another waits for something outside (140b) */
+  void (*interrupt)(void); /* what the program does then: a turn for that one, if it has come */
+  struct eb_sock { int fd; } *socks; /* sockets, by number (140b) */
+  long nsocks, capsocks;
 } eb_shared;
 #ifdef EB_SHARED_UNIT
 static eb_shared *eb_shp; /* the program's: eb_shared_run sets it */
@@ -462,6 +466,10 @@ static long eb_collect(V *mark, long n, V *roots) {
   return kept;
 }
 
+/* Where a task that computes may be interrupted (140b): each time round a
+   loop and at the start of a function with no region, in the units the
+   program's compiler builds, and each of the evaluator's steps (eb_tick). */
+#define EB_POLL do { if (__builtin_expect(EB_SH.due, 0)) EB_SH.interrupt(); } while (0)
 static inline int eb_in(V v, V *mark) {
   if (!EB_ISREF(v)) return 0;
   V *p = EB_REFOBJ(v);
@@ -1504,6 +1512,7 @@ static V eb_command_line(void) {
 /* A counter (58): the native evaluator's steps. Past (stop-at! n)'s step
    every step traps (114), so a program's own try can't run on. */
 static V eb_tick(void) {
+  EB_POLL;
   if (++eb_ticks >= EB_SH.stop_at && EB_SH.stop_at) {
     char m[64];
     snprintf(m, sizeof m, "stopped at step %ld", EB_SH.stop_at);
@@ -4115,11 +4124,12 @@ static V eb_try(V thunk) {
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
+#include <semaphore.h>
 #include <ucontext.h>
 #define EB_TASK_STACK ((size_t)1 << 33) /* address space only */
 #define EB_TASK_GAP ((size_t)1 << 29)   /* words */
 #define EB_TASK_POLL 64                 /* turns between looks at what is outside, when tasks are ready */
-static const short eb_task_slots[] = {3, 4, 5, 7, 9, 12, 14, 15, 26, 27, 33, 40, 46, 47, 49, 52, 55, 57, 63, 65, 67, 68};
+static const short eb_task_slots[] = {3, 4, 5, 7, 9, 12, 14, 15, 26, 27, 33, 40, 46, 47, 49, 52, 55, 57, 63, 65, 67, 68, 75};
 #define EB_TASK_NSLOTS ((long)(sizeof eb_task_slots / sizeof *eb_task_slots))
 typedef struct { V v, *w; long n; V *from; } eb_blob; /* v and the n words it reaches, whose addresses are as if at from */
 typedef struct {
@@ -4134,6 +4144,8 @@ typedef struct eb_task {
   int stop, ok;              /* stop: raise an error where it waits */
   int64_t due;               /* when, for a timer, or 0 */
   int fd;                    /* or what to read from, or -1 */
+  int writes;                /* or to write to (140b) */
+  int64_t cost;              /* what its last interruption took to copy it out */
   eb_blob msg;               /* its function, then what it waits to send or was sent, then its value or error */
   char *stack;
   size_t nstack;
@@ -4162,6 +4174,13 @@ struct eb_tasks {
   long outside, capout;
   long ntask, captask, ngroup, capgroup, nchan, capchan, nproc, capproc, turns, starting;
   ucontext_t main;
+  /* the watcher (140b), a thread that sets EB_SH.due */
+  pthread_t watcher;
+  volatile long turn, quiet; /* turns begun; is there nothing to interrupt for? */
+  volatile int watched, asleep, over;
+  sem_t wake;
+  eb_task *held;     /* the task interrupted, until the poller has run */
+  int64_t calm_till; /* no interruption before: one is at most a twentieth of the time */
   eb_task_state st; /* the program's, as each task starts */
 };
 #define ET (EB_SH.tasks)
@@ -4387,16 +4406,110 @@ static eb_task *eb_task_new(long group, V f) {
   eb_task_ready(t);
   return t;
 }
+static int64_t eb_task_now(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+/* A task that computes gives way to one whose time, line or bytes have
+   come (140b). Nothing else interrupts it: tasks that wait for each other
+   alone take the same turns each time. A thread, the watcher, looks every
+   millisecond whether a turn has gone on since it last looked while a task
+   waits for something outside, and sets EB_SH.due; the task's code finds
+   that at EB_POLL, looks whether something has come, and only then parks,
+   as in yield_now, since that copies its stack and arena out. It is in no
+   queue (held) until the poller has made ready what has come, which runs
+   first. While nothing waits outside, or nothing runs, the watcher sleeps.
+   With --record, --replay and --debug, whose steps must come again as they
+   were, no task is interrupted. */
+#define EB_TASK_TICK 1000000
+static void *eb_watch_run(void *p) {
+  struct eb_tasks *s = p;
+  long seen = -1, still = 0;
+  while (!s->over) {
+    still = s->quiet || s->outside == 0 ? still + 1 : 0;
+    if (still > 8) {
+      s->asleep = 1;
+      __atomic_thread_fence(__ATOMIC_SEQ_CST);
+      if ((s->quiet || s->outside == 0) && !s->over) sem_wait(&s->wake);
+      else if (!__atomic_exchange_n(&s->asleep, 0, __ATOMIC_SEQ_CST)) sem_wait(&s->wake); /* it is being woken */
+      still = 0, seen = -1;
+      continue;
+    }
+    if (still) seen = -1;
+    else if (s->turn == seen) EB_SH.due = 1;
+    else seen = s->turn;
+    nanosleep(&(struct timespec){0, EB_TASK_TICK}, 0);
+  }
+  return 0;
+}
+static void eb_watch_wake(void) {
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  if (ET->asleep && __atomic_exchange_n(&ET->asleep, 0, __ATOMIC_SEQ_CST)) sem_post(&ET->wake);
+}
+static void eb_watch(void) { /* a task is about to wait for something outside */
+  if (ET->watched) {
+    eb_watch_wake();
+    return;
+  }
+  ET->watched = -1;
+  for (int i = 1; i < eb_argc && strncmp(eb_argv[i], "--", 2) == 0; i++)
+    if (strncmp(eb_argv[i], "--record", 8) == 0 || strncmp(eb_argv[i], "--replay", 8) == 0 || strcmp(eb_argv[i], "--debug") == 0) return;
+  sigset_t all, was;
+  sem_init(&ET->wake, 0, 0);
+  sigfillset(&all), pthread_sigmask(SIG_BLOCK, &all, &was); /* a signal is the program's to take */
+  if (pthread_create(&ET->watcher, 0, eb_watch_run, ET) == 0) ET->watched = 1;
+  pthread_sigmask(SIG_SETMASK, &was, 0);
+}
+static void eb_watch_end(struct eb_tasks *s) {
+  if (s->watched == 1) {
+    s->over = 1;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (__atomic_exchange_n(&s->asleep, 0, __ATOMIC_SEQ_CST)) sem_post(&s->wake);
+    pthread_join(s->watcher, 0), sem_destroy(&s->wake);
+  }
+  EB_SH.due = 0;
+}
 /* The running task waits, in a state that says for what; back when made ready. */
 static void eb_task_park(int state, long on) {
   eb_task *t = ET->now;
   ucontext_t ctx;
   t->state = state, t->on = on, t->ctx = &ctx;
   if (state == ET_OUTSIDE) {
+    eb_watch();
     ET->out = eb_task_room(ET->out, ET->outside, &ET->capout, sizeof *ET->out);
     t->place = ET->outside, ET->out[ET->outside++] = t;
   }
   swapcontext(&ctx, &ET->main);
+}
+static struct pollfd *eb_task_fds(long *n, int64_t *due) { /* what is waited for outside: its files, and the first time */
+  struct pollfd *p = malloc((size_t)(ET->outside + 1) * sizeof *p);
+  if (!p) eb_trap("out of memory");
+  *n = 0, *due = INT64_MAX;
+  for (long i = 0; i < ET->outside; i++) {
+    const eb_task *t = ET->out[i];
+    if (t->fd == 0 && stdin->_IO_read_ptr < stdin->_IO_read_end) *due = 0; /* read already, by stdio */
+    if (t->fd >= 0) p[(*n)++] = (struct pollfd){t->fd, t->writes ? POLLOUT : POLLIN, 0};
+    else if (t->due < *due) *due = t->due;
+  }
+  return p;
+}
+static void eb_task_stopped(void);
+static void eb_task_interrupt(void) { /* EB_SH.due was set */
+  EB_SH.due = 0;
+  if (!ET || !ET->now || ET->now == ET->poller || !ET->poller || ET->poller->state != ET_POLLER || !ET->outside || EB_SH.key_inst) return;
+  int64_t due, from = eb_task_now();
+  if (from < ET->calm_till) return;
+  long n;
+  struct pollfd *p = eb_task_fds(&n, &due);
+  int come = due <= from || poll(p, (nfds_t)n, 0) > 0;
+  free(p);
+  if (come) {
+    ET->held = ET->now;
+    eb_task_park(ET_READY, 0), eb_task_stopped();
+  }
+  int64_t now = eb_task_now();
+  ET->calm_till = now + 20 * (come ? 2 * ET->now->cost : now - from);
 }
 static void eb_task_stopped(void) { /* where a task may be stopped */
   if (ET->now->stop) eb_trap("tasks: stopped, since another task of its scope failed or the scope is over");
@@ -4416,7 +4529,7 @@ static void eb_line_out(eb_task **line, eb_task **end, const eb_task *t) {
 static void eb_task_inside(eb_task *t) { /* what t waited for outside has come, or it is stopped */
   eb_task *last = ET->out[--ET->outside];
   ET->out[t->place] = last, last->place = t->place;
-  t->due = 0, t->fd = -1;
+  t->due = 0, t->fd = -1, t->writes = 0;
   eb_task_ready(t);
 }
 static void eb_task_stop(eb_task *t) {
@@ -4483,7 +4596,7 @@ static void eb_task_end(eb_task *t) { /* t is done: who waited for it, and its g
   if (g->live == 0 && o->state == ET_JOIN && o->on == t->group) eb_task_ready(o);
 }
 static void eb_task_turn(eb_task *t) { /* t runs until it waits */
-  ET->now = t;
+  ET->now = t, ET->turn++, EB_SH.due = 0;
   eb_top = ET->base, eb_end = eb_base + EB_RESERVE / sizeof(V);
   eb_nblds = ET->nblds, eb_nlarge = ET->nlarge;
   if (t->ctx) {
@@ -4513,6 +4626,7 @@ static void eb_task_turn(eb_task *t) { /* t runs until it waits */
     swapcontext(&ET->main, &c);
   }
   /* stopped: its part of the state, stack, arena and registries out */
+  int64_t from = ET->held == t ? eb_task_now() : 0;
   if (t->state != ET_DONE) eb_task_get(&t->st);
   eb_task_set(&ET->st);
   eb_task_share();
@@ -4535,14 +4649,17 @@ static void eb_task_turn(eb_task *t) { /* t runs until it waits */
       if (eb_blds[i]) t->blds[t->nblds++] = eb_blds[i];
   }
   eb_nblds = ET->nblds, eb_nlarge = ET->nlarge;
+  if (from) t->cost = eb_task_now() - from;
   ET->now = 0;
   if (t->state == ET_DONE) eb_task_end(t);
 }
 static void eb_task_loop(void) { /* until the first task is done, which waits for the others */
   eb_task *first = ET->task[0];
   while (first->state != ET_DONE) {
-    eb_task *p = ET->poller, *t = ET->ready;
-    if (p && p->state == ET_POLLER && ET->outside && (!t || ++ET->turns % EB_TASK_POLL == 0)) t = p, p->state = ET_READY, p->on = !ET->ready;
+    eb_task *p = ET->poller, *t = ET->ready, *held = ET->held;
+    ET->held = 0;
+    if (held) t = p, p->state = ET_READY, p->on = 0;
+    else if (p && p->state == ET_POLLER && ET->outside && (!t || ++ET->turns % EB_TASK_POLL == 0)) t = p, p->state = ET_READY, p->on = !ET->ready;
     else if (t) ET->ready = t->next;
     else { /* no one can go on: told where the first that waits does */
       for (long i = 0; i < ET->ntask && !t; i++)
@@ -4555,12 +4672,14 @@ static void eb_task_loop(void) { /* until the first task is done, which waits fo
       t->state = ET_READY;
     }
     eb_task_turn(t);
+    if (held) eb_task_ready(held); /* after what has come */
   }
 }
 static void eb_task_stuck(void) {
   if (ET->now->due == -1) ET->now->due = 0, eb_trap("tasks: every task waits for another: nothing will be sent or received");
 }
 static void eb_tasks_free(struct eb_tasks *s) {
+  eb_watch_end(s);
   for (long i = 0; i < s->ntask; i++)
     if (s->task[i]) eb_blob_drop(&s->task[i]->msg), free(s->task[i]->mem), free(s->task[i]->stack), free(s->task[i]->blds), free(s->task[i]->larges), free(s->task[i]);
   for (long i = 0; i < s->nchan; i++) {
@@ -4584,7 +4703,7 @@ static V eb_task_run(V f) {
   V *end = eb_end;
   s->low = eb_top, s->base = s->lowend = eb_top + EB_TASK_GAP;
   s->nblds = eb_nblds, s->nlarge = eb_nlarge;
-  ET = s;
+  ET = s, EB_SH.interrupt = eb_task_interrupt;
   eb_task_state mine;
   eb_task_get(&mine), s->st = mine;
   eb_top = s->base; /* f is older: nothing is copied */
@@ -4731,38 +4850,29 @@ static V eb_task_close(V cv) {
   c->receivers = c->senders = 0;
   return EB_NIL;
 }
-/* What is outside: a time, stdin, a process. The poller, a task of lib/
+/* What is outside: a time, stdin, a process, a socket. The poller, a task of lib/
    tasks.ella's, asks (task-poll) which of those waited for have come, an
    effect that --record keeps, and tells (task-wake!); it runs when nothing
    else can, and after every EB_TASK_POLL turns. */
-static int64_t eb_task_now(void) {
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
-}
 static V eb_task_poll(void) { /* -> the ids of the tasks that can go on */
   eb_task_need();
   int block = (int)ET->now->on;
-  struct pollfd *p = malloc((size_t)(ET->outside + 1) * sizeof *p);
-  if (!p) eb_trap("out of memory");
+  long n;
+  int64_t due;
+  struct pollfd *p = eb_task_fds(&n, &due);
   V r = EB_NIL;
   while (r == EB_NIL) {
-    long n = 0;
-    int64_t due = INT64_MAX;
-    for (long i = 0; i < ET->outside; i++) {
-      eb_task *t = ET->out[i];
-      if (t->fd == 0 && stdin->_IO_read_ptr < stdin->_IO_read_end) due = 0; /* read already, by stdio */
-      if (t->fd >= 0) p[n++] = (struct pollfd){t->fd, POLLIN, 0};
-      else if (t->due < due) due = t->due;
-    }
     int64_t left = due == INT64_MAX ? -1 : due - eb_task_now();
     fflush(stdout);
     int wait = !block ? 0 : left < 0 ? (due == INT64_MAX ? -1 : 0) : left > 2000000000000000 ? 2000000000 : (int)((left + 999999) / 1000000);
-    if (poll(p, (nfds_t)n, wait) < 0 && errno != EINTR) free(p), eb_trap("tasks: can't wait");
+    if (wait) ET->quiet = 1;
+    int bad = poll(p, (nfds_t)n, wait) < 0 && errno != EINTR;
+    if (wait) ET->quiet = 0, eb_watch_wake();
+    if (bad) free(p), eb_trap("tasks: can't wait");
     int64_t now = eb_task_now();
-    for (long i = ET->outside - 1; i >= 0; i--) {
+    for (long i = ET->outside - 1, k = n; i >= 0; i--) {
       const eb_task *t = ET->out[i];
-      int come = t->fd < 0 ? t->due <= now : p[--n].revents != 0 || (t->fd == 0 && stdin->_IO_read_ptr < stdin->_IO_read_end);
+      int come = t->fd < 0 ? t->due <= now : p[--k].revents != 0 || (t->fd == 0 && stdin->_IO_read_ptr < stdin->_IO_read_end);
       if (come) r = eb_cons(EB_FIX(t->id), r);
     }
     if (!block) break;
@@ -4847,7 +4957,7 @@ static V eb_task_process_read(V n) {
   int rc = 0;
   close(p->fd), p->fd = -1;
   waitpid(p->pid, &rc, 0);
-  remove(p->in), free(p->in), p->in = 0;
+  if (p->in) remove(p->in), free(p->in), p->in = 0;
   return EB_FIX(WIFEXITED(rc) ? WEXITSTATUS(rc) : WIFSIGNALED(rc) ? 128 + WTERMSIG(rc) : 127);
 }
 /* (task-process-end n): stopped, if it hasn't ended */
@@ -4857,7 +4967,112 @@ static V eb_task_process_end(V n) {
   kill(ET->proc[i].pid, SIGTERM);
   close(ET->proc[i].fd), ET->proc[i].fd = -1;
   waitpid(ET->proc[i].pid, 0, 0);
-  remove(ET->proc[i].in), free(ET->proc[i].in), ET->proc[i].in = 0;
+  if (ET->proc[i].in) remove(ET->proc[i].in), free(ET->proc[i].in), ET->proc[i].in = 0;
+  return EB_NIL;
+}
+
+/* Sockets (140b): TCP, none of which waits: lib/tasks.ella's tasks do, in
+   (tcp-wait s write?). A socket is a number, given by an effect,
+     (tcp-listen host port), port 0 for any that is free, and
+     (tcp-connect host port), which has only begun;
+   (tcp-accept s) -> a socket, or #f if none has come;
+   (tcp-read s) -> what has come, "" once the other side has ended, or #f;
+   (tcp-write s text from) -> how many of its bytes from from on went, 0 if
+     there is no room, or -1 once the other side is gone;
+   (tcp-port s) -> its port here; (tcp-close s). */
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+static V eb_sock_new(int fd) {
+  for (long i = 0; i < EB_SH.nsocks; i++)
+    if (EB_SH.socks[i].fd < 0) return EB_SH.socks[i].fd = fd, EB_FIX(i);
+  EB_SH.socks = eb_task_room(EB_SH.socks, EB_SH.nsocks, &EB_SH.capsocks, sizeof *EB_SH.socks);
+  EB_SH.socks[EB_SH.nsocks].fd = fd;
+  return EB_FIX(EB_SH.nsocks++);
+}
+static int eb_sock_fd(V s, const char *what) {
+  long i = eb_ival(s, what);
+  if (i < 0 || i >= EB_SH.nsocks || EB_SH.socks[i].fd < 0) {
+    char m[80];
+    snprintf(m, sizeof m, "%s: the connection is closed", what), eb_trap(m);
+  }
+  return EB_SH.socks[i].fd;
+}
+static V eb_sock_open(V host, V port, int listens) {
+  const char *who = listens ? "tcp-listen" : "tcp-connect";
+  char m[300], num[16];
+  if (!eb_kind_is(host, K_STR) || !EB_ISFIX(port) || EB_UNFIX(port) < 0 || EB_UNFIX(port) > 65535)
+    snprintf(m, sizeof m, "%s: expected a host, a string, and a port, 0 to 65535", who), eb_trap(m);
+  struct rlimit r; /* a socket is a file, of which a program may often have 1024 unless it asks */
+  if (getrlimit(RLIMIT_NOFILE, &r) == 0 && r.rlim_cur < r.rlim_max) r.rlim_cur = r.rlim_max, setrlimit(RLIMIT_NOFILE, &r);
+  struct addrinfo want = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM, .ai_flags = listens ? AI_PASSIVE : 0}, *all = 0;
+  snprintf(num, sizeof num, "%ld", (long)EB_UNFIX(port));
+  int bad = getaddrinfo(EB_STR_LEN(host) ? EB_STR_BYTES(host) : 0, num, &want, &all), fd = -1, one = 1, why = 0;
+  for (struct addrinfo *a = bad ? 0 : all; a && fd < 0; a = a->ai_next) {
+    fd = socket(a->ai_family, a->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, a->ai_protocol);
+    if (fd < 0) { why = errno; continue; }
+    if (listens) setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    else setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    int ok = listens ? bind(fd, a->ai_addr, a->ai_addrlen) == 0 && listen(fd, 4096) == 0 : connect(fd, a->ai_addr, a->ai_addrlen) == 0 || errno == EINPROGRESS;
+    if (!ok) why = errno, close(fd), fd = -1;
+  }
+  if (all) freeaddrinfo(all);
+  if (fd < 0) snprintf(m, sizeof m, "%s: %.180s:%s: %s", who, EB_STR_BYTES(host), num, bad ? gai_strerror(bad) : strerror(why)), eb_trap(m);
+  return eb_sock_new(fd);
+}
+static V eb_tcp_listen(V host, V port) { return eb_sock_open(host, port, 1); }
+static V eb_tcp_connect(V host, V port) { return eb_sock_open(host, port, 0); }
+static V eb_tcp_wait(V s, V writes) { /* until there is something to accept or read, or room to write */
+  eb_task_need();
+  long i = eb_ival(s, "tcp-wait"); /* under --replay there is no socket: the poller's log says when */
+  ET->now->fd = i >= 0 && i < EB_SH.nsocks && EB_SH.socks[i].fd >= 0 ? EB_SH.socks[i].fd : 0;
+  ET->now->writes = EB_TRUTHY(writes) && ET->now->fd > 0;
+  eb_task_wait(ET_OUTSIDE, 0);
+  return EB_NIL;
+}
+static int eb_sock_later(void) { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR || errno == ECONNABORTED; }
+static void eb_sock_error(const char *what, int why) {
+  char m[200];
+  snprintf(m, sizeof m, "%s: %s", what, strerror(why)), eb_trap(m);
+}
+static V eb_tcp_accept(V s) {
+  int one = 1, fd = accept(eb_sock_fd(s, "tcp-accept"), 0, 0);
+  if (fd < 0 && eb_sock_later()) return EB_FALSE;
+  if (fd < 0) eb_sock_error("tcp-accept", errno);
+  fcntl(fd, F_SETFL, O_NONBLOCK), fcntl(fd, F_SETFD, FD_CLOEXEC);
+  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+  return eb_sock_new(fd);
+}
+static V eb_tcp_read(V s) {
+  char buf[65536];
+  ssize_t k = recv(eb_sock_fd(s, "tcp-read"), buf, sizeof buf, 0);
+  if (k < 0 && eb_sock_later()) return EB_FALSE;
+  if (k < 0) eb_sock_error("tcp-read", errno);
+  return eb_string(buf, (long)k);
+}
+static V eb_tcp_write(V s, V text, V from) {
+  if (!eb_kind_is(text, K_STR)) eb_trap("tcp-write: expected a string");
+  long at = eb_ival(from, "tcp-write"), n = EB_STR_LEN(text);
+  if (at < 0 || at > n) eb_trap("tcp-write: out of range");
+  int fd = eb_sock_fd(s, "tcp-write"), why = 0;
+  socklen_t l = sizeof why;
+  if (at == 0 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &why, &l) == 0 && why) eb_sock_error("tcp-connect", why);
+  ssize_t k = send(fd, EB_STR_BYTES(text) + at, (size_t)(n - at), MSG_NOSIGNAL);
+  if (k < 0 && (eb_sock_later() || errno == ENOTCONN)) return EB_FIX(0);
+  if (k < 0 && (errno == EPIPE || errno == ECONNRESET)) return EB_FIX(-1);
+  if (k < 0) eb_sock_error("tcp-write", errno);
+  return EB_FIX(k);
+}
+static V eb_tcp_port(V s) {
+  struct sockaddr_storage a;
+  socklen_t n = sizeof a;
+  if (getsockname(eb_sock_fd(s, "tcp-port"), (struct sockaddr *)&a, &n) != 0) eb_sock_error("tcp-port", errno);
+  return EB_FIX(ntohs(a.ss_family == AF_INET6 ? ((struct sockaddr_in6 *)&a)->sin6_port : ((struct sockaddr_in *)&a)->sin_port));
+}
+static V eb_tcp_close(V s) {
+  long i = eb_ival(s, "tcp-close");
+  if (i >= 0 && i < EB_SH.nsocks && EB_SH.socks[i].fd >= 0) close(EB_SH.socks[i].fd), EB_SH.socks[i].fd = -1;
   return EB_NIL;
 }
 
@@ -5330,6 +5545,43 @@ static V eb_content_digest(V s) {
   snprintf(hex, sizeof hex, "%012llx", (unsigned long long)eb_digest48((const unsigned char *)EB_STR_BYTES(s), EB_STR_LEN(s)));
   return eb_string(hex, 12);
 }
+static void eb_fork_child(void) { /* it has one thread and no tasks */
+#ifndef EB_SHARED_UNIT
+  eb_mem_thread();
+#endif
+  EB_SH.due = 0, ET = 0;
+}
+static void eb_fork_answer(int fd, V s) { /* and that is all it does */
+  long len = eb_kind_is(s, K_STR) ? EB_STR_LEN(s) : 0;
+  const char *b = len ? EB_STR_BYTES(s) : "";
+  for (long k = 0; k < len;) {
+    ssize_t w = write(fd, b + k, (size_t)(len - k));
+    if (w <= 0) break;
+    k += w;
+  }
+  _exit(0);
+}
+/* (task-fork f) -> the number of a process, as run's, that writes what
+   (f), a string, is: its own heap is the copy fork gives it, so f sees what
+   there is now (140b) */
+static V eb_task_fork(V f) {
+  eb_task_need(), eb_task_stopped();
+  int p[2];
+  fflush(stdout), fflush(stderr);
+  if (pipe(p) != 0) eb_trap("apart: can't make a pipe");
+  fcntl(p[0], F_SETFD, FD_CLOEXEC), fcntl(p[1], F_SETFD, FD_CLOEXEC);
+  pid_t pid = fork();
+  if (pid < 0) close(p[0]), close(p[1]), eb_trap("apart: can't fork");
+  if (pid == 0) {
+    eb_fork_child();
+    close(p[0]);
+    eb_fork_answer(p[1], EB_CALL0(f));
+  }
+  close(p[1]);
+  ET->proc = eb_task_room(ET->proc, ET->nproc, &ET->capproc, sizeof *ET->proc);
+  ET->proc[ET->nproc] = (eb_proc){pid, p[0], 0};
+  return EB_FIX(ET->nproc++);
+}
 /* (c-fork-join n task) -> (what task 0 returned ... what task n-1 did): each
    (task i), a string, computed in a child process forked from this one
    (par-map, 33); a child's own heap is the copy fork gives it, so what it
@@ -5348,20 +5600,10 @@ static V eb_fork_join(V nv, V task) {
     pid_t pid = fork();
     if (pid < 0) eb_trap("c-fork-join: can't fork");
     if (pid == 0) { /* the worker: whatever happens, it ends here */
-#ifndef EB_SHARED_UNIT
-      eb_mem_thread();
-#endif
+      eb_fork_child();
       close(p[0]);
       for (long j = 0; j < i; j++) close(fds[j]);
-      V s = EB_CALL1(task, EB_FIX(i));
-      long len = eb_kind_is(s, K_STR) ? EB_STR_LEN(s) : 0;
-      const char *b = len ? EB_STR_BYTES(s) : "";
-      for (long k = 0; k < len;) {
-        ssize_t w = write(p[1], b + k, (size_t)(len - k));
-        if (w <= 0) break;
-        k += w;
-      }
-      _exit(0);
+      eb_fork_answer(p[1], EB_CALL1(task, EB_FIX(i)));
     }
     close(p[1]);
     fds[i] = p[0], pids[i] = pid;
@@ -6757,6 +6999,7 @@ static int eb_jit_hot(V self) {
 }
 static V eb_jit_run(V self, long n, const V *args) {
   if (eb_generating() || eb_deopt() || eb_any_code(n, args)) return eb_call(EB_FIELD(self, 2), n, args);
+  EB_POLL;
   return eb_jit_enter(self, args, n);
 }
 static V eb_jit_selfcall(V self, long n, const V *args) { /* a call to itself, not a tail */
@@ -6802,6 +7045,7 @@ static int eb_jit_tail(void *fr, long n, V *f, long from, V self) { /* 0: hot, t
   V *ps[n > 0 ? n : 1];
   for (long i = 0; i < n; i++) ps[i] = &f[i];
   eb_tail((eb_frame *)fr, n, ps, f + from);
+  EB_POLL;
   return 1;
 }
 static V eb_jit_clo0(V self) { return eb_jit_run(self, 0, 0); }

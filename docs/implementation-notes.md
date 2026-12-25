@@ -608,6 +608,12 @@ you are changing (grep for "Since NN" or a file name) rather than the whole file
   tree when the head's code is known (`lambda-tree`), and ndarray.ella's `written_out` puts the def's own tree in its
   place; an index that is a sum of two is `(both i k c)` in a leaf's axes, an axis that ndarray.ella splits in two over
   the same strides.
+- Since 140b a thread, the watcher (runtime/eb.c), sets `EB_SH.due` when one turn has gone on for a millisecond while a
+  task waits for something outside. Compiled units look at it where a function starts and where it loops (`EB_POLL`,
+  from hosted.eb's `poll-lines`), patched code at its calls, and the evaluator at each step (`tick!`); the native
+  program's own code doesn't. The task then looks whether something has come, and only if so is it copied out, at most
+  a twentieth of the time. It isn't ready again until the poller has woken what came. Sockets are numbers in the shared
+  state, and what a socket gives is logged as an effect is.
 - Since 132b `try` in a splice's body raises a library's `error` instead of generating it (R6): program state 67 is the
   branch depth `try` was called at, and `error` on that depth, on no branch of code, runs. Without it a checker's
   mistake, caught by `try` to add where it is, was generated as code, and 132a's `sql` told no mistake while building.

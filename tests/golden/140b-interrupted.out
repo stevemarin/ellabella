@@ -1,0 +1,21 @@
+=== a timer beside a task that computes
+  looping for a second: true  a #time timer at most #time late: true
+  30 of them, one after another, each at most #time late: true
+  its values are what they were: [16777216, 5000] true
+  one that computes is stopped too: ["LangError: enough", true]
+
+=== nothing outside, the same turns each time
+  [[0, 0], [1, 0], [2, 0], [3, 0], [0, 1], [1, 1], [2, 1], [3, 1], [0, 2], [1, 2], [2, 2], [3, 2]]
+  again: true
+
+=== on another processor
+[[0, true, 0, some(0), 10], [1, true, 1, some(1), 11], [2, true, 4, some(2), 12], [3, true, 9, some(3), 13]]
+  8 at once, the same and at least twice as fast: [true, true]
+  its error:   LangError: cdr of []
+  an effect:   LangError: run-process is an effect, and a function run apart has none
+  a builder:   NotImageable: not imageable: a Builder is a resource
+
+=== a server of 1000 connections
+  answered twice, all open at once: 1000
+  no one there: LangError: tcp-connect: Connection refused
+  a message of 1288890 bytes: true

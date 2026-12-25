@@ -1185,6 +1185,7 @@ program's package. While generating code, an effect is generated, not performed 
 | `read-line`, `read-stdin`                                                                                                         | `some(line)` of stdin or `none()` at its end; the rest of stdin                                                                                                                 |
 | `command-line`, `env-var`, `exit`                                                                                                 | the arguments after the file; `some(value)` or `none()`; end, with a status                                                                                                     |
 | `run-process`                                                                                                                     | `run_process([prog, arg ...], input)`: `(status . output)`                                                                                                                      |
+| `tcp-listen`, `tcp-connect`                                                                                                       | `tcp_listen(host, port)`, `tcp_connect(host, port)`: a socket, a number, for lib/tasks.ella's `listen` and `connect` (140b)                                                     |
 | `clock-ns`, `wall-time`, `time-per-call`, `bench`                                                                                 | the clocks                                                                                                                                                                      |
 | `load`, `check`, `compiled?`, `compiling?`, `patched?`, `tier-stats`                                                              | load a module at run time; type-check a source; ask the tier (`patched?` and `tier-stats`: 122's copy-and-patch tier, and the counts and nanoseconds of patching and compiling) |
 | `trust-index`                                                                                                                     | an index proof, trusted (42)                                                                                                                                                    |
@@ -1223,11 +1224,11 @@ starts `g()` as a task; it returns `f`'s value once every task of the scope is d
 until it waits, and then the one that has been ready the longest goes on, so a program's order is the same each time.
 It waits for a task's value (`wait(t)`), for a channel (`channel(n)` holds up to `n` messages: `send(c, x)` waits while
 it is full, and `receive(c)` is `some(x)`, or `none()` once `close(c)` was called and nothing is left), for a time
-(`sleep(ms)`), for a line or a program, given the effect (`next_line(read_line)`, `run(run_process, cmd, input)`), or
-to let others go (`yield_now()`). Code that never waits is never interrupted.
+(`sleep(ms)`), for a line, a program or a connection, given the effect (`next_line(read_line)`,
+`run(run_process, cmd, input)`), or to let others go (`yield_now()`).
 
 ```python
-import "lib/tasks.ella"
+import "@std/tasks.ella"
 def numbers(c, n):
     for i in 0..n: send(c, i * i)
     close(c)
@@ -1238,15 +1239,46 @@ print(tasks(fn(s):
 ```
 
 ```text
-!! tasks.ella:30:8: error[privileged]: task_running? is privileged: only the standard library (lib/) may use it. Index with at, which drops the check given an index proof
-    30 |     if task_running?(): scoped(f)
-       |        ^^^^^^^^^^^^^
+30
 ```
 
-The first task to fail stops the others of its scope: an error is raised in each where it waits, and then the scope
-raises the first one's. When every task waits for another, that is an error too. A task may read any value there was
-before it, and send any but a builder, which is the task's that made it. Under `--replay` what came from outside comes
-in the order it did.
+A task that computes is interrupted, within a few milliseconds, when a time, a line, a program or a connection another
+waits for has come (140b), and goes on after that one. Where nothing from outside is waited for, nothing is, and the
+order is the same each time. A kernel, a single primitive (as a sort), and a run under `--record`, `--replay` or
+`--debug` aren't interrupted.
+
+`apart(s, f)` starts a task whose `f()` runs in a process of its own, on another processor: `f` sees the values there
+are, has no effects, and its value comes back as a copy, which can't hold a builder. TCP connections are `listen` and
+`connect`, given the program's effects, then `accept`, `read_from`, `write_to` and `hang_up`:
+
+```python
+import "@std/tasks.ella"
+def echo(c):
+    text = read_from(c)                  # some bytes, or "" once the other side has hung up
+    if text == "": hang_up(c)
+    else:
+        write_to(c, text)
+        echo(c)
+print(tasks(fn(s):
+    l = listen(tcp_listen, "127.0.0.1", 0)
+    port = port_of(l)                    # 0 asked for any that is free
+    spawn(s, () => echo(accept(l)))
+    c = connect(tcp_connect, "127.0.0.1", port)
+    write_to(c, "hello")
+    answer = read_from(c)
+    hang_up(c)
+    hang_up(l)
+    [answer, wait(apart(s, () => 6 * 7))]))
+```
+
+```text
+["hello", 42]
+```
+
+The first task to fail stops the others of its scope: an error is raised in each where it waits or is interrupted, and
+then the scope raises the first one's. When every task waits for another, that is an error too. A task may read any
+value there was before it, and send any but a builder, which is the task's that made it. Under `--replay` what came
+from outside comes in the order it did.
 
 **Privileged names** (28) are what only the standard library (lib/ and the prelude) may name, as only Rust's std may
 use `unsafe`: `index-proof`, `unchecked-add`, `unchecked-ref` and `unchecked-set!`, and the copy-and-patch tier's
@@ -1323,7 +1355,7 @@ base.eb or the prelude defines.
 | code                             | `code? lift genlet mkgenlet run generated staged-fn same-code? code-const? code-value code-report code-authority source-code surface-show spelled content-hash content-digest qualified-name`, `gen-and gen-app gen-cond gen-def gen-do gen-fn gen-global gen-let gen-or`                                                                                                                                                                                                                                                       |
 | syntax                           | `code-of code-of-body syntax-parts syntax->datum datum->syntax syntax-bound? syntax-error syntax? splice-generate block-fn`                                                                                                                                                                                                                                                                                                                                                                                                     |
 | arrays                           | `dotted-call dotted-held dotted-instance matmul index-span index-steps`, `var-array  var-array-at var-array-at2 var-array-put! var-array-put2! var-array-done var-array-shell var-array-length` (what `a[i] = x` becomes), `array-fuse array-reduce array-matmul array-pack array-item array-take array-put array-order array-scan array-search function-tree`: what lib/array.eb is made of (§8.10)                                                                                                                            |
-| tasks                            | `task-run task-running? task-group task-spawn task-poller task-cancel task-join task-value task-yield task-channel task-send task-receive task-close task-poll task-wake! task-sleep task-input task-process task-process-wait task-process-read task-process-end`: what lib/tasks.ella is made of (§10), privileged                                                                                                                                                                                                            |
+| tasks                            | `task-run task-running? task-group task-spawn task-poller task-cancel task-join task-value task-yield task-channel task-send task-receive task-close task-poll task-wake! task-sleep task-input task-process task-process-wait task-process-read task-process-end task-apart task-apart-value task-fork`, `tcp-wait tcp-accept tcp-read tcp-write tcp-port tcp-close` (140b): what lib/tasks.ella is made of (§10), privileged                                                                                                  |
 | packages                         | `stdlib-dir`: the directory the standard library's `lib` is in (`std_dir`, §7)                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | proofs                           | `index-proof proof? proof-for? proof-index proof-lo proof-hi proof-vectors proof-trusted? trust-index unchecked-ref unchecked-add unchecked-set!`                                                                                                                                                                                                                                                                                                                                                                               |
 | kernels and C                    | `offshore kernel c-prelude c-temp-path c-exit c-fork-join c-hosted-call c-hosted-stats c-image-dump c-image-load c-snapshot hosted-c host-fn? par-map`                                                                                                                                                                                                                                                                                                                                                                          |

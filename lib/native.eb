@@ -487,6 +487,10 @@
    (list 'task-process-wait 1 (fn (a) (task-process-wait (a0 a))))
    (list 'task-process-read 1 (fn (a) (task-process-read (a0 a))))
    (list 'task-process-end 1 (fn (a) (task-process-end (a0 a))))   ; tasks (140)
+   (list 'task-apart 1 (fn (a) (apart-start (a0 a)))) (list 'task-apart-value 1 (fn (a) (apart-value (a0 a))))   ; (140b)
+   (list 'tcp-wait 2 (fn (a) (tcp-wait (a0 a) (a1 a)))) (list 'tcp-accept 1 (fn (a) (tcp-accept (a0 a))))
+   (list 'tcp-read 1 (fn (a) (tcp-read (a0 a)))) (list 'tcp-write 3 (fn (a) (tcp-write (a0 a) (a1 a) (a2 a))))
+   (list 'tcp-port 1 (fn (a) (tcp-port (a0 a)))) (list 'tcp-close 1 (fn (a) (tcp-close (a0 a))))
    (list 'array-fuse 4 (fn (a) (array-fuse (a0 a) (a1 a) (a2 a) (a3 a)))) (list 'array-pack 2 (fn (a) (array-pack (a0 a) (a1 a))))   ; (139)
    (list 'var-array 1 (fn (a) (var-array (a0 a)))) (list 'var-array-at 2 (fn (a) (var-array-at (a0 a) (a1 a)))) (list 'var-array-at2 3 (fn (a) (var-array-at2 (a0 a) (a1 a) (a2 a))))   ; (153)
    (list 'var-array-put! 3 (fn (a) (var-array-put! (a0 a) (a1 a) (a2 a)))) (list 'var-array-put2! 4 (fn (a) (var-array-put2! (a0 a) (a1 a) (a2 a) (a3 a))))
@@ -885,6 +889,19 @@
 (def (split-at-file as before)
   (if (or (null? as) (not (bytes-at? (car as) "--" 0))) (cons (reverse-of before) as)
       (split-at-file (cdr as) (cons (car as) before))))
+;; A task's work in a process of its own (140b): (task-apart f) forks one,
+;; whose output is "ok" and an image of (f)'s value, or "error", a newline
+;; and the message; the task reads it as run's, and (task-apart-value text)
+;; is the value, its generated names this program's own.
+(def (apart-start f)
+  (task-fork (fn ()
+    (let r (try (fn () (do (pm-no-effects! "a function run apart") (string-append "ok" (vector-ref (img-dump (call-value f nil) #f) 0)))))
+      (if (car r) (cdr r) (string-append "error\n" (cdr r)))))))
+(def (apart-value text)
+  (if (bytes-at? text "ok" 0) (img-load (substring text 2 (string-length text)) #f #f)
+      (error (cond ((bytes-at? text "error\nLangError: " 0) (substring text 17 (string-length text)))
+                   ((bytes-at? text "error\n" 0) (substring text 6 (string-length text)))
+                   (else "apart: its process ended before it was done")))))
 ;; A program's effects (101) as primitives: io, what build-source hands in,
 ;; each (name arity f), f called on the arguments; command-line, the
 ;; program's own arguments (those after its file)
@@ -911,7 +928,8 @@
 ;; first), which the log written is. Under the debugger (115) the mode is
 ;; debug: the log's entries given back (--replay's, if any), then the calls
 ;; made and logged, so that stepping back can replay the run so far.
-(def (rr-names) '(read-file command-line read-line read-stdin write-file list-dir env-var run-process task-poll task-process-read))
+(def (rr-names) '(read-file command-line read-line read-stdin write-file list-dir env-var run-process task-poll task-process-read
+                 task-apart tcp-listen tcp-connect tcp-accept tcp-read tcp-write tcp-port))
 (def (rr-state flags read write-c)
   (let* ((rec (rr-flag flags "--record=")) (rep (rr-flag flags "--replay="))
          (pending (if (eq? rep #f) nil (rr-entries (read rep) rep))))
@@ -1890,7 +1908,8 @@
          "                         (list (list 'read-line 0 (fn () (read-line))) (list 'read-stdin 0 (fn () (read-stdin)))\n"
          "                               (list 'write-file 2 (fn (p t) (write-file p t))) (list 'list-dir 1 (fn (p) (list-dir p)))\n"
          "                               (list 'env-var 1 (fn (n) (env-var n))) (list 'run-process 2 (fn (c i) (run-process c i)))\n"
-         "                               (list 'exit 1 (fn (s) (exit s)))))\n"
+         "                               (list 'exit 1 (fn (s) (exit s)))\n"
+         "                               (list 'tcp-listen 2 (fn (h p) (tcp-listen h p))) (list 'tcp-connect 2 (fn (h p) (tcp-connect h p)))))\n"
          "            native-links hosted-unit)\n")))
 (def (string-lit s) (string-concat (list "\"" (lit-escaped s 0 0) "\"")))  ; as read.eb reads it
 (def (lit-escaped s i j)           ; s from j, scanned to i: " and \ escaped
@@ -3314,7 +3333,7 @@
   (let r (try (fn ()
                 (let start (+ base (* (+ i 1) 1000000000))
                   (do (st-set! 0 start)
-                      (pm-no-effects!)
+                      (pm-no-effects! "a par-map task")
                       (let* ((vs (letrec go (fn (k) (if (= k to) nil (cons (call-value f (list (vector-ref items k))) (go (+ k 1)))))
                                    (go from)))
                              (names (vector-ref (img-dump (pm-new-names start) #t) 0)))
@@ -3332,10 +3351,10 @@
     (if (and (>= i 0) (< (+ i 3) (string-length s)) (= (string-ref s (+ i 2)) 99))
         (string->int (substring s (+ i 3) (string-length s)))
         -1)))
-(def (pm-no-effects!)              ; a task has no effects
+(def (pm-no-effects! who)          ; who, a worker, has no effects
   (let g (genv-globals (st 6))
     (each-of (fn (e) (if (map-has? g e)
-                         (map-set! g e (make-prim e (fn (a) (lang-error (string-append (symbol->string e) " is an effect, and a par-map task has none"))) -1))
+                         (map-set! g e (make-prim e (fn (a) (lang-error (string-append (symbol->string e) " is an effect, and " who " has none"))) -1))
                          nil))
              (ex-config 'effects))))
 (def (pm-joined out)               ; -> (serial . results), the worker's names unified with this program's

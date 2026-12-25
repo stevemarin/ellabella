@@ -13,14 +13,21 @@
 # Then the one that has been ready the longest goes on. So nothing is shared
 # at a bad moment, and a program does the same each time it is run.
 #
+# What comes from outside, a time, a line, a program or a connection, doesn't
+# wait for a task that computes (140b): that task is interrupted within a few
+# milliseconds, and goes on after the ones it came for. A kernel and a single
+# primitive, as a sort, aren't interrupted, nor is anything under --record,
+# --replay and --debug. apart(s, f) computes f() on another processor.
+#
 # Values never change, so a task may read whatever was there before it, and a
 # message is the value itself. A builder is its task's own, and can't be sent.
 
-export tasks spawn wait yield_now sleep channel send receive close receive_all next_line run
+export tasks spawn wait yield_now sleep channel send receive close receive_all next_line run apart listen connect accept port_of read_from write_to hang_up
 
 record task(id: int)
 record scope(id: int)
 record channel_of(id: int)
+record socket_of(id: int)
 
 ## `f(s)`, with a scope `s` for tasks. It returns once `f` has and every task
 ## started in `s` is done, so none outlives it. If `f` or one of them fails, the
@@ -81,7 +88,8 @@ def next_line(read_line):
 
 ## `run_process(cmd, input)`, given that effect, while other tasks go on.
 def run(run_process, cmd, input):
-    p = task_process(run_process, cmd, input)
+    output_of(task_process(run_process, cmd, input))
+def output_of(p):
     def go(parts):
         task_process_wait(p)
         x = task_process_read(p)
@@ -91,3 +99,54 @@ def run(run_process, cmd, input):
     else:
         task_process_end(p)
         error(unprefixed(cdr(r)))
+
+## Start `f()` as a task of the scope `s`, in a process of its own, so on
+## another processor. `f` sees every value there is now, has no effects, and
+## its value comes back as a copy, which can't hold a builder. It is worth it
+## for what takes milliseconds: a process takes about one to start.
+def apart(s, f):
+    spawn(
+        s,
+        fn():
+            r = output_of(task_apart(f))
+            task_apart_value(cdr(r))
+    )
+
+## A TCP socket that takes connections at `port` of `host`, "" for all of this
+## machine's addresses, given the program's effect `tcp_listen`. Port 0 is any
+## that is free: `port_of` says which.
+def listen(tcp_listen, host, port: int): make_socket_of(tcp_listen(host, port))
+def port_of(l): tcp_port(l.id)
+## The next connection made to `l`, while other tasks go on until there is one.
+def accept(l):
+    c = tcp_accept(l.id)
+    if c == false:
+        tcp_wait(l.id, false)
+        accept(l)
+    else: make_socket_of(c)
+## A connection to `port` of `host`, given the program's effect `tcp_connect`.
+def connect(tcp_connect, host, port: int):
+    c = tcp_connect(host, port)
+    tcp_wait(c, true)
+    tcp_write(c, "", 0)
+    make_socket_of(c)
+## What has come from the other side, a string of 1 byte or more, once
+## something has; "" once it will send no more.
+def read_from(c):
+    s = tcp_read(c.id)
+    if s == false:
+        tcp_wait(c.id, false)
+        read_from(c)
+    else: s
+## Send the string `s`: true, or false if the other side is gone.
+def write_to(c, s):
+    def go(i):
+        n = tcp_write(c.id, s, i)
+        if n < 0: false
+        elif i + n == string_length(s): true
+        else:
+            if n == 0: tcp_wait(c.id, true)
+            go(i + n)
+    go(0)
+## End a connection, or stop taking them.
+def hang_up(c): tcp_close(c.id)

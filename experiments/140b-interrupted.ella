@@ -1,0 +1,165 @@
+# 140b: tasks that are interrupted, processes and connections
+#
+#   ./eb experiments/140b-interrupted.ella
+#
+# A task that computes gives way to one whose time, line, program or connection has
+# come, within a few milliseconds; tasks that wait for each other alone still take
+# the same turns each time. apart(s, f) computes f() in a process of its own, on
+# another processor. listen, accept, connect, read_from and write_to are TCP, whose
+# effects, tcp_listen and tcp_connect, the program hands over.
+#
+# The acceptance test: a server of 1000 connections on one machine, and a task that
+# loops for a second while another's 10 ms timer is on time.
+
+import "../lib/tasks.ella"
+import "../lib/std.ella"
+
+def report(label, thunk):
+    r = try(thunk)
+    print(label, if car(r): cdr(r) else: first_line(cdr(r)))
+def first_line(s):
+    k = string_find(s, "\n", 0)
+    if k < 0: s else: substring(s, 0, k)
+def ms_since(t): (clock_ns() - t) // 1000000
+
+print("=== a timer beside a task that computes")
+def mixed(n, acc): if n == 0: acc else: mixed(n - 1, (acc * 31 + n) % 1000003)
+def busy(ms):                        # computes for ms milliseconds, and never waits
+    t0 = clock_ns()
+    def go(x): if ms_since(t0) >= ms: x else: go(mixed(1000, x))
+    go(0)
+    ms_since(t0)
+def late(ms, n):                     # how late, at most, n sleeps in a row are
+    def go(k, worst):
+        if k == 0: worst
+        else:
+            t0 = clock_ns()
+            sleep(ms)
+            took = ms_since(t0) - ms
+            go(k - 1, if took > worst: took else: worst)
+    go(n, 0)
+def beside(ms, n, work): tasks(fn(s):
+    t = spawn(s, () => late(ms, n))
+    w = spawn(s, work)
+    [wait(t), wait(w)])
+def tries(f, ok?, n):                # the machine may be busy: the best of n
+    r = f()
+    if ok?(r) or n == 1: r else: tries(f, ok?, n - 1)
+one = tries(() => beside(10, 1, () => busy(1000)), r => car(r) <= 5, 5)
+print("  looping for a second:", cadr(one) >= 1000, " a 10 ms timer at most 5 ms late:", car(one) <= 5)
+many = tries(() => beside(10, 30, () => busy(1000)), r => car(r) <= 10, 5)
+print("  30 of them, one after another, each at most 10 ms late:", car(many) <= 10)
+def tree(n): if n == 0: 1 else: tree(n - 1) + tree(n - 1)
+def grow(k, m): if k == 0: length(map_keys(m)) else: grow(k - 1, map_set(m, k % 5000, [k, k * 2]))
+work_too = tries(() => beside(2, 5, () => [tree(24), grow(300000, {})]), r => car(r) <= 10, 5)
+print("  its values are what they were:", cadr(work_too), car(work_too) <= 10)
+stopped = tries(() => tasks(fn(s):
+    t0 = clock_ns()
+    r = try(() => tasks(fn(inner):
+        spawn(inner, () => busy(20000))
+        sleep(20)
+        error("enough")))
+    [first_line(cdr(r)), ms_since(t0) < 1000]), r => cadr(r), 3)
+print("  one that computes is stopped too:", stopped)
+
+print("\n=== nothing outside, the same turns each time")
+def turns(): tasks(fn(s):
+    c = channel(1000)
+    for k in 0..4: spawn(s, fn():
+        for i in 0..3:
+            mixed(200000, i)
+            send(c, [k, i])
+            yield_now())
+    map(k => some_value(receive(c)), 0..12))
+first = turns()
+print(" ", first)
+print("  again:", turns() == first)
+
+print("\n=== on another processor")
+base = map(i => i * i, 0..1000)
+def shown(r): match r:
+    [k, c, b, m, f]: [k, c == mixed(1000000, k), b, m["k"], f(10)]
+print(tasks(fn(s):
+    parts = map(k => apart(s, () => [k, mixed(1000000, k), nth(base, k), {"k": k}, x => x + k]), 0..4)
+    map(t => shown(wait(t)), parts)))
+def in_order(n): map(k => mixed(3000000, k), 0..n)
+def at_once(n): tasks(fn(s): map(wait, map(k => apart(s, () => mixed(3000000, k)), 0..n)))
+def timed(f):
+    t0 = clock_ns()
+    v = f()
+    (clock_ns() - t0 . v)
+faster = tries(fn():
+    a = timed(() => in_order(8))
+    b = timed(() => at_once(8))
+    [cdr(a) == cdr(b), car(b) * 2 < car(a)], cadr, 5)
+print("  8 at once, the same and at least twice as fast:", faster)
+report("  its error:  ", () => tasks(fn(s): wait(apart(s, () => nth([1, 2], 5)))))
+report("  an effect:  ", () => tasks(fn(s): wait(apart(s, () => run_process(["true"], "")))))
+report("  a builder:  ", () => tasks(fn(s): wait(apart(s, () => transient(vector(1))))))
+
+print("\n=== a server of 1000 connections")
+# each line that comes is answered with it backwards
+def backwards(s): string_concat(map(i => substring(s, i, i + 1), reverse(0..string_length(s))))
+def answer(c, rest):
+    text = read_from(c)
+    if text == "": hang_up(c)
+    else:
+        parts = split_lines(f"{rest}{text}.")
+        def go(ls): match ls:
+            [last]: substring(last, 0, string_length(last) - 1)
+            [l, ..more]:
+                write_to(c, f"{backwards(l)}\n")
+                go(more)
+        answer(c, go(parts))
+def serve(s, l, n):
+    for i in 0..n:
+        c = accept(l)
+        spawn(s, () => answer(c, ""))
+    hang_up(l)
+def line_from(c, got):
+    if string_find(got, "\n", 0) >= 0: substring(got, 0, string_find(got, "\n", 0))
+    else:
+        text = read_from(c)
+        if text == "": error("the server hung up") else: line_from(c, string_append(got, text))
+def client(port, k, all_in, go_on):
+    c = connect(tcp_connect, "127.0.0.1", port)
+    write_to(c, f"hello {k}\n")
+    one = line_from(c, "")
+    send(all_in, k)
+    receive(go_on)                   # until all 1000 are connected and answered
+    write_to(c, f"bye {k}\n")
+    two = line_from(c, "")
+    hang_up(c)
+    [one, two] == [backwards(f"hello {k}"), backwards(f"bye {k}")]
+def meeting(n): tasks(fn(s):
+    l = listen(tcp_listen, "127.0.0.1", 0)
+    port = port_of(l)
+    spawn(s, () => serve(s, l, n))
+    all_in = channel(n)
+    go_on = channel(1)
+    clients = map(k => spawn(s, () => client(port, k, all_in, go_on)), 0..n)
+    for k in 0..n: receive(all_in)
+    close(go_on)                     # and all n are open now
+    length(filter(wait, clients)))
+print("  answered twice, all open at once:", meeting(1000))
+report("  no one there:", () => tasks(fn(s):
+    l = listen(tcp_listen, "127.0.0.1", 0)
+    port = port_of(l)
+    hang_up(l)
+    connect(tcp_connect, "127.0.0.1", port)))
+big = string_concat(map(i => f"{i} ", 0..200000))
+print("  a message of", string_length(big), "bytes:", tasks(fn(s):
+    l = listen(tcp_listen, "127.0.0.1", 0)
+    port = port_of(l)
+    spawn(s, fn():
+        c = accept(l)
+        write_to(c, big)
+        hang_up(c)
+        hang_up(l))
+    c = connect(tcp_connect, "127.0.0.1", port)
+    def all_of(parts):
+        text = read_from(c)
+        if text == "": string_concat(reverse(parts)) else: all_of(cons(text, parts))
+    got = all_of(nil)
+    hang_up(c)
+    got == big))

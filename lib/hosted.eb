@@ -344,6 +344,9 @@
         (list 'task-process-wait 1 (bin1 "eb_task_process_wait"))
         (list 'task-process-read 1 (bin1 "eb_task_process_read"))
         (list 'task-process-end 1 (bin1 "eb_task_process_end"))   ; (140)
+        (list 'task-fork 1 (bin1 "eb_task_fork")) (list 'tcp-listen 2 (bin "eb_tcp_listen")) (list 'tcp-connect 2 (bin "eb_tcp_connect"))
+        (list 'tcp-wait 2 (bin "eb_tcp_wait")) (list 'tcp-accept 1 (bin1 "eb_tcp_accept")) (list 'tcp-read 1 (bin1 "eb_tcp_read"))
+        (list 'tcp-write 3 (bin "eb_tcp_write")) (list 'tcp-port 1 (bin1 "eb_tcp_port")) (list 'tcp-close 1 (bin1 "eb_tcp_close"))   ; (140b)
         (list 'array-pack 2 (bin "eb_array_pack"))
         (list 'var-array 1 (bin1 "eb_var_array")) (list 'var-array-at 2 (bin "eb_var_array_at")) (list 'var-array-at2 3 (bin "eb_var_array_at2"))
         (list 'var-array-put! 3 (bin "eb_var_array_put")) (list 'var-array-put2! 4 (bin "eb_var_array_put2"))
@@ -567,7 +570,7 @@
         (push! (st-funs st)
                (string-join (append (cons (string-append head " {")
                                           (append (append twin (if nf nil (list (if (region-fn? k self) "  EB_ENTER_REGION;" "  EB_ENTER;")))) (append (if (positions? k) (list "  EB_POS_ENTER;") nil)
-                                                                      (append guards (if (loops? (car pb)) (list "top:;") nil)))))
+                                                                      (append guards (append (if (loops? (car pb)) (list "top:;") nil) (poll-lines (and nf (not (calls? self body))) k))))))
                                     (append (indent (if (positions? k) (drop-repeats (car pb)) (car pb)))
                                             (append (if (positions? k) (list "  EB_POS_LEAVE;") nil)
                                                     (list (string-append (if nf "  return (" "  return EB_LEAVE(") (cdr pb) ");") "}"))))
@@ -781,7 +784,7 @@
         (push! (st-funs st)
                (string-join (append (list (string-append head " {"))
                                     (append (if (positions? k) (list "  EB_POS_ENTER;") nil)
-                                            (append (if (loops? (car pb)) (list "top:;") nil)
+                                            (append (append (if (loops? (car pb)) (list "top:;") nil) (poll-lines #f k))
                                                     (append (indent (if (positions? k) (drop-repeats (car pb)) (car pb)))
                                                             (append (if (positions? k) (list "  EB_POS_LEAVE;") nil)
                                                                     (list (string-append "  return " (cdr pb) ";") "}"))))))
@@ -812,6 +815,10 @@
                                   (append (map (fn (n) (string-append n " = n_" n ";")) names)
                                           (list "goto top;")))))
           "EB_NIL")))
+;; Where a task is interrupted (140b): a function's start and each time round
+;; its loop, unless it calls nothing; in the units a program's compiler
+;; builds, not in this program's own code.
+(def (poll-lines leaf? k) (if (or leaf? (not (shared-unit? k))) nil (list "  EB_POLL;")))
 ;; Since 121b a function whose body keeps nothing it allocates has no region
 ;; of its own (EB_ENTER, EB_LEAVE: §8's collection at returns), which cost
 ;; fib more than its arithmetic. Its body: constants, variables, if, cond,
